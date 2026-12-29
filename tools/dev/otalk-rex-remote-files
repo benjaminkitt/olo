@@ -1,0 +1,607 @@
+"""Remote file pickers with a private server, home folder and viewer."""
+
+import base64
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import shlex
+import stat
+import subprocess
+import sys
+import uuid
+
+
+WORK = Path("/work")
+NAME = "Review.txt"
+ISSUES = (b"Meridian only.\n", b"Revised on Meridian.\n")
+SEEN = WORK / "review.receipt"
+PAIR = {"Review A.txt": b"First proof.\n", "Review B.txt": b"Second proof.\n"}
+TRIO = {"A.txt": b"First.\n", "B.txt": b"Edited middle.\n", "C.txt": b"Last.\n"}
+HISTORY = "client.setting.terminal.path_browser.recent_paths"
+
+
+def viewer():
+    """Read only the fixed copies from the disposable desktop's private cache."""
+    desk = Path(os.environ["HOME"]).parent
+    cache = desk / "cache/olo/rex-quicklook"
+    if (not os.getenv("OLO_TEST_DESKTOP_ID") or not (WORK / "remote/server.sock").is_socket()
+            or Path(__file__) != Path("/src/tools/dev/otalk-rex-remote-files") or len(sys.argv) not in (2, 3, 4)
+            or desk.resolve(strict=True).parent != WORK / "desk/desks"
+            or Path(os.environ["XDG_CACHE_HOME"]).resolve(strict=True) != desk / "cache"):
+        raise SystemExit("Expected the private Meridian viewer.")
+    paths = list(map(Path, sys.argv[1:]))
+    expected = {1: [NAME], 2: list(reversed(PAIR)), 3: ["C.txt", "A.txt", "B.txt"]}[len(paths)]
+    if [p.name for p in paths] != expected:
+        raise SystemExit("Unexpected file order in the private viewer.")
+    files = [read_copy(p, cache) for p in paths]
+    with SEEN.open("x") as out:
+        json.dump(files[0] if len(paths) == 1 else files, out)
+
+
+def read_copy(path, cache):
+    if (path.resolve(strict=True) != path or path.parent.parent != cache
+            or path.parent.name != "view-" + uuid.UUID(path.parent.name.removeprefix("view-")).hex
+            or path.parent.stat().st_mode & 0o077):
+        raise SystemExit("The viewer received a path outside its private copy.")
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as f:
+        info = os.fstat(f.fileno())
+        valid = ISSUES if path.name == NAME else ((PAIR | TRIO)[path.name],)
+        if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_nlink != 1
+                or (content := f.read(64)) not in valid):
+            raise SystemExit("Quick Look did not receive the expected private copy.")
+    return dict(file=str(path), identity=[info.st_dev, info.st_ino], issue=valid.index(content))
+
+
+def exercise_files(session, title, intent, studio, sample, rpc, host, sid, project, remote, *, inventory, connect, check, wait_for, save_report):
+    owner = session.front(title)
+    desk = WORK / "desk/desks" / session.name
+    home = desk / "home"
+    desktop = session.desktop()
+    profile = session.profile / "rex/terminal"
+    visits = profile / "recent-directories.json"
+    prefs = profile / "preferences.json"
+    check(session.args.client_case == ["remote-files"] and Path.cwd() == WORK
+          and session.profile.resolve(strict=True) == WORK / "desk/profile"
+          and project.resolve(strict=True) == WORK / "remote/Library"
+          and sample.resolve(strict=True) == WORK / "home/Term Project"
+          and Path(desktop["HOME"]).resolve(strict=True) == home
+          and Path(desktop["XDG_CONFIG_HOME"]).resolve(strict=True) == desk / "config"
+          and Path(desktop["XDG_DATA_HOME"]).resolve() == home / ".local/share"
+          and Path(desktop["XDG_CACHE_HOME"]).resolve(strict=True) == desk / "cache"
+          and not SEEN.exists() and not visits.exists(), "Expected a new Meridian desktop.")
+    evidence = {}
+
+    def record(name, value):
+        evidence[name] = value
+        save_report("remote-files", evidence)
+
+    def fresh(path, data):
+        check(path.resolve() == path, "A file fixture left its private folder.")
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with path.open("xb") as f:
+            f.write(data)
+        return path
+
+    def choose_host(key, target, query, folder):
+        answer = intent("OpenRexSessionIntent", session=dict(host=key, id=target))["session"]
+        check(answer["id"] == target and answer["host"] == key, "The selected session changed.")
+        [tab] = query("session.view", session_id=target)["windows"]
+        block = tab["focused_block_id"]
+        pane = dict(session_id=target, block_id=block)
+
+        def line():
+            args = dict(format="text", trim=True, unwrap=True, area={"to": "cursor"})
+            return query("com.superlogical.terminal.format", args=args, **pane)["content"].rstrip()
+
+        def ready():
+            proc = query("com.superlogical.terminal.process", **pane)
+            shell = proc.get("foreground") or {}
+            return (shell.get("name") == "bash" and (proc.get("child") or {}).get("pid") == shell["pid"]
+                    and query("com.superlogical.terminal.list_dir", args={"path": ""}, **pane)["path"] == str(folder)
+                    and session.locate(lambda n: True, title, role="Terminal", focused=True))
+
+        wait_for(f"the {key} shell", ready)
+        prompt = wait_for("the empty prompt", line)
+
+        def verify(paths=(), change=False):
+            check(session.front(title)["surface"] == owner["surface"] and ready(), "The shell or folder changed.")
+            if paths:
+                def inserted():
+                    text = line()
+                    if not text.startswith(prompt):
+                        return None
+                    try:
+                        words = shlex.split(text[len(prompt):])
+                    except ValueError:
+                        return None
+                    return words if len(words) == len(paths) + int(change) else None
+
+                words = wait_for(f"pending input for {paths}", inserted)
+                if change:
+                    check(words.pop(0) == "cd", "Missing cd before the folder.")
+                expanded = [str(project.parent / w[2:]) if w.startswith("~/") else str(folder / w) for w in words]
+                check(expanded == list(map(str, paths)), f"Unexpected {key} insertion {words!r}.")
+                session.kit("key", 29, 22)  # Ctrl+U clears the line without submitting it.
+                wait_for("the empty shell", lambda: line() == prompt)
+            check(line() == prompt, "A file command changed the shell input.")
+        return block, verify
+
+    def picker(action, window, select, button="Cancel", *, refusal=None):
+        pending = worker.submit(intent, "RunRexActionIntent", action=["pane.copy_id", action])
+
+        def opened():
+            if pending.done():
+                raise RuntimeError(f"{action} finished before its panel. Received {pending.result()!r}.")
+            return session.locate("Cancel", window, role="Button", enabled=True)
+
+        panel, _ = wait_for(window, opened)
+        check(panel["pid"] == owner["pid"], "Another process owns the panel.")
+        try:
+            select(window)
+            session.find(button, window, role="Button", enabled=True)
+            check(not pending.done() and session.front(window)["surface"] == panel["surface"],
+                  "The file picker changed before the choice.")
+            session.click(button, window)
+            session.gone(window)
+        finally:
+            cancel = session.locate("Cancel", window, role="Button", enabled=True)
+            if cancel and cancel[0]["surface"] == panel["surface"] and cancel[0]["pid"] == owner["pid"]:
+                session.click("Cancel", window)
+        reply = pending.result(timeout=10)
+        if refusal:
+            check(reply["result"] == "interrupted" and reply["completed"] == 1 and reply["operation"] == 2
+                  and reply["status"] == "failed" and reply["results"] == [block]
+                  and reply["reason"] == refusal, f"Unexpected stale selection result {reply!r}.")
+        elif button == "Cancel":
+            check(reply["result"] == "interrupted" and reply["completed"] == 1 and reply["operation"] == 2
+                  and reply["status"] == "cancelled" and reply["results"] == [block]
+                  and reply["reason"] == "The dialog closed.", f"Unexpected cancellation {reply!r}.")
+        else:
+            check(reply["result"] == "actions" and reply["results"] == [block, None], f"Unexpected file result {reply!r}.")
+
+    def setting(value):
+        result = intent("RunRexActionIntent", action=dict(id=HISTORY, args=dict(value=value)))
+        check(result["result"] == "actions" and result["results"] == [value], "Could not change recent paths.")
+
+    def row(path):
+        return lambda window: session.click(path, window, "Row")
+
+    first = fresh(home / "00 One.txt", b"First from Studio.\n")
+    second = fresh(home / "00 Two.txt", b"Second from Studio.\n" * 8000)
+    image = fresh(home / "00 Z.PNG", base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+    handler = fresh(home / ".local/share/applications/studio-review.desktop", (
+        "[Desktop Entry]\nType=Application\nName=Private Meridian viewer\nMimeType=text/plain;\n"
+        "Exec=/usr/bin/python3 -IB /src/tools/dev/otalk-rex-remote-files %F\n").encode())
+    fresh(desk / "config/olo/default-apps.list", f"[Default Applications]\ntext/plain={handler.name};\n".encode())
+    local = fresh(sample / NAME, b"Studio only.\n")
+    original = fresh(project / NAME, ISSUES[0])
+    folder = project / "Field notes"
+    folder.mkdir(mode=0o700)
+    before = json.loads(prefs.read_bytes())["choices"]["values"]
+    check(not before[HISTORY], "Expected recent paths to be off initially.")
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        block, verify = choose_host(host, sid, remote, project)
+        verify()
+        setting(True)
+        try:
+            picker("pane.go_to_directory", "Go to Directory", row("Field notes  Folder"))
+            verify()
+            check(not visits.exists(), "Cancel saved a recent directory.")
+            picker("pane.go_to_directory", "Go to Directory", row("Field notes  Folder"), "Insert cd")
+            verify([folder], change=True)
+            picker("pane.insert_path", "Insert Path", row(NAME + "  File"), "Insert")
+            verify([original])
+            record("paths", "Inserted both paths on Meridian without running cd.")
+            accounts = {host: remote("server.whoami").get("account"), "local": rpc("server.whoami").get("account")}
+            if accounts[host]:
+                index_session = intent("NewRexSessionIntent", name="Index", host=host, folder=str(folder))["session"]
+                second_id = index_session["id"]
+                check(second_id != sid and index_session["host"] == host and index_session["remote"] and index_session["window_id"],
+                      "Expected a separate, attached Index session on Meridian.")
+                block, verify = choose_host(host, second_id, remote, folder)
+
+                def shared_visit(window):
+                    session.find(str(folder), window, role="Label")
+                    session.find(str(folder) + "  Recent folder", window, role="Row")
+                    check(not session.locate(NAME + "  File", window, role="Row"), "Expected a folder without Review.txt.")
+                    row(str(original) + "  Recent file")(window)
+
+                picker("pane.insert_path", "Insert Path", shared_visit, "Insert")
+                verify([original])
+                record("sessions", "Index inserted a recent file from Books while browsing a different folder.")
+            block, verify = choose_host("local", studio, rpc, sample)
+
+            def local_visit(window):
+                session.find(NAME + "  File", window, role="Row")
+                check(not session.locate(lambda n: "  Recent " in (n.get("name") or ""), window, role="Row"),
+                      "Studio showed a path from Meridian.")
+                row(NAME + "  File")(window)
+
+            picker("pane.insert_path", "Insert Path", local_visit, "Insert")
+            verify([local])
+            block, verify = choose_host(host, sid, remote, project)
+
+            def remote_visits(window):
+                session.find(NAME + "  File", window, role="Row")
+                check(not session.locate(str(local) + "  Recent file", window, role="Row"), "Meridian showed Studio history.")
+                if accounts[host]:
+                    session.find(str(original) + "  Recent file", window, role="Row")
+                    session.find(str(folder) + "  Recent folder", window, role="Row")
+
+            picker("pane.insert_path", "Insert Path", remote_visits)
+            verify()
+            expected = [(k, accounts[k], str(path)) for k, path in (("local", local), (host, original), (host, folder)) if accounts[k]]
+            saved = json.loads(visits.read_bytes()) if visits.exists() else []
+            check([(v["scope"]["host"], v["scope"]["account"], v["path"]) for v in saved] == expected
+                  and (not visits.exists() or not visits.stat().st_mode & 0o077), "Recent paths crossed accounts or hosts.")
+            record("visits", dict(local=bool(accounts["local"]), remote=bool(accounts[host]), count=len(saved)))
+        finally:
+            setting(before[HISTORY])
+
+        palette = "Olo Rex Client Command Palette"
+        for command, window, path, suffix, button in (
+                ("pane.go_to_directory", "Go to Directory", folder, "  Folder", "Insert cd"),
+                ("pane.insert_path", "Insert Path", original, "  File", "Insert")):
+            opened = intent("RunRexActionIntent", action="client.palette.toggle")
+            check(opened["result"] == "actions" and opened["results"] == [None], "Expected the command palette.")
+            surface, _ = session.find("Filter commands", palette, role="TextInput", focused=True)
+            check(surface["pid"] == owner["pid"], "Another process opened the command palette.")
+            session.fill("Filter commands", palette, command)
+            session.find(command, palette, role="Label")
+            session.find("Run", palette, role="Button", enabled=True)
+            session.click("Run", palette)
+            session.gone(palette)
+            try:
+                panel, _ = wait_for(window, lambda: session.locate(str(project), window, role="Label"), 8)
+            except TimeoutError:
+                session.kit("shot", session.out / "palette-files-failed.png")
+                raise
+            check(panel["pid"] == owner["pid"], "Another process opened the path picker.")
+            session.click(path.name + suffix, window, "Row")
+            session.click(button, window)
+            session.gone(window)
+            verify([path], change=path == folder)
+            record("palette-" + command, "The remote path reached the pending line in Books.")
+
+        def preview(issue):
+            picker("client.quick_look", "Quick Look", row(NAME + "  File"), "Quick Look")
+            return receipt(issue)
+
+        def receipt(issue):
+            seen = wait_for("the private viewer", lambda: json.loads(SEEN.read_text()))
+            SEEN.unlink()
+            path = Path(seen["file"])
+            info = path.lstat()
+            check(seen["issue"] == issue and path.resolve(strict=True) == path and not os.path.samestat(info, original.stat())
+                  and path.parent.parent == desk / "cache/olo/rex-quicklook" and not info.st_mode & 0o077
+                  and seen["identity"] == [info.st_dev, info.st_ino] and path.read_bytes() == ISSUES[issue],
+                  "The viewer received the wrong copy.")
+            verify()
+            return path
+
+        copy = preview(0)
+        copy.write_bytes(b"Edited preview.\n")
+        again = preview(0)
+        original.write_bytes(ISSUES[1])
+        changed = preview(1)
+        check(len({copy, again, changed}) == 3 and copy.read_bytes() == b"Edited preview.\n"
+              and again.read_bytes() == ISSUES[0] and original.read_bytes() == ISSUES[1]
+              and local.read_bytes() == b"Studio only.\n", "Quick Look replaced a local edit or reused stale bytes.")
+        record("preview", "Three distinct private copies matched their expected contents. Studio and the local edit survived.")
+
+        pair = [fresh(project / name, content) for name, content in PAIR.items()]
+
+        def select_pair(window):
+            session.click(pair[1].name + "  File", window, "Row")
+            session.kit("key", 42, 103)  # Shift+Up leaves the first row active.
+            for source in pair:
+                session.find(lambda n: n.get("name") == source.name + "  File" and n.get("selected"), window, role="Row")
+
+        def remove_second(window):
+            select_pair(window)
+            pair[1].unlink()
+
+        cache = changed.parent.parent
+        start = set(cache.iterdir())
+        picker("client.quick_look", "Quick Look", select_pair)
+        verify()
+        check(not SEEN.exists() and set(cache.iterdir()) == start, "Cancel started a preview.")
+        picker("client.quick_look", "Quick Look", remove_second, "Quick Look",
+               refusal="The file is no longer in that folder.")
+        verify()
+        check(not SEEN.exists() and set(cache.iterdir()) == start, "A stale selection started a partial preview.")
+        fresh(pair[1], PAIR[pair[1].name])
+        picker("client.quick_look", "Quick Look", select_pair, "Quick Look")
+        def received_batch(expected, start):
+            files = wait_for("the private preview viewer", lambda: json.loads(SEEN.read_text()))
+            SEEN.unlink()
+            copies = []
+            for source, seen in zip(expected, files, strict=True):
+                path = Path(seen["file"])
+                info = path.lstat()
+                check(path.parent.parent == cache and path.name == source.name and path.resolve() == path
+                      and path.read_bytes() == source.read_bytes() == (PAIR | TRIO)[source.name]
+                      and not os.path.samestat(info, source.stat()) and seen["identity"] == [info.st_dev, info.st_ino],
+                      "Wrong file or bytes in the preview.")
+                copies.append(path)
+            check(set(cache.iterdir()) - start == {p.parent for p in copies}, "A partial preview remained.")
+            verify()
+            return [p.name for p in copies]
+
+        # Olo's viewer puts its last document in front.
+        record("preview-pair", dict(cancel=True, stale=True, received=received_batch(reversed(pair), start)))
+        for source in pair:
+            source.unlink()
+
+        collection = project / "Volumes"
+        a, b, c = [fresh(collection / name, data) for name, data in TRIO.items()]
+        b.write_bytes(b"Before editing.\n")
+        nested = collection / "Drafts"
+        nested.mkdir(mode=0o700)
+
+        def browse(window):
+            session.click("Volumes  Folder", window, "Row")
+            session.click("Open Folder", window)
+            session.find(str(collection), window, role="Label")
+
+        def mixed(window):
+            browse(window)
+            session.click("Drafts  Folder", window, "Row")
+            session.kit("key", 42, 108)  # Shift+Down
+            session.find("Select files without folders.", window, role="Label")
+            session.find("Quick Look", window, role="Button", enabled=False)
+            session.snapshot("quick-look-mixed", window)
+
+        def select_middle(window):
+            browse(window)
+            session.click("B.txt  File", window, "Row")
+            session.kit("key", 29, 30)  # Ctrl+A keeps the cursor on B.
+            for source in (a, b, c):
+                session.find(lambda n: n.get("name") == source.name + "  File" and n.get("selected"), window, role="Row")
+            b.write_bytes(TRIO[b.name])
+
+        start = set(cache.iterdir())
+        picker("client.quick_look", "Quick Look", mixed)
+        verify()
+        check(not SEEN.exists() and set(cache.iterdir()) == start, "The mixed selection started a preview.")
+        nested.rmdir()
+        picker("client.quick_look", "Quick Look", select_middle, "Quick Look")
+        record("preview-three", dict(mixed_refused=True, edited="B.txt", received=received_batch([c, a, b], start)))
+
+        def links(window):
+            session.click("Visible Links", window)
+            session.find("For remote panes, Quick Look lists only HTTPS links.", window, role="Label")
+
+        def no_links(window):
+            links(window)
+            session.find("No links are visible in this pane.", window, role="Label")
+            session.find("Open Link", window, role="Button", enabled=False)
+            session.snapshot("quick-look-no-links", window)
+
+        verify()
+        picker("client.quick_look", "Quick Look", no_links)
+        verify()
+        address = dict(session_id=sid, block_id=block)
+        expected = ["https://a.invalid", "https://b.invalid"]
+        draft = " " + " ".join([expected[0], "http://c.invalid", original.as_uri(), expected[1]])
+
+        def line():
+            args = dict(format="text", trim=True, unwrap=True, area={"to": "cursor"})
+            return remote("com.superlogical.terminal.format", args=args, **address)["content"].rstrip()
+
+        def visible(window):
+            links(window)
+            for url in expected:
+                session.find(url, window, role="Row")
+            front, nodes = session.inspect()
+            found = [n["name"] for n in nodes if n["role"] == "Row"]
+            check(front["title"] == window and front["pid"] == owner["pid"] and found == expected,
+                  f"Unexpected visible links {found!r}.")
+            session.click(expected[1], window, "Row")
+            session.find("Open Link", window, role="Button", enabled=True)
+            session.snapshot("quick-look-remote-links", window)
+
+        # These addresses are unsubmitted text in the private terminal.
+        # Exercise selection and Cancel without asking any browser to open.
+        start = set(cache.iterdir())
+        previous = line()
+        written = remote("com.superlogical.terminal.write", args={"data": draft}, **address)
+        check(written["bytes_written"] == len(draft), "Incomplete remote link fixture.")
+        listed = wait_for("the pending remote links", lambda: (s := line()).endswith(expected[1]) and s)
+        check(listed.startswith(previous), "The terminal changed while preparing links.")
+        session.find(lambda n: True, title, role="Terminal", focused=True)
+        picker("client.quick_look", "Quick Look", visible)
+        check(line() == listed and not SEEN.exists() and set(cache.iterdir()) == start,
+              "Cancel changed the terminal, downloaded a file or opened the viewer.")
+        check(session.front(title)["surface"] == owner["surface"], "The active workspace changed.")
+        session.find(lambda n: True, title, role="Terminal", focused=True)
+        session.kit("key", 29, 22)  # Ctrl+U
+        wait_for("the empty remote prompt", lambda: line() == previous)
+        verify()
+        record("visible-links", dict(empty=True, https=expected, cancelled=True, cache_unchanged=True))
+
+        # An application on Meridian cannot open this file on the desktop.
+        # The user can request it locally and then answer the link question.
+        uri = original.as_uri()
+        [saved] = session.ipc("get_settings")["settings"]["rex"]["hosts"]
+        [peer] = [c for c in remote("client.list", session_id=sid)["clients"]
+                  if (c.get("info") or {}).get("kind") == "app" and c.get("connection_state") == "connected"]
+        check(saved["id"] == host and not any(saved["grants"].values()) and peer["principal"]["pid"] == os.getpid()
+              and (WORK / "remote/server.sock").is_socket(), "Expected only the unprivileged Meridian bridge.")
+        request = dict(client_id=peer["client_id"], action="client.url.open", args=dict(url=uri),
+                       session_id=sid, block_id=block, timeout_ms=3000)
+        denied = subprocess.run(["/usr/bin/rex", "--server=unix:///work/remote/server.sock", "--autostart=false",
+                                 "api", "call", "client.perform", json.dumps(request)], stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=8)
+        check(denied.returncode != 0 and "UI Remote Control is disabled" in denied.stdout + denied.stderr
+              and not any(w["title"] == "Open Link" for w in session.screen()) and not SEEN.exists(),
+              "The peer's file request did not stop at the UI permission check.")
+        record("remote-link", "Rex refused the host's request without opening a prompt or viewer.")
+        answer = runpy.run_path(str(Path(__file__).with_name("otalk-rex-files")))["answer_link"]
+
+        def local_request():
+            return intent("RunRexActionIntent", action=["pane.copy_id", dict(id="client.url.open", args=dict(url=uri))])
+
+        before_links = set(changed.parent.parent.iterdir())
+        refused = answer(session, owner, worker, check, wait_for, False, SEEN, local_request)
+        check(refused["result"] == "interrupted" and refused["results"] == [block] and refused["status"] == "cancelled"
+              and refused["reason"] == "Opening the link was cancelled." and not SEEN.exists()
+              and set(changed.parent.parent.iterdir()) == before_links, "Cancel downloaded or opened the file.")
+        verify()
+        opened = answer(session, owner, worker, check, wait_for, True, SEEN, local_request)
+        check(opened["result"] == "actions" and opened["results"] == [block, None], "Open did not finish the file request.")
+        receipt(1)
+        record("file-link", "Cancel left the cache unchanged. Open delivered the requested file to the private viewer.")
+
+        def select(paths):
+            def match(path, selected=False):
+                return lambda n: ((n.get("name") or "").split("  ", 1)[0] == path.name
+                                  and (not selected or n.get("selected")))
+
+            def choose(window):
+                if paths == [image]:
+                    check(not session.locate(match(first), window, role="Row"), "Insert Photo showed a text file.")
+                session.click(match(paths[0]), window, "Row")
+                if len(paths) == 2:
+                    session.kit("key", 42, 108)  # Shift+Down
+                for path in paths:
+                    session.find(match(path, True), window, role="Row")
+            return choose
+
+        for action, titlebar, paths in (("pane.insert_file", "Insert File", [first, second]),
+                                       ("pane.insert_photo", "Insert Photo", [image])):
+            picker(action, titlebar, select(paths))
+            verify()
+            check(not any(list(project.parent.rglob(p.name)) for p in paths), "Cancel created a remote copy.")
+            picker(action, titlebar, select(paths), "Open")
+            copies = []
+            for source in paths:
+                [dest] = project.parent.rglob(source.name)
+                check(dest.resolve(strict=True) == dest and dest.is_file() and dest.read_bytes() == source.read_bytes()
+                      and not os.path.samestat(dest.stat(), source.stat()), "The remote upload changed the file.")
+                copies.append(dest)
+            verify(copies)
+            record(action, [dict(name=p.name, bytes=p.stat().st_size, sha256=hashlib.sha256(p.read_bytes()).hexdigest()) for p in copies])
+
+        # Send only image/png to the disposable display. Copy Pane ID
+        # would replace that offer, so run Paste as a single command.
+        runtime = WORK / "desk/run"
+        display = runtime / desktop["WAYLAND_DISPLAY"]
+        sockets = [display, session.private_socket()]
+        check(desktop["OLO_TEST_DESKTOP"] == session.name and desktop["OLO_TEST_DESKTOP_ID"]
+              and Path(desktop["XDG_RUNTIME_DIR"]) == runtime and session.desktop() == desktop
+              and all(p.parent == runtime and p.resolve(strict=True) == p and p.is_socket() for p in sockets)
+              and [[s.st_dev, s.st_ino] for s in map(Path.stat, sockets)] == desktop["sockets"],
+              "The disposable desktop changed before the picture paste.")
+        env = {k: v for k, v in desktop.items() if isinstance(v, str)}
+        env.pop("WAYLAND_SOCKET", None)
+        cache = desk / "cache/olo/rex-pasted"
+        check(not cache.exists() and not list(project.parent.rglob("pasted-*.png")), "Expected a fresh picture cache.")
+        verify()
+        png = image.read_bytes()
+        subprocess.run(["/target/debug/olo-pbcopy", "--type", "image/png"], input=png, env=env, timeout=8, check=True)
+        session.find(lambda n: True, title, role="Terminal", focused=True)
+        pasted = intent("RunRexActionIntent", action="pane.paste")
+        check(pasted["result"] == "actions" and pasted["results"] == [None], "Paste did not finish the remote upload.")
+        [picture] = cache.glob("pasted-*.png")
+        [received] = project.parent.rglob(picture.name)
+        check(cache.resolve(strict=True) == cache and not cache.stat().st_mode & 0o077
+              and picture.resolve(strict=True) == picture and not picture.stat().st_mode & 0o077
+              and received.resolve(strict=True) == received and not os.path.samestat(received.stat(), picture.stat())
+              and received.read_bytes() == picture.read_bytes() == png, "The picture changed during paste.")
+        verify([received])
+        record("picture-paste", dict(mime="image/png", bytes=len(png), sha256=hashlib.sha256(png).hexdigest(),
+                                     private_copy=True, remote_copy=True, pending_path=True))
+
+        # Changes submitted through perform are serial. Removing the only
+        # synthetic record here simulates a change from desktop settings.
+        rex = session.ipc("get_settings")["settings"]["rex"]
+        [saved] = rex["hosts"]
+        check(saved["id"] == host and not any(saved["grants"].values()) and not rex["kept"]
+              and not rex["kept_forwards"], "Expected only the private Meridian record.")
+        photo = fresh(home / "00 Lost.PNG", image.read_bytes())
+        note = fresh(home / "00 Lost.txt", b"This file stays in Studio.\n")
+        pane = dict(session_id=sid, block_id=block)
+        shell = remote("com.superlogical.terminal.process", **pane)["foreground"]["pid"]
+
+        def disconnect(window):
+            choose(window)
+            session.find(button, window, role="Button", enabled=True)
+            settings = session.ipc("get_settings")["settings"]
+            check(settings["rex"] == rex, "Meridian changed while the picker was open.")
+            session.ipc("set_settings", settings=dict(settings, rex=dict(rex, hosts=[])))
+            wait_for("Meridian to leave the inventory", lambda: all(h["id"] != host for h in inventory()["hosts"]))
+            wait_for("the bridge client to leave Books", lambda: not any(
+                c.get("info", {}).get("kind") == "app" and c.get("connection_state") == "connected"
+                for c in remote("client.list", session_id=sid)["clients"]))
+            check(session.front(window)["pid"] == owner["pid"], "The original picker closed on disconnect.")
+
+        for action, titlebar, choose, button in (
+                ("pane.insert_file", "Insert File", select([note]), "Open"),
+                ("pane.insert_photo", "Insert Photo", select([photo]), "Open"),
+                ("pane.go_to_directory", "Go to Directory", row("Field notes  Folder"), "Insert cd"),
+                ("pane.insert_path", "Insert Path", row(NAME + "  File"), "Insert")):
+            try:
+                picker(action, titlebar, disconnect, button, refusal="That pane or its connection changed.")
+            finally:
+                settings = session.ipc("get_settings")["settings"]
+                if settings["rex"] == dict(rex, hosts=[]):
+                    session.ipc("set_settings", settings=dict(settings, rex=rex))
+            wait_for("the disconnected Meridian record", lambda: any(
+                h["id"] == host and h["remote"] and not h["connected"] for h in inventory()["hosts"]))
+            check(connect()["host"] == host, "Restoring Meridian selected another host.")
+            wait_for("Books to return", lambda: any(
+                r["id"] == sid and r["host"] == host and r["remote"] for r in inventory()["sessions"]))
+            original_block = block
+            block, verify_again = choose_host(host, sid, remote, project)
+            check(block == original_block and remote("com.superlogical.terminal.process", **pane)["foreground"]["pid"] == shell
+                  and not any(list(project.parent.rglob(p.name)) for p in (note, photo)),
+                  "A stale selection reached the server or replaced the shell.")
+            verify()
+            verify_again()
+            record("disconnect-" + action, "Rex refused the old selection. The same Books shell was empty after reconnect.")
+
+        # A browser uses the file provider's selected item and detached
+        # download, independently of the terminal preview cache.
+        selected = fresh(project / "Archive" / NAME, ISSUES[0])
+        layout = dict(block=dict(flavor="com.superlogical.fs.browser", options=dict(working_dir=str(selected.parent))))
+        browser = remote("session.new_window", session_id=sid, window_label="Archive", layout=layout, focus=True)
+        [bid] = browser["block_ids"]
+        session.find(lambda n: n.get("selected") and n.get("name") == "Archive", title, role="Tab")
+
+        def run(action):
+            reply = intent("RunRexActionIntent", action=action)
+            check(reply["result"] == "actions" and len(reply["results"]) == 1,
+                  f"Unexpected browser result for {action}. Received {reply!r}.")
+
+        run("client.find.open")
+        session.find("Find", title, role="TextInput", focused=True)
+        session.fill("Find", title, NAME)
+        session.find("1 of 1", title, role="Label")
+        session.find("Find", title, role="TextInput", focused=True, value=NAME)
+        session.kit("key", 1)  # Escape closes this Find field.
+        wait_for("Find to close", lambda: not session.locate("Find", title, role="TextInput"))
+        # Select First Item is a browser binding. The server excludes it
+        # from the palette and the Run Action intent.
+        session.find(lambda n: (n.get("name") or "").endswith("/Archive"), title, role="Terminal", focused=True)
+        session.kit("key", 102)  # Home
+        [item] = wait_for("the browser selection", lambda: remote(
+            "com.superlogical.fs.selected", session_id=sid, block_id=bid, args={}).get("items"))
+        check(item["path"] == str(selected) and item["kind"] == "file" and not SEEN.exists(),
+              "The remote browser selected another item.")
+        run("client.quick_look")
+        previewed = receipt(0)
+        check(previewed not in (copy, again, changed) and not os.path.samestat(previewed.stat(), selected.stat())
+              and selected.read_bytes() == ISSUES[0], "The browser reused a terminal preview or changed the source.")
+        wait_for("the preview stage to clear", lambda: set(previewed.parent.iterdir()) == {previewed})
+        record("browser-preview", "The private viewer received the selected remote file in a separate cache folder.")
+    check(json.loads(prefs.read_bytes())["choices"]["values"] == before, "The exercise changed preferences.")
+    print("Checked remote file and photo uploads, Quick Look, pending input and host-specific recents.", flush=True)
+
+
+if __name__ == "__main__":
+    viewer()

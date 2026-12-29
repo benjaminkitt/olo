@@ -76,7 +76,13 @@ pub fn cell_colors(fg: Rgb, bg: Rgb, faint: bool, inverse: bool) -> (Rgb, Rgb) {
 
 /// WCAG contrast ratio helper (fast table-backed luminance).
 pub fn legible(fg: Rgb, bg: Rgb, min_contrast: f32) -> Rgb {
-    if min_contrast <= 1.01 || fg == bg {
+    if fg == bg { fg } else { visible_ink(fg, bg, min_contrast) }
+}
+
+// A visible glyph can land on its exact background during palette
+// matching. Keep it visible even when the matched color is identical.
+pub(crate) fn visible_ink(fg: Rgb, bg: Rgb, min_contrast: f32) -> Rgb {
+    if min_contrast <= 1.01 {
         return fg;
     }
     let lb = luminance(bg);

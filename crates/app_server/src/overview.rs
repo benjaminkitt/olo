@@ -1110,7 +1110,18 @@ impl<B: Backend + 'static> AnvilState<B> {
         if self.overview.as_ref().is_some_and(|o| o.interrupted && !o.leaving()) {
             self.close_overview(None);
         }
-        if self.overview.as_ref().is_some_and(|o| o.done(Instant::now())) {
+        let Some(o) = self.overview.as_mut() else { return };
+        let now = Instant::now();
+        let reduced = self.settings.appearance.reduce_motion();
+        if reduced {
+            // A swipe still controls the preview until lift. Finish any
+            // automatic movement so turning motion back on cannot replay it.
+            if now.saturating_duration_since(o.opened) < OPEN {
+                o.opened = now.checked_sub(OPEN).unwrap_or(now);
+            }
+            o.moved_at = None;
+        }
+        if (reduced && o.leaving()) || o.done(now) {
             self.overview = None;
             self.sight_changed = true;
             self.warp_pointer(self.pointer.current_location());
@@ -1654,6 +1665,33 @@ mod tests {
             assert_eq!(rig.state.overview_info().windows.len(), 1);
             rig.state.twitch_done();
             assert!(rig.state.overview.as_ref().is_some_and(|o| !o.leaving()), "letting go of ⌘ put the app Overview away");
+        });
+    }
+
+    #[test]
+    fn reduce_motion_finishes_overview_but_keeps_the_fingers_in_control() {
+        crate::test_panels::isolated("overview::tests::reduce_motion_finishes_overview_but_keeps_the_fingers_in_control", || {
+            let mut rig = crate::test_panels::Rig::start();
+            let s = &mut rig.state;
+            s.open_overview();
+            s.settings.appearance.reduce_motion = Some(true);
+            s.overview_tick();
+            let o = s.overview.as_ref().unwrap();
+            assert_eq!(o.progress(Instant::now()), 1.);
+            assert!(!s.keeps_awake());
+            s.overview_resized();
+            s.overview_tick();
+            assert!(!s.keeps_awake());
+            assert!(s.hold_overview(0.4, None));
+            s.overview_tick();
+            assert_eq!(s.overview.as_ref().unwrap().progress(Instant::now()), 0.4);
+            s.let_go_overview(true);
+            s.overview_tick();
+            assert_eq!(s.overview.as_ref().unwrap().progress(Instant::now()), 1.);
+            assert!(!s.keeps_awake());
+            s.close_overview(None);
+            s.overview_tick();
+            assert!(s.overview.is_none());
         });
     }
 

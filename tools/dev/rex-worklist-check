@@ -1,0 +1,424 @@
+#!/usr/bin/python3
+"""Check a Rex progress pane on a private desktop and server under Bubblewrap.
+
+Provide new, private paths under /var/tmp. No desktop or server is discovered.
+A fixed control runs on the left. The right pane runs tools/dev/worklist show.
+"""
+
+import argparse
+import base64
+import contextlib
+import json
+import os
+from pathlib import Path
+import runpy
+import struct
+import sys
+import tempfile
+import time
+import zlib
+
+
+WORK = Path("/work")
+DESK = WORK / "desk"
+GUEST = Path("/src/tools/dev/rex-worklist-check")
+OUT = Path("/out")
+LIST = WORK / "tasks.txt"
+IMAGE = WORK / "bands.png"
+SERVER = "unix:///work/rex.sock"
+COLORS = [(244, 23, 206), (15, 48, 241), (247, 64, 14), (244, 23, 206)]
+
+
+def check(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def private(path, *, program=False):
+    if (not path.is_absolute() or not path.is_relative_to("/var/tmp") or path.resolve(strict=True) != path
+            or path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o022
+            or not (path.is_file() and os.access(path, os.X_OK) if program else path.is_dir())):
+        raise ValueError(f"Expected a private {'executable' if program else 'directory'} under /var/tmp at {path}.")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--desktop-dir", type=Path, required=True)
+    p.add_argument("--server-bin", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True, help="new folder under a private directory")
+    p.add_argument("--app", choices=["native", "otalk"], default="native")
+    p.add_argument("--scale", type=float, choices=(1, 1.25, 1.5, 1.75, 2), default=1.5)
+    p.add_argument("--theme", choices=["light", "dark", "night"], default="dark")
+    p.add_argument("--control", choices=["png", "rgb"], default="png")
+    p.add_argument("--widths", help="comma-separated right pane widths in columns")
+    p.add_argument("--tall", action="store_true", help="put a taller PNG above fourteen more items")
+    p.add_argument("--packed", action="store_true", help="compress the PNG into one chunk")
+    p.add_argument("--pictures", action="store_true", help="save all pane crops, including successful ones")
+    opt = p.parse_args()
+    if os.getuid() == 0:
+        p.error("Run as a normal user.")
+    try:
+        private(opt.server_bin, program=True)
+        private(opt.desktop_dir)
+        for name in ("otalk", "olo-rex", "olo-app-server", "olo-bus", "olo-fakesound", "olo-deskbar"):
+            private(opt.desktop_dir / name, program=True)
+        private(opt.out.parent)
+        if opt.out.resolve() != opt.out or os.path.lexists(opt.out):
+            raise ValueError("Supply a new output directory.")
+        widths = [22, 41, 53, 58, 64, 76, 47, 22] if opt.tall else [44, 43, 45, 21, 19, 36]
+        if opt.widths:
+            widths = [int(n) for n in opt.widths.split(",")]
+        if not (2 <= len(set(widths)) <= len(widths) <= 24 and all(14 <= n <= 160 for n in widths)):
+            raise ValueError("Provide 2 to 24 widths from 14 to 160 columns, with at least two distinct widths.")
+    except (OSError, ValueError) as e:
+        p.error(str(e))
+    os.umask(0o077)
+    opt.out.mkdir(mode=0o700)
+    os.environ.update(CARGO_TARGET_DIR=str(opt.desktop_dir.parent), TSESSION_PROFILE=opt.desktop_dir.name)
+    core = runpy.run_path(str(Path(__file__).with_name("otalk-rex")))
+    config = dict(app=opt.app, control=opt.control, widths=widths, shape=[112, 96] if opt.tall else [144, 52],
+                  lines=14 if opt.tall else 0, packed=opt.packed, pictures=opt.pictures)
+    args = argparse.Namespace(client=True, client_case=["worklist"], desktop_dir=opt.desktop_dir,
+                              server_bin=opt.server_bin, theme=opt.theme, scale=opt.scale, migration_agent=None,
+                              previous_desktop_dir=None, unlisted_user=False, startup_only=False, compact=False,
+                              identity_only=False, fixture_only=False, pictures=False, fractional=False)
+    print("Recording in", opt.out, flush=True)
+    with tempfile.TemporaryDirectory(prefix="rex-worklist-", dir="/var/tmp") as folder:
+        core["sandbox"](Path(folder), opt.out, args, worklist=config)
+
+
+def settings():
+    check(os.getuid() != 0 and Path.cwd() == WORK and Path(__file__).resolve() == GUEST
+          and (WORK / "rex.sock").is_socket() and DESK.resolve(strict=True) == DESK
+          and DESK.stat().st_uid == os.getuid(), "This probe requires the private test desktop.")
+    return json.loads(Path("/src/worklist.json").read_bytes())
+
+
+def pattern(config):
+    # Four solid tiles. The two magenta corners mark the expected bounds.
+    w, h = config["shape"]
+    rows = [b"".join(bytes(COLORS[(y >= h // 2) * 2 + (x >= w // 2)]) for x in range(w)) for y in range(h)]
+    def chunk(what, data):
+        return struct.pack(">I", len(data)) + what + data + struct.pack(">I", zlib.crc32(what + data))
+    header = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    data = zlib.compress(b"".join(b"\0" + row for row in rows), 9 if config["packed"] else 0)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", data) + chunk(b"IEND", b"")
+    return png
+
+
+def control():
+    """Display exactly twelve columns by three rows, independent of the list."""
+    import tty
+    cfg = settings()
+    check(os.isatty(0) and os.isatty(1), "The control needs its own terminal.")
+    tty.setraw(0)
+    if cfg["control"] == "rgb":
+        data = base64.b64encode(b"".join(map(bytes, COLORS)))
+        encoding = "f=24,s=2,v=2"
+    else:
+        data = base64.b64encode(IMAGE.read_bytes())
+        encoding = "f=100"
+    n = 0
+    while command := os.read(0, 1):
+        if command != b"i":
+            continue
+        n += 1
+        packet = bytearray(b"\x1b[?25l\x1b_Ga=d,d=A,q=2\x1b\\\x1b[H\x1b[2J\x1b[3J\x1b[3;1H")
+        for i in range(0, len(data), 4096):
+            head = f"a=T,q=2,{encoding},c=12,r=3,C=1,i=7," if not i else ""
+            packet.extend(f"\x1b_G{head}m={int(i+4096 < len(data))};".encode() + data[i:i+4096] + b"\x1b\\")
+        packet.extend(f"\x1b[7;1Hprobe{n:03d}".encode())
+        sys.stdout.buffer.write(packet)
+        sys.stdout.buffer.flush()
+
+
+def task_lines(cfg, n):
+    return ["[x] Draft", "[>] Check", "[ ] 01234567890123456789012345", "@img /work/bands.png Example",
+            *["[ ] Remaining"] * cfg["lines"], f"proof{n:03d}"]
+
+
+def put_list(cfg, n):
+    temp = LIST.with_suffix(".next")
+    temp.write_text("\n".join(task_lines(cfg, n)) + "\n")
+    temp.replace(LIST)
+
+
+def expected(cfg, grid):
+    cols, rows, cw, ch = grid
+    lines = [f"The work  1 of {3 + cfg['lines']} done", "✓ Draft", "▸ Check", "○ 01234567890123456789012345",
+             "", "Example", *["○ Remaining"] * cfg["lines"], "proof000"]
+    free = rows - 1 - sum(max(1, (len(line) + cols - 1) // cols) for line in lines)
+    check(cols >= 14 and free > 0, "Too little space for the work list. Try a wider pane.")
+    w, h = cfg["shape"]
+    span = min(cols - 2, free * ch * w // (cw * h))
+    check(span > 0, "No full column fits the image.")
+    return span * cw, round(span * cw * h / w)
+
+
+def measure(image, goal):
+    from PIL import ImageChops
+    # Find both magenta corners, then verify the color of each quadrant.
+    r, g, b = image.split()
+    mask = ImageChops.subtract(ImageChops.darker(r, b), g).point(lambda v: 255 if v > 68 else 0)
+    bounds = mask.getbbox()
+    if not bounds:
+        return dict(ok=False, expected=goal, bounds=None)
+    x, y, right, bottom = bounds
+    width, height = right-x, bottom-y
+    colors = [image.getpixel((x+i*width//4, y+j*height//4)) for j in (1, 3) for i in (1, 3)]
+    close = all(max(abs(a-b) for a, b in zip(actual, wanted)) < 80 for actual, wanted in zip(colors, COLORS))
+    ok = (close and y > 0 and right < image.width and bottom < image.height
+          and abs(width-goal[0]) <= 1 and abs(height-goal[1]) <= 1)
+    return dict(ok=ok, bounds=bounds, expected=goal, colors=colors)
+
+
+def exercise():
+    import socket
+    from PIL import Image
+    check(Path.cwd() == WORK and Path(__file__).resolve() == GUEST and os.getuid() != 0
+          and os.environ.get("REX_SERVER_SOCKET") == SERVER and os.environ.get("HOME") == "/work/home"
+          and not (WORK / "rex.sock").exists() and {n for _, n in socket.if_nameindex()} == {"lo"},
+          "Rex must run in a fresh isolated network and home.")
+    args = argparse.Namespace(**json.loads(os.environ.pop("OT_REX_OPTIONS")))
+    core = runpy.run_path(str(GUEST.with_name("otalk-rex")))
+    rpc, wait_for = core["rpc"], core["wait_for"]
+    DESK.mkdir(mode=0o700)
+    session = core["Desktop"](DESK, args)
+    session.env["REX_SERVER_SOCKET"] = SERVER
+
+    with core["server"]():
+        cfg = settings()
+        alt = cfg["app"] == "otalk"
+        binary = Path("/target/debug") / ("otalk" if alt else "olo-rex")
+        image = pattern(cfg)
+        IMAGE.write_bytes(image)
+        put_list(cfg, 0)
+        report = dict(options=cfg, scale=args.scale, theme=args.theme, png_bytes=len(image),
+                      chunks=(len(base64.b64encode(image))+4095)//4096, events=[])
+        check((report["chunks"] == 1) == cfg["packed"], "Unexpected PNG chunk count.")
+        failures = []
+
+        def save():
+            core["save_report"]("worklist", report)
+
+        def block(driver, *argv):
+            options = dict(command=["/usr/bin/python3", "-I", str(driver), *argv], cwd=str(WORK),
+                           shell="none", exit={"on_completion": False})
+            return dict(block=dict(flavor="com.superlogical.terminal.shell", options=options))
+
+        def tree():
+            for win in session.screen():
+                if not (win.get("focused") and win.get("content") and win.get("surface") and not win.get("settling")):
+                    continue
+                if not Path(f"/proc/{win['pid']}/exe").samefile(binary):
+                    continue
+                session.pid = win["pid"]
+                item = next((t for t in session.menu(tree=True) if t["surface"] == win["surface"]), None)
+                if not item or any(abs(item[k]-win["content"][k]) > 1 for k in ("width", "height")):
+                    continue
+                nodes = [n for n in item["nodes"] if not n.get("offscreen")]
+                panes = sorted([n for n in nodes if n["role"] == "Terminal"], key=lambda n: n["x"])
+                grip = [n for n in nodes if n["role"] == "Splitter" and n.get("name") == "Pane Width"]
+                if len(panes) == 2 and len(grip) == 1 and panes[0]["x"] + panes[0]["width"] <= panes[1]["x"] + 1:
+                    return win, panes, grip[0]
+
+        def terminal(i, method, **options):
+            return rpc("com.superlogical.terminal." + method, session_id=sid, block_id=panes[i], args=options)
+
+        def state():
+            win, boxes, splitter = wait_for("the private split", tree, 12)
+            check(win["id"] == owner["id"] and win["pid"] == owner["pid"] and win["surface"] == owner["surface"],
+                  "The private workspace was replaced.")
+            grids = [terminal(i, "size") for i in range(2)]
+            if not all(s.get("cell_width_px", 0) and s.get("cell_height_px", 0) and s["rows"] >= 6 for s in grids):
+                return None
+            return (win, boxes, splitter, [[s[k] for k in ("columns", "rows", "cell_width_px", "cell_height_px")] for s in grids])
+
+        def settled():
+            last = None
+            def read():
+                nonlocal last
+                sample = state()
+                if not sample:
+                    return
+                key = (sample[3], [b["width"] for b in sample[1]])
+                if key == last:
+                    return sample
+                last = key
+                time.sleep(.08)
+            return wait_for("steady grid dimensions", read, 6)
+
+        def guard():
+            check(rpc("server.status")["instance_id"] == server, "The server was replaced.")
+            active = [c for c in rpc("client.list", session_id=sid)["clients"]
+                      if c.get("info", {}).get("kind") == "app" and c.get("connection_state") == "connected"]
+            check(len(active) == 1 and active[0]["principal"]["pid"] == owner["pid"], "Expected one private Rex window.")
+            session_view = core["view"](sid)
+            check(session_view["active_window_id"] == tab["window_id"], "A different tab was selected.")
+            for i, script in enumerate((GUEST, GUEST.with_name("worklist"))):
+                proc = terminal(i, "process")["child"]
+                pid = proc["pid"]
+                root = Path("/proc") / str(pid)
+                check(proc["user_id"] == os.getuid() and (root / "exe").samefile("/usr/bin/python3")
+                      and os.fsencode(script) in (root / "cmdline").read_bytes().split(b"\0"),
+                      "The terminal no longer contains the expected test program.")
+
+        def observed(i, mark):
+            def seen():
+                sample = terminal(i, "format", format="text", trim=True, unwrap=True,
+                                  area={"to":"cursor"})["content"]
+                if mark in sample:
+                    return True
+            return wait_for("the private program to finish drawing", seen, 6)
+
+        def move(wanted):
+            win, boxes, grip, grids = settled()
+            old, _, cw, _ = grids[1]
+            if old == wanted:
+                return win, boxes, grip, grids
+            origin, scale = win["content"], args.scale
+            x = origin["x"] + grip["x"] + grip["width"]/2 - 2
+            y = origin["y"] + grip["y"] + grip["height"]/2
+            dx = max(-boxes[0]["width"] + 8, min(boxes[1]["width"] - 8, (old-wanted)*cw/scale))
+            def send(event):
+                session.ipc("synthetic", events=[event])
+            send(dict(type="move", x=x, y=y))
+            send(dict(type="button", button=0x110, pressed=True))
+            try:
+                send(dict(type="move", x=x+dx, y=y))
+                time.sleep(.08)
+            finally:
+                send(dict(type="button", button=0x110, pressed=False))
+            time.sleep(.18)
+            return settled()
+
+        def capture(layout):
+            win, boxes, _, grids = layout
+            cw, ch = grids[0][2:]
+            goals = [(12*cw, 3*ch), expected(cfg, grids[1])]
+            check(grids[0][0] >= 12 and grids[0][1] >= 7, "The left control pane is too small.")
+            raw = DESK / "frame.rgba"
+            session.ipc("screenshot", window=win["id"], border=False, path=str(raw), format="rgba")
+            try:
+                with raw.open("rb") as stream:
+                    w, h = struct.unpack("<II", stream.read(8))
+                    check(32 <= w <= 8192 and 32 <= h <= 8192, "Unexpected desktop image size.")
+                    frame = Image.frombytes("RGBA", (w, h), stream.read(4*w*h))
+            finally:
+                raw.unlink(missing_ok=True)
+            results, pictures = [], []
+            for i, pane in enumerate(boxes):
+                x, y = pane["x"], pane["y"]
+                bounds = tuple(round(u*args.scale) for u in (x, y, x+pane["width"], y+pane["height"]))
+                check(-1 <= bounds[0] < bounds[2] <= w+1 and -1 <= bounds[1] < bounds[3] <= h+1, "Pane outside the private window.")
+                crop = frame.crop(bounds).convert("RGB")
+                results.append(measure(crop, goals[i]))
+                pictures.append(crop)
+            return results, pictures
+
+        def sample(layout, label):
+            # The renderer prepares a new texture on a worker. Observe the
+            # ordinary presentation without requesting an extra paint.
+            time.sleep(.25)
+            deadline = time.monotonic() + 1
+            while True:
+                pair, pictures = capture(layout)
+                if all(v["ok"] for v in pair) or time.monotonic() >= deadline:
+                    break
+                time.sleep(.08)
+            for name, result, picture in zip(("control", "worklist"), pair, pictures, strict=True):
+                if cfg["pictures"] or not result["ok"]:
+                    picture.save(OUT / f"{label}-{name}.png")
+                if not result["ok"]:
+                    failures.append(f"{label}-{name}")
+            report["events"].append(dict(stage=label, grids=layout[3], control=pair[0], worklist=pair[1]))
+            save()
+            return pair[1]["bounds"]
+
+        def compare(layout, stage, n):
+            before = sample(layout, f"{n:02d}-{stage}")
+            guard()
+            check(terminal(0, "write", data="i")["bytes_written"] == 1, "The private control missed a key.")
+            put_list(cfg, n)
+            observed(0, f"probe{n+1:03d}")
+            observed(1, f"proof{n:03d}")
+            current = settled()
+            check(layout[3] == current[3], "The grid changed while replacing the list.")
+            after = sample(current, f"{n:02d}-replace")
+            if before != after:
+                failures.append(f"{n:02d}-stale")
+            print(f"{stage} at {layout[3][1][0]} columns. Before and after saving {before} {after}", flush=True)
+
+        try:
+            if alt:
+                session.cli("demo", "rex", "--no-open")
+            session.kit("start", "2560x1600", "--owner", os.getpid(), "--scale", args.scale, opt_in=alt)
+            session.appearance(args.theme)
+            env = session.desktop()
+            check(env["OLO_TEST_DESKTOP"] == session.name and env.get("OLO_TEST_DESKTOP_ID")
+                  and Path(env["XDG_RUNTIME_DIR"]).resolve(strict=True) == DESK / "run"
+                  and Path(env["OLO_REX_MANAGE_SOCK"]).parent.resolve() == DESK / "desks" / session.name
+                  and session.private_socket().is_socket(), "Expected only the private test display.")
+            session.env["OLO_REX_MANAGE_SOCK"] = env["OLO_REX_MANAGE_SOCK"]
+            server = rpc("server.status")["instance_id"]
+            layout = dict(split=dict(direction="horizontal", ratio=.5,
+                          before=block(GUEST, "control"), after=block(GUEST.with_name("worklist"), "show", str(LIST))))
+            created = rpc("session.create", label="Progress", initial_windows=[dict(layout=layout)])
+            sid = created["session_id"]
+            [tab] = created["initial_windows"]
+            panes = tab["block_ids"]
+            check(len(panes) == 2 and len(set(panes)) == 2, "Expected a fresh worklist split.")
+            version = rpc("server.version")
+            report["version"] = version.get("rex_version", version.get("version"))
+            save()
+            if alt:
+                session.launch("open", "rex")
+                session.front("Olo Rex Client (otalk)")
+                request = dict(intent="OpenRexSessionIntent", session=dict(id=sid, host="local"))
+                def opening():
+                    try:
+                        session.run(session.program, "--profile", session.profile, "rex", "perform",
+                                    env=dict(session.env, OLO_SOCKET=str(session.private_socket())), data=json.dumps(request))
+                        return True
+                    except (ValueError, OSError, RuntimeError):
+                        return False
+                wait_for("the private OTalk session", opening, 12)
+            else:
+                session.kit("run", "REX_SERVER_SOCKET="+SERVER, "OLO_REX_MANAGE_SOCK="+env["OLO_REX_MANAGE_SOCK"],
+                            binary, "--session", "local", sid)
+            owner, _, _ = wait_for("the two private terminal panes", tree, 20)
+            layout = settled()
+            guard()
+            observed(1, "proof000")
+            check(terminal(0, "write", data="i")["bytes_written"] == 1, "The control missed its first key.")
+            observed(0, "probe001")
+            compare(layout, "initial", 1)
+            sizes = set()
+            for n, target in enumerate(cfg["widths"], 2):
+                guard()
+                layout = move(target)
+                actual = layout[3][1][0]
+                check(abs(actual-target) <= 1, f"Asked for {target} columns and got {actual}. Try another width.")
+                sizes.add(actual)
+                compare(layout, "resize", n)
+            guard()
+            check(len(sizes) >= 2, "The divider did not reach two different widths.")
+            report["failures"] = failures
+            save()
+            check(not failures, f"Unexpected terminal pictures in {len(failures)} cases. See worklist.json.")
+            print(f"Verified the work list and {cfg['control']} control across {len(sizes)} widths.", flush=True)
+        except Exception:
+            with contextlib.suppress(Exception):
+                core["save_report"]("private-windows", [{k:w.get(k) for k in ("app_id","focused","settling","content")} for w in session.screen()])
+                session.kit("shot", OUT / "private-failure.png")
+            raise
+        finally:
+            with contextlib.suppress(Exception):
+                session.kit("stop")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["control"]:
+        control()
+    else:
+        main()

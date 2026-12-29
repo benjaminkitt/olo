@@ -82,7 +82,19 @@ pub(super) fn save(file: &Path, bytes: &[u8]) -> io::Result<()> {
     sync_parent(file)
 }
 
-fn acquire(file: &Path, confirmed: bool) -> Checked<File> {
+/// A fork inherits the descriptor until exec. Release the lock explicitly
+/// when both the vault and any pending sync receipt have finished with it.
+pub(super) struct Lock(File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        if let Err(e) = self.0.unlock() {
+            tracing::warn!("passwords: could not release the vault lock: {e}");
+        }
+    }
+}
+
+fn acquire(file: &Path, confirmed: bool) -> Checked<std::sync::Arc<Lock>> {
     fs::create_dir_all(parent(file)?)?;
     let lock = OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(file.with_extension("lock"))?;
     match lock.try_lock() {
@@ -90,6 +102,7 @@ fn acquire(file: &Path, confirmed: bool) -> Checked<File> {
         Err(fs::TryLockError::WouldBlock) => return Err(Problem::AlreadyOpen),
         Err(fs::TryLockError::Error(e)) => return Err(e.into()),
     }
+    let lock = std::sync::Arc::new(Lock(lock));
     guard_old_saves(file, confirmed)?;
     Ok(lock)
 }
@@ -577,7 +590,7 @@ impl Vault {
             }
         }
         data.attribute_vaults();
-        let mut vault = Self::over(Some(Store { header, _lock: lock }), key, file, std::mem::take(&mut *data));
+        let mut vault = Self::over(Some(Store { header, lock }), key, file, std::mem::take(&mut *data));
         vault.record_send();
         Ok(vault)
     }

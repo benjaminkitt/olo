@@ -167,6 +167,12 @@ impl ArmadaConn {
 }
 
 impl NavigationLine {
+    /// A host refresh includes external probes. Give the batch its own stream
+    /// so an unrelated project list can still use the open navigation line.
+    pub(crate) fn refresh_until(&self, requests: impl IntoIterator<Item = Request>, deadline: Instant) -> Result<Vec<RpcReply>, String> {
+        Line::new(&self.lists.conn).batch_until(requests, deadline)
+    }
+
     pub(crate) fn lost(&self, lost: impl Fn(&str) + Clone + Send + 'static) {
         self.lists.lost(lost.clone());
         self.terminal.lost(lost);

@@ -137,6 +137,26 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_glyph_wraps_without_inserting_a_space_into_the_search_text() {
+        for (text, start, width) in [("abcde界語x", "abcde界", 5), ("abcdefg 語x", "abcdefg ", 7)] {
+            let mut t = GhosttyTerminal::new(8, 3).unwrap();
+            t.vt_write(text.as_bytes());
+            let mut row = String::new();
+            let mut columns = Vec::new();
+            assert!(t.append_viewport_row(0, &mut row, &mut columns));
+            assert_eq!(row, start);
+            assert_eq!(t.shift_viewport_column(0, 7, 0), width);
+            assert_eq!(t.shift_viewport_column(0, 0, isize::MAX), width);
+            assert_eq!(t.shift_viewport_column(1, 1, 1), 2);
+            assert_eq!(t.shift_viewport_column(1, 2, isize::MIN), 0);
+            assert_eq!(t.append_screen_row(1, &mut row, &mut columns), Some(false));
+            assert_eq!(row.trim_end(), text);
+            assert!(columns.contains(&(start.len(), 1, 0)));
+            assert!(columns.contains(&(text.len() - 1, 1, 2)));
+        }
+    }
+
+    #[test]
     fn a_row_is_read_cell_by_cell_with_its_wrap() {
         let mut t = GhosttyTerminal::new(10, 4).unwrap();
         t.vt_write("abcdefghijKL\r\n日x".as_bytes());

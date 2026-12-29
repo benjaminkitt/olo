@@ -1,0 +1,289 @@
+"""Click the desktop alert between a verified tab move and its reply to Rex."""
+
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+import fcntl
+import json
+import os
+from pathlib import Path
+import runpy
+import socket
+import tempfile
+
+
+def exercise(session, title, studio, intent, *, check, wait_for, save_report, view, rpc):
+    scripts = Path(__file__)
+    bridge = runpy.run_path(str(scripts.with_name("otalk-rex-setup-peers")))
+    alerts = runpy.run_path(str(scripts.with_name("otalk-rex-notifications")))
+    meter = runpy.run_path(str(scripts.with_name("otalk-rex-notification-sound")))["make_meter"](session)
+    initial = session.front(title)
+    desk = session.desktop()
+    root = Path("/work/desk")
+    bus = root / "desks" / session.name / "bus"
+    service = alerts["SERVICE"]
+    relay = bridge["RELAY"]
+    program = Path("/target/debug/otalk")
+    check(session.args.client_case == ["notification-move"] and os.getuid() != 0 and Path.cwd() == Path("/work")
+          and root.resolve(strict=True) == root == session.scratch
+          and session.profile.resolve(strict=True) == session.profile == root / "profile"
+          and session.private_socket().is_socket() and desk.get("OLO_TEST_DESKTOP") == session.name
+          and desk.get("OLO_TEST_DESKTOP_ID") and not desk.get("OLO_REAL_SESSION")
+          and Path(desk["XDG_RUNTIME_DIR"]).resolve(strict=True) == root / "run"
+          and desk["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=" + str(bus) and bus.is_socket()
+          and os.environ.get("REX_SERVER_SOCKET") == session.env["REX_SERVER_SOCKET"] == "unix:///work/rex.sock"
+          and bridge["SERVER"].resolve(strict=True) == bridge["SERVER"] == Path("/work/rex.sock")
+          and bridge["SERVER"].is_socket() and {n for _, n in socket.if_nameindex()} == {"lo"}
+          and relay.resolve() == relay == root / "guide.sock" and not os.path.lexists(relay)
+          and desk["OLO_REX_MANAGE_SOCK"] == session.env["OLO_REX_MANAGE_SOCK"]
+          and program == session.client_binary and Path(f"/proc/{initial['pid']}/exe").samefile(program)
+          and initial["app_id"].startswith("olo.otalk.") and [s["session_id"] for s in rpc("session.list")["sessions"]] == [studio],
+          "Use the isolated Studio desktop with its own server and relay.")
+    [original] = view(studio)["windows"]
+    server = rpc("server.status")["instance_id"]
+    settings = session.ipc("get_settings")["settings"]["rex"]
+    prefs = session.profile / "rex/terminal/preferences.json"
+    before = prefs.read_bytes()
+    choices = json.loads(before)["choices"]["values"]
+    check(choices[alerts["TERMINAL"]] and choices[alerts["ACTIVITY"] + "system_notifications"]
+          and not choices[alerts["ACTIVITY"] + "sounds"], "Use the fresh notification settings.")
+
+    def note(*args):
+        answer = session.run(service, "--bus", desk["DBUS_SESSION_BUS_ADDRESS"], *args,
+                             env={**session.env, **{k: v for k, v in desk.items() if isinstance(v, str)}})
+        return json.loads(answer) if "--json" in args else answer
+
+    def fresh():
+        try:
+            return note("--list", "--json")
+        except RuntimeError:
+            return None
+
+    def live():
+        return [n for n in note("--list", "--json")["notifications"] if n["app"] == title and n["live"] and n["unread"]]
+
+    def action(name, **args):
+        command = dict(id=name, args=args) if args else name
+        reply = intent("RunRexActionIntent", action=command)
+        check(reply.get("result") == "actions" and len(reply["results"]) == 1, f"Expected a reply to {name}.")
+        return reply["results"][0]
+
+    def current(sid, tab):
+        rows = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+        return len(rows) == 1 and (rows[0]["id"], rows[0]["window_id"]) == (sid, tab)
+
+    def released():
+        if any(w["pid"] == initial["pid"] for w in session.screen()):
+            return False
+        with lock.open("rb") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+            return True
+
+    lock = session.profile / ".run/terminal-automation"
+    check(lock.resolve(strict=True) == lock and lock.is_file(), "The private workspace lock is missing.")
+    session.ipc("close", id=initial["id"])
+    wait_for("the original workspace to release its private profile", released, 15)
+    results = {}
+
+    def record(stage, **data):
+        results[stage] = data
+        save_report("notification-move", results)
+        print("Checked notification move", stage, flush=True)
+
+    def launch_block(name):
+        pipe = scratch / name
+        os.mkfifo(pipe, 0o600)
+        writer = stack.enter_context(os.fdopen(os.open(pipe, os.O_RDWR), "wb", buffering=0))
+        options = dict(command=["/usr/bin/python3", "-IB", "-c", alerts["REPORTER"], str(pipe)],
+                       cwd=str(scratch), shell="none", exit={"on_completion": False})
+        return writer, dict(block=dict(flavor="com.superlogical.terminal.shell", options=options))
+
+    def post(writer, sid, pane, name, event):
+        writer.write(f"{name} {event}\n".encode())
+        wait_for(name + " on the server", lambda: name in rpc("com.superlogical.terminal.format", session_id=sid, block_id=pane,
+                 args=dict(format="text", trim=True, unwrap=True, area={"to": "cursor"}))["content"].splitlines())
+        def latest():
+            rows = [n for n in live() if n["text"] == name]
+            check(len(rows) <= 1, "The client duplicated a report.")
+            return rows[0] if rows else None
+        row = wait_for(name + " on the desktop", latest, 10)
+        check(row["desktop_entry"] == main["app_id"] and row["shown"] and not row.get("show") and not row.get("runs")
+              and any(a[0] == "default" for a in row["actions"]), "Expected a live private alert.")
+        return row["id"]
+
+    def build(sid):
+        records = rpc("com.superlogical.terminal.program_status", session_id=sid, block_id=pane)["records"]
+        [status] = [r for r in records if r["id"] == "build"]
+        check(status["state"] == "error" and status["msg"] == "During" and status.get("updated_at"),
+              "The private terminal did not keep this report.")
+        return status
+
+    def windows():
+        return [w for w in session.screen() if w["pid"] == main["pid"] and w.get("surface") and not w.get("settling")]
+
+    def focused(window):
+        return any(w["id"] == window["id"] and w["surface"] == window["surface"] and w["focused"] for w in windows())
+
+    def present(window):
+        return focused(window) and any(t.get("surface") == window["surface"] and any(
+            n["role"] == "Terminal" and n.get("focused") and not n.get("offscreen") for n in t["nodes"])
+            for t in session.menu(tree=True))
+
+    def minimize():
+        for w in sorted(windows(), key=lambda w: w["focused"]):
+            if not w["minimized"]:
+                session.ipc("minimize", id=w["id"])
+        wait_for("both workspace windows to minimize", lambda: len(windows()) == 2 and all(
+            w["minimized"] and not w["focused"] for w in windows()))
+
+    def shell(sid):
+        child = rpc("com.superlogical.terminal.process", session_id=sid, block_id=pane)["child"]
+        p = Path(f"/proc/{child['pid']}")
+        check((p / "exe").samefile("/usr/bin/python3"), "Unexpected foreground program.")
+        return child["pid"], int((p / "stat").read_text().rsplit(")", 1)[1].split()[19])
+
+    meter.start()
+    try:
+        pid = int(session.kit("run", *meter.env, service, "--bus", desk["DBUS_SESSION_BUS_ADDRESS"]).split()[-1])
+        check(Path(f"/proc/{pid}/exe").samefile(service), "Expected the private notification service.")
+        empty = wait_for("the private notification bus", fresh, 10)
+        check(not empty["quiet"] and not empty["notifications"], "Expected a new notification history.")
+        with ExitStack() as stack:
+            scratch = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="alert-", dir="/work")))
+            move, first = launch_block("build")
+            other, second = launch_block("neighbor")
+            row = rpc("session.new_window", session_id=studio, window_label="Reporter", focus=False, layout=first)
+            tab, [pane] = row["window_id"], row["block_ids"]
+            created = rpc("session.create", label="Lookout", initial_windows=[dict(layout=second)])
+            lookout = created["session_id"]
+            [neighbor] = created["initial_windows"]
+            adjacent, [peer] = neighbor["window_id"], neighbor["block_ids"]
+            order = [s["session_id"] for s in rpc("session.list")["sessions"]]
+            check(len(order) == 2 and set(order) == {studio, lookout} and tab != adjacent and pane != peer,
+                  "Expected one source and one destination session.")
+            direction = "next" if order[0] == studio else "previous"
+            gate = stack.enter_context(bridge["relaying"]())
+            session.kit("run", "REX_SERVER_SOCKET=unix://" + str(relay), "OLO_REX_MANAGE_SOCK=" + desk["OLO_REX_MANAGE_SOCK"],
+                        program, "--profile", session.profile, "open", "rex", "--new-window")
+            main = session.front(title)
+            check(main["pid"] != initial["pid"] and Path(f"/proc/{main['pid']}/exe").samefile(program)
+                  and main["app_id"] == initial["app_id"], "The test client did not reopen.")
+
+            def connected():
+                try:
+                    return {s["id"] for s in intent("GetRexSessionsIntent")["sessions"]} == set(order)
+                except (OSError, RuntimeError, ValueError):
+                    return False
+
+            wait_for("both private sessions over the relay", connected, 15)
+            intent("OpenRexSessionIntent", session=dict(host="local", id=lookout))
+            wait_for("Lookout in the first workspace", lambda: current(lookout, adjacent) and present(main))
+            action("client.window.new")
+            source = wait_for("a second workspace", lambda: next((w for w in windows() if w["id"] != main["id"] and present(w)), None))
+            intent("OpenRexSessionIntent", session=dict(host="local", id=studio))
+            wait_for("Studio in the second workspace", lambda: current(studio, original["window_id"]) and present(source))
+            minimize()
+            process = shell(studio)
+            record("prepared", main=main["surface"], source=source["surface"], tab=tab, pane=pane)
+            meter.before("transfer")
+            during = post(move, studio, pane, "During", "7501;id=build:state=error:msg=During")
+            witness = post(other, lookout, peer, "Neighbor", "9;Neighbor")
+            check({n["id"] for n in live()} == {during, witness}, "Expected independent desktop alerts.")
+            original_report = build(studio)
+            rpc("session.focus_block", session_id=studio, block_id=pane)
+            wait_for("the background reporting tab", lambda: current(studio, tab))
+
+            def committed():
+                return all(w["window_id"] != tab for w in view(studio)["windows"])
+
+            # The relay holds the first incoming bytes after the source
+            # lost its tab. Only the private CLI observes the server directly.
+            gate.pause_when = committed
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                transfer = pool.submit(action, "client.tab.move_to_" + direction + "_session")
+                try:
+                    check(gate.held.wait(8) and not transfer.done(), "The transfer reply was not held.")
+                    dest = view(lookout)
+                    check(committed() and dest["active_window_id"] == tab and shell(lookout) == process,
+                          "The server did not move the original program.")
+                    record("held", source_lost_tab=True, destination_has_process=True, pending=True)
+                    check({n["id"] for n in live()} == {during, witness}, "One of the held alerts disappeared.")
+                    note("--invoke", str(during), "default")
+                    # Both clicks use one notifier. Seeing the second one
+                    # proves that the first callback ran before release.
+                    check(witness in {n["id"] for n in live()}, "The neighboring alert disappeared.")
+                    note("--invoke", str(witness), "default")
+                    wait_for("the neighboring terminal in Lookout", lambda: present(main) and not live(), 5)
+                    check(not transfer.done() and not focused(source), "The transfer completed before the second click.")
+                    record("clicks", first=during, second=witness, foreground=main["surface"])
+                    minimize()
+                finally:
+                    gate.pause_when = None
+                    gate.deliver.set()
+                moved = transfer.result(timeout=12)
+            check(moved["session_id"] == lookout and moved["window_id"] == tab, "The wrong tab moved.")
+            try:
+                wait_for("the held click to restore Lookout", lambda: present(main) and current(lookout, tab), 10)
+            finally:
+                state = view(lookout)
+                choices = [{k: w.get(k) for k in ("surface", "id", "focused", "minimized")} for w in windows()]
+                panels = [{k: t.get(k) for k in ("surface", "title")} | dict(
+                    terminals=[dict(focused=n.get("focused"), hidden=n.get("offscreen")) for n in t["nodes"]
+                               if n["role"] == "Terminal"]) for t in session.menu(tree=True)]
+                record("release", windows=choices, panels=panels, source_lost_tab=committed(),
+                       active=state["active_window_id"], client=intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"],
+                       live=[n["id"] for n in live()])
+            after = view(lookout)
+            check(after["active_window_id"] == tab and next(w for w in after["windows"] if w["window_id"] == tab)["focused_block_id"] == pane
+                  and committed() and shell(lookout) == process and not live()
+                  and not focused(source) and rpc("server.status")["instance_id"] == server,
+                  "The alert activated a stale pane or a different window.")
+            meter.after("transfer", None, 0)
+            rows = note("--list", "--json")["notifications"] + note("--cleared", "--json")["archived"]
+            reports = {name: sorted(n["id"] for n in rows if n["app"] == title and n["text"] == name)
+                       for name in ("During", "Neighbor")}
+            record("history", **reports)
+            restored = build(lookout)
+            record("status", same_record=restored == original_report,
+                   same_owner=restored.get("owner") == original_report.get("owner"),
+                   same_time=restored["updated_at"] == original_report["updated_at"],
+                   cards=[dict(id=n["id"], source=n["summary"].startswith("Studio"), destination=n["summary"].startswith("Lookout"),
+                               error=n.get("kind") == "error", shown=n.get("shown", False), reason=n.get("why"))
+                          for n in rows if n["app"] == title and n["text"] == "During"])
+            check(reports == {"During": [during], "Neighbor": [witness]} and not live(), "The move replayed a notification.")
+            record("activated", exact=True, window=main["surface"], same_program=True, no_duplicate=True)
+
+            # This is a new report from the same program, with the old text.
+            # Its server timestamp must distinguish it from the moved record.
+            check(restored == original_report, "The transfer changed the original report.")
+            minimize()
+            meter.before("repeat")
+            move.write(b"Again 7501;id=build:state=working:msg=Again\n")
+
+            def working():
+                data = rpc("com.superlogical.terminal.program_status", session_id=lookout, block_id=pane)
+                return any(r.get("id") == "build" and r.get("state") == "working" and r.get("msg") == "Again"
+                           for r in data.get("records") or ())
+
+            wait_for("the reporter to start again", working, 8)
+            repeated = post(move, lookout, pane, "During", "7501;id=build:state=error:msg=During")
+            fresh = build(lookout)
+            check(repeated not in (during, witness) and fresh["updated_at"] != restored["updated_at"]
+                  and dict(fresh, updated_at=restored["updated_at"]) == restored and shell(lookout) == process,
+                  "Expected a new timestamp and the same program, message and report ID.")
+            [item] = live()
+            check(item["id"] == repeated and item["summary"].startswith("Lookout") and item["kind"] == "error",
+                  "Expected a fresh alert on the destination.")
+            note("--invoke", str(repeated), "default")
+            wait_for("the new alert to reopen the moved pane", lambda: present(main) and current(lookout, tab) and not live(), 8)
+            meter.after("repeat", None, 0)
+            rows = note("--list", "--json")["notifications"] + note("--cleared", "--json")["archived"]
+            ids = sorted(n["id"] for n in rows if n["app"] == title and n["text"] == "During")
+            check(ids == sorted([during, repeated]), "Expected exactly the two reports issued by the fixture.")
+            record("repeat", same_program=True, timestamp_changed=True, same_message=True, fresh_id=repeated, both=ids)
+            check(before == prefs.read_bytes() and settings == session.ipc("get_settings")["settings"]["rex"],
+                  "The test changed client preferences or a host grant.")
+    finally:
+        meter.finish()

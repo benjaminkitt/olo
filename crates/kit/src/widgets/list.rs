@@ -408,6 +408,15 @@ impl ListModel {
         Bounds::from_corners(point(x0, px(row as f32 * m.row_height)), point(x1, px((row + 1) as f32 * m.row_height)))
     }
 
+    /// The cell in window coordinates at the current scroll position.
+    /// For [`ColumnListView::on_press`], use the row as shown and the
+    /// column's original index. The cell can extend past [`Self::rows_bounds`].
+    pub fn cell_window_bounds(&self, columns: &[Column], row: usize, column: usize) -> Bounds<Pixels> {
+        let cell = self.cell_bounds(columns, row, column);
+        let scroll = &self.0.borrow().scroll;
+        cell + (scroll.bounds().origin + scroll.offset())
+    }
+
     /// What's selected, and how it's sorted.
     pub fn state(&self) -> Ref<'_, ListState> {
         Ref::map(self.0.borrow(), |m| &m.state)
@@ -1660,10 +1669,13 @@ impl<V: View> IntoElement for ColumnListView<V> {
                     }
                 }
                 if let Some(text) = &empty {
-                    let (ink, under) = if bare { (p.panel_text, p.panel_background) } else { (p.list_item_text, p.list_background) };
-                    let dim = style::c(olo_theme::mix(ink, under, 0.5));
+                    let under = if bare { super::sidebar::row_behind(&p, false, false) } else { p.list_background };
+                    let dim = style::secondary_on(&p, under);
                     let font = style::ui_font(FontWeight::NORMAL);
-                    style::label_fit(g, b.center().x, b.center().y, style::Align::Center, text.clone(), style::PLAIN_SIZE, font, dim, b.size.width - px(2.0 * m::SPACING));
+                    let at = style::label_fit(g, b.center().x, b.center().y, style::Align::Center, text.clone(), style::PLAIN_SIZE, font, dim, b.size.width - px(2.0 * m::SPACING));
+                    if !text.is_empty() {
+                        g.agent(agent::Node::label(text.clone(), at));
+                    }
                 }
             }
         })

@@ -25,7 +25,9 @@ use smithay::{
         },
         dmabuf::get_dmabuf,
         shell::{
-            wlr_layer::{Anchor, KeyboardInteractivity, LAYER_SURFACE_ROLE, Layer, LayerSurface as WlrLayerSurface, LayerSurfaceCachedState, LayerSurfaceData, WlrLayerShellHandler, WlrLayerShellState},
+            wlr_layer::{
+                Anchor, KeyboardInteractivity, LAYER_SURFACE_ROLE, Layer, LayerSurface as WlrLayerSurface, LayerSurfaceCachedState, LayerSurfaceData, WlrLayerShellHandler, WlrLayerShellState,
+            },
             xdg::{SurfaceCachedState, XdgToplevelSurfaceData},
         },
     },
@@ -48,6 +50,7 @@ pub mod glow;
 mod grabs;
 pub mod groups;
 pub mod modes;
+pub(crate) mod panel_positions;
 pub mod pip;
 pub mod reshape;
 pub mod rounds;
@@ -85,7 +88,9 @@ pub(crate) fn layer_frame(output: &Output, map: &LayerMap, layer: &LayerSurface)
         let anchor = layer.cached_state().anchor;
         let right = anchor.contains(Anchor::RIGHT) && !anchor.contains(Anchor::LEFT);
         let bottom = anchor.contains(Anchor::BOTTOM) && !anchor.contains(Anchor::TOP);
-        if (right || bottom) && let Some(screen) = crate::capture::size(output) {
+        if (right || bottom)
+            && let Some(screen) = crate::capture::size(output)
+        {
             let place = |pixels: i32, start: i32, length: i32| {
                 let edge = pixels as f64 / scale;
                 let gap = edge.round() - start as f64 - length as f64;
@@ -112,7 +117,13 @@ impl LayerFrame {
     pub fn local(&self, at: Point<f64, Logical>) -> Point<f64, Logical> {
         let axis = |p: f64, span: f64, length: i32| {
             let end = length as f64;
-            if span == end { p } else if p < span { p.min(end - 1.0 / 256.0) } else { p.max(end) }
+            if span == end {
+                p
+            } else if p < span {
+                p.min(end - 1.0 / 256.0)
+            } else {
+                p.max(end)
+            }
         };
         let p = at - self.rect.loc;
         Point::from((axis(p.x, self.rect.size.w, self.size.w), axis(p.y, self.rect.size.h, self.size.h)))
@@ -652,9 +663,7 @@ impl<BackendData: Backend> WlrLayerShellHandler for AnvilState<BackendData> {
             surface.send_close();
             return;
         }
-        // The palette opens on the display in use (the focused window's,
-        // else the pointer's), as shortcuts act there, not on the main one.
-        let asked = asked.or_else(|| OPEN_WHERE_IN_USE.contains(&namespace.as_str()).then(|| self.active_output()).flatten());
+        let asked = layer_output(asked, &namespace, || self.active_output(), || self.space.output_under(self.pointer.current_location()).next().cloned());
         let auto = asked.is_none();
         let Some(output) = asked.or_else(|| self.main_output()) else {
             // No display yet (DRM finds them after the clients are back
@@ -786,12 +795,10 @@ pub struct SurfaceData {
 // Window::on_commit refreshes the geometry, so place the resized window
 // after it runs. Use the new size to hold the opposite edges in place.
 fn place_resized_window(space: &mut Space<WindowElement>, surface: &WlSurface, window: &WindowElement) {
-    let resize = with_states(surface, |states| {
-        match states.data_map.get::<RefCell<SurfaceData>>()?.borrow().resize_state {
-            ResizeState::Resizing(data) => Some((data, None)),
-            ResizeState::WaitingForFinalAck(released, _) | ResizeState::WaitingForCommit(released) => Some((released.resize, Some(released.location))),
-            ResizeState::NotResizing => None,
-        }
+    let resize = with_states(surface, |states| match states.data_map.get::<RefCell<SurfaceData>>()?.borrow().resize_state {
+        ResizeState::Resizing(data) => Some((data, None)),
+        ResizeState::WaitingForFinalAck(released, _) | ResizeState::WaitingForCommit(released) => Some((released.resize, Some(released.location))),
+        ResizeState::NotResizing => None,
     });
     let Some((resize, anchored_at)) = resize else { return };
     let Some(loc) = space.element_location(window) else { return };
@@ -1279,10 +1286,15 @@ fn close_gaps(rects: &mut [Rectangle<i32, Logical>]) {
     }
 }
 
-/// Layer surfaces (by namespace) that, naming no output, open on the
-/// display in use rather than the main one: called up from the keyboard
-/// to work there.
-const OPEN_WHERE_IN_USE: &[&str] = &["palette"];
+/// An explicit Wayland output always wins. The palette follows keyboard
+/// shortcuts. Quick Terminal can follow the pointer independently.
+fn layer_output<T>(asked: Option<T>, namespace: &str, active: impl FnOnce() -> Option<T>, pointer: impl FnOnce() -> Option<T>) -> Option<T> {
+    asked.or_else(|| match namespace {
+        "palette" | "rex-quick-terminal-active" => active(),
+        "rex-quick-terminal-pointer" => pointer(),
+        _ => None,
+    })
+}
 
 /// Marks a layer surface placed on the main display because it didn't
 /// name an output.
@@ -1417,6 +1429,18 @@ mod arrange_tests {
 
     fn out(name: &str, w: i32, h: i32) -> (String, Size<i32, Logical>) {
         (name.into(), (w, h).into())
+    }
+
+    #[test]
+    fn quick_terminal_distinguishes_the_pointer_from_the_active_display() {
+        let output = |name| layer_output(None, name, || Some(1), || Some(2));
+        assert_eq!(output("rex-quick-terminal-active"), Some(1));
+        assert_eq!(output("rex-quick-terminal-pointer"), Some(2));
+        assert_eq!(output("rex-quick-terminal"), None);
+        assert_eq!(output("palette"), Some(1));
+        assert_eq!(output("deskbar"), None);
+        assert_eq!(layer_output(Some(3), "rex-quick-terminal-pointer", || panic!(), || panic!()), Some(3));
+        assert_eq!(layer_output(None, "rex-quick-terminal-pointer", || Some(1), || None), None);
     }
 
     #[test]

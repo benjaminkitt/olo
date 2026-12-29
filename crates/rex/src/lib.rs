@@ -1,4 +1,4 @@
-//! Native async Rust Rex protocol client (API revision 19).
+//! Native async Rust Rex protocol client. Each connection negotiates its own revision.
 //!
 //! Covers:
 //! - Control plane (`rex.control.v1`) with uncompressed `< 512 B` `hello`,
@@ -29,6 +29,7 @@ fn script_dir() -> tempfile::TempDir {
 pub mod accounts;
 pub mod activity;
 pub mod carry;
+mod catalog;
 pub mod control;
 pub mod data;
 pub mod error;
@@ -41,18 +42,24 @@ pub mod provision;
 pub mod quic;
 pub mod ready;
 pub mod repos;
+mod requests;
+mod revision;
 pub mod sessions;
 pub mod ssh;
 pub mod sync;
 pub mod transport;
 pub mod tune;
 pub mod tunnel;
+mod wire;
 
+pub use catalog::*;
 pub use control::{Asked, ControlClient, RpcResult, answered};
 pub use data::{BytesDataStream, DataWelcome, DemuxItem, InlineApcDemuxer, TerminalDataStream, TerminalStreamFrame, TerminalUpgrade};
 pub use error::{ApiError, DataRejectReason, RexError};
 pub use model::*;
 pub use provision::ServerMode;
+pub use requests::*;
+pub use revision::{ApiRange, Capabilities};
 pub use ssh::{AgentForwardEnd, AgentKey, AgentStatus, SshAskpass, SshSessionPool, SshTarget, inspect_ssh_agent};
 pub use transport::{RexEndpoint, RexStream, discover_or_start_local_socket, find_rex_binary, local_socket_candidates};
 pub use tunnel::{LocalForwardHandle, open_bytes_stream, relay_reverse_to_tcp, relay_stream_with_bytes_ws, resume_local_forward, start_local_forward};

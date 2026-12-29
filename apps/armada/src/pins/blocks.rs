@@ -1069,6 +1069,11 @@ mod tests {
     /// blocks read only what the view holds.)
     #[test]
     fn ui_lint_every_pin_of_the_gallery_fits_in_one_two_and_three_columns() {
+        // The palette belongs to the process. Give the gallery its own so the other
+        // window tests can run while the gallery checks every width, look and scale.
+        if olo_kit::lint::own_program("pins::blocks::tests::ui_lint_every_pin_of_the_gallery_fits_in_one_two_and_three_columns").is_some() {
+            return;
+        }
         let mut lint = olo_kit::lint::Lint::new();
         let mut groups: Vec<(String, Vec<PinInfo>)> = Vec::new();
         let mut before = Vec::new();
@@ -1089,6 +1094,7 @@ mod tests {
         // and a step's long who ran past its line only below that.)
         let two = narrowest_two_columns();
         for (what, pins) in groups {
+            println!("Checking the pin gallery group {what}");
             // (A kind's pin draws none of a block's complaints, "(A table needs …)": its view
             // is the kind's, made right of every fixture's data.)
             if what.starts_with("kind-") {
@@ -1411,34 +1417,27 @@ mod tests {
         }
     }
 
-    /// The pin `pinned(at)` makes shown first at a time far off and waited for (`drawn` said),
-    /// then given again as a host's push gives it, its time read on the window's own looper
-    /// as 50 seconds ago: `now` said, then `later` ten seconds on, with nothing else drawn
-    /// again. (Nothing in it waits on how fast a window opens: at 55 seconds old from the
-    /// test's own clock, a window slower than five seconds to draw never said "just now".)
-    fn follows_the_clock(pinned: impl Fn(i64) -> PinInfo + Send + Sync + 'static, drawn: &str, now: &str, later: &str) {
-        let pinned = std::sync::Arc::new(pinned);
+    /// Start the clock on the window's looper once the old pin is visible. The new
+    /// timestamp leaves ten seconds to see the first label before its timer fires.
+    /// Each clock test has its own headless process so it can wait for the real
+    /// timer without holding the palette lock for the other window tests.
+    fn follows_the_clock(test: &str, pinned: impl Fn(i64) -> PinInfo + Send + 'static, drawn: &'static str, now: &'static str, later: &'static str) {
+        if olo_kit::lint::own_program(test).is_some() {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
         let first = pinned(olo_kit::when::now() * 1000 - 5 * 3600 * 1000);
         let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 760.0), move |cx| on_pins(vec![first.clone()], None, cx));
-        let said = |nodes: &[UiNode], words: &str| nodes.iter().any(|n| n.role == "Label" && n.name.as_deref() == Some(words));
-        until_nodes(&window, drawn, |nodes| said(nodes, drawn));
-        let again = pinned.clone();
+        let wait_for = |words: &'static str| {
+            olo_kit::lint::until_drawn(&window, words, move |_, cx| olo_kit::agent::tree(cx).nodes.iter().any(|n| n.role == "Label" && n.name.as_deref() == Some(words)));
+        };
+        wait_for(drawn);
         ask(&window, move |app, cx| {
-            app.pins_came(vec![again(olo_kit::when::now() * 1000 - 50_000)], cx);
+            app.pins_came(vec![pinned(olo_armada_proto::now_ms() - 50_000)], cx);
             cx.invalidate();
         });
-        until_nodes(&window, now, |nodes| said(nodes, now));
-        // (Its turn comes ten seconds on: waited for longer than that, with room.)
-        let until = std::time::Instant::now() + Duration::from_secs(40);
-        loop {
-            ask(&window, |_, _| ());
-            let nodes = olo_kit::lint::nodes(&window);
-            if said(&nodes, later) {
-                break;
-            }
-            assert!(std::time::Instant::now() < until, "{later}: {:?}", nodes.iter().filter_map(|n| n.name.clone()).collect::<Vec<_>>());
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        wait_for(now);
+        wait_for(later);
         window.close();
     }
 
@@ -1447,8 +1446,13 @@ mod tests {
     /// something else redraws the tab, as Agent Screens' did before `olo_kit::ago`.)
     #[test]
     fn a_times_words_follow_the_clock_by_themselves() {
-        let _lint = olo_kit::lint::Lint::new();
-        follows_the_clock(|at| pin("deploy", "Deploy", false, serde_json::json!({ "type": "time", "label": "Last deploy", "at": at }), Value::Null, 1), "5 h ago", "just now", "1 min ago");
+        follows_the_clock(
+            "pins::blocks::tests::a_times_words_follow_the_clock_by_themselves",
+            |at| pin("deploy", "Deploy", false, serde_json::json!({ "type": "time", "label": "Last deploy", "at": at }), Value::Null, 1),
+            "5 h ago",
+            "just now",
+            "1 min ago",
+        );
     }
 
     /// A pin's foot says its age as the clock moves, by itself: "b-x · just now", then a
@@ -1456,8 +1460,13 @@ mod tests {
     /// read "4 min ago" for as long as nothing else drew the tab.)
     #[test]
     fn a_pins_foot_follows_the_clock_by_itself() {
-        let _lint = olo_kit::lint::Lint::new();
-        follows_the_clock(|at| pin("deploy", "Deploy", false, serde_json::json!({ "type": "text", "text": "Shipped to staging" }), Value::Null, at), "b-x · 5 h ago", "b-x · just now", "b-x · 1 min ago");
+        follows_the_clock(
+            "pins::blocks::tests::a_pins_foot_follows_the_clock_by_itself",
+            |at| pin("deploy", "Deploy", false, serde_json::json!({ "type": "text", "text": "Shipped to staging" }), Value::Null, at),
+            "b-x · 5 h ago",
+            "b-x · just now",
+            "b-x · 1 min ago",
+        );
     }
 
     /// A step's words are never wrapped to make room for who and when, its detail is never

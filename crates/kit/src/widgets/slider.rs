@@ -38,6 +38,7 @@ pub struct Slider {
     label: Option<SharedString>,
     name: Option<SharedString>,
     value_text: Option<SharedString>,
+    external_reading: bool,
     limits: Option<(SharedString, SharedString)>,
     fill: Option<Hsla>,
     step: f32,
@@ -61,6 +62,7 @@ impl Slider {
             label: None,
             name: None,
             value_text: None,
+            external_reading: false,
             limits: None,
             fill: None,
             step: 0.0,
@@ -85,6 +87,15 @@ impl Slider {
     /// Text at the right above the bar ("75 %").
     pub fn value_text(mut self, text: impl Into<SharedString>) -> Self {
         self.value_text = Some(text.into());
+        self.external_reading = false;
+        self
+    }
+
+    /// Report the reading drawn by the enclosing row. Leave all the
+    /// slider's height available to its track and thumb.
+    pub fn external_value_text(mut self, text: impl Into<SharedString>) -> Self {
+        self.value_text = Some(text.into());
+        self.external_reading = true;
         self
     }
 
@@ -131,12 +142,12 @@ fn track_in(b: Bounds<Pixels>, top: f32) -> Bounds<Pixels> {
 
 impl IntoElement for Slider {
     fn into_element(self) -> Element {
-        let top = if self.label.is_some() || self.value_text.is_some() { m::LABEL_ROW + m::TIGHT } else { 0.0 };
+        let top = if self.label.is_some() || self.value_text.is_some() && !self.external_reading { m::LABEL_ROW + m::TIGHT } else { 0.0 };
         let bottom = if self.limits.is_some() { m::LABEL_ROW } else { 0.0 };
         let height = top + THUMB_ROW + bottom;
-        let look = style::key((&self.label, &self.name, &self.value_text, &self.limits, self.value.to_bits(), self.lo.to_bits(), self.hi.to_bits(), style::ink_key(self.fill), self.enabled));
+        let look = style::key((&self.label, &self.name, &self.value_text, self.external_reading, &self.limits, self.value.to_bits(), self.lo.to_bits(), self.hi.to_bits(), style::ink_key(self.fill), self.enabled));
         let name = self.title();
-        let Slider { id, value, lo, hi, label, name: _, value_text, limits, fill: bar_fill, step, width, enabled, on_change } = self;
+        let Slider { id, value, lo, hi, label, name: _, value_text, external_reading, limits, fill: bar_fill, step, width, enabled, on_change } = self;
         let snap_step = move |v: f32| if step > 0.0 { (v / step).round() * step } else { v };
         let key_step = if step > 0.0 { step } else { (hi - lo) / 100.0 };
         // The value under the pointer at `x`, the slider at `b`.
@@ -150,16 +161,17 @@ impl IntoElement for Slider {
             let ink = if enabled { style::c(p.control_text) } else { style::disabled_text(&p) };
             let font = style::ui_font(FontWeight::NORMAL);
             let track = track_in(b, top);
+            let reading = value_text.as_ref().filter(|_| !external_reading);
             if let Some(l) = &label {
                 // (Cut short to leave its value whole, the whole of it in
                 // a tip: a narrow slider's two met in translation.)
-                let value_w = value_text.as_ref().map_or(px(0.0), |t| style::text_width(t.clone(), style::PLAIN_SIZE, font.clone()) + px(m::SPACING));
+                let value_w = reading.map_or(px(0.0), |t| style::text_width(t.clone(), style::PLAIN_SIZE, font.clone()) + px(m::SPACING));
                 let r = style::label_fit(g, b.left(), b.top() + px(m::LABEL_ROW / 2.0), style::Align::Left, l.clone(), style::PLAIN_SIZE, font.clone(), ink, b.size.width - value_w);
                 if state.focused {
                     style::hline_above(g, r.left(), r.right(), r.bottom(), style::c(p.keyboard_navigation));
                 }
             }
-            if let Some(t) = &value_text {
+            if let Some(t) = reading {
                 style::label(g, b.right(), b.top() + px(m::LABEL_ROW / 2.0), style::Align::Right, t.clone(), style::PLAIN_SIZE, font.clone(), ink);
             }
             g.with_element_opacity((!enabled).then_some(olo_interface::DISABLED_OPACITY), |g| {

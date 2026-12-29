@@ -197,7 +197,7 @@ pub(crate) struct Window {
     game: bool,
     player: crate::tones::Player,
     silent_through: u64,
-    gestures: gestures::Gestures,
+    pub(crate) gestures: gestures::Gestures,
     access: Panel,
     picture: Option<Picture>,
     pending: Option<Arc<Snapshot>>,
@@ -207,6 +207,8 @@ pub(crate) struct Window {
     running: Option<Running>,
     revision: Option<Revision>,
     serial: u64,
+    sample_input: u64,
+    sample_problem: Option<bool>,
     stop: Cancellation,
     viewport: (f32, f32),
     sample: Option<Box<Result<Picture, String>>>,
@@ -278,6 +280,8 @@ impl Window {
             running: None,
             revision: None,
             serial: 0,
+            sample_input: 0,
+            sample_problem: None,
             stop: Cancellation::default(),
             viewport: room,
             sample: None,
@@ -335,6 +339,37 @@ impl Window {
 
     pub(crate) fn sample_ready(&self) -> bool {
         self.sample_size == Some(self.viewport) && (if self.first_open { self.sample.is_some() } else { self.error.is_none() })
+    }
+
+    pub(crate) fn watch_sample_problems(&mut self) {
+        self.sample_problem = Some(false);
+    }
+
+    pub(crate) fn sample_valid(&self) -> bool {
+        self.sample_problem == Some(false)
+    }
+
+    // Resizing and repainting a preview can replace the picture without
+    // a new edit. Track the inputs a replacement must preserve separately.
+    pub(crate) fn sample_input(&self, cx: &olo_kit::WindowCx) -> Option<u64> {
+        (!self.controls.inputs.has_pending_edit() && !self.controls.inputs.composing(cx)).then_some(self.sample_input)
+    }
+
+    // A native answer button must not send the previous field value while
+    // a change is on its way to the sandbox.
+    pub(crate) fn sample_state(&self) -> Option<Arc<Value>> {
+        if !self.options.embedded
+            || self.first_open
+            || !self.sample_ready()
+            || self.sensitive
+            || self.running.is_some()
+            || !self.queue.is_empty()
+            || self.controls.inputs.has_pending_edit()
+            || self.component_view().is_none()
+        {
+            return None;
+        }
+        Some(self.picture.as_ref()?.state.clone())
     }
 
     pub(crate) fn show_sample(&mut self, cx: &mut Cx<Self>) -> Option<Result<(), String>> {
@@ -508,6 +543,9 @@ impl Window {
             self.controls.platform.pending_form(true, cx);
         }
         self.serial += 1;
+        if self.options.embedded && !matches!(task, Task::Refresh | Task::Visible { .. } | Task::Open) {
+            self.sample_input = self.serial;
+        }
         self.queue.push_back(Queued { serial: self.serial, task, reply, after_edits });
         self.next(cx);
     }
@@ -860,6 +898,7 @@ impl Window {
                         e
                     });
                     self.closing = false;
+                    cx.cancel_deferred_close();
                     if self.picture.is_none()
                         && !self.stop.stop.load(Ordering::Relaxed)
                         && let Some(worker) = &self.worker
@@ -1007,6 +1046,14 @@ impl Window {
             }
             self.subscribe(cx);
         }
+        // A field correction can change the host's answer buttons without
+        // changing the preview's size. Notify only on a transition.
+        if let Some(previous) = &mut self.sample_problem {
+            let problem = picture.view.visible_nodes().any(|n| n.kind == "Problem");
+            if std::mem::replace(previous, problem) != problem && self.picture.is_some() {
+                cx.emit(Ok::<(), String>(()));
+            }
+        }
         let foundation = if self.options.private || self.options.preview || self.sensitive { Foundation::None } else { self.options.foundation };
         self.controls.platform.sync(foundation, &picture.view, saved.as_deref().map(|s| &s.native), cx);
         let game = picture.view.walk().any(|n| n.kind == "Playfield" && !n.flag("away"));
@@ -1089,6 +1136,7 @@ impl Window {
         let Some(bytes) = self.controls.inputs.changed(key, serial, cx) else { return };
         self.controls.platform.pending_form(true, cx);
         self.serial = serial;
+        self.sample_input = serial;
         if self.worker.is_none() && self.running.is_none() {
             self.controls.inputs.failed(serial);
             self.sync_capture_edits(cx);
@@ -1152,6 +1200,10 @@ impl Window {
         }
     }
 
+    pub(crate) fn component_owner(&self) -> Option<std::sync::Weak<()>> {
+        self.picture.as_ref().map(|p| Arc::downgrade(&p.owner))
+    }
+
     pub(crate) fn component_node(&self, key: &str) -> Option<&otalk_runtime::Node> {
         self.component_view()?.walk().find(|n| n.key == key && !n.flag("away") && !n.flag("disabled"))
     }
@@ -1162,6 +1214,7 @@ impl Window {
 
     pub(crate) fn edit_order(&mut self) -> u64 {
         self.serial += 1;
+        self.sample_input = self.serial;
         self.serial
     }
 
@@ -1328,8 +1381,13 @@ impl Window {
 
     fn menus(&self, cx: &mut Cx<Self>) -> Vec<Menu> {
         if !self.access.shown() && !self.cleaning() {
-            let native = self.controls.platform.menus(cx);
+            let mut native = self.controls.platform.menus(cx);
             if !native.is_empty() {
+                if let Some(picture) = &self.picture
+                    && let Some(commands) = picture.view.command_menu()
+                {
+                    keypad::extend_menus(&mut native, commands, picture.command_title.as_deref());
+                }
                 return native;
             }
             if let Some(commands) = self.picture.as_ref().and_then(|p| p.view.command_menu()) {
@@ -1403,7 +1461,10 @@ impl Window {
     }
 
     fn menu_row(&mut self, cx: &mut Cx<Self>) -> Element {
-        let bar = MenuBar::of(self, cx, |w, cx| w.menus(cx));
+        // Only the host's own ID can put its menus in terminal mode.
+        let raw = self.options.foundation == Foundation::Rex && olo_rex::HostedRex::terminal_keys();
+        let menus = self.menus(cx);
+        let bar = MenuBar::said(cx, menus, |w: &mut Window, cx| w.menus(cx), menu::on_command, raw);
         olo_kit::menu::offer_context(self, cx, |w, _| w.authoring_menus());
         let waiting = self.revision.as_ref().and_then(|r| r.waiting);
         if (!self.progress && waiting.is_none()) || self.gestures.carrying() || self.access.shown() {
@@ -1569,7 +1630,9 @@ impl View for Window {
             } else {
                 root.child(self.menu_row(cx))
             };
-            if let Some(commands) = self.component_view().and_then(otalk_runtime::View::command_menu) {
+            if self.options.foundation != Foundation::Rex
+                && let Some(commands) = self.component_view().and_then(otalk_runtime::View::command_menu)
+            {
                 let key = commands.key.clone();
                 root = root.on_mouse_down(olo_kit::MouseButton::Right, cx.listener(move |w: &mut Window, e: &olo_kit::MouseDownEvent, cx| keypad::context(w, &key, e, cx))).capture_key_down(
                     cx.listener(|w: &mut Window, e: &KeyDownEvent, cx| {
@@ -1857,6 +1920,7 @@ impl View for Window {
             Message::Closed(Err(e)) => {
                 self.error = Some(format!("Couldn’t save this window’s draft. {e}"));
                 self.closing = false;
+                cx.cancel_deferred_close();
                 cx.invalidate();
             }
         }
@@ -1908,10 +1972,9 @@ impl View for Window {
         true
     }
 
-    // Tracker chooses the destination and the drag action. Other apps
-    // keep the element handler for ordinary file drops.
+    // The native pane chooses the destination and drag action.
     fn takes_drops(&self) -> bool {
-        !self.closing && self.controls.platform.has_folder() && self.component_view().is_some()
+        !self.closing && self.controls.platform.takes_drops() && self.component_view().is_some()
     }
 
     fn drop_over(&mut self, offer: Option<&olo_kit::DropOffer>, at: olo_kit::Point<olo_kit::Pixels>, cx: &mut Cx<Self>) -> Option<olo_kit::DropAccept> {
@@ -1952,11 +2015,12 @@ impl View for Window {
     }
 
     fn close_requested(&mut self, cx: &mut Cx<Self>) -> bool {
+        if !self.closing && self.worker.is_none() && self.running.is_none() && self.picture.is_none() {
+            return true;
+        }
+        cx.defer_close();
         if self.closing {
             return false;
-        }
-        if self.worker.is_none() && self.running.is_none() && self.picture.is_none() {
-            return true;
         }
         self.closing = true;
         self.player.stop();
@@ -1991,6 +2055,7 @@ impl View for Window {
     }
 
     fn save_state(&mut self, cx: &mut Cx<Self>) -> Option<String> {
+        self.controls.platform.prepare_upgrade(cx);
         serde_json::to_string(&self.snapshot(cx)?).ok()
     }
 }

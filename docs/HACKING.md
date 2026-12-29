@@ -909,8 +909,10 @@ How Olo keeps it (do the same):
   Before posting a press, release, wheel step, pinch or drop, the stage
   records its input number in `FramePace::targeted`. The window keeps
   its layout until it takes the inputs up to the number it saw when it
-  tried to draw. Later arrivals cannot extend that wait. Other windows
-  keep drawing. The stage still handles ordinary scrolling itself.
+  tried to draw. On a retry it also waits for any press, release or drop
+  queued since then. Later wheel steps and pinches let the draw proceed.
+  Other windows keep drawing. The stage still handles ordinary scrolling
+  itself.
   `WindowCx::flush_now` returns false if the window cannot draw yet.
   Use `flush_then` to read the layout when it can. A review keeps its
   recorder installed through that draw. A focus request with an old
@@ -1665,10 +1667,12 @@ jato dev bench -p PKG
 For tests that depend on Cargo's profile settings, use
 `jato dev test --cargo-profile -p PKG TESTNAME`. For example, run
 `jato dev test --cargo-profile -p olo-passwords --bin olo-passwords migration_tests`.
-Passwords migrations and Preferences backups call Argon2 repeatedly.
-Unoptimized dependencies can take those tests past their 75-second
-limit on a busy host. Cargo's dev profile builds dependencies at
-optimization level 3. Use that profile for CPU-heavy codec tests too.
+The Passwords tests that check password recovery and competing vault
+salts run Argon2 with the same settings as a login. Tests that start
+after login use `test_app::verified_key()` and exercise the vault with
+that key. Cargo's dev profile builds dependencies at optimization
+level 3, which helps on a busy host. Use that profile for CPU-heavy
+codec tests too.
 
 Jato can reuse a previous pass. Report skipped runs as skipped.
 For a live run, use `jato dev test -p PKG TESTNAME -- --nocapture`.
@@ -1687,6 +1691,14 @@ The lead stops a build as soon as Jato misses work it should have
 reused. Read the miss reason. Use `JATO_LOG=debug` for the detailed
 record, including on versions that print no reasons by default.
 Cargo can print `Compiling` while Jato reports a hit.
+
+For large desktop builds, leave off Cargo’s `-v` and `-vv` unless you
+need the compiler commands. If Jato reports
+`not stored: it printed more than can be kept`, it can still reuse
+individual compiler outputs, but Cargo has to check the build again.
+Run the same selection without the verbose flag. On an unchanged
+repeat with `--export-executables`, look for `direct export` in the
+`JATO_LOG=debug` output.
 
 Compare the first miss with the preceding successful command. Record
 the Jato version, toolchain, target, package, features, profile and
@@ -1896,7 +1908,10 @@ elsewhere (`/var/tmp/...`) are the person who made them's to remove.
 The [otalk pilot](otalk/PILOT.md) is an opt-in host for new apps. The
 examples in `data/otalk/apps` have an app manifest, rules in `spec.md`,
 source, checks and catalogs. The Rust bridge is in `crates/otalk-kit`.
-The binary is named `otalk` so the normal Olo installer leaves it out.
+Cargo builds `otalk`. The standalone pilot keeps that name. Olo installs
+the host as `olo-otalk` so earlier updaters can install it in one step.
+The host embeds the example sources, including Rex. Neither installation
+nor an upgrade adds an app to a profile or registers a launcher.
 
 **Preferences ▸ Experimental ▸ Enable OTalk** starts off. The desktop
 stores the choice in `Settings.otalk_enabled`. Older clients can omit
@@ -1910,8 +1925,19 @@ The headless OTalk tests opt in on their own private desktop.
 With OTalk enabled, the desktop session and Armada both install
 the [otalk skill](../.claude/skills/otalk/SKILL.md).
 It covers creating an app, changing a running one and replying to an
-in-app request. A separately running agent uses the pilot's `client`
-command on the computer with the named profile.
+in-app request. A separately running agent uses the same host’s `client` command
+on the computer with the named profile.
+
+The [OTalk Rex client](otalk/rex/README.md) keeps the terminal surface
+mounted while its OTalk layout changes. Terminal tools can open a review.
+Only the native review can start an agent or place a prompt in a pane.
+Keep those checks on the original window, session and connection. A
+new process, recycled pane ID or replacement connection needs a new
+review. A setup-page event must never start a tool. Use the private
+`tools/dev/otalk-rex --client` desktop for these checks. The
+`migration-agent` and `migration-copy` cases record input bytes in
+stand-ins for local programs. The `quick` case checks that a resident
+client quits after its drafts reach disk and reconnects to the same shell.
 
 Run `/usr/bin/python3 tools/dev/otalk experimental --build --reload`
 to test the preference on a new desktop with a registered Hours app.
@@ -1930,6 +1956,9 @@ while it still shows the previous view. The review reports `resizing`
 until the worker delivers the new layout or the request fails. Use
 `Slider::name` when a shared caption row labels a slider. The control
 keeps its accessible name and undo label without a second painted title.
+When the row also draws the reading, pass the same formatted text to
+`Slider::external_value_text`. Agents then get the visible reading and
+the slider leaves the space above the track to the row.
 
 A `Stepper` uses two `olo_kit::widgets::buttons::step_button` controls and one
 native `TextField` with `text_field::Align::Center`. The field owns the
@@ -2116,10 +2145,18 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   `proxy()` gives a thread a `Proxy` whose messages
   `message_handler(app, f)` takes on the app's looper;
   `stay_resident()` keeps it running after its last window closes.
+  An embedded view can give a worker `cx.view_handle()`. Its messages
+  and updates go to that child. Removing the child retires the handle's
+  target, so late replies cannot reach a replacement. Window operations
+  such as `close()` still apply to the whole window.
   Deskbar’s optional Background Applications widget lists it then.
   `background_app()` keeps a service running off that list.
   Deskbar’s Quit calls `on_quit_requested(app, f)` (see “Applications
   with no windows”).
+  If a launcher chooses a profile at runtime, call `restart_with_args`
+  with the resolved arguments after the executable name. OTalk uses
+  this to keep an open window in the same profile when a newer
+  installation changes what Deskbar would launch.
   `on_upgrade(f)` and each window's `View::save_state` keep its state
   across an in-place upgrade
   (`restored_state` gives it back; see "In-place reload"), which is also
@@ -3451,6 +3488,13 @@ released build the next row's tip was there 297 ms after the pointer
 came from its neighbour's, with `on_row` not at 311 ms and there
 after the wait). Rex's hosts, sessions and agents are rows.
 
+Use `tip::on_row_card` for a list preview with actions. Its callback
+returns the card and a `CardAction` for each clickable row, in order.
+Headings, drawings and notes take no action slots. The same measurement
+places the row text, progress bar and click target. Give each action a
+stable key and check its destination again on activation. A Rex pane
+can move or close while the pointer is over its preview.
+
 For a delayed text tip, the owner's looper asks the display thread to
 make the popup and keeps taking input. When the reply comes, the kit
 shows the latest words at their current size if the owner is still
@@ -3880,6 +3924,15 @@ and max. A size the compositor chose (a tile, zoomed, full screen:
 lint ignores kept sizes. Kept: Activity Monitor (and its inspectors),
 Logs, Disk Usage, Notifications' History, Passwords, Telegram,
 StyledEdit's documents, Token Manager, DriveSetup, Doctor, Agent Screens.
+
+For an independent floating panel, `.floating().keep_frame("preferences")`
+also remembers where the user moved it. The name must be unique within
+the app, with no spaces and at most 128 bytes. On the current desktop,
+app_server keeps offsets in points from the top left of the usable area.
+It fits the panel on the display where it opens. A temporary fit on a
+smaller display leaves the chosen offset intact. The cache holds eight
+positions per app and 64 in total. Only the size persists when app_server
+exits.
 
 Closing (or reverting, or moving on from) something with changes not
 saved asks the same question everywhere: `widgets::ask_to_save(cx, app,
@@ -4940,6 +4993,21 @@ An app whose instance ID includes a profile can call
 `olo_kit::app_menu::set_app_name(name)` once before opening a window.
 The About item then shows the app name while another launch can still
 find the right profile by ID.
+
+**Reduce motion.** Read `olo_kit::reduce_motion()` when starting or
+drawing a transition. Preferences ▸ Appearance sets it for the desktop.
+The kit follows the settings stream and refreshes open windows when it
+changes. Keep the user's chosen effects. While Reduce motion is on,
+draw the final state, discard any transition in progress and stop
+requesting frames for it.
+
+The window manager skips intermediate positions when placing windows,
+zooming or opening Overview. Workspace swipes follow the fingers and
+settle on release. Kit scrollers stop at the edge without a bounce.
+Olo Rex Client keeps its cursor blink interval and skips cursor trails,
+glide, the copy sheen, resize animation and focus transitions. The
+desktop switch leaves window glow, unread indicators, scrolling speed
+and programs outside the kit to their own controls.
 
 When a view keeps an existing `TextField` through a change, update its
 accessible name with `set_name`, face and size with `set_font`, and
@@ -6178,6 +6246,10 @@ it.
   arranged the columns: keep it inside, a longer name scrolling in its
   field): a name edited in place, or a row's own button (an IMAP
   account that can't sign in has Edit Account… over its Status cell).
+  For a button or check box drawn inside a cell, use
+  `ListModel::cell_window_bounds(columns, row, column)` on press. A
+  scroll can move a cell without redrawing it. Use the displayed row
+  and the original column number.
   Called again, another cell gets one too. A press anywhere on such a
   cell is its, not the list's (a click in the field puts the caret
   there and the keyboard stays in it). A row of two lines, a name over
@@ -6595,6 +6667,13 @@ it.
   the 2-point grid, those under the cut rounded up so no title loses a
   fraction of a point), titles cut short with "…"; its icon only with
   room for it, its title only with room for a few letters.
+  For an ungrouped horizontal row, call `.with_overflow()` to keep
+  the selected tab and the neighbours that fit. The All Tabs button
+  opens a scrollable menu of full titles with a check by the selection.
+  When space runs short, New Tab moves into that menu. Agents can read
+  the visible tabs and open All Tabs for the others. Clicks, drags and
+  drops still use each tab’s index in the whole row. Side strips, groups
+  and rows that manage their own overflow keep their usual layout.
   `.groups(vec![StripGroup { name, color }])` and each tab's `group`:
   a group is led by a label, a folder tab of its colour with its name in
   bold capitals spaced 0.6 points (`style::label_spaced`), the ink the
@@ -6719,6 +6798,14 @@ it.
   folders, favourites and recent ones; Save asks before replacing;
   Space looks in the Viewer; an item's menu has Quick Look, Open With
   ▸ and Show in Tracker.
+  Workers check the initial folder, install the watch and load the
+  places menu. A missing folder cancels any pending Replace question
+  before falling back to Home. The field shows one line but keeps the
+  exact suggested or selected name until the person edits it.
+  Keys that arrive while a menu is opening wait for its first draw.
+  Go To opens on the panel's looper. Until the panel loses activation
+  it forwards the remaining keys of the same burst to that window
+  (`LocalWindow::take_key`).
   Use `FilePanel::open(dir).multiple().preselect(paths)` to highlight
   matching files when the first listing arrives. The panel skips folders,
   filtered files and paths outside `dir`. Without `multiple()` it selects
@@ -10307,9 +10394,31 @@ race.
 During release preparation, `tools/publish-release.sh` calls
 `tools/dev/test-budget` once for the full suite in the dev profile.
 It builds the test programs with `jato cargo test --workspace --no-run`
-before starting the timer, then runs `jato cargo test --workspace
---no-fail-fast`. Only after the suite passes does the publisher build
-the release artifacts in the container.
+before starting the timer. It checks the source tree and test binaries,
+then runs `JATO_OBSERVE=compilers jato cargo test --workspace --no-fail-fast`
+in that same checkout. Only for this timed pass does Cargo decide what
+needs rebuilding on its own. Jato still caches compiler calls.
+Observing system calls slowed Armada’s terminal tests enough to stall
+their private daemons. Cargo still runs all selected tests and doctests.
+The runner uses the checkout’s data and removes desktop connections
+and account overrides for both passes. Cargo starts test programs with
+a temporary home and runtime directory. Build scripts keep their
+original home and cache. Only the caller can read the logs in
+`/var/tmp`. The publisher builds release artifacts in the container
+after the suite passes.
+
+If a full local release run finishes with named failures and only
+tests or their tooling need fixes, the lead can reuse the passing
+results. Review every change since that run first. Add
+`--retry-failed=/var/tmp/olo-test-budget-….out` to the publisher's
+command with the actual output path from the failure report. Keep
+the full run’s `.build.json` beside its log. If that file is absent,
+the runner checks the latest build record in the same release checkout.
+It checks the test program list and filters the live pass to the failed names with
+`--exact`. Each must pass in its original program. Cargo still starts
+programs that have their own runner. Record both commits and the retry
+results. Use a full run after app or library changes, an interrupted
+run or a change in test targets. Packaging and upgrade checks always run.
 
 The report lists the slowest tests and programs and compares the total
 with the five-minute goal. Exceeding that goal alone doesn't fail a run
@@ -11248,11 +11357,10 @@ not used). A surface's description is cached state (Smithay's
 `SurfaceColor`), applied with its next commit, and the renderer converts
 its buffers from it as they're drawn (`Frame::set_texture_color`), never
 straight to a plane. A new description redraws the whole surface,
-even when its commit attaches no buffer. `color_management.rs` keeps
-the description until the surface's own commit. Smithay reads a
-synchronized subsurface's pending state again when its parent commits.
-Storing a new description there too early could apply it before the
-commit or replace a committed description.
+even when its commit attaches no buffer. The parent commit applies the position
+from `wl_subsurface.set_position` and the child's committed state.
+The child's next buffer, damage and colour description wait for the
+child's own commit.
 
 A display's description tells app_server how to draw for it. In HDR it
 uses PQ in BT.2020 with SDR white as the reference and the display's
@@ -11289,6 +11397,14 @@ displays' HDR is on (`olo_kit::set_display_hdr`, from app_server's
 `OutputInfo::hdr`), and `WindowCx::set_gamut(gamut, only_on_hdr)` asks
 only when the window is on one (once it has entered its display,
 after its first frame).
+
+Use `Painter::with_display_p3(true, |p| ...)` when the source RGB values
+for text, quads or paths are in Display P3. Olo Rex Client uses it for
+terminal themes and program colours. The shader converts these colours
+to the window's actual gamut even if the system declined the P3 request.
+Nest `with_display_p3(false, ...)` for ordinary sRGB controls in the
+same drawing. Images keep their own gamut throughout.
+
 `tools/dev/hdr-check` reads a kit window in HDR10 back from a pretend
 HDR screen (the kit's `hdr_probe` example): its sRGB white at 203
 cd/m², its HDR10 pictures at their own 1,000 and 100. A window not
@@ -11780,6 +11896,11 @@ desktop coordinates (`UsableArea::free`). It includes the column under
 a corner Deskbar. The kit translates it to the display's top left
 (`theme::free_area_in`) and calls `theme::on_free_areas_changed`
 subscribers when it changes. Older servers omit the rectangle.
+For desktop icons, `theme::desktop_area_in` also returns the parts of
+Bottom surfaces that take clicks. A change to those regions alone
+only wakes desktop subscribers. The server skips full-screen surfaces,
+uses a surface's bounds if its input region is too complex and sends up
+to 256 rectangles per display. Older servers send none.
 
 Scrolled down or across past the screen's room, a window's menu bar
 stays at its top, the rest scrolled under it (`menu::BarPinned`: the
@@ -12674,13 +12795,13 @@ lint at a time).
   made-up apps and one made-up kind, so the lint and the settings index
   don't depend on the computer (the person's kinds' rows aren't
   settings: the index leaves out what's in "Your Kinds").
-* **Every setting, findable** (`olo_xdg::settings::PREFERENCE_SETTINGS`):
+* **Every setting, findable** (`olo_preferences_index::PREFERENCE_SETTINGS`):
   each control in every panel (check box, radio button, slider, pop-up
   menu, text field, colour well, button) with its panel, tab and box,
   made from the panels as they're drawn (`Lint::trees`) by the
   `ui_lint_settings_index` test, which fails when a panel's controls
   change and the index wasn't remade: `OLO_WRITE_SETTINGS=1 cargo
-  ui-lint` writes `crates/xdg/src/settings.rs`. Left out: a list's rows,
+  ui-lint` writes `crates/preferences-index/src/lib.rs`. Left out: a list's rows,
   scroll arrows, Defaults and Revert, a state shown as a button, a
   problem's fix, the made-up displays and devices (by their names;
   `generic_group` names their boxes as on any computer). The command
@@ -13098,6 +13219,10 @@ lint at a time).
   replace that entry because the undo backup has no copy of it. If a
   link takes the final name after capture, the atomic rename replaces
   the link entry and leaves its target untouched.
+  The preview and import share one open file. If a link points to
+  another archive while the password prompt is open, Import still
+  reads and protects the archive shown in the preview. It checks the
+  file for changes and reads through the end of the compressed frame.
   After opening the backup (a wrong password changes nothing), import
   saves what is there to `state_dir()/backups` (sealed
   with a key kept in the login keyring, `Seal::Keyring`, secrets and
@@ -13106,7 +13231,13 @@ lint at a time).
   imports in the same second use numbered names. Pruning runs only once
   an import has finished, and one that stops part-way prunes nothing, so
   retries can't push out the undo backup holding what an earlier,
-  stopped import replaced. An import that is refused (nothing here
+  stopped import replaced. Before showing a stopped import, Backup
+  saves the report and part choices in `backups/.preferences/import.json`
+  under Olo's state folder (mode 0600, at most 256 KiB). It carries the
+  undo path and the archive's identity. The password stays out of it.
+  Reopening the panel restores the report. Choosing the same file
+  brings back the part choices.
+  An import that is refused (nothing here
   changed) takes away the automatic backup it made (`discard_undo`).
   Backup reads that file's device, inode, length and SHA-256 in its
   private folder before publishing it. Whatever has its name later is
@@ -13136,24 +13267,23 @@ lint at a time).
   backups without the attribute.
   They still open in Backup. Filesystems that omit or strip the attribute
   leave the archive available and exempt from pruning.
-  Pruning reads the manifests and checks the checksums of five backups
-  it can keep before trying to remove an older one. Backup records the
-  original name on a private staging folder and moves the old candidate
-  there without overwriting anything. It checks the staged file's
-  identity, checksum and retention attribute before deleting it. It
-  reads the manifest from the same descriptor to identify the key to
-  remove once the deletion is synced. If the name held a replacement,
-  Backup moves it back without overwriting anything. After an
-  interruption, the next prune uses the staging folder's record to return
-  its file before counting backups. If Backup can't inspect or recover a
-  staging folder, it skips pruning.
-  Pruning and a refused import's cleanup keep the key for the archive
-  being imported. Before deleting any other key, Backup inspects every
-  regular file left in the backups folder, regardless of name. It opens
-  each without following a link or waiting on a pipe. If it finds an
-  unreadable file or a staging folder that may hold an archive, Backup
-  keeps every key. A copy stored outside the backups folder may lose
-  access when Backup prunes the last archive that names its key.
+  Pruning checks the manifests and checksums of five backups it can
+  keep before removing an older one. Backup records the original name
+  on a private staging folder and moves the old candidate there without
+  overwriting anything. If the file's identity, checksum or retention
+  attribute changed, it puts the file back without replacing anything.
+  After an interruption it uses the same record to return the file.
+  If it can't inspect or recover a staging folder, it skips pruning.
+
+  Pruning keeps the login keyring key of every published backup.
+  Someone may still have a copy on another drive. The keyring can
+  therefore hold more than five keys. Only an unpublished draft or
+  an undo file removed after a refused import can leave a key to
+  discard. If deletion fails, Backup keeps the key ID and a 32-byte
+  fingerprint in a private file under `backups/.discarded-keys`.
+  Before retrying it checks the fingerprint, the current input and
+  the remaining archives. A file it can't read postpones deletion.
+  It never searches the keyring for keys with no matching local file.
   Before publishing
   the automatic backup, storing its key, pruning, updating keyring
   secrets or replacing any file, Backup checks that every existing local
@@ -13199,8 +13329,10 @@ lint at a time).
   existing value, or to import the backup again once the login keyring
   answers when adding a new one. Backup also removes the draft's own
   random key if its store reports an error before refusing or falling
-  back. Ordinary export still skips unreadable entries (and logs if the
-  Power plan cannot be read). This check does not cover another program
+  back. An ordinary export keeps the readable entries. Backup reports
+  skipped paths locally in the panel or on standard error. It leaves
+  those paths out of the archive and makes an unsealed export private
+  (mode 0600). This check does not cover another program
   replacing an ordinary file after the last check.
   Token Manager's pair and key go in first, as one (`put_pool`), under
   its store lock held to the last check. The undo backup records each
@@ -14042,8 +14174,19 @@ and gives each an Inbox card of its own, a click on either going there
 (Ben, 2026-11-19: "when i click on the waiting app, e.g. terminal, it
 doesn't take me to the specific terminal window + tab that has the
 activity"); each is put off on its own as it's gone to, and comes back
-when what it says changes. Olo's that have
-something unread say it: Telegram (unread chats), Phone (unread
+when what it says changes.
+
+For a program with no window to raise, Notifications calls
+`org.kde.StatusNotifierItem.Activate` at the centre of the tray icon.
+Deskbar matches the badge sender to the connection that exported the
+icon. The private `Attention` file records the bus ID, unique sender,
+object path and icon position. Notifications checks the bus and sender
+again before acting. A failed call leaves the row in the Inbox. A late
+reply can put off only the same row from the same sender. A program
+can publish a count alone or supply a JSON array of `Waits` as
+`olo-waits`. Only Olo's own apps can use the command line in `shows`.
+
+Apps with unread items include Telegram (unread chats), Phone (unread
 messages), Slack (olo-slack's count, from its page), **Terminal**
 (tabs waiting for the person: an agent that needs an answer or has
 finished in a tab not looked at since, `Tab::attention`,
@@ -14489,7 +14632,10 @@ display's workspace) and `move_workspace(from, n, to, m)` (Deskbar's
 heading menu, `Request::MoveWorkspace`), both through `move_windows`,
 move across displays as ⌃⌥⌘→ moves one (`move_to_output`, tiled or
 zoomed as it was, hidden ones staying hidden, in front if that
-workspace is showing there). Each display's desktop colour is its workspace's
+workspace is showing there). When an ordinary window moves before its
+first buffer arrives, the destination display reserves a place for it.
+The first buffer supplies its size. Using the empty frame for a resize
+would ask the app for a single pixel. Each display's desktop colour is its workspace's
 (`desktop_color(output)`); auto-tiling's trees are per display and
 workspace already (`(workspace, output)`), and every tick works on each
 display's showing. The IPC: `{"type":"workspaces"}` answers the active
@@ -18686,7 +18832,11 @@ started by itself, `run_minutes` after the last input, so that looking at
 a module doesn't ask for the password. While something keeps the computer
 awake or the pointer is in the "Don't fade" corner, no lock comes, and the
 delay starts over once that ends. A saver that ends by itself and is
-started again doesn't put the lock off (`Saver::lock_from`). Unlocking the
+started again doesn't put the lock off (`Saver::lock_from`). On reload,
+app_server passes the elapsed idle and lock times to its replacement
+for the same login (`OLO_SESSION_PID`). The delay includes the time
+spent restarting. An expired deadline locks the screen before the
+saver resumes. Older handovers can omit this state. Unlocking the
 screen ends the saver, during the 1.5 s of grace too, or it would lock the
 screen again. Until 2026-12-26 `lock_minutes` counted whole minutes from
 the last input, as `run_minutes` does. An older Olo still reads it, so
@@ -21514,6 +21664,12 @@ does not count as a move. A shortcut needs a destination or a change
 of frame. Closing a window or removing its display drops its saved
 frame.
 
+`OutputInfo::rotation` is the angle chosen in Preferences. For the
+picture on screen, Deskbar uses `desktop_frame()` and the portal uses
+`pixel_size()`. These read the live `logical_bounds` and
+`effective_rotation` when available. An older reply uses the configured
+angle, display mode and scale.
+
 ### Brightness
 
 Following the light starts off, including on upgrade. Once enabled,
@@ -21819,7 +21975,11 @@ begins).
 **A window shown gets its frames, idle or not.** Smithay sends a
 surface its frame callbacks every frame only on its *primary scanout
 output* (the screen showing most of it, from the last frame's render
-states), else once a second. The DRM backend updates that only from a
+states). Ordinary windows off that output get a callback once a second.
+For a layer surface, app_server holds the pending callback while the
+surface is completely covered. As soon as part of it shows again,
+`send_frames` delivers the callback without waiting for another commit
+from the client. The DRM backend updates the primary output only from a
 frame that was drawn (`render_surface`): a frame with nothing new (an
 idle screen) reports nothing as presented, and would take it from every
 window there, so an idle Olo window (which scrolls in its frames) barely
@@ -23330,7 +23490,12 @@ session started in),
 which `stop` removes and the end of the login takes with the runtime
 folder; an agent screen's frontend is started with the same
 (`own_bus::PORTAL_FRONTEND_ENV`). Its log (`xdg-desktop-portal -v`)
-then shows only Olo's, `none` and the keyring's.
+then shows only Olo's, `none` and the keyring's. The drop-in also takes
+`NIX_XDG_DESKTOP_PORTAL_DIR` away (`UnsetEnvironment=`): NixOS sets it for
+the whole login, and its xdg-desktop-portal then reads backends from that
+folder alone, so it never found `olo.portal`, fell back to GTK's backend
+and offered no ScreenCast, RemoteDesktop, Screenshot or GlobalShortcuts
+at all.
 
 - **Settings** (`settings.rs`, `org.freedesktop.impl.portal.Settings`,
   version 2): what sandboxed programs, and GTK 4, libadwaita, Chrome and
@@ -23466,7 +23631,9 @@ olo-portal doesn't wait for it then.
   windows (not minimized; under Screens and Windows headings when both
   are offered, the windows scrolling past two rows) as `ThumbnailPicker`s
   (radio buttons to agents) of live thumbnails, and Cancel / Share
-  (Enter, Escape, or a double click). Screens' wells take the first
+  buttons. Return and Escape cancel. Share and a double click on the
+  source work only after the picker has had the keyboard for half a
+  second. Screens' wells take the first
   screen's shape (192×108 for 16:9), windows' are 160×100, all whole
   device pixels at every quarter scale; a worker keeps a capture of each,
   asks for a frame now and then (a screen twice a second, a window every
@@ -23586,6 +23753,12 @@ olo-portal doesn't wait for it then.
   screen or workspace by its display's name, a window by its app id and
   its title as it last was (windows come back with new ids, numbered
   from 1 again, so its old id may be another window's).
+  While a share keeps the old portal alive, it still handles bus
+  requests. After the display connection closes, the portal cancels
+  the old dialogs and starts a copy of its own executable for each new
+  question. A private socket carries the request, changes and reply
+  (`apps/portal/src/dialog.rs`). The parent keeps the share and owns
+  cancellation. It allows up to 16 dialogs and 15 seconds to start one.
 - **Olo's own sources**: Olo's own protocol, its first
   (`crates/capture/protocols/olo-image-capture-source-v1.xml`, bound
   with `wayland-scanner` on both sides: `capture::protocol`,
@@ -23883,9 +24056,11 @@ any change to sharing** (apps/portal, crates/capture, app_server's
 capture.rs): in a session, a PipeWire and a bus of its own it shares a
 still window and the screen, each with the pointer apart, drawn in and
 left out, to a reader and then a second one; and through
-xdg-desktop-portal as Chrome asks (the picker answered with Return, the
-same again at once without the picker, then a screen, asked about
-again). Every case has a deadline and says what failed. It draws in
+xdg-desktop-portal as Chrome asks. It checks Return and Escape,
+explicit sharing and repeat requests. During an active share it
+reloads the desktop, cancels a file panel, saves a path and checks
+that the original reader still gets frames. Every case has a deadline
+and says what failed. It draws in
 software, so frames go in memory: the dmabuf path is tried on a computer
 with a GPU (`share-test --dmabuf`).
 
@@ -23901,7 +24076,9 @@ control; all, unless it says), ScreenCast's SelectSources if it also
 wants to see screens, and Start, which asks the person: the picker,
 titled "Share and Control Your Screen", saying what it will control,
 its button Allow; or, for control alone, the permission dialog ("Allow
-Deskflow to control this computer?"). Never remembered, never answered
+Deskflow to control this computer?"). Return and Escape refuse the
+request. Allow stays disabled for the first half second. Never
+remembered, never answered
 by a restore token or an earlier choice: asked every time.
 
 Its input comes one of two ways, as the portal says:
@@ -24460,8 +24637,12 @@ nothing was saved.”). The roads:
   (`Entry::replace_keeping`): the original is kept beside it under a
   second name, “NAME (original).EXT”, pinned by a hidden spare name
   while the save runs, and checked to be the file the window read.
-- A Markdown, plain text or code file's own name (`Entry::put_in_place`):
-  moved over it with no check, as before.
+- For Markdown, plain text and code, Save and Save All check the entry
+  and identity of the file the window read or wrote. If the name is
+  free, they use `Entry::put_new`. For a matching file they use
+  `Entry::replace`. If the file changed or a link points elsewhere,
+  Save opens the panel and asks before replacing anything. Save All
+  leaves the file alone and says why on its row.
 
 Every road looks at the draft's hidden name once more just before it
 moves the draft under a name, and again before a fallback when the file
@@ -24725,7 +24906,8 @@ picture is read only from a plain file, opened without waiting and
 read and decoded through that one handle (`pictures::export_bytes`,
 `olo_images::open_bytes`): a pipe or a device put in its place is a
 picture that can't be read, never a save that waits for ever.
-Export still leaves out a picture it can't read. A picture is written
+Word, OpenDocument and Rich Text exports also stop if a picture can't
+be read, including a local image referenced by Markdown. A picture is written
 where it is in its line, in its run's style (`olo_richtext::Span::picture`),
 in a heading, a list, a quote, code, a link or a table's cell alike, and
 the tab between two cells in its own style as the first cell's end
@@ -24738,9 +24920,12 @@ its text, runs, paragraphs and header and footer compared field by
 field (`saving::tests::a_rich_text_save_reads_back_as_the_document_it_was`).
 That document's newlines are in the style of the text before them, as
 typing leaves them: a newline styled apart, an empty paragraph's too,
-comes back in the style before it. A table row's kind comes back as
-body text. Before, a picture beside text was written on a line of its
-own, which Quick Look showed as three paragraphs.
+comes back in the style before it. A table row takes its paragraph kind, alignment,
+tabs and indentation from the first paragraph of the first cell.
+A link on the tab between cells belongs to the end of the first cell.
+StyledEdit marks complete text styles with `Span::exact` so a heading
+can have ordinary text and a link can have no underline. It still
+applies inherited defaults when older files omit those overrides.
 
 The window reads a file with a `.rtf` name that starts `{\rtf` as the
 document in it (`doc::load`, `load_rich_text`): opened again, read again
@@ -25415,8 +25600,9 @@ name) are made only when the processes, the sort, the query, Tree or
 what's folded change; its cells read the processes from the view as
 they're drawn (a row is drawn again only when what it says does,
 `row_key`), and a tree's triangles are drawn by the Name cell and
-taken by `on_press` where they were drawn. The filters' menus are made
-again only for a new list of processes. The search field is a view of
+taken by `on_press`, which works out where the triangle is now: a row
+that scrolls is moved without being drawn again. The filters' menus are
+made again only for a new list of processes. The search field is a view of
 its own: its caret blinking draws nothing else. Settings are the main
 window's while it's open; each change is told to the hub
 (`Msg::Settings`), which writes them whole (beside, then renamed) on a
@@ -26631,12 +26817,14 @@ by-hand form, saying where its client is) and Remove (what signs it
 in forgotten; DiskBackup stopped first if it backs up there). The list
 is followed: an agent's finished account shows at once.
 
-- **Add a Google Account…** (the agent; it was DiskBackup's Agent
-  Setup, moved here and made the account's: `olo_google::setup`): the
-  account's login chosen from Passwords (its `Shares`: those that say
-  Google, else every login; no secret read), an agent screen of its own
-  (`google-setup`) started and the login shared with it, and Claude
-  Code opened in a Terminal window (Preferences ▸ AI's model and
+- **Add Account…** offers both setup methods before asking for a
+  login. **Set Up by Hand…** goes straight to the instructions,
+  client ID and secret. **Set Up with an Agent…** is available only
+  with Olo Passwords selected. It asks for logins through `Shares`,
+  showing those that mention Google or the full list if none do.
+  Olo starts an agent screen for the chosen login
+  (`google-setup`), shares the login with it and opens Claude
+  Code in a Terminal window (Preferences ▸ AI's model and
   effort; `--allowedTools` olo-screen and the done command, `--add-dir`
   the screens' pictures and ~/Downloads, `--no-chrome`; it works in
   `~/.local/state/olo/google-agent-setup`, the task kept there as
@@ -26655,11 +26843,10 @@ is followed: an agent's finished account shows at once.
   went for the agent to read (Mail: its inbox opened; Calendar: how
   many calendars; DiskBackup: whether the app sees the backups there,
   `accounts::sees_drive_file`). The person follows along in Terminal.
-  Or **Set Up by Hand…**: the steps, the client's ID and secret, Sign
-  In with Google in the person's browser.
 - **Bring It Into Olo…** (shown while DiskBackup backs up to an
   account's Drive with its own app from before, and that account isn't
-  connected): the agent brings **that** app up to date instead of
+  connected) offers the same choice. Both methods keep DiskBackup's
+  existing client. The agent brings **that** app up to date instead of
   making another (`setup::Task::Extend`: rename its consent screen
   "Olo (its address)", turn on the Gmail and CalDAV APIs, add their
   scopes; told never to make another project or client), then
@@ -26935,7 +27122,7 @@ profile"). Three parts, each knowing only its own:
   runs `olo-doctor --fans WORD` on a thread ("Setting it: an
   administrator's password is asked…", the menu dimmed); refused or
   failed, the menu is back on the profile in force with why in red.
-  It's in the settings index (`olo_xdg::settings`: "Fan profile").
+  It's in the settings index (`olo_preferences_index`: "Fan profile").
 
 `OLO_FANS_ROOT=DIR` puts every one of those places under DIR, for
 tests: a made-up ThinkPad is two files (`proc/acpi/ibm/fan`,
@@ -34736,10 +34923,12 @@ put it away.
   move, and of edits to the files that decide what's listed (`.gitignore`,
   `.ignore`), never of a document written (each write listed its folder
   again: 62 % of a core with one file of 12,000 rewritten 25 times a
-  second, 0.1 % now; 2026-11-19), and only one that changed listed
-  again, so a new file is found at once; the watch gains and loses the
-  folders that came and
-  went, `Index::take_moved`, not every folder again; past an eighth of
+  second, 0.1 % now, 2026-11-19). A name change lists its folder
+  again. An edit to the rules also refreshes existing folders that
+  inherit them. After installing the initial watches, the index checks
+  for edits made during setup before telling the Palette it can search.
+  The watch follows added folders and drops missing ones
+  (`Index::take_moved`). Past an eighth of
   the kernel's inotify watches it is
   walked again when asked and five minutes old instead; matched on their
   own thread for the newest query only, which sleeps until a query or a
@@ -35748,7 +35937,8 @@ deferred so the Tracker can update the window back):
     4 points on both axes (`inner`). The same rule applies to Trash,
     which can also return to its corner.
   - Tracker saves offsets from the screen's top right. If a panel
-    covers an icon, or its picture or name would be drawn over
+    or a Bottom surface that takes clicks covers an icon, or the
+    icon's picture or name would be drawn over
     Trash's, Tracker shows it in the nearest free cell until the
     saved position fits again. An icon beside Trash stays where you
     put it. In `desktop.json`, `Trash` identifies the system Trash.
@@ -35760,6 +35950,11 @@ deferred so the Tracker can update the window back):
   `items::Spring` opens a folder a drag rests on), and the window's
   drop handler gives the Tracker the drop. Drags out carry Olo's own
   types (the folder and file system they're from, whether to ask).
+  Tracker shifts a group left or up to fit the desktop and reserves
+  cells for each drop until the file job finishes. Only files the
+  job actually placed get those cells, under their final names.
+  If a new file takes another's name, it can't inherit a press or
+  double-click on its predecessor.
 - Paste reads the clipboard off the looper (`olo_kit::clipboard::paste_as`).
   It is in the folder's own menu (into the folder showing) and in the
   items' (`clipboard_items`, `paste_place`): of one folder chosen,
@@ -35961,6 +36156,15 @@ over 4095 bytes (`LINK_LIMIT`, the most Linux lets a link hold) is
 left out, never cut: zip's and cpio's readers read no more of it than
 that.
 
+Extraction counts output bytes across entries and checks that the
+next block fits the free space reported by the staging filesystem.
+There is no fixed limit on total size. Another writer can consume that
+space after the check. If space is unknown or the write fails, the
+filesystem's error reaches Tracker. Copies on a filesystem without
+hard links also check Stop and count their output. When Extract
+Selected can place only some items, Undo is offered for the names
+that still hold the files Tracker placed.
+
 RAR goes through the same sink. unrar resolves links, hard links and
 copies of a file ("file references", `rar -oi`) by its own rules, and
 through the `unrar` crate's `extract_to` it resolved a hard link's or a
@@ -35992,9 +36196,11 @@ A hard link to a file kept aside comes out as a file with the same
 bytes. What the second pass does with an entry is decided by the
 header it has just read, never by the first pass.
 
-`rar::list` goes through the same interface. No callback is set, so
-none of our code runs inside unrar: a missing password comes back as
-an error number. `rar.rs` declares `RARHeaderDataEx` and
+`rar::list` uses no callback. A missing password comes back as an
+error number. While writing a plain file, `Raw::write` installs a
+callback for `UCM_PROCESSDATA`. Each block checks Stop and the space
+left before unrar writes it. The callback is removed before the
+worker handles the result. `rar.rs` declares `RARHeaderDataEx` and
 `RAROpenArchiveDataEx` itself, packed to one byte as unrar's `dll.hpp`
 has them, with their sizes and offsets checked when it's compiled.
 `unrar_sys` 0.5.8 declares both unpacked. That puts every field of the
@@ -37503,9 +37709,13 @@ update said "in a form Olo can't unpack" and Chrome stayed as it was;
 only `./opt/google/chrome/`, no setuid bits, no `..`) into
 `<version>/`, with `current` switched over by a rename and older versions
 removed. It installs Chrome's icons into the hicolor theme and a
-`google-chrome.desktop` that starts it through `olo-chrome` (NoDisplay,
-as Olo lists it itself; rewritten when it isn't ours). Nothing needs
-root. Once a day (`.checked`), a start also runs `olo-chrome
+`google-chrome.desktop` that starts it through `olo-chrome`. The
+entry has NoDisplay because Olo already lists Chrome. An install or
+repair leaves a customized launcher alone. It recognizes the complete
+entry from older Olo and Tabula builds, including paths written before
+the launcher quoted them. `olo-chrome --olo-install` repairs missing
+icons and the launcher even when the installed copy can already run.
+Nothing needs root. Once a day (`.checked`), a start also runs `olo-chrome
 --olo-update` in the background: a newer version is put in beside the
 running one and becomes `current` for the next start (the one it
 replaced is kept, as Chrome reads its files as it runs; older ones go).
@@ -37516,8 +37726,12 @@ installed or updated. The package is downloaded into an unnamed
 temporary file and unpacked in a private `.olo-chrome-unpack-*` folder,
 and the next holder of the lock removes any such folder a killed
 installer left. A version is digits and dots only, since it names its
-folder: the index's other records are passed over. The unpacked index
-is held to 64 MiB, and an archive entry's name or link target to 4 KiB.
+folder: the index's other records are passed over. The installer reads each XML element in turn,
+checks the full index and limits it to 64 MiB unpacked. Each archive
+entry's name or link target can take up to 4 KiB. The installer opens
+each folder from its parent without following links and creates each
+file under a new name. It keeps the previous version whether
+`current` pointed to it by an absolute or relative path.
 The names in an rpm 6 header are held to the same 4 KiB each and to
 16 MiB together, before any is built. The staged `google-chrome` must
 be a regular file, not a link, that this user can run
@@ -38193,6 +38407,12 @@ Terminal's `asking before closing` names the program and where the
 close came from, app_server's `asked to close a window` and `close box
 clicked` the window and who), dependencies only their warnings.
 
+On reload Log Viewer restores the source, search, Live setting and
+Back history. It maps the selected lines and scroll position onto
+the rows that still pass the filter. The journal reader opens only
+regular files, keeps the current file open while loading older ones
+and resumes at the last position for each file across rotations.
+
 Logs an app writes beside the journal are read too: File ▸ Agent Screen
 Logs lists the Agent Screens' latest logs in
 `$XDG_RUNTIME_DIR/olo-screens/logs` (a folder of their own so that
@@ -38847,13 +39067,14 @@ edge. The roster from #89 still lets people find apps they left running.
   was, so closing that window later leaves the app running. Another
   program has each of its windows closed. Agents read the row's value
   "no windows open".
-- **The rule for a listed app.** The default is only for an app whose
-  windows answer at once. A window that asks first ("save changes?",
-  `close_requested` false, then closing itself) counts as a no, so the
-  app would run on with no windows after Deskbar's Quit. A listed app
-  whose windows can ask before closing therefore registers
-  `olo_kit::on_quit_requested` and runs its own Quit, as Mail does. A
-  debug build logs a warning when a window refuses that default.
+- **Quitting a listed app.** A window that needs time to save a draft
+  or ask the person calls `cx.defer_close()` before returning false
+  from `View::close_requested`, including on repeat requests. Call
+  `cx.close_window()` when ready. On Cancel or a failed save, call
+  `cx.cancel_deferred_close()` to keep the window open. A plain false
+  refuses the close immediately. Either refusal restores residency
+  even while other windows finish saving. For an app-wide decision,
+  register `olo_kit::on_quit_requested` as Mail does.
 - **The desktop's Tracker** decides at its one exit path (`quit` in
   apps/tracker): every Quit (a folder window's, Deskbar's, an agent's
   `QuitApp`, an archive window's) goes through it. While it shows the
@@ -39841,8 +40062,9 @@ in layers; done so far, **the engine** (crates/diskbackup):
   chunk's buffers are pages mapped and zeroed afresh. Measured (a first
   backup of 313 MB to a folder): 0.92–1.02 s as with 16 MiB packs
   (0.98–0.99), 38.6k page faults (36k; 289k before the fixes), 164 MB at
-  most while it runs (72), 33 MB once idle (47). Tests keep 16 MiB packs
-  (`Repo::set_pack_sizes`) to have several. Trees go in packs of their
+  most while it runs (72), 33 MB once idle (47). The pruning tests use
+  `Repo::set_pack_sizes` to fill several packs with small files.
+  Trees go in packs of their
   own, of 16 MiB (`TREE_PACK_TARGET`: small, changing with every backup,
   fetched whole to read one), which the local cache keeps whole (still
   sealed): walking a snapshot
@@ -39852,9 +40074,9 @@ in layers; done so far, **the engine** (crates/diskbackup):
   change) and again when it changed (`Repo::refresh`: new files added, all
   read again if any went). It goes up with each snapshot and every five
   minutes while packs do, so a backup stopped part way (or the computer
-  turned off) loses at most a pack: the next goes on from there (a test:
-  stopped once a pack had gone up, then 40 MiB backed up again from another
-  `Repo`, at most 25 MiB sent).
+  turned off) loses at most a pack. The test stops a backup after the
+  first pack, reopens the repository and checks that the next backup
+  sends only the remaining bytes.
 - **Trees and snapshots** (`tree.rs`, `repo.rs`): a folder is a tree
   (name, kind, mode, modified and changed times, inode, size, a file's
   chunks, a folder's tree, a link's target), itself a blob, so an
@@ -39937,8 +40159,9 @@ in layers; done so far, **the engine** (crates/diskbackup):
   prefix match), found by name if need be. Tested against a Google of
   our own (`tests/support/google.rs`: a 429, a token run out, listings
   two a page, an upload's first piece cut part way): put, replace, get,
-  ranges, list, delete, then a whole repository backed up (a 20 MiB file
-  resumably), restored from another `Repo`, and tidied.
+  ranges, list, delete, then a whole repository backed up, restored from
+  another `Repo` and tidied. Drive accepts 4 MiB before the connection
+  drops. The upload resumes with a full 8 MiB piece and a short final one.
 - **Signing in** (`oauth.rs`, DiskBackup's scopes over `olo-google`,
   crates/google, which Calendar signs in with too): each person's own
   OAuth client (a
@@ -46470,6 +46693,73 @@ dark, each section.
 
 ## Olo Rex Client (apps/rex, crates/rex, crates/rex-vt)
 
+**Experimental OTalk client.** [Launch it in a fresh OTalk profile](otalk/PILOT.md#try-olo-rex-client-in-otalk)
+or [exercise it against an isolated server](otalk/rex/README.md).
+Keep `olo-rex` available. The OTalk client composes its menus, shortcuts,
+navigation, tab strip, pane actions, status line, settings, theme editor
+and host tools in `data/otalk/apps/rex`. Follow the controls from
+`app.otalk` into the [view modules](otalk/rex/README.md). The host binds their evaluated descriptions to
+the active window in `crates/otalk-kit/src/controls/workspace.rs`.
+Keep the live terminal, credentials, permission checks and command
+targets on the provider side. UI callbacks get the selected mode and
+available operations. They cannot read the shell or type into it.
+
+Programs in a Rex terminal can supply [OTalk panels](../data/otalk/panels/README.md).
+Keep the window frame, recipient and reply buttons in
+`otalk_kit::program_panel`. The broker in `apps/otalk/src/rex/program_panels.rs`
+checks the origin on each call. `program_source.rs` limits the preview to
+local state and supplied data. A replacement gets its public revision
+after the first frame. Keep the renderer’s attempt number separate so
+that a rejected update cannot move a reply to a different question.
+Run the `program-panels` case in `tools/dev/otalk-rex` with the real
+bridge on a private server when changing this path.
+
+Keep a native navigation event distinct from the view it produces.
+Two quick presses of Show Sidebar can reach the OTalk worker before the
+first reply returns. Reporting a replayed view as a new click keeps
+resizing the terminal. The regression in `ui::embedded::navigation_tests`
+delivers those replies late and checks the next user choice too.
+
+When adding a host tool, bind its sheet in the editable workspace and
+check the server capability and the selected host again on dispatch.
+For example, `client.permissions` completes when the window has accepted
+the Permissions page for that host. `host.permissions` takes the user
+straight to its inspector. A host switch can invalidate the first
+request while OTalk is rendering it. The server cannot use either
+command to grant itself access.
+
+Keep workspace files in the profile. Palette resolves its standalone
+session index with `olo-rex`. The OTalk client contributes its own menu
+commands and registered launcher. It must leave the standalone index
+alone. In an open file picker, carry the original tab, block, account
+and control connection through selection and insertion. A different
+connection can reuse a block ID.
+
+For the visibility check on a deferred update review, subscribe to
+`OwnWindows` and `Workspace` before reading `ListWindows`. Use that
+reply’s frame to test visibility across displays. The event omits
+frames. Check Quick Terminal separately because a layer surface can
+be absent from the window list. Drop the subscription on cancellation
+or close. Only Software Update can approve an installation.
+
+The app registers a command only where the connection supports its
+provider. Check the live action table and keymap together. The fixture
+compares a private client with the Mac reference. `tools/dev/rex-check
+--strict -j 3 --jobs 2` runs the protocol, transport and recovery suites.
+`-j` limits compiler jobs. `--jobs` limits concurrent test processes.
+For a pinned build, set `OLO_REX_TEST_BIN` to the absolute program path
+and keep its network plugins beside it. Set `OLO_REX_LINK_BIN` to the
+matching Olo helper built with QUIC and screens. Never point the
+fixture at a running desktop or an account.
+
+**App icons in Deskbar.** A native app can publish
+`olo_deskbar_item::DeskbarItem` on the desktop bus. Its activation
+callback posts to the application looper. Keep the handle as long as
+the application wants the item. Deskbar uses the bus owner's process
+ID to match the app's windows. It retains the running list entry when
+a tray-only icon cannot be shown. No preference file or process scan
+is needed for the icon to change.
+
 **Its name, wherever a person reads it, is "Olo Rex Client"** (Ben,
 2026-12-01: "rename the user visible name of \"Rex\" app everywhere to be
 \"Olo Rex Client\" because we don't want people to think we're saying
@@ -46494,7 +46784,7 @@ it, not what a person reads.
 
 
 Native Olo desktop client (`olo-rex`, `app_id: "olo.rex"`) for local and
-remote Rex workspaces (Rex API rev 19), alongside Terminal.
+remote Rex workspaces, alongside Terminal.
 
 - **`crates/rex-vt` (`olo-rex-vt`)** wraps the vendored MIT static
   `libghostty-vt.a` (`vendor/ghostty-vt`, rebuilt with
@@ -46509,8 +46799,8 @@ remote Rex workspaces (Rex API rev 19), alongside Terminal.
   whole pages, so it is about that many lines, and fewer than a
   terminal holds removes the oldest at once. A snapshot carries its
   terminal's limits, so a client that decodes one keeps the sender's.
-- **`crates/rex` (`olo-rex-client` + `olo-rex-glance`)** speaks Rex API
-  rev 19 (`rex.control.v1`, `rex.data.terminal.v1`, `rex.data.bytes.v1`,
+- **`crates/rex` (`olo-rex-client` + `olo-rex-glance`)** negotiates up
+  to API 75 on each connection (`rex.control.v1`, `rex.data.terminal.v1`, `rex.data.bytes.v1`,
   `rex.data.tcp.v1`) over local Unix sockets, HTTP/HTTPS/Tailscale, and
   native in-process Rust SSH (`russh` + `ssh2-config` + Olo Passwords
   `SSH_AUTH_SOCK` + native askpass sheets + `direct-streamlocal@openssh.com`
@@ -52769,9 +53059,10 @@ touching it:
   `oa-linux-{x86_64,aarch64}`). The standalone AppImage targets `x86_64`
   Wayland desktops with `glibc` 2.39 or newer (Ubuntu 24.04, Debian 13,
   Fedora 40): on `x86_64` GNU Linux only, `apps/armada/build.rs` passes
-  `-Wl,--wrap=NAME` and `apps/armada/src/glibc_compat.rs` routes the six
-  glibc 2.43 `libm` symbols (`acosf`, `acoshf`, `asinf`, `atan2f`,
-  `coshf`, `sinhf`) to `NAME@GLIBC_2.2.5`. `tools/glibc-floor-check`
+  `-Wl,--wrap=NAME` and `apps/armada/src/glibc_compat.rs` routes eight
+  `libm` functions to `NAME@GLIBC_2.2.5`. glibc 2.43 changed the defaults
+  for `acosf`, `acoshf`, `asinf`, `atan2f`, `coshf` and `sinhf`. glibc 2.44
+  changed them for `cosh` and `sinh`. `tools/glibc-floor-check`
   keeps the 2.39 floor in one place, runs inside
   `tools/package-armada-appimage.sh` before packing (exiting 3 with each
   offending symbol), and `tools/release.sh` stops the release on exit 3.

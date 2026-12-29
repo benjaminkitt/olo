@@ -126,6 +126,15 @@ impl Filter {
     }
 }
 
+/// An event number belongs to one visit to one host and project.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct PendingItem {
+    pub(super) seq: u64,
+    since: u64,
+    /// A conversation link can ask for more pages to find a message.
+    seek: bool,
+}
+
 /// The Activity tab's own state, kept by the window.
 pub struct ActivityPane {
     /// The tree and host these items are of (the host as the app keys it).
@@ -184,9 +193,7 @@ pub struct ActivityPane {
     /// The files being opened by Open File, whose items are read once they are.
     opening: Vec<Weak<Opening>>,
     /// An item to select once it is listed (a note pressed).
-    pub want: Option<u64>,
-    /// The next list goes on till the item wanted is in it, however far down it is.
-    seek: bool,
+    pub(super) want: Option<PendingItem>,
     /// Remove File… asked of these files (their ids), waiting for the person's word.
     pub confirm: Option<Vec<String>>,
     pub saving: Option<Saving>,
@@ -269,7 +276,6 @@ impl ActivityPane {
             marked: 0,
             opening: Vec::new(),
             want: None,
-            seek: false,
             confirm: None,
             saving: None,
             save_check: None,
@@ -540,7 +546,7 @@ pub enum ActivityMsg {
     PathsChecked(Vec<(SavedProbe, bool)>),
     FilesChecked(FileVisit, Option<u64>, FileAction, Vec<CheckedFile>),
     /// The files opened, by their ids, and why one couldn't be.
-    FilesOpened(FileVisit, FileAction, Vec<String>, Result<(), String>),
+    FilesOpened(FileVisit, Vec<String>, Result<(), String>),
     Archive(bool),
     RemoveFiles,
     ConfirmRemove,
@@ -612,15 +618,46 @@ pub(crate) struct SavedReceipt {
     revision: u64,
 }
 
+/// Keep the original JSON strings for UTF-8 paths. A Downloads folder can also have
+/// a name that only round-trips as Unix bytes.
+#[derive(Clone, Debug)]
+struct SavedPath(PathBuf);
+
+impl serde::Serialize for SavedPath {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use std::os::unix::ffi::OsStrExt as _;
+        match self.0.to_str() {
+            Some(text) => serializer.serialize_str(text),
+            None => serializer.serialize_bytes(self.0.as_os_str().as_bytes()),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for SavedPath {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use std::os::unix::ffi::OsStringExt as _;
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Name {
+            Text(String),
+            Bytes(Vec<u8>),
+        }
+        Ok(Self(match Name::deserialize(deserializer)? {
+            Name::Text(text) => text.into(),
+            Name::Bytes(bytes) => std::ffi::OsString::from_vec(bytes).into(),
+        }))
+    }
+}
+
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 struct SavedPaths {
     #[serde(default)]
-    hosts: BTreeMap<String, BTreeMap<String, BTreeMap<String, PathBuf>>>,
+    hosts: BTreeMap<String, BTreeMap<String, BTreeMap<String, SavedPath>>>,
 }
 
 impl SavedPaths {
     fn put(&mut self, key: &SavedKey, path: PathBuf) {
-        self.hosts.entry(key.host.clone()).or_default().entry(key.tree.clone()).or_default().insert(key.item.clone(), path);
+        self.hosts.entry(key.host.clone()).or_default().entry(key.tree.clone()).or_default().insert(key.item.clone(), SavedPath(path));
     }
 }
 
@@ -658,7 +695,7 @@ impl Saved {
 
     /// Where item `item` of project `tree` on host `host` (as the app keys it) was saved.
     pub(crate) fn get(&self, host: &str, tree: &str, item: &str) -> Option<&PathBuf> {
-        self.paths.hosts.get(host)?.get(tree)?.get(item)
+        Some(&self.paths.hosts.get(host)?.get(tree)?.get(item)?.0)
     }
 
     pub(crate) fn revision(&self, key: &SavedKey) -> u64 {
@@ -748,14 +785,8 @@ impl SavedFile {
         }
         #[cfg(test)]
         crate::picture_window::saved_io_test::reach(path);
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
         if let Ok(json) = serde_json::to_vec(&self.paths) {
-            let part = path.with_extension("json.part");
-            if std::fs::write(&part, json).is_ok() {
-                let _ = std::fs::rename(&part, path);
-            }
+            let _ = olo_kit_base::store::write_private(path, &json);
         }
     }
 }
@@ -1428,6 +1459,8 @@ impl ArmadaApp {
         self.activity.again = false;
         self.activity.wanted += 1;
         self.activity.since = self.activity.wanted;
+        self.activity.want = None;
+        self.activity.resort = None;
         self.activity.tree_id = self.active_tree.clone();
         self.activity.host = host;
         self.activity.items.clear();
@@ -1574,7 +1607,7 @@ impl ArmadaApp {
         };
         // (A sort just chosen: the list asked on till the row it follows is in it.)
         // (And one wanted from further down, a message of a conversation: asked on till it is.)
-        let reach = self.activity.resort.flatten().or(self.activity.want.filter(|_| self.activity.seek)).filter(|_| !past);
+        let reach = self.activity.resort.flatten().or(self.activity.want.filter(|item| item.seek).map(|item| item.seq)).filter(|_| !past);
         let older = !self.status.as_ref().is_some_and(|s| s.activity);
         // (The whole list's counts, for the filters and the heading, with a first page, from
         // a host that has them.)
@@ -1633,8 +1666,9 @@ impl ArmadaApp {
         } else {
             match page {
                 Ok(page) => self.activity_took(page, past, cx),
-                // (Said where the list is; the last list stays.)
-                Err(why) => self.toast = Some((olo_kit::tr!("Activity couldn’t be read: {}", why), true)),
+                // A background refresh must leave the result of a command visible.
+                Err(why) if self.toast.is_none() => self.say(olo_kit::tr!("Activity couldn’t be read: {}", why), true, cx),
+                Err(_) => {}
             }
         }
         let again = std::mem::take(&mut self.activity.again);
@@ -1737,14 +1771,12 @@ impl ArmadaApp {
         // not a burst of notes.)
         let fresh: Vec<ActivityItem> = if was_listed { page.news } else { Vec::new() };
         pane.items = page.items;
-        if let Some(seq) = pane.want
-            && pane.items.iter().any(|i| i.seq == seq)
-        {
-            pane.want = None;
-            self.activity_select(seq, cx);
-        }
-        if std::mem::take(&mut self.activity.seek) && self.activity.want.take().is_some() {
-            self.toast = Some((olo_kit::tr!("That message is archived, or the host no longer has it.").to_owned(), true));
+        if let Some(item) = pane.want.take().filter(|item| item.since == pane.since) {
+            if pane.items.iter().any(|i| i.seq == item.seq || i.seqs.contains(&item.seq)) {
+                self.activity_select(item.seq, cx);
+            } else if item.seek {
+                self.say(olo_kit::tr!("That message is archived, or the host no longer has it.").to_owned(), true, cx);
+            }
         }
         let (host, tree) = (self.activity.host.clone(), self.activity.tree_id.clone().unwrap_or_default());
         let project = self.trees.iter().find(|t| t.tree_id == tree).map_or_else(|| tree.clone(), |t| crate::projects::name(t).to_owned());
@@ -1829,7 +1861,7 @@ impl ArmadaApp {
             }
             return;
         }
-        (self.activity.want, self.activity.seek) = (seq, seq.is_some());
+        self.activity.want = seq.map(|seq| PendingItem { seq, since: self.activity.since, seek: true });
         if self.activity.query != query {
             self.activity_search_for(query, cx);
         } else {
@@ -1973,9 +2005,9 @@ impl ArmadaApp {
         }
         if let Err(why) = answer {
             self.activity.again = true;
-            self.toast = Some((why, true));
+            self.say(why, true, cx);
         } else if !said.is_empty() {
-            self.toast = Some((said, false));
+            self.say(said, false, cx);
         }
         if !self.activity.marks.contains_key(&of) && std::mem::take(&mut self.activity.again) {
             self.activity_ask(false, cx);
@@ -1998,9 +2030,10 @@ impl ArmadaApp {
     /// The item of event `seq` selected, alone (a note pressed).
     pub(crate) fn activity_select(&mut self, seq: u64, cx: &mut Cx<Self>) {
         let Some(row) = self.activity.items.iter().position(|i| i.seq == seq || i.seqs.contains(&seq)) else {
-            self.activity.want = Some(seq);
+            self.activity.want = Some(PendingItem { seq, since: self.activity.since, seek: false });
             return;
         };
+        self.activity.want = None;
         self.activity.selected = BTreeSet::from([self.activity.items[row].seq]);
         self.activity_sync_rows();
         self.activity.list.reveal(cx, row);
@@ -2053,6 +2086,7 @@ impl ArmadaApp {
     /// Edit ▸ Select None: nothing selected in the list (Escape leaves what is).
     pub(crate) fn activity_select_none(&mut self, cx: &mut Cx<Self>) {
         self.navigation.cancel_visit();
+        self.activity.want = None;
         self.activity.selected.clear();
         self.activity_sync_rows();
         cx.invalidate();
@@ -2061,6 +2095,7 @@ impl ArmadaApp {
     /// Edit ▸ Select All, over the list.
     pub(crate) fn activity_select_all(&mut self, cx: &mut Cx<Self>) {
         self.navigation.cancel_visit();
+        self.activity.want = None;
         self.activity.selected = self.activity.items.iter().map(|i| i.seq).collect();
         self.activity_sync_rows();
         cx.invalidate();
@@ -2256,8 +2291,7 @@ impl ArmadaApp {
         match action {
             FileAction::Save => {}
             FileAction::OpenRow if present.is_empty() && missing.is_empty() => {
-                self.toast = Some((olo_kit::tr!("That file has been removed from the host.").to_owned(), false));
-                cx.invalidate();
+                self.say(olo_kit::tr!("That file has been removed from the host.").to_owned(), false, cx);
             }
             FileAction::Open | FileAction::OpenRow | FileAction::Show if !present.is_empty() => cx.work(
                 move || {
@@ -2268,7 +2302,7 @@ impl ArmadaApp {
                     let result = present.into_iter().try_for_each(|(item, path, name)| saving::open_saved(&path, &name).map(|()| opened.push(item)));
                     (opened, result)
                 },
-                move |(opened, result)| Msg::Activity(ActivityMsg::FilesOpened(visit, action, opened, result)),
+                move |(opened, result)| Msg::Activity(ActivityMsg::FilesOpened(visit, opened, result)),
             ),
             _ => {}
         }
@@ -2429,6 +2463,8 @@ impl ArmadaApp {
             cx.invalidate();
             return;
         }
+        // Only a conversation link follows its target into the Messages filter.
+        self.activity.want = self.activity.want.filter(|item| item.seek && self.activity.query == query_of(Filter::Messages));
         self.activity.confirm = None;
         self.activity.restart = true;
         self.activity.wanted += 1;
@@ -2439,10 +2475,6 @@ impl ArmadaApp {
     }
 
     pub(crate) fn activity_message(&mut self, msg: ActivityMsg, cx: &mut Cx<Self>) {
-        let say = |this: &mut Self, said: String, error: bool, cx: &mut Cx<Self>| {
-            this.toast = Some((said, error));
-            cx.invalidate();
-        };
         match msg {
             ActivityMsg::Ask => {
                 self.activity.due = false;
@@ -2485,6 +2517,7 @@ impl ArmadaApp {
             ActivityMsg::SelectNone => self.activity_select_none(cx),
             ActivityMsg::Context(row, at) => self.activity_context(row, at, cx),
             ActivityMsg::Picked => {
+                self.activity.want = None;
                 let rows: Vec<u64> = self.activity.items.iter().map(|i| i.seq).collect();
                 let state = self.activity.list.state();
                 self.activity.selected = state.selected.iter().filter_map(|r| rows.get(*r).copied()).collect();
@@ -2559,7 +2592,7 @@ impl ArmadaApp {
                 }
             }
             ActivityMsg::FilesChecked(visit, reserved, action, files) => self.checked_activity_files(visit, reserved, action, files, cx),
-            ActivityMsg::FilesOpened(visit, action, opened, result) => {
+            ActivityMsg::FilesOpened(visit, opened, result) => {
                 // (A row opened was read as it was: marked unread since, it stays so.)
                 if let Some(opening) = &visit.opening {
                     self.activity_files_opened(opening, &opened, cx);
@@ -2568,12 +2601,7 @@ impl ArmadaApp {
                     return;
                 }
                 if let Err(why) = result {
-                    if action == FileAction::OpenRow {
-                        self.toast = Some((why, true));
-                        cx.invalidate();
-                    } else {
-                        say(self, why, true, cx);
-                    }
+                    self.say(why, true, cx);
                 }
             }
             ActivityMsg::Archive(archived) => {
@@ -2657,11 +2685,11 @@ impl ArmadaApp {
                             window.send(crate::picture_window::PictureMsg::Failed(why));
                             cx.invalidate();
                         } else {
-                            say(self, why, true, cx);
+                            self.say(why, true, cx);
                         }
                     }
-                    SavingEnd::Stopped => say(self, olo_kit::tr!("Saving stopped: what was saved before is kept.").to_owned(), false, cx),
-                    SavingEnd::Saved(folder) => say(self, olo_kit::tr!("Saved in {}.", folder.display()), false, cx),
+                    SavingEnd::Stopped => self.say(olo_kit::tr!("Saving stopped: what was saved before is kept.").to_owned(), false, cx),
+                    SavingEnd::Saved(folder) => self.say(olo_kit::tr!("Saved in {}.", folder.display()), false, cx),
                 }
             }
             ActivityMsg::Marked(of, answer) => self.activity_marked(of, answer, cx),
@@ -2672,8 +2700,9 @@ impl ArmadaApp {
                 match answer {
                     _ if project != self.project_generation => {}
                     Ok(()) if said.is_empty() => {}
-                    Ok(()) => say(self, said, false, cx),
-                    Err(why) => say(self, why, true, cx),
+                    Ok(()) => self.say(said, false, cx),
+                    Err(why) if !said.is_empty() || self.toast.is_none() => self.say(why, true, cx),
+                    Err(_) => {}
                 }
             }
             ActivityMsg::SplitMoved => cx.invalidate(),
@@ -5643,6 +5672,40 @@ pub(crate) mod tests {
         let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
         // SAFETY: name points to a NUL-terminated pathname in this test's private folder.
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    }
+
+    #[test]
+    fn saved_files_keep_non_utf8_paths_across_restarts() {
+        use std::os::unix::ffi::OsStringExt as _;
+        let dir = crate::test_dir::TestDir::new("saved-byte-path");
+        let file = dir.join("saved.json");
+        std::fs::write(&file, br#"{"hosts":{"h":{"t":{"first":"/saved/first"}}}}"#).unwrap();
+        let writer = Saved::load_at(file.clone()).writer();
+        let name = dir.join(std::ffi::OsString::from_vec(b"downloads-\xff".to_vec())).join("photo.png");
+        for (item, path) in [("second", name.clone()), ("third", dir.join("third"))] {
+            writer.record(SavedKey { host: "h".into(), tree: "t".into(), item: item.into() }, path);
+        }
+        let saved = Saved::load_at(file);
+        assert_eq!(saved.get("h", "t", "first"), Some(&PathBuf::from("/saved/first")));
+        assert_eq!(saved.get("h", "t", "second"), Some(&name));
+        assert_eq!(saved.get("h", "t", "third"), Some(&dir.join("third")));
+    }
+
+    #[test]
+    fn saving_a_file_leaves_a_fifo_beside_the_index_untouched() {
+        use std::os::unix::fs::{FileTypeExt as _, OpenOptionsExt as _, PermissionsExt as _};
+        let dir = crate::test_dir::TestDir::new("saved-fifo");
+        let file = dir.join("saved.json");
+        let fifo = dir.join("saved.json.part");
+        preview_fifo(&fifo);
+        // A reader keeps a broken writer from hanging the test.
+        let _reader = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&fifo).unwrap();
+        let writer = Saved::load_at(file.clone()).writer();
+        let name = dir.join("photo.png");
+        writer.record(SavedKey { host: "h".into(), tree: "t".into(), item: "photo".into() }, name.clone());
+        assert!(std::fs::symlink_metadata(&fifo).is_ok_and(|m| m.file_type().is_fifo()));
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(Saved::load_at(file).get("h", "t", "photo"), Some(&name));
     }
 
     #[test]

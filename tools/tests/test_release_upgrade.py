@@ -11,6 +11,29 @@ UPGRADE = TOOLS / "dev/release-upgrade"
 
 
 class UpgradeTest(unittest.TestCase):
+    def test_local_container_labels_only_change_for_rootless_podman_on_selinux(self):
+        script = (TOOLS / "publish-release.sh").read_text()
+        local = script[script.index("elif $DOCKER --version"):script.index("# Podman gives a container")]
+        probe = """
+set -eu
+engine() { if [ "$1" = --version ]; then echo "$NAME"; else echo "$SECURITY"; fi; }
+id() { echo 1000; }
+DOCKER=engine
+CONTAINER_OPTS=()
+if false; then :
+""" + local + """
+echo "${CONTAINER_OPTS[*]}"
+"""
+        for name, security, flags in [
+            ("podman", "true true", "--security-opt label=disable"),
+            ("podman", "false true", ""),
+            ("podman", "true false", ""),
+            ("docker", "true true", ""),
+        ]:
+            with self.subTest(name=name, security=security):
+                out = subprocess.check_output(["bash", "-c", probe], env=dict(os.environ, NAME=name, SECURITY=security), text=True)
+                self.assertEqual(out.strip(), flags)
+
     def test_release_snapshot_keeps_the_leads_index_and_refuses_an_attached_branch(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -94,8 +117,20 @@ step() { :; }
 lap() { :; }
 say() { echo "$*"; }
 fail() { echo "$*"; exit 7; }
-in_image() { test "$CASE" != build-fails; }
-guest() { "$@"; }
+in_image() {
+    test "$CASE" != build-fails &&
+    test -f "$mounted/check" &&
+    test -s "$mounted/source.tar"
+}
+guest() {
+    if [ "$1" = mktemp ]; then
+        # The guest's home belongs to the fixture too.
+        [ "$2" = -d ] && [ "$3" = /home/sam/olo-upgrade.XXXXXXXX ] || return 1
+        mktemp -d "$WORK/guest.XXXXXXXX"
+    else
+        "$@"
+    fi
+}
 WORK=$PWD
 REPO=$PWD
 LOG=$WORK/log
@@ -111,6 +146,8 @@ VERSION=candidate
 import os, sys
 case = os.environ["CASE"]
 if sys.argv[1] == "prepare":
+    with open(sys.argv[3], "xb") as source:
+        source.write(b"stand-in source archive")
     print("v2026.12.10.3", "1" * 40)
     sys.exit(int(case == "missing-tag"))
 assert sys.argv[1] == "run" and sys.argv[3] == os.path.join(os.getcwd(), "this archive")
@@ -124,8 +161,9 @@ sys.exit(int(case == "failed-after-output"))
                     with self.subTest(case=case, machine=machine):
                         result = subprocess.run(["bash", "-c", harness], cwd=tmp, capture_output=True, text=True,
                                                 env=dict(os.environ, CASE=case, MACHINE=machine))
-                        self.assertEqual(result.returncode, 0 if case == "ok" else 7, result.stderr)
+                        self.assertEqual(result.returncode, 0 if case == "ok" else 7, result.stdout + result.stderr)
                         self.assertEqual(list(Path(tmp).glob("upgrade.*")), [])
+                        self.assertEqual(list(Path(tmp).glob("guest.*")), [])
 
 
 if __name__ == "__main__":

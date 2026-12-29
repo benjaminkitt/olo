@@ -322,7 +322,10 @@ impl ArmadaEngine {
         };
         let init = self.agent_init.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let agents = crate::jobs::AgentsJob { init, env: self.job_env(&agent) };
-        let mut cmd = crate::jobs::job_command(&source.command, &source.cwd, Some(&agents));
+        let mut cmd = match crate::jobs::job_command(&source.command, &source.cwd, Some(&agents)) {
+            Ok(cmd) => cmd,
+            Err(error) => return Outcome::Failed(error.to_string()),
+        };
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         // SAFETY: setpriority alone, between fork and exec.
         unsafe {

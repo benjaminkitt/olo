@@ -556,6 +556,11 @@ impl Power {
         self.last_activity
     }
 
+    /// After a reload, keep counting idle time from the last input.
+    pub(crate) fn restore_last_input(&mut self, at: Instant) {
+        self.last_activity = at;
+    }
+
     /// Tests: as if nothing had been touched for `idle`.
     #[cfg(test)]
     pub(crate) fn test_idle_for(&mut self, idle: Duration) {
@@ -1705,7 +1710,7 @@ impl<B: Backend> AnvilState<B> {
     /// Batch slider drags and repeated key presses until the next power tick or a clean exit.
     pub(crate) fn save_pending_brightness(&mut self) {
         if std::mem::take(&mut self.power.unsaved) {
-            crate::desktop::save_settings(self.rescue.as_ref().map_or(&self.settings, |r| &r.real));
+            self.settings_writer.save(self.rescue.as_ref().map_or(&self.settings, |r| &r.real));
         }
     }
 
@@ -2884,6 +2889,7 @@ mod tests {
             let levels = |settings: &olo_protocol::Settings| rig.panels.each_ref().map(|panel| settings.display.brightness_for(&crate::desktop::display_key(panel), &panel.name()));
             state.set_brightness(0.5);
             state.power_displays_tick();
+            crate::test_panels::settled();
 
             // Rescue uses a safe display layout. Clients still edit their own settings.
             let real = state.settings.clone();
@@ -2895,6 +2901,7 @@ mod tests {
             assert_eq!(levels(&settings), [0.25, 0.625]);
             assert_eq!(levels(&crate::desktop::load_settings()), [0.5, 1.0], "slider changes should still be batched");
             state.power_displays_tick();
+            crate::test_panels::settled();
             let saved = crate::desktop::load_settings();
             assert_eq!(levels(&saved), [0.25, 0.625]);
             assert_eq!(saved.display.main, None, "Rescue's main panel leaked into the saved layout");
@@ -3217,6 +3224,7 @@ mod tests {
                 rig.step();
             }
             rig.state.power_displays_tick();
+            crate::test_panels::settled();
             let (_, bias) = crate::desktop::load_settings().display.auto_brightness_for(&key, "DSI-1");
             assert!((bias - 0.4).abs() < 0.01, "saved bias was {bias}");
             rig.state.configure_output("DSI-1", light(false)).unwrap();

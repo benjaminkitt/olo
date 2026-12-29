@@ -5,17 +5,16 @@
 //! the loopback address; then a whole repository: backed up, a big file
 //! resumably, restored, tidied.
 
+#[path = "support/noise.rs"]
+mod noise;
+mod sources;
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
-mod sources;
 
 use std::{
     io::{Read, Write},
     net::TcpStream,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
-    },
+    sync::{Arc, Mutex, atomic::AtomicBool},
 };
 
 use olo_diskbackup::{
@@ -30,18 +29,7 @@ use olo_diskbackup::{
 #[path = "support/google.rs"]
 mod google;
 use google::{Google, serve, unescape};
-
-fn noise(n: usize, seed: u64) -> Vec<u8> {
-    let mut x = seed;
-    (0..n)
-        .map(|_| {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            x as u8
-        })
-        .collect()
-}
+use noise::noise;
 
 #[test]
 fn sign_in_then_back_up_restore_and_tidy() {
@@ -102,7 +90,9 @@ fn sign_in_then_back_up_restore_and_tidy() {
     let src = base.join("home");
     std::fs::create_dir_all(src.join("docs")).unwrap();
     std::fs::write(src.join("docs/note.txt"), "a note").unwrap();
-    std::fs::write(src.join("big.bin"), noise(20 << 20, 3)).unwrap();
+    // Drive keeps 4 MiB before the cut. The rest takes one full 8 MiB piece and a short one.
+    let big = noise(13 << 20, 3);
+    std::fs::write(src.join("big.bin"), &big).unwrap();
     let key = Key::generate();
     let mut repo = Repo::init(store.clone(), key.clone(), Some(base.join("cache"))).unwrap();
     let excludes = Excludes::none();
@@ -116,22 +106,21 @@ fn sign_in_then_back_up_restore_and_tidy() {
     // found damaged.
     let c = olo_diskbackup::check(&repo, &s1, false, &cancel, &progress).unwrap();
     assert!(c.problems.is_empty() && c.by_checksum >= 2 && c.sampled == 1, "{c:?}");
-    let (hurt, was) = {
+    let hurt = {
         let mut g = google.lock().unwrap();
         let (id, f) = g.files.iter_mut().filter(|(_, f)| f.0.starts_with("data/")).max_by_key(|(_, f)| f.2.len()).unwrap();
-        let was = f.2.clone();
         f.2[100] ^= 0x55;
-        (id.clone(), was)
+        id.clone()
     };
     let c = olo_diskbackup::check(&repo, &s1, false, &cancel, &progress).unwrap();
     assert_eq!(c.bad_packs.len(), 1, "{c:?}");
     assert!(c.problems.iter().any(|p| p.contains("damaged")), "{c:?}");
-    google.lock().unwrap().files.get_mut(&hurt).unwrap().2 = was;
+    google.lock().unwrap().files.get_mut(&hurt).unwrap().2[100] ^= 0x55;
     // Opened again (another computer, say): restored whole.
     let repo2 = Repo::open(store.clone(), key.clone(), Some(base.join("cache2"))).unwrap();
     let out = base.join("out");
     restore(&repo2, &s1.tree, &src, &out, &cancel, &progress).unwrap();
-    assert_eq!(std::fs::read(out.join("big.bin")).unwrap(), noise(20 << 20, 3));
+    assert!(std::fs::read(out.join("big.bin")).unwrap() == big);
     assert_eq!(std::fs::read_to_string(out.join("docs/note.txt")).unwrap(), "a note");
     // Gone from the files, and tidied away.
     std::fs::remove_file(src.join("big.bin")).unwrap();
@@ -149,7 +138,7 @@ fn sign_in_then_back_up_restore_and_tidy() {
     let pruned = prune(&mut repo, &cancel, &progress).unwrap();
     drop(lock);
     let after: usize = google.lock().unwrap().files.values().map(|f| f.2.len()).sum();
-    assert!(after + (19 << 20) < before, "{pruned:?}: {before} → {after}");
+    assert!(after + big.len() - (1 << 20) < before, "{pruned:?}: {before} → {after}");
 
     // Erased: the folder deleted whole (one request), found no more, and
     // made again, empty, by its name.
@@ -165,7 +154,6 @@ fn sign_in_then_back_up_restore_and_tidy() {
 
     let g = google.lock().unwrap();
     assert_eq!((g.slow_down, g.expire, g.cut, g.misplaced), (0, 0, 0, 0), "every fault met, every piece where it belongs");
+    assert!(matches!(g.pieces.as_slice(), [prefix, full, last] if *prefix > 0 && prefix < full && last < full), "bytes accepted per piece: {:?}", g.pieces);
     eprintln!("{} requests, {} token fetches, {} chunked bodies", g.requests, g.tokens, g.chunked);
-    drop(g);
-    let _ = AtomicUsize::new(0).load(Relaxed);
 }

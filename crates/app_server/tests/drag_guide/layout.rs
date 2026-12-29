@@ -21,6 +21,75 @@ fn save(server: &mut TestServer) -> PathBuf {
     server.guard.dir.join("r").join(FILE)
 }
 
+/// Each visit opens a fresh window on an isolated display. Return its
+/// initial offset, then move it if requested before closing it by hand.
+fn visit_panel(server: &TestServer, output: &str, app: &str, tag: &str, to: Option<(i32, i32)>) -> (i32, i32) {
+    let Reply::UsableAreas { areas } = server.request(&Request::UsableAreas) else { panic!() };
+    let area = areas.iter().find(|a| a.output == output).unwrap().area;
+    let (x, y) = (f64::from(area.x + area.width / 2), f64::from(area.y + area.height / 2));
+    server.synth(vec![SyntheticEvent::Move { x, y }, SyntheticEvent::Button { button: BTN_LEFT, pressed: true }]);
+    server.ping();
+    release_left(server);
+    let mut window = DragWindow::open_as(server, "Settings", app, 300, 200, Some(tag.to_owned()), true);
+    let shown = wait_until(server, &mut [&mut window], "panel opened", |s| s.list_windows().into_iter().find(|w| w.focused && !w.settling && w.frame.is_some()));
+    assert_eq!(shown.output.as_deref(), Some(output));
+    let frame = shown.frame.unwrap();
+    let id = shown.id;
+    let offset = (frame.x - area.x, frame.y - area.y);
+    assert!(offset.0 >= 0 && offset.1 >= 0 && offset.0 + frame.width <= area.width && offset.1 + frame.height <= area.height, "{frame:?} in {area:?}");
+    if let Some((x, y)) = to {
+        let moved = Frame { x: area.x + x, y: area.y + y, ..frame };
+        assert_eq!(server.request(&Request::Place { id, frame: moved }), Reply::Ok);
+        assert_eq!(wait_settled(server, &mut [&mut window], id).frame, Some(moved));
+    }
+    assert_eq!(server.request(&Request::Close { id }), Reply::Ok);
+    drop(window);
+    wait_until(server, &mut [], "panel gone", |s| s.list_windows().is_empty().then_some(()));
+    offset
+}
+
+#[test]
+fn only_the_named_floating_panel_reopens_where_it_was_moved() {
+    let server = TestServer::start("2560x1600");
+    let visit = |app, tag, to| visit_panel(&server, "HEADLESS-1", app, tag, to);
+    let first = "floating position:settings";
+    let second = "floating position:fonts";
+    let here = (363, 145);
+    let there = (93, 319);
+    let elsewhere = (705, 291);
+    assert_ne!(visit("olo.first", first, Some(here)), here);
+    assert_eq!(visit("olo.first", first, None), here);
+    assert_ne!(visit("olo.first", second, Some(there)), here);
+    assert_ne!(visit("olo.other", first, Some(elsewhere)), here);
+    assert_ne!(visit("olo.first", "floating", None), here);
+    assert_ne!(visit("olo.first", "position:settings", None), here);
+    assert_eq!(visit("olo.first", second, None), there);
+    assert_eq!(visit("olo.other", first, None), elsewhere);
+    assert_eq!(visit("olo.first", first, Some(there)), here);
+    assert_eq!(visit("olo.first", first, None), there);
+}
+
+#[test]
+fn a_panel_uses_points_on_the_next_display_and_keeps_its_place_after_a_temporary_clamp() {
+    let server = TestServer::start("2560x1600,1920x1200");
+    let visit = |output, to| visit_panel(&server, output, "olo.first", "floating position:settings", to);
+    let (one, two) = ("HEADLESS-1", "HEADLESS-2");
+    let here = (331, 183);
+    visit(one, Some(here));
+    let scale = |s| {
+        let config = olo_protocol::OutputConfig { scale: Some(s), ..Default::default() };
+        assert_eq!(server.request(&Request::ConfigureOutput { name: two.into(), config }), Reply::Ok);
+    };
+    scale(1.25);
+    let far = (1109, 691);
+    assert_eq!(visit(two, Some(far)), here);
+    scale(1.75);
+    let fitted = visit(two, None);
+    assert!(fitted.0 < far.0 && fitted.1 < far.1 && fitted.0 > here.0 && fitted.1 > here.1, "{fitted:?}");
+    scale(1.25);
+    assert_eq!(visit(two, None), far);
+}
+
 #[test]
 fn keyed_windows_return_without_saving_or_logging_their_titles() {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();

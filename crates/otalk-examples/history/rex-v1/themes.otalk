@@ -1,0 +1,476 @@
+// The first six colors belong to the terminal. The next 256 are its indexed colors.
+record ColorDraft {
+    name: Text = ""
+    original: Text = ""
+    stamp: Text = ""
+    colors: List<Text> = []
+    kept: List<Int> = []
+    extended: Bool = false
+    harmonious: Bool = true
+}
+
+record ThemeChoice { key: Text, label: Text }
+record ThemeReply {
+    draft: ColorDraft = ColorDraft()
+    choices: List<ThemeChoice> = []
+    preview: Bool = false
+    problem: Text = ""
+}
+
+state themePage = ""
+state themeChoices: List<ThemeChoice> = []
+state themeSource = "current"
+state themeSearch = ""
+state colorDraft = ColorDraft()
+state savedColors = ColorDraft()
+state themeChanges: List<ColorDraft> = []
+state colorSlot = 0
+state swatchPage = 0
+state swapSlot = -1
+state hexDraft = ""
+state colorProblem = ""
+state discardColors = false
+state hslPart = 0
+state channels: List<Num> = [0.0, 0.0, 0.0]
+state showSample = true
+
+fn haveColors() -> Bool for line rex.colors {
+    colorDraft.colors.count == 262 && savedColors.colors.count == 262
+}
+
+fn validInk(text: Text) -> Bool for line rex.colors {
+    if text.count != 7 { return false }
+    let color = read_color(text) else { return false }
+    color.hex == text.lower
+}
+
+fn themeChanged() -> Bool for line rex.colors {
+    colorDraft != savedColors || (haveColors() && !validInk(hexDraft))
+}
+
+action openColors(source: Text) for line rex.colors {
+    step = ""
+    hostPage = ""
+    discardColors = false
+    if themePage.is_empty || !themeChanged() {
+        themePage = "Browse"
+        themeSearch = ""
+        themeSource = source
+        colorProblem = ""
+    }
+}
+
+action finishColors() for line rex.colors {
+    themePage = ""
+    colorDraft = ColorDraft()
+    savedColors = ColorDraft()
+    themeChanges.clear()
+    themeSearch = ""
+    themeSource = "current"
+    hslPart = 0
+    channels = [0.0, 0.0, 0.0]
+    themeChoices.clear()
+    swapSlot = -1
+    discardColors = false
+    colorProblem = ""
+    hexDraft = ""
+}
+
+action toggleColors() for line rex.colors {
+    if themePage.is_empty || !hostPage.is_empty || !step.is_empty { openColors("current"); return }
+    if themeChanged() { discardColors = true } else { finishColors() }
+}
+
+action rememberColors() for line rex.colors {
+    if themeChanges.count >= 12 { themeChanges.remove(at: 0) }
+    themeChanges.add(colorDraft)
+}
+
+action readChannels() for line rex.colors {
+    let picked = read_color(colorDraft.colors[colorSlot]) else { return }
+    channels = [picked.hue, picked.strong * 100, picked.bright * 100]
+}
+
+action selectInk(slot: Int) for line rex.colors {
+    if !haveColors() || slot < 0 || slot >= 262 { return }
+    colorSlot = slot
+    if slot >= 6 { swatchPage = floor((slot - 6) / 8) }
+    hexDraft = colorDraft.colors[slot]
+    if themePage == "HSL" { readChannels() }
+    colorProblem = ""
+}
+
+action receiveColors(text: Text) for line rex.colors {
+    let result: ThemeReply? = from_text(text)
+    let answer = result else { colorProblem = "Reload the theme."; return }
+    if !answer.problem.is_empty { colorProblem = answer.problem; return }
+    if answer.draft.colors.count != 262 || !answer.draft.colors.all(c => validInk(c)) {
+        colorProblem = "The theme has an invalid color."
+        return
+    }
+    if answer.preview {
+        rememberColors()
+    } else {
+        savedColors = answer.draft
+        themeChoices = answer.choices
+        themeChanges.clear()
+        themePage = "Color"
+        swapSlot = -1
+        colorSlot = 0
+        swatchPage = 0
+        showSample = true
+    }
+    colorDraft = answer.draft
+    selectInk(colorSlot)
+}
+
+action undoColors() for line rex.colors {
+    let old = themeChanges.pop() else { return }
+    colorDraft = old
+    swapSlot = -1
+    selectInk(colorSlot)
+}
+
+action resetColors() for line rex.colors {
+    if !haveColors() { return }
+    colorDraft = savedColors
+    themeChanges.clear()
+    swapSlot = -1
+    selectInk(colorSlot)
+}
+
+action keepSlot(slot: Int) for line rex.colors {
+    if slot < 22 { return }
+    colorDraft.extended = true
+    if !colorDraft.kept.contains(slot - 6) { colorDraft.kept.add(slot - 6) }
+}
+
+action changeInk(text: Text) for line rex.colors {
+    if !haveColors() { return }
+    hexDraft = text
+    if !validInk(text) { colorProblem = "Use six hex digits after #."; return }
+    colorProblem = ""
+    if colorDraft.colors[colorSlot] == text.lower { return }
+    rememberColors()
+    colorDraft.colors[colorSlot] = text.lower
+    keepSlot(colorSlot)
+}
+
+action applyChannels() for line rex.colors {
+    changeInk(hsl(channels[0], channels[1] / 100, channels[2] / 100).hex)
+}
+
+action editChannel(value: Num) for line rex.colors {
+    channels[hslPart] = value
+    applyChannels()
+}
+
+action editPlane(value: Color) for line rex.colors {
+    if value.strong > 0 { channels[0] = value.hue }
+    channels[1] = value.strong * 100
+    applyChannels()
+}
+
+action colorPage(page: Text) for line rex.colors {
+    themePage = page
+    if page != "Swatches" { swapSlot = -1 }
+    if page == "HSL" { readChannels() }
+}
+
+action swapColors(a: Int, b: Int) for line rex.colors {
+    if !haveColors() || a < 0 || a >= 262 || b < 0 || b >= 262 || a == b { return }
+    rememberColors()
+    let old = colorDraft.colors[a]
+    colorDraft.colors[a] = colorDraft.colors[b]
+    colorDraft.colors[b] = old
+    keepSlot(a)
+    keepSlot(b)
+    selectInk(b)
+    swapSlot = -1
+}
+
+action turnSwatches(page: Int) for line rex.colors {
+    if page < 1 || page > 32 || page == swatchPage + 1 { return }
+    let column = if colorSlot < 6 { 0 } else { (colorSlot - 6) % 8 }
+    selectInk(6 + (page - 1) * 8 + column)
+}
+
+action nameColors(text: Text) for line rex.colors {
+    if colorDraft.name == text { return }
+    rememberColors()
+    colorDraft.name = text
+    colorProblem = ""
+}
+
+action copyColors() for line rex.colors {
+    rememberColors()
+    colorDraft.original = ""
+    colorDraft.name = ""
+    colorProblem = ""
+}
+
+fn paletteChoices() -> List<ThemeChoice> for line rex.colors {
+    var options = [ThemeChoice(key: "current", label: "Current colors"), ThemeChoice(key: "light", label: "Light colors"), ThemeChoice(key: "dark", label: "Dark colors")]
+    options.add_all(themeChoices)
+    let find = themeSearch.trim().lower
+    options.filter(o => o.label.lower.contains(find) || o.key.lower.contains(find))
+}
+
+fn colorRole(slot: Int) -> Text for line rex.colors {
+    match slot {
+        0 => "Background"
+        1 => "Text"
+        2 => "Cursor"
+        3 => "Cursor text"
+        4 => "Selection"
+        _ => "Selected text"
+    }
+}
+
+fn colorLine(slot: Int) -> Text for line rex.colors {
+    let names = ["background", "foreground", "cursor-color", "cursor-text", "selection-background", "selection-foreground"]
+    if slot < 6 { return names[slot] + " = " + colorDraft.colors[slot] }
+    "palette = {slot - 6}=" + colorDraft.colors[slot]
+}
+
+fn ink(slot: Int) -> Color for line rex.colors {
+    let colors = if showSample || themePage == "Save" { colorDraft.colors } else { savedColors.colors }
+    read_color(colors[slot]) ?? theme.text
+}
+
+view themePreview() for line rex.colors {
+    Row(fill: ink(0), pad_x: 6, pad_y: if window.shallow { 0 } else { 4 }, gap: 6,
+        name: "Terminal sample", value: ink(0).hex, id: "theme-preview") {
+        Text("$", color: ink(8), mono: true)
+        Text("build", color: ink(1), mono: true)
+        Text("source", color: ink(5), fill: ink(4), mono: true)
+        Text("a", color: ink(3), fill: ink(2), mono: true)
+        Space()
+        Text("done", color: ink(9), mono: true)
+    }
+}
+
+view themeBrowser() for line rex.colors {
+    let choices = paletteChoices()
+    let index = choices.position(o => o.key == themeSource) ?? 0
+    Toolbar(density: .compact) {
+        if !themeChoices.is_empty {
+            Field(themeSearch, name: "Find theme", id: "theme-search", search: true, hint: "Find theme", change: text => themeSearch = text)
+        }
+        if !choices.is_empty {
+            Choices(choices.map(o => o.label), index, presentation: .menu, name: "Theme", id: "theme-list", change: i => themeSource = choices[i].key)
+            ThemeTool("load", data: choices[index].key, name: "Load Theme", id: "load-theme", disabled: themeChanged(), change: receiveColors)
+        } else {
+            Text("No matching themes.", id: "theme-no-match")
+        }
+    }
+    if themeChanged() { Text("Save or revert your changes before loading another theme.", id: "theme-pending", lines: 2) }
+}
+
+view themeColor() for line rex.colors {
+    Toolbar(density: .compact) {
+        // Keep the six role names in the catalog. The last entry follows the chosen index.
+        if colorSlot < 6 {
+            Choices(["Background", "Text", "Cursor", "Cursor text", "Selection", "Selected text"],
+                colorSlot, presentation: .menu, name: "Color role", id: "color-role", change: selectInk)
+        } else {
+            Choices(["Background", "Text", "Cursor", "Cursor text", "Selection", "Selected text", "Index {colorSlot - 6}"],
+                6, presentation: .menu, name: "Color role", id: "color-role", change: i => selectInk(if i == 6 { colorSlot } else { i }))
+        }
+        Field(hexDraft, name: "Hex color", mono: true, id: "hex-{colorSlot}", hint: "#rrggbb", change: changeInk)
+    }
+    if !window.short {
+        ColorPicker(read_color(colorDraft.colors[colorSlot]) ?? theme.text, id: "rgb-{colorSlot}",
+            name: "RGB channels", change: color => changeInk(color.hex))
+        Text(colorLine(colorSlot), id: "color-config", name: "Configuration", mono: true)
+    }
+}
+
+fn linearChannel(hex: Text, start: Int) -> Num for line rex.colors {
+    let channel = (hex.slice(from: start, to: start + 2).int_in(16) ?? 0) / 255.0
+    if channel <= 0.04045 { return channel / 12.92 }
+    pow((channel + 0.055) / 1.055, by: 2.4)
+}
+
+fn swatchText(hex: Text) -> Color for line rex.colors {
+    let light = 0.2126 * linearChannel(hex, 1) + 0.7152 * linearChannel(hex, 3) + 0.0722 * linearChannel(hex, 5)
+    if (light + 0.05) / 0.05 >= 1.05 / (light + 0.05) { return #000000 }
+    #ffffff
+}
+
+view channelNumber(value: Int, limit: Int) for line rex.colors {
+    let parts = ["Hue", "Saturation", "Lightness"]
+    Choices(["Hue", "Saturation", "Lightness"], hslPart, presentation: .menu, name: "Channel", id: "hsl-part", change: i => hslPart = i)
+    Stepper(value, from: 0, to: limit, name: parts[hslPart], id: "channel-{colorSlot}-{hslPart}", change: n => editChannel(n))
+}
+
+view channelRamp(value: Int, limit: Int) for line rex.colors {
+    let hex = colorDraft.colors[colorSlot]
+    Slider(value, from: 0, to: limit, step: 1, name: "Adjust channel", id: "hsl-{colorSlot}-{hslPart}", change: editChannel)
+    Text(hex, color: swatchText(hex), fill: read_color(hex) ?? theme.text, mono: true, id: "channel-hex")
+}
+
+view colorPlane() for line rex.colors {
+    // Keep the selected hue and saturation even on black or white.
+    ColorPicker(hsl(channels[0], channels[1] / 100, 0.5), plane: true, id: "color-plane-{colorSlot}",
+        name: "Hue and saturation", change: editPlane,
+        tip: "Drag around the center to change hue. Drag out to increase saturation.")
+}
+
+view themeHsl() for line rex.colors {
+    let limit = if hslPart == 0 { 359 } else { 100 }
+    let value = min(round(channels[hslPart]), limit)
+    Row(gap: 6, align: .center, id: "channel-pair") {
+        colorPlane()
+        Column(gap: 6, align: .start) { channelNumber(value, limit) }
+        Toolbar(grow: 1, density: .compact) { channelRamp(value, limit) }
+    }
+}
+
+view swatchActions() for line rex.colors {
+    if swapSlot < 0 {
+        Button("Edit", id: "edit-index", press: () => colorPage("Color"))
+    } else {
+        Button("Swap here", id: "finish-swap", disabled: swapSlot == colorSlot, press: () => swapColors(swapSlot, colorSlot))
+    }
+    Button(if swapSlot < 0 { "Swap" } else { "Cancel" }, id: "swap-ink",
+        press: () => swapSlot = if swapSlot < 0 { colorSlot } else { -1 })
+}
+
+view themeSwatches() for line rex.colors {
+    let width = min(35.0, (window.width - 2 * 12 - 7 * 6) / 8)
+    let source = if swapSlot < 0 { colorSlot } else { swapSlot }
+    let label = if source < 6 { colorRole(source) } else { "Index {source - 6}" }
+    let target = if swapSlot < 0 { "" } else if colorSlot == swapSlot { "↔ …" } else { "↔ {colorSlot - 6}" }
+    let title = if target.is_empty { label } else { "{label} {target}" }
+    let current = colorDraft.colors[colorSlot]
+    let compact = window.width < 560
+    Row(gap: 6, align: .center, name: "Current swatch", value: "{title} {current}", id: "swatch-set") {
+        for j in 0..<8 {
+            let index = swatchPage * 8 + j
+            let slot = index + 6
+            let hex = colorDraft.colors[slot]
+            // Keep keyboard focus on the rim so it never covers the color.
+            Column(id: "swatch-{index}", name: "Color {index}", role: "button", value: hex, tip: hex,
+                width: width, height: 24, pad: 2, hover: theme.text,
+                press: () => selectInk(slot), drag: "{slot}", drop: other => swapColors(other.int ?? -1, slot)) {
+                Text("{index}", id: "swatch-face-{index}", hidden: true, color: swatchText(hex),
+                    fill: read_color(hex) ?? theme.text, grow: 1, align: .center,
+                    border: if colorSlot == slot { theme.accent } else { theme.text2 }, border_width: if colorSlot == slot { 2 } else { 1 })
+            }
+        }
+        if !compact {
+            if source < 6 {
+                Text(colorRole(source), emphasis: true, id: "swatch-title")
+                if !target.is_empty { Text(target, emphasis: true) }
+            } else { Text(title, emphasis: true, id: "swatch-title") }
+            Text(current, mono: true, id: "swatch-hex")
+        }
+    }
+    Toolbar(density: .compact) {
+        Text("Page", id: "swatch-page-label")
+        Stepper(swatchPage + 1, from: 1, to: 32, name: "Swatch page", id: "swatch-page", change: turnSwatches)
+        if !window.narrow || swapSlot < 0 { Text("of 32", id: "swatch-total") }
+        if compact {
+            if source < 6 {
+                CommandMenu(colorRole(source), id: "swatch-actions") { swatchActions() }
+                if !target.is_empty { Text(target) }
+            } else { CommandMenu(title, id: "swatch-actions") { swatchActions() } }
+        } else { swatchActions() }
+    }
+}
+
+view themePalette() for line rex.colors {
+    Check(colorDraft.harmonious, label: "Order from background to text", id: "harmonious",
+        change: on => { rememberColors(); colorDraft.harmonious = on })
+    Toolbar(density: .compact) {
+        ThemeTool("generate", data: to_text(colorDraft), id: "generate", name: "Generate", change: receiveColors)
+        ThemeTool("standard", data: to_text(colorDraft), id: "standard-palette", name: "Use xterm", change: receiveColors)
+    }
+    if !window.short { Text("Generate keeps the colors you edited at indices 16 through 255. Use xterm resets that range.", id: "theme-range", lines: 2) }
+}
+
+view saveName() for line rex.colors {
+    Field(colorDraft.name, name: "Theme name", hint: "Theme name", id: "theme-name", change: nameColors)
+}
+
+view saveCommand() for line rex.colors {
+    ThemeTool("save", data: to_text(colorDraft), id: "save-theme", name: "Save Theme…",
+        disabled: colorDraft.name.trim().is_empty || !validInk(hexDraft), change: receiveColors)
+}
+
+view savedCommands() for line rex.colors {
+    Button("Duplicate", id: "copy-theme", press: copyColors)
+    ThemeTool("delete", data: to_text(colorDraft), id: "delete-theme", name: "Delete Theme…",
+        disabled: themeChanged(), change: receiveColors)
+}
+
+view themeSave() for line rex.colors {
+    if window.shallow && !colorDraft.original.is_empty {
+        Toolbar(density: .compact) {
+            saveName()
+            savedCommands()
+        }
+        Row(gap: 6, align: .center, id: "save-pair") {
+            Column(grow: 1) { themePreview() }
+            saveCommand()
+        }
+    } else {
+        themePreview()
+        Toolbar(density: .compact) {
+            saveName()
+            saveCommand()
+        }
+        if !colorDraft.original.is_empty {
+            Toolbar(density: .compact) { savedCommands() }
+        }
+    }
+}
+
+view colorEdits() for line rex.colors {
+    Button("Undo", id: "undo-ink", disabled: themeChanges.is_empty, press: undoColors)
+    Button("Revert", id: "reset-ink", disabled: !themeChanged(), press: resetColors)
+}
+
+// @id theme-editor
+view themeEditor() for line rex.colors {
+    let pages = ["Browse", "Color", "HSL", "Swatches", "Palette", "Save"]
+    let sample = themePage != "Browse" && themePage != "Save" && !window.shallow
+    Panel(density: .compact, pad: if window.short || window.narrow { 12 } else { 16 }) {
+        if discardColors {
+            Text("Discard your changes to these colors?", id: "discard-question")
+            Toolbar(density: .compact) {
+                Button("Keep Editing", id: "keep-colors", press: () => discardColors = false)
+                Button("Discard", id: "discard-colors", kind: .destructive, press: finishColors)
+            }
+        } else {
+            if !colorProblem.is_empty { Text(colorProblem, id: "theme-problem", color: theme.bad, lines: 2, name: "Color problem") }
+            if !haveColors() || themePage == "Browse" {
+                themeBrowser()
+            } else {
+                if sample { themePreview() }
+                if themePage == "Color" { themeColor() }
+                if themePage == "HSL" { themeHsl() }
+                if themePage == "Swatches" { themeSwatches() }
+                if themePage == "Palette" { themePalette() }
+                if themePage == "Save" { themeSave() }
+            }
+            ActionBar(density: .compact) {
+                if haveColors() {
+                    Choices(["Browse", "Color", "HSL", "Swatches", "Palette", "Save"], pages.index_of(themePage) ?? 0, presentation: .menu, name: "Theme editor", id: "colors-page", change: i => colorPage(pages[i]))
+                    if sample && window.width >= 520 {
+                        Check(showSample, label: "Live preview", id: "live-preview", change: on => showSample = on)
+                    }
+                    if window.narrow {
+                        CommandMenu("Changes", id: "color-edits") { colorEdits() }
+                    } else { colorEdits() }
+                } else {
+                    Text("Theme colors", id: "theme-heading", emphasis: true)
+                }
+                Space()
+                Button("Done", id: "close-colors", press: toggleColors)
+            }
+        }
+    }
+}
+// @end

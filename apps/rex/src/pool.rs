@@ -59,6 +59,10 @@ impl remote::Reach for Reach {
 /// SSH: its connection's own, or (a host not connected now, one a move
 /// holds) as it would be reached.
 pub fn reach(hub: &RexHub, key: &str) -> Option<(Reach, String)> {
+    // A demo endpoint is a display label, never a connection target.
+    if crate::server::demo_mode() {
+        return None;
+    }
     let (name, target) = {
         let st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
         let h = st.hosts.get(key).filter(|h| !h.is_local)?;

@@ -76,7 +76,6 @@ filedescriptor = { version = "0.8.2" }
 flume = "0.11"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { version = "0.11", default-features = false, features = ["async-std", "wayland"] }
 calloop-wayland-source = { version = "0.3.0" }
 wayland-backend = { version = "0.3.3", features = ["client_system", "dlopen"] }
 wayland-client = { version = "0.31.2" }

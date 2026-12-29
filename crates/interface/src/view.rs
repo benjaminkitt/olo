@@ -58,6 +58,8 @@ pub trait View: Sized + 'static {
 
     /// The person asked to close the window (for the window's own view):
     /// whether it may go now. BeOS's `QuitRequested`.
+    /// Return false to refuse. While waiting for a worker or a reply,
+    /// call [`WindowCx::defer_close`] before returning false.
     fn close_requested(&mut self, _cx: &mut Cx<Self>) -> bool {
         true
     }
@@ -554,6 +556,13 @@ impl<'a, 'b, V: View> Cx<'a, 'b, V> {
     /// worker).
     pub fn view_ref(&self) -> ViewRef<V> {
         ViewRef { id: self.view, window: self.window.core.id, _view: PhantomData }
+    }
+
+    /// Address this view from another thread, even when embedded in a larger
+    /// window. Removing the view retires its messages and updates. Window
+    /// operations such as closing still apply to the whole window.
+    pub fn view_handle(&self) -> crate::WindowHandle<V> {
+        crate::WindowHandle::for_view(self.window.core.id, self.window.looper.handle(), self.view)
     }
 
     /// A messenger to this view, for other threads.

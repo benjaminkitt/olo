@@ -629,6 +629,7 @@ async fn converse(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_isolated;
     use std::{
         io::{BufRead, Read, Write},
         os::unix::net::UnixListener,
@@ -804,6 +805,9 @@ mod tests {
 
     #[test]
     fn fake_helper() {
+        if !test_isolated::here(fake_helper) {
+            return;
+        }
         let dir = crate::test_dir::new("polkit-");
         let script = script_fixture(
             &dir,
@@ -880,6 +884,9 @@ read pw
 
     #[test]
     fn a_setuid_program_is_used_even_when_the_socket_is_listening() {
+        if !test_isolated::here(a_setuid_program_is_used_even_when_the_socket_is_listening) {
+            return;
+        }
         let dir = crate::test_dir::with_limit("polkit-", 107 - "/helper.sock".len());
         let (socket, _listener) = socket_fixture(&dir);
         let script = script_fixture(&dir, "read cookie\necho 'PAM_TEXT_INFO started through the program'\necho SUCCESS\n");
@@ -906,6 +913,9 @@ read pw
 
     #[test]
     fn a_helper_that_stops_without_a_pam_verdict_reports_unavailable() {
+        if !test_isolated::here(a_helper_that_stops_without_a_pam_verdict_reports_unavailable) {
+            return;
+        }
         for (body, prompt) in [
             ("read cookie\necho FAILURE\n", false),
             ("read cookie\n", false),

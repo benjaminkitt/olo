@@ -200,3 +200,81 @@ fn no_key_opens_anything_in_the_login_screens_session() {
         assert_eq!(press_every_opening_key(&mut rig), nothing());
     });
 }
+
+#[test]
+fn quick_terminal_only_uses_a_chosen_desktop_shortcut_while_enabled() {
+    use olo_protocol::{Request, shortcuts};
+
+    isolated("input_handler::program_key_tests::quick_terminal_only_uses_a_chosen_desktop_shortcut_while_enabled", || {
+        const ID: &str = "otalk-rex-quick-terminal";
+        let mut rig = Rig::start();
+        let (conn, _peer) = crate::ipc::Conn::test_pair();
+        let set = |rig: &mut Rig, enabled: bool| {
+            let mut settings = rig.state.told_settings();
+            settings.otalk_enabled = Some(enabled);
+            assert!(matches!(rig.state.handle_ipc(Request::SetSettings { settings }, &conn), Some(Reply::Ok)));
+        };
+        let press = |rig: &mut Rig| {
+            rig.state.press_physical(&[29, 88]); // Ctrl+F12
+            started_by_tests()
+        };
+        let keys = "Ctrl+F12".parse::<shortcuts::Keys>().unwrap();
+        let mut other = Window::framed(&mut rig, 0);
+        let window = rig.state.all_windows().pop().unwrap();
+        rig.state.focus_window(&window);
+        assert!(shortcuts::entry(ID).is_none());
+        set(&mut rig, true);
+        assert!(shortcuts::entry(ID).unwrap().keys(&rig.state.settings.keyboard.profile).is_empty());
+        assert!(press(&mut rig).is_empty());
+        let mut settings = rig.state.told_settings();
+        assert!(shortcuts::refuse_keys(ID, Some("K".parse().unwrap()), &settings.keyboard.profile).is_some());
+        assert!(settings.keyboard.record(ID, Some(keys)).is_empty());
+        assert!(matches!(rig.state.handle_ipc(Request::SetSettings { settings }, &conn), Some(Reply::Ok)));
+        assert_eq!(shortcuts::working_keys(ID, &rig.state.settings.keyboard.profile), [keys]);
+        other.take_keys(&mut rig);
+        assert_eq!(press(&mut rig), ["otalk open rex --quick-terminal"]);
+        assert!(!other.take_keys(&mut rig).contains(&88));
+
+        // Recording a replacement must not run the current binding.
+        rig.state.record_shortcut(true);
+        assert!(press(&mut rig).is_empty());
+        assert_eq!(press(&mut rig), ["otalk open rex --quick-terminal"]);
+        let captured = shortcuts::by_id(ID).unwrap().action;
+        set(&mut rig, false);
+        assert!(shortcuts::entry(ID).is_none() && shortcuts::by_id(ID).is_none());
+        assert!(shortcuts::working_keys(ID, &rig.state.settings.keyboard.profile).is_empty());
+        rig.state.run_shortcut(captured, None);
+        assert!(press(&mut rig).is_empty());
+        assert!(other.take_keys(&mut rig).contains(&88));
+        set(&mut rig, true);
+        assert_eq!(press(&mut rig), ["otalk open rex --quick-terminal"]);
+        let mut settings = rig.state.told_settings();
+        assert!(settings.keyboard.record(ID, None).is_empty());
+        assert!(matches!(rig.state.handle_ipc(Request::SetSettings { settings }, &conn), Some(Reply::Ok)));
+        assert!(press(&mut rig).is_empty());
+    });
+}
+
+#[test]
+fn a_command_shortcut_outranks_a_saved_quick_terminal_binding() {
+    use olo_protocol::shortcuts::{self, Shortcut};
+
+    isolated("input_handler::program_key_tests::a_command_shortcut_outranks_a_saved_quick_terminal_binding", || {
+        const ID: &str = "otalk-rex-quick-terminal";
+        let mut rig = Rig::start();
+        let mut settings = rig.state.settings.clone();
+        settings.otalk_enabled = Some(true);
+        settings.keyboard.profile.shortcuts.insert(ID.into(), vec!["Ctrl+F12".into()]);
+        rig.state.apply_settings(settings);
+        let profile = &rig.state.settings.keyboard.profile;
+        let quick = shortcuts::by_id(ID).unwrap().action;
+        let command = CommandShortcut { name: "Assigned".into(), command: "private-fixture".into(), keys: vec!["Ctrl+F12".into()], ..Default::default() };
+        let bindings = shortcuts::bindings_with(profile, std::slice::from_ref(&command));
+        assert!(bindings.iter().any(|(_, action)| *action == Shortcut::Command(0)));
+        assert!(!bindings.iter().any(|(_, action)| *action == quick));
+        shortcuts::set_command_keys(&command.keys);
+        assert!(shortcuts::working_keys(ID, profile).is_empty());
+        shortcuts::set_command_keys(&[]);
+        assert_eq!(shortcuts::working_keys(ID, profile), ["Ctrl+F12".parse::<shortcuts::Keys>().unwrap()]);
+    });
+}

@@ -81,6 +81,8 @@ pub fn make_private_dir(dir: &Path) -> Result<(), String> {
 /// The channel to a run's supervisor, the daemon's end: one request at a time.
 pub struct Supervisor {
     stream: Mutex<Option<(UnixStream, BufReader<UnixStream>)>>,
+    /// Two creators must not both count the same free screen in this run.
+    pub(crate) screen_start: Mutex<()>,
     next: AtomicU64,
     /// Handed to the daemon's next build: no exchange is begun on it (one begun after its
     /// copy was made left its answer for the next build, which took it for its own first).
@@ -92,7 +94,7 @@ impl Supervisor {
     /// [`olo_armada_pty::init::SUPERVISE_FD`]).
     pub fn new(stream: UnixStream) -> Option<Self> {
         let reader = BufReader::new(stream.try_clone().ok()?);
-        Some(Self { stream: Mutex::new(Some((stream, reader))), next: AtomicU64::new(1), frozen: AtomicBool::new(false) })
+        Some(Self { stream: Mutex::new(Some((stream, reader))), screen_start: Mutex::new(()), next: AtomicU64::new(1), frozen: AtomicBool::new(false) })
     }
 
     /// Runs `argv` in the run, with `env` added and `stdin` given; what it answered.

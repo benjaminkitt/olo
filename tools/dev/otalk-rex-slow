@@ -1,0 +1,622 @@
+#!/usr/bin/python3
+"""Check terminal input over the existing Rex slow link.
+
+Supply an Olo checkout, private server, desktop export and matching helper
+by absolute path. Each case gets a new Bubblewrap guest. The host places
+no sockets or home directories in it. All output goes to a new directory
+under /var/tmp. Use --case to select behavioral checks. Without it all
+behavioral checks run. Add --case otalk-status for a separate picture
+matrix of the two interrupted connections at five live scales. Use
+--case otalk-status-retry to picture the exhausted data stream and Try Again.
+Use --case otalk-theme-resume to compare the colors of two panes with
+their programs' palette replies while only the control connection is up.
+Use --case otalk-key-retry to reach Try Again with Tab and Space.
+Add --language de to check German messages and buttons.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import runpy
+import signal
+import shutil
+import subprocess
+import sys
+import tempfile
+
+TEST = Path("/src/tools/dev/rex-slow")
+PROGRAMS = Path("/target/debug")
+CASES = ("native-direct", "native-helper", "otalk-direct", "otalk-helper", "otalk-stall",
+         "otalk-predict", "otalk-no-predict", "otalk-reconnect", "otalk-stream", "otalk-retry", "otalk-first",
+         "otalk-theme-resume", "otalk-key-retry")
+
+
+STATUS_CASES = ("otalk-status-stream", "otalk-status-reconnect", "otalk-status-retry")
+
+
+GERMAN = {
+    "This computer": "Dieser Computer",
+    "Connected": "Verbunden",
+    "Disconnected": "Getrennt",
+    "Reconnect": "Erneut verbinden",
+    "Attaching terminal stream…": "Terminal-Stream wird verbunden …",
+    "Couldn’t refresh the pane.": "Der Bereich konnte nicht aktualisiert werden.",
+    "The host didn’t show its terminal.": "Der Host hat sein Terminal nicht gezeigt.",
+    "Try Again": "Erneut versuchen",
+}
+
+
+def require(ok, reason):
+    if not ok:
+        raise RuntimeError(reason)
+
+
+def save(path, value):
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
+
+
+def inside(case):
+    # The executable check below must only see the private process namespace.
+    require(Path.cwd() == Path("/work") and Path("/work/private-desk").is_file() and
+            os.environ.get("REX_SLOW_DIR") == "/work/slow" and case in CASES + STATUS_CASES and os.getuid(),
+            "Use the private launcher.")
+    sys.path.insert(0, str(TEST))
+    import rig
+    hosted, helper, stall = case.startswith("otalk"), case.endswith("helper"), case.endswith("stall")
+    expected_exe = PROGRAMS / ("otalk" if hosted else "olo-rex")
+    expected_title = "Olo Rex Client (otalk)" if hosted else "Olo Rex Client"
+    prediction = case in ("otalk-predict", "otalk-no-predict")
+    reconnect = case.endswith("-reconnect")
+    retry = case.endswith("-retry")
+    first = case == "otalk-first"
+    theme_resume = case == "otalk-theme-resume"
+    stream = case.endswith("-stream") or retry or first or theme_resume
+    pictures = case in STATUS_CASES
+    language = os.environ["OLO_LANGUAGE"]
+    records = dict(language=language)
+
+    def actual(pid, expected):
+        try:
+            return Path(f"/proc/{pid}/exe").samefile(expected)
+        except (OSError, ValueError):
+            return False
+
+    class Checked(rig.Rig):
+        paused = False
+        shot_before_echo = None
+
+        @staticmethod
+        def word(english):
+            return GERMAN[english] if language == "de" else english
+
+        def ts(self, *args):
+            result = subprocess.run(["/usr/bin/python3", "/src/tools/dev/tsession", *args],
+                                    env=rig.ENV, text=True, capture_output=True)
+            if result.returncode and args[0] != "stop":
+                raise RuntimeError(f"tsession {args[0]} failed: {result.stderr[-700:]}")
+            return result.stdout
+
+        def scratch(self, *args):
+            cmd, env = super().scratch(*args)
+            if stream and args == ("rex", "__internal", "dial-stdio"):
+                # Rig.host passes this environment only to this run's relay.
+                env["REX_SLOW_CUT_DATA"] = "1"
+                if first or retry:
+                    env["REX_SLOW_REJECT_DATA"] = "initial" if first else "1"
+            return cmd, env
+
+        def start_app(self, trust=True):
+            require(actual(self.procs[0].pid, "/usr/bin/rex"), "The test did not start the supplied Rex.")
+            require(self.helper == (str(PROGRAMS / "olo-rex-link") if helper else False),
+                    "The slow link changed its helper choice.")
+            if not hosted:
+                super().start_app(trust)
+            else:
+                settings = self.desktop()
+                if prediction or stream:
+                    settings["rex"]["show_typing_at_once"] = self.type_ahead
+                self.ts("ipc", self.name, json.dumps(dict(type="set_settings", settings=dict(settings, otalk_enabled=True))))
+                require(self.desktop()["otalk_enabled"],
+                        "The isolated desktop did not enable OTalk.")
+                subprocess.run([expected_exe, "--profile", "/work/profile", "demo", "rex", "--no-open"],
+                               stdout=subprocess.DEVNULL, check=True)
+                text = self.ts("run", self.name, "REX_SERVER_SOCKET=unix:///work/slow/link.sock",
+                               "XDG_STATE_HOME=/work/slow/state", "OLO_KEYCHAIN_SOCKET=/work/no-keychain",
+                               *(["OLO_REX_ATTACH_TRIES=1"] if first or retry else []),
+                               str(expected_exe), "--profile", "/work/profile", "open", "rex")
+                pid = int(text.split()[-1])
+                self.win = self.wait(lambda: next((w for w in self.windows() if w.get("pid") == pid
+                                                    and w.get("title") == expected_title and w.get("content")), None), 25)
+            require(self.win and actual(self.win["pid"], expected_exe), "Expected the supplied client window.")
+
+        def ready(self):
+            # Rig.ready clicks the terminal. On a failed attachment that
+            # ordinary selection could start a fresh stream before the test.
+            if first:
+                self.first_screen()
+            super().ready()
+            pane = self.wait(self.accepting, 30)
+            require(pane, "The typing target is not a focused terminal.")
+            pid = self.win["pid"]
+            require(actual(pid, expected_exe), "The client process changed.")
+            if helper:
+                def attached():
+                    for children in Path(f"/proc/{self.procs[1].pid}/task").glob("*/children"):
+                        for child in children.read_text().split():
+                            if actual(child, PROGRAMS / "olo-rex-link"):
+                                return int(child)
+                require(self.wait(attached, 5), "The control connection did not reach the supplied helper.")
+            self.pane = pane
+            if pictures:
+                self.camera = runpy.run_path(str(TEST / "status.py"))["Status"](self)
+            self.owner = self.identity()
+            if first:
+                require(self.owner == self.start_owner, "The first screen belongs to another program.")
+            self.prompt = self.line().rstrip()
+            require(self.prompt.endswith("$"), "Expected the private Bash prompt.")
+            records.update(client=expected_exe.name, title=self.win["title"], helper=helper, delay_ms=self.delay,
+                           focused=True, terminal_size=[pane["width"], pane["height"]])
+            return self
+
+        def identity(self):
+            def call(method, **params):
+                return json.loads(self.rex("api", "call", method, json.dumps(params)))
+            [session] = call("session.list")["sessions"]
+            sid = session["session_id"]
+            [tab] = call("session.view", session_id=sid)["windows"]
+            block = tab["focused_block_id"]
+            target = dict(session_id=sid, block_id=block, args={})
+            process = call("com.superlogical.terminal.process", **target)
+            pid = process["foreground"]["pid"]
+            require(pid == process["child"]["pid"] and actual(pid, "/usr/bin/bash"), "Expected one private Bash.")
+            start = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+            self.grid = call("com.superlogical.terminal.size", **target)
+            return sid, tab["window_id"], block, pid, start
+
+        def line(self):
+            lines = self.rex("capture", "-s", "typing", "--trim").splitlines()
+            require(lines, "The fixture did not receive a terminal capture.")
+            return lines[-1]
+
+        def desktop(self):
+            return json.loads(self.ts("ipc", self.name, '{"type":"get_settings"}'))["settings"]
+
+        def status(self):
+            return next((n.get("value", "") for n in self.nodes() if n.get("name") == self.word("This computer") and
+                         n.get("role") == "Button" and not n.get("offscreen")), "")
+
+        def terminal(self):
+            return next((n for n in self.nodes(expected_title) if n.get("role") == "Terminal" and
+                         n.get("focused") and not n.get("offscreen")), None)
+
+        def accepting(self):
+            pane = self.terminal()
+            return pane if pane and pane["enabled"] and not pane.get("busy") else None
+
+        def echoed(self, text):
+            line = self.line()
+            return line.endswith(text) and line[:-len(text)].rstrip() == self.prompt
+
+        def require_echo(self, text):
+            require(self.wait(lambda: self.echoed(text), 10), "The private terminal did not echo the expected input.")
+
+        def capture_stage(self, stage):
+            if pictures:
+                self.camera.capture_stage(stage)
+                records.setdefault("stages", []).append(stage)
+
+        def reconnect(self):
+            self.type("e")
+            self.require_echo("e")
+            require(self.status() == self.word("Connected"), "Expected a connected workspace before the interruption.")
+            self.capture_stage("prior")
+            old = self.procs[1]
+            require(old.poll() is None and Path(old.args[1]) == TEST / "slowlink.py", "The private proxy already ended.")
+            old.kill()
+            old.wait(timeout=5)
+            require(self.wait(lambda: self.status().startswith(self.word("Disconnected")), 15), "The client did not report a disconnection.")
+            self.shot("disconnected")
+            save(Path("/out/disconnected.json"), self.tree())
+            self.capture_stage("disconnected")
+            require(self.identity() == self.owner and self.echoed("e"), "The shell changed during the interruption.")
+            # The server and the client stay up. Only this test's Unix relay starts again.
+            reader, writer = os.pipe()
+            try:
+                proxy = subprocess.Popen(old.args, cwd=rig.D, start_new_session=True, pass_fds=(reader,),
+                                         env=dict(rig.ENV, REX_SLOW_DATA_GATE_FD=str(reader)),
+                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+                self.procs[1] = proxy
+                pane = self.wait(lambda: self.status() == self.word("Connected") and self.terminal(), 45)
+                require(pane, "The reconnected host did not show its focused terminal.")
+                self.shot("attaching")
+                save(Path("/out/attaching.json"), self.tree())
+                require(pane.get("busy") and not pane["enabled"] and pane.get("value") == self.word("Attaching terminal stream…"),
+                        f"The terminal did not show that it was waiting for its screen: {pane}")
+                require(self.identity() == self.owner and self.echoed("e"), "The waiting pane changed shell or input.")
+                self.capture_stage("attaching")
+                # The restored control channel must not carry a key for an unseen screen.
+                self.type("x")
+                self.ts("review", self.name)
+                require(not self.accepting() and self.echoed("e"), "The terminal accepted a key before its screen.")
+                records["early"] = dict(typed="x", received="e", pane=pane)
+            finally:
+                os.close(reader)
+                os.close(writer)
+            pane = self.wait(lambda: self.status() == self.word("Connected") and self.accepting(), 30, every=.04)
+            require(pane and not pane.get("value"), "The same workspace did not regain a writable terminal.")
+            require(self.identity() == self.owner and self.echoed("e"), "Reattachment changed shells or replayed early input.")
+            self.capture_stage("reconnected")
+            self.type("cho hi", apart=.03)
+            matched = self.wait(lambda: self.echoed("echo hi"), 10)
+            save(Path("/out/input.json"), dict(pane=pane, line=self.line(), same_shell=self.identity() == self.owner))
+            require(matched, "The reattached terminal lost or replayed input.")
+            self.shot("reconnected")
+            records["new_proxy"] = proxy.pid != old.pid
+            require(records["new_proxy"] and proxy.poll() is None, "Expected the replacement relay.")
+
+        def type(self, text, apart=.05):
+            if prediction and text == "cho hi":
+                self.require_echo("e")
+                proxy = self.procs[1]
+                require(proxy.poll() is None, "The private proxy ended.")
+                proxy.send_signal(signal.SIGSTOP)
+                self.paused = True
+                status = Path(f"/proc/{proxy.pid}/stat")
+                require(self.wait(lambda: status.read_text().rsplit(")", 1)[1].split()[0] == "T", 3),
+                        "Could not pause delivery before typing.")
+            super().type(text, apart)
+
+        def resume(self):
+            if self.paused:
+                self.procs[1].send_signal(signal.SIGCONT)
+                self.paused = False
+
+        def shot(self, name):
+            if self.paused:
+                require(name.endswith("-2-typed"), "Unexpected picture while awaiting the echo.")
+                self.ts("review", self.name)
+                self.shot_before_echo = super().shot(name)
+                require(self.echoed("e"), "The extra letters already reached the server.")
+                self.resume()
+                return self.shot_before_echo
+            return super().shot(name)
+
+        def pixels(self, path):
+            from PIL import Image
+            with Image.open(path) as image:
+                scale = image.width / self.screen_w
+                origin = self.win["content"]
+                pane = self.pane
+                x, y = origin["x"] + pane["x"], origin["y"] + pane["y"]
+                return image.crop(tuple(round(v * scale) for v in (x, y, x + pane["width"], y + pane["height"]))).convert("RGB")
+
+        def retry_button(self):
+            return next((n for n in self.nodes(expected_title) if n.get("role") == "Button" and
+                         n.get("name") == self.word("Try Again") and n["enabled"] and not n.get("offscreen")), None)
+
+        def press_retry(self, button):
+            current = next(w for w in self.windows() if w["id"] == self.win["id"])["content"]
+            x, y = (int(current[k] + button[k] + button[d] / 2) for k, d in (("x", "width"), ("y", "height")))
+            self.ts("click", self.name, str(x), str(y))
+            records["manual_retry"] = True
+
+        def retry_from_keyboard(self):
+            trace = []
+            for _ in range(24):
+                # Observe each focus change before sending another Tab.
+                # Space is safe only on the enabled recovery button.
+                self.tap(15)
+                self.ts("review", self.name)
+                nodes = [n for n in self.nodes(expected_title) if not n.get("offscreen")]
+                focus = [(n["role"], n.get("name")) for n in nodes if n.get("focused")]
+                trace.append(focus)
+                save(Path("/out/tab-order.json"), trace)
+                if focus == [("Button", self.word("Try Again"))]:
+                    self.shot("retry-focused")
+                    save(Path("/out/retry-focused.json"), self.tree())
+                    button = self.retry_button()
+                    require(button and button.get("focused") and self.identity() == self.owner and self.echoed("echo"),
+                            "The key moved to a different control, shell or prompt.")
+                    self.tap(57)
+                    records["tab_stops"] = len(trace)
+                    records["manual_retry"] = True
+                    return
+                if len(trace) >= 3 and trace[-3:] == [trace[-1]] * 3 and focus:
+                    break
+            self.shot("no-keyboard-retry")
+            save(Path("/out/no-keyboard-retry.json"), self.tree())
+            raise RuntimeError(f"Tab did not reach Try Again. Focus order {trace}")
+
+        def first_screen(self):
+            proxy = self.procs[1]
+            require(proxy.poll() is None and Path(proxy.args[1]) == TEST / "slowlink.py", "Expected the private relay.")
+            button = self.wait(self.retry_button, 15)
+            pane = next((n for n in self.nodes(expected_title) if n["role"] == "Terminal" and not n.get("offscreen")), {})
+            self.shot("no-screen")
+            save(Path("/out/no-screen.json"), self.tree())
+            require(button and self.status() == self.word("Connected") and pane.get("value") == self.word("The host didn’t show its terminal.")
+                    and not pane["enabled"] and not pane.get("busy"), "The first failed screen did not offer Try Again.")
+            self.start_owner = self.identity()
+            count = Path("/work/count.json")
+            def rejected():
+                n = json.loads(count.read_text())
+                return n if n.get("refused") and n.get("control") == 1 and not n.get("data") else None
+            before = self.wait(rejected, 3)
+            require(before, "Expected the control connection without a terminal stream.")
+            proxy.send_signal(signal.SIGUSR2)
+            self.ts("review", self.name)
+            button = self.retry_button()
+            require(button and rejected() and self.identity() == self.start_owner,
+                    "The terminal retried before the person asked.")
+            self.press_retry(button)
+            require(self.wait(self.accepting, 15) and not self.retry_button() and self.identity() == self.start_owner,
+                    "Try Again did not open the first screen of the original terminal.")
+            self.shot("first-screen")
+            save(Path("/out/first-screen.json"), self.tree())
+            after = json.loads(count.read_text())
+            require(after["control"] == 1 and after["data"] == 1, "Expected exactly one successful attachment.")
+            records["first_screen"] = dict(before=before, after=after)
+
+        def interrupt_data(self):
+            from PIL import ImageChops
+            proxy = self.procs[1]
+            require(proxy.poll() is None and Path(proxy.args[1]) == TEST / "slowlink.py", "Expected our data relay.")
+            require(not self.desktop()["rex"]["show_typing_at_once"], "This comparison needs the host's own echo.")
+            before = self.pixels(self.shot("before-typing"))
+            self.type("echo")
+            self.require_echo("echo")
+            cw, ch = self.grid["cell_width_px"], self.grid["cell_height_px"]
+            require(min(cw, ch) > 0, "Missing cell size.")
+            def painted():
+                image = self.pixels(self.shot("prior"))
+                change = ImageChops.difference(before, image).getbbox()
+                if change:
+                    x, y, right, bottom = change
+                    if 3 * cw <= right - x <= 6 * cw and bottom - y <= 2 * ch:
+                        # Leave out both cells that can show the cursor.
+                        return image, (x + cw, y, right - cw, bottom)
+            prior = self.wait(painted, 8)
+            require(prior, "The terminal did not paint the echoed text before the cut.")
+            settled, text = prior
+            ink = settled.crop(text)
+            require(ink.tobytes() != before.crop(text).tobytes(), "No letters between the two cursor cells.")
+            w, h = settled.size
+            middle = (w // 4, h // 3, 3 * w // 4, 2 * h // 3)
+            center = settled.crop(middle).tobytes()
+            self.capture_stage("prior")
+            count = Path("/work/count.json")
+            counts = json.loads(count.read_text())
+            require(counts["control"] == 1 and counts["data"] >= 1, "Expected one control connection and a live stream.")
+            proxy.send_signal(signal.SIGUSR1)
+            try:
+                def waiting():
+                    pane = self.terminal()
+                    return pane if pane and not pane["enabled"] and pane.get("busy", False) != retry else None
+                stage = "failed" if retry else "interrupted"
+                pane = self.wait(waiting, 8, every=.04)
+                held = self.pixels(self.shot(stage))
+                save(Path(f"/out/{stage}.json"), self.tree())
+                message = self.word("Couldn’t refresh the pane.") if retry else self.word("Attaching terminal stream…")
+                require(pane and self.status() == self.word("Connected") and pane.get("value") == message,
+                        f"The retained pane did not report {message!r}.")
+                require(held.crop(text).tobytes() == ink.tobytes(), "The last visible text vanished during stream loss.")
+                require(held.crop(middle).tobytes() != center, "No visible attachment status.")
+                self.capture_stage(stage)
+                self.type("x")
+                self.ts("review", self.name)
+                require(waiting() and self.echoed("echo"), "The held stream accepted early input.")
+            finally:
+                proxy.send_signal(signal.SIGUSR2)
+            if retry:
+                button = self.retry_button()
+                require(button and waiting() and self.identity() == self.owner,
+                        "Expected a manual retry on the same terminal after the last attempt.")
+                if case == "otalk-key-retry":
+                    self.retry_from_keyboard()
+                else:
+                    self.press_retry(button)
+            pane = self.wait(self.accepting, 15, every=.04)
+            if not pane:
+                self.shot("no-focus")
+                save(Path("/out/no-focus.json"), self.tree())
+            require(not retry or not self.retry_button(), "The recovered terminal still offered Try Again.")
+            require(pane and not pane.get("value") and self.identity() == self.owner and self.echoed("echo"),
+                    "The reattached terminal lost its shell or replayed an early key.")
+            restored = self.pixels(self.shot("resumed"))
+            require(restored.crop(middle).tobytes() == center and restored.crop(text).tobytes() == ink.tobytes(),
+                    "The quiet terminal did not restore the last screen.")
+            self.capture_stage("resumed")
+            self.type(" hi")
+            self.require_echo("echo hi")
+            self.shot("live-tail")
+            final = json.loads(count.read_text())
+            require(self.status() == self.word("Connected") and final["control"] == 1 and final["data"] > counts["data"],
+                    "Expected a new data connection on the same control connection.")
+            records["resume"] = dict(before=counts, after=final, matching_pixels=text, cue_cleared=True, early_key_dropped=True)
+
+        def compare_prediction(self):
+            from PIL import ImageChops
+            require(self.shot_before_echo and self.desktop()["rex"]["show_typing_at_once"] == self.type_ahead,
+                    "The requested typing preference did not survive opening the client.")
+            before, held, after = (self.pixels(self.shot_before_echo.replace("-2-typed", stage)) for stage in
+                                   ("-1-proven", "-2-typed", "-3-settled"))
+            # Find the new text in the settled row. Exclude the cells where
+            # either cursor may blink. The remaining letters must match the
+            # first frame with prediction off and the settled frame with it on.
+            cw, ch = self.grid["cell_width_px"], self.grid["cell_height_px"]
+            diff = ImageChops.difference(before, after).getbbox()
+            require(diff and min(cw, ch) > 0, "The two confirmed pictures need a measurable text change.")
+            left, top, right, bottom = diff
+            require(4 * cw <= right - left <= 8 * cw and bottom - top <= 2 * ch, f"Unexpected changed region {diff}.")
+            roi = (left + 2 * cw, top, right - cw, bottom)
+            def delta(a, b):
+                return sum(n for i, n in enumerate(ImageChops.difference(a.crop(roi), b.crop(roi)).histogram()) if i % 256)
+            original, settled = delta(held, before), delta(held, after)
+            observed = dict(enabled=self.type_ahead, host_before_echo="e", changed_channels=original,
+                            channels_unlike_echo=settled, glyph_area=roi)
+            save(Path("/out/prediction.json"), observed)
+            require((original > 0 and settled == 0) if self.type_ahead else (original == 0 and settled > 0),
+                    f"Wrong text while input was still held: {observed}")
+            records["prediction"] = observed
+
+        def __exit__(self, *exc):
+            try:
+                self.resume()
+                if exc and exc[0] is None and hasattr(self, "win") and self.win:
+                    capture = self.rex("capture", "-s", "typing", "--trim").splitlines()
+                    expected = "echo hi" if (stall or prediction or reconnect or stream) else "e" + "".join("asdfghjkl"[i % 9] for i in range(60))
+                    require(capture and capture[-1].endswith(expected), f"Unexpected terminal input: {capture[-2:]!r}")
+                    require("".join(capture).count(expected) == 1, "Repeated terminal input.")
+                    require(self.echoed(expected), "The input changed or repeated before the last character.")
+                    require(self.identity() == self.owner and self.accepting(), "Lost the original shell or terminal focus.")
+                    records["same_shell"] = True
+                    if prediction:
+                        self.compare_prediction()
+                    records["received"] = expected
+                    records["after_resume"] = stall or prediction or reconnect or stream
+                    records["traffic"] = json.loads(Path("/work/count.json").read_text())
+                    require(all(records["traffic"][k] > 0 for k in ("connections", "up", "down")),
+                            "No traffic on the delayed link.")
+                    require(actual(self.win["pid"], expected_exe), "The original client did not survive.")
+                    save(Path("/out/terminal.json"), self.tree())
+            finally:
+                super().__exit__(*exc)
+
+    rig.Rig = Checked
+    try:
+        if stream:
+            with Checked("shell", delay=150, type_ahead=False) as client:
+                if first or theme_resume:
+                    if theme_resume:
+                        module = runpy.run_path(str(TEST / "theme.py"))
+                        records["themes"] = module["exercise"](client, require, save)
+                    client.type("echo hi")
+                    try:
+                        client.require_echo("echo hi")
+                    finally:
+                        client.shot("live-tail")
+                        save(Path("/out/last-input.json"), dict(pane=client.terminal(), line=client.line(),
+                                                              same_shell=client.identity() == client.owner))
+                else:
+                    client.interrupt_data()
+        elif reconnect:
+            with Checked("shell", delay=150) as client:
+                client.reconnect()
+        else:
+            sys.argv = ["try.py", "order", "150", *(["--helper"] if helper else [])]
+            if stall:
+                sys.argv = ["try.py", "stall", "shell"]
+            if prediction:
+                sys.argv = ["try.py", "typed", "shell", "300", *(["--off"] if case == "otalk-no-predict" else [])]
+            runpy.run_path(str(TEST / "try.py"), run_name="__main__")
+        require("received" in records, "The fixture exited without checking the terminal.")
+        shots = sorted(Path("/work/slow/shots").glob("*.png"))
+        require(len(shots) >= 3, "Expected ready, early and settled pictures.")
+        for shot in shots:
+            shutil.copyfile(shot, Path("/out") / shot.name)
+        records["pictures"] = [p.name for p in shots]
+        save(Path("/out/observations.json"), records)
+        print(case, records, flush=True)
+    finally:
+        if not Path("/out/observations.json").is_file():
+            for shot in Path("/work/slow/shots").glob("*.png"):
+                if not shot.is_symlink():
+                    shutil.copyfile(shot, Path("/out") / shot.name)
+        for name in ["app_server", expected_exe.name, "busd"]:
+            path = Path("/var/tmp/olo-dev/slow") / (name + ".log")
+            if path.is_file() and not path.is_symlink():
+                shutil.copyfile(path, Path("/out") / path.name)
+
+
+def sandbox(opts, case, tmp, out):
+    uid, gid = os.getuid(), os.getgid()
+    tmp = Path(tmp)
+    work = tmp / "work"
+    work.mkdir()
+    for name in ["home", "run", "config", "state", "cache", "tmp", "data", "agents", "slow", "vtmp"]:
+        (work / name).mkdir()
+    (work / "private-desk").touch()
+    passwd = tmp / "passwd"
+    passwd.write_text(f"tester:x:{uid}:{gid}:Tester:/work/home:/bin/bash\n")
+    cmd = ["/usr/bin/bwrap", "--die-with-parent", "--unshare-all", "--new-session", "--dev", "/dev", "--proc", "/proc",
+           "--tmpfs", "/tmp", "--dir", f"/run/user/{uid}", "--bind", work, "/work", "--bind", work / "vtmp", "/var/tmp",
+           "--bind", out, "/out", "--ro-bind", passwd, "/etc/passwd", "--symlink", "usr/bin", "/bin"]
+    for f in ("/usr/lib", "/usr/lib64", "/usr/share", "/etc/ld.so.cache", "/etc/fonts", "/etc/localtime", "/etc/vulkan", "/etc/os-release"):
+        cmd += ["--ro-bind-try", f, f]
+    for name in ("lib", "lib64"):
+        if Path("/usr", name).is_dir():
+            cmd += ["--symlink", "usr/"+name, "/"+name]
+    for name in ("python3", "env", "bash", "sh", "false", "true", "sleep"):
+        source = Path("/usr/bin") / name
+        cmd += ["--ro-bind", source.resolve(strict=True), source]
+    binaries = ["olo-bus", "olo-app-server", "olo-fakesound", "olo-deskbar", "otalk" if case.startswith("otalk") else "olo-rex"]
+    if case.endswith("helper"):
+        cmd += ["--ro-bind", opts.helper, PROGRAMS / "olo-rex-link"]
+    for f, dest in [(opts.server_bin, Path("/usr/bin/rex")), *((opts.desktop_dir / n, PROGRAMS / n) for n in binaries)]:
+        cmd += ["--ro-bind", executable(f), dest]
+    for f in ("tsession", "tsession-paths", "dev-build", "rex-slow/rig.py", "rex-slow/try.py",
+              "rex-slow/slowlink.py", "rex-slow/tui.py", "rex-slow/farhost.py"):
+        cmd += ["--ro-bind", opts.workspace / "tools/dev" / f, "/src/tools/dev/" + f]
+    if case == "otalk-theme-resume":
+        for f in ("otalk-rex-palette", "rex-slow/theme.py"):
+            cmd += ["--ro-bind", opts.workspace / "tools/dev" / f, "/src/tools/dev/" + f]
+    if case in STATUS_CASES:
+        for f in ("otalk", "otalk-layouts", "rex-slow/status.py"):
+            cmd += ["--ro-bind", opts.workspace / "tools/dev" / f, "/src/tools/dev/" + f]
+    cmd += ["--ro-bind", opts.workspace / "data", "/src/data", "--ro-bind", Path(__file__).resolve(), "/driver.py",
+            "--chdir", "/work", "--", "/usr/bin/python3", "-IB", "/driver.py", case]
+    env = dict(HOME="/work/home", PATH="/target/debug:/usr/bin:/bin", LANG="C.UTF-8", TMPDIR="/work/tmp",
+               XDG_RUNTIME_DIR="/work/run", XDG_STATE_HOME="/work/state", XDG_CACHE_HOME="/work/cache",
+               XDG_CONFIG_HOME="/work/config", XDG_DATA_HOME="/work/data", OLO_DATA="/src/data", TSESSION_TREE_ONLY="1",
+               OLO_LANGUAGE=opts.language, CARGO_TARGET_DIR="/target", TSESSION_PROFILE="debug", OLO_POOL_PORT="0", OLO_POOL_PROXY_PORT="0",
+               OLO_REX_AGENTS_DIR="/work/agents", OLO_REX_LINK_LOCAL="/usr/bin/false", OLO_KEYCHAIN_SOCKET="/work/no-keychain",
+               OLO_OTALK_EXTERNAL_REX="1", REX_SERVER_SOCKET="unix:///work/no-default.sock", REX_SLOW_NAME="slow",
+               REX_SLOW_DIR="/work/slow", REX_SLOW_COUNT="/work/count.json")
+    subprocess.run(cmd, env=env, check=True, stdin=subprocess.DEVNULL, timeout=420 if case in STATUS_CASES else 180)
+
+
+def absolute(value):
+    path = Path(value)
+    require(path.is_absolute(), f"Expected an absolute path: {path}")
+    return path.resolve(strict=True)
+
+
+def executable(value):
+    path = absolute(value)
+    require(path.is_file() and os.access(path, os.X_OK) and not path.is_relative_to("/usr") and not path.is_relative_to("/opt"),
+            f"Expected an executable from a private test export: {path}")
+    return path
+
+
+def main():
+    require(os.getuid(), "Run as a normal user.")
+    opts = argparse.ArgumentParser(description=__doc__)
+    opts.add_argument("--out", type=Path, required=True)
+    opts.add_argument("--server-bin", type=executable, required=True, help="private Linux Rex server")
+    opts.add_argument("--workspace", type=absolute, required=True, help="trusted Olo source directory")
+    opts.add_argument("--desktop-dir", type=absolute, required=True, help="exported desktop and client programs")
+    opts.add_argument("--helper", type=executable, required=True, help="private olo-rex-link, mounted for helper cases only")
+    opts.add_argument("--language", choices=("en", "de"), default="en")
+    opts.add_argument("--case", action="append", choices=(*CASES, "otalk-status", *STATUS_CASES))
+    args = opts.parse_args()
+    require(args.out.is_absolute() and args.out.resolve().is_relative_to("/var/tmp"), "Use a new private output folder in /var/tmp.")
+    require(args.workspace.is_dir() and (args.workspace / "tools/dev/rex-slow/try.py").is_file(), "Expected an Olo workspace.")
+    require(args.desktop_dir.is_dir(), "Expected a directory of exported programs.")
+    args.out.mkdir(mode=0o700)
+    selected = tuple(args.case or CASES)
+    cases = [c for c in selected if c != "otalk-status"]
+    if "otalk-status" in selected:
+        cases.extend(("otalk-status-stream", "otalk-status-reconnect"))
+    for case in dict.fromkeys(cases):
+        out = args.out / case
+        out.mkdir(mode=0o700)
+        with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="osk-") as tmp:
+            sandbox(args, case, tmp, out)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    if Path(__file__) == Path("/driver.py"):
+        inside(sys.argv[1])
+    else:
+        main()

@@ -1,0 +1,1208 @@
+#!/usr/bin/python3
+"""Watch a GitHub repository's pull requests and issues for changes.
+
+    tools/dev/github-watch                          # wait for the next change, then exit 0
+    tools/dev/github-watch --seed                   # record the current baseline and exit 0
+    tools/dev/github-watch --once                   # check once (exit 0 on change, 8 if quiet)
+    tools/dev/github-watch --follow --json          # stream JSONL change batches continuously
+    tools/dev/github-watch --timeout 30m            # exit 8 if nothing changes in 30 minutes
+    tools/dev/github-watch --repo OWNER/REPO        # watch an explicit repository
+
+Uses `gh api` with HTTP `ETag` (`If-None-Match`) conditional requests on the
+most-recently-updated page of `/pulls` and `/issues`, so quiet polls receive
+`304 Not Modified` without consuming GitHub REST API rate-limit quota.
+
+To wait for events on a single known pull request (pushes, reviews, state
+changes, check suites) with zero polling, prefer GitHub CLI's push stream:
+
+    gh event listen --resource https://github.com/OWNER/REPO/pull/N \\
+        --event com.github.pull_request.review.submitted.v1,com.github.pull_request.state.changed.v1,com.github.pull_request.head.changed.v1
+
+`gh event listen` subscribes only to individual existing pull requests (not
+new pull requests, issues, or whole repositories); this tool covers
+repository-wide discovery and issue/PR change tracking.
+
+Exit codes:
+  0   Change detected (or baseline seeded with --seed)
+  1   Usage, repository detection, state, or unrecoverable API error
+  8   No change before --timeout (or on --once), matching `gh event listen`
+"""
+
+import argparse
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+import json
+import math
+import os
+from pathlib import Path
+import re
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import unicodedata
+from urllib.parse import urlparse
+
+
+DEFAULT_INTERVAL = 180
+MIN_INTERVAL = 10
+MAX_BACKOFF = 900
+MAX_RETRY_AFTER = 3600.0
+MAX_SEED_PAGES = 200
+MAX_POLL_PAGES = 5
+MAX_STATE_BYTES = 64 * 1024 * 1024
+STATE_VERSION = 1
+
+REPO_RE = re.compile(r"\A[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_.][A-Za-z0-9_.-]*\Z")
+DURATION_RE = re.compile(r"\A(\d+(?:\.\d+)?)([smhd]?)\Z")
+NEXT_LINK_RE = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
+HEADER_SEP_RE = re.compile(r"\r?\n\r?\n")
+ANSI_ESC_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
+REPO_ID_PATH_RE = re.compile(r"\Arepositories/\d+/(pulls|issues)\Z")
+SAFE_URL_SCHEMES = frozenset(("https", "http"))
+
+
+class WatchError(Exception):
+    """Unrecoverable usage, state, or configuration error."""
+
+
+class PollError(Exception):
+    """Error returned while talking to GitHub via `gh api`."""
+
+    def __init__(self, message, *, status=None, retry_after=None, fatal=False):
+        super().__init__(message)
+        self.status = status
+        self.retry_after = retry_after
+        self.fatal = fatal
+
+
+@dataclass
+class HttpResponse:
+    status: int
+    headers: dict
+    body: str
+
+
+class WatchParser(argparse.ArgumentParser):
+    """ArgumentParser that reports usage errors with exit code 1."""
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        print(f"{self.prog}: error: {message}", file=sys.stderr)
+        raise SystemExit(1)
+
+
+def clean_text(text, max_len=120):
+    """Strip terminal escapes and all Unicode control/format characters."""
+    if not text:
+        return ""
+    s = ANSI_ESC_RE.sub(" ", str(text))
+    out = []
+    for ch in s:
+        if unicodedata.category(ch) in ("Cc", "Cf"):
+            out.append(" ")
+        else:
+            out.append(ch)
+    collapsed = " ".join("".join(out).split())
+    if max_len and len(collapsed) > max_len:
+        if max_len <= 3:
+            return collapsed[:max_len]
+        return collapsed[: max_len - 3].rstrip() + "..."
+    return collapsed
+
+
+def clean_url(url):
+    """Keep only clean http(s) URLs with control characters stripped."""
+    cleaned = clean_text(url, max_len=512)
+    if not cleaned:
+        return ""
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() not in SAFE_URL_SCHEMES or not parsed.hostname:
+        return ""
+    return cleaned
+
+
+def validate_repo(raw):
+    """Validate OWNER/REPO strictly, rejecting whitespace, control chars, flags, and dot segments."""
+    if not isinstance(raw, str) or not REPO_RE.fullmatch(raw):
+        raise WatchError(f"invalid --repo {raw!r} (expected OWNER/REPO)")
+    owner, name = raw.split("/", 1)
+    if owner in (".", "..") or name in (".", ".."):
+        raise WatchError(f"invalid --repo {raw!r} (dot segments are not allowed)")
+    return raw
+
+
+def parse_duration(raw):
+    """Parse seconds or a duration like 30s, 10m, 2h, 1d into finite positive seconds."""
+    text = str(raw).strip().lower()
+    match = DURATION_RE.fullmatch(text)
+    if not match:
+        raise ValueError(f"invalid duration {raw!r} (expected seconds or e.g. 30s, 10m, 2h)")
+    value = float(match.group(1))
+    unit = match.group(2) or "s"
+    scale = {"s": 1.0, "m": 60.0, "h": 3600.0, "d": 86400.0}[unit]
+    seconds = value * scale
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError(f"duration must be finite and positive: {raw!r}")
+    return seconds
+
+
+def redact_remote(url):
+    """Remove any embedded credentials before showing a remote URL in an error."""
+    text = clean_text(url, max_len=160)
+    parsed = urlparse(text)
+    if parsed.username or parsed.password:
+        host = parsed.hostname or ""
+        try:
+            port = f":{parsed.port}" if parsed.port else ""
+        except ValueError:
+            port = ""
+        return f"{parsed.scheme}://{host}{port}{parsed.path}"
+    return text
+
+
+def parse_github_remote(url):
+    """Extract OWNER/REPO from a github.com git remote URL, or return None."""
+    url = url.strip()
+    if url.lower().startswith("git@github.com:"):
+        path = url[len("git@github.com:") :]
+    else:
+        parsed = urlparse(url)
+        scheme = parsed.scheme.lower()
+        host = (parsed.hostname or "").lower()
+        if scheme in ("https", "http", "git") and host == "github.com":
+            path = parsed.path
+        elif scheme == "ssh" and host in ("github.com", "ssh.github.com"):
+            path = parsed.path
+        else:
+            return None
+    path = path.strip("/")
+    if path.endswith(".git"):
+        path = path[:-4]
+    path = path.strip("/")
+    try:
+        return validate_repo(path)
+    except WatchError:
+        return None
+
+
+def detect_repo(cwd=None):
+    """Infer GitHub OWNER/REPO from git remote `origin`."""
+    try:
+        proc = subprocess.run(
+            ["git", "remote", "get-url", "origin"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise WatchError(f"could not run git to detect origin remote: {exc}") from exc
+    if proc.returncode != 0:
+        raise WatchError("could not read git remote `origin`; pass --repo OWNER/REPO")
+    repo = parse_github_remote(proc.stdout)
+    if not repo:
+        raise WatchError(
+            f"origin remote is not a github.com repository ({redact_remote(proc.stdout)!r}); pass --repo OWNER/REPO"
+        )
+    return repo
+
+
+def default_state_path(repo):
+    """Place watcher cursor state under UID-namespaced $TMPDIR or XDG_STATE_HOME."""
+    # `~` is forbidden by REPO_RE, so owner/repo mapping is collision-free.
+    safe = repo.lower().replace("/", "~") + ".json"
+    tmpdir = os.environ.get("TMPDIR")
+    if tmpdir:
+        return Path(tmpdir) / f"olo-github-watch-{os.getuid()}" / safe
+    xdg_state = os.environ.get("XDG_STATE_HOME")
+    base = Path(xdg_state) if xdg_state else Path.home() / ".local" / "state"
+    return base / "olo" / "github-watch" / safe
+
+
+def parse_http_response(raw):
+    """Parse stdout from `gh api -i` into status, lowercased headers, and body."""
+    if not raw or not raw.startswith("HTTP/"):
+        return None
+    remaining = raw
+    while remaining.startswith("HTTP/"):
+        sep = HEADER_SEP_RE.search(remaining)
+        if sep is None:
+            head_block = remaining
+            body = ""
+        else:
+            head_block = remaining[: sep.start()]
+            body = remaining[sep.end() :]
+        lines = head_block.splitlines()
+        if not lines:
+            return None
+        parts = lines[0].split(None, 2)
+        if len(parts) < 2 or not parts[1].isdigit():
+            return None
+        status = int(parts[1])
+        headers = {}
+        for line in lines[1:]:
+            if ":" in line:
+                k, v = line.split(":", 1)
+                key = k.strip().lower()
+                val = v.strip()
+                if key in headers:
+                    headers[key] = f"{headers[key]}, {val}"
+                else:
+                    headers[key] = val
+        # Peel intermediate proxy/redirect header blocks if another HTTP block follows.
+        if body.startswith("HTTP/") and status in (100, 101, 200, 301, 302, 303, 307, 308):
+            remaining = body
+            continue
+        return HttpResponse(status=status, headers=headers, body=body)
+    return None
+
+
+def validate_endpoint(endpoint):
+    """Ensure an endpoint passed to `gh api` cannot inject flags, schemes, or placeholders."""
+    if not endpoint or endpoint.startswith("-"):
+        raise PollError(f"refusing unsafe API endpoint {clean_text(endpoint, 80)!r}")
+    if any(ch in endpoint for ch in ("{", "}", "\r", "\n", "\x00")):
+        raise PollError(f"refusing unsafe API endpoint {clean_text(endpoint, 80)!r}")
+    path = endpoint.split("?", 1)[0]
+    if ":" in path or ".." in path.split("/"):
+        raise PollError(f"refusing unsafe API path {clean_text(path, 80)!r}")
+    if not (path.startswith("repos/") or path.startswith("repositories/")):
+        raise PollError(f"refusing unexpected API path {clean_text(path, 80)!r}")
+    return endpoint
+
+
+def parse_next_link(link_header, repo, resource):
+    """Extract a validated api.github.com pagination endpoint for this repo and resource."""
+    if not link_header:
+        return None
+    match = NEXT_LINK_RE.search(link_header)
+    if not match:
+        return None
+    parsed = urlparse(match.group(1))
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if (
+        parsed.scheme != "https"
+        or (parsed.hostname or "").lower() != "api.github.com"
+        or port is not None
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        return None
+    path = parsed.path.lstrip("/")
+    if not path or ".." in path.split("/") or any(ch in path for ch in ("{", "}", ":", "\r", "\n")):
+        return None
+    expected_named = f"repos/{repo}/{resource}".lower()
+    if path.lower() != expected_named:
+        id_match = REPO_ID_PATH_RE.fullmatch(path)
+        if not id_match or id_match.group(1) != resource:
+            return None
+    endpoint = f"{path}?{parsed.query}" if parsed.query else path
+    try:
+        return validate_endpoint(endpoint)
+    except PollError:
+        return None
+
+
+def compute_retry_after(headers, now=None):
+    """Extract capped retry delay from Retry-After (seconds or HTTP-date) or X-RateLimit-Reset."""
+    now = time.time() if now is None else now
+    retry = headers.get("retry-after", "").strip()
+    if retry:
+        if retry.isdigit():
+            return min(MAX_RETRY_AFTER, max(1.0, float(int(retry))))
+        try:
+            dt = parsedate_to_datetime(retry)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            wait = dt.timestamp() - now
+            if wait > 0:
+                return min(MAX_RETRY_AFTER, max(1.0, wait))
+        except (TypeError, ValueError, OverflowError):
+            pass
+    if headers.get("x-ratelimit-remaining", "").strip() == "0":
+        reset = headers.get("x-ratelimit-reset", "").strip()
+        if reset.isdigit():
+            wait = float(int(reset)) - now + 2.0
+            if wait > 0:
+                return min(MAX_RETRY_AFTER, wait)
+    return None
+
+
+def parse_poll_interval(headers):
+    """Read GitHub's optional X-Poll-Interval header in seconds."""
+    raw = headers.get("x-poll-interval", "").strip()
+    if raw.isdigit():
+        val = int(raw)
+        if 1 <= val <= 3600:
+            return float(val)
+    return None
+
+
+def is_safe_etag(etag):
+    return isinstance(etag, str) and bool(etag) and not any(unicodedata.category(ch) in ("Cc", "Cf") for ch in etag)
+
+
+def gh_request(endpoint, *, etag=None, timeout=60):
+    """Perform one GitHub REST GET via `gh api -i`, supporting 304 Not Modified."""
+    endpoint = validate_endpoint(endpoint)
+    cmd = [
+        "gh",
+        "api",
+        "-i",
+        "--method",
+        "GET",
+        "--hostname",
+        "github.com",
+        "-H",
+        "Accept: application/vnd.github+json",
+    ]
+    if etag and is_safe_etag(etag):
+        cmd.extend(["-H", f"If-None-Match: {etag}"])
+    cmd.extend(["--", endpoint])
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError as exc:
+        raise WatchError("`gh` (GitHub CLI) is not on PATH") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise PollError(f"gh api timed out after {timeout:.0f}s for {endpoint}") from exc
+    except OSError as exc:
+        raise PollError(f"could not start gh api: {exc}") from exc
+
+    resp = parse_http_response(proc.stdout)
+    if resp is not None:
+        if resp.status == 304:
+            return resp
+        if resp.status == 200 and proc.returncode == 0:
+            return resp
+        retry_after = compute_retry_after(resp.headers)
+        stderr_clean = clean_text(proc.stderr, max_len=160)
+        body_clean = clean_text(resp.body, max_len=200)
+        combined_lower = f"{stderr_clean} {body_clean}".lower()
+        if body_clean and (not stderr_clean or stderr_clean.lower().startswith("gh: http ")):
+            detail = body_clean
+        elif stderr_clean and body_clean:
+            detail = clean_text(f"{stderr_clean}: {body_clean}", max_len=220)
+        else:
+            detail = stderr_clean or body_clean
+        is_rate_limit = (
+            resp.status == 429
+            or retry_after is not None
+            or resp.headers.get("x-ratelimit-remaining", "").strip() == "0"
+            or "rate limit" in combined_lower
+            or "abuse" in combined_lower
+        )
+        fatal = resp.status in (401, 404, 410, 422, 451) or (resp.status == 403 and not is_rate_limit)
+        raise PollError(
+            f"HTTP {resp.status} for {endpoint}: {detail}",
+            status=resp.status,
+            retry_after=retry_after,
+            fatal=fatal,
+        )
+
+    detail = clean_text(proc.stderr or proc.stdout, max_len=200)
+    lower = detail.lower()
+    fatal = "not logged into any github hosts" in lower or "gh auth login" in lower
+    raise PollError(f"gh api failed (exit {proc.returncode}): {detail}", fatal=fatal)
+
+
+def parse_json_body(resp, endpoint):
+    try:
+        return json.loads(resp.body)
+    except json.JSONDecodeError as exc:
+        raise PollError(f"invalid JSON from {endpoint}: {exc}") from exc
+
+
+def extract_number(obj, endpoint):
+    num = obj.get("number") if isinstance(obj, dict) else None
+    if not isinstance(num, int) or isinstance(num, bool) or num <= 0:
+        raise PollError(f"missing or invalid item number in payload from {endpoint}")
+    return num
+
+
+def extract_labels(obj):
+    raw = obj.get("labels")
+    if not isinstance(raw, list):
+        return []
+    return sorted(
+        clean_text(lbl.get("name", ""), max_len=60)
+        for lbl in raw
+        if isinstance(lbl, dict) and clean_text(lbl.get("name", ""), max_len=60)
+    )
+
+
+def pr_record(pr, existing=None, *, endpoint="pulls"):
+    """Normalize a GitHub /pulls object, preserving comment counts and monotonic shared fields."""
+    if not isinstance(pr, dict) or "state" not in pr or "updated_at" not in pr:
+        raise PollError(f"malformed pull request payload from {endpoint}")
+    existing = existing or {}
+    pr_updated = clean_text(pr["updated_at"], max_len=40)
+    prev_updated = clean_text(existing.get("updated_at", ""), max_len=40)
+    # Never let a lagging /pulls replica regress shared fields already updated from /issues.
+    lagging = bool(prev_updated) and pr_updated < prev_updated
+    head = pr.get("head") if isinstance(pr.get("head"), dict) else {}
+    user = pr.get("user") if isinstance(pr.get("user"), dict) else {}
+    if lagging:
+        state_str = clean_text(existing.get("state", pr["state"]), max_len=24)
+        merged = bool(existing.get("merged")) or (state_str == "closed" and bool(pr.get("merged_at")))
+        labels = existing["labels"] if isinstance(existing.get("labels"), list) else extract_labels(pr)
+        title = (
+            clean_text(existing["title"], max_len=160)
+            if existing.get("title") is not None
+            else clean_text(pr.get("title", ""), max_len=160)
+        )
+        updated_at = prev_updated
+    else:
+        state_str = clean_text(pr["state"], max_len=24)
+        merged = bool(pr.get("merged_at"))
+        labels = extract_labels(pr)
+        title = clean_text(pr.get("title", ""), max_len=160)
+        updated_at = pr_updated
+    rec = {
+        "state": state_str,
+        "draft": bool(pr.get("draft", False)),
+        "merged": merged,
+        "updated_at": updated_at,
+        "head_sha": clean_text(head.get("sha", ""), max_len=64),
+        "labels": labels,
+        "title": title,
+        "user": clean_text(user.get("login", ""), max_len=60),
+        "url": clean_url(pr.get("html_url", "")),
+    }
+    if "comments" in existing:
+        rec["comments"] = existing["comments"]
+    return rec
+
+
+def issue_record(iss, existing=None, *, endpoint="issues"):
+    """Normalize a GitHub /issues object (non-PR), ignoring lagging replicas."""
+    if not isinstance(iss, dict) or "state" not in iss or "updated_at" not in iss:
+        raise PollError(f"malformed issue payload from {endpoint}")
+    iss_updated = clean_text(iss["updated_at"], max_len=40)
+    if existing:
+        prev_updated = clean_text(existing.get("updated_at", ""), max_len=40)
+        if prev_updated and iss_updated < prev_updated:
+            return dict(existing)
+    user = iss.get("user") if isinstance(iss.get("user"), dict) else {}
+    comments = iss.get("comments", 0)
+    if not isinstance(comments, int) or isinstance(comments, bool) or comments < 0:
+        comments = 0
+    return {
+        "state": clean_text(iss["state"], max_len=24),
+        "updated_at": iss_updated,
+        "comments": comments,
+        "labels": extract_labels(iss),
+        "title": clean_text(iss.get("title", ""), max_len=160),
+        "user": clean_text(user.get("login", ""), max_len=60),
+        "url": clean_url(iss.get("html_url", "")),
+    }
+
+
+def merge_issue_into_pr(rec, iss):
+    """Augment a PR record with /issues fields without regressing newer /pulls state."""
+    if not isinstance(iss, dict):
+        return rec
+    updated = dict(rec)
+    comments = iss.get("comments")
+    has_valid_comments = isinstance(comments, int) and not isinstance(comments, bool) and comments >= 0
+    iss_updated = clean_text(iss.get("updated_at", ""), max_len=40)
+    rec_updated = updated.get("updated_at", "")
+    is_fresher = bool(iss_updated) and iss_updated >= rec_updated
+
+    if has_valid_comments and (is_fresher or "comments" not in updated):
+        updated["comments"] = comments
+    if is_fresher:
+        if "labels" in iss:
+            updated["labels"] = extract_labels(iss)
+        if iss.get("state"):
+            new_state = clean_text(iss["state"], max_len=24)
+            updated["state"] = new_state
+            if new_state == "open":
+                updated["merged"] = False
+        if iss.get("title") is not None:
+            updated["title"] = clean_text(iss.get("title", ""), max_len=160)
+        pr_info = iss.get("pull_request")
+        if isinstance(pr_info, dict) and pr_info.get("merged_at"):
+            updated["merged"] = True
+        updated["updated_at"] = iss_updated
+    elif "labels" not in updated and "labels" in iss:
+        updated["labels"] = extract_labels(iss)
+    return updated
+
+
+def dedup_freshest(items, endpoint):
+    """Deduplicate paginated items by number, keeping the freshest updated_at."""
+    by_num = {}
+    for item in items:
+        if not isinstance(item, dict):
+            raise PollError(f"unexpected non-object item in list from {endpoint}")
+        num = str(extract_number(item, endpoint))
+        ts = clean_text(item.get("updated_at", ""), max_len=40)
+        prev = by_num.get(num)
+        if prev is None or ts > clean_text(prev.get("updated_at", ""), max_len=40):
+            by_num[num] = item
+    return list(by_num.values())
+
+
+def fetch_pages(
+    repo,
+    resource,
+    first_endpoint,
+    *,
+    etag=None,
+    max_pages=MAX_POLL_PAGES,
+    stop_at_updated=None,
+    request_fn=gh_request,
+    timeout=60,
+):
+    """Fetch one or more sorted pages. Returns (not_modified, new_etag, items, poll_interval)."""
+    resp = request_fn(first_endpoint, etag=etag, timeout=timeout)
+    server_interval = parse_poll_interval(resp.headers)
+    if resp.status == 304:
+        return True, resp.headers.get("etag") or etag, [], server_interval
+    first_etag = resp.headers.get("etag")
+    page_items = parse_json_body(resp, first_endpoint)
+    if not isinstance(page_items, list):
+        raise PollError(f"expected JSON list from {first_endpoint}")
+    items = list(page_items)
+    next_ep = parse_next_link(resp.headers.get("link"), repo, resource)
+    pages = 1
+    while next_ep and pages < max_pages:
+        if stop_at_updated and page_items and isinstance(page_items[-1], dict):
+            oldest = clean_text(page_items[-1].get("updated_at", ""), max_len=40)
+            # Strictly `<` so items sharing the same 1-second timestamp across pages are kept.
+            if oldest and oldest < stop_at_updated:
+                break
+        resp = request_fn(next_ep, etag=None, timeout=timeout)
+        if resp.status != 200:
+            break
+        page_items = parse_json_body(resp, next_ep)
+        if not isinstance(page_items, list) or not page_items:
+            break
+        items.extend(page_items)
+        next_ep = parse_next_link(resp.headers.get("link"), repo, resource)
+        pages += 1
+    return False, first_etag, dedup_freshest(items, first_endpoint), server_interval
+
+
+def max_item_number(prs, issues, floor=0):
+    nums = [floor]
+    for mapping in (prs, issues):
+        for k in mapping:
+            if str(k).isdigit():
+                nums.append(int(k))
+    return max(nums)
+
+
+def newest_raw_timestamp(items, fallback=""):
+    best = fallback
+    for item in items:
+        if isinstance(item, dict):
+            ts = clean_text(item.get("updated_at", ""), max_len=40)
+            if ts > best:
+                best = ts
+    return best
+
+
+def fetch_missing_pr(repo, num, iss, *, request_fn=gh_request, timeout=60):
+    """Fetch a PR seen on /issues right after /pulls, tolerating deleted/transferred 404."""
+    ep = f"repos/{repo}/pulls/{num}"
+    try:
+        resp = request_fn(ep, etag=None, timeout=timeout)
+    except PollError as exc:
+        if exc.status == 404:
+            return None
+        raise
+    if resp.status != 200:
+        return None
+    full_pr = parse_json_body(resp, ep)
+    if not isinstance(full_pr, dict) or "number" not in full_pr:
+        return None
+    return merge_issue_into_pr(pr_record(full_pr, endpoint=ep), iss)
+
+
+def seed_state(repo, *, request_fn=gh_request, timeout=60):
+    """Build a full baseline snapshot across all existing PRs and issues."""
+    pulls_ep = f"repos/{repo}/pulls?state=all&per_page=100&sort=updated&direction=desc"
+    issues_ep = f"repos/{repo}/issues?state=all&per_page=100&sort=updated&direction=desc"
+    _, pulls_etag, raw_prs, _ = fetch_pages(
+        repo, "pulls", pulls_ep, max_pages=MAX_SEED_PAGES, request_fn=request_fn, timeout=timeout
+    )
+    _, issues_etag, raw_issues, _ = fetch_pages(
+        repo, "issues", issues_ep, max_pages=MAX_SEED_PAGES, request_fn=request_fn, timeout=timeout
+    )
+
+    prs = {}
+    for pr in raw_prs:
+        num = str(extract_number(pr, pulls_ep))
+        prs[num] = pr_record(pr, endpoint=pulls_ep)
+
+    issues = {}
+    for iss in raw_issues:
+        num = str(extract_number(iss, issues_ep))
+        if "pull_request" in iss:
+            if num in prs:
+                prs[num] = merge_issue_into_pr(prs[num], iss)
+            else:
+                fetched_pr = fetch_missing_pr(repo, num, iss, request_fn=request_fn, timeout=timeout)
+                if fetched_pr is not None:
+                    prs[num] = fetched_pr
+        else:
+            issues[num] = issue_record(iss, endpoint=issues_ep)
+
+    return {
+        "version": STATE_VERSION,
+        "repo": repo,
+        "etags": {"pulls": pulls_etag, "issues": issues_etag},
+        "newest_updated": {
+            "pulls": newest_raw_timestamp(raw_prs),
+            "issues": newest_raw_timestamp(raw_issues),
+        },
+        "max_number": max_item_number(prs, issues),
+        "prs": prs,
+        "issues": issues,
+    }
+
+
+def poll_state(repo, old, *, request_fn=gh_request, timeout=60):
+    """Conditionally poll /pulls and /issues and merge into state.
+
+    Returns (updated_state, any_http_200, server_poll_interval).
+    """
+    pulls_ep = f"repos/{repo}/pulls?state=all&per_page=100&sort=updated&direction=desc"
+    issues_ep = f"repos/{repo}/issues?state=all&per_page=100&sort=updated&direction=desc"
+    old_etags = old.get("etags") or {}
+    old_newest = old.get("newest_updated") or {}
+
+    pulls_304, pulls_etag, raw_prs, pulls_poll = fetch_pages(
+        repo,
+        "pulls",
+        pulls_ep,
+        etag=old_etags.get("pulls"),
+        max_pages=MAX_POLL_PAGES,
+        stop_at_updated=old_newest.get("pulls") or None,
+        request_fn=request_fn,
+        timeout=timeout,
+    )
+    issues_304, issues_etag, raw_issues, issues_poll = fetch_pages(
+        repo,
+        "issues",
+        issues_ep,
+        etag=old_etags.get("issues"),
+        max_pages=MAX_POLL_PAGES,
+        stop_at_updated=old_newest.get("issues") or None,
+        request_fn=request_fn,
+        timeout=timeout,
+    )
+
+    server_intervals = [v for v in (pulls_poll, issues_poll) if v is not None]
+    server_poll = max(server_intervals) if server_intervals else None
+
+    if pulls_304 and issues_304:
+        return old, False, server_poll
+
+    prs = {k: dict(v) for k, v in (old.get("prs") or {}).items()}
+    issues = {k: dict(v) for k, v in (old.get("issues") or {}).items()}
+
+    if not pulls_304:
+        for pr in raw_prs:
+            num = str(extract_number(pr, pulls_ep))
+            prs[num] = pr_record(pr, existing=prs.get(num), endpoint=pulls_ep)
+
+    if not issues_304:
+        for iss in raw_issues:
+            num = str(extract_number(iss, issues_ep))
+            if "pull_request" in iss:
+                if num in prs:
+                    prs[num] = merge_issue_into_pr(prs[num], iss)
+                else:
+                    fetched_pr = fetch_missing_pr(repo, num, iss, request_fn=request_fn, timeout=timeout)
+                    if fetched_pr is not None:
+                        prs[num] = fetched_pr
+            else:
+                issues[num] = issue_record(iss, existing=issues.get(num), endpoint=issues_ep)
+
+    new_pulls_ts = newest_raw_timestamp(raw_prs, old_newest.get("pulls", "")) if not pulls_304 else old_newest.get("pulls", "")
+    new_issues_ts = (
+        newest_raw_timestamp(raw_issues, old_newest.get("issues", "")) if not issues_304 else old_newest.get("issues", "")
+    )
+    new_state = {
+        "version": STATE_VERSION,
+        "repo": repo,
+        "etags": {"pulls": pulls_etag, "issues": issues_etag},
+        "newest_updated": {"pulls": new_pulls_ts, "issues": new_issues_ts},
+        "max_number": max_item_number(prs, issues, floor=int(old.get("max_number") or 0)),
+        "prs": prs,
+        "issues": issues,
+    }
+    return new_state, True, server_poll
+
+
+def diff_states(old, new, *, include_closed_updates=False):
+    """Compare old and new states and return structured change records."""
+    changes = []
+    old_max = max_item_number(old.get("prs") or {}, old.get("issues") or {}, floor=int(old.get("max_number") or 0))
+
+    for kind, label in (("prs", "PR"), ("issues", "issue")):
+        o_map = old.get(kind) or {}
+        n_map = new.get(kind) or {}
+        for num in sorted(n_map, key=lambda s: int(s) if str(s).isdigit() else 0):
+            nv = n_map[num]
+            ov = o_map.get(num)
+            number = int(num) if str(num).isdigit() else num
+            state_str = clean_text(nv.get("state", "open"), max_len=24) or "open"
+            user = clean_text(nv.get("user", ""), max_len=40)
+            title = clean_text(nv.get("title", ""), max_len=100)
+            updated_at = clean_text(nv.get("updated_at", ""), max_len=40)
+            head_sha = clean_text(nv.get("head_sha", ""), max_len=64) if kind == "prs" else None
+            labels = [clean_text(l, max_len=60) for l in nv["labels"]] if isinstance(nv.get("labels"), list) else None
+            url = clean_url(nv.get("url", ""))
+
+            if ov is None:
+                # Ignore ancient closed items appearing from a previously truncated state.
+                if (
+                    state_str == "closed"
+                    and isinstance(number, int)
+                    and old_max > 0
+                    and number <= old_max
+                    and not include_closed_updates
+                ):
+                    continue
+                if kind == "prs" and nv.get("merged"):
+                    status_tag = "merged"
+                elif kind == "prs" and state_str == "open" and nv.get("draft"):
+                    status_tag = "draft"
+                else:
+                    status_tag = state_str
+                summary = f"new, opened by {user} ({status_tag})" if user else f"new ({status_tag})"
+                if title:
+                    summary = f"{summary}: {title}"
+                changes.append(
+                    {
+                        "kind": "pr" if kind == "prs" else "issue",
+                        "label": label,
+                        "number": number,
+                        "action": "new",
+                        "details": [f"new ({status_tag})"],
+                        "summary": summary,
+                        "state": state_str,
+                        "draft": nv.get("draft") if kind == "prs" else None,
+                        "merged": nv.get("merged") if kind == "prs" else None,
+                        "head_sha": head_sha,
+                        "comments": nv.get("comments"),
+                        "labels": labels,
+                        "title": title,
+                        "user": user,
+                        "url": url,
+                        "updated_at": updated_at,
+                    }
+                )
+                continue
+
+            parts = []
+            old_state = clean_text(ov.get("state", ""), max_len=24)
+            if old_state != state_str:
+                if kind == "prs" and nv.get("merged"):
+                    parts.append(f"state {old_state}->merged")
+                else:
+                    parts.append(f"state {old_state}->{state_str}")
+            elif kind == "prs" and not ov.get("merged") and nv.get("merged"):
+                parts.append("merged")
+            if (
+                kind == "prs"
+                and ov.get("draft") is not None
+                and nv.get("draft") is not None
+                and ov.get("draft") != nv.get("draft")
+            ):
+                parts.append("ready for review" if not nv.get("draft") else "converted to draft")
+            old_sha = clean_text(ov.get("head_sha", ""), max_len=64) if kind == "prs" else ""
+            if kind == "prs" and old_sha and head_sha and old_sha != head_sha:
+                parts.append(f"head {old_sha[:8]}->{head_sha[:8]}")
+
+            old_updated = clean_text(ov.get("updated_at", ""), max_len=40)
+            old_comments = ov.get("comments")
+            new_comments = nv.get("comments")
+            old_is_int = isinstance(old_comments, int) and not isinstance(old_comments, bool)
+            new_is_int = isinstance(new_comments, int) and not isinstance(new_comments, bool)
+            if old_is_int and new_is_int and old_comments != new_comments:
+                parts.append(f"comments {old_comments}->{new_comments}")
+            elif old_comments is None and new_is_int and new_comments > 0 and (not old_updated or old_updated != updated_at):
+                parts.append(f"comments 0->{new_comments}")
+
+            old_title = clean_text(ov.get("title", ""), max_len=100) if ov.get("title") is not None else None
+            if old_title is not None and nv.get("title") is not None and old_title != title:
+                parts.append(f"title {clean_text(title, max_len=80)!r}")
+
+            old_labels = [clean_text(l, max_len=60) for l in ov["labels"]] if isinstance(ov.get("labels"), list) else None
+            if labels is not None:
+                if old_labels is not None and old_labels != labels:
+                    added = [l for l in labels if l not in old_labels]
+                    removed = [l for l in old_labels if l not in labels]
+                    delta = [f"+{clean_text(l, 40)}" for l in added] + [f"-{clean_text(l, 40)}" for l in removed]
+                    if delta:
+                        parts.append("labels " + " ".join(delta))
+                elif old_labels is None and labels:
+                    parts.append("labels " + " ".join(f"+{clean_text(l, 40)}" for l in labels))
+
+            if not parts:
+                if old_updated == updated_at:
+                    continue
+                # Suppress timestamp-only bumps on already-closed items (e.g. deleted fork branches).
+                if state_str == "closed" and not include_closed_updates:
+                    continue
+                parts.append(f"updated {updated_at}")
+
+            changes.append(
+                {
+                    "kind": "pr" if kind == "prs" else "issue",
+                    "label": label,
+                    "number": number,
+                    "action": "updated",
+                    "details": parts,
+                    "summary": ", ".join(parts),
+                    "state": state_str,
+                    "draft": nv.get("draft") if kind == "prs" else None,
+                    "merged": nv.get("merged") if kind == "prs" else None,
+                    "head_sha": head_sha,
+                    "comments": new_comments,
+                    "labels": labels,
+                    "title": title,
+                    "user": user,
+                    "url": url,
+                    "updated_at": updated_at,
+                }
+            )
+    return changes
+
+
+def validate_loaded_state(data, path, repo):
+    """Validate structure of a loaded state JSON file, raising WatchError on corruption."""
+    if not isinstance(data, dict):
+        raise WatchError(f"corrupt state file {path} (expected JSON object); rerun with --seed to rebuild")
+    stored_repo = data.get("repo")
+    if stored_repo is not None:
+        if not isinstance(stored_repo, str) or stored_repo.lower() != repo.lower():
+            raise WatchError(
+                f"state file {path} belongs to {stored_repo!r}, not {repo!r}; pass a separate --state path or --seed"
+            )
+    for key in ("prs", "issues"):
+        mapping = data.get(key)
+        if mapping is not None:
+            if not isinstance(mapping, dict) or not all(isinstance(v, dict) for v in mapping.values()):
+                raise WatchError(f"corrupt state file {path} (invalid {key!r} table); rerun with --seed to rebuild")
+    for key in ("etags", "newest_updated"):
+        val = data.get(key)
+        if val is not None:
+            if not isinstance(val, dict) or not all(v is None or isinstance(v, str) for v in val.values()):
+                raise WatchError(f"corrupt state file {path} (invalid {key!r}); rerun with --seed to rebuild")
+    max_num = data.get("max_number")
+    if max_num is not None and (not isinstance(max_num, int) or isinstance(max_num, bool) or max_num < 0):
+        raise WatchError(f"corrupt state file {path} (invalid 'max_number'); rerun with --seed to rebuild")
+    return data
+
+
+def load_state(path, repo):
+    """Load an existing regular state file (refusing symlinks/FIFOs), returning None if missing."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise WatchError(f"cannot open state file {path}: {exc}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise WatchError(f"state file {path} is not a regular file")
+        if st.st_size > MAX_STATE_BYTES:
+            raise WatchError(f"state file {path} exceeds {MAX_STATE_BYTES} bytes")
+        with os.fdopen(fd, "r", encoding="utf-8") as fh:
+            fd = -1
+            raw = fh.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise WatchError(f"cannot read state file {path}: {exc}") from exc
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise WatchError(f"corrupt state file {path}: {exc}; rerun with --seed to rebuild") from exc
+    return validate_loaded_state(data, path, repo)
+
+
+def ensure_state_dir(parent, *, private_default=False):
+    """Create missing parent dirs without altering permissions of existing user directories."""
+    if parent.is_symlink():
+        raise WatchError(f"refusing symlinked state directory {parent}")
+    if parent.exists():
+        st = os.lstat(parent)
+        if not stat.S_ISDIR(st.st_mode):
+            raise WatchError(f"state directory {parent} is not a directory")
+        if private_default and st.st_uid != os.getuid():
+            raise WatchError(f"default state directory {parent} is not owned by uid {os.getuid()}")
+        return
+    if private_default:
+        parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+        st = os.lstat(parent)
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+            raise WatchError(f"default state directory {parent} failed ownership verification")
+        os.chmod(parent, 0o700)
+    else:
+        parent.mkdir(parents=True, exist_ok=True)
+
+
+def save_state(path, state, *, private_default=False):
+    """Atomically write a regular state file with 0600 permissions, refusing symlinks."""
+    if path.is_symlink():
+        raise WatchError(f"refusing to write symlinked state file {path}")
+    if path.exists():
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode):
+            raise WatchError(f"refusing to overwrite non-regular state path {path}")
+    ensure_state_dir(path.parent, private_default=private_default)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=".github-watch-", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fd = -1
+            json.dump(state, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def format_changes(repo, changes, *, as_json=False):
+    if as_json:
+        payload = {
+            "repo": repo,
+            "checked_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "changes": changes,
+        }
+        return json.dumps(payload, ensure_ascii=True)
+    lines = [f"pull requests or issues changed on {repo}:"]
+    for item in changes:
+        lines.append(f"  {item['label']} #{item['number']}: {item['summary']}")
+    return "\n".join(lines)
+
+
+def build_parser():
+    parser = WatchParser(
+        prog="github-watch",
+        description="Watch a GitHub repository's pull requests and issues using ETag conditional polls.",
+        epilog=(
+            "For a single known PR, `gh event listen --resource https://github.com/OWNER/REPO/pull/N "
+            "--event ...` pushes updates without polling. Exit codes: 0 change/seeded, 8 timeout/quiet, 1 error."
+        ),
+    )
+    parser.add_argument("--repo", help="GitHub repository in OWNER/REPO form (default: inferred from git origin)")
+    parser.add_argument("--state", type=Path, help="Cursor state JSON path (default: $TMPDIR or XDG_STATE_HOME)")
+    parser.add_argument(
+        "--interval",
+        default=str(DEFAULT_INTERVAL),
+        help=f"Poll interval as seconds or duration like 3m (default: {DEFAULT_INTERVAL}s, min {MIN_INTERVAL}s)",
+    )
+    parser.add_argument(
+        "--timeout",
+        default=None,
+        help="Stop with exit code 8 if no change arrives within this duration (e.g. 30m, 2h)",
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--seed", action="store_true", help="Fetch full baseline, write state, and exit 0")
+    mode.add_argument("--once", action="store_true", help="Poll once: exit 0 on change, 8 if unchanged")
+    mode.add_argument("--follow", action="store_true", help="Keep watching and print each batch of changes")
+    parser.add_argument("--json", action="store_true", help="Print structured JSON (one object per batch in --follow)")
+    parser.add_argument(
+        "--all-updates",
+        action="store_true",
+        help="Include timestamp-only updates on already-closed items",
+    )
+    return parser
+
+
+def request_timeout(deadline, monotonic_fn):
+    if deadline is None:
+        return 60.0
+    rem = deadline - monotonic_fn()
+    return max(5.0, min(60.0, rem))
+
+
+def run(argv=None, *, request_fn=gh_request, sleep_fn=time.sleep, monotonic_fn=time.monotonic):
+    parser = build_parser()
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return int(exc.code) if isinstance(exc.code, int) else 1
+
+    try:
+        interval = parse_duration(args.interval)
+    except ValueError as exc:
+        print(f"github-watch: {exc}", file=sys.stderr)
+        return 1
+    if interval < MIN_INTERVAL:
+        print(f"github-watch: --interval must be at least {MIN_INTERVAL}s", file=sys.stderr)
+        return 1
+
+    timeout = None
+    if args.timeout is not None:
+        try:
+            timeout = parse_duration(args.timeout)
+        except ValueError as exc:
+            print(f"github-watch: {exc}", file=sys.stderr)
+            return 1
+
+    try:
+        repo = validate_repo(args.repo) if args.repo is not None else detect_repo()
+    except WatchError as exc:
+        print(f"github-watch: {exc}", file=sys.stderr)
+        return 1
+
+    private_default = args.state is None
+    state_path = default_state_path(repo) if private_default else args.state
+    deadline = (monotonic_fn() + timeout) if timeout is not None else None
+    max_backoff = max(float(MAX_BACKOFF), interval)
+    backoff = interval
+
+    if args.seed:
+        try:
+            state = seed_state(repo, request_fn=request_fn, timeout=request_timeout(deadline, monotonic_fn))
+            save_state(state_path, state, private_default=private_default)
+        except (WatchError, PollError, OSError) as exc:
+            print(f"github-watch: {exc}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "repo": repo,
+                        "seeded": True,
+                        "state": str(state_path),
+                        "prs": len(state["prs"]),
+                        "issues": len(state["issues"]),
+                    }
+                ),
+                flush=True,
+            )
+        else:
+            print(
+                f"seeded {repo} ({len(state['prs'])} PRs, {len(state['issues'])} issues) -> {state_path}",
+                flush=True,
+            )
+        return 0
+
+    try:
+        old = load_state(state_path, repo)
+    except (WatchError, OSError) as exc:
+        print(f"github-watch: {exc}", file=sys.stderr)
+        return 1
+
+    while old is None:
+        if deadline is not None and monotonic_fn() >= deadline:
+            return 8
+        try:
+            old = seed_state(repo, request_fn=request_fn, timeout=request_timeout(deadline, monotonic_fn))
+            save_state(state_path, old, private_default=private_default)
+            backoff = interval
+            if args.once:
+                return 8
+        except (WatchError, OSError) as exc:
+            print(f"github-watch: {exc}", file=sys.stderr)
+            return 1
+        except PollError as exc:
+            print(f"github-watch: {exc}", file=sys.stderr, flush=True)
+            if exc.fatal or args.once:
+                return 1
+            wait = exc.retry_after if exc.retry_after is not None else backoff
+            backoff = min(backoff * 2.0, max_backoff)
+            if deadline is not None:
+                rem = deadline - monotonic_fn()
+                if rem <= 0 or (exc.retry_after is not None and exc.retry_after >= rem):
+                    return 8
+                wait = min(wait, rem)
+            sleep_fn(wait)
+
+    while True:
+        if deadline is not None and monotonic_fn() >= deadline:
+            return 8
+        try:
+            cur, fetched, server_poll = poll_state(
+                repo, old, request_fn=request_fn, timeout=request_timeout(deadline, monotonic_fn)
+            )
+            backoff = interval
+        except WatchError as exc:
+            print(f"github-watch: {exc}", file=sys.stderr)
+            return 1
+        except PollError as exc:
+            print(f"github-watch: {exc}", file=sys.stderr, flush=True)
+            if exc.fatal or args.once:
+                return 1
+            wait = exc.retry_after if exc.retry_after is not None else backoff
+            backoff = min(backoff * 2.0, max_backoff)
+            if deadline is not None:
+                rem = deadline - monotonic_fn()
+                if rem <= 0 or (exc.retry_after is not None and exc.retry_after >= rem):
+                    return 8
+                wait = min(wait, rem)
+            sleep_fn(wait)
+            continue
+
+        changes = diff_states(old, cur, include_closed_updates=args.all_updates) if fetched else []
+        if fetched:
+            # Always persist new ETags and absorbed metadata so the next poll gets 304.
+            try:
+                save_state(state_path, cur, private_default=private_default)
+            except (WatchError, OSError) as exc:
+                print(f"github-watch: {exc}", file=sys.stderr)
+                return 1
+            old = cur
+
+        if changes:
+            print(format_changes(repo, changes, as_json=args.json), flush=True)
+            if not args.follow:
+                return 0
+
+        if args.once:
+            return 8
+
+        wait = max(interval, server_poll) if server_poll is not None else interval
+        if deadline is not None:
+            rem = deadline - monotonic_fn()
+            if rem <= 0:
+                return 8
+            wait = min(wait, rem)
+        sleep_fn(wait)
+
+
+def main():
+    def _stop(signum, _frame):
+        sys.exit(128 + signum)
+
+    signal.signal(signal.SIGINT, _stop)
+    signal.signal(signal.SIGTERM, _stop)
+    try:
+        sys.exit(run())
+    except BrokenPipeError:
+        sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

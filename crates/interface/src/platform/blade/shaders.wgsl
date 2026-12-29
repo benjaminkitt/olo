@@ -440,20 +440,38 @@ fn blend_color(color: vec4<f32>, alpha_factor: f32) -> vec4<f32> {
 }
 
 
+// Preserve the source primaries until the destination is known. Like a
+// Display P3 image, Display P3 ink can go straight to a P3 window.
+fn ink_to_window(c: vec3<f32>, p3: bool) -> vec3<f32> {
+    if (!p3) {
+        return to_window(c);
+    }
+    if (window_p3()) {
+        return c;
+    }
+    if (window_hdr10()) {
+        return to_pq(c, P3_TO_BT2020);
+    }
+    return convert_gamma22(c, P3_TO_SRGB);
+}
+
+fn blend_ink(color: vec4<f32>, factor: f32, p3: bool) -> vec4<f32> {
+    return blend_raw(vec4<f32>(ink_to_window(color.rgb, p3), color.a), factor);
+}
+
 struct GradientColor {
     solid: vec4<f32>,
     color0: vec4<f32>,
     color1: vec4<f32>,
 }
 
-fn prepare_gradient_color(tag: u32, color_space: u32,
+fn prepare_gradient_color(tag: u32, color_space: u32, p3: bool,
     solid: Hsla, colors: array<LinearColorStop, 2>) -> GradientColor {
     var result = GradientColor();
 
     if (tag == 0u || tag == 2u) {
         result.solid = hsla_to_rgba(solid);
     } else if (tag == 1u) {
-        // The hsla_to_rgba is returns a linear sRGB color
         result.color0 = hsla_to_rgba(colors[0].color);
         result.color1 = hsla_to_rgba(colors[1].color);
 
@@ -464,7 +482,11 @@ fn prepare_gradient_color(tag: u32, color_space: u32,
             result.color0 = linear_to_srgba(result.color0);
             result.color1 = linear_to_srgba(result.color1);
         } else if (color_space == 1u) {
-            // Oklab
+            // Oklab takes linear sRGB, including out-of-range channels.
+            if (p3) {
+                result.color0 = vec4<f32>(P3_TO_SRGB * pow(max(result.color0.rgb, vec3<f32>(0.0)), vec3<f32>(2.2)), result.color0.a);
+                result.color1 = vec4<f32>(P3_TO_SRGB * pow(max(result.color1.rgb, vec3<f32>(0.0)), vec3<f32>(2.2)), result.color1.a);
+            }
             result.color0 = linear_srgb_to_oklab(result.color0);
             result.color1 = linear_srgb_to_oklab(result.color1);
         }
@@ -520,6 +542,10 @@ fn gradient_color(background: Background, position: vec2<f32>, bounds: Bounds,
                 case 1u: {
                     let oklab_color = mix(color0, color1, t);
                     background_color = oklab_to_linear_srgb(oklab_color);
+                    if ((background.pad & 1u) != 0u) {
+                        let light = clamp(SRGB_TO_P3 * background_color.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+                        background_color = vec4<f32>(pow(light, vec3<f32>(1.0 / 2.2)), background_color.a);
+                    }
                 }
             }
         }
@@ -582,6 +608,7 @@ fn vs_quad(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) insta
     let gradient = prepare_gradient_color(
         quad.background.tag,
         quad.background.color_space,
+        (quad.background.pad & 1u) != 0u,
         quad.background.solid,
         quad.background.colors
     );
@@ -617,7 +644,7 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
             quad.border_widths.right == 0.0 &&
             quad.border_widths.bottom == 0.0 &&
             unrounded) {
-        return blend_color(background_color, 1.0);
+        return blend_ink(background_color, 1.0, (quad.background.pad & 1u) != 0u);
     }
 
     let size = quad.bounds.size;
@@ -683,7 +710,7 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
     // However, that might negatively impact performance in the case of
     // reasonable sizes for rounded corners.
     if (is_within_inner_straight_border && !is_near_rounded_corner) {
-        return blend_color(background_color, 1.0);
+        return blend_ink(background_color, 1.0, (quad.background.pad & 1u) != 0u);
     }
 
     // Signed distance of the point to the outside edge of the quad's border. It
@@ -922,7 +949,7 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
                     saturate(antialias_threshold - inner_sdf));
     }
 
-    return blend_color(color, saturate(antialias_threshold - outer_sdf));
+    return blend_ink(color, saturate(antialias_threshold - outer_sdf), (quad.background.pad & 1u) != 0u);
 }
 
 // Returns the dash velocity of a corner given the dash velocity of the two
@@ -1116,6 +1143,7 @@ fn fs_path_rasterization(input: PathRasterizationVarying) -> @location(0) vec4<f
     let gradient_color = prepare_gradient_color(
         background.tag,
         background.color_space,
+        (background.pad & 1u) != 0u,
         background.solid,
         background.colors,
     );
@@ -1156,9 +1184,10 @@ fn vs_path(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) insta
 @fragment
 fn fs_path(input: PathVarying) -> @location(0) vec4<f32> {
     let sample = textureSample(t_sprite, s_sprite, input.texture_coords);
-    // (Rasterized premultiplied in sRGB; Olo: into the window's colours.)
-    if (window_converts() && sample.a > 0.0) {
-        return vec4<f32>(to_window(sample.rgb / sample.a) * sample.a, sample.a);
+    // A path batch shares a source. Convert the straight color once.
+    let p3 = (globals.pad & 2u) != 0u;
+    if ((window_converts() || p3) && sample.a > 0.0) {
+        return vec4<f32>(ink_to_window(sample.rgb / sample.a, p3) * sample.a, sample.a);
     }
     return sample;
 }
@@ -1210,7 +1239,7 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
     let underline = b_underlines[input.underline_id];
     if ((underline.wavy & 0xFFu) == 0u)
     {
-        return blend_color(input.color, input.color.a);
+        return blend_ink(input.color, input.color.a, (underline.pad & 1u) != 0u);
     }
 
     let half_thickness = underline.thickness * 0.5;
@@ -1226,7 +1255,7 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
     let distance_from_top_border = distance_in_pixels - half_thickness;
     let distance_from_bottom_border = distance_in_pixels + half_thickness;
     let alpha = saturate(0.5 - max(-distance_from_bottom_border, distance_from_top_border));
-    return blend_color(input.color, alpha * input.color.a);
+    return blend_ink(input.color, alpha * input.color.a, (underline.pad & 1u) != 0u);
 }
 
 // --- segments (Olo) --- //
@@ -1437,15 +1466,14 @@ fn vs_mono_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
 fn fs_mono_sprite(input: MonoSpriteVarying) -> @location(0) vec4<f32> {
     let sample = textureSample(t_sprite, s_sprite, input.tile_position).r;
     let corrected = apply_contrast_and_gamma_correction(sample, input.color.rgb, grayscale_enhanced_contrast, gamma_ratios);
-    let alpha_corrected = select(corrected, sample, input.coverage != 0u);
+    let alpha_corrected = select(corrected, sample, (input.coverage & 1u) != 0u);
 
     // Alpha clip after using the derivatives.
     if (any(input.clip_distances < vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
     }
 
-    // convert to srgb space as the rest of the code (output swapchain) expects that
-    return blend_color(input.color, alpha_corrected);
+    return blend_ink(input.color, alpha_corrected, (input.coverage & 2u) != 0u);
 }
 
 // --- polychrome sprites --- //
@@ -1515,13 +1543,7 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
     // Olo: a Display P3 image (bit 1): its numbers as they are in a
     // window drawing in P3, else converted into the window's.
     if ((sprite.nearest & 2u) != 0u) {
-        if (window_p3()) {
-            return blend_raw(color, alpha);
-        }
-        if (window_hdr10()) {
-            return blend_raw(vec4<f32>(to_pq(color.rgb, P3_TO_BT2020), color.a), alpha);
-        }
-        return blend_raw(vec4<f32>(convert_gamma22(color.rgb, P3_TO_SRGB), color.a), alpha);
+        return blend_ink(color, alpha, true);
     }
     // An HDR10 image (bit 2): as it is in a window drawing in HDR10; in
     // another, its light up to SDR's white (what's brighter clipped:

@@ -489,6 +489,7 @@ impl View for Review {
 #[test]
 fn a_replaced_request_keeps_its_sheet_but_cannot_answer_the_next_one() {
     use crate::projects::test_host::{WAIT, ask, comes_to_show, project, serve, status};
+    let Some(csd) = crate::projects::test_host::both_desktops("vault_signing::a_replaced_request_keeps_its_sheet_but_cannot_answer_the_next_one") else { return };
     let _lint = olo_kit::lint::Lint::new();
     let wait_closed = |sheet: &WindowHandle<Review>| {
         let deadline = std::time::Instant::now() + WAIT;
@@ -572,7 +573,7 @@ fn a_replaced_request_keeps_its_sheet_but_cannot_answer_the_next_one() {
             app.signing.entries[0].ticket.clone()
         });
         assert!(comes_to_show(&sheet, "This signing request was answered or cancelled."));
-        assert_eq!(olo_kit::lint::nodes(&sheet).iter().filter(|n| n.role == "Button").filter_map(|n| n.name.clone()).collect::<Vec<_>>(), ["Close"]);
+        assert_eq!(crate::projects::test_host::dialog_buttons(&sheet, csd), ["Close"]);
         sheet.close();
         let answered = ask(&window, |app, cx| {
             app.review_from_helm("A", "site", "second", cx);

@@ -509,8 +509,9 @@ pub fn hold_read(data: &[u8]) -> std::io::Result<PathBuf> {
 /// The folder a saved document's held pictures go in, beside it:
 /// "Report pictures" for "Report.txt".
 pub fn folder_for(doc: &Path) -> PathBuf {
-    let stem = doc.file_stem().map_or_else(|| "Document".into(), |s| s.to_string_lossy().into_owned());
-    doc.with_file_name(format!("{stem} pictures"))
+    let mut name = doc.file_stem().unwrap_or_else(|| std::ffi::OsStr::new("Document")).to_owned();
+    name.push(" pictures");
+    doc.with_file_name(name)
 }
 
 /// Whether a picture's file is one StyledEdit holds for a document,
@@ -553,27 +554,26 @@ fn in_text<'a>(text: &'a str, runs: &'a [crate::doc::Run]) -> impl Iterator<Item
 ///
 /// Only the pictures whose characters are in `text` go there: a run an
 /// older build left with a picture's style and text alone holds none.
-pub fn into_folder(folder: &Path, text: &str, runs: &[crate::doc::Run]) -> std::io::Result<std::collections::HashMap<String, Option<String>>> {
-    let mut links = std::collections::HashMap::new();
+pub fn into_folder(folder: &Path, text: &str, runs: &[crate::doc::Run]) -> std::io::Result<HashMap<PathBuf, Option<PathBuf>>> {
+    let mut links = HashMap::new();
     let real = std::fs::canonicalize(folder).ok();
-    let shown = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let shown = Path::new(folder.file_name().unwrap_or_default());
     for pic in in_text(text, runs) {
         if links.contains_key(&pic.path) {
             continue;
         }
-        let path = Path::new(&pic.path);
-        // (Already there: linked where it is, by the name it has there,
-        // a link to it from elsewhere followed. A name that isn't UTF-8
-        // can't be written in the link, so such a picture is copied in
-        // under a name that can.)
+        let path = &pic.path;
+        // Keep the existing copy rule for a link whose target has a
+        // different, non-UTF-8 name. A direct name can use %XX in Markdown.
         if let (Some(real), Ok(there)) = (&real, std::fs::canonicalize(path))
             && there.parent() == Some(real.as_path())
-            && let Some(name) = there.file_name().and_then(|n| n.to_str())
+            && let Some(name) = there.file_name()
+            && (name.to_str().is_some() || path.file_name() == Some(name))
         {
             // (The bytes read by its own name: a held picture's are those
             // its name holds the hash of, not another picture's a link
             // there leads to.)
-            let link = usable(path).map(|_| format!("{shown}/{name}"));
+            let link = usable(path).map(|_| shown.join(name));
             links.insert(pic.path.clone(), link);
             continue;
         }
@@ -581,23 +581,21 @@ pub fn into_folder(folder: &Path, text: &str, runs: &[crate::doc::Run]) -> std::
             links.insert(pic.path.clone(), None);
             continue;
         };
-        let (stem, ext) = match (held(path), path.file_stem(), path.extension()) {
-            (false, Some(stem), ext) => (stem.to_string_lossy().into_owned(), ext.map(|e| e.to_string_lossy().into_owned())),
-            _ => ("Picture".to_owned(), Some(kind(&data).map_or("png", |k| if k == "jpeg" { "jpg" } else { k }).to_owned())),
-        };
         let held = held(path);
+        let (stem, ext) = match (held, path.file_stem()) {
+            (false, Some(stem)) => (stem, path.extension()),
+            _ => (std::ffi::OsStr::new("Picture"), Some(std::ffi::OsStr::new(kind(&data).map_or("png", |k| if k == "jpeg" { "jpg" } else { k })))),
+        };
         let name = |n: u32| {
-            let stem = if held {
-                format!("{stem} {n}")
-            } else if n == 1 {
-                stem.clone()
-            } else {
-                format!("{stem} {n}")
-            };
-            match &ext {
-                Some(ext) => format!("{stem}.{ext}"),
-                None => stem,
+            let mut name = stem.to_owned();
+            if held || n != 1 {
+                name.push(format!(" {n}"));
             }
+            if let Some(ext) = ext {
+                name.push(".");
+                name.push(ext);
+            }
+            name
         };
         std::fs::create_dir_all(folder)?;
         let mut put = None;
@@ -611,7 +609,7 @@ pub fn into_folder(folder: &Path, text: &str, runs: &[crate::doc::Run]) -> std::
             }
         }
         let Some(put) = put else { return Err(std::io::ErrorKind::AlreadyExists.into()) };
-        links.insert(pic.path.clone(), Some(format!("{shown}/{put}")));
+        links.insert(pic.path.clone(), Some(shown.join(put)));
     }
     Ok(links)
 }
@@ -645,7 +643,7 @@ pub fn settle(runs: &[crate::doc::Run], doc: &Path) -> Vec<crate::doc::Run> {
     let mut runs = runs.to_vec();
     for r in &mut runs {
         let Some(pic) = &mut r.style.picture else { continue };
-        let mut abs = PathBuf::from(&pic.path);
+        let mut abs = pic.path.clone();
         if abs.starts_with(&held)
             && let Some(name) = abs.file_name()
         {
@@ -654,10 +652,7 @@ pub fn settle(runs: &[crate::doc::Run], doc: &Path) -> Vec<crate::doc::Run> {
                 abs = to;
             }
         }
-        pic.path = match dir.and_then(|d| abs.strip_prefix(d).ok()) {
-            Some(rel) => rel.to_string_lossy().into_owned(),
-            None => abs.to_string_lossy().into_owned(),
-        };
+        pic.path = dir.and_then(|d| abs.strip_prefix(d).ok()).map(Path::to_path_buf).unwrap_or(abs);
     }
     runs
 }
@@ -667,7 +662,7 @@ pub fn settle(runs: &[crate::doc::Run], doc: &Path) -> Vec<crate::doc::Run> {
 pub fn absolute(runs: &mut [crate::doc::Run], doc: &Path) {
     for r in runs {
         if let Some(pic) = &mut r.style.picture {
-            pic.path = pic.resolve(doc.parent()).to_string_lossy().into_owned();
+            pic.path = pic.resolve(doc.parent());
         }
     }
 }
@@ -1071,16 +1066,16 @@ pub(crate) mod tests {
         let near = dir.join("a.png");
         std::fs::write(&near, b"\x89PNG").unwrap();
         let held = hold(b"\x89PNG held picture").unwrap();
-        let pic = |p: &Path| Style { picture: Some(Picture { path: p.to_string_lossy().into_owned(), width: 1.0, height: 1.0, alt: String::new() }), ..Style::default() };
+        let pic = |p: &Path| Style { picture: Some(Picture { path: p.to_owned(), width: 1.0, height: 1.0, alt: String::new() }), ..Style::default() };
         let runs = vec![Run { len: 3, style: pic(&near) }, Run { len: 3, style: pic(&held) }, Run { len: 3, style: pic(Path::new("/elsewhere/b.png")) }];
         let doc = dir.join("Report.txt");
         let mut saved = settle(&runs, &doc);
-        let paths: Vec<String> = saved.iter().map(|r| r.style.picture.as_ref().unwrap().path.clone()).collect();
-        let name = held.file_name().unwrap().to_string_lossy().into_owned();
-        assert_eq!(paths, ["a.png".to_owned(), format!("Report pictures/{name}"), "/elsewhere/b.png".to_owned()]);
-        assert!(dir.join("Report pictures").join(&name).exists());
+        let paths: Vec<_> = saved.iter().map(|r| r.style.picture.as_ref().unwrap().path.clone()).collect();
+        let name = held.file_name().unwrap();
+        assert_eq!(paths, [PathBuf::from("a.png"), Path::new("Report pictures").join(name), PathBuf::from("/elsewhere/b.png")]);
+        assert!(dir.join("Report pictures").join(name).exists());
         absolute(&mut saved, &doc);
-        assert_eq!(saved[0].style.picture.as_ref().unwrap().path, near.to_string_lossy());
+        assert_eq!(saved[0].style.picture.as_ref().unwrap().path, near);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

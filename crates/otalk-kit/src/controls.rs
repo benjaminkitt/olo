@@ -2,6 +2,7 @@
 //! for the visible range. Olo handles pointer feedback and scrolling.
 
 mod art;
+mod colors;
 mod components;
 mod date_picker;
 mod form;
@@ -13,6 +14,7 @@ pub(crate) mod platform;
 mod readings;
 mod stepper;
 pub(crate) mod toggle_matrix;
+mod workspace;
 use layout::Flow;
 
 use std::{
@@ -80,6 +82,7 @@ pub(crate) struct Controls {
     pub(crate) inputs: Inputs,
     scroll: HashMap<String, Scroller>,
     matrices: HashMap<String, toggle_matrix::Binding>,
+    color_pick: colors::Selection,
     rooms: HashMap<String, layout::Room>,
     month: date_picker::Layout,
 }
@@ -114,10 +117,11 @@ fn scrolls(node: &Node) -> bool {
 
 impl Controls {
     pub(crate) fn selecting(&self) -> bool {
-        self.scroll.values().any(|s| s.selection.dragging())
+        self.color_pick.dragging() || self.scroll.values().any(|s| s.selection.dragging())
     }
 
     pub(crate) fn end_selection(&self) {
+        self.color_pick.cancel();
         for binding in self.matrices.values() {
             binding.grid.cancel_press();
         }
@@ -128,6 +132,7 @@ impl Controls {
 
     pub(crate) fn sync(&mut self, view: &View, owner: &std::sync::Arc<()>, saved: Option<&Snapshot>, serial: u64, cx: &mut Cx<Window>) {
         self.inputs.update(view, saved, serial, cx);
+        self.color_pick.sync(view, owner);
         self.month.single = self.inputs.single_date(view);
         if !self.rooms.is_empty() || !self.month.is_empty() {
             let live: HashSet<_> = view.walk().map(|n| n.key.as_str()).collect();
@@ -258,10 +263,11 @@ impl Controls {
         // the controls attached so a second press still hits the same
         // native button under Olo's double-click guard.
         let mut root = div().id("otalk-content").flex().flex_col().flex_1().min_h_0().min_w_0();
-        for node in &view.nodes {
-            if !matches!(node.kind.as_str(), "Title" | "Commands") {
-                root = root.child(self.element(node, false, false, gestures, Flow::root(viewport), cx));
-            }
+        let nodes = view.nodes.iter().filter(|n| !matches!(n.kind.as_str(), "Title" | "Commands"));
+        let flow = Flow::root(viewport, nodes.clone().nth(1).is_none());
+        for node in nodes {
+            let item = self.element(node, false, false, gestures, flow, cx);
+            root = root.child(if layout::fill_stack(node, false) { item.flex_grow() } else { item });
         }
         root
     }
@@ -293,10 +299,47 @@ impl Controls {
         flow.action_row |= (presses || twice) && matches!(kind, "Row" | "ListItem");
         let mut element = match control {
             Control::Playfield => game::playfield(n),
-            Control::Commands | Control::Sprite => return div().hidden(),
-            Control::VolumePicker | Control::UsageMap | Control::FolderView | Control::ActivityBrowser | Control::CapturePreview | Control::CaptureDestination | Control::CaptureActions => {
-                self.platform.element(n)
-            }
+            Control::Commands
+            | Control::Sprite
+            | Control::Navigator
+            | Control::NavigationItem
+            | Control::NavigationAction
+            | Control::HostTree
+            | Control::ActivityList
+            | Control::PaneContent
+            | Control::WorkspaceArea
+            | Control::TabStrip
+            | Control::Breadcrumbs
+            | Control::FindBar
+            | Control::PaneGrid
+            | Control::StatusLine
+            | Control::StatusItem
+            | Control::AppMenu
+            | Control::CommandItem
+            | Control::CommandList
+            | Control::KeyBindings
+            | Control::KeyBinding
+            | Control::CommandBrowser
+            | Control::CommandPage
+            | Control::CommandCategory
+            | Control::CommandTool
+            | Control::ReportBook
+            | Control::ReportPage
+            | Control::ReportValue
+            | Control::PreferenceBook
+            | Control::PreferenceSection
+            | Control::PreferenceItem => return div().hidden(),
+            Control::VolumePicker
+            | Control::UsageMap
+            | Control::FolderView
+            | Control::ActivityBrowser
+            | Control::TerminalLayout
+            | Control::CapturePreview
+            | Control::CaptureDestination
+            | Control::CaptureActions => self.platform.element(n),
+            Control::ThemeTool => self.platform.theme_tool(n, cx),
+            Control::ColorPicker => colors::draw(n, flow, &self.color_pick, cx),
+            Control::TerminalTool => self.platform.terminal_tool(n, cx),
             Control::Readout => keypad::readout(n, &self.inputs, cx),
             Control::Button if flow.keypad => keypad::key(n, cx, &self.inputs, flow.math_keypad),
             Control::Help => StringView::new(n.string("content").to_owned()).small(true).dim(true).lines(4).into_element(),
@@ -330,8 +373,9 @@ impl Controls {
             Control::Row | Control::Column | Control::Rich => {
                 let horizontal = kind == "Row";
                 let share = kind != "Rich" && !scrolls(n);
+                let child_flow = flow.stack(n);
                 let children = n.children.iter().filter(|c| c.kind != "Title").map(|child| {
-                    let item = self.element(child, horizontal, selected, gestures, flow.unstyled(), cx);
+                    let item = self.element(child, horizontal, selected, gestures, child_flow, cx);
                     // Virtual rows are positioned absolutely, so their list
                     // and any section around it have no intrinsic width.
                     if share && layout::fill_stack(child, horizontal) { item.flex_grow() } else { item }
@@ -479,14 +523,14 @@ impl Controls {
             }
             Control::Bar => readings::bar(n, flow.meter),
             Control::DayTrack => readings::day_track(n, row || flow.shallow()),
-            Control::Field if n.flag("search") && !n.flag("many_lines") && !n.flag("secret") => {
+            Control::Field if layout::search_field(n) => {
                 let target = key.clone();
                 let clear = Button::new("Clear").id(format!("{key}/clear-search")).enabled(changes && !n.string("text").is_empty()).on_click(cx.listener(move |w: &mut Window, _: &ClickEvent, cx| {
                     if w.component_node(&target).is_some_and(|n| n.kind == "Field" && n.flag("search") && n.callbacks.contains_key("change")) {
                         w.controls.inputs.clear_search(&target, cx);
                     }
                 }));
-                div().flex().items_center().gap(px(m::SPACING)).min_w_0().child(self.inputs.draw(n, flow.problem, cx).flex_1().min_w_0()).child(clear)
+                div().flex().items_center().gap(px(flow.command_gap.unwrap_or(m::SPACING))).min_w_0().child(self.inputs.draw(n, flow.problem, cx).flex_1().min_w_0()).child(clear)
             }
             Control::Field | Control::Editor => self.inputs.draw(n, flow.problem, cx),
             Control::Title => return div().hidden(),
@@ -494,7 +538,7 @@ impl Controls {
         // A callback can replace a slider with an icon under the same
         // source key before mouse-up. Retire the slider's held state.
         element = dimensions(element, n).id(olo_kit::ElementId::named_usize(key.clone(), control as usize));
-        if flow.action_row && matches!(control, Control::DatePicker | Control::ToggleMatrix) {
+        if flow.action_row && (matches!(control, Control::DatePicker | Control::ToggleMatrix) || control == Control::ColorPicker && n.flag("plane")) {
             // A press and its release must both belong to this control,
             // or both to its row. A drag across the boundary does neither.
             element = element.occlude();

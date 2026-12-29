@@ -25,7 +25,7 @@
 
 use olo_sync::{Condvar, Mutex};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     num::NonZeroU32,
     sync::{
         Arc,
@@ -90,6 +90,8 @@ pub struct Note {
     pub no_close: bool,
     /// No sound.
     pub silent: bool,
+    /// Freedesktop sound name and volume as a percentage of its recorded level.
+    pub cue: Option<(String, u8)>,
     /// How it looks, beyond its kind.
     pub look: NoteLook,
     /// What shows the thing it's about ([`Note::shows`]).
@@ -107,6 +109,13 @@ impl Note {
     /// A job under way, `fraction` done.
     pub fn progress(summary: impl Into<String>, fraction: f32) -> Note {
         Note { summary: summary.into(), kind: NoteKind::Progress, progress: Some(fraction.clamp(0.0, 1.0)), transient: true, silent: true, ..Default::default() }
+    }
+
+    /// Ask for a theme sound at a fraction of its recorded level. The
+    /// desktop's quiet hours, volume and per-app settings still apply.
+    pub fn cue(mut self, name: impl Into<String>, volume: f32) -> Note {
+        self.cue = Some((name.into(), (volume.clamp(0.0, 1.0) * 100.0).round() as u8));
+        self
     }
 
     pub fn body(mut self, body: impl Into<String>) -> Note {
@@ -133,6 +142,14 @@ impl Note {
     /// give both, doing the same.
     pub fn shows(mut self, args: impl IntoIterator<Item = impl Into<String>>) -> Note {
         self.shows = args.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Keep this note unread when a different tab or pane of the same app
+    /// is in front. Handle the default action and withdraw the note when
+    /// its target is seen. Only the sender knows which target to show.
+    pub fn live_target(mut self) -> Note {
+        self.look.live_target = true;
         self
     }
 
@@ -286,6 +303,7 @@ pub enum NoteEvent {
 
 enum Ask {
     Show(NoteId, Box<Note>),
+    Cue(String, u8),
     Close(NoteId),
     Seen(NoteId),
     /// The count, and what waits where it's said (None: a count alone).
@@ -305,6 +323,15 @@ pub struct Notifier {
 }
 
 impl Notifier {
+    /// Play a theme sound with this app’s notification rules and no banner.
+    /// On older notification services this has no effect.
+    pub fn play_cue(&self, name: &str, volume: f32) {
+        let percent = (volume.clamp(0.0, 1.0) * 100.0).round() as u8;
+        if percent != 0 {
+            let _ = self.to.send(Ask::Cue(name.to_owned(), percent));
+        }
+    }
+
     /// `app` is the name shown, `desktop_entry` the app's id
     /// (`olo-tracker`), for its icon and for bringing it forward.
     pub fn new(proxy: Proxy, app: &str, desktop_entry: &str) -> Notifier {
@@ -336,7 +363,12 @@ impl Notifier {
     /// Show `note`, or update the one `id` names; its id.
     pub fn show(&self, id: Option<NoteId>, note: Note) -> NoteId {
         let id = id.unwrap_or_else(|| self.new_id());
-        let _ = self.to.send(Ask::Show(id, Box::new(note)));
+        // A close can arrive while the sender is still busy with a
+        // different note. Count the update as soon as we queue it.
+        let mut updates = self.told.updates.lock().unwrap();
+        if self.to.send(Ask::Show(id, Box::new(note))).is_ok() {
+            *updates.entry(id).or_default() += 1;
+        }
         id
     }
 
@@ -527,6 +559,7 @@ struct Ids {
 /// for its callback, and those it has returned from.
 #[derive(Default)]
 struct Told {
+    updates: Mutex<HashMap<NoteId, usize>>,
     count: Mutex<Count>,
     changed: Condvar,
     #[cfg(test)]
@@ -582,19 +615,63 @@ impl Told {
 struct Delivery {
     events: Events,
     told: Arc<Told>,
-    to: Mutex<Option<mpsc::Sender<NoteEvent>>>,
+    callbacks: Mutex<Callbacks>,
+}
+
+#[derive(Default)]
+struct Callbacks {
+    to: Option<mpsc::Sender<NoteEvent>>,
+    /// A close waiting on an update and the events that came after it.
+    held: VecDeque<NoteEvent>,
 }
 
 impl Delivery {
     fn new(events: Events) -> Arc<Delivery> {
-        Arc::new(Delivery { events, told: Arc::default(), to: Mutex::new(None) })
+        Arc::new(Delivery { events, told: Arc::default(), callbacks: Mutex::default() })
+    }
+
+    fn waiting(&self, event: &NoteEvent) -> bool {
+        matches!(event, NoteEvent::Closed { id } if self.told.updates.lock().unwrap().contains_key(id))
+    }
+
+    /// An update succeeded or failed. A new card supersedes the close
+    /// of the old one. If every update failed, tell the app it closed.
+    fn shown(&self, id: NoteId, sent: bool) {
+        let mut callbacks = self.callbacks.lock().unwrap();
+        {
+            let mut updates = self.told.updates.lock().unwrap();
+            if let Some(count) = updates.get_mut(&id) {
+                *count -= 1;
+                if *count == 0 {
+                    updates.remove(&id);
+                }
+            }
+        }
+        if sent {
+            callbacks.held.retain(|e| !matches!(e, NoteEvent::Closed { id: closed } if *closed == id));
+        }
+        while let Some(event) = callbacks.held.pop_front() {
+            if self.waiting(&event) {
+                callbacks.held.push_front(event);
+                break;
+            }
+            self.enqueue(&mut callbacks.to, event);
+        }
     }
 
     /// Queues `event` for the app's callback. (Pushed under the ids'
     /// lock, by the listener and the sender alike: the queue's order is
     /// the order they were decided in.)
     fn push(&self, event: NoteEvent) {
-        let mut to = self.to.lock().unwrap();
+        let mut callbacks = self.callbacks.lock().unwrap();
+        if !callbacks.held.is_empty() || self.waiting(&event) {
+            callbacks.held.push_back(event);
+        } else {
+            self.enqueue(&mut callbacks.to, event);
+        }
+    }
+
+    fn enqueue(&self, to: &mut Option<mpsc::Sender<NoteEvent>>, event: NoteEvent) {
         if to.is_none() {
             let (tx, rx) = mpsc::channel::<NoteEvent>();
             let (events, told) = (self.events.clone(), self.told.clone());
@@ -782,8 +859,11 @@ fn args(note: &Note, entry: &str) -> (String, Vec<String>, HashMap<&'static str,
         hints.insert(hint::NO_CLOSE, Value::from(true));
         hints.insert("resident", Value::from(true));
     }
-    if note.silent {
+    if note.silent || matches!(note.cue, Some((_, 0))) {
         hints.insert("suppress-sound", Value::from(true));
+    } else if let Some((name, volume)) = &note.cue {
+        hints.insert("sound-name", Value::from(name.clone()));
+        hints.insert(hint::SOUND_VOLUME, Value::from((*volume).min(100)));
     }
     let look = &note.look;
     if let Some([r, g, b]) = look.accent {
@@ -814,6 +894,9 @@ fn args(note: &Note, entry: &str) -> (String, Vec<String>, HashMap<&'static str,
     }
     if look.answers {
         hints.insert(hint::ANSWERS, Value::from(true));
+    }
+    if look.live_target {
+        hints.insert(hint::LIVE_TARGET, Value::from(true));
     }
     if !note.shows.is_empty() {
         hints.insert(hint::SHOW, Value::from(note.shows.clone()));
@@ -856,12 +939,19 @@ fn serve(from: mpsc::Receiver<Ask>, delivery: Arc<Delivery>, app: String, entry:
                 .and_then(|conn| Subscription::start(conn, delivery.clone()).inspect_err(|e| tracing::warn!("could not listen for notification actions: {e}")).ok());
         }
         let Some(s) = &subscription else {
+            if let Ask::Show(id, _) = ask {
+                delivery.shown(id, false);
+            }
             unsent = true;
             continue;
         };
         let ids = &s.ids;
         let r = match ask {
             Ask::Sync(_) => Ok(()),
+            Ask::Cue(name, volume) => {
+                let controls = (olo_protocol::notifications::CONTROL_PATH, olo_protocol::notifications::CONTROL);
+                s.ask(NAME, controls, "PlayCue", &(app.as_str(), name.as_str(), volume)).map(|_| ())
+            }
             Ask::Show(id, note) => {
                 // An update goes to the service that has the note, by its
                 // own connection: one started again since knows nothing of
@@ -899,6 +989,7 @@ fn serve(from: mpsc::Receiver<Ask>, delivery: Arc<Delivery>, app: String, entry:
                 // (Its number known, or nothing sent: what was kept
                 // meanwhile reaches the app before any read after.)
                 let mut ids = ids.lock().unwrap();
+                s.delivery.shown(id, sent.is_ok());
                 for event in ids.settled(id, sent.as_ref().ok()) {
                     s.delivery.push(event);
                 }
@@ -1180,154 +1271,7 @@ impl Subscription {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A note the service gave a new number (it sent the note again as
-    /// its number before was closing) is closed only by a close of its new
-    /// number: a close of the one before closes nothing. Before, that close
-    /// let go of the new number and said the note was closed, and the app's
-    /// own close of it after did nothing.
-    #[test]
-    fn a_close_of_a_notes_number_before_closes_nothing() {
-        let mut ids = Ids::default();
-        let note = NoteId(7);
-        ids.sent(note, 4);
-        ids.tokens.insert(4, "token".into());
-        ids.sent(note, 9);
-        assert_eq!(ids.closed(4), None, "a close of the note's number before closed it");
-        assert_eq!((ids.server.get(&note), ids.tokens.get(&4)), (Some(&9), None));
-        assert_eq!(ids.closed(9), Some(note));
-        assert!(ids.server.is_empty() && ids.ours.is_empty());
-    }
-
-    /// The service that had a note gone from the bus (started again): its numbers are forgotten, and the
-    /// note is sent anew to whichever service there is, never by a number another note may have now.
-    #[test]
-    fn a_service_gone_from_the_bus_has_its_numbers_forgotten() {
-        assert!(no_such_peer(&zbus::Error::FDO(Box::new(zbus::fdo::Error::ServiceUnknown(":1.42".into())))));
-        assert!(no_such_peer(&zbus::Error::FDO(Box::new(zbus::fdo::Error::NameHasNoOwner(":1.42".into())))));
-        assert!(!no_such_peer(&zbus::Error::Failure("refused".into())));
-        let ids = Mutex::new(Ids::default());
-        {
-            let mut i = ids.lock().unwrap();
-            i.answered_by(Some(":1.42".into()));
-            i.server.insert(NoteId(3), 7);
-            i.ours.insert(7, NoteId(3));
-        }
-        assert_eq!(known(&ids, NoteId(3)), (7, Some(":1.42".to_owned())));
-        assert!(forget_if_gone(&ids, Err(zbus::Error::FDO(Box::new(zbus::fdo::Error::ServiceUnknown(":1.42".into()))))).is_ok());
-        assert_eq!(known(&ids, NoteId(3)), (0, None));
-    }
-
-    /// A put-away given up on is given up on whole: a bus that takes the socket and then says nothing (in its
-    /// handshake, before any call's time runs) keeps neither the caller past its time nor the thread and its
-    /// socket after (they piled up, one a capture, while it said nothing).
-    #[test]
-    fn a_put_away_given_up_on_keeps_nothing() {
-        use std::io::Read as _;
-        let dir = crate::test_dir::with_limit("notify-", 107 - "/bus".len());
-        let path = dir.path().join("bus");
-        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
-        let started = std::time::Instant::now();
-        let to = path.clone();
-        assert!(!put_away_via(move || std::os::unix::net::UnixStream::connect(&to), "olo-screenshot", Duration::from_millis(200)));
-        assert!(started.elapsed() < Duration::from_secs(2), "the caller waited {:?}", started.elapsed());
-        // The bus's end: what the client said (its handshake's start), then the end of it, the socket let go of.
-        let (mut s, _) = listener.accept().unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        let mut said = Vec::new();
-        let read = s.read_to_end(&mut said);
-        assert!(read.is_ok(), "the socket was kept open: {read:?}");
-        // (Nothing read passes too: on a busy machine the caller's time can run out after the
-        // connect and before the handshake's first word, or before the connect was handed over.
-        // Either is a put-away given up on whole, which is what this test asks; that the client
-        // spoke first, 200 ms doesn't promise.)
-        assert!(said.is_empty() || said.starts_with(b"\0AUTH"), "{said:?}");
-    }
-
-    #[test]
-    fn notify_arguments() {
-        let n = Note::progress("Copying", 0.425);
-        let (_, actions, hints, timeout) = args(&n, "olo-tracker");
-        assert!(actions.is_empty() && timeout == -1);
-        assert_eq!(hints["value"], zbus::zvariant::Value::from(43i32));
-        assert_eq!(hints["x-olo-type"], zbus::zvariant::Value::from("progress"));
-        assert_eq!(hints["transient"], zbus::zvariant::Value::from(true));
-        let e = Note::new("Couldn't copy").body("a < b").kind(NoteKind::Error).action("default", "Show");
-        let (body, actions, hints, timeout) = args(&e, "olo-tracker");
-        assert_eq!(body, "a &lt; b");
-        assert_eq!(actions, vec!["default".to_owned(), "Show".to_owned()]);
-        assert_eq!((hints["urgency"].clone(), timeout), (zbus::zvariant::Value::from(2u8), 0));
-        assert!(!hints.contains_key(hint::ACCENT), "no look unless asked");
-        let shot = Note::new("Screenshot").accent([0x25, 0xd3, 0x66]).badge("PNG").field("Size", "1.2 MB").image("/tmp/a.png").size(CardSize::Large);
-        let (_, _, hints, _) = args(&shot, "olo-screenshot");
-        assert_eq!(hints[hint::ACCENT], zbus::zvariant::Value::from("#25d366"));
-        assert_eq!(hints[hint::IMAGE], zbus::zvariant::Value::from("/tmp/a.png"));
-        assert_eq!(hints[hint::SIZE], zbus::zvariant::Value::from("large"));
-        assert_eq!(hints[hint::FIELDS], zbus::zvariant::Value::from(vec![("Size".to_owned(), "1.2 MB".to_owned())]));
-        let chat = Note::new("Ann").body("lunch?").action("default", "Show").reply("Reply to Ann");
-        let (_, actions, hints, _) = args(&chat, "olo-telegram");
-        assert_eq!(actions, ["default", "Show", "inline-reply", "Reply"]);
-        assert_eq!(hints["x-kde-reply-placeholder-text"], zbus::zvariant::Value::from("Reply to Ann"));
-        // What shows the thing it's about: only when said.
-        assert!(!hints.contains_key(hint::SHOW));
-        let agent = Note::new("Claude Code needs your answer").action("default", "Show").shows(["--show-shell", "17"]);
-        let (_, _, hints, _) = args(&agent, "olo-terminal");
-        assert_eq!(hints[hint::SHOW], zbus::zvariant::Value::from(vec!["--show-shell".to_owned(), "17".to_owned()]));
-        assert!(!hints.contains_key(hint::RUNS) && !hints.contains_key(hint::FILE));
-        // What each action does once the app has gone (the last said for a key is what's kept), and the file
-        // it's about.
-        let saved = Note::new("screenshot4.png")
-            .image("/p/screenshot4.png")
-            .file("/p/screenshot4.png")
-            .action("copy", "Copy")
-            .runs("copy", ["--saved", "copy"])
-            .runs("copy", ["--saved", "copy", "/p/screenshot4.png"])
-            .action("delete", "Delete")
-            .runs("delete", ["--saved", "delete", "/p/screenshot4.png"]);
-        let (_, actions, hints, _) = args(&saved, "olo-screenshot");
-        assert_eq!(actions, ["copy", "Copy", "delete", "Delete"]);
-        assert_eq!(hints[hint::FILE], zbus::zvariant::Value::from("/p/screenshot4.png"));
-        let runs: HashMap<String, Vec<String>> = HashMap::try_from(hints[hint::RUNS].try_clone().unwrap()).unwrap();
-        assert_eq!(runs.len(), 2);
-        assert_eq!(runs["copy"], ["--saved", "copy", "/p/screenshot4.png"]);
-        assert_eq!(runs["delete"], ["--saved", "delete", "/p/screenshot4.png"]);
-    }
-
-    /// `sync` is answered by the notifier's thread in its turn, without a connection made for it (a test
-    /// asks nothing else of it, so no bus is reached: nothing goes to a desktop's notifications), and a
-    /// notifier whose thread has gone doesn't wait.
-    #[test]
-    fn sync_is_answered_in_its_turn() {
-        let (to, from) = mpsc::channel();
-        let delivery = Delivery::new(Arc::new(|_| {}));
-        let thread = std::thread::spawn(move || run(from, delivery, "Screenshot".into(), "olo-screenshot".into()));
-        let notes = Notifier { to, next: Arc::new(AtomicU64::new(1)), told: Arc::default() };
-        assert!(notes.sync(Duration::from_secs(5)), "sync said nothing");
-        assert!(notes.sync(Duration::from_secs(5)));
-        let (to, from) = mpsc::channel::<Ask>();
-        drop(from);
-        assert!(!Notifier { to, next: Arc::new(AtomicU64::new(1)), told: Arc::default() }.sync(Duration::from_secs(5)));
-        drop(notes);
-        thread.join().unwrap();
-    }
-
-    /// A note that couldn't be sent (no bus to send it on: a test's, which reaches none) is said by the next
-    /// `sync`, and only by it.
-    #[test]
-    fn sync_says_a_note_went_unsent() {
-        let (to, from) = mpsc::channel();
-        let delivery = Delivery::new(Arc::new(|_| {}));
-        let thread = std::thread::spawn(move || serve(from, delivery, "Screenshot".into(), "olo-screenshot".into(), || Err(zbus::Error::Failure("no bus".into()))));
-        let notes = Notifier { to, next: Arc::new(AtomicU64::new(1)), told: Arc::default() };
-        notes.show(None, Note::new("screenshot1.png"));
-        assert!(!notes.sync(Duration::from_secs(5)), "an unsent note was said sent");
-        assert!(notes.sync(Duration::from_secs(5)), "nothing asked since");
-        drop(notes);
-        thread.join().unwrap();
-    }
-}
+mod tests;
 
 #[cfg(test)]
 mod bus;

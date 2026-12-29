@@ -148,9 +148,34 @@ impl Update {
     }
 }
 
+/// A child forked during installation can still hold a copy of this
+/// directory until exec. Release our flock when the writer finishes.
+pub(super) struct InstallLock(File);
+
+impl InstallLock {
+    pub(super) fn take(dir: File) -> Result<Self, TryLockError> {
+        dir.try_lock()?;
+        Ok(Self(dir))
+    }
+}
+
+impl std::ops::Deref for InstallLock {
+    type Target = File;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for InstallLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// Keep the lock older installers use even when cleanup cannot proceed.
 pub(super) struct Pending {
-    releases: File,
+    releases: InstallLock,
     update: io::Result<Option<Update>>,
 }
 
@@ -172,8 +197,8 @@ pub(super) fn begin(olo: &Path, share: &File, version: &str) -> Result<Option<Pe
     let browser = create_owned_dir(share, "Browser").map_err(err)?;
     let engine = create_owned_dir(&browser, "Engine").map_err(err)?;
     let releases = create_owned_dir(&engine, "Releases").map_err(err)?;
-    match releases.try_lock() {
-        Ok(()) => {
+    match InstallLock::take(releases) {
+        Ok(releases) => {
             let update = Update::prepare(olo, share, version, &releases);
             Ok(Some(Pending { releases, update }))
         }
@@ -220,14 +245,13 @@ impl Group {
 
 impl Update {
     fn clean(&self, share: &File, releases: &File, record: &Value, report: &mut Report) -> io::Result<()> {
-        let engine = directory(share, "Browser/Engine")?;
         // Standalone activation holds this lock while replacing Current.
-        engine.try_lock()?;
+        let engine = InstallLock::take(directory(share, "Browser/Engine")?)?;
         let versions = directory(&engine, "Versions")?;
         still_here(&engine, "Releases", releases)?;
         require(contents(share, "release.json", 65536)? == record.to_string().as_bytes())?;
         require(contents(share, "version", 256)? == format!("{}\n", self.installed.version).as_bytes())?;
-        let current = match fs::readlinkat(&engine, "Current", Vec::new()) {
+        let current = match fs::readlinkat(&engine.0, "Current", Vec::new()) {
             Ok(link) => Some(link.to_str().ok().and_then(|s| s.strip_prefix("Versions/")).filter(|s| digest_name(s)).ok_or(ErrorKind::InvalidData)?.to_owned()),
             Err(Errno::NOENT) => None,
             Err(e) => return Err(e.into()),
@@ -303,9 +327,8 @@ impl Update {
 }
 
 fn retire(engine: &File, releases: &File, versions: &File, digest: &str, receipts: &Group, bytes: &mut u64) -> io::Result<()> {
-    let set = directory(versions, digest)?;
-    set.try_lock()?;
-    let plan = Directory::check(set, digest)?;
+    let set = InstallLock::take(directory(versions, digest)?)?;
+    let plan = Directory::check(set.try_clone()?, digest)?;
     still_here(engine, "Versions", versions)?;
     still_here(engine, "Releases", releases)?;
     receipts.check(releases)?;
@@ -469,8 +492,11 @@ mod tests {
         assert_eq!(other, Err(PlacementError::Busy.into()));
         assert!(!copied);
         assert!(first_set.exists() && !second_set.exists());
+        // A sibling can fork while Setup still holds the legacy writer lock.
+        let _inherited = pending.browser.as_ref().unwrap().releases.try_clone().unwrap();
         pending.record_install(None).unwrap();
         legacy.try_lock().unwrap();
+        legacy.unlock().unwrap();
         drop(legacy);
         assert_eq!(fs::read_to_string(prefix.join("share/olo/version")).unwrap(), "1\n");
         let record: Value = serde_json::from_slice(&fs::read(prefix.join("share/olo/release.json")).unwrap()).unwrap();
@@ -512,6 +538,7 @@ mod tests {
 
         drop(pending);
         releases.try_lock().unwrap();
+        releases.unlock().unwrap();
         drop(releases);
         place_prefix(&second, &prefix, &[], None, &mut |_, _| {}).unwrap();
         assert_eq!(crate::installed_in(&prefix).version.as_deref(), Some("2"));
@@ -571,6 +598,8 @@ mod tests {
         assert!(a.exists() && b.exists());
         let pending = place_files(&third, home, &mut |_, _| {}).unwrap();
         assert!(matches!(place_files(&first, home, &mut |_, _| {}), Err(PlacementError::Busy)));
+        // Model a child that has inherited the installation directory but has yet to exec.
+        let _inherited = pending.share_lock.try_clone().unwrap();
         drop(pending);
         assert_eq!(crate::installed_in(&prefix).version.as_deref(), Some("2"));
         assert!(a.exists() && receipts.join("1").exists());
@@ -579,11 +608,13 @@ mod tests {
         window.try_lock_shared().unwrap();
         upgrade(&third);
         assert!(a.join("bin/olo-browser-engine").exists() && receipts.join("1").exists());
+        window.unlock().unwrap();
         drop(window);
         let activation = File::open(prefix.join(ENGINE)).unwrap();
         activation.try_lock().unwrap();
         upgrade(&third);
         assert!(a.exists());
+        activation.unlock().unwrap();
         drop(activation);
         place(&third, home, &mut |_, _| {}).unwrap();
         assert!(!a.exists() && !receipts.join("1").exists());
@@ -612,6 +643,7 @@ mod tests {
         for source in [&second, &third, &fourth] {
             place(source, home, &mut |_, _| {}).unwrap();
         }
+        activation.unlock().unwrap();
         drop(activation);
 
         // One removal stopped inside libexec, another before rmdir.

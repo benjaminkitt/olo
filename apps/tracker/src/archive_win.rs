@@ -89,7 +89,7 @@ pub enum Msg {
     Password,
     ExtractAll,
     ExtractTo(PathBuf),
-    Extracted(Result<Vec<PathBuf>, String>, bool),
+    Extracted(Result<Vec<PathBuf>, (String, Vec<PathBuf>)>, bool),
     Progress(f32, String),
     Keep(bool),
     UseSaved,
@@ -198,8 +198,9 @@ impl ArchiveWin {
                 let ctl = olo_archive::Control::new(&cancel, &mut said);
                 match olo_archive::extract_some(&path, &names, &strip, &into, pw.as_deref(), &ctl) {
                     Ok(made) => (Ok(made), false),
-                    Err(olo_archive::Error::Password(wrong)) => (Err(String::new()), wrong || pw.is_some()),
-                    Err(e) => (Err(e.to_string()), false),
+                    Err(olo_archive::Error::Password(wrong)) => (Err((String::new(), Vec::new())), wrong || pw.is_some()),
+                    Err(olo_archive::Error::Partial { made, error }) if !to_open => (Err((error.to_string(), made)), false),
+                    Err(e) => (Err((e.to_string(), Vec::new())), false),
                 }
             },
             move |(r, wrong)| match (to_open, r) {
@@ -332,18 +333,28 @@ impl View for ArchiveWin {
             }
             Msg::Extracted(r, wrong) => {
                 self.busy = None;
-                match r {
+                let (made, failure) = match r {
                     Ok(made) => {
                         self.keep_worked();
-                        self.note = Some((olo_kit::words::count(made.len() as u64, "1 item taken out.", "{n} items taken out."), false));
-                        to_hub(ToHub::Done("Extract".into(), undo::Change::Made(made)));
-                        to_hub(FolderAsk::ReloadAll);
+                        (made, None)
                     }
-                    Err(e) if e.is_empty() => {
-                        self.wants = Some(wrong);
-                        self.field.focus(cx);
-                    }
-                    Err(e) => self.note = Some((e, true)),
+                    Err((e, made)) => (made, Some(e)),
+                };
+                if !made.is_empty() {
+                    let count = olo_kit::words::count(made.len() as u64, "1 item taken out.", "{n} items taken out.");
+                    self.note = Some(match failure {
+                        Some(error) => (format!("{count} {error}"), true),
+                        None => (count, false),
+                    });
+                    to_hub(ToHub::Done("Extract".into(), undo::Change::Made(made)));
+                    to_hub(FolderAsk::ReloadAll);
+                } else if failure.as_deref() == Some("") {
+                    self.wants = Some(wrong);
+                    self.field.focus(cx);
+                } else if let Some(error) = failure {
+                    self.note = Some((error, true));
+                } else {
+                    self.note = Some((olo_kit::words::count(0, "1 item taken out.", "{n} items taken out."), false));
                 }
             }
             Msg::Keep(on) => self.keep = on,
@@ -483,7 +494,10 @@ impl View for ArchiveWin {
             (None, None) => StringView::new(
                 self.entries
                     .as_ref()
-                    .map(|e| olo_kit::tr!("{} items in it, {} unpacked", olo_kit::style::thousands(e.len()), olo_kit_base::files::format_size(e.iter().map(|x| x.size).sum())))
+                    .map(|e| {
+                        let bytes = e.iter().map(|x| x.size).fold(0, u64::saturating_add);
+                        olo_kit::tr!("{} items in it, {} unpacked", olo_kit::style::thousands(e.len()), olo_kit_base::files::format_size(bytes))
+                    })
                     .unwrap_or_default(),
             )
             .dim(true)

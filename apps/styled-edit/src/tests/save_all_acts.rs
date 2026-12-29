@@ -147,19 +147,6 @@ fn opened_rich(path: &Path) -> WindowHandle<DocView> {
     window
 }
 
-/// Holds the worker that opens the next question before it tells the
-/// app of it. Its release lets it go, and returns once the app has that
-/// word on its way: anything sent to the app after comes after it.
-fn hold_ask() -> impl FnOnce() {
-    let (go, held) = mpsc::channel();
-    *lock(&tests_seam::ASK_HELD) = Some(held);
-    let told = tests_seam::listen(&tests_seam::ASK_TOLD);
-    move || {
-        let _ = go.send(());
-        told.recv_timeout(HANG_GUARD).expect("hit the hang guard waiting for the question to be told to the app");
-    }
-}
-
 /// The question's close box, which stops the saves while they run.
 fn stop(question: &WindowHandle<SaveAllQuestion>) {
     question.with(|cx| cx.request_close());
@@ -433,6 +420,42 @@ fn a_file_changed_outside_is_never_written_over() {
     press(&question, "OK");
     assert_eq!(app.act_ended(), "ended");
     close_what_is_left();
+    app.quit_done();
+}
+
+#[test]
+fn save_all_does_not_guess_untitled_numbers_when_the_folder_cannot_be_listed() {
+    use std::os::unix::fs::PermissionsExt as _;
+    if !own_program("save_all_does_not_guess_untitled_numbers_when_the_folder_cannot_be_listed") {
+        return;
+    }
+    let app = App::start();
+    let folder = app.dir.join("Drafts");
+    std::fs::create_dir(&folder).unwrap();
+    app.new_documents_in(&folder);
+    let ideas = new_document("Ideas");
+    let notes = app.file("Notes.md", "Notes");
+    on(&opened(&notes), |d, _| typed(d, " for today"));
+    std::fs::write(folder.join("Untitled.rtf"), "Another file").unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o300)).unwrap();
+    let can_list = std::fs::read_dir(&folder).is_ok();
+    to_hub(ToHub::Quit);
+    let question = app.question();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    if can_list {
+        assert!(shows(&question, "→ Untitled 2.md"), "{:?}", shown(&question));
+        press(&question, "Don’t Save");
+    } else {
+        assert!(!shows(&question, "→ Untitled.md"), "{:?}", shown(&question));
+        press(&question, "Save All");
+        app.reported();
+        assert_eq!(names_in(&folder), ["Untitled.rtf"]);
+        assert_eq!(text_in(&notes), "Notes for today");
+        assert!(on(&ideas, |d, _| d.doc.edited()));
+        press(&question, "OK");
+        assert_eq!(app.act_ended(), "ended");
+        close_what_is_left();
+    }
     app.quit_done();
 }
 
@@ -1513,7 +1536,7 @@ fn new_documents_are_numbered_by_their_folder_in_the_language_chosen() {
     let first = new_document("");
     let second = new_document("");
     assert_eq!((title(&first), title(&second)), ("Untitled".to_owned(), "Untitled 3".to_owned()));
-    assert_eq!(on(&first, |d, _| d.proposed()), (app.dir.clone(), "Untitled.md".to_owned()));
+    assert_eq!(on(&first, |d, _| d.proposed()), (app.dir.clone(), std::ffi::OsString::from("Untitled.md")));
 
     // German, with only a named window open.
     let german = app.dir.join("Deutsch");
@@ -1535,7 +1558,7 @@ fn new_documents_are_numbered_by_their_folder_in_the_language_chosen() {
     assert_eq!(title(&first), "Unbenannt");
     let second = new_document("");
     assert_eq!(title(&second), "Unbenannt 3");
-    assert_eq!(on(&second, |d, _| d.proposed()), (german.clone(), "Unbenannt 3.md".to_owned()));
+    assert_eq!(on(&second, |d, _| d.proposed()), (german.clone(), std::ffi::OsString::from("Unbenannt 3.md")));
     close_what_is_left();
     app.quit_done();
 }
@@ -2007,25 +2030,39 @@ fn a_clean_window_with_save_as_open_closes_on_quit() {
     app.quit_done();
 }
 
-/// An answer that reaches the app before it heard the question was
-/// asked still ends the act, and the next Quit asks again. Before, the
-/// act waited for the question, and every later Quit was dropped. A Quit
-/// as the question goes asks again too, though the app is busy just then.
-/// Before, that one did nothing.
 #[test]
-fn an_answer_before_the_question_is_heard_ends_the_act() {
-    if !own_program("an_answer_before_the_question_is_heard_ends_the_act") {
+fn cancelling_log_out_while_styled_edit_words_the_question_opens_no_window() {
+    use olo_kit::SessionEndEvent::{Cancelled, Ending};
+    if !own_program("cancelling_log_out_while_styled_edit_words_the_question_opens_no_window") {
         return;
     }
     let app = App::start();
     new_document("Ideas");
     new_document("Plans");
-    let told = hold_ask();
-    to_hub(ToHub::Quit);
-    let question = app.question();
-    press(&question, "Cancel");
+    let started = tests_seam::listen(&tests_seam::WORDING);
+    let posted = tests_seam::listen(&tests_seam::WORDED);
+    let (resume, pause) = mpsc::channel();
+    *lock(&tests_seam::WORDING_HELD) = Some(pause);
+    to_hub(ToHub::Session(Ending { serial: 8, why: olo_kit::SessionEnd::LogOut }));
+    started.recv_timeout(HANG_GUARD).expect("StyledEdit never started its question");
+    to_hub(ToHub::Session(Cancelled { serial: 8 }));
     assert_eq!(app.act_ended(), "ended");
-    told();
+    resume.send(()).unwrap();
+    posted.recv_timeout(HANG_GUARD).expect("StyledEdit never received the worded question");
+    assert_eq!(documents().len(), 2);
+    assert!(app.questions.try_recv().is_err(), "StyledEdit showed a question after Log Out was cancelled");
+}
+
+/// A second Quit arrives as the question closes while the app is busy.
+/// StyledEdit used to drop that Quit.
+#[test]
+fn quitting_as_the_question_closes_asks_again() {
+    if !own_program("quitting_as_the_question_closes_asks_again") {
+        return;
+    }
+    let app = App::start();
+    new_document("Ideas");
+    new_document("Plans");
     to_hub(ToHub::Quit);
     let again = app.question();
     let ((there, busy), (go, held)) = (mpsc::channel(), mpsc::channel::<()>());
@@ -2122,13 +2159,10 @@ fn a_failure_report_holds_the_act_until_it_is_read() {
         let state: serde_json::Value = serde_json::from_str(&on(w, |d, cx| d.save_state(cx)).unwrap()).unwrap();
         state["page_not_kept_said"] == true
     };
-    let told = hold_ask();
-
     to_hub(ToHub::Quit);
     let question = app.question();
     press(&question, "Save All");
     app.reported();
-    told();
     to_hub(ToHub::Quit);
     hub(|_| ());
     let alert = crate::page_not_kept_said("Plan.md", false).split("\n\n").next().unwrap().to_owned();
@@ -2237,6 +2271,27 @@ fn files_named_from_the_starting_folder_are_saved_where_they_are() {
     drop(staying);
     close_what_is_left();
     app.quit_done();
+}
+
+#[test]
+fn quit_asks_about_a_document_opened_under_the_first_question() {
+    if !own_program("quit_asks_about_a_document_opened_under_the_first_question") {
+        return;
+    }
+    let app = App::start();
+    let notes = app.file("Notes.md", "Notes");
+    let plan = app.file("Plan.md", "Plan");
+    on(&opened(&notes), |d, _| typed(d, " for today"));
+    to_hub(ToHub::Quit);
+    app.asked_about("Notes.md", &olo_kit::tr!("Save changes to “{}” before quitting?", "Notes.md"));
+    on(&opened(&plan), |d, _| typed(d, " for June"));
+    let heard = tests_seam::listen(&tests_seam::HEARD);
+    press_in_own_question("Save");
+    assert_eq!(heard.recv_timeout(HANG_GUARD).unwrap(), "asked Plan.md");
+    app.asked_about("Plan.md", &olo_kit::tr!("Save changes to “{}” before quitting?", "Plan.md"));
+    press_in_own_question("Save");
+    app.quit_done();
+    assert_eq!((text_in(&notes), text_in(&plan)), ("Notes for today".into(), "Plan for June".into()));
 }
 
 /// Don't Save in a document's own question on Quit, given after the
@@ -2589,6 +2644,37 @@ fn a_header_and_footer_not_yet_said_stay_through_a_change_read_in() {
     app.quit_done();
 }
 
+/// A failed live read leaves a copy in the window. A reload must keep
+/// it even before the first edit. Save and Save All both need to
+/// protect the original if it comes back under the same name.
+#[test]
+fn a_failed_live_read_keeps_the_text_and_protects_the_original() {
+    if !own_program("a_failed_live_read_keeps_the_text_and_protects_the_original") {
+        return;
+    }
+    let app = App::start();
+    let notes = opened(&app.file("Notes.md", "Notes"));
+    on(&notes, |d, _| typed(d, " for today"));
+    let path = app.file("Plan.md", "Plan for June");
+    let plan = opened(&path);
+    on(&plan, |d, _| d.select_bytes(0..4));
+    let put_back = folder_at(&path);
+    plan.messenger().send(DocMsg::OnDisk(vec![path.clone()]));
+    settled(&plan, "the file became a folder");
+    let contents = |window: &WindowHandle<DocView>| answer(window, |d| (d.doc.text().to_owned(), d.bytes(), d.doc.edited()));
+    assert_eq!(contents(&plan), Some(("Plan for June".into(), 0..4, false)));
+    press_in_alert_saying(cant_open_said("Plan.md"), "OK");
+    let plan = reloaded(plan, || ());
+    settled(&plan, "restored the copy while its file was unreadable");
+    assert_eq!(contents(&plan), Some(("Plan for June".into(), 0..4, false)));
+    writes_nothing_at(&app, &plan, &path, put_back, false);
+    assert_eq!(text_in(&app.dir.join("Notes.md")), "Notes for today");
+    to_hub(ToHub::Quit);
+    app.asked_about("Plan.md", &olo_kit::tr!("Save changes to “{}” before quitting?", "Plan.md"));
+    press_in_own_question("Don’t Save");
+    app.quit_done();
+}
+
 /// A header and footer a saved row couldn't keep stay with their window,
 /// the alert about them still owed, when its file can't be read again (a
 /// folder put at its name while the run's report is up): the window
@@ -2698,6 +2784,18 @@ fn a_header_and_footer_alert_waits_for_no_read_error_that_isnt_shown() {
     quits_without_notes(&app);
 }
 
+/// Replace the file with a folder and hold the reader's error until the
+/// test releases it. The file watcher may start a stamp check first.
+fn hold_folder_read(window: &WindowHandle<DocView>, path: &Path) -> mpsc::Sender<()> {
+    let (tell, read) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    on(window, move |d, _| d.read_reply = Some((tell, wait)));
+    let _ = folder_at(path);
+    window.messenger().send(DocMsg::OnDisk(vec![path.to_owned()]));
+    read.recv_timeout(HANG_GUARD).expect("waiting for the reader to find the folder");
+    release
+}
+
 /// One alert at a time while the file is read: a read (of a folder put
 /// at its name) still out when the run's report is put away holds the
 /// alert about the header and footer back; the read failing, its error
@@ -2712,10 +2810,7 @@ fn a_header_and_footer_alert_and_a_read_error_come_one_at_a_time() {
     let app = App::start();
     let (question, plan, alert) = page_not_said(&app);
     let path = app.dir.join("Plan.md");
-    let release = hold_next(&plan);
-    let _ = folder_at(&path);
-    plan.messenger().send(DocMsg::OnDisk(vec![path.clone()]));
-    assert!(on(&plan, |d, _| matches!(d.work, Work::Reading(_))), "the file wasn't read again");
+    let release = hold_folder_read(&plan, &path);
     press(&question, "OK");
     assert_eq!(app.act_ended(), "ended");
     on(&plan, |_, _| ());
@@ -2751,10 +2846,7 @@ fn a_quit_over_a_read_error_leaves_it_the_keyboard() {
     let app = App::start();
     let (question, plan, alert) = page_not_said(&app);
     let path = app.dir.join("Plan.md");
-    let release = hold_next(&plan);
-    let _ = folder_at(&path);
-    plan.messenger().send(DocMsg::OnDisk(vec![path.clone()]));
-    assert!(on(&plan, |d, _| matches!(d.work, Work::Reading(_))), "the file wasn't read again");
+    let release = hold_folder_read(&plan, &path);
     press(&question, "OK");
     assert_eq!(app.act_ended(), "ended");
     released(&plan, release, "the read of a folder");
@@ -2792,19 +2884,11 @@ fn a_change_told_while_a_failed_read_was_out_is_read() {
     let app = App::start();
     let (question, plan, alert) = page_not_said(&app);
     let path = app.dir.join("Plan.md");
-    let release = hold_next(&plan);
-    let _ = folder_at(&path);
-    let read_at = crate::stamp(&path);
-    plan.messenger().send(DocMsg::OnDisk(vec![path.clone()]));
-    assert!(on(&plan, |d, _| matches!(d.work, Work::Reading(_))), "the file wasn't read again");
+    let release = hold_folder_read(&plan, &path);
     std::fs::remove_dir(&path).unwrap();
     put_theirs(&path, "Their plan")();
     plan.messenger().send(DocMsg::OnDisk(vec![path.clone()]));
-    // (The held read's answer as the folder gave it. Let go, that read
-    // answers no read under way.)
-    plan.messenger().send(DocMsg::Loaded(path.clone(), read_at, Err(std::io::Error::from_raw_os_error(libc::EISDIR))));
-    settled(&plan, "read again");
-    drop(release);
+    released(&plan, release, "read the replacement after the folder");
     assert_eq!(on(&plan, |d, _| d.doc.text().to_owned()), "Their plan", "the change told during the read was dropped");
     assert_eq!(minutes(&plan).0.as_deref(), Some("Minutes"));
     press(&question, "OK");
@@ -3075,45 +3159,6 @@ fn a_new_document_saved_before_log_out_takes_over_from_a_quit_is_still_noticed()
     assert_eq!(app.act_ended(), "ended", "the Quit didn't give way to Log Out");
     // (The question has taken the Stop it was sent before the write goes
     // on, so the report's row is left as Stop leaves it.)
-    olo_kit::lint::settle(&question);
-    release.send(()).unwrap();
-    let (_, receipt) = app.notice();
-    let receipt = receipt.expect("the notice has no receipt to show");
-    assert_eq!(tests_seam::receipt(&receipt), [(app.dir.clone(), vec![app.dir.join("Untitled.md")])]);
-    let asked = app.own.recv_timeout(HANG_GUARD).expect("Log Out didn't ask about the report the stop left unsaved");
-    assert!(says(&olo_kit::tr!("Save changes to “{}” before logging out?", asked)), "{:?}", said());
-    press_in_own_question("Don’t Save");
-    assert_eq!(app.act_ended(), "agreed");
-}
-
-/// As above, with the question's handle reaching the hub only after Log
-/// Out has ended the Quit: the question is stopped as it arrives, and the
-/// new file is still said. Before, the act kept nothing of a run whose
-/// question it didn't have yet, and the late handle closed the question
-/// outright, so the run never said how it ended.
-#[test]
-fn a_new_document_saved_before_log_out_takes_over_from_a_quit_whose_question_was_late_is_still_noticed() {
-    if !own_program("a_new_document_saved_before_log_out_takes_over_from_a_quit_whose_question_was_late_is_still_noticed") {
-        return;
-    }
-    let app = App::start();
-    let _ideas = new_document("Ideas");
-    let (_, report) = app.saved_rich("Report.rtf", "Report");
-    on(&report, |d, _| typed(d, " for May"));
-    let release = hold_next(&report);
-    let late = hold_ask();
-    to_hub(ToHub::Quit);
-    let question = app.question();
-    press(&question, "Save All");
-    // (The new document written, and the report's write held, all before
-    // the hub has the question's handle.)
-    olo_kit::lint::until_drawn(&report, "the second row's write under way", |d, _| d.held.is_none());
-    to_hub(ToHub::Session(olo_kit::SessionEndEvent::Ending { serial: 2, why: olo_kit::SessionEnd::LogOut }));
-    assert_eq!(app.act_ended(), "ended", "the Quit didn't give way to Log Out");
-    // (The handle reaches the hub, whose act has ended, and the question
-    // has taken what the hub did with it before the write goes on.)
-    late();
-    hub(|_| ());
     olo_kit::lint::settle(&question);
     release.send(()).unwrap();
     let (_, receipt) = app.notice();

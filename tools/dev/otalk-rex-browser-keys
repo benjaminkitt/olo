@@ -1,0 +1,118 @@
+"""Send the same physical key to a Rex browser and a client command."""
+import os
+from pathlib import Path
+import socket
+
+
+def exercise(session, title, target, intent, invoke, *, rpc, view, check, wait_for, save_report):
+    root = Path("/work")
+    owner = session.front(title)
+    desk = session.desktop()
+    check(session.args.client_case == ["browser-keys"] and Path.cwd() == root and os.getuid() != 0
+          and session.profile.resolve(strict=True) == root / "desk/profile"
+          and desk.get("OLO_TEST_DESKTOP") == session.name and desk.get("OLO_TEST_DESKTOP_ID")
+          and not desk.get("OLO_REAL_SESSION") and Path(desk["XDG_RUNTIME_DIR"]).resolve(strict=True) == root / "desk/run"
+          and os.environ.get("REX_SERVER_SOCKET") == session.env["REX_SERVER_SOCKET"] == "unix:///work/rex.sock"
+          and (root / "rex.sock").is_socket() and {name for _, name in socket.if_nameindex()} == {"lo"}
+          and Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk"),
+          "Use the private Studio desktop and its disposable server.")
+    version = rpc("server.status")["api_revision"]
+    config = root / "config/rex/init.lua"
+    initial = invoke("keymap")
+    source = initial["config"]
+    check(version >= 69 and source.get("instance_id") and source["path"] == str(config) and not source["exists"]
+          and config.resolve() == config and not os.path.lexists(config), "Expected a fresh preview or snapshot keymap.")
+    action_id = "com.superlogical.fs.select_next"
+    [hint] = [a for a in initial["actions"] if a["name"] == action_id and a["kind"] == "block"]
+    check(any(k["key"] == "j" for k in hint["keys"]) and not any(b["keys"] == ["j"] for b in initial["bindings"]),
+          "Expected j as a browser hint without a client override.")
+
+    def action(name):
+        result = intent("RunRexActionIntent", action=name)
+        check(result["result"] == "actions" and len(result["results"]) == 1, f"Unexpected answer to {name}.")
+        return result["results"][0]
+
+    def reload(present):
+        result = action("client.config.reload")
+        check(not result.get("diagnostics"), "The temporary key assignment failed.")
+
+        def refreshed():
+            try:
+                live = invoke("keymap")
+            except RuntimeError as error:
+                if "shortcuts changed" in str(error):
+                    return
+                raise
+            state = live["config"]
+            check(state["instance_id"] == source["instance_id"] and state["path"] == str(config), "The keymap source changed.")
+            if state["generation"] >= result["generation"] and state["exists"] == present:
+                check(not live["diagnostics"], "Unexpected shortcut diagnostics.")
+                return live
+        return wait_for("the revised browser shortcut", refreshed, 8)
+
+    folder = root / "BrowserKeys"
+    folder.mkdir(mode=0o700)
+    names = ["Alpha.txt", "Beta.txt", "Gamma.txt", "Last.txt"]
+    for name in names:
+        (folder / name).write_text(name)
+    layout = dict(block=dict(flavor="com.superlogical.fs.browser", options=dict(working_dir=str(folder))))
+    created = rpc("session.new_window", session_id=target, window_label="Browser", layout=layout, focus=True)
+    [block] = created["block_ids"]
+    session.find(lambda n: n.get("selected") and n.get("name") == "Browser", title, role="Tab")
+
+    def focused():
+        window, _ = session.inspect()
+        current = view(target)
+        tab = next((w for w in current["windows"] if w["window_id"] == created["window_id"]), None)
+        check(window["surface"] == owner["surface"] and window["focused"] and tab and tab["focused_block_id"] == block
+              and current["active_window_id"] == tab["window_id"], "Focus moved away from the test browser.")
+        session.find(lambda n: (n.get("name") or "").endswith("/BrowserKeys"), title, role="Terminal", focused=True)
+
+    def chosen(name):
+        items = rpc("com.superlogical.fs.selected", session_id=target, block_id=block, args={}).get("items") or []
+        return len(items) == 1 and items[0]["kind"] == "file" and items[0]["path"] == str(folder / name)
+
+    def close_find():
+        session.find("Find", title, role="TextInput", focused=True)
+        session.kit("key", 1)  # Escape closes only the focused Find field.
+        wait_for("Find to close", lambda: not session.locate("Find", title, role="TextInput"))
+        focused()
+
+    # The pane can accept input before the first directory listing appears.
+    action("client.find.open")
+    session.find("Find", title, role="TextInput", focused=True)
+    session.fill("Find", title, names[0])
+    session.find("1 of 1", title, role="Label")
+    close_find()
+    session.kit("key", 102)  # Home
+    wait_for("the first file", lambda: chosen(names[0]))
+    session.kit("key", 36)  # j belongs to the browser.
+    wait_for("the second file", lambda: chosen(names[1]))
+
+    text = 'rex.bind("j", "client.find.open")\n'
+    config.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    with config.open("x") as output:
+        output.write(text)
+        ours = os.fstat(output.fileno())
+    try:
+        live = reload(True)
+        [binding] = [b for b in live["bindings"] if b["keys"] == ["j"]]
+        check(binding["action"] == "client.find.open" and not binding.get("block_type"),
+              "The browser hint changed the client assignment.")
+        focused()
+        session.kit("key", 36)
+        close_find()
+        check(chosen(names[1]), "The same j also moved the browser selection.")
+    finally:
+        check(config.resolve(strict=True) == config and config.stat().st_nlink == 1
+              and os.path.samestat(ours, config.stat()) and config.read_text() == text, "The fixture keymap changed.")
+        config.unlink()
+        restored = reload(False)
+    check(restored["bindings"] == initial["bindings"], "The shortcut override persisted after reload.")
+    focused()
+    session.kit("key", 36)
+    wait_for("the third file", lambda: chosen(names[2]))
+    check(all((folder / f).read_text() == f for f in names), "The browser modified a test file.")
+    save_report("browser-keys", dict(api=version, before=names[1], command=binding["action"],
+                                     during=names[1], after=names[2], restored=True))
+    print("Checked browser j, the Find override and restored selection.", flush=True)

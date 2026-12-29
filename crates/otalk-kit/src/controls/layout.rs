@@ -7,7 +7,7 @@ mod groups;
 use super::*;
 use olo_kit::{
     Bounds, FontWeight, Pixels,
-    widgets::{button_width_of, check_box_width},
+    widgets::{button_width, button_width_of, check_box_width},
 };
 
 #[derive(Default, Clone, Copy)]
@@ -128,12 +128,14 @@ fn item_lines(row: &Node) -> Option<ItemLines> {
 pub(super) struct Flow<'a> {
     pub(super) width: f32,
     viewport: (f32, f32),
+    window_panel: bool,
     density: Density,
     labels: Option<Labels>,
     columns: Option<&'a Columns>,
     empty_height: Option<f32>,
     pub(super) limit: Option<f32>,
     pub(super) button_min: Option<f32>,
+    pub(super) command_gap: Option<f32>,
     pub(super) shorten: bool,
     pub(super) small_button: bool,
     pub(super) flexible: bool,
@@ -154,6 +156,7 @@ pub(super) struct Flow<'a> {
     pub(super) month_space: Option<f32>,
     pub(super) pane_end: bool,
     pub(super) meter: bool,
+    meter_row_gap: Option<f32>,
     pub(super) keypad: bool,
     pub(super) math_keypad: bool,
     pub(super) line_height: Option<f32>,
@@ -173,17 +176,40 @@ impl Flow<'_> {
         self.viewport.1 < 340.
     }
 
+    pub(super) fn compact_plane(&self) -> bool {
+        // A narrow row needs room for the meter beside the channel
+        // controls even when the window is tall.
+        self.short() || self.meter_row_gap.is_some() && self.viewport.0 < 440.
+    }
+
     pub(super) fn show_illustration(&self) -> bool {
         self.viewport.1 >= 180.
     }
 
-    pub(super) fn root(viewport: (f32, f32)) -> Self {
-        Self { width: viewport.0, viewport, ..Default::default() }
+    pub(super) fn root(viewport: (f32, f32), single: bool) -> Self {
+        Self { width: viewport.0, viewport, window_panel: single, ..Default::default() }
     }
 
     pub(super) fn unstyled(self) -> Self {
         // A title and caption in a plain Column still share the row's pitch.
         Self { width: self.width, viewport: self.viewport, line_height: self.line_height, item_font: self.item_font, action_row: self.action_row, ..Default::default() }
+    }
+
+    pub(super) fn stack(self, parent: &Node) -> Self {
+        let mut flow = self.unstyled();
+        if parent.kind == "Row" && !parent.flag("wrap") {
+            // A column with two controls sets both row centers for a
+            // neighboring meter. Use its actual gap, including zero.
+            flow.meter_row_gap = children(parent).find_map(|column| {
+                if column.kind != "Column" || column.number("pad").is_some() || column.flag("wrap") {
+                    return None;
+                }
+                let mut rows = children(column);
+                let standard = |c: &Node| matches!(c.kind.as_str(), "Field" | "Button" | "Choices" | "Stepper") && control_height(c).is_none();
+                (standard(rows.next()?) && standard(rows.next()?) && rows.next().is_none()).then(|| column.number("gap").unwrap_or_default())
+            });
+        }
+        flow
     }
 
     fn inside(self, width: f32) -> Self {
@@ -218,14 +244,27 @@ pub(super) fn fits_subject(n: &Node, width: f32, icon: f32, size: f32) -> bool {
     words(n.string("content"), size, bold(n), numeric(n)) + icon + m::SPACING <= width
 }
 
+pub(super) fn search_field(n: &Node) -> bool {
+    n.kind == "Field" && n.flag("search") && !n.flag("many_lines") && !n.flag("secret")
+}
+
+fn search_width(gap: f32) -> f32 {
+    m::BUTTON_MIN_WIDTH + gap + button_width("Clear", false)
+}
+
 fn natural(n: &Node) -> f32 {
     n.number("width").unwrap_or_else(|| match n.kind.as_str() {
         "CommandMenu" => button_width_of(n.string("label").to_owned(), false) + m::CONTROL_PAD,
+        "ThemeTool" => button_width(olo_rex::preferences::ThemeEdit::label(n.string("operation")).unwrap_or("Unavailable"), false),
+        "ColorPicker" if n.flag("plane") => colors::side(false),
+        "ColorPicker" => 160.,
+        "TerminalTool" => button_width(platform::terminal_title(n), false),
         "Button" => button_width_of(if n.string("label").is_empty() { n.label() } else { n.string("label") }.to_owned(), false),
         "Check" | "Switch" => check_box_width(n.string("label")),
         "Stepper" => stepper::width(n),
         "DatePicker" => date_picker::width(),
         "Icon" => n.number("size").unwrap_or(m::LABEL_ROW),
+        "Field" if search_field(n) => search_width(m::SPACING),
         "Field" | "Slider" | "Bar" => m::BUTTON_MIN_WIDTH,
         "Space" => 0.,
         _ => words(n.string("content"), font_size(n), bold(n), n.flag("mono") || numeric(n)),
@@ -272,6 +311,45 @@ fn automatic_heading(row: &Node) -> bool {
                     _ => false,
                 }
         })
+}
+
+fn named_menu(n: &Node) -> bool {
+    n.kind == "Choices" && n.string("presentation") == "menu" && !n.string("name").is_empty() && !components::explicit_width(n)
+}
+
+// A caption repeated as the menu's accessible name belongs to that
+// field. A toolbar title still pushes the controls to the far edge.
+fn menu_pairs(row: &Node) -> bool {
+    !row.children.is_empty()
+        && row.string("subject").is_empty()
+        && !row.props.contains_key("gap")
+        && row.children.chunks(2).all(|pair| {
+            let [label, field] = pair else { return false };
+            label.kind == "Text"
+                && named_menu(field)
+                && field.string("name") == label.string("content")
+                && line_control(label)
+                && !bold(label)
+                && label.callbacks.is_empty()
+                && !components::explicit_width(label)
+                && pair.iter().all(|c| !c.flag("away") && components::inset(c) == 0. && components::margins(c, 0.) == (0., 0.))
+        })
+}
+
+// A plain label that fits its automatic minimum belongs with the
+// stepper. Keep the unit after it at its natural width as well.
+fn stepper_label(row: &Node) -> bool {
+    let mut items = children(row);
+    let Some(label) = items.next() else { return false };
+    label.kind == "Text"
+        && items.next().is_some_and(|n| n.kind == "Stepper" && !components::explicit_width(n))
+        && !components::explicit_width(label)
+        && !bold(label)
+        && !numeric(label)
+        && label.string("role").is_empty()
+        && label.callbacks.is_empty()
+        && label.usize("lines") <= 1
+        && natural(label) <= m::BUTTON_MIN_WIDTH
 }
 
 // An unstyled line of push buttons in a panel uses the panel gap.
@@ -453,6 +531,7 @@ fn fills(n: &Node) -> bool {
             | "UsageMap"
             | "FolderView"
             | "ActivityBrowser"
+            | "TerminalLayout"
             | "CapturePreview"
             | "Editor"
             | "ItemList"
@@ -464,9 +543,9 @@ fn fills(n: &Node) -> bool {
             | "Rows"
             | "Table"
             | "DataTable"
-            | "Panel"
             | "Workspace"
     ) || n.flag("many_lines")
+        || (n.kind == "Panel" && children(n).any(|c| c.kind == "Space" || c.number("grow").is_some_and(|g| g > 0.) || automatic(c) && fills(c)))
         || ((matches!(n.kind.as_str(), "Pane" | "Form" | "Section") || (matches!(n.kind.as_str(), "Row" | "Column") && !scrolls(n))) && children(n).any(|c| automatic(c) && fills(c)))
 }
 
@@ -656,7 +735,10 @@ impl Controls {
         let shallow = flow.shallow();
         let mut gap = flow.density.gap();
         let stepped = kind == "ListItem" && children(n).any(|c| c.kind == "Stepper");
-        if n.kind == "Metric" || stepped {
+        // In a compact toolbar the stepper and its neighbors form one
+        // row. Use the same gap inside the stepper and on either side.
+        let step_toolbar = kind == "Toolbar" && matches!(flow.density, Density::Compact) && children(n).any(|c| c.kind == "Stepper");
+        if n.kind == "Metric" || stepped || step_toolbar {
             gap = m::TIGHT;
         }
         if flow.form_slot {
@@ -792,8 +874,12 @@ impl Controls {
                         root = root.p(px(inset));
                     }
                     inside.width = (width - 2. * n.number("pad").unwrap_or(inset)).max(1.);
-                    if automatic(n) {
+                    // A panel above a list or editor needs only the height
+                    // of its controls. Let the sibling take the spare room.
+                    if automatic(n) && (flow.window_panel || fills(n)) {
                         root = stretch(root, 1.);
+                    } else if automatic(n) {
+                        root = root.flex_shrink_0();
                     }
                 } else if kind == "Form" {
                     inside.labels = Some(label_plan(n, width, short || flow.stacked || flow.form_slot));
@@ -1067,7 +1153,14 @@ impl Controls {
                     line = line.flex_col().gap(px(olo_kit::widgets::STATUS_GAP)).child(heading).child(draw(value, false, status));
                 }
                 // Keep the slider focused when its icon appears or disappears.
-                let meter = div().id("meter").flex().flex_col().min_w_0().gap(px(olo_kit::widgets::STATUS_GAP)).child(line).child(draw(bar, false, cell));
+                let mut track = draw(bar, false, cell);
+                let mut gap = olo_kit::widgets::STATUS_GAP;
+                if let Some(spacing) = flow.meter_row_gap.filter(|_| needed <= room) {
+                    gap = spacing;
+                    line = line.min_h(px(m::CONTROL_HEIGHT));
+                    track = div().flex().flex_col().justify_center().min_h(px(m::CONTROL_HEIGHT)).child(track);
+                }
+                let meter = div().id("meter").flex().flex_col().min_w_0().gap(px(gap)).child(line).child(track);
                 root = root.flex_shrink_0();
                 if alongside {
                     root = root.items_center().child(stretch(meter, 1.));
@@ -1155,16 +1248,27 @@ impl Controls {
                 } else {
                     None
                 };
-                let mut remaining = true;
+                let mut remaining = !(toolbar && stepper_label(n));
+                let paired = toolbar && menu_pairs(n);
+                let mut caption = None;
+                if paired {
+                    root = root.gap_x(px(2. * gap));
+                }
                 let folded = selector.is_some();
                 let mut apart = false;
                 let separate = actions && n.string("position").is_empty() && !children(n).any(|c| c.kind == "Space");
                 for (index, (c, fixed)) in toolbar_items(n, scale).enumerate() {
+                    if paired && c.kind == "Text" {
+                        // Leave a device pixel for snapping the caption edges.
+                        let name_width = (natural(c) + 1. / scale).min(width);
+                        caption = Some(self.element(c, false, selected, gestures, flow.inside(width), cx).w(px(name_width)).flex_shrink_0());
+                        continue;
+                    }
                     if matches!(fitted, Some(Compact::More(kept)) if kept == commands) {
                         root = root.child(components::remaining(n, commands, width, cx));
                         break;
                     }
-                    if c.kind == "Button" {
+                    if matches!(c.kind.as_str(), "Button" | "TerminalTool") {
                         commands += 1;
                     }
                     if folded && tab(c) {
@@ -1186,6 +1290,8 @@ impl Controls {
                     cell.limit = Some(if tab(c) { cap.min(width) } else { width });
                     cell.document = flow.document && tab(c);
                     cell.button_min = minimum;
+                    // Clear and the next action belong to the same row.
+                    cell.command_gap = Some(space);
                     cell.shorten = short_labels;
                     if fitted.is_some() && c.kind == "Button" {
                         cell.small_button = compact_row;
@@ -1221,11 +1327,23 @@ impl Controls {
                         item = item.ml(px(m::STACK - 2. * space));
                     }
                     if cell.flexible && c.number("grow").is_none() {
-                        let min = if c.kind == "Text" { natural(c).min(m::BUTTON_MIN_WIDTH) } else { m::BUTTON_MIN_WIDTH };
+                        let min = if search_field(c) {
+                            search_width(space)
+                        } else if c.kind == "Text" {
+                            natural(c).min(m::BUTTON_MIN_WIDTH)
+                        } else {
+                            m::BUTTON_MIN_WIDTH
+                        };
                         item = stretch(item, 1.).min_w(px(min.min(width)));
                     }
                     if tabs && flow.document && !folded && !cell.document && c.kind == "Button" {
                         item = item.mb(px(m::TIGHT));
+                    }
+                    if toolbar && named_menu(c) && components::inset(c) == 0. && components::margins(c, 0.) == (0., 0.) {
+                        // Keep the menu under the same parent when a narrower
+                        // window hides its caption, so it keeps the keyboard.
+                        let field = div().id(c.key.clone()).flex().flex_wrap().items_center().max_w(px(width)).flex_shrink_0().gap(px(m::TIGHT));
+                        item = field.children(caption.take()).child(item);
                     }
                     root = root.child(item);
                 }
@@ -1551,5 +1669,22 @@ impl Controls {
             _ => unreachable!(),
         }
         root
+    }
+}
+
+#[cfg(test)]
+mod language_tests {
+    use super::*;
+
+    #[test]
+    fn native_tool_width_uses_the_caption_on_the_button() {
+        crate::catalog::test_language::in_language("de", || {
+            let _lint = olo_kit::lint::Lint::new();
+            for (kind, prop, action, caption) in [("TerminalTool", "sheet", "host-agent", "SSH-Agent …"), ("ThemeTool", "operation", "load", "Thema laden")] {
+                let mut node = Node { kind: kind.into(), ..Node::default() };
+                node.props.insert(prop.into(), action.into());
+                assert_eq!(natural(&node), button_width_of(caption.to_owned(), false));
+            }
+        });
     }
 }

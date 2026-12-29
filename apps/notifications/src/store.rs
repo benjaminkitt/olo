@@ -529,7 +529,7 @@ impl History {
         let ids: Vec<u32> = self
             .entries
             .iter()
-            .filter(|e| e.unread && !e.snoozed() && e.via.is_none() && e.show.is_empty())
+            .filter(|e| e.unread && !e.snoozed() && e.via.is_none() && e.show.is_empty() && !(e.live && e.look.live_target))
             .filter(|e| is_app(&app_ids(e.desktop_entry.as_deref(), &e.app), app_id))
             .map(|e| e.id)
             .collect();

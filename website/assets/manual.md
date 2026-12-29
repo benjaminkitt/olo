@@ -223,6 +223,8 @@ Set up **DiskBackup** for automatic hourly backups (versioned, deduplicated, and
 
 Olo integrates **Claude Code**, **Codex**, **Antigravity** (`agy`) and **Pi** directly into the desktop. Every agent’s state (working, waiting for approval, retrying capacity, idle or done) appears directly in **Olo Agent Armada**, in **Deskbar**, and in clickable notifications that jump straight to the lane that needs you, whether it is running on your laptop or on a remote server.
 
+For shared terminals, enable OTalk in Preferences ▸ Experimental. Pick an unused folder such as `~/rex-demo`. In Terminal, run `olo-otalk --profile ~/rex-demo demo rex`. To return, replace `demo rex` with `open rex`. Both commands use your real Rex server.
+
 **In This Chapter**
 
 - Terminal and Olo Agent Armada: page 15
@@ -237,7 +239,7 @@ Olo integrates **Claude Code**, **Codex**, **Antigravity** (`agy`) and **Pi** di
 
 *Page 15*
 
-For local work, **Terminal** keeps its shells inside a separate daemon (`olo-termd`) so reloads and upgrades never close them. Its Rust shell, brush, is bash-compatible with on-device command suggestions. Organise tabs into groups, create Git worktrees in process with New Worktree…, and watch each tab’s pull request and checks live. A command needing your password while nobody is at its terminal asks you in an Olo window (`olo-sudo`).
+**Terminal** keeps shells in `olo-termd` through upgrades. Its Bash-compatible shell, brush, suggests commands locally. Group tabs, create Git worktrees and follow pull requests and checks per tab. `olo-sudo` can ask for your password in an Olo window.
 
 ![Olo Agent Armada showing a tree of agents with status markers, beside the Status Board’s Fleet view, each agent a ship with what it is doing under its name.](img/agent-armada-1to1-2x.webp)
 *Figure 3-1. Olo Agent Armada: a live multi-harness fleet (Claude Code, Codex, Antigravity, Pi) with status markers, Approvals, Status Board, Vault, Providers and Remote Agent Screens*

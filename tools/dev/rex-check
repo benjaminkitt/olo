@@ -4,6 +4,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import runpy
 import shutil
 from pathlib import Path
 import subprocess
@@ -13,32 +14,63 @@ import tempfile
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--repeat", type=int, default=1)
 parser.add_argument("--jobs", type=int, default=1)
+parser.add_argument("-j", "--build-jobs", type=int, help="compiler jobs, independent of parallel test cases")
 parser.add_argument("--remote-only", action="store_true")
 parser.add_argument("--strict", action="store_true", help="fail if a missing prerequisite skips any test")
 args = parser.parse_args()
 if args.repeat < 1 or args.jobs < 1:
     parser.error("--repeat and --jobs must be positive")
+if args.build_jobs is not None and args.build_jobs < 1:
+    parser.error("--build-jobs must be positive")
 root = Path(__file__).resolve().parents[2]
 env = os.environ.copy()
 for key in ("REX_SESSION", "REX_BLOCK", "SSH_AUTH_SOCK"):
     env.pop(key, None)
 builder = ["jato", "dev"] if shutil.which("jato") else ["cargo"]
-cmd = [*builder, "test", "--locked", "--offline", "-p", "olo-rex-client", "--no-run", "--message-format=json-render-diagnostics"]
-if args.remote_only:
-    cmd += ["--test", "remote"]
-build = subprocess.run(cmd, cwd=root, env=env, stdout=subprocess.PIPE, text=True)
-if build.returncode:
-    sys.exit(build.returncode)
-suites = []
-for line in build.stdout.splitlines():
-    unit = json.loads(line)
-    if unit.get("executable") and unit.get("profile", {}).get("test"):
-        suites.append((unit["target"]["name"], unit["executable"]))
-if not suites:
-    sys.exit("Cargo produced no Rex test executables")
+artifacts = runpy.run_path(str(root / "tools/dev/dev-artifacts"))
+
+
+def build_suites(base):
+    selection = ["--locked", "--offline", "-p", "olo-rex-client"]
+    if args.build_jobs is not None:
+        selection.extend(["-j", str(args.build_jobs)])
+    cmd = [*builder, "test", *selection, "--no-run"]
+    if args.remote_only:
+        cmd += ["--test", "remote"]
+    if builder[0] == "jato" and artifacts["supports_test_export"]():
+        exports = base / "tests"
+        build = subprocess.run([*cmd, "--export-executables", exports], cwd=root, env=env, stdout=subprocess.PIPE)
+        if build.returncode:
+            sys.exit(build.returncode)
+        suites = list(artifacts["exported_tests"](json.loads(build.stdout), exports))
+        if not args.remote_only:
+            # live.rs starts the ordinary program. Its compiled Cargo
+            # path expires as soon as the private build tree goes away.
+            glance = "olo-rex-glance"
+            # Keep the live test selected so Cargo uses the same features
+            # and cached dependencies that built its Glance program.
+            programs = artifacts["export_executables"]([*builder, "build", *selection, "--bin", glance, "--test", "live"],
+                                                        base / "programs", [glance], cwd=root)
+            env["OLO_REX_TEST_GLANCE"] = str(programs[glance])
+        return suites
+    build = subprocess.run([*cmd, "--message-format=json-render-diagnostics"], cwd=root, env=env,
+                           stdout=subprocess.PIPE, text=True)
+    if build.returncode:
+        sys.exit(build.returncode)
+    suites = []
+    for line in build.stdout.splitlines():
+        unit = json.loads(line)
+        if unit.get("executable") and unit.get("profile", {}).get("test"):
+            suites.append((unit["target"]["name"], unit["executable"]))
+    return suites
+
+
 counts = {"ok": 0, "FAILED": 0, "SKIP": 0}
 with tempfile.TemporaryDirectory(prefix="rex-check-", dir=env.get("OLO_REX_TEST_DIR", "/var/tmp")) as directory:
     base = Path(directory)
+    suites = build_suites(base)
+    if not suites:
+        sys.exit("Cargo produced no Rex test executables")
     for folder in ("home", "run", "state", "rex"):
         (base / folder).mkdir(mode=0o700)
     env.update(HOME=str(base / "home"), XDG_RUNTIME_DIR=str(base / "run"), XDG_STATE_HOME=str(base / "state"),
@@ -54,8 +86,10 @@ with tempfile.TemporaryDirectory(prefix="rex-check-", dir=env.get("OLO_REX_TEST_
             shutil.copy2(binary, target)
         pinned.append((suite, str(target)))
 
+    package = root / "crates/rex"
+
     def names(binary, *flags):
-        listing = subprocess.check_output([binary, "--list", *flags], env=env, text=True)
+        listing = subprocess.check_output([binary, "--list", *flags], cwd=package, env=env, text=True)
         return [line.removesuffix(": test") for line in listing.splitlines() if line.endswith(": test")]
 
     # Only the remote suite runs ignored tests here. It supplies its own
@@ -77,7 +111,7 @@ with tempfile.TemporaryDirectory(prefix="rex-check-", dir=env.get("OLO_REX_TEST_
         if suite == "remote":
             command.append("--include-ignored")
         try:
-            result = subprocess.run(command, cwd=root, env=env,
+            result = subprocess.run(command, cwd=package, env=env,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=200)
         except subprocess.TimeoutExpired:
             return "FAILED", f"{label} exceeded 200 seconds"

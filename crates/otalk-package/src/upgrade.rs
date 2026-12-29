@@ -20,10 +20,38 @@ fn text(bytes: Option<&Vec<u8>>) -> Option<String> {
 
 fn merge_text(name: &str, before: &[u8], local: &[u8], incoming: &[u8]) -> Result<Option<Vec<u8>>> {
     if name == "spec.md" {
-        let read = |bytes: &[u8]| str::from_utf8(bytes).map(Spec::read);
-        let result = otalk_spec::merge(&read(before)?, &read(local)?, &read(incoming)?);
+        let local = str::from_utf8(local)?;
+        let parsed = Spec::read_with_ranges(local);
+        let result = otalk_spec::merge(&Spec::read(str::from_utf8(before)?), parsed.spec(), &Spec::read(str::from_utf8(incoming)?));
         if result.conflicts.is_empty() {
-            return Ok(Some(result.merged.write().into_bytes()));
+            // Keep local spacing, line endings and untouched rules when a
+            // release changes the wording of another rule. Source ranges
+            // can be out of order after the reader groups related rules.
+            let mut changes = Vec::new();
+            for (line, range) in parsed.rules() {
+                if let Some(next) = result.merged.line(&line.id)
+                    && next != line
+                {
+                    let bullet = &local[range.bullet.clone()];
+                    let prefix = &bullet[..bullet.len() - bullet.trim_start().len() + 2];
+                    changes.push((range.bullet.clone(), format!("{prefix}{}", next.write())));
+                }
+            }
+            changes.sort_unstable_by_key(|(range, _)| range.start);
+            let mut text = String::with_capacity(local.len());
+            let mut start = 0;
+            for (range, replacement) in changes {
+                text.push_str(&local[start..range.start]);
+                text.push_str(&replacement);
+                start = range.end;
+            }
+            text.push_str(&local[start..]);
+            // A new heading, moved rule or changed structure can require
+            // the complete writer. Always check the parsed result.
+            if Spec::read(&text) != result.merged {
+                text = result.merged.write();
+            }
+            return Ok(Some(text.into_bytes()));
         }
     }
     if name.ends_with(".otalk") {

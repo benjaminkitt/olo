@@ -1,0 +1,224 @@
+#!/usr/bin/python3
+"""Install and upgrade signed Rex packages in a disposable offline cloud image."""
+
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+HERE = Path(__file__).resolve().parent
+GUESTS = {"fedora44": "fedora", "ubuntu2604": "ubuntu"}
+MIRROR = "https://pkgs.superlogical.com/rex/"
+MARKER = "olo-rex-disposable-guest-v1"
+STARTUP = """#!/bin/bash
+set -eu
+exec >/dev/virtio-ports/olo.result 2>&1
+export LANG=C.UTF-8
+echo GUEST-START
+test "$(cat /sys/class/dmi/id/product_name)" = Olo-Rex-Test
+test "$(ls /sys/class/net)" = lo
+trap 'echo "GUEST-END $?"; systemctl poweroff' EXIT
+mkdir -p /mnt/olo
+mount -o ro,nosuid,nodev -t iso9660 /dev/disk/by-label/OLOREXTEST /mnt/olo
+test "$(cat /mnt/olo/olo-package-test)" = {marker}
+bash /mnt/olo/guest-packages.sh
+""".format(marker=MARKER)
+
+
+def check(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def digest(path):
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def call(*cmd, **opts):
+    subprocess.run(cmd, check=True, stdin=subprocess.DEVNULL, **opts)
+
+
+def verified(path, expected, url, fetch, limit, *, stage=None):
+    check(path.parent.resolve() == path.parent and not path.is_symlink(), f"Expected a direct cache path for {path}")
+    if not path.exists() and fetch:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path.parent) as tmp:
+            call("curl", "-qfsSL", "--proto", "=https", "--max-redirs", "6",
+                 "--max-time", "600", "--max-filesize", str(limit), "--retry", "1", url, stdout=tmp)
+            tmp.flush()
+            download = Path(tmp.name)
+            check(download.stat().st_size <= limit and digest(download) == expected, f"The published file changed at {url}")
+            try:
+                os.link(tmp.name, path)
+            except FileExistsError:
+                # A second guest can fill the same cache. Check the file it kept.
+                pass
+    check(path.is_file() and not path.is_symlink() and path.stat().st_size <= limit, f"Expected {path}")
+    # Verify the bytes that go on the ISO, even if the cache changed during the copy.
+    if stage is not None:
+        stage.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, stage)
+    result = stage or path
+    check(result.stat().st_size <= limit and digest(result) == expected, f"Wrong SHA-256 for {path}")
+    return result
+
+
+def snapshot():
+    pins = {}
+    for row in (HERE / "snapshot.sha256").read_text().splitlines():
+        sha, name = row.split()
+        check(re.fullmatch(r"[0-9a-f]{64}", sha), f"Invalid SHA-256 for {name}")
+        check(re.fullmatch(r"(?:keys|apt|rpm)/[A-Za-z0-9_+~./-]+", name)
+              and ".." not in name and str(Path(name)) == name, f"Invalid snapshot path {name}")
+        check(name not in pins, f"Duplicate snapshot path {name}")
+        pins[name] = sha
+    check(pins, "The snapshot has no pinned files")
+    return pins
+
+
+def prepare(args, disk, payload):
+    # Each guest sees only the pinned files for this exercise. Never give
+    # a VM a directory from the checkout or the whole input cache.
+    pins = snapshot()
+    if args.packagekit:
+        check(args.guest == "ubuntu2604" and args.packagekit.is_file(), "PackageKit needs Ubuntu and the exported test program")
+    machines = runpy.run_path(str(HERE.parent / "armada-vm"))
+    algo, expected = machines["PINNED"][args.guest]
+    check(algo == "sha256", "Expected a signed distribution image with a pinned SHA-256")
+    image = verified(args.inputs / (args.guest + ".qcow2"), expected,
+                     machines["IMAGES"][args.guest], args.fetch, 1_600_000_000)
+    call("qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", image, disk, "9G")
+    repo = payload / "repo"
+    for name, sha in pins.items():
+        dest = verified(args.inputs / "repo" / name, sha, MIRROR + name, args.fetch, 64_000_000, stage=repo / name)
+        if dest.name.startswith("Packages"):
+            by_hash = dest.parent / "by-hash" / "SHA256"
+            by_hash.mkdir(parents=True, exist_ok=True)
+            os.link(dest, by_hash / sha)
+    # Check both sets of metadata before boot. The guest package managers
+    # independently enforce their normal repository and package checks.
+    key = repo / "keys/rex-archive-keyring.gpg"
+    rpm = repo / "rpm/snapshot/x86_64/repodata/repomd.xml"
+    call("gpgv", "--keyring", key, repo / "apt/dists/snapshot/InRelease")
+    call("gpgv", "--keyring", key, rpm.with_suffix(".xml.asc"), rpm)
+    shutil.copyfile(HERE / "guest-packages.sh", payload / "guest-packages.sh")
+    (payload / "olo-package-test").write_text(MARKER + "\n")
+    if args.service:
+        (payload / "services").write_text("olo-rex-services-v1 " + args.service + "\n")
+    if args.packagekit:
+        shutil.copyfile(args.packagekit, payload / "packagekit")
+
+
+def receipt(text, distro, packagekit, service):
+    releases = {"fedora": "44", "ubuntu": "26.04"}
+    commits = {3927: "0be549e9f9f2537082dd3f0bd0832907e12d4f89", 3930: "bd39af3f1a26671e1a3581c77360bbeca6900d0e"}
+    check(distro in releases and service in (None, "shared", "login", "switch"), "Unknown guest scenario")
+    check(not packagekit or distro == "ubuntu", "Only the Ubuntu guest can test PackageKit")
+    check("OLO_REX_PACKAGE_FAIL" not in text, "The guest reported a failure")
+    # Keep the order of the guest's own records. Package manager output
+    # can appear between the records and varies between distributions.
+    records = (line for line in text.splitlines() if line.startswith(("GUEST-", "OLO_REX_")))
+
+    def expect(*choices):
+        line = next(records, None)
+        check(line in choices, f"Missing or unexpected guest result, expected {choices[0]}")
+        return line
+
+    expect("GUEST-START")
+    expect(f"OLO_REX_PACKAGE_GUEST {distro} {releases[distro]} x86_64 iso9660 loopback-only")
+    states = {}
+    for build, commit in commits.items():
+        if packagekit and build == 3930:
+            expect("OLO_REX_PACKAGEKIT_PASS")
+        expect(f"OLO_REX_PACKAGE_VERSION {distro} 1.1.0-snapshot.{build} {commit}")
+        for unit in ("rex.service", "rex.socket", "rex-login-server.service", "rex-login-server.socket"):
+            prefix = f"OLO_REX_PACKAGE_UNIT {distro} {build} {unit} inactive "
+            if build == 3927:
+                states[unit] = expect(prefix + "disabled", prefix + "static").split()[-1]
+            else:
+                expect(prefix + states[unit])
+
+    def activation(name, identity):
+        expect(f"OLO_REX_SOCKET_LISTENING {distro} {name}.socket {name}.service inactive")
+        expect(f"OLO_REX_SOCKET_ACTIVE {distro} {name}.service {identity}")
+        expect(f"OLO_REX_SOCKET_STOPPED {distro} {name}.socket {name}.service")
+
+    if service in ("shared", "switch"):
+        activation("rex", f"rex 1.1.0-snapshot.3930 {commits[3930]} 75")
+    if service in ("login", "switch"):
+        activation("rex-login-server", "root connect-only")
+    if service:
+        expect("OLO_REX_SERVICES_PASS " + distro)
+    expect("OLO_REX_PACKAGE_PASS " + distro)
+    expect("GUEST-END 0")
+    check(next(records, None) is None, "Unexpected records after the guest finished")
+
+
+def run(args):
+    check(os.geteuid() != 0, "Run as an ordinary user")
+    out = args.out.resolve()
+    check(out.is_relative_to("/var/tmp") and not out.exists() and "," not in str(out),
+          "Choose a new directory under /var/tmp with no commas")
+    check(args.inputs.is_absolute() and args.inputs.resolve().is_relative_to("/var/tmp"),
+          "Supply a private absolute input directory under /var/tmp")
+    os.umask(0o077)
+    out.mkdir(mode=0o700)
+    args.inputs.mkdir(mode=0o700, exist_ok=True)
+    check(args.inputs.resolve() == args.inputs and args.inputs.stat().st_uid == os.getuid()
+          and not args.inputs.stat().st_mode & 0o077, "Expected a private input directory")
+    os.environ.update(HOME=str(out), TMPDIR=str(out), GNUPGHOME=str(out / "gnupg"))
+    (out / "gnupg").mkdir()
+    result = out / "transactions.log"
+    with tempfile.TemporaryDirectory(dir=out) as work:
+        root = Path(work)
+        payload, seed = root / "payload", root / "seed"
+        payload.mkdir()
+        seed.mkdir()
+        (seed / "meta-data").write_text("instance-id: rex-upgrade\nlocal-hostname: rex-check\n")
+        (seed / "network-config").write_text("version: 2\nethernets: {}\n")
+        (seed / "user-data").write_text(STARTUP)
+        disk = root / "disk.qcow2"
+        prepare(args, disk, payload)
+        qemu = ["qemu-system-x86_64", "-name", "olo-rex-packages", "-accel", "kvm", "-cpu", "host",
+                "-smp", "2", "-m", "2048", "-no-reboot", "-display", "none", "-monitor", "none",
+                "-nic", "none", "-serial", "file:" + str(out / "boot.log"), "-device", "virtio-serial-pci",
+                "-chardev", "file,id=report,path=" + str(result), "-device", "virtserialport,chardev=report,name=olo.result",
+                "-smbios", "type=1,product=Olo-Rex-Test", "-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
+                "-drive", f"file={disk},if=virtio,format=qcow2", "-device", "virtio-scsi-pci,id=ctl"]
+        for index, (directory, label) in enumerate(((seed, "CIDATA"), (payload, "OLOREXTEST"))):
+            iso = root / (label + ".iso")
+            call("genisoimage", "-quiet", "-o", iso, "-V", label, "-r", "-J", "-joliet-long", directory)
+            qemu.extend(["-drive", f"file={iso},if=none,format=raw,readonly=on,id={label}",
+                         "-device", f"scsi-cd,drive={label},bus=ctl.0,scsi-id={index},lun=0"])
+        with (out / "qemu.log").open("wb") as log:
+            call(*qemu, timeout=360, stdout=log, stderr=subprocess.STDOUT)
+    receipt(result.read_text(errors="replace"), GUESTS[args.guest], args.packagekit, args.service)
+    print(f"Rex upgraded from snapshot 3927 to 3930 on {args.guest}. See {result}.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("guest", choices=GUESTS)
+    parser.add_argument("--inputs", type=Path, required=True, help="Private cache under /var/tmp")
+    parser.add_argument("--out", type=Path, required=True, help="New log directory under /var/tmp")
+    parser.add_argument("--fetch", action="store_true", help="Download missing pinned inputs over HTTPS")
+    parser.add_argument("--service", choices=("shared", "login", "switch"),
+                        help="Check one socket in a fresh guest, or switch from shared to login on the same boot")
+    parser.add_argument("--packagekit", type=Path, help="Upgrade through the exported rex_signed_packages test on Ubuntu")
+    args = parser.parse_args()
+    try:
+        run(args)
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        sys.exit(f"{error}. Check the inputs and logs in {args.out}.")
+
+
+if __name__ == "__main__":
+    main()

@@ -1088,10 +1088,14 @@ fn read_full(f: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
 /// The programs that changed, by name. `progress` gets (files so far,
 /// of how many).
 pub fn place_prefix(olo: &Path, prefix: &Path, retire: &[String], release: Option<&Release>, progress: &mut dyn FnMut(u64, u64)) -> Result<Vec<String>, String> {
+    place_locked(olo, prefix, retire, release, progress, Placement::lock(prefix)?)
+}
+
+fn place_locked(olo: &Path, prefix: &Path, retire: &[String], release: Option<&Release>, progress: &mut dyn FnMut(u64, u64), lock: browser::InstallLock) -> Result<Vec<String>, String> {
     let (bin, share) = (prefix.join("bin"), prefix.join("share/olo"));
     let err = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     std::fs::create_dir_all(&bin).map_err(|e| err(&bin, e))?;
-    let placement = Placement::begin(olo, prefix)?;
+    let placement = Placement::locked(olo, prefix, lock)?;
     let total = count_files(&olo.join("bin")) + count_files(&olo.join("share/olo"));
     let mut n = 0u64;
     let mut changed = Vec::new();
@@ -1149,21 +1153,29 @@ pub fn place_prefix(olo: &Path, prefix: &Path, retire: &[String], release: Optio
 pub struct Placement {
     prefix: PathBuf,
     version: String,
-    share_lock: std::fs::File,
+    share_lock: browser::InstallLock,
     browser: Option<browser::Pending>,
 }
 
 impl Placement {
     fn begin(olo: &Path, prefix: &Path) -> Result<Self, PlacementError> {
+        Self::locked(olo, prefix, Self::lock(prefix)?)
+    }
+
+    fn lock(prefix: &Path) -> Result<browser::InstallLock, PlacementError> {
         use std::fs::TryLockError;
 
         let err = |e: std::io::Error| format!("{}: {e}", prefix.join("share/olo").display());
+        std::fs::create_dir_all(prefix).map_err(err)?;
         let share_lock = browser::install_dir(prefix).map_err(err)?;
-        match share_lock.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Err(PlacementError::Busy),
-            Err(TryLockError::Error(error)) => return Err(err(error).into()),
+        match browser::InstallLock::take(share_lock) {
+            Ok(lock) => Ok(lock),
+            Err(TryLockError::WouldBlock) => Err(PlacementError::Busy),
+            Err(TryLockError::Error(error)) => Err(err(error).into()),
         }
+    }
+
+    fn locked(olo: &Path, prefix: &Path, share_lock: browser::InstallLock) -> Result<Self, PlacementError> {
         let version = version_of(olo);
         let browser = browser::begin(olo, &share_lock, &version)?;
         Ok(Self { prefix: prefix.to_owned(), version, share_lock, browser })
@@ -1363,10 +1375,23 @@ fn install_checking<E>(
     // (Refused, nothing is removed: what was unpacked stays as after any
     // install that failed, and the next one's unpacking clears it. Another
     // install of this account may be putting Olo from the same folder.)
-    if let Err(why) = before_placing() {
-        return Err(NotInstalled::Refused(why));
-    }
-    let changed = place_prefix(&olo, prefix, &ask.retire, release.as_ref(), &mut |done, all| tell("installing", done, all))?;
+    // Start holds the same directory shared until its screen is listed.
+    // Keep it locked from the final inventory through the last replacement.
+    // A first install must still leave an absent prefix alone on refusal.
+    let installed = || prefix.join("bin/olo-session").try_exists().map_err(|e| e.to_string());
+    let lock = (installed()? || prefix.join("share/olo").try_exists().map_err(|e| e.to_string())?).then(|| Placement::lock(prefix)).transpose().map_err(String::from)?;
+    before_placing().map_err(NotInstalled::Refused)?;
+    let lock = match lock {
+        Some(lock) => lock,
+        None => {
+            let lock = Placement::lock(prefix).map_err(String::from)?;
+            if installed()? {
+                return Err(String::from(PlacementError::Busy).into());
+            }
+            lock
+        }
+    };
+    let changed = place_locked(&olo, prefix, &ask.retire, release.as_ref(), &mut |done, all| tell("installing", done, all), lock)?;
     // What was unpacked and downloaded is only kept until Olo is in place.
     // (An archive that was given is the giver's to keep, in the cache
     // folder too. Only `upgrade` is the installs' own, cleared above before
@@ -1529,8 +1554,15 @@ mod tests {
         assert_eq!(installed_in(&host).version.as_deref(), Some("9"));
         assert!(dir.join("olo-9-x86_64.tar.zst").is_file(), "an archive given is the giver's to keep");
         assert!(!cache.join("upgrade").exists(), "what was unpacked is cleared away");
-        // Again: nothing differs, nothing is put.
-        assert_eq!(install_with(&host, &ask, &cache, &stop, &mut |_, _, _| {}).unwrap().0, Vec::<String>::new());
+        // Another screen can't start between the final inventory and
+        // placement, even when this archive matches what's installed.
+        let may_start = || std::fs::File::open(host.join("share/olo")).unwrap().try_lock_shared();
+        let again = install_checking(&host, None, &ask, &cache, &stop, &mut |_, _, _| {}, None, &mut || {
+            assert!(matches!(may_start(), Err(std::fs::TryLockError::WouldBlock)), "a screen could start after the install checked the inventory");
+            Ok::<(), ()>(())
+        });
+        assert_eq!(again.unwrap().0, Vec::<String>::new());
+        assert!(may_start().is_ok());
         // As the Installer's `--without-wallpapers`: the wallpapers' part
         // taken as had, only Olo's downloaded.
         let src = find(from.as_deref()).unwrap();
@@ -1620,6 +1652,9 @@ mod tests {
             "bin/olo-session",
             "bin/olo-app-server",
             "bin/olo-browser",
+            "bin/olo-otalk",
+            "share/olo/LICENSE-Ply3",
+            "share/olo/icons/svg/rex.svg",
             "bin/olo-faced",
             "bin/libpam_olo_face.so",
             "bin/pam_olo_keyring.so",
@@ -1645,7 +1680,7 @@ mod tests {
         for sources in ["share/olo/icons/src", "share/olo/wallpapers/src", "share/olo/icons/reference", "share/olo/icons/16", "share/olo/themes/platinum/icons/16"] {
             assert!(!olo.join(sources).exists(), "{sources} isn't for a release");
         }
-        for path in ["bin/olo-browser-package", "bin/olo-browser-engine", "share/olo/Browser/Engine/Current"] {
+        for path in ["bin/otalk", "share/olo/otalk", "bin/olo-browser-package", "bin/olo-browser-engine", "share/olo/Browser/Engine/Current"] {
             assert!(olo.join(path).symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound), "{path} isn't for a release");
         }
         if let Some(tool) = std::env::var_os("OLO_BROWSER_PACKAGE") {
@@ -1653,6 +1688,32 @@ mod tests {
             place_files(&olo, &home, &mut |_, _| {}).unwrap();
             assert!(std::process::Command::new(tool).arg("verify-release").arg(home.join(".local")).status().unwrap().success());
         }
+    }
+
+    #[test]
+    fn setup_and_upgrades_keep_the_standalone_pilot_and_personal_profile() {
+        let scratch = crate::test_dir::new("otalk-install-");
+        let archive = scratch.path().join("olo");
+        let home = scratch.path().join("home");
+        let prefix = home.join(".local");
+        let bin = prefix.join("bin");
+        let profile = prefix.join("share/olo/otalk");
+        for dir in [&archive.join("bin"), &archive.join("share/olo"), &bin, &profile] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(archive.join("VERSION"), "2026.12.28-00000001").unwrap();
+        std::fs::write(archive.join("bin/olo-otalk"), "first").unwrap();
+        std::fs::write(archive.join("share/olo/LICENSE-Ply3"), "notice").unwrap();
+        std::fs::write(bin.join("otalk"), "pilot").unwrap();
+        std::fs::write(profile.join("draft"), "my changes").unwrap();
+        place(&archive, &home, &mut |_, _| {}).unwrap();
+        assert_eq!(std::fs::read_to_string(bin.join("olo-otalk")).unwrap(), "first");
+        assert_eq!(std::fs::read_to_string(prefix.join("share/olo/LICENSE-Ply3")).unwrap(), "notice");
+        std::fs::write(archive.join("bin/olo-otalk"), "second").unwrap();
+        assert_eq!(place_prefix(&archive, &prefix, &[], None, &mut |_, _| {}).unwrap(), ["olo-otalk"]);
+        assert_eq!(std::fs::read_to_string(bin.join("olo-otalk")).unwrap(), "second");
+        assert_eq!(std::fs::read_to_string(bin.join("otalk")).unwrap(), "pilot");
+        assert_eq!(std::fs::read_to_string(profile.join("draft")).unwrap(), "my changes");
     }
 
     /// A server for a test: answers each GET with `answer(path)` (none:

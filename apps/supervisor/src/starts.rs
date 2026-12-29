@@ -496,7 +496,7 @@ mod tests {
             (false, Some(rules("my-build", true)), true, true),
         ] {
             let build = WaitingChild::start(&program);
-            let pid = build.id() as i32;
+            let pid = priority::tests::prepare_lowering(&build);
             let before = priority::scheduling(pid).unwrap();
             let (putter, was_put) = Putter::to_a_test();
             let windows = Arc::new(Mutex::new(Windows::default()));
@@ -515,7 +515,9 @@ mod tests {
             if reading {
                 last.set(Some(change));
             } else {
-                priority::tests::just_before(pid, "class", change);
+                // A child in the idle class can only lower its I/O priority.
+                let setting = if before.policy == libc::SCHED_IDLE { "io" } else { "class" };
+                priority::tests::just_before(pid, setting, change);
             }
             let asked = AtomicU32::new(0);
             let began = |pid| {

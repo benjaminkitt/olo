@@ -1,0 +1,593 @@
+"""Open OTalk panels from two real Rex PTYs on the disposable desktop."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tty
+
+from PIL import Image, ImageChops
+
+
+ROOT = Path("/work")
+DESK = ROOT / "desk"
+SAMPLE = ROOT / "home/Term Project"
+DRIVER = Path("/src/tools/dev/otalk-rex-program-panels")
+EXAMPLES = Path("/src/data/otalk/panels")
+ENDPOINT = "unix:///work/rex.sock"
+PANEL = "Program panel"
+WINDOW = "Build review"
+FILES = ("checklist", "checklist-v2", "browser", "request", "inspector")
+TOOLS = ("chmod", "dirname", "id", "ls", "mkdir", "readlink")
+
+
+def mount(cmd, scratch, repo):
+    directory = scratch / "panel-bin"
+    directory.mkdir(mode=0o700)
+    for src, dest in (("bridge_olo.sh", "olo"), ("bridge_olo.lua", "olo.lua")):
+        shutil.copyfile(repo / "apps/rex/src" / src, directory / dest)
+        (directory / dest).chmod(0o500 if dest == "olo" else 0o400)
+    cmd += ["--ro-bind", directory, "/panel-bin"]
+
+
+def worker():
+    """Run the shipped command with this pane's original Rex identity."""
+    if (len(sys.argv) != 2 or sys.argv[1] not in ("owner", "other") or Path(__file__).resolve() != DRIVER
+            or Path.cwd() != SAMPLE or os.getuid() == 0 or not os.isatty(0)
+            or {name for _, name in socket.if_nameindex()} != {"lo"}
+            or not (ROOT / "rex.sock").is_socket() or DESK.resolve(strict=True) != DESK
+            or DESK.stat().st_uid != os.getuid()):
+        raise RuntimeError("Run only in a disposable Studio pane.")
+    tty.setraw(0)
+    # Pin the CLI to the guest socket and disable server autostart.
+    cli = dict(os.environ, PATH="/panel-bin:/usr/bin:/bin", REX_SERVER_SOCKET=ENDPOINT)
+    cli.pop("OLO_BRIDGE_REX", None)
+    folder = DESK / sys.argv[1]
+    folder.mkdir(mode=0o700)
+
+    def publish(name, value):
+        tmp = folder / "writing"
+        tmp.write_text(json.dumps(value))
+        tmp.replace(folder / name)
+
+    publish("source", [os.environ.get("REX_SESSION"), os.environ["REX_BLOCK"], os.getpid()])
+    os.write(1, b"Program panel example\r\n")
+    for i in range(64):
+        args = json.loads(sys.stdin.buffer.readline(2048))
+        if args == ["finish"]:
+            return
+        if args and args[0] == "probe":
+            command = ["rex", "--autostart=false", "--server=" + ENDPOINT, "do", "olo.ui",
+                       "-C", args[1], "-s", args[2], "-b", cli["REX_BLOCK"],
+                       "--args", json.dumps({"request": '{"op":"probe"}'}), "--json"]
+            result = subprocess.run(command, env=cli,
+                                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=8)
+            publish(str(i), [result.returncode, result.stdout[:512], result.stderr[:200]])
+            continue
+        if args and args[0] == "interrupt":
+            # Leave the program alive while its waiting CLI exits.
+            with subprocess.Popen(["olo", "ui", "next", args[1], "--wait"], env=cli, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+                try:
+                    process.communicate(timeout=1)
+                    raise RuntimeError("Expected a waiting reader.")
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.communicate()
+            publish(str(i), [process.returncode, "", ""])
+            continue
+        if not args or args[0] not in ("open", "update", "next", "close"):
+            raise RuntimeError("Unexpected fixture command.")
+        result = subprocess.run(["olo", "ui", *args], env=cli, stdin=subprocess.DEVNULL, capture_output=True,
+                                text=True, timeout=38)
+        publish(str(i), [result.returncode, result.stdout, result.stderr[:600]])
+
+
+def exercise(session, title, target, sample, intent, *, check, wait_for, save_report, view, rpc):
+    env = session.desktop()
+    check(session.args.client_case == ["program-panels"] and session.args.client and os.getuid() != 0
+          and Path.cwd() == ROOT and Path(__file__).resolve() == DRIVER and sample.resolve(strict=True) == sample == SAMPLE
+          and session.scratch == DESK and session.profile.resolve(strict=True) == DESK / "profile"
+          and env["OLO_TEST_DESKTOP"] == session.name and env.get("OLO_TEST_DESKTOP_ID")
+          and Path(env["HOME"]).resolve(strict=True) == DESK / "desks" / session.name / "home"
+          and env["OLO_HEADLESS_RENDERER"] == "software" and not Path("/dev/dri").exists()
+          and Path(env["XDG_RUNTIME_DIR"]).resolve(strict=True) == DESK / "run" and session.private_socket().is_socket()
+          and os.environ["REX_SERVER_SOCKET"] == session.env["REX_SERVER_SOCKET"] == ENDPOINT
+          and (ROOT / "rex.sock").is_socket() and {name for _, name in socket.if_nameindex()} == {"lo"},
+          "Use the isolated Studio desktop and private server.")
+    client = session.front(title)
+    app = client["pid"]
+    check(Path(f"/proc/{app}/exe").samefile("/target/debug/otalk"), "Studio belongs to another client.")
+    grants = session.ipc("get_settings")["settings"]["rex"]
+    server = rpc("server.status")["instance_id"]
+    [initial] = view(target)["windows"]
+    shell = initial["focused_block_id"]
+
+    def terminal(block, method, **args):
+        return rpc("com.superlogical.terminal." + method, session_id=target, block_id=block, args=args)
+
+    original = wait_for("Studio’s shell", lambda: terminal(shell, "process").get("child"))
+    for name in FILES:
+        path = EXAMPLES / (name + ".otalk")
+        check(path.resolve(strict=True) == path and path.stat().st_size < 131072, "Expected the bundled examples.")
+        shutil.copyfile(path, SAMPLE / path.name)
+    (SAMPLE / "invalid.otalk").write_text("app Broken { view {")
+    (SAMPLE / "incompatible.otalk").write_text('app Handoff { state tested = 42 view { Text("Number") } }')
+    colors = [(31, 147, 187), (240, 167, 61)]
+    for i, rgb in enumerate(colors):
+        image = Image.new("RGB", (120, 80), rgb)
+        image.paste((58, 53, 86), (0, 60, 120, 80))
+        if i:
+            # Exercise multipart upload, including the final short piece.
+            from PIL.PngImagePlugin import PngInfo
+            info = PngInfo()
+            info.add_text("Description", "review" * 36000)
+            image.save(SAMPLE / f"build{i}.png", pnginfo=info)
+        else:
+            image.save(SAMPLE / f"build{i}.png")
+
+    def pane(side):
+        command = ["/usr/bin/python3", "-IB", str(DRIVER), side]
+        options = dict(command=command, cwd=str(sample), shell="none", exit={"on_completion": True})
+        return dict(block=dict(flavor="com.superlogical.terminal.shell", options=options))
+
+    layout = dict(split=dict(direction="horizontal", ratio=.5, before=pane("owner"), after=pane("other")))
+    result = rpc("session.new_window", session_id=target, layout=layout, window_label=WINDOW, focus=True)
+    owner, sibling = result["block_ids"]
+    check(len({owner, sibling, shell}) == 3, "The split reused a pane.")
+    sides = {owner: DESK / "owner", sibling: DESK / "other"}
+    pids = {}
+    counts = {owner: 0, sibling: 0}
+    report = {"cases": [], "commands": []}
+
+    def record(case, **observed):
+        report["cases"].append(dict(case=case, **observed))
+        save_report("program-panels", report)
+        print("Checked", case, flush=True)
+
+    def attached():
+        clients = [entry for entry in rpc("client.list", session_id=target)["clients"]
+                   if entry.get("info", {}).get("kind") == "app" and entry.get("connection_state") == "connected"]
+        if len(clients) == 1 and clients[0]["principal"]["pid"] == app and target in clients[0]["session_ids"]:
+            return clients[0]["client_id"]
+
+    connection = wait_for("one attached Studio client", attached)
+    for block, folder in sides.items():
+        sid, bid, pid = wait_for("the Rex pane identity", lambda: json.loads((folder / "source").read_text()), 8)
+        proc = Path("/proc") / str(pid)
+        check(sid in (None, target) and bid == block and (proc / "exe").samefile("/usr/bin/python3")
+              and (proc / "cwd").samefile(SAMPLE) and os.fsencode(DRIVER) in (proc / "cmdline").read_bytes().split(b"\0"),
+              "Rex did not assign the fixture process the expected session and pane.")
+        pids[block] = pid
+
+    def guard(block):
+        current = terminal(block, "process")
+        check(current["child"]["pid"] == current["foreground"]["pid"] == pids[block]
+              and current["foreground"]["user_id"] == os.getuid() and attached() == connection
+              and rpc("server.status")["instance_id"] == server
+              and terminal(shell, "process")["child"]["pid"] == original["pid"]
+              and session.ipc("get_settings")["settings"]["rex"] == expected_grants, "Studio or its grants changed.")
+
+    def dispatch(block, args):
+        guard(block)
+        text = json.dumps(args) + "\n"
+        check(terminal(block, "write", data=text)["bytes_written"] == len(text.encode()), "Incomplete PTY request.")
+
+    def ui(*args, status, revision=1, block=owner, values=None):
+        path = sides[block] / str(counts[block])
+        counts[block] += 1
+        dispatch(block, args)
+        code, stdout, stderr = wait_for("olo ui " + args[0], lambda: json.loads(path.read_text()), 40)
+        guard(block)
+        entry = dict(command=args[0], origin=sides[block].name, code=code)
+        report["commands"].append(entry)
+        save_report("program-panels", report)
+        if status == "probed":
+            check(code == 0 and json.loads(stdout).get("ok") is True, f"Direct probe failed. {stderr} {stdout[:150]}")
+            return
+        if status == "interrupted":
+            check(code == -9 and not stdout, "The waiting CLI finished before the interruption.")
+            return
+        if status == "refused":
+            check(0 < code < 126 and not stdout, f"Expected an explicit refusal from {args[0]}.")
+            if args[0] == "open":
+                check("Control Rex windows and panes" in stderr, "The error did not identify the host permission.")
+            return
+        check(not code and len(stdout.splitlines()) == 1, f"olo ui {args[0]} exited {code}. {stderr[:180]}")
+        answer = json.loads(stdout)
+        panel = answer.get("panel")
+        check(isinstance(panel, str) and 0 < len(panel) <= 256 and panel.isprintable()
+              and (args[0] == "open" or panel == args[1]) and answer["status"] == status
+              and type(answer["revision"]) is int and answer["revision"] == revision, "Unexpected panel reply.")
+        if values is None:
+            check("values" not in answer, "Only an explicit Send or Approve may return field values.")
+        else:
+            check(json.dumps(answer.get("values"), sort_keys=True) == json.dumps(values, sort_keys=True),
+                  "Submitted values did not match the visible state.")
+        entry.update(status=status, revision=revision)
+        return panel
+
+
+    def panels():
+        return [w for w in session.screen() if w["title"] == PANEL]
+
+    def visible():
+        items = panels()
+        if not items:
+            return
+        [window] = items
+        check(window["pid"] == app and window["app_id"] == client["app_id"], "Unexpected Program panel owner.")
+        if window["focused"] and window.get("surface") and window.get("content") and not window.get("settling"):
+            return window
+
+    def field(label, role, **requires):
+        return wait_for(f"{role} {label}", lambda: session.locate(
+            lambda n: n.get("name") == label and all(n.get(k) == v for k, v in requires.items()), PANEL, role=role), 7)[1]
+
+    def text(value):
+        return wait_for(value, lambda: session.locate(
+            lambda n: value == n.get("name") or value == n.get("value"), PANEL), 7)[1]
+
+    def bound(window):
+        w = visible()
+        check(w and all(w[k] == window[k] for k in ("id", "surface", "content")),
+              "The panel changed during this step.")
+        return w
+
+    def close(panel, revision=1, block=owner):
+        ui("close", panel, status="closed", revision=revision, block=block)
+        wait_for("the panel to close", lambda: not panels(), 8)
+
+    def source(window, block):
+        bound(window)
+        child = terminal(block, "process")["child"]
+        text(f"local · Studio · {child['name']} · PID {child['pid']}")
+        field("Send", "Button", enabled=True)
+        field("Close", "Button", enabled=True)
+
+    handles = set()
+
+    def open_ui(name, *options, block=owner, private=False):
+        check(not panels(), "Expected one new panel at a time.")
+        panel = ui("open", name + ".otalk", *options, status="opened", block=block)
+        check(panel not in handles, "The broker reused a panel handle.")
+        handles.add(panel)
+        window = wait_for(PANEL, visible, 9)
+        if not private:
+            source(window, block)
+        return panel, window
+
+    def picture(window, label):
+        bound(window)
+        if label not in ("closed", "approved", "declined"):
+            report = next(r for r in session.menu(review=True) if r.get("surface") == window["surface"])
+            save_report("panel-" + label + ".review", report)
+            check(report["title"] == PANEL and report["scale"] == session.args.scale and not report.get("resizing"),
+                  "The program panel is still changing size.")
+            if report.get("findings"):
+                session.failures.append("panel-" + label)
+        path = Path("/out") / f"panel-{label}.png"
+        session.ipc("screenshot", window=window["id"], border=False, path=str(path), format="png")
+        with Image.open(path) as image:
+            return image.convert("RGB")
+
+    def click(label, role="Button"):
+        check(visible(), "The panel is no longer in front.")
+        session.click(label, PANEL, role)
+
+    def reply(panel, values, revision=1, *, block=owner):
+        ui("next", panel, status="empty", revision=revision, block=block)
+        click("Send")
+        ui("next", panel, "--wait", status="sent", revision=revision, block=block, values=values)
+        ui("next", panel, status="empty", revision=revision, block=block)
+        check(visible(), "Send closed the panel.")
+
+    def checklist():
+        def image(window, revision):
+            node = field(("Build" if revision == 1 else "Release") + " report", "Image")
+            def has_png():
+                shot = picture(window, f"checklist-{revision}")
+                center = tuple(round(session.args.scale * (node[k] + node[d]/2))
+                               for k, d in (("x", "width"), ("y", "height")))
+                rgb = shot.getpixel(center)
+                return rgb if max(abs(c-v) for c, v in zip(rgb, colors[revision-1])) < 6 else None
+            return wait_for("the uploaded build picture", has_png, 7)
+
+        panel, w = open_ui("checklist", "--mode", "panel", "--asset", "assets/progress.png=build0.png")
+        field("Build checks", "ProgressBar", value="33%")
+        field("Tests passed", "CheckBox", checked=False)
+        first = image(w, 1)
+        click("Tests passed", "CheckBox")
+        field("Build checks", "ProgressBar", value="67%")
+        text("2 of 3 complete")
+        ui("next", panel, status="empty")
+        for attempt in (("next", panel), ("update", panel, "request.otalk"), ("close", panel)):
+            ui(*attempt, status="refused", block=sibling)
+        ui("update", panel, "invalid.otalk", status="refused")
+        ui("update", panel, "incompatible.otalk", status="refused")
+        field("Report reviewed", "CheckBox", checked=False)
+        field("Tests passed", "CheckBox", checked=True)
+        ui("next", panel, status="empty")
+        ui("update", panel, "checklist-v2.otalk", "--asset", "assets/progress.png=build1.png",
+           status="updated", revision=2)
+        field("Release checks", "ProgressBar", value="67%")
+        field("Tests passed", "CheckBox", checked=True)
+        check(not session.locate("Report reviewed", PANEL, role="CheckBox"), "The old program still accepts input.")
+        second = image(w, 2)
+        click("Release notes reviewed", "CheckBox")
+        text("3 of 3 complete")
+        reply(panel, dict(compiled=True, tested=True, reviewed=True), revision=2)
+        saved = Path(env["HOME"]) / "Panel.otpanel"
+        check(not saved.exists(), "Expected a new file in the guest home.")
+        click("Save a Copy…")
+        picker, _ = session.find("Save", "Save a Copy…", role="Button", enabled=True)
+        check(picker["pid"] == app and picker["focused"], "Another app opened the Save panel.")
+        session.click("Save", "Save a Copy…", "Button")
+        wait_for("a private saved panel", lambda: saved.is_file() and visible(), 8)
+        copy = json.loads(saved.read_bytes())
+        check(copy["op"] == "open" and copy["saved"]["reviewed"] and "panel" not in copy
+              and "session" not in copy and saved.stat().st_mode & 0o077 == 0,
+              "Saved copy lost the fields or kept a live connection.")
+        ui("next", panel, status="empty", revision=2)
+        close(panel, 2)
+        record("checklist", colors=[first, second], updated=2, refused_sibling=3, invalid_preserved=True,
+               incompatible_preserved=True)
+        reopened = ui("open", str(saved), status="opened")
+        check(reopened not in handles, "A saved copy kept the original handle.")
+        handles.add(reopened)
+        w = wait_for(PANEL, visible, 9)
+        source(w, owner)
+        text("3 of 3 complete")
+        field("Release notes reviewed", "CheckBox", checked=True)
+        check(image(w, 2) == second, "The saved screenshot changed.")
+        # Replace only the picture. Use this guest's inspector so this
+        # also exercises fitting a real capture into the available well.
+        path = Path("/out/panel-inspector.png")
+        with Image.open(path) as screenshot:
+            reference = screenshot.convert("RGB")
+        ui("update", reopened, "checklist-v2.otalk", "--asset", f"assets/progress.png={path}",
+           status="updated", revision=2)
+        text("3 of 3 complete")
+        node = field("Release report", "Image")
+
+        def fitted():
+            shot = picture(w, "progress")
+            x, y, width, height = (node[key]*session.args.scale for key in ("x", "y", "width", "height"))
+            ratio = min(width/reference.width, height/reference.height)
+            matched = 0
+            for u in range(10, 100, 10):
+                for v in range(10, 100, 10):
+                    before = reference.getpixel((int(reference.width*u/100), int(reference.height*v/100)))
+                    after = shot.getpixel((int(x+width/2+ratio*reference.width*(u/100-.5)),
+                                           int(y+height/2+ratio*reference.height*(v/100-.5))))
+                    matched += max(abs(a-b) for a, b in zip(before, after)) <= 12
+            return matched >= 54
+
+        wait_for("the inspector capture in the checklist", fitted, 7)
+        close(reopened, 2)
+        record("saved copy", state=True, picture=True, new_owner=True)
+
+    def browser():
+        panel, w = open_ui("browser")
+        for folder in ("project/src", "project/src/layout"):
+            click("Open folder")
+            field("Folder", "Label", value=folder)
+        picture(w, "folder")
+        save_report("panel-files", [t["nodes"] for t in session.menu(tree=True) if t["surface"] == w["surface"]])
+        click("list.otalk", "Cell")
+        field("Open folder", "Button", enabled=False)
+        chosen = "project/src/layout/list.otalk"
+        field("Selection", "Label", value=chosen)
+        picture(w, "files")
+        click("Chart", "Segment")
+        field("Chart", "Segment", selected=True)
+        field("list.otalk", "ListItem", selected=True)
+        field("form.otalk", "ListItem", selected=False)
+        click("form.otalk", "ListItem")
+        field("Selection", "Label", value="project/src/layout/form.otalk")
+        click("Table", "Segment")
+        field("form.otalk", "Cell", selected=True)
+        click("Chart", "Segment")
+        click("list.otalk", "ListItem")
+        field("Selection", "Label", value=chosen)
+        picture(w, "sizes")
+        reply(panel, dict(folder="project/src/layout", selected=chosen, page=1))
+        click("Up")
+        field("Selection", "Label", value="project/src/layout")
+        close(panel)
+        record("browser", selected=chosen, page=1, parent=True)
+
+    def inspector():
+        panel, w = open_ui("inspector", block=sibling)
+
+        def rows(count, duration):
+            def match():
+                session.pid = app
+                tree = next((t for t in session.menu(tree=True) if t.get("surface") == w["surface"]), None)
+                if not tree:
+                    return
+                nodes = tree["nodes"]
+                items = [n for n in nodes if n["role"] == "ListItem"]
+                return len(items) == count and any(duration in str(n.get(k, "")) for n in nodes for k in ("name", "value"))
+            wait_for(f"{count} events at {duration}", match, 8)
+
+        rows(5, "60 ms")
+        session.fill("Filter events", PANEL, "cache")
+        rows(2, "30 ms")
+        click("16 ms or more", "CheckBox")
+        rows(1, "24 ms")
+        click("Image missing", "ListItem")
+        text("The map tile was missing from the image cache.")
+        picture(w, "inspector")
+        reply(panel, dict(query="cache", level=0, slowOnly=True, selected="image"), block=sibling)
+        click("Reset all filters")
+        rows(5, "60 ms")
+        close(panel, block=sibling)
+        record("inspector", events=[5, 2, 1, 5], elapsed=[60, 30, 24, 60], selected="image")
+
+
+    defaults = dict(project="Map tiles", reviewer="Sam", access=0, hours=4, note="", notifyOwner=True)
+
+    def form():
+        panel, w = open_ui("request", "--mode", "form")
+        field("Project", "TextInput", value="Map tiles")
+        field("Reviewer", "TextInput", value="Sam")
+        field("Read", "Segment", selected=True)
+        field("Notify the owner", "CheckBox", checked=True)
+        field("Hours", "TextInput", value="4")
+        session.kit("move", 0, 0)
+        blank = picture(w, "form")
+        # In Approval the last two buttons are Decline and Approve.
+        # Measure the matching footer in the ordinary form before any edits.
+        footer = []
+        for label in ("Close", "Send"):
+            node = field(label, "Button", enabled=True)
+            footer.append((node["x"]+node["width"]/2, node["y"]+node["height"]/2))
+        click("Reviewer", "TextInput")
+        session.kit("key", 29, 30)
+        session.kit("key", 14)
+        text("Enter a reviewer’s name.")
+        field("Send", "Button", enabled=False)
+        field("Save a Copy…", "Button", enabled=True)
+        field("Close", "Button", enabled=True)
+        ui("next", panel, status="empty")
+        session.ipc("insert_text", text="Ari")
+        field("Reviewer", "TextInput", value="Ari")
+        field("Send", "Button", enabled=True)
+        click("Comment", "Segment")
+        field("Comment", "Segment", selected=True)
+        for hour in range(5, 9):
+            click("Increase Hours")
+            field("Hours", "TextInput", value=str(hour))
+        note = lambda n: n.get("name") in ("Note", "Reason for access")
+        session.fill(note, PANEL, "Review labels")
+        click("Notify the owner", "CheckBox")
+        field("Notify the owner", "CheckBox", checked=False)
+        picture(w, "form-edited")
+        ui("interrupt", panel, status="interrupted")
+        reply(panel, dict(defaults, reviewer="Ari", access=1, hours=8, note="Review labels", notifyOwner=False))
+        close(panel)
+        record("form", validated=True, sent=6, stayed_open=True, interrupted_wait_kept_reply=True)
+        return blank, footer
+
+    def approval(reference, footer, expected):
+        # Only the bundled request, which edits six fields and has no effects.
+        # The ordinary form and approval share a header, body and final two
+        # button positions. Do not invoke any command in the protected window.
+        def inert():
+            return (SAMPLE / "request.otalk").read_bytes() == (EXAMPLES / "request.otalk").read_bytes()
+        check(inert(), "The inert request changed.")
+        session.kit("move", 0, 0)
+        panel, w = open_ui("request", "--mode", "approval", private=True)
+        ui("next", panel, status="empty")
+        box = w["content"]
+        scale = session.args.scale
+        check((box["width"], box["height"]) == (620, 440)
+              and all(abs(x-(620-offset)) < 2 and abs(y-412) < 2
+                      for (x, y), offset in zip(footer, (148, 56), strict=True)),
+              "The approval no longer matches the measured form footer.")
+
+        def confirmed():
+            bound(w)
+            session.pid = app
+            check(not any(t.get("surface") == w["surface"] for t in session.menu(tree=True)),
+                  "The approval should be absent from the commands socket.")
+            shot = picture(w, expected)
+            if shot.size != reference.size:
+                return
+            region = (0, 0, shot.width, round((box["height"]-50)*scale))
+            mask = ImageChops.difference(shot.crop(region), reference.crop(region)).convert("L")
+            return sum(mask.histogram()[16:]) <= 2*round(24*scale)
+
+        wait_for("the same source and inert request in the protected panel", confirmed, 8)
+        guard(owner)
+        check(inert() and confirmed(), "The approval target changed.")
+        bound(w)
+        if expected == "closed":
+            session.ipc("close", id=w["id"])
+        else:
+            x, y = footer[("declined", "approved").index(expected)]
+            session.kit("click", round(box["x"]+x), round(box["y"]+y))
+        wait_for("the protected request to close", lambda: not panels(), 6)
+        ui("close", panel, status="refused")
+        ui("next", panel, status=expected, values=defaults if expected == "approved" else None)
+        ui("next", panel, status="refused")
+        record(expected, protected=True, consumed_once=True, fields=6 if expected == "approved" else 0)
+
+    def grant():
+        nonlocal expected_grants
+        guard(owner)
+        check(not grants["hosts"] and not grants["local"]["ui_remote_control"], "Expected a fresh local host.")
+        intent("RunRexActionIntent", action="host.permissions")
+        caption = "This computer · Olo Rex Client"
+        win, _ = session.find(lambda n: n.get("name") == "Permissions" and n.get("selected"), caption, role="ListItem")
+        check(Path(f"/proc/{win['pid']}/exe").samefile("/target/debug/olo-preferences"),
+              "The switch must be in the guest’s Preferences.")
+        label = "Control Rex windows and panes"
+        here, toggle = session.find(label, caption, role="CheckBox", enabled=True)
+        check(win["surface"] == here["surface"] and toggle["checked"] is False, "The local switch moved.")
+        session.click(label, caption, "CheckBox")
+        expected_grants = dict(grants, local=dict(grants["local"], ui_remote_control=True))
+        wait_for("only local UI Remote Control", lambda: session.ipc("get_settings")["settings"]["rex"] == expected_grants, 6)
+        session.ipc("close", id=win["id"])
+        session.gone(caption)
+        session.front(title)
+
+    def gone():
+        panel, w = open_ui("browser")
+        field("Open folder", "Button", enabled=True)
+        bound(w)
+        dispatch(owner, ["finish"])
+        wait_for("the source block and its panel to end",
+                 lambda: not panels() and owner not in {b.get("block_id") for b in rpc(
+                     "session.list_blocks", session_id=target)["blocks"]}, 12)
+        guard(sibling)
+        ui("next", panel, status="refused", block=sibling)
+        record("owner exited", panel_closed=True, original_shell=True, sibling=True)
+
+    def focus(block):
+        session.front(title)
+        rpc("session.focus_block", session_id=target, block_id=block)
+        def aligned():
+            current = view(target)
+            return current["active_window_id"] == result["window_id"] and any(
+                w["window_id"] == result["window_id"] and w["focused_block_id"] == block for w in current["windows"])
+        wait_for("the originating pane in the active tab", aligned, 8)
+        guard(block)
+
+    expected_grants = grants
+    check(not grants["local"]["ui_remote_control"] and not grants["hosts"], "The disposable local switch must start off.")
+    focus(owner)
+    ui("open", "request.otalk", "--mode", "form", status="refused")
+    check(not panels(), "Denied opening left a panel.")
+    record("permission denied", default_off=True)
+    try:
+        grant()
+        focus(sibling)
+        ui("probe", connection, target, status="probed", block=sibling)
+        inspector()
+        focus(owner)
+        checklist()
+        browser()
+        template, footer = form()
+        for outcome in ("closed", "declined", "approved"):
+            approval(template, footer, outcome)
+        gone()
+    finally:
+        # Revoke the one test switch even if the kit cannot answer a command.
+        settings = session.ipc("get_settings")["settings"]
+        current = settings["rex"]
+        if current["local"]["ui_remote_control"]:
+            check(not grants["local"]["ui_remote_control"] and session.desktop() == env,
+                  "The test desktop or its initial access changed.")
+            restored = dict(current, local=dict(current["local"], ui_remote_control=False))
+            session.ipc("set_settings", settings=dict(settings, rex=restored))
+        check(session.ipc("get_settings")["settings"]["rex"] == grants, "The grant was not restored.")
+    record("restored", permissions=True, panels=len(handles))
+
+
+if __name__ == "__main__":
+    worker()

@@ -414,7 +414,7 @@ fn short(cx: &WindowCx) -> bool {
 impl MainView {
     pub fn new(cx: &mut Cx<MainView>) -> MainView {
         let account = text_field(cx, |f| f.name("Account").hint("as in 1Password's sidebar, or its UUID"));
-        let lock = text_field(cx, |f| f.name("Password").password(true));
+        let lock = text_field(cx, |f| f.name("Password").password(true).secret(true));
         let search = search_field(cx, "Search");
         cx.subscribe(&lock, |v: &mut MainView, e: &TextFieldEvent, cx| match e {
             TextFieldEvent::Changed => {
@@ -1967,7 +1967,13 @@ impl Detail {
                 v = Some(v.map_or(r, |v| v.union(&r)));
             }
             let v = v.unwrap_or(l);
-            agent::record(g, agent::Node { role: "Label", name: Some(label.clone()), value: Some(said.clone()), bounds: l.union(&v), enabled: true, clickable: true, ..Default::default() });
+            let mut bounds = l.union(&v);
+            if secret || totp.is_some() {
+                // Report the row's width even when Show draws the actual value.
+                bounds.origin.x = x;
+                bounds.size.width = room;
+            }
+            agent::record(g, agent::Node { role: "Label", name: Some(label.clone()), value: Some(said.clone()), bounds, enabled: true, clickable: true, ..Default::default() });
             // A little pie of the code's time left, a ring round it.
             if let Some(t) = &totp {
                 let left = t.now().1 as f32 / t.period.max(1) as f32;

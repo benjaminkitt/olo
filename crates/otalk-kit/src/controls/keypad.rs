@@ -96,7 +96,28 @@ pub(crate) fn menu(n: &Node, inputs: &Inputs, cx: &WindowCx) -> Menu {
             menu.items.push(menu::MenuItem::Action(action));
         }
     }
-    let mut separate = true;
+    append_commands(menu, n)
+}
+
+/// Match the desktop's name first. A separate menu keeps the app's caption.
+pub(crate) fn extend_menus(menus: &mut Vec<Menu>, commands: &Node, source: Option<&str>) {
+    let caption = gestures::caption(commands);
+    let title = source.unwrap_or(caption);
+    let native = olo_kit::words::ellipsis(olo_kit::words::of_text(title));
+    let extra = Menu::new(caption.to_owned());
+    let index = menus.iter().position(|m| m.title == native).or_else(|| menus.iter().position(|m| m.title == extra.title));
+    if let Some(index) = index {
+        let menu = &mut menus[index];
+        *menu = append_commands(std::mem::take(menu), commands);
+    } else {
+        menus.push(append_commands(extra, commands));
+    }
+}
+
+/// Add only the declared callbacks to a native menu. The owner keeps
+/// its own editing commands, shortcuts and text input.
+fn append_commands(mut menu: Menu, n: &Node) -> Menu {
+    let mut separate = !menu.items.is_empty();
     for child in items(n) {
         if child.kind == "Line" {
             separate = true;

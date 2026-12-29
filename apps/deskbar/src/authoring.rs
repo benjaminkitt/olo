@@ -291,7 +291,7 @@ fn show_team(cx: &mut WindowCx, view: &ViewRef<BarView>, model: &Model, key: &st
 }
 
 pub(super) fn pilot() -> Option<PathBuf> {
-    olo_xdg::find_program("otalk").filter(|path| path.is_absolute() && path.metadata().is_ok_and(|m| m.permissions().mode() & 0o111 != 0))
+    olo_xdg::find_program(olo_xdg::experimental::otalk_program()).filter(|path| path.is_absolute() && path.metadata().is_ok_and(|m| m.permissions().mode() & 0o111 != 0))
 }
 
 enum Launch {

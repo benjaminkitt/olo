@@ -275,10 +275,11 @@ pub(crate) fn set_aside(path: &Path) -> Result<PathBuf, String> {
     Err(format!("Couldn’t set aside the unreadable {name}"))
 }
 
-/// `from` renamed `to`, never over what's there (`AlreadyExists` then):
-/// `renameat2`'s `RENAME_NOREPLACE`, or where a filesystem hasn't that, a
-/// second link made and the first taken away.
-pub(crate) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if let Some(fail) = tests::RENAME_FAILURE.take() {
+        return Err(std::io::Error::from_raw_os_error(fail(from, to)));
+    }
     use std::os::unix::ffi::OsStrExt as _;
     let f = std::ffi::CString::new(from.as_os_str().as_bytes())?;
     let t = std::ffi::CString::new(to.as_os_str().as_bytes())?;
@@ -286,24 +287,16 @@ pub(crate) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     if unsafe { libc::renameat2(libc::AT_FDCWD, f.as_ptr(), libc::AT_FDCWD, t.as_ptr(), libc::RENAME_NOREPLACE) } == 0 {
         return Ok(());
     }
-    let e = std::io::Error::last_os_error();
-    if e.raw_os_error() != Some(libc::EINVAL) {
-        return Err(e);
-    }
-    std::fs::hard_link(from, to)?;
-    // (`from` replaced between the two by another writer: its file left
-    // where it is, never unlinked for the one linked; Astra's second
-    // review, #40.)
-    let same = |a: &Path, b: &Path| -> std::io::Result<bool> {
-        use std::os::unix::fs::MetadataExt as _;
-        let (a, b) = (std::fs::symlink_metadata(a)?, std::fs::symlink_metadata(b)?);
-        Ok((a.dev(), a.ino()) == (b.dev(), b.ino()))
-    };
-    if !same(from, to)? {
-        let _ = std::fs::remove_file(to);
-        return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "it was replaced as it was moved"));
-    }
-    std::fs::remove_file(from)
+    Err(std::io::Error::last_os_error())
+}
+
+/// Move the vault without overwriting another file. A hard link followed
+/// by unlink could remove a replacement at either name.
+pub(crate) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    rename_no_replace(from, to).map_err(|e| match e.raw_os_error() {
+        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) => std::io::Error::new(std::io::ErrorKind::Unsupported, "the file system can’t move the file without risking an overwrite"),
+        _ => e,
+    })
 }
 
 /// Beside the store, put there by a backup imported on another computer
@@ -783,6 +776,24 @@ mod tests {
     thread_local! {
         pub(super) static WRITE_ERRORS: std::cell::RefCell<Vec<std::io::ErrorKind>> = const { std::cell::RefCell::new(Vec::new()) };
         pub(super) static RELEASE_ON_RETRY: std::cell::Cell<Option<std::fs::File>> = const { std::cell::Cell::new(None) };
+        pub(super) static RENAME_FAILURE: std::cell::Cell<Option<fn(&Path, &Path) -> i32>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[test]
+    fn a_failed_move_leaves_a_replacement_vault_alone() {
+        let dir = scratch();
+        let path = dir.path().join("pool.vault");
+        std::fs::write(&path, b"unreadable").unwrap();
+        RENAME_FAILURE.set(Some(|from, _| {
+            std::fs::rename(from, from.with_extension("old")).unwrap();
+            std::fs::write(from, b"recovered").unwrap();
+            libc::EINVAL
+        }));
+        let result = set_aside(&path);
+        assert!(result.is_err(), "the fallback moved another writer's vault to {result:?}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"recovered");
+        assert_eq!(std::fs::read(path.with_extension("old")).unwrap(), b"unreadable");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[ignore = "live: Token Manager, real processes and sockets"]

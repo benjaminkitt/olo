@@ -189,6 +189,7 @@ struct Client {
     /// What the input method sent, and its `done`s.
     deleted: Option<(u32, u32)>,
     committed: Option<String>,
+    commits: Vec<(usize, String)>,
     done: usize,
     /// How often the input method heard a field turn on or off.
     activated: usize,
@@ -260,7 +261,12 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for Client {
                 c.leaves += 1;
             }
             zwp_text_input_v3::Event::DeleteSurroundingText { before_length, after_length } => c.deleted = Some((before_length, after_length)),
-            zwp_text_input_v3::Event::CommitString { text } => c.committed = text,
+            zwp_text_input_v3::Event::CommitString { text } => {
+                if let Some(chunk) = &text {
+                    c.commits.push((c.done, chunk.clone()));
+                }
+                c.committed = text;
+            }
             zwp_text_input_v3::Event::Done { .. } => c.done += 1,
             _ => {}
         }
@@ -388,6 +394,7 @@ impl App {
     fn forget(&mut self) {
         self.sync();
         self.client.keys.clear();
+        self.client.commits.clear();
         (self.client.deleted, self.client.committed, self.client.done) = (None, None, 0);
     }
 
@@ -769,22 +776,46 @@ fn text_put_in_and_a_fill_go_into_the_field_with_accents_on() {
     app.field(ContentPurpose::Normal, "e");
     app.forget();
     held(&server, &mut changes, KEY_E);
-    let asker = Asker(
-        Command::new(std::env::current_exe().expect("the test's own program"))
-            .args(["put_in_from_another_program", "--exact", "--ignored", "--quiet"])
-            .env_clear()
-            .env("HOME", server.dir.path().join("h"))
-            .env("TMPDIR", server.dir.path())
-            .env("OLO_ACCENTS_IPC", server.ipc_path())
-            .env("OLO_ACCENTS_TEXT", "naïve ☕")
-            .spawn()
-            .expect("the test's program again, to ask"),
-    );
+    let insert = |text: &str| {
+        Asker(
+            Command::new(std::env::current_exe().expect("the test's own program"))
+                .args(["put_in_from_another_program", "--exact", "--ignored", "--quiet"])
+                .env_clear()
+                .env("HOME", server.dir.path().join("h"))
+                .env("TMPDIR", server.dir.path())
+                .env("OLO_ACCENTS_IPC", server.ipc_path())
+                .env("OLO_ACCENTS_TEXT", text)
+                .spawn()
+                .expect("the test's program again, to ask"),
+        )
+    };
+    let asker = insert("naïve ☕");
     assert_eq!(changes.next("the text put in to put the accents away"), None);
     server.key(KEY_E, false);
     app.until("the text in the field", |c| c.committed.is_some());
     assert_eq!((app.client.deleted, app.client.committed.as_deref()), (None, Some("naïve ☕")));
     asker.finish(server.deadline);
+
+    // CommitString replaces the pending text until Done. An oversized
+    // event used to disconnect this client on a 4,099-byte insertion.
+    let prefix = "a".repeat(3999);
+    for text in [format!("{prefix}🦀{}", "界".repeat(32)), format!("{prefix}\r\n{}", "字".repeat(1400))] {
+        app.forget();
+        let asker = insert(&text);
+        asker.finish(server.deadline);
+        app.sync();
+        let parts = &app.client.commits;
+        assert!(parts.len() > 1);
+        assert_eq!(app.client.done, parts.len());
+        for (index, (done, part)) in parts.iter().enumerate() {
+            assert_eq!(index, *done);
+            assert!((1..=4000).contains(&part.len()));
+            assert!(!part.ends_with('\r'));
+        }
+        assert_eq!(parts.iter().map(|(_, s)| s.as_str()).collect::<String>(), text);
+    }
+    let rejected = server.ipc().request(&Request::InsertText { text: "a\0b".into() });
+    assert!(matches!(rejected, Err(olo_protocol::ClientError::Server(message)) if message.contains("NUL")));
 }
 
 #[test]

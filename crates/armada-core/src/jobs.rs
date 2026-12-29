@@ -1000,11 +1000,15 @@ impl JobRunner {
                                 break (-1, false);
                             }
                         };
-                        let mut cmd = job_command(&job.command, &job.cwd, agents.as_ref());
-                        cmd.stdout(Stdio::from(log_file)).stderr(Stdio::from(err_file));
-                        let (spawned, made) = Gate::start(cmd, forker.as_deref(), save);
-                        // (Waited for by its number, below: the `Child` waits for nothing.)
-                        (spawned.map(|child| Started::Child(child.id() as libc::pid_t)).map_err(PtyError::Io), made)
+                        match job_command(&job.command, &job.cwd, agents.as_ref()) {
+                            Err(error) => (Err(error), None),
+                            Ok(mut cmd) => {
+                                cmd.stdout(Stdio::from(log_file)).stderr(Stdio::from(err_file));
+                                let (spawned, made) = Gate::start(cmd, forker.as_deref(), save);
+                                // The runner waits for the child by PID below.
+                                (spawned.map(|child| Started::Child(child.id() as libc::pid_t)).map_err(PtyError::Io), made)
+                            }
+                        }
                     }
                 };
                 match spawned {
@@ -2869,7 +2873,10 @@ pub fn start_check(cwd: &str, command: &[String], path: Option<&str>, whose_path
 /// with its agent's environment alone, and ends, all of it, if the thread that starts it
 /// does (its init's parent-death signal). The daemon's main thread starts jobs
 /// so they survive exec. A pin's source stays tied to its worker.
-pub(crate) fn job_command(command: &[String], cwd: &str, agents: Option<&AgentsJob>) -> Command {
+pub(crate) fn job_command(command: &[String], cwd: &str, agents: Option<&AgentsJob>) -> Result<Command, PtyError> {
+    // A slow mount must only delay this job. Open the folder on the worker
+    // before the daemon's shared fork thread receives the command.
+    let folder = olo_armada_pty::open_folder(Path::new(cwd))?;
     let init = agents.and_then(|a| a.init.as_ref());
     let mut cmd = match init {
         Some(init) => {
@@ -2883,7 +2890,6 @@ pub(crate) fn job_command(command: &[String], cwd: &str, agents: Option<&AgentsJ
             cmd
         }
     };
-    cmd.current_dir(cwd);
     if let Some(agents) = agents {
         cmd.env_clear().envs(&agents.env);
     }
@@ -2891,9 +2897,12 @@ pub(crate) fn job_command(command: &[String], cwd: &str, agents: Option<&AgentsJ
     let under_init = init.is_some();
     // SAFETY: getpid has no preconditions.
     let parent = unsafe { libc::getpid() };
-    // SAFETY: between fork and exec only async-signal-safe calls: setpgid, prctl and getppid.
+    // SAFETY: the closure owns the open folder. The child only makes system calls.
     unsafe {
         cmd.pre_exec(move || {
+            if libc::fchdir(folder.as_raw_fd()) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
             libc::setpgid(0, 0);
             if under_init {
                 libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM, 0, 0, 0);
@@ -2904,13 +2913,10 @@ pub(crate) fn job_command(command: &[String], cwd: &str, agents: Option<&AgentsJ
             Ok(())
         });
     }
-    cmd
+    Ok(cmd)
 }
 
-/// Why a job's process couldn't be started, in words: its folder or its program not there,
-/// or not to be run. (A terminal's start says when it is the folder, whatever is there by now:
-/// one made again since had its program called missing. A start with no terminal doesn't say
-/// which, so the folder is looked at.)
+/// Use the folder error from the start, even if the folder has since changed.
 fn start_failed(job: &JobRecord, e: &PtyError) -> String {
     let program = job.command.first().map(String::as_str).unwrap_or_default();
     let missing = || format!("its folder `{}` isn't there", job.cwd);
@@ -2921,7 +2927,6 @@ fn start_failed(job: &JobRecord, e: &PtyError) -> String {
         other => return format!("`{program}` couldn't be started: {other}"),
     };
     match e.kind() {
-        std::io::ErrorKind::NotFound if !Path::new(&job.cwd).is_dir() => missing(),
         std::io::ErrorKind::NotFound => format!("its program `{program}` isn't there (not found on its PATH)"),
         std::io::ErrorKind::PermissionDenied => format!("its program `{program}`, or its folder `{}`, may not be run or entered", job.cwd),
         _ => format!("`{program}` couldn't be started: {e}"),
@@ -3519,10 +3524,8 @@ mod tests {
         assert_ne!(fd.revents & libc::POLLHUP, 0);
     }
 
-    /// A job whose folder has gone by the time its turn comes runs nowhere, and says so in the
-    /// same words on a terminal and off it. (On one it ran in the daemon's own folder.) On a
-    /// terminal it says so of a folder made again before its failure is told, too, and says
-    /// when what is there is no folder. (Both blamed its program.)
+    /// Both kinds of job report the original folder error, even if another
+    /// folder takes its place before the runner records the failure.
     #[test]
     fn a_job_whose_folder_has_gone_runs_nowhere_and_says_so() {
         const HANG_GUARD_SECS: u64 = 75;
@@ -3532,20 +3535,30 @@ mod tests {
         std::fs::write(&file, "").unwrap();
         let missing = format!("its folder `{}` isn't there", gone.display());
         let no_folder = format!("its folder `{}` can't be entered: Not a directory (os error 20)", file.display());
-        for (name, tty, folder, said) in [("plain", false, &gone, &missing), ("on a terminal", true, &gone, &missing), ("a file", true, &file, &no_folder), ("made again", true, &gone, &missing)] {
-            if name == "made again" {
+        for (name, tty, folder, said) in [
+            ("plain", false, &gone, &missing),
+            ("on a terminal", true, &gone, &missing),
+            ("a file", true, &file, &no_folder),
+            ("a file off terminal", false, &file, &no_folder),
+            ("made again", true, &gone, &missing),
+            ("made again off terminal", false, &gone, &missing),
+        ] {
+            if name.starts_with("made again") {
                 runner.hold_at(name, Point::NotStarted);
             }
             let command = vec!["/usr/bin/touch".into(), ran.display().to_string()];
             let term = tty.then_some(OnTerminal { init: None });
             let job = runner.submit("t1".into(), Some("@olo-test".into()), name.into(), command, folder.display().to_string(), None, None, None, false, None, None, false, term).unwrap();
-            if name == "made again" {
+            if name.starts_with("made again") {
                 assert!(runner.reached(name, Point::NotStarted, HANG_GUARD_SECS), "it started with its folder gone");
                 std::fs::create_dir(&gone).unwrap();
                 assert!(Path::new(&job.cwd).is_dir(), "another folder was made");
                 runner.let_go(name, Point::NotStarted);
             }
             let ended = runner.wait_job(&job.job_id, HANG_GUARD_SECS).unwrap();
+            if name.starts_with("made again") {
+                std::fs::remove_dir(&gone).unwrap();
+            }
             assert!(!ran.exists(), "{name}: it ran in another folder");
             assert_eq!(ended.start_error.as_ref(), Some(said), "{name}");
         }

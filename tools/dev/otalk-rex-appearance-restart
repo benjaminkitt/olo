@@ -1,0 +1,441 @@
+"""Check Studio's text size, mouse reports and saved colors in fresh clients."""
+
+from concurrent.futures import ThreadPoolExecutor
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import select
+import sys
+import termios
+import time
+import tty
+
+from PIL import Image, ImageStat
+
+
+DESK = Path("/work/desk")
+SOCKET = "unix:///work/rex.sock"
+SELF = Path("/src/tools/dev/otalk-rex-appearance-restart")
+REPORTS = DESK / "mouse-reports"
+SIZE = "terminal.typography.size"
+SCHEME = "interface.appearance.scheme"
+TINT = "interface.appearance.tint"
+DARK = "themes.dark.palette"
+PREFIX = "client.setting."
+
+
+def report_cells():
+    """Report only the eight left clicks sent to this private test terminal."""
+    if (sys.argv[1:] != ["--cells"] or Path(__file__).resolve() != SELF or os.getuid() == 0
+            or not os.isatty(0) or Path.cwd() != Path("/work/home") or not Path("/work/rex.sock").is_socket()
+            or DESK.resolve(strict=True) != DESK or DESK.stat().st_uid != os.getuid()):
+        raise RuntimeError("The mouse check needs its private Studio shell.")
+    old = termios.tcgetattr(0)
+    try:
+        tty.setraw(0)
+        with REPORTS.open("x", encoding="ascii") as cells:
+            os.write(1, b"\x1b[?1049h\x1b[?1004l\x1b[?1000h\x1b[?1006h\x1b[2J\x1b[HStudio cell check")
+            print(os.getpid(), file=cells, flush=True)
+            pair = re.compile(rb"\x1b\[<0;(\d+);(\d+)M\x1b\[<0;\1;\2m")
+            buf = b""
+            for _ in range(8):
+                while not (report := pair.match(buf)):
+                    if len(buf) > 64 or (b"m" in buf) or not select.select([0], [], [], 30)[0]:
+                        print("Unexpected input", file=cells, flush=True)
+                        return
+                    data = os.read(0, 128)
+                    if not data:
+                        return
+                    buf += data
+                col, row = map(int, report.groups())
+                print(col, row, file=cells, flush=True)
+                buf = buf[report.end():]
+    finally:
+        os.write(1, b"\x1b[?1006l\x1b[?1000l\x1b[?1049l")
+        termios.tcsetattr(0, termios.TCSAFLUSH, old)
+
+
+def exercise(session, title, target, intent, *, check, wait_for, save_report, view, rpc):
+    env = session.desktop()
+    check(session.args.client_case == ["appearance-restart"] and os.getuid() != 0
+          and Path.cwd() == DESK.parent and session.scratch == DESK and DESK.resolve(strict=True) == DESK
+          and session.profile.resolve(strict=True) == session.profile == DESK / "profile"
+          and Path(env["XDG_RUNTIME_DIR"]).resolve(strict=True) == DESK / "run"
+          and env["OLO_TEST_DESKTOP"] == session.name and env.get("OLO_TEST_DESKTOP_ID")
+          and session.env["REX_SERVER_SOCKET"] == os.environ["REX_SERVER_SOCKET"] == SOCKET
+          and Path("/work/rex.sock").is_socket() and SELF.samefile(__file__),
+          "Use the disposable Studio desktop and server.")
+    settings = session.profile / "rex/terminal/preferences.json"
+    native = settings.with_name("rex.json")
+    lock = session.profile / ".run/terminal-automation"
+    check(lock.resolve(strict=True) == lock and lock.is_file(), "Missing private client lock.")
+    grants = session.ipc("get_settings")["settings"]["rex"]
+    server = rpc("server.status")["instance_id"]
+    scale = session.args.scale
+    evidence = {}
+
+    def record(step, **observed):
+        evidence[step] = observed
+        save_report("appearance-restart", evidence)
+        print("Checked", step, flush=True)
+
+    def profile():
+        check(settings.resolve(strict=True) == settings and not settings.stat().st_mode & 0o077,
+              "Expected private terminal preferences.")
+        return json.loads(settings.read_bytes())["choices"]
+
+    def collapsed():
+        check(native.resolve(strict=True) == native and native.is_file(), "Expected the private Rex settings.")
+        return json.loads(native.read_bytes())["sidebar_collapsed"]
+
+    def action(identifier, **args):
+        request = dict(id=identifier, args=args) if args else identifier
+        answer = intent("RunRexActionIntent", action=request)
+        check(answer.get("result") == "actions" and len(answer["results"]) == 1, f"Unexpected reply to {identifier}.")
+        return answer["results"][0]
+
+    def setting(name, value):
+        key = PREFIX + name
+        check(action(key, value=value) == value and profile()["values"][key] == value, f"Rex did not save {name}.")
+
+    def app():
+        w = session.front(title)
+        check(Path(f"/proc/{w['pid']}/exe").samefile("/target/debug/otalk"), "Expected the private Studio client.")
+        return w
+
+    def connection(ref):
+        clients = [c for c in rpc("client.list", session_id=target)["clients"]
+                   if c.get("info", {}).get("kind") == "app" and c.get("connection_state") == "connected"]
+        if len(clients) == 1 and clients[0]["principal"]["pid"] == ref["pid"]:
+            return clients[0]["client_id"]
+
+    def identity():
+        live = view(target)
+        return live["active_window_id"], [(tab["window_id"], tab["focused_block_id"],
+            [b["block_id"] for layer in tab["layers"] for b in layer["blocks"]]) for tab in live["windows"]]
+
+    owner = app()
+    current = connection(owner)
+    original = identity()
+    tab, tabs = original
+    check(current and len(tabs) == 2 and tabs[-1][0] == tab and all(panes == [block] for _, block, panes in tabs),
+          "Expected Studio's two original tabs with the folder tab in front.")
+    primary = tabs[-1][1]
+    initial = profile()
+    values = initial["values"]
+    normal = values[PREFIX + SIZE]
+    check(10 <= normal < 31 and not values[PREFIX + TINT] and not collapsed()
+          and values[PREFIX + "developer.experimental.terminal_anchor"] == "top",
+          "Expected a fresh Studio profile with its sidebar visible.")
+
+    def terminal(block, method, **args):
+        return rpc("com.superlogical.terminal." + method, session_id=target, block_id=block, args=args)
+
+    def shell(block):
+        data = terminal(block, "process")
+        fg = data.get("foreground") or {}
+        pid = fg.get("pid")
+        if not pid or fg.get("name") != "bash" or (data.get("child") or {}).get("pid") != pid:
+            return
+        proc = Path("/proc") / str(pid)
+        check(fg["user_id"] == os.getuid() and (proc / "exe").samefile("/usr/bin/bash"),
+              "Expected an unmodified Bash terminal.")
+        return pid, int((proc / "stat").read_text().rsplit(")", 1)[1].split()[19])
+
+    def guard(expected):
+        [focused] = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+        check((focused["id"], focused["host"], focused["window_id"]) == (target, "local", tab)
+              and not focused["remote"] and focused["name"] == "Studio" and identity() == expected
+              and connection(owner) == current and rpc("server.status")["instance_id"] == server,
+              "The selected client, server, tab or pane changed.")
+        check(all(shell(key) == process for key, process in shells.items()), "A Studio shell was replaced.")
+
+    def clients():
+        return [w for w in session.screen() if w["pid"] == owner["pid"] and w["app_id"] == owner["app_id"]
+                and w["title"] == title and w.get("surface")]
+
+    def front(ref):
+        def active():
+            w = next((w for w in clients() if all(w[k] == ref[k] for k in ("pid", "surface", "id"))), None)
+            return w if w and w["focused"] and w.get("content") and not w.get("settling") else None
+        if not active():
+            session.ipc("activate", id=ref["id"])
+        return wait_for("the selected Studio window", active, 6)
+
+    def menu(ref, command):
+        entries = session.menu(menus_window=ref["surface"])["entries"]
+        [selected] = [e for e in entries if e["command"] == command and e["path"] == ["View"]]
+        return selected
+
+    # Check both sources. A new status label can arrive one frame before
+    # the terminal's size on the server, and activation changes its owner.
+    def measure(ref, shown=True, split=None):
+        w, nodes = session.inspect()
+        if (not w or w.get("surface") != ref["surface"] or w["pid"] != ref["pid"]
+                or not w["focused"] or w.get("settling")):
+            return
+        visible = [n for n in nodes if not n.get("offscreen")]
+        panes = sorted((n for n in visible if n["role"] == "Terminal"), key=lambda n: n["x"])
+        if len(panes) != (2 if split else 1) or [p.get("focused", False) for p in panes] != ([False, True] if split else [True]):
+            return
+        side = any(n["role"] == "Segment" and n.get("name") == "Sessions" for n in visible)
+        tabs = [n for n in visible if n["role"] == "Tab" and "selected" in n]
+        sizes = [m for n in visible if n["role"] == "Label" and (m := re.search(r"(\d+) × (\d+)$", n.get("name") or ""))]
+        if side != shown or len(tabs) != (2 if shown else 0) or len(sizes) != int(shown):
+            return
+        pane = panes[-1]
+        size = terminal(split or primary, "size")
+        nx, ny = size["columns"], size["rows"]
+        cw, ch = size.get("cell_width_px", 0), size.get("cell_height_px", 0)
+        px, py = (values[PREFIX + "interface.pane_padding." + axis] for axis in ("horizontal", "vertical"))
+        dx = (pane["width"] - 2 * px) * scale - nx * cw
+        above = 0 if split else py
+        dy = (pane["height"] - py - above) * scale - ny * ch
+        if (size.get("owner") not in (None, current) or cw <= 0 or ch <= 0
+                or not (-.01 <= dx < cw + .01 and -.01 <= dy < ch + .01)
+                or shown and (nx, ny) != tuple(map(int, sizes[0].groups()))):
+            return
+        return dict(grid=[nx, ny], cell=[cw, ch], origin=[pane["x"]+px, pane["y"]+above],
+                    bounds=[[p[k] for k in ("x", "y", "width", "height")] for p in panes],
+                    sidebar=side, rail=max((n["y"]+n["height"] for n in tabs), default=0))
+
+    def geometry(ref, shown=True, split=None, match=lambda g: True):
+        front(ref)
+        return wait_for("the focused terminal and its host grid",
+                        lambda: (g := measure(ref, shown, split)) and match(g) and g, 10)
+
+    def shortcut(ref, command, chord, key, expected, enabled=True):
+        front(ref)
+        item = menu(ref, "terminal.font_" + command)
+        check(item["keys"] == chord and item["enabled"] == enabled, f"Unexpected shortcut state for {command}.")
+        session.kit("key", 125, key)
+        wait_for("a saved text size", lambda: profile()["values"][PREFIX + SIZE] == expected, 6)
+
+    shells = {block: wait_for("the Studio shell", lambda: shell(block)) for _, block, _ in tabs}
+    guard(original)
+    baseline = geometry(owner)
+    check((Path("/proc") / str(shells[primary][0]) / "cwd").samefile("/work/home") and len(clients()) == 1
+          and not REPORTS.exists(), "Expected the new Studio folder tab.")
+    # Only the read-only fixture path enters the verified, empty private shell.
+    command = "/usr/bin/python3 -IB /src/tools/dev/otalk-rex-appearance-restart --cells\r"
+    check(terminal(primary, "write", data=command)["bytes_written"] == len(command), "Incomplete mouse fixture request.")
+
+    def probe():
+        lines = REPORTS.read_text().splitlines()
+        fg = terminal(primary, "process").get("foreground") or {}
+        if lines and str(fg.get("pid")) == lines[0] and fg["user_id"] == os.getuid():
+            proc = Path("/proc") / lines[0]
+            check((proc / "exe").samefile("/usr/bin/python3") and os.fsencode(SELF) in (proc / "cmdline").read_bytes().split(b"\0"),
+                  "The mouse fixture lost its terminal.")
+            return fg["pid"]
+
+    receiver = wait_for("the private mouse fixture", probe)
+    action("client.window.new")
+    other = wait_for("a second workspace", lambda: next((w for w in clients() if w["id"] != owner["id"] and w["focused"]), None))
+    if other.get("group") is not None:
+        session.ipc("ungroup_window", id=other["id"])
+        wait_for("two visible workspaces", lambda: len(clients()) == 2 and all(not w.get("behind") for w in clients()))
+    frame = dict(front(other)["frame"])
+    frame.update(width=frame["width"]-120, height=frame["height"]-80)
+    session.ipc("place", id=other["id"], frame=frame)
+    wait_for("the narrower workspace", lambda: all(front(other)["frame"][k] == frame[k] for k in ("width", "height")))
+    second = geometry(other)
+    setting(SIZE, 31)
+    before_limit = geometry(other, match=lambda g: g["grid"][1] < second["grid"][1])
+    shortcut(other, "increase", "⌘=", 13, 32)
+    seen = []
+    samples = []
+    for ref in (owner, other):
+        front(ref)
+        wait_for("Bigger Text at the limit", lambda: not menu(ref, "terminal.font_increase")["enabled"], 6)
+        at_limit = geometry(ref, match=lambda g: g["cell"][1] >= before_limit["cell"][1])
+        check(at_limit["grid"][1] < baseline["grid"][1] and probe() == receiver, "The terminal did not grow.")
+        shortcut(ref, "increase", "⌘=", 13, 32, enabled=False)
+        w = front(ref)
+        nx, ny = at_limit["grid"]
+        for col, row in ((1, 1), (nx, 1), (1, ny), (nx, ny)):
+            check(geometry(ref) == at_limit and probe() == receiver and identity() == original,
+                  "A click would go to a different grid.")
+            coords = [w["content"][axis] + base + (cell-.5)*size/scale
+                      for axis, base, cell, size in zip(("x", "y"), at_limit["origin"], (col, row), at_limit["cell"], strict=True)]
+            session.kit("click", *coords)
+            seen.append(f"{col} {row}")
+            rows = wait_for("the mouse press and release", lambda: (lines := REPORTS.read_text().splitlines()[1:])
+                            and (len(lines) >= len(seen) or "Unexpected input" in lines) and lines, 6)
+            check(rows == seen, f"Expected cell reports {seen}, got {rows}.")
+        check(profile()["values"][PREFIX + SIZE] == 32, "Bigger Text exceeded its limit.")
+        samples.append(at_limit)
+    check(samples[0]["cell"] == samples[1]["cell"] and samples[0]["grid"] != samples[1]["grid"],
+          "The two window sizes need different grids at the same text size.")
+    wait_for("the original Bash prompt", lambda: shell(primary) == shells[primary], 8)
+    guard(original)
+    record("maximum", before=before_limit, windows=samples, press_and_release=seen, size=32)
+    shortcut(other, "reset", "⌘0", 11, normal)
+    geometry(other, match=lambda g: g == second)
+    check(action("client.window.close") is None, "The smaller workspace did not close.")
+    wait_for("only the original workspace", lambda: [w["id"] for w in clients()] == [owner["id"]])
+    geometry(owner, match=lambda g: g == baseline)
+    check(profile() == initial, "Reset changed another setting.")
+
+    def reopen(label, expected, before, shown=True, split=None):
+        nonlocal owner, current
+        old = front(owner)
+        saved = profile()
+        guard(expected)
+        check(collapsed() == (not shown) and len(clients()) == 1, "The sidebar or window count changed.")
+
+        def released():
+            with lock.open("rb") as guard_file:
+                try:
+                    fcntl.flock(guard_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return False
+            return all(w["pid"] != old["pid"] for w in session.screen())
+
+        def available():
+            try:
+                sessions = intent("GetRexSessionsIntent")["sessions"]
+            except (RuntimeError, ValueError, OSError):
+                return False
+            return any(s["id"] == target and s["host"] == "local" and not s["remote"] for s in sessions)
+
+        session.ipc("close", id=old["id"])
+        wait_for("the previous client to release its profile", released, 15)
+        session.launch("open", "rex", "--new-window")
+        owner = app()
+        check(owner["pid"] != old["pid"], "Expected a new client process.")
+        wait_for("the original Studio session", available)
+        intent("OpenRexSessionIntent", session=dict(id=target, host="local"))
+        current = wait_for("one new local client", lambda: connection(owner))
+        guard(expected)
+        check(profile() == saved and collapsed() == (not shown), "Relaunch changed the saved preferences.")
+        after = geometry(owner, shown, split, lambda g: g == before)
+        check(menu(owner, "app.toggle_sidebar")["checked"] == shown, "The menu disagrees with the restored sidebar.")
+        record(label, previous=old["pid"], process=owner["pid"], size=saved["values"][PREFIX + SIZE],
+               before=before, after=after, same_shells=True, same_tabs=True)
+
+    for step in (1, 2):
+        shortcut(owner, "decrease", "⌘-", 12, normal - step)
+    smaller = geometry(owner, match=lambda g: g["grid"][0] >= baseline["grid"][0] and g["grid"][1] > baseline["grid"][1])
+    reopen("decrease", original, smaller)
+    shortcut(owner, "reset", "⌘0", 11, normal)
+    reset = geometry(owner, match=lambda g: g == baseline)
+    check(profile() == initial, "The keyboard reset changed other preferences.")
+    reopen("reset", original, reset)
+
+    def toggle(shown):
+        front(owner)
+        item = menu(owner, "app.toggle_sidebar")
+        check(item["enabled"] and item["checked"] != shown and item["keys"] == "⌥⌘S",
+              "The sidebar shortcut or selection changed.")
+        session.kit("key", 56, 125, 31)
+        wait_for("the sidebar preference", lambda: collapsed() == (not shown), 6)
+        return geometry(owner, shown)
+
+    hidden = toggle(False)
+    check(hidden["grid"][0] > baseline["grid"][0], "Hiding the sidebar freed no columns.")
+    reopen("hidden", original, hidden, False)
+    check(toggle(True) == baseline, "Showing the sidebar did not restore the original grid.")
+
+    # Use the real menu. A direct call with the preset name would skip
+    # selection and never prove which choice the popup returned.
+    session.appearance("light")
+    setting(SCHEME, "dark")
+    setting(DARK, "dracula-dark")
+    session.kit("move", 0, 0)
+    front(owner)
+
+    def choices():
+        for tree in session.menu(tree=True):
+            items = [n for n in tree["nodes"] if n["role"] == "MenuItem" and n["enabled"]]
+            names = [n.get("name") for n in items]
+            if {"BeOS Dark", "Classic Dark"} <= set(names) and session.menu(window_picture=tree["surface"]).get("ready"):
+                return tree["surface"], names, next((i for i, n in enumerate(items) if n.get("selected")), -1)
+
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        result = worker.submit(action, "client.theme.change")
+        surface, labels, selected = wait_for("the dark terminal colors menu", choices, 6)
+        check(not result.done() and labels.count("BeOS Dark") == 1, "Rex did not wait for a unique choice.")
+        goal = labels.index("BeOS Dark")
+        for _ in labels:
+            if selected == goal:
+                break
+            session.kit("key", 108 if selected < goal else 103)
+            _, _, selected = wait_for("the next highlighted theme",
+                lambda: (now := choices()) and now[:2] == (surface, labels) and now[2] != selected and now, 5)
+        check(selected == goal and not result.done(), "BeOS Dark could not be highlighted.")
+        session.kit("key", 57)
+        check(result.result(timeout=6) == "beos-dark" and profile()["values"][PREFIX + DARK] == "beos-dark",
+              "The menu did not save the highlighted theme.")
+    wait_for("the colors menu to close", lambda: not choices(), 5)
+    guard(original)
+    split = action("pane.split.right")
+    [right] = split["block_ids"]
+    check(split["anchor_id"] == primary and right not in shells, "The new terminal replaced a Studio shell.")
+    shells[right] = wait_for("the new shell", lambda: shell(right))
+    paired = identity()
+    check(paired[0] == tab and len(paired[1]) == 2 and paired[1][0] == tabs[0]
+          and paired[1][1][:2] == (tab, right) and sorted(paired[1][1][2]) == sorted((primary, right)),
+          "The new split changed another tab.")
+    guard(paired)
+    pair = geometry(owner, split=right)
+    left, active = pair["bounds"]
+    check(left[1] > pair["rail"] + 8 and left[1] == active[1], "Both terminal headers must be visible.")
+
+    def bars(label):
+        check(geometry(owner, split=right) == pair, "An appearance change moved the panes.")
+        w = front(owner)
+        content = w["content"]
+        session.menu(review=True)
+        session.wait_for_picture(w["surface"], time.monotonic() + 5, label)
+        path = Path("/out") / f"appearance-restart-{label}.png"
+        session.kit("shot", path, *(content[k] for k in ("x", "y", "width", "height")))
+        with Image.open(path) as image:
+            pixels = image.convert("RGB")
+
+        def median(x0, y0, x1, y1):
+            check(0 <= x0 < x1 <= content["width"] and 0 <= y0 < y1 <= content["height"],
+                  "The terminal color sample escaped its window.")
+            return ImageStat.Stat(pixels.crop(tuple(round(v*scale) for v in (x0,y0,x1,y1)))).median
+
+        header = median(left[0]+3, pair["rail"], left[0]+left[2]-3, left[1]-2)
+        x, y, width, height = active
+        status = median(x, y+height+2, x+width/2, content["height"]-2)
+        terminal_color = median(x+width*.3, y+height*.3, x+width*.7, y+height*.7)
+        return dict(header=header, status=status, terminal=terminal_color)
+
+    def beos(colors):
+        return max(abs(a-b) for a, b in zip(colors["terminal"], (29,32,37), strict=True)) <= 3
+
+    plain = wait_for("the two untinted bars and BeOS Dark",
+                     lambda: (c := bars("plain")) and c["header"] == c["status"] and beos(c) and c, 8)
+    setting(TINT, True)
+    tinted = wait_for("the two tinted bars", lambda: (c := bars("tinted")) and c["header"] == c["status"]
+                      and c["header"] != plain["header"] and c["terminal"] == plain["terminal"] and c, 8)
+    # Keep the light desktop and the tint setting. Only the terminal palette changes.
+    setting(DARK, "dracula-dark")
+    alternate = wait_for("the bars to follow the selected terminal palette",
+                         lambda: (c := bars("alternate")) and c["header"] == c["status"] and c["header"] != tinted["header"]
+                         and max(abs(a-b) for a, b in zip(c["terminal"], (40,42,54), strict=True)) <= 3 and c, 8)
+    setting(DARK, "beos-dark")
+    wait_for("the original terminal tint", lambda: bars("original-tint") == tinted, 8)
+    reopen("shown", paired, pair, split=right)
+    # No further appearance choice or resize before the first settled picture.
+    restored = bars("reopened")
+    check(restored == tinted, f"Expected the selected theme and both tinted bars. Got {restored}, expected {tinted}.")
+    record("colors", popup=labels[goal], preset="beos-dark", plain=plain, tinted=tinted, alternate=alternate, reopened=restored)
+    setting(TINT, False)
+    wait_for("both original bar colors", lambda: bars("untinted") == plain, 6)
+    for key in (DARK, SCHEME):
+        setting(key, values[PREFIX + key])
+    session.appearance(session.args.theme)
+    guard(paired)
+    check(profile() == initial and not collapsed() and session.ipc("get_settings")["settings"]["rex"] == grants,
+          "The restart checks changed unrelated settings or grants.")
+    record("restored", all_preferences=True, same_grants=True, same_server=True)
+
+
+if __name__ == "__main__":
+    report_cells()

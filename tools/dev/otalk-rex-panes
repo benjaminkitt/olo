@@ -1,0 +1,242 @@
+"""Exercise the OTalk client on a new session in the private Studio fixture."""
+import json
+from pathlib import Path
+
+
+def exercise_panes(session, owner, sample, studio, originals, *, intent, action, current, shell,
+                   blocks, owned, check, wait_for, save_report, view, rpc):
+    check(session.args.client_case == ["panes"] and Path.cwd() == Path("/work")
+          and session.env["REX_SERVER_SOCKET"] == "unix:///work/rex.sock"
+          and [s["session_id"] for s in rpc("session.list")["sessions"]] == [studio],
+          "This case needs only Studio on the private server.")
+    instance = rpc("server.status")["instance_id"]
+    entry = intent("NewRexSessionIntent", name="Pane checks", host="local", folder=str(sample))["session"]
+    sid, tab = entry["id"], entry["window_id"]
+    check(sid and sid != studio and tab and entry["host"] == "local" and not entry["remote"],
+          "The pane case needs its own local session.")
+    processes, folders, members = {}, {}, {}
+    proof = dict(shells=processes, inherited=folders, steps=[])
+    identity = ("id", "pid", "surface", "title")
+
+    def remember(pane):
+        process = wait_for("a test shell", lambda: shell(sid, pane), 8)
+        check(pane and pane not in processes and pane not in originals
+              and process not in processes.values() and process not in originals.values(), "A test shell was reused.")
+        processes[pane] = process
+        folders[pane] = (Path("/proc") / str(process[0]) / "cwd").samefile(sample)
+        members.setdefault(tab, []).append(pane)
+        return pane
+
+    def state():
+        live = view(sid)
+        tabs = live["windows"]
+        check(live["session_id"] == sid and live["active_window_id"] == tab
+              and [t["window_id"] for t in tabs] == list(members)
+              and all(sorted(blocks(t)) == sorted(members[t["window_id"]]) for t in tabs),
+              "The tab order or its live panes changed.")
+        return tabs[list(members).index(tab)]
+
+    def shown(stage, focus, count, *, axis=None, index=None, size=None):
+        current_tab = state()
+        focus = focus or current_tab["focused_block_id"]
+        check(focus == current_tab["focused_block_id"] and focus in members[tab], f"{stage} focused another pane.")
+        owned(sid, tab, [focus])
+
+        def visible():
+            win, nodes = session.inspect()
+            if (not win or not win["focused"] or win.get("settling") or any(win.get(k) != owner[k] for k in identity)
+                    or (size and any(win["frame"][d] != size[d] for d in ("width", "height")))):
+                return
+            panes = [n for n in nodes if n["role"] == "Terminal" and not n.get("offscreen")]
+            if axis:
+                panes.sort(key=lambda n: n[axis])
+            focused = [i for i, n in enumerate(panes) if n.get("focused")]
+            if (len(panes) == count and len(focused) == 1 and (index is None or focused == [index])
+                    and all(n["width"] > 0 and n["height"] > 0 for n in panes) and current(sid, tab)):
+                return panes, focused[0]
+
+        panes, selected = wait_for(stage, visible, 8)
+        check(all(shell(sid, p) == processes[p] for p in members[tab]), f"{stage} replaced a shell.")
+        proof["steps"].append(dict(name=stage, tab=tab, focus=focus, selected=selected, visible=count,
+                                   bounds=[[n["width"], n["height"]] for n in panes]))
+        save_report("panes", proof)
+        return panes[selected]
+
+    def refused(name, reason, **args):
+        before = state()
+        request = dict(id=name, args=args) if args else name
+        try:
+            result = intent("RunRexActionIntent", action=request)
+        except RuntimeError as exc:
+            error = json.loads(str(exc).split(" failed. ", 1)[1])
+            check(error.get("ok") is False and reason in error.get("error", ""), f"Unexpected refusal. {exc}")
+        else:
+            check(result.get("result") == "interrupted" and result["completed"] == 0 and result["operation"] == 1
+                  and result["results"] == [] and result["status"] == "unknown" and result["reason"] == reason,
+                  f"Unexpected result for {request}. {result}")
+        check(state() == before, f"{name} changed a pane after refusal.")
+        proof.setdefault("refused", []).append(request)
+
+    def new_tab():
+        nonlocal tab
+        result = action("client.tab.new")
+        tab = result["window_id"]
+        check(result["session_id"] == sid and tab and tab not in members, "New Tab chose another session or reused a tab.")
+        [item] = [t for t in view(sid)["windows"] if t["window_id"] == tab]
+        [pane] = blocks(item)
+        remember(pane)
+        shown("new-tab", pane, 1)
+        return pane
+
+    def split(direction, anchor, *, automatic=False):
+        result = action("pane.split.auto") if automatic else action("pane.split", direction=direction)
+        check(result["anchor_id"] == anchor, "Split used the wrong anchor.")
+        [created] = result["block_ids"]
+        return remember(created)
+
+    def pair(direction, a, b, focus, stage, ratio=.5):
+        active = state()
+        [layer] = active["layers"]
+        branch = layer["layout"]["split"]
+        check(layer["kind"] == "tiled" and branch["direction"] == direction
+              and branch["before"].get("block_id") == a and branch["after"].get("block_id") == b
+              and abs(branch["ratio"] - ratio) < 1e-6, f"{stage} made a different split.")
+        axis = "x" if direction == "horizontal" else "y"
+        # Both panes need room for their headers. At 15% of the
+        # fixture's width only the focused pane fits. The server keeps
+        # the split, so the next five-point step can show both again.
+        if axis == "x" and ratio == .15:
+            pane = shown(stage, focus, 1)
+            check(pane["width"] == full_width and not active.get("zoomed_block_id")
+                  and not active.get("tiled_zoomed_block_id"), "The narrow pane did not fold locally.")
+        else:
+            shown(stage, focus, 2, axis=axis, index=[a, b].index(focus))
+        return branch
+
+    def edges(direction, a, b, back, forth):
+        # Arrive at each edge, stay there without wrapping, then cross the
+        # edge by both the generic command and the direction shortcut.
+        for source, dest, way in ((a, b, back), (b, a, forth)):
+            if state()["focused_block_id"] != source:
+                action("pane.focus", direction=way, wrap=False)
+            pair(direction, a, b, source, way + "-edge")
+            action("pane.focus", direction=way, wrap=False)
+            pair(direction, a, b, source, way + "-stay")
+            refused("pane.move", "There is no adjacent pane in that direction.", direction=way)
+            action("pane.focus", direction=way, wrap=True)
+            pair(direction, a, b, dest, way + "-wrap")
+            action("pane.focus", direction=way, wrap=False)
+            pair(direction, a, b, source, way + "-neighbor")
+            action("pane.focus." + way)
+            pair(direction, a, b, dest, way + "-shortcut")
+
+        refused("pane.resize", "Invalid amount for pane.resize.", direction=back, amount=0)
+        action("pane.resize", direction=back, amount=35)
+        pair(direction, a, b, a, back + "-narrow", .15)
+        refused("pane.resize", "The divider cannot move that far.", direction=back, amount=20)
+        action("pane.resize", direction=forth)
+        pair(direction, a, b, a, forth + "-default", .2)
+        action("pane.balance")
+        branch = pair(direction, a, b, a, back + "-balanced")
+        for zoom in (True, False):
+            result = action("pane.zoom")
+            now = state()
+            check(result["block_id"] == a and result["zoomed"] == zoom
+                  and (now.get("zoomed_block_id") or None) == (a if zoom else None)
+                  and now["layers"][0]["layout"]["split"] == branch, "Zoom changed a divider or selected another pane.")
+            shown(direction + ("-zoom" if zoom else "-restore"), a, 1 if zoom else 2)
+
+    [first] = view(sid)["windows"]
+    [base] = blocks(first)
+    remember(base)
+    full_width = shown("first", base, 1)["width"]
+    second = split("right", base)
+    edges("horizontal", base, second, "left", "right")
+
+    layer = action("pane.new_floating")
+    [fresh] = layer["block_ids"]
+    remember(fresh)
+    shown("floating-shell", fresh, 3)
+    foot = split("down", fresh)
+    shown("floating-split", foot, 4)
+    refused("pane.float", "The pane is already floating.")
+    action("pane.minimize_floating")
+    [hidden] = [l for l in state()["layers"] if l.get("state") == "minimized"]
+    check(hidden["layer_id"] == layer["layer_id"] and {p["block_id"] for p in hidden["blocks"]} == {fresh, foot},
+          "Minimize changed the wrong floating split.")
+    selected = state()["focused_block_id"]
+    check(selected in (base, second), "The hidden layer kept focus.")
+    for cmd in ("pane.focus_next", "pane.focus_previous"):
+        action(cmd)
+        selected = second if selected == base else base
+        shown(cmd, selected, 2, axis="x", index=[base, second].index(selected))
+        check(any(l["layer_id"] == layer["layer_id"] and l.get("state") == "minimized" for l in state()["layers"]),
+              "Cycling focus brought back the minimized layer.")
+
+    lower = new_tab()
+    upper = split("up", lower)
+    edges("vertical", upper, lower, "up", "down")
+    for way, a, b in (("down", lower, upper), ("up", upper, lower)):
+        action("pane.move", direction=way)
+        pair("vertical", a, b, upper, "move-" + way)
+    right = split("right", upper)
+    shown("mixed", right, 3)
+    parent = state()["layers"][0]["layout"]["split"]
+    check(parent["direction"] == "vertical" and parent["after"]["block_id"] == lower
+          and parent["before"]["split"]["direction"] == "horizontal", "Expected a pair above the original lower pane.")
+    for way, a, b in (("left", right, upper), ("right", upper, right)):
+        action("pane.move", direction=way)
+        shown("mixed-" + way, right, 3)
+        now = state()["layers"][0]["layout"]["split"]
+        inner = now["before"]["split"]
+        check(now["split_id"] == parent["split_id"] and now["ratio"] == parent["ratio"]
+              and now["direction"] == "vertical" and now["after"]["block_id"] == lower
+              and inner["direction"] == "horizontal" and inner["before"]["block_id"] == a
+              and inner["after"]["block_id"] == b, "A horizontal move changed the vertical stack.")
+
+    # Use the terminal's measured bounds. Its headers, sidebar and the
+    # frame all take space outside the pane used by Split Best Fit.
+    def fit(extra, generic):
+        anchor = new_tab()
+        initial = owner["frame"]
+        measured = shown("measure", anchor, 1, size=initial)
+        wanted = dict(initial)
+        wanted["width"] += round(measured["height"] - measured["width"] - extra)
+        check(420 <= wanted["width"] <= initial["width"], "Expected a wide private workspace.")
+        session.ipc("place", id=owner["id"], frame=wanted)
+        try:
+            pane = shown("tall" if extra else "square", anchor, 1, size=wanted)
+            check((pane["width"] < pane["height"] if extra else pane["width"] == pane["height"]),
+                  "The terminal did not reach the requested aspect.")
+            added = split("auto", anchor, automatic=not generic)
+            pair("vertical" if extra else "horizontal", anchor, added, added, "auto" if generic else "best-fit")
+        finally:
+            session.ipc("place", id=owner["id"], frame=initial)
+        shown("original-size", added, 2, size=initial)
+
+    fit(72, True)
+    fit(72, False)
+    fit(0, False)
+    while len(members) < 10:
+        new_tab()
+    # Start on tab ten. Shortcut nine must select tab nine even with a later tab open.
+    original = view(sid)["windows"]
+    for position in (9, 1, 8, 2, 7, 3, 6, 4, 5):
+        expected = original[position - 1]
+        tab = expected["window_id"]
+        visible = sum(len(layer["blocks"]) for layer in expected["layers"] if layer.get("state") != "minimized")
+        command = f"window.select_{position}"
+        action(command)
+        shown(command, expected["focused_block_id"], visible)
+    refused("window.select_1", "window.select_1 takes no arguments.", index=2)
+    action("client.tab.goto", index=10)
+    tab = original[9]["window_id"]
+    shown("tab-10", original[9]["focused_block_id"], 1)
+    refused("client.tab.goto", "There is no tab at that position.", index=11)
+    refused("client.tab.goto", "A tab index starts at 1.", index=0)
+    check(rpc("server.status")["instance_id"] == instance and all(shell(sid, p) == ident for p, ident in processes.items()),
+          "A test shell changed during navigation.")
+    proof["tabs"] = members
+    save_report("panes", proof)
+    check(all(folders.values()), "A test shell did not inherit the project folder. Check panes.json.")
+    print(f"Checked {len(members)} tabs with {len(processes)} original shells.", flush=True)

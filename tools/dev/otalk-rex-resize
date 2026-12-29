@@ -1,0 +1,393 @@
+"""Resize a live Studio split while the program waits to redraw."""
+
+from pathlib import Path
+import runpy
+import tempfile
+import time
+
+
+RESIZE = "terminal.resizing.smooth"
+SCROLL = "terminal.scrolling.smooth"
+GOLD = (243, 185, 42)
+PURPLE = (114, 31, 83)
+MINT = (80, 215, 158)
+BLUE = (18, 71, 95)
+
+
+def exercise(session, pad, *, check, wait_for, record, action, profile, restart, focus, guard, screen, grid, terminal, observe):
+    root = Path("/work/desk")
+    check(session.args.client_case == ["terminal-resize"] and session.scratch == root
+          and Path.cwd() == root.parent and session.private_socket().is_socket(),
+          "Use the isolated Studio split.")
+    effects = runpy.run_path(str(Path(__file__).with_name("otalk-rex-effects")))
+    pixels = effects["pixels"]
+    scale = session.args.scale
+    original = profile()
+    grants = session.ipc("get_settings")["settings"]["rex"]
+    touched = []
+
+    def set_value(key, value):
+        name = "client.setting." + key
+        if name not in touched:
+            touched.append(name)
+        check(action(name, value=value) == value and profile()["values"][name] == value,
+              f"The private client refused {key}.")
+        session.menu(tree=True)
+
+    def send(*events):
+        session.ipc("synthetic", events=list(events))
+
+    def move(x, y):
+        return dict(type="move", x=x, y=y)
+
+    def grip():
+        w, nodes, panes = screen()
+        [item] = [n for n in nodes if n["role"] == "Splitter" and n.get("name") == "Pane Width"]
+        x = w["content"]["x"] + item["x"] + item["width"] / 2 - 2
+        y = w["content"]["y"] + item["y"] + item["height"] / 2
+        return w, panes[0], x, y
+
+    def drag(dx, capture):
+        w, _, x, y = grip()
+        check(w["focused"] and guard()[0] == 0, "The left terminal lost focus before resizing.")
+        send(move(x, y))
+        send(dict(type="button", button=0x110, pressed=True))
+        try:
+            start = time.monotonic()
+            send(move(x + dx, y))
+            if capture:
+                capture(start)
+        finally:
+            send(dict(type="button", button=0x110, pressed=False))
+
+    def near(rgb, target):
+        return max(abs(a-b) for a, b in zip(rgb, target, strict=True)) <= 5
+
+    def scenario(label, smooth, scrolling, scratch):
+        focus()
+        w, start_pane, _, _ = grip()
+        check(w["focused"] and guard()[0] == 0, "Expected the original focused split.")
+        first = wait_for("the original terminal grid", lambda: grid(start_pane), 8)
+        cols, rows, cw, ch = first
+        check(cols >= 28 and rows >= 12, "The test needs room to fold each line once.")
+        x = round((start_pane["x"] + pad[0]) * scale)
+        y = round(start_pane["y"] * scale)
+        box = x, y, x + cols*cw, y + 10*ch
+        middle = cols // 2
+        delta = min(10, cols // 3) * cw / scale
+        path = scratch / "bands.rgba"
+
+        def picture():
+            session.ipc("screenshot", window=w["id"], border=False, path=str(path), format="rgba")
+            try:
+                return pixels(path, box)
+            finally:
+                path.unlink()
+
+        def strip(image, column):
+            return [image.getpixel((column*cw + cw//2, n*ch + ch//2)) for n in range(2, 10)]
+
+        def solid(strip, paint):
+            return all(near(rgb, paint) for rgb in strip)
+
+        def wrapped(image):
+            bars = strip(image, middle)
+            return solid(strip(image, 1), GOLD) and any(
+                solid(bars[i::2], GOLD) and solid(bars[1-i::2], PURPLE) for i in (0, 1))
+
+        def program(command, size, ink, background):
+            check(guard()[0] == 0 and terminal("write", data=command)["bytes_written"] == 1,
+                  "The selected program missed its redraw request.")
+            observe(f"{command} {size[0]} {size[1]}")
+
+            sample = {}
+
+            def painted():
+                image = picture()
+                sample.update(center=strip(image, middle), end=strip(image, size[0]-4), gap=strip(image, size[0]-2))
+                return solid(sample["center"], ink) and solid(sample["end"], ink) and solid(sample["gap"], background)
+            try:
+                wait_for("the program’s rows and background", painted, 6)
+            finally:
+                record(label + " " + command, grid=size, **sample)
+
+        def input_at(column, row):
+            check(guard()[0] == 0, "Input would reach the wrong test pane.")
+            px = w["content"]["x"] + start_pane["x"] + pad[0] + (column - .5)*cw/scale
+            py = w["content"]["y"] + start_pane["y"] + (row - .5)*ch/scale
+            session.kit("click", px, py)
+            observe(f"{column} {row} M", f"{column} {row} m")
+            session.kit("key", 37)
+            observe("key")
+            guard()
+
+        program("v", first, GOLD, PURPLE)
+        input_at(cols-4, 5)
+        samples = []
+
+        def capture(start):
+            # The old right edge lies in the neighboring pane after the
+            # divider moves. Ignore frames that still have the old width.
+            until = start + 4
+            while time.monotonic() < until:
+                image = picture()
+                if not solid(strip(image, cols-5), GOLD):
+                    state = "wrapped" if wrapped(image) else "held" if solid(strip(image, middle), GOLD) else "mixed"
+                    if not samples or state != samples[-1]["state"]:
+                        samples.append(dict(state=state, ms=round(1000*(time.monotonic() - start)),
+                                            center=strip(image, middle)))
+                    if state == "wrapped":
+                        break
+                time.sleep(.008)
+
+        drag(-delta, capture)
+        record(label + " drag", smooth=smooth, scroll=scrolling, grid=first, frames=samples)
+        states = [sample["state"] for sample in samples]
+        check(states == (["held", "wrapped"] if smooth else ["wrapped"]),
+              f"Unexpected terminal frames during {label}. See the sampled rows.")
+        if smooth:
+            check(samples[-1]["ms"] >= 140, "A quiet program lost its held frame too soon.")
+
+        def narrow():
+            current, pane, _, _ = grip()
+            if current["surface"] != w["surface"] or pane["width"] >= start_pane["width"] - delta/2:
+                return
+            check((pane["x"], pane["y"]) == (start_pane["x"], start_pane["y"]), "The terminal origin moved.")
+            return grid(pane)
+
+        resized = wait_for("the server grid after the drag", narrow, 6)
+        width = resized[0]
+        tail = cols - 3 - width
+        check(3 <= tail < middle < width - 3 and resized[1:] == first[1:], "Expected one soft wrap and unchanged rows.")
+        image = picture()
+        check(wrapped(image) and solid(strip(image, tail-1), GOLD)
+              and all(near(a, b) for a, b in zip(strip(image, tail), strip(image, middle), strict=True)),
+              "The displayed continuation ends in the wrong cell.")
+        input_at(width-3, 6)
+
+        # The tests above used the program’s mouse mode. Give the wheel
+        # back to the local history without changing any of those cells.
+        check(terminal("write", data="h")["bytes_written"] == 1, "Could not leave mouse tracking.")
+        observe("history")
+        send(move(w["content"]["x"] + (x + middle*cw)/scale, w["content"]["y"] + (y + 5*ch)/scale))
+        time.sleep(.08)
+
+        def edge():
+            image = picture()
+            col = middle*cw + cw//2
+            top = 2*ch + ch//2
+            initial = image.getpixel((col, top))
+            return next((row for row in range(top+1, top+ch+2)
+                         if not near(image.getpixel((col, row)), initial)), None)
+
+        before = wait_for("a row boundary", edge, 5)
+        send(dict(type="scroll", dx=0., dy=-.375*ch/scale))
+        time.sleep(.11)
+        send(dict(type="scroll", dx=0., dy=0.))
+        time.sleep(.06)
+        shift = wait_for("the boundary after scrolling", edge, 5) - before
+        record(label + " history", width=width, continuation=tail, row_px=ch, shift_px=shift)
+        check(abs(shift - .375*ch) <= 1 if scrolling else shift == 0,
+              "Scroll and resize smoothing did not follow their separate switches.")
+        action("client.scroll.bottom")
+        wait_for("the unshifted terminal grid", lambda: edge() == before, 5)
+        program("w", resized, MINT, BLUE)
+        input_at(width-3, 6)
+        check(grid(grip()[1]) == resized, "The program redraw changed the server grid.")
+        record(label, grid=resized, silent_click=[width-3, 6], fresh_click=[width-3, 6], program_colors=True)
+
+        def quiet_resize():
+            from PIL import Image
+
+            changed = effects["changed"]
+            set_value("interface.animation.style", "natural")
+            for option, value in (("blink", "off"), ("style", "bar"), ("force", True),
+                                  ("shader", "comet"), ("shaders", True)):
+                set_value("terminal.cursor." + option, value)
+
+            def issue(code):
+                check(guard()[0] == 0 and terminal("write", data=code)["bytes_written"] == 1,
+                      "The caret fixture lost its terminal.")
+                observe(code)
+
+            def marks(frame, left, right, row):
+                region = frame.crop((left, row * ch, right, (row+1) * ch))
+                return changed(region, Image.new("RGB", region.size, BLUE))
+
+            def place():
+                issue("j")
+                wait_for("the caret on the wrapped line",
+                         lambda: marks(picture(), 5*cw-1, 6*cw+1, 1) >= ch, 5)
+                time.sleep(.28)
+                check(marks(picture(), cw, 5*cw-1, 1) == 0, "The initial cursor did not settle.")
+
+            def sample(name, row, col, start, expected):
+                frames = []
+                while time.monotonic() < start + .86:
+                    frame = picture()
+                    # The neighbor still occupies these pixels before the divider moves.
+                    if (near(frame.getpixel(((col+2)*cw, row*ch+ch//2)), BLUE)
+                            and marks(frame, col*cw-1, (col+1)*cw+1, row) >= ch):
+                        frames.append(marks(frame, (col-4)*cw, col*cw-1, row))
+                    time.sleep(.008)
+                area = frame.crop((0, 0, (width if expected else cols)*cw, 8*ch))
+                bounds = effects["difference"](area, Image.new("RGB", area.size, BLUE)).getbbox()
+                record(name, trail_pixels=frames, cell=[col, row], bounds=bounds,
+                       background=area.getpixel((cw, ch//2)), size=grid(grip()[1]))
+                check(len(frames) >= 3 and frames[-1] == 0, "The new caret did not settle at the expected cell.")
+                check(any(frames) == expected, "Only motion within the same grid should draw a comet trail.")
+
+            place()
+            start = time.monotonic()
+            send(dict(type="key", key=32, pressed=True), dict(type="key", key=32, pressed=False))
+            sample("typed movement", 1, 13, start, True)
+            observe("d")
+            place()
+            drag(delta, lambda start: sample("resize movement", 0, width + 5, start, False))
+
+        if smooth:
+            quiet_resize()
+            set_value("interface.animation.style", original["values"]["client.setting.interface.animation.style"])
+        else:
+            drag(delta, None)
+        wait_for("the original grid after moving the divider back", lambda: grid(grip()[1]) == first, 8)
+        guard()
+
+    def interpolation(scratch):
+        set_value("developer.experimental.terminal_anchor", "top")
+        set_value("interface.animation.style", "natural")
+        set_value(RESIZE, True)
+        focus()
+        w, pane, _, _ = grip()
+        first = wait_for("the grid before blending", lambda: grid(pane), 8)
+        cols, rows, cw, ch = first
+        x = round((pane["x"] + pad[0])*scale)
+        y = round(pane["y"]*scale)
+        path = scratch / "motion.rgba"
+
+        def capture():
+            session.ipc("screenshot", window=w["id"], border=False, path=str(path), format="rgba")
+            try:
+                image = pixels(path, (x, y, x+cols*cw, y+6*ch))
+            finally:
+                path.unlink()
+            bars = []
+            for index in (2, 3):
+                line = index*ch + ch//2
+                color = image.getpixel(((cols//2)*cw, line))
+                marker = next((i for i in range(11*cw, 18*cw)
+                               if (c := image.getpixel((i, line)))[2] - c[0] > 12), None)
+                bars.append((color, marker))
+            return bars
+
+        check(cols >= 36 and guard()[0] == 0 and terminal("write", data="z")["bytes_written"] == 1,
+              "The sliding marker needs a wider pane.")
+        observe(f"z {cols} {rows}")
+        initial = wait_for("both colored marks", lambda: (pair := capture())
+                           and all(near(c, GOLD) and m is not None and abs(m-12*cw) <= 1 for c, m in pair) and pair, 6)
+        frames = []
+
+        def watch(start):
+            while time.monotonic() - start < .95:
+                frames.append(capture())
+                time.sleep(.009)
+        delta = 10*cw/scale
+        drag(-delta, watch)
+        size = grid(grip()[1])
+        record("row motion", grid=size, cell=cw, initial=initial, frames=frames)
+        check(size and abs(size[0]-cols+10) <= 1 and len(frames) >= 4, "Missing the narrower reflow grid.")
+        [moving] = [i for i, (color, mark) in enumerate(frames[-1]) if near(color, PURPLE) and mark is None]
+        fixed = 1 - moving
+        check(all(near(row[fixed][0], GOLD) and row[fixed][1] == initial[fixed][1] for row in frames),
+              "The unchanged row moved or faded with its neighbor.")
+        samples = [row[moving] for row in frames]
+        blended = [(color, mark) for color, mark in samples if not near(color, GOLD) and not near(color, PURPLE)]
+        check(blended and any(mark is not None and initial[moving][1] < mark <= initial[moving][1] + 2*cw + 1
+                              for _, mark in blended), "The continuation changed without a visible slide and fade.")
+        check(all(near(c, PURPLE) and m is None for c, m in samples[-2:]), "The previous row remained on screen.")
+        drag(delta, None)
+        wait_for("the original grid after the animation", lambda: grid(grip()[1]) == first, 8)
+        guard()
+
+    def sustained(scratch):
+        set_value(RESIZE, True)
+        set_value(SCROLL, False)
+        set_value("developer.experimental.terminal_anchor", "bottom")
+        focus()
+        w, pane, gx, gy = grip()
+        first = wait_for("the bottom-aligned terminal", lambda: grid(pane), 8)
+        cols, rows, cw, ch = first
+        spare = round((pane["height"] - pad[1])*scale - rows*ch)
+        x = round((pane["x"] + pad[0])*scale)
+        y = round(pane["y"]*scale)
+        path = scratch / "bottom.rgba"
+
+        def snapshot():
+            session.ipc("screenshot", window=w["id"], border=False, path=str(path), format="rgba")
+            try:
+                image = pixels(path, (x, y-2, x+cols*cw, y+spare+8*ch))
+            finally:
+                path.unlink()
+            # Every row starts with a colored cell. Its first device
+            # pixel shows where the renderer put the unused height.
+            inset = next((n-2 for n in range(spare+ch+2) if near(image.getpixel((cw//2, n)), GOLD)), None)
+            def band(n):
+                rgb = image.getpixel(((cols//2)*cw, 2+spare+n*ch+ch//2))
+                return "g" if near(rgb, GOLD) else "p" if near(rgb, PURPLE) else "?"
+            return dict(inset=inset, bands="".join(band(n) for n in range(1, 7)))
+
+        check(guard()[0] == 0 and terminal("write", data="v")["bytes_written"] == 1,
+              "The private program lost the divider test.")
+        observe(f"v {cols} {rows}")
+        wait_for("the original lines at the lower anchor", lambda: snapshot()["bands"] == "gggggg", 6)
+        frames = []
+        turns = (4, 7, 9, 5, 8, 4, 7, 6, 10)
+        send(move(gx, gy))
+        send(dict(type="button", button=0x110, pressed=True))
+        try:
+            for offset in turns:
+                send(move(gx - offset*cw/scale, gy))
+                frames.append(snapshot())
+        finally:
+            send(dict(type="button", button=0x110, pressed=False))
+        def settled():
+            size = grid(grip()[1])
+            if size and abs(cols-size[0]-turns[-1]) <= 1 and snapshot()["bands"] in ("pgpgpg", "gpgpgp"):
+                return size
+
+        final = wait_for("the last divider position and reflow", settled, 6)
+        time.sleep(.2)
+        frames.append(snapshot())
+        record("bottom drag", steps=turns, before=first, after=final, spare=spare, samples=frames)
+        check(grid(grip()[1]) == final and final[1:] == first[1:],
+              "The last divider position did not win.")
+        check(all(f["inset"] is not None and abs(f["inset"]-spare) <= 1 and
+                  f["bands"] in ("gggggg", "pgpgpg", "gpgpgp") for f in frames)
+              and frames[-1]["bands"] != "gggggg", "The bottom anchor or a reflowed row was lost during the drag.")
+        check(terminal("write", data="w")["bytes_written"] == 1, "The resized program missed its last redraw.")
+        observe(f"w {final[0]} {final[1]}")
+        drag(turns[-1]*cw/scale, None)
+        wait_for("the original divider position", lambda: grid(grip()[1]) == first, 8)
+        guard()
+
+    try:
+        for key, value in (("interface.pane_padding.horizontal", pad[0]), ("interface.pane_padding.vertical", pad[1]),
+                           ("interface.pane_padding.color", "automatic"), ("interface.pane_padding.program_background", True),
+                           ("developer.experimental.terminal_anchor", "top"), (SCROLL, False), (RESIZE, True)):
+            set_value(key, value)
+        focus()
+        restart("smooth resize")
+        with tempfile.TemporaryDirectory(dir=root) as scratch:
+            scenario("smooth", True, False, Path(scratch))
+            set_value(SCROLL, True)
+            set_value(RESIZE, False)
+            scenario("immediate", False, True, Path(scratch))
+            sustained(Path(scratch))
+            interpolation(Path(scratch))
+    finally:
+        for name in reversed(touched):
+            action(name, value=original["values"][name])
+    check(profile() == original and session.ipc("get_settings")["settings"]["rex"] == grants,
+          "The resize checks changed the profile or host permissions.")
+    guard()
+    record("restored", profile=True, grants=True, original_processes=True)

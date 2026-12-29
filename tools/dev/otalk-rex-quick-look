@@ -1,0 +1,226 @@
+"""Check the active Viewer document and an explicit link choice in Studio."""
+
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import socket
+import sys
+
+WORK = Path("/work")
+SCRIPT = Path("/src/tools/dev/otalk-rex-quick-look")
+VIEWER = Path("/target/debug/olo-viewer")
+PANEL = "Quick Look"
+LINK = "http://127.0.0.1/studio?paper=blue%20ink#front"
+RECEIPT = WORK / "studio-web.receipt"
+
+
+def isolated():
+    peer = WORK / "rex.sock"
+    return (Path(__file__) == SCRIPT and peer.is_socket() and peer.resolve(strict=True) == peer
+            and {name for _, name in socket.if_nameindex()} == {"lo"})
+
+
+def receive():
+    # The test desktop's HTTP handler records a single expected argument.
+    # No server, browser or resource request is involved.
+    desk = Path(os.environ["HOME"]).parent
+    if (not isolated() or not os.getenv("OLO_TEST_DESKTOP_ID") or sys.argv[1:] != [LINK]
+            or desk.resolve(strict=True).parent != WORK / "desk/desks"
+            or Path(os.environ["XDG_CONFIG_HOME"]).resolve(strict=True) != desk / "config"):
+        raise SystemExit("Expected the private Studio link.")
+    with RECEIPT.open("x") as out:
+        out.write(LINK)
+
+
+def exercise(session, title, target, intent, sample, block, prompt, terminal, *, check, wait_for, save_report, rpc):
+    from PIL import Image
+
+    desk = WORK / "desk/desks" / session.name
+    home = desk / "home"
+    apps = home / ".local/share/applications"
+    desktop = session.desktop()
+    owner = session.front(title)
+    check(session.args.client and session.args.client_case == ["quick-look"] and isolated()
+          and os.getuid() != 0 and Path.cwd() == WORK and sample.resolve(strict=True) == WORK / "home/Term Project"
+          and session.profile.resolve(strict=True) == WORK / "desk/profile"
+          and desktop["OLO_TEST_DESKTOP"] == session.name and desktop["OLO_TEST_DESKTOP_ID"]
+          and Path(desktop["HOME"]).resolve(strict=True) == home
+          and Path(desktop["XDG_CONFIG_HOME"]).resolve(strict=True) == desk / "config"
+          and Path(desktop["XDG_DATA_HOME"]).resolve() == apps.parent
+          and session.private_socket().is_socket() and VIEWER.is_file()
+          and Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk")
+          and session.private_socket().parent == Path(desktop["XDG_RUNTIME_DIR"]) == WORK / "desk/run"
+          and os.getenv("REX_SERVER_SOCKET") == session.env["REX_SERVER_SOCKET"] == "unix:///work/rex.sock"
+          and not os.path.lexists(RECEIPT) and not os.path.lexists(WORK / "missing-studio-viewer"),
+          "Quick Look requires the private Studio desktop and Viewer.")
+    pane = dict(session_id=target, block_id=block)
+    grants = session.ipc("get_settings")["settings"]["rex"]
+    report = {}
+
+    def record(key, **facts):
+        report[key] = facts
+        save_report("quick-look", report)
+
+    def fresh(path, text):
+        check(path.resolve() == path, "The handler path left the private desktop.")
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with path.open("x") as out:
+            out.write(text)
+
+    def entry(name, types, command):
+        path = apps / ("private-" + name + ".desktop")
+        fresh(path, f"[Desktop Entry]\nType=Application\nName=Studio {name}\nMimeType={';'.join(types)};\nExec={command}\n")
+        return "".join(f"{kind}={path.name};\n" for kind in types)
+
+    choices = entry("viewer", ["image/png", "image/bmp"], f"{VIEWER} --look --view-only %F")
+    choices += entry("link", ["x-scheme-handler/http"], f"/usr/bin/python3 -IB {SCRIPT} %u")
+    choices += entry("missing", ["text/plain"], "/work/missing-studio-viewer %f")
+    fresh(desk / "config/olo/default-apps.list", "[Default Applications]\n" + choices)
+
+    def studio(expected=prompt):
+        def returned():
+            return any(w["focused"] and not w.get("settling") and w["pid"] == owner["pid"]
+                       and w["id"] == owner["id"] and w.get("surface") == owner["surface"] for w in session.screen())
+
+        wait_for("focus to return to Studio", returned, 8)
+        session.pid = owner["pid"]
+        session.find(lambda n: True, title, role="Terminal", focused=True)
+        [here] = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+        [tab] = rpc("session.view", session_id=target)["windows"]
+        process = rpc("com.superlogical.terminal.process", **pane)
+        shell = process["foreground"]
+        check(here["host"] == "local" and here["id"] == target and tab["focused_block_id"] == block
+              and shell["name"] == "bash" and shell["pid"] == process["child"]["pid"]
+              and terminal() == expected, "Quick Look changed the Studio pane or input.")
+
+    def picker(select, button, *, missing=False, shortcut=False):
+        if shortcut:
+            session.kit("key", 125, 21)  # Command+Y
+            pending = None
+        else:
+            pending = worker.submit(intent, "RunRexActionIntent", action=["pane.copy_id", "client.quick_look"])
+        panel, _ = session.find("Cancel", PANEL, role="Button")
+        check(panel["pid"] == owner["pid"] and panel["focused"], "Expected the Studio picker.")
+        try:
+            select()
+            session.find(button, PANEL, role="Button", enabled=True)
+            check((pending is None or not pending.done()) and session.front(PANEL)["surface"] == panel["surface"],
+                  "The picker changed before confirmation.")
+            session.click(button, PANEL)
+            session.gone(PANEL)
+        finally:
+            cancel = session.locate("Cancel", PANEL, role="Button", enabled=True)
+            if cancel and cancel[0]["id"] == panel["id"] and cancel[0]["pid"] == owner["pid"]:
+                session.click("Cancel", PANEL)
+        if pending is None:
+            return
+        result = pending.result(timeout=10)
+        if button == "Cancel" or missing:
+            check(result["result"] == "interrupted" and result["completed"] == 1 and result["operation"] == 2
+                  and result["results"] == [block], f"Unexpected preview result {result!r}.")
+            if missing:
+                check(result["status"] == "failed" and result["reason"] == "No available viewer can open this selection.",
+                      f"Unexpected missing handler result {result!r}.")
+                return result["status"]
+            check(result["status"] == "cancelled" and result["reason"] == "The dialog closed.",
+                  f"Unexpected cancellation {result!r}.")
+        else:
+            check(result["result"] == "actions" and result["results"] == [block, None],
+                  f"Unexpected Quick Look result {result!r}.")
+
+    def choose_link():
+        session.click("Visible Links", PANEL)
+        session.find("Open Link", PANEL, role="Button", enabled=False)
+        session.click(LINK, PANEL, "Row")
+        session.find("Open Link", PANEL, role="Button", enabled=True)
+        check(not RECEIPT.exists(), "Selecting the address launched a handler.")
+
+    def documents(paths):
+        return [w for w in session.screen() if w["title"] in paths and w.get("surface") and not w.get("settling")]
+
+    def view_set(name, suffix):
+        files = {}
+        for index, label in enumerate(("A.png", "B." + suffix, "C.png")):
+            path = sample / label
+            with path.open("xb") as out:
+                image = Image.new("RGB", (270 + 20 * index, 160), [(46, 93, 169), (214, 117, 43), (31, 139, 114)][index])
+                image.save(out, format=path.suffix[1:].upper())
+            files[label] = (path, path.stat(), path.read_bytes())
+        selected = "B." + suffix
+
+        def choose():
+            session.click(selected + "  File", PANEL, "Row")
+            session.kit("key", 29, 30)  # Ctrl+A keeps the current row on B.
+            for label in files:
+                session.find(lambda n: n.get("name") == label + "  File" and n.get("selected"), PANEL, role="Row")
+            check(not documents(files), "Viewer opened before confirmation.")
+
+        picker(choose, "Cancel")
+        studio()
+        check(not documents(files), "Cancelling the selection started Viewer.")
+        picker(choose, "Quick Look")
+
+        # Never call front() or activate a document before observing focus.
+        def loaded():
+            opened = documents(files)
+            if len(opened) != len(files) or {w["title"] for w in opened} != set(files):
+                return
+            for pid in {w["pid"] for w in opened}:
+                check(Path(f"/proc/{pid}/exe").samefile(VIEWER), "A different application received a preview.")
+                session.pid = pid
+                trees = {t["surface"]: t for t in session.menu(tree=True)}
+                for window in (w for w in opened if w["pid"] == pid):
+                    doc = trees.get(window["surface"])
+                    if not doc or not any(n["role"] == "Image" for n in doc["nodes"]):
+                        return
+                    path = files[window["title"]][0]
+                    check(doc["path"] == str(path), "The Viewer path differs from the original selection.")
+            return opened
+
+        opened = wait_for("the three Studio images in Viewer", loaded, 15)
+        focused = [w["title"] for w in opened if w["focused"]]
+        processes = len({w["pid"] for w in opened})
+        record(name, selection=selected, focused=focused, processes=processes, images=sorted(files), cancel=True)
+        session.kit("shot", session.out / f"viewer-{name}.png")
+        check(processes == 1 and focused == [selected], f"Viewer launched {processes} times and focused {focused}.")
+        for window in sorted(opened, key=lambda w: w["focused"]):
+            check(any((w["id"], w["pid"], w["surface"]) == (window["id"], window["pid"], window["surface"])
+                      for w in documents(files)), "A Viewer document changed.")
+            session.ipc("close", id=window["id"])
+            session.gone(window["title"])
+        studio()
+        for path, stat, content in files.values():
+            check(os.path.samestat(path.lstat(), stat) and path.read_bytes() == content, "Viewer changed a source file.")
+            path.unlink()
+
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        studio()
+        draft = " " + LINK
+        answer = rpc("com.superlogical.terminal.write", args={"data": draft}, **pane)
+        check(answer["bytes_written"] == len(draft), "Incomplete Studio link fixture.")
+        line = wait_for("the visible link in Studio", lambda: (s := terminal()).startswith(prompt) and s.endswith(draft) and s)
+        picker(choose_link, "Cancel")
+        studio(line)
+        check(not RECEIPT.exists(), "Cancel delivered the link.")
+        picker(choose_link, "Open Link", shortcut=True)
+        wait_for("the exact private link receipt", lambda: RECEIPT.is_file() and RECEIPT.read_text() == LINK, 6)
+        studio(line)
+        session.kit("key", 29, 22)  # Ctrl+U clears the draft without submitting it.
+        wait_for("the original prompt", lambda: terminal() == prompt)
+        record("link", cancel=True, exact_uri=True, prompt_restored=True)
+
+        missing = sample / "Unavailable.txt"
+        fresh(missing, "Only this private handler is missing.\n")
+        status = picker(lambda: session.click(missing.name + "  File", PANEL, "Row"), "Quick Look", missing=True)
+        studio()
+        check(not documents({missing.name}) and not os.path.lexists(WORK / "missing-studio-viewer"),
+              "An unavailable handler opened a document.")
+        missing.unlink()
+        record("missing", launch_failed=True, status=status)
+        view_set("png", "png")
+        view_set("mixed", "bmp")
+    check(session.ipc("get_settings")["settings"]["rex"] == grants, "Quick Look changed the host settings.")
+
+
+if __name__ == "__main__":
+    receive()

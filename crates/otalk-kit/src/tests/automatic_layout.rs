@@ -4,6 +4,8 @@
 
 #[path = "automatic_layout/breakdown.rs"]
 mod breakdown;
+#[path = "automatic_layout/color_plane.rs"]
+mod color_plane;
 #[path = "automatic_layout/date_picker.rs"]
 mod date_picker;
 #[path = "automatic_layout/form_stops.rs"]
@@ -454,6 +456,44 @@ fn labeled_steppers_keep_their_units_near_the_buttons() {
                 near(duration.x, start, "wrapped menu");
             } else {
                 near(duration.x - right(wait), m::TIGHT, "long menu gap");
+            }
+        }
+    }
+    w.close();
+}
+
+#[test]
+fn compact_toolbars_keep_even_spacing_through_a_stepper() {
+    let _lint = Lint::new();
+    let source = r#"app Rotations {
+        state part = 0
+        state value = 25
+        view {
+            Panel {
+                Toolbar(density: .compact) {
+                    Choices(["Angle", "Scale"], part, presentation: .menu, name: "Transform", change: i => part = i)
+                    Stepper(value, from: 0, to: 359, name: "Degrees", change: n => value = n)
+                    Button("Reset", press: () => value = 25)
+                }
+            }
+        }
+    }"#;
+    let hub = open_source(source);
+    let w = &hub.windows[&1];
+    for scale in SCALES {
+        for width in [720, 412] {
+            let nodes = room(w, width, 480, scale);
+            let row = ["Transform", "Decrease Degrees", "Degrees", "Increase Degrees", "Reset"];
+            inspect(&nodes, &row, width, 480);
+            // TextInput reports its editable area. The visible frame extends
+            // by the snapped text inset on either side.
+            let inset = |n: &UiNode| if n.role == "TextInput" { (m::TEXT_INSET * scale).round() / scale } else { 0. };
+            for pair in row.windows(2) {
+                let a = named(&nodes, pair[0]);
+                let b = named(&nodes, pair[1]);
+                let gap = b.x - inset(b) - right(a) - inset(a);
+                near(gap, m::TIGHT, &format!("{} to {} gap at {width} and {scale}×", pair[0], pair[1]));
+                near(a.y + a.height / 2., b.y + b.height / 2., "stepper center");
             }
         }
     }
@@ -1840,6 +1880,44 @@ fn table_clicks_keep_the_pressed_button_and_the_record_under_it() {
     w.close();
 }
 
+#[test]
+fn a_meter_beside_two_controls_shares_their_row_centers() {
+    let _lint = Lint::new();
+    let hub = sample(
+        r#"app Mixer {
+        state source = 0
+        state gain = 20
+        view {
+            Panel(density: .compact) {
+                Row(gap: 12, align: .center) {
+                    Column(width: 112, gap: 6, align: .start) {
+                        Choices(["Mic", "Line"], source, name: "Input", presentation: .menu, change: i => source = i)
+                        Stepper(gain, from: 0, to: 100, name: "Level", change: i => gain = i)
+                    }
+                    Toolbar(grow: 1, density: .compact) {
+                        Slider(gain, from: 0, to: 100, step: 1, name: "Gain", change: i => gain = round(i))
+                        Text("{gain} dB", name: "Reading")
+                    }
+                }
+            }
+        }
+    }"#,
+    );
+    let w = &hub.windows[&1];
+    for scale in SCALES {
+        for width in [560, 346] {
+            let nodes = room(w, width, 220, scale);
+            inspect(&nodes, &["Level", "Input", "Reading", "Gain"], width, 220);
+            let lines = lint::drawn(w, review::drawn_lines);
+            near(baseline(&lines, "Mic"), baseline(&lines, "Gain"), "meter title");
+            near(baseline(&lines, "Gain"), baseline(&lines, "20 dB"), "meter reading");
+            let center = |n: &UiNode| n.y + n.height / 2.;
+            near(center(named(&nodes, "Level")), center(named(&nodes, "Gain")), "adjustment");
+        }
+    }
+    w.close();
+}
+
 const READINGS: &str = r#"app Readings {
     view {
         Panel {
@@ -2195,10 +2273,49 @@ const ARCADE: &str = r#"app Arcade {
 
 const COMPONENTS: &str = r#"app Components {
     state label="Native slots"
+    state ink = #ffcc66
     view for line components.slots {
         Panel {
             Text(label, name: "Heading")
+            ColorPicker(ink, name: "Ink", change: color => ink = color)
+            ThemeTool("load", data: "current", name: "Load", change: s => label=s)
             ActivityBrowser("Overview", ["Overview", "CPU"], change: s => label=s)
+            TerminalTool("devices")
+            TerminalTool("quick-apply", data: to_text(label), name: "Apply")
+            TerminalLayout(navigation: "sessions", setup: "welcome", resume: "welcome", change: s => label=s) {
+                Navigator(mode: "sessions") {
+                    NavigationItem("Sessions", key: "sessions", icon: "terminal") { HostTree(preview_rows: 2); NavigationAction("Add Host…", command: "app.add_host") }
+                    NavigationItem("Activity", key: "activity", icon: "pulse") { ActivityList(preview_rows: 4, minimap: true) }
+                }
+                PaneContent("setup") { Panel() { Text("Setup") } }
+                ReportBook() {
+                    ReportPage("Versions") {
+                        ReportValue("Selected API", source: "api")
+                    }
+                }
+                WorkspaceArea() {
+                    TabStrip(new_tab: true, child_tabs: true, icons: true, orientation: "preference")
+                    Breadcrumbs()
+                    FindBar()
+                    PaneGrid(actions: ["pane.close"], empty: "session.new", cursor_thickness: 1.5, cursor_rounded: true, cursor_glide: false,
+                        corner: "bottom_right", taskbar: ["restore_all", "top_left", "bottom_right"])
+                }
+                StatusLine() { StatusItem("grid", detail: true, name: "Grid") }
+                AppMenu("Edit", id: "edit") { CommandItem("Copy", command: "terminal.copy"); Line(); CommandList("files") }
+                KeyBindings() { KeyBinding("client.tab.next", keys: "ctrl+tab", mode: "", profile: "next-tab", args: "", platform: "mac") }
+                CommandBrowser(title: "Commands", palette: "Command Palette", hint: "Find", command: "Action", shortcut: "Key", source: "Source", arguments: "Arguments", empty: "None") {
+                    CommandCategory("Everything", filter: "all")
+                    CommandPage("Views", id: "command-views", groups: ["View"], keywords: ["sidebar"], hint: "Find a view", empty: "No views", query: "find") {
+                        CommandItem("Show Sidebar", command: "app.toggle_sidebar")
+                    }
+                    CommandTool("Save", action: "save")
+                }
+                PreferenceBook(title: "Preferences", search: "all") {
+                    PreferenceSection("Appearance", category: "Terminal", id: "appearance") {
+                        PreferenceItem("client.setting.terminal.typography.size", label: "Font", editor: "slider", keywords: "zoom", detail: "Size in points")
+                    }
+                }
+            }
             VolumePicker(action: "", change: s => label=s)
             UsageMap(action: "", collector: true, change: s => label=s)
             FolderView(mode: "list", navigator: true, change: s => label=s)
@@ -2279,6 +2396,7 @@ fn the_native_gallery_exercises_every_registered_control_argument_and_choice() {
         (LEDGER, "Hours A"),
         (DAY, "Booked"),
         (date_picker::LOG, calendar.as_str()),
+        (color_plane::CHANNELS, "Wheel"),
         (READINGS, "Spanish phrases"),
         (SUBJECTS, "Photo title"),
         (FIELDS, "Heading"),
@@ -2320,6 +2438,34 @@ fn the_native_gallery_exercises_every_registered_control_argument_and_choice() {
     }
     let gaps = expected().difference(&seen).cloned().collect::<Vec<_>>();
     assert!(gaps.is_empty(), "Add native gallery examples for {}", gaps.join(", "));
+}
+
+#[test]
+fn a_short_panel_leaves_the_spare_height_for_its_sibling() {
+    let _lint = Lint::new();
+    for stack in ["Column { BODY }", "BODY"] {
+        let body = r#"Panel(density: .compact) {
+            Text("Where do you want to start?")
+            Toolbar { Button("Next", id: "next", press: () => visits += 1) }
+        }
+        Rows(1, name: "Jobs", height: 36, row: i => Text("Dock 7", name: "Destination"))"#;
+        let hub = open_source(&format!("app Jobs {{ state visits = 0\n view {{ {} }} }}", stack.replace("BODY", body)));
+        let w = &hub.windows[&1];
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            let mut top = None;
+            for height in [320, 700] {
+                let nodes = room(w, 540, height, scale);
+                let list = part(&nodes, "List", "Jobs");
+                let next = part(&nodes, "Button", "Next");
+                separate(next, list);
+                assert!(list.y - (next.y + next.height) <= 2. * m::BOX_INSET, "{stack} {next:?} {list:?}");
+                near(list.y + list.height, height as f32, "bottom of the list");
+                near(list.y, *top.get_or_insert(list.y), stack);
+                encloses(list, named(&nodes, "Destination"));
+            }
+        }
+        w.close();
+    }
 }
 
 #[test]

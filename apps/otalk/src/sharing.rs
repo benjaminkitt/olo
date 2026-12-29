@@ -40,6 +40,6 @@ pub fn run(profile: &Profile, args: &[&str]) -> Result<()> {
             eprintln!("{}", json!({"listening":receiver.addr()?}));
             output(&receiver.receive(alias, &cancel, |offer| offer.inspection.sha256 == *digest, progress)?)
         }
-        _ => bail!("Check the pairing or transfer arguments with otalk help."),
+        _ => bail!("Check the pairing or transfer arguments with {} help.", crate::program_name()),
     }
 }

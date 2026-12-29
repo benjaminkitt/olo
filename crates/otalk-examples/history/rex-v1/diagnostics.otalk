@@ -1,0 +1,26 @@
+// @id workspace-reports
+view workspaceReports() for line rex.reports {
+    ReportBook() {
+        ReportPage("Versions", id: "reports-versions") {
+            ReportValue("Olo Rex Client", source: "client", id: "reports-client")
+            ReportValue("Rex server", source: "server", id: "reports-server")
+            ReportValue("Connection", source: "state", id: "reports-state")
+        }
+        ReportPage("API", id: "reports-api") {
+            ReportValue("Selected API", source: "api", id: "reports-selected")
+            ReportValue("Server maximum", source: "server_max", id: "reports-server-max")
+            ReportValue("Client minimum", source: "client_min", id: "reports-client-min")
+            ReportValue("Client maximum", source: "client_max", id: "reports-client-max")
+        }
+        ReportPage("Workspace", id: "reports-workspace") {
+            ReportValue("Sessions", source: "sessions", id: "reports-sessions")
+            ReportValue("Tabs", source: "tabs", id: "reports-tabs")
+            ReportValue("Panes", source: "panes", id: "reports-panes")
+            ReportValue("Keyboard diagnostics", source: "warnings", id: "reports-warnings")
+        }
+        ReportPage("Routes", id: "reports-routes") {
+            ReportValue("Terminal streams", source: "routes", id: "reports-streams")
+        }
+    }
+}
+// @end

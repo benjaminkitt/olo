@@ -301,7 +301,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// key first (`hyper`), whose keys then go where a keyboard's go
     /// (`typed_key`).
     fn physical_key(&mut self, key: u32, pressed: bool, time: InputTime) -> KeyAction {
+        self.physical_key_from(key, pressed, time, None)
+    }
+
+    fn physical_key_from(&mut self, key: u32, pressed: bool, time: InputTime, remote: Option<u64>) -> KeyAction {
         let setting = self.settings.keyboard.profile.hyper;
+        if !self.remote.key_transition(remote, key, pressed, || self.keymap.is_held(&[key]) || self.hyper.held() && setting.key.code() == Some(key)) {
+            return KeyAction::None;
+        }
         if pressed && !self.hyper.held() && setting.key.code() == Some(key) {
             // The keymap hears nothing of the Hyper key alone: Super or
             // Control held for it would be a tap. (Its own tap is still
@@ -666,6 +673,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             }
             // Resident: a second start hands --toggle to the running one.
             S::Palette => self.spawn_program("olo-palette", &["--toggle"]),
+            S::QuickTerminal => {
+                if self.settings.otalk_enabled() && self.rescue.is_none() && !self.lock.locked() && !crate::desktop::greeter_session() {
+                    self.spawn_program(olo_xdg::experimental::otalk_program(), &["open", "rex", "--quick-terminal"]);
+                }
+            }
             S::EmojiPicker => self.spawn_program("olo-emoji-picker", &["--toggle"]),
             S::Find => {
                 // Bring back an open Find window rather than stacking more.
@@ -2715,6 +2727,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// [`Self::synthetic_input`] by `hand`: a swipe it begins is its own,
     /// which another hand's moves and lift leave alone (`swipe::Hand`).
     pub fn synthetic_input_by(&mut self, event: olo_protocol::SyntheticEvent, hand: crate::swipe::Hand) -> bool {
+        self.synthetic_input_from(event, hand, None)
+    }
+
+    pub(crate) fn synthetic_input_from(&mut self, event: olo_protocol::SyntheticEvent, hand: crate::swipe::Hand, remote: Option<u64>) -> bool {
         use olo_protocol::SyntheticEvent as S;
         // (A sensor's reading, not input: nothing wakes for it.)
         if let S::Presence { present, attentive } = event {
@@ -2742,7 +2758,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             self.power_activity();
             self.synthetic_swipe(event, hand);
         } else {
-            self.synthetic_input_inner(event);
+            self.synthetic_input_inner(event, remote);
         }
         if pointing {
             self.wake_under_pointer(before);
@@ -2752,7 +2768,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         true
     }
 
-    fn synthetic_input_inner(&mut self, event: olo_protocol::SyntheticEvent) {
+    fn synthetic_input_inner(&mut self, event: olo_protocol::SyntheticEvent, remote: Option<u64>) {
         use olo_protocol::SyntheticEvent as S;
         self.power_activity();
         let serial = SCOUNTER.next_serial();
@@ -2764,22 +2780,22 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             S::MoveBy { dx, dy } => {
                 let from = pointer.current_location();
                 let to = self.kept_on_screens(from, from + Point::from((dx, dy)));
-                self.synthetic_input_inner(S::Move { x: to.x, y: to.y });
+                self.synthetic_input_inner(S::Move { x: to.x, y: to.y }, remote);
             }
             S::MoveOn { window, x, y } => {
                 if let Some(at) = crate::render::content_origin(&self.space, window) {
-                    self.synthetic_input_inner(S::Move { x: at.x as f64 + x, y: at.y as f64 + y });
+                    self.synthetic_input_inner(S::Move { x: at.x as f64 + x, y: at.y as f64 + y }, remote);
                 }
             }
             // (Where the pointer is over `window`: `Request::Synthetic`
             // looked before it came here.)
-            S::ButtonOn { button, pressed, .. } => self.synthetic_input_inner(S::Button { button, pressed }),
+            S::ButtonOn { button, pressed, .. } => self.synthetic_input_inner(S::Button { button, pressed }, remote),
             // (Taken in `synthetic_input_by`, with whose they are:
             // `swipe::synthetic_swipe`.)
             S::Swipe { .. } | S::SwipeBegin { .. } | S::SwipeMove { .. } | S::SwipeEnd { .. } => {}
             S::Keysym { keysym, pressed } => {
                 let _ = (serial, time, pointer);
-                self.keysym_input(keysym, pressed);
+                self.keysym_input(keysym, pressed, remote);
             }
             S::Move { x, y } => {
                 let pos: Point<f64, Logical> = (x, y).into();
@@ -2793,7 +2809,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             }
             S::Button { button, pressed } => {
                 let state = if pressed { wl_pointer::ButtonState::Pressed } else { wl_pointer::ButtonState::Released };
-                self.pointer_button(SYNTHETIC_DEVICE, button, state, time);
+                let device = remote.map(crate::remote::pointer_id);
+                self.pointer_button(device.as_deref().unwrap_or(SYNTHETIC_DEVICE), button, state, time);
             }
             // (A synthetic power key: a headless session's, for tests,
             // which never restarts the computer; the session's is dropped.)
@@ -2804,7 +2821,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             }
             S::Key { key, pressed } => {
                 let _ = serial;
-                let action = self.physical_key(key, pressed, time);
+                let action = self.physical_key_from(key, pressed, time, remote);
                 if let KeyAction::Quit = action {
                     self.process_common_key_action(action);
                 }
@@ -2909,6 +2926,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// a taken chord's release, Twitcher) goes where `physical_key` sends
     /// it; the keys themselves the seat lets go of.
     pub(crate) fn release_every_key(&mut self) {
+        self.remote.forget_keys();
         self.hyper.reset();
         self.rescue_chord.reset();
         for out in self.keymap.reset() {

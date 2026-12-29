@@ -146,7 +146,7 @@ impl Workspace {
         let divider = side_divider_within(
             &layout.split,
             left,
-            "Terminal width",
+            olo_kit::words::tr("Terminal width"),
             cx.listener({
                 let layout = layout.clone();
                 move |_: &mut V, _, cx| {
@@ -259,7 +259,8 @@ impl Session {
     }
 
     fn status(&mut self, message: impl Into<String>, failed: bool, cx: &mut Cx<Self>) {
-        self.status = message.into().replace(['\r', '\n'], " ");
+        let message = message.into();
+        self.status = olo_kit::words::of_said(&message).replace(['\r', '\n'], " ");
         self.failed = failed;
         cx.invalidate();
     }
@@ -418,17 +419,10 @@ impl Session {
         }
     }
 
-    fn chooser(&self, width: f32, compact: bool, cx: &mut Cx<Self>) -> Element {
+    fn chooser(&self, width: f32, compact: bool, resume: Option<Button>, cx: &mut Cx<Self>) -> Element {
         let free = !self.loading;
         let gap = if compact { m::TIGHT } else { m::SPACING };
-        let mut head = row().child(div().flex_1().min_w_0().child(StringView::new("Running here").bold(true).cut(true)));
-        if let Some(resume) = self.choices.resume.as_ref() {
-            head = head.child(Button::new("Resume").enabled(free).tip(format!("Reopen this request’s {} terminal.", resume.harness.name())).on_click(cx.listener(|v: &mut Self, _, cx| {
-                if let Some(target) = v.choices.resume.clone() {
-                    v.attach(Choice::Attach(target), cx);
-                }
-            })));
-        }
+        let mut head = row().child(div().flex_1().min_w_0().child(StringView::new("Running here").bold(true).cut(true))).children(resume);
         head = head.child(Button::new("Refresh").enabled(free).on_click(cx.listener(|v: &mut Self, _, cx| v.refresh(cx)))).child(
             Button::new("Use Tab").enabled(free && self.list.selected_row().is_some()).on_click(cx.listener(|v: &mut Self, _, cx| {
                 if let Some(i) = v.list.selected_row() {
@@ -472,9 +466,9 @@ impl Session {
                 let installed = self.choices.available[h as usize];
                 let mut button = Button::new(h.name()).enabled(free && installed).on_click(cx.listener(move |v: &mut Self, _, cx| v.attach(Choice::Start(h, v.launch.clone()), cx)));
                 if !installed && free {
-                    button = button.tip(format!("Install {} to start it here.", h.name()));
+                    button = button.tip(olo_kit::tr!("Install {} to start it here.", h.name()));
                 } else if self.choices.previous == Some(h) {
-                    button = button.tip(format!("You last used {}. Start it in a new tab.", h.name()));
+                    button = button.tip(olo_kit::tr!("You last used {}. Start it in a new tab.", h.name()));
                 }
                 buttons = buttons.child(button);
             }
@@ -579,6 +573,21 @@ impl View for Session {
                 cx.emit(Notice::Detach);
             }
         })));
+        let mut resume = self.choices.resume.as_ref().filter(|_| choosing).map(|target| {
+            Button::new("Resume").enabled(!self.loading).tip(olo_kit::tr!("Reopen this request’s {} terminal.", target.harness.name())).on_click(cx.listener(|v: &mut Self, _, cx| {
+                if let Some(target) = v.choices.resume.clone() {
+                    v.attach(Choice::Attach(target), cx);
+                }
+            }))
+        });
+        if let Some(button) = &resume {
+            let title = style::text_width(olo_kit::words::of("Running here"), style::PLAIN_SIZE, style::ui_font(olo_kit::FontWeight::BOLD));
+            let buttons = button.natural_width() + button_width("Refresh", false) + button_width("Use Tab", false);
+            // Keep Resume after Back in the tab order without taking a row from the list.
+            if f32::from(title).ceil() + buttons + 3. * m::TIGHT > width {
+                head = head.children(resume.take().map(|b| b.height(BAR)));
+            }
+        }
         body = body.child(head);
         if self.editing {
             let editor = ScrollView::new(&self.scroll)
@@ -590,10 +599,10 @@ impl View for Session {
         } else if let Some(pane) = &self.pane {
             body = body.child(div().flex().flex_col().flex_1().min_h_0().min_w_0().overflow_hidden().child(pane));
         } else {
-            body = body.child(self.chooser(width, compact, cx));
+            body = body.child(self.chooser(width, compact, resume, cx));
         }
         if self.pane.is_some() || self.editing || (!self.status.is_empty() && !self.loading) {
-            let message = if self.editing && self.status.is_empty() { "Edit the prompt before you insert it." } else { &self.status };
+            let message = if self.editing && self.status.is_empty() { olo_kit::words::tr("Edit the prompt before you insert it.") } else { &self.status };
             let mut text = StringView::new(message.to_owned()).lines(2).cut(true);
             if self.failed {
                 text = text.color(style::c(theme::palette().failure));

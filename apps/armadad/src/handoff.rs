@@ -987,8 +987,8 @@ mod tests {
     fn the_old_keys_link_and_its_include_go_and_the_rest_stays() {
         use std::os::unix::process::CommandExt as _;
         const TEST: &str = "handoff::tests::the_old_keys_link_and_its_include_go_and_the_rest_stays";
-        const CHILD: &str = "OLO_TEST_KEYS_MIGRATION";
-        if std::env::var(CHILD).as_deref() == Ok(TEST) {
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_KEYS_MIGRATION", test: TEST, args: &["--exact", TEST] };
+        if invocation.is_child() {
             for mode in [0o644, 0o600] {
                 migrate_config(mode);
             }
@@ -997,7 +997,7 @@ mod tests {
         // The mask belongs to the process. Leave parallel tests' files alone.
         for mask in [0o022, 0o077] {
             let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-            child.args(["--exact", TEST]).env(CHILD, TEST);
+            invocation.prepare(&mut child);
             // SAFETY: umask is async-signal-safe and runs only in the child.
             unsafe {
                 child.pre_exec(move || {

@@ -152,7 +152,7 @@ pub fn load(entry: &Item, want: Want, cancel: &Arc<AtomicBool>, send: Send) {
             (_, "pdf") => return pdf::load(&entry.path, cancel, send),
             (_, "pptx" | "ppsx" | "potx") => return crate::pptx::load(&entry.path, cancel, send),
             (_, "md" | "markdown" | "mdown") => doc::markdown(&entry.path),
-            (_, "docx" | "odt" | "rtf" | "odp") => doc::office(&entry.path, &ext),
+            (_, "docx" | "odt" | "rtf" | "odp") => doc::office_while(&entry.path, &ext, cancel),
             (_, "xlsx" | "xlsm" | "xlsb" | "xls" | "ods" | "csv" | "tsv") => doc::table(&entry.path, &ext),
             (_, "ttf" | "otf" | "ttc" | "otc") => font(&entry.path),
             (Kind::Image, _) => image(&entry.path, max_image),
@@ -244,11 +244,80 @@ pub(crate) fn reopen_regular_file(file: &File) -> io::Result<File> {
     File::options().read(true).custom_flags(libc::O_NONBLOCK).open(format!("/proc/self/fd/{}", file.as_raw_fd()))
 }
 
-pub(crate) fn read_regular_file(path: &Path) -> Result<Vec<u8>, String> {
-    let (mut file, _) = open_regular_file(path)?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).map_err(|e| io_failure(path, &e))?;
-    Ok(bytes)
+/// A snapshot for a decoder that needs the whole document as a slice.
+/// Large files stay on disk in a private copy. Mapping the original
+/// would let a writer truncating it crash the decoder.
+pub enum DocumentBytes {
+    Memory(Vec<u8>),
+    Disk(memmap2::Mmap),
+}
+
+impl AsRef<[u8]> for DocumentBytes {
+    fn as_ref(&self) -> &[u8] {
+        match self {
+            Self::Memory(bytes) => bytes,
+            Self::Disk(map) => map,
+        }
+    }
+}
+
+/// Read through one regular file descriptor. Viewer gets its identity
+/// before reading so it can track changes while the PDF opens.
+pub fn read_document(path: &Path, found: impl FnOnce(Metadata), cancelled: impl Fn() -> bool) -> Result<(DocumentBytes, fs::Identity), String> {
+    use std::io::Write as _;
+    use std::os::unix::fs::PermissionsExt as _;
+    const MEMORY: u64 = 64 << 20;
+    let (mut file, meta) = open_regular_file(path)?;
+    let id = fs::Identity::of(&meta);
+    found(meta);
+    // Some virtual files report zero even when they contain data.
+    let limit = if id.size == 0 { isize::MAX as u64 } else { id.size };
+    let mut read = || -> io::Result<DocumentBytes> {
+        if limit > isize::MAX as u64 {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        let mut bytes = Vec::new();
+        let mut copy = None;
+        let mut read = 0;
+        loop {
+            if cancelled() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            let mut part = Read::by_ref(&mut file).take((limit - read + 1).min(4 << 20));
+            let n = if (1..=MEMORY).contains(&id.size) || (id.size == 0 && read < MEMORY) {
+                part.read_to_end(&mut bytes)? as u64
+            } else {
+                if copy.is_none() {
+                    let mut draft = olo_xdg::scratch_file()?;
+                    draft.set_permissions(std::fs::Permissions::from_mode(0o400))?;
+                    draft.write_all(&bytes)?;
+                    bytes = Vec::new();
+                    copy = Some(draft);
+                }
+                io::copy(&mut part, copy.as_mut().unwrap())?
+            };
+            read += n;
+            if read > limit || (id.size == 0 && file.metadata()?.len() != 0) {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            if n == 0 {
+                break;
+            }
+        }
+        if fs::Identity::of(&file.metadata()?) != id {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let Some(copy) = copy else { return Ok(DocumentBytes::Memory(bytes)) };
+        let meta = copy.metadata()?;
+        if !meta.is_file() || meta.nlink() != 0 || meta.mode() & 0o377 != 0 || meta.len() != read {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        // SAFETY: scratch_file creates an unnamed O_TMPFILE. Nothing
+        // else has the descriptor. Its only writer closes here and the
+        // kernel frees the file with the last mapping, or on error.
+        unsafe { memmap2::Mmap::map(&copy) }.map(DocumentBytes::Disk)
+    };
+    read().map(|bytes| (bytes, id)).map_err(|e| io_failure(path, &e))
 }
 
 /// The opened, nonempty file expected by image, drawing and font decoders.

@@ -230,6 +230,8 @@ fn close_all_gives_each_program_its_own_windows_as_one_request() {
         xdg.destroy();
         mail.sync(&mut rig);
         assert!(rig.state.window_by_id(m0).is_some_and(|w| !w.alive()), "Mail's closed window is still parked until the next tick, the case this covers");
+        let (reply, _) = rig.ask(&Request::Close { id: m0 });
+        assert!(matches!(&reply, Reply::Error { message } if message == "no such window"), "Close on a window Mail already closed: {reply:?}");
         let open = |rig: &Rig, id: u64| rig.state.window_by_id(id).is_some_and(|w| w.alive());
         assert!(!open(&rig, m0) && open(&rig, e0) && open(&rig, e1), "one app's Cancel held another's windows");
 

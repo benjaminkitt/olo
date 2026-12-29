@@ -56,7 +56,8 @@ pub struct Style {
 pub struct Picture {
     /// Where its file is: from the document's folder when relative
     /// (`resolve`).
-    pub path: String,
+    #[serde(with = "crate::snapshot_path::file")]
+    pub path: PathBuf,
     /// Points across and down.
     pub width: f32,
     pub height: f32,
@@ -1257,10 +1258,6 @@ pub struct Loaded {
     /// We may not write it.
     pub read_only: bool,
     pub styles_unreadable: bool,
-    /// The file's own place, its links followed: its pictures' paths are
-    /// taken from its folder (a link to a document in another folder).
-    /// None when there is none, or its name isn't UTF-8 (`real_folder`).
-    pub real: Option<PathBuf>,
     /// Which file was read (`Identity`), as it was when read.
     pub identity: Option<Identity>,
     /// The name's entry, its links followed (`files::entry`), whatever
@@ -1356,7 +1353,7 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     let identity = identity_of(&file);
     #[cfg(test)]
     testing::opened(path);
-    let place = Place { real: real_folder(&entry.path()).map(|_| entry.path()), read_only: !entry.may_write(&file), entry: entry.path() };
+    let place = Place { read_only: !entry.may_write(&file), entry: entry.path() };
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     // A Rich Text file, as StyledEdit saves one: the document in it.
@@ -1373,7 +1370,7 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     let legacy = runs.is_some() || paras.is_some() || align != Align::Left;
     let wrap = wrap.unwrap_or(true);
     if let Some(runs) = &mut runs {
-        crate::pictures::absolute(runs, place.real.as_deref().unwrap_or(path));
+        crate::pictures::absolute(runs, &place.entry);
     }
     Ok(Loaded {
         text,
@@ -1385,7 +1382,6 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
         latin1,
         read_only: place.read_only,
         styles_unreadable,
-        real: place.real,
         identity,
         entry: Some(place.entry),
         legacy,
@@ -1393,11 +1389,9 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     })
 }
 
-/// Where a file read is: its entry, the same with its folder's name
-/// UTF-8 (`real_folder`), and whether it may be written.
+/// The entry we read and whether we can write it.
 struct Place {
     entry: PathBuf,
-    real: Option<PathBuf>,
     read_only: bool,
 }
 
@@ -1450,21 +1444,11 @@ fn load_rich_text(file: &File, bytes: &[u8], identity: Option<Identity>, place: 
         latin1: false,
         read_only: place.read_only,
         styles_unreadable: false,
-        real: place.real,
         identity,
         entry: Some(place.entry),
         legacy: false,
         marked: Some(marked),
     })
-}
-
-/// The folder of `real` (a file's path, its links followed) when that
-/// folder's name is UTF-8: its pictures' paths are taken from that
-/// folder. (A picture's path is a string, so one in a folder named
-/// otherwise would be read from a name changed in the reading; the
-/// document's own folder, as before links were followed, is used then.)
-pub fn real_folder(real: &Path) -> Option<&Path> {
-    real.parent().filter(|folder| folder.to_str().is_some())
 }
 
 /// Whether `path` has a Rich Text file's name: a document saved there is
@@ -1592,19 +1576,49 @@ pub fn refused(r: crate::entry::Refused) -> io::Error {
     }
 }
 
-/// Write a Markdown, plain text or code document's text in place, whole
-/// (a draft beside its file, moved over it, keeping its permissions; a
-/// link at the name followed, never replaced), Wrap Lines and the header
-/// and footer beside it. Nothing at the name is checked first, as ever.
-/// A folder that couldn't be synced once the file was there says which
-/// file that is (`Refused::Failed`'s `put`). On a worker thread.
-pub fn save(path: &Path, text: &str, wrap: bool, page: Option<&Page>) -> Result<Written, crate::entry::Refused> {
-    let Some(entry) = crate::entry::Entry::open(path)? else { return Err(io::Error::from(io::ErrorKind::NotFound).into()) };
+/// Save and Save All may replace only the file the window read or wrote
+/// at this entry. A link can move to a second name for the same file.
+/// A missing file can be created, provided the name stays free.
+pub fn replacing(entry: &crate::entry::Entry, known: Option<&(Identity, PathBuf)>) -> Result<Option<Identity>, crate::entry::Refused> {
+    use crate::entry::{Held, Refused};
+    match (entry.look()?, known) {
+        (Held::Nothing, _) => Ok(None),
+        (Held::File(there), Some((read, at))) if there == *read && entry.path() == *at => {
+            // Permission to rename in the folder needn't include permission to edit this file.
+            if !entry.writable() {
+                return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
+            }
+            Ok(Some(there))
+        }
+        _ => Err(Refused::Changed { kept: None }),
+    }
+}
+
+/// Save Markdown, plain text or code without changing its text or undo history.
+pub fn save_text(
+    entry: &crate::entry::Entry,
+    known: Option<&(Identity, PathBuf)>,
+    text: &str,
+    wrap: bool,
+    page: Option<&Page>,
+    calls: &dyn crate::entry::Calls,
+) -> Result<Written, crate::entry::Refused> {
+    let replacing = replacing(entry, known)?;
     let mode = entry.mode()?;
     let mut draft = entry.draft(if mode.is_some() { 0o600 } else { 0o666 })?;
     let (kept, identity) = write_draft(&mut draft, text.as_bytes(), wrap, page, mode)?;
-    entry.put_in_place(draft, &crate::entry::System)?;
+    match replacing {
+        None => entry.put_new(draft, calls),
+        Some(there) => entry.replace(draft, &there, calls),
+    }?;
     Ok(Written { page: kept, identity, entry: entry.path() })
+}
+
+#[cfg(test)]
+pub fn save(path: &Path, text: &str, wrap: bool, page: Option<&Page>) -> Result<Written, crate::entry::Refused> {
+    let entry = crate::entry::Entry::open(path)?.unwrap();
+    let known = Identity::at(path)?.map(|id| (id, entry.path()));
+    save_text(&entry, known.as_ref(), text, wrap, page, &crate::entry::System)
 }
 
 /// Read a file's identity as it was read (`Loaded::identity`).
@@ -2020,7 +2034,7 @@ mod tests {
         std::fs::create_dir_all(&elsewhere).unwrap();
         let picture = real.join("printer.png");
         std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/richtext/testdata/printer.png"), &picture).unwrap();
-        let style = Style { picture: Some(Picture { path: picture.to_string_lossy().into_owned(), width: 48.0, height: 48.0, alt: String::new() }), ..Style::default() };
+        let style = Style { picture: Some(Picture { path: picture.clone(), width: 48.0, height: 48.0, alt: String::new() }), ..Style::default() };
         let path = real.join("note.txt");
         legacy(&path, "\u{FFFC}", &[Run { len: 3, style: style.clone() }], &[], Align::Left, true, None).unwrap();
         let link = elsewhere.join("note.txt");
@@ -2131,10 +2145,8 @@ mod tests {
         assert_eq!((l.text.as_str(), l.read_only), ("fixed", true), "the read-only file read was taken for the one put there after");
     }
 
-    /// Through a link into a folder whose name isn't UTF-8, a styled
-    /// document's picture is read beside the link, as it was before links
-    /// were followed. (Read from the real folder, the picture's path, a
-    /// string, lost that name's bytes and led to another file.)
+    /// A document opened directly or through a link must use the
+    /// picture in its own folder, even if the name isn't UTF-8.
     #[test]
     fn a_document_through_a_link_into_a_folder_named_beyond_utf8_keeps_its_picture() {
         use std::os::unix::ffi::OsStrExt as _;
@@ -2153,11 +2165,14 @@ mod tests {
         legacy(&folder.join("note.txt"), "\u{FFFC}", &[Run { len: 3, style }], &[], Align::Left, true, None).unwrap();
         let reports = scratch.path().join("Reports");
         std::os::unix::fs::symlink(&folder, &reports).unwrap();
-        let link = reports.join("note.txt");
-        let runs = load(&link).unwrap().runs.unwrap();
-        let shown = PathBuf::from(&runs[0].style.picture.as_ref().unwrap().path);
-        assert_eq!(std::fs::read(&shown).unwrap(), printer, "another file taken for its picture: {shown:?}");
-        assert!(crate::pictures::decode_sized(&shown).is_ok(), "its picture doesn’t draw");
+        for dir in [&reports, &folder] {
+            let runs = load(&dir.join("note.txt")).unwrap().runs.unwrap();
+            let snapshot = serde_json::to_vec(&runs).unwrap();
+            let restored: Vec<Run> = serde_json::from_slice(&snapshot).unwrap();
+            let shown = PathBuf::from(&restored[0].style.picture.as_ref().unwrap().path);
+            assert_eq!(std::fs::read(&shown).unwrap(), printer, "another file taken for its picture: {shown:?}");
+            assert!(crate::pictures::decode_sized(&shown).is_ok(), "its picture doesn’t draw");
+        }
     }
 
     #[test]

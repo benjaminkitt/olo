@@ -753,12 +753,7 @@ fn publish_draft(
     };
     match put {
         Put::Over | Put::OverRead => entry.put_in_place(draft, calls).map(|_| (at.clone(), identity)).map_err(refused),
-        Put::OverLink { link, file } => {
-            if !std::fs::symlink_metadata(to).is_ok_and(|m| m.is_symlink() && Identity::of(&m) == *link) || !std::fs::metadata(to).is_ok_and(|m| Identity::of(&m) == *file) {
-                return Err(SaveWhy::Changed);
-            }
-            entry.put_in_place(draft, calls).map(|_| (at.clone(), identity)).map_err(refused)
-        }
+        Put::OverLink { link, file } => entry.replace_link(draft, link, file, calls).map(|_| (at.clone(), identity)).map_err(refused),
         Put::OverOnly(read) | Put::OverLeaf(read) => match entry.look().map_err(|e| SaveWhy::Io(at.clone(), e))? {
             Held::Nothing if matches!(put, Put::OverOnly(_)) => entry.put_new(draft, calls).map(|_| (at.clone(), identity)).map_err(refused),
             Held::File(there) if there == *read => entry.replace(draft, read, calls).map(|_| (at.clone(), identity)).map_err(refused),
@@ -961,6 +956,26 @@ mod tests {
         assert_eq!(std::fs::read(path).unwrap(), before);
     }
 
+    #[test]
+    fn a_queued_copy_never_copies_a_replacement_for_the_picture_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Shown.png");
+        let other = dir.path().join("Replacement.png");
+        picture(4, 2).save(&path).unwrap();
+        picture(7, 5).save(&other).unwrap();
+        let shown = Editor::of_shown(path.clone(), (4, 2), Identity::at(&path).unwrap(), |_| {});
+        let first = Editor::new(other.clone(), (7, 5), |_| {});
+        let copies = Arc::new(Copies::default());
+        let (release, wait) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
+        copies.copy(&first, move |_, _| wait.recv_timeout(HANG_GUARD).expect("the first copy was never released"));
+        copies.copy(&shown, move |_, result| tx.send(result).unwrap());
+        std::fs::rename(other, path).unwrap();
+        release.send(()).unwrap();
+        let result = rx.recv_timeout(HANG_GUARD).expect("the queued copy never answered");
+        assert!(matches!(result, Some(Err(CopyError::Picture(_)))), "the queued copy accepted another picture");
+    }
+
     /// Hold a reply while a second window copies a floating point TIFF.
     /// Only the last request should reach the clipboard.
     #[test]
@@ -1069,9 +1084,22 @@ mod tests {
         struct Late<'a> {
             to: &'a Path,
             put: std::cell::Cell<bool>,
+            at_rename: bool,
+        }
+        impl Late<'_> {
+            fn replace(&self) {
+                if !self.put.replace(true) {
+                    let theirs = self.to.with_file_name("theirs");
+                    std::fs::write(&theirs, b"another program's").unwrap();
+                    std::fs::rename(&theirs, self.to).unwrap();
+                }
+            }
         }
         impl Calls for Late<'_> {
             fn rename(&self, dir: std::os::fd::BorrowedFd, from: &std::ffi::OsStr, to: &std::ffi::OsStr, how: entry::How) -> io::Result<()> {
+                if self.at_rename {
+                    self.replace();
+                }
                 entry::System.rename(dir, from, to, how)
             }
             fn link(&self, dir: std::os::fd::BorrowedFd, from: &std::ffi::OsStr, to: &std::ffi::OsStr) -> io::Result<()> {
@@ -1081,10 +1109,8 @@ mod tests {
                 entry::System.unlink(dir, name)
             }
             fn before(&self, step: entry::Step) {
-                if step == entry::Step::Put && !self.put.replace(true) {
-                    let theirs = self.to.with_file_name("theirs");
-                    std::fs::write(&theirs, b"another program's").unwrap();
-                    std::fs::rename(&theirs, self.to).unwrap();
+                if step == entry::Step::Put && !self.at_rename {
+                    self.replace();
                 }
             }
         }
@@ -1092,12 +1118,29 @@ mod tests {
         let to = scratch.path().join("Harbour.png");
         std::fs::write(&to, b"as read").unwrap();
         let read = Identity::at(&to).unwrap().unwrap();
-        let late = Late { to: &to, put: Default::default() };
+        let late = Late { to: &to, put: Default::default(), at_rename: false };
         let saved = publish_with(b"edited", &to, &Put::OverOnly(read), None, &late);
         assert!(matches!(saved, Err(SaveWhy::Changed)), "{saved:?}");
         assert_eq!(std::fs::read(&to).unwrap(), b"another program's", "the other program's file was replaced");
         let names: Vec<_> = std::fs::read_dir(scratch.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(names, ["Harbour.png"], "a draft was left behind");
+
+        // A Quick Look turn replaces a link itself. Try both before the
+        // last check and inside the rename, when only an exchange can tell.
+        let target = scratch.path().join("Original.png");
+        std::fs::write(&target, b"original").unwrap();
+        let file = Identity::at(&target).unwrap().unwrap();
+        for at_rename in [false, true] {
+            std::fs::remove_file(&to).unwrap();
+            std::os::unix::fs::symlink("Original.png", &to).unwrap();
+            let link = Identity::of(&std::fs::symlink_metadata(&to).unwrap());
+            let late = Late { to: &to, put: Default::default(), at_rename };
+            let saved = publish_with(b"turned", &to, &Put::OverLink { link, file }, None, &late);
+            assert!(matches!(saved, Err(SaveWhy::Changed)), "{saved:?}");
+            assert_eq!(std::fs::read(&to).unwrap(), b"another program's");
+            assert_eq!(std::fs::read(&target).unwrap(), b"original");
+            assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 2, "a draft was left behind");
+        }
     }
 
     /// The same, with the undo refused and the name a link into another

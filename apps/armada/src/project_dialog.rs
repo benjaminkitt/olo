@@ -17,12 +17,12 @@ use std::sync::Arc;
 use olo_armada_proto::project::{checked_name, name_key, project_id};
 use olo_armada_proto::{Request, ResponseData, TreeSummary};
 use olo_kit::{
-    Child, Cx, Element, IntoElement as _, ParentElement as _, Styled as _, View, WindowOptions, div, metrics as m, open_window, px,
+    Child, Cx, Element, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, View, WindowOptions, div, metrics as m, open_window, px,
     widgets::{Button, MenuField, StringView, TextControl, TextField, TextFieldEvent, button_row, divider_for, inline_error},
 };
 use olo_theme::Hue;
 
-use crate::remote_folder_dialog::{RemoteFolderDialog, path_in};
+use crate::remote_folder_dialog::{RemoteFolderDialog, host_folder, path_in};
 use crate::transport::ArmadaConn;
 use olo_kit::widgets::WARNING_AMBER;
 
@@ -192,7 +192,7 @@ impl ProjectDialog {
                 cx.invalidate();
                 return;
             }
-            ProjectAsk::New if self.projects => Ok(Request::ProjectCreate { name, root_cwd: folder, make_folder, accent: self.accent_chosen() }),
+            ProjectAsk::New if self.projects => Ok(Request::ProjectCreate { name, root_cwd: host_folder(folder), make_folder, accent: self.accent_chosen() }),
             ProjectAsk::New => Err((name, folder)),
         };
         self.busy = true;
@@ -220,7 +220,7 @@ fn asked(conn: &ArmadaConn, request: Request) -> Result<(String, Vec<TreeSummary
     match reply.data {
         Some(ResponseData::Project { tree_id, trees }) if reply.ok => Ok((tree_id, trees)),
         _ if reply.ok => Err(Refused::said(olo_kit::words::tr("The host answered something else than the project."))),
-        _ => Err(Refused { code: reply.error_code, words: reply.error.unwrap_or_else(|| olo_kit::words::tr("daemon error").into()) }),
+        _ => Err(Refused { code: reply.error_code, words: reply.error.as_deref().map(olo_kit::words::of_said).unwrap_or_else(|| olo_kit::words::tr("daemon error").into()) }),
     }
 }
 
@@ -232,7 +232,7 @@ fn made_as_a_tree(conn: &ArmadaConn, name: &str, folder: &str, home: &str, taken
         _ if folder.starts_with("~/") => format!("{}/{}", home.trim_end_matches('/'), &folder[2..]),
         _ => folder.to_owned(),
     };
-    let listed = conn.call(Request::FsList { path: Some(path), show_hidden: false, with_files: false });
+    let listed = conn.call(Request::FsList { path: Some(host_folder(path)), show_hidden: false, with_files: false });
     let Ok(ResponseData::DirListing(listing)) = listed else {
         return Err(Refused {
             code: Some("invalid_folder".into()),
@@ -329,6 +329,12 @@ impl View for ProjectDialog {
         let div_x = if asks_accent { divider_for(&["Name:", "Folder:", "Accent colour:"]) } else { divider_for(&["Name:", "Folder:"]) };
         let typed = self.name.read(cx).text().to_owned();
         let mut col = div()
+            .on_window_key_down(cx.listener(|v: &mut Self, e: &olo_kit::KeyDownEvent, cx| {
+                if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() && !e.is_held {
+                    cx.stop_propagation();
+                    cx.send(if v.make_asked.is_some() { ProjectMsg::DontMakeFolder } else { ProjectMsg::Cancel });
+                }
+            }))
             .w_full()
             .flex()
             .flex_col()
@@ -480,13 +486,17 @@ mod tests {
         // A daemon from before projects: its tree made, in the folder it lists.
         let sock = dir.join("old.sock");
         let asked = serve(&sock, |request| match request {
-            Request::FsList { path: Some(path), .. } if path == "/home/zoe/src/x" => Ok(ResponseData::DirListing(DirListing { path: path.clone(), home: "/home/zoe".into(), ..Default::default() })),
+            Request::FsList { path: Some(path), .. } => Ok(ResponseData::DirListing(DirListing { path: path.trim().trim_end_matches('/').to_owned(), home: "/home/zoe".into(), ..Default::default() })),
             Request::FsList { .. } => Err(("not_found".into(), "no such folder".into())),
             Request::TreeList => Ok(ResponseData::Trees(vec![project("été-2026", "Été 2026", 0)])),
             _ => Ok(ResponseData::Ok),
         });
         let (window, made) = dialog_on(&sock, false, false, Vec::new());
-        typed(&window, "Été 2026", "~/src/x");
+        window.update(|d, cx| {
+            d.name.update(cx, |f, cx| f.set_text("Été 2026", cx));
+            d.message(ProjectMsg::FolderChosen("~/src/x ".into()), cx);
+            d.message(ProjectMsg::Submit, cx);
+        });
         assert_eq!(made.recv_timeout(crate::projects::test_host::WAIT).as_deref(), Ok("été-2026"));
         let manifest: TreeManifest = drained(&asked)
             .into_iter()
@@ -496,7 +506,7 @@ mod tests {
             })
             .expect("the tree made");
         let defaults: TreeManifest = serde_json::from_value(serde_json::json!({ "tree_id": "", "name": "", "root_cwd": "" })).unwrap();
-        assert_eq!((manifest.tree_id.as_str(), manifest.name.as_str(), manifest.root_cwd.as_str()), ("été-2026", "Été 2026", "/home/zoe/src/x"));
+        assert_eq!((manifest.tree_id.as_str(), manifest.name.as_str(), manifest.root_cwd.as_str()), ("été-2026", "Été 2026", "/home/zoe/src/x "));
         assert!(
             manifest.redaction_enabled && manifest.retention_days == defaults.retention_days && manifest.default_stagger_ms == defaults.default_stagger_ms,
             "made without a manifest's defaults: {manifest:?}"
@@ -515,7 +525,7 @@ mod tests {
             Request::ProjectCreate { .. } => Err(("folder_missing".into(), "There’s no folder ~/src/x on this host.".into())),
             _ => Ok(ResponseData::Ok),
         });
-        let (window, _made) = dialog_on(&sock, true, true, Vec::new());
+        let (window, made) = dialog_on(&sock, true, true, Vec::new());
         let height = || {
             olo_kit::lint::settle(&window);
             crate::projects::test_host::ask(&window, |_, cx| f32::from(cx.viewport_size().height))
@@ -527,11 +537,12 @@ mod tests {
         assert!(comes_to_show(&window, make), "a folder that isn't there isn't asked about");
         let asking = height();
         assert!(asking > first + 40.0, "asking, the window is {asking} tall; {first} before");
-        window.update(|d, cx| d.message(ProjectMsg::DontMakeFolder, cx));
+        crate::projects::test_host::ask(&window, |_, cx| cx.headless_key("escape")).recv_timeout(crate::projects::test_host::WAIT).unwrap();
         let answered = height();
         assert!(!crate::projects::test_host::shows(&window, make), "the question stays after Don’t Make It");
         assert_eq!(answered, first, "the question answered");
-        window.close();
+        window.update(|_, cx| drop(cx.headless_key("escape")));
+        assert_eq!(made.recv_timeout(std::time::Duration::from_secs(5)), Err(mpsc::RecvTimeoutError::Disconnected), "Escape cancels New Project");
     }
 
     /// New Project asks for an accent colour on a host that keeps them, with None chosen

@@ -182,6 +182,136 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
     }
 
     #[test]
+    fn agent_paths_survive_a_relative_state_dir_and_an_older_skill_bundle() {
+        use sha2::{Digest, Sha256};
+        let (eng, dir) = two_projects_in(utf8_dir());
+        let work = dir.join("work");
+        let source = work.join("source");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("SKILL.md"), "Read the draft").unwrap();
+        eng.db.update_tree("website", |t| t.root_cwd = work.display().to_string()).unwrap();
+        let harnesses = vec![CliKind::Claude, CliKind::Codex, CliKind::Pi];
+        let change = Skill::Import { name: "notes".into(), source: "source".into(), harnesses, preview: false };
+        let added = ask(&eng, &CallerContext::operator(), Request::Skill { tree_id: "website".into(), scope: Scope::Project, change });
+        assert!(added.ok, "{:?}", added.error);
+        fs::remove_dir_all(source).unwrap();
+
+        // Recreate the registry and links an older daemon wrote with a relative --state-dir.
+        let to_root: PathBuf = std::env::current_dir().unwrap().ancestors().skip(1).map(|_| "..").collect();
+        let state = to_root.join(eng.state_dir.strip_prefix("/").unwrap());
+        let mut row = eng.db.all_skills().unwrap().pop().unwrap();
+        let object = state.join("skills/objects").join(&row.revision);
+        row.copies[0].folder = object.display().to_string();
+        eng.db.save_integration(&row.id, &row.projects, "skill", &row.name, Some(&row)).unwrap();
+        let key = serde_json::to_vec(&("olo-armada-project", [(&row.name, &row.revision)])).unwrap();
+        let hash: String = Sha256::digest(key).iter().map(|b| format!("{b:02x}")).collect();
+        let bundle = state.join("skills/bundles").join(hash);
+        let codex = dir.join("account");
+        let links = codex.join("skills/olo-armada-managed");
+        fs::create_dir_all(bundle.join("skills")).unwrap();
+        fs::create_dir_all(&links).unwrap();
+        let old = links.join(format!("notes-{}", row.revision));
+        for path in [bundle.join("skills/notes"), old.clone()] {
+            symlink(object.join("notes"), path).unwrap();
+        }
+        ended(eng);
+
+        let eng = ArmadaEngine::open_in(state, dir.join("armadad.sock"), dir.join("home"), "olo-agent-armada".into(), dir.join("run")).unwrap();
+        let held = crate::folder_brings::Held::open(&work).unwrap();
+        let mut agent = eng.db.get_agent("website", "qa").unwrap();
+        agent.manifest.cwd = work.display().to_string();
+        assert!(files::agent_files_dir(&eng, &agent.agent_id).unwrap().is_absolute());
+        assert!(files::agent_pins_dir(&eng, &agent.agent_id).unwrap().is_absolute());
+        for cli in [CliKind::Claude, CliKind::Codex, CliKind::Pi] {
+            agent.manifest.cli = cli;
+            let mut args = vec!["program".into()];
+            eng.managed_skills(&agent, &held, [&codex, &codex], None, &dir.join("run"), &mut args).unwrap();
+            let skill = match cli {
+                CliKind::Claude => Path::new(&args[2]).join("skills/notes"),
+                CliKind::Codex => old.clone(),
+                _ => PathBuf::from(&args[2]),
+            };
+            assert!(skill.is_absolute(), "{cli:?} received {skill:?}");
+            assert_eq!(fs::read_to_string(skill.join("SKILL.md")).unwrap(), "Read the draft");
+        }
+
+        // A different installation can have the same revision.
+        let other = Path::new("other/skills/objects").join(&row.revision).join("notes");
+        fs::remove_file(&old).unwrap();
+        symlink(&other, &old).unwrap();
+        agent.manifest.cli = CliKind::Codex;
+        assert!(eng.managed_skills(&agent, &held, [&codex, &codex], None, &dir.join("run"), &mut vec!["codex".into()]).is_err());
+        assert_eq!(fs::read_link(old).unwrap(), other);
+    }
+
+    #[test]
+    fn agent_paths_keep_the_original_home_and_runtime_bytes() {
+        use std::ffi::OsStr;
+        use std::os::unix::fs::DirBuilderExt as _;
+        let dir = utf8_dir();
+        let home = dir.join(OsStr::from_bytes(b"home-\xff"));
+        let run = dir.join(OsStr::from_bytes(b"r-\xfe"));
+        fs::DirBuilder::new().mode(0o700).create(&run).unwrap();
+        fs::create_dir(&home).unwrap();
+        let eng = ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), home.clone(), "sam".into(), run.clone()).unwrap();
+        project(&eng, "t");
+        let mut manifest = AgentManifest::minimal("t", "check", CliKind::Command, dir.to_str().unwrap());
+        let script = r#"printf '%s\0' "$HOME" "$XDG_RUNTIME_DIR" "$OLO_ARMADA_SOCK" "$SSH_AUTH_SOCK" > paths.part && mv paths.part paths"#;
+        manifest.flags = vec!["/bin/sh".into(), "-c".into(), script.into()];
+        let reply = ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest, start_now: true });
+        assert!(reply.ok, "{:?}", reply.error);
+        let paths = dir.join("paths");
+        until("the agent reported its folders and sockets", 10, &|| paths.exists());
+        let bytes = fs::read(paths).unwrap();
+        let paths: Vec<_> = bytes.split(|&b| b == 0).map(|p| Path::new(OsStr::from_bytes(p))).collect();
+        assert_eq!(paths[0], home);
+        for path in &paths[1..4] {
+            assert!(path.starts_with(&run), "{path:?} is outside {run:?}");
+        }
+    }
+
+    #[test]
+    fn agent_paths_find_pi_sessions_only_in_the_folder_pi_uses() {
+        let (eng, dir) = test_engine_in(utf8_dir());
+        let mut manifest = AgentManifest::minimal("t", "writer", CliKind::Pi, dir.to_str().unwrap());
+        manifest.env.insert("PI_CODING_AGENT_SESSION_DIR".into(), "old".into());
+        manifest.env.insert("PI_CODING_AGENT_DIR".into(), "other".into());
+        manifest.env_strip = vec!["PI_CODING_AGENT_SESSION_DIR".into(), "PI_CODING_AGENT_DIR".into()];
+        manifest.flags = vec!["--agent-dir".into(), "selected".into(), "--".into(), "--agent-dir".into(), "other".into()];
+        eng.db.upsert_agent(&manifest).unwrap();
+        for (folder, expected) in [("old", false), ("other/sessions", false), ("selected/sessions", true)] {
+            let id = new_id();
+            let record = serde_json::json!({"type":"session", "id":id, "cwd":manifest.cwd});
+            let root = dir.join(folder);
+            fs::create_dir_all(&root).unwrap();
+            fs::write(root.join(format!("2026-12-23_{id}.jsonl")), format!("{record}\n")).unwrap();
+            let choose = Request::SessionUse { tree_id: "t".into(), handle: "writer".into(), conversation_id: Some(id), conversation_cli: Some(CliKind::Pi) };
+            let answer = ask(&eng, &CallerContext::operator(), choose);
+            assert_eq!(answer.ok, expected, "{folder}: {:?}", answer.error);
+        }
+
+        let source = dir.join("source");
+        let records = source.join(".pi/agent/sessions");
+        fs::create_dir_all(&records).unwrap();
+        let id = new_id();
+        let file = format!("2026-12-23_{id}.jsonl");
+        let record = serde_json::json!({"type":"session", "id":id, "cwd":manifest.cwd});
+        fs::write(records.join(&file), format!("{record}\n")).unwrap();
+        let import = Request::SessionImport {
+            tree_id: "t".into(),
+            handle: "writer".into(),
+            cli: CliKind::Pi,
+            source_home: source.display().to_string(),
+            conversation_id: id,
+            source_cwd: manifest.cwd,
+            target_cwd: None,
+        };
+        let answer = ask(&eng, &CallerContext::operator(), import);
+        assert!(answer.ok, "{:?}", answer.error);
+        assert!(dir.join("selected/sessions").join(file).is_file());
+    }
+
+    #[test]
     fn shared_skills_follow_project_membership_without_writing_the_checkout() {
         let (eng, dir) = two_projects();
         let who = CallerContext::operator();

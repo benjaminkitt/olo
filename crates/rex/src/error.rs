@@ -82,6 +82,10 @@ pub enum RexError {
     Tls(String),
     #[error("protocol error: {0}")]
     Protocol(String),
+    #[error("{method} requires Rex API {required}. This connection selected API {selected}.")]
+    UnsupportedRevision { method: String, required: u32, selected: u32 },
+    #[error("The Rex server does not offer {0} on this connection.")]
+    Unavailable(String),
     #[error("data handshake rejected: {0:?}")]
     DataRejected(DataRejectReason),
     #[error("connection closed: {0}")]

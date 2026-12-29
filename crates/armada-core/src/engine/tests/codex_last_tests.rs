@@ -60,7 +60,7 @@ fn commentary_on_the_screen_never_becomes_the_answer() {
     writeln!(file, "{}", message(Some("commentary"), "Checking the total.")).unwrap();
     prompt(&rig);
     checked(&rig);
-    rig.eng.turn_clock(2_999);
+    turn_past(&rig.eng, "codex_turn_words", 0, 2_999);
     rig.wait_for_redraw_check();
     assert_eq!(events_of(&rig.eng, EventKind::AgentIdle).len(), before);
     rig.eng.turn_clock(1);
@@ -82,7 +82,7 @@ fn commentary_on_the_screen_never_becomes_the_answer() {
 fn the_same_screen_text_still_needs_its_source_corrected_after_a_minute() {
     let (rig, mut file, before) = working("• Four blue cards.");
     prompt(&rig);
-    rig.eng.turn_clock(3_000);
+    turn_past(&rig.eng, "codex_turn_words", 0, 3_000);
     let screen = published(&rig, before, None);
     assert_eq!(screen.words_from.as_deref(), Some("screen"));
     rig.eng.turn_clock(211_000);
@@ -192,6 +192,14 @@ fn a_missing_or_replaced_rollout_cannot_correct_a_screen_end() {
         }
         rig.wait_for_redraw_check();
         writeln!(file, "{}", message(Some("final_answer"), "Unrelated answer.")).unwrap();
+        rig.wait_for_redraw_check();
+        assert_eq!(events_of(&rig.eng, EventKind::AgentIdle).len(), before + 1, "replace={replace}");
+
+        // With the terminal still at the prompt, the next turn can show
+        // up only in the restored transcript. One full scan should see it.
+        writeln!(file, "{}", json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"fresh"}})).unwrap();
+        rig.wait_for_redraw_check();
+        assert_eq!(rig.state(), AgentState::Working, "missed the new turn after replace={replace}");
         checked(&rig);
         assert_eq!(events_of(&rig.eng, EventKind::AgentIdle).len(), before + 1, "replace={replace}");
     }
@@ -448,18 +456,26 @@ mod joined_reader {
     }
 
     #[test]
-    fn a_rewrite_cannot_pass_a_late_answer_to_a_screen_end() {
-        let (_dir, mut r) = rollout(&message(Some("commentary"), "Counting.").to_string());
-        let now = Instant::now();
-        let end = |r: &mut TurnRecord, prev| r.codex_end(&prev, &AgentState::Idle, PROMPT, None, now, Duration::ZERO);
-        assert!(matches!(end(&mut r, AgentState::Working), Decision::Wait));
-        assert!(matches!(end(&mut r, AgentState::Working), Decision::End(_)));
-        r.end_saved(false);
-        restamp(&r);
-        r.read_on();
-        append(&r, &message(Some("final_answer"), "Old.").to_string());
-        r.read_on();
-        assert!(matches!(end(&mut r, AgentState::Idle), Decision::None));
+    fn only_an_append_can_correct_a_screen_end_after_the_stamp_changes() {
+        for (progress, replaced) in [("Counting.", true), ("Sorting.", false)] {
+            let (_dir, mut r) = rollout(&message(Some("commentary"), progress).to_string());
+            let now = Instant::now();
+            let end = |r: &mut TurnRecord, prev| r.codex_end(&prev, &AgentState::Idle, PROMPT, None, now, Duration::ZERO);
+            assert!(matches!(end(&mut r, AgentState::Working), Decision::Wait));
+            assert!(matches!(end(&mut r, AgentState::Working), Decision::End(_)));
+            r.end_saved(false);
+            r.screen_announced(42);
+            restamp(&r);
+            r.read_on();
+            append(&r, &message(Some("final_answer"), "Six.").to_string());
+            r.read_on();
+            let answer = end(&mut r, AgentState::Idle);
+            if replaced {
+                assert!(matches!(answer, Decision::None), "a replacement rollout corrected the original turn");
+            } else {
+                assert!(matches!(answer, Decision::Correct(text, Some(42)) if text == "Six."), "the append lost its correction");
+            }
+        }
     }
 
     #[test]

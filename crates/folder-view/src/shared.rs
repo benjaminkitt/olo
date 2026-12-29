@@ -119,6 +119,7 @@ impl WinInfo {
 /// never waits for the disk.
 struct PlacesCache {
     places: Arc<places::Places>,
+    standard: Arc<Vec<(String, PathBuf)>>,
     read: Option<Instant>,
     reading: bool,
 }
@@ -142,7 +143,7 @@ pub fn shared() -> &'static Shared {
         hidden: AtomicBool::new(false),
         show_navigator: AtomicBool::new(true),
         undo: Mutex::new([("Undo".into(), false), ("Redo".into(), false)]),
-        places: Mutex::new(PlacesCache { places: Arc::new(places::Places::default()), read: None, reading: false }),
+        places: Mutex::new(PlacesCache { places: Arc::default(), standard: Arc::new(vec![("Home".into(), fs::home())]), read: None, reading: false }),
         infos: Mutex::new(HashMap::new()),
     })
 }
@@ -225,9 +226,10 @@ pub fn places() -> Arc<places::Places> {
             // Only folders that are there.
             p.favorites.retain(|d| d.is_dir());
             p.recent.retain(|d| d.is_dir());
+            let standard = places::standard();
             let mut c = shared().places.lock().unwrap_or_else(|e| e.into_inner());
-            let changed = *c.places != p;
-            *c = PlacesCache { places: Arc::new(p), read: Some(Instant::now()), reading: false };
+            let changed = *c.places != p || *c.standard != standard;
+            *c = PlacesCache { places: Arc::new(p), standard: Arc::new(standard), read: Some(Instant::now()), reading: false };
             drop(c);
             if changed {
                 ask(FolderAsk::Refresh);
@@ -235,6 +237,11 @@ pub fn places() -> Arc<places::Places> {
         });
     }
     c.places.clone()
+}
+
+/// The Go menu always has Home, even before its first disk read finishes.
+pub(crate) fn standard_places() -> Arc<Vec<(String, PathBuf)>> {
+    shared().places.lock().unwrap_or_else(|e| e.into_inner()).standard.clone()
 }
 
 /// The places were changed here (a favourite added): read again.
@@ -515,11 +522,23 @@ pub fn dropped_into_owned(mut drop: Dropped, paths: Vec<PathBuf>, dest: PathBuf,
 /// link to it; a picture, a link or text, a file of it. The links made
 /// (their names), or why it couldn't be done.
 pub fn dropped_into(drop: &Dropped, paths: Vec<PathBuf>, dest: PathBuf, origin: Option<u64>, cx: &mut WindowCx) -> Result<Vec<String>, String> {
+    dropped_into_with_job(drop, paths, dest, origin, cx, move |kind, sources, dest| ask(FolderAsk::Job { kind, sources, dest: Some(dest), origin }))
+}
+
+/// Handle a drop as in [`dropped_into`], letting the desktop reserve
+/// icon positions when a copy or move starts, including from the menu.
+pub fn dropped_into_with_job(
+    drop: &Dropped,
+    paths: Vec<PathBuf>,
+    dest: PathBuf,
+    origin: Option<u64>,
+    cx: &mut WindowCx,
+    start: impl Fn(JobKind, Vec<PathBuf>, PathBuf) + 'static,
+) -> Result<Vec<String>, String> {
     if drop.mime == olo_kit_base::promise::MIME {
         claim_promise(&drop.data, &dest);
         return Ok(Vec::new());
     }
-    let job = move |kind: JobKind, sources: Vec<PathBuf>, dest: PathBuf| ask(FolderAsk::Job { kind, sources, dest: Some(dest), origin });
     let wants_link = drop.types.iter().any(|t| t == olo_kit::dnd::LINK_TYPE);
     // An application dragged out of Deskbar: a link to it, named as
     // the application is.
@@ -574,6 +593,16 @@ pub fn dropped_into(drop: &Dropped, paths: Vec<PathBuf>, dest: PathBuf, origin: 
         return Err(olo_kit::tr!("“{}” can't go inside itself.", name));
     }
     let any_remote = fs::is_remote(&dest) || paths.iter().any(|p| fs::is_remote(p));
+    let job = move |kind: JobKind, mut paths: Vec<PathBuf>, dest: PathBuf| {
+        // Both Move Here and a direct move leave files already in this
+        // folder out of the job and its desktop placement.
+        if kind == JobKind::Move {
+            paths.retain(|p| fs::parent_of(p).as_deref() != Some(dest.as_path()));
+        }
+        if !paths.is_empty() {
+            start(kind, paths, dest);
+        }
+    };
     match drop.action {
         DragAction::Ask => {
             // The menu for a secondary-button drop, where it fell.
@@ -606,13 +635,7 @@ pub fn dropped_into(drop: &Dropped, paths: Vec<PathBuf>, dest: PathBuf, origin: 
                 }
             });
         }
-        DragAction::Move => {
-            // Already there: nothing to move.
-            let paths: Vec<PathBuf> = paths.into_iter().filter(|p| fs::parent_of(p).as_deref() != Some(dest.as_path())).collect();
-            if !paths.is_empty() {
-                job(JobKind::Move, paths, dest);
-            }
-        }
+        DragAction::Move => job(JobKind::Move, paths, dest),
         DragAction::Copy => job(JobKind::Copy, paths, dest),
     }
     Ok(Vec::new())

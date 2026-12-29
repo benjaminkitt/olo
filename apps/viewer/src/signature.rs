@@ -33,17 +33,7 @@ pub fn load() -> Vec<Signature> {
 
 /// Save the signatures (readable only by the user).
 pub fn store(all: &[Signature]) {
-    use std::os::unix::fs::PermissionsExt;
-    let path = store_path();
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let Ok(json) = serde_json::to_vec_pretty(all) else { return };
-    if let Err(e) = crate::pdfwork::write_atomic(&path, &json) {
-        tracing::warn!("saving signatures: {e}");
-        return;
-    }
-    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    olo_kit::store::save_private(store_path(), all);
 }
 
 /// Number and date in the Sign menu.
@@ -216,6 +206,39 @@ impl View for Pad {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_signatures_keeps_other_files_untouched_and_the_new_file_private() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let config = crate::test_dir::new("viewer-signatures-");
+        let test = std::thread::current().name().unwrap().to_owned();
+        if olo_kit::lint::own_program_with(&test, |cmd| {
+            cmd.env("XDG_CONFIG_HOME", config.path());
+        })
+        .is_some()
+        {
+            return;
+        }
+        let path = store_path();
+        assert!(path.starts_with(std::env::var_os("XDG_CONFIG_HOME").unwrap()));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let other = path.with_file_name("other");
+        std::fs::write(&other, "unrelated").unwrap();
+        let old_draft = path.with_file_name(format!(".signatures.json.olo-{}", std::process::id()));
+        symlink(&other, &old_draft).unwrap();
+        std::fs::write(&path, "[]").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let signatures = [from_strokes(&[vec![[3.0, 2.0], [10.0, 4.0]]]).unwrap()];
+        store(&signatures);
+        olo_kit::store::flush();
+        assert_eq!(std::fs::read(&other).unwrap(), b"unrelated");
+        assert_eq!(std::fs::read_link(old_draft).unwrap(), other);
+        let metadata = std::fs::symlink_metadata(path).unwrap();
+        assert!(metadata.is_file());
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+        assert_eq!(load(), signatures);
+    }
 
     #[test]
     fn normalises() {

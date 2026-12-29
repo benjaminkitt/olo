@@ -174,7 +174,24 @@ impl Host {
         std::fs::write(
             &tool,
             format!(
-                "#!/bin/sh\ncase \"$1\" in\nstart)\n\tset -m\n\tsleep 300 > /dev/null 2>&1 < /dev/null &\n\techo $! > '{dir}/session-'$2\n\tprintf '{{\"name\": \"%s\", \"pid\": %s}}\\n' \"$2\" \"$!\"\n\t;;\nstop)\n\techo \"stop $2\" >> '{dir}/asked'\n\tkill -TERM \"$(cat '{dir}/session-'$2)\" 2> /dev/null\n\t;;\nesac\n"
+                r#"#!/bin/bash
+OLO_TEST_SCREEN_CAPS=lifecycle-lock
+case "$1" in
+start)
+    set -m
+    mkdir -p "$XDG_RUNTIME_DIR/olo-screens"
+    env -i OLO_SCREEN="$2" /bin/bash -c 'exec -a olo-session /bin/sleep 300' > /dev/null 2>&1 < /dev/null &
+    echo $! > '{dir}/session-'$2
+    file="$XDG_RUNTIME_DIR/olo-screens/$2.json"
+    printf '{{"name":"%s","pid":%s,"width":800,"height":600,"olo_socket":"%s/no.sock"}}\n' "$2" "$!" "$XDG_RUNTIME_DIR" > "$file"
+    cat "$file"
+    ;;
+stop)
+    echo "stop $2" >> '{dir}/asked'
+    kill -TERM "$(cat '{dir}/session-'$2)" 2> /dev/null
+    ;;
+esac
+"#
             ),
         )
         .unwrap();
@@ -200,6 +217,7 @@ impl Host {
     /// started.
     fn tab_that_starts(&self, name: &str, flags: &str, block: Option<&str>) -> std::process::Child {
         let mut tab = self.command(Path::new("/bin/sh"));
+        tab.env("OLO_ALLOW_TEST_SCREEN_CAPS", "1");
         tab.arg("-c").arg(format!("'{HELPER}' screen start {name} {flags} > '{}/started-{name}'; read line", self.dir.display())).stdin(Stdio::piped());
         match block {
             Some(block) => tab.env("REX_BLOCK", block),
@@ -937,6 +955,113 @@ impl Drop for FakeGitHub {
     }
 }
 
+/// Try the same admission lock a new agent action checks. The current
+/// action still holds its own shared lease.
+fn wait_for_control_request(dir: &Path, name: &str, mut still_waiting: impl FnMut() -> bool) {
+    let path = dir.join(format!("{name}.control.request.lock"));
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Ok(file) = std::fs::File::open(&path)
+            && matches!(file.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock))
+        {
+            return;
+        }
+        assert!(still_waiting() && Instant::now() < until, "the person's request didn't wait for the agent's action");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn a_confirmed_host_stop_waits_for_an_action_to_finish() {
+    let host = Host::new("stop-action");
+    host.with_olo("[]");
+    std::fs::write(host.prefix().join("bin/olo-screen"), "#!/bin/sh\nOLO_TEST_SCREEN_CAPS=lifecycle-lock\nexit 1\n").unwrap();
+    let mut current = host.screen(&host.screens(), "qa");
+    let descriptor = host.screens().join("qa.json");
+    let mut data: serde_json::Value = serde_json::from_slice(&std::fs::read(&descriptor).unwrap()).unwrap();
+    data["olo_socket"] = serde_json::json!(host.dir.join("absent.sock"));
+    std::fs::write(&descriptor, data.to_string()).unwrap();
+    let action = std::fs::File::create(host.screens().join("qa.control.lock")).unwrap();
+    action.try_lock_shared().unwrap();
+    let mut stop = Session(
+        Command::new(HELPER)
+            .env_clear()
+            .env("HOME", host.dir.join("home"))
+            .env("XDG_RUNTIME_DIR", &host.dir)
+            .env("OLO_HOST_DESKTOP", host.prefix())
+            .env("OLO_ALLOW_TEST_SCREEN_CAPS", "1")
+            .args(["screen", "stop", "qa", "--expected-started", "1", "--expected-last-used", "0"])
+            .spawn()
+            .unwrap(),
+    );
+    wait_for_control_request(&host.screens(), "qa", || stop.0.try_wait().unwrap().is_none());
+    assert!(descriptor.exists() && current.0.try_wait().unwrap().is_none());
+    drop(action);
+    let until = Instant::now() + Duration::from_secs(15);
+    while stop.0.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < until, "the confirmed Stop did not finish");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(stop.0.wait().unwrap().success() && !descriptor.exists());
+}
+
+/// The tab ends while another launch already owns the same name. Even
+/// before the old process exits, its keeper must leave the new one alone.
+#[test]
+fn a_tab_keeper_stops_only_the_launch_it_was_given() {
+    use std::os::unix::process::CommandExt as _;
+    let host = Host::new("keeper");
+    host.with_olo("[]");
+    let tool = host.prefix().join("bin/olo-screen");
+    std::fs::write(&tool, "#!/bin/sh\nOLO_TEST_SCREEN_CAPS=lifecycle-lock\nprintf '%s\\n' \"$*\" >> \"$HOME/asked\"\n").unwrap();
+    let ticks = |pid| {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        stat.rsplit_once(')').unwrap().1.split_ascii_whitespace().nth(19).unwrap().to_owned()
+    };
+    let owner = Session::of("tab");
+    let (owner_pid, began) = (owner.0.id().to_string(), ticks(owner.0.id()));
+    drop(owner);
+    let keep = |session: &Session, token: Option<[u8; 16]>| {
+        let id = session.0.id();
+        let mut cmd = Command::new(HELPER);
+        cmd.env_clear().env("HOME", host.dir.join("home")).env("XDG_RUNTIME_DIR", &host.dir).env("OLO_HOST_DESKTOP", host.prefix()).env("OLO_ALLOW_TEST_SCREEN_CAPS", "1").args([
+            "screen",
+            "keep-until",
+            "qa",
+            &owner_pid,
+            &began,
+            &id.to_string(),
+            &ticks(id),
+        ]);
+        if let Some(token) = token {
+            cmd.arg(serde_json::json!(token).to_string());
+        }
+        // SAFETY: alarm is async-signal-safe and bounds only this child.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::alarm(20);
+                Ok(())
+            });
+        }
+        assert!(cmd.status().unwrap().success());
+    };
+    let old = Session::of("qa");
+    let mut current = host.screen(&host.screens(), "qa");
+    let descriptor = host.screens().join("qa.json");
+    let mut data: serde_json::Value = serde_json::from_slice(&std::fs::read(&descriptor).unwrap()).unwrap();
+    data["olo_socket"] = serde_json::json!(host.dir.join("absent.sock"));
+    std::fs::write(&descriptor, data.to_string()).unwrap();
+    keep(&old, None);
+    assert!(!host.dir.join("home/asked").exists(), "the keeper asked for an unguarded Stop by name");
+    assert!(descriptor.exists() && current.0.try_wait().unwrap().is_none());
+    data["launch_token"] = serde_json::to_value([1u8; 16]).unwrap();
+    std::fs::write(&descriptor, data.to_string()).unwrap();
+    keep(&current, Some([2; 16]));
+    assert!(descriptor.exists() && current.0.try_wait().unwrap().is_none());
+    keep(&current, Some([1; 16]));
+    assert!(!descriptor.exists() && current.0.try_wait().unwrap().is_some());
+}
+
 /// A screen started from a Rex tab is stopped when the tab's program
 /// ends, and not before; one started with `--keep`, or from no Rex tab,
 /// stays until it is stopped.
@@ -983,12 +1108,12 @@ fn a_screen_ends_with_the_tab_that_started_it() {
         drop(tab.stdin.take());
         tab.wait().unwrap();
     }
-    within(10, "the screen started from the tab is stopped when the tab's program ends", &|| host.asked() == "stop byhand\nstop work\n");
+    within(10, "the screen started from the tab is stopped when the tab's program ends", &|| !host.screens().join("work.json").exists());
     within(10, "and what ran on it has ended, its keeper too", &|| host.session("work").is_none() && !keeper_of("work"));
     // The others stay, and the one stopped by hand isn't stopped again
     // (whatever had its name by now): nothing more is asked.
     std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(host.asked(), "stop byhand\nstop work\n");
+    assert_eq!(host.asked(), "stop byhand\n");
     for name in ["kept", "bare"] {
         assert!(host.session(name).is_some(), "{name} was stopped with its tab");
     }
@@ -1222,7 +1347,6 @@ write_fixture_owner() {
     /// test Unix socket genuinely belongs to the screen's pinned session PID.
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
-    #[ignore]
     fn fake_session_relay() {
         let stdin = std::io::stdin();
         let mut stdout = std::io::stdout();
@@ -5133,6 +5257,49 @@ write_fixture_owner() {
 
         drop(stdin);
         assert!(wait_child_timeout(&mut child, Duration::from_secs(3)).success());
+    }
+
+    /// A release can cancel a Take Control waiting behind an agent
+    /// action. A later take should be granted once the action is done.
+    #[test]
+    fn a_stream_can_cancel_control_while_an_action_finishes() {
+        let dir = super::test_dir::with_limit("stream-action-", 107 - "/run/.backend-4294967295-10000.sock".len());
+        let rt = dir.path().join("run");
+        std::fs::create_dir_all(&rt).unwrap();
+        let socket = rt.join("qa.sock");
+        let mut stub = SessionStub::start("qa");
+        let _server = FakeAppServer::start_in(&mut stub, socket.clone(), 128, 64, make_rgba(128, 64, 1));
+        write_screen_json(&rt, "qa", stub.pid(), &socket, 128, 64);
+        let mut child = super::Session(spawn_stream(dir.path(), "qa"));
+        let mut stdin = child.0.stdin.take().unwrap();
+        let rx = server_msg_channel(child.0.stdout.take().unwrap());
+        rx.recv_timeout(Duration::from_secs(15)).unwrap().unwrap();
+        let folder = rt.join("olo-screens");
+        let action = std::fs::File::create(folder.join("qa.control.lock")).unwrap();
+        action.try_lock_shared().unwrap();
+        let ask = |stdin: &mut std::process::ChildStdin, seq| {
+            write_client_msg(stdin, &ClientMsg::ControlSeq { on: true, seq }).unwrap();
+            super::wait_for_control_request(&folder, "qa", || !matches!(rx.try_recv(), Ok(Some(ServerMsg::Control { .. })) | Ok(None)));
+            assert!(!folder.join("qa.control").exists());
+        };
+        let reply = |seq| {
+            let until = Instant::now() + Duration::from_secs(15);
+            loop {
+                if let ServerMsg::Control { seq: got, held, .. } = rx.recv_timeout(until.saturating_duration_since(Instant::now())).unwrap().unwrap()
+                    && got == seq
+                {
+                    return held;
+                }
+            }
+        };
+        ask(&mut stdin, 1);
+        write_client_msg(&mut stdin, &ClientMsg::ControlSeq { on: false, seq: 2 }).unwrap();
+        assert!(!reply(2));
+        ask(&mut stdin, 3);
+        drop(action);
+        assert!(reply(3));
+        drop(stdin);
+        assert!(wait_child_timeout(&mut child.0, Duration::from_secs(10)).success());
     }
 
     /// Findings 40, 45, 49, 50:

@@ -183,21 +183,24 @@ fn resolve_thread(c: &Connection, tree_id: &str, pin: &str, by: Option<(&str, i6
 
 /// What a pin removed takes with it. Whether it had a thread, one that couldn't be read too.
 pub(super) fn forget_pin(c: &Connection, tree_id: &str, name: &str) -> Result<bool, DbError> {
-    // (A comment and its receipts each say which pin they are on, and all of them go by the word
-    // of any. One left as its own can't be read kept every thread of the project from being read.
-    // A receipt that can't say which comment it is of goes by its pin alone.)
-    let either = format!("SELECT id FROM pin_comments WHERE {ALL_OF_PIN} UNION SELECT CAST(comment AS INTEGER) FROM pin_comment_receipts WHERE {ALL_OF_PIN}");
-    let comments = c.prepare(&either)?.query_map(params![tree_id, name], |r| r.get::<_, i64>(0))?.collect::<Result<Vec<_>, _>>()?;
+    // A receipt can identify a comment whose pin name is damaged. Only trust
+    // an integer ID in this project, and keep a comment that names another pin.
+    let owned = format!(
+        "SELECT id FROM pin_comments WHERE {ALL_OF_PIN}
+         UNION SELECT id FROM pin_comments WHERE tree_id = ?1 AND typeof(pin) = 'blob'
+         AND id IN (SELECT comment FROM pin_comment_receipts WHERE {ALL_OF_PIN} AND typeof(comment) = 'integer')"
+    );
+    let comments = c.prepare(&owned)?.query_map(params![tree_id, name], |r| r.get::<_, i64>(0))?.collect::<Result<Vec<_>, _>>()?;
     for id in &comments {
-        c.prepare_cached("DELETE FROM pin_comment_receipts WHERE comment = ?1")?.execute(params![id])?;
-        c.prepare_cached("DELETE FROM pin_comments WHERE id = ?1")?.execute(params![id])?;
+        c.prepare_cached("DELETE FROM pin_comment_receipts WHERE tree_id = ?1 AND comment = ?2")?.execute(params![tree_id, id])?;
+        c.prepare_cached("DELETE FROM pin_comments WHERE tree_id = ?1 AND id = ?2")?.execute(params![tree_id, id])?;
     }
     let its_of = |table: &str| c.execute(&format!("DELETE FROM {table} WHERE {ALL_OF_PIN}"), params![tree_id, name]);
     let thread = its_of("pin_threads")? > 0 || !comments.is_empty();
-    its_of("pin_comment_receipts")?;
+    let receipts = its_of("pin_comment_receipts")?;
     its_of("pin_comment_seen")?;
     its_of("pin_person_folds")?;
-    Ok(thread)
+    Ok(thread || receipts > 0)
 }
 
 /// Comment `id`, as it was written now, says which pin it is on. What is written of one that
@@ -244,7 +247,7 @@ fn move_band_pins(c: &Connection, tree_id: &str, band: &str, to: Option<&str>) -
     let mut stmt = c.prepare("SELECT pin_json FROM pins WHERE tree_id = ?1")?;
     let rows = stmt.query_map(params![tree_id], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
     for json in rows {
-        let Ok(mut pin) = serde_json::from_str::<PinInfo>(&json) else { continue };
+        let mut pin = serde_json::from_str::<PinInfo>(&json)?;
         if pin.band.as_deref() == Some(band) {
             pin.band = to.map(str::to_owned);
             c.execute("UPDATE pins SET pin_json = ?3 WHERE tree_id = ?1 AND name = ?2", params![tree_id, pin.name, kept_json(&pin)?])?;

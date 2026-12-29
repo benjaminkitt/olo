@@ -245,7 +245,12 @@ impl<B: Backend + 'static> AnvilState<B> {
                 return false;
             }
             let Some(drawn) = self.space.element_geometry(&g.window) else { return false };
-            let (at, there) = step(g.at, edges(g.to), now.duration_since(g.last).as_secs_f64());
+            // Use the same final configure even if motion changed during the glide.
+            let (at, there) = if self.settings.appearance.reduce_motion() {
+                (edges(g.to), true)
+            } else {
+                step(g.at, edges(g.to), now.duration_since(g.last).as_secs_f64())
+            };
             (g.at, g.last) = (at, now);
             // There, into a zoom: the zoom asks for its size, zoomed, in
             // this tick (`zoom_there`) and places the window. Asked for

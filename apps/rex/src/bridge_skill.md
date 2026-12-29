@@ -532,6 +532,62 @@ model or reasoning effort is used.
   but for the box's own key, `olo agent send NAME --key 0`, which sets
   it aside. Then send what you meant to.
 
+## Live OTalk panels in Rex
+
+Use a panel when the person wants to follow work, explore results or
+answer a question. Respect a request for text or links only. A panel
+needs an OTalk Rex window showing this pane and the host’s **Control
+Rex windows and panes** permission. Leave that permission to the person.
+
+Write one OTalk app in a file, such as `progress.otalk`.
+
+```otalk
+app Progress {
+    state checked = false
+    view {
+        Panel {
+            Bar(share: 0.5, name: "Build", id: "build")
+            Check(checked, label: "I reviewed the build", id: "review",
+                  change: value => checked = value)
+        }
+    }
+}
+```
+
+Run `olo ui open progress.otalk` in this terminal. The command runs a
+`rex do` script that calls `client.perform` with `olo.ui`. It prints
+one JSON object. Keep its `panel` ID private and use it from the same
+program and pane. No app installation or workspace edit is needed.
+
+To check the connection without sending panel data, use the exact
+client, session and block IDs for this terminal. The probe returns
+`{"ok":true}` when the client can accept a request.
+
+```sh
+rex do olo.ui -C "$client" -s "$session" -b "$REX_BLOCK" --args '{"request":"{\"op\":\"probe\"}"}' --json
+```
+
+- Run `olo ui update ID progress.otalk` after an edit. Keep the app
+  name and state types. Use constants for new measurements and state
+  for values the person edits. The panel keeps the previous revision
+  if the new source fails to compile or cannot restore the state.
+- Pass `--asset assets/progress.png=shot.png` on open and update to
+  supply the PNG for `Preview(token: "assets/progress.png", name: "Build", id: "shot")`.
+  Lists, charts and file browsers can use records you supply. The panel
+  has no access to desktop files, tasks or services.
+- Add `--mode form` or `--mode approval` when opening a question.
+  `olo ui next ID` reads one answer or reports `empty`.
+  `olo ui next ID --wait` waits for up to 61 minutes. Check the revision
+  and validate the fields. Collect the last answer within two minutes
+  of the window closing. Rex sends each answer at most once.
+  Only `sent` and `approved` carry `values`. A decline, close, error or
+  lost connection grants nothing. An answer goes to your program.
+  Desktop permission prompts still require the person’s decision.
+- Run `olo ui close ID` when finished. The client also closes the panel
+  when its program exits. **Save a Copy…** writes a local `.otpanel`
+  file. Opening that file with `olo ui open FILE.otpanel` creates a new
+  panel for the calling program.
+
 ## Desktop integration commands
 
 - **A link in the person's browser**: `olo open https://example.com`.

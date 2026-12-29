@@ -2087,8 +2087,7 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
             let tree_id = a(2).ok_or("missing TREE")?;
             let handle = flag_val(args, "--handle").unwrap_or_else(|| "lead".into());
             let cli = flag_val(args, "--cli").and_then(|s| CliKind::parse(&s)).unwrap_or(CliKind::Claude);
-            let cwd = flag_val(args, "--cwd").unwrap_or_else(|| ".".into());
-            let mut m = AgentManifest::minimal(tree_id, &handle, cli, &cwd);
+            let mut m = AgentManifest::minimal(tree_id, &handle, cli, agent_cwd(flag_val(args, "--cwd"))?);
             m.role = Some("lead".into());
             m.model = flag_val(args, "--model");
             if args.last().is_some_and(|a| a == "--effort") {
@@ -3313,6 +3312,15 @@ fn token_manager_switch(options: &[String]) -> Result<Option<bool>, String> {
     Ok(setting)
 }
 
+/// Resolve the folder where `oa` runs. The daemon can have a different working folder.
+fn agent_cwd(given: Option<String>) -> Result<String, String> {
+    std::path::absolute(given.as_deref().unwrap_or("."))
+        .map_err(|e| format!("cannot resolve the agent’s working folder: {e}"))?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "The agent’s working folder needs a UTF-8 path.".into())
+}
+
 /// `oa agent add TREE HANDLE [OPTION…] [-- FLAG…]` (`args` from TREE on): an agent's whole
 /// entry. Each `--tag`, `--env` and `--deny-tool` is kept (a second `--tag` was dropped
 /// without a word), an option it doesn't take is refused by name, and what follows `--` is
@@ -3336,7 +3344,7 @@ fn agent_add(args: &[String]) -> Result<Request, String> {
         Some(cli) => CliKind::parse(&cli).ok_or_else(|| format!("--cli takes claude, codex, agy, pi or command, not `{cli}`"))?,
         None => CliKind::Claude,
     };
-    let mut m = AgentManifest::minimal(tree_id, handle, cli, once("--cwd").unwrap_or_else(|| ".".into()));
+    let mut m = AgentManifest::minimal(tree_id, handle, cli, agent_cwd(once("--cwd"))?);
     m.model = once("--model");
     m.effort = once("--effort").as_deref().map(parse_effort).transpose()?;
     m.parent_handle = once("--parent");
@@ -4649,6 +4657,21 @@ mod tests {
         assert!(parse(&["agent", "add", "site", "b", "--token-manager=on", "--token-pool", "off"]).is_err());
         assert!(parse(&["assist", "site", "b", "--token-pool", "on", "--token-manager", "off"]).is_err());
         assert!(parse(&["assist", "site", "b", "--token-manager"]).is_err());
+    }
+
+    #[test]
+    fn oa_resolves_agent_and_lead_folders_before_sending_the_manifest() {
+        let here = std::env::current_dir().unwrap();
+        for command in [&["agent", "add", "site", "builder"][..], &["lead", "launch", "site"][..]] {
+            for cwd in [None, Some("."), Some("sub folder "), Some("link/../work"), Some("/srv/project")] {
+                let mut words = command.to_vec();
+                if let Some(cwd) = cwd {
+                    words.extend(["--cwd", cwd]);
+                }
+                let Request::AgentUpsert { manifest, .. } = parse(&words).unwrap() else { panic!() };
+                assert_eq!(Path::new(&manifest.cwd), here.join(cwd.unwrap_or(".")), "{words:?}");
+            }
+        }
     }
 
     /// `oa agent add` keeps each `--tag` given: the second was dropped without a word.

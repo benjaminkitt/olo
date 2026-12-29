@@ -687,7 +687,12 @@ fn folder_launches_wait_for_the_revision_decision() {
     host.stage().unwrap();
     host.hub.event(HubEvent::OpenFolder("second".into()));
     assert_eq!(host.hub.windows.len(), 1);
-    assert_eq!(host.hub.launches, vec![(vec![], Some("first".to_owned())), (vec![], Some("second".to_owned()))]);
+    let folders = host.hub.launches.iter().map(|(paths, target)| {
+        assert!(paths.is_empty());
+        let Some(crate::WindowTarget::Folder(name)) = target else { panic!("Expected a folder launch") };
+        name.as_str()
+    });
+    assert!(folders.eq(["first", "second"]));
     host.release(Ok(()));
     assert!(host.hub.launches.is_empty());
     assert_eq!(host.hub.windows.len(), 3);
@@ -764,6 +769,62 @@ fn a_private_window_applies_a_setting_once_when_the_source_stays_the_same() -> a
     assert!(on(&window, |w, cx| w.save_state(cx).is_none()));
     window.close();
     Ok(())
+}
+
+#[test]
+fn resident_quit_waits_for_all_window_drafts_and_a_failed_write_can_be_retried() {
+    let home = tempfile::tempdir().unwrap();
+    if !lint::own_program_in_own_state("bridge::tests::resident_quit_waits_for_all_window_drafts_and_a_failed_write_can_be_retried", |child| {
+        child.env_clear().env("HOME", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("OLO_HEADLESS", "1").env("OLO_POOL_PORT", "0");
+    }) {
+        return;
+    }
+    let dir = lint::own_state_dir().join("drafts");
+    let bad = dir.join("window-2.json");
+    let ended = lint::program_that_ends(|_| olo_kit::background_app());
+    let desktop = Desktop::new("olo.otalk-resident", "Counter", || counter(1)).drafts(&dir);
+    let (tx, closed) = mpsc::channel();
+    let mut hub = Hub::new(Arc::new(desktop.options), Proxy::new(move |msg| {
+        if let HubEvent::Closed(id) = *msg.downcast::<HubEvent>().unwrap() {
+            let _ = tx.send(id);
+        }
+    }));
+    for _ in 0..2 {
+        hub.open(None);
+    }
+    let (first, second) = (&hub.windows[&1], &hub.windows[&2]);
+    for w in [first, second] {
+        wait(w);
+        press(w, "otalk:add");
+        wait(w);
+    }
+    std::fs::create_dir_all(&bad).unwrap();
+    // Hold both writes until the two windows have answered Quit.
+    let lock = hub.options.draft_writer(1);
+    press(first, "quit");
+    for w in [first, second] {
+        lint::until_drawn(w, "the pending close", |v, _| v.closing);
+    }
+    assert!(!olo_kit::is_resident(), "a pending write counted as a veto");
+    drop(lock);
+    assert_eq!(closed.recv_timeout(lint::HANG_GUARD).unwrap(), 1);
+    lint::until_drawn(second, "the failed draft", |v, _| !v.closing && v.error.is_some());
+    assert!(olo_kit::is_resident());
+    assert_eq!(on(second, |w, _| w.picture.as_ref().unwrap().state["count"].clone()), 1);
+    std::fs::remove_dir(&bad).unwrap();
+    // Closing a window after a failed Quit still leaves a resident app.
+    second.with(|cx| cx.request_close());
+    assert_eq!(closed.recv_timeout(lint::HANG_GUARD).unwrap(), 2);
+    assert!(olo_kit::is_resident());
+    for id in 1..=2 {
+        let snapshot: Snapshot = serde_json::from_slice(&std::fs::read(dir.join(format!("window-{id}.json"))).unwrap()).unwrap();
+        assert_eq!(snapshot.state["count"], 1);
+    }
+    hub.open(None);
+    wait(&hub.windows[&3]);
+    press(&hub.windows[&3], "quit");
+    ended.recv_timeout(lint::HANG_GUARD).expect("Quit left a resident client after its last draft was saved");
+    assert!(dir.join("window-3.json").is_file());
 }
 
 #[test]
@@ -2644,4 +2705,32 @@ fn app_focus_callbacks_never_pass_a_deferred_change() {
     assert!(on(&w, |w, _| w.error.as_ref().unwrap().contains("focus")));
     assert_eq!(read(&w, "Arrow"), "Released");
     w.close();
+}
+
+#[test]
+fn hosted_rex_menus_do_not_synthesize_shift_for_command() {
+    let home = tempfile::tempdir().unwrap();
+    if !lint::own_program_in_own_state("bridge::tests::hosted_rex_menus_do_not_synthesize_shift_for_command", |child| {
+        child.env_clear().env("HOME", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("OLO_HEADLESS", "1").env("OLO_POOL_PORT", "0");
+        if let Some(path) = std::env::var_os("LD_LIBRARY_PATH") {
+            child.env("LD_LIBRARY_PATH", path);
+        }
+    }) {
+        return;
+    }
+    let _lint = Lint::new();
+    olo_kit::keys::use_command_profile("olo.rex");
+    let mut desktop = Desktop::new("olo.otalk.keys", "Keys", || counter(1));
+    desktop.options.foundation = Foundation::Rex;
+    let mut hub = Hub::new(Arc::new(desktop.options), Proxy::new(|_| {}));
+    hub.open(None);
+    let window = &hub.windows[&1];
+    wait(window);
+    let owners = on(window, |_, cx| {
+        // The pane publishes the current menu as a key arrives.
+        menu::menus_beginning(cx, vec![Menu::new("Edit").item("Copy", "terminal.copy").item("Find Again", "terminal.find_next")]);
+        ["ctrl-c", "ctrl-shift-c", "ctrl-g", "ctrl-shift-g"].map(|keys| menu::shortcut_command(cx, &olo_kit::Keystroke::parse(keys).unwrap()))
+    });
+    assert_eq!(owners, [Some("terminal.copy".into()), None, Some("terminal.find_next".into()), None]);
+    window.close();
 }

@@ -30,7 +30,7 @@ pub struct MadeBlock {
 
 /// Where the forwards' blocks this Rex made are written.
 fn made_path() -> std::path::PathBuf {
-    olo_xdg::state_dir().join("rex").join("forwards-made.json")
+    crate::alternate::profile().map_or_else(|| olo_xdg::state_dir().join("rex"), std::path::Path::to_owned).join("forwards-made.json")
 }
 
 /// (One at a time: two forwards made at once each write the list.)

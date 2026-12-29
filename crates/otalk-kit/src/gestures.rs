@@ -151,7 +151,9 @@ pub(crate) enum Guard {
     Breakdown(BreakdownPick),
     Item(Box<crate::controls::lists::Target>),
     Matrix((u32, u32), Box<olo_kit::widgets::ToggleChange>),
+    Plane((u32, u32)),
     Picker(Arc<Picker>),
+    Theme(Arc<crate::controls::platform::ThemeTarget>),
     Button(Box<PopupButton>),
 }
 
@@ -159,6 +161,7 @@ impl Guard {
     pub(crate) fn resolve(&self, target: &Node, args: &mut [Value], view: &View) -> bool {
         match self {
             Self::Other => true,
+            Self::Plane(origin) => target.kind == "ColorPicker" && target.flag("plane") && !target.flag("disabled") && !target.flag("away") && *origin == (target.start, target.end),
             Self::Matrix(origin, edit) => *origin == (target.start, target.end) && crate::controls::toggle_matrix::resolve(target, edit, args),
             Self::Field(origin) => matches!(target.kind.as_str(), "Stepper" | "DatePicker") && crate::worker::input_origin(target) == *origin,
             Self::Choice(label) => option(target, args) == Some(label),
@@ -167,6 +170,7 @@ impl Guard {
             Self::Item(item) => args.is_empty() && item.current(target, view),
             Self::Table(order) => target.kind == "DataTable" && target.props.get("order_revision").and_then(Value::as_u64) == Some(*order),
             Self::Picker(picker) => args.first().and_then(Value::as_u64).and_then(|i| usize::try_from(i).ok()).is_some_and(|i| picker.matches(target, i)),
+            Self::Theme(theme) => theme.matches(target),
             Self::Button(item) => target.kind == "Button" && view.walk().any(|parent| item.matches(parent, &target.key)),
         }
     }

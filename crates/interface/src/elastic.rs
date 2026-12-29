@@ -59,6 +59,17 @@ impl Elastic {
     /// Scrolls `offset` (from minus `max` to zero, as GPUI's) by `delta`
     /// from a scroll of `kind` in `phase`; whether anything moved.
     pub fn scroll(&mut self, offset: &mut Point<Pixels>, delta: Point<Pixels>, kind: ScrollKind, phase: TouchPhase) -> bool {
+        if crate::reduce_motion() {
+            let moved = self.stretched();
+            self.axes = Default::default();
+            if kind != ScrollKind::Wheel && matches!(phase, TouchPhase::Ended) {
+                return moved;
+            }
+            let old = *offset;
+            offset.x = (old.x + delta.x).clamp(-self.max.width.max(px(0.)), px(0.));
+            offset.y = (old.y + delta.y).clamp(-self.max.height.max(px(0.)), px(0.));
+            return moved || old != *offset;
+        }
         let now = Instant::now();
         let (max, view) = ([f32::from(self.max.width), f32::from(self.max.height)], [f32::from(self.view.width), f32::from(self.view.height)]);
         let mut at = [f32::from(offset.x), f32::from(offset.y)];
@@ -165,6 +176,10 @@ impl Elastic {
     /// within its ends): moved past an end as far as it's stretched; and
     /// whether it's still moving (springing back: draw again next frame).
     pub fn offset(&mut self, offset: Point<Pixels>) -> (Point<Pixels>, bool) {
+        if crate::reduce_motion() {
+            self.axes = Default::default();
+            return (offset, false);
+        }
         let now = Instant::now();
         let view = [f32::from(self.view.width), f32::from(self.view.height)];
         let mut out = [f32::from(offset.x), f32::from(offset.y)];

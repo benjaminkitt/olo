@@ -1,0 +1,6 @@
+[package]
+name = "olo-preferences-index"
+description = "Searchable controls shared by Olo Preferences and the command palette"
+version.workspace = true
+edition.workspace = true
+license.workspace = true

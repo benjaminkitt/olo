@@ -108,7 +108,7 @@ impl ControlGuard {
     /// Take control ONLY if host `olo-screen` honors helper control leases and
     /// `NAME.control.lock` + `NAME.control` are free (unlocked and not held by
     /// a live legacy non-flock viewer).
-    fn take(&mut self) -> Result<(), String> {
+    fn take(&mut self, shared: &Shared, sequenced: bool) -> Result<(), String> {
         if self.held.is_some() {
             return Ok(());
         }
@@ -128,6 +128,23 @@ impl ControlGuard {
         let my_ticks = proc_start_ticks(my_pid);
 
         let mut stable = open_stable_control_lock(&self.stable_path).map_err(|e| format!("couldn't open control lock: {e}"))?;
+        let _turn = if sequenced {
+            let wanted = || {
+                let q = shared.input_q.lock().unwrap_or_else(|e| e.into_inner());
+                !shared.is_stopped() && !q.closed && !q.cmds.iter().any(|cmd| matches!(cmd, InputCmd::ReleaseControl { .. } | InputCmd::RevokeControl { .. }))
+            };
+            let request = open_stable_control_lock(&parent.join(olo_rex_link::ScreenControlRequest::file_name(&shared.screen_name))).map_err(|e| e.to_string())?;
+            let turn = olo_rex_link::ScreenControlRequest::wait(request, &stable, Instant::now() + Duration::from_secs(2), &wanted)?;
+            if !wanted()
+                || read_runtime_screen(&parent.join(format!("{}.json", shared.screen_name)))
+                    .is_none_or(|now| now.pid != shared.session_pid || now.launch_token != shared.launch_token || now.name != shared.screen_name)
+            {
+                return Err("Take Control was cancelled.".into());
+            }
+            Some(turn)
+        } else {
+            None
+        };
         // SAFETY: `stable` is a valid owned file descriptor.
         if unsafe { libc::flock(stable.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             return Err("Someone else is controlling or acting on this screen.".into());
@@ -354,6 +371,7 @@ struct Shared {
     input_q: Mutex<InputQueue>,
     input_cvar: Condvar,
     session_pid: i32,
+    launch_token: Option<[u8; 16]>,
     screen_name: String,
     stats_on: bool,
     t0: Instant,
@@ -1147,7 +1165,7 @@ fn spawn_input_writer(shared: Arc<Shared>, mut control: ControlGuard) -> std::th
                             let _ = shared.send_server(&ServerMsg::Control { held: true, seq, reason: None });
                         } else {
                             held.clear();
-                            match control.take() {
+                            match control.take(&shared, seq != 0) {
                                 Ok(()) => {
                                     controlling = true;
                                     {
@@ -1621,6 +1639,7 @@ fn stream_loop(name: &str) -> i32 {
         input_q: Mutex::new(InputQueue::new()),
         input_cvar: Condvar::new(),
         session_pid: initial.pid,
+        launch_token: initial.launch_token,
         screen_name: name.to_owned(),
         stats_on,
         t0: Instant::now(),

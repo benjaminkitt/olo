@@ -45,6 +45,8 @@ use zeroize::Zeroizing;
 
 use crate::{error::RexError, transport::AsyncReadWrite};
 
+mod jump;
+
 /// Non-blocking warning emitted when an SSH or QUIC connection succeeds using
 /// classical or legacy cryptography (non-ML-KEM KEX, 128-bit cipher, weak
 /// RSA/DSA key, or a pre-upgrade Rex QUIC helper).
@@ -130,6 +132,10 @@ pub struct SshTarget {
     /// file.
     #[serde(skip)]
     pub config_file: Option<PathBuf>,
+    /// Opt in to the experimental client's native SSH jump routing.
+    /// A saved or remote host record cannot grant itself permission.
+    #[serde(skip)]
+    pub allow_proxy_jump: bool,
 }
 
 impl SshTarget {
@@ -176,7 +182,7 @@ impl SshTarget {
         }
         let host = host.to_owned();
         let socket_path = socket_path.filter(|s| s != "/");
-        Ok(Self { host, user, port, socket_path, agent_socket: None, only_key: None, keys_only: false, config_file: None })
+        Ok(Self { host, user, port, socket_path, agent_socket: None, only_key: None, keys_only: false, config_file: None, allow_proxy_jump: false })
     }
 
     pub fn display(&self) -> String {
@@ -210,11 +216,24 @@ pub trait SshAskpass: Send + Sync + std::fmt::Debug {
     /// for a moment (`waiting`: it may be locked, or asking the person),
     /// or has now. Called on the connection's task: note it and return.
     fn waiting_for_agent(&self, _host: &str, _waiting: bool) {}
+
+    /// Show the host's sign-in instructions while login is pending.
+    /// Dropping the returned handle dismisses them, even after a timeout.
+    fn login_notice(&self, _host: &str, _message: &str) -> Option<Box<dyn Send>> {
+        None
+    }
 }
 
 /// How long the key agent has to sign before the app is told it is
 /// being waited for.
 const AGENT_SLOW: Duration = Duration::from_secs(3);
+
+/// What the selected agent reported during a refused sign-in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentIssue {
+    Unavailable,
+    Empty,
+}
 
 /// Live status of an SSH agent socket (Olo Passwords or custom agent).
 #[derive(Debug, Clone, Default)]
@@ -304,13 +323,24 @@ pub async fn inspect_ssh_agent(override_path: Option<&Path>) -> AgentStatus {
     tokio::time::timeout(Duration::from_secs(5), query).await.unwrap_or_else(|_| AgentStatus { socket_path: Some(sock), error: Some("SSH agent timed out".into()), ..Default::default() })
 }
 
+type LoginNotice = std::sync::Mutex<Option<Box<dyn Send>>>;
+
 #[derive(Clone)]
 struct Prompts {
     ui: Arc<dyn SshAskpass>,
     waiting: tokio::sync::watch::Sender<bool>,
+    notice: std::sync::Weak<LoginNotice>,
 }
 
 impl Prompts {
+    fn message(&self, host: &str, text: &str) {
+        if let Some(slot) = self.notice.upgrade()
+            && let Some(note) = self.ui.login_notice(host, text)
+        {
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(note);
+        }
+    }
+
     async fn ask<T: Send + 'static>(&self, prompt: impl FnOnce(&dyn SshAskpass) -> T + Send + 'static) -> Result<T, tokio::task::JoinError> {
         let ui = self.ui.clone();
         self.waiting.send_replace(true);
@@ -499,6 +529,13 @@ fn next_window(window: u32, rate: f64, round_trip: Duration) -> u32 {
 impl client::Handler for SshClientHandler {
     type Error = russh::Error;
 
+    async fn auth_banner(&mut self, banner: &str, _: &mut client::Session) -> Result<(), Self::Error> {
+        if let Some(prompts) = &self.askpass {
+            prompts.message(&self.host, banner);
+        }
+        Ok(())
+    }
+
     async fn check_server_key(&mut self, server_public_key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
         let known_hosts = self.known_hosts.as_deref().ok_or(russh::keys::Error::NoHomeDir)?;
         let host_is_known = check_known_hosts_identity_path(&self.host, self.port, server_public_key, known_hosts)?;
@@ -645,6 +682,13 @@ struct AgentSlot {
 }
 
 type AgentCell = Arc<std::sync::Mutex<AgentSlot>>;
+
+/// The connection shares its relay, but this report belongs only to the current attempt.
+#[derive(Default)]
+struct AttemptAgent<'a> {
+    relay: AgentCell,
+    issue: Option<&'a mut Option<AgentIssue>>,
+}
 
 /// The most an agent message may be (OpenSSH's own limit).
 const AGENT_MESSAGE_MOST: usize = 256 * 1024;
@@ -1816,7 +1860,7 @@ impl SshSessionPool {
         let handle = tokio::select! {
             biased;
             _ = tp.until_closed() => return Err(RexError::Ssh("SSH connection closed".into())),
-            res = connect_and_authenticate(target, askpass, self.agent_cell(target), ConnectMode::Secondary { pinned, silent: false }) => Arc::new(res?),
+            res = connect_and_authenticate(target, askpass, AttemptAgent { relay: self.agent_cell(target), issue: None }, ConnectMode::Secondary { pinned, silent: false }) => Arc::new(res?),
         };
         if !self.target_pool_matches_install(&tp, target, |st| st.further.push(handle.clone())) {
             let _ = handle.handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;
@@ -1959,7 +2003,7 @@ impl SshSessionPool {
         let silent_res = tokio::select! {
             biased;
             _ = tp.until_closed() => return Err(RexError::Ssh("SSH connection closed".into())),
-            res = connect_and_authenticate(target, None, self.agent_cell(target), ConnectMode::Secondary { pinned, silent: true }) => res,
+            res = connect_and_authenticate(target, None, AttemptAgent { relay: self.agent_cell(target), issue: None }, ConnectMode::Secondary { pinned, silent: true }) => res,
         };
         let pooled = match silent_res {
             Ok(h) => Arc::new(h),
@@ -2330,6 +2374,13 @@ impl SshSessionPool {
     /// [`Self::open_rex_channel`] begins with, by itself.
     pub async fn reach(&self, target: &SshTarget, askpass: Option<Arc<dyn SshAskpass>>) -> Result<(), RexError> {
         self.get_or_connect(target, askpass).await.map(|_| ())
+    }
+
+    /// Like reach, but a refusal can explain the agent used by this attempt.
+    /// A successful fallback, cancelled prompt or reused connection has no report.
+    pub async fn reach_with_agent_issue(&self, target: &SshTarget, askpass: Option<Arc<dyn SshAskpass>>) -> Result<(), (RexError, Option<AgentIssue>)> {
+        let mut issue = None;
+        self.connect_reporting(target, askpass, Some(&mut issue)).await.map(|_| ()).map_err(|error| (error, issue))
     }
 
     pub async fn open_rex_channel(self: &Arc<Self>, target: &SshTarget, askpass: Option<Arc<dyn SshAskpass>>, control: bool) -> Result<Pin<Box<dyn AsyncReadWrite + Send>>, RexError> {
@@ -2750,6 +2801,10 @@ impl SshSessionPool {
     }
 
     async fn get_or_connect(&self, target: &SshTarget, askpass: Option<Arc<dyn SshAskpass>>) -> Result<Arc<PooledHandle>, RexError> {
+        self.connect_reporting(target, askpass, None).await
+    }
+
+    async fn connect_reporting(&self, target: &SshTarget, askpass: Option<Arc<dyn SshAskpass>>, issue: Option<&mut Option<AgentIssue>>) -> Result<Arc<PooledHandle>, RexError> {
         let tp = self.target_pool(target);
         if let Some(handle) = tp.state.lock().unwrap_or_else(|e| e.into_inner()).primary.as_ref().filter(|h| !h.is_closed()).cloned() {
             return Ok(handle);
@@ -2764,7 +2819,7 @@ impl SshSessionPool {
             res = connect_and_authenticate(
                 target,
                 askpass,
-                self.agent_cell(target),
+                AttemptAgent { relay: self.agent_cell(target), issue },
                 ConnectMode::Primary { peer: self.peer_cell(target), verified: self.key_cell(target), generation: tp.generation },
             ) => Arc::new(res?),
         };
@@ -3709,6 +3764,7 @@ struct ResolvedSshConfig {
     keepalive_max: usize,
     connect_timeout: Duration,
     proxy_command: Option<String>,
+    jumps: Vec<String>,
     /// `Compression` in the person's SSH config, where it says.
     compression: Option<bool>,
 }
@@ -3722,6 +3778,8 @@ struct PinnedEndpoint {
     peer_addr: Option<std::net::SocketAddr>,
     verified_key: Option<String>,
     generation: u64,
+    /// Keep the authenticated jump chain for secondary connections too.
+    via: Option<Arc<PooledHandle>>,
 }
 
 enum ConnectMode {
@@ -3750,6 +3808,7 @@ fn resolve_ssh_config_in(target: &SshTarget, home: Option<&str>) -> Result<Resol
         keepalive_max: 3,
         connect_timeout: Duration::from_secs(10),
         proxy_command: None,
+        jumps: Vec::new(),
         compression: None,
     };
 
@@ -3798,8 +3857,13 @@ fn resolve_ssh_config_in(target: &SshTarget, home: Option<&str>) -> Result<Resol
                 cfg.proxy_command = Some(command);
             }
         }
-        if cfg.proxy_command.is_none() && params.proxy_jump.is_some_and(|jumps| !jumps.is_empty() && jumps != ["none"]) {
-            return Err(RexError::Ssh("ProxyJump is unsupported. Configure a ProxyCommand for this host.".into()));
+        if cfg.proxy_command.is_none()
+            && let Some(jumps) = params.proxy_jump.filter(|jumps| !jumps.is_empty() && !(jumps.len() == 1 && jumps[0].eq_ignore_ascii_case("none")))
+        {
+            if !target.allow_proxy_jump {
+                return Err(RexError::Ssh("ProxyJump is unsupported. Configure a ProxyCommand for this host.".into()));
+            }
+            cfg.jumps = jumps;
         }
     }
     if let Some(ssh_dir) = &ssh_dir {
@@ -3940,14 +4004,28 @@ fn compresses(said: Option<bool>, knob: Option<bool>, opened_in: Option<Duration
     said.or(knob).unwrap_or_else(|| opened_in.is_none_or(|took| took >= FAR))
 }
 
-async fn connect_and_authenticate(target: &SshTarget, askpass: Option<Arc<dyn SshAskpass>>, agent: AgentCell, mode: ConnectMode) -> Result<PooledHandle, RexError> {
-    let (resolved, pinned_addr, expected_key, peer, verified, silent, generation) = match mode {
-        ConnectMode::Primary { peer, verified, generation } => (resolve_ssh_config(target)?, None, None, peer, verified, false, generation),
-        ConnectMode::Secondary { pinned, silent } => {
-            let PinnedEndpoint { resolved, peer_addr, verified_key, generation } = pinned;
-            (resolved, peer_addr, verified_key, PeerCell::default(), KeyCell::default(), silent, generation)
+async fn connect_and_authenticate(target: &SshTarget, askpass: Option<Arc<dyn SshAskpass>>, agent: AttemptAgent<'_>, mode: ConnectMode) -> Result<PooledHandle, RexError> {
+    let (pinned, peer, verified, silent) = match mode {
+        ConnectMode::Primary { peer, verified, generation } => {
+            let resolved = resolve_ssh_config(target)?;
+            let via = jump::open(target, &resolved, askpass.clone(), generation).await?;
+            (PinnedEndpoint { resolved, peer_addr: None, verified_key: None, generation, via }, peer, verified, false)
         }
+        ConnectMode::Secondary { pinned, silent } => (pinned, PeerCell::default(), KeyCell::default(), silent),
     };
+    authenticate_one(target, askpass, agent, pinned, peer, verified, silent).await
+}
+
+async fn authenticate_one(
+    target: &SshTarget,
+    askpass: Option<Arc<dyn SshAskpass>>,
+    agent: AttemptAgent<'_>,
+    pinned: PinnedEndpoint,
+    peer: PeerCell,
+    verified: KeyCell,
+    silent: bool,
+) -> Result<PooledHandle, RexError> {
+    let PinnedEndpoint { resolved, peer_addr: pinned_addr, verified_key: expected_key, generation, via } = pinned;
     let mut config = client::Config::default();
     // Post-quantum KEX (`mlkem768x25519-sha256` first, classical fallback for
     // older OpenSSH < 9.9 hosts) and 256-bit AEAD ciphers preferred first while
@@ -3996,7 +4074,8 @@ async fn connect_and_authenticate(target: &SshTarget, askpass: Option<Arc<dyn Ss
     };
 
     let (waiting_tx, mut waiting) = tokio::sync::watch::channel(false);
-    let askpass = if silent { None } else { askpass.map(|ui| Prompts { ui, waiting: waiting_tx.clone() }) };
+    let notice = Arc::new(LoginNotice::default());
+    let askpass = if silent { None } else { askpass.map(|ui| Prompts { ui, waiting: waiting_tx.clone(), notice: Arc::downgrade(&notice) }) };
     // Keep Verified identity private to this attempt until user authentication
     // actually succeeds so failed auth attempts never poison the pool's cell.
     let attempt_verified: KeyCell = Arc::new(std::sync::Mutex::new(None));
@@ -4010,7 +4089,7 @@ async fn connect_and_authenticate(target: &SshTarget, askpass: Option<Arc<dyn Ss
         round_trip: None,
         came: (std::time::Instant::now(), 0),
         fixed: window_knob.is_some(),
-        agent,
+        agent: agent.relay,
         verified: attempt_verified.clone(),
         expected_key: expected_key.clone(),
     };
@@ -4021,6 +4100,7 @@ async fn connect_and_authenticate(target: &SshTarget, askpass: Option<Arc<dyn Ss
     let path = || known_hosts.clone().unwrap_or_else(|| "~/.ssh/known_hosts".into());
     let failed_at = |how: &str, e: russh::Error| match e {
         russh::Error::UnknownKey if unasked => RexError::SshHostUnknown(host()),
+        russh::Error::UnknownKey if target.allow_proxy_jump => cancelled(),
         russh::Error::Keys(russh::keys::Error::KeyChanged { line }) => RexError::SshHostChanged { host: host(), line, path: path() },
         russh::Error::Keys(russh::keys::Error::KeyRevoked { line }) => RexError::SshHostRevoked { host: host(), line, path: path() },
         russh::Error::Keys(russh::keys::Error::IO(e)) => RexError::Ssh(format!("the key of {}:{} couldn’t be checked ({e})", resolved.hostname, resolved.port)),
@@ -4030,7 +4110,15 @@ async fn connect_and_authenticate(target: &SshTarget, askpass: Option<Arc<dyn Ss
     let connected_addr_w = connected_addr.clone();
     let cut = Arc::new(Cut::default());
     let connection = async {
-        if let Some(pc) = &resolved.proxy_command {
+        if let Some(parent) = &via {
+            let channel = parent
+                .handle
+                .channel_open_direct_tcpip(resolved.hostname.clone(), u32::from(resolved.port), "127.0.0.1", 0)
+                .await
+                .map_err(|e| RexError::Ssh(format!("ProxyJump to {} failed: {e}", host())))?;
+            let stream = Severable { inner: channel.into_stream(), cut: cut.clone() };
+            client::connect_stream(packed(config, None), stream, handler).await.map_err(|e| failed_at("SSH connect via ProxyJump", e))
+        } else if let Some(pc) = &resolved.proxy_command {
             let expanded = expand_proxy(pc, &resolved)?;
             let mut child = tokio::process::Command::new("/bin/sh")
                 .arg("-c")
@@ -4076,7 +4164,8 @@ async fn connect_and_authenticate(target: &SshTarget, askpass: Option<Arc<dyn Ss
     let connect_limit = if silent { resolved.connect_timeout.min(SILENT_SCREEN_CONNECT_TIMEOUT) } else { resolved.connect_timeout };
     let auth_limit = if silent { SILENT_SCREEN_CONNECT_TIMEOUT } else { Duration::from_secs(120) };
     let session = network_timeout(connect_limit, &mut waiting, connection).await?;
-    let handle = network_timeout(auth_limit, &mut waiting, authenticate(session, target, &resolved, askpass)).await?;
+    let handle = network_timeout(auth_limit, &mut waiting, authenticate(session, target, &resolved, askpass, agent.issue)).await?;
+    drop(notice);
     let peer_addr = *connected_addr.lock().unwrap_or_else(|e| e.into_inner());
     // Bind and publish Verified identity ONLY after user authentication succeeds.
     let handle_verified = attempt_verified
@@ -4086,7 +4175,7 @@ async fn connect_and_authenticate(target: &SshTarget, askpass: Option<Arc<dyn Ss
         .or_else(|| expected_key.clone().map(|key| Verified { hostname: resolved.hostname.clone(), port: resolved.port, user: resolved.user.clone(), key }));
     *verified.lock().unwrap_or_else(|e| e.into_inner()) = handle_verified.clone();
     let verified_key = expected_key.or_else(|| handle_verified.as_ref().map(|v| v.key.clone()));
-    Ok(PooledHandle { handle, runtime: tokio::runtime::Handle::current(), pinned: PinnedEndpoint { resolved, peer_addr, verified_key, generation }, verified: handle_verified, cut })
+    Ok(PooledHandle { handle, runtime: tokio::runtime::Handle::current(), pinned: PinnedEndpoint { resolved, peer_addr, verified_key, generation, via }, verified: handle_verified, cut })
 }
 
 fn expand_proxy(command: &str, resolved: &ResolvedSshConfig) -> Result<String, RexError> {
@@ -4118,12 +4207,21 @@ fn expand_proxy(command: &str, resolved: &ResolvedSshConfig) -> Result<String, R
     Ok(expanded)
 }
 
-async fn authenticate(mut session: Handle<SshClientHandler>, target: &SshTarget, resolved: &ResolvedSshConfig, askpass: Option<Prompts>) -> Result<Handle<SshClientHandler>, RexError> {
+async fn authenticate(
+    mut session: Handle<SshClientHandler>,
+    target: &SshTarget,
+    resolved: &ResolvedSshConfig,
+    askpass: Option<Prompts>,
+    report: Option<&mut Option<AgentIssue>>,
+) -> Result<Handle<SshClientHandler>, RexError> {
     // 1. Try SSH Agent (`SSH_AUTH_SOCK` / Olo Passwords).
-    if let Some(agent_sock) = resolve_agent_socket(target.agent_socket.as_deref())
+    let socket = resolve_agent_socket(target.agent_socket.as_deref());
+    let mut issue = socket.as_ref().map(|_| AgentIssue::Unavailable);
+    if let Some(agent_sock) = socket
         && let Ok(mut agent) = AgentClient::connect_uds(&agent_sock).await
         && let Ok(identities) = agent.request_identities().await
     {
+        issue = identities.is_empty().then_some(AgentIssue::Empty);
         let rsa_hash = session.best_supported_rsa_hash().await.ok().flatten().flatten();
         let is_olo_passwords_agent = agent_sock == olo_xdg::ssh_agent_socket();
         for ident in identities {
@@ -4226,6 +4324,9 @@ async fn authenticate(mut session: Handle<SshClientHandler>, target: &SshTarget,
                             break;
                         }
                         KeyboardInteractiveAuthResponse::InfoRequest { name, instructions, prompts } => {
+                            if prompts.is_empty() {
+                                ask.message(&resolved.hostname, &instructions);
+                            }
                             let mut answers = Vec::with_capacity(prompts.len());
                             let title = if name.is_empty() { format!("SSH Authentication ({}@{})", resolved.user, resolved.hostname) } else { name };
                             for p in prompts {
@@ -4252,6 +4353,9 @@ async fn authenticate(mut session: Handle<SshClientHandler>, target: &SshTarget,
         }
     }
 
+    if let Some(report) = report {
+        *report = issue;
+    }
     Err(RexError::SshRefused(format!("{}@{}:{}", resolved.user, resolved.hostname, resolved.port)))
 }
 
@@ -4535,7 +4639,7 @@ mod dial_tests {
                     host: host.into(),
                     port: 22,
                     user: "fixture".into(),
-                    askpass: Some(Prompts { ui, waiting: tokio::sync::watch::channel(false).0 }),
+                    askpass: Some(Prompts { ui, waiting: tokio::sync::watch::channel(false).0, notice: Default::default() }),
                     known_hosts: Some(known.clone()),
                     round_trip: None,
                     came: (std::time::Instant::now(), 0),
@@ -6131,11 +6235,13 @@ mod round3_mock_server_tests {
                     keepalive_max: 3,
                     connect_timeout: Duration::from_secs(5),
                     proxy_command: None,
+                    jumps: Vec::new(),
                     compression: None,
                 },
                 peer_addr: Some(addr),
                 verified_key: Some(pub_openssh.clone()),
                 generation: tp.generation,
+                via: None,
             },
             verified: Some(Verified { hostname: "127.0.0.1".into(), port: addr.port(), user: "tester".into(), key: pub_openssh }),
         });

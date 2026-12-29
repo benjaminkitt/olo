@@ -54,6 +54,7 @@ mod drag_test;
 mod ending;
 mod glances;
 mod home;
+mod otalk_apps;
 mod pager;
 #[cfg(test)]
 mod power_test;
@@ -707,6 +708,7 @@ impl Launchers {
         match command.split_once(':') {
             Some(("run", bin)) => self.installed.ours.iter().any(|b| *b == bin),
             Some(("desktop", id)) => self.desktop(id).is_some(),
+            Some(("otalk-app", id)) => otalk_apps::offered(self, id),
             Some(("pref", arg)) => self.installed.preferences && preference_panes().any(|(a, _, _)| *a == arg),
             _ => false,
         }
@@ -1367,9 +1369,37 @@ impl Deskbar {
         teams
     }
 
+    /// Keep a shared row intact if the windows (or windowless applications)
+    /// have different owners. Changing it would also change another client's
+    /// icon, menu and route back to its windows.
+    fn present_teams(&self, teams: &mut Vec<Team>, visible: &[i32]) {
+        fn sole_pid(mut pids: impl Iterator<Item = Option<i32>>) -> Option<i32> {
+            let pid = pids.next()??;
+            pids.all(|p| p == Some(pid)).then_some(pid)
+        }
+        if !self.tray_apps.iter().any(|i| i.presentation.is_some()) {
+            return;
+        }
+        teams.retain_mut(|team| {
+            let pid = if team.windows.is_empty() {
+                sole_pid(self.apps.iter().filter(|a| a.app_id == team.key).map(|a| a.pid))
+            } else {
+                sole_pid(team.windows.iter().map(|w| w.pid).chain(self.apps.iter().filter(|a| a.app_id == team.key).map(|a| a.pid)))
+            };
+            let Some(pid) = pid else { return true };
+            let mut items = self.tray_apps.iter().filter_map(|item| item.presentation.filter(|p| p.pid == pid).map(|p| (item, p)));
+            let Some((item, request)) = items.next() else { return true };
+            if items.next().is_some() {
+                return true;
+            }
+            team.icon = Some(item.icon.clone());
+            !(request.tray_only && item.status == sni::Status::Active && visible.contains(&pid))
+        });
+    }
+
     /// Background Applications only. A window on any workspace or
     /// display counts, including a minimized one.
-    fn windowless_teams(&mut self) -> Vec<Team> {
+    fn windowless_teams(&mut self, visible: &[i32]) -> Vec<Team> {
         let mut ids: Vec<String> = Vec::new();
         for app in &self.apps {
             if !ids.contains(&app.app_id) && !self.windows.iter().any(|w| team_key(w) == app.app_id) {
@@ -1377,13 +1407,16 @@ impl Deskbar {
             }
         }
         ids.sort_by_key(|id| self.place(id));
-        ids.into_iter()
+        let mut teams = ids
+            .into_iter()
             .map(|key| {
                 let (name, icon) = self.app_name(&key);
                 let name = if name.is_empty() { key.clone() } else { name };
                 Team { key, name, icon, windows: Vec::new() }
             })
-            .collect()
+            .collect();
+        self.present_teams(&mut teams, visible);
+        teams
     }
 
     /// Keep each app in launch order as its windows open and close.
@@ -1566,6 +1599,9 @@ impl Deskbar {
         // Under Applications: what's in ~/AppImages, if there's the folder.
         if let Some(m) = self.appimages_menu() {
             menu = menu.submenu(m).icon("archive");
+        }
+        if let Some(apps) = otalk_apps::menu(&self.launchers) {
+            menu = menu.submenu(apps).icon("experimental");
         }
         authoring::olo_footer(menu.submenu(other).icon("other-applications").submenu(prefs).icon("preferences"), create)
     }
@@ -2049,6 +2085,7 @@ impl Deskbar {
 
     fn run_command(&mut self, cmd: &str) {
         match cmd.split_once(':') {
+            Some(("otalk-app", id)) => otalk_apps::launch(&self.launchers, id),
             // An application's place in the list, asked for by an agent
             // ("APP:BEFORE"): what dragging its row does.
             Some(("place-app", rest)) => {
@@ -3154,11 +3191,28 @@ fn backup_menu(clock: &olo_protocol::ClockSettings) -> Menu {
 
 /// What a play is, in a line: "A film.mp4 on Front Room".
 fn play_said(p: &olo_protocol::airplay::Playing) -> String {
-    match p.state.as_str() {
-        "paused" => olo_kit::tr!("{} on {} (paused)", p.title, p.receiver),
-        "loading" => olo_kit::tr!("{} on {} (loading)", p.title, p.receiver),
-        _ => olo_kit::tr!("{} on {}", p.title, p.receiver),
-    }
+    let font = style::ui_font(FontWeight::NORMAL);
+    let fit = |text: &str, width| {
+        // A URL can fill an entire command-line argument. Shape only
+        // the parts near its ends, including the file extension.
+        let ends;
+        let text = if text.len() > 512 {
+            ends = format!("{}…{}", &text[..text.floor_char_boundary(256)], &text[text.ceil_char_boundary(text.len() - 256)..]);
+            &ends
+        } else {
+            text
+        };
+        style::fit_name_width(&olo_protocol::airplay::legible(text), style::PLAIN_SIZE, font.clone(), width).0
+    };
+    let receiver = fit(&p.receiver, 160.);
+    let line = |title: &str| match p.state.as_str() {
+        "paused" => olo_kit::tr!("{} on {} (paused)", title, receiver),
+        "loading" => olo_kit::tr!("{} on {} (loading)", title, receiver),
+        _ => olo_kit::tr!("{} on {}", title, receiver),
+    };
+    // Keep the receiver and the translated playback state visible.
+    let room = 420. - f32::from(style::text_width(line(""), style::PLAIN_SIZE, font.clone())).ceil();
+    line(&fit(&p.title, room))
 }
 
 /// Whether a play is going on (a film playing, a screen showing), and
@@ -4275,6 +4329,27 @@ fn row_tray_layout(bar_w: f32, items: usize, clock_w: f32) -> (Bounds<Pixels>, B
     (tray, clock, well)
 }
 
+/// A tray icon can stand in for an application only where it actually
+/// fits. A narrow row can clip the end of the icon well beside the clock.
+fn tray_replacements(items: &[sni::Item], slots: &[Bounds<Pixels>], well: Bounds<Pixels>, viewport: olo_kit::Size<Pixels>) -> Vec<i32> {
+    items
+        .iter()
+        .zip(slots)
+        .filter_map(|(item, r)| {
+            let request = item.presentation?;
+            (request.tray_only
+                && item.status == sni::Status::Active
+                && r.size.width > px(0.)
+                && r.size.height > px(0.)
+                && r.left() >= well.left().max(px(0.))
+                && r.top() >= well.top().max(px(0.))
+                && r.right() <= well.right().min(viewport.width)
+                && r.bottom() <= well.bottom().min(viewport.height))
+            .then_some(request.pid)
+        })
+        .collect()
+}
+
 /// Minimum space between the O tile and the next control for these apps,
 /// including a gap at each end. The same spacing sets the capacity below.
 fn row_apps_width(count: usize) -> f32 {
@@ -4825,6 +4900,12 @@ impl Deskbar {
                 rect(left + col as f32 * TRAY_PITCH + inset, tray_y + CLOCK_H + WELL_PAD + r as f32 * TRAY_PITCH + inset, ICON, ICON)
             })
             .collect();
+        let replacements = tray_replacements(&apps, &slots[tray_widgets.len()..], well, cx.viewport_size());
+        if output.is_none() || display == self.main_output() {
+            let bounds = cx.display_bounds();
+            self.tray_host
+                .positions(apps.iter().zip(&slots[tray_widgets.len()..]).map(|(item, &slot)| (item.key.as_str(), bounds.map(|d| tray_point(d, spot, cx.viewport_size(), slot)).unwrap_or_default())));
+        }
         let mut slot = slots.into_iter();
         let plate = if row { ROW_PLATE } else { PLATE };
         // A tray item: its glyph drawn (lit while hot or its menu is
@@ -5350,7 +5431,8 @@ impl Deskbar {
         // ---- on a row: the applications of the workspace this display
         // shows, as buttons between the tile and the tray, sharing the
         // room; then the line where it meets the desktop.
-        if let Some((on, ws, teams)) = row_teams {
+        if let Some((on, ws, mut teams)) = row_teams {
+            self.present_teams(&mut teams, &replacements);
             let strip = rect(ROW_TILE_W, 0.0, (f32::from(tray.left()) - ROW_TILE_W).max(0.0), BAR_ROW);
             d.paint(move |g| {
                 let p = theme::palette();
@@ -5363,7 +5445,7 @@ impl Deskbar {
             if let Some(width) = background
                 && let Some(r) = background_rect(end, width, teams.len())
             {
-                background_button(&mut d, r, pointer, view, &model);
+                background_button(&mut d, r, pointer, view, &model, replacements);
                 end = f32::from(r.left());
             }
             for (team, button_r) in teams.iter().zip(row_team_rects(end, teams.len())) {
@@ -5396,7 +5478,8 @@ impl Deskbar {
             workspaces.sort();
             workspaces.dedup();
             for ws in workspaces {
-                let teams = self.teams(on, Some(ws));
+                let mut teams = self.teams(on, Some(ws));
+                self.present_teams(&mut teams, &replacements);
                 // Where every workspace but the one its display shows
                 // begins collapsed (Preferences ▸ Deskbar), the others are
                 // their heading, its arrow showing what's under it.
@@ -5424,7 +5507,7 @@ impl Deskbar {
         }
 
         if self.running_group {
-            let windowless = self.windowless_teams();
+            let windowless = self.windowless_teams(&replacements);
             let group = rect(0.0, y, WIDTH, HEADING_H + windowless.len().max(1) as f32 * ROW_H);
             let ground = self.ground(&p, display.as_deref(), None);
             d.paint(move |g| style::fill_rect(g, group, c(ground)));
@@ -6540,7 +6623,7 @@ fn background_rect(tray_left: f32, label_width: f32, count: usize) -> Option<Bou
     (width >= ROW_H).then(|| rect(right - width, ((BAR_ROW - ROW_H) / 2.0).floor(), width, ROW_H))
 }
 
-fn background_button(d: &mut Drawing, r: Bounds<Pixels>, pointer: &Pointer, view: &ViewRef<BarView>, model: &Model) {
+fn background_button(d: &mut Drawing, r: Bounds<Pixels>, pointer: &Pointer, view: &ViewRef<BarView>, model: &Model, replacements: Vec<i32>) {
     const KEY: &str = "background-apps";
     let (open, hot) = (pointer.open(KEY), pointer.hot(KEY));
     d.paint(move |g| {
@@ -6577,7 +6660,7 @@ fn background_button(d: &mut Drawing, r: Bounds<Pixels>, pointer: &Pointer, view
         }
         let menu = m.update(|d| {
             let mut menu = Menu::new("Background");
-            for team in d.windowless_teams() {
+            for team in d.windowless_teams(&replacements) {
                 named_item(&mut menu, &team.name, team.key, d.menu_icons.then_some(team.icon.as_deref()).flatten());
             }
             if menu.items.is_empty() { menu.item("No background apps", "none").enabled(false) } else { menu }
@@ -7762,6 +7845,29 @@ mod tests {
         });
     }
 
+    #[test]
+    fn long_titles_leave_room_for_the_airplay_controls() {
+        test_language::in_language("en", || {
+            let title = format!("https://example.invalid/{}/movie.mp4", "W".repeat(3000));
+            let play: olo_protocol::airplay::Playing = serde_json::from_value(serde_json::json!({
+                "pid": 41, "receiver": "Studio", "title": title, "state": "paused", "started": 0
+            }))
+            .unwrap();
+            let cast = olo_protocol::airplay::Playing { pid: 42, speaks: olo_protocol::airplay::Speaks::Cast, receiver: "部屋".repeat(300), state: "playing".into(), ..play.clone() };
+            let items = commands(&airplay_menu(&[play, cast]));
+            let headings: Vec<_> = items.iter().filter(|(_, cmd)| cmd.is_empty()).map(|(text, _)| text).collect();
+            assert_eq!(headings.len(), 2);
+            for text in &headings {
+                assert!(style::text_width((*text).clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)) <= px(420.));
+                assert!(text.contains('…'));
+            }
+            assert!(headings[0].ends_with("movie.mp4 on Studio (paused)"));
+            for command in ["airplay:resume:41", "airplay:stop:41", "airplay:pause:42", "airplay:stop:42", "airplay:stop:all", "pref:airplay"] {
+                assert!(items.iter().any(|(_, cmd)| cmd == command), "{command}");
+            }
+        });
+    }
+
     /// A program's control of the computer is ended by the command its
     /// permission dialog names, a share by its own.
     #[test]
@@ -7812,6 +7918,70 @@ mod tests {
             let time = menu.iter().find_map(|(line, _)| line.strip_prefix(before)?.strip_suffix(after)).unwrap_or_else(|| panic!("{language}: {menu:?}"));
             assert!(!time.contains(particle), "{language}: {menu:?}");
         }
+    }
+
+    #[test]
+    fn only_the_presenting_process_can_change_its_row_or_replace_it_with_a_visible_icon() {
+        let mut d = Deskbar::new(Vec::new(), Spot::TopRight, glances::Glances::new(), home::Home::default(), sni::Host::none());
+        let window = |id: u64, pid: Option<i32>| {
+            serde_json::from_value(serde_json::json!({
+                "id":id, "app_id":"olo.terminal", "title":"Terminal", "pid":pid, "workspace":0, "focused":false, "minimized":false
+            }))
+            .unwrap()
+        };
+        let rows = |d: &mut Deskbar, visible: &[i32]| {
+            let mut teams = d.teams(None, Some(0));
+            d.present_teams(&mut teams, visible);
+            teams
+        };
+        d.set_windows(vec![window(1, Some(17)), window(2, Some(17))]);
+        let usual = rows(&mut d, &[])[0].icon.clone();
+        d.tray_apps = vec![sni::Item {
+            key: ":1.5/StatusNotifierItem".into(),
+            title: "Terminal".into(),
+            program: "elsewhere".into(),
+            tooltip: String::new(),
+            status: sni::Status::Passive,
+            presentation: Some(sni::Presentation { pid: 17, tray_only: false }),
+            icon: "otalk-rex-vibe".into(),
+            pixmaps: vec![],
+            item_is_menu: false,
+            menu: None,
+            serial: 1,
+        }];
+        assert_eq!(rows(&mut d, &[])[0].icon.as_deref(), Some("otalk-rex-vibe"));
+        d.tray_apps[0].status = sni::Status::Active;
+        d.tray_apps[0].presentation.as_mut().unwrap().tray_only = true;
+        let well = rect(20., 0., 40., 24.);
+        let view = size(px(100.), px(24.));
+        let visible = tray_replacements(&d.tray_apps, &[rect(24., 4., 16., 16.)], well, view);
+        assert_eq!(visible, [17]);
+        assert!(rows(&mut d, &visible).is_empty());
+        assert!(tray_replacements(&d.tray_apps, &[], well, view).is_empty());
+        assert!(tray_replacements(&d.tray_apps, &[rect(50., 4., 16., 16.)], well, view).is_empty());
+        assert!(tray_replacements(&d.tray_apps, &[rect(24., 4., 16., 16.)], well, size(px(100.), px(12.))).is_empty());
+        assert_eq!(rows(&mut d, &[]).len(), 1);
+        d.tray_apps[0].status = sni::Status::Passive;
+        assert_eq!(rows(&mut d, &visible).len(), 1);
+        d.tray_apps[0].status = sni::Status::Active;
+        for other in [Some(19), None] {
+            d.set_windows(vec![window(1, Some(17)), window(2, other)]);
+            let both = rows(&mut d, &visible);
+            assert_eq!(both[0].icon, usual);
+            assert_eq!(both[0].windows.len(), 2);
+        }
+        d.set_windows(vec![window(3, Some(19))]);
+        assert_eq!(rows(&mut d, &visible)[0].icon, usual);
+        d.set_windows(Vec::new());
+        let announce = |pid| olo_protocol::AppInfo { app_id: "olo.terminal".into(), pid };
+        d.set_apps(vec![announce(Some(17))]);
+        assert!(d.windowless_teams(&visible).is_empty());
+        assert_eq!(d.windowless_teams(&[])[0].icon.as_deref(), Some("otalk-rex-vibe"));
+        d.set_apps(vec![announce(Some(17)), announce(Some(19))]);
+        assert_eq!(d.windowless_teams(&visible)[0].icon, usual);
+        d.set_apps(vec![announce(Some(17))]);
+        d.tray_apps.clear();
+        assert_eq!(d.windowless_teams(&visible)[0].icon, usual);
     }
 
     /// A click on the active application's row hides its windows; the

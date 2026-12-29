@@ -65,7 +65,8 @@
    "helper_setting": true,
    "carries": {
     "helper": true,
-    "pool": true
+    "pool": true,
+    "backup": true
    },
    "bridge": true,
    "granted": [
@@ -108,6 +109,36 @@
      "speaks": true,
      "accounts": 3,
      "off": false
+    }
+   },
+   "backup": {
+    "Ok": {
+     "installed": true,
+     "running": true,
+     "current": true,
+     "speaks": true,
+     "status": {
+      "version": 1,
+      "pid": 4120,
+      "host": "",
+      "home": "",
+      "enabled": true,
+      "target": {
+       "kind": "google-drive",
+       "account": "you@example.com",
+       "folder": "demo-folder-id"
+      },
+      "doing": {
+       "doing": "idle"
+      },
+      "last_ok": 1789998920,
+      "last_error": null,
+      "last_stopped": false,
+      "damaged": false,
+      "progress_pct": null,
+      "snapshots": 14,
+      "key_in_passwords": false
+     }
     }
    },
    "version": "0.19.2",
@@ -171,6 +202,12 @@
      "groups": [],
      "rex": "/usr/bin/rex",
      "version": "rex 0.1.0-snapshot.2506",
+     "commit": "",
+     "architecture": "",
+     "personal": false,
+     "multiple": false,
+     "repository_channel": null,
+     "repository_hash": "",
      "bare": false,
      "packaged": true,
      "systemd": true,
@@ -199,6 +236,26 @@
      "rex_shell": null,
      "fetch": "curl",
      "accounts": "missing"
+    },
+    "upgrade": {
+     "address": "",
+     "scope": null,
+     "method": null,
+     "channel": null,
+     "path": "",
+     "account": "",
+     "version": "",
+     "commit": "",
+     "queried": false,
+     "candidates": [],
+     "blocked": null,
+     "running": null,
+     "service_starts": [
+      null,
+      null
+     ],
+     "accounts": [],
+     "recovery": null
     },
     "login_up": 7740,
     "shared_up": null,
@@ -521,7 +578,8 @@
    "log_range": "since_start",
    "log_reading": false,
    "confirm_id": 0
-  }
+  },
+  "backup_page": null
  },
  "build": {
   "shown": {
@@ -589,7 +647,8 @@
    "helper_setting": true,
    "carries": {
     "helper": true,
-    "pool": true
+    "pool": true,
+    "backup": true
    },
    "bridge": null,
    "granted": [],
@@ -617,6 +676,15 @@
      "off": false
     }
    },
+   "backup": {
+    "Ok": {
+     "installed": false,
+     "running": false,
+     "current": true,
+     "speaks": true,
+     "status": null
+    }
+   },
    "version": null,
    "server_newer": null,
    "account": null,
@@ -628,7 +696,8 @@
   },
   "managed": true,
   "live": false,
-  "tweaks": null
+  "tweaks": null,
+  "backup_page": null
  },
  "nas": {
   "shown": {
@@ -657,7 +726,8 @@
    "helper_setting": true,
    "carries": {
     "helper": true,
-    "pool": true
+    "pool": true,
+    "backup": true
    },
    "bridge": null,
    "granted": [],
@@ -673,6 +743,7 @@
    "screens_doing": null,
    "this_olo": null,
    "pool": null,
+   "backup": null,
    "version": null,
    "server_newer": null,
    "account": null,
@@ -684,7 +755,8 @@
   },
   "managed": false,
   "live": false,
-  "tweaks": null
+  "tweaks": null,
+  "backup_page": null
  },
  "staging": {
   "shown": {
@@ -754,7 +826,8 @@
    "helper_setting": true,
    "carries": {
     "helper": true,
-    "pool": true
+    "pool": true,
+    "backup": true
    },
    "bridge": null,
    "granted": [],
@@ -782,6 +855,15 @@
      "off": false
     }
    },
+   "backup": {
+    "Ok": {
+     "installed": false,
+     "running": false,
+     "current": true,
+     "speaks": true,
+     "status": null
+    }
+   },
    "version": null,
    "server_newer": null,
    "account": null,
@@ -793,6 +875,7 @@
   },
   "managed": true,
   "live": false,
-  "tweaks": null
+  "tweaks": null,
+  "backup_page": null
  }
 }

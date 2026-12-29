@@ -2,8 +2,9 @@
 """The helper Rex carries for this computer, out of a build's own output.
 
   rex-carried-check [PROFILE-DIR]     (defaults to release/ under CARGO_TARGET_DIR or target/)
+  rex-carried-check --helper FILE     (the current build's exact output)
 
-`apps/rex/build.rs` writes each host's helper beside the app's build
+`crates/rex-link-carried/build.rs` writes each host's helper beside the app's build
 output (`build/olo-rex-*/out/olo-rex-link-<machine>`), and the app embeds
 that file's bytes: a release whose native helper failed to build embeds
 an empty one, and an installed Olo's own agents then never appear in
@@ -27,15 +28,23 @@ import time
 
 repo = Path(__file__).resolve().parent.parent.parent
 target = Path(os.environ.get("CARGO_TARGET_DIR", repo / "target"))
-profile = Path(sys.argv[1] if len(sys.argv) > 1 else target / "release").resolve()
 machine = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}.get(os.uname().machine)
 if machine is None:
     sys.exit(f"rex-carried-check: this machine ({os.uname().machine}) isn't one Rex carries a helper for")
 
-found = sorted(profile.glob(f"build/olo-rex*/**/out/olo-rex-link-{machine}"), key=lambda p: p.stat().st_mtime)
-if not found:
-    sys.exit(f"rex-carried-check: {profile} has no helper for {machine}: the build carried none (build it with its target installed: `rustup target add {machine}-unknown-linux-musl`)")
-carried = found[-1]
+if sys.argv[1:2] == ["--helper"]:
+    if len(sys.argv) != 3:
+        sys.exit("Give --helper the path to this build's helper.")
+    carried = Path(sys.argv[2]).resolve()
+    if carried.name != f"olo-rex-link-{machine}" or not carried.is_file():
+        sys.exit(f"Expected a built olo-rex-link-{machine} at {carried}")
+    profile = carried.parent
+else:
+    profile = Path(sys.argv[1] if len(sys.argv) > 1 else target / "release").resolve()
+    found = sorted(profile.glob(f"build/olo-rex*/**/out/olo-rex-link-{machine}"), key=lambda p: p.stat().st_mtime)
+    if not found:
+        sys.exit(f"rex-carried-check: {profile} has no helper for {machine}: the build carried none (build it with its target installed: `rustup target add {machine}-unknown-linux-musl`)")
+    carried = found[-1]
 bytes_ = carried.stat().st_size
 if bytes_ == 0:
     sys.exit(f"rex-carried-check: {carried} is empty: Rex would carry no helper for {machine}")

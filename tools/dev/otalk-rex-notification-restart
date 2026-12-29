@@ -1,0 +1,293 @@
+"""Verify that an old task cannot call back into its restored tab."""
+
+from contextlib import ExitStack
+import fcntl
+import json
+import os
+from pathlib import Path
+import runpy
+import tempfile
+
+
+def exercise(session, title, sample, intent, *, check, wait_for, save_report, server, launch, inventory, current):
+    # pinned-restart owns the two isolated server processes and their socket.
+    desk = session.desktop()
+    root = Path("/work/desk")
+    bus = root / "desks" / session.name / "bus"
+    check(session.args.client_case == ["notification-restart"] and Path.cwd() == Path("/work")
+          and root == session.scratch == root.resolve(strict=True) and session.private_socket().is_socket()
+          and session.profile == root / "profile" == session.profile.resolve(strict=True)
+          and desk["OLO_TEST_DESKTOP"] == session.name and desk.get("OLO_TEST_DESKTOP_ID") and not desk.get("OLO_REAL_SESSION")
+          and desk["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=" + str(bus) and bus.is_socket()
+          and session.env["REX_SERVER_SOCKET"] == os.environ["REX_SERVER_SOCKET"] == "unix:///work/rex.sock"
+          and Path("/work/pinned").resolve(strict=True) == Path("/work/pinned"),
+          "Use the isolated Studio workspace and notification server.")
+    scripts = Path(__file__)
+    alerts = runpy.run_path(str(scripts.with_name("otalk-rex-notifications")))
+    service = alerts["SERVICE"]
+    meter = runpy.run_path(str(scripts.with_name("otalk-rex-notification-sound")))["make_meter"](session)
+    profile = session.profile / "rex/terminal/preferences.json"
+    proof = {}
+
+    def record(stage, **data):
+        proof[stage] = data
+        save_report("notification-restart", proof)
+        print("Checked notification restart", stage, flush=True)
+
+    def notes(*args):
+        answer = session.run(service, "--bus", desk["DBUS_SESSION_BUS_ADDRESS"], *args,
+                             env={**session.env, **{k: v for k, v in desk.items() if isinstance(v, str)}})
+        return json.loads(answer) if "--json" in args else answer
+
+    def history():
+        try:
+            return notes("--list", "--json")
+        except RuntimeError:
+            return None
+
+    def live():
+        return [n for n in history()["notifications"] if n["app"] == title and n["unread"] and n["live"]]
+
+    def withdrawn():
+        return not live() and any(n["id"] == old and n.get("why") == "withdrawn"
+                                  for n in notes("--cleared", "--json")["archived"])
+
+    def workspace():
+        [window] = [w for w in session.screen() if w["pid"] == owner["pid"] and w.get("surface")]
+        check(all(window[k] == owner[k] for k in ("app_id", "id", "surface"))
+              and Path(f"/proc/{window['pid']}/exe").samefile(session.client_binary), "The workspace changed.")
+        return window
+
+    def post(query, name):
+        check(current((sid, home)) and not live(), "The original tab or notification history changed.")
+        pipe = scratch / name
+        os.mkfifo(pipe, 0o600)
+        writer = resources.enter_context(os.fdopen(os.open(pipe, os.O_RDWR), "wb", buffering=0))
+        options = dict(command=["/usr/bin/python3", "-IB", "-c", alerts["REPORTER"], str(pipe)],
+                       cwd=str(scratch), shell="none", exit={"on_completion": False})
+        job = query("session.new_window", session_id=sid, window_label=name, focus=False,
+                    layout=dict(block=dict(flavor="com.superlogical.terminal.shell", options=options)))
+        tab, [block] = job["window_id"], job["block_ids"]
+        session.find(name, title, role="Tab")
+        child = query("com.superlogical.terminal.process", session_id=sid, block_id=block)["child"]
+        check(tab != home and Path(f"/proc/{child['pid']}/exe").samefile("/usr/bin/python3")
+              and current((sid, home)), "The reporter took focus or was replaced.")
+        meter.before(name)
+        writer.write(f"{name} 777;notify;Build;{name}\n".encode())
+
+        def received():
+            data = query("com.superlogical.terminal.format", session_id=sid, block_id=block,
+                         args=dict(format="text", trim=True, unwrap=True, area={"to": "cursor"}))
+            return name in data["content"].splitlines()
+
+        wait_for(name + " in the private terminal", received, 6)
+        [item] = wait_for(name + " in Notifications", live, 8)
+        check(item["shown"] and item["desktop_entry"] == owner["app_id"] and item["text"] == name
+              and any(a[0] == "default" for a in item["actions"]) and not item.get("show") and not item.get("runs")
+              and all(value not in json.dumps(item) for value in (sid, tab, block)), "Expected a live private notification.")
+        wait_for("an unread tab", lambda: workspace().get("unread"), 5)
+        check(current((sid, home)) and meter.after(name, None, 0) == {"streams": 0}, "The report interrupted the active tab.")
+        record(name, id=item["id"], tab=tab, pane=block, unread=True, live=True, private=True)
+        return item["id"], tab, block
+
+    def toggle(command, expected):
+        reply = intent("RunRexActionIntent", action=dict(id="client.tab." + command, args=dict(window_id=quiet)))
+        check(reply.get("result") == "actions" and reply["results"] == [expected] and current((sid, home)),
+              f"The restored tab inherited an old {command} setting.")
+
+    def rule(instance):
+        return dict(host="local", instance=instance["instance_id"], session=sid, tab=quiet)
+
+    def saved():
+        path = profile.with_name("rex.json")
+        check(path.resolve() == path, "The settings path changed.")
+        return json.loads(path.read_bytes()).get("muted_tabs") or []
+
+    def marked(visible):
+        wait_for("the tab mark in the workspace", lambda: bool(workspace().get("unread")) == visible, 6)
+
+    meter.start()
+    try:
+        pid = int(session.kit("run", *meter.env, service, "--bus", desk["DBUS_SESSION_BUS_ADDRESS"]).split()[-1])
+        check(Path(f"/proc/{pid}/exe").samefile(service), "Expected the private notification service.")
+        empty = wait_for("the notification bus", history, 10)
+        check(not empty["quiet"] and not empty["notifications"], "Expected a new notification history.")
+        with ExitStack() as resources:
+            scratch = Path(resources.enter_context(tempfile.TemporaryDirectory(prefix="notices-", dir=root)))
+            with server("before") as (query, first):
+                check(not first["session_count"], "Expected an empty private server.")
+                launch()
+                owner = session.front(title)
+                check(owner["app_id"].startswith("olo.otalk.") and workspace()["focused"], "Expected the OTalk workspace.")
+                wait_for("the first server connection", inventory, 15)
+                original = profile.read_bytes()
+                start = intent("NewRexSessionIntent", host="local", name="Studio", folder=str(sample))["session"]
+                sid, home = start["id"], start["window_id"]
+                wait_for("the original tab", lambda: current((sid, home)))
+                silent, quiet, quiet_pane = post(query, "Silent")
+                toggle("mute", True)
+                marked(False)
+                wait_for("the muted notice to leave", lambda: not live() and any(
+                    n["id"] == silent and n.get("why") == "withdrawn" for n in notes("--cleared", "--json")["archived"]), 8)
+                wait_for("a mute tied to the first instance", lambda: saved() == [rule(first)])
+                record("mute", saved=True, unread_hidden=True, withdrawn=True)
+                old, previous, pane = post(query, "Before")
+                check([item["id"] for item in live()] == [old], "The first alert closed early.")
+
+            wait_for("the client to notice the server shutdown", lambda: not inventory(), 12)
+            wait_for("the old notice to leave Notifications", withdrawn, 8)
+            record("offline", withdrawn=True)
+
+            with server("after") as (query, second):
+                check(second["pid"] != first["pid"] and second["instance_id"] != first["instance_id"]
+                      and second["host_id"] == first["host_id"] and second["session_count"] == 1, "Expected a new instance of the same host.")
+                restored = query("session.view", session_id=sid)
+                [job] = [w for w in restored["windows"] if w["window_id"] == previous]
+                check(restored["active_window_id"] == home and job["focused_block_id"] == pane,
+                      "Rex did not restore the original tab and reporter addresses.")
+                wait_for("the same session in OTalk", lambda: current((sid, home)), 25)
+                session.find(lambda n: (n.get("name") or "").startswith("Before"), title, role="Tab")
+                wait_for("no stale unread mark", lambda: not workspace().get("unread"), 6)
+                check(withdrawn(), "The replaced server replayed its old alert.")
+                record("restored", same_host=True, new_instance=True, same_tab=True, same_block=True, replayed=False, unread=False)
+                [same] = [w for w in restored["windows"] if w["window_id"] == quiet]
+                check(same["focused_block_id"] == quiet_pane and saved() == [rule(first)], "The saved mute or its original tab changed.")
+                # The first toggle should set each flag. Muting the restored
+                # tab must hide its mark without erasing the original rule.
+                toggle("unread", True)
+                marked(True)
+                toggle("mute", True)
+                marked(False)
+                wait_for("two independent mute settings", lambda: saved() == [rule(first), rule(second)])
+                toggle("mute", False)
+                marked(True)
+                toggle("unread", False)
+                marked(False)
+                wait_for("the original rule alone", lambda: saved() == [rule(first)])
+                record("separate", same_tab=True, same_block=True, mark_visible=True, two_instances=True, preserved_old=True)
+                new, tab, block = post(query, "After")
+                check(new != old and previous != tab and pane != block and [n["id"] for n in live()] == [new],
+                      "The replacement server reused the original notice.")
+                notes("--invoke", str(new), "default")
+                wait_for("the new tab and cleared unread mark",
+                         lambda: current((sid, tab)) and withdrawn() and not workspace().get("unread"), 10)
+                view = query("session.view", session_id=sid)
+                [selected] = [w for w in view["windows"] if w["window_id"] == view["active_window_id"] == tab]
+                session.find("After", title, role="Tab")
+                session.find(lambda _: True, title, role="Terminal", focused=True)
+                check(selected["focused_block_id"] == block and workspace()["focused"] and profile.read_bytes() == original,
+                      "The fresh notice selected a different terminal or changed preferences.")
+                record("activated", same_workspace=True, fresh_id=True, exact=True, unread=False)
+
+                # This time only the client goes away. Keep this reporter,
+                # its terminal and the second server alive across the relaunch.
+                [front] = [w for w in view["windows"] if w["window_id"] == home]
+                query("session.focus_block", session_id=sid, block_id=front["focused_block_id"])
+                wait_for("the first terminal before shutdown", lambda: current((sid, home)))
+                last, waiting, worker = post(query, "Closing")
+                lock = session.profile / ".run/terminal-automation"
+                check(lock.resolve(strict=True) == lock and lock.is_file(), "The profile lock changed.")
+
+                def same_task():
+                    task = query("com.superlogical.terminal.process", session_id=sid, block_id=worker)["child"]
+                    process = Path(f"/proc/{task['pid']}")
+                    check((process / "exe").samefile("/usr/bin/python3"), "The notification program changed.")
+                    return task["pid"], (process / "stat").read_text().rsplit(")", 1)[1].split()[19]
+
+                def retired():
+                    rows = [n for n in history()["notifications"] if n["id"] == last]
+                    if not rows:
+                        rows = [n for n in notes("--cleared", "--json")["archived"] if n["id"] == last]
+                    return (len(rows) == 1 and not rows[0].get("live") and not rows[0].get("runs")
+                            and not rows[0].get("show") and not live())
+
+                def released():
+                    if any(w["pid"] == earlier["pid"] for w in session.screen()):
+                        return False
+                    with lock.open("rb") as handle:
+                        try:
+                            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        except BlockingIOError:
+                            return False
+                        return True
+
+                earlier = workspace()
+                job = same_task()
+                check(last not in (old, new) and [item["id"] for item in live()] == [last],
+                      "Expected one pending notification before closing the client.")
+                meter.before("Reopen")
+                session.ipc("close", id=earlier["id"])
+                wait_for("the first client to release the profile", released, 15)
+                wait_for("the previous action to retire", retired, 8)
+                check(job == same_task(), "Closing the app restarted its task.")
+                record("closed", retired=True, same_program=True)
+                launch("--new-window")
+                owner = session.front(title)
+                check(owner["pid"] != earlier["pid"] and owner["app_id"] == earlier["app_id"]
+                      and workspace()["focused"], "Expected the same profile in a new client.")
+                wait_for("the same session after restarting the client", lambda: current((sid, home)), 15)
+                session.find(lambda n: (n.get("name") or "").startswith("Closing"), title, role="Tab")
+                view = query("session.view", session_id=sid)
+                [task] = [w for w in view["windows"] if w["window_id"] == waiting]
+                check(view["active_window_id"] == home and task["focused_block_id"] == worker and same_task() == job
+                      and meter.after("Reopen", None, 0) == {"streams": 0} and retired()
+                      and not workspace().get("unread") and profile.read_bytes() == original,
+                      "The old notification followed the reporter into the new client.")
+                check(saved() == [rule(first)], "The client relaunch lost the other server’s mute.")
+                record("reopened", same_program=True, same_tab=True, same_server=True, new_client=True,
+                       replayed=False, selected_home=True, unread=False)
+
+                # Leave only a detached tab that does not own the notice.
+                # The click must open a new workspace, without reusing that tab.
+                alert, report_tab, reporter = post(query, "Waiting")
+
+                def windows():
+                    return {w["id"]: w for w in session.screen() if w["pid"] == owner["pid"] and w["app_id"] == owner["app_id"]
+                            and w.get("surface") and not w.get("settling")}
+
+                def terminal(w):
+                    trees = [t for t in session.menu(tree=True) if t.get("surface") == w["surface"]]
+                    return len(trees) == 1 and any(n["role"] == "Terminal" and n.get("focused") and not n.get("offscreen")
+                                                   for n in trees[0]["nodes"])
+
+                def program():
+                    child = query("com.superlogical.terminal.process", session_id=sid, block_id=reporter)["child"]
+                    proc = Path(f"/proc/{child['pid']}")
+                    check((proc / "exe").samefile("/usr/bin/python3"), "The detached workspace changed the reporter.")
+                    return child["pid"], (proc / "stat").read_text().rsplit(")", 1)[1].split()[19]
+
+                identity = program()
+                answer = intent("RunRexActionIntent", action="client.tab.move_to_new_window")
+                check(answer["result"] == "actions", "The active tab did not detach.")
+                pinned = wait_for("the detached home tab", lambda: next((w for i, w in windows().items()
+                                  if i != owner["id"] and w["focused"] and terminal(w)), None), 10)
+                check(current((sid, home)) and set(windows()) == {owner["id"], pinned["id"]}
+                      and windows()[owner["id"]]["surface"] == owner["surface"], "Unexpected detached workspace.")
+                session.ipc("close", id=owner["id"])
+                wait_for("the home tab alone", lambda: set(windows()) == {pinned["id"]}, 10)
+                check(current((sid, home)) and [n["id"] for n in live()] == [alert]
+                      and windows()[pinned["id"]]["surface"] == pinned["surface"] and program() == identity,
+                      "The live alert lost its owner before opening.")
+                notes("--invoke", str(alert), "default")
+
+                def activated():
+                    found = windows()
+                    pin = found.get(pinned["id"])
+                    check(pin and pin["surface"] == pinned["surface"], "The notification replaced the detached tab.")
+                    if len(found) != 2 or pin["focused"]:
+                        return
+                    [fresh] = [w for i, w in found.items() if i != pin["id"]]
+                    if fresh["focused"] and terminal(fresh) and current((sid, report_tab)) and not live():
+                        return fresh
+
+                fresh = wait_for("a new workspace for the reporting tab", activated, 12)
+                restored = query("session.view", session_id=sid)
+                selected = {w["window_id"]: w["focused_block_id"] for w in restored["windows"]}
+                check(fresh["surface"] != pinned["surface"] and restored["active_window_id"] == report_tab
+                      and selected[report_tab] == reporter and selected[home] == front["focused_block_id"]
+                      and program() == identity and profile.read_bytes() == original,
+                      "The new workspace selected the wrong pane or replaced a running task.")
+                record("pin", same_pin=True, new_workspace=True, same_program=True, exact=True,
+                       pinned_surface=pinned["surface"], activated_surface=fresh["surface"])
+    finally:
+        meter.finish()

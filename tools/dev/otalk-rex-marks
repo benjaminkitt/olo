@@ -1,0 +1,334 @@
+"""Compare stacked marks and split writes in a private OTalk terminal."""
+
+from pathlib import Path
+import runpy
+import tempfile
+
+from PIL import ImageStat
+
+
+def space_font():
+    """Use the same two bars for an ideographic space and the letter 界."""
+    from struct import iter_unpack, pack, pack_into
+
+    def words(*values):
+        return pack(">" + "H"*len(values), *(v & 65535 for v in values))
+
+    def checksum(data):
+        return sum(v[0] for v in iter_unpack(">I", data)) & 0xffffffff
+
+    # The advance is 1,200 units. Noto Sans Mono uses 600 for a single cell.
+    bounds = (150, 100, 1050, 700)
+    glyph = (words(2, *bounds, 3, 7, 0) + bytes([1])*8
+             + words(150, 0, 200, 0, 500, 0, 200, 0)
+             + words(100, 600, 0, -600, 0, 300, 0, -300))
+    names = [(1, "Olo Test Space"), (2, "Regular"), (4, "Olo Test Space Regular"), (6, "OloTestSpace-Regular")]
+    strings = b""
+    records = words(0, len(names), 6 + 12*len(names))
+    for identifier, text in names:
+        label = text.encode("utf-16-be")
+        records += words(3, 1, 0x409, identifier, len(label), len(strings))
+        strings += label
+    tables = {
+        "OS/2": words(0, 1200, 400, 5) + bytes(50) + b"OLO " + words(64, 0x3000, 0x754c, 800, -200, 0, 800, 200),
+        "cmap": words(0, 1, 3, 1, 0, 12, 4, 40, 0, 6, 4, 1, 2, 0x3000, 0x754c, 65535, 0,
+                      0x3000, 0x754c, 65535, 1-0x3000, 1-0x754c, 1, 0, 0, 0),
+        "glyf": glyph,
+        "head": pack(">IIIIHHQQ", 65536, 65536, 0, 0x5f0f3cf5, 3, 1000, 3790000000, 3790000000) + words(*bounds, 0, 8, 2, 0, 0),
+        "hhea": words(1, 0, 800, -200, 0, 1200, 0, 0, 1050, 1) + bytes(14) + words(2),
+        "hmtx": words(1200, 0, 1200, 150),
+        "loca": words(0, 0, len(glyph)//2),
+        "maxp": words(1, 0, 2, 8, 2, 0, 0, 1) + bytes(16),
+        "name": records + strings,
+        "post": words(3, 0) + bytes(28),
+    }
+    font = bytearray(words(1, 0, 10, 128, 3, 32) + bytes(16*len(tables)))
+    for i, (tag, table) in enumerate(sorted(tables.items())):
+        if tag == "head":
+            adjustment = len(font) + 8
+        padded = table + bytes(-len(table) % 4)
+        pack_into(">4sIII", font, 12 + i*16, tag.encode(), checksum(padded), len(font), len(table))
+        font += padded
+    pack_into(">I", font, adjustment, (0xb1b0afba - checksum(font)) & 0xffffffff)
+    return font
+
+
+def exercise(session, pad, *, check, wait_for, record, action, profile, focus, guard, screen, grid, terminal, observe):
+    root = Path("/work/desk")
+    check(session.args.client_case == ["terminal-marks"] and session.scratch == root
+          and Path.cwd() == root.parent and session.private_socket().is_socket(), "Use the isolated Studio split.")
+    effects = runpy.run_path(str(Path(__file__).with_name("otalk-rex-effects")))
+    original = profile()
+    touched = []
+    scale = session.args.scale
+    size = 22
+
+    def set_value(path, value):
+        id = "client.setting." + path
+        if id not in touched:
+            touched.append(id)
+        check(action(id, value=value) == value and profile()["values"][id] == value, f"Could not change {path}.")
+
+    def issue(key, *reported):
+        check(guard()[0] == 0 and terminal("write", data=key)["bytes_written"] == 1, "Studio lost the test receiver.")
+        observe(" ".join([key, *map(str, reported)]))
+
+    def measure(ligatures):
+        label = "joined" if ligatures else "plain"
+        set_value("terminal.advanced_fonts.ligatures", ligatures)
+        focus()
+        cols, rows, cw, ch = wait_for("the grid with the test font", lambda: grid(screen()[2][0]), 8)
+        check(cols >= 12 and rows >= 9, "The test pane needs nine sample rows.")
+        w, _, panes = screen()
+        pane = panes[0]
+        x = round((pane["x"] + pad[0])*scale)
+        y = round(pane["y"]*scale)
+
+        def sample():
+            with tempfile.TemporaryDirectory(dir=root) as tmp:
+                path = Path(tmp) / "cells.rgba"
+                session.ipc("screenshot", window=w["id"], border=False, path=str(path), format="rgba")
+                image = effects["pixels"](path, (x, y, x+10*cw, y+9*ch))
+            def cell(row, left=2, right=7):
+                return image.crop((left*cw, row*ch+1, right*cw, (row+1)*ch-1))
+            marker = cell(0, 7, 10)
+            lo, hi = ImageStat.Stat(marker).extrema[0]
+            if hi-lo < 40 or any(effects["changed"](marker, cell(row, 7, 10)) for row in range(1, 9)):
+                return
+            return [cell(i) for i in range(9)]
+
+        def different(a, b):
+            return effects["difference"](a, b).getbbox()
+
+        issue("u")
+        # On the second pass, wait for the program to clear both marks
+        # left on the fourth row before checking the next font choice.
+        def ready():
+            cells = sample()
+            if cells and not different(cells[0], cells[3]):
+                return cells
+        original = wait_for("the fresh marked rows", ready, 6)
+        base, once, twice, _, dotted_x, q, dotted_q, composed, combined = original
+        first = different(base, once)
+        second = different(once, twice)
+        # The bundled Noto Sans Mono positions the second acute 230
+        # units above the first for a 1000-unit em. Both share one x.
+        rise = .23*size*scale
+        # The acute starts at the base’s 300-unit anchor. Its ink extends
+        # 41 units left and 160 right. A second centering shifts it by 150.
+        center = 2*cw + .3595*size*scale
+        record(label + " ink", first=first, second=second, expected_rise=rise, expected_center=center, cell=[cw, ch])
+        check(first and second and abs((first[0]+first[2])/2-center) <= 1.5
+              and abs(first[1]-second[1]-rise) <= 1.5 and abs(first[0]-second[0]) <= 1
+              and 2*cw-1 <= first[0] < first[2] <= 3*cw+1,
+              "The second accent did not stay over the first at the shaped height.")
+        # The same dot moves down 240 units to clear the tail of q.
+        dot = different(base, dotted_x)
+        lower = different(q, dotted_q)
+        drop = .24*size*scale
+        record(label + " below", dot=dot, lower=lower, expected_drop=drop,
+               equivalent=not different(composed, combined))
+        check(dot and lower and abs(lower[1]-dot[1]-drop) <= 1.5
+              and 2*cw-1 <= lower[0] < lower[2] <= 3*cw+1, "A dot collided with the descender.")
+        check(not different(composed, combined), "Precomposed and decomposed accents drew different glyphs.")
+        for expected in (once, twice):
+            issue("a")
+            def arrived():
+                now = sample()
+                if now and not different(expected, now[3]):
+                    return all(not different(a, b) for i, (a, b) in enumerate(zip(now, original, strict=True)) if i != 3)
+            wait_for("the delayed accent before any further output", arrived, 6)
+        check(grid(screen()[2][0]) == (cols, rows, cw, ch) and guard()[0] == 0, "A zero-width mark moved the terminal.")
+        record(label + " split", late_marks=2, neighbor_unchanged=True, same_pixels=True)
+
+        issue("g")
+        width, height = cols*cw, rows*ch
+
+        def cells():
+            with tempfile.TemporaryDirectory(dir=root) as tmp:
+                path = Path(tmp) / "space.rgba"
+                session.ipc("screenshot", window=w["id"], border=False, path=str(path), format="rgba")
+                return effects["pixels"](path, (x, y, x+width+4, y+height+5))
+
+        def stripe(image, color, *, row=None):
+            def near(xy):
+                return max(abs(a-b) for a, b in zip(image.getpixel(xy), color, strict=True)) <= 4
+            if row is None:
+                return [i for i in range(height-2*ch-3, height+5) if near((5*cw, i))]
+            return [i for i in range(width+4) if near((i, row*ch+ch//2))]
+
+        def letters(image, row):
+            return image.crop((2*cw, row*ch+1, 6*cw, (row+1)*ch-1))
+
+        def ready():
+            image = cells()
+            if stripe(image, (18, 47, 79), row=1) and stripe(image, (31, 65, 88)):
+                return image
+
+        first = wait_for("the space and edge samples", ready, 6)
+        # Compare to the grid drawn on the same frame. Device pixel ties
+        # can put the window origin one pixel away from Python's round().
+        control = stripe(first, (18, 47, 79), row=1)
+        dx = control[0] - 3*cw
+        check(abs(dx) <= 1 and control == list(range(3*cw+dx, 5*cw+dx)), "The two control spaces lost their background.")
+        edge = stripe(first, (32, 182, 151), row=3)
+        record(label + " edge", cell=cw, cols=cols, offset=dx, colored=edge)
+        check(edge == list(range(width-cw+dx, width+dx)), "The last cell lost a pixel or colored the right padding.")
+
+        fallback = "terminal.advanced_fonts.fallback_fonts"
+        previous_font = profile()["values"]["client.setting." + fallback]
+        set_value(fallback, "Olo Test Space")
+        current = wait_for("visible ink in the ideographic space",
+                           lambda: (image := cells()) and different(letters(image, 0), letters(first, 0)) and image, 6)
+        top, below = letters(current, 0), letters(current, 1)
+        mask = effects["difference"](top, below)
+        left = mask.crop((cw, 0, 2*cw, mask.height)).getbbox()
+        right = mask.crop((2*cw, 0, 3*cw, mask.height)).getbbox()
+        record(label + " ideographic", left=left, right=right, cell=cw, size=size*scale)
+        check(left and right and abs(left[3]-left[1] - .6*size*scale) <= 2
+              and abs(right[3]-right[1] - .3*size*scale) <= 2 and abs(left[3]-right[3]) <= 1
+              and all(abs(r[2]-r[0] - .2*size*scale) <= 2 for r in (left, right)),
+              "U+3000 lost one of the test font's two bars.")
+        for start in (0, 3*cw):
+            box = (start, 0, start+cw, mask.height)
+            check(not mask.crop(box).getbbox() and ImageStat.Stat(top.crop(box)).extrema[0][1]
+                  - ImageStat.Stat(top.crop(box)).extrema[0][0] > 40, "A letter beside U+3000 disappeared or shifted.")
+        wide = letters(current, 2)
+        changed = bool(different(wide, letters(first, 2)))
+        matches = not different(wide, top)
+        record(label + " wide", changed=changed, matches=matches)
+        check(changed and matches, "The two-cell letter skipped the fallback or displaced a neighboring Z.")
+        set_value(fallback, previous_font)
+        def original_wide():
+            image = cells()
+            return all(not different(letters(first, i), letters(image, i)) for i in (0, 2))
+        wait_for("the original space and letter after removing the fallback", original_wide, 6)
+
+        if ligatures:
+            old = stripe(first, (31, 65, 88))
+            check(len(old) == 2*ch and abs(old[-1]+1-height) <= 1, "Expected two colored rows at the bottom.")
+            check(guard()[0] == 0 and grid(screen()[2][0]) == (cols, rows, cw, ch), "The test grid moved.")
+            ax = w["content"]["x"] + (x + 2.5*cw) / scale
+            bx = w["content"]["x"] + (x + 8.5*cw) / scale
+            ay = w["content"]["y"] + (y + height - 1.5*ch) / scale
+            by = w["content"]["y"] + pane["y"] + pane["height"] - 1/scale
+            session.kit("drag", ax, ay, bx, by)
+            selected = wait_for("the selection in the last row",
+                                lambda: (v := stripe(cells(), (241, 118, 74))) and v[-1] >= height-2 and v, 6)
+            record("bottom", pixels=len(selected), last=selected[-1], grid=height, cell=ch)
+            check(selected == old, "Selection missed the bottom row or extended into the padding.")
+            session.kit("click", ax, ay-3*ch/scale)
+            wait_for("the first selection to clear", lambda: stripe(cells(), (31, 65, 88)) == old)
+
+    def held_selection():
+        import time
+        set_value("terminal.scrolling.smooth", False)
+        start, _, _ = screen()
+        where = start["surface"]
+        check(guard()[0] == 0 and not start.get("fullscreen"), "Expected the original Studio window.")
+
+        def status():
+            entries = session.menu(menus_window=where)["entries"]
+            return next(i["checked"] for i in entries if i["command"] == "otalk:status" and i["enabled"])
+
+        def show_status(wanted):
+            if status() != wanted:
+                check(session.menu(invoke_window=dict(surface=where, command="otalk:status"))["ok"], "Status was unavailable.")
+                wait_for("the status strip", lambda: status() == wanted)
+
+        def fullscreen(wanted):
+            if bool(screen()[0].get("fullscreen")) != wanted:
+                check(action("client.window.fullscreen.toggle") == {"fullscreen": wanted}, "Wrong fullscreen reply.")
+                wait_for("the fullscreen state", lambda: bool(screen()[0].get("fullscreen")) == wanted)
+
+        [output] = session.ipc("outputs")["outputs"]
+        check(output["name"] == "HEADLESS-1" and output["scale"] == scale, "Expected one test display.")
+        last = output["position"][1] + (output["current_mode"]["height"] - 1) / scale
+        initial = status()
+        try:
+            show_status(False)
+            fullscreen(True)
+            focus()
+            dimensions = wait_for("the fullscreen grid", lambda: grid(screen()[2][0]), 8)
+            cols, rows, cw, ch = dimensions
+            w, _, panes = screen()
+            p = panes[0]
+            top = w["content"]["y"] + p["y"]
+            bottom = top + p["height"]
+            check(cols >= 12 and rows >= 12 and 0 <= bottom-last <= 1.5,
+                  f"The pane bottom at {bottom} must include the screen's last pixel at {last}.")
+            x, y = round((p["x"] + pad[0])*scale + 5.5*cw), round(p["y"]*scale)
+            issue("e", cols, rows)
+            action("client.scroll.bottom")
+            latest = {}
+
+            def sample():
+                with tempfile.TemporaryDirectory(dir=root) as tmp:
+                    path = Path(tmp) / "edge.rgba"
+                    session.ipc("screenshot", window=w["id"], border=False, path=str(path), format="rgba")
+                    image = effects["pixels"](path, (x, y, x+1, y+rows*ch))
+                colors = [image.getpixel((0, n*ch+ch//2)) for n in range(rows)]
+                def near(actual, expected):
+                    return max(abs(a-b) for a, b in zip(actual, expected, strict=True)) <= 4
+                first = next((i for i in range(9) if near(colors[0], (31+16*i, 65, 88))), None)
+                selected = [i for i, color in enumerate(colors) if near(color, (241, 118, 74))]
+                latest.update(first=first, selected=selected, colors=colors)
+                if first is not None and selected == list(range(rows-len(selected), rows)):
+                    return first, len(selected)
+
+            try:
+                wait_for("eight lines of history", lambda: sample() == (8, 0), 6)
+            finally:
+                record("history", grid=dimensions, origin=(x, y), **latest)
+            action("client.scroll.top")
+            try:
+                wait_for("the first test row", lambda: sample() == (0, 0), 6)
+            finally:
+                record("top", **latest)
+            def point(col, line):
+                session.ipc("synthetic", events=[dict(type="move", x=w["content"]["x"]+p["x"]+pad[0]+(col+.5)*cw/scale, y=line)])
+            def press(down):
+                session.ipc("synthetic", events=[dict(type="button", button=0x110, pressed=down)])
+
+            check(guard()[0] == 0 and grid(screen()[2][0]) == dimensions, "The fullscreen pane moved.")
+            point(2, top+(rows-1.5)*ch/scale)
+            try:
+                press(True)
+                point(8, bottom-4)
+                wait_for("two selected rows", lambda: sample() == (0, 2))
+                time.sleep(.15)  # Leave room for three 50 ms selection steps.
+                check(sample() == (0, 2), "Holding four points inside the pane scrolled it.")
+                point(8, last)
+                wait_for("selection to scroll at the last pixel", lambda: (s := sample()) and s[0] > 0 and s[1] == s[0]+2)
+            finally:
+                press(False)
+                record("before release", **latest)
+            time.sleep(.06)
+            released = sample()
+            time.sleep(.15)
+            still = sample()
+            record("held", scale=scale, screen_y=last, pane_bottom=bottom, inside=[0, 2], after_release=released, later=still)
+            check(released and 0 < released[0] < 8 and released[1] == released[0]+2 and released == still,
+                  "A held selection lost its anchor or kept scrolling after release.")
+            guard()
+        finally:
+            fullscreen(False)
+            show_status(initial)
+        wait_for("the original Studio frame", lambda: screen()[0]["frame"] == start["frame"])
+
+    try:
+        for path, value in (("interface.pane_padding.horizontal", pad[0]), ("interface.pane_padding.vertical", pad[1]),
+                            ("developer.experimental.terminal_anchor", "top"), ("terminal.typography.font", "Noto Sans Mono"),
+                            ("terminal.typography.style", "Regular"), ("terminal.typography.size", size),
+                            ("terminal.typography.line_height", 1.5), ("terminal.colors.contrast", False),
+                            ("terminal.selection.background", "cell_foreground"), ("terminal.selection.corners", False)):
+            set_value(path, value)
+        measure(False)
+        measure(True)
+        held_selection()
+    finally:
+        for id in reversed(touched):
+            action(id, value=original["values"][id])
+    check(profile() == original, "The test changed a saved font or layout.")
+    guard()
+    record("restored", choices=True, processes=True)

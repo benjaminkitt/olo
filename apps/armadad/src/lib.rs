@@ -16,8 +16,12 @@ mod status;
 pub mod stdio_bridge;
 mod vault_service;
 pub mod vault_cmd;
+
 #[cfg(test)]
 mod test_dir;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
 
 #[cfg(test)]
 #[path = "../../../crates/armada-proto/tests/starts/read.rs"]

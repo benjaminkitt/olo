@@ -1,0 +1,10 @@
+diff --git a/src/terminal/Terminal.zig b/src/terminal/Terminal.zig
+index 086b01f..351f002 100644
+--- a/src/terminal/Terminal.zig
++++ b/src/terminal/Terminal.zig
+@@ -2180,4 +2180,5 @@ pub fn print(self: *Terminal, c: u21) !void {
+         }
+
++        self.screens.active.cursorMarkDirty();
+         try self.screens.active.appendGrapheme(prev, c);
+         return;

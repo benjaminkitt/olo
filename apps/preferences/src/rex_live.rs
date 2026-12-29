@@ -927,8 +927,8 @@ pub(crate) fn made_up_states(page: Page) -> Vec<String> {
 /// files are the same from one run to the next), and they are read here
 /// as if it were now: a folder in step 90 seconds ago stays so, and a
 /// server stays up for as long as the demo says, whenever the page is
-/// drawn. (The times are the records' `SystemTime`s, in seconds, and
-/// the moment root last looked at a host, `read`, in milliseconds.)
+/// drawn. Folder and backup times use seconds. The root probe uses
+/// milliseconds for `read`.
 const MADE_UP_AT: u64 = 1_790_000_000;
 
 fn as_of_now(mut said: serde_json::Value) -> serde_json::Value {
@@ -937,7 +937,7 @@ fn as_of_now(mut said: serde_json::Value) -> serde_json::Value {
             serde_json::Value::Object(all) => {
                 for (key, value) in all.iter_mut() {
                     match (key.as_str(), value.as_u64()) {
-                        ("secs_since_epoch", Some(at)) => *value = (at + since).into(),
+                        ("secs_since_epoch" | "last_ok", Some(at)) => *value = (at + since).into(),
                         ("read", Some(at)) => *value = (at + since * 1000).into(),
                         _ => moved(value, since),
                     }
@@ -1405,6 +1405,11 @@ mod tests {
         let last = hosts["dev-box"].stands.kept.iter().filter_map(|kept| kept.last).map(|(at, ..)| at).max().expect("dev-box keeps folders in step");
         let ago = std::time::SystemTime::now().duration_since(last).expect("a time gone by");
         assert!(ago < std::time::Duration::from_secs(3600), "a folder in step {ago:?} ago: the copies' times aren't read as of now");
+        let backup = hosts["dev-box"].stands.backup.as_ref().unwrap().as_ref().unwrap();
+        let last_ok = backup.status.as_ref().unwrap().last_ok.unwrap();
+        // Both timestamps came from the same host snapshot.
+        let folder = last.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        assert_eq!(folder - last_ok, 18 * 60 - 90);
         assert!(server.read.is_some(), "when root last looked isn't a moment of this clock's");
         // The other windows of a host, each at the states their lint and
         // their pictures draw: read as this build's records, and none

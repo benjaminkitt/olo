@@ -11,11 +11,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use olo_kit_base::files::Identity;
+use olo_kit_base::{files::Identity, notify::NoteId};
 use serde::{Deserialize, Serialize};
 
 /// How many receipts an app keeps: the oldest go past this.
 const KEPT: usize = 200;
+
+/// Remember the receipts this app's live notices can reveal. A service
+/// that disconnects can leave notices without a close signal. Keep at
+/// most as many references as the app keeps receipts.
+pub fn remember(notices: &mut Vec<(NoteId, String)>, id: NoteId, receipt: String) {
+    notices.drain(..notices.len().saturating_sub(KEPT - 1));
+    notices.push((id, receipt));
+}
 
 /// The most a receipt is read: far more than a run of any size writes.
 const MOST_BYTES: u64 = 1 << 20;
@@ -24,6 +32,8 @@ const MOST_BYTES: u64 = 1 << 20;
 /// there as it wrote them.
 #[derive(Serialize, Deserialize, Default)]
 struct Receipt {
+    #[serde(default)]
+    recorded: Option<std::time::SystemTime>,
     folders: Vec<Saved>,
 }
 
@@ -72,6 +82,7 @@ pub fn record(app: &str, new_files: &[PathBuf], written: &[(PathBuf, Identity)])
     if receipt.folders.is_empty() {
         return None;
     }
+    receipt.recorded = Some(std::time::SystemTime::now());
     let json = serde_json::to_vec(&receipt).ok().filter(|json| json.len() as u64 <= MOST_BYTES)?;
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).ok()?;
@@ -125,7 +136,17 @@ fn prune(dir: &Path, new: &str) {
     let modified = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
     let now = modified(dir).max(modified(&dir.join(new))).unwrap_or_else(std::time::SystemTime::now);
     others.sort_by(|a, b| (a.0 <= now, a).cmp(&(b.0 <= now, b)));
-    for (_, path) in &others[..others.len() - room] {
+    // On a disk with coarse times several runs can tie at the cutoff.
+    // Read the time the app recorded only for those receipts. Older
+    // versions saved no time, so those go first within the tie.
+    let trim = others.len() - room;
+    let cutoff = others[trim].0;
+    if others[trim - 1].0 == cutoff {
+        let start = others[..trim].iter().rposition(|(time, _)| *time != cutoff).map_or(0, |p| p + 1);
+        let end = trim + others[trim..].iter().take_while(|(time, _)| *time == cutoff).count();
+        others[start..end].sort_by_cached_key(|(_, path)| read_at(path).and_then(|r| r.recorded));
+    }
+    for (_, path) in &others[..trim] {
         let _ = std::fs::remove_file(path);
     }
 }
@@ -154,7 +175,11 @@ fn read(app: &str, receipt: &str) -> Option<Receipt> {
     if !is_receipt(receipt) {
         return None;
     }
-    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(folder(app).join(receipt)).ok()?;
+    read_at(&folder(app).join(receipt))
+}
+
+fn read_at(path: &Path) -> Option<Receipt> {
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() > MOST_BYTES {
         return None;
@@ -257,6 +282,37 @@ mod tests {
 
     /// An app made up for the test, whose receipts are its own.
     const APP: &str = "made-up-app";
+
+    #[test]
+    fn a_new_receipt_survives_a_tie_with_older_receipts() {
+        if !crate::lint::own_program_in_own_state("save_all::receipt::tests::a_new_receipt_survives_a_tie_with_older_receipts", |_| {}) {
+            return;
+        }
+        let scratch = crate::test_dir::new("receipt-tie-");
+        let path = scratch.path().join("Latest.md");
+        std::fs::write(&path, "saved").unwrap();
+        let files = [path.clone()];
+        let written = [(path.clone(), Identity::of(&path.metadata().unwrap()))];
+        let first = record(APP, &files, &written).unwrap();
+        let dir = crate::lint::own_state_dir().join(APP).join("saved");
+        // Reproduce a new receipt whose random name sorts before the old ones.
+        let early_name = "0".repeat(64);
+        std::fs::rename(dir.join(first), dir.join(&early_name)).unwrap();
+        let same = dir.join(&early_name).metadata().unwrap().modified().unwrap();
+        let mut old: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join(&early_name)).unwrap()).unwrap();
+        old.as_object_mut().unwrap().remove("recorded");
+        let old = serde_json::to_vec(&old).unwrap();
+        for n in 1..KEPT {
+            let at = dir.join(format!("{n:064x}"));
+            std::fs::write(&at, &old).unwrap();
+            std::fs::File::open(&at).unwrap().set_modified(same).unwrap();
+        }
+        let second = record(APP, &files, &written).unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), KEPT);
+        for receipt in [early_name, second] {
+            assert_eq!(still_there(APP, &receipt), files);
+        }
+    }
 
     /// Two receipts kept as two notices go, beside as many receipts as an
     /// app keeps, all dated later by the clock's reckoning (it was set

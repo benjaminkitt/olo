@@ -77,7 +77,10 @@ impl Node {
     /// still visits a read-only matrix so the user can browse its cells.
     pub fn needs_row_tab_order(&self) -> bool {
         self.is_input()
-            || matches!(self.kind.as_str(), "Button" | "Check" | "Switch" | "Choices" | "Slider" | "CommandMenu" | "Rows" | "ItemList" | "Breakdown" | "ToggleMatrix" | "DataTable" | "Table")
+            || matches!(
+                self.kind.as_str(),
+                "Button" | "Check" | "Switch" | "Choices" | "Slider" | "CommandMenu" | "Rows" | "ItemList" | "Breakdown" | "ToggleMatrix" | "ColorPicker" | "ThemeTool" | "DataTable" | "Table"
+            )
     }
 
     /// A secret field always uses the single-line password control.
@@ -109,7 +112,10 @@ impl Node {
             && self.callbacks.is_empty()
             && !self.props.contains_key("name")
             && self.children.iter().any(|child| {
-                child.is_input() && child.props.get("name") == self.props.get("label") && child.props.get("hidden") != Some(&J::Bool(true)) && child.props.get("away") != Some(&J::Bool(true))
+                (child.is_input() || child.kind == "ColorPicker")
+                    && child.props.get("name") == self.props.get("label")
+                    && child.props.get("hidden") != Some(&J::Bool(true))
+                    && child.props.get("away") != Some(&J::Bool(true))
             })
         {
             return "";
@@ -119,6 +125,9 @@ impl Node {
     pub fn text(&self) -> &str {
         if self.props.get("secret") == Some(&J::Bool(true)) {
             return "";
+        }
+        if self.kind == "ColorPicker" {
+            return self.props.get("color").and_then(J::as_str).unwrap_or_default();
         }
         ["value", "content", "text", "reading", "label", "title"].iter().find_map(|k| self.props.get(*k)?.as_str()).unwrap_or_default()
     }
@@ -351,7 +360,7 @@ pub fn open(vm: &mut Vm, m: &mut Machine, _n: u32, used: &ElementUse, args: Vec<
     if node.kind == "Labeled" && node.props.get("label").and_then(J::as_str).is_none_or(|label| label.trim().is_empty()) {
         return stop("Give `Labeled` a visible label.");
     }
-    if node.is_input()
+    if (node.is_input() || node.kind == "ColorPicker")
         && node.props.get("name").and_then(J::as_str).is_none_or(str::is_empty)
         && let Some(parent) = builder(vm)?.stack.last().filter(|n| n.kind == "Labeled")
         && let Some(label) = parent.props.get("label").and_then(J::as_str)
@@ -369,7 +378,7 @@ pub fn open(vm: &mut Vm, m: &mut Machine, _n: u32, used: &ElementUse, args: Vec<
         vm.charge(64)?;
         node.props.insert("hidden".into(), true.into());
     }
-    if picker || node.kind == "Stepper" {
+    if picker || matches!(node.kind.as_str(), "Stepper" | "ColorPicker") {
         if builder(vm)?.stack.iter().any(|n| n.props.get("away") == Some(&J::Bool(true))) {
             vm.charge(64)?;
             node.props.insert("away".into(), true.into());

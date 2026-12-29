@@ -24,7 +24,18 @@ fn main() {
     if args.iter().any(|a| a == "--ignored" || a == "--list") {
         return println!("\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out");
     }
-    let only = args.iter().find(|a| !a.starts_with('-'));
+    // A separate option value such as "unstable-options" after -Z is
+    // not a name filter. Treating it as one skipped all eight tests.
+    let mut args = args.iter();
+    let only = loop {
+        match args.next().map(String::as_str) {
+            Some("-Z" | "--test-threads" | "--format" | "--color" | "--logfile" | "--shuffle-seed") => {
+                args.next();
+            }
+            Some(arg) if arg.starts_with('-') => {}
+            filter => break filter,
+        }
+    };
     let tests: [(&str, fn()); 8] = [
         ("what_is_typed_reaches_the_server_one_at_a_time_in_order_however_it_is_sent", what_is_typed_reaches_the_server_one_at_a_time_in_order_however_it_is_sent),
         ("a_burst_is_passed_as_fast_as_its_answers_come", a_burst_is_passed_as_fast_as_its_answers_come),
@@ -38,7 +49,7 @@ fn main() {
     let (mut passed, mut failed, mut skipped) = (0, 0, 0);
     println!("\nrunning {} tests", tests.len());
     for (name, test) in tests {
-        if only.is_some_and(|only| !name.contains(only.as_str())) {
+        if only.is_some_and(|only| !name.contains(only)) {
             skipped += 1;
             continue;
         }

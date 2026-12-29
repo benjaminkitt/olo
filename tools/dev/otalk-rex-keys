@@ -1,0 +1,611 @@
+"""Additional keyboard checks for the disposable Studio tab in otalk-rex."""
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+
+
+HINTS = "client.setting.terminal.keyboard.sequence_hints"
+COMBINED = "client.setting.developer.experimental.new_quick_switcher"
+
+SCRIPT = '''rex.mode("outer", {exclusive=false})
+rex.mode("inner", {exclusive=true})
+rex.unbind("outer/x")
+rex.bind("outer/j", "client.mode.enter", {name="inner"})
+rex.bind("inner/v>o", "client.mode.exit")
+rex.bind("inner/v>enter", "client.sidebar.toggle")
+rex.bind("ctrl+n", "client.list.next")
+rex.bind("ctrl+p", "client.list.previous")
+rex.bind("h", "client.key_hints.show")
+local marks = {}
+rex.action{name="otalkkeymarks", title="Read test marks", run=function()
+    return {count=#marks, events=marks}
+end}
+local function mark(context, event)
+    table.insert(marks, {
+        session=context.session_id, block=context.block_id, key=event.key,
+        phase=event.action, prefix=event.prefix, text=event.text,
+        mods=event.mods, consumed=event.consumed_mods,
+        composing=event.composing, code=event.unshifted_codepoint
+    })
+    return event.key == "key_v"
+end
+rex.bind("ctrl+b>v", mark)
+rex.bind("ctrl+b>x", mark)
+'''
+
+
+def exercise_keys(session, title, target, action, invoke, config, original, owner, opened, pid, selected, *,
+                  check, wait_for, save_report, harness, received):
+    """Keep all input on the private raw terminal or a verified child of its window."""
+    root = Path("/work")
+    env = session.desktop()
+    endpoint = "unix:///work/rex.sock"
+    check(Path.cwd() == root and session.args.client and session.scratch == root / "desk"
+          and session.profile.resolve(strict=True) == session.profile == root / "desk/profile"
+          and env.get("OLO_TEST_DESKTOP") == session.name and env.get("OLO_TEST_DESKTOP_ID")
+          and Path(env["XDG_RUNTIME_DIR"]).resolve(strict=True) == root / "desk/run"
+          and os.environ.get("REX_SERVER_SOCKET") == session.env["REX_SERVER_SOCKET"] == endpoint
+          and (root / "rex.sock").is_socket()
+          and Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk")
+          and config.resolve(strict=True) == config == root / "config/rex/init.lua"
+          and config.is_file() and config.stat().st_nlink == 1 and config.read_text() == original,
+          "The keyboard checks need the temporary Studio desktop and its own Lua file.")
+    check(len(opened) == 3 and selected(0), "Start after the one-shot tab choice.")
+    tab, block = opened[2]
+    context = invoke("keymap")["config"]
+    check(context["path"] == str(config) and context["instance_id"] and context["exists"],
+          "The client does not own this temporary Lua configuration.")
+    prefs = session.profile / "rex/terminal/preferences.json"
+
+    def preferences():
+        check(prefs.resolve(strict=True) == prefs and prefs.is_file() and not prefs.stat().st_mode & 0o077,
+              "Expected the isolated client preferences.")
+        return json.loads(prefs.read_bytes())["choices"]["values"]
+
+    before = preferences()
+    check(type(before[HINTS]) is bool and type(before[COMBINED]) is bool, "Missing keyboard preferences.")
+    changed = set()
+    progress = {}
+
+    def record(name, result):
+        progress[name] = result
+        save_report("key-actions", progress)
+        print("Checked", name, flush=True)
+
+    def setting(name, value):
+        changed.add(name)
+        result = action(dict(id=name, args={"value": value}))
+        check(result is value and preferences()[name] is value, f"The setting did not persist. {name}")
+
+    def select(index):
+        action(dict(id="client.tab.goto", args=dict(index=index + 1)))
+        wait_for("Studio tab " + str(index + 1), lambda: selected(index))
+
+    def key(*codes):
+        check(selected(2), f"The keyboard fixture lost focus before {codes}.")
+        session.kit("key", *codes)
+
+    expected = b"\t"
+
+    def typed(text):
+        nonlocal expected
+        expected += text.encode()
+
+        def arrived():
+            actual = received(pid)
+            check(expected.startswith(actual), f"Unexpected terminal bytes. Expected {expected.hex()}, got {actual.hex()}.")
+            return actual == expected
+
+        wait_for("the exact raw terminal bytes " + expected.hex(), arrived, 5)
+        check(selected(2), "The key changed the active tab.")
+
+    def mode(name):
+        def active():
+            w, nodes = session.inspect()
+            return (w and w["surface"] == owner["surface"] and w["focused"]
+                    and [n["name"] for n in nodes if n["role"] == "Status" and not n.get("offscreen")
+                         and (n.get("name") or "").startswith("MODE: ")] == (["MODE: " + name.upper()] if name else []))
+
+        wait_for("the expected key mode " + (name or "off"), active, 5)
+        check(selected(2), "The key mode changed the active tab.")
+
+    def enter(**args):
+        check(action(dict(id="client.mode.enter", args=args)) is None, "Unexpected mode reply.")
+        mode(args.get("name") or args["mode"])
+
+    def expect_error(command, why):
+        try:
+            action(command)
+        except RuntimeError as error:
+            check(why in str(error), f"Unexpected refusal. {error}")
+        else:
+            raise RuntimeError("The invalid mode was accepted.")
+
+    def hints(on):
+        wait_for("Show Keys " + ("visible" if on else "hidden"),
+                 lambda: bool(session.locate("Show Keys", title, role="Button", enabled=True)) == on, 5)
+
+    def marks(count):
+        def read():
+            result = action("otalkkeymarks")
+            check(0 <= result["count"] <= count, "A shortcut invoked its callback twice.")
+            return result if result["count"] == count else None
+
+        live = wait_for("Lua to receive the completed chords", read, 5)
+        if count:
+            want = [dict(session=target, block=block, key="key_" + letter, phase="press", prefix=["ctrl+b"],
+                         text=letter, code=ord(letter), mods="", consumed="", composing=False)
+                    for letter in "vx"[:count]]
+            check(live["events"] == want, "Lua received the wrong key, prefix, phase or target.")
+        return live["count"]
+
+    def reload():
+        result = action("app.reload_config")
+        check(not result.get("diagnostics") and result["generation"] > context["generation"], "The Lua file did not load.")
+
+        def applied():
+            try:
+                live = invoke("keymap")
+            except RuntimeError as error:
+                if "shortcuts changed" in str(error):
+                    return None
+                raise
+            loaded = live["config"]
+            check(loaded["instance_id"] == context["instance_id"] and loaded["path"] == str(config),
+                  "A different Rex server supplied the keymap.")
+            return live if loaded["generation"] == result["generation"] and loaded["exists"] else None
+
+        return wait_for("the acknowledged keymap generation", applied)
+
+    def run():
+        select(2)
+        check(harness(target, block, "codex") == pid and received(pid) == expected, "Wrong raw program or initial bytes.")
+        live = reload()
+        check(not live["diagnostics"], "The keyboard fixture caused a diagnostic.")
+        modes = {m["name"]: m for m in live["modes"]}
+        check(set(modes) == {"outer", "inner"} and modes["inner"]["exclusive"] and not modes["outer"]["exclusive"]
+              and modes["outer"]["blocked"] == [["x"]], "The server changed the mode declarations.")
+        for name, path in [("client.list.next", ["ctrl+n"]), ("client.list.previous", ["ctrl+p"]),
+                           ("client.key_hints.show", ["h"]), ("client.key.forward", ["ctrl+b", "v"]),
+                           ("client.key.forward", ["ctrl+b", "x"])]:
+            bindings = [row for row in live["bindings"] if row["action"] == name and row["keys"] == path]
+            check(len(bindings) == 1 and bindings[0]["source"].startswith("init.lua:"), f"Wrong binding for {name}.")
+        record("client.config.reload", dict(alias="app.reload_config", generation=live["config"]["generation"]))
+
+        check(action("client.config.copy_path") is None, "The private configuration path was not copied.")
+        action("client.find.open")
+        session.find("Find", title, role="TextInput", focused=True)
+        session.kit("key", 29, 30)
+        session.kit("key", 14)
+        session.find(lambda n: n.get("name") == "Find" and not n.get("value"), title, role="TextInput", focused=True)
+        session.kit("key", 29, 47)
+        session.find("Find", title, role="TextInput", value=str(config), focused=True)
+        session.kit("key", 29, 30)
+        session.kit("key", 14)
+        session.find(lambda n: n.get("name") == "Find" and not n.get("value"), title, role="TextInput", focused=True)
+        session.kit("key", 1)
+        wait_for("Find to close", lambda: not session.locate("Find", title, role="TextInput") and selected(2))
+        check(received(pid) == expected, "Clipboard text reached the raw terminal.")
+        record("client.config.copy_path", dict(matched=True, destination="Find"))
+
+        aliases = [{"mode": "inner"}, {"name": "inner"}, {"mode": "inner", "name": "inner"}]
+        for choice in aliases:
+            enter(**choice)
+            check(action("client.mode.exit") is None, "Exit did not undo the single activation.")
+            mode(None)
+        check(selected(2) and received(pid) == expected, "A mode alias changed the tab or sent a key.")
+        record("mode aliases", aliases)
+
+        # Both rows come from the same mode. Inspect their shortcuts without running them.
+        palette = "Olo Rex Client Command Palette"
+        check(action("client.palette.toggle") is None, "The command palette did not open.")
+        window, _ = session.find("Filter commands", palette, role="TextInput", focused=True)
+        check(window["pid"] == owner["pid"] and window["id"] != owner["id"], "Unexpected palette owner.")
+        session.fill("Filter commands", palette, "inner/v>")
+        choices = {"o": ("client.mode.exit", "Exit Key Mode"), "enter": ("client.sidebar.toggle", "Toggle Sidebar")}
+        visible = []
+        for suffix, (command, caption) in choices.items():
+            [entry] = [b for b in live["bindings"] if b.get("mode") == "inner" and b["keys"] == ["v", suffix]]
+            check(entry["action"] == command and entry["source"].startswith("init.lua:"), f"Wrong source for {suffix}.")
+            label = f"{caption} inner/v>{suffix} {entry['source']}"
+            match, row = session.find(lambda n: " ".join((n.get("name") or "").split()) == label, palette, role="Row")
+            check(match["surface"] == window["surface"], "The original palette closed.")
+            visible.append(row["name"])
+        session.snapshot("commands-mode-bindings", palette)
+        session.ipc("close", id=window["id"])
+        session.gone(palette)
+        wait_for("Keys after browsing shortcuts", lambda: selected(2))
+
+        enter(name="outer")
+        key(45)  # The configuration blocks x inside outer.
+        key(16)  # q passes through.
+        typed("q")
+        mode("outer")
+        key(36)  # j enters the exclusive inner mode.
+        mode("inner")
+        # The active mode shares the workspace status line. Check the actual
+        # rectangles before the temporary sequence hints cover the bottom edge.
+        _, nodes = session.inspect()
+        [badge] = [n for n in nodes if n["role"] == "Status" and n.get("name") == "MODE: INNER"]
+        [button] = [n for n in nodes if n["role"] == "Button" and n.get("name") == "Add Host…" and not n.get("offscreen")]
+        [grid] = [n for n in nodes if n["role"] == "Label" and " × " in (n.get("name") or "") and n["y"] > button["y"]]
+        check(button["y"] + button["height"] <= badge["y"] and badge["height"] > 0
+              and badge["y"] <= grid["y"] + grid["height"] / 2 <= badge["y"] + badge["height"]
+              and badge["x"] + badge["width"] <= grid["x"],
+              f"The active mode must have room beside the status text and below Add Host. {badge}, {button}, {grid}")
+        session.snapshot("commands-mode-active", title)
+        key(30)  # a must not reach the terminal.
+        setting(HINTS, True)
+        width = session.find("Rex Sidebar", title, role="Splitter")[1]["value"]
+        key(47)  # v begins the inner sequence.
+        hints(True)
+        expected_rows = sorted(("↩ Toggle Sidebar", "o Exit Key Mode"))
+        session.find("o: Exit Key Mode", title, role="Label")
+        session.find("↩: Toggle Sidebar", title, role="Label")
+        session.click("Show Keys", title)
+        panel, _ = session.find("v", "Show Keys", role="Label")
+        check(panel["pid"] == owner["pid"] and panel["id"] != owner["id"], "Unexpected Show Keys window.")
+        session.snapshot("commands-mode-keys", "Show Keys")
+        viewed, nodes = session.inspect()
+        rows = sorted(" ".join(n["name"].split()) for n in nodes if n["role"] == "Row" and not n.get("offscreen"))
+        check(viewed["id"] == panel["id"] and rows == expected_rows, f"Unexpected continuations {rows!r}.")
+        session.click("Close", "Show Keys")
+        session.gone("Show Keys")
+        wait_for("Keys after looking at the continuations", lambda: selected(2))
+        hints(False)
+        mode("inner")
+        session.find("Rex Sidebar", title, role="Splitter", value=width)
+        check(received(pid) == expected, "Looking at the continuations sent input.")
+        record("mode hints", dict(palette=visible, continuations=rows, prefix="v", input_unchanged=True))
+        key(47)
+        hints(True)
+        key(1)
+        hints(False)
+        mode("inner")
+        key(1)
+        mode("outer")
+        enter(mode="inner", once=True)
+        expect_error(dict(id="client.mode.enter", args=dict(mode="inner", name="outer")),
+                     "The name and mode refer to different key modes.")
+        mode("inner")
+        check(action("client.mode.exit") is None, "Exit did not acknowledge the top mode.")
+        mode("outer")
+        key(29, 48)
+        hints(True)
+        check(action("client.mode.exit_all") is None, "Exit All did not acknowledge the stack.")
+        hints(False)
+        mode(None)
+        key(47)
+        typed("v")
+        check(marks(0) == 0, "The abandoned prefix still called Lua.")
+        enter(name="outer", once=True)
+        key(45)
+        key(16)
+        typed("q")
+        mode("outer")
+        key(36)
+        mode("inner")
+        check(action("client.mode.exit") is None, "Could not leave the inner mode.")
+        mode(None)
+        expect_error(dict(id="client.mode.enter", args=dict(name="missing")), "This key mode no longer exists")
+        record("modes", dict(nested=True, escape=["inner", "outer"], bad_names="refused",
+                             exit_all_cleared_prefix=True, once_survived_block=True, bytes=expected.hex()))
+
+        key(29, 48)
+        hints(True)
+        key(47)
+        hints(False)
+        marks(1)
+        check(received(pid) == expected, "The handled final key reached the terminal.")
+        key(29, 48)
+        hints(True)
+        key(45)
+        typed("x")
+        marks(2)
+        record("client.key.forward", dict(prefix="ctrl+b", handled="v", declined="x", presses=2,
+                                          matched_payload=True, bytes=expected.hex()))
+
+        setting(HINTS, False)
+        key(35)  # h has no effect on hints without a prefix.
+        typed("h")
+        key(29, 48)
+        marks(2)  # Synchronize with the workspace before checking hidden controls.
+        check(not session.locate("Show Keys", title, role="Button"), "Automatic hints appeared while disabled.")
+        key(35)
+        hints(True)
+        key(1)
+        hints(False)
+        key(29, 48)
+        key(35)
+        hints(True)
+        hints(False)  # Let the real sequence timer expire without another input.
+        key(47)
+        typed("v")
+        marks(2)
+        record("client.key_hints.show", dict(automatic=True, disabled=True, explicit=True, expired=True,
+                                             refused_without_prefix=True, bytes=expected.hex()))
+
+        for combined in (False, True):
+            setting(COMBINED, combined)
+            for provider in ("session.switch", "pane.go_to"):
+                picker(session, owner, action, provider, target, opened, combined, check, wait_for)
+                wait_for("the raw pane after Cancel", lambda: selected(2))
+                check(received(pid) == expected, "A picker keystroke reached the terminal.")
+                record(provider + (".combined" if combined else ".standard"), "canceled on the original tab")
+
+        select(0)
+        picker(session, owner, action, "pane.go_to", target, opened, True, check, wait_for, choose=True)
+        wait_for("the selected process in the original Studio window", lambda: selected(2))
+        check(harness(target, block, "codex") == pid and received(pid) == expected, "The picker sent keys to the program.")
+        record("process", dict(from_tab=1, to_tab=3, matched_process=True, same_window=True))
+
+    with config.open("r+b") as file:
+        status = os.fstat(file.fileno())
+        check(os.path.samestat(status, config.stat()) and file.read() == original.encode(), "The private Lua file changed.")
+
+        def write(text):
+            file.seek(0)
+            file.write(text.encode())
+            file.truncate()
+            file.flush()
+
+        try:
+            write(SCRIPT)
+            run()
+            warning = 'rex.bind("ctrl+f8", "unknown.olo.fixture")\n'
+            write(warning)
+            live = reload()
+            check(not live["modes"] and any(d.get("severity") == "warning" and d.get("source") == "init.lua:1"
+                  and d.get("action") == "unknown.olo.fixture" and d.get("key") == "ctrl+f8" for d in live["diagnostics"]),
+                  "The client did not attribute the bad binding to its source line.")
+            check(len(live["diagnostics"]) == 1, f"One unknown binding should produce one warning. {live['diagnostics']}")
+            check(not any(a["name"] == "otalkkeymarks" for a in live["actions"]), "An obsolete Lua action survived reload.")
+            record("configuration diagnostic", dict(line=1, key="ctrl+f8", removed_previous_action=True))
+            shortcut_tools(session, owner, action, config, check, wait_for)
+            wait_for("the same keyboard tab after closing the editor", lambda: selected(2))
+            record("shortcut tools", dict(append=True, add=True, removed="x", kept="v", reloaded=True,
+                                          warning=True, copy_path=True, export=True, reset=True))
+        finally:
+            check(os.path.samestat(status, config.stat()) and config.read_text() in
+                  (SCRIPT, 'rex.bind("ctrl+f8", "unknown.olo.fixture")\n'), "Another edit replaced the keyboard script.")
+            write(original)
+            for name in sorted(changed):
+                setting(name, before[name])
+            check(preferences() == before, "Keyboard checks changed another preference.")
+    check(received(pid) == expected and selected(2), "Unexpected final input or tab.")
+    select(0)
+    record("restoration", dict(preferences=True, private_script=True, bytes=expected.hex()))
+    return progress
+
+
+def picker(session, owner, action, provider, target, opened, combined, check, wait_for, *, choose=False):
+    """Keep one invocation open for the original picker until Cancel or Return."""
+    switching = provider == "session.switch"
+    title = "Go to Anything" if combined else ("Switch Sessions" if switching else "Go to Pane")
+    previous = {w["id"] for w in session.screen()}
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        pending = worker.submit(action, provider)
+
+        def locate():
+            if pending.done():
+                raise RuntimeError(f"The picker returned before the selection. {pending.result()}")
+            found = session.locate("Search", title, role="TextInput", focused=True)
+            if found:
+                w = found[0]
+                check(w["pid"] == owner["pid"] and w["id"] not in previous and w.get("surface"),
+                      "Another window owns the search field.")
+                return w
+
+        panel = wait_for(title, locate, 8)
+
+        def same(window):
+            return window and all(window.get(k) == panel[k] for k in ("pid", "id", "title", "surface"))
+
+        def controls():
+            live, nodes = session.inspect()
+            check(same(live) and live["focused"] and not pending.done(), "The workspace picker lost focus.")
+            return [n for n in nodes if not n.get("offscreen")]
+
+        def section(want):
+            def ready():
+                return [n["name"] for n in controls() if n["role"] == "Segment" and n.get("selected")] == [want]
+
+            wait_for(want + " in " + title, ready, 5)
+
+        def chosen(index, query="Studio", tab=False):
+            fields = ["local", target]
+            if index is not None:
+                fields += list(opened[index][:1 if tab else 2])
+            address = " · ".join(fields)
+
+            def ready():
+                nodes = controls()
+                labels = [n.get("name") for n in nodes if n["role"] == "Label"]
+                if address not in labels or not any(n["role"] == "Row" and n.get("selected") for n in nodes):
+                    return False
+                return any(n["role"] == "TextInput" and n.get("name") == "Search" and
+                           n.get("value") == query and n.get("focused") for n in nodes)
+
+            wait_for("the exact selection " + address + " in " + title, ready, 5)
+
+        try:
+            if choose:
+                check(combined and not switching, "Use the combined pane picker to select a process.")
+                section("All")
+                session.click("Panes", title, "Segment")
+                section("Panes")
+                session.fill("Search", title, "Studio Codex")
+                chosen(2, "Studio Codex")
+                check(sum(n["role"] == "Row" for n in controls()) == 1, "Expected one matching Studio process.")
+                session.kit("key", 28)
+                session.gone(title)
+                tab, block = opened[2]
+                check(pending.result(timeout=5) == dict(session_id=target, window_id=tab, block_id=block),
+                      "Return chose a different tab or pane.")
+                return
+            if combined:
+                section("Sessions" if switching else "All")
+                for name in ("Sessions", "Tabs", "Panes", "Activity", "All"):
+                    session.find(name, title, role="Segment", enabled=True)
+                session.click("Tabs", title, "Segment")
+                section("Tabs")
+                session.fill("Search", title, "Studio")
+                chosen(0, tab=True)
+                session.click("Panes", title, "Segment")
+                section("Panes")
+            else:
+                check(not any(n["role"] == "Segment" for n in controls()), "A standard picker had scope buttons.")
+            session.fill("Search", title, "Studio")
+            if switching and not combined:
+                chosen(None)
+            else:
+                chosen(0)
+                # These are explicit Lua bindings. The picker's built-in steps use Ctrl+J and Ctrl+K.
+                for code, index in ((49, 1), (49, 2), (25, 1), (25, 0)):
+                    session.kit("key", 29, code)
+                    chosen(index)
+                if combined:
+                    session.fill("Search", title, "Studio Codex")
+                    chosen(2, "Studio Codex")
+                    session.fill("Search", title, "Studio")
+                    chosen(2)
+                    session.kit("key", 29, 25)
+                    chosen(1)
+            controls()
+            session.click("Cancel", title)
+            session.gone(title)
+            try:
+                pending.result(timeout=5)
+            except RuntimeError as error:
+                if "The choice was canceled." not in str(error):
+                    raise
+            else:
+                raise RuntimeError("Cancel switched the workspace.")
+        finally:
+            if any(same(w) for w in session.screen()):
+                session.ipc("close", id=panel["id"])
+
+
+def shortcut_tools(session, owner, action, config, check, wait_for):
+    """Use the editor on the empty local layer created by the earlier Reset check."""
+    editor = "Olo Rex Client Commands and Shortcuts"
+    command = "client.mode.exit_all"
+    path = session.profile / "rex/terminal/shortcuts.json"
+    check(path.resolve(strict=True) == path and path.is_file() and not path.stat().st_mode & 0o077,
+          "The editor needs the private shortcut document.")
+    start = path.read_bytes()
+    layer = json.loads(start)["layer"]
+    check(not layer.get("bindings") and not layer.get("removals"), "Use the empty test layer after Reset.")
+    previous = {w["id"] for w in session.screen()}
+    check(action("client.shortcuts.edit") is None, "Could not open the workspace editor.")
+    window, _ = session.find("Filter commands", editor, role="TextInput", focused=True)
+    check(window["pid"] == owner["pid"] and window["id"] not in previous and window["surface"],
+          "Another window owns the shortcut editor.")
+
+    def editor_live(focus=True):
+        return any(all(w.get(k) == window[k] for k in ("id", "pid", "title", "surface"))
+                   and (w["focused"] or not focus) for w in session.screen())
+
+    def choose(label):
+        check(editor_live(), "The editor lost focus before More.")
+        session.click("More", editor)
+
+        def menu():
+            for tree in session.menu(tree=True):
+                rows = [n for n in tree["nodes"] if n["role"] == "MenuItem" and not n.get("offscreen")]
+                if [r.get("name") for r in rows] == ["Append Key", "Add Shortcut", "Next Problem",
+                                                       "Copy Configuration Path", "Copy Shortcuts as Lua",
+                                                       "Reset All Shortcuts"]:
+                    return rows
+
+        rows = wait_for("the six shortcut tools", menu, 5)
+        check(any(n["name"] == label and n["enabled"] for n in rows), f"Disabled {label}.")
+        for _ in range(len(rows) + 1):
+            selected = [n["name"] for n in rows if n.get("selected")]
+            if selected == [label]:
+                session.kit("key", 57)
+                wait_for("the editor after " + label, lambda: editor_live() and not menu(), 5)
+                return
+            session.kit("key", 108)
+            rows = wait_for("another shortcut tool", lambda: (now := menu())
+                            and [n["name"] for n in now if n.get("selected")] != selected and now, 5)
+        raise RuntimeError(f"Unreachable shortcut tool. {label}")
+
+    def pasted(text):
+        session.click("Arguments", editor, "TextInput")
+        session.find("Arguments", editor, role="TextInput", focused=True)
+        session.kit("key", 29, 30)
+        session.kit("key", 29, 47)
+        session.find(lambda n: n.get("name") == "Arguments" and (n.get("value") or "").rstrip(" ") == text,
+                     editor, role="TextInput", focused=True)
+        session.kit("key", 29, 30)
+        session.kit("key", 14)
+        session.find(lambda n: n.get("name") == "Arguments" and not n.get("value"), editor,
+                     role="TextInput", focused=True)
+
+    def saved(letters):
+        expected = [dict(action=command, keys=["ctrl+b", letter]) for letter in letters]
+        wait_for("the saved bindings " + letters, lambda: json.loads(path.read_bytes())["layer"].get("bindings") == expected, 5)
+        session.find("Reset", editor, role="Button", enabled=True)
+        def on_screen():
+            rows = [n for n in session.inspect()[1] if n.get("role") == "Row" and not n.get("offscreen")]
+            return sorted((n.get("name") or "").split()[-2:] for n in rows) == [["ctrl+b>" + c, "olo-user"] for c in sorted(letters)]
+        wait_for("the matching editor rows", on_screen, 5)
+
+    def add_x():
+        choose("Add Shortcut")
+        session.find(lambda n: n.get("name") == "Shortcut" and not n.get("value"), editor, role="TextInput", focused=True)
+        session.fill("Shortcut", editor, "ctrl+b>x")
+        session.click("Save", editor)
+        saved("vx")
+
+    def reload_selected(letter, letters):
+        chord = "ctrl+b>" + letter
+        session.click(lambda row: (row.get("name") or "").split()[-2:] == [chord, "olo-user"], editor, "Row")
+        session.find("Shortcut", editor, role="TextInput", value=chord)
+        before = path.read_bytes()
+        # Give Reload a visible effect before we read back the selected row.
+        session.fill("Shortcut", editor, "ctrl+b>q")
+        session.click("Reload", editor)
+        session.find("Shortcut", editor, role="TextInput", value=chord)
+        saved(letters)
+        check(path.read_bytes() == before, "Reload changed the saved shortcuts.")
+
+    try:
+        session.fill("Filter commands", editor, command)
+        session.find(command, editor, role="Label")
+        choose("Next Problem")
+        session.find(lambda n: (n.get("name") or "").startswith(
+            "1 / 1 · warning · init.lua:1 · ctrl+f8 · unknown.olo.fixture · "), editor, role="Label")
+        choose("Copy Configuration Path")
+        session.find("Copied the configuration path.", editor, role="Label")
+        pasted(str(config))
+        session.fill("Shortcut", editor, "ctrl+b")
+        choose("Append Key")
+        session.find("Shortcut", editor, role="TextInput", focused=True)
+        session.kit("key", 47)  # v
+        session.find("Shortcut", editor, role="TextInput", value="ctrl+b>v")
+        session.click("Save", editor)
+        saved("v")
+        add_x()
+        reload_selected("x", "vx")
+        session.click("Remove", editor)
+        saved("v")
+        reload_selected("v", "v")
+        add_x()
+        choose("Copy Shortcuts as Lua")
+        session.find("Copied the shortcuts. Review them before adding them to init.lua.", editor, role="Label")
+        pasted(" ".join(f'rex.bind("ctrl+b>{letter}", "{command}")' for letter in "vx"))
+        choose("Reset All Shortcuts")
+        session.find("Choose Reset All Shortcuts again to remove all recorded changes.", editor, role="Label")
+        saved("vx")
+        choose("Reset All Shortcuts")
+        session.find("Reset", editor, role="Button", enabled=False)
+        session.find("Save", editor, role="Button", enabled=True)
+        check(path.read_bytes() == start, "Reset All did not restore the original shortcut document.")
+    finally:
+        if editor_live(False):
+            session.ipc("close", id=window["id"])
+            session.gone(editor)

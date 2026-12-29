@@ -1,0 +1,212 @@
+"""Ask Olo's ScreenCast portal for one Studio window in the private guest."""
+
+import contextlib
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+
+from PIL import Image
+
+
+PORTAL = Path("/target/debug/olo-portal")
+FRONTEND = "/usr/libexec/xdg-desktop-portal"
+TOOLS = ("gdbus", "pipewire", "wireplumber")
+
+
+def mount(cmd):
+    # The rest of the guest already has /usr/lib and /usr/share.
+    candidate = next((p for p in (Path(FRONTEND), Path("/usr/lib/xdg-desktop-portal")) if p.is_file()), None)
+    if not candidate:
+        raise RuntimeError("The window sharing case needs xdg-desktop-portal.")
+    cmd.extend(["--ro-bind", candidate.resolve(strict=True), FRONTEND])
+
+
+def exercise(session, title, target, intent, sample, *, check, wait_for, save_report, view, rpc):
+    root = Path("/work")
+    desk = root / "desk"
+    runtime = desk / "run"
+    env = session.desktop()
+    bus = "unix:path=/work/desk/desks/pilot/bus"
+    display = env["WAYLAND_DISPLAY"]
+    check(session.args.client_case == ["share-window"] and session.name == "pilot" and session.scratch == desk
+          and os.getuid() != 0 and Path.cwd() == root and os.environ["HOME"] == "/work/home"
+          and session.profile.resolve(strict=True) == desk / "profile"
+          and sample.resolve(strict=True) == sample == root / "home/Term Project"
+          and Path(env["HOME"]).resolve(strict=True) == desk / "desks/pilot/home"
+          and env["DBUS_SESSION_BUS_ADDRESS"] == bus and Path(bus.removeprefix("unix:path=")).is_socket()
+          and Path(env["XDG_RUNTIME_DIR"]).resolve(strict=True) == runtime
+          and Path(display).name == display and (runtime / display).is_socket() and session.private_socket().is_socket()
+          and not os.environ.get("OLO_REAL_SESSION") and env["OLO_TEST_DESKTOP"] == session.name
+          and env.get("OLO_TEST_DESKTOP_ID") and env["OLO_HEADLESS_RENDERER"] == "software"
+          and env["LIBGL_ALWAYS_SOFTWARE"] == "1" and not any(Path("/dev").glob("video*"))
+          and not any(Path(p).exists() for p in ("/dev/dri", "/dev/snd", "/sys/class/video4linux", "/run/dbus/system_bus_socket"))
+          and {n for _, n in socket.if_nameindex()} == {"lo"}
+          and os.environ["REX_SERVER_SOCKET"] == session.env["REX_SERVER_SOCKET"] == "unix:///work/rex.sock" and (root / "rex.sock").is_socket(),
+          "Window sharing requires the private software desktop, bus and Studio server.")
+    owner = session.front(title)
+    check(Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk"), "Studio must run in the private OTalk client.")
+    [tab] = view(target)["windows"]
+    block = tab["focused_block_id"]
+    settings = session.ipc("get_settings")["settings"]["rex"]
+
+    def terminal(method, **args):
+        return rpc("com.superlogical.terminal." + method, session_id=target, block_id=block, args=args)
+
+    def shell():
+        process = terminal("process")
+        fg = process.get("foreground")
+        if fg and fg["pid"] == process["child"]["pid"] and fg["user_id"] == os.getuid() and fg["name"] == "bash":
+            if Path(f"/proc/{fg['pid']}/exe").samefile("/usr/bin/bash"):
+                return fg["pid"]
+
+    pid = wait_for("Studio’s shell", shell)
+
+    def guard():
+        [selected] = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+        [window] = view(target)["windows"]
+        active = session.front(title)
+        check(active["pid"] == owner["pid"] and active["id"] == owner["id"] and active["surface"] == owner["surface"]
+              and selected["host"] == "local" and not selected["remote"] and selected["id"] == target
+              and selected["name"] == "Studio" and window["window_id"] == tab["window_id"]
+              and window["focused_block_id"] == block and shell() == pid
+              and terminal("list_dir", path="")["path"] == str(sample)
+              and session.ipc("get_settings")["settings"]["rex"] == settings, "Studio or its grants changed.")
+
+    guard()
+    reply = intent("RunRexActionIntent", action="client.permissions")
+    check(reply["result"] == "actions" and reply["results"] == [None], "Expected the local Permissions page.")
+    session.find("Host tools", title, role="ComboBox", value="Permissions")
+    session.find("Review sound devices and app notifications here. When “Share Screen” opens, choose a window or screen and click “Share”, or click “Cancel”.",
+                 title, role="Label")
+    session.click("Done", title)
+    session.find(lambda n: n["role"] == "Terminal", title, focused=True)
+    guard()
+
+    work = root / "cast"
+    work.mkdir(mode=0o700)
+    (work / "olo.portal").write_text("[portal]\nDBusName=org.freedesktop.impl.portal.desktop.olo\n"
+                                      "Interfaces=org.freedesktop.impl.portal.ScreenCast;\n")
+    (work / "olo-portals.conf").write_text("[preferred]\ndefault=none\norg.freedesktop.impl.portal.ScreenCast=olo\n")
+    child = dict(session.env)
+    child.update((k, v) for k, v in env.items() if isinstance(v, str))
+    child.update(XDG_CURRENT_DESKTOP="Olo", XDG_DESKTOP_PORTAL_DIR=str(work), PIPEWIRE_RUNTIME_DIR=str(work))
+    state = runtime / "olo-state" / f"sharing-{display}.json"
+    report = {}
+
+    def stop(proc):
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=3)
+
+    with contextlib.ExitStack() as stack:
+        def start(binary, *args, name=None):
+            log = stack.enter_context((work / (Path(binary).name + ".log")).open("xb"))
+            proc = subprocess.Popen([binary, *args], env=child, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+            stack.callback(stop, proc)
+            if name:
+                subprocess.run(["/usr/bin/gdbus", "wait", "--address", bus, "--timeout", "10", name],
+                               env=child, stdin=subprocess.DEVNULL, check=True, timeout=12)
+            check(proc.poll() is None, f"{binary} exited while starting the private portal.")
+            return proc
+
+        # WirePlumber’s policy profile links streams without loading hardware monitors.
+        start("/usr/bin/pipewire")
+        wait_for("the guest PipeWire socket", (work / "pipewire-0").is_socket, 8)
+        start("/usr/bin/wireplumber", "--profile", "policy")
+        backend = start(PORTAL, "--bus", bus, name="org.freedesktop.impl.portal.desktop.olo")
+        start(FRONTEND, name="org.freedesktop.portal.Desktop")
+
+        def shares():
+            if not state.exists():
+                return []
+            record = json.loads(state.read_text())
+            check(record["pid"] == backend.pid, "Another portal wrote the share list.")
+            return record["shares"]
+
+        for choice in ("Cancel", "Share", "Cancel"):
+            index = len(report)
+            picture = work / f"frame{index}.png"
+            log = work / f"client{index}.log"
+            status = work / f"reply{index}"
+            guard()
+            check(not shares() and not picture.exists() and not status.exists(), "Expected a new one-time request.")
+            check(terminal("size")["columns"] >= 22, "Studio needs space for the two color bars.")
+            # A single guest process asks through the public portal. The colored bars
+            # identify this request's window without saving the frame in the report.
+            marker = (rf"printf '\033[2J\033[H\033[48;2;90;160;{140+index*16}m          "
+                      r"\033[48;2;169;82;109m          \033[0m\n'")
+            command = (f"{marker}; {PORTAL} share-test {picture} --bus {bus} --types 2 --once "
+                       f"--cursor hidden --hold 3 >{log} 2>&1; printf %d $? >{status}\r")
+            check(terminal("write", data=command)["bytes_written"] == len(command.encode()), "Studio missed the request.")
+
+            def picker():
+                check(backend.poll() is None and not status.exists(), "The portal skipped the picker.")
+                visible = [w for w in session.screen() if w["title"] == "Share Screen" and not w.get("settling")]
+                if not visible:
+                    return
+                [dialog] = visible
+                check(dialog["app_id"] == "olo.portal" and dialog["pid"] == backend.pid, "Unexpected picker owner.")
+                if not dialog["focused"]:
+                    return
+                session.pid = backend.pid
+                trees = [t for t in session.menu(tree=True) if t["surface"] == dialog["surface"]]
+                if not trees:
+                    return
+                [tree] = trees
+                nodes = tree["nodes"]
+                options = [n for n in nodes if n["role"] == "RadioButton"]
+                if not options:
+                    return
+                [option] = options
+                check(option.get("name") == title and option.get("checked") and option.get("enabled")
+                      and not option.get("offscreen"), "Studio must be the only source and selected.")
+                buttons = [n for n in nodes if n["role"] == "Button" and not n.get("offscreen") and n["enabled"]]
+                check(sorted(n["name"] for n in buttons) == ["Cancel", "Share"], "This must be a share without control.")
+                return dialog, next(n for n in buttons if n["name"] == choice)
+
+            wait_for("Studio in Share Screen", picker, 12)
+            process = terminal("process")
+            helper = process["foreground"]
+            check(process["child"]["pid"] == pid and helper["user_id"] == os.getuid() and helper["pid"] != backend.pid
+                  and Path(f"/proc/{helper['pid']}/exe").samefile(PORTAL)
+                  and not picture.exists() and not shares(), "The request started a stream before approval or changed owner.")
+            dialog, button = picker()
+            [source] = [w for w in session.screen() if not w.get("minimized") and w["app_id"] != "olo.portal"]
+            check(all(source[k] == owner[k] for k in ("id", "surface", "pid", "title")),
+                  "The selected window changed.")
+            session.kit("click", *(round(dialog["content"][k] + button[k] + button[d] / 2)
+                                   for k, d in (("x", "width"), ("y", "height"))))
+            if choice == "Share":
+                [active] = wait_for("one active share", shares, 8)
+                check(active["windows"] == [owner["id"]] and not active.get("control"),
+                      "The portal shared another surface or granted control.")
+            code = wait_for("the portal reply", status.read_text, 22)
+            wait_for("the original shell", lambda: shell() == pid)
+            wait_for("the share to end", lambda: not shares(), 8)
+            guard()
+            response = log.read_text()
+            if choice == "Cancel":
+                check(code == "1" and "Start: cancelled" in response and "stream: node" not in response and not picture.exists(),
+                      "Cancel should refuse the request without a node or frame.")
+                entry = dict(answer=choice, frame=False)
+            else:
+                check(code == "0" and "held for 3 s" in response and "stream: node" in response,
+                      "The private portal did not return a one-time stream.")
+                with Image.open(picture) as frame:
+                    expected = tuple(source["content"][k]*session.args.scale for k in ("width", "height"))
+                    check(all(abs(a-b) <= 1 for a, b in zip(frame.size, expected)), "Wrong window size.")
+                    colors = frame.convert("RGB").getcolors(1 << 18)
+                    check(colors, "Expected a small set of colors in the isolated terminal.")
+                    bars = [(90, 160, 140+index*16), (169, 82, 109)]
+                    counts = [sum(n for n, rgb in colors if max(abs(a-b) for a, b in zip(rgb, ref)) <= 24) for ref in bars]
+                    check(min(counts) > 256, "Studio’s two color bars are missing.")
+                    entry = dict(answer=choice, frame=frame.size, bars=counts, studio=True, control=False, stopped=True)
+            report[str(index)] = entry
+            save_report("share-window", report)
+            print("Checked", choice, "in Share Screen", flush=True)

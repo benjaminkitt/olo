@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use super::{App, Error, PLAYER, channel::Channel};
 use crate::play::{
     self, Options, Pauses, Play, Shared, State, What,
-    media::{cast_kind_at, cast_kind_of, kind_of_file},
+    media::{cast_kind_at, cast_kind_of, open_file},
     serve::Served,
 };
 
@@ -32,7 +32,7 @@ pub(super) const MEDIA: &str = "urn:x-cast:com.google.cast.media";
 pub fn play(at: SocketAddr, what: &What, title: &str, options: &Options) -> Result<Play, play::Error> {
     // What it is, before anything is said to anyone.
     let file = match what {
-        What::File(path) => Some((path.clone(), kind_of_file(path, cast_kind_of)?)),
+        What::File(path) => Some(open_file(path, cast_kind_of)?),
         What::Address(a) if a.starts_with("http://") || a.starts_with("https://") => None,
         What::Address(a) => return Err(play::Error::Address(a.clone())),
     };
@@ -42,10 +42,10 @@ pub fn play(at: SocketAddr, what: &What, title: &str, options: &Options) -> Resu
         Channel::open(at, options.wait, options.trace.clone(), Box::new(move |said| film.heard(said)))?
     };
     let (address, kind, served) = match (file, what) {
-        (Some((path, kind)), _) => {
+        (Some((file, kind)), _) => {
             // (Its player is a web page: it may ask leave to read what
             // isn't from a place of its own.)
-            let served = Served::start(&path, kind, channel.local().ip(), "Access-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: Accept-Ranges, Content-Length, Content-Range\r\n")
+            let served = Served::start(file, kind, channel.local().ip(), "Access-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: Accept-Ranges, Content-Length, Content-Range\r\n")
                 .map_err(|e| play::Error::File(format!("the film couldn't be served: {e}")))?;
             let _ = film.came.set(Box::new(served.came()));
             (served.url.clone(), kind.mime, Some(served))

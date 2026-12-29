@@ -1,0 +1,1041 @@
+"""Exercise the physical split controls and compare two live workspaces."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+import tty
+
+from PIL import Image, ImageStat
+
+
+ROOT = Path("/work")
+DESK = ROOT / "desk"
+SAMPLE = ROOT / "home/Term Project"
+SELF = Path("/src/tools/dev/otalk-rex-split-input")
+SOCKET = "unix:///work/rex.sock"
+PREFIX = "client.setting.interface."
+PANES = "panes."
+PAD = "pane_padding."
+RIM = "active_panes.active_border"
+PROGRAM = [114, 31, 83]
+
+
+def receiver():
+    """A private pane records the click coordinates and the test key only."""
+    if (len(sys.argv) != 2 or sys.argv[1] not in ("left", "right", "other-left", "other-right")
+            or Path(__file__).resolve() != SELF or os.getuid() == 0 or not os.isatty(0)
+            or Path.cwd() != SAMPLE or not (ROOT / "rex.sock").is_socket()
+            or DESK.resolve(strict=True) != DESK or DESK.stat().st_uid != os.getuid()):
+        raise RuntimeError("Expected a private Studio pane.")
+    tty.setraw(0)
+    normal = b"\x1b]111\x07"
+    purple = b"\x1b]11;#721f53\x07"
+    with (DESK / sys.argv[1]).open("x", encoding="ascii") as out:
+        os.write(1, b"\x1b[?25l\x1b[?1006h\x1b[?1000h\x1b[2J\x1b[HStudio")
+        print(os.getpid(), file=out, flush=True)
+        while command := os.read(0, 1):
+            if command in (b"b", b"r"):
+                os.write(1, purple if command == b"b" else normal)
+                print(command.decode(), file=out, flush=True)
+            elif command in (b"p", b"n"):
+                os.write(1, (purple if command == b"p" else normal) + b"\x1b[2J\x1b[HStudio")
+                print(command.decode(), file=out, flush=True)
+            elif command == b"f":
+                cols, rows = os.get_terminal_size(0)
+                if not 12 <= cols <= 500 or not 8 <= rows <= 300:
+                    raise RuntimeError("Unexpected receiver grid.")
+                # Fill the alternate screen with explicit cells, keeping OSC 11 unset.
+                band = b"\x1b[48;2;114;31;83m" + b" " * cols
+                os.write(1, b"\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[H" + b"\r\n".join([band] * rows) + b"\x1b[0m\x1b[?7h")
+                print(command.decode(), file=out, flush=True)
+            elif command == b"q":
+                os.write(1, b"\x1b[?1049l\x1b[?25l")
+                print(command.decode(), file=out, flush=True)
+            elif command in (b"v", b"w", b"z"):
+                # Each line ends three cells short of wrapping. Stay silent
+                # on SIGWINCH so the client has to reflow the old rows first.
+                cols, rows = os.get_terminal_size(0)
+                if not 12 <= cols <= 500 or not 8 <= rows <= 300:
+                    raise RuntimeError("Unexpected receiver grid.")
+                background = purple if command != b"w" else b"\x1b]11;#12475f\x07"
+                paint = b"243;185;42" if command != b"w" else b"80;215;158"
+                band = b"\x1b[48;2;" + paint + b"m\x1b[8m" + b"X" * (cols - 3) + b"\x1b[0m"
+                if command == b"z":
+                    marker = b"\x1b[48;2;61;222;244mXX\x1b[48;2;243;185;42m"
+                    band = band.replace(b"X" * 14, b"X" * 12 + marker, 1)
+                os.write(1, background + b"\x1b[?25l\x1b[?1006h\x1b[?1000h\x1b[3J\x1b[2J\x1b[H" + b"\r\n".join([band] * (rows + 6)))
+                print(command.decode(), cols, rows, file=out, flush=True)
+            elif command == b"h":
+                os.write(1, b"\x1b[?1000l\x1b[?1006l")
+                print("history", file=out, flush=True)
+            elif command in (b"j", b"d"):
+                if command == b"j":
+                    cols = os.get_terminal_size(0).columns
+                    os.write(1, b"\x1b[3J\x1b[2J\x1b[H\x1b[8m" + b"X" * (cols + 5) + b"\x1b[0m\x1b[?25h")
+                else:
+                    os.write(1, b"\x1b[8mXXXXXXXX\x1b[0m")
+                print(command.decode(), file=out, flush=True)
+            elif command == b"i":
+                import base64
+                # A single green pixel covers a five-column by two-row placement.
+                image = base64.b64encode(bytes([20, 204, 89]))
+                os.write(1, purple + b"\x1b[?1000l\x1b[?1006l\x1b[2J"
+                         b"\x1b[2;2H\x1b[38;2;252;246;101mIndicator text\x1b[0m"
+                         b"\x1b[4;2HSelect these cells\x1b[6;2H"
+                         b"\x1b_Ga=T,f=24,q=2,t=d,s=1,v=1,c=5,r=2,i=7;" + image + b"\x1b\\")
+                print("i", file=out, flush=True)
+            elif command == b"e":
+                cols, rows = os.get_terminal_size(0)
+                if not 12 <= cols <= 500 or not 12 <= rows <= 300:
+                    raise RuntimeError("Unexpected receiver grid.")
+                # The first row's red value identifies the scroll position.
+                lines = [f"\x1b[38;2;241;118;74;48;2;{31+16*min(i, 8)};65;88mX        X\x1b[0m".encode() for i in range(rows+8)]
+                os.write(1, b"\x1b[?25l\x1b[3J\x1b[2J\x1b[H" + b"\r\n".join(lines))
+                print("e", cols, rows, file=out, flush=True)
+            elif command == b"g":
+                cols, rows = os.get_terminal_size(0)
+                if not 12 <= cols <= 500 or not 9 <= rows <= 300:
+                    raise RuntimeError("Unexpected receiver grid.")
+                # Follow the ideographic and ASCII spaces with the same letter.
+                def line(spaces):
+                    return b"  Z\x1b[38;2;243;201;47;48;2;18;47;79m" + spaces + b"\x1b[0mZ"
+                band = b"\x1b[38;2;241;118;74;48;2;31;65;88mX        X\x1b[0m"
+                os.write(1, b"\x1b[?1000l\x1b[?1006l\x1b[?25l\x1b[3J\x1b[2J\x1b[H"
+                         + line("\u3000".encode()) + b"\r\n" + line(b"  ") + b"\r\n" + line("界".encode())
+                         + f"\x1b[4;{cols}H\x1b[48;2;32;182;151m \x1b[0m".encode()
+                         + f"\x1b[{rows-1};3H".encode() + band + f"\x1b[{rows};3H".encode() + band)
+                print("g", file=out, flush=True)
+            elif command == b"u":
+                # Leave the cursor just after x on the fourth row. The
+                # next two writes each contain a single combining mark.
+                lines = [b"    x" + b"\xcc\x81" * n + b"   Z" for n in (0, 1, 2, 0)]
+                lines.extend(f"    {cluster}   Z".encode() for cluster in ("x\u0323", "q", "q\u0323", "\u00e9", "e\u0301"))
+                os.write(1, b"\x1b[?25l\x1b[2J\x1b[H" + b"\r\n".join(lines) + b"\x1b[4;6H")
+                print("u", file=out, flush=True)
+            elif command == b"a":
+                os.write(1, b"\xcc\x81")
+                print("a", file=out, flush=True)
+            elif command == b"k":
+                print("key", file=out, flush=True)
+            elif command == b"\x1b":
+                while len(command) < 36 and command[-1:] not in (b"M", b"m"):
+                    if not (piece := os.read(0, 1)):
+                        return
+                    command += piece
+                m = re.fullmatch(rb"\x1b\[<0;(\d+);(\d+)([Mm])", command)
+                print(" ".join(x.decode() for x in m.groups()) if m else "other event", file=out, flush=True)
+            else:
+                print("other input", file=out, flush=True)
+
+
+def exercise(session, title, target, intent, sample, *, check, wait_for, save_report, view, rpc):
+    env = session.desktop()
+    check(session.args.client_case in (["split-input"], ["split-motion"], ["terminal-input"], ["terminal-coding"], ["terminal-resize"], ["terminal-marks"]) and os.getuid() != 0 and SELF.samefile(__file__)
+          and sample.resolve(strict=True) == sample == SAMPLE and Path.cwd() == ROOT
+          and session.scratch == DESK and session.profile.resolve(strict=True) == session.profile == DESK / "profile"
+          and env["OLO_TEST_DESKTOP"] == session.name and env.get("OLO_TEST_DESKTOP_ID")
+          and Path(env["XDG_RUNTIME_DIR"]).resolve(strict=True) == DESK / "run"
+          and session.env["REX_SERVER_SOCKET"] == os.environ["REX_SERVER_SOCKET"] == SOCKET
+          and (ROOT / "rex.sock").is_socket(), "Use the isolated Studio desktop and session.")
+    file = session.profile / "rex/terminal/preferences.json"
+    native = file.with_name("rex.json")
+    lock = session.profile / ".run/terminal-automation"
+    check(lock.resolve(strict=True) == lock and lock.is_file(), "Expected a private profile lock.")
+    scale = session.args.scale
+    grants = session.ipc("get_settings")["settings"]["rex"]
+    server = rpc("server.status")["instance_id"]
+    evidence = {}
+    changes = []
+    problems = []
+
+    def record(label, **measurements):
+        evidence[label] = measurements
+        save_report(session.args.client_case[0], evidence)
+        print("Checked", label, flush=True)
+
+    def action(identifier, **args):
+        op = dict(id=identifier, args=args) if args else identifier
+        result = intent("RunRexActionIntent", action=op)
+        check(result.get("result") == "actions" and len(result["results"]) == 1, f"Rex refused {identifier}.")
+        return result["results"][0]
+
+    def profile():
+        check(file.resolve(strict=True) == file and not file.stat().st_mode & 0o077, "Expected private preferences.")
+        return json.loads(file.read_bytes())["choices"]
+
+    def setting(key, value):
+        setting_id = PREFIX + key
+        if key not in changes:
+            changes.append(key)
+        check(action(setting_id, value=value) == value and profile()["values"][setting_id] == value,
+              f"The provider did not save {key}.")
+
+    def app():
+        w = session.front(title)
+        check(Path(f"/proc/{w['pid']}/exe").samefile("/target/debug/otalk"), "Expected our Studio process.")
+        return w
+
+    def windows():
+        return [w for w in session.screen() if w["pid"] == owner["pid"] and w["app_id"] == owner["app_id"]
+                and w["title"] == title and w.get("surface")]
+
+    def live(ref):
+        return next((w for w in windows() if w["id"] == ref["id"] and w["surface"] == ref["surface"]
+                     and w.get("content") and not w.get("settling")), None)
+
+    def front(ref):
+        if not ((w := live(ref)) and w["focused"]):
+            session.ipc("activate", id=ref["id"])
+        return wait_for("the selected workspace", lambda: (w := live(ref)) and w["focused"] and w, 6)
+
+    def attached(sid):
+        clients = [c for c in rpc("client.list", session_id=sid)["clients"]
+                   if c.get("info", {}).get("kind") == "app" and c.get("connection_state") == "connected"]
+        return len(clients) == 1 and clients[0]["principal"]["pid"] == owner["pid"]
+
+    receiver_path = SELF.with_name("otalk-rex-input") if session.args.client_case == ["terminal-input"] else SELF
+
+    if session.args.client_case == ["terminal-coding"]:
+        receiver_path = SELF.with_name("otalk-rex-coding")
+
+    def fixture(name):
+        command = ["/usr/bin/python3", "-IB", str(receiver_path), name]
+        options = dict(command=command, cwd=str(sample), shell="none", exit={"on_completion": False})
+        return dict(block=dict(flavor="com.superlogical.terminal.shell", options=options))
+
+    def pair(sid, prefix):
+        layout = dict(split=dict(direction="horizontal", ratio=.5,
+                                 before=fixture(prefix + "left"), after=fixture(prefix + "right")))
+        if sid == target:
+            made = rpc("session.new_window", session_id=sid, window_label="Cells", focus=True, layout=layout)
+        else:
+            result = rpc("session.create", label="Other Studio", initial_windows=[dict(layout=layout)])
+            sid = result["session_id"]
+            check(sid and sid != target, "Expected a separate session for the other window.")
+            [made] = result["initial_windows"]
+        left, right = made["block_ids"]
+        check(left and right and left != right, "Expected two distinct test terminals.")
+        win = made["window_id"]
+        for block, name in ((left, prefix + "left"), (right, prefix + "right")):
+            path = DESK / name
+            pid = wait_for(name, lambda: int(path.read_text().partition("\n")[0] or "0"))
+            proc = Path("/proc") / str(pid)
+            check((proc / "exe").samefile("/usr/bin/python3") and (proc / "cwd").samefile(sample)
+                  and os.fsencode(receiver_path) in (proc / "cmdline").read_bytes().split(b"\0"),
+                  "The split fixture started a different program.")
+            receivers[block] = sid, pid, path, []
+        return sid, win, (left, right)
+
+    def terminal(block, method, **args):
+        sid = receivers[block][0]
+        return rpc("com.superlogical.terminal." + method, session_id=sid, block_id=block, args=args)
+
+    def source(place):
+        sid, tab_id, ids = place
+        state = view(sid)
+        check(state["active_window_id"] == tab_id, "A different tab received focus.")
+        [tab] = [w for w in state["windows"] if w["window_id"] == tab_id]
+        [layer] = [l for l in tab["layers"] if l["kind"] == "tiled"]
+        split = layer["layout"]["split"]
+        check((split["direction"], split["before"]["block_id"], split["after"]["block_id"]) ==
+              ("horizontal", *ids), "The split’s terminals moved.")
+        return ids.index(tab["focused_block_id"]), split["ratio"], tab.get("zoomed_block_id")
+
+    def guard(place):
+        sid, tab, ids = place
+        [active] = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+        check((active["id"], active["window_id"], active["host"], active["remote"]) == (sid, tab, "local", False)
+              and attached(sid) and rpc("server.status")["instance_id"] == server, "Rex switched targets.")
+        for block in ids:
+            _, pid, path, events = receivers[block]
+            proc = terminal(block, "process")
+            check(proc["foreground"]["pid"] == proc["child"]["pid"] == pid and proc["foreground"]["user_id"] == os.getuid()
+                  and path.read_text().splitlines() == [str(pid), *events], "Unexpected pane input or process.")
+        return source(place)
+
+    def observe(block, *events):
+        _, pid, path, history = receivers[block]
+        history.extend(events)
+        actual = wait_for("the input at the original terminal", lambda: (rows := path.read_text().splitlines())
+                          and (len(rows) > len(history) or any("other" in r for r in rows)) and rows, 5)
+        check(actual == [str(pid), *history], f"Unexpected reports. Wanted {events}, saw {actual[-len(events):]}.")
+
+    def tree(ref, count=2, heads=None, selected=None):
+        w = live(ref)
+        if not w:
+            return
+        t = next((v for v in session.menu(tree=True) if v["surface"] == w["surface"]), None)
+        if not t or any(abs(t[k] - w["content"][k]) > 1 for k in ("width", "height")):
+            return
+        nodes = [n for n in t["nodes"] if not n.get("offscreen")]
+        panes = sorted([n for n in nodes if n["role"] == "Terminal"], key=lambda p: p["x"])
+        if len(panes) != count or (count == 2 and panes[1]["x"] <= panes[0]["x"] + panes[0]["width"] - 1):
+            return
+        if selected is not None and [i for i, p in enumerate(panes) if p.get("focused")] != [selected]:
+            return
+        if heads is not None and sum(n.get("name") == "Close Pane" and n["role"] == "Button" for n in nodes) != heads:
+            return
+        return w, nodes, panes
+
+    def screen(ref, **options):
+        return wait_for("the selected panes and their controls", lambda: tree(ref, **options), 8)
+
+    def bounds(panes):
+        return [[p[key] for key in ("x", "y", "width", "height")] for p in panes]
+
+    def here(place, ref, index, heads=None):
+        front(ref)
+        wait_for("the highlighted server pane", lambda: source(place)[0] == index)
+        return screen(ref, selected=index, heads=heads)
+
+    def center(w, item):
+        return [w["content"][axis] + item[axis] + item[dim] / 2 for axis, dim in (("x", "width"), ("y", "height"))]
+
+    def control(nodes, name, role):
+        [node] = [n for n in nodes if n.get("name") == name and n["role"] == role and n["enabled"]]
+        return node
+
+    def header(label, index):
+        w, nodes, panes = screen(owner, heads=2)
+        pane = panes[index]
+        x, y, width, _ = bounds([pane])[0]
+        [button] = [n for n in nodes if n["role"] in ("Button", "Link") and n.get("name") == label and n["enabled"]
+                    and n["clickable"] and x <= n["x"] + n["width"] / 2 < x + width and
+                    0 <= y - n["y"] - n["height"] < 20]
+        return w, button
+
+    def focus(place, ref, index):
+        front(ref)
+        if source(place)[0] != index:
+            session.kit("key", 56, 125, 106 if index else 105)
+        here(place, ref, index)
+        guard(place)
+
+    def grid(place, index, pane, heads=2):
+        size = terminal(place[2][index], "size")
+        cw, ch = size["cell_width_px"], size["cell_height_px"]
+        nx, ny = size["columns"], size["rows"]
+        sx = (pane["width"] - 2 * pad[0]) * scale - nx * cw
+        sy = (pane["height"] - (1 if heads else 2) * pad[1]) * scale - ny * ch
+        if cw > 0 and ch > 0 and -.1 <= sx < cw + .1 and -.1 <= sy < ch + .1 and nx >= 8 and ny >= 8:
+            return nx, ny, cw, ch
+
+    def corners(label, heads):
+        result = []
+        for index, block in enumerate(place[2]):
+            focus(place, owner, index)
+            w, _, panes = here(place, owner, index, heads)
+            pane = panes[index]
+            nx, ny, cw, ch = wait_for("the resized cell grid", lambda: grid(place, index, pane, heads), 6)
+            locations = ((1, 1), (nx, 1), (1, ny), (nx, ny))
+            for col, row in locations:
+                screen_state = tree(owner, selected=index, heads=heads)
+                check(screen_state and screen_state[0]["focused"] and screen_state[0]["content"] == w["content"]
+                      and bounds(screen_state[2]) == bounds(panes) and source(place)[0] == index,
+                      "The pane moved before the click.")
+                x = w["content"]["x"] + pane["x"] + pad[0] + (col - .5) * cw / scale
+                y = w["content"]["y"] + pane["y"] + (0 if heads else pad[1]) + (row - .5) * ch / scale
+                session.kit("click", x, y)
+                observe(block, f"{col} {row} M", f"{col} {row} m")
+            guard(place)
+            result.append(dict(grid=[nx, ny], cell=[cw, ch], clicks=locations))
+        record(label, padding=pad, heads=heads, bounds=bounds(panes), terminals=result)
+
+    def restart(label, *, heads=2):
+        nonlocal owner
+        old = front(owner)
+        check(len(windows()) == 1 and not guard(place)[2], "The restart needs a single unzoomed Studio workspace.")
+        state = profile()
+        saved = source(place)
+        before = bounds(screen(owner, heads=heads)[2])
+
+        def released():
+            with lock.open("rb") as guard_file:
+                try:
+                    fcntl.flock(guard_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return False
+            return all(w["pid"] != old["pid"] for w in session.screen())
+
+        def available():
+            try:
+                return any(s["id"] == target and s["host"] == "local" for s in intent("GetRexSessionsIntent")["sessions"])
+            except (ValueError, RuntimeError, OSError):
+                return False
+
+        session.ipc("close", id=old["id"])
+        wait_for("release of the private profile", released, 15)
+        session.launch("open", "rex", "--new-window")
+        owner = app()
+        check(owner["pid"] != old["pid"], "The previous process is still running.")
+        wait_for("Studio to reopen", available)
+        intent("OpenRexSessionIntent", session=dict(id=target, host="local"))
+        wait_for("the new Studio client", lambda: attached(target))
+        w, nodes, panes = here(place, owner, saved[0], heads)
+        check(guard(place) == saved and profile() == state and before == bounds(panes),
+              "Relaunch changed the panes, their focus or their preferences.")
+        check(native.resolve(strict=True) == native and
+              abs(json.loads(native.read_bytes())["sidebar_width"] - panes[0]["x"]) <= 1,
+              "The workspace did not reopen at its saved sidebar width.")
+        record(label + " restart", before=old["pid"], after=w["pid"], bounds=before,
+               ratio=saved[1], sidebar=panes[0]["x"], focused=saved[0])
+
+    owner = app()
+    initial = profile()
+    receivers = {}
+    [original] = view(target)["windows"]
+    check(attached(target) and original["focused_block_id"], "Expected a single original shell.")
+    place = pair(target, "")
+    screen(owner, heads=2)
+    guard(place)
+    if session.args.client_case in (["terminal-resize"], ["terminal-marks"], ["terminal-coding"]):
+        import runpy
+        driver = runpy.run_path(str(SELF.with_name("otalk-rex-" + session.args.client_case[0].removeprefix("terminal-"))))
+        pad = (17, 11)
+        return driver["exercise"](session, pad, check=check, wait_for=wait_for, record=record, action=action, profile=profile,
+                                  **({"restart": restart} if session.args.client_case == ["terminal-resize"] else {}),
+                                  focus=lambda: focus(place, owner, 0), guard=lambda: guard(place),
+                                  screen=lambda: screen(owner, heads=2, selected=0), grid=lambda pane: grid(place, 0, pane),
+                                  terminal=lambda op, **args: terminal(place[2][0], op, **args),
+                                  observe=lambda *args: observe(place[2][0], *args))
+    if session.args.client_case == ["terminal-input"]:
+        import runpy
+        module = runpy.run_path(str(receiver_path))
+        return module["exercise"](session, title, place, owner, check=check, wait_for=wait_for,
+                                  record=record, action=action, profile=profile, guard=guard, source=source,
+                                  observe=observe, screen=screen, focus=focus, pair=pair, terminal=terminal, rpc=rpc)
+    session.appearance("light")
+    setting("appearance.scheme", "auto")
+    setting(RIM, True)
+    setting(RIM + "_color", "red")
+    setting(RIM + "_opacity", 1)
+    setting(RIM + "_animation", "off")
+    setting(PAD + "color", "automatic")
+    setting(PAD + "program_background", True)
+    if session.args.client_case == ["split-motion"]:
+        import runpy
+        driver = runpy.run_path(str(Path(__file__).with_name("otalk-rex-split-motion")))
+        pad = (20, 13)
+        setting(PAD + "horizontal", pad[0])
+        setting(PAD + "vertical", pad[1])
+        setting(driver["TEXT"], .25)
+        setting(driver["SURFACE"], .5)
+        setting(driver["ANIMATION"], "natural")
+        setting(driver["OUTLINE"], "fade")
+        restart("appearance")
+
+        def fixture_command(index, key):
+            block = place[2][index]
+            check(guard(place)[0] == index and key in ("i", "n"), "The image fixture lost its pane.")
+            check(terminal(block, "write", data=key)["bytes_written"] == 1, "The fixture command was incomplete.")
+            observe(block, key)
+
+        driver["exercise"](session, title, owner, pad, screen=lambda: screen(owner, heads=2),
+                           focus=lambda i: focus(place, owner, i), grid=lambda i, pane: grid(place, i, pane),
+                           send=fixture_command, setting=setting, guard=lambda: guard(place)[0],
+                           measure=lambda name: profile()["values"][PREFIX + name], check=check,
+                           wait_for=wait_for, record=record, problems=problems)
+        action("pane.balance")
+        wait_for("the original split", lambda: abs(source(place)[1] - .5) < 1e-6, 6)
+        for key in changes:
+            if profile()["values"][PREFIX + key] != initial["values"][PREFIX + key]:
+                setting(key, initial["values"][PREFIX + key])
+        session.appearance(session.args.theme)
+        check(profile() == initial and session.ipc("get_settings")["settings"]["rex"] == grants,
+              "The motion test did not restore the client preferences.")
+        record("restored", settings=True, same_server=bool(guard(place)), problems=problems)
+        check(not problems, " ".join(problems))
+        return
+
+    initial_x = screen(owner, heads=2)[2][0]["x"]
+    sizes = []
+
+    def sidebar(amount):
+        front(owner)
+        w, nodes, _ = screen(owner, heads=2)
+        grip = control(nodes, "Rex Sidebar", "Splitter")
+        x, y = center(w, grip)
+        expected = max(204, grip["x"] + amount)
+        session.kit("drag", x, y, x + amount, y)
+        def saved():
+            width = json.loads(native.read_bytes())["sidebar_width"]
+            state = tree(owner, heads=2)
+            return state and abs(width - expected) <= 1 and abs(state[2][0]["x"] - width) <= 1 and width
+        return wait_for("the sidebar to reach its saved width", saved, 6)
+
+    def double_click(width):
+        focus_before = guard(place)
+        for collapsed in (True, False):
+            w, nodes, _ = screen(owner, heads=2)
+            grip = control(nodes, "Rex Sidebar", "Splitter")
+            x, y = center(w, grip)
+            session.kit("move", x, y)
+            # Send both clicks together so a busy desktop cannot split them.
+            session.ipc("synthetic", events=[dict(type="button", button=0x110, pressed=down)
+                                            for down in (True, False, True, False)])
+
+            def changed():
+                state = tree(owner, heads=2)
+                settings = json.loads(native.read_bytes())
+                if not state or settings["sidebar_collapsed"] != collapsed or settings["sidebar_width"] != width:
+                    return
+                edge = next((n for n in state[1] if n.get("name") == "Rex Sidebar" and n["role"] == "Splitter"), None)
+                return (edge and edge.get("value") == ("hidden" if collapsed else str(round(width)))
+                        and state[2][0]["x"] == (0 if collapsed else width))
+
+            wait_for("the sidebar to hide" if collapsed else "the sidebar to reopen at its prior width", changed, 6)
+            check(guard(place) == focus_before, "The sidebar double-click changed the active split.")
+
+    moved = sidebar(34)
+    check(abs(moved - initial_x - 34) <= 1, "The sidebar divider missed its drag.")
+    record("sidebar", before=initial_x, after=moved)
+    double_click(moved)
+    minimum = sidebar(-100)
+    check(minimum == 204, "Dragging below the sidebar minimum did not clamp the width.")
+    double_click(minimum)
+    check(sidebar(moved - minimum) == moved, "The sidebar did not grow back from the minimum.")
+    record("divider", widths=[moved, minimum], double_clicks=4, restored=moved)
+
+    # The 460-point workspace still fits in this tile, with too little
+    # space left for the sidebar. Its saved width must survive both moves.
+    frame = front(owner)["frame"]
+    area = session.ipc("arrangement")["area"]
+    check(area["width"] > 720, "The test desktop needs room for a split.")
+    session.ipc("arrange", windows=[dict(id=owner["id"], x=0, y=0, w=616 / area["width"], h=1)])
+    tile = wait_for("a tile with the sidebar folded away", lambda:
+                    (s := tree(owner, heads=2)) and 540 <= s[0]["content"]["width"] < 664
+                    and s[2][0]["x"] == 0 and not any(n.get("name") == "Rex Sidebar" for n in s[1]) and s, 8)
+    session.ipc("place", id=owner["id"], frame=frame)
+    wait_for("the saved width after leaving the tile", lambda:
+             (s := tree(owner, heads=2)) and s[0]["frame"] == frame and s[2][0]["x"] == moved, 8)
+    check(json.loads(native.read_bytes())["sidebar_width"] == moved, "The tile changed the saved width.")
+    record("sidebar tile", width=tile[0]["content"]["width"], terminal=tile[2][0]["x"], restored=moved)
+
+    def held_width():
+        # Keep Window Width was off when this process started.
+        fixed = "window.window_width"
+        check(profile()["values"][PREFIX + fixed] is False, "Restart lost the window size preference.")
+        before = front(owner)["frame"]
+        chosen = guard(place)
+        setting("keyboard_trackpad.use_gestures", True)
+
+        def swipe(dx, alt):
+            w, _, panes = screen(owner, heads=2)
+            session.kit("move", *center(w, panes[chosen[0]]))
+            if alt:
+                session.ipc("synthetic", events=[dict(type="key", key=56, pressed=True)])
+            try:
+                session.kit("scroll", dx, 0)
+                time.sleep(.16)
+                session.kit("scroll", 0, 0)
+                time.sleep(.14)
+            finally:
+                if alt:
+                    session.ipc("synthetic", events=[dict(type="key", key=56, pressed=False)])
+
+        def state(target, shown):
+            current = tree(owner, selected=chosen[0], heads=2)
+            if not current:
+                return
+            w, nodes, panes = current
+            grip = next((n for n in nodes if n.get("name") == "Rex Sidebar" and n["role"] == "Splitter"), None)
+            if not (w.get(target) and grip and grip["value"] == (str(round(moved)) if shown else "hidden")):
+                return
+            if panes[0]["x"] != (moved if shown else 0):
+                return
+            return w, bounds(panes)
+
+        gap = min(200, session.ipc("get_settings")["settings"]["tiling"]["gap"])
+
+        def settled(shown, original=None):
+            previous = last = None
+            def ready():
+                nonlocal previous, last
+                sample = state(target, shown)
+                if not sample:
+                    previous = None
+                    return
+                w, panes = sample
+                frame, content = w["frame"], w["content"]
+                last = (frame, content, w.get("part"), panes)
+                # The compositor can report the tile before the client
+                # lays the two terminals out at their new width.
+                same, previous = previous == last, last
+                if not same or w.get("resizing"):
+                    return
+                if target == "tiled":
+                    for field, span in zip(("width", "height"), part[2:], strict=True):
+                        size = int(area[field] * span + .5) - (gap // 2 if span < 1 else 0)
+                        if abs(frame[field] - size) > 1:
+                            return
+                if abs(sum(p[2] for p in panes) + panes[0][0] + 1 / scale - content["width"]) > 1:
+                    return
+                if original:
+                    first, initial = original
+                    if frame != first["frame"] or content != first["content"] or w.get("part") != first.get("part"):
+                        return
+                    if (panes != initial if shown else panes[0][2] <= initial[0][2]):
+                        return
+                return sample
+            try:
+                return wait_for(f"{label} workspace with sidebar shown={shown}", ready, 8)
+            except TimeoutError:
+                record("unsettled sidebar", layout=label, shown=shown, last=last, area=area, gap=gap,
+                       before=[original[0]["frame"], original[0]["content"], original[1]] if original else None)
+                raise
+
+        log = {}
+        for label in ("left", "top", "zoom"):
+            target = "zoomed" if label == "zoom" else "tiled"
+            alt = label == "top"
+            setting("window.sidebar_swipe", "option_swipe" if alt else "swipe")
+            if target == "tiled":
+                # At 2x two thirds leave room for both split terminals.
+                share = .5 if area["width"] >= 1700 else 2 / 3
+                part = [0., 0., share, 1.] if label == "left" else [0., 0., 1., .5]
+                session.ipc("arrange", windows=[dict(id=owner["id"], x=0, y=0, w=part[2], h=part[3])])
+            else:
+                session.ipc("toggle_zoom", id=owner["id"])
+            held, start = settled(True)
+            if target == "tiled":
+                check(all(abs(a - b) < .002 for a, b in zip(held["part"], part, strict=True)),
+                      "The compositor chose another tile.")
+            if alt:
+                swipe(72, False)
+                check(state(target, True), "A swipe without Alt hid the sidebar.")
+            for shown in (False, True):
+                if target == "zoomed":
+                    check(action("client.sidebar.toggle") == {"shown": shown}, "Wrong sidebar state.")
+                else:
+                    swipe(-72 if shown else 72, alt)
+                _, panes = settled(shown, (held, start))
+                check(guard(place) == chosen, f"The {label} sidebar changed the active split.")
+                if not shown:
+                    folded = panes[0][2]
+            log[label] = dict(width=held["content"]["width"], shown=start[0][2], hidden=folded,
+                              restored=panes[0][2], alt=alt, fixed=False)
+            session.ipc("place", id=owner["id"], frame=before)
+            wait_for("the original workspace after " + label, lambda:
+                     (s := tree(owner, heads=2)) and s[0]["frame"] == before and not s[0].get(target)
+                     and s[2][0]["x"] == moved, 8)
+        setting(fixed, True)
+        record("held widths", **log)
+
+    setting("window.window_width", False)
+    for mode, pad in (("comfortable", (19, 13)), ("compact", (28, 21))):
+        for suffix, inset in zip(("horizontal", "vertical"), pad, strict=True):
+            setting(PAD + suffix, inset)
+        setting(PANES + "density", mode)
+        session.kit("move", 0, 0)
+        restart(mode)
+        if mode == "comfortable":
+            held_width()
+        focus(place, owner, 1)
+        w, nodes, panes = here(place, owner, 1, 2)
+        [strip] = [n for n in nodes if n["role"] == "Tab" and n.get("selected")]
+        head_height = panes[1]["y"] - strip["y"] - strip["height"]
+        sizes.append(head_height)
+        # The header title changes the keyboard pane, without a click in the terminal.
+        left = panes[0]
+        [caption] = [n for n in nodes if n["role"] == "Label" and left["x"] <= n["x"] < left["x"] + left["width"]
+                     and 0 <= left["y"] - n["y"] - n["height"] < 15]
+        session.kit("click", *center(w, caption))
+        here(place, owner, 0, 2)
+        session.kit("key", 37)
+        observe(place[2][0], "key")
+        w, button = header("Zoom", 0)
+        session.kit("click", *center(w, button))
+        wait_for("a zoom over the original split", lambda: source(place)[2] == place[2][0])
+        screen(owner, count=1)
+        action("pane.zoom")
+        here(place, owner, 0, 2)
+        check(not guard(place)[2], "The focused pane stayed zoomed.")
+        w, nodes, panes = screen(owner, heads=2)
+        grip = control(nodes, "Pane Width", "Splitter")
+        x, y = center(w, grip)
+        start = source(place)[1]
+        check(abs(start - .5) < 1e-6, "The split did not start balanced.")
+        session.kit("drag", x - 2, y, x + 50, y)
+        ratio = wait_for("the new split ratio", lambda: (r := source(place)[1]) and .54 < r < .61 and r, 6)
+        shifted = wait_for("the divider to move", lambda: (s := tree(owner, heads=2)) and
+                          s[2][1]["x"] > panes[1]["x"] + 47 and s[2], 6)
+        action("pane.balance")
+        wait_for("the original split ratio", lambda: abs(source(place)[1] - .5) < 1e-6 and
+                 (s := tree(owner, heads=2)) and bounds(s[2]) == bounds(panes), 6)
+        record(mode + " controls", height=head_height, zoom=center(w, button), grip=center(w, grip),
+               ratio=ratio, divider_moved=shifted[1]["x"] - panes[1]["x"], balanced=True)
+        corners(mode + " visible", 2)
+        setting(PANES + "headers", "hidden")
+        screen(owner, heads=0)
+        corners(mode + " hidden", 0)
+        zoom = mode == "compact"
+        if zoom:
+            action("pane.zoom")
+            wait_for("the right pane to zoom", lambda: source(place)[2] == place[2][1])
+        visible = dict(count=1 if zoom else 2, selected=0 if zoom else 1)
+        _, _, before = screen(owner, heads=0, **visible)
+        session.kit("key", 56, 42, 125, 20)
+        _, _, revealed = screen(owner, heads=1, **visible)
+        _, _, after = screen(owner, heads=0, **visible)
+        check(bounds(before) == bounds(revealed) == bounds(after), "A temporary header moved the terminal.")
+        if zoom:
+            action("pane.zoom")
+            here(place, owner, 1, 0)
+        record(mode + " reveal", via_shortcut=True, expired=True, zoom=zoom)
+        setting(PANES + "headers", "always_show")
+        screen(owner, heads=2)
+    check(sizes[0] > sizes[1], "Comfortable and Compact have the same header height.")
+    session.kit("move", 0, 0)
+    setting(PANES + "headers", "on_hover")
+    restart("hover", heads=0)
+    chosen = guard(place)
+    plain, _, terminals = screen(owner, heads=0)
+    sizes = bounds(terminals)
+    for index in (0, 1):
+        pane = terminals[index]
+        session.kit("move", *center(plain, pane))
+        _, nodes, visible = screen(owner, heads=1)
+        button = control(nodes, "Close Pane", "Button")
+        check(pane["x"] <= button["x"] < pane["x"] + pane["width"] and
+              pane["y"] <= button["y"] < pane["y"] + 22 and bounds(visible) == sizes,
+              "A temporary header moved the grid or appeared over the other terminal.")
+        session.kit("move", 0, 0)
+        check(bounds(screen(owner, heads=0)[2]) == sizes and guard(place) == chosen,
+              "Leaving a temporary header moved the grid or changed focus.")
+    record("reopened hover", terminals=sizes, revealed=[0, 1], focus=chosen[0])
+    setting(PANES + "headers", "always_show")
+    screen(owner, heads=2)
+    check(abs(sidebar(-34) - initial_x) <= 1, "The sidebar did not return to its original edge.")
+
+    def picture(ref, name, selected=None, *, layout=None):
+        if layout is None:
+            layout = screen(ref, heads=2, selected=selected)
+            session.menu(review=True)
+            session.wait_for_picture(ref["surface"], time.monotonic() + 5, name)
+        w, nodes, panes = layout
+        path = Path("/out") / f"split-input-{name}.png"
+        # A desktop crop can start on a frame pixel at fractional scale.
+        # Read the client surface in the coordinate system of its panes.
+        session.ipc("screenshot", window=w["id"], border=False, path=str(path), format="png")
+        with Image.open(path) as result:
+            return result.convert("RGB"), nodes, panes
+
+    def sample_box(img, x1, y1, x2, y2):
+        box = tuple(round(n * scale) for n in (x1, y1, x2, y2))
+        check(0 <= box[0] < box[2] <= img.width and 0 <= box[1] < box[3] <= img.height,
+              "The sample missed the terminal.")
+        return img.crop(box)
+
+    def contrast(a, b):
+        return max(abs(x - y) for x, y in zip(a, b, strict=True))
+
+    def header_sample(name):
+        img, nodes, panes = picture(owner, name, 1)
+        [tab] = [n for n in nodes if n["role"] == "Tab" and n.get("selected")]
+        rail = tab["y"] + tab["height"]
+        rows = []
+        for pane in panes:
+            x, y, width, height = bounds([pane])[0]
+            [title_node] = [n for n in nodes if n["role"] == "Label" and x <= n["x"] < x + width
+                            and rail < n["y"] < y and n["width"] > 0]
+            def median(box):
+                return ImageStat.Stat(sample_box(img, * box)).median
+            top = median((x + 4, rail + 2, x + width - 4, y - 3))
+            side = median((x + 4, y + .4 * height, x + pad[0] - 4, y + .6 * height))
+            middle = median((x + width * .3, y + .4 * height, x + width * .7, y + .6 * height))
+            title_x = title_node["x"]
+            caption = sample_box(img, title_x, rail + 3, title_x + title_node["width"], y - 3)
+            ink = max(contrast(rgb, top) for _, rgb in caption.getcolors(caption.width * caption.height))
+            rows.append(dict(header=top, padding=side, center=middle, title_range=ink))
+        return rows
+
+    def program(key):
+        check(guard(place)[0] == 1 and key in ("p", "n", "b", "r", "f", "q"), "The fixture lost focus.")
+        block = place[2][1]
+        check(terminal(block, "write", data=key)["bytes_written"] == 1, "The color sample did not run.")
+        observe(block, key)
+
+    # Change the terminal background without resizing the window or
+    # touching the desktop palette. The neighboring pane must keep its own color.
+    session.kit("move", 0, 0)
+    focus(place, owner, 1)
+    base = header_sample("default")
+    program("p")
+    colored = wait_for("the program background in the grid and padding", lambda: (s := header_sample("program"))
+                       and all(contrast(s[1][key], PROGRAM) <= 3 for key in ("center", "padding"))
+                       and contrast(s[1]["header"], base[1]["header"]) >= 8 and s, 6)
+    setting(PAD + "program_background", False)
+    plain = wait_for("a plain header above the same program color", lambda: (s := header_sample("plain")) and
+                     s[1]["header"] == base[1]["header"] and s[1]["padding"] == colored[1]["padding"]
+                     and s[1]["center"] == colored[1]["center"] and s, 6)
+    setting(PAD + "color", "always")
+    wait_for("Always without header tint", lambda: header_sample("always-plain") == plain, 6)
+    setting(PAD + "program_background", True)
+    wait_for("Always with header tint", lambda: header_sample("always-tinted") == colored, 6)
+    setting(PAD + "color", "automatic")
+    wait_for("the restored program fill", lambda: header_sample("program-again") == colored, 6)
+    program("n")
+    wait_for("the original terminal color", lambda: header_sample("default-again") == base, 6)
+    check(base[0] == colored[0] == plain[0], "A program in the right pane repainted its neighbor.")
+    # Now change and reset the background with no cell edits or cursor motion.
+    program("b")
+    wait_for("a color-only program update", lambda: header_sample("osc11") == colored, 6)
+    program("r")
+    wait_for("a color-only program reset", lambda: header_sample("osc111") == base, 6)
+    record("program", before=base, filled=colored, disabled=plain, restored=True, color_only=True)
+    if (contrast(base[1]["header"], colored[1]["header"]) < 8 or
+            plain[1]["header"] != base[1]["header"] or colored[1]["title_range"] < 65):
+        problems.append("The program color did not reach the active header with readable text.")
+
+    program("f")
+    cells = wait_for("the alternate grid with ordinary margins", lambda: (s := header_sample("cells"))
+                     and contrast(s[1]["center"], PROGRAM) <= 3 and s[1]["padding"] == base[1]["padding"] and s, 6)
+    setting(PAD + "color", "always")
+    edges = wait_for("the alternate grid color in the margin", lambda: (s := header_sample("edges"))
+                     and s[1]["padding"] == colored[1]["padding"] and s[1]["header"] == colored[1]["header"] and s, 6)
+    setting(PAD + "program_background", False)
+    bare = wait_for("the original header above the painted margins", lambda: (s := header_sample("bare"))
+                    and s[1]["padding"] == edges[1]["padding"] and s[1]["header"] == base[1]["header"] and s, 6)
+    check(base[0] == cells[0] == edges[0] == bare[0], "The other pane changed with the alternate screen.")
+    program("q")
+    setting(PAD + "program_background", True)
+    setting(PAD + "color", "automatic")
+    wait_for("the original colors after the alternate screen", lambda: header_sample("after-cells") == base, 6)
+    record("alternate", automatic=cells, always=edges, plain_header=bare, restored=True)
+
+    setting("appearance.style", "glass")
+    restart("glass")
+
+    # Give each window its own pair of programs. Test which one gets
+    # keyboard input while both outlines are in the same desktop frame.
+    original_frame = front(owner)["frame"]
+    action("client.sidebar.toggle")
+    wait_for("the collapsed Studio sidebar", lambda: (s := tree(owner, heads=2)) and s[2][0]["x"] == 0, 6)
+    action("client.window.new")
+    other = wait_for("a second Studio client window", lambda: next(
+        (w for w in windows() if w["id"] != owner["id"] and w["focused"]), None))
+    if other.get("group") is not None:
+        session.ipc("ungroup_window", id=other["id"])
+    front(other)
+    second = pair(None, "other-")
+
+    def listed():
+        return any(row["id"] == second[0] and not row["remote"] and row["host"] == "local"
+                   for row in intent("GetRexSessionsIntent")["sessions"])
+
+    wait_for("the second local session", listed, 10)
+    intent("OpenRexSessionIntent", session={"id":second[0], "host":"local"})
+    wait_for("a connection to the second session", lambda: attached(second[0]), 10)
+    screen(other, heads=2)
+    guard(second)
+    [area] = session.ipc("usable_areas")["areas"]
+    free = area["free"]
+    width = min(970, free["width"] // 2 - 12)
+    height = min(580, free["height"] - 84)
+    check(width >= 558 and height >= 350, "The private display cannot fit two split workspaces.")
+    refs = (owner, other)
+    targets = (place, second)
+    for ref, x in zip(refs, (6, free["width"] - width - 6), strict=True):
+        session.ipc("place", id=ref["id"], frame=dict(x=free["x"] + x, y=free["y"] + 48, width=width, height=height))
+    wait_for("two complete windows", lambda: all((w := live(r)) and not w.get("behind") and
+             w["frame"]["width"] == width and w["frame"]["height"] == height for r in refs), 10)
+    check(live(owner)["content"]["x"] + live(owner)["content"]["width"] < live(other)["content"]["x"],
+          "The Studio windows overlap.")
+    for index in (0, 1):
+        focus(targets[index], refs[index], index)
+
+    def material(label, layouts=None):
+        pair = []
+        for i, ref in enumerate(refs):
+            img, nodes, panes = picture(ref, f"{label}-{i}", layout=layouts[i] if layouts else None)
+            pane = panes[i]
+            x, y, width, height = bounds([pane])[0]
+            # Sample clear parts of the compact header above the title
+            # and under the title, away from the two-point focus edge.
+            def median(y0, y1):
+                strip = sample_box(img, x + 8, y + y0, x + width - 8, y + y1)
+                return ImageStat.Stat(strip).median
+            pair.append(dict(top=median(-19, -17), bottom=median(-6, -4),
+                             terminal=median(.45 * height, .55 * height)))
+        return pair
+
+    # The two shells have no program colors set. An appearance choice
+    # applies to the background window as well as the one at the front.
+    check(profile()["values"][PREFIX + "appearance.style"] == "glass",
+          "Studio did not reopen with Glass selected.")
+    glass = wait_for("both restored gradients", lambda: (p := material("glass"))
+                     and all(contrast(s["top"], s["bottom"]) >= 2 for s in p) and p, 6)
+    setting("appearance.style", "classic")
+    plain = wait_for("the two flat headers", lambda: (p := material("classic"))
+                     and all(s["top"] == s["bottom"] for s in p) and p, 6)
+    check([s["terminal"] for s in glass] == [s["terminal"] for s in plain],
+          "The window style changed the terminal backgrounds.")
+    setting("appearance.scheme", "dark")
+    dark = wait_for("the dark terminal palette in both windows", lambda: (p := material("forced"))
+                    and all(contrast(s["terminal"], t["terminal"]) > 50
+                            for s, t in zip(p, plain, strict=True)) and p, 8)
+    focus(place, owner, 0)
+    check(live(owner)["focused"] and not live(other)["focused"], "The inactive workspace changed.")
+    wait_for("both dark terminals after swapping focus", lambda: material("opposite") == dark, 6)
+    setting("appearance.scheme", "auto")
+    wait_for("both terminal palettes to return", lambda: material("ordinary") == plain, 8)
+    setting("appearance.style", "glass")
+    wait_for("both restored gradients after swapping focus", lambda: material("shine") == glass, 6)
+    setting("appearance.style", "classic")
+    wait_for("the restored flat headers", lambda: material("flat") == plain, 6)
+    record("inactive style", glass=glass, classic=plain, dark=dark, reversed=True, restored=True)
+
+    def rim(ref, pane_id, name):
+        img, _, panes = picture(ref, name)
+        def color(pane):
+            x, y, w, h = bounds([pane])[0]
+            # The outline takes one device pixel inside the pane.
+            col = int(x * scale + .5)
+            middle = round((y + h * .5) * scale)
+            return [img.getpixel((at, middle)) for at in (col, col + round(6 * scale))]
+        edge, ground = color(panes[pane_id])
+        opposite, outside = color(panes[1 - pane_id])
+        return dict(edge=list(edge), ground=list(ground), delta=contrast(edge, ground), opposite=contrast(opposite, outside))
+
+    # Read both surfaces without activating the window under inspection.
+    # Each keeps a local pane selection, but only one receives a key.
+    last_focus = []
+
+    def keyboard(index):
+        trees = {t.get("surface"): t for t in session.menu(tree=True)}
+        last_focus.clear()
+        for i, ref in enumerate(refs):
+            w = live(ref)
+            tree_now = trees.get(ref["surface"])
+            if not w or not tree_now:
+                return
+            panes = sorted((n for n in tree_now["nodes"] if n["role"] == "Terminal" and not n.get("offscreen")), key=lambda n: n["x"])
+            selected = [j for j, p in enumerate(panes) if p.get("focused")]
+            last_focus.append(dict(active=w["focused"], tree=tree_now["active"], panes=len(panes), selected=selected))
+        if all(state["active"] == state["tree"] == (j == index) and state["panes"] == 2 and state["selected"] == [j]
+               for j, state in enumerate(last_focus)):
+            return list(last_focus)
+
+    def desktop_change(index, mode, expected):
+        focus(targets[index], refs[index], index)
+        try:
+            held = wait_for("the two local pane selections", lambda: keyboard(index), 6)
+        except TimeoutError:
+            record("focus mismatch", expected=index, windows=last_focus)
+            raise
+        # Read geometry before the change. A review would request a
+        # fresh paint and hide a missed desktop notification.
+        layouts = [screen(ref, heads=2) for ref in refs]
+        session.appearance(mode)
+        def sample():
+            pair = material("desktop-" + mode, layouts)
+            if all(s["terminal"] == ref["terminal"] and s["top"] == s["bottom"] for s, ref in zip(pair, expected, strict=True)):
+                return pair
+        seen = wait_for("both terminal palettes after switching the desktop", sample, 8)
+        check(keyboard(index) == held and all(live(ref)["content"] == item[0]["content"] for ref, item in zip(refs, layouts, strict=True)),
+              "Changing the desktop moved a workspace, the keyboard or a pane selection.")
+        session.kit("key", 37)
+        observe(targets[index][2][index], "key")
+        guard(targets[index])
+        record("desktop " + mode, samples=seen, focus=held, key=index, before_review=True)
+        return seen
+
+    untinted = desktop_change(0, "dark", dark)
+    layouts = [screen(ref, heads=2) for ref in refs]
+    setting("appearance.tint", True)
+    tinted = wait_for("tint in both dark headers", lambda: (pair := material("desktop-dark-tint", layouts))
+                      and all(v["terminal"] == u["terminal"] and v["top"] == v["bottom"] and v["top"] != u["top"]
+                              for u, v in zip(untinted, pair, strict=True)) and pair, 8)
+    check(keyboard(0), "Tinting the inactive window moved focus.")
+
+    # Classic Dark supplies the navigation color, text and ANSI slots 1 to 6.
+    colors = {"accent": 0x6aa5ff, "text": 0xe7edf7, "green": 0x8fcf7d, "yellow": 0xe8c17a,
+              "blue": 0x6aaef5, "magenta": 0xc98ae6, "cyan": 0x5cc4cf, "red": 0xec6a78}
+    outlines = {}
+    for name, rgb in colors.items():
+        expected = list(rgb.to_bytes(3, "big"))
+        setting(RIM + "_color", name)
+        def painted():
+            current, quiet = [rim(r, i, f"color-{name}-{i}") for i, r in enumerate(refs)]
+            half = [(a+b)/2 for a,b in zip(expected, quiet["ground"], strict=True)]
+            if (not current["opposite"] and not quiet["opposite"] and contrast(current["edge"], expected) <= 2
+                    and contrast(quiet["edge"], half) <= 2):
+                return [current["edge"], quiet["edge"]]
+        outlines[name] = wait_for(name + " outlines on both windows", painted, 6)
+    check(keyboard(0), "Changing the outline focused another pane.")
+    record("outline colors", active=0, pairs=outlines)
+    light_tint = desktop_change(1, "light", plain)
+    layouts = [screen(ref, heads=2) for ref in refs]
+    setting("appearance.tint", False)
+    wait_for("untinted headers on both light windows", lambda: material("desktop-light-base", layouts) == plain, 8)
+    check(keyboard(1) and all(v["top"] != u["top"] for v, u in zip(light_tint, plain, strict=True)),
+          "The light header tint did not follow the desktop or changed focus.")
+    record("desktop tint", dark=tinted, light=light_tint, restored=True)
+
+    setting(PANES + "headers", "always_show")
+    for theme in ("light", "dark", "night"):
+        session.appearance(theme)
+        wait_for("both appearances", lambda: all(any(r.get("surface") == w["surface"] and
+                 r["dark"] == (theme != "light") and not r.get("resizing") for r in session.menu(review=True))
+                 for w in refs), 8)
+        result = {}
+        for index in (0, 1):
+            ref = refs[index]
+            other_index = 1 - index
+            focus(targets[index], ref, index)
+            session.kit("key", 37)
+            observe(targets[index][2][index], "key")
+            guard(targets[index])
+            # The two captures never activate the window being measured.
+            samples = []
+            for opacity in (1, .5, 0):
+                setting(RIM + "_opacity", opacity)
+                stage = f"{theme}-{index}-{opacity}"
+                def read():
+                    if not live(ref)["focused"] or live(refs[other_index])["focused"]:
+                        return
+                    pair_colors = [rim(r, i, f"{stage}-{i}") for i, r in enumerate(refs)]
+                    active = pair_colors[index]
+                    if active["opposite"] or pair_colors[other_index]["opposite"]:
+                        return
+                    delta = active["delta"]
+                    if opacity == 1 and delta > 30 and active["edge"][0] > active["edge"][1] + 20:
+                        return pair_colors
+                    if opacity == .5 and 3 < delta < samples[0][index]["delta"] - 3:
+                        return pair_colors
+                    if opacity == 0 and delta == pair_colors[other_index]["delta"] == 0:
+                        return pair_colors
+                samples.append(wait_for("the active outline", read, 8))
+            result[index] = samples
+            for step in (0, 1):
+                active, inactive = samples[step][index], samples[step][other_index]
+                if not 0 < inactive["delta"] < active["delta"]:
+                    problems.append(f"{theme} window {other_index} did not dim its inactive outline at {('full', 'half')[step]} opacity.")
+            check(not any(s["opposite"] for p in samples for s in p), "The wrong pane has a keyboard outline.")
+        record(theme + " borders", pairs=result)
+
+    front(other)
+    check(action("client.window.close") is None, "The second window did not close.")
+    wait_for("only Studio", lambda: [w["id"] for w in windows()] == [owner["id"]])
+    front(owner)
+    session.ipc("place", id=owner["id"], frame=original_frame)
+    wait_for("the original frame", lambda: (w := live(owner)) and w["frame"] == original_frame, 8)
+    action("client.sidebar.toggle")
+    wait_for("the original sidebar", lambda: (s := tree(owner, heads=2)) and s[2][0]["x"] == initial_x, 8)
+    session.appearance(session.args.theme)
+    for key in changes:
+        if profile()["values"][PREFIX + key] != initial["values"][PREFIX + key]:
+            setting(key, initial["values"][PREFIX + key])
+    guard(place)
+    check(profile() == initial and session.ipc("get_settings")["settings"]["rex"] == grants,
+          "The split checks did not restore the original preferences and grants.")
+    record("restored", settings=True, same_server=True, problems=problems)
+    check(not problems, " ".join(problems))
+
+
+if __name__ == "__main__":
+    receiver()

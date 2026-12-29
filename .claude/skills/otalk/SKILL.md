@@ -1,6 +1,6 @@
 ---
 name: otalk
-description: Use when someone asks to build or change a native Olo app or game with otalk, edit sprites or levels, or answer an “Ask for a Change” request in an Olo pilot profile.
+description: Use when someone asks to build or change a native Olo app or game with otalk, edit sprites or levels, or answer an “Ask for a Change” request in an OTalk profile.
 ---
 <!-- Kept up to date by Olo; changes here are replaced. Delete this line to keep your own version. -->
 
@@ -11,10 +11,11 @@ be on a different host. Use the person's absolute profile path and their
 otalk executable. If the target is unclear, ask which profile or app they
 mean. Do not search other profiles or use the account's default.
 
-Olo can install these instructions without installing the pilot. If
-`otalk` is absent from PATH, use `bin/otalk` in the pilot directory the
-person named. Use the same executable for the client and running windows.
-No Olo checkout, Rust build or Armada connection is needed.
+Use the executable named in the request. For Olo’s installed host, set
+`otalk=olo-otalk` or use its full path, usually `$HOME/.local/bin/olo-otalk`.
+For the standalone pilot, use `bin/otalk` in the named pilot directory.
+Use the same executable for the client and running windows. An agent on
+another host may have this skill without the executable or the profile.
 
 Opening a window requires **Enable OTalk** in **Preferences ▸ Experimental**
 on that desktop. Leave this choice to the user. Offline source checks,
@@ -139,6 +140,36 @@ layout, keep its structure and the IDs of controls the person uses.
   Use `resize` in checks while a draft is being edited. Verify the same
   control still contains the draft after widening the window. A passing
   behavior check alone cannot tell you if a label is clipped.
+
+## Show a temporary panel from Rex
+
+For progress, a form, a chart or an inspector the person wants during
+this task, use `olo ui open panel.otalk` from a terminal in OTalk Rex.
+The Rex bridge skill describes `update`, `next` and `close`. Use a single
+app with a view, local state and pure functions. Supply each preview PNG
+with `--asset assets/name.png=PATH`. Render files as records supplied by
+your program. Read the explicit Send or Approve reply before acting.
+Keep desktop permissions separate. The window closes with its program.
+Respect a request to show only text or links.
+
+## Change a Rex workspace
+
+Read the installed app's sources and layer targets first. Keep one
+`TerminalLayout` mounted with its original id while opening tools or
+changing the order of panels. In the bundled Rex app, edit
+`workspace-navigator` for the two lists, `workspace-panes` for the tab
+strip and pane controls, and `workspace-menus` for menu order. Use
+`CommandPage` for groups of commands. Give each page a stable id so
+Back can restore the selected row and search. Refer to commands by
+their existing IDs. A label can change when the language changes.
+
+Keep setting IDs and editor types together when regrouping
+`PreferenceItem` entries. Add search terms and a short explanation to
+the item that needs them. Use `ColorPicker` in any app for RGB editing.
+Rex's `ThemeTool` needs the installed terminal profile. Leave saving,
+deleting, pairing and connecting to their existing native confirmations.
+Use the app's checks and a preview. Never use a live terminal as a test
+fixture. A layer cannot grant a new app access to the running sessions.
 
 ## Build or change a game
 

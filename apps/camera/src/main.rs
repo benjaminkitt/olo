@@ -127,6 +127,14 @@ fn main() -> std::process::ExitCode {
             }
             v
         });
+        let camera = window.messenger();
+        olo_kit::on_session_ending(app, move |_, event| {
+            if !camera.send(view::Msg::Session(event))
+                && let olo_kit::SessionEndEvent::Ending { serial, why } = event
+            {
+                olo_kit::SessionEnding::new(serial, why).agree();
+            }
+        });
         if !command_line {
             instance::listen(APP_ID, olo_kit::proxy());
             olo_kit::message_handler(app, move |message, _| {

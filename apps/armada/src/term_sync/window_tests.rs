@@ -1746,7 +1746,7 @@ fn an_agent_started_again_after_a_gap_leaves_its_last_screen() {
 #[test]
 fn input_held_across_a_retry_reaches_the_same_run_and_none_crosses_a_failed_attach() {
     let _lint = olo_kit::lint::Lint::new();
-    for (gap, fail_again) in [(false, false), (true, false), (false, true)] {
+    for (gap, early, fail_again) in [(false, false, false), (true, false, false), (false, false, true), (false, true, false)] {
         let (window, mut host, _dir) = window("input-retry", &["a"]);
         hold_redraw(&window);
         let (tx, writer) = mpsc::channel();
@@ -1766,6 +1766,11 @@ fn input_held_across_a_retry_reaches_the_same_run_and_none_crosses_a_failed_atta
             push(&window, output("a", "p1", 3, b"gap"));
             host.snapshot(0, "p1", "stale", 1);
             assert_eq!(copy_comes_to(&window, "stale"), "stale");
+        } else if early {
+            // A prompt that arrives before the refusal wakes the retry.
+            // The paste held for the failed attempt must stay discarded.
+            push(&window, output("a", "p1", 3, b"prompt"));
+            host.answer(true, 0, Err("snapshot_err"));
         } else {
             host.answer(true, 0, Err("snapshot_err"));
             answered_all(&window);
@@ -3071,6 +3076,9 @@ fn a_job_whose_program_has_ended_keeps_its_picture_and_takes_no_keys() {
                 let snapshot = Attach::Snapshot { pty_id: pty.clone(), seq: Some(4), bytes: term.encode_snapshot().unwrap(), ended: false };
                 let asked = ask(&window, |app, _| app.job_terminal_asked()).expect("its attach is out");
                 wrong.unless(with_a_press_behind(Msg::Jobs(JobsMsg::Attached(format!("j{n}"), asked, snapshot))), neither, &format!("{how}, the question open and unlocked"));
+                // The window already has this reply. Close the pending request so
+                // the next job can attach on the same legacy connection.
+                host.answer(true, n, Err("drop_reply"));
             }
             _ => host.snapshot(n, &pty, &says, 4),
         }

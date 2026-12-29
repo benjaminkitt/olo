@@ -1,0 +1,371 @@
+"""Check which private server runs each session and its shell."""
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import subprocess
+
+
+HOST = "host:cove"
+FOLDER = "client.setting.terminal.new_sessions.default_folder"
+COMMAND = "client.setting.terminal.shell.command"
+NEW = "session.new.on_host"
+SWITCH = "session.switch"
+RENAME = "session.rename"
+PANE = "pane.go_to"
+
+
+def exercise(session, owner, studio, studio_tab, intent, invoke, rpc, remote, listener, *, check, wait_for, save_report,
+             install, set_records, action, refused, settings, selected, guard_local, apps):
+    folder = Path("/work/home/Term Project")
+    server = Path("/work/remote/server.sock")
+    profile = session.profile / "rex/terminal/preferences.json"
+    check(session.args.client_case == ["cross-host"] and listener[0] == "127.0.0.1"
+          and Path.cwd() == Path("/work") and server.is_socket() and server.resolve() == server
+          and session.profile == Path("/work/desk/profile") and profile.resolve(strict=True) == profile
+          and folder.resolve(strict=True) == folder, "Use the guarded two-server desktop.")
+    initial = settings()["rex"]
+    before = json.loads(profile.read_bytes())["choices"]
+    remote_id = remote("server.status")["instance_id"]
+    check(remote_id and remote_id != rpc("server.status")["instance_id"], "Expected two private servers.")
+    [local] = invoke("inventory")["hosts"]
+    check(local["id"] == "local" and local["connected"] and local["name"], "Expected Studio on this computer.")
+    address = "http://127.0.0.1:" + str(listener[1])
+    record = dict(id=HOST, label=local["name"], endpoint=address, connect_at_start=False)
+    evidence = []
+
+    def note(step, **facts):
+        evidence.append(dict(step=step, **facts))
+        save_report("cross-host", evidence)
+
+    def run(name, **args):
+        command = dict(id=name, args=args) if args else name
+        result = intent("RunRexActionIntent", action=command)
+        check(result["result"] == "actions" and len(result["results"]) == 1, f"Unexpected {name} response. {result}")
+        return result["results"][0]
+
+    def remote_keys(sid, previous):
+        import runpy
+
+        driver = Path("/src/tools/dev/otalk-rex-input")
+        events = Path("/work/desk/left")
+        check(driver.resolve(strict=True) == driver and not events.exists() and not events.is_symlink(),
+              "The keyboard case needs its own receiver.")
+        module = runpy.run_path(str(driver))
+        option = "client.setting." + module["OPTION"]
+        original = settings()["keyboard"]
+        label = "Composition"
+        options = dict(command=["/usr/bin/python3", "-IB", str(driver), events.name],
+                       cwd=str(folder), shell="none", exit={"on_completion": False})
+        made = remote("session.new_window", session_id=sid, window_label=label, focus=True,
+                      layout=dict(block=dict(flavor="com.superlogical.terminal.shell", options=options)))
+        [block] = made["block_ids"]
+        tab = made["window_id"]
+        check(tab and tab != previous and block, "Expected a temporary keyboard tab on the second server.")
+
+        def setting(name, value):
+            check("client.setting." + name == option and run(option, value=value) == value,
+                  "The private client refused its Option setting.")
+            session.menu(tree=True)
+
+        def guard():
+            selected(HOST, sid, tab)
+            view = read(remote, sid)
+            [active] = [w for w in view["windows"] if w["window_id"] == tab]
+            job = remote("com.superlogical.terminal.process", session_id=sid, block_id=block)
+            check(remote("server.status")["instance_id"] == remote_id and view["active_window_id"] == tab
+                  and active["focused_block_id"] == block and job["child"]["pid"] == job["foreground"]["pid"] == pid
+                  and events.read_text().splitlines() == history, "The remote keyboard target or input changed.")
+
+        def key(codes, *expected):
+            guard()
+            session.kit("key", *codes)
+            history.extend(expected)
+            rows = wait_for("the remote terminal to receive the keys",
+                            lambda: (lines := events.read_text().splitlines()) and len(lines) >= len(history) and lines, 5)
+            check(rows == history, "The remote shell received different key bytes.")
+
+        try:
+            pid = wait_for("the remote keyboard receiver", lambda: int(events.read_text().partition("\n")[0] or "0"))
+            proc = Path("/proc", str(pid))
+            check(proc.stat().st_uid == os.getuid() and (proc / "exe").samefile("/usr/bin/python3")
+                  and (proc / "cwd").samefile(folder) and bytes(driver) in (proc / "cmdline").read_bytes().split(b"\0"),
+                  "The remote pane started another program.")
+            history = [str(pid)]
+            session.find(label, owner["title"], role="Tab")
+            run("session.select", session_id=sid, window_id=tab)
+            layouts = module["option_keys"](session, setting=setting, key=key, record=note, check=check)
+            shortcuts = runpy.run_path(str(driver.with_name("otalk-rex-remote-keys")))
+            shortcuts["exercise"](session, owner, HOST, sid, tab, previous, block, invoke=invoke, remote=remote, run=run,
+                                  guard=guard, key=key, selected=selected, original=before["values"], check=check,
+                                  wait_for=wait_for, note=note)
+            guard()
+        finally:
+            current = settings()
+            if current["keyboard"] != original:
+                session.ipc("set_settings", settings=dict(current, keyboard=original))
+            setting(module["OPTION"], before["values"][option])
+            remote("session.close_window", session_id=sid, window_id=tab)
+        selected(HOST, sid, previous)
+        hold()
+        check(module["same_keyboard"](original, settings()["keyboard"]), "The remote input check changed the keyboard.")
+        check(json.loads(profile.read_bytes())["choices"]["values"][option] == before["values"][option],
+              "The remote input check changed the Option setting.")
+        note("remote composition", layouts=layouts, composed=True, original_shell=True, restored=True)
+
+    def sessions(server):
+        return {r["session_id"]: r["label"] for r in server("session.list")["sessions"]}
+
+    def read(server, sid):
+        view = server("session.view", session_id=sid)
+        check(view["session_id"] == sid, "Unexpected session ID.")
+        return view
+
+    def shell(server, sid, pane=None):
+        view = read(server, sid)
+        [tab] = view["windows"]
+        block = pane or tab["focused_block_id"]
+        check(any(b["block_id"] == block for layer in tab["layers"] for b in layer["blocks"]), "The test pane left its tab.")
+        result = server("com.superlogical.terminal.process", session_id=sid, block_id=block)
+        pid = (result.get("child") or {}).get("pid")
+        if not pid or pid != (result.get("foreground") or {}).get("pid"):
+            return
+        proc = Path("/proc", str(pid))
+        if not (proc / "exe").samefile("/bin/bash"):
+            return
+        check(proc.stat().st_uid == os.getuid() and view["active_window_id"] == tab["window_id"],
+              "Expected an active shell owned by this test.")
+        identity = pid, int((proc / "stat").read_text().rsplit(")", 1)[1].split()[19])
+        return identity, (proc / "cwd").resolve(strict=True), (proc / "cmdline").read_bytes().split(b"\0")
+
+    def dialog(command, query, *, disabled=False, retire=False, change=None):
+        title, button, field = {
+            NEW: ("New Session on Host", "New Session", "Search"),
+            SWITCH: ("Switch Sessions", "Switch", "Search"),
+            RENAME: ("Rename Session", "Rename", "Name"),
+            PANE: ("Go to Pane", "Switch", "Search"),
+        }[command]
+        previous = {w["id"] for w in session.screen()}
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            pending = worker.submit(run, command)
+            w = session.front(title)
+            check(w["pid"] == owner["pid"] and w["id"] not in previous, "Unexpected session dialog.")
+
+            def click(label):
+                here = session.front(title)
+                check(here["id"] == w["id"] and here["surface"] == w["surface"] and not pending.done(),
+                      "The original session dialog is no longer pending.")
+                wait_for("the rendered session dialog", lambda: session.menu(window_picture=w["surface"]).get("ready"), 5)
+                session.kit("move", round(here["content"]["x"] + 8), round(here["content"]["y"] + 8))
+                session.click(label, title)
+
+            try:
+                session.find(button, title, role="Button", enabled=True)
+                session.fill(field, title, query)
+                session.find(button, title, role="Button", enabled=not disabled)
+                if command != RENAME and not disabled:
+                    session.find(query.replace(" ", " · "), title, role="Label")
+                if retire:
+                    # The CLI is waiting for this window. Use desktop settings
+                    # and the second server to retire the record independently.
+                    set_records([])
+                    wait_for("the original control connection to close", lambda: not apps(remote), 10)
+                    click(button)
+                    session.find("This destination is no longer available.", title, role="Label")
+                if change:
+                    change()
+                click("Cancel" if disabled or retire else button)
+                session.gone(title)
+                if disabled or retire:
+                    refused(lambda: pending.result(timeout=12), "The choice was canceled.")
+                elif change:
+                    refused(lambda: pending.result(timeout=12), "The name or its target changed. Open Rename again.")
+                else:
+                    return pending.result(timeout=15)
+            finally:
+                if any(r["id"] == w["id"] and r["surface"] == w["surface"] for r in session.screen()):
+                    session.ipc("close", id=w["id"])
+
+    def connect():
+        info = action("connect", host=HOST)
+        check(info["host"] == HOST and info["endpoint"] == address, "Connected to another record.")
+
+        expected = sessions(remote).keys()
+
+        def attached():
+            inventory = invoke("inventory")
+            rows = {s["id"]: s["window_id"] for s in inventory["sessions"] if s["host"] == HOST}
+            if rows.keys() != expected or not all(rows.values()):
+                return
+            return inventory["hosts"]
+
+        hosts = wait_for("the remote sessions and tabs", attached, 10)
+        check({h["id"] for h in hosts if h["name"] == local["name"] and h["connected"]} == {"local", HOST},
+              "The host names must match while the IDs differ.")
+        selected("local", studio, studio_tab)
+
+    def hold():
+        guard_local()
+        check(remote("server.status")["instance_id"] == remote_id and sessions(rpc) == local_names and sessions(remote) == remote_names,
+              "An action changed the wrong session, name or server.")
+        check(shell(rpc, here) == here_shell and all(shell(remote, sid) == saved for sid, saved in jobs.items()),
+              "A private shell, working directory or command changed.")
+        if split_jobs:
+            [original] = read(remote, extra)["windows"]
+            ids = {b["block_id"] for layer in original["layers"] for b in layer["blocks"]}
+            check(ids == split_jobs.keys() and all(shell(remote, extra, block) == job for block, job in split_jobs.items()),
+                  "The remote split lost one of its programs.")
+
+    check(sessions(rpc) == {studio: "Studio"} and not sessions(remote), "This case needs one local Studio.")
+    # Establish the remote server’s actual default before making the desktop
+    # choices. A new session there must use that server’s shell and folder.
+    jobs, split_jobs = {}, {}
+    layout = dict(block=dict(flavor="com.superlogical.terminal.shell"))
+    for label in ("Studio", "Harbor"):
+        sid = remote("session.create", label=label, initial_windows=[dict(layout=layout)])["session_id"]
+        jobs[sid] = wait_for("the remote default shell", lambda: shell(remote, sid), 10)
+    twin, neighbor = jobs
+    check(jobs[twin][1:] == jobs[neighbor][1:] and jobs[twin][1] != folder, "Unexpected remote defaults.")
+    saved = install([record])
+    startup = folder / "Local shell settings"
+    startup.touch(mode=0o600, exist_ok=False)
+    command = f"exec /bin/bash --noprofile --rcfile '{startup}'"
+    try:
+        dialog(NEW, HOST, disabled=True)
+        check(not apps(remote) and len(jobs) == len(sessions(remote)), "A disconnected choice created a session.")
+        connect()
+        refused(lambda: intent("OpenRexSessionIntent", session="Studio"),
+                "More than one session matches. Choose a host and use the ID.")
+        selected("local", studio, studio_tab)
+        note("same names", hosts=2, sessions=2, ambiguous_refused=True)
+        check(run(FOLDER, value=str(folder)) == str(folder) and run(COMMAND, value=command) == command,
+              "The desktop refused the test choices.")
+        here = dialog(NEW, "local")["session_id"]
+        local_names = sessions(rpc)
+        check(here != studio and set(local_names) == {studio, here} and set(sessions(remote)) == set(jobs),
+              "The local choice changed the second server.")
+        here_tab = read(rpc, here)["active_window_id"]
+        selected("local", here, here_tab)
+        here_shell = wait_for("the local session shell", lambda: shell(rpc, here), 10)
+        check(here_shell[1:] == (folder, [b"/bin/bash", b"--noprofile", b"--rcfile", bytes(startup), b""]),
+              "The selected folder or quoted shell argument was lost.")
+        note("local defaults", folder=True, quoted_path=True)
+        away = dialog(NEW, HOST)["session_id"]
+        remote_names = sessions(remote)
+        check(away not in jobs and set(remote_names) == set(jobs) | {away} and sessions(rpc) == local_names,
+              "New Session on Host changed the wrong server.")
+        tabs = {sid: read(remote, sid)["active_window_id"] for sid in remote_names}
+        selected(HOST, away, tabs[away])
+        jobs[away] = wait_for("the chosen host’s shell", lambda: shell(remote, away), 10)
+        check(jobs[away][1:] == jobs[twin][1:] and len({v[0] for v in jobs.values()}) == 3,
+              "The remote session inherited desktop defaults or reused a process.")
+        hold()
+        note("remote defaults", host=HOST, independent_shells=3, server_folder=True, server_command=True)
+        remote_keys(away, tabs[away])
+
+        # Rename must not overwrite another client’s edit during the question.
+        def rename_elsewhere():
+            remote("session.set_label", session_id=away, label="Elsewhere")
+
+        dialog(RENAME, "Stale", change=rename_elsewhere)
+        remote_names[away] = "Elsewhere"
+        hold()
+        remote("session.set_window_label", session_id=away, window_id=tabs[away], label="Journal")
+        check(run("session.refresh") == {"session_id": away}, "Refresh targeted another session.")
+        session.find(lambda n: n.get("selected") and n.get("name") == "Journal", owner["title"], role="Tab")
+        selected(HOST, away, tabs[away])
+        dialog(RENAME, "Studio")
+        remote_names[away] = "Studio"
+        hold()
+        note("remote rename and refresh", stale_refused=True, external_tab_visible=True, duplicate_names=3)
+
+        [client] = apps(remote, session_id=away)
+        check(settings()["rex"] == dict(initial, hosts=saved) and not any(saved[0]["grants"].values()),
+              "The test host has unexpected grants.")
+        attempt = dict(client_id=client["client_id"], action=RENAME, timeout_ms=3000)
+        denied = subprocess.run(["/usr/bin/rex", "--server=unix://" + str(server), "--autostart=false",
+                                 "api", "call", "client.perform", json.dumps(attempt)], stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=8)
+        check(denied.returncode != 0 and "UI Remote Control is disabled" in denied.stdout + denied.stderr
+              and not any(w["title"] == "Rename Session" for w in session.screen()), "Remote rename was not refused.")
+        hold()
+        note("remote rename denied", grants=False)
+
+        refused(lambda: run("session.select", session_id=studio), "The requested session is not attached.")
+        refused(lambda: run("session.select", session_id=twin, window_id=studio_tab), "The requested tab is no longer in that session.")
+        check(run("session.select", session_id=twin) == dict(session_id=twin), "Go to Session picked another host.")
+        selected(HOST, twin, tabs[twin])
+        run("session.select", session_id=away, window_id=tabs[away])
+        selected(HOST, away, tabs[away])
+        note("host-scoped selection", foreign_session_refused=True, foreign_tab_refused=True, explicit_tab=True)
+        order = list(sessions(remote))
+        for direction, step in (("session.next", 1), ("session.previous", -1)):
+            active = away
+            for _ in order:
+                active = order[(order.index(active) + step) % len(order)]
+                check(run(direction) == dict(session_id=active), "Session navigation left the selected host’s order.")
+                selected(HOST, active, tabs[active])
+            hold()
+            note(direction, count=len(order), wrapped=True)
+
+        for host, sid, tab in (("local", studio, studio_tab), (HOST, twin, tabs[twin]), ("local", studio, studio_tab)):
+            check(dialog(SWITCH, host + " " + sid)["session_id"] == sid, "Switch chose a namesake.")
+            selected(host, sid, tab)
+        hold()
+        note("switch", duplicate_sessions=True, original_tabs=True)
+        check(action("disconnect", host=HOST) == {"disconnected": HOST}, "Disconnect targeted another host.")
+        wait_for("the remote app to detach", lambda: not apps(remote), 10)
+        refused(lambda: run("session.select", session_id=away), "The requested session is not attached.")
+        dialog(SWITCH, away, disabled=True)
+        selected("local", studio, studio_tab)
+        hold()
+        note("disconnected", select_refused=True, switch_disabled=True, new_disabled=True)
+        (single,) = read(remote, twin)["windows"]
+        pane_query = " ".join((HOST, twin, tabs[twin], single["focused_block_id"]))
+        for name, query in ((NEW, HOST), (SWITCH, HOST + " " + twin), (PANE, pane_query)):
+            install([record])
+            connect()
+            dialog(name, query, retire=True)
+            selected("local", studio, studio_tab)
+            hold()
+            note("stale picker", command=name, refused=True, jobs=len(jobs))
+
+        # The selected terminal's own directory differs from both defaults.
+        project = server.parent / "Private project"
+        project.mkdir(mode=0o700)
+        project_layout = dict(block=dict(flavor="com.superlogical.terminal.shell", options=dict(cwd=str(project))))
+        extra = remote("session.create", label="Roadmap", initial_windows=[dict(layout=project_layout)])["session_id"]
+        check(extra and extra not in remote_names and sessions(remote) == remote_names | {extra: "Roadmap"},
+              "Expected one extra session on the second private server.")
+        remote_names[extra] = "Roadmap"
+        [tab] = read(remote, extra)["windows"]
+        anchor = tab["focused_block_id"]
+        split_jobs[anchor] = wait_for("the new remote shell", lambda: shell(remote, extra), 8)
+        check(split_jobs[anchor][1] == project and project != folder and project != jobs[twin][1], "The source folder is ambiguous.")
+        install([record])
+        connect()
+        dialog(SWITCH, HOST + " " + extra)
+        selected(HOST, extra, tab["window_id"])
+        hold()
+        [pane] = run("pane.split.right")["block_ids"]
+        check(pane and pane != anchor, "Split reused the original terminal.")
+        split_jobs[pane] = wait_for("the second shell in the same tab", lambda: shell(remote, extra, pane), 8)
+        selected(HOST, extra, tab["window_id"])
+        [current] = read(remote, extra)["windows"]
+        check(current["focused_block_id"] == pane and split_jobs[pane][0] != split_jobs[anchor][0]
+              and split_jobs[pane][1:] == (project, jobs[twin][2]), "Split ignored the remote folder or used the desktop shell.")
+        hold()
+        dialog(SWITCH, "local " + studio)
+        selected("local", studio, studio_tab)
+        note("remote split", block=pane, source=anchor, inherited=True, server_command=True)
+    finally:
+        install([])
+        for key in (COMMAND, FOLDER):
+            check(run(key, value=before["values"][key]) == before["values"][key], f"Could not restore {key}.")
+    check(settings()["rex"] == initial and json.loads(profile.read_bytes())["choices"] == before,
+          "The private settings or permissions did not return.")
+    selected("local", studio, studio_tab)
+    hold()
+    note("restored", settings=True, studio=True, remote_jobs=len(jobs) + len(split_jobs))
+    print("Checked cross-host session choices, defaults, navigation and retired targets.", flush=True)

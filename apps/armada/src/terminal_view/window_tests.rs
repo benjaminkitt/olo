@@ -529,6 +529,134 @@ fn a_path_is_a_link_only_where_its_host_says_it_is_there() {
     window.close();
 }
 
+#[test]
+fn the_shared_frame_refreshes_armada_ink_without_rewriting_any_cell() {
+    use olo_rex_vt::Rgb;
+    let _lint = olo_kit::lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Terminal colors", 640., 400.), |cx| Place { term: cx.new_view(|_| TerminalView::new(None, None)) });
+    ask(&window, |t, cx| {
+        t.load_content(b"stable", cx);
+        cx.invalidate();
+    });
+    let sample = || {
+        ask(&window, |t, _| {
+            let key = t.canvas_paint_key(false);
+            let line = t.painted_line();
+            let drawn = t.drawn.borrow();
+            let frame = &drawn.frame;
+            let colors = &frame.header.as_ref().unwrap().0;
+            (line, key, frame.revision, frame.owner, colors.background, colors.foreground, colors.cursor)
+        })
+    };
+    let write = |bytes: &'static [u8]| {
+        ask(&window, move |t, cx| {
+            t.write_vt(bytes, cx);
+            cx.invalidate();
+        })
+    };
+    let old = sample();
+    assert_eq!(old.0, "stable");
+    write(b"\x1b]11;#721f53\x07");
+    let bg = sample();
+    assert_eq!(bg.4, Rgb::new(114, 31, 83));
+    write(b"\x1b]10;#197c72\x07");
+    let fg = sample();
+    assert_eq!((fg.4, fg.5), (bg.4, Rgb::new(25, 124, 114)));
+    write(b"\x1b]12;#ee7371\x07");
+    let cursor = sample();
+    assert_eq!((cursor.4, cursor.5, cursor.6), (fg.4, fg.5, Some(Rgb::new(238, 115, 113))));
+    ask(&window, |_, cx| cx.invalidate());
+    assert_eq!(sample(), cursor);
+    write(b"\x1b]110\x07\x1b]111\x07\x1b]112\x07");
+    let reset = sample();
+    assert_eq!((reset.4, reset.5, reset.6), (old.4, old.5, old.6));
+    for (before, after) in [(&old, &bg), (&bg, &fg), (&fg, &cursor), (&cursor, &reset)] {
+        assert_eq!(after.0, "stable");
+        assert_eq!(after.3, old.3);
+        assert_ne!(before.1, after.1);
+        assert!(before.2 < after.2);
+    }
+    window.close();
+}
+
+#[test]
+fn the_shared_frame_stages_armada_colors_and_grid_until_the_next_complete_update() {
+    use olo_rex_vt::{GhosttyTerminal, Rgb};
+    let _lint = olo_kit::lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Ordered frames", 640., 400.), |cx| Place { term: cx.new_view(|_| TerminalView::new(None, None)) });
+    let start = std::time::Instant::now();
+    let install = |at, run: &'static str, bytes: &'static [u8]| {
+        ask(&window, move |t, cx| {
+            t.redraw_time = Some(start + Duration::from_millis(at));
+            let mut term = GhosttyTerminal::new(40, 10).unwrap();
+            term.vt_write(bytes);
+            t.install_agent(term, Some(run), cx);
+        })
+    };
+    let sample = || {
+        ask(&window, |t, _| {
+            let line = t.painted_line();
+            let drawn = t.drawn.borrow();
+            let frame = &drawn.frame;
+            (line, frame.owner, frame.order.len(), frame.header.as_ref().map(|(c, _)| c.background))
+        })
+    };
+    let write = |at, bytes: &'static [u8]| {
+        ask(&window, move |t, cx| {
+            t.redraw_time = Some(start + Duration::from_millis(at));
+            t.write_vt(bytes, cx);
+            cx.invalidate();
+        })
+    };
+    install(0, "one", b"old");
+    let first = sample();
+    assert_eq!(first.0, "old");
+    assert_eq!(first.2, 10);
+    write(0, b"\x1b[?2026h\x1b[2J\x1b[H\x1b]11;#721f53\x07ready");
+    assert_eq!(sample(), first);
+    // A repeated size does nothing. A real Ghostty resize ends mode 2026.
+    let held = ask(&window, |t, cx| {
+        t.resize_copy(40, 10, cx);
+        cx.invalidate();
+        t.drawn.borrow().term.dec_mode(2026)
+    });
+    assert!(held);
+    assert_eq!(sample(), first);
+    let held = ask(&window, |t, cx| {
+        t.resize_copy(52, 12, cx);
+        t.drawn.borrow().term.dec_mode(2026)
+    });
+    assert!(!held);
+    let resized = ("ready".to_string(), first.1, 12, Some(Rgb::new(114, 31, 83)));
+    assert_eq!(sample(), resized);
+    write(100, b"\x1b[?2026h more");
+    write(850, b"\x1b[?20");
+    assert_eq!(sample(), resized);
+    write(900, b"26l\x1b[?2026h\x1b[2J\x1b[H\x1b]11;#197c72\x07part");
+    let complete = ("ready more".to_string(), first.1, 12, Some(Rgb::new(114, 31, 83)));
+    assert_eq!(sample(), complete);
+    write(1_899, b" two");
+    assert_eq!(sample(), complete);
+    write(1_900, b"");
+    assert_eq!(sample(), ("part two".to_string(), first.1, 12, Some(Rgb::new(25, 124, 114))));
+    write(1_901, b"\x1b[?2026l");
+    let old = sample();
+    install(2_000, "one", b"\x1b[?2026hnext");
+    assert_eq!(sample(), old);
+    write(2_010, b"\x1b[?2026l");
+    let same_run = sample();
+    assert_eq!(same_run.0, "next");
+    assert_ne!(same_run.1, first.1);
+    install(3_000, "two", b"\x1b[?2026hfresh");
+    let other = sample();
+    assert_eq!(other.0, "");
+    assert_eq!(other.3, None);
+    assert_ne!(other.1, same_run.1);
+    write(3_010, b"\x1b[?2026l");
+    assert_eq!(sample().0, "fresh");
+    window.close();
+}
+
 /// The picture shown until the terminal is attached is in the scheme the person chose, whatever
 /// the host's palette: letters, grounds and underlines. An older host doesn't say which
 /// colours the program set itself. Letters it gives an index and a ground keep the colour it

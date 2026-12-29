@@ -68,7 +68,8 @@
     "helper_setting": true,
     "carries": {
      "helper": true,
-     "pool": true
+     "pool": true,
+     "backup": true
     },
     "bridge": true,
     "granted": [
@@ -111,6 +112,36 @@
       "speaks": true,
       "accounts": 3,
       "off": false
+     }
+    },
+    "backup": {
+     "Ok": {
+      "installed": true,
+      "running": true,
+      "current": true,
+      "speaks": true,
+      "status": {
+       "version": 1,
+       "pid": 4120,
+       "host": "",
+       "home": "",
+       "enabled": true,
+       "target": {
+        "kind": "google-drive",
+        "account": "you@example.com",
+        "folder": "demo-folder-id"
+       },
+       "doing": {
+        "doing": "idle"
+       },
+       "last_ok": 1789998920,
+       "last_error": null,
+       "last_stopped": false,
+       "damaged": false,
+       "progress_pct": null,
+       "snapshots": 14,
+       "key_in_passwords": false
+      }
      }
     },
     "version": "0.19.2",
@@ -241,7 +272,8 @@
     "helper_setting": true,
     "carries": {
      "helper": true,
-     "pool": true
+     "pool": true,
+     "backup": true
     },
     "bridge": true,
     "granted": [
@@ -284,6 +316,36 @@
       "speaks": true,
       "accounts": 3,
       "off": false
+     }
+    },
+    "backup": {
+     "Ok": {
+      "installed": true,
+      "running": true,
+      "current": true,
+      "speaks": true,
+      "status": {
+       "version": 1,
+       "pid": 4120,
+       "host": "",
+       "home": "",
+       "enabled": true,
+       "target": {
+        "kind": "google-drive",
+        "account": "you@example.com",
+        "folder": "demo-folder-id"
+       },
+       "doing": {
+        "doing": "idle"
+       },
+       "last_ok": 1789998920,
+       "last_error": null,
+       "last_stopped": false,
+       "damaged": false,
+       "progress_pct": null,
+       "snapshots": 14,
+       "key_in_passwords": false
+      }
      }
     },
     "version": "0.19.2",
@@ -411,7 +473,8 @@
     "helper_setting": true,
     "carries": {
      "helper": true,
-     "pool": true
+     "pool": true,
+     "backup": true
     },
     "bridge": true,
     "granted": [
@@ -458,6 +521,36 @@
       "speaks": true,
       "accounts": 3,
       "off": false
+     }
+    },
+    "backup": {
+     "Ok": {
+      "installed": true,
+      "running": true,
+      "current": true,
+      "speaks": true,
+      "status": {
+       "version": 1,
+       "pid": 4120,
+       "host": "",
+       "home": "",
+       "enabled": true,
+       "target": {
+        "kind": "google-drive",
+        "account": "you@example.com",
+        "folder": "demo-folder-id"
+       },
+       "doing": {
+        "doing": "idle"
+       },
+       "last_ok": 1789998920,
+       "last_error": null,
+       "last_stopped": false,
+       "damaged": false,
+       "progress_pct": null,
+       "snapshots": 14,
+       "key_in_passwords": false
+      }
      }
     },
     "version": "0.19.2",
@@ -596,7 +689,8 @@
     "helper_setting": true,
     "carries": {
      "helper": true,
-     "pool": true
+     "pool": true,
+     "backup": true
     },
     "bridge": true,
     "granted": [
@@ -639,6 +733,36 @@
       "speaks": true,
       "accounts": 3,
       "off": false
+     }
+    },
+    "backup": {
+     "Ok": {
+      "installed": true,
+      "running": true,
+      "current": true,
+      "speaks": true,
+      "status": {
+       "version": 1,
+       "pid": 4120,
+       "host": "",
+       "home": "",
+       "enabled": true,
+       "target": {
+        "kind": "google-drive",
+        "account": "you@example.com",
+        "folder": "demo-folder-id"
+       },
+       "doing": {
+        "doing": "idle"
+       },
+       "last_ok": 1789998920,
+       "last_error": null,
+       "last_stopped": false,
+       "damaged": false,
+       "progress_pct": null,
+       "snapshots": 14,
+       "key_in_passwords": false
+      }
      }
     },
     "version": "0.19.2",
@@ -748,7 +872,8 @@
     "helper_setting": true,
     "carries": {
      "helper": true,
-     "pool": true
+     "pool": true,
+     "backup": true
     },
     "bridge": true,
     "granted": [
@@ -791,6 +916,36 @@
       "speaks": true,
       "accounts": 3,
       "off": false
+     }
+    },
+    "backup": {
+     "Ok": {
+      "installed": true,
+      "running": true,
+      "current": true,
+      "speaks": true,
+      "status": {
+       "version": 1,
+       "pid": 4120,
+       "host": "",
+       "home": "",
+       "enabled": true,
+       "target": {
+        "kind": "google-drive",
+        "account": "you@example.com",
+        "folder": "demo-folder-id"
+       },
+       "doing": {
+        "doing": "idle"
+       },
+       "last_ok": 1789998920,
+       "last_error": null,
+       "last_stopped": false,
+       "damaged": false,
+       "progress_pct": null,
+       "snapshots": 14,
+       "key_in_passwords": false
+      }
      }
     },
     "version": "0.19.2",
@@ -928,7 +1083,8 @@
     "helper_setting": true,
     "carries": {
      "helper": true,
-     "pool": true
+     "pool": true,
+     "backup": true
     },
     "bridge": true,
     "granted": [
@@ -971,6 +1127,36 @@
       "speaks": true,
       "accounts": 3,
       "off": false
+     }
+    },
+    "backup": {
+     "Ok": {
+      "installed": true,
+      "running": true,
+      "current": true,
+      "speaks": true,
+      "status": {
+       "version": 1,
+       "pid": 4120,
+       "host": "",
+       "home": "",
+       "enabled": true,
+       "target": {
+        "kind": "google-drive",
+        "account": "you@example.com",
+        "folder": "demo-folder-id"
+       },
+       "doing": {
+        "doing": "idle"
+       },
+       "last_ok": 1789998920,
+       "last_error": null,
+       "last_stopped": false,
+       "damaged": false,
+       "progress_pct": null,
+       "snapshots": 14,
+       "key_in_passwords": false
+      }
      }
     },
     "version": "0.19.2",
@@ -1106,7 +1292,8 @@
     "helper_setting": true,
     "carries": {
      "helper": true,
-     "pool": true
+     "pool": true,
+     "backup": true
     },
     "bridge": true,
     "granted": [
@@ -1149,6 +1336,36 @@
       "speaks": true,
       "accounts": 3,
       "off": false
+     }
+    },
+    "backup": {
+     "Ok": {
+      "installed": true,
+      "running": true,
+      "current": true,
+      "speaks": true,
+      "status": {
+       "version": 1,
+       "pid": 4120,
+       "host": "",
+       "home": "",
+       "enabled": true,
+       "target": {
+        "kind": "google-drive",
+        "account": "you@example.com",
+        "folder": "demo-folder-id"
+       },
+       "doing": {
+        "doing": "idle"
+       },
+       "last_ok": 1789998920,
+       "last_error": null,
+       "last_stopped": false,
+       "damaged": false,
+       "progress_pct": null,
+       "snapshots": 14,
+       "key_in_passwords": false
+      }
      }
     },
     "version": "0.19.2",
@@ -1288,7 +1505,8 @@
     "helper_setting": true,
     "carries": {
      "helper": true,
-     "pool": true
+     "pool": true,
+     "backup": true
     },
     "bridge": true,
     "granted": [
@@ -1331,6 +1549,36 @@
       "speaks": true,
       "accounts": 3,
       "off": false
+     }
+    },
+    "backup": {
+     "Ok": {
+      "installed": true,
+      "running": true,
+      "current": true,
+      "speaks": true,
+      "status": {
+       "version": 1,
+       "pid": 4120,
+       "host": "",
+       "home": "",
+       "enabled": true,
+       "target": {
+        "kind": "google-drive",
+        "account": "you@example.com",
+        "folder": "demo-folder-id"
+       },
+       "doing": {
+        "doing": "idle"
+       },
+       "last_ok": 1789998920,
+       "last_error": null,
+       "last_stopped": false,
+       "damaged": false,
+       "progress_pct": null,
+       "snapshots": 14,
+       "key_in_passwords": false
+      }
      }
     },
     "version": "0.19.2",
@@ -1466,7 +1714,8 @@
     "helper_setting": true,
     "carries": {
      "helper": true,
-     "pool": true
+     "pool": true,
+     "backup": true
     },
     "bridge": true,
     "granted": [
@@ -1509,6 +1758,36 @@
       "speaks": true,
       "accounts": 3,
       "off": false
+     }
+    },
+    "backup": {
+     "Ok": {
+      "installed": true,
+      "running": true,
+      "current": true,
+      "speaks": true,
+      "status": {
+       "version": 1,
+       "pid": 4120,
+       "host": "",
+       "home": "",
+       "enabled": true,
+       "target": {
+        "kind": "google-drive",
+        "account": "you@example.com",
+        "folder": "demo-folder-id"
+       },
+       "doing": {
+        "doing": "idle"
+       },
+       "last_ok": 1789998920,
+       "last_error": null,
+       "last_stopped": false,
+       "damaged": false,
+       "progress_pct": null,
+       "snapshots": 14,
+       "key_in_passwords": false
+      }
      }
     },
     "version": "0.19.2",
@@ -1644,7 +1923,8 @@
     "helper_setting": true,
     "carries": {
      "helper": true,
-     "pool": true
+     "pool": true,
+     "backup": true
     },
     "bridge": true,
     "granted": [
@@ -1687,6 +1967,36 @@
       "speaks": true,
       "accounts": 3,
       "off": false
+     }
+    },
+    "backup": {
+     "Ok": {
+      "installed": true,
+      "running": true,
+      "current": true,
+      "speaks": true,
+      "status": {
+       "version": 1,
+       "pid": 4120,
+       "host": "",
+       "home": "",
+       "enabled": true,
+       "target": {
+        "kind": "google-drive",
+        "account": "you@example.com",
+        "folder": "demo-folder-id"
+       },
+       "doing": {
+        "doing": "idle"
+       },
+       "last_ok": 1789998920,
+       "last_error": null,
+       "last_stopped": false,
+       "damaged": false,
+       "progress_pct": null,
+       "snapshots": 14,
+       "key_in_passwords": false
+      }
      }
     },
     "version": "0.19.2",
@@ -1817,7 +2127,8 @@
     "helper_setting": true,
     "carries": {
      "helper": true,
-     "pool": true
+     "pool": true,
+     "backup": true
     },
     "bridge": true,
     "granted": [
@@ -1860,6 +2171,36 @@
       "speaks": true,
       "accounts": 3,
       "off": false
+     }
+    },
+    "backup": {
+     "Ok": {
+      "installed": true,
+      "running": true,
+      "current": true,
+      "speaks": true,
+      "status": {
+       "version": 1,
+       "pid": 4120,
+       "host": "",
+       "home": "",
+       "enabled": true,
+       "target": {
+        "kind": "google-drive",
+        "account": "you@example.com",
+        "folder": "demo-folder-id"
+       },
+       "doing": {
+        "doing": "idle"
+       },
+       "last_ok": 1789998920,
+       "last_error": null,
+       "last_stopped": false,
+       "damaged": false,
+       "progress_pct": null,
+       "snapshots": 14,
+       "key_in_passwords": false
+      }
      }
     },
     "version": "0.19.2",
@@ -1987,7 +2328,8 @@
     "helper_setting": true,
     "carries": {
      "helper": true,
-     "pool": true
+     "pool": true,
+     "backup": true
     },
     "bridge": true,
     "granted": [
@@ -2030,6 +2372,36 @@
       "speaks": true,
       "accounts": 3,
       "off": false
+     }
+    },
+    "backup": {
+     "Ok": {
+      "installed": true,
+      "running": true,
+      "current": true,
+      "speaks": true,
+      "status": {
+       "version": 1,
+       "pid": 4120,
+       "host": "",
+       "home": "",
+       "enabled": true,
+       "target": {
+        "kind": "google-drive",
+        "account": "you@example.com",
+        "folder": "demo-folder-id"
+       },
+       "doing": {
+        "doing": "idle"
+       },
+       "last_ok": 1789998920,
+       "last_error": null,
+       "last_stopped": false,
+       "damaged": false,
+       "progress_pct": null,
+       "snapshots": 14,
+       "key_in_passwords": false
+      }
      }
     },
     "version": "0.19.2",
@@ -2160,7 +2532,8 @@
     "helper_setting": true,
     "carries": {
      "helper": true,
-     "pool": true
+     "pool": true,
+     "backup": true
     },
     "bridge": true,
     "granted": [
@@ -2203,6 +2576,36 @@
       "speaks": true,
       "accounts": 3,
       "off": false
+     }
+    },
+    "backup": {
+     "Ok": {
+      "installed": true,
+      "running": true,
+      "current": true,
+      "speaks": true,
+      "status": {
+       "version": 1,
+       "pid": 4120,
+       "host": "",
+       "home": "",
+       "enabled": true,
+       "target": {
+        "kind": "google-drive",
+        "account": "you@example.com",
+        "folder": "demo-folder-id"
+       },
+       "doing": {
+        "doing": "idle"
+       },
+       "last_ok": 1789998920,
+       "last_error": null,
+       "last_stopped": false,
+       "damaged": false,
+       "progress_pct": null,
+       "snapshots": 14,
+       "key_in_passwords": false
+      }
      }
     },
     "version": "0.19.2",
@@ -2337,7 +2740,8 @@
     "helper_setting": true,
     "carries": {
      "helper": true,
-     "pool": true
+     "pool": true,
+     "backup": true
     },
     "bridge": true,
     "granted": [
@@ -2380,6 +2784,36 @@
       "speaks": true,
       "accounts": 3,
       "off": false
+     }
+    },
+    "backup": {
+     "Ok": {
+      "installed": true,
+      "running": true,
+      "current": true,
+      "speaks": true,
+      "status": {
+       "version": 1,
+       "pid": 4120,
+       "host": "",
+       "home": "",
+       "enabled": true,
+       "target": {
+        "kind": "google-drive",
+        "account": "you@example.com",
+        "folder": "demo-folder-id"
+       },
+       "doing": {
+        "doing": "idle"
+       },
+       "last_ok": 1789998920,
+       "last_error": null,
+       "last_stopped": false,
+       "damaged": false,
+       "progress_pct": null,
+       "snapshots": 14,
+       "key_in_passwords": false
+      }
      }
     },
     "version": "0.19.2",

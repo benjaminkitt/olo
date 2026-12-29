@@ -20,8 +20,12 @@ struct Server {
 
 impl Server {
     fn start(dir: &Path) -> Self {
+        Self::with_binary(dir, Path::new("/usr/bin/rex"))
+    }
+
+    fn with_binary(dir: &Path, binary: &Path) -> Self {
         let addr = format!("unix://{}", dir.join("backend.sock").display());
-        let child = Command::new("/usr/bin/rex")
+        let child = Command::new(binary)
             .args(["-S", &addr, "server", "run", "--listen", &addr, "--restore=false", "--state-dir"])
             .arg(dir.join("state"))
             .current_dir(dir)
@@ -89,10 +93,12 @@ struct Steer {
     /// What a terminal's stream brings at most, in bytes a second (none:
     /// as fast as it comes): a narrow link.
     throttle: std::sync::atomic::AtomicU64,
+    hold_resize_answer: std::sync::atomic::AtomicBool,
     /// The backgrounds Rex was asked to use, in wire order.
     themes: std::sync::Mutex<Vec<String>>,
-    /// Let other replies pass while the next theme or ownership reply
-    /// waits for the test to release it.
+    transfers: AtomicUsize,
+    /// Let later replies pass while the test holds one response.
+    hold_transfer_answer: std::sync::atomic::AtomicBool,
     hold_theme_answer: std::sync::atomic::AtomicBool,
     hold_own_answer: std::sync::atomic::AtomicBool,
     answers_held: AtomicUsize,
@@ -255,10 +261,15 @@ impl Link {
                                 let request = serde_json::from_slice::<Value>(&payload).ok();
                                 if let Some(message) = request {
                                     let delay = match message["method"].as_str() {
+                                        Some("com.superlogical.terminal.resize") => steer.hold_resize_answer.swap(false, Ordering::SeqCst),
                                         Some("com.superlogical.terminal.set_theme") => {
                                             steer.themes.lock().unwrap().push(message["payload"]["args"]["background"].as_str().unwrap().to_owned());
                                             steer.changed.notify_one();
                                             steer.hold_theme_answer.swap(false, Ordering::SeqCst)
+                                        }
+                                        Some("session.transfer_window") => {
+                                            steer.transfers.fetch_add(1, Ordering::SeqCst);
+                                            steer.hold_transfer_answer.swap(false, Ordering::SeqCst)
                                         }
                                         Some("session.own_block") => {
                                             steer.owns.fetch_add(1, Ordering::SeqCst);
@@ -938,6 +949,61 @@ async fn sizes_in_a_row(hub: &Arc<RexHub>, link: &Link, server: &Server) {
     eprintln!("A drag of 24 steps, its first held on its way, sent 100 then 123 alone, and the terminal is 123×30.");
 }
 
+/// A drag can outlive the data stream or the connection that sent its
+/// first size. Hold the answer after the server has set that size.
+async fn interrupted_resize(hub: &Arc<RexHub>, link: &Link, server: &Server) {
+    let original = until("the first connection", || control(hub)).await;
+    let key = session(hub, &original).await;
+    let observer = observer(server, &key.session_id).await;
+    let process = || async { observer.terminal_process(&key.session_id, &key.block_id).await.unwrap().payload.child.unwrap().pid };
+    let running = process().await;
+    let steer = &link.steer;
+    for (first, last, data_only) in [(96_u16, 105_u16, true), (110, 119, false)] {
+        steer.resizes.lock().unwrap().clear();
+        steer.hold_resize_answer.store(true, Ordering::SeqCst);
+        hub.resize_block(&key, first, 30, 8, 16);
+        until("the first resize reply", || (steer.answers_held.load(Ordering::SeqCst) == 1).then_some(())).await;
+        assert_eq!(host_size(&observer, &key).await.0, u64::from(first));
+        for cols in first + 1..=last {
+            hub.resize_block(&key, cols, 30, 8, 16);
+        }
+        let opened = steer.terminals_opened.load(Ordering::SeqCst);
+        let current = if data_only {
+            assert!(link.cut_streams() > 0);
+            until("the data connection to close", || (steer.terminals_cut.load(Ordering::SeqCst) > 0).then_some(())).await;
+            original.clone()
+        } else {
+            original.close();
+            until("a new control connection", || control(hub).filter(|c| !c.same_connection(&original))).await
+        };
+        until("the replacement terminal", || {
+            (steer.terminals_opened.load(Ordering::SeqCst) > opened).then_some(())?;
+            hub.writer_for_key(&key, Some(&current))
+        })
+        .await;
+        // The window presents the same final size on its next paint.
+        hub.resize_block(&key, last, 30, 8, 16);
+        if data_only {
+            assert!(control(hub).is_some_and(|ctrl| ctrl.same_connection(&original)));
+            steer.answer_release.notify_one();
+            until("the delayed response", || (steer.answers_held.load(Ordering::SeqCst) == 0).then_some(())).await;
+        }
+        let actual = host_comes_to(&observer, &key, u64::from(last), 30).await;
+        let settled = until("the final grid in the app", || {
+            let state = hub.state.lock().unwrap();
+            let block = state.blocks.get(&key)?.lock().unwrap();
+            (!block.size.asker && block.terminal.size() == (last, 30)).then_some(block.size.host)
+        })
+        .await;
+        assert_eq!(settled, Some((last, 30, 8, 16)));
+        assert_eq!((actual.0, actual.1), (u64::from(last), 30));
+        assert_eq!(process().await, running);
+        let asks = steer.resizes.lock().unwrap();
+        assert_eq!(asks.as_slice(), [(u64::from(first), 30, false), (u64::from(last), 30, false)]);
+        eprintln!("The original program and app reached {last} × 30 after {} loss.", if data_only { "data" } else { "control" });
+    }
+}
+
 /// A pane whose size another client holds (another desktop's view, an
 /// older agents service) is taken when its tab is in front of a window
 /// the person brings forward or that changes size while forward (moved
@@ -1345,9 +1411,31 @@ impl Drop for Children {
     }
 }
 
+mod trace;
+
+#[ignore = "private: bind a pinned test server and run inside the disposable trace namespace"]
+#[test]
+fn private_terminal_trace_direct() {
+    fixture("private_terminal_trace_direct")
+}
+
+#[ignore = "private: bind a pinned server and test helper inside the disposable trace namespace"]
+#[test]
+fn private_terminal_trace_helper() {
+    fixture("private_terminal_trace_helper")
+}
+
+#[ignore = "private: requires a disposable terminal and a pinned server"]
+#[test]
+fn a_transfer_with_a_lost_reply_keeps_the_running_program() {
+    fixture("a_transfer_with_a_lost_reply_keeps_the_running_program")
+}
+
 fn fixture(case: &str) {
-    if !Path::new("/usr/bin/rex").is_file() {
-        eprintln!("not tried: /usr/bin/rex is missing");
+    let trace = case.starts_with("private_") || case == "a_transfer_with_a_lost_reply_keeps_the_running_program";
+    let binary = if trace { Path::new("/fixture/rex") } else { Path::new("/usr/bin/rex") };
+    if !binary.is_file() || (trace && std::env::current_exe().unwrap() != Path::new("/fixture/tests")) {
+        eprintln!("not tried: the selected server or private test executable is missing");
         return;
     }
     if std::env::var("OLO_REX_RECONNECT_CASE").as_deref() != Ok(case) {
@@ -1406,7 +1494,7 @@ fn fixture(case: &str) {
     assert_eq!(std::env::var_os("REX_SERVER_SOCKET"), Some(dir.join("rex.sock").into_os_string()));
     assert_eq!(std::env::var_os("XDG_RUNTIME_DIR").as_deref(), Some(dir.as_os_str()));
     let _children = Children::adopt();
-    let mut server = Server::start(&dir);
+    let mut server = Server::with_binary(&dir, binary);
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let link = rt.block_on(Link::start(&dir));
     let clips = Arc::new(AtomicUsize::new(0));
@@ -1423,6 +1511,8 @@ fn fixture(case: &str) {
     rt.block_on(async {
         timeout(HANG_GUARD, async {
             match case {
+                "private_terminal_trace_direct" | "private_terminal_trace_helper" => trace::run(&hub, &link, &server, case.ends_with("_helper")).await,
+                "a_transfer_with_a_lost_reply_keeps_the_running_program" => trace::lost_transfer(&hub, &link, &server).await,
                 "forward_restoration" => forwards(&hub, &link, &mut server).await,
                 "event_recovery" => events(&hub, &link, &mut server, &clips).await,
                 "input_during_disconnect" => input(&hub, &link, &mut server).await,
@@ -1431,6 +1521,7 @@ fn fixture(case: &str) {
                 "programs_are_told_the_panes_colours" => colours_told(&hub, &link).await,
                 "a_stream_lost_while_connected" => stream_lost(&hub, &link, &server).await,
                 "a_network_change_asks_at_once" => network_change(&hub, &server).await,
+                "private_resize_across_data_and_control_loss" => interrupted_resize(&hub, &link, &server).await,
                 "sizes_in_a_row_end_at_the_last" => sizes_in_a_row(&hub, &link, &server).await,
                 "the_tab_in_front_is_taken" => tab_in_front_taken(&hub, &server).await,
                 "a_panes_owner_is_known_from_its_session" => owner_from_the_session(&hub, &link, &server).await,
@@ -1491,6 +1582,12 @@ fn a_stream_lost_while_connected() {
 #[test]
 fn a_network_change_asks_at_once() {
     fixture("a_network_change_asks_at_once")
+}
+
+#[ignore = "private: bind a pinned server inside the disposable terminal namespace"]
+#[test]
+fn private_resize_across_data_and_control_loss() {
+    fixture("private_resize_across_data_and_control_loss")
 }
 
 #[ignore = "live: rex, a real server over sockets"]

@@ -144,7 +144,14 @@ impl Found {
                     self.srv.insert(owner, (host, port));
                 }
                 Data::Txt(pairs) => {
-                    self.txt.insert(owner, pairs.into_iter().collect());
+                    // DNS-SD keys ignore case. The first value in this
+                    // record wins, even when it's empty (RFC 6763 §6.4).
+                    let mut txt = BTreeMap::new();
+                    for (mut key, value) in pairs {
+                        key.make_ascii_lowercase();
+                        txt.entry(key).or_insert(value);
+                    }
+                    self.txt.insert(owner, txt);
                 }
                 Data::Addr(addr) => {
                     self.addrs.entry(owner).or_default().insert(addr);
@@ -228,7 +235,7 @@ mod tests {
             let all_at_once = [
                 rec("_airplay._tcp.local", Data::Ptr("Front Room._airplay._tcp.local".into())),
                 rec("Front Room._airplay._tcp.local", Data::Srv { host: "Front-Room.local".into(), port: 7000 }),
-                rec("Front Room._airplay._tcp.local", Data::Txt(vec![("model".into(), "AppleTV14,1".into()), ("features".into(), "0x4A7FDFD5,0x3C177FDE".into())])),
+                rec("Front Room._airplay._tcp.local", Data::Txt(vec![("MoDeL".into(), "AppleTV14,1".into()), ("model".into(), "ignored".into()), ("FEATURES".into(), "0x4A7FDFD5,0x3C177FDE".into())])),
                 rec("front-room.local", Data::Addr("fe80::1".parse().unwrap())),
                 rec("front-room.local", Data::Addr("10.0.0.7".parse().unwrap())),
                 rec("_airplay._tcp.local", Data::Ptr("Slow One._airplay._tcp.local".into())),
@@ -252,6 +259,7 @@ mod tests {
         assert_eq!((front.name.as_str(), front.host.as_str(), front.port), ("Front Room", "Front-Room.local", 7000));
         assert_eq!(front.addrs, ["10.0.0.7".parse::<IpAddr>().unwrap(), "fe80::1".parse().unwrap()]);
         assert_eq!(front.txt["model"], "AppleTV14,1");
+        assert_eq!(front.txt["features"], "0x4A7FDFD5,0x3C177FDE");
         let slow = &found[1];
         assert_eq!((slow.name.as_str(), slow.port, slow.txt["model"].as_str()), ("Slow One", 7100, "Mac16,8"));
         assert_eq!(slow.addrs, ["10.0.0.9".parse::<IpAddr>().unwrap()]);

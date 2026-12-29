@@ -63,6 +63,29 @@ fn packed_apps_match_the_editable_sources() -> Result<()> {
 }
 
 #[test]
+fn the_editable_rex_workspace_keeps_one_terminal_in_every_opening_layout() -> Result<()> {
+    struct Desktop;
+    impl otalk_runtime::Host for Desktop {}
+    let package = Package::open(Path::new("../../data/otalk/apps/rex"))?;
+    let program = verify(&package, &[], &Options::default())?;
+    for mode in ["restore", "sessions", "activity", "focus"] {
+        let settings = std::collections::BTreeMap::from([("openingLayout".to_owned(), mode.into())]);
+        let mut runtime = otalk_runtime::Runtime::configured_with_settings(program.clone(), Box::new(Desktop), 0, 0, "UTC", Arc::default(), Some(settings))?;
+        runtime.open()?;
+        runtime.advance(0)?;
+        for (width, height) in [(1080., 700.), (360., 220.), (720., 560.)] {
+            let view = runtime.render(width, height)?;
+            let surfaces = view.walk().filter(|node| node.kind == "TerminalLayout").collect::<Vec<_>>();
+            assert_eq!(surfaces.len(), 1);
+            assert_eq!(surfaces[0].key, "workspace");
+            assert_eq!(surfaces[0].text(), mode);
+            assert_eq!(view.walk().filter(|node| node.kind == "PaneGrid").count(), 1);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn standalone_demos_run_without_dependencies_or_requests() -> Result<()> {
     assert_eq!(embedded()?.iter().map(|p| p.manifest.id.as_str()).collect::<Vec<_>>(), ["hours", "billing", "notebook"]);
     for &id in DEMOS {
@@ -77,6 +100,61 @@ fn standalone_demos_run_without_dependencies_or_requests() -> Result<()> {
         let view = runtime.render(720., 560.)?;
         assert!(view.walk().count() > 1 || view.nodes.first().is_some_and(|n| matches!(n.kind.as_str(), "FolderView" | "ActivityBrowser")), "{id}");
     }
+    Ok(())
+}
+
+#[test]
+fn rex_editor_uses_legible_numbers_and_swaps_both_indexed_colors() -> Result<()> {
+    use otalk_runtime::{Node, Runtime};
+    use serde_json::{Value, json};
+
+    fn node(app: &mut Runtime, id: &str) -> Result<Node> {
+        app.render(760., 540.)?.walk().find(|n| n.key == id).cloned().with_context(|| format!("Missing {id}"))
+    }
+    fn send(app: &mut Runtime, id: &str, action: &str, args: &[Value]) -> Result<()> {
+        let callback = node(app, id)?.callbacks[action];
+        app.invoke(callback, args)?;
+        Ok(())
+    }
+
+    let mut app = Runtime::new(Arc::new(demo("rex")?.effective(&[])?.compile(&[])?))?;
+    app.open()?;
+    send(&mut app, "workspace", "change", &[json!("theme-editor:dark")])?;
+    let mut colors = vec!["#212121"; 262];
+    // The first six colors are terminal roles. The next 256 have numbered swatches.
+    colors[6 + 16] = "#ffff00";
+    colors[6 + 17] = "#0000ff";
+    let reply = json!({"draft": {"colors": colors}});
+    send(&mut app, "load-theme", "change", &[reply.to_string().into()])?;
+    let pages = node(&mut app, "colors-page")?;
+    let index = pages.props["options"].as_array().unwrap().iter().position(|s| s == "Swatches").unwrap();
+    send(&mut app, "colors-page", "change", &[json!(index)])?;
+    assert_eq!(node(&mut app, "swatch-set")?.props["value"], "Background #212121");
+    send(&mut app, "swatch-page", "change", &[json!(3)])?;
+    assert_eq!(node(&mut app, "swatch-set")?.props["value"], "Index 16 #ffff00");
+    let source = node(&mut app, "swatch-16")?;
+    let yellow = node(&mut app, "swatch-face-16")?;
+    let blue = node(&mut app, "swatch-face-17")?;
+    assert_eq!(source.props["value"], yellow.props["fill"]);
+    assert!(source.props.contains_key("hover"));
+    assert_eq!(yellow.props["hidden"], true);
+    assert!(yellow.callbacks.is_empty());
+    assert_eq!(yellow.props["fill"], "#ffff00");
+    assert_eq!(yellow.props["color"], "#000000");
+    assert_eq!(blue.props["fill"], "#0000ff");
+    assert_eq!(blue.props["color"], "#ffffff");
+    send(&mut app, "swatch-17", "drop", &[source.props["drag"].clone()])?;
+    assert_eq!(node(&mut app, "swatch-face-17")?.props["fill"], "#ffff00");
+    assert_eq!(node(&mut app, "swatch-face-16")?.props["color"], "#ffffff");
+    assert_eq!(node(&mut app, "swatch-set")?.props["value"], "Index 17 #ffff00");
+    assert_eq!(app.state()["colorDraft"]["kept"], json!([16, 17]));
+    send(&mut app, "close-colors", "press", &[])?;
+    send(&mut app, "discard-colors", "press", &[])?;
+    let state = app.state();
+    for draft in ["colorDraft", "savedColors"] {
+        assert_eq!(state[draft]["colors"], json!([]));
+    }
+    assert_eq!(state["themeChanges"], json!([]));
     Ok(())
 }
 

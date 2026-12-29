@@ -1,0 +1,174 @@
+"""Check configured keys on the private cross-host receiver."""
+
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import re
+import time
+
+# The home server chooses the binding. Only the session server can
+# handle the final key. Give the same chords different meanings there.
+HOME = '''rex.bind("alt+cmd+s", "client.find.open")
+rex.bind("alt+cmd+s", "client.list.next")
+rex.mode("quiet", {exclusive=false})
+rex.unbind("quiet/x")
+rex.bind("quiet/j", "client.mode.exit")
+rex.bind("ctrl+b>x", function() return true end)
+rex.bind("ctrl+b>v", function() return false end)
+'''
+
+# A V reaches the terminal unless exactly one correctly addressed X
+# preceded it. X itself always falls through to the terminal.
+AWAY = '''local seen = 0
+local function forward(context, event)
+    local valid = context.session_id == "SESSION" and context.block_id == "BLOCK"
+        and event.action == "press" and event.mods == "" and event.consumed_mods == ""
+        and event.composing == false and #event.prefix == 1 and event.prefix[1] == "ctrl+b"
+        and event.key == "key_" .. event.text
+        and event.unshifted_codepoint == string.byte(event.text)
+    if event.key == "key_x" then
+        if valid then seen = seen + 1 end
+        return false
+    end
+    local handled = valid and event.key == "key_v" and seen == 1
+    seen = 0
+    return handled
+end
+rex.bind("ctrl+b>x", forward)
+rex.bind("ctrl+b>v", forward)
+'''
+
+
+def exercise(session, owner, host, sid, tab, previous, block, *, invoke, remote, run, guard, key, selected,
+             original, check, wait_for, note):
+    title = owner["title"]
+    hints = "client.setting.terminal.keyboard.sequence_hints"
+    home = Path("/work/config/rex/init.lua")
+    away = Path("/work/remote/XDG_CONFIG_HOME/rex/init.lua")
+    check(session.args.client_case == ["cross-host"] and Path.cwd() == Path("/work") and os.getuid() != 0
+          and session.profile.resolve(strict=True) == Path("/work/desk/profile")
+          and session.desktop().get("OLO_TEST_DESKTOP_ID")
+          and os.environ["REX_SERVER_SOCKET"] == "unix:///work/rex.sock"
+          and Path("/work/remote/server.sock").is_socket() and tab != previous
+          and re.fullmatch(r"session:[A-Za-z0-9-]+", sid) and re.fullmatch(r"block:[A-Za-z0-9-]+", block),
+          "Use the two disposable Studio servers and their raw receiver.")
+    guard()
+
+    def bindings(path):
+        return invoke("keymap") if path == home else remote("client.keymap", server_actions="all")
+
+    initial = {p: bindings(p)["config"] for p in (home, away)}
+    check(initial[home]["instance_id"] and initial[away]["instance_id"] and initial[home]["instance_id"] != initial[away]["instance_id"]
+          and initial[home]["path"] == str(home) and initial[away]["path"] == str(away), "Expected separate keymap servers.")
+
+    def reload(path, present):
+        result = run("client.config.reload") if path == home else remote("server.config_reload")
+        check(not result.get("diagnostics"), "The server rejected its disposable Lua bindings.")
+
+        def ready():
+            try:
+                live = bindings(path)
+            except RuntimeError as exc:
+                if "shortcuts changed" in str(exc):
+                    return
+                raise
+            current = live["config"]
+            check(current["path"] == str(path) and current["instance_id"] == initial[path]["instance_id"],
+                  "The keyboard configuration changed servers.")
+            if current["generation"] >= result["generation"] and current["exists"] == present:
+                return live["bindings"] or True
+        return wait_for("the expected private keymap generation", ready, 8)
+
+    @contextmanager
+    def script(path, text):
+        check(initial[path]["path"] == str(path) and not initial[path]["exists"]
+              and path.resolve() == path and not os.path.lexists(path), "Expected a fresh private init.lua.")
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with path.open("x") as out:
+            out.write(text)
+            ours = os.fstat(out.fileno())
+        try:
+            yield reload(path, True)
+        finally:
+            check(path.resolve(strict=True) == path and os.path.samestat(ours, path.stat())
+                  and path.stat().st_nlink == 1 and path.read_text() == text, "The disposable keymap was replaced.")
+            path.unlink()
+            reload(path, False)
+
+    def sidebar():
+        items = session.menu(menus_window=owner["surface"])["entries"]
+        [item] = [m for m in items if m["path"] == ["View"] and m["command"] == "app.toggle_sidebar"]
+        check(item["enabled"], "The workspace sidebar command is unavailable.")
+        return item["checked"]
+
+    def prefix():
+        guard()
+        start = time.monotonic()
+        session.kit("key", 29, 48)
+        session.find("Show Keys", title, role="Button", enabled=True)
+        return start
+
+    def finished():
+        return not session.locate("Show Keys", title, role="Button", enabled=True)
+
+    def mode(on):
+        wait_for("the remote pane's key mode", lambda: bool(session.locate("MODE: QUIET", title, role="Status")) == on, 5)
+
+    shown = sidebar()
+    try:
+        if not original[hints]:
+            check(run(hints, value=True) is True, "Could not enable prefix hints.")
+        with script(away, AWAY.replace("SESSION", sid).replace("BLOCK", block)), script(home, HOME) as live:
+            order = [b["action"] for b in live if b["keys"] == ["alt+cmd+s"]]
+            check(order[:2] == ["client.list.next", "client.find.open"], "The configured priority order changed.")
+            for letter in "xv":
+                check(any(b["action"] == "client.key.forward" and b["keys"] == ["ctrl+b", letter] for b in live),
+                      "The client did not register the forwarded key.")
+
+            # There is no picker, so the lower binding must beat the menu.
+            guard()
+            session.kit("key", 56, 125, 31)
+            win, _ = session.find("Find", title, role="TextInput", focused=True)
+            check(win["surface"] == owner["surface"] and sidebar() == shown, "The same key reached the View menu.")
+            session.kit("key", 1)
+            guard()
+            note("remote fallback", order=order, host=host, block=block)
+
+            run("client.mode.enter", mode="quiet")
+            mode(True)
+            key((45,))  # X is blocked only in this mode.
+            mode(True)
+            key((36,))
+            mode(False)
+            key((45,), "x")
+            note("remote mode", blocked="x", after_exit="x")
+
+            prefix()
+            key((47,), "v")  # No preceding X, so the callback declines V.
+            prefix()
+            key((45,), "x")  # X is recorded in Lua and delivered once.
+            start = prefix()
+            run("session.select", session_id=sid, window_id=previous)
+            selected(host, sid, previous)
+            check(finished() and time.monotonic() - start < 2, "The prefix survived the focus switch or expired first.")
+            run("session.select", session_id=sid, window_id=tab)
+            guard()
+            key((47,), "v")  # A fresh press after return, without a prefix.
+            note("remote prefix canceled", left=tab, visited=previous, returned=tab)
+            prefix()
+            key((47,))  # The valid X reached this server, so it consumes V.
+            key((45,), "x")
+            guard()
+            note("remote forwarding", host=host, session=sid, block=block, prefix="ctrl+b",
+                 declined=["v", "x"], handled="v", raw=["v", "x", "v", "x"])
+    finally:
+        if not original[hints]:
+            check(run(hints, value=False) is False, "Could not restore prefix hints.")
+
+    guard()
+    for expected in (not shown, shown):
+        session.kit("key", 56, 125, 31)
+        wait_for("the profile shortcut to reach the View menu", lambda: sidebar() == expected, 5)
+        guard()
+    check(not session.locate("Find", title, role="TextInput"), "The removed binding still handled the menu shortcut.")
+    note("remote profile restored", chord="alt+cmd+s", sidebar=shown)

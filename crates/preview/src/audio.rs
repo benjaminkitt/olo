@@ -426,8 +426,16 @@ fn write_auth(w: &mut UnixStream, path: Option<&std::path::Path>) -> Result<(), 
 }
 
 fn connect() -> Result<(UnixStream, u16), String> {
+    connect_with_timeout(None)
+}
+
+fn connect_with_timeout(timeout: Option<std::time::Duration>) -> Result<(UnixStream, u16), String> {
     let path = pulseaudio::socket_path_from_env().ok_or("No sound server is running.")?;
     let sock = UnixStream::connect(path).map_err(|_| "The sound server can't be reached.".to_string())?;
+    if timeout.is_some() {
+        sock.set_read_timeout(timeout).map_err(|e| e.to_string())?;
+        sock.set_write_timeout(timeout).map_err(|e| e.to_string())?;
+    }
     let mut r = BufReader::new(sock.try_clone().map_err(|e| e.to_string())?);
     let mut w = sock;
     let err = |e: protocol::ProtocolError| e.to_string();
@@ -738,15 +746,28 @@ const LIVE_MAX_MS: u64 = 200;
 impl LiveSink {
     /// Start a stream of `channels` interleaved channels at `rate`.
     pub fn start(rate: u32, channels: u8) -> Result<LiveSink, String> {
-        let channels = channels.clamp(1, 2);
-        let (mut sock, version) = connect()?;
+        Self::open(rate, channels.clamp(1, 2), None, || {})
+    }
+
+    /// Play only through the selected device. Call `lost` if it disappears
+    /// or the sound server moves the stream. Dropping the sink stops playback.
+    pub fn start_pinned(rate: u32, channels: u8, sink: &str, lost: impl FnOnce() + Send + 'static) -> Result<Self, String> {
+        if sink.is_empty() || sink.starts_with('@') || !(1..=2).contains(&channels) || rate == 0 {
+            return Err("Select a sound output and a supported format.".into());
+        }
+        Self::open(rate, channels, Some(CString::new(sink).map_err(|e| e.to_string())?), lost)
+    }
+
+    fn open(rate: u32, channels: u8, sink: Option<CString>, lost: impl FnOnce() + Send + 'static) -> Result<Self, String> {
+        let pinned = sink.is_some();
+        let (mut sock, version) = connect_with_timeout(pinned.then_some(std::time::Duration::from_secs(5)))?;
         let err = |e: protocol::ProtocolError| e.to_string();
         let bytes = |ms: u64| (rate as u64 * channels as u64 * 2 * ms / 1000) as u32;
         let params = protocol::PlaybackStreamParams {
             sample_spec: protocol::SampleSpec { format: protocol::SampleFormat::S16Le, channels, sample_rate: rate },
             channel_map: if channels == 1 { protocol::ChannelMap::mono() } else { protocol::ChannelMap::stereo() },
             cvolume: Some(protocol::ChannelVolume::norm(channels)),
-            sink_name: Some(protocol::DEFAULT_SINK.to_owned()),
+            sink_name: Some(sink.clone().unwrap_or_else(|| protocol::DEFAULT_SINK.to_owned())),
             buffer_attr: protocol::stream::BufferAttr {
                 max_length: u32::MAX,
                 target_length: bytes(LIVE_TARGET_MS),
@@ -754,12 +775,20 @@ impl LiveSink {
                 minimum_request_length: bytes(10),
                 fragment_size: u32::MAX,
             },
-            flags: protocol::stream::StreamFlags { adjust_latency: true, ..Default::default() },
+            flags: protocol::stream::StreamFlags { no_move: pinned, adjust_latency: true, ..Default::default() },
             ..Default::default()
         };
+        let spec = params.sample_spec;
+        let map = params.channel_map;
         protocol::write_command_message(&mut sock, SEQ_CREATE, &protocol::Command::CreatePlaybackStream(params), version).map_err(err)?;
         let mut reader = BufReader::new(sock.try_clone().map_err(|e| e.to_string())?);
         let (_, info) = protocol::read_reply_message::<protocol::CreatePlaybackStreamReply>(&mut reader, version).map_err(err)?;
+        if pinned {
+            if info.sink_name != sink || info.sample_spec != spec || info.channel_map != map {
+                return Err("The selected sound output is unavailable.".into());
+            }
+            sock.set_read_timeout(None).map_err(|e| e.to_string())?;
+        }
         let shared = Arc::new(LiveShared { queue: Mutex::new(std::collections::VecDeque::new()), volume: AtomicU32::new(1000), stop: AtomicBool::new(false), rate, channels });
         let (sh, mut w) = (shared.clone(), sock.try_clone().map_err(|e| e.to_string())?);
         let channel = info.channel;
@@ -772,16 +801,16 @@ impl LiveSink {
                     sh.take(length, &mut out);
                     protocol::write_memblock(w, channel, &out, 0)
                 };
-                if send(&mut w, info.requested_bytes as usize).is_err() {
-                    return;
-                }
-                while !sh.stop.load(Ordering::Relaxed) {
+                let sent = send(&mut w, info.requested_bytes as usize).is_ok();
+                while sent && !sh.stop.load(Ordering::Relaxed) {
                     match protocol::read_command_message(&mut reader, version) {
                         Ok((_, protocol::Command::Request(protocol::Request { channel: c, length }))) if c == channel => {
                             if send(&mut w, length as usize).is_err() {
                                 break;
                             }
                         }
+                        Ok((_, protocol::Command::PlaybackStreamKilled(_))) if pinned => break,
+                        Ok((_, protocol::Command::PlaybackStreamMoved(event))) if pinned && sink.as_ref() != Some(&event.device_name) => break,
                         Ok((_, protocol::Command::Error(e))) => {
                             tracing::warn!("live sound: {e:?}");
                             break;
@@ -789,6 +818,9 @@ impl LiveSink {
                         Ok(_) => {}
                         Err(_) => break,
                     }
+                }
+                if !sh.stop.load(Ordering::Relaxed) {
+                    lost();
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -923,6 +955,14 @@ impl Drop for Recorder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pinned_sink_never_falls_back_to_the_default_device() {
+        for name in ["", "@DEFAULT_SINK@", "headset\0phone"] {
+            assert!(LiveSink::start_pinned(48_000, 2, name, || panic!()).is_err());
+        }
+        assert!(LiveSink::start_pinned(48_000, 3, "headset", || panic!()).is_err());
+    }
 
     #[test]
     fn the_sound_server_gets_a_full_cookie_even_on_a_new_account() {

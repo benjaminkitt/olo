@@ -583,7 +583,15 @@ impl ScreenPublication {
             .collect();
         let account_unknown = self.sources.get(&ScreenSource::Account).is_none_or(|source| !source.verified);
         self.latest = ScreenInventorySnapshot {
-            view: ScreenInventory { screens, complete, account_complete, unavailable_runs: Some(unavailable_runs), unknown_runs: Some(unknown_runs), account_unknown: Some(account_unknown) },
+            view: ScreenInventory {
+                screens,
+                complete,
+                account_complete,
+                revision: None,
+                unavailable_runs: Some(unavailable_runs),
+                unknown_runs: Some(unknown_runs),
+                account_unknown: Some(account_unknown),
+            },
             fresh_rows,
             fresh,
         };
@@ -2138,6 +2146,10 @@ impl ArmadaEngine {
         pool: crate::pool::PoolAt,
         screen_prefix: PathBuf,
     ) -> Result<Arc<Self>, crate::db::DbError> {
+        // Agents change working folders before they use the daemon's paths.
+        let state_dir = std::path::absolute(state_dir)?;
+        let agents = std::path::absolute(agents)?;
+        let runtime = std::path::absolute(runtime)?;
         std::fs::create_dir_all(&state_dir)?;
         let skills_written = crate::account_own_daemon(&home_dir, &state_dir);
         let db = Arc::new(Db::open(state_dir.join("armada.db"))?);
@@ -3278,7 +3290,10 @@ impl ArmadaEngine {
                 let mtime_ns = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
                 Some((m.dev(), m.ino(), m.len(), mtime_ns))
             }
-            type TurnRecordStamp = (std::path::PathBuf, Option<(u64, u64, u64, u128)>);
+            enum TurnRecordStamp {
+                File(PathBuf, Option<(u64, u64, u64, u128)>),
+                MissingRollout(PathBuf),
+            }
             // Per-agent memo enabling zero-scrape, zero-DB quiescent monitor ticks.
             struct WatchMemo {
                 pty_id: String,
@@ -3390,7 +3405,10 @@ impl ArmadaEngine {
                             && !memo.needs_conversation_lookup
                             && !memo.turn_record_busy
                             && !memo.turn_record_has_unread
-                            && memo.turn_record_stamp.as_ref().is_none_or(|(p, sig)| file_stat_sig(p) == *sig)
+                            && memo.turn_record_stamp.as_ref().is_none_or(|stamp| match stamp {
+                                TurnRecordStamp::File(path, sig) => file_stat_sig(path) == *sig,
+                                TurnRecordStamp::MissingRollout(path) => !crate::conversations::may_be_rollout(path),
+                            })
                             && !memo.keep_going
                             && (matches!(memo.state, AgentState::Idle | AgentState::Done)
                                 || (memo.cli == CliKind::Command && matches!(memo.state, AgentState::Working)))
@@ -3691,6 +3709,11 @@ impl ArmadaEngine {
                         if !same_pty() {
                             continue;
                         }
+                        // A scan of Armada's own picker can finish after Codex has
+                        // already redrawn its prompt. Only classify a settled frame.
+                        if stored.manifest.cli == CliKind::Codex && eng.with_run(&key, |m| m.codex_wait.setting_effort || pre_seq < m.codex_wait.after_effort) {
+                            continue;
+                        }
                         if eng.ownership.programs.get().is_some() {
                             eng.account_screen(&stored, &sess, &bottom);
                         }
@@ -3828,7 +3851,7 @@ impl ArmadaEngine {
                         if let Some(path) = eng.turn_record_path(&stored) {
                             // Capture transcript metadata BEFORE read_on so any append arriving
                             // during or after read_on invalidates the next tick's fast-skip.
-                            pre_turn_record_stamp = Some((path.clone(), file_stat_sig(&path)));
+                            pre_turn_record_stamp = Some(TurnRecordStamp::File(path.clone(), file_stat_sig(&path)));
                             let at_rest = matches!(next_state, AgentState::Idle);
                             let cli = stored.manifest.cli;
                             // (Read with no lock shared between agents held: the engine's `runs`,
@@ -3902,6 +3925,11 @@ impl ArmadaEngine {
                             record_turn_end = untold.is_some();
                             record_said = untold.flatten();
                         } else if stored.manifest.cli == CliKind::Codex {
+                            // Keep watching the path after dropping the reader. A new
+                            // turn can start in a restored file without a terminal redraw.
+                            if stored.lineage.conversation_id.is_some() {
+                                pre_turn_record_stamp = stored.lineage.transcript_path.as_deref().map(|path| TurnRecordStamp::MissingRollout(path.into()));
+                            }
                             // (It goes by its screen alone, and so does what asks whether it is at
                             // work: a turn read before is of a record that isn't its own by now.)
                             let read_before = eng.with_run(&key, |marks| marks.turn_record.take());
@@ -4820,7 +4848,13 @@ impl ArmadaEngine {
                             let mut record = reader.lock().unwrap_or_else(|e| e.into_inner());
                             record.codex_input((eng.with_run(&key, |m| m.typings), sess.human_input()));
                             match record.codex_end(&prev_state, &next_state, &bottom, stored.last_message.as_deref(), eng.clock_at(), TURN_WORDS_WAIT) {
-                                Decision::Wait => next_state = AgentState::Working,
+                                Decision::Wait => {
+                                    #[cfg(test)]
+                                    if olo_agent_screen::at_prompt(olo_agent_screen::Agent::Codex, &bottom) {
+                                        eng.clock_wait_set("codex_turn_words");
+                                    }
+                                    next_state = AgentState::Working;
+                                }
                                 Decision::End(words) => {
                                     let from_record = words.as_ref().is_some_and(|detail| detail.from_record);
                                     read.answer = Some((reader.clone(), from_record));
@@ -5593,6 +5627,9 @@ impl ArmadaEngine {
         let pty_id = live.as_ref().map(|s| s.pty_id.clone());
         let pid = live.as_ref().filter(|s| s.is_alive()).map(|s| s.pid);
         let mut view = self.db.to_agent_view(stored, pty_id, pid);
+        if view.cli == CliKind::Pi {
+            view.pi_default_folder = self.uses_default_pi_folder(&stored.manifest);
+        }
         if let Some(live_sess) = live.as_ref().filter(|s| s.is_alive()) {
             // For live runs, rely exclusively on the pty_id-scoped live_resources entry
             // (defaulting to zero on a miss) so a stale in-flight look from a predecessor
@@ -6665,6 +6702,7 @@ impl ArmadaEngine {
         let tree = self.db.get_tree(&tree_id).map_err(dbe)?;
         let agents = self.db.list_stored_agents(Some(&tree_id)).map_err(dbe)?;
         let mut views = Vec::new();
+        let mut held = Vec::new();
         for stored in agents {
             if let Some(ref t) = tag
                 && !stored.manifest.tags.iter().any(|x| x == t)
@@ -6706,10 +6744,17 @@ impl ArmadaEngine {
                     views.push(self.view_of(&now));
                     continue;
                 }
+                Err((code, why)) if code == "account_hold" => {
+                    held.push(format!("Couldn’t start `{}`. {why}", stored.manifest.handle));
+                    continue;
+                }
                 started => started?,
             };
             self.last_provider_start.lock().unwrap().insert(provider, Instant::now());
             views.push(view);
+        }
+        if !held.is_empty() {
+            return Err(("account_hold".into(), held.join("\n")));
         }
         Ok(ResponseData::Agents(views))
     }
@@ -9586,10 +9631,13 @@ impl ArmadaEngine {
                         }
                         // (Its sockets where they fit, or it isn't opened, its agent running on.)
                         crate::screens::sockets_fit(&ep.run, &crate::screens::screen_name(&name)).map_err(|e| ("screen_error".to_owned(), e))?;
-                        let agent = self.db.get_agent_by_id(&ep.agent_id).map_err(dbe)?;
                         let run = self.agent_screens_run(&ep)?;
                         let ctx = run.as_ctx();
-                        let running = self.screens.list_for(&ctx).iter().filter(|s| s.running).count() as u32;
+                        let _start = ctx.supervisor.screen_start.lock().unwrap_or_else(|e| e.into_inner());
+                        let agent = self.db.get_agent_by_id(&ep.agent_id).map_err(dbe)?;
+                        let listed =
+                            self.screens.list_for_checked(&ctx).ok_or_else(|| ("screen_error".to_owned(), format!("Couldn’t list the screens for `{}` to check its limit. Try again.", ep.handle)))?;
+                        let running = listed.iter().filter(|s| s.running).count() as u32;
                         if running >= agent.manifest.policy.max_screens {
                             return Err(("max_screens_exceeded".into(), format!("agent `{}` is limited to {} Agent Screen(s)", ep.handle, agent.manifest.policy.max_screens)));
                         }
@@ -10416,8 +10464,6 @@ impl ArmadaEngine {
             Some(start) => self.endpoints.open_numbered(&me, tree_id, handle, &stored.agent_id, true, Some(start.number())),
             None => self.endpoints.open(&me, tree_id, handle, &stored.agent_id, true),
         }.map_err(|e| ("start_failed".to_owned(), e))?;
-        env.insert(ENV_SOCK.into(), ep.daemon_socket().to_string_lossy().into_owned());
-        env.insert("SSH_AUTH_SOCK".into(), ep.keys_socket().to_string_lossy().into_owned());
         // (Olo's skills where its harness will read them, before it starts.)
         if !managed && stored.manifest.cli != CliKind::Command {
             self.skills_for_start(&stored, &env);
@@ -10497,9 +10543,6 @@ impl ArmadaEngine {
         env.insert(ENV_AGENT.into(), handle.to_owned());
         let session_token = resume_id.clone().or_else(|| fresh_session_id.clone()).unwrap_or_else(new_id);
         env.insert(ENV_SESSION.into(), session_token.clone());
-        env.insert("HOME".into(), self.home_dir.to_string_lossy().to_string());
-        // (Its runtime folder is its own: its screens are kept there.)
-        env.insert("XDG_RUNTIME_DIR".into(), ep.run.to_string_lossy().into_owned());
         if let Some(ref scr) = stored.manifest.screen_id {
             env.insert("OLO_ARMADA_SCREEN".into(), scr.clone());
         }
@@ -10581,6 +10624,12 @@ impl ArmadaEngine {
             job: None,
             gate: None,
         };
+
+        // Unix paths can contain bytes that a manifest's UTF-8 strings can't represent.
+        cfg.env.insert("HOME".into(), self.home_dir.as_os_str().to_owned());
+        cfg.env.insert("XDG_RUNTIME_DIR".into(), ep.run.as_os_str().to_owned());
+        cfg.env.insert(ENV_SOCK.into(), socket.into_os_string());
+        cfg.env.insert("SSH_AUTH_SOCK".into(), ep.keys_socket().into_os_string());
 
         self.with_run(&(tree_id.to_owned(), handle.to_owned()), |marks| marks.launching = Some(ep.spawn));
         let pty_tx = self.pty_forwarder(handle);
@@ -12167,20 +12216,20 @@ impl ArmadaEngine {
         let (snapshot, notice, schedule, watch_missing, accepted) = {
             let mut order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
             order.accept(ticket, read, fresh);
-            let snapshot = order.latest.clone();
+            // The request can finish after a newer read. Number the copy that leaves
+            // the daemon and compare partial lists without their read numbers.
+            let mut snapshot = order.latest.clone();
+            snapshot.view.revision = Some(order.accepted);
             let notice = if publish && order.accepted > order.published {
                 order.published = order.accepted;
-                let push = if snapshot.view.complete {
-                    order.last_partial_published = None;
-                    Some(ServerPush::ScreensUpdated(snapshot.view.screens.clone()))
-                } else if order.last_partial_published.as_ref() != Some(&snapshot.view) {
-                    order.last_partial_published = Some(snapshot.view.clone());
-                    Some(ServerPush::ScreenInventoryUpdated(snapshot.view.clone()))
+                let evicted = if snapshot.view.complete || order.last_partial_published.as_ref() != Some(&order.latest.view) {
+                    order.last_partial_published = (!snapshot.view.complete).then(|| order.latest.view.clone());
+                    let push = Arc::new(presence::WirePush::new(ServerPush::ScreenInventoryUpdated(snapshot.view.clone())));
+                    send_push_subs_wire(&self.push_subs, &push, |_| true)
                 } else {
-                    None
+                    Vec::new()
                 };
-                // Only the subscriber enqueue takes place under the publication lock.
-                Some((order.published, push.map_or_else(Vec::new, |push| send_push_subs(&self.push_subs, &push, |_| true))))
+                Some((order.published, evicted))
             } else {
                 None
             };
@@ -12684,12 +12733,17 @@ fn list_dir(home: &std::path::Path, path: Option<&str>, show_hidden: bool, with_
         return Err(format!("{} is not an absolute path", asked.display()));
     }
     let dir = std::fs::canonicalize(&asked).map_err(|e| format!("{}: {e}", asked.display()))?;
+    // FsList carries paths as text. Never let a replacement character
+    // send a project into a different folder.
+    let path = dir.to_str().ok_or(/* words */ "The folder path isn’t valid UTF-8.")?;
+    let home = home.to_str().ok_or(/* words */ "The folder path isn’t valid UTF-8.")?;
     let read = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut entries = Vec::new();
     let mut truncated = false;
-    for entry in read.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !show_hidden && name.starts_with('.') {
+    for entry in read {
+        let entry = entry.map_err(|e| format!("{path}: {e}"))?;
+        let name = entry.file_name();
+        if !show_hidden && name.as_encoded_bytes().starts_with(b".") {
             continue;
         }
         // (A link to a folder is a folder to choose; one that leads nowhere is left out.)
@@ -12697,6 +12751,10 @@ fn list_dir(home: &std::path::Path, path: Option<&str>, show_hidden: bool, with_
         if !meta.is_dir() && !with_files {
             continue;
         }
+        let Ok(name) = name.into_string() else {
+            truncated = true;
+            continue;
+        };
         if entries.len() == olo_armada_proto::DirListing::MAX {
             truncated = true;
             break;
@@ -12704,13 +12762,7 @@ fn list_dir(home: &std::path::Path, path: Option<&str>, show_hidden: bool, with_
         entries.push(olo_armada_proto::DirEntryInfo { name, is_dir: meta.is_dir() });
     }
     entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())).then_with(|| a.name.cmp(&b.name)));
-    Ok(olo_armada_proto::DirListing {
-        parent: dir.parent().map(|p| p.to_string_lossy().into_owned()),
-        path: dir.to_string_lossy().into_owned(),
-        home: home.to_string_lossy().into_owned(),
-        entries,
-        truncated,
-    })
+    Ok(olo_armada_proto::DirListing { parent: dir.parent().and_then(|p| p.to_str()).map(str::to_owned), path: path.to_owned(), home: home.to_owned(), entries, truncated })
 }
 
 /// Whether `handle` can name an agent: one that reads as nothing else. "TREE/HANDLE" names an
@@ -12996,7 +13048,7 @@ impl ArmadaEngine {
 
     /// Where `manifest`'s harness keeps its conversations, and where the daemon reads copies.
     fn store_of(&self, manifest: &AgentManifest) -> Store {
-        let mut store = Store::of(&self.home_dir, &manifest.cwd, &manifest.env, &self.reads_dir());
+        let mut store = Store::for_agent(&self.home_dir, manifest, &self.reads_dir());
         self.scope_store(&mut store, manifest.cli);
         store
     }
@@ -17995,6 +18047,38 @@ esac
     }
 
     #[test]
+    fn screen_pushes_and_inventory_replies_share_the_daemons_read_order() {
+        use olo_armada_proto::{ORDERED_SCREENS_WIRE, WIRE_LEVEL};
+
+        let (engine, _dir) = test_engine();
+        let (tx, rx) = mpsc::sync_channel(4);
+        engine.push_subs.lock().unwrap().push(PushSub { id: push_sub_id(), tx: PushSink::Stream(presence::Sender::Wire(tx)), present: None, scoped_pty: false, on_full: None });
+        let read = |ticket, complete: bool| {
+            let source = ScreenSourceRead { rows: complete.then(Vec::new), shares_account_state: false };
+            engine.accept_screen_read(ticket, BTreeMap::from([(ScreenSource::Account, source)]), true, true, false).view
+        };
+        let delayed = engine.begin_screen_inventory();
+        for complete in [true, false] {
+            let ticket = engine.begin_screen_inventory();
+            let reply = read(ticket, complete);
+            let pushed = rx.try_recv().unwrap();
+            let line = |level| serde_json::from_str::<ServerPush>(&pushed.line(level, true).unwrap()).unwrap();
+            match line(ORDERED_SCREENS_WIRE - 1) {
+                ServerPush::ScreensUpdated(rows) => assert!(complete && rows.is_empty()),
+                ServerPush::ScreenInventoryUpdated(view) => assert!(!complete && !view.complete && view.revision.is_none()),
+                _ => panic!("expected a screen update"),
+            }
+            let old = RpcReply::ok(1, ResponseData::ScreenInventory(reply.clone())).for_wire(ORDERED_SCREENS_WIRE - 1);
+            assert!(matches!(old.data, Some(ResponseData::ScreenInventory(view)) if view.revision.is_none()));
+            let ServerPush::ScreenInventoryUpdated(current) = line(WIRE_LEVEL) else { panic!("the complete list lost its read number") };
+            assert_eq!(current, reply);
+            assert_eq!(reply.revision, Some(ticket));
+            assert_eq!(read(delayed, !complete), reply, "a late read must return the accepted inventory and its number");
+            assert!(rx.try_recv().is_err());
+        }
+    }
+
+    #[test]
     fn issue209_partial_publication_reports_changed_source_availability() {
         let (engine, _dir) = test_engine();
         let pushes = engine.subscribe_push();
@@ -18040,6 +18124,7 @@ esac
             unavailable_runs: Some(vec![own_name.clone(), other_name.clone()]),
             unknown_runs: Some(vec![own_name.clone(), other_name]),
             account_unknown: Some(false),
+            ..Default::default()
         });
         engine.narrow(&access::Who::Agent(Box::new(own)), &mut data);
         let ResponseData::ScreenInventory(inventory) = data else { unreachable!() };
@@ -18158,6 +18243,55 @@ esac
             })
             .last();
         assert!(pushed.is_some_and(|rows| rows.iter().any(|s| s.screen_id == "qa" && s.running)), "the old completed watch overtook the newer request");
+    }
+
+    #[test]
+    fn screen_limit_needs_a_verified_list() {
+        use std::io::{BufRead as _, Write as _};
+        let (engine, _dir) = test_engine();
+        crate::screens::tests::stand_in_olo(&engine.home_dir);
+        let mut manifest = AgentManifest::minimal("t", "lead", CliKind::Claude, engine.home_dir.to_str().unwrap());
+        manifest.policy.max_screens = 1;
+        let agent = engine.db.upsert_agent(&manifest).unwrap();
+        let endpoint = engine.endpoints.open(&engine, "t", "lead", &agent.agent_id, true).unwrap();
+        let stream = std::os::unix::net::UnixStream::from(endpoint.take_supervised().unwrap().try_clone().unwrap());
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        stream.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+        let seen = std::thread::scope(|scope| {
+            let peer = scope.spawn(|| {
+                let mut reader = std::io::BufReader::new(&stream);
+                let mut line = String::new();
+                let mut starts = 0;
+                let mut answers = [(1, ""), (0, r#"[{"name":"first"}]"#), (0, r#"[{"name":"first","state":"running"}]"#)].into_iter();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+                    let ask: olo_armada_pty::SuperviseAsk = serde_json::from_str(&line).unwrap();
+                    line.clear();
+                    let (code, stdout) = if ask.argv[1] == "start" {
+                        starts += 1;
+                        (1, "")
+                    } else {
+                        answers.next().unwrap()
+                    };
+                    let reply = olo_armada_pty::SuperviseAnswer { id: ask.id, code, stdout: stdout.into(), stderr: String::new() };
+                    writeln!(&stream, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+                }
+                starts
+            });
+            let answers = [1, 2, 3].map(|id| {
+                engine
+                    .handle(RpcEnvelope {
+                        id,
+                        caller: agent_caller(&engine, "t", "lead"),
+                        request: Request::ScreenCreate { name: "second".into(), width: 1280, height: 800, assign_agent: Some("lead".into()), initial_command: None },
+                    })
+                    .error_code
+            });
+            engine.endpoints.retire_run("t", "lead", endpoint.spawn);
+            drop(endpoint);
+            (peer.join().unwrap(), answers)
+        });
+        assert_eq!(seen.0, 0, "a failed or malformed listing let the agent start another screen");
+        assert_eq!(seen.1, ["screen_error", "screen_error", "max_screens_exceeded"].map(|code| Some(code.to_owned())));
     }
 
     #[test]
@@ -18529,10 +18663,7 @@ esac
         until("each showing what reads as a box", 30, &|| ["sh-a", "sh-r"].iter().all(|h| screen_of(h).contains("Esc to cancel")));
         // (Ten looks of the watch more: Auto Approve with no countdown, and an allow rule,
         // answer at their first.)
-        for _ in 0..10 {
-            let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
-            until("a look of the watch", 10, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
-        }
+        watch_starts(&eng, 10);
         let seen: Vec<_> = ["sh-a", "sh-r"].iter().map(|h| (h, eng.db.get_agent("t", h).unwrap().state, screen_of(h))).collect();
         for (handle, state, screen) in &seen {
             assert!(!screen.contains("got<"), "{handle} was typed at:\n{screen}\n{seen:#?}");
@@ -20772,6 +20903,24 @@ esac
         assert_eq!(inside.parent.as_deref(), Some(at_home.path.as_str()));
         assert!(list(Some("~/nowhere"), false).is_err());
         assert!(list(Some("relative/path"), false).is_err());
+
+        // The picker can send back only UTF-8 paths. A lossy name
+        // here would take it to the wrong project.
+        use std::os::unix::ffi::OsStrExt as _;
+        let raw = std::ffi::OsStr::from_bytes(b"notes\xff");
+        std::fs::create_dir(home.join("src").join(raw)).unwrap();
+        std::fs::create_dir(home.join("src/notes�")).unwrap();
+        std::os::unix::fs::symlink(raw, home.join("src/alias")).unwrap();
+        let inside = list(Some("~/src"), false).unwrap();
+        assert!(inside.truncated);
+        assert_eq!(names(&inside), ["alias", "Api", "notes�", "website"]);
+        assert!(list(Some("~/src/alias"), false).is_err());
+        let refused = eng.handle(RpcEnvelope {
+            id: 1,
+            caller: CallerContext::operator(),
+            request: Request::ProjectCreate { name: "Notes".into(), root_cwd: "~/src/alias".into(), make_folder: false, accent: None },
+        });
+        assert_eq!(refused.error_code.as_deref(), Some("folder_unreadable"));
 
         let agent = AgentManifest::minimal("t", "b-1", CliKind::Command, "/var/tmp");
         assert!(eng.handle(RpcEnvelope { id: 2, caller: CallerContext::operator(), request: Request::AgentUpsert { manifest: agent, start_now: false } }).ok);
@@ -25660,12 +25809,8 @@ mv "$OLO_ARMADA_AGENT.part" "$OLO_ARMADA_AGENT.env"
     /// and `HANDLE.env`, each written whole and then named, `HANDLE.env` last: a test that
     /// waits for `HANDLE.env` reads both whole (`env` writes through a 4 KB buffer: an
     /// environment larger than that comes in two writes, and a read between them would find
-    /// only the first). A box once `HANDLE.box` is there; blanked a moment once
-    /// `HANDLE.blink` is, then drawn again; blank for good once `HANDLE.blank` is. What has
-    /// come is taken in one read and drawn at once, as Claude Code takes a paste: read a
-    /// byte at a time, each drawn, a run's rules and first message (~1,700 bytes since they
-    /// name the agent's own folder) took it more than `TAKEN_WITHIN`, and the daemon rightly
-    /// gave them as left in its field, before any was logged (2026-12-08).
+    /// only the first). The stand-in draws each paste in one go. Drawing the rules
+    /// and first message one byte at a time took longer than `TAKEN_WITHIN`.
     const ROADS_FAKE: &str = r#"at="$PWD/$OLO_ARMADA_AGENT"
 for a in "$@"; do printf '%s\n' "$a"; done > "$at.argv.part"
 mv "$at.argv.part" "$at.argv"
@@ -25678,13 +25823,9 @@ draw() {
   if [ -n "$line" ]; then printf '❯\302\240%s\r\n' "$line"; else printf '❯\302\240\033[2mTry "fix lint errors"\033[22m\r\n'; fi
   printf '%s\r\n  ? for shortcuts\r\n' "$rule"
 }
-box() { printf '\033[2J\033[H✶ Running…\r\n\r\n Bash command\r\n\r\n   make deploy\r\n   Deploy it\r\n\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n\r\n Esc to cancel · Tab to amend\r\n'; }
 stty raw -echo
 line=
 draw
-( while [ ! -f "$at.box" ]; do sleep 0.1; done; box
-  while [ ! -f "$at.blink" ]; do sleep 0.1; done; printf '\033[2J\033[H'; sleep 1; box
-  while [ ! -f "$at.blank" ]; do sleep 0.1; done; printf '\033[2J\033[H' ) &
 while :; do
   chunk=$(dd bs=4096 count=1 2>/dev/null | tr -d '\n')
   while [ -n "$chunk" ]; do
@@ -25964,7 +26105,8 @@ done"#;
         }
         let r = send_to(&eng, "hooked", &"x".repeat(deliver::HOOK_CONTEXT_MAX + 100));
         assert_eq!((r.status.clone(), r.kept_because), (DeliveryStatus::StoredInInbox, Some(olo_armada_proto::KeptBecause::TextNotKept)), "{r:?}");
-        std::thread::sleep(Duration::from_secs(6));
+        // Give the monitor two more chances to deliver the same blocked message.
+        three_looks(&eng);
         assert!(!log().contains("typed: "), "a line typed for what no road could give: {}", log());
         let told: Vec<_> = events_of(&eng, EventKind::DaemonNotice).into_iter().filter(|e| e.payload["kept_because"] == "text_not_kept").collect();
         assert!(told.len() == 1 && told[0].payload["msg_id"] == r.msg_id.as_str(), "{told:?}");
@@ -26553,7 +26695,8 @@ done"#;
         assert_eq!((first.status, first.via), (DeliveryStatus::Delivered, Some(olo_armada_proto::DeliveryRoad::Typed)));
         until("the second never typed", 10, &|| std::fs::read_to_string(work.join("got")).is_ok_and(|g| g.lines().count() == 2));
         assert_eq!(std::fs::read_to_string(work.join("got")).unwrap(), "first\nsecond\n");
-        std::thread::sleep(Duration::from_secs(4));
+        eng.turn_clock(deliver::TAKEN_WITHIN.as_millis() as i64);
+        three_looks(&eng);
         assert!(!events_of(&eng, EventKind::DaemonNotice).iter().any(|e| e.handle.as_deref() == Some("cmd")), "a notice of what was typed");
         let _ = eng.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "cmd".into(), tree_subtree: false } });
         let _ = std::fs::remove_dir_all(&dir);
@@ -26598,29 +26741,33 @@ done"#;
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A tool's box over looks that read nothing (a frame drawn again) stands, its id kept,
-    /// no "idle" told: a moment of it (item 41: one blank look told "idle", and the box drawn
-    /// again was raised again under a new id). Blank for longer, it is gone: idle.
+    /// A brief blank frame during a redraw must keep the approval's ID.
+    /// If the screen stays blank, the agent goes idle.
     #[test]
     fn a_box_stands_over_a_blank_moment_and_is_gone_after_one() {
-        let (eng, dir, work) = roads_agents(&[("boxed", vec!["--bare".into()])]);
-        // (Its clock held: its blank moment, a second on the stand-in's, is none on the
-        // engine's, however slowly the stand-in draws it again; blank for good, the clock is
-        // turned past `BOX_KEPT_BLANK`.)
+        let (eng, dir, work) = roads_agents_of(SHOWS, &[("boxed", vec!["--bare".into()])]);
         eng.hold_clock();
         let state = || eng.db.get_agent("site", "boxed").unwrap().state;
-        until("not at its prompt", 20, &|| matches!(state(), AgentState::Idle));
-        std::fs::write(work.join("boxed.box"), "").unwrap();
+        let screen = || eng.ptys.get("site", "boxed").unwrap().active_bottom_text(40);
+        show(&work, 0, CLAUDE_IDLE);
+        until("the first prompt", WATCH_HANG_GUARD_SECS, &|| matches!(state(), AgentState::Idle));
+        let dialog = bash_box("make deploy");
+        show(&work, 1, &dialog);
         until("its box never raised", 10, &|| matches!(state(), AgentState::WaitingApproval(_)));
         let AgentState::WaitingApproval(asked) = state() else { unreachable!() };
         let idle_before = events_of(&eng, EventKind::AgentIdle).iter().filter(|e| e.handle.as_deref() == Some("boxed")).count();
-        std::fs::write(work.join("boxed.blink"), "").unwrap();
-        std::thread::sleep(Duration::from_secs(3));
+        // Hold the clock until the monitor has seen both the blank screen and the redraw.
+        show(&work, 2, "");
+        until("the blank screen", WATCH_HANG_GUARD_SECS, &|| screen().trim().is_empty());
+        three_looks(&eng);
+        show(&work, 3, &dialog);
+        until("the redrawn approval", WATCH_HANG_GUARD_SECS, &|| screen().contains("Esc to cancel"));
+        three_looks(&eng);
         assert!(matches!(state(), AgentState::WaitingApproval(b) if b.approval_id == asked.approval_id), "{:?}", state());
         let raised = events_of(&eng, EventKind::ApprovalNeeded).iter().filter(|e| e.handle.as_deref() == Some("boxed")).count();
         let idle = || events_of(&eng, EventKind::AgentIdle).iter().filter(|e| e.handle.as_deref() == Some("boxed")).count();
         assert_eq!((raised, idle()), (1, idle_before), "told for a blank moment");
-        std::fs::write(work.join("boxed.blank"), "").unwrap();
+        show(&work, 4, "");
         turned_until(&eng, "a box blank for good still stood", &|| idle() > idle_before);
         let _ = eng.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "boxed".into(), tree_subtree: false } });
         let _ = std::fs::remove_dir_all(&dir);
@@ -27873,12 +28020,6 @@ while chunk := os.read(0, 4096):
         let dana = CallerContext { user: Some(user), ..CallerContext::operator() };
         let ask = |request: Request| eng.handle(RpcEnvelope { id: 3, caller: dana.clone(), request });
         let key = ("site".to_owned(), "cx".to_owned());
-        let looks = |n: usize| {
-            for _ in 0..=n {
-                let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
-                until("a look of the watch", 10, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
-            }
-        };
         let refusals = || events_of(&eng, EventKind::DaemonNotice).into_iter().filter(|e| e.payload["codex_flag_refused"] == true).count();
         let exits = || events_of(&eng, EventKind::AgentExited).into_iter().filter(|e| e.handle.as_deref() == Some("cx")).count();
         let named =
@@ -27893,14 +28034,14 @@ while chunk := os.read(0, 4096):
         let held = eng.hold_run_queued("site", "cx", RunWork::Start);
         until("its refusal seen", 10, &|| refusals() == 1);
         let people = named();
-        looks(2);
+        three_looks(&eng);
         assert_eq!(exits(), 0, "its end told while it starts again");
         assert_eq!(eng.db.get_agent("site", "cx").unwrap().state, AgentState::Starting, "its row meanwhile");
         assert_eq!(codex_runs(&log).len(), 1);
         drop(held);
         until("started again", 10, &|| codex_runs(&log).len() == 2);
         until("its terminal let go", 10, &|| eng.starting_again.lock().unwrap().is_empty());
-        looks(2);
+        three_looks(&eng);
         assert_eq!((codex_runs(&log).len(), exits(), refusals()), (2, 0, 1), "started again more than once, or its end told");
         let started = events_of(&eng, EventKind::AgentStarted).into_iter().filter(|e| e.handle.as_deref() == Some("cx")).collect::<Vec<_>>();
         assert!(started.len() == 2 && started[0].payload.get("by_person").is_some() && started[1].payload.get("by_person").is_none(), "{started:?}");
@@ -27927,7 +28068,7 @@ while chunk := os.read(0, 4096):
             assert!(stop.join().unwrap());
         });
         until("its terminal let go", 10, &|| eng.starting_again.lock().unwrap().is_empty());
-        looks(2);
+        three_looks(&eng);
         assert_eq!(codex_runs(&log).len(), 1, "started again after a person's stop");
         assert_eq!(eng.db.get_agent("site", "cx").unwrap().state, AgentState::Stopped);
         assert_eq!(exits(), 0);
@@ -28215,7 +28356,7 @@ exec cat > "$PWD/keys""#;
         show(&work, 0, &bash_box("make deploy-everything"));
         let count = bash_countdown(&eng, "make deploy-everything", held.request);
         assert!(count.yes && (5_000..=10_000).contains(&count.left_ms), "{count:?}");
-        std::thread::sleep(Duration::from_secs(1));
+        three_looks(&eng);
         assert!(!first.is_finished(), "answered before its countdown ended");
         assert_eq!((raised(), standing_boxes(&eng)), (0, 0), "a box counted down over was raised");
         eng.turn_clock(10_000);
@@ -28237,7 +28378,7 @@ exec cat > "$PWD/keys""#;
         assert!(view().auto_answer.is_none());
         until("raised once stopped", 30, &|| raised() == 1 && standing_boxes(&eng) == 1);
         eng.turn_clock(30_000);
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert!(view().state.on_box() && keys().is_empty(), "a stopped box was answered: {:?}", keys());
         show(&work, 3, CLAUDE_IDLE);
         until("stopped box gone", 30, &|| !view().state.on_box());
@@ -28622,10 +28763,7 @@ exec cat > "$PWD/keys""#;
         show(&work, 0, screen.trim_end_matches('\n'));
         until("the Command Center was read as a person's", 30, &|| matches!(view().state, AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(dialog)));
         eng.turn_clock(10_000);
-        for _ in 0..2 {
-            let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
-            until("the watcher checked the Command Center", 30, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
-        }
+        watch_starts(&eng, 2);
         let now = view();
         assert!(matches!(&now.state, AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(dialog)) && now.auto_answer.is_none(), "{:?} {:?}", now.state, now.auto_answer);
         assert_eq!(std::fs::read_to_string(work.join("keys")).unwrap_or_default(), "");
@@ -28670,12 +28808,6 @@ exec cat > "$PWD/keys""#;
         let left = || events_of(&eng, EventKind::DaemonNotice).into_iter().filter(|e| e.summary.starts_with("Auto Approve left cx's box for a person")).map(|e| e.summary).collect::<Vec<_>>();
         let raised = || events_of(&eng, EventKind::ApprovalNeeded).into_iter().filter(|e| e.handle.as_deref() == Some("cx")).count();
         let keys = || std::fs::read_to_string(work.join("keys")).unwrap_or_default();
-        let looks = |n: usize| {
-            for _ in 0..n {
-                let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
-                until("a look of the watch", 10, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
-            }
-        };
         let hooked = |report: serde_json::Value| eng.handle(RpcEnvelope { id: 9, caller: agent_caller(&eng, "site", "cx"), request: Request::AgentHook { harness: CliKind::Codex, report } });
         for (n, (command, why)) in [("make deploy-one", "its Codex run took no hooks"), ("make deploy-two", "its box doesn’t show what its hook reported")].into_iter().enumerate() {
             if n == 1 {
@@ -28696,7 +28828,7 @@ exec cat > "$PWD/keys""#;
             assert!(left()[n].contains(why), "{command}: {:?}", left());
             until(&format!("{command} raised"), 30, &|| raised() == n + 1);
             eng.turn_clock(10_000);
-            looks(5);
+            watch_starts(&eng, 5);
             assert_eq!(keys(), "", "{command}: typed at");
             assert_eq!(left().len(), n + 1, "{command}: said again");
         }
@@ -28739,12 +28871,6 @@ exec cat > "$PWD/keys""#;
         assert!(!stored().lineage.started_with.unwrap().codex_hooks, "its stand-in took Codex's hooks");
         let left = || events_of(&eng, EventKind::DaemonNotice).into_iter().filter(|e| e.summary.starts_with("An allow rule left cx's box for a person")).map(|e| e.summary).collect::<Vec<_>>();
         let keys = || std::fs::read_to_string(work.join("keys")).unwrap_or_default();
-        let looks = |n: usize| {
-            for _ in 0..n {
-                let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
-                until("a look of the watch", 10, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
-            }
-        };
         let hooked = |report: serde_json::Value| eng.handle(RpcEnvelope { id: 9, caller: agent_caller(&eng, "site", "cx"), request: Request::AgentHook { harness: CliKind::Codex, report } });
         for (n, (command, why)) in [("make deploy-one", "its Codex run took no hooks, so no box of it reports its words to Auto Approve: each is a person’s"), ("make deploy-two", "its box doesn’t show what its hook reported")].into_iter().enumerate() {
             if n == 1 {
@@ -28760,7 +28886,7 @@ exec cat > "$PWD/keys""#;
                 left().len() == n + 1
             });
             assert!(left()[n].contains(why), "{command}: {:?}", left());
-            looks(5);
+            watch_starts(&eng, 5);
             assert_eq!(keys(), "", "{command}: typed at");
             assert_eq!(left().len(), n + 1, "{command}: said again");
         }
@@ -28808,10 +28934,7 @@ exec cat > "$PWD/keys""#;
         show(&work, 0, &codex_box("make deploy-one"));
         until("read as its box", 30, &|| matches!(&stored().state, AgentState::WaitingApproval(b) if b.command.as_deref() == Some("make deploy-one")));
         eng.turn_clock(10_000);
-        for _ in 0..5 {
-            let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
-            until("a look of the watch", 10, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
-        }
+        watch_starts(&eng, 5);
         assert_eq!(std::fs::read_to_string(work.join("keys")).unwrap_or_default(), "", "typed at");
         assert!(!events_of(&eng, EventKind::ApprovalResolved).iter().any(|e| e.handle.as_deref() == Some("pi-1")), "answered");
         let _ = eng.handle(RpcEnvelope { id: 5, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "pi-1".into(), tree_subtree: false } });
@@ -28841,13 +28964,27 @@ exec cat > "$PWD/keys""#;
         format!("{}{text}", "\n".repeat(24usize.saturating_sub(text.lines().count())))
     }
 
-    /// The heartbeat changes at the start of a pass. Three changes
-    /// leave two complete passes to catch a repeated key or event.
-    fn three_looks(eng: &Arc<ArmadaEngine>) {
-        for _ in 0..3 {
-            let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
-            until("a look of the watch", WATCH_HANG_GUARD_SECS, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
+    /// Request a scan as a Codex menu would. A monitor that hasn't started
+    /// yet will scan the terminal on its first pass.
+    fn wake_monitor(eng: &ArmadaEngine) {
+        if let Some(monitor) = eng.monitor_thread.get() {
+            monitor.unpark();
         }
+    }
+
+    /// The heartbeat marks the start of a scan, so two changes guarantee
+    /// a full scan after the redraw.
+    fn watch_starts(eng: &ArmadaEngine, count: usize) {
+        for _ in 0..count {
+            let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
+            wake_monitor(eng);
+            until("the next terminal scan", WATCH_HANG_GUARD_SECS, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
+        }
+    }
+
+    /// Leave two complete passes to catch a repeated key or event.
+    fn three_looks(eng: &Arc<ArmadaEngine>) {
+        watch_starts(eng, 3);
     }
 
     /// A message from sam, a person, to `pi-1`: its receipt.
@@ -28874,6 +29011,7 @@ exec cat > "$PWD/keys""#;
         let stored = || eng.db.get_agent("site", "pi-1").unwrap();
         let keys = || std::fs::read_to_string(work.join("keys")).unwrap_or_default();
         show(&work, 0, &at_foot(&format!("● Codex stopped on this, and I left it for you:\n\n{}\n\nNothing else is waiting.\n❯ ", codex_box("make deploy-two"))));
+        until("Pi drew the prompt below the quoted dialog", WATCH_HANG_GUARD_SECS, &|| eng.ptys.get("site", "pi-1").unwrap().active_bottom_text(24).trim_end().ends_with('❯'));
         three_looks(&eng);
         let given = sent_to_pi(&eng, "ana-asks-for-the-notes");
         assert_ne!(given.status, DeliveryStatus::HeldWaitingApproval, "{given:?}");
@@ -28904,6 +29042,7 @@ exec cat > "$PWD/keys""#;
         let stored = || eng.db.get_agent("site", "pi-1").unwrap();
         let keys = || std::fs::read_to_string(work.join("keys")).unwrap_or_default();
         show(&work, 0, &at_foot("● Which file shall I open?\n\n❯ 1. notes.md\n  2. plan.md\n  3. todo.md"));
+        until("Pi drew the file chooser", WATCH_HANG_GUARD_SECS, &|| eng.ptys.get("site", "pi-1").unwrap().active_bottom_text(24).contains("3. todo.md"));
         three_looks(&eng);
         let kept = sent_to_pi(&eng, "dana-asks-for-the-plan");
         assert!(matches!(kept, SendReceipt { status: DeliveryStatus::StoredInInbox, kept_because: Some(olo_armada_proto::KeptBecause::NoPrompt), .. }), "{kept:?}");
@@ -28930,6 +29069,7 @@ exec cat > "$PWD/keys""#;
         let stored = || eng.db.get_agent("site", "pi-1").unwrap();
         let keys = || std::fs::read_to_string(work.join("keys")).unwrap_or_default();
         show(&work, 0, &at_foot("  Would you like to run the following command?\n\n  $ cat <<EOF > notes.txt\n  > Deploy notes for ana\n  EOF\n\n  1. Run it\n  2. Skip it"));
+        until("Pi drew the command approval", WATCH_HANG_GUARD_SECS, &|| eng.ptys.get("site", "pi-1").unwrap().active_bottom_text(24).contains("2. Skip it"));
         three_looks(&eng);
         let held = sent_to_pi(&eng, "kim-asks-for-the-notes");
         assert_eq!(held.status, DeliveryStatus::HeldWaitingApproval, "{held:?}");
@@ -29012,8 +29152,22 @@ exec cat > "$PWD/keys""#;
             b
         }
 
-        fn keys(&self) -> String {
+        fn raw_keys(&self) -> String {
             std::fs::read_to_string(self.work.join("keys")).unwrap_or_default()
+        }
+
+        fn keys(&self) -> String {
+            self.raw_keys().replace('\x1d', "")
+        }
+
+        // The watcher can finish before cat has recorded a key. While
+        // the next scan is held, queue a marker behind any pending input.
+        fn recorded_keys(&self) -> String {
+            let markers = || self.raw_keys().matches('\x1d').count();
+            let before = markers();
+            self.terminal().write_input(vec![0x1d]).unwrap();
+            until("the stand-in recorded all pending keys", 30, &|| markers() > before);
+            self.keys()
         }
 
         fn expect_keys(&self, expected: &str) {
@@ -29051,10 +29205,15 @@ exec cat > "$PWD/keys""#;
             self.drawn(command);
         }
 
-        fn boundary(&self) {
-            self.draw(include_str!("../../agent-screen/tests/fixtures/agy-1.5.26-auto-notice-at-prompt.txt"));
+        fn draw_prompt(&self) {
+            let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/../agent-screen/tests/fixtures/agy-1.5.26-auto-notice-at-prompt.txt");
+            self.draw(&std::fs::read_to_string(fixture).unwrap());
             until("the chat field", 30, &|| olo_agent_screen::at_prompt(olo_agent_screen::Agent::Antigravity, &self.screen()));
             assert!(self.prompt().is_none());
+        }
+
+        fn boundary(&self) {
+            self.draw_prompt();
             self.pass();
             assert!(matches!(self.stored().state, AgentState::Idle));
         }
@@ -29062,6 +29221,9 @@ exec cat > "$PWD/keys""#;
         fn advance(&self, next: &deliver::AgentHold, current: &deliver::AgentHold) {
             next.hold(self.agent.clone());
             current.let_go();
+            if std::ptr::eq(next, &self.eng.look_hold) {
+                wake_monitor(self.eng);
+            }
             assert!(next.reached(WATCH_HANG_GUARD_SECS), "watch did not reach ag");
         }
 
@@ -29075,9 +29237,9 @@ exec cat > "$PWD/keys""#;
             for _ in 0..3 {
                 self.eng.turn_clock(10_000);
                 self.pass();
-                assert_eq!(self.keys(), expected);
                 assert_eq!(self.resolved().len(), events);
             }
+            assert_eq!(self.recorded_keys(), expected);
         }
 
         fn policy(&self, auto: bool, prefix: &str) {
@@ -29120,7 +29282,7 @@ exec cat > "$PWD/keys""#;
         for _ in 0..5 {
             ag.pass();
         }
-        assert_eq!(ag.keys(), "", "typed at what its manifest denies");
+        assert_eq!(ag.recorded_keys(), "", "typed at what its manifest denies");
         assert!(ag.resolved().is_empty());
         // Leave the same box standing after the rule's first answer.
         ag.paint("cargo check");
@@ -29408,6 +29570,7 @@ exec cat > "$PWD/keys""#;
                         eng.look_hold.hold(ag.agent.clone());
                         eng.agy_manual_hold.let_go();
                         hold.let_go();
+                        wake_monitor(&eng);
                         let reply = first.join().unwrap();
                         assert!(claimed && unchanged && reply.ok, "{stage} {claimed} {unchanged} {:?}", reply.error);
                         assert_eq!(other.unwrap().error_code.as_deref(), Some("box_changed"));
@@ -30003,9 +30166,9 @@ exec cat > "$PWD/keys""#;
         // (Auto Approve's countdown, a second by the engine's clock, turned well past after a
         // few looks: a countdown its menu had started would have answered it, and one started
         // later would show in its view.)
-        std::thread::sleep(Duration::from_secs(1));
+        three_looks(&eng);
         eng.turn_clock(5_000);
-        std::thread::sleep(Duration::from_secs(1));
+        three_looks(&eng);
         assert_eq!(keys(), typed, "typed into its menu");
         assert!(eng.view_of(&eng.db.get_agent("site", "b-1").unwrap()).auto_answer.is_none() && state().limit_menu_stands());
         let told_at_menu = told();
@@ -30016,7 +30179,7 @@ exec cat > "$PWD/keys""#;
         draw(&line);
         until("its line read, the menu gone", 30, &|| matches!(state(), AgentState::QuotaExhausted { dialog: None, .. }));
         assert_eq!(send(&other, "b-1", "third, an agent's at its line"), (DeliveryStatus::StoredInInbox, Some(KeptBecause::OutOfQuota)));
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!(keys(), typed, "typed for an agent while out of quota");
         assert!(kept().iter().any(|b| b.contains("second, an agent's at its menu")) && kept().iter().any(|b| b.contains("third, an agent's at its line")), "{:?}", kept());
         assert_eq!(told().len(), 1, "told again as its menu went");
@@ -30026,7 +30189,7 @@ exec cat > "$PWD/keys""#;
         until("its line typed for a person's message", 15, &|| lines_typed() == 2);
         let got = given();
         assert!(got.contains("fourth, sam's, at its line") && !got.contains("third, an agent's at its line") && !got.contains("second, an agent's at its menu"), "{got}");
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!(lines_typed(), 2, "its line typed again for what an agent sent");
         assert!(kept().iter().any(|b| b.contains("second, an agent's at its menu")) && kept().iter().any(|b| b.contains("third, an agent's at its line")), "{:?}", kept());
         // (Its line still over its prompt, its reset to come: out of quota still.)
@@ -30039,7 +30202,7 @@ exec cat > "$PWD/keys""#;
         let typed = keys();
         assert_eq!(send(&other, "b-1", "fifth, an agent's past its reset").1, Some(KeptBecause::PersonsDialog));
         assert_eq!(send(&sam, "b-1", "sixth, sam's past its reset").1, Some(KeptBecause::PersonsDialog));
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!(keys(), typed, "typed into its menu once its reset passed");
         // (Keep It Going's nudge waited at its line too.)
         assert_eq!(kept().len(), 5, "{:?}", kept());
@@ -30053,15 +30216,11 @@ exec cat > "$PWD/keys""#;
         // The hook can empty the inbox before the watcher saves Working for
         // that delivery. Idle then still belongs to the previous scan. The
         // heartbeat starts a scan, so let the current one finish first.
-        let next_scan = || {
-            let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
-            until("the next scan after delivery", DELIVERY_HANG_GUARD_SECS, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
-        };
-        next_scan();
+        watch_starts(&eng, 1);
         // The prompt still shows the expired limit. It should read idle
         // on the first full scan after delivery and stay idle on the next.
         for _ in 0..2 {
-            next_scan();
+            watch_starts(&eng, 1);
             assert_eq!(state(), AgentState::Idle);
             assert_eq!(lines_typed(), 3, "typed another line after delivery");
         }
@@ -30195,7 +30354,7 @@ exec cat > "$PWD/keys""#;
         // Its line alone, its menu never up: out of quota, not idle; nothing typed for it.
         show(&work, 1, &line);
         until("its line alone read out of quota", 30, &|| matches!(state(), AgentState::QuotaExhausted { dialog: None, .. }));
-        std::thread::sleep(Duration::from_secs(1));
+        three_looks(&eng);
         assert!(matches!(state(), AgentState::QuotaExhausted { dialog: None, .. }), "{:?}", state());
         assert_eq!(keys(), "", "typed for an agent's at its line");
         // A turn under its line: no longer out of quota, and no longer marked.
@@ -30579,9 +30738,9 @@ exec cat > "$PWD/keys""#;
         let reminder = ask(&eng, &lead, Request::ReminderAdd { tree_id: "site".into(), handle: "ag".into(), text: "a reminder at its line".into(), give_now: true, place: None });
         assert!(matches!(&reminder.data, Some(ResponseData::Reminder { given: Some(r), .. }) if r.kept_because == Some(KeptBecause::OutOfQuota)), "{reminder:?}");
         eng.keep_going(&eng.db.get_agent("site", "ag").unwrap());
-        std::thread::sleep(Duration::from_secs(1));
+        three_looks(&eng);
         eng.turn_clock(5_000);
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!(keys(), "", "typed at its line");
         assert!(eng.view_of(&eng.db.get_agent("site", "ag").unwrap()).auto_answer.is_none());
         assert_eq!(told(), 1);
@@ -30603,7 +30762,7 @@ exec cat > "$PWD/keys""#;
         send(&sam, "second, sam's, at its line");
         until("sam's typed", 15, &|| keys().contains("second, sam's, at its line"));
         until("sam's given", 10, &|| !kept().iter().any(|b| b.contains("second, sam's, at its line")));
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert!(!keys().contains("first, an agent's at its line") && !keys().contains("a reminder at its line"), "typed with a person's: {}", keys());
         // (The reminder given now waits as itself, kept for good: its pinned entry.)
         let waiting = || eng.db.list_undelivered_inbox("site", "ag").unwrap().into_iter().map(|i| i.body).collect::<Vec<_>>();
@@ -30643,7 +30802,7 @@ exec cat > "$PWD/keys""#;
         let AgentState::QuotaExhausted { reset_at: Some(reset), .. } = state() else { panic!("{:?}", state()) };
         eng.turn_clock(reset - eng.clock_ms() + 60_000);
         until("idle past its reset", 30, &|| state() == AgentState::Idle);
-        std::thread::sleep(Duration::from_millis(1500));
+        three_looks(&eng);
         assert_eq!(state(), AgentState::Idle, "its record's turn read as work past its reset");
         assert_eq!(eng.db.get_agent("site", "ag").unwrap().lineage.conversation_id.as_deref(), Some(cid), "without its conversation, no record was read");
         assert!(ask(&eng, &lead, Request::SendKey { tree_id: "site".into(), handle: "ag".into(), key: "x".into() }).ok);
@@ -30685,7 +30844,7 @@ exec cat > "$PWD/keys""#;
         assert_eq!(hook(&eng, bash_asked("make deploy-everything")), None, "a 5 s hook held");
         show(&work, 0, &bash_box("make deploy-everything"));
         until("its countdown", 30, &|| standing("make deploy-everything") && view().auto_answer.is_some());
-        std::thread::sleep(Duration::from_secs(1));
+        three_looks(&eng);
         assert!(keys().is_empty(), "answered before its countdown ended");
         eng.turn_clock(10_000);
         until("its answer", 30, &|| !keys().is_empty());
@@ -30734,7 +30893,7 @@ exec cat > "$PWD/keys""#;
         turned_until(&eng, "the unreported box", &|| standing("make unreported"));
         turned_until(&eng, "said", &|| left() == before + 1);
         eng.turn_clock(60_000);
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!((keys().as_str(), left()), ("1\r", before + 1), "the unreported box was answered, or said again");
 
         // Nothing keeps a box quiet past its countdown. The same box, its request one its
@@ -30755,7 +30914,7 @@ exec cat > "$PWD/keys""#;
         let (keys_before, left_before) = (keys().len(), left());
         eng.turn_clock(10_000);
         let due = eng.clock_ms();
-        std::thread::sleep(Duration::from_secs(1));
+        three_looks(&eng);
         assert_eq!((raised(), standing_boxes(&eng), left()), (0, 0, left_before), "left before a few seconds past its time");
         // (A person's `OVERDUE_FOR`, 5 s by the engine's clock, after the look that first
         // finds it due: its clock turned in steps till then, whenever that look comes. Turned
@@ -30870,7 +31029,7 @@ exec cat > "$PWD/keys""#;
         until("left and said", 30, &|| left() == left_before + 1);
         until("raised", 30, &|| raised() == 1);
         eng.turn_clock(60_000);
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!((&keys()[before..], left(), answered_no()), ("\x1b[B", left_before + 1, 1), "typed on with its mark on another answer, or said again");
         idle(4);
 
@@ -30884,7 +31043,7 @@ exec cat > "$PWD/keys""#;
         eng.turn_clock(1_600);
         until("its kept box's countdown", 30, &|| view().auto_answer.as_ref().is_some_and(|a| !a.yes));
         eng.turn_clock(2_300);
-        std::thread::sleep(Duration::from_secs(1));
+        three_looks(&eng);
         assert_eq!(keys().len(), before, "a kept box answered 3.9 s after its allow");
         eng.turn_clock(100);
         until("its moves", 30, &|| keys().len() > before);
@@ -30919,7 +31078,7 @@ exec cat > "$PWD/keys""#;
         // (Its box drawn on after the press, at 0 s: never pressed again, a "1" typed into
         // its prompt; a person's once it has stood a moment, and said.)
         let left_before = left();
-        std::thread::sleep(Duration::from_secs(3));
+        three_looks(&eng);
         assert_eq!(&keys()[before..], "1\r", "pressed again while its box was still drawn");
         eng.turn_clock(2_000);
         until("left once it stood on", 30, &|| left() == left_before + 1);
@@ -30937,9 +31096,9 @@ exec cat > "$PWD/keys""#;
         assert!(set(&person("zoe"), olo_armada_proto::KeptPrompt::Leave, Some(10)).ok);
         let before = keys().len();
         kept(10, "make deploy-third", 1);
-        std::thread::sleep(Duration::from_secs(3));
+        three_looks(&eng);
         eng.turn_clock(60_000);
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!(keys().len(), before, "a box left to Claude Code was answered");
         assert!(view().state.on_box() && view().auto_answer.is_none());
 
@@ -31023,10 +31182,7 @@ exec cat > "$PWD/keys""#;
         until("left for a person", 30, &|| left().len() == 1);
         assert_eq!(left()[0], "An allow rule left b-1's box for a person: Claude Code kept it after its hook’s allow");
         eng.turn_clock(10_000);
-        for _ in 0..5 {
-            let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
-            until("a look of the watch", 10, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
-        }
+        watch_starts(&eng, 5);
         assert_eq!((&keys()[before..], left().len(), pressed()), ("", 1, 0), "typed at, or said again");
         let _ = ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false });
         let _ = std::fs::remove_dir_all(&dir);
@@ -31069,19 +31225,19 @@ exec cat > "$PWD/keys""#;
                 done
             })
         };
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!(nudges(), 0, "nudged before its wait");
         for n in 1..=3 {
             turned_until("a nudge", &|| nudges() == n);
         }
         // (The third said, its wait not passed: no rest yet, in its view or in its tree.)
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!((view().keep_going_rested, rested().len()), (None, 0), "a rest said before the next was due");
         turned_until("its rest told", &|| rested().len() == 1);
         assert_eq!(rested()[0].summary, "Keep It Going: said 3 times in a row, waiting for kg to work");
         until("its view", 30, &|| view().keep_going_rested == Some(3));
         eng.turn_clock(600_000);
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!((nudges(), rested().len()), (3, 1), "nudged or told again at rest");
 
         let zoe = UserIdentity { handle: "zoe".into(), email: String::new(), display_name: "Zoe".into(), auth_level: AuthLevel::LocalPeer { uid: 1000 } };
@@ -31101,7 +31257,7 @@ exec cat > "$PWD/keys""#;
         );
         assert!(sent.ok, "{:?}", sent.error);
         until("counted from nothing", 30, &|| view().keep_going_rested.is_none());
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!(nudges(), 3, "nudged at once after a message: its quiet is from the message");
         turned_until("nudged again", &|| nudges() == 4);
         let _ = ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "kg".into(), tree_subtree: false });
@@ -31891,6 +32047,37 @@ while True:
 
         drop(eng);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn antigravity_mail_between_two_surveys_rearms_skip_before_the_next_look() {
+        let (eng, dir) = test_engine();
+        let ag = AgyScreen::start(&eng, &dir);
+        ag.boundary();
+        let survey = || {
+            ag.draw("● Done.\nHow's the CLI experience so far? Help us improve:\n[1] Good  [2] Fine  [3] Bad  [0] Skip\n? for shortcuts");
+            until("Antigravity drew the survey", WATCH_HANG_GUARD_SECS, &|| olo_agent_screen::parse_survey(olo_agent_screen::Agent::Antigravity, &ag.screen()).is_some());
+        };
+        survey();
+        ag.pass();
+        assert_eq!(ag.recorded_keys(), "0");
+
+        // The sender sees a prompt. By the time the watcher looks again,
+        // Antigravity has already finished the next turn.
+        ag.draw_prompt();
+        let sent = eng.deliver_begin(&ag.stored(), "Check the second file.", &from_lead(), false, &Default::default(), &|_| Vec::new()).unwrap();
+        assert!(matches!(sent, Delivering::Typed { .. }));
+        let submitted = ag.recorded_keys();
+        assert!(submitted.contains("Check the second file.") && submitted.ends_with('\r'), "{submitted:?}");
+        survey();
+        for _ in 0..AGY_SURVEY_ESC_AFTER {
+            ag.pass();
+        }
+        let keys = ag.recorded_keys();
+        ag.stop();
+        drop(ag);
+        ended(eng);
+        assert_eq!(keys, format!("{submitted}0"));
     }
 
     #[test]

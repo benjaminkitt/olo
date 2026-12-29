@@ -1,0 +1,538 @@
+#!/usr/bin/python3 -I
+"""One private child-tab record for two real shells. No agent service."""
+import errno
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+
+
+FEED = Path("/work/desk/child-tab")
+HELPER = "/src/tools/dev/otalk-rex-groups"
+
+
+def follow():
+    if (sys.argv[1:] != ["agent", "follow", "--tabs"] or os.getuid() == 0
+            or __file__ != HELPER or os.environ.get("OLO_REX_LINK_LOCAL") != HELPER
+            or os.environ.get("REX_SERVER_SOCKET") not in ("/work/rex.sock", "unix:///work/rex.sock")
+            or not os.environ.get("OLO_TEST_DESKTOP_ID") or not Path("/work/rex.sock").is_socket()
+            or FEED.resolve(strict=True) != FEED or not stat.S_ISFIFO(FEED.stat().st_mode)
+            or FEED.stat().st_uid != os.getuid() or FEED.stat().st_mode & 0o077):
+        return 1
+    with FEED.open() as stream:
+        fields = json.loads(stream.readline(3072))
+    if len(fields) != 4 or not all(isinstance(item, str) and item for item in fields) or len(set(fields)) != 4:
+        return 1
+    session, parent, tab, block = fields
+    child = dict(id="child-fixture", host_key="local", session_id=session, parent_window_id=parent,
+                 window_id=tab, block_id=block, tab=True, cli="command", name="Sample", title="Sample",
+                 model="", effort="", state="idle")
+    print(json.dumps(dict(t="snapshot", proto=1, cursor=1, agents=[child])), flush=True)
+    # A helper can see a held tab disappear before Undo brings it back.
+    # Report that loss once. Never send the original relationship again.
+    with FEED.open() as stream:
+        if json.loads(stream.readline(3072)) != ["gone", session, tab, block]:
+            return 1
+    print(json.dumps(dict(t="gone", id=child["id"])), flush=True)
+    with FEED.with_suffix(".gone").open("x") as reply:
+        reply.write("gone")
+    # The client keeps its end of stdin open for the lifetime of a follow.
+    sys.stdin.buffer.read(1)
+    return 0
+
+
+FINISH = FEED.with_suffix(".finish")
+SCRIPT = 'IFS= read -r line < /work/desk/child-tab.finish && test "$line" = finish'
+
+
+def wait_for_exit(sid, sample, rpc, check):
+    check(FINISH.resolve() == FINISH and sample == Path("/work/home/Term Project")
+          and os.environ["REX_SERVER_SOCKET"] == "unix:///work/rex.sock"
+          and Path.cwd() == Path("/work") and os.getuid() != 0, "Expected the private server.")
+    os.mkfifo(FINISH, 0o600)
+    options = dict(shell="none", command=["/bin/bash", "--noprofile", "--norc", "-c", SCRIPT],
+                   cwd=str(sample), exit={"on_completion": True})
+    return rpc("session.new_window", session_id=sid, focus=True,
+               layout={"block": {"flavor": "com.superlogical.terminal.shell", "options": options}})
+
+
+def exercise_group(session, sid, parent, child, spare, known, sample, client, owner, proof, *,
+                   studio, guard, verified, current, action, intent, undo, shell, remember, processes,
+                   view, tabs, rpc, wait_for, check, save_report):
+    check(session.env["OLO_REX_LINK_LOCAL"] == HELPER and session.args.client_case in (["groups"], ["child-exit"])
+          and FEED.resolve(strict=True) == FEED and stat.S_ISFIFO(FEED.stat().st_mode)
+          and FEED.stat().st_uid == os.getuid() and not FEED.stat().st_mode & 0o077,
+          "The private tab feed is missing.")
+    [active] = known[child]
+    [root] = known[parent]
+    [alone] = known[spare]
+
+    def tell(gone=False):
+        try:
+            fd = os.open(FEED, os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        except OSError as e:
+            if e.errno != errno.ENXIO:
+                raise
+            return
+        with os.fdopen(fd, "w") as stream:
+            check(stat.S_ISFIFO(os.fstat(fd).st_mode), "Only the private fixture may supply a tab relationship.")
+            stream.write(json.dumps(["gone", sid, child, active] if gone else [sid, parent, child, active]) + "\n")
+        return True
+
+    def record(step):
+        proof.setdefault("steps", []).append(step)
+        save_report(session.args.client_case[0], proof)
+
+    def screen(surface):
+        window = next((w for w in session.screen() if w.get("surface") == surface and w["pid"] == owner["pid"]
+                       and w.get("content") and not w.get("settling")), None)
+        if not window:
+            return
+        session.pid = owner["pid"]
+        nodes = [n for tree in session.menu(tree=True) if tree.get("surface") == surface
+                 for n in tree["nodes"] if not n.get("offscreen")]
+        return window, nodes
+
+    def strip(detached=False):
+        found = screen(owner["surface"])
+        if not found:
+            return
+        window, nodes = found
+        choices = [n for n in nodes if n["role"] == "Tab" and "selected" in n]
+        selected = [n for n in choices if n["selected"] and ", 1 child tab" in n["name"]]
+        if len(choices) != 2 or len(selected) != 1:
+            return
+        names = {n.get("name") for n in nodes if n["role"] == "Button" and n["enabled"]}
+        if not any((name or "").startswith("Child tabs of ") for name in names):
+            return
+        if detached:
+            if ("In another window" not in selected[0]["name"] or not {"Show Window", "Return Tab"} <= names
+                    or any(n["role"] == "Terminal" for n in nodes)):
+                return
+        elif not window["focused"] or "In another window" in selected[0]["name"]:
+            return
+        return window, selected[0]
+
+    def point(w, n):
+        return tuple(round(w["content"][k] + n[k] + n[d] / 2) for k, d in (("x", "width"), ("y", "height")))
+
+    def shown(source, tab=child):
+        guard()
+        current(source, tab, 1)
+        live = view(source)
+        [item] = [w for w in live["windows"] if w["window_id"] == tab]
+        check(live["active_window_id"] == tab and item["focused_block_id"] in known[tab]
+              and shell(source, item["focused_block_id"]) == processes[item["focused_block_id"]],
+              "The original tab lost its selected shell.")
+        return wait_for("one selected parent with its live child", strip, 8)
+
+    def select(source, tab):
+        action("session.select", session_id=source, window_id=tab)
+        current(source, tab, 1)
+
+    def visit(direction, source, tab):
+        guard()
+        [pane] = tabs(view(source))[tab]
+        before = shell(source, pane)
+        result = action("client.navigate." + direction)
+        check(before and result == dict(host="local", session_id=source, window_id=tab, block_id=pane),
+              f"{direction} chose a stale session or tab. {result}")
+        current(source, tab, 1)
+        live = view(source)
+        [chosen] = [t for t in live["windows"] if t["window_id"] == tab]
+        check(live["active_window_id"] == tab and chosen["focused_block_id"] == pane and shell(source, pane) == before,
+              "History selected a different tab or program.")
+        guard()
+        proof.setdefault("visits", []).append(dict(direction=direction, **result))
+        record("history-" + direction)
+
+    def torn_off():
+        for w in session.screen():
+            if w["pid"] != owner["pid"] or w["id"] == owner["id"] or not w["focused"] or not w.get("surface"):
+                continue
+            found = screen(w["surface"])
+            if found and any(n["role"] == "Terminal" and n.get("focused") for n in found[1]):
+                return w
+
+    def check_torn(source):
+        torn = wait_for("the separate terminal", torn_off, 8)
+        guard()
+        live = view(source)
+        check(live["active_window_id"] == child and tabs(live).get(child) == {active}
+              and shell(source, active) == processes[active], "Detach opened the parent instead of its child.")
+        return torn
+
+    def returned(source, torn):
+        wait_for("the detached tab to return", lambda: all(w["id"] != torn["id"] for w in session.screen()), 8)
+        shown(source)
+
+    def menu_detach():
+        win, tab = shown(sid)
+        session.kit("click", *point(win, tab), "right")
+
+        def menu():
+            hits = [(t["surface"], rows) for t in session.menu(tree=True)
+                    if (rows := [n for n in t["nodes"] if n["role"] == "MenuItem"])
+                    and any(n.get("name") == "Move Tab to New Window" and n["enabled"] for n in rows)]
+            return hits[0] if len(hits) == 1 else None
+
+        surface, items = wait_for("the tab’s Move Tab to New Window item", menu, 5)
+        for _ in range(len(items) + 1):
+            found = menu()
+            check(found and found[0] == surface, "The tab menu changed.")
+            choice = [n for n in found[1] if n.get("selected")]
+            if len(choice) == 1 and choice[0]["name"] == "Move Tab to New Window" and choice[0]["enabled"]:
+                guard()
+                check(view(sid)["active_window_id"] == child and menu() == found, "The selected menu command changed.")
+                session.kit("key", 57)
+                return
+            session.kit("key", 108)
+        raise RuntimeError("Could not select Move Tab to New Window.")
+
+    select(sid, child)
+    baseline = verified()
+    check(list(tabs(baseline)) == [parent, child, spare] and baseline["active_window_id"] == child,
+          "The fixture needs a parent, child and independent tab in that order.")
+    proof["members"] = dict(parent=parent, child=child, spare=spare, focus=active)
+    wait_for("the private tab feed", tell, 10)
+    shown(sid)
+    record("grouped")
+    def forget():
+        guard()
+        check(tabs(view(sid)) == {parent: {root}, spare: {alone}}, "The original child is still visible.")
+        wait_for("the helper to read the original tab ID", lambda: tell(True), 5)
+        wait_for("the helper’s removal report", lambda: FEED.with_suffix(".gone").read_text() == "gone", 5)
+        record("helper-forgot-child")
+
+    undo(forget)
+    shown(sid)
+    check(list(tabs(verified())) == [parent, child, spare], "Undo lost the child’s original slot.")
+    record("undo-child")
+
+    def sidebar():
+        found = screen(owner["surface"])
+        if not found:
+            return
+        _, nodes = found
+        tabs = [n for n in nodes if n["role"] == "Tab" and "checked" in n]
+        return len(tabs) == 2 and [t["checked"] for t in sorted(tabs, key=lambda t: t["y"])] == [True, False]
+
+    wait_for("the sidebar to show the selected group and the independent tab", sidebar, 8)
+    record("sidebar-child")
+
+    def parent_row(selected):
+        found = screen(owner["surface"])
+        if not found or not found[0]["focused"]:
+            return
+        win, nodes = found
+        headers = [n for n in nodes if n["role"] == "DisclosureTriangle"]
+        group = [n for n in headers if n["name"] == "Close checks" and n["checked"]]
+        if len(group) != 1:
+            return
+        start = group[0]["y"]
+        end = min((n["y"] for n in headers if n["y"] > start), default=float("inf"))
+        rows = sorted((n for n in nodes if n["role"] == "Tab" and "checked" in n and start < n["y"] < end),
+                      key=lambda n: n["y"])
+        if [n["checked"] for n in rows] == [selected, False]:
+            return win, rows[0]
+
+    if session.args.client_case == ["child-exit"]:
+        # The helper has already forgotten the child. Its visual
+        # placement survived Undo on the same connection.
+        def from_studio():
+            select(*studio)
+            check(action("session.expand", session_id=sid) == dict(session_id=sid, expanded=True),
+                  "Could not reveal the inactive group.")
+            wait_for("the inactive parent", lambda: parent_row(False), 8)
+
+        def revisit():
+            current(*studio, 1)
+            win, row = wait_for("the same parent row", lambda: parent_row(False), 8)
+            session.kit("click", *point(win, row))
+
+        from_studio()
+        revisit()
+        shown(sid, child)
+        record("remembered-child")
+        # Once the child exits, Back from Studio must skip its visit.
+        select(sid, spare)
+        select(sid, child)
+        shown(sid, child)
+        from_studio()
+        pid, started = processes[active]
+        target = Path("/proc") / str(pid)
+        gate = FINISH.stat()
+        check(FINISH.resolve(strict=True) == FINISH and stat.S_ISFIFO(gate.st_mode)
+              and gate.st_uid == os.getuid() and not gate.st_mode & 0o077,
+              "The exit fixture changed.")
+        with os.fdopen(os.open(FINISH, os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "w") as release:
+            check(os.path.samestat(os.fstat(release.fileno()), gate) and verified()["active_window_id"] == child
+                  and shell(sid, active) == (pid, started) and SCRIPT.encode() in (target / "cmdline").read_bytes().split(b"\0")
+                  and (target / "cwd").samefile(sample), "Only the waiting child may finish.")
+            release.write("finish\n")
+        wait_for("the original child to exit", lambda: not target.exists() and child not in tabs(view(sid)), 10)
+        proof["exited"] = processes.pop(active)
+        del known[child]
+        check(list(tabs(verified())) == [parent, spare], "The exit changed an unrelated tab.")
+        current(*studio, 1)
+        record("ordinary-exit")
+        visit("back", sid, spare)
+        visit("forward", *studio)
+        revisit()
+        current(sid, parent, 1)
+        check(verified()["active_window_id"] == parent and shell(sid, root) == processes[root],
+              "The remembered child did not fall back to its original parent.")
+
+        def ungrouped():
+            _, nodes = screen(owner["surface"]) or (None, [])
+            choices = [n for n in nodes if n["role"] == "Tab" and "selected" in n]
+            return (len(choices) == 2 and sum(n["selected"] for n in choices) == 1
+                    and not any("child tab" in n["name"] for n in choices)
+                    and not any(n["role"] == "Button" and n.get("name", "").startswith("Child tabs of ") for n in nodes))
+
+        wait_for("two independent tabs", ungrouped, 8)
+        record("returned-parent")
+        return
+
+    win, tab = shown(sid)
+    x, y = point(win, tab)
+    session.kit("drag", x, y, x, y + 100)
+    torn = check_torn(sid)
+    wait_for("a child placeholder in the original strip", lambda: strip(True), 8)
+    record("drag-child")
+
+    def refused(command, reason, **args):
+        try:
+            action(command, **args)
+        except RuntimeError as error:
+            result = json.loads(str(error).split(" failed. ", 1)[1])
+            check(result.get("ok") is False and result.get("error") == reason, f"Unexpected refusal. {error}")
+        else:
+            raise RuntimeError(f"{command} changed an unavailable selection.")
+
+    for move in ("next", "previous"):
+        refused("client.tab." + move, "Return the tab to its workspace to switch tabs or sessions.")
+        check(check_torn(sid)["surface"] == torn["surface"] and strip(True),
+              "Cycling tabs changed the detached presentation.")
+        record("detached-refused-" + move)
+    action("client.tab.move_to_new_window")
+    returned(sid, torn)
+    record("return-child")
+
+    entry = intent("NewRexSessionIntent", name="Close neighbors", host="local", folder=str(sample))["session"]
+    other, neighbor = entry["id"], entry["window_id"]
+    check(other and other != sid and entry["host"] == "local" and not entry["remote"] and neighbor not in known,
+          "The transfer needs a new adjacent session.")
+    current(other, neighbor, 1)
+    [base] = tabs(view(other))[neighbor]
+    remember(base, other)
+    ordered = [s["session_id"] for s in rpc("session.list")["sessions"]]
+    step = ordered.index(other) - ordered.index(sid)
+    check(abs(step) == 1 and len(ordered) == 3, "The private sessions are no longer adjacent.")
+    direction, reverse = ("next", "previous") if step == 1 else ("previous", "next")
+
+    def layout(at_home):
+        source, destination = (left | group, right) if at_home else (left, right | group)
+        guard()
+        check([s["session_id"] for s in rpc("session.list")["sessions"]] == ordered, "Session order changed.")
+        for which, expected in ((sid, source), (other, destination)):
+            state = view(which)
+            entries = rpc("session.list_blocks", session_id=which)["blocks"]
+            assigned = {pane for panes in expected.values() for pane in panes}
+            check(tabs(state) == expected and len(entries) == len(assigned)
+                  and {b["block_id"] for b in entries} == assigned and all(b.get("owner") == client for b in entries)
+                  and all(shell(which, b) == processes[b] for b in assigned),
+                  "A tab, owner or process changed before or after a group move.")
+
+    group = {parent: {root}, child: {active}}
+    left, right = {spare: {alone}}, {neighbor: {base}}
+
+    layout(True)
+    check(action("session.expand", session_id=sid) == dict(session_id=sid, expanded=True),
+          "The inactive tab group did not expand.")
+    for selected, target in ((False, child), (True, parent)):
+        current(sid if selected else other, child if selected else neighbor, 1)
+        check(view(sid)["active_window_id"] == child, "The inactive session forgot its selected child.")
+        win, row = wait_for("the original session’s group row", lambda: parent_row(selected), 8)
+        x, y = point(win, row)
+        if selected:
+            # The row now points to the parent. Make a separate click
+            # inside that row, not a double-click on its previous target.
+            check(row["width"] >= 32, "The tab row is too narrow for a second click.")
+            x -= round(row["width"] / 4)
+        session.kit("click", x, y)
+        shown(sid, target)
+        record("return-parent" if selected else "revisit-child")
+    select(sid, child)
+    layout(True)
+    menu_detach()
+    torn = check_torn(sid)
+    wait_for("the detached child marker", lambda: strip(True), 8)
+    record("menu-child")
+
+    for op, source, dest, focus in ((direction, sid, other, child), (reverse, other, sid, parent)):
+        if source == other:
+            select(other, neighbor)
+            select(other, child)
+            select(other, parent)
+            shown(other, parent)
+        layout(source == sid)
+        check(view(source)["active_window_id"] == focus, "The selected member changed before transfer.")
+        reply = action("client.tab.move_to_" + op + "_session")
+        check((reply["session_id"], reply["window_id"]) == (dest, focus)
+              and view(source)["revision"] >= reply["revision"] and view(dest)["revision"] >= reply["to_revision"],
+              "The result did not identify the moved tab and both server revisions.")
+        if source == sid:
+            check_torn(other)
+            for navigation in ("back", "forward"):
+                refused("client.navigate." + navigation, "Choose a workspace window to visit another tab.")
+                check(check_torn(other)["surface"] == torn["surface"], "History replaced the detached child.")
+                layout(False)
+                record("detached-refused-" + navigation)
+            action("client.tab.move_to_new_window")
+            returned(other, torn)
+        shown(dest, focus)
+        layout(dest == sid)
+        check(list(tabs(view(dest)))[-2:] == [parent, child], "Moving the selected parent changed the child order.")
+        proof.setdefault("transfers", []).append(reply)
+        record("transfer-" + op)
+
+    # The visits were recorded on the other session before the group moved home.
+    visit("back", sid, child)
+    layout(True)
+    visit("forward", sid, parent)
+    layout(True)
+    select(sid, child)
+    shown(sid)
+    select(sid, spare)
+    index = [wid for wid in tabs(view(sid)) if wid != child].index(parent) + 1
+    action("client.tab.goto", index=index)
+    shown(sid)
+    layout(True)
+    record("remember-child")
+
+    def order(first, vertical=False):
+        def visible():
+            window, nodes = screen(owner["surface"]) or ({}, [])
+            rows = [n for n in nodes if n["role"] == "Tab" and "selected" in n]
+            if not window.get("focused") or len(rows) != 2:
+                return
+            axis, other_axis = ("y", "x") if vertical else ("x", "y")
+            rows.sort(key=lambda n: n[axis])
+            return (rows[0][other_axis] == rows[1][other_axis] and rows[0][axis] < rows[1][axis]
+                    and [row["selected"] for row in rows] == [first, not first])
+
+        shown(sid)
+        layout(True)
+        top = [tab for tab in tabs(view(sid)) if tab != child]
+        check(top == ([parent, spare] if first else [spare, parent]), "The group moved to a different slot.")
+        wait_for("the selected group in the same slot as its server tab", visible, 8)
+
+    order(False)
+    action("client.tab.next")
+    current(sid, spare, 1)
+    layout(True)
+    check(view(sid)["active_window_id"] == spare, "Next Tab did not wrap to the independent tab.")
+    record("next-wrap")
+    action("client.tab.previous")
+    order(False)
+    record("previous-wrap-child")
+
+    key = "client.setting.interface.toolbar.layout"
+    prefs = session.profile / "rex/terminal/preferences.json"
+
+    def saved():
+        choices = json.loads(prefs.read_text())["choices"]
+        return choices["values"][key], choices.get("last_right", False)
+
+    initial, was_right = saved()
+    side = "right" if was_right else "left"
+    check(initial == "above", "Expected the private horizontal strip.")
+    try:
+        check(action(key, value=side) == side, "Could not move the tabs to the side.")
+        wait_for("vertical tabs", lambda: saved() == (side, was_right), 8)
+        order(False, True)
+        for generic in (False, True):
+            for move, first in (("backward", True), ("forward", False)):
+                command = "client.tab.move" if generic else "client.tab.move." + move
+                args = {"direction": move} if generic else {}
+                action(command, **args)
+                order(first, True)
+                refused(command, "The tab is already at that end.", **args)
+                order(first, True)
+                record(("move-" if generic else "step-") + move + "-child")
+    finally:
+        check(action(key, value=initial) == initial, "Could not restore the tab strip.")
+        wait_for("the original tab position", lambda: saved() == (initial, was_right), 8)
+    order(False)
+
+    # The picker names the tab, while the RPC uses only its anchor. Move
+    # that anchor on the same private server before accepting the picker.
+    from concurrent.futures import ThreadPoolExecutor
+
+    select(sid, spare)
+    layout(True)
+    rpc("session.set_window_label", session_id=sid, window_id=spare, label="Drafts")
+    [anchor] = action("pane.split.right")["block_ids"]
+    remember(anchor)
+    left[spare].add(anchor)
+    current(sid, spare, 2)
+    select(sid, child)
+    shown(sid)
+    layout(True)
+    original = view(sid)
+    check(original["windows"][0]["window_id"] == spare and original["windows"][0]["focused_block_id"] == anchor,
+          "The first destination must be the new split.")
+    caption = "Move Pane to Tab"
+    previous = {w["id"] for w in session.screen()}
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        pending = worker.submit(intent, "RunRexActionIntent", action="pane.move_to_tab")
+        question = session.front(caption)
+        check(question["pid"] == owner["pid"] and question["id"] not in previous, "Unexpected destination window.")
+
+        def still_open():
+            return any(w.get("surface") == question["surface"] and w["id"] == question["id"] and w["pid"] == owner["pid"]
+                       and w["title"] == caption and w["focused"] for w in session.screen())
+
+        try:
+            win, selector = session.find("Move to", caption, role="ComboBox", value="Drafts")
+            layout(True)
+            check(still_open() and not pending.done() and view(sid)["active_window_id"] == child,
+                  "The picker changed before moving its anchor.")
+            rpc("session.move_block", session_id=sid, block_id=anchor, anchor_block_id=root,
+                side="after", direction="horizontal")
+            left[spare].remove(anchor)
+            group[parent].add(anchor)
+            rpc("session.focus_window", session_id=sid, window_id=child)
+            layout(True)
+            session.kit("move", *point(win, selector))
+            win, button = session.find("Move", caption, role="Button", enabled=True)
+            check(win["id"] == question["id"] and still_open() and not pending.done() and view(sid)["active_window_id"] == child,
+                  "The picker was replaced or the selection changed.")
+            session.kit("click", *point(win, button))
+            session.gone(caption)
+            try:
+                pending.result(timeout=20)
+            except RuntimeError as error:
+                check("The destination pane moved or closed." in str(error), "Unexpected reason for stopping the move.")
+            else:
+                raise RuntimeError("The moved anchor must not redirect the selected pane.")
+        finally:
+            if still_open():
+                session.ipc("close", id=question["id"])
+    shown(sid)
+    layout(True)
+    record("refused-stale-anchor")
+    rpc("session.move_block", session_id=sid, block_id=anchor, anchor_block_id=alone, side="after", direction="horizontal")
+    group[parent].remove(anchor)
+    left[spare].add(anchor)
+    select(sid, child)
+    shown(sid)
+    layout(True)
+    check(list(tabs(view(sid))) == list(tabs(original)), "The tabs changed order after declining the stale move.")
+    record("restored-anchor")
+
+
+if __name__ == "__main__":
+    sys.exit(follow())

@@ -1,0 +1,230 @@
+use super::*;
+use crate::widgets::SCROLL_BAR;
+
+#[cfg(feature = "lint")]
+#[test]
+fn quit_in_a_dialog_asks_the_app_before_closing() {
+    use crate::lint::{DRAWN_GUARD, drawn};
+    use olo_interface::{IntoElement as _, ParentElement as _};
+
+    let home = crate::test_dir::new("dialog-quit-");
+    let test = "app::tests::quit_in_a_dialog_asks_the_app_before_closing";
+    if crate::lint::own_program_with(test, |child| {
+        child.env_clear().env("HOME", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("TMPDIR", home.path());
+    })
+    .is_some()
+    {
+        return;
+    }
+
+    struct Editor {
+        menu: bool,
+    }
+    impl View for Editor {
+        type Message = ();
+
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            let mut view = div();
+            if self.menu {
+                view = view.child(crate::MenuBar::fixed(cx, vec![crate::Menu::new("File").item("Quit", "quit")]));
+            }
+            view.into_element()
+        }
+    }
+
+    let asked = Arc::new(AtomicBool::new(false));
+    let answer = asked.clone();
+    let ended = crate::lint::program_that_ends(move |app| {
+        crate::on_quit_requested(app, move |_| {
+            answer.store(true, Ordering::Release);
+            crate::quit();
+        });
+    });
+    let document = open_window(WindowOptions::new("Draft", 320., 200.), |_| Editor { menu: true });
+    drawn(&document, |_| ());
+    let dialog = open_window(WindowOptions::new("Save", 240., 100.).dialog(), |_| Editor { menu: false });
+    drawn(&dialog, |cx| cx.headless_key("ctrl-q")).recv_timeout(DRAWN_GUARD).unwrap();
+    ended.recv_timeout(DRAWN_GUARD).expect("the dialog never passed Quit to the app");
+    assert!(asked.load(Ordering::Acquire), "Quit bypassed the app's handler");
+}
+
+#[test]
+fn only_an_independent_floating_panel_can_keep_its_position() {
+    let panel = || WindowOptions::new("Settings", 400., 300.).floating();
+    assert_eq!(panel().keep_frame("fonts").position_tag().as_deref(), Some("position:fonts"));
+    assert_eq!(panel().keep_size("fonts").position_tag(), None);
+    assert_eq!(WindowOptions::new("Document", 400., 300.).keep_frame("main").position_tag(), None);
+    assert_eq!(panel().dialog().keep_frame("fonts").position_tag(), None);
+    assert_eq!(panel().child().keep_frame("fonts").position_tag(), None);
+    assert_eq!(panel().keep_frame("a under-pointer").position_tag(), None);
+    assert_eq!(panel().keep_frame("k".repeat(129)).position_tag(), None);
+}
+
+fn now(w: f32, h: f32) -> Size<Pixels> {
+    size(px(w), px(h))
+}
+
+/// A window that follows what it shows: as big as it needs where the
+/// screen has room; past the room down, as tall as the room and
+/// widened by its bar; past it across (a fixed panel wider than the
+/// screen), as wide as the room and scrolled across too.
+#[test]
+fn a_fitted_window_stays_in_the_screens_room() {
+    // The smallest screen, beside Deskbar: Display (950 × 551) fits,
+    // as it is.
+    let room = (1094.0, 736.0);
+    assert_eq!(fitted((950.0, 400.0), 950.0, true, now(950.0, 400.0), 551.0, room), ((950.0, 551.0), (false, false)));
+    // Too tall: the room's height, the bar beside it.
+    assert_eq!(fitted((950.0, 400.0), 950.0, true, now(950.0, 551.0), 900.0, room), ((950.0 + SCROLL_BAR, 736.0), (true, false)));
+    // 1440 × 900 at 2× (720 × 450): too wide and too tall, both ways.
+    let small = (656.0, 386.0);
+    assert_eq!(fitted((950.0, 400.0), 950.0, true, now(950.0, 551.0), 551.0, small), ((656.0, 386.0), (true, true)));
+    // Too wide only, but the bar across takes it past the room down.
+    assert_eq!(fitted((700.0, 300.0), 700.0, true, now(700.0, 380.0), 380.0, small), ((656.0, 386.0), (true, true)));
+    // Too wide, room down for the bar across: as tall as it needs and the bar.
+    assert_eq!(fitted((700.0, 300.0), 700.0, true, now(700.0, 300.0), 300.0, small), ((656.0, 300.0 + SCROLL_BAR), (false, true)));
+    // Its bar down would take it past the room across.
+    assert_eq!(fitted((1088.0, 400.0), 1088.0, true, now(1088.0, 400.0), 900.0, room), ((1094.0, 736.0), (true, true)));
+    // One the person sizes: their width, never scrolled across.
+    assert_eq!(fitted((950.0, 400.0), 950.0, false, now(900.0, 500.0), 551.0, small), ((900.0, 386.0), (true, false)));
+}
+
+/// A fixed window that can be laid out narrower (its columns stacked:
+/// `narrowest`) is as wide as the room has for it, scrolled only
+/// down; narrower than that room, it is laid out at its narrowest and
+/// scrolled across; as wide as its own where there's room.
+#[test]
+fn a_window_that_can_narrow_scrolls_only_down() {
+    let small = (534.0, 386.0);
+    // Display (940, its columns stacked at 480): 534 across, its bar
+    // down its side, laid out at 520.
+    assert_eq!(fitted((940.0, 520.0), 480.0, true, now(940.0, 520.0), 900.0, small), ((534.0, 386.0), (true, false)));
+    assert_eq!(fitted((940.0, 300.0), 480.0, true, now(940.0, 300.0), 300.0, small), ((534.0, 300.0), (false, false)));
+    // A room narrower than it can be: at its narrowest, across.
+    assert_eq!(fitted((940.0, 300.0), 480.0, true, now(940.0, 300.0), 300.0, (400.0, 386.0)), ((400.0, 300.0 + SCROLL_BAR), (false, true)));
+    // Room for it: its own width.
+    assert_eq!(fitted((940.0, 520.0), 480.0, true, now(940.0, 520.0), 551.0, (1094.0, 736.0)), ((940.0, 551.0), (false, false)));
+    // Held at a width it can be laid out at: down only.
+    assert_eq!(scrolls_at((940.0, 520.0), 480.0, true, now(534.0, 386.0), 900.0), (true, false));
+}
+
+/// A fitted view chooses its layout using the room inside the Frame.
+/// Its bar used to make the view choose columns it had no room for,
+/// and the two layouts kept asking the window for different sizes.
+#[cfg(feature = "lint")]
+#[test]
+fn ui_lint_a_fitted_view_keeps_its_width_beside_its_scroll_bar() {
+    use std::sync::mpsc::{Sender, channel};
+
+    const FIT_HANG_GUARD: Duration = Duration::from_secs(60);
+    struct Files {
+        tall: bool,
+        sized: Sender<(Size<Pixels>, Pixels)>,
+    }
+
+    impl View for Files {
+        type Message = ();
+
+        fn command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+            self.tall = command == "show-files";
+            cx.invalidate();
+            true
+        }
+
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            let width = cx.viewport_size().width;
+            let outer = olo_interface::WindowCx::viewport_size(cx);
+            let _ = self.sized.send((outer, width));
+            let height = if self.tall && width < px(730.0) { 760.0 } else { 617.0 };
+            div().h(px(height)).flex_shrink_0().into_element()
+        }
+    }
+
+    let _lint = crate::lint::Lint::new();
+    let (sized, sizes) = channel();
+    let options = WindowOptions { fixed: true, ..WindowOptions::new("DiskBackup", 720.0, 300.0).fits_content() };
+    let window = open_window(options, move |_| Files { tall: false, sized });
+    let saw = |outer, width| {
+        let end = Instant::now() + FIT_HANG_GUARD;
+        loop {
+            let (seen, inside) = sizes.recv_timeout(end.saturating_duration_since(Instant::now())).expect("fitted window hang guard expired waiting for its size");
+            if seen == outer {
+                assert!(inside < px(730.0), "the view laid out on the scrollbar's width at {seen:?}");
+                if inside == width {
+                    break;
+                }
+            }
+        }
+    };
+
+    let plain = now(720.0, 617.0);
+    saw(plain, px(720.0));
+    window.with(|cx| {
+        cx.command("show-files");
+    });
+    saw(now(720.0 + SCROLL_BAR, 736.0), px(720.0));
+    let scroll = crate::lint::on(&window, |cx| {
+        assert!(cx.flush_now());
+        crate::lint::frame_scroll(cx.window_id()).unwrap().1.height
+    });
+    assert!(scroll.is_some_and(|range| range > px(0.0)), "the bottom of the Files page is reachable");
+    window.with(|cx| {
+        cx.command("show-schedule");
+    });
+    saw(plain, px(720.0));
+    window.close();
+}
+
+/// The room across is beside Deskbar: on 1440 × 900 at 2× (720
+/// points), 534, as app_server's `usable_area` leaves a window's
+/// content there (Deskbar's 172, its gap of 4, the frame's 5 each
+/// side); on the smallest screen, 1,094, Display's 940 fitting whole.
+#[test]
+fn the_room_across_is_beside_deskbar() {
+    assert_eq!(room_across(720.0), 534.0);
+    assert_eq!(room_across(1280.0), 1094.0);
+    assert!(room_across(1280.0) >= 950.0);
+    // Never under 320.
+    assert_eq!(room_across(200.0), 320.0);
+}
+
+/// On a display whose room app_server has said, a window has all of
+/// it but its frame: beside Deskbar the same room as the estimate
+/// (the smallest screen's 1,104 less 10, 1,094), and with Deskbar
+/// folded away its whole width (1,280 less 10), a 1,200-point panel
+/// fitting whole there; never under 320.
+#[test]
+fn the_room_is_the_displays_once_it_is_known() {
+    assert_eq!(room_in(1104.0), room_across(1280.0));
+    assert_eq!(room_in(1280.0), 1270.0);
+    let ((w, _), (down, across)) = fitted((1200.0, 160.0), 1200.0, true, now(1094.0, 160.0), 150.0, (room_in(1280.0), 736.0));
+    assert_eq!((w, down, across), (1200.0, false, false));
+    let ((w, _), (_, across)) = fitted((1200.0, 160.0), 1200.0, true, now(1094.0, 160.0), 150.0, (room_in(1104.0), 736.0));
+    assert_eq!((w, across), (1094.0, true));
+    assert_eq!(room_in(200.0), 320.0);
+    // Down, its display's room less the tab's and edges' (a panel's
+    // zone of 120 over an 800-point display: 680, so 616).
+    assert_eq!(room_down_in(680.0), 616.0);
+    assert_eq!(room_down_in(800.0), 736.0);
+    assert_eq!(room_down_in(100.0), 240.0);
+}
+
+/// Held at a size (a tile, a zoom, given less than asked): scrolled
+/// as it is there, across too where a fixed window is narrower than
+/// its own width, the bar across taking from the height.
+#[test]
+fn a_held_window_scrolls_as_it_is() {
+    // Put beside Deskbar on a 720-point screen: across, and down for
+    // the bar along its foot.
+    assert_eq!(scrolls_at((940.0, 520.0), 940.0, true, now(534.0, 386.0), 380.0), (true, true));
+    // Room down for the bar: across only.
+    assert_eq!(scrolls_at((940.0, 300.0), 940.0, true, now(534.0, 386.0), 300.0), (false, true));
+    // As wide as it is: down only, as before.
+    assert_eq!(scrolls_at((520.0, 300.0), 520.0, true, now(534.0, 300.0), 386.0), (true, false));
+    // Its bar down takes it past the width held.
+    assert_eq!(scrolls_at((530.0, 300.0), 530.0, true, now(534.0, 300.0), 386.0), (true, true));
+    // One the person sizes is never scrolled across.
+    assert_eq!(scrolls_at((940.0, 520.0), 940.0, false, now(534.0, 386.0), 380.0), (false, false));
+    // Nothing to scroll.
+    assert_eq!(scrolls_at((520.0, 300.0), 520.0, true, now(534.0, 386.0), 300.0), (false, false));
+}

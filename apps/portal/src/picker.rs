@@ -245,6 +245,10 @@ impl Picker {
 
     /// Answered: shared (the choice) or cancelled; the window goes.
     fn finish(&mut self, share: bool, cx: &mut Cx<Self>) {
+        if share && !ui::can_grant(cx) {
+            cx.invalidate();
+            return;
+        }
         let answer = if share { self.chosen() } else { None };
         if share && answer.is_none() {
             return;
@@ -344,11 +348,9 @@ impl View for Picker {
                 body.child(div().h(px(windows_height(self.windows.len()) + 4.0)).child(ScrollView::new(&self.scroll).border(false).auto_hide(true).child(div().p(px(2.0)).child(grid))))
             };
         }
-        let cancel = Button::new("Cancel").on_click(cx.listener(|p: &mut Picker, _: &ClickEvent, cx| p.finish(false, cx)));
-        // (Return shares: the default button. Escape cancels.)
+        let cancel = Button::new("Cancel").default(true).on_click(cx.listener(|p: &mut Picker, _: &ClickEvent, cx| p.finish(false, cx)));
         let share = Button::new(if self.control != 0 { "Allow" } else { "Share" })
-            .default(true)
-            .enabled(self.selected.is_some())
+            .enabled(self.selected.is_some() && ui::can_grant(cx))
             .on_click(cx.listener(|p: &mut Picker, _: &ClickEvent, cx| p.finish(true, cx)));
         div()
             .size_full()

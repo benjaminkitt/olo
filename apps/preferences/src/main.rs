@@ -404,7 +404,7 @@ impl Prefs {
     }
 
     pub(crate) fn handle_args(&mut self, args: &[String]) {
-        // A setting to show (the command palette's, `olo_xdg::settings`):
+        // A setting to show (the command palette's, `olo_preferences_index`):
         // its panel opens with it lit, on its tab, in its box.
         let (mut show, mut tab, mut group, mut rest) = (None, None, None, Vec::new());
         // (Mail's Add an Account…: the IMAP tab, and its dialog over it.)
@@ -975,7 +975,7 @@ struct Destination {
     name: SharedString,
     location: SharedString,
     panel: &'static str,
-    setting: Option<&'static olo_xdg::settings::Setting>,
+    setting: Option<&'static olo_preferences_index::Setting>,
 }
 
 impl Destination {
@@ -1009,7 +1009,7 @@ fn destinations(query: &str, otalk_enabled: bool) -> Vec<Destination> {
             }
         }
     }
-    for s in olo_xdg::settings::PREFERENCE_SETTINGS {
+    for s in olo_preferences_index::PREFERENCE_SETTINGS {
         let Some(panel) = Panel::from_arg(s.panel) else { continue };
         if !otalk_enabled && panel == Panel::Experimental && s.name == "Enable OTalk" {
             continue;
@@ -1272,6 +1272,9 @@ fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec
     use std::sync::atomic::AtomicBool;
     let no = AtomicBool::new(false);
     let show = |m: &backup::Manifest| {
+        for warning in &m.skipped {
+            eprintln!("olo-preferences: {warning}");
+        }
         println!("made {}, {} {}, {}", m.created, m.files.len(), if m.files.len() == 1 { "file" } else { "files" }, backup::size_text(m.bytes()));
         for (part, files, bytes) in m.parts() {
             match files {
@@ -1310,10 +1313,11 @@ fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec
         "--import" if !sealed => (|| -> Result<(), backup::ImportError> {
             let roots = backup::roots();
             backup::check_roots(&roots)?;
-            let manifest = backup::inspect(file)?;
+            let selected = backup::inspect_found(file)?;
+            let manifest = &selected.manifest;
             let choice = choose(manifest.parts())?;
             let words = if manifest.needs_passphrase() { Some(passphrase()?) } else { None };
-            backup::import_only(&roots, file, words.as_deref().map(|w| w.as_str()), &backup::Here::this(), &choice, &|_, _| {}, &no).map(|i| {
+            backup::import_selected(&roots, &selected, words.as_deref().map(|w| w.as_str()), &backup::Here::this(), &choice, &|_, _| {}, &no).map(|i| {
                 show(&i.manifest);
                 println!("imported {} {}, {} {}", i.files, if i.files == 1 { "file" } else { "files" }, i.secrets, if i.secrets == 1 { "password or sign-in" } else { "passwords and sign-ins" });
                 for note in &i.notes {

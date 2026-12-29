@@ -25,7 +25,7 @@ use smithay::reexports::calloop::channel::{self, Event};
 use tracing::{info, warn};
 
 use crate::{
-    desktop::{greeter_session, load_commands, save_settings, tidy_settings_soon, xkb_config},
+    desktop::{greeter_session, load_commands, tidy_settings_soon, xkb_config},
     letters::build,
     state::{AnvilState, Backend},
 };
@@ -226,7 +226,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         if self.layout_refused.take().is_some() {
             self.apply_input_settings();
             // (Shortcuts may have waited for it.)
-            save_settings(self.rescue.as_ref().map_or(&self.settings, |r| &r.real));
+            self.settings_writer.save(self.rescue.as_ref().map_or(&self.settings, |r| &r.real));
         }
         self.ipc.broadcast(olo_protocol::Event::SettingsChanged { settings: self.told_settings() });
     }

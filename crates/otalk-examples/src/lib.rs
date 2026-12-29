@@ -52,7 +52,9 @@ macro_rules! standalone {
 }
 
 standalone!(
-    "mixer", "departures", "quiz", "convert", "diskusage", "tracker", "activity", "calculator", "screenshot",
+    "mixer", "departures", "quiz", "convert", "diskusage", "tracker", "activity",
+    "rex" => ["menus.otalk", "navigation.otalk", "panes.otalk", "status.otalk", "preferences.otalk", "commands.otalk", "keys.otalk", "hosts.otalk", "themes.otalk", "quick-terminal.otalk", "diagnostics.otalk"],
+    "calculator", "screenshot",
     "pantry" => ["recipes.otalk"],
     "fieldbook" => ["survey.otalk"],
     "clatter",
@@ -80,11 +82,29 @@ pub fn matches_demo_base(id: &str, base: &Package) -> Result<bool> {
         ("activity", 1) => package!(@from "../history/activity-v1", "app.otalk", "checks.otalk", "spec.md"),
         ("calculator", 1) => package!(@from "../history/calculator-v1", "app.otalk", "checks.otalk", "spec.md"),
         ("diskusage", 1) => package!(@from "../history/diskusage-v1", "app.otalk", "checks.otalk", "spec.md"),
+        ("rex", 1) => package!(@from "../history/rex-v1", "app.otalk", "checks.otalk", "spec.md",
+            "menus.otalk", "navigation.otalk", "panes.otalk", "status.otalk", "preferences.otalk", "commands.otalk",
+            "keys.otalk", "hosts.otalk", "themes.otalk", "quick-terminal.otalk", "diagnostics.otalk"),
         ("screenshot", 1) => package!(@from "../history/screenshot-v1", "app.otalk", "checks.otalk", "spec.md"),
         ("tracker", 1) => package!(@from "../history/tracker-v1", "app.otalk", "checks.otalk", "spec.md"),
         _ => return Ok(*base == demo(id)?),
     };
     Ok(*base == checked_demo(id, archived)?)
+}
+
+/// Compare the published package before opening it from Deskbar. This
+/// also covers sample apps that never request a native component.
+pub fn matches_bundled_base(id: &str, base: &Package) -> Result<bool> {
+    if base.manifest.id != id {
+        return Ok(false);
+    }
+    let version = base.manifest.version;
+    match id {
+        "hours" if (1..=4).contains(&version) => Ok(*base == hours_release(version)?),
+        "fieldbook" if version == 1 => Ok(*base == package!(@from "../history/fieldbook-v1", "app.otalk", "survey.otalk", "checks.otalk", "spec.md")),
+        "billing" | "notebook" => Ok(embedded()?.contains(base)),
+        _ => matches_demo_base(id, base),
+    }
 }
 
 /// The samples command exports both the shared profile and the standalone demos.

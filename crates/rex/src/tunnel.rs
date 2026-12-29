@@ -1,6 +1,8 @@
 //! Port forwarding and reverse tunnel relay over `com.superlogical.tunnel`
 //! (`dial` / `-L` and `listen` / `-R`) using `rex.data.bytes.v1`.
 
+pub mod approved;
+
 use std::{
     net::SocketAddr,
     sync::{
@@ -61,6 +63,12 @@ impl LocalForwardHandle {
             restore.send(Restore { control, endpoint, result }).await.map_err(|_| stopped())?;
             done.await.map_err(|_| stopped())?
         }
+    }
+
+    /// Resolves once the listener and its relays have shut down.
+    pub fn stopped(&self) -> impl Future<Output = ()> + Send + 'static {
+        let sender = self.restore.clone();
+        async move { sender.closed().await }
     }
 
     pub fn stop(self) {
@@ -209,8 +217,7 @@ fn run_local_forward(
                 let conn_ref = format!("conn:{}", uuid::Uuid::new_v4());
                 let res = async {
                     let ticket = ctrl.data_connect(&sid, &bid, &conn_ref, DATA_BYTES_SUBPROTOCOL).await?.payload.ticket;
-                    let (stream, host_hdr) = ep.connect_stream().await?;
-                    let bytes_ws = BytesDataStream::connect_hello(stream, &host_hdr, &ticket).await?;
+                    let bytes_ws = open_bytes_stream(&ep, &ticket).await?;
                     relay_stream_with_bytes_ws(tcp, bytes_ws).await
                 }
                 .await;
@@ -234,8 +241,7 @@ fn run_local_forward(
 /// `connection_requested` event (`ref = conn:<name>`) to a local TCP address.
 pub async fn relay_reverse_to_tcp(control: ControlClient, endpoint: RexEndpoint, session_id: &str, block_id: &str, conn_ref: &str, local_target: &str) -> Result<(), RexError> {
     let ticket = control.data_connect(session_id, block_id, conn_ref, DATA_BYTES_SUBPROTOCOL).await?.payload.ticket;
-    let (stream, host_hdr) = endpoint.connect_stream().await?;
-    let bytes_ws = BytesDataStream::connect_hello(stream, &host_hdr, &ticket).await?;
+    let bytes_ws = open_bytes_stream(&endpoint, &ticket).await?;
     let tcp = TcpStream::connect(local_target).await?;
     let _ = tcp.set_nodelay(true);
     relay_stream_with_bytes_ws(tcp, bytes_ws).await
@@ -305,5 +311,5 @@ where
 /// Helper for opening a `BytesDataStream` on a `RexEndpoint` from an issued ticket.
 pub async fn open_bytes_stream(endpoint: &RexEndpoint, ticket: &str) -> Result<BytesDataStream<RexStream>, RexError> {
     let (stream, host_hdr) = endpoint.connect_stream().await?;
-    BytesDataStream::connect_hello(stream, &host_hdr, ticket).await
+    BytesDataStream::connect_hello_as(stream, &host_hdr, ticket, endpoint.account()).await
 }

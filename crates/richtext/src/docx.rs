@@ -4,7 +4,7 @@
 use std::{collections::HashMap, fmt::Write as _, io::Write as _};
 
 use crate::{
-    Align, Document, Kind, List, Paragraph, Picture, Span, Tab, TabAlign, Table,
+    Align, Document, Kind, List, Numbering, Paragraph, Picture, Span, Tab, TabAlign, Table,
     xml::{X, attr, esc, events, hex_color, is_mono, zip_bytes, zip_text},
 };
 
@@ -60,32 +60,16 @@ struct Refs<'a> {
 
 pub fn write(doc: &Document) -> Result<Vec<u8>, String> {
     let mut refs = Refs::default();
-    // Each numbered list counts from 1: a numbering of its own.
-    let mut numbered_lists = 0u32;
-    let mut in_numbered = false;
+    let mut lists = Numbering::default();
     let mut body = String::new();
     for p in &doc.paragraphs {
-        let numbered = p.list.is_some_and(|l| l.numbered);
-        if numbered && !in_numbered {
-            numbered_lists += 1;
-        }
-        if p.list.is_none() {
-            in_numbered = false;
-        } else if numbered {
-            in_numbered = true;
-        }
         match &p.table {
-            Some(t) => table(&mut body, t, &mut refs, numbered_lists),
-            None => paragraph(&mut body, p, &mut refs, numbered_lists, None),
+            Some(t) => table(&mut body, t, &mut refs, &mut lists),
+            None => paragraph(&mut body, p, &mut refs, &mut lists, None),
         }
-    }
-    // (Word wants a paragraph last, after a table.)
-    if doc.paragraphs.last().is_some_and(|p| p.table.is_some()) {
-        body.push_str("<w:p/>");
     }
     // A header and footer, if there is one: parts of their own.
-    let has = |p: &[String; 3]| p.iter().any(|s| !s.is_empty());
-    let (header, footer) = (has(&doc.header), has(&doc.footer));
+    let (header, footer) = (doc.writes_page_part(&doc.header), doc.writes_page_part(&doc.footer));
     let mut sect = String::from("<w:sectPr>");
     if header {
         sect.push_str("<w:headerReference w:type=\"default\" r:id=\"rIdHeader\"/>");
@@ -148,7 +132,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, String> {
         ("_rels/.rels", root_rels),
         ("word/document.xml", document),
         ("word/styles.xml", styles(doc.font.as_deref())),
-        ("word/numbering.xml", numbering(numbered_lists)),
+        ("word/numbering.xml", numbering(lists.count)),
         // Tabs past a paragraph's own stops go every half inch (as Word
         // has them, and Olo; LibreOffice's own is 1.25 cm).
         ("word/settings.xml", format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings xmlns:w=\"{W}\"><w:defaultTabStop w:val=\"720\"/></w:settings>")),
@@ -175,15 +159,13 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, String> {
 
 /// A paragraph; the last of a table's cell carries the cell's end
 /// (`end`) as its mark's formatting.
-fn paragraph<'a>(out: &mut String, p: &'a Paragraph, refs: &mut Refs<'a>, numbered_list: u32, end: Option<&Span>) {
+fn paragraph<'a>(out: &mut String, p: &'a Paragraph, refs: &mut Refs<'a>, lists: &mut Numbering, end: Option<&Span>) {
     out.push_str("<w:p><w:pPr>");
     if let Some(id) = style_id(p.kind) {
         let _ = write!(out, "<w:pStyle w:val=\"{id}\"/>");
     }
-    if let Some(l) = p.list {
-        // Bullets are numbering 1; numbered list k is numbering k + 1.
-        let num = if l.numbered { numbered_list + 1 } else { 1 };
-        let _ = write!(out, "<w:numPr><w:ilvl w:val=\"{}\"/><w:numId w:val=\"{num}\"/></w:numPr>", l.level.min(8));
+    if let Some((num, level)) = lists.item(p.list) {
+        let _ = write!(out, "<w:numPr><w:ilvl w:val=\"{level}\"/><w:numId w:val=\"{num}\"/></w:numPr>");
     }
     // (In the schema's order: tabs, then indents, then alignment.)
     if !p.tabs.is_empty() {
@@ -289,6 +271,59 @@ fn header_part(tag: &str, parts: &[String; 3]) -> String {
     format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:{tag} xmlns:w=\"{W}\" xmlns:r=\"{R}\">{p}</w:{tag}>")
 }
 
+/// Word keeps the former properties inside tracked changes. Ignore the
+/// whole record in the body, section references, headers and footers.
+fn current(xml: &str) -> impl Iterator<Item = X> {
+    let mut skipped = 0usize;
+    events(xml).into_iter().filter(move |e| {
+        match e {
+            X::Start(n, _) if skipped > 0 || n.ends_with("PrChange") || n.ends_with("PrExChange") || n == "tblGridChange" => skipped += 1,
+            X::End(_) if skipped > 0 => skipped -= 1,
+            _ => return skipped == 0,
+        }
+        false
+    })
+}
+
+/// A text box can contain paragraphs inside the run that anchors it.
+/// Finish the surrounding paragraph first, then read the inner paragraphs
+/// in document order. This also keeps them in the same table cell.
+fn body(xml: &str) -> impl Iterator<Item = X> {
+    let mut input = current(xml);
+    let mut in_paragraph = false;
+    let mut nested = Vec::new();
+    let mut boxes = Vec::<Vec<X>>::new();
+    let mut after = Vec::<Vec<X>>::new().into_iter().flatten();
+    std::iter::from_fn(move || {
+        if let Some(event) = after.next() {
+            return Some(event);
+        }
+        for event in input.by_ref() {
+            if matches!(&event, X::Start(n, _) if n == "p") {
+                if in_paragraph {
+                    nested.push(boxes.len());
+                    boxes.push(Vec::new());
+                }
+                in_paragraph = true;
+            }
+            let end = matches!(&event, X::End(n) if n == "p");
+            if let Some(&index) = nested.last() {
+                boxes[index].push(event);
+                if end {
+                    nested.pop();
+                }
+                continue;
+            }
+            if end {
+                in_paragraph = false;
+                after = std::mem::take(&mut boxes).into_iter().flatten();
+            }
+            return Some(event);
+        }
+        None
+    })
+}
+
 /// A header's or footer's part read: its text (paragraphs a space apart,
 /// tabs as tabs, PAGE and NUMPAGES fields, simple or complex, as `{page}`
 /// and `{pages}`) and its first paragraph's alignment.
@@ -302,7 +337,7 @@ fn header_text(xml: &str) -> (String, Align) {
     let (mut in_ppr, mut in_text, mut in_instr, mut simple) = (false, false, false, false);
     // A complex field: 1 its instruction, 2 its result (left out).
     let (mut field, mut instr) = (0, String::new());
-    for e in events(xml) {
+    for e in current(xml) {
         match e {
             X::Start(n, a) => match n.as_str() {
                 "p" if !out.is_empty() => out.push(' '),
@@ -366,7 +401,7 @@ fn tab_val(a: TabAlign) -> &'static str {
     }
 }
 
-fn table<'a>(out: &mut String, t: &'a Table, refs: &mut Refs<'a>, numbered_list: u32) {
+fn table<'a>(out: &mut String, t: &'a Table, refs: &mut Refs<'a>, lists: &mut Numbering) {
     let widths = t.column_widths(TEXT_WIDTH);
     out.push_str("<w:tbl><w:tblPr><w:tblStyle w:val=\"TableGrid\"/><w:tblW w:w=\"0\" w:type=\"auto\"/></w:tblPr><w:tblGrid>");
     for w in &widths {
@@ -378,13 +413,14 @@ fn table<'a>(out: &mut String, t: &'a Table, refs: &mut Refs<'a>, numbered_list:
         if r == 0 && t.header {
             out.push_str("<w:trPr><w:tblHeader/></w:trPr>");
         }
-        for (c, w) in widths.iter().enumerate() {
+        for (c, w) in widths.iter().take(row.len()).enumerate() {
+            lists.active = false;
             let _ = write!(out, "<w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/></w:tcPr>");
             let end = t.ends.get(r).and_then(|ends| ends.get(c)).filter(|e| **e != Span::default());
             match row.get(c).filter(|cell| !cell.is_empty()) {
                 Some(cell) => {
                     for (k, p) in cell.iter().enumerate() {
-                        paragraph(out, p, refs, numbered_list, end.filter(|_| k + 1 == cell.len()));
+                        paragraph(out, p, refs, lists, end.filter(|_| k + 1 == cell.len()));
                     }
                 }
                 // (A cell holds a paragraph at least.)
@@ -402,6 +438,7 @@ fn table<'a>(out: &mut String, t: &'a Table, refs: &mut Refs<'a>, numbered_list:
         out.push_str("</w:tr>");
     }
     out.push_str("</w:tbl>");
+    lists.active = false;
 }
 
 /// A span: its formatting, then its text or its picture.
@@ -544,7 +581,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
     }
     // The section's own header and footer (the default ones).
     let mut header_footer = [None, None];
-    for e in events(&main) {
+    for e in current(&main) {
         if let X::Start(n, a) = e
             && (n == "headerReference" || n == "footerReference")
             && attr(&a, "type").is_none_or(|t| t == "default")
@@ -618,15 +655,8 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
     let mut table = Table::default();
     // The picture being read.
     let mut drawing: Option<Picture> = None;
-    // How deep in a tracked change's record of the properties before it
-    // (`w:rPrChange`, `w:pPrChange`, a table's): history, left out.
-    let history = |n: &str| n.ends_with("PrChange") || n.ends_with("PrExChange") || n == "tblGridChange";
-    let mut in_change = 0usize;
-    for e in events(&main) {
+    for e in body(&main) {
         match e {
-            X::Start(n, _) if in_change > 0 => in_change += usize::from(history(&n)),
-            X::End(n) if in_change > 0 => in_change -= usize::from(history(&n)),
-            X::Start(n, _) if history(&n) => in_change = 1,
             X::Start(n, a) => match n.as_str() {
                 "p" => {
                     para = Paragraph::default();
@@ -803,11 +833,8 @@ fn char_property(span: &mut Span, name: &str, a: &[(String, String)]) {
         "sz" => span.size = attr(a, "val").and_then(|v| v.parse::<f32>().ok()).map(|h| h / 2.0),
         "rFonts" => {
             if let Some(f) = attr(a, "ascii").or(attr(a, "hAnsi")) {
-                if is_mono(f) {
-                    span.monospace = true;
-                } else {
-                    span.font = Some(f.to_owned());
-                }
+                span.monospace = is_mono(f);
+                span.font = (!f.eq_ignore_ascii_case(MONO)).then(|| f.to_owned());
             }
         }
         _ => {}

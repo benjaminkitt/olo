@@ -93,6 +93,9 @@ pub struct Agents {
     notes: Option<olo_kit::notify::Notifier>,
     /// Each keyring prompt's window, and the prompt's id.
     pub asks: HashMap<WindowId, (u64, WindowHandle<keyring::Ask>)>,
+    /// The prompter serves one question at a time. Its first event can
+    /// reach the looper before the handle for answering it.
+    first_prompt: Option<keyring_prompt::Event>,
     /// This agent serves only its own test process.
     self_test: bool,
     /// Polkit has answered the self-test's authorization check.
@@ -579,13 +582,26 @@ fn message(agents: &mut Agents, message: Box<dyn std::any::Any + Send>) {
             olo_kit::quit();
         }
         Msg::Registered(Ok(())) => {}
+        Msg::Keyring(e) if PROMPTER.get().is_none() => match e {
+            keyring_prompt::Event::Show { .. } => agents.first_prompt = Some(e),
+            keyring_prompt::Event::Close(id) => {
+                if matches!(&agents.first_prompt, Some(keyring_prompt::Event::Show { id: shown, .. }) if *shown == id) {
+                    agents.first_prompt = None;
+                }
+            }
+        },
         Msg::Keyring(e) => keyring::event(agents, e),
         Msg::Prompter(Ok(p)) => {
-            let _ = PROMPTER.set(p);
+            if PROMPTER.set(p).is_ok()
+                && let Some(e) = agents.first_prompt.take()
+            {
+                keyring::event(agents, e);
+            }
         }
         // (The session starts it again, and says so when that doesn't help.
         // Left running, whoever asks would wait for it for good.)
         Msg::Prompter(Err(e)) => {
+            agents.first_prompt = None;
             eprintln!("olo-polkit-agent: couldn't serve the keyring's prompts: {e}");
             olo_kit::quit();
         }

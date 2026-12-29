@@ -93,6 +93,31 @@ fn a_preview_uses_visible_controls_and_starts_clean_every_time() {
 }
 
 #[test]
+fn a_color_fill_preserves_opacity_in_checks_and_preview() {
+    let p = program(
+        r##"app Inks {
+            state ink = #33669980
+            view {
+                Labeled("Accent") { ColorPicker(ink, id: "accent", change: color => ink = color) }
+                ColorPicker(ink, name: "Fixed", id: "fixed", disabled: true, change: color => ink = color)
+            }
+        }"##,
+        r##"check inks "Tint the selection" {
+            fill("Accent", with: "#00Cc10")
+            expect screen.text("Accent") == "#00cc1080"
+        }"##,
+    );
+    let fill = |key: &str, text: &str| Step::Fill { key: key.into(), text: text.into() };
+    let steps = [fill("accent", "#00Cc10"), Step::Expect { key: "accent".into(), text: "#00cc1080".into() }];
+    preview(p.clone(), &Fixture::default(), &steps).unwrap();
+    for bad in ["#123", "#+12345", "#ddeeff00", "123456", "#12qq77"] {
+        assert!(preview(p.clone(), &Fixture::default(), &[fill("accent", bad)]).is_err());
+    }
+    assert!(preview(p.clone(), &Fixture::default(), &[fill("fixed", "#112233")]).is_err());
+    otalk_runtime::Runtime::new(p).unwrap().run_check(0).unwrap();
+}
+
+#[test]
 fn preview_interactions_use_the_field_key_even_when_the_names_match() {
     let p = program(
         r#"app Portions {

@@ -470,7 +470,7 @@ def check():
     # The first folder open behind another app's window, the second new:
     # Notes comes up over Other with the keyboard and Photos opens directly
     # under it, the keyboard never passing through Photos.
-    other = subprocess.Popen([this, "--ignored", "--exact", "reveal_several", "--nocapture", "--test-threads=1"], env=dict(env, OLO_TRACKER_TEST_OTHER="1"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    other = subprocess.Popen([this, "--ignored", "--exact", "reveal_several", "--nocapture", "--test-threads=1"], env=dict(env, OLO_TRACKER_TEST_OTHER=str(os.getpid())), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     wait("Other in front with the keyboard", lambda: act(["Other"]), (["Other"], "Other"))
     reveal([notes / "Todo.txt", photos / "Beach.txt"])
     wait_act("the first behind another app's window: Notes, then Photos, Notes with the keyboard", ["Notes", "Photos"])

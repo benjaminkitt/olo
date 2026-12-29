@@ -1,37 +1,16 @@
 #!/usr/bin/python3
-"""A host's page in Preferences, the whole way, live: Olo Rex Client's demo
-and its pane in Preferences in one headless test desktop, speaking over
-that desktop's own manage socket (crates/rex-manage).
+"""Exercise the host pages in Preferences with Olo Rex Client's demo.
 
-    tools/dev/rex-pane-check [OUT]     # pictures and the review in OUT (/var/tmp/olo-rex-pane-check)
+    tools/dev/rex-pane-check [OUT]     # default /var/tmp/olo-rex-pane-check
 
-The pane's layout lint and its pictures draw from made-up pages
-(`OLO_PREFS_DEMO_REX`, apps/preferences/fixtures) and ask nobody, and the
-app's own test of its socket has no pane: what the two programs do
-together shows only here. (It is how the Rex server's window was found
-standing at "Asking Olo Rex Client…": the pane never asked for the page.)
-Run it when the pane's Hosts, `rex_live`, the manage socket or the app's
-side of it change. Needs the dev builds: tools/dev/dev-build -p olo-rex
--p olo-preferences -p app_server. About a minute.
+Run this after changing Hosts, rex_live, the manage socket or the demo
+client's replies. The fixture pages in apps/preferences test layout alone.
+This test opens Preferences from Rex, switches hosts and sections, opens
+the server and account windows, then restarts Rex with Preferences open.
+It keeps the test desktop, home and sockets private.
 
-  1. the app's own command (Manage Host…, at a tab) opens Preferences at
-     that host's page and tab;
-  2. a tab of the page clicked in the pane: the app is asked, and the
-     page it says shows;
-  3. Check Again: asked of the app;
-  4. the pane's own tab (Settings): the host's settings, with how its
-     connection stands;
-  5. Rex ▸ Manage…: the server's window, Preferences' own, drawn from
-     what the app says; its pages; closed by its close box, it goes;
-  6. another host chosen in the list: its page (one that failed: its
-     reason on its Settings tab, once); This computer: Settings alone;
-  7. the app ended with the server's window open: the page says so and
-     the window closes; started again: the page fills in by itself and
-     the server's window is not brought back.
-
-Nothing of the person's is touched: the test desktop has a home, a Rex
-server socket and a manage socket of its own (`tsession`). Exit 1 where
-a check fails ("FAIL" lines say which).
+Use the dev builds of olo-rex, olo-preferences and app_server. See
+"Finding the dev programs for tsession" in docs/HACKING.md.
 """
 import json
 import os
@@ -39,13 +18,17 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
-ROOT = "/home/ben/src/olo"
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 TS = ["/usr/bin/python3", f"{ROOT}/tools/dev/tsession"]
 out = sys.argv[1] if len(sys.argv) > 1 else "/var/tmp/olo-rex-pane-check"
 os.makedirs(out, exist_ok=True)
-NAME = "rexpane%d" % (os.getpid() % 100000)
+private = tempfile.TemporaryDirectory(prefix="rex-pane-", dir="/var/tmp")
+os.environ["TSESSION_DIR"] = private.name
+NAME = "pane"
+RUNTIME = os.path.join(private.name, "run")
 
 settings = os.path.join(out, "settings.json")
 json.dump({"rex": {"hosts": [
@@ -75,30 +58,21 @@ def win(app_id):
     return next((w for w in windows() if w.get("app_id") == app_id), None)
 
 
-def nodes(pid):
-    s = socket.socket(socket.AF_UNIX)
-    s.settimeout(4)
+def nodes(window):
+    # Several Preferences windows share the same process and menu socket.
+    pid = window["pid"]
     try:
-        s.connect(f"/run/user/{os.getuid()}/olo-menus-{pid}.sock")
-        s.sendall(b'{"tree":true}\n')
-        t = json.loads(s.makefile().readline() or "[]")
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(4)
+            s.connect(f"{RUNTIME}/olo-menus-{pid}.sock")
+            s.sendall(b'{"tree":true}\n')
+            trees = json.loads(s.makefile().readline() or "[]")
     except (OSError, ValueError):
         return []
-    finally:
-        s.close()
-    found = []
-
-    def walk(v):
-        if isinstance(v, dict):
-            if "role" in v:
-                found.append(v)
-            for x in v.values():
-                walk(x)
-        elif isinstance(v, list):
-            for x in v:
-                walk(x)
-    walk(t)
-    return found
+    for tree in trees:
+        if tree.get("surface") == window["surface"]:
+            return [n for n in tree["nodes"] if not n.get("offscreen")]
+    return []
 
 
 def wait(what, within=20, every=0.3):
@@ -111,40 +85,71 @@ def wait(what, within=20, every=0.3):
     return None
 
 
-ok = True
+def check(what, passed):
+    if not passed:
+        raise RuntimeError(what)
+    print("ok  ", what, flush=True)
+    return passed
 
 
-def check(what, passed, shown=""):
-    global ok
-    ok = ok and bool(passed)
-    print(("ok   " if passed else "FAIL ") + what + (": " + repr(shown)[:300] if shown != "" else ""), flush=True)
+def names(window, role=None):
+    return [n["name"] for n in nodes(window) if n.get("name") and (role is None or n["role"] == role)]
 
 
-def names(pid, role=None):
-    return [str(n.get("name") or "") for n in nodes(pid) if role is None or n.get("role") == role]
+def node(window, role, name, **state):
+    return next((n for n in nodes(window) if n.get("role") == role and n.get("name") == name
+                 and all(n.get(k) == v for k, v in state.items())), None)
 
 
-def shot(pane, name):
-    f = pane.get("frame") or pane
-    x, y, w, h = (int(f.get(k, 0)) for k in ("x", "y", "width", "height"))
+def prefs():
+    return [w for w in windows() if w.get("app_id") == "olo.preferences"]
+
+
+def titled(title):
+    return next((w for w in prefs() if w["title"] == title and w.get("content")), None)
+
+
+def current(window):
+    def ready():
+        return next((w for w in prefs() if w["id"] == window["id"] and w.get("content") and not w.get("settling")), None)
+
+    active = wait(ready, 8)
+    if active and not active["focused"]:
+        ts("ipc", NAME, json.dumps({"type": "activate", "id": active["id"]}))
+        active = wait(lambda: w if (w := ready()) and w["focused"] else None, 5)
+    if not active:
+        raise RuntimeError(f"{window['title']} did not come to the front.")
+    return active
+
+
+def shot(window, name):
+    active = current(window)
+    f = active["frame"]
+    x, y, w, h = (int(f[k]) for k in ("x", "y", "width", "height"))
     path = os.path.join(out, name + ".png")
     ts("shot", NAME, path, str(max(x - 2, 0)), str(max(y - 2, 0)), str(w + 4), str(h + 4))
-    return path
+    check(f"saved {name}", os.path.isfile(path))
+    with open(os.path.join(out, name + ".json"), "w") as record:
+        json.dump(nodes(active), record, ensure_ascii=False, indent=2)
 
 
-def click(pane, node):
-    c = pane["content"]
-    ts("click", NAME, str(int(c["x"] + node["x"] + node["width"] / 2)), str(int(c["y"] + node["y"] + node["height"] / 2)))
-    time.sleep(0.6)
+def click(window, name, role="Button"):
+    control = check(f"{role} {name} is available", wait(lambda: node(window, role, name, enabled=True), 10))
+    c = current(window)["content"]
+    ts("click", NAME, *(str(round(c[k] + control[k] + control[d] / 2)) for k, d in (("x", "width"), ("y", "height"))))
 
 
+def close_win(window):
+    f = current(window)["frame"]
+    ts("click", NAME, str(int(f["x"] + 12)), str(int(f["y"] + 11)))
+    check(f"{window['title']} closes by its close box", wait(lambda: all(w["id"] != window["id"] for w in prefs()), 10))
 
 
 def invoke(pid, command):
     s = socket.socket(socket.AF_UNIX)
     s.settimeout(6)
     try:
-        s.connect(f"/run/user/{os.getuid()}/olo-menus-{pid}.sock")
+        s.connect(f"{RUNTIME}/olo-menus-{pid}.sock")
         s.sendall((json.dumps({"invoke": command}) + "\n").encode())
         return json.loads(s.makefile().readline() or "null")
     except (OSError, ValueError) as e:
@@ -153,215 +158,176 @@ def invoke(pid, command):
         s.close()
 
 
-def prefs():
-    """Preferences' windows: the pane (the wider) first, then its server window."""
-    return sorted((w for w in windows() if w.get("app_id") == "olo.preferences"), key=lambda w: -(w.get("frame") or {}).get("width", 0))
-
-
-def pref_titled(title):
-    return next((w for w in prefs() if w.get("title") == title), None)
-
-
-def close_win(w):
-    f = w.get("frame") or w
-    ts("click", NAME, str(int(f["x"] + 12)), str(int(f["y"] + 11)))
-
-
-def said(pid):
-    return [str(n.get("name") or n.get("value") or "") for n in nodes(pid) if n.get("role") in ("Label", "Text", "Heading", "Button", "Tab") and (n.get("name") or n.get("value"))]
-
-
-def node(pid, role, name):
-    return next((n for n in nodes(pid) if n.get("role") == role and n.get("name") == name), None)
-
-
 def start_app():
-    home = f"/var/tmp/olo-dev/{NAME}"
+    home = os.path.join(private.name, "desks", NAME)
     ts("run", NAME, "OLO_REX_DEMO=1", "OLO_REX_DEMO_HOSTS=states", "OLO_REX_DEMO_REPOS=1", f"REX_SERVER_SOCKET={home}/rex-demo.sock", "olo-rex")
     return wait(lambda: win("olo.rex"), 40)
 
 
-ts("stop", NAME)
-print(ts("start", NAME, "2560x1600", "--light", "--scale", "2", env={"TSESSION_SETTINGS": settings}).strip()[-120:], flush=True)
-try:
-    app = start_app()
-    check("the demo app's window opens", app)
-    app_pid = app["pid"]
+SECTIONS = ["Connection", "Permissions", "Rex", "Olo Integration", "Files", "Screens", "Tweaks", "Backups"]
+CLIENT = "Olo Rex Client"
+SERVER = "Rex Server on dev-box"
 
-    # 1. The app's command opens the page in Preferences, at the tab named.
-    time.sleep(1.0)
-    print("     invoke:", invoke(app_pid, "host.manage:dev-box:olo"), flush=True)
-    pane = wait(lambda: (prefs() or [None])[0], 30)
-    check("Manage Host… (host.manage:dev-box:olo) opens Preferences", pane, [w.get("title") for w in windows()])
-    pid = pane["pid"]
-    olo = wait(lambda: "Bridge" in said(pid) and "Token Manager" in said(pid), 20)
-    check("at the host's page, on Olo Integration, as the app says it", olo, said(pid)[:40])
-    rows = names(pid, "Row")
-    check("the list has the host chosen, each row saying how it stands", any(r.startswith("dev-box") and "Connected" in r for r in rows), rows)
-    time.sleep(0.8)
-    shot((prefs() or [pane])[0], "e2e-1-olo")
 
-    # 2. A tab of the app's five, clicked in the pane.
-    pane = prefs()[0]
-    click(pane, node(pid, "Tab", "Files"))
-    files = wait(lambda: any("kept in step" in w for w in said(pid)), 10)
-    check("Files clicked in the pane: the app's page at that tab shows", files, [w for w in said(pid) if "step" in w][:4])
-    shot(prefs()[0], "e2e-2-files")
-    click(pane, node(pid, "Tab", "Screens"))
-    screens = wait(lambda: "Agent Screens" in said(pid) and "Screens on this host" in said(pid), 10)
-    check("Screens clicked: its page", screens, said(pid)[-14:])
-    shot(prefs()[0], "e2e-3-screens")
-    click(pane, node(pid, "Tab", "Tweaks"))
-    tweaks = wait(lambda: "Heavy work" in said(pid), 15)
-    check("Tweaks clicked: the app looks at the machine as root (its demo's), and the page shows what it found", tweaks, said(pid)[-16:])
-    shot(prefs()[0], "e2e-4-tweaks")
+def command(app, action, title):
+    check(f"Rex accepts {action}", invoke(app["pid"], action).get("ok"))
+    return check(f"{action} opens {title} in Preferences", wait(lambda: titled(title), 25))
 
-    # 3. Check Again.
-    again = node(pid, "Button", "Check Again")
-    check("Check Again is there, and on", again and again.get("enabled"), again)
-    click(pane, again)
-    time.sleep(1.0)
-    check("after Check Again the page still stands (the host is asked by the app)", "Heavy work" in said(pid) or "Checking…" in said(pid), [w for w in said(pid)][:8])
 
-    # 4. The pane's own tab.
-    click(pane, node(pid, "Tab", "Settings"))
-    own = wait(lambda: node(pid, "Button", "Disconnect") and node(pid, "TextInput", "Name"), 10)
-    check("Settings: the host's own settings, with Disconnect for one that is connected", own, names(pid, "Button"))
-    shot(prefs()[0], "e2e-5-settings")
+def section(window, name, *labels):
+    click(window, name, "ListItem")
+    check(f"{name} shows the selected host's page", wait(lambda: node(window, "ListItem", name, selected=True)
+          and set(labels).issubset(names(window)), 15))
 
-    # 5. Its Rex server, as root: Preferences' own window.
-    click(pane, node(pid, "Tab", "Rex"))
-    manage = wait(lambda: node(pid, "Button", "Manage…"), 10)
-    check("Rex: Manage… is there", manage and manage.get("enabled"), manage)
-    click(pane, manage)
-    server = wait(lambda: (prefs()[1:] or [None])[0], 15)
-    check("Manage… opens the server's window, Preferences' own", server, [(w.get("app_id"), w.get("title")) for w in windows()])
-    if server:
-        shown = wait(lambda: "Login server" in said(pid) and any(w.get("title") == "Rex Server on dev-box" for w in prefs()), 20)
-        check("it shows the server as the app found it (its demo's), titled by its host", shown, ([w.get("title") for w in prefs()], [w for w in said(pid) if "Asking" in w or "Login" in w]))
-        shot(prefs()[1], "e2e-6-server")
-        # (A page of it chosen by its tab: asked of the app, which says the page again.)
-        log = node(pid, "Tab", "Log")
-        if log:
-            click(prefs()[1], log)
-        read = wait(lambda: node(pid, "Button", "Refresh"), 10)
-        check("Log clicked in the server's window: the app's page at that tab shows", read, names(pid, "Button")[-8:])
-        shot(prefs()[1], "e2e-6-server-log")
-        # (Closed as a person closes it, by its tab's close box.)
-        close_win(prefs()[1])
-        gone = wait(lambda: len(prefs()) == 1, 10)
-        check("closed by its close box: the window goes", gone, [w.get("title") for w in prefs()])
 
-    # 5b. The five windows of a host moved to Preferences in bundle 3:
-    # Account, Agent Settings (carry), Repositories (+ Add Repository),
-    # Add Host, and Move Account.
-    print("     invoke account:", invoke(app_pid, "host.account:dev-box"), flush=True)
-    acct_win = wait(lambda: pref_titled("Account on “dev-box”"), 15)
-    check("host.account:dev-box opens Account window in Preferences", acct_win, [w.get("title") for w in prefs()])
-    if acct_win:
-        acct_ok = wait(lambda: "Claude Code" in said(pid) and "Agent settings" in said(pid), 15)
-        check("Account window renders the host's account from the app", acct_ok, said(pid)[-25:])
-        time.sleep(0.5)
-        shot(pref_titled("Account on “dev-box”") or acct_win, "e2e-6a-account")
-        close_win(pref_titled("Account on “dev-box”") or acct_win)
-        check("Account window closes by its close box", wait(lambda: pref_titled("Account on “dev-box”") is None, 10), [w.get("title") for w in prefs()])
+def host_row(window, name):
+    return next((n for n in nodes(window) if n["role"] == "Row"
+                 and n.get("name", "").split("  ")[0] == name), {})
 
-    print("     invoke carry:", invoke(app_pid, "host.carry:dev-box"), flush=True)
-    carry_win = wait(lambda: pref_titled("Agent Settings on “dev-box”"), 15)
-    check("host.carry:dev-box opens Agent Settings window in Preferences", carry_win, [w.get("title") for w in prefs()])
-    if carry_win:
-        carry_ok = wait(lambda: any(s.startswith("Remembered") for s in said(pid)), 15)
-        check("Agent Settings window renders comparison from the app", carry_ok, [s for s in said(pid) if "Changes" in s or "Remembered" in s or "Asking" in s])
-        time.sleep(0.5)
-        shot(pref_titled("Agent Settings on “dev-box”") or carry_win, "e2e-6b-carry")
-        close_win(pref_titled("Agent Settings on “dev-box”") or carry_win)
-        check("Agent Settings window closes by its close box", wait(lambda: pref_titled("Agent Settings on “dev-box”") is None, 10), [w.get("title") for w in prefs()])
 
-    print("     invoke repos:", invoke(app_pid, "host.repos"), flush=True)
-    repos_win = wait(lambda: pref_titled("Repositories"), 15)
-    check("host.repos opens Repositories window in Preferences", repos_win, [w.get("title") for w in prefs()])
-    if repos_win:
-        repos_ok = wait(lambda: node(pid, "Button", "Add…") is not None, 15)
-        check("Repositories window shows repository list from the app", repos_ok, names(pid, "Button")[-10:])
-        time.sleep(0.5)
-        shot(pref_titled("Repositories") or repos_win, "e2e-6c-repos")
-        print("     invoke repos.add:", invoke(app_pid, "host.repos.add"), flush=True)
-        add_repo_win = wait(lambda: pref_titled("Add Repository"), 15)
-        check("host.repos.add opens Add Repository form in Preferences", add_repo_win, [w.get("title") for w in prefs()])
-        if add_repo_win:
-            close_win(pref_titled("Add Repository") or add_repo_win)
-            wait(lambda: pref_titled("Add Repository") is None, 10)
-        close_win(pref_titled("Repositories") or repos_win)
-        check("Repositories window closes by its close box", wait(lambda: pref_titled("Repositories") is None, 10), [w.get("title") for w in prefs()])
+def all_hosts(window, selected):
+    click(window, "All Hosts")
+    hosts = check("All Hosts returns to the host list", wait(lambda: titled(f"{CLIENT} Preferences")))
+    check(f"{selected} remains selected", wait(lambda: host_row(hosts, selected).get("selected"), 10))
+    return hosts
 
-    print("     invoke add_host:", invoke(app_pid, "app.add_host"), flush=True)
-    add_win = wait(lambda: pref_titled("Add Host"), 15)
-    check("app.add_host opens Add Host window in Preferences", add_win, [w.get("title") for w in prefs()])
-    if add_win:
-        add_ok = wait(lambda: node(pid, "Button", "Add…") is not None and node(pid, "Button", "Cancel") is not None, 10)
-        check("Add Host form renders in Preferences", add_ok, names(pid, "Button")[-10:])
-        time.sleep(0.5)
-        shot(pref_titled("Add Host") or add_win, "e2e-6d-add-host")
-        close_win(pref_titled("Add Host") or add_win)
-        check("Add Host window closes by its close box", wait(lambda: pref_titled("Add Host") is None, 10), [w.get("title") for w in prefs()])
 
-    print("     invoke move:", invoke(app_pid, "host.move:dev-box"), flush=True)
-    move_win = wait(lambda: pref_titled("Move Account"), 15)
-    check("host.move:dev-box opens Move Account window in Preferences", move_win, [w.get("title") for w in prefs()])
-    if move_win:
-        move_ok = wait(lambda: "No other host to move to" in said(pid) and node(pid, "Button", "Add Host…") is not None, 15)
-        check("Move Account window renders from the app", move_ok, said(pid)[-15:])
-        time.sleep(0.5)
-        shot(pref_titled("Move Account") or move_win, "e2e-6e-move")
-        close_win(pref_titled("Move Account") or move_win)
-        check("Move Account window closes by its close box", wait(lambda: pref_titled("Move Account") is None, 10), [w.get("title") for w in prefs()])
+def open_host(window, name):
+    row = check(f"{name} is in the host list", wait(lambda: host_row(window, name), 10))
+    click(window, row["name"], "Row")
+    check(f"{name} is selected", wait(lambda: host_row(window, name).get("selected"), 10))
+    click(window, "Host Settings…")
+    host = check(f"Host Settings opens {name}", wait(lambda: titled(f"{name} · {CLIENT}")))
+    check("Connection opens first", wait(lambda: node(host, "ListItem", "Connection", selected=True)
+          and node(host, "TextInput", "Name", value=name), 10))
+    return host
 
-    # 6. Another host chosen in the list.
-    pane = prefs()[0]
-    row = next((n for n in nodes(pid) if n.get("role") == "Row" and str(n.get("name") or "").startswith("staging")), None)
-    click(pane, row)
-    failed = wait(lambda: any("isn’t known until it connects" in w for w in said(pid)), 10)
-    check("staging chosen: its page, a host that failed", failed, said(pid)[:12])
-    click(pane, node(pid, "Tab", "Settings"))
-    time.sleep(0.8)
-    why = [w for w in said(pid) if "Permission denied" in w]
-    check("its reason is on its Settings tab, once", len(why) == 1, why)
-    shot(prefs()[0], "e2e-7-staging-settings")
-    click(pane, node(pid, "Tab", "Olo Integration"))
-    time.sleep(0.8)
-    shot(prefs()[0], "e2e-8-staging-olo")
-    row = next((n for n in nodes(pid) if n.get("role") == "Row" and str(n.get("name") or "").startswith("This computer")), None)
-    click(pane, row)
-    time.sleep(0.8)
-    check("This computer: one tab, its settings", [n.get("name") for n in nodes(pid) if n.get("role") == "Tab"] == ["Settings"], [n.get("name") for n in nodes(pid) if n.get("role") == "Tab"])
-    shot(prefs()[0], "e2e-9-local")
 
-    # 7. The app ended, and started again.
-    row = next((n for n in nodes(pid) if n.get("role") == "Row" and str(n.get("name") or "").startswith("dev-box")), None)
-    click(pane, row)
-    time.sleep(0.8)
-    # (With its Rex server's window open: that closes with the app, and is not asked for again.)
-    click(pane, node(pid, "Tab", "Rex"))
-    manage = wait(lambda: node(pid, "Button", "Manage…"), 10)
-    click(pane, manage)
-    check("the server's window, open again before the app ends", wait(lambda: len(prefs()) == 2, 15), [w.get("title") for w in prefs()])
-    os.kill(app_pid, signal.SIGTERM)
-    gone = wait(lambda: "Olo Rex Client isn’t running" in " | ".join(said(pid)), 15)
-    check("the app ended: the server's window closes with it", wait(lambda: len(prefs()) == 1, 10), [w.get("title") for w in prefs()])
-    check("the app ended: the page says it isn't running, and has the one tab", gone and [n.get("name") for n in nodes(pid) if n.get("role") == "Tab"] == ["Settings"], said(pid)[:10])
-    time.sleep(0.6)
-    shot(prefs()[0], "e2e-10-app-gone")
-    app = start_app()
-    back = wait(lambda: len([n for n in nodes(pid) if n.get("role") == "Tab"]) == 6, 30)
-    check("started again: the page fills in by itself, the host's tabs back", back, [n.get("name") for n in nodes(pid) if n.get("role") == "Tab"])
-    time.sleep(2.0)
-    check("and the server's window is not brought back (root isn't signed in again unasked)", len(prefs()) == 1, [w.get("title") for w in prefs()])
+def server_window(window):
+    section(window, "Rex", "Rex server")
+    click(window, "Manage…")
+    server = check("Manage opens the server window for dev-box", wait(lambda: titled(SERVER)))
+    check("The server window shows the login server", wait(lambda: "Login server" in names(server)))
+    return server
+
+
+def exercise():
+    print(ts("start", NAME, "2560x1600", "--light", "--scale", "2", env={"TSESSION_SETTINGS": settings}).strip()[-120:], flush=True)
+    app = check("The demo app opens", start_app())
+    pane = command(app, "host.manage:dev-box:olo", f"dev-box · {CLIENT}")
+    check("Manage Host opens Olo Integration for the connected host", wait(lambda:
+          node(pane, "ListItem", "Olo Integration", selected=True)
+          and {"Bridge", "Token Manager", "Connected"}.issubset(names(pane))))
+    check("The connected host has all eight sections", names(pane, "ListItem") == SECTIONS)
+    shot(pane, "e2e-1-olo")
+
+    section(pane, "Files", "Folders kept in step")
+    shot(pane, "e2e-2-files")
+    section(pane, "Screens", "Agent Screens", "Screens on this host")
+    shot(pane, "e2e-3-screens")
+    section(pane, "Tweaks", "Setting", "Proposed change", "Apply Suggested…")
+    check("Rex reports the demo host’s settings", "SSH sessions  10 now, 1,024 suggested" in names(pane, "Row"))
+    shot(pane, "e2e-4-tweaks")
+    click(pane, "Check Again")
+    check("Check Again returns to Tweaks after the demo replies", wait(lambda:
+          node(pane, "Button", "Check Again", enabled=True)
+          and {"Connected", "Apply Suggested…", "SSH sessions  10 now, 1,024 suggested"}.issubset(names(pane))))
+
+    section(pane, "Connection", "Disconnect")
+    check("Connection shows the editable host name and address", wait(lambda:
+          node(pane, "TextInput", "Name", enabled=True, value="dev-box")
+          and node(pane, "TextInput", "Address", value="ssh://you@dev-box.example")))
+    shot(pane, "e2e-5-settings")
+    section(pane, "Permissions", "Open links on this computer")
+    shot(pane, "e2e-5-permissions")
+
+    server = server_window(pane)
+    shot(server, "e2e-6-server")
+    click(server, "Log", "Tab")
+    check("The Log tab has Refresh", wait(lambda: node(server, "Button", "Refresh")))
+    shot(server, "e2e-6-server-log")
+    close_win(server)
+
+    account = command(app, "host.account:dev-box", "Account on “dev-box”")
+    check("Account shows the agent and settings", wait(lambda: {"Claude Code", "Agent settings"}.issubset(names(account))))
+    shot(account, "e2e-6a-account")
+    close_win(account)
+    carry = command(app, "host.carry:dev-box", "Agent Settings on “dev-box”")
+    check("Agent Settings shows remembered choices", wait(lambda: any(s.startswith("Remembered") for s in names(carry))))
+    shot(carry, "e2e-6b-carry")
+    close_win(carry)
+
+    repos = command(app, "host.repos", "Repositories")
+    check("Repositories has Add", wait(lambda: node(repos, "Button", "Add…")))
+    shot(repos, "e2e-6c-repos")
+    form = command(app, "host.repos.add", "Add Repository")
+    check("The Add Repository form has Cancel", wait(lambda: node(form, "Button", "Cancel")))
+    click(form, "Cancel")
+    check("Cancel closes Add Repository", wait(lambda: not titled("Add Repository")))
+    close_win(repos)
+    add = command(app, "app.add_host", "Add Host")
+    check("Add Host has Add and Cancel", wait(lambda: {"Add…", "Cancel"}.issubset(names(add, "Button"))))
+    shot(add, "e2e-6d-add-host")
+    close_win(add)
+    move = command(app, "host.move:dev-box", "Move Account")
+    check("Move Account explains why the account cannot move", wait(lambda:
+          "No other host to move to" in names(move) and node(move, "Button", "Add Host…")))
+    shot(move, "e2e-6e-move")
+    close_win(move)
+
+    hosts = all_hosts(pane, "dev-box")
+    expected = ["staging  Failed", "This computer  Connected  1", "dev-box  Connected  1",
+                "build  Connecting…", "nas  Disconnected"]
+    check("All five hosts show their demo status with the failed host first", wait(lambda: names(hosts, "Row") == expected))
+    shot(hosts, "e2e-6f-hosts")
+    staging = open_host(hosts, "staging")
+    check("The failed host has a retry and explains what Rex cannot check", wait(lambda:
+          node(staging, "Button", "Try Again", enabled=True) and any("isn’t known until it connects" in s for s in names(staging))))
+    check("Connection shows the failure reason once", wait(lambda: sum("Permission denied" in s for s in names(staging)) == 1))
+    shot(staging, "e2e-7-staging-settings")
+    section(staging, "Olo Integration", "Bridge", "Try Again")
+    shot(staging, "e2e-8-staging-olo")
+    local = open_host(all_hosts(staging, "staging"), "This computer")
+    check("This computer only has Connection and Permissions", names(local, "ListItem") == SECTIONS[:2])
+    check("The local address is read-only", node(local, "TextInput", "Address", value="On this computer", enabled=False))
+    shot(local, "e2e-9-local")
+    section(local, "Permissions", "Sessions on this computer may:")
+
+    pane = open_host(all_hosts(local, "This computer"), "dev-box")
+    server_window(pane)
+    check("Only the demo server and host windows are open", len(prefs()) == 2)
+    check("The original demo is still running", win("olo.rex")["pid"] == app["pid"])
+    os.kill(app["pid"], signal.SIGTERM)
+    check("The server window closes when Rex exits", wait(lambda: len(prefs()) == 1 and not win("olo.rex")))
+    check("Connection reports that Rex stopped and offers to open it", wait(lambda:
+          "Olo Rex Client isn’t running" in names(pane) and node(pane, "Button", "Open Olo Rex Client")
+          and node(pane, "ListItem", "Connection", selected=True) and names(pane, "ListItem") == SECTIONS[:2]))
+    shot(pane, "e2e-10-app-gone")
+
+    check("The demo app restarts", start_app())
+    check("Preferences repopulates the host sections without a click", wait(lambda:
+          names(pane, "ListItem") == SECTIONS and "Connected" in names(pane), 30))
+    time.sleep(2)
+    check("Rex does not reopen the server window", len(prefs()) == 1 and not titled(SERVER))
     ts("run", NAME, "olo-preferences", "rex", "--tab", "host:dev-box")
-    time.sleep(1.5)
-    shot(prefs()[0], "e2e-11-app-back")
-    open(os.path.join(out, "review.txt"), "w").write(ts("review", NAME))
+    check("Reopening dev-box returns to Connection in the same window", wait(lambda:
+          node(pane, "ListItem", "Connection", selected=True) and node(pane, "Button", "Disconnect") and len(prefs()) == 1))
+    shot(pane, "e2e-11-app-back")
+    with open(os.path.join(out, "review.txt"), "w") as report:
+        report.write(ts("review", NAME))
+
+
+try:
+    exercise()
+except Exception as error:
+    print("FAIL", error, flush=True)
+    with open(os.path.join(out, "failure.json"), "w") as report:
+        json.dump(prefs(), report, ensure_ascii=False, indent=2)
+    for pane in prefs():
+        print(pane["title"], names(pane), flush=True)
+    ts("shot", NAME, os.path.join(out, "failure.png"))
+    sys.exit(1)
 finally:
     ts("stop", NAME)
-    subprocess.run(["rm", "-rf", f"/var/tmp/olo-dev/{NAME}"])
-print("PASS" if ok else "FAIL", flush=True)
-sys.exit(0 if ok else 1)
+    private.cleanup()
+print("PASS", flush=True)

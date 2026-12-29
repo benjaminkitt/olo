@@ -23,6 +23,8 @@
 //!    and a helper that ends well is believed only once the screens it left are that release:
 //!    unchanged, without `bin/olo-screen` or without their record, the install has failed.
 
+#[path = "../../../tools/dev/test_isolated.rs"]
+mod isolated;
 #[path = "../src/test_dir.rs"]
 mod test_dir;
 
@@ -1125,6 +1127,9 @@ fn issue209_host_with_unavailable_inventory() -> ScratchHost {
 #[test]
 fn issue209_failed_handoff_resumes_screen_retries_and_confirmed_update() {
     use olo_armada_proto::HostScreensUpdatePhase;
+    if !isolated::here(issue209_failed_handoff_resumes_screen_retries_and_confirmed_update) {
+        return;
+    }
     let mut host = ScratchHost::new("inventory-handoff");
     issue209_seed_unavailable_inventory(&mut host);
     let binary = std::fs::canonicalize(env!("CARGO_BIN_EXE_olo-armadad")).unwrap();

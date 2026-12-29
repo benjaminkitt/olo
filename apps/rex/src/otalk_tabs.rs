@@ -19,6 +19,9 @@ use crate::{
     hub::{BlockKey, HostConnState, HostRuntime, HubState, RexHub, session_tab_names},
 };
 
+mod migration;
+pub(crate) use migration::MigrationAnchor;
+
 const LOCAL: &str = "local";
 const SESSION: &str = "otalk";
 const OFFLINE: &str = "Connect to the Rex server on this computer.";
@@ -31,7 +34,12 @@ pub enum Harness {
     Claude,
     Agy,
     Droid,
+    OpenCode,
     Pi,
+}
+
+pub(crate) fn opencode_copy_hint() -> &'static str {
+    olo_kit::words::tr("Copy the prompt, then paste it into OpenCode.")
 }
 
 impl Harness {
@@ -43,6 +51,7 @@ impl Harness {
             Self::Claude => "Claude",
             Self::Agy => "Antigravity",
             Self::Droid => "Droid",
+            Self::OpenCode => "OpenCode",
             Self::Pi => "Pi",
         }
     }
@@ -53,6 +62,7 @@ impl Harness {
             Self::Claude => "claude",
             Self::Agy => "agy",
             Self::Droid => "droid",
+            Self::OpenCode => "opencode",
             Self::Pi => "pi",
         }
     }
@@ -62,7 +72,7 @@ impl Harness {
             Self::Codex => Some(Agent::Codex),
             Self::Claude => Some(Agent::Claude),
             Self::Agy => Some(Agent::Antigravity),
-            Self::Droid | Self::Pi => None,
+            Self::Droid | Self::OpenCode | Self::Pi => None,
         }
     }
 
@@ -83,7 +93,7 @@ impl Harness {
         self.executable().is_some()
     }
 
-    fn identify(p: &ProcessInfo) -> Option<Self> {
+    pub(crate) fn identify(p: &ProcessInfo) -> Option<Self> {
         let path = p.path.as_deref().unwrap_or_default();
         let args: Vec<String> = [&p.argv0, &p.script, &p.invoked_path].into_iter().flatten().cloned().collect();
         let mut names = [path, p.name.as_str()].into_iter().chain(args.iter().map(String::as_str)).map(|s| s.rsplit('/').next().unwrap_or_default());
@@ -146,9 +156,25 @@ pub struct LocalAgent {
     pub pid: u32,
     pub start_ticks: Option<u64>,
     process: ProcessInfo,
+    split: Option<Arc<migration::Split>>,
 }
 
 impl LocalAgent {
+    pub(crate) fn target_ready(&self) -> bool {
+        match &self.split {
+            Some(split) => split.visible(&self.key),
+            None => crate::ui::otalk_target_ready(&self.key, &self.window_id),
+        }
+    }
+
+    pub(crate) fn same_split(&self, view: &SessionView) -> bool {
+        self.split.as_ref().is_none_or(|split| split.matches(view, &self.key))
+    }
+
+    pub(crate) fn split_current(&self, st: &HubState, host: &HostRuntime, view: &SessionView) -> bool {
+        self.split.as_ref().is_none_or(|split| split.ready(st, host, view, &self.key) == Some(true))
+    }
+
     fn same_program(&self, foreground: &ProcessInfo) -> bool {
         let original = &self.process;
         foreground.pid == self.pid
@@ -170,7 +196,7 @@ impl LocalAgent {
             let Ok(host) = pinned(&st, &self.control) else { return false };
             let Some(session) = host.sessions.get(&self.key.session_id) else { return false };
             let Some((w, _, _)) = session.find_block(&self.key.block_id) else { return false };
-            if w.window_id != self.window_id {
+            if w.window_id != self.window_id || !self.split_current(&st, host, session) {
                 return false;
             }
             pane(&st, &self.key, &self.window_id)
@@ -235,6 +261,7 @@ impl Row {
             pid,
             start_ticks: Some(started(pid)?),
             process: self.pane.process,
+            split: None,
         })
     }
 }
@@ -275,11 +302,17 @@ pub struct LocalTab {
     pub control: ControlClient,
     pub harness: Harness,
     first: Arc<OnceLock<LocalAgent>>,
+    split: Option<Arc<migration::Split>>,
 }
 
 impl LocalTab {
     /// Check again on the next Rex notice if the new pane is still opening.
     pub fn agent(&self, hub: &RexHub) -> Result<Option<LocalAgent>, String> {
+        // Opening OpenCode gives the review a pane to show. Its activity
+        // indicator cannot tell whether the editor contains a draft.
+        if self.harness == Harness::OpenCode {
+            return Err(opencode_copy_hint().into());
+        }
         let row = {
             let st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
             let host = pinned(&st, &self.control)?;
@@ -288,6 +321,11 @@ impl LocalTab {
             if w.window_id != self.window_id {
                 return Err(CHANGED.into());
             }
+            if let Some(split) = &self.split
+                && !split.ready(&st, host, session, &self.key).ok_or(CHANGED)?
+            {
+                return self.opening();
+            }
             let Some(pane) = pane(&st, &self.key, &self.window_id)? else { return self.opening() };
             if pane.harness != self.harness {
                 return Err(CHANGED.into());
@@ -295,7 +333,8 @@ impl LocalTab {
             let tab = crate::hub::tab_label(w).unwrap_or(self.harness.name()).to_owned();
             Row { key: self.key.clone(), window_id: self.window_id.clone(), session: session.label.clone(), tab, pane }
         };
-        let agent = row.agent(&self.control).ok_or(CHANGED)?;
+        let mut agent = row.agent(&self.control).ok_or(CHANGED)?;
+        agent.split.clone_from(&self.split);
         let first = self.first.get_or_init(|| agent.clone());
         if !first.same_program(&agent.process) || first.start_ticks != agent.start_ticks {
             return Err(CHANGED.into());
@@ -308,15 +347,30 @@ impl LocalTab {
     }
 }
 
-fn options(dir: &Path, binary: &Path) -> Result<Value, String> {
+pub(crate) fn check_folder(dir: &Path) -> Result<(), String> {
     // The caller supplies the private, canonical workspace of the profile.
     // Never retry with another directory if Rex cannot open this one.
     if !dir.is_absolute() || dir.to_str().is_none() || !dir.symlink_metadata().is_ok_and(|m| m.is_dir() && m.uid() == uid() && m.mode() & 0o077 == 0) || !dir.canonicalize().is_ok_and(|p| p == dir) {
         return Err("Choose a private otalk folder you own.".into());
     }
+    Ok(())
+}
+
+fn options(dir: &Path, binary: &Path) -> Result<Value, String> {
+    check_folder(dir)?;
     // Rex allocates a terminal for the program. Its “interactive” option
     // applies only when a shell interprets the command.
     Ok(json!({"shell":"none", "command":[binary], "cwd":dir, "exit":{"on_completion":false}}))
+}
+
+async fn launch_options(harness: Harness, trusted_dir: &Path) -> Result<Value, String> {
+    let dir = trusted_dir.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let binary = harness.executable().ok_or_else(|| format!("Install {} before starting it in Olo Rex Client.", harness.name()))?;
+        options(&dir, &binary)
+    })
+    .await
+    .map_err(|_| "Couldn’t check the otalk folder.")?
 }
 
 fn existing(sessions: &[SessionSummary]) -> Result<Option<&str>, String> {
@@ -361,6 +415,9 @@ fn created(reply: &Value, sessions: &[SessionSummary], previous: Option<&Session
 /// Start one interactive program by argv. Rex focuses a new window on
 /// creation. The caller can raise its workspace by the returned block key.
 pub async fn start(hub: &RexHub, harness: Harness, trusted_dir: &Path) -> Result<LocalTab, String> {
+    if harness == Harness::OpenCode {
+        return Err(opencode_copy_hint().into());
+    }
     tokio::time::timeout(Duration::from_secs(8), open(hub, harness, trusted_dir)).await.map_err(|_| UNCONFIRMED.to_owned())?
 }
 
@@ -372,13 +429,7 @@ async fn open(hub: &RexHub, harness: Harness, trusted_dir: &Path) -> Result<Loca
         connected(&st)?.1.clone()
     };
     let _turn = START.lock().await;
-    let dir = trusted_dir.to_owned();
-    let opts = tokio::task::spawn_blocking(move || {
-        let binary = harness.executable().ok_or_else(|| format!("Install {} before starting it in Olo Rex Client.", harness.name()))?;
-        options(&dir, &binary)
-    })
-    .await
-    .map_err(|_| "Couldn’t check the otalk folder.")??;
+    let opts = launch_options(harness, trusted_dir).await?;
     let sessions = control.session_list().await.map_err(|_| OFFLINE)?.payload;
     let prior = if let Some(id) = existing(&sessions)? {
         let view = control.session_view(id).await.map_err(|_| CHANGED)?.payload;
@@ -407,7 +458,7 @@ async fn open(hub: &RexHub, harness: Harness, trusted_dir: &Path) -> Result<Loca
         let _ = tokio::time::timeout(Duration::from_secs(1), control.session_set_window_label(&key.session_id, &window_id, harness.name())).await;
         pinned(&hub.state.lock().unwrap_or_else(|e| e.into_inner()), &control)?;
     }
-    Ok(LocalTab { key, window_id, control, harness, first: Arc::default() })
+    Ok(LocalTab { key, window_id, control, harness, first: Arc::default(), split: None })
 }
 
 #[cfg(test)]
@@ -472,7 +523,7 @@ mod tests {
                 Harness::Claude => b.terminal.vt_write(b"\x1b[?2004l"),
                 Harness::Droid => b.process.as_mut().unwrap().foreground.as_mut().unwrap().user_id = uid().wrapping_add(1),
                 Harness::Pi => b.process.as_mut().unwrap().foreground = None,
-                Harness::Agy => unreachable!(),
+                Harness::Agy | Harness::OpenCode => unreachable!(),
             }
         }
         st.subagents = Default::default();

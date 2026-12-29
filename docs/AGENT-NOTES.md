@@ -731,7 +731,7 @@ old time between showing the submitted text and reading the stored copy.
 - **Run the layout check on a consistent working tree.** The lead
   runs `tools/dev/panel-lint` explicitly. A half-finished panel can fail
   the run even when its changes are unstaged. For a new Preferences
-  panel, section or control, regenerate `crates/xdg/src/settings.rs`
+  panel, section or control, regenerate `crates/preferences-index/src/lib.rs`
   with `OLO_WRITE_SETTINGS=1 tools/dev/panel-lint`. On 2026-12-02,
   running only `ui_lint_every_panel` and `ui_lint_rex_host` missed a
   stale settings index.
@@ -1782,6 +1782,19 @@ a child from a thread whose table holds stdio alone:
 `close_range(3, ~0, CLOSE_RANGE_UNSHARE)` gives the thread a table of
 its own and copies nothing above 2 into it (`olo-watch`'s
 `tests::alone`). The note above is the same copy, seen from a socket.
+
+The same race affects a test that writes a program and starts it.
+Another test's child can still have the program open for writing, so
+Linux refuses to run it with `ETXTBSY`. In the host handoff and polkit
+tests, `tools/dev/test_isolated.rs` runs the whole test in a child of
+its own. Pass the test function to `test_isolated::here` and return
+from the parent when it answers false.
+
+A lock or connection can outlive its owner for the same reason. When
+the owner knows it has finished, use `File::unlock` (the Agent Screen
+lifecycle lock) or `UnixStream::shutdown` (the QUIC bridge test).
+Keep a `try_clone` open to reproduce the race without depending on
+when a child runs.
 
 ### A test that blocks a runtime thread can hang the suite for good (2026-12-01)
 
@@ -10285,6 +10298,14 @@ writes one line per cache miss to stderr. Declare build-affecting shell
 variables with `JATO_KEY_ENV=VAR1,VAR2`, pass runtime test settings with
 `--test-env KEY=VALUE`, and run `JATO_CACHE_TESTS=0 jato dev test -p PKG`
 for live uncached dev test runs with normal output capture.
+
+For a Doctor regression under umask 002, set the mask inside the test
+runner. Starting Jato under that mask gives every dependency a different
+build key (`build_profile_tag` in Jato's `src/command.rs`). On 2026-12-29
+the first clue was a cold rustc target probe followed by unrelated misses
+on proc-macro2 and quote. With the usual build mask, a runner that sets
+002 and then calls `exec "$@"` for Doctor kept the build warm. All four
+SSH configuration tests passed.
 
 Passing `--message-format` or `--manifest-path` bypasses the shared view.
 For launchers that need built binaries to survive subsequent dev

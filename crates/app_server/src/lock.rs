@@ -55,7 +55,7 @@ const SLEEP_WAIT: Duration = Duration::from_secs(3);
 /// the user's alone and goes away at logout.
 /// Who the marker belongs to: olo-session outlives in-place reloads, so
 /// its pid names the session (empty outside one: nothing to reload into).
-fn session_id() -> String {
+pub(crate) fn session_id() -> String {
     std::env::var("OLO_SESSION_PID").unwrap_or_default()
 }
 

@@ -98,6 +98,42 @@ const ACTIONS: &str = r#"app Planner {
 }"#;
 
 #[test]
+fn native_commands_follow_the_source_menu_even_when_the_app_translates_it_differently() {
+    use crate::controls::keypad::extend_menus;
+    use olo_kit::Menu;
+    use otalk_runtime::Node;
+
+    let button = Node {
+        kind: "Button".into(),
+        key: "status".into(),
+        props: [("label".into(), "Status".into()), ("selected".into(), true.into())].into(),
+        callbacks: [("press".into(), 1)].into(),
+        ..Node::default()
+    };
+    let group = Node { kind: "Commands".into(), props: [("label".into(), "Ansicht".into())].into(), children: vec![button], ..Node::default() };
+    // Even a different menu with the translated caption must not get the command.
+    let unrelated = Menu::new("Ansicht".to_owned()).item("Inspect", "inspect");
+    let native = Menu::new(olo_kit::words::of_text("View")).item("Activity Window", "activity.window");
+    let mut bar = vec![unrelated.clone(), native.clone()];
+    extend_menus(&mut bar, &group, Some("View"));
+    assert_eq!(bar.len(), 2);
+    assert_eq!(bar[0], unrelated);
+    assert_eq!(bar[1].title, native.title);
+    let entries = bar[1].entries("").entries;
+    assert_eq!(entries.iter().map(|e| e.command.as_str()).collect::<Vec<_>>(), ["activity.window", "otalk:status"]);
+    assert!(entries[1].enabled && entries[1].checked);
+
+    let mut custom = vec![Menu::new("File")];
+    extend_menus(&mut custom, &group, Some("Custom view"));
+    assert_eq!(custom.len(), 2);
+    assert_eq!(custom[1].title.as_ref(), "Ansicht");
+    let mut translated = vec![unrelated];
+    extend_menus(&mut translated, &group, Some("Other caption"));
+    assert_eq!(translated.len(), 1);
+    assert_eq!(translated[0].entries("").entries[1].command, "otalk:status");
+}
+
+#[test]
 fn command_menu_opens_from_the_keyboard_and_only_runs_a_current_direct_button() {
     let _lint = Lint::new();
     let hub = sample(ACTIONS);

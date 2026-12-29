@@ -33,7 +33,7 @@ use olo_kit::{
     notify::{NoteEvent, NoteId, Notifier},
     save_all::receipt,
     save_folder::{self, SaveFolder, UntitledWords},
-    widgets::{Goes, Kind, Leaving, Report, SaveAll, SaveAllAnswer, SaveAllEvent, SaveAllQuestion, Unsaved, UnsavedDoc, ask_to_save, ask_to_save_all},
+    widgets::{Goes, Kind, Leaving, Report, SaveAll, SaveAllAnswer, SaveAllEvent, SaveAllQuestion, Unsaved, UnsavedDoc, WordedSaveAll, ask_to_save},
 };
 use serde::{Deserialize, Serialize};
 
@@ -127,8 +127,8 @@ type Promised = (PathBuf, String);
 #[derive(Debug, Clone)]
 pub(crate) struct RowPlan {
     dest: Dest,
-    /// Where it goes: the name the row shows.
-    to: PathBuf,
+    /// Where it goes, or why the question couldn't offer a name.
+    to: Result<PathBuf, String>,
     /// An untitled row's number in that name.
     number: Option<usize>,
     /// The other open windows' numbers.
@@ -215,13 +215,13 @@ enum Stage {
     One {
         id: u64,
     },
-    /// A worker settles the names and opens the question.
+    /// A worker settles the names and prepares the question.
     Settling,
     /// The question is up, then its failure report, until its window
     /// has gone (`SaveAllEvent::Closed`).
     Asked {
         plans: BTreeMap<u64, RowPlan>,
-        question: Option<WindowHandle<SaveAllQuestion>>,
+        question: WindowHandle<SaveAllQuestion>,
     },
     Closing {
         waiting: BTreeSet<u64>,
@@ -255,7 +255,7 @@ pub(crate) struct FolderRead {
     chosen: Option<PathBuf>,
     folder: SaveFolder,
     pub(crate) language: &'static str,
-    taken: BTreeSet<usize>,
+    taken: std::io::Result<BTreeSet<usize>>,
 }
 
 /// A run whose act gave way to the session's while its question was up
@@ -333,8 +333,8 @@ impl Hub {
         // all it told the app: a run that finished is never dropped.)
         if let Some(act) = &self.save_all.act {
             match &act.stage {
-                Stage::Asked { question: Some(q), .. } => {
-                    olo_kit::raise(Some(q));
+                Stage::Asked { question, .. } => {
+                    olo_kit::raise(Some(question));
                 }
                 Stage::One { id } => {
                     if let Some(d) = self.docs.iter().find(|d| d.id == *id) {
@@ -465,12 +465,11 @@ impl Hub {
         }
     }
 
-    /// Window `id` opened. While the session's end asks, it joins the act
-    /// and is counted with the rest before StyledEdit agrees; after
-    /// StyledEdit agreed, the agreement is withdrawn, and the session asks
-    /// again.
+    /// Quit and session shutdown count new windows too. Close All applies
+    /// only to the windows Deskbar named. If StyledEdit has already
+    /// agreed to end the session, opening a window withdraws that agreement.
     pub(crate) fn act_opened(&mut self, id: u64) {
-        if let Some(a) = self.save_all.act.as_mut().filter(|a| a.session.is_some() && !a.docs.contains(&id)) {
+        if let Some(a) = self.save_all.act.as_mut().filter(|a| a.others.is_none() && !a.docs.contains(&id)) {
             a.docs.push(id);
             let (act, round) = (a.serial, a.round);
             match &mut a.stage {
@@ -557,15 +556,12 @@ impl Hub {
     /// Cancel or Stop ends it (a failure report stays to be read), a
     /// window's own question is put away, and the act ends. What the
     /// question's run has written and writes until it ends is kept for
-    /// its notice (`HaltedRun`), also while the hub hasn't its handle yet
-    /// (it may be saving rows already; `asked` halts it as it comes).
+    /// its notice (`HaltedRun`).
     fn cancel_act(&mut self) {
         let Some(a) = &mut self.save_all.act else { return };
         match &a.stage {
             Stage::Asked { question, .. } => {
-                if let Some(question) = question {
-                    olo_kit::widgets::halt_save_all(question);
-                }
+                olo_kit::widgets::halt_save_all(question);
                 let run = HaltedRun { serial: a.serial, round: a.round, written: std::mem::take(&mut a.written) };
                 self.save_all.halted.push(run);
             }
@@ -709,8 +705,7 @@ impl Hub {
         }
     }
 
-    /// The question about `several` unsaved windows: their names settled
-    /// on a worker, which opens it.
+    /// A worker prepares the question about `several` unsaved windows.
     fn settle(&mut self, several: Vec<u64>) {
         let Some(a) = &self.save_all.act else { return };
         let (serial, round, leaving) = (a.serial, a.round, a.leaving);
@@ -725,7 +720,7 @@ impl Hub {
         }
         let rows: Vec<RowIn> = several.iter().map(|id| RowIn { id: *id, count: a.shown[id].clone() }).collect();
         let open: BTreeMap<u64, usize> = self.docs.iter().filter_map(|d| Some((d.id, d.untitled?))).collect();
-        let settle = Settle { act: serial, round, leaving, rows, open, chosen: self.save_all.chosen.clone(), looper: self.save_all.looper.clone() };
+        let settle = Settle { act: serial, round, leaving, rows, open, chosen: self.save_all.chosen.clone() };
         std::thread::spawn(move || settle.run());
     }
 
@@ -878,21 +873,20 @@ impl Hub {
         }
     }
 
-    pub(crate) fn plans(&mut self, act: u64, round: u64, plans: BTreeMap<u64, RowPlan>) {
+    /// Log Out can end while the worker reads the folders. Open the
+    /// question only if the same round is still waiting for it.
+    pub(crate) fn plans(&mut self, act: u64, round: u64, plans: BTreeMap<u64, RowPlan>, worded: WordedSaveAll) {
+        let looper = self.save_all.looper.clone();
         let Some(a) = self.current(act, round) else { return };
-        if matches!(a.stage, Stage::Settling) {
-            a.stage = Stage::Asked { plans, question: None };
+        if !matches!(a.stage, Stage::Settling) {
+            return;
         }
-    }
-
-    pub(crate) fn asked(&mut self, act: u64, round: u64, handle: WindowHandle<SaveAllQuestion>) {
-        match self.current(act, round).map(|a| &mut a.stage) {
-            Some(Stage::Asked { question, .. }) => *question = Some(handle),
-            // (Its act is over: the question is halted as its Cancel or
-            // Stop ends it, so a run it began meanwhile still ends through
-            // its answer (`halted_event`), which changes nothing else.)
-            _ => olo_kit::widgets::halt_save_all(&handle),
-        }
+        let Some(looper) = looper else { return self.end_act() };
+        let app = olo_kit::app_messenger(looper, move |event| ToHub::SaveAll(act, round, event));
+        let question = worded.open(app);
+        #[cfg(test)]
+        tests_seam::send(&tests_seam::ASKED, question.clone());
+        a.stage = Stage::Asked { plans, question };
     }
 
     /// A new file a row of the run made, as it was written. A name the
@@ -1021,7 +1015,12 @@ impl Hub {
             self.save_all.chosen = Some(read.chosen);
             #[cfg(test)]
             tests_seam::send(&tests_seam::FOLDERS, (read.folder.dir.clone(), read.language));
-            *lock(&self.shared.folder) = Folder { dir: read.folder.dir, language: read.language, taken: read.taken };
+            // Window titles can use the last complete list. Save All
+            // checks again before it offers any of those names.
+            let mut folder = lock(&self.shared.folder);
+            if read.taken.is_ok() || folder.dir != read.folder.dir || folder.language != read.language {
+                *folder = Folder { dir: read.folder.dir, language: read.language, taken: read.taken.unwrap_or_default() };
+            }
             self.shared.folder_stale.store(false, std::sync::atomic::Ordering::Relaxed);
         }
         if std::mem::take(&mut self.save_all.read_again) {
@@ -1095,7 +1094,7 @@ impl Hub {
     }
 
     pub(crate) fn noted(&mut self, id: NoteId, receipt: String) {
-        self.save_all.noted.push((id, receipt));
+        receipt::remember(&mut self.save_all.noted, id, receipt);
     }
 
     /// The notices shown while the app runs, with their receipts.
@@ -1196,7 +1195,6 @@ struct Settle {
     /// Each open untitled window's number.
     open: BTreeMap<u64, usize>,
     chosen: Option<Option<PathBuf>>,
-    looper: Option<LooperHandle>,
 }
 
 /// A name by its real folder and its name in lower case: two names for
@@ -1210,7 +1208,7 @@ fn real(path: &Path) -> (PathBuf, String) {
 
 impl Settle {
     fn run(self) {
-        let Settle { act, round, leaving, rows, open, chosen, looper } = self;
+        let Settle { act, round, leaving, rows, open, chosen } = self;
         // The folder for new documents is looked at only for a new
         // document's row: a share that stopped answering keeps no question
         // about named files from opening.
@@ -1222,7 +1220,7 @@ impl Settle {
         });
         // The numbers taken there, read once for each language a row's
         // name is in.
-        let mut taken: std::collections::HashMap<UntitledWords, BTreeSet<usize>> = std::collections::HashMap::new();
+        let mut taken = std::collections::HashMap::new();
         // Fixed names first: an in-place row's file, gone or not, and each
         // original kept beside a new file, by the name shown and its entry.
         let mut promised: Vec<(Promised, Option<u64>)> = Vec::new();
@@ -1243,37 +1241,46 @@ impl Settle {
         };
         let mut plans = BTreeMap::new();
         let mut docs = Vec::new();
+        let mut beside = 0;
         for r in &rows {
             let others: BTreeSet<usize> = open.iter().filter(|(id, _)| **id != r.id).map(|(_, n)| *n).collect();
-            let (to, number) = match &r.count.dest {
-                Dest::InPlace { path, .. } => (path.clone(), None),
+            let choice = match &r.count.dest {
+                Dest::InPlace { path, .. } => Ok((path.clone(), None)),
                 Dest::Beside { base, .. } => {
                     let name = base.file_name().unwrap_or_default();
-                    let to = std::iter::once(name.to_os_string())
-                        .chain(saving::numbered(name))
-                        .take(entry::NAMES_TRIED)
-                        .map(|n| base.with_file_name(n))
-                        .find(|p| !given(&promised, p, r.id) && std::fs::symlink_metadata(p).is_err())
-                        .unwrap_or_else(|| base.clone());
-                    (to, None)
+                    let names = std::iter::once(name.to_os_string()).chain(saving::numbered(name)).map(|n| base.with_file_name(n));
+                    save_folder::free_name_from(names, |p| given(&promised, p, r.id)).map(|to| (to, None)).map_err(|e| save_folder::name_error(base.parent().unwrap_or(base), &e))
                 }
                 Dest::NewFile { number, ending, words, .. } => {
                     let dir = folder.as_ref().map_or_else(PathBuf::new, |f| f.dir.clone());
                     let folder_real = std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
-                    let taken = taken.entry(words.clone()).or_insert_with(|| words.taken(&dir));
-                    let free = |n: usize| {
-                        let stem = words.name(n).to_lowercase();
-                        !taken.contains(&n) && !others.contains(&n) && !promised.iter().any(|((f, p), _)| *f == folder_real && Path::new(p).file_stem().is_some_and(|s| s.to_string_lossy() == stem))
-                    };
-                    let n = if free(*number) { *number } else { (1..).find(|n| free(*n)).unwrap_or(*number) };
-                    (dir.join(format!("{}.{ending}", words.name(n))), Some(n))
+                    let taken = taken.entry(words.clone()).or_insert_with(|| words.taken(&dir).map_err(|e| save_folder::name_error(&dir, &e)));
+                    taken.as_ref().map_err(Clone::clone).map(|taken| {
+                        let free = |n: usize| {
+                            let stem = words.name(n).to_lowercase();
+                            !taken.contains(&n)
+                                && !others.contains(&n)
+                                && !promised.iter().any(|((f, p), _)| *f == folder_real && Path::new(p).file_stem().is_some_and(|s| s.to_string_lossy() == stem))
+                        };
+                        let n = if free(*number) { *number } else { (1..).find(|n| free(*n)).unwrap_or(*number) };
+                        (dir.join(format!("{}.{ending}", words.name(n))), Some(n))
+                    })
                 }
             };
-            promised.push((real(&to), Some(r.id)));
-            let goes = match &r.count.dest {
-                Dest::InPlace { .. } => Goes::InPlace(to.clone()),
-                Dest::Beside { .. } => Goes::Beside(to.clone()),
-                Dest::NewFile { .. } => Goes::NewFile(to.clone()),
+            let (to, number, goes) = match choice {
+                Ok((to, number)) => {
+                    promised.push((real(&to), Some(r.id)));
+                    let goes = match &r.count.dest {
+                        Dest::InPlace { .. } => Goes::InPlace(to.clone()),
+                        Dest::Beside { .. } => {
+                            beside += 1;
+                            Goes::Beside(to.clone())
+                        }
+                        Dest::NewFile { .. } => Goes::NewFile(to.clone()),
+                    };
+                    (Ok(to), number, goes)
+                }
+                Err(why) => (Err(why.clone()), None, Goes::To(why.into())),
             };
             docs.push(UnsavedDoc { id: r.id, name: r.count.name.clone().into(), goes, bytes: None });
             plans.insert(r.id, (r.count.dest.clone(), to, number, others));
@@ -1282,7 +1289,6 @@ impl Settle {
         let plans = plans.into_iter().map(|(id, (dest, to, number, open))| (id, RowPlan { dest, to, number, open, promised: promised.clone() })).collect();
         // Why some go beside their originals (their own files, or the
         // files copies were read from), said once for all of them.
-        let beside = rows.iter().filter(|r| matches!(r.count.dest, Dest::Beside { .. })).count();
         let note = (beside > 0).then(|| {
             olo_kit::words::count(
                 beside as u64,
@@ -1291,19 +1297,15 @@ impl Settle {
             )
             .into()
         });
-        // (The plans reach the hub before the question can ask for a row.)
-        to_hub(ToHub::Plans(act, round, plans));
-        let Some(looper) = looper else { return to_hub(ToHub::SaveAll(act, round, SaveAllEvent::Done(SaveAllAnswer::Cancelled))) };
-        let app = olo_kit::app_messenger(looper, move |event| ToHub::SaveAll(act, round, event));
-        let question = ask_to_save_all(SaveAll { app: "StyledEdit", leaving, kind: Kind::Documents, docs, folder, note }, app);
         #[cfg(test)]
         {
-            tests_seam::send(&tests_seam::ASKED, question.clone());
-            tests_seam::wait(&tests_seam::ASK_HELD);
+            tests_seam::send(&tests_seam::WORDING, ());
+            tests_seam::wait(&tests_seam::WORDING_HELD);
         }
-        to_hub(ToHub::Asked(act, round, question));
+        let worded = WordedSaveAll::new(SaveAll { app: "StyledEdit", leaving, kind: Kind::Documents, docs, folder, note });
+        to_hub(ToHub::Plans(act, round, plans, Box::new(worded)));
         #[cfg(test)]
-        tests_seam::send(&tests_seam::ASK_TOLD, ());
+        tests_seam::send(&tests_seam::WORDED, ());
     }
 }
 
@@ -1553,12 +1555,16 @@ impl DocView {
         if !self.doc.edited() || self.work != Work::Idle || self.saving.is_some() || self.asking || self.dest() != plan.dest {
             return report.left();
         }
+        let path = match plan.to {
+            Ok(path) => path,
+            Err(why) => return report.failed_as(why),
+        };
         let promised = Arc::new(plan.promised.iter().filter(|(_, owner)| *owner != Some(self.id)).map(|(p, _)| p.clone()).collect());
         let to = match &plan.dest {
             Dest::InPlace { path, .. } => saving::RowTo::InPlace { path: path.clone(), known: self.known.clone() },
-            Dest::Beside { base, .. } => saving::RowTo::New { to: plan.to.clone(), next: saving::NextName::Numbered { base: base.file_name().unwrap_or_default().to_os_string() } },
+            Dest::Beside { base, .. } => saving::RowTo::New { to: path.clone(), next: saving::NextName::Numbered { base: base.file_name().unwrap_or_default().to_os_string() } },
             Dest::NewFile { ending, words, .. } => saving::RowTo::New {
-                to: plan.to.clone(),
+                to: path.clone(),
                 next: saving::NextName::Untitled { number: plan.number.unwrap_or(self.untitled), ending: (*ending).to_owned(), open: plan.open.clone(), words: words.clone() },
             },
         };
@@ -1567,9 +1573,8 @@ impl DocView {
         let document = self.document();
         let generation = document.generation;
         let own = self.own_file();
-        self.start_writing(plan.to.clone(), generation, crate::After::Row(act, round), cx);
+        self.start_writing(path.clone(), generation, crate::After::Row(act, round), cx);
         let to = cx.messenger();
-        let path = plan.to;
         #[cfg(test)]
         let held = self.held.take();
         #[cfg(test)]
@@ -1652,7 +1657,7 @@ impl DocView {
     /// and the revision written. Its text, mode, selection and Undo stay
     /// as they are.
     fn adopt(&mut self, at: &Path, written: doc::Written, stamp: Stamp, generation: u64, cx: &mut Cx<Self>) {
-        self.change_waits = false;
+        self.change_waits = true;
         self.stamps += 1;
         self.on_disk = stamp;
         self.identity = Some(written.identity);
@@ -1668,7 +1673,7 @@ impl DocView {
             self.copied_entry = None;
             self.set_title(cx);
         }
-        self.real_folder = doc::real_folder(&written.entry).filter(|real| Some(*real) != at.parent()).map(Path::to_path_buf);
+        self.real_folder = written.entry.parent().filter(|real| Some(*real) != at.parent()).map(Path::to_path_buf);
         self.latin1 = false;
         self.doc.saved_generation = generation;
         if self.mode.is_styled() {
@@ -1799,16 +1804,14 @@ pub(crate) mod tests_seam {
     /// Told as a Show in Tracker that is held is reached.
     pub static REVEALING: Mutex<Option<mpsc::Sender<()>>> = Mutex::new(None);
 
+    pub static WORDING: Mutex<Option<mpsc::Sender<()>>> = Mutex::new(None);
+    pub static WORDING_HELD: Mutex<Option<mpsc::Receiver<()>>> = Mutex::new(None);
+    pub static WORDED: Mutex<Option<mpsc::Sender<()>>> = Mutex::new(None);
+
     /// Each question as it opens.
     pub static ASKED: Mutex<Option<mpsc::Sender<WindowHandle<SaveAllQuestion>>>> = Mutex::new(None);
     /// Each document's own question as it opens: its name.
     pub static ASKED_ONE: Mutex<Option<mpsc::Sender<String>>> = Mutex::new(None);
-    /// A hold on the worker that opened the question, before it tells the
-    /// app: an answer can come first.
-    pub static ASK_HELD: Mutex<Option<mpsc::Receiver<()>>> = Mutex::new(None);
-    /// Told once that worker has told the app: what a test sends the app
-    /// after this comes after the question.
-    pub static ASK_TOLD: Mutex<Option<mpsc::Sender<()>>> = Mutex::new(None);
     /// How each act ended, sent once its windows are told: "closed"
     /// (every document), "ended" (with documents open), "alerts" (saved,
     /// with alerts to read); and

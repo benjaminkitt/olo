@@ -1,0 +1,303 @@
+"""Drive Open URL against the host created by otalk-rex-drag in this test desktop."""
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import socket
+import subprocess
+import sys
+
+
+WORK = Path("/work")
+HERE = Path("/src/tools/dev/otalk-rex-open-url")
+PEER = WORK / "remote/server.sock"
+SEEN = WORK / "open-url.receipt"
+LINK = "rex-studio-test://paper/42"
+SUFFIX = "/studio/return?sample=one%20two#done"
+CALLBACK = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})" + re.escape(SUFFIX))
+LABELS = {"ui_remote_control": "Control Rex windows and panes",
+          "open_links": "Open links on this computer", "forward_ports": "Reach its local servers"}
+CAPTION = "Meridian · Olo Rex Client"
+
+
+def private():
+    return (Path(__file__) == HERE and PEER.is_socket() and PEER.resolve(strict=True) == PEER
+            and (WORK / "rex.sock").is_socket() and {name for _, name in socket.if_nameindex()} == {"lo"})
+
+
+def receive():
+    """Record exact arguments only. This receiver never follows a URL."""
+    desk = Path(os.environ["HOME"]).parent
+    if (not os.getenv("OLO_TEST_DESKTOP_ID") or not private() or len(sys.argv) != 2
+            or desk.resolve(strict=True).parent != WORK / "desk/desks"
+            or Path(os.environ["XDG_CONFIG_HOME"]).resolve(strict=True) != desk / "config"):
+        raise SystemExit("Expected the disposable link receiver.")
+    url = sys.argv[1]
+    if url != LINK and not CALLBACK.fullmatch(url):
+        raise SystemExit("Unexpected URL for the private receiver.")
+    with SEEN.open("x") as out:
+        json.dump(url, out)
+
+
+def tunnels(remote, sid):
+    return [b for b in remote("session.list_blocks", session_id=sid)["blocks"]
+            if b["flavor"] == "com.superlogical.tunnel.dial"]
+
+
+def round_trip(listener, uri, remote, sid, client, check, *, expected=None):
+    port = int(CALLBACK.fullmatch(uri).group(1))
+    return forward_round_trip(listener, port, remote, sid, client, check, expected=expected)
+
+
+def forward_round_trip(listener, port, remote, sid, client, check, *, expected=None):
+    # Match both socket addresses and the owner before writing any bytes.
+    [tunnel] = tunnels(remote, sid)
+    target = "127.0.0.1:" + str(listener.getsockname()[1])
+    info = remote("com.superlogical.tunnel.info", session_id=sid, block_id=tunnel["block_id"])
+    check(private() and 0 < port < 65536 and port != listener.getsockname()[1]
+          and (expected is None or tunnel["block_id"] == expected)
+          and tunnel.get("owner") == client and info.get("target") == target
+          and info.get("client_address") == "127.0.0.1:" + str(port),
+          "The callback did not match the private forward.")
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as here:
+        here.sendall(b"studio\n")
+        here.shutdown(socket.SHUT_WR)
+        peer, addr = listener.accept()
+        with peer, peer.makefile("rb") as data:
+            peer.settimeout(5)
+            check(addr[0] == "127.0.0.1" and data.read(8) == b"studio\n", "The callback lost bytes or EOF.")
+            peer.sendall(b"books\n")
+            peer.shutdown(socket.SHUT_WR)
+        with here.makefile("rb") as data:
+            check(data.read(7) == b"books\n", "The callback reply lost bytes or EOF.")
+    return tunnel["block_id"]
+
+
+def exercise(session, title, intent, host, sid, remote, client, address, *, invoke, check, wait_for, save_report):
+    owner = session.front(title)
+    desktop = session.desktop()
+    desk = WORK / "desk/desks" / session.name
+    config = desk / "config"
+    apps = desk / "home/.local/share/applications"
+    profile = session.profile / "rex/terminal/preferences.json"
+    check(session.args.client_case == ["open-url"] and private() and Path.cwd() == WORK
+          and address[0] == "127.0.0.1" and session.profile.resolve(strict=True) == WORK / "desk/profile"
+          and desktop["OLO_TEST_DESKTOP"] == session.name and desktop["OLO_TEST_DESKTOP_ID"]
+          and Path(desktop["XDG_CONFIG_HOME"]).resolve(strict=True) == config
+          and Path(desktop["XDG_DATA_HOME"]).resolve() == apps.parent
+          and session.private_socket().is_socket() and not os.path.lexists(SEEN)
+          and profile.resolve(strict=True) == profile
+          and json.loads(profile.read_text())["choices"]["values"]["client.setting.terminal.links.custom_schemes"] == "ask",
+          "Expected the disposable Meridian desktop with Ask selected.")
+    initial = session.ipc("get_settings")["settings"]["rex"]
+    [saved] = initial["hosts"]
+    check(saved["id"] == host == "host:drag" and saved["label"] == "Meridian"
+          and saved["endpoint"] == "http://127.0.0.1:" + str(address[1])
+          and not any(saved["grants"].values()) and not initial["kept_forwards"] and not tunnels(remote, sid),
+          "Expected only the new Meridian host with no permissions or forwards.")
+    instance = remote("server.status")["instance_id"]
+    [tab] = remote("session.view", session_id=sid)["windows"]
+    block = tab["focused_block_id"]
+    target = dict(session_id=sid, block_id=block)
+    report = {}
+
+    def note(key, value):
+        report[key] = value
+        save_report("open-url", report)
+
+    def fresh(file, body):
+        check(file.resolve() == file, "The receiver path left the disposable desktop.")
+        file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with file.open("x") as out:
+            out.write(body)
+
+    handler = apps / "private-studio.desktop"
+    fresh(handler, "[Desktop Entry]\nType=Application\nName=Private Studio receiver\n"
+          "MimeType=x-scheme-handler/rex-studio-test;x-scheme-handler/http;\n"
+          f"Exec=/usr/bin/python3 -IB {HERE} %u\n")
+    fresh(config / "olo/default-apps.list", "[Default Applications]\n"
+          f"x-scheme-handler/rex-studio-test={handler.name};\nx-scheme-handler/http={handler.name};\n")
+
+    def grants():
+        state = session.ipc("get_settings")["settings"]["rex"]
+        [record] = state["hosts"]
+        switches = record["grants"]
+        check(state == dict(initial, hosts=[dict(saved, grants=switches)])
+              and not any(v for k, v in switches.items() if k not in LABELS), "An unrelated permission or host changed.")
+        return switches
+
+    def focus(window, active):
+        session.ipc("activate", id=window["id"])
+
+        def reached():
+            current = invoke("inventory")
+            selected = current.get("current") or {}
+            return (current["frontmost"] == active and selected.get("host") == host and selected.get("id") == sid
+                    and any(w["pid"] == window["pid"] and w.get("surface") == window["surface"]
+                            and w["focused"] and not w.get("settling") for w in session.screen()))
+
+        wait_for("Meridian foreground state", reached, 8)
+        session.pid = window["pid"]
+
+    def call(uri):
+        check(private() and uri in (LINK, callback), "The private URL target changed.")
+        request = dict(client_id=client, action="client.url.open", args=dict(url=uri), origin="api",
+                       timeout_ms=8000, **target)
+        return subprocess.run(["/usr/bin/rex", "--server=unix://" + str(PEER), "--autostart=false",
+                               "api", "call", "client.perform", json.dumps(request)], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=12)
+
+    def denied(uri, *reasons):
+        answer = call(uri)
+        message = answer.stdout + answer.stderr
+        check(answer.returncode != 0 and any(reason in message for reason in reasons)
+              and not SEEN.exists() and not any(w["title"] == "Open Link" for w in session.screen()),
+              f"Unexpected Open URL refusal. Received {message[:300]!r}.")
+        return next(reason for reason in reasons if reason in message)
+
+    def decision(uri, allow):
+        focus(owner, True)
+        log = Path("/out/host-server.log")
+        start = log.stat().st_size
+        reply = answer_link(session, owner, worker, check, wait_for, allow, SEEN, lambda: call(uri))
+
+        def status():
+            with log.open("rb") as stream:
+                stream.seek(start)
+                return [int(match[1]) for line in stream if b"netapi_method=client.perform " in line
+                        and (match := re.search(rb" rpc_status=(\d+) ", line))]
+
+        codes = wait_for("the private perform result", status, 5)
+        check(codes == ([200] if allow else [403]), f"Unexpected client.perform status {codes}.")
+        if not allow:
+            check(reply.returncode != 0 and "Opening the link was cancelled." in reply.stdout + reply.stderr
+                  and not SEEN.exists(), "Cancel delivered a link or returned the wrong result.")
+            return
+        return delivery(reply)
+
+    def delivery(reply):
+        check(reply.returncode == 0, f"Rex refused the selected link. {reply.stderr[:240]!r}")
+        result = json.loads(reply.stdout)
+        check(result.get("performed_by") == client and result.get("result") is None,
+              "Another client answered the request.")
+        received = wait_for("the private link receipt", lambda: json.loads(SEEN.read_text()), 6)
+        SEEN.unlink()
+        return received
+
+    def policy(value):
+        focus(owner, True)
+        key = "client.setting.terminal.links.custom_schemes"
+        result = intent("RunRexActionIntent", action=dict(id=key, args=dict(value=value)))
+        check(result["result"] == "actions" and result["results"] == [value]
+              and json.loads(profile.read_text())["choices"]["values"][key] == value,
+              "The private client did not apply its custom link preference.")
+
+    callback = None
+    focus(owner, True)
+    disabled = "UI Remote Control is disabled"
+    denied(LINK, disabled)
+    opened = intent("RunRexActionIntent", action="host.permissions")
+    check(opened["result"] == "actions" and opened["results"] == [None], "Cannot open Meridian permissions.")
+    panel, _ = session.find("Sessions on Meridian may:", CAPTION, role="Label")
+    check(panel["pid"] != owner["pid"] and Path(f"/proc/{panel['pid']}/exe").samefile("/target/debug/olo-preferences"),
+          "Expected the private Preferences inspector.")
+
+    def change(key, value):
+        focus(panel, False)
+        now = grants()
+        check(now[key] != value, "The permission already changed.")
+        window, box = session.find(LABELS[key], CAPTION, role="CheckBox", enabled=True)
+        check(window["pid"] == panel["pid"] and window["surface"] == panel["surface"]
+              and box["checked"] == now[key], "The inspector moved to another host.")
+        session.click(LABELS[key], CAPTION, "CheckBox")
+        wait_for("Meridian’s " + key, lambda: grants() == dict(now, **{key: value}), 6)
+        session.find(lambda n: n.get("name") == LABELS[key] and n.get("checked") == value, CAPTION, role="CheckBox")
+
+    answer_link = runpy.run_path(str(HERE.with_name("otalk-rex-files")))["answer_link"]
+    with ThreadPoolExecutor(max_workers=1) as worker, socket.socket() as listener:
+        listener.settimeout(5)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        callback = f"http://127.0.0.1:{listener.getsockname()[1]}{SUFFIX}"
+        try:
+            change("open_links", True)
+            denied(LINK, disabled)
+            change("open_links", False)
+            change("ui_remote_control", True)
+            reason = denied(LINK, "This host can’t open links on this desktop.")
+            note("independent", dict(default_off=True, links_only=True, ui_only=reason))
+            change("open_links", True)
+            denied(LINK, "Bring the source pane to the front to confirm this link.")
+            check(any(w["id"] == panel["id"] and w["focused"] for w in session.screen()),
+                  "The background request took focus.")
+            note("background", "The inspector kept focus and no link question opened.")
+            decision(LINK, False)
+            check(decision(LINK, True) == LINK, "The receiver got another link.")
+            note("foreground", dict(cancel=True, opened=True, performer=True))
+            try:
+                policy("always")
+                focus(panel, False)
+                check(delivery(call(LINK)) == LINK, "The receiver got another background link.")
+                check(not invoke("inventory")["frontmost"]
+                      and not any(w["title"] == "Open Link" for w in session.screen())
+                      and any(w["id"] == panel["id"] and w["focused"] for w in session.screen()),
+                      "Opening the permitted link interrupted Preferences.")
+            finally:
+                policy("ask")
+            note("background-always", dict(exact_uri=True, focus_unchanged=True, ask_restored=True))
+            focus(owner, True)
+            denied(callback, "This link needs a local server forward from its source host.")
+            check(not tunnels(remote, sid), "The client forwarded a port without permission.")
+            change("forward_ports", True)
+            decision(callback, False)
+            check(not tunnels(remote, sid), "The client created a forward after Cancel.")
+            delivered = decision(callback, True)
+            check(CALLBACK.fullmatch(delivered), "The callback target or suffix changed.")
+            dial = round_trip(listener, delivered, remote, sid, client, check)
+            note("callback", dict(denied=True, cancel=True, local_port=True, suffix=True, round_trip=True))
+            # Only the new, verified tunnel block belongs to this exercise.
+            remote("block.close", session_id=sid, block_id=dial)
+            wait_for("the private callback to close", lambda: not tunnels(remote, sid), 6)
+
+            # Retry the same URL on the same socket. The OS may reuse the local port.
+            focus(owner, True)
+            [peer] = [c for c in remote("client.list", session_id=sid)["clients"]
+                      if c.get("info", {}).get("kind") == "app" and c.get("connection_state") == "connected"]
+            switches = grants()
+            check(private() and instance and remote("server.status")["instance_id"] == instance
+                  and remote("session.view", session_id=sid)["windows"] == [tab]
+                  and peer["client_id"] == client and peer["principal"]["pid"] == os.getpid()
+                  and all(switches[k] for k in LABELS) and not tunnels(remote, sid)
+                  and listener.getsockname() == ("127.0.0.1", int(CALLBACK.fullmatch(callback).group(1))),
+                  "The private callback endpoint or source changed before retry.")
+            again = decision(callback, True)
+            check(CALLBACK.fullmatch(again), "The second callback target or suffix changed.")
+            live = tunnels(remote, sid)
+            renewed = (len(live) == 1 and live[0].get("owner") == client
+                       and live[0].get("block_id") and live[0]["block_id"] != dial)
+            retry = dict(same_port=again == delivered, new_tunnel=bool(renewed), round_trip=False)
+            note("retry", retry)
+            check(renewed, "Rex delivered another callback without replacing the closed tunnel.")
+            second = round_trip(listener, again, remote, sid, client, check, expected=live[0]["block_id"])
+            remote("block.close", session_id=sid, block_id=second)
+            wait_for("the second callback to close", lambda: not tunnels(remote, sid), 6)
+            note("retry", dict(retry, round_trip=True))
+        finally:
+            for key in ("forward_ports", "ui_remote_control", "open_links"):
+                if grants()[key]:
+                    change(key, False)
+            session.ipc("close", id=panel["id"])
+            session.gone(CAPTION)
+        focus(owner, True)
+        denied(LINK, disabled)
+    check(grants() == saved["grants"] and not SEEN.exists()
+          and remote("session.view", session_id=sid)["windows"] == [tab], "Open URL changed a permission or tab.")
+    note("restored", True)
+    print("Checked the private URL receiver, permissions, foreground, background and callback.", flush=True)
+
+
+if __name__ == "__main__":
+    receive()

@@ -1,0 +1,833 @@
+"""Extra settings checks for the disposable desktop in tools/dev/otalk-rex."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+import time
+
+
+PREFIX = "client.setting."
+PANEL = "Olo Rex Client Preferences"
+
+
+def changes(sample):
+    """Each value differs from a clean profile. Keep the inactive channels silent."""
+    def silent(name):
+        return dict(tabs=False, notifications=False, sound=False, dock_badge=False, sound_name=name)
+
+    return {
+        "notifications.overview.position": "bottom_left",
+        "notifications.activity.tab_activity": False,
+        "notifications.activity.idle_in_activity": True,
+        "notifications.activity.system_notifications": False,
+        "notifications.activity.dock_badge": False,
+        "notifications.activity.sound_volume": 0,
+        "notifications.activity.status_working": silent("ready"),
+        "notifications.activity.status_blocked": silent("tap"),
+        "notifications.activity.status_error": silent("warning"),
+        "notifications.activity.status_done": silent("attention"),
+        "notifications.macos.terminal_notifications": False,
+        "notifications.activity.sounds": True,
+        "interface.appearance.scheme": "dark",
+        "interface.appearance.style": "glass",
+        "interface.appearance.tint": True,
+        "interface.toolbar.layout": "left",
+        "interface.toolbar.auto_hide_toolbar": "hidden",
+        "interface.tab_behavior.fill": True,
+        "interface.tab_closing.last_tab": "close_session",
+        "interface.undo_close.confirm": "always",
+        "interface.tabs.color": "always",
+        "interface.tabs.shell_icon_theme": "theme_accent",
+        "interface.tabs.count": 5,
+        "interface.panes.density": "compact",
+        "interface.panes.headers": "hidden",
+        "interface.window.sidebar_text_size": 20,
+        "interface.window.window_width": False,
+        "interface.window.sidebar_swipe": "option_swipe",
+        "interface.pane_padding.horizontal": 44,
+        "interface.pane_padding.vertical": 40,
+        "interface.pane_padding.color": "always",
+        "interface.pane_padding.program_background": False,
+        "interface.active_panes.active_border": False,
+        "interface.active_panes.active_border_color": "blue",
+        "interface.active_panes.active_border_opacity": 0.5,
+        "interface.active_panes.active_border_animation": "move",
+        "interface.inactive_panes.content_opacity": 0.25,
+        "interface.inactive_panes.surface_opacity": 0.5,
+        "interface.splits_focus.autobalance": True,
+        "interface.splits_focus.focus_follows_mouse": True,
+        "interface.keyboard_trackpad.use_gestures": False,
+        "interface.animation.style": "natural",
+        "interface.app_icon.selection": "twilight",
+        "interface.app_icon.show_app_icon": "dock_and_menu_bar",
+        "interface.launch.show_window": False,
+        "themes.light.palette": "classic-light",
+        "themes.light.extended_palette": True,
+        "themes.dark.palette": "dracula-dark",
+        "themes.dark.extended_palette": True,
+        "terminal.typography.font": "DejaVu Sans Mono",
+        "terminal.typography.size": 14.5,
+        "terminal.typography.style": "Bold",
+        "terminal.typography.line_height": 1.25,
+        "terminal.advanced_fonts.character_spacing": "2",
+        "terminal.advanced_fonts.ligatures": True,
+        "terminal.advanced_fonts.bold_italic": "italic_only",
+        "terminal.advanced_fonts.synthesize": False,
+        "terminal.advanced_fonts.smoothing": False,
+        "terminal.advanced_fonts.fallback_fonts": "Noto Sans, Noto Color Emoji",
+        "terminal.colors.contrast": False,
+        "terminal.colors.palette": True,
+        "terminal.colors.bold_bright": "dark_themes",
+        "terminal.colors.display_p3": True,
+        "terminal.cursor.blink": "custom",
+        "terminal.cursor.interval": 750,
+        "terminal.cursor.style": "bar",
+        "terminal.cursor.force": True,
+        "terminal.cursor.shaders": True,
+        "terminal.cursor.shader": "comet",
+        "terminal.keyboard.sequence_hints": False,
+        "terminal.keyboard.option": "left_sends_alt",
+        "terminal.scrolling.smooth": False,
+        "terminal.resizing.smooth": True,
+        "terminal.selection.copy_on_select": True,
+        "terminal.selection.play_animation_on_copy": True,
+        "terminal.selection.foreground": "cell_background",
+        "terminal.selection.background": "cell_foreground",
+        "terminal.selection.corners": True,
+        "terminal.links.custom_schemes": "never",
+        "terminal.path_browser.recent_paths": True,
+        "terminal.titles.prefer_generated": True,
+        "terminal.new_sessions.default_folder": str(sample),
+        "terminal.shell.command": "/usr/bin/bash --noprofile --norc",
+        # No socket is created and no SSH connection is attempted.
+        "remote_hosts.ssh.custom_path": str(sample / "unused-agent.sock"),
+        "remote_hosts.ssh.agent": "custom",
+        "developer.mode.enabled": True,
+        "developer.experimental.terminal_anchor": "bottom",
+        "developer.experimental.new_quick_switcher": True,
+    }
+
+
+def editor(nodes, command, expected):
+    """Read the visible control, independently of the command and the file."""
+    visible = [n for n in nodes if not n.get("offscreen")]
+    name = command["title"]
+    if not any(n["role"] == "Row" and n.get("selected") and n.get("name", "").startswith(name) for n in visible):
+        return None
+
+    def field(role, label):
+        return next((n for n in visible if n["role"] == role and n.get("name") == label and n["enabled"]), {})
+
+    if isinstance(expected, dict):
+        labels = {"tabs": "Tabs", "dock_badge": "Deskbar", "notifications": "Notifications", "sound": "Sound"}
+        if all(field("CheckBox", label).get("checked") is expected[key] for key, label in labels.items()):
+            if field("ComboBox", "Alert sound").get("value") == expected["sound_name"]:
+                return "Channels"
+    elif type(expected) is bool:
+        if field("CheckBox", name).get("checked") is expected:
+            return "CheckBox"
+    elif isinstance(expected, (float, int)):
+        if float(field("Slider", name).get("value", "nan")) == expected:
+            return "Slider"
+    elif "enum" in command["args"]["properties"]["value"]:
+        if field("ComboBox", name).get("value") == expected.replace("_", " "):
+            return "ComboBox"
+    elif field("TextInput", name).get("value") == expected:
+        return "TextInput"
+    return None
+
+
+def exercise_settings(session, title, target, intent, sample, invoke, *, check, wait_for, save_report, view, rpc):
+    """Exercise the 88 reference settings and the local Undo Close limit, then restore the fixture."""
+    root = Path("/work/desk")
+    endpoint = "unix:///work/rex.sock"
+    env = session.desktop()
+    check(Path.cwd() == Path("/work") and session.scratch == root and session.args.client
+          and env.get("OLO_TEST_DESKTOP") == session.name and env.get("OLO_TEST_DESKTOP_ID")
+          and Path(env["XDG_RUNTIME_DIR"]).resolve(strict=True) == root / "run"
+          and session.profile.resolve(strict=True) == session.profile == root / "profile"
+          and sample.resolve(strict=True) == sample == Path("/work/home/Term Project")
+          and session.env["REX_SERVER_SOCKET"] == os.environ["REX_SERVER_SOCKET"] == endpoint
+          and Path("/work/rex.sock").is_socket(), "Use the isolated Studio desktop for settings.")
+    path = session.profile / "rex/terminal/preferences.json"
+    guard = session.profile / ".run/terminal-automation"
+    check(guard.resolve(strict=True) == guard and guard.is_file(), "Missing private client lock.")
+    local = session.ipc("get_settings")["settings"]["rex"]
+
+    def profile():
+        check(path.resolve(strict=True) == path and path.is_file() and not path.stat().st_mode & 0o077,
+              "Expected the private Rex profile.")
+        return json.loads(path.read_bytes())["choices"]
+
+    def owner():
+        w = session.front(title)
+        check(Path(f"/proc/{w['pid']}/exe").samefile("/target/debug/otalk"), "Expected a private OTalk workspace.")
+        return w
+
+    def current():
+        [studio] = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+        check(studio["id"] == target and studio["host"] == "local" and not studio["remote"], "Studio lost focus.")
+        live = view(target)
+        return live["active_window_id"], [(w["window_id"], w["focused_block_id"]) for w in live["windows"]]
+
+    initial = profile()
+    original = initial["values"]
+    commands = {c["id"]: c for c in invoke("commands")["commands"] if c["id"].startswith(PREFIX)}
+    edits = {PREFIX + k: v for k, v in changes(sample).items()}
+    limit = PREFIX + "interface.undo_close.seconds"
+    check(len(edits) == 88 and limit not in edits and original.get(limit) == 60, "Check the reference settings and the separate Undo Close limit.")
+    edits[limit] = 37
+    sidebar = PREFIX + "interface.window.sidebar_text_size"
+    check(commands.keys() == edits.keys() and edits.keys() - original.keys() == {sidebar} and not original.keys() - edits.keys(),
+          "The fresh profile should store every setting except the unchosen sidebar size.")
+    check(all(c["supported"] and c["permission"] == "local_only" for c in commands.values()),
+          "Review support and authority for all setting actions before changing this fixture.")
+    check(not initial.get("last_right") and all(original.get(k) != v for k, v in edits.items()),
+          "The settings test needs an unmodified Studio profile.")
+    before = current()
+    first = owner()
+    expected = original.copy()
+    evidence = {"controls": {}, "effects": {}}
+
+    def command(identifier, **args):
+        result = intent("RunRexActionIntent", action=dict(id=identifier, args=args) if args else identifier)
+        check(result.get("result") == "actions" and len(result["results"]) == 1, f"Could not run {identifier}.")
+        return result["results"][0]
+
+    def apply(keys):
+        def change(key):
+            value = edits[key]
+            return dict(id=key, args=value if isinstance(value, dict) else dict(value=value))
+
+        answers = intent("RunRexActionIntent", action=[change(k) for k in keys])
+        check(answers.get("result") == "actions" and answers["results"] == [edits[k] for k in keys],
+              f"The command results did not match {keys}.")
+        expected.update((k, edits[k]) for k in keys)
+        actual = profile()["values"]
+        check(actual == expected, f"Unexpected values after saving {[k for k in keys if actual.get(k) != expected[k]]}.")
+
+    def measure():
+        w, nodes = session.inspect()
+        if not w or w["title"] != title or not w["focused"]:
+            return
+        live = [n for n in nodes if not n.get("offscreen")]
+        panes = [n for n in live if n["role"] == "Terminal"]
+        tabs = [n for n in live if n["role"] == "Tab"]
+        side = [n["height"] for n in tabs if "checked" in n]
+        strip = [n for n in tabs if "selected" in n]
+        size = next((m for n in live if n["role"] == "Label"
+                     and (m := re.search(r"(\d+) × (\d+)$", n.get("name") or ""))), None)
+        if len(panes) == 1 and len(side) == 2 and size:
+            pane = panes[0]
+            return dict(cols=int(size[1]), lines=int(size[2]), sidebar=side,
+                        tabs=len(strip), tab_width=sum(n["width"] for n in strip),
+                        left=bool(strip) and all(n["x"] + n["width"] <= pane["x"] + 1 for n in strip),
+                        right=bool(strip) and all(n["x"] >= pane["x"] + pane["width"] - 1 for n in strip),
+                        header=any(n["role"] == "Button" and n.get("name") == "Close Pane" for n in live))
+
+    def observe(key, matches):
+        last = None
+
+        def sample():
+            nonlocal last
+            if current := measure():
+                last = current
+                if matches(current):
+                    return current
+
+        try:
+            state = wait_for(key, sample, 8)
+        except TimeoutError:
+            # Retain geometry only, including the last frame seen on failure.
+            save_report("settings", dict(evidence, timeout=key, last=last))
+            raise
+        evidence["effects"][key] = state
+        return state
+
+    base = observe("original", lambda now: now["tabs"] == 2)
+    # Only touch Window title size inside the disposable desktop above.
+    desktop_size = session.ipc("get_settings")["settings"]["tab_font_size"]
+    check(desktop_size == 12, "Expected the standard Studio desktop size.")
+
+    def title_size(points):
+        settings = session.ipc("get_settings")["settings"]
+        session.ipc("set_settings", settings=dict(settings, tab_font_size=points))
+        check(session.ipc("get_settings")["settings"]["tab_font_size"] == points, "Window title size did not change.")
+
+    try:
+        title_size(16)
+        larger = observe("desktop sidebar", lambda s: min(s["sidebar"]) > max(base["sidebar"]))
+        check(larger == dict(base, sidebar=larger["sidebar"]) and profile() == initial,
+              "Following the desktop changed the terminal or saved a client preference.")
+        check(command(sidebar, increase=1) == 17 and profile()["values"][sidebar] == 17,
+              "Increase must start at the current desktop size.")
+        observe("explicit sidebar", lambda s: min(s["sidebar"]) > max(larger["sidebar"]))
+        check(command(sidebar, reset=True) == 16 and profile() == initial,
+              "An individual reset must restore automatic sizing without touching other choices.")
+        observe("reset sidebar", lambda s: s == larger)
+    finally:
+        title_size(desktop_size)
+    observe("desktop sidebar restored", lambda s: s == base)
+    check(current() == before and profile() == initial, "Automatic sizing changed the selected tab or the saved settings.")
+    print("Checked sidebar titles, Window title size and the individual reset.", flush=True)
+    state = base
+    for key, effect in [
+        ("interface.tab_behavior.fill", lambda a, b: b["tab_width"] > a["tab_width"]),
+        ("interface.window.sidebar_text_size", lambda a, b: min(b["sidebar"]) > max(a["sidebar"])),
+        ("terminal.typography.size", lambda a, b: b["cols"] < a["cols"] and b["lines"] < a["lines"]),
+        ("terminal.typography.line_height", lambda a, b: b["lines"] < a["lines"] and b["cols"] == a["cols"]),
+        ("terminal.advanced_fonts.character_spacing", lambda a, b: b["cols"] < a["cols"] and b["lines"] == a["lines"]),
+        ("interface.pane_padding.horizontal", lambda a, b: b["cols"] < a["cols"] and b["lines"] == a["lines"]),
+        ("interface.pane_padding.vertical", lambda a, b: b["lines"] < a["lines"] and b["cols"] == a["cols"]),
+        ("interface.toolbar.layout", lambda a, b: b["left"] and b["tabs"] == 2 and b["cols"] < a["cols"]),
+        ("interface.toolbar.auto_hide_toolbar", lambda a, b: b["tabs"] == 0 and b["cols"] > a["cols"]),
+    ]:
+        apply([PREFIX + key])
+        state = observe(key, lambda now: effect(state, now))
+        if key == "interface.toolbar.layout":
+            check(command("client.tab_style.toggle") == "above", "The side toggle did not switch to top tabs.")
+            observe("switched above", lambda s: s["tabs"] == 2 and not s["left"] and s["cols"] > state["cols"])
+            check(command("client.tab_style.toggle") == "left", "The toggle forgot the last side.")
+            observe("switched back", lambda s: s == state)
+
+    # Batch the independent edits. The custom socket precedes the agent choice.
+    remaining = [k for k in edits if expected[k] != edits[k]]
+    for start in range(0, len(remaining), 8):
+        apply(remaining[start:start + 8])
+    changed = profile()
+    check(changed["values"] == edits and current() == before, "Saving the book changed a tab or lost an edit.")
+    save_report("settings", evidence)
+
+    def attached(pid):
+        apps = [c for c in rpc("client.list", session_id=target)["clients"]
+                if c.get("info", {}).get("kind") == "app" and c.get("connection_state") == "connected"]
+        return len(apps) == 1 and apps[0]["principal"]["pid"] == pid
+
+    def released():
+        with guard.open("rb") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+        return all(w["pid"] != first["pid"] for w in session.screen())
+
+    check(owner()["surface"] == first["surface"] and attached(first["pid"]) and not released(),
+          "Studio lost the client that made the edits.")
+    session.ipc("close", id=first["id"])
+    wait_for("the original settings client to release its profile", released, 15)
+    # The test turned off automatic window creation. Explicitly request one.
+    session.launch("open", "rex", "--new-window")
+    second = owner()
+    check(second["pid"] != first["pid"], "Expected a new client process.")
+
+    def connected():
+        try:
+            result = intent("GetRexSessionsIntent")
+        except (OSError, RuntimeError, ValueError):
+            return False
+        return any(s["host"] == "local" and s["id"] == target for s in result["sessions"])
+
+    wait_for("the original Studio session", connected)
+    intent("OpenRexSessionIntent", session=dict(host="local", id=target))
+    wait_for("replacement Studio client", lambda: attached(second["pid"]))
+    check(profile() == changed and current() == before, "The new client lost settings or changed the active terminal.")
+    reopened = observe("reopened", lambda s: s["tabs"] == 0 and s["sidebar"] == state["sidebar"]
+                       and s["cols"] < base["cols"] and s["lines"] < base["lines"])
+    check(not reopened["header"], "The edited client should hide the pane header.")
+
+    def overlay():
+        state = measure()
+        if state and state["header"] and state["tabs"] == 2:
+            check((state["cols"], state["lines"]) == (reopened["cols"], reopened["lines"]),
+                  "Revealing controls moved the terminal grid.")
+            return state
+
+    def reveal():
+        command("client.toolbar.reveal")
+        command("client.pane_header.reveal")
+        return wait_for("the temporary strip and Close Pane button", overlay, 2)
+
+    evidence["effects"]["temporary"] = reveal()
+    seen = time.monotonic()
+    # Both controls have a three-second deadline. The second reveal must
+    # keep both visible past the first deadline without moving the grid.
+    time.sleep(1.5)
+    check(overlay(), "The first reveal expired early.")
+    reveal()
+    time.sleep(max(0, seen + 3.25 - time.monotonic()))
+    renewed = overlay()
+    check(renewed, "The earlier reveal hid a renewed control.")
+    evidence["effects"]["renewed"] = renewed
+    observe("hidden again", lambda s: s == reopened)
+    check(profile() == changed and current() == before, "Temporary controls changed the saved workspace.")
+
+    toolbar = PREFIX + "interface.toolbar.auto_hide_toolbar"
+    layout = PREFIX + "interface.toolbar.layout"
+    command(toolbar, value="always_show")
+    # A strip can move before the resized grid reaches the status line.
+    # Wait for both before recording the geometry used by the return trip.
+    for side in ("left", "right"):
+        if side == "right":
+            command(layout, value="right")
+        edge = observe(side + " edge", lambda s: s["tabs"] == 2 and s[side] and s["cols"] < reopened["cols"])
+        check(command("client.tab_style.toggle") == "above", "Could not put the tabs above the terminal.")
+        observe(side + " above", lambda s: s["tabs"] == 2 and not s["left"] and not s["right"] and s["cols"] == reopened["cols"] and s["lines"] < edge["lines"])
+        check(command("client.tab_style.toggle") == side, "The toggle lost the previous edge.")
+        observe(side + " restored", lambda s: s == edge)
+        check(profile()["values"][layout] == side, "The selected edge was not saved.")
+
+    # A short and a long title share the side rail. Only the horizontal
+    # strip divides spare width between them.
+    def compare_tab_widths():
+        fill = PREFIX + "interface.tab_behavior.fill"
+        titles = ("Log", "Unresolved configuration changes on the build machine")
+        server = rpc("server.status")["instance_id"]
+        ids = [key for key, _ in before[1]]
+        def labels():
+            check(owner()["surface"] == second["surface"] and current() == before and
+                  attached(second["pid"]) and rpc("server.status")["instance_id"] == server,
+                  "Studio lost its two test tabs.")
+            return {w["window_id"]: w.get("label", "") for w in view(target)["windows"]}
+        old = labels()
+        check(len(old) == 2 and list(old) == ids, "The test tab order changed.")
+
+        def sample(position):
+            w, nodes = session.inspect()
+            if not w or w["surface"] != second["surface"]:
+                return
+            rows = [n for n in nodes if n["role"] == "Tab" and "selected" in n and not n.get("offscreen")]
+            if tuple(r.get("name") for r in rows) != titles:
+                return
+            if [r["selected"] for r in rows] != [key == before[0] for key in ids]:
+                return
+            [pane] = [n for n in nodes if n["role"] == "Terminal" and not n.get("offscreen")]
+            a, b = rows
+            if position == "above":
+                if a["y"] != b["y"] or b["x"] < a["x"] + a["width"]:
+                    return
+            elif a["x"] != b["x"] or b["y"] < a["y"] + a["height"]:
+                return
+            elif (position == "left") != (a["x"] < pane["x"]):
+                return
+            return [r["width"] for r in rows]
+
+        pairs = {}
+        try:
+            for key, name in zip(ids, titles, strict=True):
+                check(labels()[key] == old[key], "Another change renamed the test tab.")
+                rpc("session.set_window_label", session_id=target, window_id=key, label=name)
+            for position in ("right", "left", "above"):
+                command(layout, value=position)
+                tracks = []
+                for enabled in (True, False, True):
+                    check(command(fill, value=enabled) == enabled and profile()["values"][fill] == enabled,
+                          "Studio did not save the Fill choice.")
+                    session.menu(review=True)
+                    session.wait_for_picture(second["surface"], time.monotonic() + 5, "tab widths")
+                    def measured():
+                        widths = sample(position)
+                        if widths and (position != "above" or (sum(widths) == evidence["effects"]["left above"]["tab_width"]) == enabled):
+                            return widths
+                    tracks.append(wait_for(f"the {position} tab widths", measured, 6))
+                on, off, again = tracks
+                check(on == again and min(off) > 0, "The tabs did not recover their original width.")
+                if position == "above":
+                    check(sum(on) > sum(off) and off[0] < off[1], "Fill did not expand the top strip.")
+                else:
+                    check(on == off and on[0] == on[1] and sum(on) == evidence["effects"][position + " edge"]["tab_width"],
+                          "The side tabs changed width with Fill or the title length.")
+                pairs[position] = dict(on=on, off=off)
+        finally:
+            for key, name in zip(ids, titles, strict=True):
+                if labels()[key] == name:
+                    rpc("session.set_window_label", session_id=target, window_id=key, label=old[key])
+        check(labels() == old, "The private tab names were not restored.")
+        evidence["side fill"] = dict(widths=pairs, restored=True)
+
+    compare_tab_widths()
+    command(layout, value=edits[layout])
+    command(toolbar, value=edits[toolbar])
+    observe("hidden after toggles", lambda s: s == reopened)
+    check(profile() == changed and current() == before, "Tab position changed another setting or tab.")
+    size = PREFIX + "terminal.typography.size"
+    for step in (1, 2):
+        check(command("client.font.decrease") == edits[size] - step, "Decrease lost a step.")
+    observe("decreased", lambda s: s["lines"] > reopened["lines"] and s["cols"] > reopened["cols"])
+    for step in (1, 0):
+        check(command("client.font.increase") == edits[size] - step, "Increase lost a step.")
+    observe("back to edited size", lambda s: s == reopened)
+
+    for limit, direction in ((8, "decrease"), (32, "increase")):
+        command(size, value=limit)
+        match = (lambda s: s["cols"] > reopened["cols"]) if limit == 8 else (lambda s: s["cols"] < reopened["cols"])
+        view_at_limit = observe(direction + " limit", match)
+        check(command("client.font." + direction) == limit and profile()["values"][size] == limit,
+              "The font command went outside the supported range.")
+        observe(direction + " clamped", lambda s: s == view_at_limit)
+    check(command("client.font.reset") == original[size] and profile()["values"][size] == original[size],
+          "Reset did not restore the original text size.")
+    observe("reset size", lambda s: s["cols"] > reopened["cols"] and s["lines"] > reopened["lines"])
+    command(size, value=edits[size])
+    observe("edited after reset", lambda s: s == reopened)
+
+    def background():
+        # Keep the private pane picture in the isolated fixture. Retain only
+        # the median color of its center, away from the prompt and controls.
+        from PIL import Image, ImageStat
+        w, pane = session.find(lambda n: n.get("focused"), title, role="Terminal")
+        check(w["surface"] == second["surface"], "The active surface changed during the color check.")
+        session.menu(review=True)
+        session.wait_for_picture(w["surface"], time.monotonic() + 5, "terminal colors")
+        with tempfile.TemporaryDirectory(dir=root) as frame:
+            picture = Path(frame) / "pane.png"
+            rect = [round(w["content"][k] + pane[k] + pane[extent] / 3) for k, extent in (("x", "width"), ("y", "height"))]
+            session.kit("shot", picture, *rect, round(pane["width"] / 3), round(pane["height"] / 3))
+            with Image.open(picture) as image:
+                return ImageStat.Stat(image.convert("RGB")).median
+
+    def check_switcher(provider, initial_scope):
+        from concurrent.futures import ThreadPoolExecutor
+
+        picker = "Go to Anything"
+        previous = {w["id"] for w in session.screen()}
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            pending = worker.submit(command, provider)
+
+            def opened():
+                if pending.done():
+                    raise RuntimeError(f"{provider} returned before a selection. {pending.result()}")
+                found = session.locate("Search", picker, role="TextInput", focused=True)
+                if found:
+                    w = found[0]
+                    check(w["id"] not in previous and w["pid"] == second["pid"] and w["surface"],
+                          "The combined picker belongs to another workspace.")
+                    return w
+
+            panel = wait_for("the combined picker after restart", opened, 6)
+
+            def in_scope(scope, address):
+                w, nodes = session.inspect()
+                check(w and w["surface"] == panel["surface"] and w["focused"] and not pending.done(),
+                      "The restored picker lost focus.")
+                visible = [n for n in nodes if not n.get("offscreen")]
+                return ([n["name"] for n in visible if n["role"] == "Segment" and n.get("selected")] == [scope]
+                        and any(n["role"] == "Label" and n.get("name") == address for n in visible)
+                        and len([n for n in visible if n["role"] == "Row" and n.get("selected")]) == 1)
+
+            try:
+                session.fill("Search", picker, "Studio")
+                wait_for("Studio in " + initial_scope, lambda: in_scope(initial_scope, "local · " + target), 5)
+                session.click("Panes", picker, "Segment")
+                tab, block = before[1][0]
+                session.fill("Search", picker, block)
+                address = " · ".join(["local", target, tab, block])
+                wait_for("the original pane in the combined picker", lambda: in_scope("Panes", address), 5)
+                session.click("Cancel", picker)
+                session.gone(picker)
+                try:
+                    pending.result(timeout=5)
+                except RuntimeError as error:
+                    if "The choice was canceled." not in str(error):
+                        raise
+                else:
+                    raise RuntimeError("Cancel accepted the pane selection.")
+            finally:
+                if any(w.get("surface") == panel["surface"] and w["pid"] == second["pid"] for w in session.screen()):
+                    session.ipc("close", id=panel["id"])
+
+        wait_for("the original window after Cancel", lambda: any(
+            w.get("surface") == second["surface"] and w["pid"] == second["pid"] and w["focused"] for w in session.screen()))
+        check(current() == before and profile() == changed, "A restored picker changed Studio or its settings.")
+        return dict(scope=initial_scope, matched=address, canceled=True)
+
+    check(changed["values"][PREFIX + "developer.experimental.new_quick_switcher"] is True,
+          "The saved profile disabled combined search.")
+    evidence["restored_switchers"] = {key: check_switcher(key, scope) for key, scope in (
+        ("session.switch", "Sessions"), ("pane.go_to", "All"))}
+    save_report("settings", evidence)
+
+    dark = background()
+    scheme = PREFIX + "interface.appearance.scheme"
+    check(command("client.appearance.switch_mode", mode="toggle") == "light" and profile()["values"][scheme] == "light",
+          "The appearance toggle did not select and save the light scheme.")
+    light = wait_for("the light terminal background", lambda: (c := background()) and min(c) > max(dark) and c, 8)
+    check(command("client.appearance.switch_mode", mode="toggle") == "dark", "The appearance toggle did not return to dark.")
+    wait_for("the original dark terminal background", lambda: background() == dark, 8)
+    check(profile() == changed, "Font or appearance shortcuts changed another preference.")
+    def painted(label, expected):
+        last = None
+
+        def matches():
+            nonlocal last
+            last = background()
+            return last if all(abs(a - b) <= 3 for a, b in zip(last, expected)) else None
+
+        try:
+            return wait_for(label, matches, 8)
+        except TimeoutError as error:
+            raise RuntimeError(f"{label} expected {expected}, saw {last}.") from error
+
+    for mode, expected in (("light", light), ("dark", dark)):
+        check(command("client.appearance.switch_mode", mode=mode) == mode and profile()["values"][scheme] == mode,
+              "The explicit appearance did not reach the profile.")
+        painted("forced " + mode, expected)
+
+    palette = PREFIX + "themes.dark.palette"
+    extended = PREFIX + "themes.dark.extended_palette"
+    command("client.theme.change", name="BeOS Dark")
+    check(profile()["values"][palette] == "beos-dark", "The theme name did not resolve to its preset.")
+    # Olo converts P3 to sRGB for the capture at gamma 2.2. The red
+    # channel of Tide falls below zero here. Saved RGB stays unchanged.
+    check(profile()["values"][PREFIX + "terminal.colors.display_p3"], "The imported palettes need the saved P3 choice.")
+    samples = {"named": painted("named theme", [28, 32, 37])}
+
+    # Both tiny synthetic themes live inside the disposable test desktop.
+    import plistlib
+    imported = {}
+    with tempfile.TemporaryDirectory(dir=root) as temp:
+        text = Path(temp) / "Tide.ghostty"
+        text.write_text("background = #183440\nforeground = #e9ecef\npalette = 41=#b6c7d8\n")
+        plist = Path(temp) / "Plum.itermcolors"
+        def color(r, g, b):
+            return {"Red Component": r/255, "Green Component": g/255, "Blue Component": b/255}
+        plist.write_bytes(plistlib.dumps({"Background Color": color(52, 24, 61), "Foreground Color": color(220, 221, 222),
+                                          "Ansi 1 Color": color(88, 33, 22)}, fmt=plistlib.FMT_XML))
+        for file, expected, slot, ink in ((text, [0, 53, 65], 41, [182, 199, 216]), (plist, [56, 22, 63], 1, [88, 33, 22])):
+            command("client.theme.import", path=str(file))
+            saved = profile()
+            chosen = saved["palettes"][palette]
+            check(saved["values"][palette] == file.stem and chosen["palette"][slot] == dict(zip("rgb", ink)),
+                  "The saved theme lost its name or indexed color.")
+            imported[file.stem] = dict(colors=chosen, kept=[41] if slot == 41 else [], harmonious=True)
+            check(saved["custom_themes"] == imported, "Import did not retain the exact named colors.")
+            file.unlink()
+            samples[file.suffix] = painted(f"{file.name} terminal background", expected)
+    # Defaults and Revert affect the selection. The saved colors stay available.
+    check(not initial.get("custom_themes") and not changed.get("custom_themes"), "Expected a fresh theme library.")
+    initial = dict(initial, custom_themes=imported)
+    changed = dict(changed, custom_themes=imported)
+    command("client.theme.change", name=edits[palette])
+    command(extended, value=edits[extended])
+    painted("original dark palette", dark)
+    check(profile() == changed and current() == before, "Restoring the theme lost a choice or changed the active pane.")
+    evidence.update(reopened=True, colors=dict(light=light, dark=dark, samples=samples))
+    save_report("settings", evidence)
+
+    command("client.settings")
+    panel = session.front(PANEL)
+    check(panel["pid"] == second["pid"], "Preferences opened in another process.")
+    session.find("Find a setting", PANEL, role="TextInput", focused=True)
+    session.fill("Find a setting", PANEL, PREFIX + "terminal.typography.size")
+    session.find("Text size", PANEL, role="Slider", value=str(edits[size]))
+    session.front(title)
+    command("client.settings")
+    active = wait_for("focus back on the same Preferences window", lambda: next(
+        (w for w in session.screen() if w["title"] == PANEL and w.get("focused") and not w.get("settling")), None))
+    check(all(active[k] == panel[k] for k in ("pid", "id", "surface")) and
+          len([w for w in session.screen() if w["title"] == PANEL and w["pid"] == panel["pid"]]) == 1,
+          "A second settings command replaced or duplicated Preferences.")
+    session.find("Text size", PANEL, role="Slider", value=str(edits[size]))
+    check(profile() == changed, "Bringing Preferences forward changed a setting.")
+    session.launch("open", "rex", "rex://settings/terminal.advanced_fonts.character_spacing")
+    window, _ = session.find("Character spacing", PANEL, role="TextInput",
+                             value=edits[PREFIX + "terminal.advanced_fonts.character_spacing"])
+    check(window["surface"] == panel["surface"] and profile() == changed, "A link changed another window or a value.")
+    evidence["panel_reused"] = True
+
+    # A query stays in the same book as Developer mode changes.
+    developer = PREFIX + "developer.mode.enabled"
+    anchor = PREFIX + "developer.experimental.terminal_anchor"
+    combined = PREFIX + "developer.experimental.new_quick_switcher"
+    session.fill("Find a setting", PANEL, "Combined search")
+    session.find("Combined search", PANEL, role="CheckBox")
+    check(command(developer, value=False) is False, "Developer mode stayed on.")
+    session.find("Developer mode", PANEL, role="CheckBox")
+    session.find("Turn on Developer mode to see experimental settings.", PANEL, role="Label")
+    check(not session.locate("Combined search", PANEL, role="CheckBox"), "The experiment stayed in the results.")
+    session.fill("Find a setting", PANEL, "Terminal alignment")
+    session.find("Developer mode", PANEL, role="CheckBox")
+    check(not session.locate("Terminal alignment", PANEL, role="ComboBox"), "The other experiment stayed visible.")
+    session.fill("Find a setting", PANEL, anchor)
+    session.find("Terminal alignment", PANEL, role="ComboBox", value=edits[anchor])
+    check(command(combined, value=False) is False and command(combined, value=True) is True,
+          "An explicit experiment command depended on the Preferences filter.")
+    session.fill("Find a setting", PANEL, "Combined search")
+    session.click("Developer mode", PANEL, "CheckBox")
+    session.find(lambda n: n.get("name") == "Combined search" and n.get("checked"), PANEL, role="CheckBox")
+    session.find("Find a setting", PANEL, role="TextInput", value="Combined search")
+    check(profile() == changed and current() == before, "Restoring Developer mode changed the profile or workspace.")
+    evidence["developer"] = dict(hidden=2, hint=True, exact_id=True, explicit_commands=True, restored=True)
+    save_report("settings", evidence)
+    def provider_sockets():
+        import socket
+
+        path_id = PREFIX + "remote_hosts.ssh.custom_path"
+        choice = PREFIX + "remote_hosts.ssh.agent"
+        providers = {"1password": "1Password", "bitwarden": "Bitwarden", "yubikey_agent": "YubiKey Agent", "gpg_agent": "GnuPG Agent"}
+        names = ["Custom", *providers.values()]
+        mappings = {}
+
+        def pick(control, label, expected_names):
+            old = session.find(control, PANEL, role="ComboBox")[1]["value"]
+            check(old != label, "Expected to change " + control)
+            session.click(control, PANEL, "ComboBox")
+
+            def menu():
+                for tree in session.menu(tree=True):
+                    rows = [n for n in tree["nodes"] if n["role"] == "MenuItem" and n["enabled"]]
+                    if [n["name"] for n in rows] == expected_names and session.menu(window_picture=tree["surface"]).get("ready"):
+                        return next((i for i, n in enumerate(rows) if n.get("selected")), -1),
+
+            selected, = wait_for(control + " choices", menu, 5)
+            target_index = expected_names.index(label)
+            for _ in expected_names:
+                if selected == target_index:
+                    break
+                session.kit("key", 108 if selected < target_index else 103)
+                selected, = wait_for("menu highlight", lambda: (found := menu()) and found[0] != selected and found, 5)
+            check(selected == target_index, "Could not highlight " + label)
+            session.kit("key", 57)
+            session.find(control, PANEL, role="ComboBox", value=label)
+
+        def verify(active):
+            wanted = dict(changed, values=dict(changed["values"], **{choice: active}))
+            if mappings:
+                wanted["agent_sockets"] = mappings.copy()
+            check(profile() == wanted, "Changing the SSH agent changed another preference.")
+            check(json.loads(path.read_bytes())["version"] == (3 if mappings else 2), "Unexpected socket profile version.")
+
+        verify("custom")
+        for term in providers.values():
+            session.fill("Find a setting", PANEL, term)
+            session.find("Enter the agent’s absolute socket path.", PANEL, role="Label")
+            session.find("Socket for", PANEL, role="ComboBox", value="Custom")
+            session.find("Custom socket", PANEL, role="TextInput", value=edits[path_id])
+        session.fill("Find a setting", PANEL, choice)
+        session.find("Add agents under “Custom socket”.", PANEL, role="Label")
+        pick("SSH agent", "system", ["system", "custom"])
+        verify("system")
+        session.fill("Find a setting", PANEL, path_id)
+        session.find("Custom socket", PANEL, role="TextInput", value=edits[path_id])
+        # Only the node remains after bind. Nothing listens, sends or connects.
+        with tempfile.TemporaryDirectory(dir="/work", prefix="rex-paths-") as temp:
+            for token, name in providers.items():
+                location = str(Path(temp) / token)
+                with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as node:
+                    node.bind(location)
+                pick("Socket for", name, names)
+                session.find(lambda n: n.get("name") == "Custom socket" and not n.get("value"), PANEL, role="TextInput")
+                session.fill("Custom socket", PANEL, location)
+                session.click("Apply", PANEL)
+                session.find("Apply", PANEL, role="Button", enabled=False)
+                mappings[token] = location
+                verify("system")
+
+            session.fill("Find a setting", PANEL, choice)
+            pick("SSH agent", "1Password", ["system", *providers.values(), "custom"])
+            verify("1password")
+            for token in ["bitwarden", "yubikey_agent", "gpg_agent", "custom"]:
+                check(command(choice) == token, "The SSH agent command skipped " + token)
+                session.find("SSH agent", PANEL, role="ComboBox", value=providers.get(token, token))
+                verify(token)
+            check(command(choice) == "system", "The SSH agent cycle did not return to System.")
+            verify("system")
+            check(command(choice, value="custom") == "custom", "Could not select the original custom socket.")
+            verify("custom")
+
+            session.fill("Find a setting", PANEL, path_id)
+            session.find("Custom socket", PANEL, role="TextInput", value=edits[path_id])
+            for token, name in providers.items():
+                pick("Socket for", name, names)
+                session.find("Custom socket", PANEL, role="TextInput", value=mappings.pop(token))
+                session.click("Revert", PANEL)
+                session.find("Revert", PANEL, role="Button", enabled=False)
+                verify("custom")
+
+        check(current() == before and session.ipc("get_settings")["settings"]["rex"] == local, "Socket edits changed a workspace or desktop setting.")
+        evidence["agent_sockets"] = dict(configured=list(providers), versions=[2, 3, 2], menu=True, cycle=True, wrap=True, hints=True, restored=True)
+        save_report("settings", evidence)
+
+    provider_sockets()
+
+    # Reset this slider, watch the desktop change it, then restore
+    # the explicit size from when this Preferences window opened.
+    session.fill("Find a setting", PANEL, sidebar)
+    session.find("Sidebar text size", PANEL, role="Slider", value=str(edits[sidebar]))
+    session.find("Scope", PANEL, role="ComboBox", value="Setting")
+    session.click("Defaults", PANEL)
+    automatic = dict(changed, values={key: value for key, value in changed["values"].items() if key != sidebar})
+    wait_for("only the sidebar size to follow the desktop", lambda: profile() == automatic)
+    session.find("Sidebar text size", PANEL, role="Slider", value="12")
+    session.find("Defaults", PANEL, role="Button", enabled=False)
+    try:
+        title_size(16)
+        session.find("Sidebar text size", PANEL, role="Slider", value="16")
+        check(profile() == automatic, "Moving Window title size saved a sidebar choice.")
+    finally:
+        title_size(desktop_size)
+    session.find("Sidebar text size", PANEL, role="Slider", value="12")
+    session.click("Revert", PANEL)
+    session.find("Sidebar text size", PANEL, role="Slider", value=str(edits[sidebar]))
+    session.find("Revert", PANEL, role="Button", enabled=False)
+    check(profile() == changed, "Reverting the sidebar size affected another preference.")
+    evidence["sidebar_slider"] = [edits[sidebar], 12, 16, 12, edits[sidebar]]
+    save_report("settings", evidence)
+
+    for key, value in edits.items():
+        session.fill("Find a setting", PANEL, key)
+
+        def control():
+            w, nodes = session.inspect()
+            return w and w["surface"] == panel["surface"] and editor(nodes, commands[key], value)
+
+        evidence["controls"][key] = wait_for(key + " in the restored editor", control, 5)
+        if len(evidence["controls"]) % 8 == 0:
+            save_report("settings", evidence)
+    # The exact label outranks the earlier sidebar match. Revealing the page
+    # should preserve the value and make the filtered list a Back destination.
+    session.fill("Find a setting", PANEL, "text size")
+    session.find("Text size", PANEL, role="Slider", value=str(edits[size]))
+    session.find(lambda n: n.get("name", "").startswith("Sidebar text size"), PANEL, role="Row")
+    session.kit("key", 28)
+    session.find(lambda n: n.get("name") == "Find a setting" and not n.get("focused"), PANEL, role="TextInput")
+    session.kit("key", 28)
+    session.find("Section", PANEL, role="ComboBox", value="Typography")
+    session.click("Back", PANEL)
+    session.find("Find a setting", PANEL, role="TextInput", value="text size", focused=True)
+    session.click("Forward", PANEL)
+    session.find("Section", PANEL, role="ComboBox", value="Typography")
+    check(profile() == changed, "Inspecting the restored book changed preferences.")
+
+    def scope():
+        for tree in session.menu(tree=True):
+            items = [n for n in tree["nodes"] if n["role"] == "MenuItem"]
+            if len(items) == 3 and items[0].get("name") == "Setting" and items[2].get("name") == "All":
+                if session.menu(window_picture=tree["surface"]).get("ready"):
+                    return items
+
+    session.click("Scope", PANEL, "ComboBox")
+    for _ in range(4):
+        items = wait_for("reset scope", scope, 4)
+        if [n["name"] for n in items if n.get("selected")] == ["All"]:
+            session.kit("key", 57)
+            break
+        session.kit("key", 108)
+    session.find("Scope", PANEL, role="ComboBox", value="All")
+    session.find("Revert", PANEL, role="Button", enabled=False)
+    for label, expected_profile in [("Defaults", initial), ("Revert", changed), ("Defaults", initial)]:
+        session.click(label, PANEL)
+        wait_for(label + " on all settings", lambda: profile() == expected_profile, 8)
+        session.find(label, PANEL, role="Button", enabled=False)
+        session.find("Scope", PANEL, role="ComboBox", value="All")
+    session.ipc("close", id=panel["id"])
+    session.gone(PANEL)
+    owner()
+    observe("restored", lambda s: s == base)
+    check(current() == before and profile() == initial, "The settings test did not restore the original session and preferences.")
+    check(session.ipc("get_settings")["settings"]["rex"] == local, "The test changed desktop preferences or grants.")
+    evidence["defaults_revert_defaults"] = True
+    save_report("settings", evidence)
+    print("Checked 88 reference settings and the Undo Close limit after relaunch, then restored the settings and grid.", flush=True)

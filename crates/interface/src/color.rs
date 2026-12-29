@@ -526,7 +526,7 @@ pub struct Background {
     pub(crate) solid: Hsla,
     pub(crate) gradient_angle_or_pattern_height: f32,
     pub(crate) colors: [LinearColorStop; 2],
-    /// Padding for alignment for repr(C) layout.
+    /// Alignment word. Bit 0 records a Display P3 source during painting.
     pad: u32,
 }
 
@@ -610,6 +610,15 @@ impl LinearColorStop {
 }
 
 impl Background {
+    pub(crate) fn paint_source(mut self, display_p3: bool) -> Self {
+        self.pad = u32::from(display_p3);
+        self
+    }
+
+    pub(crate) fn display_p3(&self) -> bool {
+        self.pad & 1 != 0
+    }
+
     /// Use specified color space for color interpolation.
     ///
     /// <https://developer.mozilla.org/en-US/docs/Web/CSS/color-interpolation-method>

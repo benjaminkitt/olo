@@ -477,7 +477,7 @@ pub fn shown(page: Page) -> bool {
 /// Listens on the manage socket, for as long as the app runs.
 pub fn spawn(hub: &Arc<RexHub>) {
     // (What is asked goes to the app's own thread, where its windows are.)
-    hub.rt.spawn(listen(hub.clone(), olo_rex_manage::socket_path(), Arc::new(|asked| olo_kit::proxy().send(asked))));
+    hub.rt.spawn(listen(hub.clone(), crate::alternate::endpoint(olo_rex_manage::socket_path()), Arc::new(|asked| olo_kit::proxy().send(asked))));
 }
 
 /// The socket at `sock`, served: what a client asks done is given to

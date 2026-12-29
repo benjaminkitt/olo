@@ -142,8 +142,10 @@ Give a long button a `short` caption if one is clear. A toolbar of
 buttons measures the translated labels, then tries short captions and
 smaller text at the same button height. A short window can move trailing
 commands into **More**. The menu keeps the full names, checkmarks and
-disabled states. Keep fields, primary actions and destructive buttons
-in view. Those toolbars wrap when necessary.
+disabled states. Put the most useful action first. A `TerminalTool` in
+a toolbar keeps its native title and opens the same sheet from **More**.
+Keep fields, primary actions and destructive buttons in view. Those
+toolbars wrap when necessary.
 
 ## Translate a caption
 
@@ -151,6 +153,19 @@ Give a control an ID and keep it when the layout changes. For the
 `Choices` with ID `preset` in Mixer, put `"preset.options.0": "Speech"`
 in `catalogs/en.json` and `"preset.options.0": "Sprache"` in
 `catalogs/de.json`. Translate each option at its original index.
+
+For a button with a changing label, use a case for each possible caption.
+For example, give `Button(if done { "Done" } else { "Next" }, id: "advance")`
+the keys `advance.label.case.0` and `advance.label.case.1`. Put “Done” first
+in English, then “Next”. Keep this order in every language. The kit checks
+each English caption against its source. A changed caption keeps its new
+wording.
+
+`Text` uses `content.case.0` and so on. A helper may choose between fixed
+captions with `if`, `match` and early returns. For `Choices`, a list mapped
+to fixed captions can use `options.case.0` and so on in the helper’s source
+order. Give the control a literal ID. All results must be literals, up to
+64 per control. A field or a name read from a record stays as entered.
 
 Quiz leaves the English prompts and Spanish answers as written. Only
 its captions use the catalog. The `progress.content` entry uses
@@ -523,21 +538,63 @@ edits. Tab skips a disabled grid.
 
 ## Built-in desktop views
 
-Four installed examples have a matching Rust component. Change these
+These installed examples have a matching Rust component. Change these
 examples with layers. Copying a component into another app or renaming
 a package cannot grant access. Safe, private and preview windows show
 an explanation in place of a native view.
 
-| Example | Shipped controls | Layer target in version 2 |
+| Example | Shipped controls | Layer target |
 | --- | --- | --- |
 | Tracker | `FolderView` reports view changes. | `initial-navigator` sets Navigator visibility when a window opens. |
 | DiskUsage | `VolumePicker` and `UsageMap` share one scan. Show one at a time. | `initial-collector` sets the Collector’s initial visibility. |
 | Activity | `ActivityBrowser` reports the selected section. | `page-order` lists the sections to put first. |
 | Screenshot | Keep `CapturePreview`, `CaptureDestination` and `CaptureActions` together. | `delay-preset` adds a button for a delay of 0 to 60 seconds. |
+| Rex | `TerminalLayout` binds the navigator, panes, status, menus, keys, commands and settings to one workspace. | `workspace-navigator` sets the list order and preview sizes. |
 
 DeskCalc (`calculator`) uses a `Keypad`. Keep the base intact to preserve its
 window settings and shortcuts. In version 2, extend `result-commands` to
-add a context menu command. Run `otalk guide` for all five layer examples.
+add a context menu command. Run `otalk guide` for layer examples.
+
+In Rex, leave the terminal mounted when a tool opens. Keep the same
+`TerminalLayout` id and change the panels around it. Place the tab strip,
+breadcrumbs, Find bar and pane grid in `WorkspaceArea`. The grid can
+offer pane actions and a taskbar for minimized panes. Use an empty
+`actions` list when the grid should have no header buttons. Keep the
+Find bar in the layout even when the user has no search open.
+
+Rex reports “pane:setup” when the focused pane can show Get Started and
+“pane:” when it leaves. Put one Panel in PaneContent("setup") under
+TerminalLayout. The setup-page layer target shows how to use Text, Bar,
+buttons and TerminalTool sheets in a pane. Leave that slot out to keep
+the pane’s Get Started button. An ordinary terminal keeps its inline guide.
+
+Use a `CommandPage` under the workspace's `CommandBrowser` for a group
+of related commands. A page can contain other pages. Rex keeps the
+query, selection and scroll position by page id. Give each page a
+unique id and keep the tree within 64 pages and six levels.
+In a `PreferenceBook`, use `category` to group related pages and
+`keywords` to make a control easy to find by another name.
+
+An optional ReportBook inside TerminalLayout arranges up to four pages
+in the protected Diagnostics window. Give each ReportPage a title and
+one or more ReportValue labels. Use each source once. Rex takes a
+snapshot when the window opens. Reopen it to see changes.
+
+All users can see client, server, state, api, client_min, client_max,
+server_min, server_max and routes. Developer mode adds these sources.
+
+- managed, restart_count and exit_empty show whether a device policy
+  applies, how many settings need a restart and whether the server stops
+  when its last session closes. resumed describes the control connection.
+- listed_sessions counts entries in the host’s session list. sessions,
+  tabs and panes count loaded views. session_revision gives the active
+  session’s revision. warnings counts keyboard diagnostics.
+- stream_state describes the selected pane’s stream. frame_rows and
+  frame_images count rows and image placements in its last cached frame.
+  If the renderer is busy, the report shows these values as unavailable.
+
+Rex skips pages with no visible fields. Reports accept no callbacks.
+Values stay in the native window, outside OTalk state and previews.
 
 Give each view its own place in a noninteractive container. Leave the
 file menus and consent dialogs with their native owners. For a standalone

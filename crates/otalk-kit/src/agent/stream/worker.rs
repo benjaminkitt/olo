@@ -386,7 +386,7 @@ async fn monitor(t: &Target, owner: &str, initial_seq: u64, events: &mut mpsc::U
                 state.invalidate();
             }
             ControlEvent::WindowClosed { session_id, window_id } if session_id == t.session_id && window_id == t.window_id => bail!(EXITED),
-            ControlEvent::BlockClosed { session_id, block_id } if session_id == t.session_id && block_id == t.block_id => bail!(EXITED),
+            ControlEvent::BlockClosed { session_id, block_id, .. } if session_id == t.session_id && block_id == t.block_id => bail!(EXITED),
             ControlEvent::BlockOwnerChanged { session_id, block_id, owner: now } if session_id == t.session_id && block_id == t.block_id => {
                 ensure!(now.as_deref() == Some(owner), TAKEN);
             }

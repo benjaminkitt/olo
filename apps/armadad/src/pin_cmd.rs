@@ -871,9 +871,10 @@ mod tests {
     #[test]
     fn an_older_daemon_is_put_no_files_for_a_press() {
         const TEST: &str = "pin_cmd::tests::an_older_daemon_is_put_no_files_for_a_press";
-        const CHILD: &str = "OLO_TEST_PRESS_FOLDER";
         const PRESS_HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
-        if let Some(dir) = std::env::var_os(CHILD).map(std::path::PathBuf::from) {
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_PRESS_PARENT", test: TEST, args: &["--exact", TEST, "--test-threads=1"] };
+        if invocation.is_child() {
+            let dir = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
             let args: Vec<String> = ["pin", "press", "t", "bug", "send", "--attach", &format!("shot={}", dir.join("shot.png").display())].iter().map(|a| a.to_string()).collect();
             let Ok(Request::PinAction { tree_id, name, attached: Some(asked), .. }) = crate::cli::parse_request(&args) else { panic!("not a press with files") };
             assert_eq!(asked.files.keys().collect::<Vec<_>>(), ["shot"], "its block named");
@@ -889,7 +890,7 @@ mod tests {
             let who = agent.map_or("a person".to_owned(), |a| format!("agent {a}"));
             let _ = std::fs::remove_file(dir.join("said"));
             let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-            child.args(["--exact", TEST, "--test-threads=1"]).env_clear().env("PATH", "/usr/bin:/bin").env("HOME", &*dir).env("TMPDIR", &*dir).env(CHILD, &*dir);
+            invocation.prepare(child.env_clear()).env("PATH", "/usr/bin:/bin").env("HOME", &*dir).env("TMPDIR", &*dir);
             if let Some(agent) = agent {
                 child.env(olo_armada_proto::ENV_AGENT, agent);
             }

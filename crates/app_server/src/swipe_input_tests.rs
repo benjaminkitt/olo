@@ -179,6 +179,26 @@ fn a_touchpads_call_off_lands_and_the_lock_takes_a_swipe() {
 }
 
 #[test]
+fn reduce_motion_finishes_only_the_released_workspace_slide() {
+    isolated("input_handler::swipe_input_tests::reduce_motion_finishes_only_the_released_workspace_slide", || {
+        let mut rig = Rig::start();
+        let mut pad = Pad::new();
+        let panel = rig.panels[0].clone();
+        rig.state.settings.appearance.reduce_motion = Some(true);
+        for (amount, target) in [(0.25, 0), (0.75, 1)] {
+            pad.begin(&mut rig, 4);
+            pad.across(&mut rig, -amount * WORKSPACE_TRAVEL);
+            rig.state.slide_tick();
+            assert!(crate::swipe::slides(&panel));
+            pad.end(&mut rig, false);
+            rig.state.slide_tick();
+            assert_eq!(rig.state.showing(&panel), target);
+            assert!(!crate::swipe::slides(&panel));
+        }
+    });
+}
+
+#[test]
 fn opening_app_overview_takes_the_workspace_swipe() {
     isolated("input_handler::swipe_input_tests::opening_app_overview_takes_the_workspace_swipe", || {
         let mut rig = Rig::start();

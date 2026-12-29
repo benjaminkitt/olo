@@ -1,0 +1,263 @@
+"""Check both Rex clients on the disposable desktop used by otalk-rex."""
+
+import json
+import os
+import socket
+from pathlib import Path
+
+
+SESSION = "NativeSparrow"
+REFERENCE = "Olo Rex Client Reference"
+
+
+def stamp(path):
+    meta = path.stat()
+    return meta.st_ino, meta.st_mtime_ns, path.read_bytes()
+
+
+def prepare(session, check):
+    desktop = session.desktop()
+    desk = Path("/work/desk/desks") / session.name
+    state, data = Path(desktop["XDG_STATE_HOME"]), Path(desktop["XDG_DATA_HOME"])
+    check(session.args.client and session.args.client_case == ["providers"] and os.getuid() != 0
+          and Path.cwd() == Path("/work") and session.profile.resolve(strict=True) == Path("/work/desk/profile")
+          and desktop.get("OLO_TEST_DESKTOP_ID") and desktop["OLO_TEST_DESKTOP"] == session.name
+          and state.resolve(strict=True) == state == desk / "state" and data.resolve() == data == desk / "home/.local/share"
+          and session.private_socket().is_socket() and session.private_socket().parent == Path("/work/desk/run")
+          and Path(f"/proc/{desktop['pid']}/exe").samefile("/target/debug/olo-app-server")
+          and os.environ.get("REX_SERVER_SOCKET") == session.env["REX_SERVER_SOCKET"] == "unix:///work/rex.sock"
+          and Path("/work/rex.sock").is_socket() and {n for _, n in socket.if_nameindex()} == {"lo"},
+          "Use the otalk-rex desktop and private server for the provider check.")
+    start = session.ipc("get_settings")["settings"]
+    check(start["otalk_enabled"] and not start["rex"]["hosts"] and "rex.sidebar" not in start["keyboard"]["profile"]["shortcuts"],
+          "Expected the fresh desktop profile.")
+
+    # Desktop Palette routes this session to standalone Rex. Never launch it.
+    index = state / "olo/rex/palette-index.json"
+    check(index.resolve() == index, "The private Rex index points elsewhere.")
+    index.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with index.open("x") as f:
+        json.dump([dict(host_key="local", host_label="This computer", session_id="fixture", label=SESSION)], f)
+    baseline = stamp(index)
+
+    def register():
+        env = dict(session.env, XDG_DATA_HOME=str(data), OLO_SOCKET=str(session.private_socket()))
+        return json.loads(session.run(session.program, "--profile", session.profile, "register", "rex", env=env))
+
+    entry = register()
+    launcher = Path(entry["path"])
+    check(entry["registered"] and entry["desktop"].startswith("olo.otalk.")
+          and launcher.resolve(strict=True) == data / "applications" / (entry["desktop"] + ".desktop")
+          and f"X-Olo-Otalk={entry['desktop']}" in launcher.read_text().splitlines(), "Expected the private Rex launcher.")
+    initial = stamp(launcher)
+    check(entry == register() and stamp(launcher) == initial and list(launcher.parent.glob("olo.otalk.*.desktop")) == [launcher],
+          "A second registration replaced or duplicated the launcher.")
+    with (launcher.parent / "reference.desktop").open("x") as f:
+        f.write(f"[Desktop Entry]\nType=Application\nName={REFERENCE}\nExec=/usr/bin/true\n")
+    return start, index, baseline, launcher, initial
+
+
+def exercise(session, title, probe, invoke, registry, actions, *, target, rpc, harness, received, check, wait_for, save_report):
+    start, index, baseline, launcher, initial = probe
+    owner = session.front(title)
+    check(owner["app_id"] == launcher.stem and Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk"),
+          "The registered launcher and live workspace have different identities.")
+    names = sorted(a["name"] for a in actions)
+    check(names and len(names) == len(set(names)) and names == sorted(a["name"] for a in registry["registration"]),
+          "The client registered missing or duplicate server actions.")
+    proof = dict(launchers=1, registered_once=len(names), standalone_index=stamp(index) == baseline)
+    save_report("providers", proof)
+    check(proof["standalone_index"], "The OTalk workspace overwrote the standalone Rex session index.")
+
+    def settings():
+        return session.ipc("get_settings")["settings"]
+
+    def shortcut(key, label):
+        bindings = [b["keys"] for b in invoke("keymap")["bindings"]
+                    if b["action"] == "client.sidebar.toggle" and b.get("source") == "olo-desktop"]
+        menus = session.menu(menus_window=owner["surface"])["entries"]
+        labels = [m.get("keys") for m in menus if m["command"] == "app.toggle_sidebar"]
+        return bindings == [[key]] and labels == [label]
+
+    wait_for("the desktop sidebar shortcut", lambda: shortcut("alt+cmd+s", "⌥⌘S"))
+    changed = settings()
+    changed["keyboard"]["profile"]["shortcuts"]["rex.sidebar"] = ["Ctrl+F8"]
+    session.ipc("set_settings", settings=changed)
+    wait_for("the changed sidebar shortcut", lambda: shortcut("ctrl+f8", "⌃ F8"))
+    # Keep the shortcut and the following marker inside a fixed raw test pane.
+    options = dict(command=["/work/bin/codex"], cwd="/work", shell="none", exit={"on_completion": False})
+    layout = {"block": {"flavor": "com.superlogical.terminal.shell", "options": options}}
+    made = rpc("session.new_window", session_id=target, window_label="Keys", layout=layout, focus=True)
+    block = made["block_ids"][0]
+    pid = harness(target, block, "codex")
+
+    def focus():
+        window, nodes = session.inspect()
+        live = rpc("session.view", session_id=target)
+        # In the default layout the tabs live in the sidebar. Compare the
+        # server's selected tab and pane even while the strip is hidden.
+        hidden = any(n["role"] == "Splitter" and n.get("name") == "Rex Sidebar" and n.get("value") == "hidden" for n in nodes)
+        tabs = [n["selected"] for n in nodes if n["role"] == "Tab" and "selected" in n and not n.get("offscreen")]
+        return (window and window["id"] == owner["id"] and window["focused"]
+                and tabs == ([] if hidden else [False, True])
+                and len(live["windows"]) == 2 and live["active_window_id"] == made["window_id"]
+                and live["windows"][1]["window_id"] == made["window_id"] and live["windows"][1]["focused_block_id"] == block
+                and any(n["role"] == "Terminal" and n.get("focused") and n["enabled"] and not n.get("offscreen") for n in nodes))
+
+    wait_for("focus on the disposable keyboard tab", focus)
+    _, grip = session.find("Rex Sidebar", title, role="Splitter")
+    width = grip["value"]
+    check(width.isdecimal() and int(width) > 0 and not received(pid), "Expected an idle keyboard tab and the sidebar.")
+    for label, desired, marker, code in (("hide", "hidden", b"a", 30), ("show", width, b"ab", 48)):
+        state = dict(focused=focus(), mapped=shortcut("ctrl+f8", "⌃ F8"), input=received(pid).hex())
+        save_report("providers-" + label, state)
+        check(state["focused"] and state["mapped"] and harness(target, block, "codex") == pid,
+              "Keyboard focus or the active shortcut changed.")
+        session.kit("key", 29, 66)
+        # Hiding the sidebar resizes the terminal. Wait for a complete grid.
+        try:
+            session.find("Rex Sidebar", title, role="Splitter", value=desired)
+            wait_for("focus on Keys after changing the sidebar", focus, 5)
+        finally:
+            window, nodes = session.inspect()
+            state.update(same_focus=focus(), shortcut_input=received(pid).hex())
+            if not state["same_focus"]:
+                state.update(focused_window=bool(window and window["focused"]),
+                             controls=[n for n in nodes if n["role"] in ("Tab", "Terminal", "Splitter")])
+            save_report("providers-" + label, state)
+        check(state["same_focus"] and harness(target, block, "codex") == pid, "Ctrl+F8 moved focus.")
+        session.kit("key", code)
+        wait_for("the marker in the raw keyboard tab", lambda: received(pid).endswith(marker[-1:]), 5)
+        _, edge = session.find("Rex Sidebar", title, role="Splitter")
+        state.update(after=edge["value"], expected=desired, marked_input=received(pid).hex())
+        save_report("providers-" + label, state)
+        check(received(pid) == marker, f"Ctrl+F8 reached the terminal during {label}.")
+        session.find("Rex Sidebar", title, role="Splitter", value=desired)
+    session.ipc("set_settings", settings=dict(settings(), keyboard=start["keyboard"]))
+    wait_for("the restored sidebar shortcut", lambda: shortcut("alt+cmd+s", "⌥⌘S"))
+    check(focus() and harness(target, block, "codex") == pid, "The keyboard tab lost focus.")
+    session.kit("key", 29, 66)
+    wait_for("the unassigned Ctrl+F8 in the raw terminal", lambda: received(pid) == b"ab\x1b[19;5~", 5)
+    session.find("Rex Sidebar", title, role="Splitter", value=width)
+    proof.update(sidebar=["⌥⌘S", "⌃ F8", "⌥⌘S"], hidden_then_shown=True, unassigned=received(pid)[2:].hex())
+    save_report("providers", proof)
+
+    def palette():
+        pids = [pid for pid, name in session.ipc("layer_clients")["clients"] if name == "palette"]
+        if pids:
+            check(len(pids) == 1 and Path(f"/proc/{pids[0]}/exe").samefile("/target/debug/olo-palette"),
+                  "Expected a single Command Palette.")
+            return pids[0]
+
+    def rows(query, scope="Files", ready=lambda rows: True):
+        # The hint names the next scope. “Ctrl: Olo” means Other Apps is open.
+        def current():
+            session.pid = palette()
+            if not session.pid:
+                return
+            for tree in session.menu(tree=True):
+                nodes = [n for n in tree["nodes"] if not n.get("offscreen")]
+                if (any(n["role"] == "TextInput" and n.get("name") == "Search" and (n.get("value") or "") == query for n in nodes)
+                        and any(n.get("name") == "Ctrl: " + scope for n in nodes)):
+                    visible = [n for n in nodes if n["role"] == "Row" and n["enabled"] and n.get("clickable")]
+                    save_report("providers-last", visible)
+                    if ready(visible):
+                        return tree["surface"], visible
+        return wait_for(f"Palette to show {query!r} before {scope}", current)
+
+    def open_palette(query):
+        check(not palette(), "A Palette is already open.")
+        session.kit("run", "olo-palette", "--toggle")
+        rows("")
+        session.kit("type", query)
+
+    def close_palette():
+        check(palette(), "The desktop Palette closed unexpectedly.")
+        session.kit("run", "olo-palette", "--toggle")
+        wait_for("Palette to close", lambda: not palette())
+
+    def match(query, value):
+        check(session.front(title)["id"] == owner["id"], "Expected the same workspace in front.")
+        open_palette(query)
+        _, visible = rows(query, ready=lambda found: any(r["name"] == query for r in found))
+        hits = [r for r in visible if r["name"] == query]
+        check(len(hits) == 1 and hits[0].get("value") == value, f"Expected a single {query} from {value}.")
+        return hits[0]
+
+    match(SESSION, "Olo Rex Client · This computer · Command")
+    close_palette()
+    command = match("Host Tools", title + " ▸ View · Command")
+    session.kit("click", *(round(command[k] + command[d] / 2) for k, d in (("x", "width"), ("y", "height"))))
+    wait_for("the selected command to leave Palette", lambda: not palette())
+    current, _ = session.find("Host tools", title, role="ComboBox", value="Connection")
+    check(current["id"] == owner["id"], "Palette opened Host Tools on another window.")
+    session.click("Done", title)
+    wait_for("Host Tools to close", lambda: not session.locate("Host tools", title, role="ComboBox"))
+    proof.update(standalone_rows=1, host_tools="Connection")
+    save_report("providers", proof)
+
+    # The menu prints Control. A physical Command press must not run it.
+    session.front(title)
+    try:
+        session.ipc("set_settings", settings=dict(settings(), keyboard=changed["keyboard"]))
+        wait_for("Control only on the sidebar", lambda: shortcut("ctrl+f8", "⌃ F8"))
+        wait_for("focus on Keys after Host Tools", focus, 5)
+        check(harness(target, block, "codex") == pid, "Expected the same focused Keys tab.")
+        session.kit("key", 125, 66)
+        check(focus(), "Command+F8 moved focus away from the raw keyboard tab.")
+        session.kit("key", 46)
+        wait_for("the next key after Command+F8", lambda: received(pid).endswith(b"c"), 5)
+        _, edge = session.find("Rex Sidebar", title, role="Splitter")
+        proof.update(command_width=edge["value"], initial_width=width)
+        save_report("providers", proof)
+        check(edge["value"] == width, "Command+F8 ran the Ctrl+F8 menu item.")
+    finally:
+        session.ipc("set_settings", settings=dict(settings(), keyboard=start["keyboard"]))
+
+    # A live workspace holds OTalk open even when it has no unsaved changes.
+    try:
+        session.ipc("set_settings", settings=dict(settings(), otalk_enabled=False))
+    except RuntimeError as error:
+        check(str(error) == "Close all OTalk windows before turning off OTalk.", str(error))
+    else:
+        raise RuntimeError("The desktop disabled a running OTalk app.")
+    check(settings()["otalk_enabled"], "The refusal changed the desktop preference.")
+    wait_for("the active workspace after refusal", focus, 5)
+    entries = session.menu(menus_window=owner["surface"])["entries"]
+    check(any(e["command"] == "quit" and e["enabled"] for e in entries), "Expected Quit in the private workspace.")
+    check(session.menu(invoke_window=dict(surface=owner["surface"], command="quit"))["ok"], "Rex declined Quit.")
+
+    def exited():
+        return (not Path(f"/proc/{owner['pid']}/exe").exists()
+                and not any(w["app_id"].startswith("olo.otalk.") for w in session.screen()))
+
+    wait_for("the private OTalk client to exit", exited, 15)
+    check(harness(target, block, "codex") == pid, "Quitting changed the program in the test pane.")
+    proof.update(disable_refused=True, same_program=True)
+    save_report("providers", proof)
+    query = "Olo Rex Client"
+    open_palette(query)
+    rows(query)
+    session.kit("key", 29)
+    rows(query, "Other Apps")
+    session.kit("key", 29)
+
+    def apps(enabled):
+        def listed(visible):
+            names = [r["name"] for r in visible if (r.get("value") or "").endswith("Application")]
+            return REFERENCE in names and names.count(title) == int(enabled)
+        return rows(query, "Olo", listed)[0]
+
+    surface = apps(True)
+    try:
+        session.ipc("set_settings", settings=dict(settings(), otalk_enabled=False))
+        check(apps(False) == surface and stamp(launcher) == initial, "Disabling OTalk changed Palette or the launcher.")
+    finally:
+        session.ipc("set_settings", settings=dict(settings(), otalk_enabled=True))
+    check(apps(True) == surface and stamp(launcher) == initial, "Re-enabling OTalk changed Palette or the launcher.")
+    close_palette()
+    check(settings()["rex"] == start["rex"] and settings()["keyboard"] == start["keyboard"],
+          "A provider changed the desktop’s Rex settings, grants or keyboard profile.")
+    check(stamp(index) == baseline, "A desktop change replaced the standalone Rex index.")
+    proof.update(launcher_counts=[1, 0, 1], same_layer=True, settings_unchanged=True)
+    save_report("providers", proof)

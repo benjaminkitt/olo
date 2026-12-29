@@ -26,6 +26,7 @@ pub(crate) struct Pushed {
     screens: u64,
     host_pieces: u64,
     host_receipt_read: u64,
+    elevation: u64,
     trees: u64,
     /// The host's scrollback ([`ServerPush::ScrollbackChanged`]).
     scrollback: u64,
@@ -45,6 +46,10 @@ pub(crate) struct Pushed {
 }
 
 impl Pushed {
+    pub(crate) fn elevation_changed(&mut self) {
+        self.elevation = self.count;
+    }
+
     /// The count a listing asked now is asked at.
     pub(crate) fn count(&self) -> u64 {
         self.count
@@ -243,7 +248,10 @@ pub(crate) fn accept_screen_reply(current: &mut HostPiecesStatus, incoming: &Hos
 }
 
 impl ArmadaApp {
-    pub(crate) fn keep_newer_host_pieces(&self, status: &mut olo_armada_proto::DaemonStatus, asked: u64) {
+    pub(crate) fn keep_newer_host_status(&self, status: &mut olo_armada_proto::DaemonStatus, asked: u64) {
+        if self.pushed.elevation > asked {
+            status.elevation_holder = self.status.as_ref().and_then(|s| s.elevation_holder.clone());
+        }
         let current = self.status.as_ref().and_then(|status| status.host_pieces.as_ref());
         let older = self.pushed.host_pieces_since(asked);
         if let Some(incoming) = status.host_pieces.take() {
@@ -292,7 +300,7 @@ impl ArmadaApp {
             listed.screens_helper_revision = Some(self.screens_helper_revision);
         }
         if let Some(status) = listed.status.as_mut() {
-            self.keep_newer_host_pieces(status, asked);
+            self.keep_newer_host_status(status, asked);
         }
         if let Some(status) = &mut listed.status {
             self.scrollback_as_pushed(status, asked);

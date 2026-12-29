@@ -54,8 +54,8 @@ use helper::{FromHelper, Helper, ToHelper, Way};
 pub use hosted::HostedActivity;
 use hosted::{Browser, Route};
 use olo_kit::{
-    Bounds, Child, ClickEvent, ClipboardItem, Cx, Element, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent, LocalWindow, Menu, MenuBar, ParentElement as _, Pixels, ScrollHandle,
-    Styled as _, View, WindowCx, WindowHandle, WindowOptions, clipboard, div,
+    Child, ClickEvent, ClipboardItem, Cx, Element, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent, LocalWindow, Menu, MenuBar, ParentElement as _, ScrollHandle, Styled as _,
+    View, WindowCx, WindowHandle, WindowOptions, clipboard, div,
     instance::{self, Launch},
     metrics as m, px,
     search::{SearchEvent, SearchField, search_field},
@@ -745,10 +745,6 @@ pub struct Activity {
     pub selected: Vec<Id>,
     pub collapsed: HashSet<Id>,
     pub rows_cache: processes::RowsCache,
-    /// Where each tree row's triangle was drawn, for a press on it (kept
-    /// from frame to frame: a row drawn as it was isn't drawn again to
-    /// say).
-    pub triangles: Rc<std::cell::RefCell<HashMap<usize, Bounds<Pixels>>>>,
     /// The process list's filters, for the processes of a generation, in a language.
     pub facets: Option<MadeFacets>,
     pub reveal_selected: bool,
@@ -841,7 +837,6 @@ impl Activity {
             selected: Vec::new(),
             collapsed: HashSet::new(),
             rows_cache: Default::default(),
-            triangles: Default::default(),
             facets: None,
             reveal_selected: false,
             search,

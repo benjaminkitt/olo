@@ -520,6 +520,7 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// device: those releases go nowhere.
     pub twitch_buttons: Vec<(String, u32)>,
     pub settings: olo_protocol::Settings,
+    pub(crate) settings_writer: crate::desktop::settings_writer::Writer,
     /// This run on the DRM backend is the first on settings saved before
     /// Olo fitted new displays (`keep_displays_from_before`): every display
     /// it sets up keeps the scale it has (`settle_scale`).
@@ -550,6 +551,7 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub last_window_infos: Vec<olo_protocol::WindowInfo>,
     /// Remembered window places (see `layout`).
     pub layout: Vec<crate::layout::Placement>,
+    pub(crate) panel_positions: crate::shell::panel_positions::PanelPositions,
     /// "Upgrading Olo" over every display while a restart brings the
     /// windows back (`veil.rs`).
     pub veil: Option<crate::veil::Veil>,
@@ -1306,7 +1308,13 @@ impl<BackendData: Backend> XdgActivationHandler for AnvilState<BackendData> {
         let fresh = token_data.serial.as_ref().is_some_and(|(serial, _)| {
             self.seat.get_keyboard().is_some_and(|k| {
                 let focused = k.current_focus().and_then(|f| f.wl_surface().and_then(|s| s.client())).map(|c| c.id());
-                k.last_enter().is_some_and(|enter| serial.is_no_older_than(&enter)) && focused.is_some() && (focused == surface.client().map(|c| c.id()) || focused == maker)
+                let Some(enter) = k.last_enter() else { return false };
+                let Some(focused) = focused else { return false };
+                let receiver = surface.client().is_some_and(|c| c.id() == focused);
+                let sender = maker.as_ref() == Some(&focused);
+                // A key or click on a dismissed menu can bring forward
+                // one window on the same, still focused connection.
+                (serial.is_no_older_than(&enter) && (sender || receiver)) || (sender && receiver && self.menus.take_activation(&focused, *serial, enter))
             })
         });
         let handed = token_data.user_data.get::<HandedOn>().is_some();
@@ -1550,9 +1558,15 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 k.0.store(server, std::sync::atomic::Ordering::Relaxed);
             }
         });
-        // A window already up changes its frame now.
-        if let Some(window) = self.space.elements().find(|w| w.wl_surface().as_deref() == Some(surface)).cloned() {
-            window.set_ssd(server);
+        // The two decoration protocols are independent. A minimized
+        // window can change its mind without another configure.
+        if let Some(window) = self.window_for_surface(surface).or_else(|| self.parked.0.borrow().iter().find(|w| w.wl_surface().as_deref() == Some(surface)).cloned()) {
+            use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
+            let xdg = window.0.toplevel().is_some_and(|t| t.has_decoration() && t.with_committed_state(|s| s.is_some_and(|s| s.decoration_mode == Some(Mode::ServerSide))));
+            if window.has_ssd() != (server || xdg) {
+                window.set_ssd(server || xdg);
+                self.backend_data.wake(None);
+            }
         }
     }
 }
@@ -1959,12 +1973,14 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         }
         smithay::wayland::xdg_system_bell::XdgSystemBellState::new::<Self>(&dh);
         // Programs' own colours, and each display's (HDR, wide colour).
-        crate::color_management::init::<BackendData>(&dh);
+        if backend_data.offers_color_management() {
+            crate::color_management::init::<BackendData>(&dh);
+        }
         smithay::wayland::xdg_toplevel_tag::XdgToplevelTagManager::new::<Self>(&dh);
         IdleInhibitManagerState::new::<Self>(&dh);
         let lock = crate::lock::Lock::new::<BackendData>(&dh);
 
-        let (mut settings, raw) = crate::desktop::read_settings();
+        let (mut settings, raw, writable) = crate::desktop::read_settings();
         let commands = crate::computer_layout::upgrade(&mut settings, &raw);
         crate::computer_layout::follow(&mut settings.keyboard, BackendData::IS_SESSION);
 
@@ -2132,6 +2148,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             saving_commands: false,
             named_commands: Vec::new(),
             layouts_to_name: Vec::new(),
+            settings_writer: crate::desktop::settings_writer::Writer::new(writable),
             settings: {
                 olo_kit_base::words::start(&settings.language);
                 // `op` is there (or not) as Preferences ▸ Security says.
@@ -2153,6 +2170,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             bundles: crate::layout::load_bundles(),
             window_marks: Default::default(),
             layout: crate::layout::load(),
+            panel_positions: Default::default(),
             veil: None,
             closing_stack: None,
             launches: Launches::default(),
@@ -2409,7 +2427,9 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         });
         let map = smithay::desktop::layer_map_for_output(output);
         for layer_surface in map.layers() {
-            layer_surface.send_frame(output, time, throttle, surface_primary_scanout_output);
+            // Layer shell has no suspended state. Keep a covered surface's
+            // callbacks pending until the renderer sees part of it again.
+            layer_surface.send_frame(output, time, None, surface_primary_scanout_output);
         }
         if let Some(surface) = self.lock.surface_for(output) {
             smithay::desktop::utils::send_frames_surface_tree(surface, output, time, throttle, |_, _| Some(output.clone()));
@@ -2628,11 +2648,9 @@ pub fn update_primary_scanout_output(space: &Space<WindowElement>, output: &Outp
             });
         });
     });
-    // A layer surface belongs to one display, and only that display's pass
-    // sees it: the default comparison would keep the display it was on
-    // before moving (Deskbar and the desktop follow the main display), and
-    // its frame callbacks would then come only from the once-a-second
-    // fallback, leaving it all but deaf to clicks.
+    // A layer belongs to one display. When Deskbar and the desktop move
+    // to a new main display, only that display sees them. Keeping the
+    // old one as primary would stop their frame callbacks.
     let map = smithay::desktop::layer_map_for_output(output);
     for layer_surface in map.layers() {
         layer_surface.with_surfaces(|surface, states| {
@@ -2719,6 +2737,9 @@ pub trait Backend {
     fn buffer_gone(&self) {}
     const HAS_RELATIVE_MOTION: bool = false;
     const HAS_GESTURES: bool = false;
+    fn offers_color_management(&self) -> bool {
+        true
+    }
     /// Running as the real desktop session (not nested for development).
     /// Only then do we touch user-global settings like the GTK colour scheme.
     const IS_SESSION: bool = false;
@@ -2752,6 +2773,11 @@ pub trait Backend {
     /// The pointing devices plugged in (Preferences ▸ Touchpad & Mouse).
     fn input_devices(&self) -> Vec<olo_protocol::touchpad::InputDeviceInfo> {
         Vec::new()
+    }
+    /// The last input device snapshot's touchpad kind. Activity's frame
+    /// counters don't need the hardware settings shown in Preferences.
+    fn palm_kind(&self) -> Option<olo_palm::Kind> {
+        None
     }
     /// The keyboards plugged in, by name (with letter keys: not the power
     /// button's or the lid's pseudo-keyboards), and whether each has

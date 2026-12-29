@@ -1,0 +1,215 @@
+"""Follow printed paths in two private Studio panes and check Tracker's selection."""
+
+import json
+import os
+from pathlib import Path
+import time
+
+from PIL import Image, ImageChops
+
+
+def exercise(session, title, target, intent, sample, client, *, check, wait_for, save_report, view, rpc):
+    root = Path("/work")
+    desk = session.desktop()
+    socket = "unix:///work/rex.sock"
+    check(session.args.client_case == ["paths"] and os.getuid() != 0 and Path.cwd() == root
+          and sample.resolve(strict=True) == sample == root / "home/Term Project"
+          and session.scratch == root / "desk" and session.profile.resolve(strict=True) == root / "desk/profile"
+          and desk["OLO_TEST_DESKTOP"] == session.name and desk.get("OLO_TEST_DESKTOP_ID")
+          and Path(desk["HOME"]).resolve(strict=True) == root / "desk/desks" / session.name / "home"
+          and session.private_socket().parent == Path(desk["XDG_RUNTIME_DIR"]) == root / "desk/run"
+          and session.private_socket().is_socket() and (root / "rex.sock").is_socket()
+          and session.env["REX_SERVER_SOCKET"] == os.environ["REX_SERVER_SOCKET"] == socket,
+          "The path check needs the isolated Studio desktop.")
+    owner = session.front(title)
+    check(Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk"), "Expected the private client.")
+    [studio] = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+    [tab] = view(target)["windows"]
+    source = tab["focused_block_id"]
+    check(studio["id"] == target and studio["host"] == "local" and not studio["remote"]
+          and studio["window_id"] == tab["window_id"], "Expected Studio's local shell.")
+    grants = session.ipc("get_settings")["settings"]["rex"]
+    prefs = session.profile / "rex/terminal/preferences.json"
+    check(prefs.resolve(strict=True) == prefs and not prefs.stat().st_mode & 0o077, "Expected private preferences.")
+    values = json.loads(prefs.read_text())["choices"]["values"]
+    pad_x = values["client.setting.interface.pane_padding.horizontal"]
+    pad_y = values["client.setting.interface.pane_padding.vertical"]
+    check(values["client.setting.developer.experimental.terminal_anchor"] == "top", "Expected the initial top anchor.")
+    scale = session.args.scale
+    folder = sample.parent / "Atlas"
+    folder.mkdir(mode=0o700)
+    cases = [("zh", "位置：", folder / "报告.txt", "。"), ("ja", "参照「", folder / "資料.txt", "」")]
+    for language, _, item, suffix in cases:
+        for name in (item, item.with_name(item.name + suffix)):
+            with name.open("x") as f:
+                f.write(language + "\n")
+
+    def terminal(block, method, **args):
+        return rpc("com.superlogical.terminal." + method, session_id=target, block_id=block, args=args)
+
+    def lines(block):
+        return terminal(block, "format", format="text", trim=True, unwrap=True, area={"to": "cursor"})["content"].rstrip().splitlines()
+
+    def operation(name):
+        answer = intent("RunRexActionIntent", action=name)
+        check(answer.get("result") == "actions" and len(answer["results"]) == 1, f"Studio did not complete {name}.")
+        return answer["results"][0]
+
+    def same(window):
+        return all(window[k] == owner[k] for k in ("id", "surface", "pid"))
+
+    def shell(block):
+        proc = terminal(block, "process")
+        fg = proc.get("foreground") or {}
+        if not fg.get("pid") or fg["pid"] != (proc.get("child") or {}).get("pid"):
+            return
+        check(fg["name"] == "bash" and fg["user_id"] == os.getuid()
+              and Path(f"/proc/{fg['pid']}/exe").samefile("/usr/bin/bash")
+              and terminal(block, "list_dir", path="")["path"] == str(sample),
+              "Expected an idle shell in the private sample folder.")
+        return fg["pid"]
+
+    first = wait_for("the Studio shell", lambda: shell(source))
+    split = operation("pane.split.down")
+    [dest] = split["block_ids"]
+    check(split["anchor_id"] == source and dest != source, "The split replaced the source.")
+    second = wait_for("the destination shell", lambda: shell(dest))
+    check(second != first, "The two panes share a shell.")
+
+    def focus(block):
+        check(same(session.front(title)), "Studio changed windows.")
+        if view(target)["windows"][0]["focused_block_id"] != block:
+            operation("pane.focus_next")
+
+        def ready():
+            [current] = view(target)["windows"]
+            check(current["window_id"] == tab["window_id"] and
+                  {b["block_id"] for layer in current["layers"] for b in layer["blocks"]} == {source, dest},
+                  "The selected tab or panes changed.")
+            if current["focused_block_id"] != block:
+                return
+            win, nodes = session.inspect()
+            if not win or not same(win) or not win["focused"]:
+                return
+            panes = sorted((n for n in nodes if n["role"] == "Terminal" and not n.get("offscreen")),
+                           key=lambda pane: pane["y"])
+            index = 0 if block == source else 1
+            if len(panes) == 2 and panes[index].get("focused") and not panes[1-index].get("focused"):
+                return win, panes[index]
+        return wait_for("the intended Studio pane", ready, 6)
+
+    focus(dest)
+    prompt = wait_for("the initial destination prompt", lambda: (rows := lines(dest)) and rows[-1])
+
+    def grid():
+        win, pane = focus(source)
+        size = terminal(source, "size")
+        cw, ch = size["cell_width_px"], size["cell_height_px"]
+        sx = (pane["width"] - 2 * pad_x) * scale - size["columns"] * cw
+        sy = (pane["height"] - pad_y) * scale - size["rows"] * ch
+        if (size.get("owner") in (None, client) and size["columns"] >= 36 and size["rows"] >= 4
+                and -.1 <= sx < cw + .1 and -.1 <= sy < ch + .1):
+            return win["content"], round((pane["x"] + pad_x) * scale), round(pane["y"] * scale), int(cw), int(ch)
+
+    content, x, y, cw, ch = wait_for("the printed path grid", grid, 8)
+    words = [label + str(item) + suffix for _, label, item, suffix in cases]
+    script = r"printf '\033[2J\033[H" + r"\n".join(words) + r"\n'" + "\r"
+    check(shell(source) == first, "The source changed before printing.")
+    check(terminal(source, "write", data=script)["bytes_written"] == len(script.encode()), "Incomplete path fixture.")
+    wait_for("both lines in the source pane", lambda: lines(source)[-3:-1] == words, 6)
+    report = {}
+
+    def shot(tag):
+        session.wait_for_picture(owner["surface"], time.monotonic() + 4, tag)
+        file = session.out / ("paths-" + tag + ".png")
+        session.kit("shot", file, *(content[k] for k in ("x", "y", "width", "height")))
+        with Image.open(file) as image:
+            return image.convert("RGB")
+
+    def command(down):
+        session.ipc("synthetic", events=[dict(type="key", key=125, pressed=down)])
+
+    for row, (language, _, item, _) in enumerate(cases):
+        check(grid() == (content, x, y, cw, ch) and shell(source) == first, "The source moved.")
+        # Two wide label characters and a wide punctuation mark occupy
+        # six cells. Aim at the second column of the first filename glyph.
+        start = x + 6 * cw
+        top = y + row * ch
+        length = len(str(folder)) + 1 + 4 + len(".txt")
+        end = start + length * cw
+        tail = start + (len(str(folder)) + 2) * cw
+        point = content["x"] + (tail + cw / 2) / scale, content["y"] + (top + ch / 2) / scale
+        window, nodes = session.inspect()
+        check(same(window) and window["focused"], "The split workspace changed.")
+        save_report("paths-" + language + "-grid", dict(content=content, point=point, cell=[cw, ch], origin=[x, y],
+                    scale=scale, expected=[start, end - 1], tail=tail,
+                    panes=[n for n in nodes if n.get("role") == "Terminal"],
+                    review=[item for item in session.menu(review=True) if item.get("surface") == owner["surface"]]))
+        session.kit("move", *point)
+        base = shot(language + "-plain")
+
+        def underline(tag):
+            changed = ImageChops.difference(base, shot(language + tag))
+            hits = []
+            for j in range(top + ch // 2, top + ch):
+                xs = [i for i in range(start - 2 * cw, end + 2 * cw) if max(changed.getpixel((i, j))) > 18]
+                if len(xs) >= (end - start) * .6:
+                    hits.append((j, xs))
+            if not hits:
+                return
+            line, xs = max(hits, key=lambda pair: len(pair[1]))
+            check(start - 1 <= xs[0] < start + cw and end - cw <= xs[-1] <= end,
+                  "The underline included punctuation or missed a boundary.")
+            check(any(tail <= i < tail + cw for i in xs), "The wide character lost its second column.")
+            return dict(y=line, first=xs[0], last=xs[-1], expected=[start, end - 1], tail=tail, pixels=len(xs))
+
+        command(True)
+        pressed = time.monotonic()
+        try:
+            still = wait_for("Command under a stationary pointer", lambda: underline("-stationary"), 7)
+        finally:
+            # A standalone Super press under 350ms opens the desktop palette.
+            time.sleep(max(0, .4 - (time.monotonic() - pressed)))
+            command(False)
+
+        def released():
+            region = (start - 2 * cw, top, end + 2 * cw, top + ch)
+            return ImageChops.difference(base.crop(region), shot(language + "-released").crop(region)).getbbox() is None
+
+        wait_for("the underline to disappear without movement", released, 7)
+        session.kit("move", content["x"] + (start - cw / 2) / scale, point[1])
+        command(True)
+        try:
+            session.kit("move", *point)
+            ink = wait_for("the pointer moving into the path", lambda: underline("-hover"), 7)
+            check(ink == still, "The stationary and moving pointer found different path cells.")
+            session.kit("click", *point)
+        finally:
+            command(False)
+        window, _ = session.find(lambda n: n.get("name") == item.name and n.get("selected"),
+                                 folder.name, role="ListItem")
+        check(window["pid"] != owner["pid"]
+              and Path(f"/proc/{window['pid']}/exe").samefile("/target/debug/olo-tracker"),
+              "The intended file was not selected in the private Tracker.")
+        wait_for("Tracker to show the selected file", lambda: any(w["id"] == window["id"] and w["focused"]
+                 and w["pid"] == window["pid"] for w in session.screen()), 6)
+        session.snapshot("paths-" + language + "-selection", folder.name)
+        entries = session.menu(menus_window=window["surface"])["entries"]
+        check(any(e["path"] == ["Edit"] and e["command"] == "copy" and e["enabled"] for e in entries)
+              and session.menu(invoke_window=dict(surface=window["surface"], command="copy"))["ok"],
+              "Tracker did not copy its current selection.")
+        focus(dest)
+        check(shell(dest) == second and lines(dest)[-1] == prompt, "The paste destination changed.")
+        operation("pane.paste")
+        wait_for("the exact file path in the second pane", lambda: (line := lines(dest)[-1]).startswith(prompt)
+                 and line[len(prompt):].strip() == str(item), 6)
+        check(lines(source)[-3:-1] == words and shell(dest) == second, "The source or destination changed.")
+        session.snapshot("paths-" + language + "-paste", title)
+        session.kit("key", 29, 22)  # Ctrl+U clears only the pending input.
+        wait_for("the clean second prompt", lambda: lines(dest)[-1] == prompt)
+        report[language] = dict(path=str(item), selected=item.name, ink=ink, stationary=still, released=True,
+                                source=source, destination=dest, scale=scale)
+        save_report("path-links", report)
+        print("Checked", language, item.name, flush=True)
+
+    check(session.ipc("get_settings")["settings"]["rex"] == grants, "A path operation changed host grants.")

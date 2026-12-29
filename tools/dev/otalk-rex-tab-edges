@@ -1,0 +1,479 @@
+"""Check the selected Studio tab, the held window and the floating taskbar."""
+
+import json
+import os
+from pathlib import Path
+import time
+
+
+# Rename this separate, private pane while it is minimized.
+REPORT = r'''
+import os, sys, tty
+tty.setraw(0)
+os.write(1, b"\x1b]2;" + sys.argv[1].encode("ascii") + b"\x07")
+while request := os.read(0, 1):
+    if request == b"n":
+        os.write(1, b"\x1b]2;Packing list\x07")
+    elif request in (b"i", b"w"):
+        state = b"idle" if request == b"i" else b"working"
+        os.write(1, b"\x1b]7501;id=packing:app=codex:state=" + state + b"\x07")
+'''
+
+
+def box(node):
+    return [node[k] for k in ("x", "y", "width", "height")]
+
+
+def exercise(session, title, target, intent, sample, *, check, wait_for, save_report, view, rpc, close_tab):
+    desk = Path("/work/desk")
+    env = session.desktop()
+    check(session.args.client_case == ["tab-edges"] and session.scratch == desk and Path.cwd() == desk.parent
+          and session.profile.resolve(strict=True) == desk / "profile" and sample.resolve(strict=True) == desk.parent / "home/Term Project"
+          and env["OLO_TEST_DESKTOP"] == session.name and env.get("OLO_TEST_DESKTOP_ID")
+          and Path(env["XDG_RUNTIME_DIR"]).resolve(strict=True) == desk / "run" and session.private_socket().is_socket()
+          and session.env["REX_SERVER_SOCKET"] == os.environ["REX_SERVER_SOCKET"] == "unix:///work/rex.sock"
+          and (desk.parent / "rex.sock").is_socket() and os.getuid() != 0, "Use Studio on its private desktop and server.")
+    owner = session.front(title)
+    check(Path(f"/proc/{owner['pid']}/exe").samefile(session.client_binary), "Expected the OTalk client.")
+    prefs = session.profile / "rex/terminal/preferences.json"
+    check(prefs.resolve(strict=True) == prefs and not prefs.stat().st_mode & 0o077, "Use private preferences.")
+    saved = json.loads(prefs.read_bytes())["choices"]["values"]
+    gates = session.ipc("get_settings")["settings"]["rex"]
+    keep = "client.setting.interface.window.window_width"
+    headers = "client.setting.interface.panes.headers"
+    density = "client.setting.interface.panes.density"
+    report = {}
+
+    def record(stage, **data):
+        report[stage] = data
+        save_report("tab-edges", report)
+        print("Checked", stage, flush=True)
+
+    def shot(stage):
+        session.menu(review=True)
+        session.wait_for_picture(owner["surface"], time.monotonic() + 6, stage)
+        session.kit("shot", Path(f"/out/tab-edges-{stage}.png"))
+
+    def action(name, **args):
+        result = intent("RunRexActionIntent", action=dict(id=name, args=args) if args else name)
+        check(result["result"] == "actions" and len(result["results"]) == 1, f"Rex refused {name}.")
+        return result["results"][0]
+
+    def setting(name, value):
+        check(action(name, value=value) == value, f"Rex did not accept {name}.")
+
+    def read():
+        w, nodes = session.inspect()
+        if w and all(w[k] == owner[k] for k in ("pid", "surface", "id")):
+            return w, [n for n in nodes if not n.get("offscreen")]
+        return None, []
+
+    def original():
+        data = view(target)
+        return data["active_window_id"], {w["window_id"]: w["focused_block_id"] for w in data["windows"]}
+
+    active, tabs = original()
+    first, second = tabs
+    check(active == second and saved[headers] == "always_show" and saved[keep], "Expected the folder tab and fresh preferences.")
+
+    def shell(block):
+        p = rpc("com.superlogical.terminal.process", session_id=target, block_id=block)
+        fg = p.get("foreground") or {}
+        pid = fg.get("pid")
+        if pid and pid == (p.get("child") or {}).get("pid") and fg.get("user_id") == os.getuid():
+            proc = Path("/proc") / str(pid)
+            check((proc / "exe").samefile("/usr/bin/bash"), "Expected a private Studio shell.")
+            return pid, int((proc / "stat").read_text().rsplit(")", 1)[1].split()[19])
+
+    shells = {b: wait_for("a Studio shell", lambda: shell(b)) for b in tabs.values()}
+
+    def guard(selected):
+        check(original() == (selected, tabs) and all(shell(b) == p for b, p in shells.items()),
+              "Moving the tabs or sidebar changed the selected tab or replaced a shell.")
+        [row] = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+        check((row["host"], row["id"], row["window_id"]) == ("local", target, selected), "A different workspace took focus.")
+
+    def state(selected, *, below=True, sidebar=True, match=lambda w: True):
+        def ready():
+            w, nodes = read()
+            if not w or not match(w):
+                return
+            terms = [n for n in nodes if n["role"] == "Terminal"]
+            if len(terms) != 1:
+                return
+            strip = [n for n in nodes if n["role"] == "Tab" and "selected" in n]
+            rows = [n for n in nodes if n["role"] == "Tab" and "checked" in n]
+            if bool(rows) != sidebar or any(n.get("name") == "Sessions" and n["role"] == "Segment" for n in nodes) != sidebar:
+                return
+            if sidebar:
+                at = list(tabs).index(selected)
+                if len(strip) != 2 or len(rows) != 2 or not strip[at]["selected"] or not rows[at]["checked"]:
+                    return
+                before, after = (terms[0], strip[at]) if below else (strip[at], terms[0])
+                if before["y"] + before["height"] > after["y"] + 1:
+                    return
+            return dict(frame=w["frame"], terminal=box(terms[0]), strip=[box(n) for n in strip])
+        return wait_for("the selected tab and sidebar", ready, 8)
+
+    start = state(second, below=False)
+    guard(second)
+    request = dict(surface=owner["surface"], command="otalk:tabs-below")
+    check(session.menu(invoke_window=request)["ok"], "Tabs Below was unavailable.")
+    state(second)
+    session.click(lambda n: n.get("selected") is False, title, "Tab")
+    state(first)
+    guard(first)
+    action("client.tab.goto", index=2)
+    state(second)
+    guard(second)
+    short = dict(start["frame"], height=start["frame"]["height"] + 480 - owner["content"]["height"])
+    session.ipc("place", id=owner["id"], frame=short)
+    baseline = state(second, match=lambda w: w["content"]["height"] == 480)
+    record("bottom", normal=start, short=baseline, second_restored=True)
+    setting(keep, False)
+    for mode in ("zoomed", "fullscreen"):
+        def toggle(wanted):
+            if mode == "zoomed":
+                session.ipc("toggle_zoom", id=owner["id"])
+            else:
+                check(action("client.window.fullscreen.toggle") == {"fullscreen": wanted}, "Wrong fullscreen reply.")
+        toggle(True)
+        held = state(second, match=lambda w: w.get(mode))
+        if mode == "fullscreen":
+            def menu():
+                return any(n["role"] == "MenuItem" and n.get("name") == "Tabs Below"
+                           for t in session.menu(tree=True) for n in t["nodes"])
+            session.click("View", title, "MenuBarItem")
+            wait_for("Tabs Below in the open View menu", menu, 6)
+            during = state(second)
+            shot("fullscreen")
+            check(menu(), "The menu closed before the measurement.")
+            session.kit("key", 1)
+            wait_for("View to close", lambda: not menu(), 6)
+            after = state(second)
+            record("menu", before=held, during=during, after=after)
+            check(held == during == after, "The menu moved the bottom strip or terminal.")
+        action("client.sidebar.toggle")
+        folded = state(second, sidebar=False, match=lambda w: w.get(mode))
+        guard(second)
+        action("client.sidebar.toggle")
+        opened = state(second, match=lambda w: w.get(mode))
+        check(held == opened and held["frame"] == folded["frame"] and folded["terminal"][2] > held["terminal"][2],
+              "The held window moved or did not give the terminal the sidebar width.")
+        toggle(False)
+        returned = state(second, match=lambda w: not w.get(mode) and w["frame"] == short)
+        check(returned == baseline, "Leaving the held window lost its previous layout.")
+        guard(second)
+        record(mode, open=opened, folded=folded, restored=True)
+    setting(keep, saved[keep])
+    setting(density, "compact")
+
+    job = rpc("session.new_window", session_id=target, window_label="Dispatch", focus=True,
+              layout=dict(block=dict(flavor="com.superlogical.terminal.shell")))
+    tab = job["window_id"]
+    [left] = job["block_ids"]
+
+    def panes(count, focus=None, minimized=False):
+        def shown():
+            w, nodes = read()
+            if not w or not w["focused"] or sum(n["role"] == "Terminal" for n in nodes) != count:
+                return
+            current = view(target)
+            if current["active_window_id"] != tab:
+                return
+            [row] = [t for t in current["windows"] if t["window_id"] == tab]
+            if bool([l for l in row["layers"] if l.get("state") == "minimized"]) == minimized:
+                if any(n.get("selected") and n.get("name") == "Dispatch" and n["role"] == "Tab" for n in nodes):
+                    return row if not focus or row["focused_block_id"] == focus else None
+        return wait_for("the Dispatch panes", shown, 8)
+
+    panes(1, left)
+    # Keep a real shell on the left and the private mouse receiver on the right.
+    receiver = Path("/src/tools/dev/otalk-rex-split-input")
+    events = desk / "right"
+    command = ["/usr/bin/python3", "-IB", str(receiver), "right"]
+    options = dict(command=command, cwd=str(sample), shell="none", exit={"on_completion": False})
+    [right] = rpc("session.new_split", session_id=target, anchor_id=left, direction="horizontal", side="after", focus=True,
+                  layout=dict(block=dict(flavor="com.superlogical.terminal.shell", options=options)))["block_ids"]
+    panes(2, right)
+    pid = wait_for("the mouse receiver", lambda: int(events.read_text().partition("\n")[0] or "0"))
+    proc = Path("/proc") / str(pid)
+    check((proc / "exe").samefile(command[0]) and (proc / "cwd").samefile(sample)
+          and os.fsencode(receiver) in (proc / "cmdline").read_bytes().split(b"\0"), "Wrong mouse receiver.")
+    def float_reporter(caption, packed=False):
+        opts = dict(command=["/usr/bin/python3", "-IB", "-c", REPORT, caption], cwd=str(sample), shell="none", exit={"on_completion": False})
+        added = rpc("session.new_split", session_id=target, anchor_id=right, direction="vertical", side="after", focus=True,
+                    layout=dict(block=dict(flavor="com.superlogical.terminal.shell", options=opts)))
+        [block] = added["block_ids"]
+        panes(3, block, packed)
+        session.find(caption, title, role="Label")
+        action("pane.float")
+        def promoted():
+            return any(l["kind"] == "floating" and [b["block_id"] for b in l["blocks"]] == [block]
+                       for l in panes(3, block, packed)["layers"])
+        wait_for("the new floating pane", promoted, 8)
+        action("pane.minimize_floating")
+        panes(2, minimized=True)
+        return block
+
+    heading = "Packing"
+    reporter = float_reporter(heading)
+
+    def title_row():
+        return session.find(lambda n: (n.get("name") or "").split() == ["Restore", "1", *heading.split()], title, role="Button")[1]
+
+    issues = []
+    scale = session.args.scale
+    padx, pady = (saved["client.setting.interface.pane_padding." + axis] for axis in ("horizontal", "vertical"))
+    seen = [str(pid)]
+
+    def grids(terminals, heads):
+        result = []
+        for block, pane in zip((left, right), terminals, strict=True):
+            size = rpc("com.superlogical.terminal.size", session_id=target, block_id=block)
+            cw, ch = size["cell_width_px"], size["cell_height_px"]
+            cols, rows = size["columns"], size["rows"]
+            dx = (pane["width"] - 2*padx)*scale - cols*cw
+            dy = (pane["height"] - (1 if heads else 2)*pady)*scale - rows*ch
+            if not (-.1 <= dx < cw + .1 and -.1 <= dy < ch + .1):
+                return
+            result.append([cols, rows, cw, ch])
+        return result
+
+    def click(w, pane, cell, col, row, heads=True):
+        x = w["content"]["x"] + pane["x"] + padx + (col - .5) * cell[0] / scale
+        y = w["content"]["y"] + pane["y"] + (0 if heads else pady) + (row - .5) * cell[1] / scale
+        session.kit("click", x, y)
+        seen.extend((f"{col} {row} M", f"{col} {row} m"))
+        actual = wait_for("the click in the second pane", lambda: (lines := events.read_text().splitlines())
+                          and len(lines) >= len(seen) and lines, 6)
+        check(actual == seen, f"Expected {seen}, got {actual}.")
+
+    def corner(name, mode):
+        w, before = session.find("Restore Windows", title, role="Button")
+        if before["value"] != name:
+            parts = [n for n in read()[1] if n["role"] == "Terminal"]
+            x0, y0 = min(n["x"] for n in parts), min(n["y"] for n in parts)
+            x1, y1 = max(n["x"] + n["width"] for n in parts), max(n["y"] + n["height"] for n in parts)
+            goal = (x0 + (.8 if "Right" in name else .2)*(x1-x0), y0 + (.2 if "Top" in name else .8)*(y1-y0))
+            start = [before[k] + before[v]/2 for k,v in (("x", "width"), ("y", "height"))]
+            session.kit("drag", *(w["content"][axis] + p for pair in (start, goal) for axis, p in zip(("x", "y"), pair)))
+        _, menu = session.find("Restore Windows", title, role="Button", value=name)
+        chip = title_row()
+        w, nodes = read()
+        terminals = sorted((n for n in nodes if n["role"] == "Terminal"), key=lambda n: (n["y"], n["x"]))
+        check(len(terminals) == 2, "A pane disappeared behind the taskbar.")
+        buttons = [n for n in nodes if n["role"] == "Button" and n.get("name") == "Close Pane"]
+        left_edge = min(t["x"] for t in terminals)
+        right_edge = max(t["x"] + t["width"] for t in terminals)
+        top = min(t["y"] for t in terminals + buttons)
+        floor = max(t["y"] + t["height"] for t in terminals)
+        stage = mode + "-" + name.lower().replace(" ", "-")
+        shot(stage)
+        check(len(buttons) == (0 if mode == "hidden" else 2), "Unexpected pane headings.")
+        grid = wait_for("both server grids to fit the visible split", lambda: grids(terminals, buttons), 8)
+        gap = right_edge - menu["x"] - menu["width"] if "Right" in name else chip["x"] - left_edge
+        above = "Top" in name
+        clear = all((n["y"] + n["height"] < top if above else n["y"] > floor) for n in (chip, menu))
+        if not (clear and left_edge <= chip["x"] < menu["x"] and chip["x"] + chip["width"] <= menu["x"] + 1
+                and menu["x"] + menu["width"] <= right_edge + 1 and 0 <= gap <= 13):
+            issues.append(stage)
+        clicks = []
+        if clear and probe:
+            cols, rows, cw, ch = grid[1]
+            check(terminals[1].get("focused") and not terminals[0].get("focused"), "The taskbar moved focus.")
+            clicks = [(1, 1), (cols, rows)]
+            for col, row in clicks:
+                click(w, terminals[1], (cw, ch), col, row, heads=bool(buttons))
+        record(stage, chip=box(chip), options=box(menu), header_buttons=[box(n) for n in buttons],
+               terminals=[box(t) for t in terminals], label=heading, grid=grid, clicks=clicks)
+        return grid[1][2:]
+
+    probe = False
+    corner("Top Left", "normal")
+    p = rpc("com.superlogical.terminal.process", session_id=target, block_id=reporter)
+    fg = p.get("foreground") or {}
+    check(fg.get("pid") and fg.get("pid") == p.get("child", {}).get("pid") and fg.get("user_id") == os.getuid()
+          and Path(f"/proc/{fg['pid']}/exe").samefile("/usr/bin/python3"), "The title fixture changed.")
+    rpc("com.superlogical.terminal.write", session_id=target, block_id=reporter, args=dict(data="n"))
+    heading = "Packing list"
+
+    def check_icon():
+        from PIL import Image
+        first = title_row()
+        check(not first.get("value"), "The ordinary terminal already claimed agent activity.")
+        readings = []
+        address = dict(session_id=target, block_id=reporter)
+
+        def sample(stage, state=None):
+            if state:
+                proc = rpc("com.superlogical.terminal.process", **address)
+                check(proc["foreground"]["pid"] == proc["child"]["pid"] == fg["pid"], "The reporting program changed.")
+                rpc("com.superlogical.terminal.write", **address, args={"data": state[0]})
+                def posted():
+                    rows = rpc("com.superlogical.terminal.program_status", **address).get("records") or []
+                    return any(r["id"] == "packing" and r["state"] == state for r in rows)
+                wait_for("the minimized program's " + state + " report", posted, 6)
+                # A query can reach the server before the workspace has redrawn.
+                expected = "An agent is working here" if state == "working" else "An agent is at rest here"
+                wait_for("the chip's activity", lambda: title_row().get("value") == expected, 6)
+            shot("icon-" + stage)
+            chip = title_row()
+            check(box(chip) == box(first), "The activity mark moved the Restore button.")
+            readings.append(chip.get("value"))
+            content = read()[0]["content"]
+            # The icon starts one tight inset from the chip's edge. The
+            # working ring occupies its upper right corner.
+            x = content["x"] + chip["x"] + 6
+            y = content["y"] + chip["y"] + chip["height"]/2 - 8
+            area = tuple(round(n*scale) for n in (x, y, x+16, y+16))
+            with Image.open(f"/out/tab-edges-icon-{stage}.png") as shot_image:
+                return shot_image.crop(area).convert("RGB")
+
+        def difference(a, b, badge=False):
+            changed = 0
+            for x in range(a.width):
+                for y in range(a.height):
+                    if (x >= 6*scale and y < 11*scale) == badge:
+                        changed += max(abs(u-v) for u,v in zip(a.getpixel((x, y)), b.getpixel((x, y)))) > 32
+            return changed
+
+        ordinary = sample("terminal")
+        idle = sample("idle", "idle")
+        working = sample("working", "working")
+        back = sample("rested", "idle")
+        identity = difference(ordinary, idle)
+        ring = difference(idle, working, True)
+        stable = difference(idle, working)
+        returned = difference(idle, back) + difference(idle, back, True)
+        record("icon", bounds=box(first), identity=identity, working=ring, outside_ring=stable, returned=returned, values=readings)
+        check(identity >= 12*scale*scale, "Reporting started but Restore kept the shell icon.")
+        check(ring >= 8*scale*scale and stable == returned == 0, "The working ring changed the icon or stayed after idle.")
+        check(readings == [None, "An agent is at rest here", "An agent is working here", "An agent is at rest here"],
+              "Restore did not expose the same activity to agents.")
+
+    check_icon()
+    rpc("session.focus_block", session_id=target, block_id=right)
+    panes(2, right, minimized=True)
+    probe = True
+    corner("Top Right", "normal")
+    setting(headers, "hidden")
+    wait_for("hidden pane headings", lambda: (nodes := read()[1]) and not any(n.get("name") == "Close Pane" for n in nodes))
+    corner("Top Right", "hidden")
+    setting(density, "comfortable")
+    setting(headers, saved[headers])
+    session.find("Close Pane", title, role="Button")
+    cell = corner("Top Left", "comfortable")
+    narrow = dict(short, width=346 + short["width"] - owner["content"]["width"])
+    def size(frame):
+        session.ipc("place", id=owner["id"], frame=frame)
+        # Use the first new split bounds without waiting for the server to report the new size.
+        def changed():
+            w, nodes = read()
+            if not w or not w["focused"] or w["frame"] != frame:
+                return
+            parts = sorted((n for n in nodes if n["role"] == "Terminal"), key=lambda n: (n["y"], n["x"]))
+            if len(parts) == 2 and parts[1].get("focused") and (parts[0]["x"] == parts[1]["x"]) == (frame == narrow):
+                return w, parts[1]
+        w, part = wait_for("the new split", changed, 8)
+        if not issues:
+            click(w, part, cell, 2, 3)
+            record("stacked" if frame == narrow else "side-by-side", early=[2, 3], terminal=box(part))
+        panes(2, right, minimized=True)
+    size(narrow)
+    corner("Top Right", "narrow")
+    size(short)
+    corner("Bottom Left", "comfortable")
+    corner("Bottom Right", "comfortable")
+    session.click(title_row()["name"], title)
+    panes(3, reporter)
+    setting(density, saved[density])
+    check({b["block_id"] for l in panes(3, reporter)["layers"] for b in l["blocks"]} == {left, right, reporter},
+          "Restoring the minimized pane changed the split.")
+    def overflow():
+        action("pane.minimize_floating")
+        panes(2, minimized=True)
+        labels = {reporter: heading}
+        # Only the last digit distinguishes these titles. At least two
+        # must remain available exclusively through Restore Windows.
+        for i in range(5):
+            name = f"Packing instructions for warehouse 10{i}"
+            labels[float_reporter(name, packed=True)] = name
+        rpc("session.focus_block", session_id=target, block_id=right)
+        panes(2, right, minimized=True)
+        session.ipc("place", id=owner["id"], frame=narrow)
+
+        def minimized(row):
+            return {l["blocks"][0]["block_id"]: l["layer_id"] for l in row["layers"] if l.get("state") == "minimized"}
+
+        def compact():
+            w, nodes = read()
+            if not w or w["frame"] != narrow:
+                return
+            buttons = [n for n in nodes if n["role"] == "Button" and (n.get("name") or "").startswith("Restore ")]
+            if len(buttons) < 2 or buttons[-1].get("value") != "Bottom Right":
+                return
+            visible = [" ".join(n["name"].split()[1:]) for n in buttons[:-1]]
+            if len(visible) <= len(labels) - 2 and all(n["x"] + n["width"] <= w["content"]["width"] + 1 for n in buttons):
+                return visible
+
+        visible = wait_for("a compact taskbar", compact, 8)
+        before = minimized(panes(2, right, minimized=True))
+        check(before.keys() == labels.keys(), "A hidden pane changed.")
+        choices = {f"{i} {labels[b]}": b for i, b in enumerate(before, 1)}
+        check(visible == list(choices)[:len(visible)], "The visible titles changed order.")
+        hidden = [s for s, b in choices.items() if s not in visible and b != reporter]
+        check(len(hidden) >= 2, "Expected at least two long titles in the overflow.")
+        shot("overflow")
+
+        def menu():
+            for tree in session.menu(tree=True):
+                items = [n for n in tree["nodes"] if n["role"] == "MenuItem"]
+                titles = [" ".join(n["name"].split()) for n in items]
+                if titles[5:] == list(choices) and all(n["enabled"] for n in items):
+                    return tree, items
+
+        def highlight(entry):
+            session.click("Restore Windows", title)
+            tree, items = wait_for("all six full titles", menu, 6)
+            session.wait_for_picture(tree["surface"], time.monotonic() + 6, "Restore Windows")
+            for _ in range(len(items) + 1):
+                tree, items = wait_for("the open restore menu", menu, 6)
+                if [" ".join(n["name"].split()) for n in items if n.get("selected")] == [entry]:
+                    return tree
+                session.kit("key", 108)
+            raise RuntimeError(f"Down did not reach {entry}.")
+
+        highlight(hidden[0])
+        session.kit("key", 1)
+        wait_for("the restore menu to close", lambda: not menu(), 6)
+        check(minimized(panes(2, right, minimized=True)) == before and compact() == visible,
+              "Dismissing Restore Windows changed the focused pane or taskbar.")
+        chosen = hidden[-1]
+        tree = highlight(chosen)
+        session.wait_for_picture(tree["surface"], time.monotonic() + 6, "the highlighted title")
+        session.kit("shot", Path("/out/tab-edges-overflow-menu.png"))
+        session.kit("key", 57)
+        wanted = choices[chosen]
+        opened = panes(3, wanted, minimized=True)
+        row = next(l for l in opened["layers"] if l["layer_id"] == before[wanted])
+        check([b["block_id"] for b in row["blocks"]] == [wanted] and row["kind"] == "floating"
+              and minimized(opened) == {b: lid for b, lid in before.items() if b != wanted}
+              and events.read_text().splitlines() == seen, "The keyboard chose a different pane or sent input behind the menu.")
+        record("overflow", visible=visible, choices=choices, dismissed=hidden[0], selected=chosen,
+               focused=opened["focused_block_id"], remaining=list(minimized(opened)))
+        session.ipc("place", id=owner["id"], frame=short)
+        wait_for("the previous frame", lambda: (w := read()[0]) and w["frame"] == short, 6)
+        panes(3, wanted, minimized=True)
+
+    overflow()
+    close_tab(target, tab)
+    action("client.tab.goto", index=2)
+    guard(second)
+    check(session.menu(invoke_window=request)["ok"], "Could not restore the tab strip.")
+    session.ipc("place", id=owner["id"], frame=start["frame"])
+    state(second, below=False, match=lambda w: w["frame"] == start["frame"])
+    check(json.loads(prefs.read_bytes())["choices"]["values"] == saved and session.ipc("get_settings")["settings"]["rex"] == gates,
+          "The check changed preferences or grants.")
+    record("restored", original_tabs=True, original_shells=True, issues=issues)
+    check(not issues, f"Minimized windows covered a pane or missed their corner in {issues}.")

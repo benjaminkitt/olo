@@ -1124,7 +1124,7 @@ program a Preferences… or Settings… of its own, wherever its author put
 it; a Mac has one Settings… per app and one System Settings beside
 them. Olo keeps BeOS's small panels and puts each app's settings among
 them, so there is one program to learn and an agent finds every setting
-through one index (`olo_xdg::settings`). To give your app settings:
+through one index (`olo_preferences_index`). To give your app settings:
 
 1. Keep them in the desktop's settings (`olo_protocol::Settings`, a
    struct of your app's), not in a file of the app's own: Preferences
@@ -1344,10 +1344,11 @@ if args.first().is_some_and(|a| a == "--glance") {
 
 ## Live changes in an experimental app
 
-Open **Preferences ▸ Experimental** and check **Enable OTalk** to
-try the pilot. The switch starts off. It controls app launchers, the
-editing commands in window menus and the **New App…** command in
-Deskbar. Close the windows before turning it off. The desktop keeps
+Open **Preferences ▸ Experimental** and check **Enable OTalk**.
+Choose **O ▸ OTalk Apps** in Deskbar to run a bundled app or
+**O ▸ New App…** to make your own. The switch starts off. It also
+controls app launchers and the editing commands in window menus.
+Close the windows before turning it off. The desktop keeps
 the app profiles and personal changes for the next time you enable it.
 
 The optional [otalk host](otalk/PILOT.md) opens new app packages on

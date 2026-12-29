@@ -23,7 +23,7 @@ DONOR = re.compile(rb"(?i)\bply3\b|\bply[-_](?:draw|agent|store|lang|spec|share|
 ROOTS = [HOST, SOURCE, *sorted((ROOT / "crates").glob("otalk-*"))]
 SHARED = ("hours", "billing", "notebook")
 DEMOS = ("mixer", "departures", "quiz", "convert", "diskusage", "tracker", "activity", "calculator", "screenshot",
-         "pantry", "fieldbook", "sam", "clatter", "upkeep")
+         "pantry", "fieldbook", "sam", "clatter", "upkeep", "rex")
 
 
 def check(ok, message):
@@ -50,9 +50,15 @@ def audit():
     check(not DONOR.search((ROOT / "Cargo.lock").read_bytes()), "A donor reference reached the lockfile.")
     bins = [target["name"] for target in packages[HOST]["targets"] if "bin" in target["kind"]]
     check(bins == ["otalk"], f"Unexpected host programs {bins}")
-    release = (ROOT / "tools/release.sh").read_text()
-    check("for b in target/release/olo-*" in release and "otalk" not in release,
-          "Review the release inputs before shipping Olo.")
+    release = (ROOT / "tools/release.sh").read_text().splitlines()
+    # Keep the pilot executable and profile out of the desktop archive.
+    # Olo takes one named host and the notice for its embedded sources.
+    selected = [line.strip() for line in release if "otalk" in line and not line.lstrip().startswith("#")]
+    check("for b in target/release/olo-*; do" in release and selected == [
+        '[ "$name" != olo-otalk ] || continue',
+        'strip --strip-debug -o "$STAGE/olo/bin/olo-otalk" target/release/otalk',
+        'cp data/otalk/LICENSE-Ply3 "$SHARE/"',
+    ], "Review the OTalk host and license in tools/release.sh.")
     print(f"Checked {len(ROOTS) - 1} workspace packages, example inputs and release selection.")
 
 

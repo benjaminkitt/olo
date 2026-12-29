@@ -1,0 +1,180 @@
+"""Exercise saved mute rules and delayed tab commands in the private Rex client."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import tempfile
+
+
+def exercise(session, title, studio, intent, *, owner, observe, check, wait_for, save_report, view, rpc):
+    root = Path("/work/desk")
+    desktop = session.desktop()
+    lock = root / "profile/.run/terminal-automation"
+    saved = root / "profile/rex/terminal/rex.json"
+    check(session.args.client_case == ["reminders"] and Path.cwd() == root.parent
+          and root == session.scratch == root.resolve(strict=True) and session.profile == root / "profile"
+          and lock.resolve(strict=True) == lock and lock.is_file()
+          and desktop["OLO_TEST_DESKTOP"] == session.name and desktop.get("OLO_TEST_DESKTOP_ID")
+          and not desktop.get("OLO_REAL_SESSION") and Path("/work/rex.sock").is_socket()
+          and session.env["REX_SERVER_SOCKET"] == os.environ["REX_SERVER_SOCKET"] == "unix:///work/rex.sock",
+          "Use the isolated Studio desktop and server.")
+    server = rpc("server.status")["instance_id"]
+    state = view(studio)
+    current = state["active_window_id"]
+    [other] = [w["window_id"] for w in state["windows"] if w["window_id"] != current]
+    original = {w["window_id"]: w["focused_block_id"] for w in state["windows"]}
+    report = {}
+    unread, mute = "client.tab.unread", "client.tab.mute"
+
+    def action(name, **args):
+        reply = intent("RunRexActionIntent", action=dict(id=name, args=args))
+        check(reply["result"] == "actions" and len(reply["results"]) == 1, f"Studio refused {name}.")
+        return reply["results"][0]
+
+    def delayed(first, name, **args):
+        # Both commands arrive together. The first changes the second command's target.
+        reply = intent("RunRexActionIntent", action=[first, dict(id=name, args=args)])
+        report[name] = reply
+        save_report("reminders", report)
+        check(reply["result"] == "interrupted" and reply["operation"] == 2 and reply["completed"] == 1
+              and reply["status"] == "failed" and len(reply["results"]) == 1
+              and reply["reason"] == "The requested tab or pane is no longer available.",
+              f"The old target of {name} was not rejected. {reply}")
+        return reply["results"][0]
+
+    def visible(sid, tab, focus, count=1):
+        def ready():
+            selected = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+            if (len(selected) != 1 or selected[0]["host"] != "local" or selected[0]["id"] != sid
+                    or selected[0].get("window_id") != tab):
+                return
+            active = view(sid)
+            panes = [n for n in session.inspect()[1] if n["role"] == "Terminal" and not n.get("offscreen")]
+            return (active["active_window_id"] == tab and len(panes) == count and any(n.get("focused") for n in panes)
+                    and any(w["window_id"] == tab and w["focused_block_id"] == focus for w in active["windows"]))
+        wait_for("the selected tab and its terminal", ready, 10)
+
+    def connection():
+        clients = [c["client_id"] for c in rpc("client.list", session_id=studio)["clients"]
+                   if c.get("connection_state") == "connected" and (c.get("info") or {}).get("kind") == "app"
+                   and c["principal"]["pid"] == owner["pid"]]
+        return clients[0] if len(clients) == 1 else None
+
+    visible(studio, current, original[current])
+    previous = wait_for("the original Studio client", connection)
+    for tab in (other, current):
+        check(action(mute, window_id=tab) is True, "An implicit mute failed.")
+        observe("mute-" + tab, 0, muted=True, checked_tab=tab)
+    before = dict(owner)
+    # Keep the first tab's real rule. For the second, simulate the same tab
+    # and session IDs from a previous server, changing only its instance.
+    stale = dict(host="local", instance=server[:-1] + ("1" if server[-1] == "0" else "0"), session=studio, tab=current)
+
+    def seed():
+        if any(w["pid"] == before["pid"] for w in session.screen()):
+            return False
+        with lock.open("rb") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+            check(saved.resolve(strict=True) == saved and saved.is_file(), "The private profile moved.")
+            profile = json.loads(saved.read_bytes())
+            rules = profile["muted_tabs"]
+            check(len(rules) == 2 and all(dict(host="local", instance=server, session=studio, tab=tab) in rules
+                                         for tab in original), "Expected exactly two Studio rules.")
+            rules[rules.index(dict(stale, instance=server))] = stale
+            with tempfile.NamedTemporaryFile(dir=saved.parent, delete=False) as staged:
+                staged.write(json.dumps(profile).encode())
+            os.replace(staged.name, saved)
+        return True
+
+    session.ipc("close", id=before["id"])
+    wait_for("the old client to release its private settings", seed, 15)
+    session.launch("open", "rex", "--new-window")
+    reopened = session.front(title)
+    check(reopened["pid"] != before["pid"] and reopened["app_id"] == before["app_id"]
+          and Path(f"/proc/{reopened['pid']}/exe").samefile(session.program), "Expected a fresh private client.")
+    owner.update(reopened)
+
+    def connected():
+        try:
+            rows = intent("GetRexSessionsIntent")["sessions"]
+        except (OSError, RuntimeError, ValueError):
+            return False
+        return any(s["host"] == "local" and s["id"] == studio for s in rows)
+
+    wait_for("Studio to return", connected, 12)
+    intent("OpenRexSessionIntent", session=dict(host="local", id=studio))
+    visible(studio, current, original[current])
+    check(wait_for("the new Studio connection", connection) != previous and rpc("server.status")["instance_id"] == server
+          and {w["window_id"]: w["focused_block_id"] for w in view(studio)["windows"]} == original,
+          "Expected the same server, tabs and panes on a different connection.")
+    report["reopened"] = dict(new_client=True, same_server=True, same_panes=True, simulated_prior_instance=True)
+    save_report("reminders", report)
+    check(action(unread, window_id=other, unread=True) is True, "Could not mark the muted tab.")
+    observe("reconnected-muted", 0, muted=True, checked_tab=other)
+    check(action(unread, window_id=current, unread=True) is True, "Could not mark the replacement tab.")
+    observe("other-instance", 1, checked_tab=current)
+    check(action(mute, window_id=other) is False, "The client lost the original tab’s mute.")
+    observe("unmuted-both", 2)
+    check(action(mute) is True, "Mute did not target the selected tab.")
+    observe("muted-current", 1, muted=True, checked_tab=current)
+    check(action(mute) is False, "A second toggle did not unmute the selected tab.")
+    observe("unmuted-current", 2, checked_tab=current)
+    visible(studio, current, original[current])
+    for tab in (other, current):
+        check(action(unread, window_id=tab) is False, "A restored mark was lost.")
+    observe("read-both", 0)
+
+    # Address the moved pane by its old tab and block together. Reading it
+    # must leave the original pane's independent mark untouched.
+    [pane] = action("pane.split.right")["block_ids"]
+    visible(studio, current, pane, 2)
+    check(action(unread, block_id=original[current], unread=True) is True, "Could not mark the sibling.")
+    check(action(unread, block_id=pane, unread=True) is True, "Could not mark the moving pane.")
+    observe("split-both", 1)
+    moved = delayed("pane.move_to_new_tab", unread, window_id=current, block_id=pane, unread=False)
+    tab = moved["window_id"]
+    check(tab not in original and moved["block_id"] == pane, "The move replaced a pane.")
+    visible(studio, tab, pane)
+    observe("stale-read", 2)
+    check(action(unread, block_id=pane) is False, "The stale target cleared the moving pane.")
+    observe("only-sibling", 1)
+    check(action(unread, block_id=original[current]) is False, "The delayed read cleared the old sibling.")
+    observe("sibling-read", 0)
+
+    # Move a muted tab into a session that already has its own terminal.
+    # The queued mute names a tab left behind in the first session.
+    new = intent("NewRexSessionIntent", name="Lookout", host="local", folder="/work/home")["session"]["id"]
+    [neighbor] = view(new)["windows"]
+    adjacent = neighbor["window_id"]
+    visible(new, adjacent, neighbor["focused_block_id"])
+    order = [s["session_id"] for s in rpc("session.list")["sessions"]]
+    check(set(order) == {studio, new} and len(order) == 2, "Expected two private sessions.")
+    action("session.select", session_id=studio, window_id=tab)
+    visible(studio, tab, pane)
+    check(action(mute, window_id=tab) is True, "Could not mute the moving tab.")
+    observe("before-transfer", 0, muted=True, checked_tab=tab)
+    direction = "next" if order[0] == studio else "previous"
+    moved = delayed(f"client.tab.move_to_{direction}_session", mute, window_id=other, muted=True)
+    check(moved["window_id"] == tab and moved["session_id"] == new, "The wrong tab moved.")
+    visible(new, tab, pane)
+    check({w["window_id"]: w["focused_block_id"] for w in view(studio)["windows"]} == original
+          and {w["window_id"]: w["focused_block_id"] for w in view(new)["windows"]} == {tab: pane, adjacent: neighbor["focused_block_id"]},
+          "A neighboring tab changed during the transfer.")
+    for target in (tab, adjacent):
+        check(action(unread, window_id=target, unread=True) is True, "Could not mark both tabs.")
+    observe("moved-and-neighbor", 1, muted=True, checked_tab=tab, checked_session=new)
+    rules = json.loads(saved.read_bytes())["muted_tabs"]
+    check(len(rules) == 2 and stale in rules and dict(host="local", instance=server, session=new, tab=tab) in rules,
+          "The stale mute changed another tab’s rule.")
+    check(action(mute, window_id=tab) is False, "The moved tab lost its mute.")
+    observe("unmuted-after-transfer", 2, checked_tab=tab, checked_session=new)
+    check(action(unread, block_id=pane) is False and action(unread, window_id=adjacent) is False,
+          "One of the two unread marks was lost.")
+    observe("cleared-after-transfer", 0, checked_tab=tab, checked_session=new)
+    check(json.loads(saved.read_bytes())["muted_tabs"] == [stale], "Unmuting touched another server’s rule.")
+    report["transferred"] = dict(same_pane=True, unchanged_neighbor=True, preserved_foreign_rule=True)
+    save_report("reminders", report)

@@ -1,4 +1,6 @@
-//! Complete typed data models for Rex API revision 19.
+//! Wire types shared by Olo Rex Client and its helpers.
+
+use crate::catalog::{BlockAvailability, DevicePolicy, NetworkPlugin, PairingStatus, ServerPlugin};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -12,8 +14,8 @@ where
     Ok(Option::<Vec<T>>::deserialize(d)?.unwrap_or_default())
 }
 
-/// The API revision this client speaks (matches installed Rex server rev 19).
-pub const REX_API_REVISION: u32 = 19;
+/// Highest implemented revision. Use the welcome for each connection.
+pub const REX_API_REVISION: u32 = 75;
 /// Minimum API revision we can interoperate with gracefully.
 pub const REX_API_MIN_REVISION: u32 = 1;
 /// Control plane WebSocket subprotocol.
@@ -184,6 +186,8 @@ pub struct TailscaleStatus {
     pub https: Option<TailscaleHttps>,
     #[serde(default)]
     pub control_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outbound: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -208,6 +212,16 @@ pub struct ServerStatus {
     pub config: ServerConfigInfo,
     #[serde(default)]
     pub listeners: Option<Vec<ListenerInfo>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pairing: Option<PairingStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_policy: Option<DevicePolicy>,
+    #[serde(default, deserialize_with = "list_or_empty", skip_serializing_if = "Vec::is_empty")]
+    pub plugins: Vec<ServerPlugin>,
+    #[serde(default)]
+    pub plugins_generation: u64,
+    #[serde(default, deserialize_with = "list_or_empty", skip_serializing_if = "Vec::is_empty")]
+    pub network_plugins: Vec<NetworkPlugin>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -323,6 +337,25 @@ pub struct ListedBlock {
     pub label: String,
     #[serde(default)]
     pub owner: Option<String>,
+    #[serde(default)]
+    pub host_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+    /// A record in hosts.list. The machine and account are identified by host_id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<BlockAvailability>,
+    #[serde(default, deserialize_with = "list_or_empty", skip_serializing_if = "Vec::is_empty")]
+    pub ui: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub drag: bool,
+    #[serde(default, deserialize_with = "list_or_empty", skip_serializing_if = "Vec::is_empty")]
+    pub drop: Vec<String>,
 }
 
 /// `session.list_blocks`' answer.
@@ -345,6 +378,27 @@ pub struct BlockInfo {
     pub host_id: String,
     #[serde(default)]
     pub owner: Option<String>,
+    /// A record in hosts.list. The machine and account are identified by host_id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<BlockAvailability>,
+    #[serde(default, deserialize_with = "list_or_empty", skip_serializing_if = "Vec::is_empty")]
+    pub ui: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub drag: bool,
+    #[serde(default, deserialize_with = "list_or_empty", skip_serializing_if = "Vec::is_empty")]
+    pub drop: Vec<String>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+impl BlockInfo {
+    pub fn first_supported_ui(&self, supported: &[&str]) -> Option<&str> {
+        self.ui.iter().map(String::as_str).find(|kind| supported.contains(kind))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -396,6 +450,8 @@ pub struct WindowView {
     pub zoomed_block_id: Option<String>,
     #[serde(default, deserialize_with = "list_or_empty")]
     pub layers: Vec<LayerView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiled_zoomed_block_id: Option<String>,
 }
 
 impl WindowView {
@@ -506,6 +562,15 @@ pub struct KeyEvent {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ActionKey {
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<Value>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct KeymapAction {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -524,6 +589,10 @@ pub struct KeymapAction {
     pub repeats: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub no_palette: bool,
+    #[serde(default, deserialize_with = "list_or_empty", skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<ActionKey>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -537,6 +606,8 @@ pub struct KeymapBinding {
     pub source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -643,7 +714,7 @@ pub struct PromptSpec {
     pub items: Option<Vec<PromptItem>>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ClientPromptRequested {
     pub call_id: String,
     #[serde(default)]
@@ -651,6 +722,10 @@ pub struct ClientPromptRequested {
     pub prompt: PromptSpec,
     #[serde(default)]
     pub timeout_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -659,7 +734,7 @@ pub struct ClientPromptEnded {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ClientPerformRequested {
     pub call_id: String,
     pub action: String,
@@ -672,6 +747,8 @@ pub struct ClientPerformRequested {
     #[serde(default)]
     pub block_id: Option<String>,
     pub requester: RequesterInfo,
+    #[serde(default)]
+    pub timeout_ms: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -878,6 +955,10 @@ pub struct TunnelInfo {
     pub last_owner: Option<String>,
     #[serde(default)]
     pub connections: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_path: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ssh_agent: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -961,11 +1042,31 @@ pub enum ControlEvent {
     BlockCreated {
         session_id: String,
         block_id: String,
+        info: BlockInfo,
     },
     BlockClosed {
         session_id: String,
         block_id: String,
+        creator_name: Option<String>,
+        flavor: Option<String>,
+        label: Option<String>,
+        reason: Option<String>,
     },
+    BlockAvailabilityChanged {
+        session_id: String,
+        block_id: String,
+        availability: Option<BlockAvailability>,
+    },
+    BlockCreatorsChanged {
+        generation: u64,
+    },
+    PluginsChanged {
+        generation: u64,
+    },
+    NetworkPluginsChanged {
+        network_plugins: Vec<NetworkPlugin>,
+    },
+    PairingStatusChanged(PairingStatus),
     BlockOwnerChanged {
         session_id: String,
         block_id: String,
@@ -1041,6 +1142,13 @@ impl ControlEvent {
             "session_created" => Self::SessionCreated(SessionSummary::deserialize(payload.get("session")?).ok()?),
             "session_destroyed" => Self::SessionDestroyed { session_id: string("session_id")? },
             "session_moved" => Self::SessionMoved { session_id: string("session_id")?, before_session_id: string("before_session_id") },
+            "block_creators_changed" => Self::BlockCreatorsChanged { generation: payload.get("generation")?.as_u64()? },
+            "plugins_changed" => Self::PluginsChanged { generation: payload.get("generation")?.as_u64()? },
+            "network_plugins_changed" => {
+                let plugins = payload.get("network_plugins")?;
+                Self::NetworkPluginsChanged { network_plugins: Option::<Vec<NetworkPlugin>>::deserialize(plugins).ok()?.unwrap_or_default() }
+            }
+            "pairing_status_changed" => Self::PairingStatusChanged(PairingStatus::deserialize(payload.get("pairing").unwrap_or(payload)).ok()?),
             "hosts_changed" => Self::HostsChanged { hash: string("hash")? },
             "keymap_changed" => Self::KeymapChanged { generation: payload.get("generation")?.as_u64()?, hash: string("hash").unwrap_or_default() },
             "tailscale_status_changed" => Self::TailscaleStatusChanged(TailscaleStatus::deserialize(payload).ok()?),
@@ -1073,8 +1181,23 @@ impl ControlEvent {
             "window_label_changed" => {
                 Self::WindowLabelChanged { session_id, window_id: payload.get("window_id").and_then(Value::as_str)?.to_owned(), label: payload.get("label").and_then(Value::as_str)?.to_owned() }
             }
-            "block_created" => Self::BlockCreated { session_id, block_id: payload.get("block_id").and_then(Value::as_str)?.to_owned() },
-            "block_closed" => Self::BlockClosed { session_id, block_id: payload.get("block_id").and_then(Value::as_str)?.to_owned() },
+            "block_created" => {
+                let info = BlockInfo::deserialize(payload).ok()?;
+                Self::BlockCreated { session_id, block_id: info.block_id.clone(), info }
+            }
+            "block_closed" => Self::BlockClosed {
+                session_id,
+                block_id: payload.get("block_id")?.as_str()?.to_owned(),
+                creator_name: payload.get("creator_name").and_then(Value::as_str).map(str::to_owned),
+                flavor: payload.get("flavor").and_then(Value::as_str).map(str::to_owned),
+                label: payload.get("label").and_then(Value::as_str).map(str::to_owned),
+                reason: payload.get("reason").and_then(Value::as_str).map(str::to_owned),
+            },
+            "block_availability_changed" => Self::BlockAvailabilityChanged {
+                session_id,
+                block_id: payload.get("block_id")?.as_str()?.to_owned(),
+                availability: Option::<BlockAvailability>::deserialize(&payload["availability"]).ok()?,
+            },
             "block_owner_changed" => {
                 Self::BlockOwnerChanged { session_id, block_id: payload.get("block_id").and_then(Value::as_str)?.to_owned(), owner: payload.get("owner").and_then(Value::as_str).map(str::to_owned) }
             }

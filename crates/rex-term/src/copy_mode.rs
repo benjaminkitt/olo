@@ -1,18 +1,64 @@
-//! Full Vim/tmux-style Copy Mode (`⇧⌘C`) state machine over `olo_rex_vt::GhosttyTerminal`.
-//!
-//! Supports all motions (`h/j/k/l`, `w/b/e/W/B/E`, `0/^/$`, `H/M/L`,
-//! `Ctrl-U/D/B/F`, `g/G`, `{/}`), numeric counts (`1..9999`), visual
-//! character/line/rectangular-block selection (`v`/`V`/`Ctrl-V`), endpoint swap
-//! (`o`), yank (`y`/`Enter`/`D`), search (`/`/`?`/`n`/`N`), and inline character
-//! find (`f`/`F`/`t`/`T`/`;`/`,`).
+//! Move and select on a terminal replica. Keyboard input and named copy actions use the same transitions.
 
+pub mod history;
+
+use olo_kit::Modifiers;
 use olo_rex_vt::GhosttyTerminal;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum VisualKind {
     Char,
     Line,
     Block,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CopyMotion {
+    Left,
+    Right,
+    Up,
+    Down,
+    WordForward,
+    WordBackward,
+    WordEnd,
+    BigWordForward,
+    BigWordBackward,
+    BigWordEnd,
+    LineStart,
+    LineFirstNonBlank,
+    LineEnd,
+    ScreenTop,
+    ScreenMiddle,
+    ScreenBottom,
+    HalfPageUp,
+    HalfPageDown,
+    PageUp,
+    PageDown,
+    ScrollUp,
+    ScrollDown,
+    HistoryTop,
+    HistoryBottom,
+    ParagraphBackward,
+    ParagraphForward,
+    MatchingBracket,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyCommand {
+    Enter,
+    Exit,
+    Move { to: CopyMotion, count: Option<u32>, select: bool },
+    Select(VisualKind),
+    SwapEnds,
+    Yank,
+    CopyToLineEnd,
+    Search { forward: bool },
+    SearchAgain { opposite: bool },
+    Find(CharFindKind),
+    FindAgain { opposite: bool },
+    Count(u8),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +76,7 @@ pub enum CopyModeAction {
     Yank(String),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CopyMode {
     /// Cursor column in viewport (0-based).
     pub col: u16,
@@ -42,7 +88,7 @@ pub struct CopyMode {
     pub visual: Option<VisualKind>,
     /// Numeric count prefix accumulator (`3j`, `10w`, etc.).
     pub count_buf: String,
-    /// Pending two-key operator (`g`, `f`, `F`, `t`, `T`).
+    /// Character find waiting for its literal target.
     pub pending: Option<char>,
     /// Active search prompt (`/` forward or `?` backward).
     pub search_prompt: Option<(bool, String)>,
@@ -53,9 +99,10 @@ pub struct CopyMode {
 impl CopyMode {
     pub fn enter(term: &GhosttyTerminal, cursor_col: u16, cursor_row: u16) -> Self {
         let (cols, rows) = term.size();
+        let row = u32::from(cursor_row.min(rows.saturating_sub(1)));
         Self {
-            col: cursor_col.min(cols.saturating_sub(1)),
-            row: (cursor_row as u32).min(rows.saturating_sub(1) as u32),
+            col: term.shift_viewport_column(row, cursor_col.min(cols.saturating_sub(1)), 0),
+            row,
             anchor: None,
             visual: None,
             count_buf: String::new(),
@@ -93,54 +140,42 @@ impl CopyMode {
         term.scrollbar().offset + self.row as u64
     }
 
-    /// Handle a keystroke in Copy Mode, updating viewport scroll & selection directly on `term`.
     pub fn handle_key(&mut self, term: &mut GhosttyTerminal, key: &str, text: Option<&str>, ctrl: bool, shift: bool) -> CopyModeAction {
-        let (cols, rows) = term.size();
-        if cols == 0 || rows == 0 {
-            return CopyModeAction::Exit;
-        }
+        self.handle_key_with_modifiers(term, key, text, Modifiers { control: ctrl, shift, ..Default::default() })
+    }
 
-        // Interactive search bar inside Copy Mode (`/` or `?`).
-        if let Some((fwd, mut q)) = self.search_prompt.take() {
+    pub fn handle_key_with_modifiers(&mut self, term: &mut GhosttyTerminal, key: &str, text: Option<&str>, mods: Modifiers) -> CopyModeAction {
+        let result = self.handle_key_for_clipboard(term, key, text, mods);
+        if matches!(result, CopyModeAction::Yank(_)) {
+            let _ = term.clear_selection();
+        }
+        result
+    }
+
+    /// Leave a yank selected until the display accepts the copy.
+    pub fn handle_key_for_clipboard(&mut self, term: &mut GhosttyTerminal, key: &str, text: Option<&str>, mods: Modifiers) -> CopyModeAction {
+        if let Some((forward, mut query)) = self.search_prompt.take() {
             match key {
                 "escape" => return CopyModeAction::Continue,
                 "enter" => {
-                    if !q.is_empty() {
-                        self.last_search = Some((fwd, q.clone()));
-                        self.jump_search(term, fwd, &q);
+                    if !query.is_empty() {
+                        self.jump_search(term, forward, &query);
+                        self.last_search = Some((forward, query));
                         self.sync_selection(term);
                     }
                     return CopyModeAction::Continue;
                 }
                 "backspace" => {
-                    q.pop();
-                    self.search_prompt = Some((fwd, q));
-                    return CopyModeAction::Continue;
+                    query.pop();
                 }
-                _ => {
-                    if let Some(t) = text
-                        && !ctrl
-                    {
-                        q.push_str(t);
-                    }
-                    self.search_prompt = Some((fwd, q));
-                    return CopyModeAction::Continue;
-                }
+                _ if !mods.control && !mods.platform => query.push_str(text.unwrap_or("")),
+                _ => {}
             }
+            self.search_prompt = Some((forward, query));
+            return CopyModeAction::Continue;
         }
-
-        // Two-key pending operator (`f/F/t/T` or `g`).
         if let Some(op) = self.pending.take() {
-            if op == 'g' {
-                if text == Some("g") {
-                    let _ = term.scroll_to_top();
-                    self.row = 0;
-                    self.col = 0;
-                    self.count_buf.clear();
-                    self.sync_selection(term);
-                }
-                return CopyModeAction::Continue;
-            }
+            let count = self.take_count();
             if let Some(ch) = text.and_then(|s| s.chars().next()) {
                 let kind = match op {
                     'f' => CharFindKind::Forward,
@@ -149,260 +184,162 @@ impl CopyMode {
                     _ => CharFindKind::TillBackward,
                 };
                 self.last_char_find = Some((kind, ch));
-                let n = self.take_count();
-                for _ in 0..n {
-                    self.find_char_in_line(term, kind, ch);
-                }
+                self.find_char_in_line(term, kind, ch, count, false);
                 self.sync_selection(term);
             }
             return CopyModeAction::Continue;
         }
+        let Some(command) = key_command(key, text, mods) else { return CopyModeAction::Continue };
+        self.apply_for_clipboard(term, command)
+    }
 
-        // Exit keys
-        if key == "escape" || (key == "q" && !ctrl) || (ctrl && key == "c") {
+    /// The caller creates the mode on entry and releases it after Exit or Yank.
+    pub fn apply(&mut self, term: &mut GhosttyTerminal, command: CopyCommand) -> CopyModeAction {
+        let result = self.apply_for_clipboard(term, command);
+        if matches!(result, CopyModeAction::Yank(_)) {
             let _ = term.clear_selection();
+        }
+        result
+    }
+
+    /// As with handle_key_for_clipboard, the caller clears an accepted yank.
+    pub fn apply_for_clipboard(&mut self, term: &mut GhosttyTerminal, command: CopyCommand) -> CopyModeAction {
+        let (cols, rows) = term.size();
+        if cols == 0 || rows == 0 {
             return CopyModeAction::Exit;
         }
-
-        // Numeric count prefix (`0` starts line-start if no count yet).
-        if !ctrl
-            && let Some(ch) = text.and_then(|s| s.chars().next())
-            && ch.is_ascii_digit()
-            && (ch != '0' || !self.count_buf.is_empty())
-        {
-            if self.count_buf.len() < 4 {
-                self.count_buf.push(ch);
+        self.col = self.col.min(cols - 1);
+        self.row = self.row.min(u32::from(rows - 1));
+        match command {
+            CopyCommand::Enter => return CopyModeAction::Continue,
+            CopyCommand::Exit => {
+                let _ = term.clear_selection();
+                return CopyModeAction::Exit;
             }
-            return CopyModeAction::Continue;
-        }
-
-        // Ctrl motions & block visual
-        if ctrl {
-            let half = (rows / 2).max(1) as isize;
-            let page = rows.max(1) as isize;
-            match key {
-                "u" => {
-                    let n = self.take_count() as isize;
-                    let _ = term.scroll_delta(-half * n);
-                    self.sync_selection(term);
-                    return CopyModeAction::Continue;
+            CopyCommand::Count(0) if self.count_buf.is_empty() => self.col = 0,
+            CopyCommand::Count(digit) => {
+                if digit <= 9 && self.count_buf.len() < 4 {
+                    self.count_buf.push(char::from(b'0' + digit));
                 }
-                "d" => {
-                    let n = self.take_count() as isize;
-                    let _ = term.scroll_delta(half * n);
-                    self.sync_selection(term);
-                    return CopyModeAction::Continue;
-                }
-                "b" => {
-                    let n = self.take_count() as isize;
-                    let _ = term.scroll_delta(-page * n);
-                    self.sync_selection(term);
-                    return CopyModeAction::Continue;
-                }
-                "f" => {
-                    let n = self.take_count() as isize;
-                    let _ = term.scroll_delta(page * n);
-                    self.sync_selection(term);
-                    return CopyModeAction::Continue;
-                }
-                "v" => {
-                    self.toggle_visual(term, VisualKind::Block);
-                    self.sync_selection(term);
-                    return CopyModeAction::Continue;
-                }
-                _ => return CopyModeAction::Continue,
+                return CopyModeAction::Continue;
             }
-        }
-
-        let ch = text.and_then(|s| s.chars().next());
-        match (key, ch) {
-            ("enter", _) | (_, Some('y')) => {
-                if self.visual.is_none() {
+            CopyCommand::Move { to, count, select } => {
+                if select && self.visual.is_none() {
+                    self.toggle_visual(term, VisualKind::Char);
+                }
+                let buffered = self.take_count();
+                let count = count.map_or(buffered, |n| n.max(1) as usize);
+                self.motion(term, to, count, rows);
+            }
+            CopyCommand::Select(kind) => self.toggle_visual(term, kind),
+            CopyCommand::SwapEnds => {
+                if let Some((col, row)) = self.anchor {
+                    self.anchor = Some((self.col, self.abs_row(term)));
+                    self.go_to_row(term, row);
+                    self.col = term.shift_viewport_column(self.row, col, 0);
+                }
+            }
+            CopyCommand::Yank | CopyCommand::CopyToLineEnd => {
+                if command == CopyCommand::CopyToLineEnd {
+                    let _ = term.set_viewport_selection((self.col, self.row), (self.line_end(term).max(self.col), self.row), false);
+                } else if self.visual.is_none() {
                     let _ = term.select_line_at_viewport(self.col, self.row);
-                } else {
-                    self.sync_selection(term);
+                } else if !term.copy_selection_retained() {
+                    let _ = term.clear_selection();
+                    return CopyModeAction::Exit;
                 }
-                let copied = term.selection_text().ok().flatten().unwrap_or_default();
-                let _ = term.clear_selection();
-                return CopyModeAction::Yank(copied);
+                // The terminal owns the live selection. Restoring the old
+                // row numbers here could select unrelated output.
+                let text = term.selection_text().ok().flatten().unwrap_or_default();
+                return CopyModeAction::Yank(text);
             }
-            (_, Some('D')) => {
-                let line = term.viewport_row_text(self.row);
-                let end_col = line.chars().count().saturating_sub(1) as u16;
-                let _ = term.set_viewport_selection((self.col, self.row), (end_col.max(self.col), self.row), false);
-                let copied = term.selection_text().ok().flatten().unwrap_or_default();
-                let _ = term.clear_selection();
-                return CopyModeAction::Yank(copied);
-            }
-            (_, Some('v')) => self.toggle_visual(term, VisualKind::Char),
-            (_, Some('V')) => self.toggle_visual(term, VisualKind::Line),
-            (_, Some('o')) => {
-                if let Some((ac, ar)) = self.anchor {
-                    let cur_abs = self.abs_row(term);
-                    let cur_col = self.col;
-                    let sb = term.scrollbar();
-                    if ar >= sb.offset && ar < sb.offset + rows as u64 {
-                        self.col = ac;
-                        self.row = (ar - sb.offset) as u32;
-                        self.anchor = Some((cur_col, cur_abs));
-                    }
-                }
-            }
-            ("left", _) | (_, Some('h')) => {
-                let n = self.take_count() as u16;
-                self.col = self.col.saturating_sub(n);
-            }
-            ("right", _) | (_, Some('l')) => {
-                let n = self.take_count() as u16;
-                self.col = (self.col + n).min(cols.saturating_sub(1));
-            }
-            ("up", _) | (_, Some('k')) => {
-                let n = self.take_count() as u32;
-                if self.row >= n {
-                    self.row -= n;
-                } else {
-                    let overflow = (n - self.row) as isize;
-                    self.row = 0;
-                    let _ = term.scroll_delta(-overflow);
-                }
-            }
-            ("down", _) | (_, Some('j')) => {
-                let n = self.take_count() as u32;
-                let max_row = rows.saturating_sub(1) as u32;
-                if self.row + n <= max_row {
-                    self.row += n;
-                } else {
-                    let overflow = (self.row + n - max_row) as isize;
-                    self.row = max_row;
-                    let _ = term.scroll_delta(overflow);
-                }
-            }
-            ("pageup", _) => {
-                let _ = term.scroll_delta(-(rows as isize));
-            }
-            ("pagedown", _) => {
-                let _ = term.scroll_delta(rows as isize);
-            }
-            ("home", _) | (_, Some('0')) => self.col = 0,
-            (_, Some('^')) => {
-                let line = term.viewport_row_text(self.row);
-                self.col = line.chars().position(|c| !c.is_whitespace()).unwrap_or(0) as u16;
-            }
-            ("end", _) | (_, Some('$')) => {
-                let line = term.viewport_row_text(self.row);
-                self.col = line.chars().count().saturating_sub(1).min(cols.saturating_sub(1) as usize) as u16;
-            }
-            (_, Some('H')) => self.row = 0,
-            (_, Some('M')) => self.row = (rows / 2) as u32,
-            (_, Some('L')) => self.row = rows.saturating_sub(1) as u32,
-            (_, Some('g')) => {
-                self.pending = Some('g');
+            CopyCommand::Search { forward } => {
+                self.search_prompt = Some((forward, String::new()));
                 return CopyModeAction::Continue;
             }
-            (_, Some('G')) => {
-                let _ = term.scroll_to_bottom();
-                self.row = rows.saturating_sub(1) as u32;
-            }
-            (_, Some('w')) => {
-                let n = self.take_count();
-                for _ in 0..n {
-                    self.word_motion(term, true, false, false);
+            CopyCommand::SearchAgain { opposite } => {
+                if let Some((forward, query)) = self.last_search.take() {
+                    self.jump_search(term, forward != opposite, &query);
+                    self.last_search = Some((forward, query));
                 }
             }
-            (_, Some('W')) => {
-                let n = self.take_count();
-                for _ in 0..n {
-                    self.word_motion(term, true, true, false);
-                }
-            }
-            (_, Some('e')) => {
-                let n = self.take_count();
-                for _ in 0..n {
-                    self.word_motion(term, true, false, true);
-                }
-            }
-            (_, Some('E')) => {
-                let n = self.take_count();
-                for _ in 0..n {
-                    self.word_motion(term, true, true, true);
-                }
-            }
-            (_, Some('b')) => {
-                let n = self.take_count();
-                for _ in 0..n {
-                    self.word_motion(term, false, false, false);
-                }
-            }
-            (_, Some('B')) => {
-                let n = self.take_count();
-                for _ in 0..n {
-                    self.word_motion(term, false, true, false);
-                }
-            }
-            (_, Some('{')) => {
-                let n = self.take_count();
-                for _ in 0..n {
-                    self.paragraph_motion(term, false);
-                }
-            }
-            (_, Some('}')) => {
-                let n = self.take_count();
-                for _ in 0..n {
-                    self.paragraph_motion(term, true);
-                }
-            }
-            (_, Some(op @ ('f' | 'F' | 't' | 'T'))) => {
-                self.pending = Some(op);
+            CopyCommand::Find(kind) => {
+                self.pending = Some(match kind {
+                    CharFindKind::Forward => 'f',
+                    CharFindKind::Backward => 'F',
+                    CharFindKind::TillForward => 't',
+                    CharFindKind::TillBackward => 'T',
+                });
                 return CopyModeAction::Continue;
             }
-            (_, Some(';')) => {
-                if let Some((kind, c)) = self.last_char_find {
-                    let n = self.take_count();
-                    for _ in 0..n {
-                        self.find_char_in_line(term, kind, c);
-                    }
+            CopyCommand::FindAgain { opposite } => {
+                let count = self.take_count();
+                if let Some((kind, target)) = self.last_char_find {
+                    let kind = if opposite { kind.reverse() } else { kind };
+                    self.find_char_in_line(term, kind, target, count, true);
                 }
-            }
-            (_, Some(',')) => {
-                if let Some((kind, c)) = self.last_char_find {
-                    let rev = match kind {
-                        CharFindKind::Forward => CharFindKind::Backward,
-                        CharFindKind::Backward => CharFindKind::Forward,
-                        CharFindKind::TillForward => CharFindKind::TillBackward,
-                        CharFindKind::TillBackward => CharFindKind::TillForward,
-                    };
-                    let n = self.take_count();
-                    for _ in 0..n {
-                        self.find_char_in_line(term, rev, c);
-                    }
-                }
-            }
-            (_, Some('/')) => {
-                self.search_prompt = Some((true, String::new()));
-                return CopyModeAction::Continue;
-            }
-            (_, Some('?')) => {
-                self.search_prompt = Some((false, String::new()));
-                return CopyModeAction::Continue;
-            }
-            (_, Some('n')) => {
-                if let Some((fwd, q)) = self.last_search.clone() {
-                    self.jump_search(term, fwd, &q);
-                }
-            }
-            (_, Some('N')) => {
-                if let Some((fwd, q)) = self.last_search.clone() {
-                    self.jump_search(term, !fwd, &q);
-                }
-            }
-            _ => {
-                let _ = shift;
-                return CopyModeAction::Continue;
             }
         }
-
         self.sync_selection(term);
         CopyModeAction::Continue
+    }
+
+    fn motion(&mut self, term: &mut GhosttyTerminal, to: CopyMotion, count: usize, rows: u16) {
+        use CopyMotion::*;
+        let n = count as isize;
+        let bottom = u32::from(rows - 1);
+        match to {
+            Left | Right => self.col = term.shift_viewport_column(self.row, self.col, if to == Right { n } else { -n }),
+            Up | Down => {
+                let here = self.abs_row(term);
+                let next = if to == Up { here.saturating_sub(count as u64) } else { here.saturating_add(count as u64) };
+                self.go_to_row(term, next);
+            }
+            LineStart => self.col = 0,
+            LineFirstNonBlank => self.col = term.viewport_row_cells(self.row).0.iter().position(|&ch| visible(ch)).unwrap_or(0) as u16,
+            LineEnd => self.col = self.line_end(term),
+            ScreenTop => self.row = 0,
+            ScreenMiddle => self.row = u32::from(rows / 2),
+            ScreenBottom => self.row = bottom,
+            HalfPageUp | HalfPageDown | PageUp | PageDown | ScrollUp | ScrollDown => {
+                let amount = match to {
+                    HalfPageUp | HalfPageDown => (rows / 2).max(1) as isize,
+                    PageUp | PageDown => rows as isize,
+                    _ => 1,
+                };
+                let direction = if matches!(to, HalfPageUp | PageUp | ScrollUp) { -1 } else { 1 };
+                let _ = term.scroll_delta(direction * amount * n);
+            }
+            HistoryTop => {
+                let _ = term.scroll_to_top();
+                self.row = 0;
+                self.col = 0;
+            }
+            HistoryBottom => {
+                let _ = term.scroll_to_bottom();
+                self.row = bottom;
+            }
+            ParagraphBackward | ParagraphForward | MatchingBracket | WordForward | WordBackward | WordEnd | BigWordForward | BigWordBackward | BigWordEnd => {
+                self.move_visible(term, to, count);
+            }
+        }
+        if matches!(to, Up | Down | ScreenTop | ScreenMiddle | ScreenBottom | HalfPageUp | HalfPageDown | PageUp | PageDown | ScrollUp | ScrollDown | HistoryBottom) {
+            self.col = term.shift_viewport_column(self.row, self.col, 0);
+        }
+    }
+
+    fn line_end(&self, term: &GhosttyTerminal) -> u16 {
+        term.viewport_row_cells(self.row).0.iter().rposition(|&c| visible(c)).unwrap_or(0) as u16
+    }
+
+    fn go_to_row(&mut self, term: &mut GhosttyTerminal, row: u64) {
+        let sb = term.scrollbar();
+        let row = row.min(sb.total.saturating_sub(1));
+        let top = sb.offset.min(row).max((row + 1).saturating_sub(sb.len));
+        if top != sb.offset {
+            let _ = term.scroll_to_row(top as usize);
+        }
+        self.row = row.saturating_sub(top) as u32;
     }
 
     fn toggle_visual(&mut self, term: &GhosttyTerminal, kind: VisualKind) {
@@ -426,123 +363,148 @@ impl CopyMode {
             let _ = term.clear_selection();
             return;
         };
-        let (cols, rows) = term.size();
+        let cols = term.size().0;
         let sb = term.scrollbar();
-        let start_row = ar.saturating_sub(sb.offset).min(rows.saturating_sub(1) as u64) as u32;
-        match kind {
-            VisualKind::Char => {
-                let _ = term.set_viewport_selection((ac, start_row), (self.col, self.row), false);
-            }
-            VisualKind::Line => {
-                let (r0, r1) = if start_row <= self.row { (start_row, self.row) } else { (self.row, start_row) };
-                let _ = term.set_viewport_selection((0, r0), (cols.saturating_sub(1), r1), false);
-            }
-            VisualKind::Block => {
-                let _ = term.set_viewport_selection((ac, start_row), (self.col, self.row), true);
-            }
-        }
-    }
-
-    fn word_motion(&mut self, term: &GhosttyTerminal, forward: bool, big_word: bool, end: bool) {
-        let line = term.viewport_row_text(self.row);
-        let chars: Vec<char> = line.chars().collect();
-        if chars.is_empty() {
-            return;
-        }
-        let class = |c: char| -> u8 {
-            if c.is_whitespace() {
-                0
-            } else if big_word || c.is_alphanumeric() || c == '_' {
-                1
-            } else {
-                2
-            }
+        let start = ar.min(sb.total.saturating_sub(1)) as u32;
+        let end = (sb.offset + u64::from(self.row)) as u32;
+        let selection = if kind == VisualKind::Line {
+            term.set_copy_selection((0, start.min(end)), (cols.saturating_sub(1), end.max(start)), false)
+        } else {
+            term.set_copy_selection((ac.min(cols.saturating_sub(1)), start), (self.col, end), kind == VisualKind::Block)
         };
-        let mut i = (self.col as usize).min(chars.len().saturating_sub(1));
-        if forward {
-            if end {
-                if i + 1 < chars.len() {
-                    i += 1;
-                    while i < chars.len() && class(chars[i]) == 0 {
-                        i += 1;
-                    }
-                    if i < chars.len() {
-                        let cls = class(chars[i]);
-                        while i + 1 < chars.len() && class(chars[i + 1]) == cls {
-                            i += 1;
-                        }
-                    }
-                }
-            } else {
-                let cls = class(chars[i]);
-                while i < chars.len() && class(chars[i]) == cls {
-                    i += 1;
-                }
-                while i < chars.len() && class(chars[i]) == 0 {
-                    i += 1;
-                }
-            }
-            self.col = i.min(chars.len().saturating_sub(1)) as u16;
-        } else if i > 0 {
-            i -= 1;
-            while i > 0 && class(chars[i]) == 0 {
-                i -= 1;
-            }
-            let cls = class(chars[i]);
-            while i > 0 && class(chars[i - 1]) == cls {
-                i -= 1;
-            }
-            self.col = i as u16;
+        if selection.is_err() {
+            let _ = term.clear_selection();
         }
     }
 
-    fn paragraph_motion(&mut self, term: &mut GhosttyTerminal, down: bool) {
-        let (_, rows) = term.size();
-        let mut r = self.row;
-        let step = |r: u32| if down { r.checked_add(1).filter(|&x| x < rows as u32) } else { r.checked_sub(1) };
-        while let Some(nr) = step(r) {
-            r = nr;
-            if term.viewport_row_text(r).trim().is_empty() {
-                break;
+    fn find_char_in_line(&mut self, term: &GhosttyTerminal, kind: CharFindKind, target: char, count: usize, repeat: bool) {
+        let cells = term.viewport_row_cells(self.row).0;
+        let forward = matches!(kind, CharFindKind::Forward | CharFindKind::TillForward);
+        let till = matches!(kind, CharFindKind::TillForward | CharFindKind::TillBackward);
+        let cur = usize::from(self.col);
+        let mut next = cur;
+        let mut left = count;
+        let mut previous = cur;
+        for step in 1..cells.len() {
+            let idx = if forward { cur + step } else { cur.wrapping_sub(step) };
+            let Some(&ch) = cells.get(idx) else { break };
+            if ch == '\0' {
+                continue;
             }
-        }
-        self.row = r;
-        self.col = 0;
-    }
-
-    fn find_char_in_line(&mut self, term: &GhosttyTerminal, kind: CharFindKind, target: char) {
-        let line = term.viewport_row_text(self.row);
-        let chars: Vec<char> = line.chars().collect();
-        let cur = self.col as usize;
-        match kind {
-            CharFindKind::Forward | CharFindKind::TillForward => {
-                if let Some(rel) = chars.iter().skip(cur + 1).position(|&c| c == target) {
-                    let idx = cur + 1 + rel;
-                    self.col = if kind == CharFindKind::TillForward { idx.saturating_sub(1) } else { idx } as u16;
+            if ch == target && !(till && repeat && previous == cur) {
+                next = if till { previous } else { idx };
+                left -= 1;
+                if left == 0 {
+                    break;
                 }
             }
-            CharFindKind::Backward | CharFindKind::TillBackward => {
-                if let Some(idx) = chars.iter().take(cur).rposition(|&c| c == target) {
-                    self.col = if kind == CharFindKind::TillBackward { (idx + 1).min(chars.len().saturating_sub(1)) } else { idx } as u16;
-                }
-            }
+            previous = idx;
         }
+        self.col = next as u16;
     }
+}
 
-    fn jump_search(&mut self, term: &GhosttyTerminal, forward: bool, query: &str) {
-        let needle = query.to_ascii_lowercase();
-        let (_, rows) = term.size();
-        let total = rows as usize;
-        for step in 0..total {
-            let r = if forward { (self.row as usize + step) % total } else { (self.row as usize + total - step) % total };
-            let line = term.viewport_row_text(r as u32);
-            let lower = line.to_ascii_lowercase();
-            let start = if step == 0 && forward { (self.col as usize + 1).min(lower.len()) } else { 0 };
-            if let Some(pos) = lower[start..].find(&needle) {
-                self.row = r as u32;
-                self.col = (start + pos) as u16;
-                return;
-            }
+fn visible(ch: char) -> bool {
+    ch != '\0' && !ch.is_whitespace()
+}
+
+impl CharFindKind {
+    fn reverse(self) -> Self {
+        match self {
+            Self::Forward => Self::Backward,
+            Self::Backward => Self::Forward,
+            Self::TillForward => Self::TillBackward,
+            Self::TillBackward => Self::TillForward,
         }
     }
 }
+
+fn key_command(key: &str, text: Option<&str>, mods: Modifiers) -> Option<CopyCommand> {
+    use CopyCommand::*;
+    use CopyMotion::*;
+    let motion = |to| Move { to, count: None, select: false };
+    if key == "escape" || (mods.control && key == "c") || (!mods.control && key == "q") {
+        return Some(Exit);
+    }
+    if mods.control {
+        return Some(match key {
+            "u" => motion(HalfPageUp),
+            "d" => motion(HalfPageDown),
+            "b" => motion(PageUp),
+            "f" => motion(PageDown),
+            "y" => motion(ScrollUp),
+            "e" => motion(ScrollDown),
+            "v" => Select(VisualKind::Block),
+            _ => return None,
+        });
+    }
+    let movement = match key {
+        "left" if mods.platform => Some(LineStart),
+        "right" if mods.platform => Some(LineEnd),
+        "up" if mods.platform => Some(HistoryTop),
+        "down" if mods.platform => Some(HistoryBottom),
+        "left" if mods.alt => Some(WordBackward),
+        "right" if mods.alt => Some(WordForward),
+        "left" => Some(Left),
+        "right" => Some(Right),
+        "up" => Some(Up),
+        "down" => Some(Down),
+        "home" => Some(LineStart),
+        "end" => Some(LineEnd),
+        "pageup" => Some(PageUp),
+        "pagedown" => Some(PageDown),
+        "enter" => return Some(Yank),
+        _ => None,
+    };
+    if let Some(to) = movement {
+        return Some(Move { to, count: None, select: mods.shift });
+    }
+    // A committed word beginning with “y” must never yank the selection.
+    let mut chars = text?.chars();
+    let ch = chars.next()?;
+    if chars.next().is_some() {
+        return None;
+    }
+    Some(match ch {
+        digit @ '0'..='9' => Count(digit as u8 - b'0'),
+        'h' => motion(Left),
+        'l' => motion(Right),
+        'k' => motion(Up),
+        'j' => motion(Down),
+        'w' => motion(WordForward),
+        'b' => motion(WordBackward),
+        'e' => motion(WordEnd),
+        'W' => motion(BigWordForward),
+        'B' => motion(BigWordBackward),
+        'E' => motion(BigWordEnd),
+        '^' => motion(LineFirstNonBlank),
+        '$' => motion(LineEnd),
+        'H' => motion(ScreenTop),
+        'M' => motion(ScreenMiddle),
+        'L' => motion(ScreenBottom),
+        'g' => motion(HistoryTop),
+        'G' => motion(HistoryBottom),
+        '{' => motion(ParagraphBackward),
+        '}' => motion(ParagraphForward),
+        '%' => motion(MatchingBracket),
+        'v' => Select(VisualKind::Char),
+        'V' => Select(VisualKind::Line),
+        'o' => SwapEnds,
+        'y' => Yank,
+        'D' => CopyToLineEnd,
+        '/' => Search { forward: true },
+        '?' => Search { forward: false },
+        'n' => SearchAgain { opposite: false },
+        'N' => SearchAgain { opposite: true },
+        'f' => Find(CharFindKind::Forward),
+        'F' => Find(CharFindKind::Backward),
+        't' => Find(CharFindKind::TillForward),
+        'T' => Find(CharFindKind::TillBackward),
+        ';' => FindAgain { opposite: false },
+        ',' => FindAgain { opposite: true },
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests;

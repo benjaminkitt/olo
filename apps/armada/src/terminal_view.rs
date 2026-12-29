@@ -47,7 +47,7 @@ use olo_kit::{
     ScrollWheelEvent, Styled as _, TextInput, View, WindowCx, agent, div, px, style, term_keys, theme,
 };
 use olo_rex_term::{
-    frame::Frame,
+    frame::{Frame, sync_start},
     mouse::{self, Wheel},
     predict::{self, Overlay, Predictor},
     settings::{PADDING, TermLook},
@@ -1879,47 +1879,6 @@ impl TerminalView {
 }
 
 const UPDATE_LIMIT: Duration = Duration::from_secs(1);
-
-/// Find a possible final DECSET 2026, including a parameter list split
-/// across reads. This is only a hint for where to split the write. The
-/// terminal interprets every byte, including incomplete UTF-8 and escapes.
-fn sync_start(bytes: &[u8]) -> Option<usize> {
-    let suffix = matches!(bytes.first(), Some(b'h' | b'0'..=b'9' | b';'));
-    if !bytes.contains(&b'h') || (!suffix && !bytes.contains(&b'?')) {
-        return None;
-    }
-    let mut start = None;
-    for (i, &byte) in bytes.iter().enumerate().rev() {
-        if !matches!(byte, b'h' | b'l') {
-            continue;
-        }
-        let from = bytes[..i].iter().rposition(|b| !b.is_ascii_digit() && *b != b';');
-        if let Some(j) = from {
-            // A printed "?2026h" in text or a title is ordinary data.
-            // Accept a partial CSI prefix only at the start of a read.
-            if bytes[j] != b'?' || !b"\x1b[".ends_with(&bytes[j.saturating_sub(2)..j]) {
-                continue;
-            }
-            if j < 2 && start.is_some() {
-                break;
-            }
-            let mut params = bytes[j + 1..i].split(|&b| b == b';');
-            if !params.any(|p| p.strip_suffix(b"2026").is_some_and(|zeros| zeros.iter().all(|&b| b == b'0'))) {
-                continue;
-            }
-        } else if start.is_some() {
-            // A bare suffix could finish a split command. Never let
-            // that guess displace a complete prefix later in the read.
-            break;
-        }
-        if byte == b'l' {
-            break;
-        }
-        // Repeating DECSET while held does not begin another frame.
-        start = Some(i);
-    }
-    start
-}
 
 /// The rows of the frame's screen in use: its cursor's (none out of view), and the lowest
 /// of it and the last with anything written on it (a character, or a colour behind it);

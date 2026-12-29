@@ -12,17 +12,12 @@
 //!
 //! - a grid: each account, a tick for each service (one that its
 //!   sign-in wasn't allowed can't be ticked: Sign In Again), Remove;
-//! - Add a Google Account…: an agent makes the account's own app,
-//!   "Olo (its address)", in Google Cloud and signs Olo in with it
-//!   (`olo_google::setup`, on an agent screen, with the account's login
-//!   from Passwords; it finishes with `olo-preferences
-//!   --google-setup-done`, [`setup_done`]); or Set Up by Hand…: the
-//!   steps, and the client's ID and secret, then Sign In with Google in
-//!   the person's browser;
-//! - DiskBackup's own app from before (it backed up to an account's
-//!   Drive with an app it made itself, which alone sees what it wrote
-//!   there): Bring It Into Olo… has the agent bring that same app up to
-//!   date, so nothing of the backups moves.
+//! - Add Account… offers manual setup and agent setup. Only the agent
+//!   needs a login from Olo Passwords. It finishes with
+//!   `olo-preferences --google-setup-done` ([`setup_done`]).
+//! - Bring It Into Olo… offers the same choice for DiskBackup's older
+//!   Google Drive accounts. Both paths keep the existing client so
+//!   DiskBackup can still see its backups.
 //!
 //! Ticking DiskBackup for an account backs up to its Drive (DiskBackup
 //! does it: `olo-diskbackup --set-up-drive-account`); unticking stops
@@ -42,6 +37,7 @@ use olo_kit::{
     Child, Cx, Element, IntoElement, ParentElement as _, SharedString, Styled as _, div, metrics as m, px,
     widgets::{Button, CheckBox, LinkButton, MenuField, StringView, TextControl, TextField},
 };
+use olo_protocol::PasswordManager;
 use olo_sync::Mutex;
 
 use crate::{
@@ -70,12 +66,22 @@ enum Logins {
     Failed(String),
 }
 
-/// Adding an account (or bringing DiskBackup's app in): with the agent,
-/// or by hand.
-#[derive(Clone, Debug, PartialEq)]
+/// Each request owns its results. A late reply after Cancel cannot fill
+/// the login menu for another account.
+#[derive(Clone)]
 enum Adding {
-    Agent(Task),
-    ByHand,
+    Choose(Task),
+    Agent(Task, Arc<Mutex<Logins>>),
+    ByHand(Task),
+}
+
+const AGENT_UNAVAILABLE: &str = "The setup agent needs Olo Passwords. With 1Password selected, set up the account by hand.";
+
+fn check_passwords(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("stopped".into());
+    }
+    if crate::prefs().settings.as_ref().is_some_and(|s| s.security.passwords.manager == PasswordManager::Olo) { Ok(()) } else { Err(olo_kit::words::tr(AGENT_UNAVAILABLE).to_owned()) }
 }
 
 /// What's under way, or how it went.
@@ -84,6 +90,7 @@ enum Doing {
     #[default]
     Nothing,
     Busy(String),
+    MissingClient(String),
     Said(String),
     /// The agent at work: what's said, and what it waits for: that
     /// account to be listed (bringing DiskBackup's app in), or any not
@@ -108,10 +115,9 @@ pub struct State {
     /// The account DiskBackup backs up to, if Google Drive.
     drive: Arc<Mutex<Option<String>>>,
     adding: Option<Adding>,
-    logins: Arc<Mutex<Logins>>,
     login: usize,
     doing: Arc<Mutex<Doing>>,
-    /// Stops a sign-in waiting for the browser.
+    /// Cancel any remaining steps after leaving setup or changing the manager.
     cancel: Arc<AtomicBool>,
     client_id: Child<TextField>,
     client_secret: Child<TextField>,
@@ -119,6 +125,12 @@ pub struct State {
     /// Followed: the list changes (an agent finished, Calendar's or Mail's
     /// box unticked one), and is read again.
     _watch: Option<olo_kit::watch::Watch>,
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
 }
 
 /// The Google part of the Integrations panel's state, in its view.
@@ -171,7 +183,6 @@ impl State {
             legacy: Arc::default(),
             drive: Arc::default(),
             adding: None,
-            logins: Arc::default(),
             login: 0,
             doing: Arc::default(),
             cancel: Arc::default(),
@@ -211,30 +222,37 @@ impl State {
         std::thread::spawn(move || read(&accounts, &legacy, &drive, &doing, &proxy, true));
     }
 
-    /// Start adding (the agent's task, or by hand). The agent needs a
-    /// login from Passwords: read on a worker (Passwords may ask to be
-    /// unlocked).
     fn start(&mut self, adding: Adding) {
-        *self.doing.lock().unwrap() = Doing::Nothing;
         self.cancel.store(true, Ordering::Relaxed);
-        if matches!(adding, Adding::Agent(_)) {
-            *self.logins.lock().unwrap() = Logins::Reading;
-            let (logins, proxy) = (self.logins.clone(), self.proxy.clone());
-            std::thread::spawn(move || {
-                *logins.lock().unwrap() = match setup::google_logins() {
-                    Ok(found) => Logins::Read(found),
-                    Err(e) => Logins::Failed(e),
-                };
-                proxy.send(Msg::Redraw);
-            });
-        }
+        *self.doing.lock().unwrap() = Doing::Nothing;
+        self.cancel = Arc::default();
         self.login = 0;
         self.adding = Some(adding);
     }
 
+    /// Only “Set Up with an Agent…” can ask Olo Passwords to open or unlock.
+    fn read_logins(&mut self, task: Task) {
+        let logins = Arc::new(Mutex::new(Logins::Reading));
+        self.start(Adding::Agent(task, logins.clone()));
+        if cfg!(test) {
+            *logins.lock().unwrap() = Logins::Read(Vec::new());
+            return;
+        }
+        let (cancel, proxy) = (self.cancel.clone(), self.proxy.clone());
+        std::thread::spawn(move || {
+            let reply = setup::google_logins(|| check_passwords(&cancel));
+            *logins.lock().unwrap() = match reply {
+                Ok(found) => Logins::Read(found),
+                Err(e) => Logins::Failed(e),
+            };
+            proxy.send(Msg::Redraw);
+        });
+    }
+
     /// The agent started on its task, with the login chosen, on a worker.
-    fn start_agent(&mut self, task: Task, claude: olo_protocol::ClaudeCode) {
-        let Logins::Read(found) = self.logins.lock().unwrap().clone() else { return };
+    fn start_agent(&mut self, claude: olo_protocol::ClaudeCode) {
+        let Some(Adding::Agent(task, logins)) = self.adding.clone() else { return };
+        let Logins::Read(found) = logins.lock().unwrap().clone() else { return };
         let Some(login) = found.get(self.login).cloned() else { return };
         *self.doing.lock().unwrap() = Doing::Busy(olo_kit::words::tr("Starting the agent…").into());
         let account = match &task {
@@ -242,51 +260,54 @@ impl State {
             Task::Make => None,
         };
         let known: Vec<String> = self.accounts.lock().unwrap().iter().flatten().map(|(a, _)| a.address.clone()).collect();
-        let (doing, proxy) = (self.doing.clone(), self.proxy.clone());
+        let (doing, proxy, cancel) = (self.doing.clone(), self.proxy.clone(), self.cancel.clone());
         std::thread::spawn(move || {
-            *doing.lock().unwrap() = match setup::start(&login, &task, &claude) {
+            let result = match setup::start(&login, &task, &claude, || check_passwords(&cancel)) {
                 Ok(screen) => Doing::Agent {
-                    said: olo_kit::tr!(
-                        "The agent is at work in a Terminal window, on its agent screen “{}” (Agent Screens shows it): it makes the account’s app in Google Cloud and signs Olo in with it. The account shows here when it’s done; you can talk to the agent in Terminal meanwhile.",
-                        screen
-                    ),
+                    said: olo_kit::tr!("Claude Code is working on the “{}” agent screen. You can follow along in Terminal. The account will appear here when setup finishes.", screen),
                     account,
                     known,
                 },
                 Err(e) => Doing::Failed(sentence(&olo_kit::tr!("the agent didn’t start: {}", e))),
             };
+            let mut state = doing.lock().unwrap();
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
+            *state = result;
+            drop(state);
             proxy.send(Msg::Redraw);
         });
     }
 
-    /// Sign in with `client` in the person's browser (by hand; again, for
-    /// an account whose sign-in ended or wasn't allowed everything). With
-    /// no client kept for it (its sign-in gone from the keyring), the
-    /// by-hand form, saying where its client is.
-    fn sign_in(&mut self, client: Option<olo_google::Client>, address: Option<String>) {
-        let Some(client) = client else {
-            self.start(Adding::ByHand);
-            let whose = address.map_or_else(|| olo_kit::words::tr("the account’s").to_owned(), |a| format!("{a}’s"));
-            *self.doing.lock().unwrap() = Doing::Failed(olo_kit::tr!(
-                "Olo doesn’t have {} app on this computer: give its client’s ID and secret (Google Cloud ▸ its Olo project ▸ Clients), or Cancel and Add a Google Account… to have the agent do it.",
-                whose
-            ));
-            return;
-        };
+    /// Get any saved client on the worker before opening the browser.
+    fn sign_in(&mut self, address: Option<String>, client: impl FnOnce() -> Result<olo_google::Client, Doing> + Send + 'static) {
         *self.doing.lock().unwrap() = Doing::Busy(olo_kit::words::tr("Waiting for you to sign in to Google in the browser…").into());
-        self.cancel.store(false, Ordering::Relaxed);
+        self.cancel = Arc::default();
         let (doing, proxy, cancel, accounts_, legacy, drive) = (self.doing.clone(), self.proxy.clone(), self.cancel.clone(), self.accounts.clone(), self.legacy.clone(), self.drive.clone());
         std::thread::spawn(move || {
-            let signed = accounts::sign_in(&client, address.as_deref(), &cancel, accounts::open_consent);
-            let now = match signed {
-                Err(why) if why == "stopped" => Doing::Nothing,
-                Err(why) => Doing::Failed(sentence(&why)),
-                Ok(signed) => match connect(&client, &signed) {
-                    Ok(said) => Doing::Said(said),
-                    Err(why) => Doing::Failed(sentence(&why)),
-                },
-            };
-            *doing.lock().unwrap() = now;
+            let now = client().and_then(|client| {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(Doing::Nothing);
+                }
+                let signed = accounts::sign_in(&client, address.as_deref(), &cancel, accounts::open_consent).map_err(|e| Doing::Failed(sentence(&e)))?;
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(Doing::Nothing);
+                }
+                if let Some(address) = address
+                    && !signed.email.eq_ignore_ascii_case(&address)
+                {
+                    return Err(Doing::Failed(olo_kit::tr!("Sign in as {} to use this Google Cloud project.", address)));
+                }
+                connect(&client, &signed).map_err(|e| Doing::Failed(sentence(&e)))
+            });
+            {
+                let mut state = doing.lock().unwrap();
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                *state = now.map_or_else(|error| error, Doing::Said);
+            }
             read(&accounts_, &legacy, &drive, &doing, &proxy, true);
         });
     }
@@ -361,6 +382,11 @@ impl State {
 
     fn stop_adding(&mut self, cx: &mut Cx<PanelView>) {
         self.cancel.store(true, Ordering::Relaxed);
+        let mut doing = self.doing.lock().unwrap();
+        if matches!(*doing, Doing::Busy(_)) {
+            *doing = Doing::Nothing;
+        }
+        drop(doing);
         self.adding = None;
         self.client_secret.update(cx, |f, cx| f.clear_secret(cx));
         self.client_id.update(cx, |f, cx| f.set_text("", cx));
@@ -458,9 +484,12 @@ fn act(ui: &Ui, f: impl Fn(&mut State, &mut Cx<PanelView>) + 'static) -> impl Fn
 pub fn ui(ui: &mut Ui, st: &mut State) {
     {
         let mut d = st.doing.lock().unwrap();
-        if *d == Doing::Arrived {
+        if let Doing::MissingClient(address) = &*d {
+            st.adding = Some(Adding::ByHand(Task::Make));
+            *d = Doing::Failed(olo_kit::tr!("Enter the client ID and secret from the Google Cloud project for {}.", address));
+        } else if *d == Doing::Arrived {
             *d = Doing::Nothing;
-            if matches!(st.adding, Some(Adding::Agent(_))) {
+            if matches!(st.adding, Some(Adding::Agent(..))) {
                 st.adding = None;
             }
         }
@@ -468,12 +497,21 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     let listed = st.accounts.lock().unwrap().clone();
     let doing = st.doing.lock().unwrap().clone();
     let busy = matches!(doing, Doing::Busy(_));
+    let started = matches!(doing, Doing::Agent { .. });
+    let agent_available = ui.s.security.passwords.manager == PasswordManager::Olo;
+    if !agent_available
+        && !busy
+        && !started
+        && let Some(Adding::Agent(task, _)) = &st.adding
+    {
+        st.start(Adding::Choose(task.clone()));
+    }
     let mut items = Vec::new();
     let list = listed.as_deref().unwrap_or_default();
     let checking = list.iter().any(|(_, s)| *s == Stands::Checking);
     let mut controls = Vec::new();
     if st.adding.is_none() {
-        items.push(StringView::new("An agent sets up one Google Cloud project per account.").dim(true).wrap(true).into_element());
+        items.push(StringView::new("Olo uses a separate Google Cloud project for each account.").dim(true).wrap(true).into_element());
         let mut rows: Vec<_> = list
             .iter()
             .map(|(account, stands)| {
@@ -525,8 +563,8 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                         .id(format!("google-again-{address}"))
                         .enabled(!busy)
                         .on_click(act(ui, move |st, _| {
-                            let client = accounts::secret(&address).map(|s| s.client);
-                            st.sign_in(client, Some(address.clone()));
+                            let address = address.clone();
+                            st.sign_in(Some(address.clone()), move || accounts::secret(&address).map(|s| s.client).ok_or(Doing::MissingClient(address)));
                         }))
                         .into_element(),
                 );
@@ -536,7 +574,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                 Button::new("Bring It Into Olo…")
                     .id("google-bring-in")
                     .enabled(!busy)
-                    .on_click(act(ui, move |st, _| st.start(Adding::Agent(Task::Extend { address: a.clone(), client_id: c.clone() }))))
+                    .on_click(act(ui, move |st, _| st.start(Adding::Choose(Task::Extend { address: a.clone(), client_id: c.clone() }))))
                     .into_element(),
             );
         }
@@ -554,13 +592,39 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
         );
     }
     match st.adding.clone() {
-        Some(Adding::Agent(task)) => {
-            let logins = st.logins.lock().unwrap().clone();
+        Some(Adding::Choose(task)) => {
+            if let Task::Extend { address, .. } = &task {
+                items.push(
+                    StringView::new(olo_kit::tr!("Use DiskBackup’s Google Cloud project for {}. Keep the same client so DiskBackup can still see its backups.", address)).wrap(true).into_element(),
+                );
+            }
+            let explanation = if agent_available {
+                "Claude Code sets up Google Cloud on its own screen. Olo Passwords fills in the login you choose without showing the agent your password."
+            } else {
+                AGENT_UNAVAILABLE
+            };
+            items.push(StringView::new(explanation).wrap(true).into_element());
+            let manual = task.clone();
+            items.push(
+                buttons(vec![
+                    Button::new("Set Up by Hand…").id("google-by-hand").default(!agent_available).on_click(act(ui, move |st, _| st.start(Adding::ByHand(manual.clone())))).into_element(),
+                    Button::new("Set Up with an Agent…").id("google-agent").enabled(agent_available).on_click(act(ui, move |st, _| st.read_logins(task.clone()))).into_element(),
+                    Button::new("Cancel").on_click(act(ui, |st, cx| st.stop_adding(cx))).into_element(),
+                ])
+                .into_element(),
+            );
+        }
+        Some(Adding::Agent(_, _)) if started => {
+            say(&mut items, &doing);
+            items.push(buttons(vec![Button::new("Done").on_click(act(ui, |st, cx| st.stop_adding(cx))).into_element()]).into_element());
+        }
+        Some(Adding::Agent(task, logins)) => {
+            let logins = logins.lock().unwrap().clone();
             match &logins {
-                Logins::Reading => items.push(StringView::new("Reading your logins in Passwords…").wrap(true).into_element()),
-                Logins::Failed(e) => items.push(StringView::new(sentence(&olo_kit::tr!("Passwords couldn’t give its logins: {}", e))).wrap(true).into_element()),
+                Logins::Reading => items.push(StringView::new("Reading logins from Olo Passwords…").wrap(true).into_element()),
+                Logins::Failed(e) => items.push(StringView::new(sentence(&olo_kit::tr!("Olo Passwords couldn’t list your logins. {}", e))).wrap(true).into_element()),
                 Logins::Read(found) if found.is_empty() => {
-                    items.push(StringView::new("Passwords has no login for a Google account: add the account’s login there first, or set the app up by hand.").wrap(true).into_element())
+                    items.push(StringView::new("Olo Passwords has no logins. Add a Google login there or set up the account by hand.").wrap(true).into_element())
                 }
                 Logins::Read(found) => {
                     let names: Vec<SharedString> = found.iter().map(|l| SharedString::from(setup::label(l))).collect();
@@ -573,65 +637,85 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                     items.push(div().flex().child(MenuField::new("google-login", names, st.login.min(found.len() - 1)).label("Google account’s login:").enabled(!busy).on_change(pick)).into_element());
                 }
             }
-            let what = match &task {
-                Task::Make => {
-                    "An agent (Claude Code, in a Terminal window: Preferences ▸ AI) signs in to Google Cloud as that account on an agent screen of its own, with the login shared from Passwords (it never sees the password), makes the account’s app there, and signs Olo in with it. You follow along, and can talk to it there."
-                }
-                Task::Extend { .. } => {
-                    "An agent (Claude Code, in a Terminal window) signs in to Google Cloud as that account on an agent screen of its own, with the login shared from Passwords (it never sees the password), brings DiskBackup’s app up to date, and signs Olo in with it. DiskBackup goes on backing up throughout."
-                }
-            };
-            items.push(StringView::new(what).dim(true).wrap(true).into_element());
             say(&mut items, &doing);
-            let started = matches!(doing, Doing::Agent { .. });
-            let ready = matches!(&logins, Logins::Read(l) if !l.is_empty()) && !busy && !started;
+            let ready = matches!(&logins, Logins::Read(l) if !l.is_empty()) && agent_available && !busy;
             let claude = ui.s.ai.claude_code.clone();
-            let mut row = vec![
-                Button::new("Start the Agent").default(true).enabled(ready).on_click(act(ui, move |st, _| st.start_agent(task.clone(), claude.clone()))).into_element(),
-                Button::new(if started { "Done" } else { "Cancel" }).on_click(act(ui, |st, cx| st.stop_adding(cx))).into_element(),
-            ];
-            if !started {
-                row.push(Button::new("Set Up by Hand…").id("google-by-hand").enabled(!busy).on_click(act(ui, |st, _| st.start(Adding::ByHand))).into_element());
-            }
-            items.push(buttons(row).into_element());
-        }
-        Some(Adding::ByHand) => {
-            items.push(StringView::new("In Google Cloud, signed in as the account, make its app, “Olo (its address)”:").dim(true).wrap(true).into_element());
-            // (A step a line, indented under what they're for.)
-            let steps = setup::steps("Olo (its address)").iter().enumerate().map(|(i, (title, _, _))| StringView::new(format!("{}. {title}", i + 1)).dim(true).into_element()).collect::<Vec<_>>();
-            items.push(div().pl(px(m::SPACING)).flex().flex_col().children(steps).into_element());
             items.push(
-                StringView::new(
-                    "Then its client’s ID and secret here, and sign in: Google asks in your browser whether Olo may read your mail, use your calendars and keep DiskBackup’s files in your Drive.",
-                )
-                .dim(true)
-                .wrap(true)
+                buttons(vec![
+                    Button::new("Start the Agent").default(true).enabled(ready).on_click(act(ui, move |st, _| st.start_agent(claude.clone()))).into_element(),
+                    Button::new("Set Up by Hand…").id("google-by-hand").enabled(!busy).on_click(act(ui, move |st, _| st.start(Adding::ByHand(task.clone())))).into_element(),
+                    Button::new("Cancel").on_click(act(ui, |st, cx| st.stop_adding(cx))).into_element(),
+                ])
                 .into_element(),
             );
+        }
+        Some(Adding::ByHand(task)) => {
+            let console = match &task {
+                Task::Extend { address, client_id } => {
+                    items.push(
+                        StringView::new(olo_kit::tr!("Use DiskBackup’s Google Cloud project for {}. Keep the same client so DiskBackup can still see its backups.", address)).wrap(true).into_element(),
+                    );
+                    items.push(StringView::new(format!("{} {client_id}", olo_kit::words::tr("Client ID:"))).wrap(true).into_element());
+                    items.push(StringView::new("Enable the Gmail and CalDAV APIs. In Data Access, keep the Drive scope and add these two scopes.").wrap(true).into_element());
+                    for service in [Service::Mail, Service::Calendar] {
+                        items.push(StringView::new(service.scope()).into_element());
+                    }
+                    setup::CLIENTS
+                }
+                Task::Make => {
+                    items.push(StringView::new("In Google Cloud, signed in as the account, make its app, “Olo (its address)”:").dim(true).wrap(true).into_element());
+                    let steps = setup::steps("Olo (its address)")
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, (title, _, _))| StringView::new(format!("{}. {}", i + 1, olo_kit::words::tr(title))).dim(true).wrap(true).into_element());
+                    items.push(div().pl(px(m::SPACING)).flex().flex_col().children(steps).into_element());
+                    items.push(
+                        StringView::new(
+                            "Then its client’s ID and secret here, and sign in: Google asks in your browser whether Olo may read your mail, use your calendars and keep DiskBackup’s files in your Drive.",
+                        )
+                        .dim(true)
+                        .wrap(true)
+                        .into_element(),
+                    );
+                    setup::NEW_PROJECT
+                }
+            };
             items.push(
                 div()
                     .flex()
-                    .child(LinkButton::new("Google Cloud Console…").id("google-console").on_click(|_, _| {
-                        let _ = olo_xdg::open::open(&olo_xdg::open::Target::Url(setup::NEW_PROJECT.into()));
+                    .child(LinkButton::new("Google Cloud Console…").id("google-console").on_click(move |_, _| {
+                        let _ = olo_xdg::open::open(&olo_xdg::open::Target::Url(console.into()));
                     }))
                     .into_element(),
             );
-            let divider = crate::form::divider_for(&["Client ID:", "Client secret:"]);
-            items.push(TextControl::new(ui.cx, &st.client_id).label("Client ID:").divider(divider).into_element());
-            items.push(TextControl::new(ui.cx, &st.client_secret).label("Client secret:").divider(divider).into_element());
+            let ready = if matches!(task, Task::Make) {
+                let divider = crate::form::divider_for(&["Client ID:", "Client secret:"]);
+                items.push(TextControl::new(ui.cx, &st.client_id).label("Client ID:").divider(divider).into_element());
+                items.push(TextControl::new(ui.cx, &st.client_secret).label("Client secret:").divider(divider).into_element());
+                st.typed_client(ui.cx).check().is_ok()
+            } else {
+                true
+            };
             say(&mut items, &doing);
-            let ready = st.typed_client(ui.cx).check().is_ok() && !busy;
             items.push(
                 buttons(vec![
                     Button::new("Sign In with Google")
                         .default(true)
-                        .enabled(ready)
-                        .on_click(act(ui, |st, cx| {
-                            let client = st.typed_client(cx);
-                            st.sign_in(Some(client), None);
+                        .enabled(ready && !busy)
+                        .on_click(act(ui, move |st, cx| match task.clone() {
+                            Task::Make => {
+                                let client = st.typed_client(cx);
+                                st.sign_in(None, move || Ok(client));
+                            }
+                            Task::Extend { address, client_id } => {
+                                st.sign_in(Some(address.clone()), move || {
+                                    legacy_client()
+                                        .filter(|client| client.id == client_id && diskbackup_account().as_ref() == Some(&address))
+                                        .ok_or_else(|| Doing::Failed(olo_kit::words::tr("Olo couldn’t load DiskBackup’s Google Drive client. Cancel and check the account again.").to_owned()))
+                                });
+                            }
                         }))
                         .into_element(),
-                    // (Cancel also lets go of a sign-in waiting for the browser.)
                     Button::new("Cancel").on_click(act(ui, |st, cx| st.stop_adding(cx))).into_element(),
                 ])
                 .into_element(),
@@ -640,7 +724,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
         None => {
             say(&mut items, &doing);
             let check = Button::new("Check Again").id("google-check").enabled(!checking && !busy && !list.is_empty()).on_click(act(ui, |st, _| st.check()));
-            controls.insert(0, Button::new("Add Account…").id("google-add").enabled(!busy).on_click(act(ui, |st, _| st.start(Adding::Agent(Task::Make)))).into_element());
+            controls.insert(0, Button::new("Add Account…").id("google-add").enabled(!busy).on_click(act(ui, |st, _| st.start(Adding::Choose(Task::Make)))).into_element());
             items.push(actions(controls, check));
         }
     }
@@ -650,7 +734,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
 /// What's under way, or how it went, under the rest.
 fn say(items: &mut Vec<Element>, doing: &Doing) {
     match doing {
-        Doing::Nothing | Doing::Arrived => {}
+        Doing::Nothing | Doing::Arrived | Doing::MissingClient(_) => {}
         Doing::Busy(what) | Doing::Said(what) | Doing::Agent { said: what, .. } => items.push(StringView::new(what.clone()).wrap(true).into_element()),
         Doing::Failed(why) => items.push(StringView::new(why.clone()).wrap(true).color(olo_kit::style::c(olo_kit::theme::palette().failure)).into_element()),
     }
@@ -764,4 +848,56 @@ fn setup_done_with(args: &[String]) -> Result<(), String> {
     println!("DiskBackup: {drive_said}.");
     println!("Connected {address}: Preferences ▸ Integrations ▸ Google lists it.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{lint::click, panel::Panel};
+    use olo_kit::{WindowOptions, commands::UiNode, lint, open_window, words::tr};
+
+    #[test]
+    fn google_setup_waits_for_the_agent_choice_and_follows_the_password_manager() {
+        let _lint = lint::Lint::new();
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let panel = Panel::Integrations;
+        let (w, h) = PanelView::design(panel);
+        let window = open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, Default::default(), cx));
+        let button = |nodes: &[UiNode], label: &'static str| nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(tr(label))).map(|n| n.enabled);
+        // A click queues input. Each setup page can also change the window's size.
+        let press = |label| {
+            click(&window, "Button", label);
+            lint::settle(&window);
+            lint::nodes(&window)
+        };
+        lint::settle(&window);
+        let choose = press("Add Account…");
+        assert_eq!(button(&choose, "Set Up with an Agent…"), Some(true), "{choose:?}");
+        assert_eq!(button(&choose, "Start the Agent"), None);
+        assert_eq!(button(&press("Set Up by Hand…"), "Sign In with Google"), Some(false));
+        press("Cancel");
+        press("Add Account…");
+        let no_logins = press("Set Up with an Agent…");
+        assert_eq!(button(&no_logins, "Start the Agent"), Some(false));
+
+        crate::prefs().edit(|s| s.security.passwords.manager = PasswordManager::OnePassword);
+        window.messenger().send(crate::PanelMsg::Redraw);
+        lint::settle(&window);
+        assert_eq!(button(&lint::nodes(&window), "Set Up with an Agent…"), Some(false));
+        press("Cancel");
+        for action in ["Add Account…", "Bring It Into Olo…"] {
+            if action == "Bring It Into Olo…" {
+                click(&window, "Row", "ada.lovelace@analytical-engines.example.net");
+                lint::settle(&window);
+            }
+            let choose = press(action);
+            assert_eq!(button(&choose, "Set Up with an Agent…"), Some(false));
+            assert_eq!(button(&choose, "Start the Agent"), None);
+            let manual = press("Set Up by Hand…");
+            // DiskBackup already has its client. Only a new account needs the fields.
+            assert_eq!(button(&manual, "Sign In with Google"), Some(action == "Bring It Into Olo…"));
+            press("Cancel");
+        }
+        window.close();
+    }
 }

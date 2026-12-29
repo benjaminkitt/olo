@@ -209,8 +209,8 @@ pub(crate) enum WindowEvent {
     /// right Ctrl (app_server's ⌘) was held as it was made, which by the
     /// time the looper takes it may no longer be so
     /// (`right_control_held`).
-    /// The last field identifies the physical key on a Wayland keyboard.
-    Input(PlatformInput, u64, bool, Option<u32>),
+    /// A Wayland key also carries its position and Alt composition choice.
+    Input(PlatformInput, u64, bool, Option<crate::platform::PhysicalKey>),
     Ime(ImeInput),
     /// An offscreen window drew a frame, read back, or couldn't
     /// (`crate::WindowKind::Offscreen`).
@@ -791,7 +791,7 @@ impl Stage {
         matters
     }
 
-    fn input(&self, input: PlatformInput, keycode: Option<u32>) {
+    fn input(&self, input: PlatformInput, keycode: Option<crate::platform::PhysicalKey>) {
         let id = self.id;
         // (This thread heard the keys: as they are now is as they were
         // when this was made.)
@@ -846,7 +846,7 @@ impl Stage {
         }
     }
 
-    fn send_input(&self, input: PlatformInput, command: bool, keycode: Option<u32>) {
+    fn send_input(&self, input: PlatformInput, command: bool, keycode: Option<crate::platform::PhysicalKey>) {
         use crate::FileDropEvent;
         self.break_motion();
         let number = self.input_sent();
@@ -854,9 +854,7 @@ impl Stage {
         // An action belongs to what was there when it arrived.
         let action = matches!(
             input,
-            PlatformInput::MouseDown(_)
-                | PlatformInput::MouseUp(_)
-                | PlatformInput::FileDrop(FileDropEvent::Submit { .. } | FileDropEvent::Contents { .. } | FileDropEvent::Dropped(_))
+            PlatformInput::MouseDown(_) | PlatformInput::MouseUp(_) | PlatformInput::FileDrop(FileDropEvent::Submit { .. } | FileDropEvent::Contents { .. } | FileDropEvent::Dropped(_))
         );
         if action {
             self.pace.last_action.store(number, Ordering::Release);

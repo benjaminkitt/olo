@@ -142,6 +142,38 @@ fn moving_the_pressed_row_erases_an_already_drawn_band_before_release() {
 }
 
 #[test]
+fn an_empty_list_exposes_its_message_until_rows_arrive() {
+    struct Results {
+        list: ListModel,
+        rows: usize,
+    }
+    impl View for Results {
+        type Message = ();
+
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            let rows = ColumnListView::new(cx, "matches", &self.list, [Column::new("Name", 160.0)], self.rows, |_: &Self, cell, g| cell.text(g, "Map.txt")).empty_text("No matching files or folders.");
+            div().size_full().child(rows)
+        }
+    }
+
+    let _lint = Lint::new();
+    let window = crate::open_window(crate::WindowOptions::new("Files", 320.0, 160.0), |_| Results { list: ListModel::new(false), rows: 0 });
+    let nodes = || drawn(&window, |cx| crate::agent::tree(cx).nodes);
+    let initial = nodes();
+    let label = initial.iter().find(|n| n.role == "Label" && n.name.as_deref() == Some(crate::words::tr("No matching files or folders."))).unwrap();
+    assert!(label.width > 0.0 && label.height > 0.0 && !label.clickable);
+    assert!(!initial.iter().any(|n| n.role == "Row"));
+    window.update(|view, cx| {
+        view.rows = 1;
+        cx.invalidate();
+    });
+    let loaded = nodes();
+    assert!(loaded.iter().any(|n| n.role == "Row" && n.name.as_deref() == Some("Map.txt")));
+    assert!(!loaded.iter().any(|n| n.name == label.name));
+    window.close();
+}
+
+#[test]
 fn a_column_divider_keeps_dragging_when_the_rows_change() {
     let _lint = Lint::new();
     let window = live_rows();

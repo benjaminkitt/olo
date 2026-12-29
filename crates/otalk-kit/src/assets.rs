@@ -21,6 +21,35 @@ pub(crate) type Files = BTreeMap<String, Vec<u8>>;
 const IMAGE_BYTES: u64 = 16 << 20;
 const CACHE_BYTES: u64 = 32 << 20;
 
+pub(crate) enum Source {
+    Files(Arc<Files>),
+    Checked(HashMap<String, Option<Arc<RenderImage>>>),
+}
+
+impl Source {
+    pub(crate) fn checked(files: &Files, cancel: &AtomicBool) -> anyhow::Result<Self> {
+        use anyhow::ensure;
+        ensure!(files.len() <= MAX_FILES, "Use at most {MAX_FILES} preview pictures.");
+        let mut bytes = 0;
+        for (name, data) in files {
+            ensure!(name.len() <= 240 && valid_name(name), "Give each picture a PNG name under assets/, such as assets/progress.png.");
+            ensure!(data.len() <= MAX_FILE, "The picture {name} exceeds 8 MiB.");
+            bytes += data.len();
+            ensure!(bytes <= otalk_package::MAX_BYTES, "Supply at most 32 MiB of PNG files.");
+        }
+        let mut remaining = CACHE_BYTES;
+        let mut images = HashMap::new();
+        for (name, data) in files {
+            ensure!(!cancel.load(Ordering::Acquire), "Loading preview pictures was cancelled.");
+            let image = decode(data, &mut remaining)
+                .ok_or_else(|| anyhow::anyhow!("Could not load {name}. Use valid PNGs up to 4096 pixels per side, 16 MiB decoded per picture and 32 MiB decoded in total."))?;
+            images.insert(name.clone(), Some(image));
+        }
+        ensure!(!cancel.load(Ordering::Acquire), "Loading preview pictures was cancelled.");
+        Ok(Self::Checked(images))
+    }
+}
+
 struct Revision {
     registry: Registry,
     app: String,
@@ -54,7 +83,10 @@ impl Assets {
             let (registry, app) = options.installation.clone().or_else(|| options.authoring.as_ref().map(|(path, app)| (Registry::new(path), app.clone())))?;
             (Some(Revision { registry, app, revision: revision.into(), program: program.clone() }), Arc::default())
         } else {
-            (None, options.assets.clone()?)
+            match options.assets.as_ref()? {
+                Source::Files(files) => (None, files.clone()),
+                Source::Checked(images) => return Some(Self { pending: None, files: Arc::default(), images: images.clone(), remaining: 0, cancel }),
+            }
         };
         Some(Self { pending, files, images: HashMap::new(), remaining: CACHE_BYTES, cancel })
     }
@@ -188,6 +220,30 @@ mod tests {
         assert_eq!(cache.images.len(), 2);
         cache.cancel.store(true, Ordering::Relaxed);
         assert!(cache.get(IMAGE).is_none());
+    }
+
+    #[test]
+    fn a_checked_preview_shares_pixels_and_rejects_the_entire_bad_set() {
+        let program = gallery();
+        let cancel = AtomicBool::new(false);
+        let mut files = Files::from([(IMAGE.to_owned(), png(2, 3))]);
+        let mut sample = desktop(program.clone()).preview_assets(&files, &cancel).unwrap();
+        sample.isolate_preview();
+        let open = || Assets::new(&sample.options, None, &program, Arc::default()).unwrap();
+        let mut first = open();
+        let mut second = open();
+        assert!(first.files.is_empty() && second.files.is_empty());
+        let picture = first.get(IMAGE).unwrap();
+        assert_eq!(&picture.as_bytes(0).unwrap()[..4], &[48, 24, 12, 192]);
+        assert!(Arc::ptr_eq(&picture, &second.get(IMAGE).unwrap()));
+        assert!(second.get("capture").is_none());
+        for (name, data) in [("assets/../private.png", png(2, 3)), ("assets/photo.jpg", png(2, 3)), ("assets/too-wide.png", png(4097, 1)), ("assets/broken.png", png(2, 3)[..24].to_vec())] {
+            files.insert(name.into(), data);
+            assert!(desktop(program.clone()).preview_assets(&files, &cancel).is_err(), "{name}");
+            files.remove(name);
+        }
+        cancel.store(true, Ordering::Release);
+        assert!(desktop(program.clone()).preview_assets(&files, &cancel).is_err());
     }
 
     #[test]

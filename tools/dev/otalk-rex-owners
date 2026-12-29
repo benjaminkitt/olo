@@ -1,0 +1,400 @@
+"""Keep command palettes, edited bindings and key modes with their original owners."""
+
+import json
+import os
+from pathlib import Path
+
+
+PALETTE = "Olo Rex Client Command Palette"
+EDITOR = "Olo Rex Client Commands and Shortcuts"
+TOGGLE = "client.palette.toggle"
+SHORTCUTS = "client.shortcuts.edit"
+ENTER = "client.mode.enter"
+EXIT = "client.mode.exit"
+CLEAR = "client.mode.exit_all"
+
+
+def exercise_owners(session, title, target, sample, intent, invoke, *, check, wait_for, save_report, view, rpc):
+    root = Path("/work")
+    desk = root / "desk"
+    endpoint = "unix:///work/rex.sock"
+    env = session.desktop()
+    check(session.args.client and session.args.client_case == ["key-owners"] and Path.cwd() == root
+          and session.scratch == desk and session.profile.resolve(strict=True) == session.profile == desk / "profile"
+          and sample.resolve(strict=True) == sample == root / "home/Term Project"
+          and env.get("OLO_TEST_DESKTOP") == session.name and env.get("OLO_TEST_DESKTOP_ID")
+          and Path(env["XDG_RUNTIME_DIR"]).resolve(strict=True) == desk / "run"
+          and session.env["REX_SERVER_SOCKET"] == os.environ.get("REX_SERVER_SOCKET") == endpoint
+          and env["OLO_REX_MANAGE_SOCK"] == session.env["OLO_REX_MANAGE_SOCK"]
+          and (root / "rex.sock").is_socket() and os.getuid() != 0
+          and session.program == session.client_binary == Path("/target/debug/otalk"),
+          "Use the dedicated Studio desktop, private server and test client.")
+    check(invoke("commands")["revision"] >= 31, "Use a server with client shortcuts.")
+    first = session.front(title)
+    pid = first["pid"]
+    check(Path(f"/proc/{pid}/exe").samefile(session.program), "The first workspace belongs to another app.")
+    starting = session.ipc("get_settings")["settings"]["rex"]
+    report = {}
+
+    def record(stage, **fields):
+        report[stage] = fields
+        save_report("key-owners", report)
+        print("Checked", stage, flush=True)
+
+    def action(identifier, send=intent, **args):
+        command = dict(id=identifier, args=args) if args else identifier
+        reply = send("RunRexActionIntent", action=command)
+        check(reply["result"] == "actions" and len(reply["results"]) == 1, f"Unexpected reply to {identifier}.")
+        return reply["results"][0]
+
+    def selected(send=intent):
+        sessions = send("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+        if sessions:
+            [item] = sessions
+            check(item["host"] == "local" and not item["remote"], "A workspace switched hosts.")
+            return item["id"]
+
+    def tabs(sid):
+        live = view(sid)
+        return live["active_window_id"], [(w["window_id"], w["focused_block_id"]) for w in live["windows"]]
+
+    initial = tabs(target)
+    check(selected() == target and len(initial[1]) == 2, "Start on Studio with two tabs.")
+
+    def new_window(caption, start, *, peer=False):
+        previous = {w["id"] for w in session.screen()}
+        start()
+
+        def opened():
+            for w in session.screen():
+                if (w["id"] not in previous and w["title"] == caption and w["focused"]
+                        and w.get("surface") and w.get("content") and not w.get("settling")):
+                    check((w["pid"] != pid) == peer and Path(f"/proc/{w['pid']}/exe").samefile(session.program),
+                          "Another app owns the new window.")
+                    return w
+
+        return wait_for(caption, opened, 12)
+
+    def live(window):
+        return next((w for w in session.screen() if all(w.get(k) == window[k]
+                     for k in ("pid", "id", "surface", "title"))), None)
+
+    def activate(window, sid=None):
+        check(live(window), "The window was replaced.")
+        session.ipc("activate", id=window["id"])
+        wait_for("focus and workspace selection", lambda: (w := live(window)) and w["focused"]
+                 and (sid is None or selected() == sid), 6)
+
+    def gone(window):
+        wait_for("the original window to close", lambda: live(window) is None, 6)
+
+    # Both dialogs have the same caption. Use the original process and
+    # surface for every read and refuse to type into a background window.
+    def nodes(window, active=True):
+        w = live(window)
+        if not w or (active and not w["focused"]) or w.get("settling"):
+            return []
+        session.pid = w["pid"]
+        tree = next((t for t in session.menu(tree=True) if t.get("surface") == w["surface"] and t["title"] == w["title"]), None)
+        return [] if not tree else [n for n in tree["nodes"] if not n.get("offscreen")]
+
+    def field(window, name, role="Label", active=True, **props):
+        return wait_for(name, lambda: next((n for n in nodes(window, active)
+                        if n.get("name") == name and n["role"] == role
+                        and all(n.get(k, False) == v for k, v in props.items())), None), 6)
+
+    def click(window, name, role="Button"):
+        node = field(window, name, role, enabled=True)
+        w = live(window)
+        check(w and w["focused"], f"The window lost focus before {name}.")
+        session.kit("click", *(round(w["content"][k] + node[k] + node[d] / 2)
+                               for k, d in (("x", "width"), ("y", "height"))))
+
+    def type_empty(window, name, text):
+        if name != "Filter commands":
+            click(window, name, "TextInput")
+        box = field(window, name, "TextInput", focused=True, enabled=True)
+        check(not box.get("value") and live(window)["focused"], f"Unexpected draft in {name}.")
+        session.ipc("insert_text", text=text)
+        field(window, name, "TextInput", focused=True, value=text)
+
+    def dialog(caption, command):
+        def open_it():
+            check(action(TOGGLE if caption == PALETTE else SHORTCUTS) is None, "Unexpected editor reply.")
+
+        window = new_window(caption, open_it)
+        type_empty(window, "Filter commands", command)
+        field(window, command)
+        return window
+
+    second = new_window(title, lambda: action("client.window.new"))
+    wait_for("Studio in the second workspace", lambda: selected() == target)
+    extra = intent("NewRexSessionIntent", name="Key ownership", host="local", folder=str(sample))["session"]
+    sid = extra["id"]
+    check(sid and sid != target and selected() == sid and live(second)["focused"],
+          "The new session did not open in the second workspace.")
+    other = tabs(sid)
+    check(len(other[1]) == 1 and other[0] == extra["window_id"], "Expected one new private tab.")
+    def toggle(workspace, session_id, query):
+        activate(workspace, session_id)
+        window = dialog(PALETTE, query)
+        field(window, "Run", "Button", enabled=True)
+        check(selected() == session_id and action(TOGGLE) is None, "The palette followed another workspace.")
+        gone(window)
+        return window["surface"]
+
+    a = toggle(first, target, "pane.focus_next")
+    b = toggle(second, sid, "client.sidebar.activity.toggle")
+    activate(first, target)
+    palette = dialog(PALETTE, "pane.focus_next")
+    activate(second, sid)
+    gone(palette)
+
+    # Click inside the selected workspace and outside the palette.
+    # Stay clear of its title tab and the terminal's scrollbar.
+    palette = dialog(PALETTE, "client.sidebar.activity.toggle")
+    content = live(second)["content"]
+    frame = live(palette)["frame"]
+    terminal = next(n for n in nodes(second, active=False) if n["role"] == "Terminal")
+    points = [(round(content["x"] + terminal["x"] + terminal["width"] * x),
+               round(content["y"] + terminal["y"] + terminal["height"] * y))
+              for y in (.5, .8, .2) for x in (.9, .1)]
+    outside = next(((x, y) for x, y in points if x > frame["x"] + frame["width"] + 8 or x < frame["x"] - 8
+                    or y > frame["y"] + frame["height"] + 8 or y < frame["y"] - 36), None)
+    check(outside and live(palette)["focused"] and live(second)["content"] == content,
+          "The workspace has no exposed terminal area.")
+    session.kit("click", *outside)
+    gone(palette)
+    wait_for("focus back on the clicked workspace", lambda: live(second)["focused"] and selected() == sid, 6)
+    check(not any(n.get("name") == "Filter Activity" for n in nodes(second)), "Clicking away ran the command.")
+    check(tabs(sid) == other and tabs(target) == initial, "The palette ran a command or changed tabs.")
+    check(action("client.window.close") is None, "The second workspace did not close.")
+    gone(second)
+    activate(first, target)
+    record(TOGGLE, sessions=[target, sid], direct_toggles=[a, b],
+           dismissed_on_focus_loss=True, dismissed_on_click=True, unchanged_tabs=True)
+
+    config = root / "config/rex/init.lua"
+    shortcut = session.profile / "rex/terminal/shortcuts.json"
+    baseline = invoke("keymap")["config"]
+    check(baseline["path"] == str(config) and not baseline["exists"] and baseline["instance_id"]
+          and config.resolve() == config and not os.path.lexists(config)
+          and shortcut.resolve() == shortcut and not os.path.lexists(shortcut),
+          "The fixture needs an empty shortcut document and Lua configuration.")
+    config.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+    def effective(read, generation, owner, source):
+        try:
+            live_map = read("keymap")
+        except RuntimeError as error:
+            if "shortcuts changed" in str(error) or "Wait for Rex to load" in str(error):
+                return None
+            raise
+        info = live_map["config"]
+        if info["generation"] != generation:
+            return None
+        check(info["instance_id"] == baseline["instance_id"] and info["path"] == str(config)
+              and info["exists"], f"The keyboard configuration moved. {info}")
+        check(not live_map["diagnostics"], f'Unexpected keyboard diagnostics. {live_map["diagnostics"]}')
+        entries = [(b["action"], b["source"]) for b in live_map["bindings"]
+                   if b.get("mode") == "outer" and b["keys"] == ["j"]]
+        return entries == [(owner, source)]
+
+    def script(file, command):
+        check(os.path.samestat(os.fstat(file.fileno()), config.stat()) and config.stat().st_nlink == 1,
+              "The private file was replaced.")
+        file.seek(0)
+        file.write('rex.mode("outer", {exclusive=false})\nrex.mode("inner", {exclusive=true})\n'
+                   f'rex.bind("outer/j", "{command}")\n'
+                   'rex.bind("inner/v>o", "client.mode.exit")\n')
+        file.truncate()
+        file.flush()
+        result = action("client.config.reload")
+        generation = result["generation"]
+        check(not result.get("diagnostics"), "The test keymap failed to load.")
+        wait_for("the new mode shortcut", lambda: effective(invoke, generation, command, "init.lua:3"), 8)
+        return generation
+
+    def modes(generation):
+        peer = desk / "peer"
+        check(peer.resolve() == peer and not os.path.lexists(peer), "Use a fresh profile for the second client.")
+        session.run(session.program, "--profile", peer, "demo", "rex", "--no-open")
+
+        def launch():
+            session.kit("run", "REX_SERVER_SOCKET=" + endpoint, "OLO_REX_MANAGE_SOCK=" + env["OLO_REX_MANAGE_SOCK"],
+                        session.program, "--profile", peer, "open", "rex", "--new-window")
+
+        other_client = new_window(title, launch, peer=True)
+
+        def read(operation, data=None):
+            env = dict(session.env, OLO_SOCKET=str(session.private_socket()))
+            return json.loads(session.run(session.program, "--profile", peer, "rex", operation, env=env, data=data))
+
+        def send(operation, **args):
+            return read("perform", json.dumps(dict(intent=operation, **args)))
+
+        def connected():
+            try:
+                return any(h["id"] == "local" and h["connected"] and not h["remote"] for h in read("inventory")["hosts"])
+            except RuntimeError:
+                return False
+
+        wait_for("the second private client", connected, 12)
+        wait_for("the same mode on both clients", lambda: effective(read, generation, EXIT, "init.lua:3"), 8)
+        send("OpenRexSessionIntent", session=dict(host="local", id=sid))
+        check(selected(send) == sid and selected() == target, "Opening a session changed another client.")
+
+        def attached(session_id, window):
+            return next((c["client_id"] for c in rpc("client.list", session_id=session_id)["clients"]
+                         if c.get("connection_state") == "connected" and c.get("info", {}).get("kind") == "app"
+                         and c["principal"]["pid"] == window["pid"]), None)
+
+        left = wait_for("the first client on Studio", lambda: attached(target, first))
+        right = wait_for("the second client on the new session", lambda: attached(sid, other_client))
+        check(left != right, "Both windows share a Rex connection.")
+        # OTalk derives the application ID from the profile. These windows
+        # share a title and executable but belong to different clients.
+        check(first["app_id"] != other_client["app_id"] and first["pid"] != other_client["pid"]
+              and all(w["app_id"].startswith("olo.otalk.") and w["title"] == title
+                      and Path(f"/proc/{w['pid']}/exe").samefile(session.program) for w in (first, other_client)),
+              "The two profiles need independent OTalk windows.")
+        activate(other_client)
+        check(selected(send) == sid and selected() == target, "Activating the second client switched sessions.")
+        for shown in (True, False, True):
+            check(action("client.visibility.toggle") == {"shown": shown}, "The other client determined visibility.")
+            wait_for("only Studio to change visibility",
+                     lambda: (a := live(first)) and (b := live(other_client))
+                     and a["minimized"] != shown and a["focused"] == shown and not b["minimized"] and b["focused"] != shown, 8)
+            check(selected(send) == sid and selected() == target, "Toggling one process changed a selected session.")
+        activate(other_client)
+        record("visibility", separate_profiles=True, other_client_visible=True, same_selections=True)
+        trace = []
+
+        def status(w, name):
+            visible = nodes(w, active=False)
+            expected = ["MODE: " + name.upper()] if name else []
+            return (any(n["role"] == "Terminal" for n in visible)
+                    and [n["name"] for n in visible if n["role"] == "Status"
+                         and n.get("name", "").startswith("MODE: ")] == expected)
+
+        def pair(a, b):
+            wait_for(f"the two mode stacks to show {a} and {b}", lambda: status(first, a) and status(other_client, b), 6)
+            trace.append([a, b])
+
+        pair(None, None)
+        action(ENTER, name="outer")
+        pair("outer", None)
+        action(ENTER, send, name="inner")
+        pair("outer", "inner")
+        action(ENTER, name="inner")
+        pair("inner", "inner")
+        action(CLEAR, send)
+        pair("inner", None)
+        action(EXIT)
+        pair("outer", None)
+        action(EXIT)
+        pair(None, None)
+        check(attached(target, first) == left and attached(sid, other_client) == right
+              and tabs(target) == initial and tabs(sid) == other, "A mode change moved or reconnected a client.")
+        record(ENTER, clients=[left, right], modes=trace, generation=generation)
+        session.ipc("close", id=other_client["id"])
+        gone(other_client)
+        activate(first, target)
+
+    with config.open("x") as file:
+        original_generation = script(file, EXIT)
+        modes(original_generation)
+        command = "client.config.copy_path"
+
+        def warn(window, owner):
+            click(window, "Save")
+            field(window, f"Save again to take this shortcut from {owner}.")
+            field(window, "Shortcut", "TextInput", value="outer/j")
+            check(not os.path.lexists(shortcut), "An unconfirmed conflict changed the shortcut document.")
+
+        def draft():
+            editor = dialog(EDITOR, command)
+            type_empty(editor, "Shortcut", "outer/j")
+            warn(editor, EXIT)
+            return editor
+
+        left = draft()
+        try:
+            action("client.visibility.toggle")
+        except RuntimeError as error:
+            check("Answer the prompt first." in str(error), "An unrelated error blocked the visibility command.")
+        else:
+            raise RuntimeError("Visibility hid a pending shortcut decision.")
+        field(left, f"Save again to take this shortcut from {EXIT}.")
+        field(left, "Shortcut", "TextInput", value="outer/j")
+        check(live(left)["focused"] and not live(first)["minimized"] and not os.path.lexists(shortcut),
+              "The pending shortcut, focus or workspace changed.")
+        record("pending shortcut", visibility_refused=True, selected=True, unsaved=True)
+        right = draft()
+        changed = script(file, CLEAR)
+        check(changed > original_generation, "The server did not advance its keymap.")
+        warn(right, CLEAR)
+        activate(left)
+        warn(left, CLEAR)
+        click(left, "Save")
+        field(left, "Reset", "Button", enabled=True)
+        expected = dict(name="olo-user", bindings=[dict(keys=["j"], mode="outer", action=command)],
+                        removals=[dict(keys=["j"], mode="outer", action=CLEAR)])
+        check(shortcut.resolve(strict=True) == shortcut and not shortcut.stat().st_mode & 0o077
+              and json.loads(shortcut.read_bytes()) == dict(version=1, layer=expected), "Save replaced the wrong binding.")
+        wait_for("the confirmed override", lambda: effective(invoke, changed, command, "olo-user"), 8)
+        activate(right)
+        field(right, "Shortcuts changed on disk. Reload to use them and discard your draft.")
+        field(right, "Save", "Button", enabled=False)
+        field(right, "Shortcut", "TextInput", value="outer/j")
+        click(right, "Reload")
+        field(right, "Save", "Button", enabled=True)
+        field(right, "Reset", "Button", enabled=True)
+        field(right, "Shortcut", "TextInput", value="outer/j")
+        check(json.loads(shortcut.read_bytes()) == dict(version=1, layer=expected), "Reload rewrote the confirmed binding.")
+        # Keep a different unsaved chord while a malformed external
+        # edit arrives, and put the original bytes back before closing.
+        click(right, "Shortcut", "TextInput")
+        field(right, "Shortcut", "TextInput", focused=True, value="outer/j")
+        session.kit("key", 29, 30)
+        session.ipc("insert_text", text="outer/k")
+        field(right, "Shortcut", "TextInput", value="outer/k")
+        saved = shortcut.read_bytes()
+        original_file = shortcut.stat()
+
+        def rewrite(previous, replacement):
+            with shortcut.open("r+b") as stream:
+                now = os.fstat(stream.fileno())
+                check(os.path.samestat(original_file, now) and now.st_nlink == 1 and stream.read() == previous,
+                      "The temporary shortcut document was replaced.")
+                stream.seek(0)
+                stream.write(replacement)
+                stream.truncate()
+
+        rewrite(saved, b"{")
+        try:
+            field(right, "Shortcuts changed on disk. Reload to use them and discard your draft.")
+            field(right, "Save", "Button", enabled=False)
+            click(right, "Reload")
+            wait_for("the invalid shortcut document notice", lambda: any(
+                n["role"] == "Label" and n.get("name", "").startswith("Cannot read shortcuts.json.")
+                for n in nodes(right)), 6)
+            field(right, "Shortcut", "TextInput", value="outer/k")
+            field(right, "Save", "Button", enabled=False)
+            check(shortcut.read_bytes() == b"{", "Reload discarded the malformed input.")
+        finally:
+            rewrite(b"{", saved)
+        field(right, "The original shortcuts are back on disk.")
+        field(right, "Save", "Button", enabled=True)
+        field(right, "Shortcut", "TextInput", value="outer/k")
+        check(shortcut.read_bytes() == saved, "Recovering the draft changed the saved document.")
+        record("malformed", restored="outer/j", draft="outer/k", reload_declined=True)
+        for window in (right, left):
+            session.ipc("close", id=window["id"])
+            gone(window)
+        record(SHORTCUTS, generations=[original_generation, changed], editors=2, stale_save_disabled=True,
+               reconfirmed=expected, reloaded=True)
+    activate(first, target)
+    check(tabs(target) == initial and tabs(sid) == other and selected() == target,
+          "The editor changed a session or its tabs.")
+    check(session.ipc("get_settings")["settings"]["rex"] == starting, "The test modified desktop settings.")

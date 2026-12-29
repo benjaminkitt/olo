@@ -4,6 +4,72 @@ use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::os::unix::net::UnixListener;
 
+fn engine_with_private_pool() -> (Arc<ArmadaEngine>, TestDir) {
+    let dir = short_test_dir("pool");
+    let (state, home, run) = (dir.join("state"), dir.join("home"), dir.join("run"));
+    std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&run).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    let temp = crate::temp::AccountTemp::find(&home, &state, None);
+    let eng = ArmadaEngine::open_with(state, dir.join("daemon.sock"), home, "sam".into(), run.clone(), run.join("olo-armada"), temp, crate::pool::PoolAt::Named(dir.join("pool.sock"))).unwrap();
+    std::fs::write(dir.join("pool-clients.json"), r#"{"accounts_required":true}"#).unwrap();
+    (eng, dir)
+}
+
+#[test]
+fn ownership_follows_a_replaced_socket_while_the_old_peer_is_still_open() {
+    use std::io::Read as _;
+    let (eng, dir) = engine_with_private_pool();
+    let socket = dir.join("pool.sock");
+    let serve = |path| {
+        let listener = UnixListener::bind(path).unwrap();
+        let limit = Duration::from_secs(4);
+        socket2::SockRef::from(&listener).set_read_timeout(Some(limit)).unwrap();
+        std::thread::spawn(move || {
+            while let Ok((mut stream, _)) = listener.accept() {
+                stream.set_read_timeout(Some(limit)).unwrap();
+                stream.set_write_timeout(Some(limit)).unwrap();
+                let mut line = String::new();
+                std::io::BufReader::new(&stream).read_line(&mut line).unwrap();
+                if serde_json::from_str::<Value>(&line).unwrap()["do"] == "watch" {
+                    return Some(stream);
+                }
+                writeln!(stream, "{}", json!({"version":3, "account_pool_revision":1, "account_pool":{"revision":1,"held":{"claude":"missing"}}})).unwrap();
+            }
+            None
+        })
+    };
+    let first = serve(&socket);
+    assert!(!eng.account_holds().is_empty());
+    let mut old = first.join().unwrap().expect("the first socket never received a watch");
+    let replacement = dir.join("next.sock");
+    let second = serve(&replacement);
+    std::fs::rename(&replacement, &socket).unwrap();
+    let _new = second.join().unwrap().expect("the replacement socket never received a watch");
+    assert_eq!(old.read(&mut [0]).unwrap(), 0, "the old subscription stayed open");
+}
+
+#[test]
+fn tree_up_names_agents_on_hold_and_starts_the_rest() {
+    let (eng, _dir) = engine_with_private_pool();
+    project(&eng, "t");
+    for (name, cli) in [("alpha", CliKind::Claude), ("beta", CliKind::Codex), ("gamma", CliKind::Command)] {
+        let mut manifest = AgentManifest::minimal("t", name, cli, eng.home_dir.to_str().unwrap());
+        if cli == CliKind::Command {
+            manifest.flags = vec!["/bin/cat".into()];
+        }
+        eng.db.upsert_agent(&manifest).unwrap();
+    }
+    let reply = ask(&eng, &CallerContext::operator(), Request::TreeUp { tree_id: "t".into(), tag: None, stagger_ms: Some(0) });
+    let terminal = eng.ptys.get("t", "gamma");
+    if let Some(session) = &terminal {
+        session.terminate(Duration::from_millis(300));
+    }
+    assert_eq!(reply.error_code.as_deref(), Some("account_hold"), "{:?}", reply.error);
+    let why = reply.error.unwrap();
+    assert!(why.contains("alpha") && why.contains("beta"), "{why}");
+    assert!(terminal.is_some(), "the hold prevented gamma from starting");
+}
+
 #[test]
 #[ignore = "live: ownership holds through the daemon with a private pool socket"]
 fn ownership_holds_reach_status_activity_and_each_agent() {

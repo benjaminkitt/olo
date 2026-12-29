@@ -7,6 +7,12 @@ use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
+#[path = "live/early.rs"]
+mod early;
+#[path = "live/helper.rs"]
+mod helper;
+#[path = "live/providers.rs"]
+mod providers;
 mod scratch;
 use scratch::{Events, Result, Scratch};
 
@@ -108,14 +114,14 @@ async fn terminal_snapshot_and_bytes_roundtrip() -> Result {
 async fn server_hosts_tailscale_and_stop() -> Result {
     let Some(server) = Scratch::start().await? else { return Ok(()) };
     let (ctrl, mut events) = server.connect().await?;
-    assert_eq!(ctrl.api_revision(), REX_API_REVISION);
+    assert_eq!(ctrl.api_revision(), ctrl.capabilities().offered.max.min(ctrl.welcome.api_server_revision));
     assert!(ctrl.client_id().is_some() && ctrl.reconnect_token().is_some());
     let boot = ctrl.session_bootstrap("all", None, Some(&[]), &[]).await?.payload;
     assert!(boot.attach_all.sessions.is_empty());
     assert_eq!(boot.server_status.tailscale.unwrap().state, "disabled");
     let version = ctrl.server_version().await?.payload;
     assert!(!version.version.is_empty());
-    assert_eq!(version.api_revision, 19);
+    assert_eq!(version.api_revision, ctrl.welcome.api_server_revision);
     assert!(ctrl.server_config_reload().await?.payload["generation"].is_u64());
     event(&mut events, |e| matches!(e, ControlEvent::KeymapChanged { .. })).await?;
 
@@ -419,7 +425,8 @@ async fn glance_follows_requests_socket_and_agent_events() -> Result {
     let widget = |id| Request { widget: id, kind: "agents".into(), options: Default::default(), size: Default::default() };
     glance::write_json(&requests, &Requests { widgets: vec![widget(7)] })?;
     let socket = server.dir.join("new-listener");
-    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_olo-rex-glance"))
+    let program = std::env::var_os("OLO_REX_TEST_GLANCE").unwrap_or_else(|| env!("CARGO_BIN_EXE_olo-rex-glance").into());
+    let mut child = tokio::process::Command::new(program)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", server.dir.join("home"))
@@ -704,5 +711,1078 @@ async fn what_the_server_says_as_a_command_runs_is_timed() -> Result {
         let process = ctrl.terminal_process(&sid, &bid).await?.payload;
         eprintln!("      asked: echo {} canonical {}; child {:?} foreground {:?}", mode.echo, mode.canonical, process.child.map(|p| (p.pid, p.name)), process.foreground.map(|p| (p.pid, p.name)));
     }
+    Ok(())
+}
+
+/// OLO_REX_TEST_BIN selects the private server. Pin OLO_REX_TEST_REVISION
+/// to exercise an older wire contract on the same build.
+#[tokio::test]
+#[ignore = "live: isolated Rex executable and its negotiated API"]
+async fn negotiated_contract_on_private_server() -> Result {
+    let Some(server) = Scratch::start().await? else { return Ok(()) };
+    let (ctrl, _events) = server.connect().await?;
+    negotiated_contract(&server, ctrl, None).await
+}
+
+const PINNED_BUILDS: [(&str, u32); 4] = [("1.0.1", 31), ("1.1.0-preview.4", 69), ("1.1.0-snapshot.3927", 75), ("1.1.0-snapshot.3930", 75)];
+
+// A missing host must never create a block on the session server. Use a
+// real session and a valid local command so a missing session, bad command
+// or malformed layout cannot be mistaken for a routing decision.
+#[tokio::test]
+#[ignore = "needs the verified preview and snapshot archives in OLO_REX_TEST_BUILDS"]
+async fn pinned_missing_host_never_starts_a_local_block() -> Result {
+    let root = PathBuf::from(std::env::var_os("OLO_REX_TEST_BUILDS").ok_or("Set OLO_REX_TEST_BUILDS")?);
+    for (version, maximum) in PINNED_BUILDS {
+        if maximum < 45 {
+            continue;
+        }
+        let server = Scratch::start_with(Some(root.join(version).join("rex"))).await?.ok_or("Could not launch the selected server")?;
+        let (old, _old) = server.connect_with_range(ApiRange::pinned(44)).await?;
+        let (current, _current) = server.connect_with_range(ApiRange::pinned(45)).await?;
+        let (session, _, original) = server.session(&current, "Local session").await?;
+        current.session_attach(&session).await?;
+        old.session_attach(&session).await?;
+        let host = format!("host:{}", Uuid::new_v4());
+        let shell = || Some(json!({"command":["/bin/bash"], "cwd":server.dir.join("home")}));
+        let flavor = "com.superlogical.terminal.shell";
+        let pid = current.terminal_process(&session, &original).await?.payload.child.ok_or("Missing original shell")?.pid;
+        for (ctrl, revision) in [(&old, 44), (&current, 45)] {
+            assert_eq!((ctrl.api_revision(), ctrl.welcome.api_server_revision), (revision, maximum));
+            assert_eq!(ctrl.server_version().await?.payload.version, version);
+            assert!(ctrl.hosts_list().await?.payload.hosts.is_empty());
+            let flat = ctrl.session_create_block(&session, CreateBlock { flavor, host: Some(&host), options: shell(), ..Default::default() }).await;
+            let layout = json!({"session_id":session, "layout":{"block":{"flavor":flavor,"host":host,"options":shell()}}});
+            let nested = ctrl.call_raw("session.new_window", Some(layout)).await;
+            for reply in [flat, nested] {
+                match (revision, reply) {
+                    (44, Err(RexError::UnsupportedRevision { required: 45, selected: 44, .. })) => {}
+                    (45, Err(RexError::Api(ref e))) if (400..500).contains(&e.status) && e.message.to_ascii_lowercase().contains("host") => {}
+                    (_, Err(RexError::Api(e))) => return Err(format!("Unexpected API status {} at revision {revision}", e.status).into()),
+                    _ => return Err(format!("Missing host was not refused at revision {revision}").into()),
+                }
+            }
+            let sessions = ctrl.session_list().await?.payload;
+            assert!(sessions.len() == 1 && sessions[0].session_id == session);
+            let blocks = ctrl.session_list_blocks(&session).await?.payload.blocks;
+            assert!(blocks.len() == 1 && blocks[0].block_id.as_deref() == Some(original.as_str()));
+            assert_eq!(ctrl.session_view(&session).await?.payload.windows.len(), 1);
+            assert!(ctrl.terminal_process(&session, &original).await?.payload.child.is_some_and(|child| child.pid == pid));
+        }
+        let local = current.session_create_block(&session, CreateBlock { flavor, options: shell(), ..Default::default() }).await?.payload;
+        let added = local["block_id"].as_str().ok_or("Missing explicit local block")?;
+        assert!(added != original);
+        current.block_close(&session, added).await?;
+        let layout = json!({"session_id":session,"layout":{"block":{"flavor":flavor,"options":shell()}}});
+        current.call_raw("session.new_window", Some(layout)).await?;
+        assert_eq!(old.session_view(&session).await?.payload.windows.len(), 2);
+        current.session_destroy(&session).await?;
+        eprintln!("PASS {version} missing host refused at 44 and 45, explicit local requests accepted");
+    }
+    Ok(())
+}
+
+/// Each case gets its own network namespace and disposable server. Never
+/// fall back to an installed executable when a pinned build is missing.
+#[tokio::test]
+#[ignore = "needs the four verified OLO_REX_TEST_BUILDS archives unpacked by version"]
+async fn negotiated_server_matrix() -> Result {
+    let root = PathBuf::from(std::env::var_os("OLO_REX_TEST_BUILDS").ok_or("Set OLO_REX_TEST_BUILDS")?);
+    for (version, max) in PINNED_BUILDS {
+        let exe = root.join(version).join("rex");
+        for revision in [19, 20, 21, 22, 26, 30, 31, 33, 35, 41, 45, 47, 64, 69, 75].into_iter().filter(|r| *r <= max) {
+            let mut server = Scratch::start_with(Some(exe.clone())).await?.ok_or("Could not launch the selected server")?;
+            let (ctrl, _events) = server.connect_with_range(ApiRange::pinned(revision)).await?;
+            assert_eq!(ctrl.api_revision(), revision);
+            assert_eq!(ctrl.welcome.api_server_revision, max);
+            negotiated_contract(&server, ctrl, Some(version)).await?;
+            timeout(Duration::from_secs(15), recover_connections(&mut server, revision, max)).await??;
+            eprintln!("PASS {version}@{revision}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the two verified API 75 snapshots in OLO_REX_TEST_BUILDS"]
+async fn local_snapshot_diagnostics_report_the_running_instance() -> Result {
+    let root = PathBuf::from(std::env::var_os("OLO_REX_TEST_BUILDS").ok_or("Set OLO_REX_TEST_BUILDS")?);
+    for (version, maximum) in PINNED_BUILDS {
+        if maximum != 75 {
+            continue;
+        }
+        let server = Scratch::start_with(Some(root.join(version).join("rex"))).await?.ok_or("Could not launch the selected server")?;
+        let (older, _events) = server.connect_with_range(ApiRange::pinned(69)).await?;
+        assert_eq!(older.welcome.api_server_revision, maximum);
+        assert!(!older.capabilities().can_request_local_diagnostics());
+        assert!(matches!(older.call_raw("server.diagnostics", None).await, Err(RexError::UnsupportedRevision { required: 75, selected: 69, .. })));
+
+        let (ctrl, _events) = server.connect_with_range(ApiRange::pinned(75)).await?;
+        assert_eq!(ctrl.server_version().await?.payload.version, version);
+        assert!(ctrl.capabilities().can_request_local_diagnostics());
+        let status = ctrl.server_status().await?.payload;
+        let report = ctrl.call_raw("server.diagnostics", Some(json!({}))).await?.payload;
+        assert_ne!(status.pid, 0);
+        assert!(!status.instance_id.is_empty());
+        assert_eq!(report["pid"].as_u64(), Some(u64::from(status.pid)));
+        assert!(report["instance_id"].as_str() == Some(status.instance_id.as_str()));
+        assert_eq!(report["counts"]["sessions"].as_u64(), Some(status.session_count as u64));
+        for field in ["sessions", "windows", "blocks", "clients", "attachments", "data_streams"] {
+            assert!(report["counts"][field].is_u64(), "Missing count for {field}");
+        }
+        assert!(report["process"]["memory_bytes"].as_u64().is_some_and(|n| n > 0));
+        for section in ["terminals", "sessions", "clients", "goroutines", "runtime_metrics", "malloc"] {
+            assert!(report[section].is_null(), "Unexpected section {section}");
+        }
+        eprintln!("PASS {version} local diagnostics at 75, rejected at 69");
+    }
+    Ok(())
+}
+
+// Only a private, empty shell supplies resume metadata. Inspect tunnel and
+// pairing capabilities without opening a listener or a pairing window.
+#[tokio::test]
+#[ignore = "needs the verified 1.0.1 and preview.4 builds in OLO_REX_TEST_BUILDS"]
+async fn pinned_creator_options_follow_each_selected_revision() -> Result {
+    let root = PathBuf::from(std::env::var_os("OLO_REX_TEST_BUILDS").ok_or("Set OLO_REX_TEST_BUILDS")?);
+    for (version, maximum, revisions) in [("1.0.1", 31, 23..=31), ("1.1.0-preview.4", 69, 37..=38)] {
+        let server = Scratch::start_with(Some(root.join(version).join("rex"))).await?.ok_or("Could not launch the selected server")?;
+        for revision in revisions {
+            let (ctrl, _events) = server.connect_with_range(ApiRange::pinned(revision)).await?;
+            assert_eq!(ctrl.api_revision(), revision);
+            assert_eq!(ctrl.welcome.api_server_revision, maximum);
+            assert_eq!(ctrl.server_version().await?.payload.version, version);
+            let list = ctrl.block_creator_list().await?.payload;
+            let terminal = list.creators.iter().find(|c| c.name == "com.superlogical.terminal").ok_or("terminal missing")?;
+            let tunnel = list.creators.iter().find(|c| c.name == "com.superlogical.tunnel").ok_or("tunnel missing")?;
+            for name in ["com.superlogical.tunnel.dial", "com.superlogical.tunnel.listen"] {
+                let flavor = tunnel.flavors.iter().find(|f| f.flavor == name).ok_or("missing tunnel flavor")?;
+                let props = &flavor.options_schema.as_ref().ok_or("missing tunnel schema")?["properties"];
+                assert!(props.get("port").is_some());
+                assert_eq!(props.get("path").is_some(), revision >= 28);
+                assert_eq!(props.get("ssh_agent").is_some(), name.ends_with(".listen") && revision >= 29);
+            }
+            let info = &tunnel.api.methods["info"]["output_schema"]["properties"];
+            assert_eq!(info.get("requested_path").is_some(), revision >= 28);
+            assert_eq!(info.get("ssh_agent").is_some(), revision >= 29);
+            assert_eq!(ctrl.supports("server.pairing.open"), revision >= 30);
+            assert_eq!(terminal.api.events.contains_key("program_resume_changed"), revision >= 24);
+            assert_eq!(terminal.api.methods.contains_key("program_resume_records"), revision >= 24);
+            if let Some(method) = terminal.api.methods.get("program_resume_records") {
+                let fields = &method["output_schema"]["properties"]["records"]["items"]["properties"];
+                assert!(fields.get("owner").is_some());
+                for (field, since) in [("reported_command", 25), ("source", 27), ("env", 31), ("program_path", 38)] {
+                    assert_eq!(fields.get(field).is_some(), revision >= since, "{field} at {revision}");
+                }
+            }
+            if revision <= 24 {
+                let (session, _, block) = server.session(&ctrl, "Resume metadata").await?;
+                ctrl.session_attach(&session).await?;
+                let result = ctrl.terminal_program_resume_records(&session, &block).await;
+                if revision == 23 {
+                    assert!(matches!(result, Err(RexError::UnsupportedRevision { selected: 23, required: 24, .. })));
+                } else {
+                    assert!(result?.payload.is_empty());
+                }
+                ctrl.session_destroy(&session).await?;
+            }
+            ctrl.close();
+            eprintln!("PASS {version} creator catalog at {revision}, maximum {maximum}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the four verified OLO_REX_TEST_BUILDS archives unpacked by version"]
+async fn pinned_client_membership_and_window_transfer() -> Result {
+    let root = PathBuf::from(std::env::var_os("OLO_REX_TEST_BUILDS").ok_or("Set OLO_REX_TEST_BUILDS")?);
+    for (version, maximum) in PINNED_BUILDS {
+        let server = Scratch::start_with(Some(root.join(version).join("rex"))).await?.ok_or("Could not launch the selected server")?;
+        timeout(Duration::from_secs(20), client_membership_and_transfer(&server, version, maximum)).await??;
+        eprintln!("PASS {version} client inspection, detach and transfer at 21 and 22");
+    }
+    Ok(())
+}
+
+// Check a peer by its ID even when both clients have the same label.
+// Keep principals, action arguments and session IDs out of the test output.
+async fn inspect_peer(caller: &ControlClient, target: &str, sessions: &[String], action: &str) -> Result {
+    #[derive(serde::Deserialize)]
+    struct Inspection {
+        client: ConnectedClient,
+        actions: Option<Vec<KeymapAction>>,
+    }
+    let clients = caller.client_list().await?.payload;
+    assert_eq!(clients.len(), 2);
+    let listed = clients.iter().find(|c| c.client_id == target).ok_or("Missing peer in client.list")?;
+    let report = caller.call::<Inspection>("client.inspect", Some(json!({"client_id":target}))).await?.payload;
+    assert!(report.client.client_id == target && report.client.principal == listed.principal);
+    assert!(report.client.connected_at == listed.connected_at && !listed.connected_at.is_empty());
+    for client in [listed, &report.client] {
+        assert!(client.info.as_ref().is_some_and(|info| info.label.as_deref() == Some("Fixture") && info.kind.as_deref() == Some("app")));
+        assert!(client.session_ids.as_deref().unwrap_or_default() == sessions);
+    }
+    let actions = report.actions.unwrap_or_default();
+    assert!(actions.len() == 1 && actions[0].name == action);
+    Ok(())
+}
+
+async fn client_membership_and_transfer(server: &Scratch, version: &str, maximum: u32) -> Result {
+    let (writer, mut events) = server.connect_with_range(ApiRange::pinned(22)).await?;
+    let (reader, _events) = server.connect_with_range(ApiRange::pinned(21)).await?;
+    writer.session_bootstrap("all", None, Some(&[]), &[]).await?;
+    let writer_id = writer.client_id().ok_or("Missing writer ID")?;
+    let reader_id = reader.client_id().ok_or("Missing reader ID")?;
+    assert!(writer_id != reader_id);
+    let declare = |name: &str| [KeymapAction { name: name.to_owned(), kind: Some("client".into()), ..Default::default() }];
+    for (client, selected, action) in [(&writer, 22, "fixture.writer"), (&reader, 21, "fixture.reader")] {
+        assert_eq!((client.api_revision(), client.welcome.api_server_revision), (selected, maximum));
+        assert_eq!(client.server_version().await?.payload.version, version);
+        client.client_set_label("Fixture").await?;
+        client.client_keymap(&declare(action), &[], &[]).await?;
+    }
+    let (from, tab, pane) = server.session(&writer, "Source").await?;
+    let (to, other, sibling) = server.session(&writer, "Destination").await?;
+    writer.session_attach(&from).await?;
+    writer.session_attach(&to).await?;
+    reader.session_attach(&from).await?;
+    let mut both = [from.clone(), to.clone()];
+    both.sort_unstable();
+    inspect_peer(&reader, writer_id, &both, "fixture.writer").await?;
+    inspect_peer(&writer, reader_id, std::slice::from_ref(&from), "fixture.reader").await?;
+
+    let pid = writer.terminal_process(&from, &pane).await?.payload.child.ok_or("Missing source shell")?.pid;
+    reader.session_detach(&from).await?;
+    reader.client_keymap(&declare("fixture.changed"), &[], &[]).await?;
+    inspect_peer(&writer, reader_id, &[], "fixture.changed").await?;
+    let scoped = reader.call_raw("client.list", Some(json!({"session_id":from}))).await?.payload;
+    assert!(scoped["clients"].as_array().is_some_and(|items| items.len() == 1 && items[0]["client_id"].as_str() == Some(writer_id)));
+    reader.session_attach(&from).await?;
+    reader.session_attach(&to).await?;
+    inspect_peer(&writer, reader_id, &both, "fixture.changed").await?;
+
+    // Leave a second tab behind so both session revisions remain observable.
+    writer.session_new_window_with_focus(&from, None, Some(json!({"command":["/bin/bash"], "cwd":server.dir.join("home")})), false).await?;
+    let denied = reader.session_transfer_window(&from, &tab, &to, Some(&other), Some(true)).await;
+    assert!(matches!(denied, Err(RexError::UnsupportedRevision { selected: 21, required: 22, .. })));
+    let left = writer.session_view(&from).await?.payload;
+    let right = writer.session_view(&to).await?.payload;
+    assert!(left.find_block(&pane).is_some() && right.find_block(&pane).is_none());
+    let transfer = writer.session_transfer_window(&from, &tab, &to, Some(&other), Some(true)).await?.payload;
+    assert!(transfer.revision > left.revision && transfer.to_revision > right.revision);
+    for client in [&writer, &reader] {
+        let left = client.session_view(&from).await?.payload;
+        let right = client.session_view(&to).await?.payload;
+        assert!(left.revision >= transfer.revision && right.revision >= transfer.to_revision);
+        assert!(left.find_block(&pane).is_none());
+        assert!(right.find_block(&pane).is_some_and(|(window, _, _)| window.window_id == tab));
+        assert!(right.find_block(&sibling).is_some_and(|(window, _, _)| window.window_id == other));
+        assert!(right.windows.first().is_some_and(|w| w.window_id == tab));
+        assert!(client.terminal_process(&to, &pane).await?.payload.child.is_some_and(|child| child.pid == pid));
+    }
+    reader.close();
+    event(&mut events, |e| matches!(e, ControlEvent::ClientLeft { client_id } if client_id == reader_id)).await?;
+    assert!(matches!(writer.call_raw("client.inspect", Some(json!({"client_id":reader_id}))).await, Err(RexError::Api(_))));
+    let remaining = writer.client_list().await?.payload;
+    assert!(remaining.len() == 1 && remaining[0].client_id == writer_id);
+    writer.session_destroy(&from).await?;
+    writer.session_destroy(&to).await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the verified preview and snapshot archives in OLO_REX_TEST_BUILDS"]
+async fn pinned_block_events_and_capture_area() -> Result {
+    let root = PathBuf::from(std::env::var_os("OLO_REX_TEST_BUILDS").ok_or("Set OLO_REX_TEST_BUILDS")?);
+    for (version, maximum) in PINNED_BUILDS {
+        if maximum < 37 {
+            continue;
+        }
+        let server = Scratch::start_with(Some(root.join(version).join("rex"))).await?.ok_or("Could not launch the selected server")?;
+        timeout(Duration::from_secs(20), block_events_and_capture(&server, version, maximum)).await??;
+        eprintln!("PASS {version} block events and area capture at 35, 36 and 37");
+    }
+    Ok(())
+}
+
+async fn block_events_and_capture(server: &Scratch, version: &str, maximum: u32) -> Result {
+    let (writer, mut early) = server.connect_with_range(ApiRange::pinned(35)).await?;
+    let (observer, mut richer) = server.connect_with_range(ApiRange::pinned(36)).await?;
+    let (viewer, _events) = server.connect_with_range(ApiRange::pinned(37)).await?;
+    let (session, _, base) = server.session(&writer, "Capture").await?;
+    for (client, selected) in [(&writer, 35), (&observer, 36), (&viewer, 37)] {
+        assert_eq!((client.api_revision(), client.welcome.api_server_revision), (selected, maximum));
+        assert_eq!(client.server_version().await?.payload.version, version);
+        client.session_attach(&session).await?;
+    }
+    let split = writer.session_new_split(&session, Some(&base), "right", Some(json!({"command":["/bin/bash"]}))).await?;
+    let pane = split.payload["block_ids"][0].as_str().ok_or("Missing new pane")?;
+    for (events, rich) in [(&mut early, false), (&mut richer, true)] {
+        let created = event(events, |e| matches!(e, ControlEvent::BlockCreated { session_id, block_id, .. } if session_id == &session && block_id == pane)).await?;
+        let ControlEvent::BlockCreated { info, .. } = created else { unreachable!() };
+        if rich {
+            assert_eq!(info.creator_name, "com.superlogical.terminal");
+            assert_eq!(info.flavor, "com.superlogical.terminal.shell");
+        }
+    }
+    writer.session_set_block_label(&session, pane, "Columns").await?;
+    writer.terminal_resize(&session, pane, 80, 24, Some(8), Some(16)).await?;
+    // The echoed command never contains either completed row. The marker
+    // appears only after the shell has actually drawn the two rows.
+    let command = r"printf '\033[2J\033[Haaa%sbbb\033[2;1Hccc%sddd\033[5;1H' ONE TWO";
+    let input = [InputPart::Text(command.into()), InputPart::Key("enter".into())];
+    assert!(writer.terminal_input(&session, pane, &input).await?.payload.bytes_written > 0);
+    timeout(Duration::from_secs(5), async {
+        loop {
+            let whole = observer.terminal_format(&session, pane, "text").await?.payload;
+            if whole.contains("aaaONEbbb") && whole.contains("cccTWOddd") {
+                return Ok::<_, RexError>(());
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await??;
+    let point = |x, y| Some(CapturePoint::Cell { tag: CaptureOrigin::Active, x, y });
+    let mut area = CaptureArea { from: point(3, 0), to: point(5, 1), rectangle: Some(true) };
+    let refused = observer.terminal_format_area(&session, pane, "text", Some(&area)).await;
+    assert!(matches!(refused, Err(RexError::UnsupportedRevision { selected: 36, required: 37, .. })));
+    for _ in 0..2 {
+        let selected = viewer.terminal_format_area(&session, pane, "text", Some(&area)).await?.payload;
+        assert!(selected.lines().eq(["ONE", "TWO"]), "Rectangle included adjacent cells or omitted part of the selection");
+        std::mem::swap(&mut area.from, &mut area.to);
+    }
+
+    writer.block_close(&session, pane).await?;
+    for (events, rich) in [(&mut early, false), (&mut richer, true)] {
+        let closed = event(events, |e| matches!(e, ControlEvent::BlockClosed { session_id, block_id, .. } if session_id == &session && block_id == pane)).await?;
+        let ControlEvent::BlockClosed { creator_name, flavor, label, reason, .. } = closed else { unreachable!() };
+        if rich {
+            assert_eq!(creator_name.as_deref(), Some("com.superlogical.terminal"));
+            assert_eq!(flavor.as_deref(), Some("com.superlogical.terminal.shell"));
+            assert_eq!(label.as_deref(), Some("Columns"));
+            assert!(reason.as_deref().is_some_and(|s| !s.is_empty()));
+        }
+    }
+    let view = viewer.session_view(&session).await?.payload;
+    assert!(view.find_block(pane).is_none() && view.find_block(&base).is_some());
+    writer.session_destroy(&session).await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the four verified OLO_REX_TEST_BUILDS archives unpacked by version"]
+async fn pinned_focus_history_reverses_each_change_once() -> Result {
+    let root = PathBuf::from(std::env::var_os("OLO_REX_TEST_BUILDS").ok_or("Set OLO_REX_TEST_BUILDS")?);
+    for (version, maximum) in PINNED_BUILDS {
+        let server = Scratch::start_with(Some(root.join(version).join("rex"))).await?.ok_or("Could not launch the selected server")?;
+        let (ctrl, _events) = server.connect_with_range(ApiRange::pinned(maximum)).await?;
+        assert_eq!(ctrl.server_version().await?.payload.version, version);
+        assert_eq!(ctrl.supports("server.focus_history.reverse"), maximum >= 69);
+        let (sid, tab, first) = server.session(&ctrl, "History").await?;
+        ctrl.session_attach(&sid).await?;
+        let shell = || Some(json!({"command":["/bin/bash"],"cwd":server.dir.join("home")}));
+        let second = ctrl.session_new_split(&sid, Some(&first), "down", shell()).await?.payload;
+        let second = second["block_ids"][0].as_str().ok_or("Missing second pane")?;
+        let third = ctrl.session_new_split(&sid, Some(second), "right", shell()).await?.payload;
+        let third = third["block_ids"][0].as_str().ok_or("Missing third pane")?;
+        for id in [first.as_str(), second, third] {
+            ctrl.session_focus_block(&sid, id).await?;
+        }
+        let mut cursor = None;
+        for target in [second, first.as_str()] {
+            let moved = ctrl.focus_history_reverse(&sid, cursor).await?.payload;
+            assert_eq!(moved["reversed"], true);
+            assert!(moved["session_id"].as_str() == Some(sid.as_str()) && moved["window_id"].as_str() == Some(tab.as_str()));
+            assert!(moved["block_id"].as_str() == Some(target));
+            cursor = Some(moved["cursor"].as_u64().ok_or("Missing next history cursor")?);
+            let view = ctrl.session_view(&sid).await?.payload;
+            assert!(view.active_window().is_some_and(|w| w.focused_block_id.as_deref() == Some(target)));
+        }
+        ctrl.session_destroy(&sid).await?;
+        eprintln!("PASS {version} reverse focus with cursor at {maximum}");
+    }
+    Ok(())
+}
+
+/// Keep the private client-to-server stream open while withholding
+/// replies. A second client must see the new process before disconnect.
+#[tokio::test]
+#[ignore = "needs the four verified OLO_REX_TEST_BUILDS archives unpacked by version"]
+async fn a_lost_session_or_floating_pane_reply_keeps_the_original_program() -> Result {
+    let root = PathBuf::from(std::env::var_os("OLO_REX_TEST_BUILDS").ok_or("Set OLO_REX_TEST_BUILDS")?);
+    for (version, maximum) in PINNED_BUILDS {
+        for floating in [false, true] {
+            let server = Scratch::start_with(Some(root.join(version).join("rex"))).await?.ok_or("Could not start the private server")?;
+            let method = if floating { "session.new_layer" } else { "session.create" };
+            eprintln!("Interrupt {method} on Rex {version} at {maximum}");
+            timeout(Duration::from_secs(20), lost_creation(&server, maximum, floating)).await??;
+            eprintln!("PASS {method} on Rex {version} at {maximum}");
+        }
+    }
+    Ok(())
+}
+
+async fn lost_creation(server: &Scratch, revision: u32, floating: bool) -> Result {
+    use tokio::{io::copy, net::UnixStream, sync::oneshot};
+
+    let (client, relay) = tokio::io::duplex(64 * 1024);
+    let socket = UnixStream::connect(&server.sock).await?;
+    let (stop, hold) = oneshot::channel();
+    let (ready, held) = oneshot::channel();
+    let mut pipe = tokio::task::JoinSet::new();
+    pipe.spawn(async move {
+        let (mut from_app, mut to_app) = tokio::io::split(relay);
+        let (mut from_server, mut to_server) = socket.into_split();
+        let replies = async {
+            tokio::select! {
+                _ = copy(&mut from_server, &mut to_app) => return,
+                _ = hold => {}
+            }
+            let _ = ready.send(());
+            std::future::pending::<()>().await;
+        };
+        tokio::select! {
+            _ = copy(&mut from_app, &mut to_server) => {}
+            _ = replies => {}
+        }
+    });
+
+    let (owner, _events) = ControlClient::connect_with_range(client, "localhost", ClientIdentity::olo_rex(None), None, ApiRange::pinned(revision)).await?;
+    // The desktop bootstraps before creating a session. Without any
+    // subscription or attachment, the server has no client to resume.
+    let boot = owner.session_bootstrap("all", None, None, &[]).await?.payload;
+    assert_eq!(owner.client_id(), Some(boot.client_id.as_str()));
+    assert!(boot.attach_all.sessions.is_empty());
+    let instance = owner.server_status().await?.payload.instance_id;
+    owner.server_whoami().await?;
+    let (observer, _events2) = server.connect_with_range(ApiRange::pinned(revision)).await?;
+    assert!(observer.session_list().await?.payload.is_empty());
+    let layout = json!({"block":{"flavor":"com.superlogical.terminal.shell","options":{"shell":"none","command":["/bin/bash"],"cwd":server.dir.join("home")}}});
+    let intent = if floating {
+        let (sid, tab, _) = server.session(&owner, "Terminal").await?;
+        owner.session_attach(&sid).await?;
+        owner.creation_intent("session.new_layer", json!({"session_id":sid,"window_id":tab,"bounds":[0.1,0.1,0.7,0.7],"focus":true,"layout":layout}))?
+    } else {
+        owner.creation_intent("session.create", json!({"label":"Terminal","initial_windows":[{"layout":layout}]}))?
+    };
+    stop.send(()).unwrap();
+    held.await?;
+    let creation = owner.create(&intent);
+    tokio::pin!(creation);
+    let before = tokio::select! {
+        _ = &mut creation => return Err("The request finished before the test closed its connection".into()),
+        shells = created_programs(&observer, floating) => shells?,
+    };
+    pipe.abort_all();
+    assert!(creation.await.is_err());
+    owner.disconnected().await;
+    while observer.client_list().await?.payload.iter().any(|c| c.client_id == boot.client_id && c.connection_state.as_deref() == Some("connected")) {
+        sleep(Duration::from_millis(25)).await;
+    }
+    let socket = UnixStream::connect(&server.sock).await?;
+    let (back, _events3) = ControlClient::connect_with_range(socket, "localhost", ClientIdentity::olo_rex(None), owner.reconnect_token(), ApiRange::pinned(revision)).await?;
+    assert!(back.welcome.client.as_ref().is_some_and(|id| id.resumed));
+    assert!(owner.client_id().is_some() && back.client_id() == owner.client_id() && !back.same_connection(&owner));
+    assert_eq!(back.server_status().await?.payload.instance_id, instance);
+    back.server_whoami().await?;
+    if floating {
+        back.session_attach(&before.0).await?;
+    }
+    let reply = back.create(&intent).await?.payload;
+    let (sid, tab, pane, layer, _) = &before;
+    if floating {
+        assert_eq!(reply["layer_id"].as_str(), Some(layer.as_str()));
+        assert_eq!(reply["block_ids"], json!([pane]));
+    } else {
+        assert_eq!(reply["session_id"].as_str(), Some(sid.as_str()));
+        assert_eq!(reply["initial_windows"][0]["window_id"].as_str(), Some(tab.as_str()));
+        assert_eq!(reply["initial_windows"][0]["block_ids"], json!([pane]));
+    }
+    assert_eq!(created_programs(&observer, floating).await?, before);
+    Ok(())
+}
+
+// Capture both the new shell and the original tile under a new float.
+async fn created_programs(ctrl: &ControlClient, floating: bool) -> Result<(String, String, String, String, Vec<(String, u32)>)> {
+    let expected = 1 + usize::from(floating);
+    let mut attached = false;
+    loop {
+        let sessions = ctrl.session_list().await?.payload;
+        assert!(sessions.len() <= 1);
+        if let Some(s) = sessions.first() {
+            let view = if attached {
+                ctrl.session_view(&s.session_id).await?.payload
+            } else {
+                attached = true;
+                ctrl.session_attach(&s.session_id).await?.payload.view
+            };
+            assert!(view.windows.len() <= 1);
+            if let Some(tab) = view.active_window().filter(|w| w.layers.len() >= expected) {
+                assert_eq!(tab.layers.len(), expected);
+                let mut jobs = Vec::new();
+                for block in tab.all_blocks() {
+                    let status = ctrl.terminal_process(&s.session_id, &block.block_id).await?.payload;
+                    if let Some(child) = status.child {
+                        jobs.push((block.block_id.clone(), child.pid));
+                    }
+                }
+                if jobs.len() == expected {
+                    assert_eq!(tab.all_blocks().count(), expected);
+                    let pane = tab.focused_block_id.as_ref().ok_or("No selected shell")?;
+                    let (_, layer, _) = view.find_block(pane).ok_or("Missing selected layer")?;
+                    assert_eq!(layer.layer_kind(), if floating { LayerKind::Floating } else { LayerKind::Tiled });
+                    jobs.sort();
+                    return Ok((s.session_id.clone(), tab.window_id.clone(), pane.clone(), layer.layer_id.clone(), jobs));
+                }
+            }
+        }
+        sleep(Duration::from_millis(25)).await;
+    }
+}
+
+/// All six connections see the same private session. Hold the installed
+/// build fixed while crossing the Undo, tiled zoom and creation boundaries.
+#[tokio::test]
+#[ignore = "needs the four verified OLO_REX_TEST_BUILDS archives unpacked by version"]
+async fn pinned_workspace_boundaries() -> Result {
+    let root = PathBuf::from(std::env::var_os("OLO_REX_TEST_BUILDS").ok_or("Set OLO_REX_TEST_BUILDS")?);
+    for (version, maximum) in PINNED_BUILDS {
+        let mut server = Scratch::start_with(Some(root.join(version).join("rex"))).await?.ok_or("Could not launch the selected server")?;
+        eprintln!("Workspace boundaries on Rex {version}, maximum {maximum}");
+        timeout(Duration::from_secs(30), workspace_boundaries(&mut server, version, maximum)).await??;
+        eprintln!("PASS {version} at 19, 20, 21, 25, 26 and {maximum}");
+    }
+    Ok(())
+}
+
+async fn workspace_boundaries(server: &mut Scratch, version: &str, maximum: u32) -> Result {
+    let check_build = async |ctrl: &ControlClient, revision: u32| -> Result {
+        assert_eq!(ctrl.api_revision(), revision);
+        assert_eq!(ctrl.welcome.api_server_revision, maximum);
+        let installed = ctrl.server_version().await?.payload;
+        assert_eq!(installed.version, version);
+        assert_eq!(installed.api_revision, maximum);
+        assert_eq!(ctrl.supports("client.undo_close"), revision >= 20);
+        Ok(())
+    };
+    // An orderly client.close would retire the client. Drop just the test
+    // transport so the same client can resume after losing the reply.
+    let socket = tokio::net::UnixStream::connect(&server.sock).await?.into_std()?;
+    let interrupt = socket.try_clone()?;
+    let socket = tokio::net::UnixStream::from_std(socket)?;
+    let (owner, _events) = ControlClient::connect_unix_with_range(socket, ClientIdentity::olo_rex(None), ApiRange::pinned(26)).await?;
+    check_build(&owner, 26).await?;
+    let instance = owner.server_status().await?.payload;
+    owner.server_whoami().await?;
+    let (sid, tab, base) = server.session(&owner, "Nested layout").await?;
+    owner.session_attach(&sid).await?;
+    let options = json!({"shell":"none","command":["/bin/bash"],"cwd":server.dir.join("home")});
+    let leaf = json!({"block":{"flavor":"com.superlogical.terminal.shell","options":options}});
+    let payload = json!({"session_id":sid,"anchor_id":base,"direction":"horizontal","side":"after","ratio":0.7,"focus":true,
+        "layout":{"split":{"direction":"vertical","ratio":0.5,"before":leaf,"after":leaf}}});
+    let intent = owner.creation_intent("session.new_split", payload.clone())?;
+    let made = owner.create(&intent).await?.payload;
+    let top = made["block_ids"][0].as_str().ok_or("Missing upper pane")?;
+    let bottom = made["block_ids"][1].as_str().ok_or("Missing lower pane")?;
+    assert!(top != bottom && top != base && bottom != base);
+    assert!(made["split_ids"][0].is_string());
+    let same_split = |reply: &Value| {
+        assert_eq!(reply["anchor_id"], base);
+        assert_eq!(reply["block_ids"], made["block_ids"]);
+        assert_eq!(reply["split_ids"], made["split_ids"]);
+    };
+    let nested = |view: &SessionView| {
+        assert_eq!(view.windows.len(), 1);
+        let (window, layer, _) = view.find_block(&base).unwrap();
+        assert_eq!(window.window_id, tab);
+        assert_eq!(layer.layer_kind(), LayerKind::Tiled);
+        assert_eq!(layer.blocks.len(), 3);
+        let root = layer.layout.as_ref().unwrap().split.as_ref().unwrap();
+        assert_eq!(root.direction, SplitDirection::Horizontal);
+        assert!((root.ratio - 0.7).abs() < 1e-6);
+        assert_eq!(root.before.block_id.as_ref(), Some(&base));
+        let pair = root.after.split.as_ref().unwrap();
+        assert_eq!(pair.direction, SplitDirection::Vertical);
+        assert_eq!(pair.before.block_id.as_deref(), Some(top));
+        assert_eq!(pair.after.block_id.as_deref(), Some(bottom));
+        assert!(view.find_block(top).is_some() && view.find_block(bottom).is_some());
+    };
+    let first = owner.session_view(&sid).await?.payload;
+    nested(&first);
+    same_split(&owner.create(&intent).await?.payload);
+    let repeated = owner.session_view(&sid).await?.payload;
+    nested(&repeated);
+    assert_eq!(repeated.revision, first.revision);
+    let pid = owner.terminal_process(&sid, bottom).await?.payload.child.ok_or("Missing split shell")?.pid;
+
+    let (old, _old) = server.connect_with_range(ApiRange::pinned(19)).await?;
+    let (undo, _undo) = server.connect_with_range(ApiRange::pinned(20)).await?;
+    let (zoom, _zoom) = server.connect_with_range(ApiRange::pinned(21)).await?;
+    let (unkeyed, _unkeyed) = server.connect_with_range(ApiRange::pinned(25)).await?;
+    let (latest, _latest) = server.connect_with_range(ApiRange::pinned(maximum)).await?;
+    let peers = [(&old, 19), (&undo, 20), (&zoom, 21), (&unkeyed, 25), (&latest, maximum)];
+    for (peer, rev) in peers {
+        check_build(peer, rev).await?;
+        nested(&peer.session_attach(&sid).await?.payload.view);
+    }
+    assert!(matches!(unkeyed.creation_intent("session.new_split", payload), Err(RexError::UnsupportedRevision { required: 26, selected: 25, .. })));
+    assert!(matches!(old.block_close_with_undo(&sid, bottom, 60).await, Err(RexError::UnsupportedRevision { required: 20, selected: 19, .. })));
+    assert!(matches!(old.client_undo_close().await, Err(RexError::UnsupportedRevision { required: 20, selected: 19, .. })));
+    nested(&latest.session_view(&sid).await?.payload);
+
+    // A request queues behind the owner. Once it is released the second
+    // client keeps that pane, including across the first client's return.
+    owner.session_claim_blocks(&sid, &[base.clone(), top.to_owned()], true).await?;
+    latest.session_claim_blocks(&sid, std::slice::from_ref(&base), false).await?;
+    let held = latest.session_view(&sid).await?.payload;
+    assert!(held.find_block(&base).unwrap().2.owner.as_deref() == owner.client_id());
+    owner.session_disown_block(&sid, &base).await?;
+    let handed = latest.session_view(&sid).await?.payload;
+    assert!(handed.find_block(&base).unwrap().2.owner.as_deref() == latest.client_id());
+    interrupt.shutdown(std::net::Shutdown::Both)?;
+    owner.disconnected().await;
+    let socket = tokio::net::UnixStream::connect(&server.sock).await?;
+    let (resumed, _resumed) = ControlClient::connect_with_range(socket, "localhost", ClientIdentity::olo_rex(None), owner.reconnect_token(), ApiRange::pinned(26)).await?;
+    check_build(&resumed, 26).await?;
+    assert!(!owner.same_connection(&resumed));
+    assert!(resumed.welcome.client.as_ref().is_some_and(|client| client.resumed));
+    assert!(owner.client_id().is_some() && owner.client_id() == resumed.client_id());
+    assert_eq!(resumed.server_status().await?.payload.instance_id, instance.instance_id);
+    resumed.server_whoami().await?;
+    same_split(&resumed.create(&intent).await?.payload);
+    let back = resumed.session_view(&sid).await?.payload;
+    nested(&back);
+    assert!(back.find_block(&base).unwrap().2.owner.as_deref() == latest.client_id());
+    assert!(back.find_block(top).unwrap().2.owner.as_deref() == resumed.client_id());
+    assert_eq!(resumed.terminal_process(&sid, bottom).await?.payload.child.unwrap().pid, pid);
+
+    undo.block_close_with_undo(&sid, bottom, 60).await?;
+    assert!(latest.session_view(&sid).await?.payload.find_block(bottom).is_none());
+    let restored = undo.client_undo_close().await?.payload;
+    assert_eq!(restored.session_id.as_ref(), Some(&sid));
+    assert_eq!(restored.window_id.as_ref(), Some(&tab));
+    assert_eq!(restored.block_id.as_deref(), Some(bottom));
+    nested(&old.session_view(&sid).await?.payload);
+    assert_eq!(latest.terminal_process(&sid, bottom).await?.payload.child.unwrap().pid, pid);
+
+    let float = latest.session_new_layer(&sid, Some(&tab), [0.1, 0.1, 0.5, 0.6], true, Some(options)).await?.payload;
+    let pane = float["block_ids"][0].as_str().ok_or("Missing floating pane")?;
+    zoom.session_zoom_block(&sid, Some(top), Some(true)).await?;
+    latest.session_zoom_block(&sid, Some(pane), Some(true)).await?;
+    for (peer, revision) in peers {
+        let view = peer.session_view(&sid).await?.payload;
+        nested(&view);
+        let window = &view.windows[0];
+        assert_eq!(window.zoomed_block_id.as_deref(), Some(pane));
+        assert_eq!(window.tiled_zoomed_block_id.as_deref(), (revision >= 21).then_some(top));
+    }
+    latest.session_zoom_block(&sid, Some(pane), Some(false)).await?;
+    assert_eq!(zoom.session_view(&sid).await?.payload.windows[0].tiled_zoomed_block_id.as_deref(), Some(top));
+    zoom.session_zoom_block(&sid, Some(top), Some(false)).await?;
+    nested(&latest.session_view(&sid).await?.payload);
+
+    server.replace().await?;
+    resumed.disconnected().await;
+    let (new, _new) = server.connect_with_range(ApiRange::pinned(26)).await?;
+    let replacement = new.server_status().await?.payload;
+    assert_eq!(replacement.host_id, instance.host_id);
+    assert_ne!(replacement.instance_id, instance.instance_id);
+    new.server_whoami().await?;
+    assert!(matches!(new.create(&intent).await, Err(RexError::Protocol(_))));
+    assert!(new.session_list().await?.payload.is_empty());
+    Ok(())
+}
+
+/// A broken client connection leaves the program alive. Replacing the
+/// server with restore disabled retires that program and its old handles.
+async fn recover_connections(server: &mut Scratch, revision: u32, maximum: u32) -> Result {
+    let (first, _events) = server.connect_with_range(ApiRange::pinned(revision)).await?;
+    let original = first.server_status().await?.payload;
+    assert!(!original.instance_id.is_empty());
+    let (session, tab, block) = server.session(&first, "recover").await?;
+    first.session_attach(&session).await?;
+    let pid = first.terminal_process(&session, &block).await?.payload.child.ok_or("Missing the original shell")?.pid;
+    first.close();
+    first.disconnected().await;
+    let (second, _events) = server.connect_with_range(ApiRange::pinned(revision)).await?;
+    assert!(!first.same_connection(&second));
+    assert_eq!(second.api_revision(), revision);
+    let boot = second.session_bootstrap("all", Some(&session), None, &[]).await?.payload;
+    assert_eq!(original.instance_id, boot.server_status.instance_id);
+    second.session_attach(&session).await?;
+    let view = second.session_view(&session).await?.payload;
+    assert_eq!(view.find_block(&block).ok_or("The pane disappeared on reconnect")?.0.window_id, tab);
+    assert_eq!(second.terminal_process(&session, &block).await?.payload.child.ok_or("The shell exited on reconnect")?.pid, pid);
+    second.terminal_resize(&session, &block, 90, 25, Some(8), Some(16)).await?;
+
+    server.replace().await?;
+    second.disconnected().await;
+    assert!(second.is_closed() && !second.supports("session.view"));
+    assert!(second.session_view(&session).await.is_err());
+    let (next, _events) = server.connect_with_range(ApiRange::pinned(revision)).await?;
+    assert!(!second.same_connection(&next));
+    let boot = next.session_bootstrap("all", None, None, &[]).await?.payload;
+    assert_ne!(boot.server_status.instance_id, original.instance_id);
+    assert_eq!(boot.server_status.host_id, original.host_id);
+    assert_eq!((next.api_revision(), next.welcome.api_server_revision), (revision, maximum));
+    assert!(next.session_list().await?.payload.is_empty());
+    assert!(next.session_view(&session).await.is_err());
+    let (created, _, pane) = server.session(&next, "after replacement").await?;
+    assert_ne!(created, session);
+    assert_ne!(pane, block);
+    next.session_attach(&created).await?;
+    next.terminal_resize(&created, &pane, 83, 27, Some(8), Some(16)).await?;
+    assert_eq!(next.supports("client.undo_close"), revision >= 20);
+    assert_eq!(next.supports("session.transfer_window"), revision >= 22);
+    next.session_destroy(&created).await?;
+    next.close();
+    Ok(())
+}
+
+async fn negotiated_contract(server: &Scratch, ctrl: ControlClient, expected: Option<&str>) -> Result {
+    let selected = ctrl.api_revision();
+    let maximum = ctrl.welcome.api_server_revision;
+    assert_eq!(selected, ctrl.capabilities().offered.max.min(maximum));
+    let bootstrap = ctrl.session_bootstrap("all", None, None, &[]).await?.payload;
+    let version = ctrl.server_version().await?.payload;
+    eprintln!("Rex {} {}, maximum {maximum}, selected {selected}", version.version, version.commit);
+    if let Some(expected) = expected {
+        assert_eq!(version.version, expected);
+    }
+    assert_eq!(version.api_revision, maximum);
+    assert_eq!(ctrl.capabilities().instance_id().as_deref(), Some(bootstrap.server_status.instance_id.as_str()));
+    let creators = ctrl.block_creator_list().await?.payload;
+    let terminal = creators.creators.iter().find(|c| c.name == "com.superlogical.terminal").ok_or("terminal missing")?;
+    let keys = ctrl.client_keymap(&[], &[], &[]).await?.payload;
+    let actions = keys.actions.unwrap_or_default();
+    for (method, revision) in [("program_resume_records", 24), ("input", 35)] {
+        let qualified = format!("com.superlogical.terminal.{method}");
+        assert_eq!(terminal.api.methods.contains_key(method), selected >= revision, "creator {method}");
+        assert_eq!(ctrl.supports(&qualified), selected >= revision, "capability {method}");
+        assert_eq!(actions.iter().any(|a| a.name == qualified), selected >= revision, "action {method}");
+    }
+    assert_eq!(ctrl.supports("client.undo_close"), selected >= 20);
+    assert_eq!(ctrl.supports("session.transfer_window"), selected >= 22);
+    let (old, _other_events) = server.connect_with_range(ApiRange::pinned(19)).await?;
+    assert_eq!(old.api_revision(), 19);
+    assert!(matches!(old.client_undo_close().await, Err(RexError::UnsupportedRevision { selected: 19, .. })));
+    assert!(old.session_create_block("missing", CreateBlock { flavor: "com.superlogical.terminal.shell", host: Some("other"), ..Default::default() }).await.is_err());
+    let (sid, _, bid) = server.session(&ctrl, "contract").await?;
+    ctrl.session_attach(&sid).await?;
+    ctrl.terminal_resize(&sid, &bid, 80, 24, Some(8), Some(16)).await?;
+    if selected >= 35 {
+        let reply = ctrl.terminal_input(&sid, &bid, &[InputPart::Text(" ".into()), InputPart::Key("enter".into())]).await?;
+        assert!(reply.payload.bytes_written > 0);
+    }
+    if selected >= 20 {
+        let split = ctrl.session_new_split(&sid, Some(&bid), "right", Some(json!({"command":["/bin/bash"]}))).await?;
+        let other = split.payload["block_ids"][0].as_str().ok_or("missing split block")?;
+        ctrl.block_close_with_undo(&sid, other, 60).await?;
+        assert_eq!(ctrl.client_undo_close().await?.payload.block_id.as_deref(), Some(other));
+        assert!(ctrl.session_view(&sid).await?.payload.windows.iter().any(|w| w.find_block(other).is_some()));
+    }
+    ctrl.session_destroy(&sid).await?;
+    assert!(old.session_list().await?.payload.is_empty());
+    old.close();
+    ctrl.close();
+    Ok(())
+}
+
+/// Probe only virtual devices on an isolated server. Never open a data
+/// stream or access the machine's sound server in this test.
+#[tokio::test]
+#[ignore = "live: isolated Rex server audio readiness, no sound devices"]
+async fn detached_audio_readiness_without_streams() -> Result {
+    let Some(server) = Scratch::start().await? else { return Ok(()) };
+    let (ctrl, _events) = server.connect().await?;
+    ctrl.session_bootstrap("all", None, Some(&[]), &[]).await?;
+    ctrl.block_creator_list().await?;
+    let (sid, _, _) = server.session(&ctrl, "audio metadata").await?;
+    ctrl.session_attach(&sid).await?;
+    for short in ["microphone", "speaker"] {
+        let flavor = format!("com.superlogical.audio.{short}");
+        let Some(protocol) = ctrl.audio_protocol(&flavor) else {
+            eprintln!("API {}, no {short} provider", ctrl.api_revision());
+            continue;
+        };
+        let created = ctrl.session_new_block(&sid, &flavor, None, None).await?;
+        let id = created.payload["block_id"].as_str().ok_or("no audio block ID")?;
+        let listed = ctrl.session_list_blocks(&sid).await?.payload;
+        let block = listed.blocks.iter().find(|b| b.block_id.as_deref() == Some(id)).ok_or("no audio block")?;
+        assert_eq!(block.flavor, flavor);
+        let claim = ctrl.session_claim_blocks(&sid, &[id.into()], false).await?;
+        let owner = claim.payload["blocks"][0]["owner"].as_str();
+        let status = ctrl.audio_status(&sid, id).await?.payload;
+        eprintln!(
+            "{short} {protocol} listed={} placement={:?} owned={} status={} ready={} backend={} listening={} playing={} problems={:?}",
+            block.creator_name,
+            block.placement,
+            owner == ctrl.client_id(),
+            status.flavor,
+            status.ready,
+            status.backend,
+            status.listening,
+            status.playing,
+            status.problems.iter().map(|p| p.code.as_str()).collect::<Vec<_>>(),
+        );
+        ctrl.block_close(&sid, id).await?;
+    }
+    ctrl.session_destroy(&sid).await?;
+    ctrl.close();
+    Ok(())
+}
+
+/// A tab needs an initial block. Check the temporary anchor has exited,
+/// and close only that exact block after confirming both placements.
+#[tokio::test]
+#[ignore = "live: isolated Rex server and disposable shell"]
+async fn move_a_running_pane_to_a_new_tab() -> Result {
+    let Some(server) = Scratch::start().await? else { return Ok(()) };
+    let (ctrl, _events) = server.connect().await?;
+    for split in [true, false] {
+        let (sid, original, pane) = server.session(&ctrl, "Move").await?;
+        ctrl.session_attach(&sid).await?;
+        ctrl.session_claim_blocks(&sid, std::slice::from_ref(&pane), true).await?;
+        let sibling = if split {
+            let result = ctrl.session_new_split(&sid, Some(&pane), "down", Some(json!({"command":["/bin/bash"]}))).await?;
+            ctrl.session_focus_block(&sid, &pane).await?;
+            Some(result.payload["block_ids"][0].as_str().ok_or("Missing sibling ID")?.to_owned())
+        } else {
+            None
+        };
+        let pid = ctrl.terminal_process(&sid, &pane).await?.payload.child.ok_or("The original shell did not start")?.pid;
+        let shell = json!({"shell":"none","command":["/bin/true"],"exit":{"on_completion":false}});
+        let created = ctrl.session_new_window_with_focus(&sid, None, Some(shell), false).await?.payload;
+        let new_tab = created["window_id"].as_str().ok_or("Missing new tab ID")?;
+        let ids = created["block_ids"].as_array().ok_or("Missing anchor IDs")?;
+        assert_eq!(ids.len(), 1);
+        let anchor = ids[0].as_str().ok_or("Missing anchor ID")?;
+        assert_ne!(anchor, pane);
+        assert_ne!(new_tab, original);
+        assert!(!anchor.is_empty() && !new_tab.is_empty());
+        let exit = timeout(Duration::from_secs(4), async {
+            loop {
+                let state = ctrl.terminal_process(&sid, anchor).await?.payload;
+                if let Some(exit) = state.last_exit {
+                    assert!(state.child.is_none());
+                    return Ok::<_, RexError>(exit);
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await??;
+        assert_eq!(exit.exit_code, 0);
+        let before = ctrl.session_view(&sid).await?.payload;
+        assert_eq!(before.session_id, sid);
+        assert_eq!(before.active_window_id.as_ref(), Some(&original));
+        assert_eq!(before.find_block(&pane).unwrap().0.window_id, original);
+        let destination = before.find_block(anchor).unwrap().0;
+        assert_eq!(destination.window_id, new_tab);
+        assert_eq!(destination.all_blocks().count(), 1);
+        let moved = ctrl.session_move_block(&sid, &pane, anchor, "right").await?.payload;
+        let placed = ctrl.session_view(&sid).await?.payload;
+        assert_eq!(placed.session_id, sid);
+        assert!(placed.revision >= moved["revision"].as_u64().ok_or("Missing move revision")?);
+        assert_eq!(placed.find_block(&pane).unwrap().0.window_id, new_tab);
+        let destination = placed.find_block(anchor).unwrap().0;
+        assert_eq!(destination.window_id, new_tab);
+        assert_eq!(destination.all_blocks().count(), 2);
+        if let Some(other) = &sibling {
+            assert_eq!(placed.find_block(other).unwrap().0.window_id, original);
+        }
+        assert_eq!(ctrl.terminal_process(&sid, &pane).await?.payload.child.unwrap().pid, pid);
+        ctrl.block_close(&sid, anchor).await?;
+        ctrl.session_focus_block(&sid, &pane).await?;
+        let after = ctrl.session_view(&sid).await?.payload;
+        assert_eq!(after.session_id, sid);
+        assert_eq!(after.active_window_id.as_deref(), Some(new_tab));
+        assert!(after.find_block(anchor).is_none());
+        let destination = after.find_block(&pane).unwrap().0;
+        assert_eq!(destination.window_id, new_tab);
+        assert_eq!(destination.focused_block_id.as_ref(), Some(&pane));
+        assert_eq!(destination.all_blocks().count(), 1);
+        if let Some(other) = sibling {
+            assert_eq!(after.find_block(&other).unwrap().0.window_id, original);
+        }
+        let shell = ctrl.terminal_process(&sid, &pane).await?.payload;
+        assert_eq!(shell.child.unwrap().pid, pid);
+        assert!(shell.last_exit.is_none());
+    }
+    Ok(())
+}
+
+/// Read two increasing values from a new stream. A snapshot alone
+/// cannot satisfy this check.
+async fn counter(server: &Scratch, ctrl: &ControlClient, session: &str, pane: &str, minimum: u32) -> Result<u32> {
+    let ticket = ctrl.data_connect(session, pane, "terminal", DATA_TERMINAL_SUBPROTOCOL).await?.payload.ticket;
+    let mut stream = TerminalDataStream::connect_hello(tokio::net::UnixStream::connect(&server.sock).await?, "localhost", &ticket).await?;
+    let value = timeout(Duration::from_secs(5), async {
+        let mut buffer = Vec::new();
+        let mut first = None;
+        let marker = b"REX-COUNT:";
+        loop {
+            let TerminalStreamFrame::Bytes(bytes) = stream.next_frame().await? else {
+                return Err(RexError::Protocol("The counter stream ended early.".into()));
+            };
+            buffer.extend_from_slice(&bytes);
+            let mut latest = minimum;
+            for window in buffer.windows(marker.len() + 8) {
+                if !window.starts_with(marker) {
+                    continue;
+                }
+                let digits = &window[marker.len()..];
+                if !digits.iter().all(u8::is_ascii_digit) {
+                    continue;
+                }
+                let n = digits.iter().fold(0u32, |v, &d| v * 10 + u32::from(d - b'0'));
+                latest = latest.max(n);
+            }
+            if latest > minimum && latest > *first.get_or_insert(latest) {
+                return Ok::<u32, RexError>(latest);
+            }
+            let keep = buffer.len().saturating_sub(marker.len() + 7);
+            buffer.drain(..keep);
+        }
+    })
+    .await??;
+    stream.close_clean().await;
+    Ok(value)
+}
+
+#[tokio::test]
+#[ignore = "live: two clients on an isolated Rex server"]
+async fn two_clients_follow_a_counter_through_transfer_and_undo() -> Result {
+    let Some(server) = Scratch::start().await? else { return Ok(()) };
+    let (one, _events_one) = server.connect().await?;
+    let (two, _events_two) = server.connect().await?;
+    let (from, tab, pane) = server.session(&one, "From").await?;
+    let (to, other, sibling) = server.session(&one, "To").await?;
+    for client in [&one, &two] {
+        client.session_attach(&from).await?;
+        client.session_attach(&to).await?;
+    }
+    let shell = || Some(json!({"shell":"none","command":["/bin/bash"],"cwd":server.dir.join("home")}));
+    one.session_new_window_with_focus(&from, None, shell(), false).await?;
+    let split = one.session_new_split(&from, Some(&pane), "down", shell()).await?;
+    let split_pane = split.payload["block_ids"][0].as_str().ok_or("The split needs an ID.")?;
+    one.session_focus_block(&from, &pane).await?;
+    one.session_claim_blocks(&from, std::slice::from_ref(&pane), true).await?;
+    two.session_claim_blocks(&from, std::slice::from_ref(&pane), false).await?;
+    let pid = one.terminal_process(&from, &pane).await?.payload.child.unwrap().pid;
+    one.terminal_write(&from, &pane, "i=0; while ((i<1200)); do ((++i)); printf 'REX-COUNT:%08d\\n' \"$i\"; read -r -n 1 -t 0.025 && break; done\n").await?;
+    let before = counter(&server, &two, &from, &pane, 0).await?;
+    let missing = format!("session:{}", Uuid::new_v4());
+    assert!(one.session_transfer_window(&from, &tab, &missing, None, Some(true)).await.is_err());
+    let unchanged = two.session_view(&from).await?.payload;
+    let (old, _, block) = unchanged.find_block(&pane).unwrap();
+    assert_eq!(old.window_id, tab);
+    assert_eq!(block.owner.as_deref(), one.client_id());
+
+    let transfer = one.session_transfer_window(&from, &tab, &to, Some(&other), Some(true)).await?.payload;
+    for client in [&one, &two] {
+        let left = client.session_view(&from).await?.payload;
+        let right = client.session_view(&to).await?.payload;
+        assert!(left.revision >= transfer.revision && right.revision >= transfer.to_revision);
+        assert!(left.find_block(&pane).is_none() && left.find_block(split_pane).is_none());
+        let (new, _, _) = right.find_block(&pane).unwrap();
+        assert_eq!(new.window_id, tab);
+        assert_eq!(new.focused_block_id.as_ref(), Some(&pane));
+        assert_eq!(right.find_block(split_pane).unwrap().0.window_id, tab);
+        assert_eq!(right.find_block(&sibling).unwrap().0.window_id, other);
+        assert_eq!(client.terminal_process(&to, &pane).await?.payload.child.unwrap().pid, pid);
+    }
+    let moved = counter(&server, &one, &to, &pane, before).await?;
+    one.block_close_with_undo(&to, &pane, 60).await?;
+    assert!(two.session_view(&to).await?.payload.find_block(&pane).is_none());
+    let restored = one.client_undo_close().await?.payload;
+    assert_eq!(restored.block_id.as_ref(), Some(&pane));
+    let final_view = two.session_view(&to).await?.payload;
+    assert_eq!(final_view.find_block(&pane).unwrap().0.window_id, tab);
+    assert_eq!(two.terminal_process(&to, &pane).await?.payload.child.unwrap().pid, pid);
+    let resumed = counter(&server, &two, &to, &pane, moved).await?;
+    assert!(before < moved && moved < resumed);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "live: isolated recursive split and swap"]
+async fn split_beside_a_group_and_swap_without_restarting_the_shells() -> Result {
+    let Some(server) = Scratch::start().await? else { return Ok(()) };
+    let (ctrl, _events) = server.connect().await?;
+    let (sid, tab, pane) = server.session(&ctrl, "Arrange").await?;
+    ctrl.session_attach(&sid).await?;
+    let options = json!({"shell":"none","command":["/bin/bash"],"cwd":server.dir.join("home")});
+    let pair = ctrl.session_new_split(&sid, Some(&pane), "down", Some(options.clone())).await?.payload;
+    let root = pair["split_ids"][0].as_str().ok_or("Missing group ID")?;
+    let block = json!({"block":{"flavor":"com.superlogical.terminal.shell","options":options}});
+    let request = json!({"session_id":sid,"anchor_id":root,"direction":"horizontal","side":"before","ratio":0.3,"focus":true,
+        "layout":{"split":{"direction":"vertical","ratio":0.5,"before":block,"after":block}}});
+    let intent = ctrl.creation_intent("session.new_split", request)?;
+    let created = ctrl.create(&intent).await?.payload;
+    let again = ctrl.create(&intent).await?.payload;
+    assert_eq!(created["block_ids"], again["block_ids"]);
+    let first = created["block_ids"][0].as_str().ok_or("Missing inserted pane")?;
+    let second = created["block_ids"][1].as_str().ok_or("Missing inserted sibling")?;
+    let view = ctrl.session_view(&sid).await?.payload;
+    let (target, layer, _) = view.find_block(first).unwrap();
+    assert_eq!(target.window_id, tab);
+    assert_eq!(target.all_blocks().count(), 4);
+    let boundary = layer.layout.as_ref().unwrap().split.as_ref().unwrap();
+    assert_eq!(boundary.direction, SplitDirection::Horizontal);
+    assert!((boundary.ratio - 0.3).abs() < 1e-9);
+    assert_eq!(boundary.after.split.as_ref().unwrap().split_id, root);
+    let inserted = boundary.before.split.as_ref().unwrap();
+    assert_eq!(inserted.before.block_id.as_deref(), Some(first));
+    assert_eq!(inserted.after.block_id.as_deref(), Some(second));
+    let old_pid = ctrl.terminal_process(&sid, &pane).await?.payload.child.unwrap().pid;
+    let new_pid = ctrl.terminal_process(&sid, first).await?.payload.child.unwrap().pid;
+    ctrl.session_swap_blocks(&sid, &pane, first).await?;
+    let after = ctrl.session_view(&sid).await?.payload;
+    let swapped = after.find_block(&pane).unwrap().1.layout.as_ref().unwrap().split.as_ref().unwrap();
+    assert_eq!(swapped.before.split.as_ref().unwrap().before.block_id.as_ref(), Some(&pane));
+    assert_eq!(swapped.after.split.as_ref().unwrap().before.block_id.as_deref(), Some(first));
+    assert_eq!(ctrl.terminal_process(&sid, &pane).await?.payload.child.unwrap().pid, old_pid);
+    assert_eq!(ctrl.terminal_process(&sid, first).await?.payload.child.unwrap().pid, new_pid);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "live: two isolated clients share the setup block"]
+async fn two_clients_share_onboarding_steps_and_clear_the_last_page() -> Result {
+    let Some(server) = Scratch::start().await? else { return Ok(()) };
+    let (writer, mut changes) = server.connect().await?;
+    let (viewer, mut notices) = server.connect().await?;
+    let request = json!({"initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.onboarding.onboarding"}}}]});
+    let created = writer.call_raw("session.create", Some(request)).await?.payload;
+    let sid = created["session_id"].as_str().ok_or("missing setup session")?;
+    let id = created["initial_windows"][0]["block_ids"][0].as_str().ok_or("missing setup block")?;
+    writer.session_attach(sid).await?;
+    viewer.session_attach(sid).await?;
+    assert_eq!(viewer.onboarding_state(sid, id).await?.payload, json!({"generation":0}));
+    let mut before = 0;
+    for (step, generation) in [("", 0), ("styling", 1), ("styling", 1), ("integrations", 2), ("migrate", 3), ("devices", 4), ("finish", 5), ("", 6), ("welcome", 7)] {
+        let mut expected = json!({"generation":generation});
+        if !step.is_empty() {
+            expected["step"] = json!(step);
+        }
+        assert_eq!(writer.onboarding_set_step(sid, id, step).await?.payload, expected);
+        if generation > before {
+            for events in [&mut changes, &mut notices] {
+                let update = event(events, |e| {
+                    matches!(e, ControlEvent::BlockEvent { session_id, block_id, creator_name, name, .. }
+                    if session_id == sid && block_id == id && creator_name == "com.superlogical.onboarding" && name == "step_changed")
+                })
+                .await?;
+                let ControlEvent::BlockEvent { payload, .. } = update else { unreachable!() };
+                assert_eq!(payload, expected);
+            }
+        }
+        before = generation;
+        assert_eq!(viewer.onboarding_state(sid, id).await?.payload, expected);
+    }
+    writer.session_destroy(sid).await?;
+    writer.close();
+    viewer.close();
     Ok(())
 }

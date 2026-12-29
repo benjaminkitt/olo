@@ -77,6 +77,7 @@ static CARRY: Slot<CarryWindow> = Slot::new();
 static REPOS: Slot<ReposWindow> = Slot::new();
 static REPO_FORM: Slot<RepoForm> = Slot::new();
 static ADD_HOST: Slot<AddHostWindow> = Slot::new();
+static SAVE_HOST: Slot<AddHostWindow> = Slot::new();
 static MOVE: Slot<MoveWindow> = Slot::new();
 static BACKUP_RESTORE: Slot<BackupRestoreWindow> = Slot::new();
 
@@ -666,6 +667,7 @@ pub struct AddHostWindow {
     /// How Rex runs on the host, and whether to set it up.
     mode: olo_rex_client::ServerMode,
     set_up: bool,
+    saved_only: bool,
     /// A host was given to the app to add as it is (no setting up): the
     /// window closes once the app has taken it.
     added: bool,
@@ -682,6 +684,12 @@ pub(crate) fn add_host_options() -> WindowOptions {
 pub fn open_add_host() {
     rex_live::window_open_once(Page::Setup, || ADD_HOST.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|w| w.is_open()));
     ADD_HOST.open(add_host_options, |cx| AddHostWindow::new(cx), || AddHostMsg::Changed);
+}
+
+/// OTalk has its own connection manager. Saving a host here needs
+/// only the desktop settings, even if the native client is also open.
+pub(crate) fn open_saved_host() {
+    SAVE_HOST.open(add_host_options, |cx| AddHostWindow { saved_only: true, set_up: false, ..AddHostWindow::new(cx) }, || AddHostMsg::Changed);
 }
 
 impl AddHostWindow {
@@ -709,7 +717,7 @@ impl AddHostWindow {
         });
         // (Told as a change is: a stage that waits moves its bar.)
         cx.send(AddHostMsg::Changed);
-        AddHostWindow { name, address, mode: Default::default(), set_up: true, added: false, phase: 0.0, tick: None }
+        AddHostWindow { name, address, mode: Default::default(), set_up: true, saved_only: false, added: false, phase: 0.0, tick: None }
     }
 
     #[cfg(test)]
@@ -720,7 +728,8 @@ impl AddHostWindow {
 
     /// What the address typed is.
     fn kind(&self, cx: &Cx<Self>) -> setup::Address {
-        setup::address(self.address.read(cx).text())
+        let address = self.address.read(cx).text();
+        if self.saved_only { crate::rex::saved_address(address) } else { setup::address(address) }
     }
 }
 
@@ -730,10 +739,28 @@ impl View for AddHostWindow {
     fn window_closing(&mut self, _: &mut Cx<Self>) {
         // (The app lets the host being set up go: work that changes
         // nothing there is ended, a step being carried out is let finish.)
-        rex_live::window_closed(Page::Setup);
+        if !self.saved_only {
+            rex_live::window_closed(Page::Setup);
+        }
     }
 
     fn message(&mut self, message: AddHostMsg, cx: &mut Cx<Self>) {
+        if self.saved_only {
+            match message {
+                AddHostMsg::Done(false) => cx.request_close(),
+                AddHostMsg::Done(true) if !self.added => {
+                    let address = self.address.read(cx).text().to_owned();
+                    let name = self.name.read(cx).text().to_owned();
+                    crate::prefs().edit_as("", words::tr("Add Host"), |settings| self.added = crate::rex::save_host(&mut settings.rex.hosts, &name, &address));
+                    if self.added {
+                        cx.request_close();
+                    }
+                }
+                _ => {}
+            }
+            cx.invalidate();
+            return;
+        }
         match message {
             AddHostMsg::Changed => {
                 let stage = match rex_live::setup() {
@@ -783,8 +810,8 @@ impl View for AddHostWindow {
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         let p = theme::palette();
-        let said = rex_live::setup();
-        if matches!(said, Of::Other) || rex_live::from_before(Page::Setup) || !rex_live::there() {
+        let said = if self.saved_only { Of::Nothing } else { rex_live::setup() };
+        if !self.saved_only && (matches!(said, Of::Other) || rex_live::from_before(Page::Setup) || !rex_live::there()) {
             return no_page(matches!(said, Of::Other), Page::Setup, "Olo Rex Client isn’t running. It adds the host, sets it up and connects to it: open it, then add the host here.");
         }
         // (It fills its window: an alert shorter than the window's least
@@ -797,14 +824,15 @@ impl View for AddHostWindow {
                     &self.name,
                     &self.address,
                     &self.kind(cx),
-                    self.mode,
+                    (!self.saved_only).then_some(self.mode),
                     self.set_up,
                     cx.msg_with(|i: &usize| AddHostMsg::Mode(*i)),
                     cx.msg_with(|on: &bool| AddHostMsg::SetUp(*on)),
                     cx.msg_with(|add: &bool| AddHostMsg::Done(*add)),
                 );
                 // (Why the app wouldn't add it, under the form.)
-                match rex_live::said(Page::Setup) {
+                let response = if self.saved_only { None } else { rex_live::said(Page::Setup) };
+                match response {
                     Some(rex_live::Said::Problem(title, why)) => div().w_full().flex().flex_col().child(form).child(
                         div().w_full().px(px(olo_kit::metrics::WINDOW_INSET)).pb(px(olo_kit::metrics::WINDOW_INSET)).child(
                             StringView::new(match why {
@@ -825,9 +853,13 @@ impl View for AddHostWindow {
             .flex_1()
             .flex()
             .flex_col()
-            .on_key_down(cx.listener(|_, e: &KeyDownEvent, cx| {
+            .on_key_down(cx.listener(|v: &mut Self, e: &KeyDownEvent, cx| {
                 if e.keystroke.key == "escape" {
                     cx.stop_propagation();
+                    if v.saved_only {
+                        cx.send(AddHostMsg::Done(false));
+                        return;
+                    }
                     // (A step being carried out isn't left by a key.)
                     match rex_live::setup() {
                         Of::Said(setup) if matches!(setup.stage, setup::Stage::Working { .. }) => {}

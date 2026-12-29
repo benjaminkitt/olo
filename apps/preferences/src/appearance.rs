@@ -44,9 +44,11 @@ pub fn ui(ui: &mut Ui) {
     let divider = crate::form::divider_for(&["Schedule", "Pointer:", "For:", "From:"]).max(128.0);
     ui.small_notes(true);
     ui.settings_section("Theme", |ui| {
-        for (pref, label) in [(ThemePreference::Light, "Light"), (ThemePreference::Dark, "Dark"), (ThemePreference::Auto, "Automatic")] {
-            ui.radio(label, a.theme == pref, move |s| s.appearance.theme = pref);
-        }
+        ui.row(|ui| {
+            for (pref, label) in [(ThemePreference::Light, "Light"), (ThemePreference::Dark, "Dark"), (ThemePreference::Auto, "Automatic")] {
+                ui.radio(label, a.theme == pref, move |s| s.appearance.theme = pref);
+            }
+        });
     });
     let night = a.night_light.clone();
     ui.settings_section("Night Mode", |ui| {
@@ -114,6 +116,7 @@ pub fn ui(ui: &mut Ui) {
             ui.note("This theme is unavailable. Olo’s pointer is the fallback.");
         }
         ui.check("Show icons in the Deskbar menu", a.menu_icons, |s, v| s.appearance.menu_icons = v);
+        ui.check("Reduce motion", a.reduce_motion(), |s, v| s.appearance.reduce_motion = Some(v));
         // A new window glows a moment, to catch the eye.
         let choices = [2u32, 3, 5, 8, 10, 15, 30];
         let mut names: Vec<SharedString> = choices.iter().map(|n| olo_kit::words::count(u64::from(*n), "1 second", "{n} seconds").into()).collect();

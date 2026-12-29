@@ -820,34 +820,38 @@ mod tests {
         assert_eq!(ask(&window, |dialog, _| dialog.review_error), Some(ChangeError::Saved));
         window.close();
     }
+
     #[test]
-    fn harness_fix1_old_restart_saved_settings_preserves_the_daemons_sentence() {
-        use crate::projects::test_host::{WAIT, serve};
+    fn restart_now_explains_a_conversation_choice_unless_the_host_already_saved_the_settings() {
+        use crate::projects::test_host::serve;
         let _lint = olo_kit::lint::Lint::new();
-        let dir = crate::test_dir::TestDir::new("harness-old-restart");
-        let sock = dir.join("d.sock");
-        let words = "The new settings were saved. lead is stopped: choose with oa session use site lead ID.";
-        let _asked = serve(&sock, move |_| Err(("conversation_to_choose".into(), words.into())));
-        let window = open_window(dialog_options(), move |cx| {
-            let mut dialog = fixture(cx, "refused");
-            dialog.error = None;
-            dialog.review_error = None;
-            dialog.conn = test_conn(sock);
-            let (choice, preview) = dialog.review.as_mut().unwrap();
-            choice.cli = CliKind::Codex;
-            preview.source.cli = CliKind::Codex;
-            preview.target.cli = CliKind::Codex;
-            preview.restart_now = true;
-            dialog
-        });
-        ask(&window, |dialog, cx| dialog.message(Msg::Confirm { restart: true }, cx));
-        let until = std::time::Instant::now() + WAIT;
-        while ask(&window, |dialog, _| dialog.busy) {
-            assert!(std::time::Instant::now() < until);
-            std::thread::sleep(std::time::Duration::from_millis(20));
+        let saved = "The new settings were saved. lead is stopped: choose with oa session use site lead ID.";
+        for (words, kind) in [("Choose with oa session use site lead ID.", ChangeError::Refused), (saved, ChangeError::Recheck)] {
+            let dir = crate::test_dir::TestDir::new("harness-old-restart");
+            let sock = dir.join("d.sock");
+            let _asked = serve(&sock, move |_| Err(("conversation_to_choose".into(), words.into())));
+            let window = open_window(dialog_options(), move |cx| {
+                let mut dialog = fixture(cx, "refused");
+                dialog.error = None;
+                dialog.review_error = None;
+                dialog.conn = test_conn(sock);
+                let (choice, preview) = dialog.review.as_mut().unwrap();
+                choice.cli = CliKind::Codex;
+                preview.source.cli = CliKind::Codex;
+                preview.target.cli = CliKind::Codex;
+                preview.restart_now = true;
+                dialog
+            });
+            ask(&window, |dialog, cx| dialog.message(Msg::Confirm { restart: true }, cx));
+            olo_kit::lint::until_drawn(&window, "the host's answer to Restart Now", |dialog, _| !dialog.busy);
+            let (why, error) = ask(&window, |dialog, _| (dialog.review_error, dialog.error.clone().unwrap()));
+            assert_eq!(why, Some(kind));
+            if kind == ChangeError::Refused {
+                assert!(error.contains("Advanced… ▸ Conversation") && !error.contains("oa session use"), "{error}");
+            } else {
+                assert_eq!(error, saved);
+            }
+            window.close();
         }
-        assert_eq!(ask(&window, |dialog, _| dialog.error.clone()).as_deref(), Some(words));
-        assert_eq!(ask(&window, |dialog, _| dialog.review_error), Some(ChangeError::Recheck));
-        window.close();
     }
 }

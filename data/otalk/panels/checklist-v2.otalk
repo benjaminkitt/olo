@@ -1,0 +1,24 @@
+app Handoff {
+    title "Review the build"
+    state compiled = true
+    state tested = false
+    state reviewed = false
+
+    view {
+        let done = [compiled, tested, reviewed].count(where: item => item)
+        Panel(density: .compact) {
+            Toolbar() {
+                Bar(share: done / 3.0, steps: 3, id: "progress", name: "Release checks")
+                Text("{done} of 3 complete", id: "count", name: "Progress")
+            }
+            Split(balance: .even) {
+                Preview(token: "assets/progress.png", name: "Release report", id: "report")
+                Form(density: .compact) {
+                    Check(compiled, label: "Build succeeded", id: "compiled", change: on => compiled = on)
+                    Check(tested, label: "Tests passed", id: "tested", change: on => tested = on)
+                    Check(reviewed, label: "Release notes reviewed", id: "reviewed", change: on => reviewed = on)
+                }
+            }
+        }
+    }
+}

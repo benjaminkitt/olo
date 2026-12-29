@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod alt_tests;
 mod blade;
 mod keyboard;
 mod keystroke;
@@ -60,6 +62,18 @@ pub fn protocol_error() -> Option<String> {
 
 pub(crate) fn note_protocol_error(what: String) {
     *PROTOCOL_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = Some(what);
+}
+
+static REDUCE_MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Update the desktop motion preference. Returns true when a repaint is needed.
+pub fn set_reduce_motion(on: bool) -> bool {
+    REDUCE_MOTION.swap(on, std::sync::atomic::Ordering::Relaxed) != on
+}
+
+/// Whether to skip nonessential motion, as chosen in Preferences ▸ Appearance.
+pub fn reduce_motion() -> bool {
+    REDUCE_MOTION.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Olo: whether touchpad swipes go with the fingers (the desktop's
@@ -320,6 +334,52 @@ pub struct ImeSurrounding {
     pub(crate) anchor: usize,
 }
 
+/// The Alt keys reported by the keyboard, or the sides a window wants
+/// to use for text. AltGr still follows the active keyboard layout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AltKeys {
+    pub left: bool,
+    pub right: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PhysicalKey {
+    pub code: u32,
+    pub alt_as_text: bool,
+}
+
+impl AltKeys {
+    pub fn from_enter(keys: &[u8]) -> Self {
+        let mut held = Self::default();
+        for code in keys.chunks_exact(4) {
+            held.update(u32::from_ne_bytes(code.try_into().unwrap()), true);
+        }
+        held
+    }
+
+    pub fn update(&mut self, code: u32, down: bool) {
+        match code {
+            56 => self.left = down,
+            100 => self.right = down,
+            _ => {}
+        }
+    }
+
+    pub fn key(self, code: u32, modifiers: Modifiers, compose: Self) -> PhysicalKey {
+        let alt_as_text = modifiers.alt
+            && !modifiers.control
+            && !modifiers.platform
+            && match (self.left, self.right) {
+                (true, false) => compose.left,
+                (false, true) => compose.right,
+                // When both are held or the side is unknown, keep Alt if
+                // either side is reserved for shortcuts.
+                _ => compose.left && compose.right,
+            };
+        PhysicalKey { code, alt_as_text }
+    }
+}
+
 pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn is_maximized(&self) -> bool;
     /// Olo: whether the pointer is in the window now, as the display
@@ -372,6 +432,7 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// Olo: asks the compositor for the keys its shortcuts would take, or
     /// no longer (keyboard-shortcuts-inhibit).
     fn set_keyboard_capture(&self, _on: bool) {}
+    fn set_alt_composition(&self, _compose: AltKeys) {}
     /// Olo: whether it gets them now: it has the keyboard, and the
     /// compositor said that all of its keys are the window's own.
     fn captures_keyboard(&self) -> bool {
@@ -460,7 +521,7 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     }
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput)>);
     /// Supply the hardware key number when the display identifies the key.
-    fn on_input_with_keycode(&self, mut callback: Box<dyn FnMut(PlatformInput, Option<u32>)>) {
+    fn on_input_with_keycode(&self, mut callback: Box<dyn FnMut(PlatformInput, Option<PhysicalKey>)>) {
         self.on_input(Box::new(move |input| callback(input, None)));
     }
     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>);
@@ -770,7 +831,39 @@ impl Dropped {
         if self.mime != "text/uri-list" {
             return Vec::new();
         }
-        String::from_utf8_lossy(&self.data).lines().filter(|l| !l.starts_with('#')).filter_map(|l| file_uri_path(l.trim())).collect()
+        local_uri_paths(&String::from_utf8_lossy(&self.data)).collect()
+    }
+}
+
+pub use olo_xdg::open::file_uri_path;
+
+/// In a `text/uri-list`, spaces and tabs before the line ending
+/// belong to the filename.
+pub(crate) fn uri_list_entries(list: &str) -> impl Iterator<Item = &str> {
+    list.lines().map(str::trim_start).filter(|line| !line.is_empty() && !line.starts_with('#'))
+}
+
+fn local_uri_paths(list: &str) -> impl Iterator<Item = std::path::PathBuf> {
+    uri_list_entries(list).filter_map(file_uri_path)
+}
+
+#[cfg(test)]
+mod drop_tests {
+    use super::{DragAction, Dropped};
+    use std::path::PathBuf;
+
+    #[test]
+    fn dropped_files_keep_trailing_spaces_and_tabs() {
+        let drop = Dropped {
+            target: String::new(),
+            mime: "text/uri-list".into(),
+            data: b"# Files\r\nfile:///Draft \r\nfile://elsewhere.invalid/Draft\r\n  FILE:/Draft%20 \t\nfile:///Draft".to_vec(),
+            action: DragAction::Copy,
+            position: Default::default(),
+            types: Vec::new(),
+            from_us: false,
+        };
+        assert_eq!(drop.paths(), ["/Draft ", "/Draft  \t", "/Draft"].map(PathBuf::from));
     }
 }
 
@@ -855,34 +948,6 @@ mod right_control_tests {
     }
 }
 
-/// Olo: the path on this computer a `file://` URI names, its %-escapes
-/// undone as bytes. None for a file on another computer (a host other
-/// than none or `localhost`), and for a URI that isn't a plain path: a
-/// `?` or `#` left unescaped, a broken escape, a NUL.
-pub fn file_uri_path(uri: &str) -> Option<std::path::PathBuf> {
-    use std::os::unix::ffi::OsStringExt as _;
-    let (host, path) = uri.strip_prefix("file://")?.split_once('/')?;
-    if !(host.is_empty() || host.eq_ignore_ascii_case("localhost")) || path.contains(['?', '#']) {
-        return None;
-    }
-    let mut out = Vec::with_capacity(path.len() + 1);
-    out.push(b'/');
-    let mut bytes = path.bytes();
-    while let Some(b) = bytes.next() {
-        let b = if b == b'%' {
-            let mut digit = || (bytes.next()? as char).to_digit(16);
-            (digit()? * 16 + digit()?) as u8
-        } else {
-            b
-        };
-        if b == 0 {
-            return None;
-        }
-        out.push(b);
-    }
-    Some(std::ffi::OsString::from_vec(out).into())
-}
-
 /// This type is public so that our test macro can generate and use it, but it should not
 /// be considered part of our public API.
 #[doc(hidden)]
@@ -906,6 +971,9 @@ pub(crate) trait PlatformTextSystem: Send + Sync {
     fn monospaced_font_names(&self) -> Vec<String>;
     fn monospaced_font_styles(&self, family: &str) -> Result<crate::FontFamilyStyles>;
     fn font_id(&self, descriptor: &Font) -> Result<FontId>;
+    fn raster_face(&self, id: FontId, _raster: crate::FontRaster) -> FontId {
+        id
+    }
     fn font_metrics(&self, font_id: FontId) -> FontMetrics;
     fn typographic_bounds(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Bounds<f32>>;
     fn advance(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Size<f32>>;

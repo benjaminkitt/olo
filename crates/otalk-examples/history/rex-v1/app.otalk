@@ -1,0 +1,412 @@
+app Rex {
+    title "Olo Rex Client (otalk)"
+    icon "rex"
+    width 1080
+    height 700
+
+    setting openingLayout: Text in ["restore", "sessions", "activity", "focus"] = "restore" {
+        for line rex.layout
+        effect "New windows use the {n} layout."
+    }
+
+    setting activityPaneMap: Bool = false {
+        for line rex.navigator
+        reads if n { "pane positions" } else { "program icons" }
+        effect if n { "Activity shows each pane’s position in its tab." } else { "Activity shows program icons." }
+    }
+
+    setting cursorThickness: Num in [0.5, 1.0, 1.5, 2.0, 2.5, 3.0] = 2.0 {
+        for line rex.panes
+        effect "Bar and underline cursors use {n} pixels."
+    }
+
+    setting cursorRounded: Bool = false {
+        for line rex.panes
+        reads if n { "rounded" } else { "square" }
+        effect if n { "The cursor has rounded corners." } else { "The cursor has square corners." }
+    }
+
+    setting cursorGlide: Bool = false {
+        for line rex.panes
+        reads if n { "glides between nearby cells when animations are on" } else { "moves immediately" }
+        effect if n { "The cursor glides between nearby cells when animations are on." } else { "The cursor moves immediately." }
+    }
+
+    state layout = workspaceLayout(openingLayout)
+    keep tabsBelow = false "Show horizontal tabs below the terminals"
+    keep floatingCorner = "bottom_right" "Where minimized panes appear"
+    state previous = "sessions"
+    state step = ""
+    state setupPane = false
+    state migrationStatus = ""
+    state setupInk: SetupInk? = none
+    state setupKeys: SetupKeys? = none
+    keep pausedSetup = "" "Last unfinished Get Started page"
+
+    state hostFlags: List<Text> = []
+    state hostPage = ""
+
+    action receiveHosts(event: Text) for line rex.hosts {
+        if event == "hosts:close" { hostPage = ""; return }
+        if event == "hosts:open" { quickOpen = false; pauseSetup(); hostPage = "connection"; return }
+        if event == "hosts:permissions" { quickOpen = false; pauseSetup(); hostPage = "permissions"; return }
+        if !event.starts_with("hosts:") { return }
+        let pieces = event.split(by: ":")
+        if pieces.count != 2 { return }
+        hostFlags = pieces[1].split(by: " ")
+        if !hostPage.is_empty && !hostPages(hostFlags).contains(hostPage) { hostPage = "connection" }
+    }
+
+    action toggleHosts() for line rex.hosts {
+        if hostPage.is_empty { quickOpen = false; pauseSetup(); hostPage = "connection" } else { hostPage = "" }
+    }
+
+    action chooseHostPage(index: Int) for line rex.hosts {
+        let pages = hostPages(hostFlags)
+        if index >= 0 && index < pages.count { hostPage = pages[index] }
+    }
+
+    action receive(event: Text) for lines rex.layout, rex.setup, rex.chrome, rex.hosts, rex.panes, rex.colors, rex.quick {
+        if event.starts_with("migration:") {
+            if event == "migration:idle" { migrationStatus = ""; return }
+            if migrationStatus.is_empty && step == "migrate" { pauseSetup() }
+            migrationStatus = event.drop(10)
+            return
+        }
+        if event.starts_with("setup-ink:") {
+            let colors: SetupInk? = from_text(event.drop(10))
+            if step == "styling" { setupInk = colors }
+            return
+        }
+        if event.starts_with("setup-keys:") {
+            let keys: SetupKeys? = from_text(event.drop(11))
+            if step == "finish" { setupKeys = keys }
+            return
+        }
+        if event == "pane:setup" { setupPane = true; return }
+        if event == "pane:" { setupPane = false; return }
+        if event.starts_with("quick:") { receiveQuick(event.drop(6)); return }
+        if event.starts_with("quick-key:") || event == "quick-key-unavailable" {
+            quickBlocked = event == "quick-key-unavailable"
+            quickShortcut = if quickBlocked { "" } else { event.drop(10) }
+            return
+        }
+        if event == "quick-key-off" {
+            quickBlocked = false
+            quickShortcut = none
+            if quickPage == 4 { quickPage = 0 }
+            return
+        }
+        if event == "quick-open" { showQuick(); return }
+        if event.starts_with("theme-editor:") || (event.starts_with("setup:") && event != "setup:") { quickOpen = false }
+        if event == "theme-editor:light" { openColors("light"); return }
+        if event == "theme-editor:dark" { openColors("dark"); return }
+        if event.starts_with("floats:") {
+            floatingCorner = movedCorner(floatingCorner, event)
+            return
+        }
+        if event.starts_with("hosts:") { receiveHosts(event); return }
+        if event.starts_with("setup:") && event != "setup:" { hostPage = "" }
+        if ["sessions", "activity", "focus"].contains(event) {
+            select(event)
+            return
+        }
+        let before = step
+        step = match event {
+            "setup:" => ""
+            "setup:welcome" => "welcome"
+            "setup:styling" => "styling"
+            "setup:integrations" => "integrations"
+            "setup:migrate" => "migrate"
+            "setup:devices" => "devices"
+            "setup:finish" => "finish"
+            _ => step
+        }
+        if before != step { clearSetupExamples() }
+    }
+
+    action clearSetupExamples() for line rex.setup {
+        setupInk = none
+        setupKeys = none
+    }
+
+    action pauseSetup() for line rex.setup {
+        clearSetupExamples()
+        if setupPages().contains(step) { pausedSetup = step }
+        step = ""
+    }
+
+    action moveStep(direction: Int) for line rex.setup {
+        let pages = setupPages()
+        clearSetupExamples()
+        let current = pages.index_of(step) ?? 0
+        let next = current + direction
+        if next < 0 || next >= pages.count { step = "" } else { step = pages[next] }
+        pausedSetup = step
+    }
+
+    action select(mode: Text) for lines rex.layout, rex.focus {
+        if mode == layout.navigation { return }
+        if mode == "focus" {
+            if layout.navigation == "activity" { previous = "activity" } else { previous = "sessions" }
+        }
+        layout = workspaceLayout(mode)
+    }
+
+    action toggleFocus() for line rex.focus {
+        if layout.navigation == "focus" { select(previous) } else { select("focus") }
+    }
+
+    view for lines rex.layout, rex.focus, rex.chrome, rex.setup, rex.hosts, rex.panes, rex.colors, rex.quick {
+        Commands("View", id: "view") {
+            Button(if layout.navigation == "focus" { "Show Sidebar" } else { "Focus" },
+                id: "focus", selected: layout.navigation == "focus", press: () => toggleFocus())
+            Button("Tabs", id: "tabs", selected: layout.tabs, press: () => layout.tabs = !layout.tabs)
+            Button("Tabs Below", id: "tabs-below", selected: tabsBelow, press: () => tabsBelow = !tabsBelow)
+            Button("Host Tools", id: "host-tools", selected: !hostPage.is_empty, press: () => toggleHosts())
+            Button("Quick Terminal Settings", id: "quick-settings", selected: quickOpen, press: () => {
+                if quickOpen { quickOpen = false } else { showQuick() }
+            })
+            Button("Theme Colors", id: "theme-colors", selected: !quickOpen && !themePage.is_empty && step.is_empty && hostPage.is_empty, press: () => {
+                quickOpen = false
+                toggleColors()
+            })
+            Button("Status", id: "status", selected: layout.status, press: () => layout.status = !layout.status)
+        }
+        Column() {
+            if !step.is_empty && !setupPane { setupStrip() }
+            if !migrationStatus.is_empty && step.is_empty && hostPage.is_empty && themePage.is_empty && !quickOpen {
+                migrationReview()
+            }
+            if !hostPage.is_empty {
+                let pages = hostPages(hostFlags)
+                Panel(density: .compact) {
+                    hostTools(hostPage, hostFlags)
+                    ActionBar(density: .compact) {
+                        Choices(pages.map(p => hostPageTitle(p)), pages.index_of(hostPage) ?? 0,
+                            presentation: .menu, name: "Host tools", id: "host-page", change: i => chooseHostPage(i))
+                        Text(hostState(hostFlags), name: "Host status", id: "host-status")
+                        Space()
+                        Button("Done", id: "close-host-tools", press: () => hostPage = "")
+                    }
+                }
+            }
+            if quickOpen { quickSettings() }
+            else if !themePage.is_empty && step.is_empty && hostPage.is_empty { themeEditor() }
+            TerminalLayout(navigation: layout.navigation, setup: step, resume: setupEntry(step, pausedSetup), name: "Workspace",
+                value: layout.navigation, id: "workspace", change: event => receive(event)) {
+                if !step.is_empty && setupPane {
+                    PaneContent("setup", id: "guide-pane") { setupPage() }
+                }
+                workspaceNavigator(layout.navigation)
+                workspacePanes(layout.tabs, tabsBelow, floatingCorner)
+                if layout.status { workspaceStatus() }
+                workspaceMenus()
+                workspaceKeys()
+                workspaceCommands()
+                workspacePreferences()
+                workspaceReports()
+            }
+        }
+    }
+}
+
+record WorkspaceLayout { navigation: Text, tabs: Bool = true, status: Bool = true }
+
+// @id layout-presets
+fn workspaceLayout(mode: Text) -> WorkspaceLayout for lines rex.layout, rex.chrome {
+    match mode {
+        "sessions", "activity" => WorkspaceLayout(navigation: mode)
+        "focus" => WorkspaceLayout(navigation: mode, tabs: false, status: false)
+        _ => WorkspaceLayout(navigation: "restore")
+    }
+}
+// @end
+
+
+view migrationReview() for line rex.setup {
+    Panel(density: .compact) {
+        Text(migrationMessage(migrationStatus), lines: 3, id: "migration-status")
+        let busy = migrationStatus == "checking"
+        Toolbar(density: .compact) {
+            TerminalTool("migration-return", name: "Return to Setup", id: "migration-return", disabled: busy)
+            Space()
+            TerminalTool("migration-dismiss", name: "Dismiss", id: "migration-dismiss")
+            TerminalTool("migration-reload", name: "Reload Settings", id: "migration-reload", disabled: busy || migrationStatus == "unavailable")
+        }
+    }
+}
+
+fn migrationMessage(status: Text) -> Text for line rex.setup {
+    match status {
+        "checking" => "Checking the workspace…"
+        "unchanged" => "Rex reloaded the same settings. Check which file the agent changed."
+        "problems" => "Rex found shortcut problems. Review them in Commands and Shortcuts."
+        "loaded" => "Rex loaded the changed settings without reporting any shortcut problems."
+        "failed" => "Rex couldn’t confirm the change. Check the agent pane before trying again."
+        "unavailable" => "This server can’t confirm a settings change. Check the shortcuts by hand."
+        _ => "Review the agent’s changes first. Reload Settings runs your local Rex configuration."
+    }
+}
+
+view setupTools() for line rex.setup {
+    if step == "welcome" { TerminalTool("palette", name: "Command Palette…", id: "setup-palette") }
+    if step == "styling" { TerminalTool("appearance", name: "Appearance…", id: "setup-appearance") }
+    if step == "integrations" {
+        TerminalTool("agents", name: "Set Up Coding Agents…", id: "setup-agents")
+        TerminalTool("permissions", name: "Host Permissions…", id: "setup-permissions")
+    }
+    if step == "migrate" {
+        TerminalTool("migration", name: "Import Settings…", id: "setup-migration")
+        TerminalTool("migration-agent", name: "Ask an Agent…", id: "setup-assist")
+    }
+    if step == "devices" { TerminalTool("devices", name: "Pair a Device…", id: "setup-devices") }
+    if step == "finish" {
+        TerminalTool("shortcuts", name: "Shortcuts…", id: "setup-shortcuts")
+        Button("Return to Import", id: "review-import", press: () => {
+            clearSetupExamples()
+            step = "migrate"
+            pausedSetup = step
+        })
+    }
+}
+
+view setupNavigation() for line rex.setup {
+    if step != "finish" { Button("Close", id: "cancel-setup", press: pauseSetup) }
+    if step != "welcome" { Button("Back", id: "previous", press: () => moveStep(-1)) }
+    Button(if step == "finish" { "Done" } else { "Next" }, kind: .main, id: "advance", press: () => moveStep(1))
+}
+
+view setupTitle(large: Bool) for line rex.setup {
+    if step == "welcome" {
+        Toolbar(density: .compact) {
+            Icon("rex", size: if large { 48 } else { 24 }, name: "Rex", id: "setup-rex")
+            if large { Text(heading(step), style: .title, lines: 2, name: "Setup", id: "step") }
+            else { Text(heading(step), emphasis: true, name: "Setup", id: "step") }
+        }
+    } else if large {
+        Text(heading(step), style: .title, lines: 2, name: "Setup", id: "step")
+    } else {
+        Text(heading(step), emphasis: true, name: "Setup", id: "step")
+    }
+}
+
+record SetupInk { lightInk: Text, lightPaper: Text, darkInk: Text, darkPaper: Text }
+record SetupKeys { palette: Text, newWindow: Text }
+
+view setupExamples() for line rex.setup {
+    if !window.short && !window.narrow {
+        if step == "styling" {
+            if let ink = setupInk {
+                Row(gap: 20, align: .center, wrap: true) {
+                    Row(gap: 6, align: .center) {
+                        Text("Light", id: "setup-light")
+                        Text("$ pwd", mono: true, width: 96, height: 26, align: .center,
+                            id: "setup-light-sample", name: "Light terminal sample",
+                            color: read_color(ink.lightInk) ?? theme.text, fill: read_color(ink.lightPaper) ?? theme.sunken)
+                    }
+                    Row(gap: 6, align: .center) {
+                        Text("Dark", id: "setup-dark")
+                        Text("$ pwd", mono: true, width: 96, height: 26, align: .center,
+                            id: "setup-dark-sample", name: "Dark terminal sample",
+                            color: read_color(ink.darkInk) ?? theme.text, fill: read_color(ink.darkPaper) ?? theme.sunken)
+                    }
+                }
+            }
+        }
+        if step == "finish" {
+            if let keys = setupKeys {
+                if !keys.palette.is_empty || !keys.newWindow.is_empty {
+                    Row(gap: 20, align: .center, wrap: true) {
+                        if !keys.palette.is_empty {
+                            Row(gap: 6, align: .center) {
+                                Text("Command Palette", id: "setup-palette-title")
+                                Text(keys.palette, emphasis: true, id: "setup-palette-chord", name: "Command Palette keys")
+                            }
+                        }
+                        if !keys.newWindow.is_empty {
+                            Row(gap: 6, align: .center) {
+                                Text("New Window", id: "setup-window-title")
+                                Text(keys.newWindow, emphasis: true, id: "setup-window-chord", name: "New Window keys")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+view setupStrip() for line rex.setup {
+    Panel(density: .compact) {
+        setupTitle(false)
+        Text(instructions(step), lines: 3, id: "instructions")
+        setupExamples()
+        Toolbar() {
+            setupTools()
+            Space()
+            setupNavigation()
+        }
+    }
+}
+
+// @id setup-page
+view setupPage() for line rex.setup {
+    let pages = setupPages()
+    let current = (pages.index_of(step) ?? 0) + 1
+    if window.short {
+        setupStrip()
+    } else {
+        Panel(density: .relaxed, max_width: 520) {
+            setupTitle(true)
+            Text(instructions(step), lines: 6, id: "instructions")
+            if step == "welcome" {
+                Text("Close saves your place. Open Get Started to continue.", lines: 3, id: "setup-resume")
+            }
+            if step == "integrations" {
+                Text("Host Permissions lets you decide whether sessions on this host can read your clipboard or open links on this computer.", lines: 5, id: "setup-access")
+            }
+            setupExamples()
+            Toolbar() { setupTools() }
+            Bar(share: current * 1.0 / pages.count, steps: pages.count, name: "{current} / {pages.count}", id: "setup-progress")
+            Toolbar() {
+                Space()
+                setupNavigation()
+            }
+        }
+    }
+}
+// @end
+
+fn setupPages() -> List<Text> for line rex.setup {
+    ["welcome", "styling", "integrations", "migrate", "devices", "finish"]
+}
+
+fn setupEntry(current: Text, paused: Text) -> Text for line rex.setup {
+    let pages = setupPages()
+    if pages.contains(current) { return current }
+    if pages.contains(paused) { return paused }
+    pages[0]
+}
+
+fn heading(step: Text) -> Text for line rex.setup {
+    match step {
+        "styling" => "Make the terminal easy to read"
+        "integrations" => "Choose your coding agents"
+        "migrate" => "Bring your settings"
+        "devices" => "Connect a device"
+        "finish" => "Your workspace is ready"
+        _ => "Welcome to Olo Rex Client"
+    }
+}
+
+fn instructions(step: Text) -> Text for line rex.setup {
+    match step {
+        "styling" => "Choose the window style, tab position and terminal colors in Appearance."
+        "integrations" => "Review agent instructions and host access separately. Next grants no access."
+        "migrate" => "Import colors and fonts from a file, or ask an agent to bring your shortcuts to Rex."
+        "devices" => "Create an invitation, then compare the codes on both devices before you accept."
+        "finish" => "Review your shortcuts or return to the import. Done closes this guide."
+        _ => "Choose a look or import settings. Host access is optional."
+    }
+}

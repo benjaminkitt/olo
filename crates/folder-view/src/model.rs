@@ -909,6 +909,7 @@ mod tests {
             for view in [ViewMode::List, ViewMode::Icons, ViewMode::MiniIcons, ViewMode::Columns] {
                 let path = dir.path().to_owned();
                 let entries = vec![Entry { path: path.join("First\nSecond"), ..item("First\nSecond", false, 1) }];
+                let (send, edited) = mpsc::channel();
                 let nodes = lint.tree_after(
                     &olo_kit::WindowOptions::new("Files", 820.0, 380.0),
                     move |cx| FolderWin::new(1, path.clone(), view, false, cx),
@@ -916,11 +917,23 @@ mod tests {
                         v.root_generation += 1;
                         v.loading = false;
                         v.entries = entries;
+                        if view == ViewMode::List {
+                            let path = v.entries[0].path.clone();
+                            v.edit_name(&path, cx);
+                            let rename = v.editing.as_ref().unwrap();
+                            send.send((rename.field.read(cx).text().to_owned(), rename.text(cx))).unwrap();
+                            v.end_rename(false, cx);
+                        }
                         cx.invalidate();
                     },
                 );
                 let names: Vec<_> = nodes.iter().filter_map(|n| n.name.clone()).filter(|n| n.contains("First")).collect();
                 assert!(!names.is_empty() && names.iter().all(|n| !n.contains('\n')), "{view:?}: {names:?}");
+                if view == ViewMode::List {
+                    let (shown, accepted) = edited.try_recv().unwrap();
+                    assert_eq!(shown, "First Second");
+                    assert_eq!(accepted, "First\nSecond");
+                }
             }
         });
     }

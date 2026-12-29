@@ -170,6 +170,8 @@ pub(crate) struct RuntimeScreen {
     /// lacking `started`; never conflated with `0`, Finding 25).
     #[serde(default)]
     pub started: Option<u64>,
+    #[serde(default)]
+    pub launch_token: Option<[u8; 16]>,
 }
 
 fn default_one() -> f64 {
@@ -2277,18 +2279,13 @@ fn signal_pidfd(pidfd: &OwnedFd, sig: i32) -> io::Result<()> {
     if err.raw_os_error() == Some(libc::ESRCH) { Ok(()) } else { Err(err) }
 }
 
-/// Acquire and RETAIN the exclusive `NAME.control.lock` inside `rt.dir_fd`,
-/// failing closed on any open/metadata/`flock` error and verifying no live
-/// legacy `NAME.control` viewer holds control while the lock is held
-/// (Item 5 / Findings 4, 13, 17).
-fn acquire_control_lock_in_rt(rt: &LockedRuntime, name: &str) -> Result<std::fs::File, GuardedError> {
+fn open_control_file_in_rt(rt: &LockedRuntime, lock_name: &str) -> Result<std::fs::File, GuardedError> {
     use std::ffi::CString;
     use std::os::fd::FromRawFd as _;
 
     // SAFETY: `geteuid()` has no preconditions.
     let uid = unsafe { libc::geteuid() };
-    let lock_name = format!("{name}.control.lock");
-    let clock = CString::new(lock_name.as_str()).map_err(|_| GuardedError::Usage("invalid control lock name".into()))?;
+    let clock = CString::new(lock_name).map_err(|_| GuardedError::Usage("invalid control lock name".into()))?;
     // SAFETY: `rt.dir_fd` is our verified owned runtime dir fd; open non-blocking without following symlinks.
     let raw = unsafe { libc::openat(rt.dir_fd.raw(), clock.as_ptr(), libc::O_CREAT | libc::O_RDWR | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC, 0o600 as libc::c_uint) };
     if raw < 0 {
@@ -2300,6 +2297,13 @@ fn acquire_control_lock_in_rt(rt: &LockedRuntime, name: &str) -> Result<std::fs:
     if !meta.file_type().is_file() || meta.uid() != uid {
         return Err(GuardedError::Other(format!("refusing unsafe control lock {}/{lock_name}", rt.path.display())));
     }
+    Ok(file)
+}
+
+/// Keep exclusive control through the operation, checking legacy viewers
+/// while the lock is held.
+fn acquire_control_lock_in_rt(rt: &LockedRuntime, name: &str) -> Result<std::fs::File, GuardedError> {
+    let file = open_control_file_in_rt(rt, &format!("{name}.control.lock"))?;
     loop {
         // SAFETY: non-blocking `flock` strictly ordered after `NAME.lifecycle.lock`.
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
@@ -3157,21 +3161,71 @@ struct GuardedPaths<'a> {
     trash_root: &'a Path,
 }
 
+struct KeptSession {
+    pid: i32,
+    pinned: OwnedFd,
+    token: Option<[u8; 16]>,
+}
+
+#[cfg(test)]
+fn run_guarded_action_with_hook(paths: &GuardedPaths<'_>, verb: GuardedVerb, name: &str, expected: ExpectedScreen, after_check: impl FnOnce()) -> Result<Option<String>, GuardedError> {
+    run_guarded_action(paths, verb, name, expected, None, after_check)
+}
+
 /// Core atomic check + act under canonical `NAME.lifecycle.lock`(s) and retained
 /// `NAME.control.lock`(s) with pinned runtime & state directory descriptors
 /// (Items 1–9). Returns `Ok(Some(warning))` if a completed Stop failed to record
 /// its history entry so the caller surfaces the recording error separately.
-fn run_guarded_action_with_hook(paths: &GuardedPaths<'_>, verb: GuardedVerb, name: &str, expected: ExpectedScreen, after_check: impl FnOnce()) -> Result<Option<String>, GuardedError> {
-    let locked_rts = acquire_runtime_locks(paths.rt_dirs, name, lifecycle_lock_timeout(), true)?;
-    let running = match probe_running_in_locked_rts(&locked_rts, name) {
-        RunningProbe::Running { rt_idx, screen, pidfd } => Some((rt_idx, screen, pidfd)),
-        RunningProbe::Stopped => None,
-        RunningProbe::Unverifiable(why) => return Err(GuardedError::Other(why)),
+fn run_guarded_action(
+    paths: &GuardedPaths<'_>,
+    verb: GuardedVerb,
+    name: &str,
+    expected: ExpectedScreen,
+    kept: Option<KeptSession>,
+    after_check: impl FnOnce(),
+) -> Result<Option<String>, GuardedError> {
+    let timeout = lifecycle_lock_timeout();
+    let until = Instant::now() + timeout;
+    let probe = |locked: &[LockedRuntime]| match probe_running_in_locked_rts(locked, name) {
+        RunningProbe::Running { rt_idx, screen, pidfd } => Ok(Some((rt_idx, screen, pidfd))),
+        RunningProbe::Stopped => Ok(None),
+        RunningProbe::Unverifiable(why) => Err(GuardedError::Other(why)),
     };
+    let mut locked_rts = acquire_runtime_locks(paths.rt_dirs, name, timeout, true)?;
+    let mut running = probe(&locked_rts)?;
+    // The keeper pinned the original session before waiting for the tab.
+    // Its name might have changed hands while the lifecycle lock was busy.
+    if let Some(kept) = kept
+        && (pidfd_exited(&kept.pinned) || running.as_ref().is_none_or(|(_, screen, _)| screen.pid != kept.pid || screen.launch_token != kept.token))
+    {
+        return Ok(None);
+    }
 
     // Item 9 (Finding 25): check already-proved state / `expected_started`
     // mismatches BEFORE opening `actions.jsonl`!
     check_expected_started_state(name, verb, expected, running.as_ref().map(|(_, s, _)| s.started))?;
+    // A confirmed Stop gives the current action time to finish. It may
+    // need the lifecycle lock for its history entry. Check the pinned
+    // launch again after waiting, then check the latest activity below.
+    let _turn = if verb == GuardedVerb::Stop && expected.expected_started.is_some() && expected.expected_last_used.is_some() {
+        let (idx, previous, pinned) = running.as_ref().unwrap();
+        let rt = &locked_rts[*idx];
+        let request = open_control_file_in_rt(rt, &olo_rex_link::ScreenControlRequest::file_name(name))?;
+        let actions = open_control_file_in_rt(rt, &format!("{name}.control.lock"))?;
+        drop(locked_rts);
+        let stale = || GuardedError::Stale(format!("{name} was replaced while waiting to stop it"));
+        let pending =
+            olo_rex_link::ScreenControlRequest::wait(request, &actions, until, &|| !pidfd_exited(pinned)).map_err(|error| if pidfd_exited(pinned) { stale() } else { GuardedError::Other(error) })?;
+        locked_rts = acquire_runtime_locks(paths.rt_dirs, name, until.saturating_duration_since(Instant::now()), true)?;
+        let now = probe(&locked_rts)?;
+        if pidfd_exited(pinned) || now.as_ref().is_none_or(|(_, screen, _)| screen.pid != previous.pid || screen.started != previous.started || screen.launch_token != previous.launch_token) {
+            return Err(stale());
+        }
+        running = now;
+        Some(pending)
+    } else {
+        None
+    };
     if verb == GuardedVerb::ClearHistory && running.is_some() {
         return Err(GuardedError::Other(olo_screen_codec::history_files::STOP_TO_CLEAR.into()));
     }
@@ -3299,6 +3353,10 @@ fn run_guarded_action_with_hook(paths: &GuardedPaths<'_>, verb: GuardedVerb, nam
 }
 
 fn run_guarded_action_cli(parsed: GuardedAction) -> ! {
+    run_guarded_action_for(parsed, None)
+}
+
+fn run_guarded_action_for(parsed: GuardedAction, kept: Option<KeptSession>) -> ! {
     // Finding 6: require installed executable host `olo-screen` to honor `NAME.lifecycle.lock`!
     match host_cli_honors_lifecycle_lock() {
         Ok(true) => {}
@@ -3313,7 +3371,7 @@ fn run_guarded_action_cli(parsed: GuardedAction) -> ! {
     let state_root = screens_state_dir();
     let trash_root = xdg_trash_dir();
     let paths = GuardedPaths { rt_dirs: &rt_dirs, state_root: &state_root, trash_root: &trash_root };
-    match run_guarded_action_with_hook(&paths, parsed.verb, &parsed.name, parsed.expected, || {}) {
+    match run_guarded_action(&paths, parsed.verb, &parsed.name, parsed.expected, kept, || {}) {
         Ok(Some(rec_err)) => {
             // Item 6: surface history recording error separately from completed stop.
             eprintln!("olo screen: warning: stopped {}, but couldn't record stop in history: {rec_err}", parsed.name);
@@ -3427,6 +3485,7 @@ fn start(args: &[String]) -> ! {
         let me = if Path::new("/proc/self/exe").exists() { PathBuf::from("/proc/self/exe") } else { std::env::current_exe().unwrap_or_else(|_| "olo-rex-link".into()) };
         let kept = Command::new(me)
             .args(["screen", "keep-until", name, &owner.to_string(), &began.to_string(), &session.to_string(), &session_began.to_string()])
+            .arg(screen["launch_token"].to_string())
             .process_group(session as i32)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -3477,21 +3536,20 @@ fn tab_program() -> Option<(i32, u64)> {
 /// began at `began`), readable when it has ended. Its number given to
 /// another after it ends is never taken for it. None where it has ended
 /// already.
-fn held(pid: i32, began: u64) -> Option<i32> {
-    // SAFETY: a system call with two integers.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as i32;
-    if fd < 0 {
-        return None;
+fn held(pid: i32, began: u64) -> io::Result<Option<OwnedFd>> {
+    let fd = match pidfd_open_result(pid) {
+        Ok(fd) => fd,
+        Err(e) if e.raw_os_error() == Some(libc::ESRCH) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    match parent_and_start(pid) {
+        Some((_, start)) => Ok((start == began).then_some(fd)),
+        None if pidfd_exited(&fd) => Ok(None),
+        None => Err(io::Error::other("couldn't verify process start time")),
     }
-    if parent_and_start(pid).is_some_and(|(_, b)| b == began) {
-        return Some(fd);
-    }
-    // SAFETY: ours, just opened.
-    unsafe { libc::close(fd) };
-    None
 }
 
-/// `keep-until NAME PID BEGAN SESSION SESSION_BEGAN`: wait for the
+/// `keep-until NAME PID BEGAN SESSION SESSION_BEGAN [TOKEN]`: wait for the
 /// process PID (the tab's program) to end, then stop screen NAME; or
 /// for the screen's own session to end, and then there is nothing to
 /// stop. (The session too: a screen stopped by hand ends its session,
@@ -3499,24 +3557,31 @@ fn held(pid: i32, began: u64) -> Option<i32> {
 /// would have stopped whatever screen had that name by then: seen on
 /// the dev server's own account, 2026-11-26.)
 fn keep_until(args: &[String]) -> ! {
-    let [name, owner, began, session, session_began] = args else { std::process::exit(2) };
+    let [name, owner, began, session, session_began, token @ ..] = args else { std::process::exit(2) };
+    if !valid_name(name) {
+        std::process::exit(2);
+    }
+    let token = match token {
+        [] => None,
+        [value] => serde_json::from_str::<Option<[u8; 16]>>(value).unwrap_or_else(|_| std::process::exit(2)),
+        _ => std::process::exit(2),
+    };
     let (Ok(owner), Ok(began), Ok(session), Ok(session_began)) = (owner.parse::<i32>(), began.parse::<u64>(), session.parse::<i32>(), session_began.parse::<u64>()) else { std::process::exit(2) };
     // The screen it was left for has ended already: nothing to keep.
-    let Some(session) = held(session, session_began) else { std::process::exit(0) };
-    if let Some(owner) = held(owner, began) {
-        let mut waiting = [libc::pollfd { fd: owner, events: libc::POLLIN, revents: 0 }, libc::pollfd { fd: session, events: libc::POLLIN, revents: 0 }];
+    let Ok(Some(pinned)) = held(session, session_began) else { std::process::exit(0) };
+    let Ok(owner) = held(owner, began) else { std::process::exit(0) };
+    if let Some(owner) = owner {
+        let mut waiting = [libc::pollfd { fd: owner.raw(), events: libc::POLLIN, revents: 0 }, libc::pollfd { fd: pinned.raw(), events: libc::POLLIN, revents: 0 }];
         // (Each readable when its process has ended. Interrupted: wait again.)
         // SAFETY: two descriptors of ours, in an array of two.
         while unsafe { libc::poll(waiting.as_mut_ptr(), 2, -1) } < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {}
         // The screen ended first, stopped by hand or by itself.
-        if waiting[1].revents != 0 {
+        if waiting[1].revents != 0 || waiting[0].revents & libc::POLLIN == 0 {
             std::process::exit(0);
         }
     }
-    // The tab's program has ended and the screen still runs: stopped.
-    // (In a group of its own: `stop` may end the screen's, which is ours.)
-    let _ = screen_tool(&["stop".to_owned(), name.clone()]).process_group(0).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
-    std::process::exit(0);
+    let stop = GuardedAction { verb: GuardedVerb::Stop, name: name.clone(), expected: ExpectedScreen::default() };
+    run_guarded_action_for(stop, Some(KeptSession { pid: session, pinned, token }));
 }
 
 /// Says how far a step has got: when the step changes, when it ends,
@@ -4821,8 +4886,18 @@ wait
             received.store(true, Ordering::Release);
             json!({"ok": true, "pid": pid})
         });
-        let screen =
-            RuntimeScreen { name: "qa".into(), wayland_display: "qa".into(), olo_socket: compositor_path.clone(), pid: 0, width: 800, height: 600, scale: 1.0, sound: false, started: Some(1) };
+        let screen = RuntimeScreen {
+            name: "qa".into(),
+            wayland_display: "qa".into(),
+            olo_socket: compositor_path.clone(),
+            pid: 0,
+            width: 800,
+            height: 600,
+            scale: 1.0,
+            sound: false,
+            started: Some(1),
+            launch_token: None,
+        };
         let began = Instant::now();
         let (done, result) = mpsc::channel();
         let worker = std::thread::spawn(move || {
@@ -5681,8 +5756,18 @@ wait
         let socket = runtime.join(format!("olo-wlproxy-{}.sock", std::process::id()));
         let listener = UnixListener::bind(&socket).unwrap();
         listener.set_nonblocking(true).unwrap();
-        let screen =
-            RuntimeScreen { name: "qa".into(), wayland_display: "test".into(), olo_socket: runtime.join("unused"), pid: 1, width: 800, height: 600, scale: 1.0, sound: false, started: Some(1) };
+        let screen = RuntimeScreen {
+            name: "qa".into(),
+            wayland_display: "test".into(),
+            olo_socket: runtime.join("unused"),
+            pid: 1,
+            width: 800,
+            height: 600,
+            scale: 1.0,
+            sound: false,
+            started: Some(1),
+            launch_token: None,
+        };
         std::thread::scope(|scope| {
             let deadline = Instant::now() + Duration::from_secs(4);
             scope.spawn({
@@ -5869,8 +5954,18 @@ wait
                 }
             }
         });
-        let fake_screen =
-            RuntimeScreen { name: "trickle".into(), wayland_display: "w-trickle".into(), olo_socket: trickle_sock, pid: 1, width: 800, height: 600, scale: 1.0, sound: false, started: Some(1) };
+        let fake_screen = RuntimeScreen {
+            name: "trickle".into(),
+            wayland_display: "w-trickle".into(),
+            olo_socket: trickle_sock,
+            pid: 1,
+            width: 800,
+            height: 600,
+            scale: 1.0,
+            sound: false,
+            started: Some(1),
+            launch_token: None,
+        };
         let t0 = Instant::now();
         send_home_best_effort_until(&base.join("run"), &fake_screen, Instant::now() + Duration::from_millis(200));
         assert!(t0.elapsed() < Duration::from_secs(1), "Item 6: send_home overran its single deadline on trickle socket: {:?}", t0.elapsed());

@@ -359,6 +359,7 @@ fn control_question(name: &str, devices: u32, request: String, parent: String, r
         body: tr("To stop it, click the sharing icon in Deskbar and choose Stop Remote Control.").into(),
         deny: tr("Don’t Allow").into(),
         grant: tr("Allow").into(),
+        remote_control: true,
         icon: String::new(),
         choices: Vec::new(),
         reply,
@@ -485,8 +486,7 @@ pub fn serve(address: Option<&str>, to_ui: impl Fn(ToUi) + Send + Sync + 'static
     };
     let registry = Registry::default();
     let shared = Shared { registry: registry.clone(), sessions: Arc::default(), to_ui: Arc::new(to_ui), last: Arc::default() };
-    // Nothing is shared yet (a file a crashed portal left goes).
-    publish(&HashMap::new());
+    let sessions = shared.sessions.clone();
     let to_ui = shared.to_ui.clone();
     let access = crate::access::Access { to_ui: to_ui.clone() };
     let account = crate::account::Account { to_ui: to_ui.clone() };
@@ -525,13 +525,16 @@ pub fn serve(address: Option<&str>, to_ui: impl Fn(ToUi) + Send + Sync + 'static
     let keys = crate::shortcuts::GlobalShortcuts::new(to_ui, registry, shortcuts);
     let restored = zbus::block_on(keys.restore(conn.inner()));
     conn.object_server().at(PATH, keys.clone())?;
-    crate::settings::follow(conn.clone(), settings);
-    crate::notification::follow(conn.clone(), notification);
     let flags = zbus::fdo::RequestNameFlags::DoNotQueue.into();
     match conn.request_name_with_flags(NAME, flags)? {
         zbus::fdo::RequestNameReply::PrimaryOwner | zbus::fdo::RequestNameReply::AlreadyOwner => {}
         _ => return Err(zbus::Error::NameTaken),
     }
+    // Only the owner can clear a crashed portal's file. A session
+    // may have started while the bus was returning the name reply.
+    publish(&sessions.lock().unwrap());
+    crate::settings::follow(conn.clone(), settings);
+    crate::notification::follow(conn.clone(), notification);
     // Wake locks the older way, unless something else has it.
     if let Err(e) = crate::inhibit::serve_screensaver(&conn, saver) {
         tracing::info!("portal: not serving org.freedesktop.ScreenSaver: {e}");

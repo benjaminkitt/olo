@@ -786,8 +786,9 @@ impl Watcher {
     fn put_build(&mut self, from: &Path, programs: Vec<String>) -> Vec<String> {
         let mut done = Vec::new();
         for name in &programs {
-            match install(&from.join(name), &self.to, name) {
-                Ok(()) => done.push(name.clone()),
+            let Some(target) = updates::build_program(from, name) else { continue };
+            match install_program(from, &self.to, name, target) {
+                Ok(()) => done.push(target.to_owned()),
                 Err(e) => crate::log(format!("could not install {name}: {e}")),
             }
         }
@@ -1102,6 +1103,17 @@ fn made_of(from: &Path, programs: &[String]) -> Option<u64> {
     programs.iter().filter_map(|p| std::fs::metadata(from.join(p)).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs())).max()
 }
 
+fn install_program(from: &Path, to: &Path, name: &str, target: &str) -> std::io::Result<()> {
+    if name == "otalk" {
+        let notice = updates::otalk_notice(from).ok_or(std::io::ErrorKind::NotFound)?;
+        let share = to.parent().ok_or(std::io::ErrorKind::InvalidInput)?.join("share/olo");
+        std::fs::create_dir_all(&share)?;
+        install(&notice, &share, "LICENSE-Ply3")?;
+        std::fs::set_permissions(share.join("LICENSE-Ply3"), std::fs::Permissions::from_mode(0o644))?;
+    }
+    install(&from.join(name), to, target)
+}
+
 /// Our programs in `from` that are newer than (or missing from) `to`;
 /// None while one is too fresh to trust.
 fn newer(from: &Path, to: &Path) -> Option<Vec<String>> {
@@ -1126,7 +1138,8 @@ fn candidates(from: &Path, to: &Path, switching: bool) -> Option<Vec<String>> {
     let mut out = Vec::new();
     for e in std::fs::read_dir(from).ok()?.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if !name.starts_with("olo-") || name.contains('.') || RETIRED.contains(&name.as_str()) {
+        let Some(target) = updates::build_program(from, &name) else { continue };
+        if RETIRED.contains(&target) {
             continue;
         }
         let Ok(m) = e.metadata() else { continue };
@@ -1137,7 +1150,7 @@ fn candidates(from: &Path, to: &Path, switching: bool) -> Option<Vec<String>> {
         if now.duration_since(built).unwrap_or_default() < SETTLE {
             return None;
         }
-        let installed = std::fs::metadata(to.join(&name)).and_then(|m| m.modified()).ok();
+        let installed = std::fs::metadata(to.join(target)).and_then(|m| m.modified()).ok();
         if switching || installed.is_none_or(|i| built > i) {
             out.push(name);
         }
@@ -1751,6 +1764,36 @@ mod tests {
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         let t = SystemTime::now() - Duration::from_secs(age);
         std::fs::File::options().write(true).open(&p).unwrap().set_modified(t).unwrap();
+    }
+
+    #[test]
+    fn build_updates_install_the_otalk_host_without_replacing_the_pilot() {
+        let scratch = crate::test_dir::new("olo-otalk-build-");
+        let base = scratch.path();
+        let (from, to) = (base.join("repo/target/release"), base.join("prefix/bin"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        program(&from, "otalk", 60);
+        program(&from, "olo-otalk", 60);
+        program(&to, "otalk", 30);
+        std::fs::write(to.join("otalk"), "personal pilot").unwrap();
+        assert!(newer(&from, &to).unwrap().is_empty());
+
+        let source = base.join("repo/data/otalk");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("LICENSE-Ply3"), "notice").unwrap();
+        let pending = newer(&from, &to).unwrap();
+        assert_eq!(pending, ["otalk"]);
+        assert!(build_key(&from, &pending).is_some());
+        let target = updates::build_program(&from, &pending[0]).unwrap();
+        install_program(&from, &to, &pending[0], target).unwrap();
+        assert_eq!(std::fs::read_to_string(to.join("olo-otalk")).unwrap(), "otalk");
+        assert_eq!(std::fs::read_to_string(to.join("otalk")).unwrap(), "personal pilot");
+        assert_eq!(std::fs::read_to_string(base.join("prefix/share/olo/LICENSE-Ply3")).unwrap(), "notice");
+        assert!(!base.join("prefix/share/olo/otalk").exists());
+        assert!(newer(&from, &to).unwrap().is_empty());
+        assert_eq!(candidates(&from, &to, true).unwrap(), ["otalk"]);
+        assert!(replaced(&to.join("olo-otalk (deleted)"), &to));
     }
 
     /// A program Olo no longer has is never installed from the build

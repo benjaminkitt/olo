@@ -1150,12 +1150,14 @@ pub fn seed_demo_screens_state(st: &mut crate::hub::HubState, theme: &olo_rex_vt
         flavor: "com.superlogical.terminal".to_owned(),
         host_id: host.to_owned(),
         owner: None,
+        ..Default::default()
     };
     let mk_win = |wid: &str, host: &str, label: &str, bid: &str, btitle: &str| WindowView {
         window_id: wid.to_owned(),
         label: label.to_owned(),
         focused_block_id: Some(bid.to_owned()),
         zoomed_block_id: None,
+        tiled_zoomed_block_id: None,
         layers: vec![LayerView {
             layer_id: format!("layer-{wid}"),
             kind: "tiled".to_owned(),

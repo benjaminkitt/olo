@@ -1,0 +1,284 @@
+"""Two private servers with the same host and session names."""
+
+import json
+import os
+from pathlib import Path
+import runpy
+import tempfile
+
+
+def exercise(session, owner, studio, studio_tab, intent, invoke, rpc, remote, listener, *, check, wait_for,
+             save_report, install, action, settings, selected, guard_local, apps, set_records, refused):
+    host = "host:shore"
+    [here] = invoke("inventory")["hosts"]
+    server = remote("server.status")["instance_id"]
+    check(session.args.client_case == ["host-reminders"] and listener[0] == "127.0.0.1"
+          and server and server != rpc("server.status")["instance_id"]
+          and here["id"] == "local" and here["name"] and not apps(remote), "Use two fresh private servers.")
+    endpoint = "http://127.0.0.1:" + str(listener[1])
+    layout = dict(block=dict(flavor="com.superlogical.terminal.shell"))
+    twin = remote("session.create", label="Studio", initial_windows=[dict(layout=layout)])["session_id"]
+    front = remote("session.view", session_id=twin)["active_window_id"]
+    local = rpc("session.new_window", session_id=studio, window_label="Chart", layout=layout, focus=False)["window_id"]
+    away = remote("session.new_window", session_id=twin, window_label="Tide", layout=layout, focus=False)["window_id"]
+    proof = {}
+    idle = "client.setting.notifications.activity.idle_in_activity"
+    profile = session.profile / "rex/terminal"
+    previous = json.loads((profile / "preferences.json").read_bytes())["choices"]["values"][idle]
+    original = settings()
+    session.ipc("set_settings", settings=dict(original, deskbar=dict(original["deskbar"], place="top")))
+    bar = int(session.kit("run", "olo-deskbar").split()[-1])
+    wait_for("Deskbar to reserve the top edge", lambda: session.ipc("usable_areas")["areas"][0]["area"]["y"] > 0)
+    check(Path(f"/proc/{bar}/exe").samefile("/target/debug/olo-deskbar"), "Unexpected Deskbar.")
+
+    def run(name, **args):
+        result = intent("RunRexActionIntent", action=dict(id=name, args=args) if args else name)
+        check(result["result"] == "actions" and len(result["results"]) == 1, f"Studio refused {name}.")
+        return result["results"][0]
+
+    def count(stage, expected):
+        def updated():
+            rows = [n for t in session.menu(tree=True) for n in t["nodes"]
+                    if n["role"] == "Button" and n.get("name") == owner["title"] and "selected" in n and not n.get("offscreen")]
+            if len(rows) != 1:
+                return
+            [parent] = [w for w in session.screen() if w["id"] == owner["id"] and w["pid"] == owner["pid"]]
+            marked = [v for v in (rows[0].get("value") or "").split(", ") if v.endswith(" unread")]
+            proof[stage] = dict(row=marked, unread=parent.get("unread", False))
+            return marked == ([f"{expected} unread"] if expected else []) and parent.get("unread", False) == bool(expected)
+        session.pid = bar
+        try:
+            wait_for(f"{stage} count in Deskbar", updated, 8)
+        finally:
+            session.pid = owner["pid"]
+            save_report("host-reminders", proof)
+
+    def connect():
+        guard_local()
+        check(action("connect", host=host)["endpoint"] == endpoint, "The other server changed address.")
+        wait_for("both Studio sessions", lambda: {
+            (s["host"], s["id"]) for s in invoke("inventory")["sessions"]
+        } == {("local", studio), (host, twin)}, 12)
+        check(remote("server.status")["instance_id"] == server and len(apps(remote)) == 1,
+              "The connection went to a different host.")
+
+    def grouping(stage, by_session):
+        run("client.sidebar.activity." + ("by_session" if by_session else "by_priority"))
+        _, field = session.find("Filter Activity", owner["title"], role="TextInput")
+
+        def shown():
+            rows = sorted((n for n in session.inspect()[1] if not n.get("offscreen")
+                           and n["x"] < field["x"] + field["width"] and n["y"] > field["y"]
+                           and ((n["role"] == "Label" and n.get("name") in (here["name"], "Studio"))
+                                or (n["role"] == "ListItem" and n.get("name") in ("Chart", "Tide")))), key=lambda n: n["y"])
+            actual = [n["name"] for n in rows]
+            proof[stage] = actual
+            labels = [here["name"], "Studio"] if by_session else [here["name"]]
+            return actual in (labels + ["Chart"] + labels + ["Tide"], labels + ["Tide"] + labels + ["Chart"])
+
+        try:
+            wait_for("each report beneath its host and session", shown, 8)
+        finally:
+            save_report("host-reminders", proof)
+
+    def deliveries():
+        root = Path("/work/desk")
+        folder = root / "desks" / session.name
+        env = session.desktop()
+        bus = "unix:path=" + str(folder / "bus")
+        check(session.args.client_case == ["host-reminders"] and root == session.scratch == root.resolve(strict=True)
+              and session.profile.resolve(strict=True) == root / "profile" and session.private_socket().is_socket()
+              and env["OLO_TEST_DESKTOP"] == session.name and env.get("OLO_TEST_DESKTOP_ID")
+              and env["DBUS_SESSION_BUS_ADDRESS"] == bus and (folder / "bus").is_socket()
+              and env["XDG_RUNTIME_DIR"] == str(root / "run") and not env.get("OLO_REAL_SESSION")
+              and os.environ["REX_SERVER_SOCKET"] == session.env["REX_SERVER_SOCKET"] == "unix:///work/rex.sock"
+              and owner["app_id"].startswith("olo.otalk."), "Use the private Studio notification desktop.")
+        guard_local()
+        alerts = runpy.run_path(str(Path(__file__).with_name("otalk-rex-notifications")))
+        meter = runpy.run_path(str(Path(__file__).with_name("otalk-rex-notification-sound")))["make_meter"](session)
+        service = alerts["SERVICE"]
+        automatic = alerts["ACTIVITY"]
+        original = json.loads((profile / "preferences.json").read_bytes())["choices"]["values"]
+        flags = {automatic + "sounds": False, automatic + "system_notifications": True, alerts["TERMINAL"]: True}
+
+        def notes(*args):
+            return session.run(service, "--bus", bus, *args, env={**session.env, **{k: v for k, v in env.items() if isinstance(v, str)}})
+
+        def history():
+            try:
+                return json.loads(notes("--list", "--json"))
+            except RuntimeError:
+                return None
+
+        def active():
+            return [n for n in history()["notifications"] if n["app"] == owner["title"] and n["live"] and n["unread"]]
+
+        def withdrawn(identity):
+            return not active() and any(n["id"] == identity and n.get("why") == "withdrawn"
+                                        for n in json.loads(notes("--cleared", "--json"))["archived"])
+
+        meter.start()
+        try:
+            pid = int(session.kit("run", *meter.env, service, "--bus", bus).split()[-1])
+            check(Path(f"/proc/{pid}/exe").samefile(service), "Expected the private notification service.")
+            empty = wait_for("the notification bus", history, 10)
+            check(not empty["quiet"] and not empty["notifications"], "Expected a fresh notification desktop.")
+            for key, value in flags.items():
+                check(run(key, value=value) is value, f"Unexpected response to {key}.")
+            with tempfile.TemporaryDirectory(prefix="beacon-", dir=root) as work:
+                pipe = Path(work) / "messages"
+                os.mkfifo(pipe, 0o600)
+                with os.fdopen(os.open(pipe, os.O_RDWR), "wb", buffering=0) as writer:
+                    options = dict(command=["/usr/bin/python3", "-IB", "-c", alerts["REPORTER"], str(pipe)],
+                                   cwd=work, shell="none", exit={"on_completion": False})
+                    result = remote("session.new_window", session_id=twin, window_label="Beacon", focus=False,
+                                    layout=dict(block=dict(flavor="com.superlogical.terminal.shell", options=options)))
+                    tab = result["window_id"]
+                    [block] = result["block_ids"]
+                    check(tab not in (away, front) and block, "Expected a separate notification pane.")
+
+                    def see_job():
+                        intent("OpenRexSessionIntent", session=dict(host=host, id=twin))
+                        selected(host, twin, front)
+                        session.find("Beacon", owner["title"], role="Tab")
+                        intent("OpenRexSessionIntent", session=dict(host="local", id=studio))
+                        selected("local", studio, studio_tab)
+                        guard_local()
+
+                    def report(marker, osc, expected=None):
+                        observed = proof[marker] = {}
+                        writer.write(f"{marker} {osc}{marker}\n".encode())
+
+                        def received():
+                            text = remote("com.superlogical.terminal.format", session_id=twin, block_id=block,
+                                          args=dict(format="text", trim=True, unwrap=True, area={"to": "cursor"}))["content"]
+                            observed["terminal"] = marker in text.splitlines()
+                            if expected and observed["terminal"]:
+                                rows = remote("com.superlogical.terminal.program_status", session_id=twin, block_id=block)
+                                observed["state"] = any(r.get("id") == "build" and r.get("state") == expected
+                                                        and r.get("msg") == marker for r in rows.get("records") or ())
+                            return observed["terminal"] and (not expected or observed["state"])
+
+                        try:
+                            wait_for(marker + " on the reporting server", received, 5)
+                        finally:
+                            save_report("host-reminders", proof)
+
+                    def post(marker, osc):
+                        guard_local()
+                        meter.before(marker)
+                        report(marker, osc, "blocked" if marker == "Waiting" else None)
+                        try:
+                            [note] = wait_for(marker + " from the remote pane", active, 8)
+                        finally:
+                            shown = history()
+                            archived = json.loads(notes("--cleared", "--json"))["archived"]
+                            proof[marker].update(
+                                current=[dict(live=n["live"], unread=n["unread"]) for n in shown["notifications"] if n.get("text") == marker],
+                                cleared=[n["why"] for n in archived if n.get("text") == marker],
+                                quiet=shown["quiet"], owner_unread=any(w.get("unread") for w in session.screen() if w["id"] == owner["id"]))
+                            save_report("host-reminders", proof)
+                        check(note["text"] == marker and note["desktop_entry"] == owner["app_id"]
+                              and any(a[0] == "default" for a in note["actions"]), "The notice lost its original action.")
+                        check(note["shown"] and not note.get("show") and not note.get("runs"),
+                              "A notice for another pane needs a live banner without relaunch arguments.")
+                        encoded = json.dumps(note)
+                        check(all(item not in encoded for item in (host, twin, tab, block)),
+                              "Notifications received the reporting pane’s private address.")
+                        proof[marker].update(shown=True, private_target=True)
+                        save_report("host-reminders", proof)
+                        check(meter.after(marker, None, 0) == {"streams": 0}, "A muted cue played.")
+                        selected("local", studio, studio_tab)
+                        return note["id"]
+
+                    see_job()
+                    first = post("Before", "777;notify;Beacon;")
+                    meter.before("Reconnect")
+                    check(action("disconnect", host=host) == {"disconnected": host}, "The wrong host left.")
+                    wait_for("the reporting connection to close", lambda: not apps(remote), 10)
+                    wait_for("withdrawal of the original terminal notice", lambda: withdrawn(first), 8)
+                    connect()
+                    see_job()
+                    check(meter.after("Reconnect", None, 0) == {"streams": 0} and withdrawn(first),
+                          "The old notice returned after reconnect.")
+                    proof["dropped_notice"] = dict(withdrawn=True, replayed=False, same_server=True)
+                    save_report("host-reminders", proof)
+                    approval = post("Waiting", "7501;id=build:state=blocked:msg=")
+                    meter.before("Answered")
+                    report("Answered", "7501;id=build:state=working:msg=", "working")
+                    wait_for("the answered request to leave Notifications", lambda: withdrawn(approval), 8)
+                    check(meter.after("Answered", None, 0) == {"streams": 0}, "Answering played a cue.")
+                    last = post("After", "777;notify;Beacon;")
+                    check(len({first, approval, last}) == 3, "A new report reused a withdrawn notice.")
+                    notes("--invoke", str(last), "default")
+                    selected(host, twin, tab)
+                    current = remote("session.view", session_id=twin)
+                    check(any(w["window_id"] == tab and w["focused_block_id"] == block for w in current["windows"]),
+                          "The notice selected the wrong remote pane.")
+                    wait_for("the visited report to leave", lambda: not active(), 8)
+                    proof["new_notice"] = dict(fresh_id=True, answered=True, remote_tab=True, remote_pane=True, visited=True)
+                    save_report("host-reminders", proof)
+                    run("session.select", session_id=twin, window_id=front)
+                    selected(host, twin, front)
+                    intent("OpenRexSessionIntent", session=dict(host="local", id=studio))
+                    selected("local", studio, studio_tab)
+                    remote("session.close_window", session_id=twin, window_id=tab)
+                    guard_local()
+        finally:
+            for key in flags:
+                check(run(key, value=original[key]) == original[key], f"Could not restore {key}.")
+            meter.finish()
+        check(json.loads((profile / "preferences.json").read_bytes())["choices"]["values"] == original,
+              "The notification check changed Rex settings.")
+
+    saved = install([dict(id=host, label=here["name"], endpoint=endpoint, connect_at_start=False)])
+    try:
+        connect()
+        check(run(idle, value=True) is True, "Could not include the private shells in Activity.")
+        grouping("sessions", True)
+        grouping("priority", False)
+        grouping("sessions-again", True)
+        for name, key, sid, tab, start in (("Chart", "local", studio, local, studio_tab), ("Tide", host, twin, away, front)):
+            session.click(name, owner["title"], "ListItem")
+            selected(key, sid, tab)
+            run("session.select", session_id=sid, window_id=start)
+            selected(key, sid, start)
+        proof["opened_both"] = True
+        run("client.sidebar.activity.toggle")
+        count("initial", 0)
+        check(run("client.tab.unread", window_id=away, unread=True) is True, "Could not mark Tide.")
+        count("unread", 1)
+        check(run("client.tab.mute", window_id=away) is True, "Could not silence Tide.")
+        count("muted", 0)
+        intent("OpenRexSessionIntent", session=dict(host="local", id=studio))
+        selected("local", studio, studio_tab)
+        check(run("client.tab.unread", window_id=local, unread=True) is True, "Could not mark Chart.")
+        count("local", 1)
+        check(action("disconnect", host=host) == {"disconnected": host}, "The wrong host left.")
+        wait_for("the remote client to disconnect", lambda: not apps(remote), 10)
+        count("disconnected", 1)
+        connect()
+        intent("OpenRexSessionIntent", session=dict(host=host, id=twin))
+        selected(host, twin, front)
+        count("reconnected", 1)
+        check(run("client.tab.mute", window_id=away) is False, "Disconnect lost the tab’s mute.")
+        # No new mark was sent after reconnecting. Unmute must reveal Tide again.
+        count("both", 2)
+        proof["retained_mark"] = True
+        check(run("client.tab.unread", window_id=away) is False, "Tide lost its mark.")
+        count("read-remote", 1)
+        intent("OpenRexSessionIntent", session=dict(host="local", id=studio))
+        selected("local", studio, studio_tab)
+        check(run("client.tab.unread", window_id=local) is False, "Chart lost its mark.")
+        count("read-local", 0)
+        deliveries()
+        guard_local()
+        check(settings()["rex"] == dict(original["rex"], hosts=saved) and not any(saved[0]["grants"].values()),
+              "An action changed permissions or a saved host.")
+    finally:
+        install([])
+        check(run(idle, value=previous) == previous, "Could not restore the Activity filter.")
+        session.ipc("set_settings", settings=dict(settings(), deskbar=original["deskbar"]))
+    check(settings()["rex"] == original["rex"], "The test changed the saved hosts.")
+    proof["restored"] = True
+    save_report("host-reminders", proof)

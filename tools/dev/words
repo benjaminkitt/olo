@@ -370,7 +370,7 @@ def literals():
     held = set()
     for path in sorted(glob.glob(os.path.join(ROOT, "apps/*/src/**/*.rs"), recursive=True) + glob.glob(os.path.join(ROOT, "crates/*/src/**/*.rs"), recursive=True)):
         # (Nor the settings index, written from what the lint drew.)
-        if path.endswith("lint.rs") or path.endswith("crates/xdg/src/settings.rs"):
+        if path.endswith("lint.rs") or path.endswith("crates/preferences-index/src/lib.rs"):
             continue
         src = open(path, errors="replace").read()
         cut = src.find("#[cfg(test)]\nmod tests")

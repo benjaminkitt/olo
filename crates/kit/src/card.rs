@@ -179,6 +179,12 @@ impl Card {
     /// Its size (points), on whole points: as wide as every card, as
     /// tall as its parts.
     pub fn size(&self) -> (f32, f32) {
+        self.layout(|_, _, _| {})
+    }
+
+    // Include the note and progress bar in a card button. Keep the hit
+    // areas and the card's measured size together.
+    pub(crate) fn layout(&self, mut row_at: impl FnMut(&Row, f32, f32)) -> (f32, f32) {
         let mut h = 2.0 * CARD_PAD + HEAD;
         h += self.caption_lines().len() as f32 * CAPTION;
         for (i, part) in self.parts.iter().enumerate() {
@@ -186,7 +192,15 @@ impl Card {
             h += if i == 0 { GAP + 2.0 } else { GAP };
             h += match part {
                 Part::Drawing { heading, height, .. } => heading.as_ref().map_or(0.0, |_| HEADING) + *height,
-                Part::Rows { heading, rows } => heading.as_ref().map_or(0.0, |_| HEADING) + rows.iter().map(Row::height).sum::<f32>(),
+                Part::Rows { heading, rows } => {
+                    let mut height = heading.as_ref().map_or(0.0, |_| HEADING);
+                    for row in rows {
+                        let row_height = row.height();
+                        row_at(row, h + height - CARD_PAD, row_height);
+                        height += row_height;
+                    }
+                    height
+                }
                 Part::Notes(lines) => lines.len() as f32 * NOTE,
             };
         }
@@ -373,5 +387,24 @@ impl Card {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod hit_tests {
+    use super::*;
+
+    #[test]
+    fn rows_include_their_levels_and_notes_but_skip_headings() {
+        let first = Row::new("Build", "Working").level(0.25, None).note("Checking files");
+        let card = Card::new("Tools")
+            .part(Part::Rows { heading: Some("Current".into()), rows: vec![first.clone(), Row::new("Sync", "Idle")] })
+            .part(Part::Rows { heading: None, rows: vec![Row::new("Test", "Done")] });
+        let mut bounds = Vec::new();
+        let size = card.layout(|_, y, height| bounds.push((y, height)));
+        let start = CARD_PAD + HEAD + GAP + 2.0 + HEADING;
+        assert_eq!(bounds, [(start, first.height()), (start + first.height(), ROW), (start + first.height() + ROW + GAP, ROW)]);
+        assert_eq!(size.1, bounds[2].0 + ROW + CARD_PAD);
+        assert_eq!(size, card.size());
     }
 }

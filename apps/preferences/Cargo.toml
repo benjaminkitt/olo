@@ -15,6 +15,7 @@ olo-kit.workspace = true
 # (The keyboard layouts by name, sorted as the language sorts them.)
 olo-kit-base = { workspace = true, features = ["collation"] }
 olo-xdg.workspace = true
+olo-preferences-index = { path = "../../crates/preferences-index" }
 olo-fork-settings.workspace = true
 olo-release.workspace = true
 # (The ssh configuration's agent, for Security's SSH agent setting.)

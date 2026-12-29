@@ -1,0 +1,62 @@
+app Bundle {
+    title "Browse build files"
+    state folder = "project"
+    state selected = "project/src"
+    state page = 0
+    let entries = contents()
+
+    view {
+        let folders = entries.filter(entry => entry.kind == "Folder")
+        let current = folders[folders.position(entry => entry.path == folder) ?? 0]
+        let rows = entries.filter(entry => entry.parent == current.path)
+        let index = rows.position(entry => entry.path == selected) ?? 0
+        let choice = rows[index]
+        let children = entries.filter(entry => entry.parent == choice.path)
+        Panel(density: .compact) {
+            Toolbar {
+                Button("Up", id: "up", disabled: current.parent.is_empty, press: () => {
+                    selected = current.path
+                    folder = current.parent
+                })
+                Text(current.path, name: "Folder", id: "path", style: .heading)
+                Choices(["Table", "Chart"], page, name: "View", id: "mode", change: i => page = i)
+            }
+            if page == 0 {
+                DataTable(["Name", "Kind", "Bytes"], rows.map(entry => [entry.label, entry.kind, "{entry.bytes}"]),
+                    keys: rows.map(entry => entry.path), selected: index, select: i => selected = rows[i].path,
+                    name: "Files", id: "files", primary_column: 0)
+            } else {
+                Breakdown(rows.map(entry => entry.label), rows.map(entry => entry.bytes),
+                    keys: rows.map(entry => entry.path), selected: index, select: i => selected = rows[i].path,
+                    name: "Sizes", id: "sizes")
+            }
+            ActionBar {
+                Text(choice.path, name: "Selection", id: "selection", style: .caption)
+                Space()
+                Button("Open folder", id: "open", disabled: children.is_empty, press: () => {
+                    if let child = children.first {
+                        folder = choice.path
+                        selected = child.path
+                    }
+                })
+            }
+        }
+    }
+}
+
+record Entry { path: Text, parent: Text, label: Text, kind: Text, bytes: Int }
+
+fn contents() -> List<Entry> {
+    [
+        Entry("project", "", "project", "Folder", 7680),
+        Entry("project/src", "project", "src", "Folder", 5120),
+        Entry("project/assets", "project", "assets", "Folder", 2048),
+        Entry("project/README.md", "project", "README.md", "Text", 512),
+        Entry("project/src/layout", "project/src", "layout", "Folder", 3072),
+        Entry("project/src/main.otalk", "project/src", "main.otalk", "Source", 2048),
+        Entry("project/src/layout/form.otalk", "project/src/layout", "form.otalk", "Source", 1792),
+        Entry("project/src/layout/list.otalk", "project/src/layout", "list.otalk", "Source", 1280),
+        Entry("project/assets/light.png", "project/assets", "light.png", "Image", 1280),
+        Entry("project/assets/dark.png", "project/assets", "dark.png", "Image", 768)
+    ]
+}

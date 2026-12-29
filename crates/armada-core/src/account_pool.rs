@@ -2403,8 +2403,9 @@ mod worker_seen_tests {
 
         // Stop path (account_taken_out -> ending + forwarded) must retire BOTH managed and seen.
         worker.ending(CARRIED_SPAWN, "kim-pty");
-        worker.forwarded("kim-pty", 0);
+        // Take the completion fd while the exit is pending. The save can finish as soon as we forward it.
         let wait = worker.saving().unwrap().expect("saving completion fd");
+        worker.forwarded("kim-pty", 0);
         let mut done = UnixStream::from(wait.try_clone().unwrap());
         done.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         assert_eq!(done.read(&mut [0]).unwrap(), 0);

@@ -22,12 +22,19 @@
 use olo_kit::history::History;
 use olo_screen_pane::ScreenId;
 use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Weak};
 
 /// What a workspace window shows.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Place {
     /// A tab of a session: a top-level one, or a child tab (a subagent's).
-    Tab { host: String, session: String, window: String },
+    Tab {
+        host: String,
+        session: String,
+        window: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+    },
     /// An agent's screen.
     Screen(ScreenId),
 }
@@ -35,9 +42,16 @@ pub enum Place {
 /// The most top-level tabs whose last shown tab is kept.
 const MOST_TABS: usize = 100;
 
+pub(crate) struct Following {
+    source: crate::hub::client::Source,
+    session: String,
+    window: String,
+}
+
 /// A window's places.
 #[derive(Default)]
 pub struct Went {
+    following: Weak<Following>,
     places: Option<History<Place>>,
     /// The tab last shown under each top-level tab (its host, session and
     /// id): itself, or a child tab of it. The latest last.
@@ -56,11 +70,46 @@ pub struct Saved {
 }
 
 impl Went {
+    /// Only the window following a move ignores the source's temporary
+    /// fallback tab. Dropping a canceled request releases this marker.
+    pub(crate) fn follow(&mut self, source: crate::hub::client::Source, session: &str, window: &str) -> Arc<Following> {
+        let ticket = Arc::new(Following { source, session: session.into(), window: window.into() });
+        self.following = Arc::downgrade(&ticket);
+        ticket
+    }
+
+    pub(crate) fn stop_following(&mut self) {
+        self.following = Weak::new();
+    }
+
+    pub(crate) fn fallback(&mut self, state: &crate::hub::HubState, host: &str, session: &olo_rex_client::SessionView) -> bool {
+        let Some(ticket) = self.following.upgrade() else { return false };
+        if ticket.source.host != host || ticket.session != session.session_id || !ticket.source.current(state) {
+            self.stop_following();
+            return false;
+        }
+        if !session.windows.iter().any(|w| w.window_id == ticket.window) {
+            return true;
+        }
+        if session.active_window_id.as_deref().is_some_and(|id| id != ticket.window) {
+            self.stop_following();
+        }
+        false
+    }
+
+    pub(crate) fn finish(&mut self, ticket: &Arc<Following>, state: &crate::hub::HubState) -> bool {
+        if !self.following.ptr_eq(&Arc::downgrade(ticket)) {
+            return false;
+        }
+        self.stop_following();
+        ticket.source.current(state)
+    }
+
     /// The window shows `place` now: a visit, unless it is where it was
     /// (or where Back or Forward just went). `top` is the top-level tab a
     /// tab is under (itself, for one).
     pub fn shows(&mut self, place: Place, top: Option<&str>) {
-        if let (Place::Tab { host, session, window }, Some(top)) = (&place, top) {
+        if let (Place::Tab { host, session, window, .. }, Some(top)) = (&place, top) {
             let key = (host.clone(), session.clone(), top.to_owned());
             if self.last_under.last().is_none_or(|(k, w)| *k != key || w != window) {
                 self.last_under.retain(|(k, _)| *k != key);
@@ -71,6 +120,16 @@ impl Went {
             }
         }
         match &mut self.places {
+            // On the first draw after restoring a tab-only visit, fill
+            // in its pane without discarding the Forward list.
+            Some(h)
+                if matches!((h.here(), &place),
+                    (Place::Tab { host, session, window, pane: None }, Place::Tab { host: to, session: sid, window: tab, pane: Some(_) })
+                        if (host, session, window) == (to, sid, tab)
+                ) =>
+            {
+                h.update(place)
+            }
             Some(h) => h.visit(place),
             None => self.places = Some(History::new(place)),
         }
@@ -98,13 +157,37 @@ impl Went {
         }
     }
 
+    /// A transfer changes the address of a visit, not the order of
+    /// visits or the cursor used by Back and Forward.
+    pub(crate) fn transferred(&mut self, moved: &crate::workspace::Transfer) {
+        if let Some(history) = &self.places {
+            let (places, at) = history.places();
+            let mut places = places.to_vec();
+            for place in &mut places {
+                if let Place::Tab { host, session, window, .. } = place
+                    && *host == moved.host
+                    && *session == moved.from
+                    && moved.moved(window)
+                {
+                    session.clone_from(&moved.to);
+                }
+            }
+            self.places = History::with_places(places, at);
+        }
+        for ((host, session, top), _) in &mut self.last_under {
+            if *host == moved.host && *session == moved.from && moved.moved(top) {
+                session.clone_from(&moved.to);
+            }
+        }
+    }
+
     pub fn saved(&self) -> Saved {
         let (places, at) = self.places.as_ref().map(|h| h.places()).map_or((Vec::new(), 0), |(p, at)| (p.to_vec(), at));
         Saved { places, at, last_under: self.last_under.clone() }
     }
 
     pub fn restored(saved: Saved) -> Went {
-        Went { places: History::with_places(saved.places, saved.at), last_under: saved.last_under }
+        Went { places: History::with_places(saved.places, saved.at), last_under: saved.last_under, following: Weak::new() }
     }
 }
 
@@ -113,7 +196,7 @@ mod tests {
     use super::*;
 
     fn tab(window: &str) -> Place {
-        Place::Tab { host: "local".into(), session: "s".into(), window: window.into() }
+        Place::Tab { host: "local".into(), session: "s".into(), window: window.into(), pane: None }
     }
 
     /// Ben's case: a lead's tab, then three of its subagents chosen one
@@ -170,5 +253,54 @@ mod tests {
         // (A state saved before there was any: nothing, and no Back.)
         let none = Went::restored(serde_json::from_str("{}").unwrap());
         assert!(!none.can_step(-1, |_| true));
+    }
+
+    #[test]
+    fn only_an_uninterrupted_transfer_follows_the_tab_from_a_temporary_neighbor() {
+        use crate::hub::{HostRuntime, RexHub, client::Source};
+        use olo_rex_client::{SessionView, WindowView};
+        let hub = RexHub::test_offline(|_| {});
+        let (ctrl, _peer) = hub.rt.block_on(hub.test_requests_at(Some(31)));
+        let mut state = hub.state.lock().unwrap();
+        let mut host = HostRuntime::test_connected("local", Default::default());
+        host.control = Some(ctrl);
+        state.hosts.insert("local".into(), host);
+        let source = Source::capture(&state, "local").unwrap();
+        let mut session =
+            SessionView { session_id: "s".into(), active_window_id: Some("neighbor".into()), windows: vec![WindowView { window_id: "neighbor".into(), ..Default::default() }], ..Default::default() };
+        let mut w = Went::default();
+        w.shows(tab("child"), Some("parent"));
+        w.shows(tab("parent"), Some("parent"));
+        let pending = w.follow(source.clone(), "s", "parent");
+        assert!(w.fallback(&state, "local", &session));
+        assert!(!Went::restored(w.saved()).fallback(&state, "local", &session));
+        assert!(w.finish(&pending, &state));
+        assert_eq!(w.step(-1, |_| true), Some(tab("child")));
+        assert_eq!(w.step(1, |_| true), Some(tab("parent")));
+
+        let pending = w.follow(source.clone(), "s", "parent");
+        w.stop_following();
+        assert!(!w.fallback(&state, "local", &session));
+        w.shows(tab("neighbor"), Some("neighbor"));
+        assert!(!w.finish(&pending, &state));
+        assert_eq!(w.step(-1, |_| true), Some(tab("parent")));
+
+        let canceled = w.follow(source.clone(), "s", "parent");
+        drop(canceled);
+        assert!(!w.fallback(&state, "local", &session));
+        let first = w.follow(source.clone(), "s", "parent");
+        let next = w.follow(source.clone(), "s", "parent");
+        assert!(!w.finish(&first, &state));
+        assert!(w.fallback(&state, "local", &session));
+        session.windows.push(WindowView { window_id: "parent".into(), ..Default::default() });
+        assert!(!w.fallback(&state, "local", &session));
+        assert!(!w.finish(&next, &state));
+
+        let lost = w.follow(source, "s", "parent");
+        session.windows.pop();
+        let control = state.hosts.get_mut("local").unwrap().control.take();
+        assert!(!w.fallback(&state, "local", &session));
+        state.hosts.get_mut("local").unwrap().control = control;
+        assert!(!w.finish(&lost, &state));
     }
 }

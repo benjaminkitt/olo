@@ -26,6 +26,20 @@ const TARGET: &str = "olo-session.target";
 /// started on that build upgrades in place with it running.
 const OLD_TARGET: &str = "tabula-session.target";
 
+/// The worker can still be waiting for D-Bus when the session ends.
+/// Finish publishing a file or starting the target before teardown,
+/// and let no later write bring it back.
+static ENDING: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+
+pub fn ending() -> bool {
+    *ENDING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn during_session<T>(publish: impl FnOnce() -> T) -> Option<T> {
+    let ending = ENDING.lock().unwrap_or_else(|e| e.into_inner());
+    (!*ending).then(publish)
+}
+
 const TARGET_UNIT: &str = "\
 # Written by olo-session: the Olo desktop is running.
 [Unit]
@@ -78,12 +92,17 @@ org.freedesktop.impl.portal.DynamicLauncher=none
 /// gnome-control-center under it). So while an Olo session runs, the
 /// portal service alone is told the desktop is Olo: a drop-in in the
 /// user's runtime unit folder (`$XDG_RUNTIME_DIR/systemd/user`), gone
-/// with the session (`stop`) or the login.
+/// with the session (`stop`) or the login. It takes
+/// `NIX_XDG_DESKTOP_PORTAL_DIR` away too: NixOS sets it for the whole
+/// login, and its xdg-desktop-portal then looks for backends in that
+/// folder alone, never finding `olo.portal` in the user's data folder.
 const PORTAL_DROP_IN: &str = "\
 # Written by olo-session while an Olo session runs: the portals read
-# Olo's configuration alone (olo-portals.conf), not GNOME's too.
+# Olo's configuration alone (olo-portals.conf), not GNOME's too, and
+# find its backend in the user's data folder on NixOS as well.
 [Service]
 Environment=XDG_CURRENT_DESKTOP=Olo
+UnsetEnvironment=NIX_XDG_DESKTOP_PORTAL_DIR
 ";
 
 /// Every user service started while an Olo session runs uses GIO's own
@@ -167,7 +186,7 @@ fn write_files(config: &Path, data: &Path, runtime: &Path) -> std::io::Result<Wr
     let conf = put(&config.join("xdg-desktop-portal").join("olo-portals.conf"), PORTALS)?;
     let backend = put(&data.join("xdg-desktop-portal").join("portals").join("olo.portal"), OLO_PORTAL)?;
     let backend = put(&data.join("xdg-desktop-portal").join("portals").join("olo-secrets.portal"), OLO_SECRETS_PORTAL)? || backend;
-    let drop_in = put(&portal_drop_in(runtime), PORTAL_DROP_IN)? | put(&gio_drop_in_path(runtime), &gio_drop_in())?;
+    let drop_in = during_session(|| -> std::io::Result<bool> { Ok(put(&portal_drop_in(runtime), PORTAL_DROP_IN)? | put(&gio_drop_in_path(runtime), &gio_drop_in())?) }).transpose()?.unwrap_or(false);
     let unit = put(&config.join("systemd").join("user").join(TARGET), TARGET_UNIT)? || drop_in;
     if let Some(bin_dir) = crate::exe().parent() {
         // (An error setting up other programs' file associations is
@@ -322,6 +341,9 @@ pub(crate) fn unreachable(path: &Path) -> Option<(&Path, &'static str, std::io::
 /// thread), after the environment is exported, so the portals it lets
 /// start find our display.
 pub fn start() {
+    if ending() {
+        return;
+    }
     let Some((config, data)) = homes() else { return };
     // Seed the file associations and login items before a program can
     // ask to open a document. Only the real session runs this worker.
@@ -329,6 +351,9 @@ pub fn start() {
         olo_xdg::experimental::set_otalk_enabled(settings.otalk_enabled());
     }
     let written = write_files(&config, &data, &crate::runtime_dir());
+    if ending() {
+        return;
+    }
     follow_experiments(config, data);
     let written = match written {
         Ok(w) => w,
@@ -339,7 +364,8 @@ pub fn start() {
     {
         log(format!("could not reload systemd units: {e}"));
     }
-    if let Err(e) = olo_system::env::start_unit(TARGET, true) {
+    let Some(started) = during_session(|| olo_system::env::start_unit(TARGET, true)) else { return };
+    if let Err(e) = started {
         log(format!("could not start {TARGET}: {e}"));
     }
     // A portal started before (by an app) still has the old backends.
@@ -352,7 +378,9 @@ pub fn start() {
         take_dconf(bin, &crate::runtime_dir());
         name_file_manager(bin, &crate::runtime_dir());
     }
-    stop_gvfs();
+    if !ending() {
+        stop_gvfs();
+    }
 }
 
 fn follow_experiments(config: PathBuf, data: PathBuf) {
@@ -440,7 +468,7 @@ fn name(service: &Service, bin: &Path, runtime: &Path) -> Option<bool> {
         return None;
     }
     // (Another prompter is a program of the person's own choice.)
-    let named = if PROMPTERS.iter().any(|p| p.name == service.name) { service.add(runtime, bin) } else { service.put(runtime, bin) };
+    let named = during_session(|| if PROMPTERS.iter().any(|p| p.name == service.name) { service.add(runtime, bin) } else { service.put(runtime, bin) })?;
     match named {
         Ok(new) => return Some(new),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -478,9 +506,23 @@ fn name_first(bin: &Path, runtime: &Path) -> bool {
 }
 
 fn reload_bus() {
-    if let Err(e) = olo_system::env::reload_bus_services() {
-        log(format!("could not reload the session bus's services: {e}"));
+    use std::io::ErrorKind::*;
+    let Err(mut error) = olo_system::env::reload_bus_services() else { return };
+    // The bus can still be coming up at login. An invalid service file
+    // or a denied request won't improve on a second try.
+    let transient = match &error {
+        olo_system::Error::Connection(e, _) | olo_system::Error::InputOutput(e) => {
+            matches!(e.kind(), Interrupted | WouldBlock | ConnectionRefused | ConnectionAborted | ConnectionReset | BrokenPipe | UnexpectedEof | NotFound)
+        }
+        olo_system::Error::MethodError(name, ..) => matches!(name.as_str(), "org.freedesktop.DBus.Error.NoReply" | "org.freedesktop.DBus.Error.Disconnected"),
+        _ => false,
+    };
+    if transient {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let Err(retried) = olo_system::env::reload_bus_services() else { return };
+        error = retried;
     }
+    log(format!("could not reload the session bus's services: {error}"));
 }
 
 /// Settings kept in dconf go through Olo's service from now on (named,
@@ -507,7 +549,7 @@ fn take_dconf(bin: &Path, runtime: &Path) {
 /// that a new Olo session writes meanwhile is there from then on. Once that is
 /// the person's session, it relies on what is named, whoever wrote it, and
 /// does this in turn as it ends.
-fn step_down() {
+fn step_down() -> bool {
     if let Err(e) = olo_xdg::session::unmark_real() {
         log(format!("could not empty {}: {e}", olo_xdg::session::real_session_file().display()));
     }
@@ -522,7 +564,7 @@ fn step_down() {
         }
     }
     if olo_xdg::session::another_is_real() {
-        return;
+        return false;
     }
     let mut removed = false;
     for service in services() {
@@ -534,16 +576,20 @@ fn step_down() {
     if removed {
         reload_bus();
     }
+    !olo_xdg::session::another_is_real()
 }
 
 /// End it (the portals and other session services stop with it), and
 /// take away the colours GTK 4 imports while Olo runs (app_server's
 /// toolkits.rs).
 pub fn stop() {
+    *ENDING.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    if !step_down() {
+        return;
+    }
     let _ = std::fs::remove_file(crate::runtime_dir().join("olo").join("gtk-4.0.css"));
     let _ = std::fs::remove_file(portal_drop_in(&crate::runtime_dir()));
     let _ = std::fs::remove_file(gio_drop_in_path(&crate::runtime_dir()));
-    step_down();
     let _ = std::fs::remove_file(crate::runtime_dir().join(olo_xdg::legacy::OLD).join("gtk-4.0.css"));
     if let Err(e) = olo_system::env::start_unit(TARGET, false) {
         log(format!("could not stop {TARGET}: {e}"));
@@ -627,60 +673,27 @@ mod tests {
     /// reads: no runtime file is made.)
     #[test]
     fn children_are_told_the_runtime_folder() {
-        const CHILD: &str = "OLO_TEST_SESSION_RUNTIME";
-        const SCRATCH: &str = "session-runtime-";
-        // XDG_RUNTIME_DIR, TMPDIR (None: the case's own `tmp`) and a
-        // resume record.
-        let cases = [("", None, None), ("run", Some("tmp"), None), ("run", Some(""), None), ("run", None, Some("{"))];
-        if let Some(case) = std::env::var_os(CHILD) {
-            let here = std::env::current_dir().unwrap();
+        // Each case supplies XDG_RUNTIME_DIR, TMPDIR (or its own tmp
+        // folder) and an optional resume record.
+        let cases = [("empty runtime", "", None, None), ("relative folders", "run", Some("tmp"), None), ("empty temp", "run", Some(""), None), ("invalid resume", "run", None, Some("{"))];
+        let env = |name: &str, root: &Path| {
+            let (_, runtime, temp, resume) = cases.into_iter().find(|(label, ..)| *label == name).unwrap();
+            let mut vars = vec![("HOME", root.join("home").into_os_string()), ("XDG_RUNTIME_DIR", runtime.into()), ("TMPDIR", temp.map_or_else(|| root.join("tmp").into_os_string(), Into::into))];
+            if let Some(resume) = resume {
+                vars.push((crate::RESUME_ENV, resume.into()));
+            }
+            vars
+        };
+        crate::children_tests::in_children(&cases.map(|c| c.0), env, |_, here| {
             let own_temp = here.join("tmp");
-            // Only in a folder of this test's own, with its case's
-            // variables, as its parent started it.
-            let scratch = here.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(SCRATCH));
-            let given = case.to_str().and_then(|c| c.parse::<usize>().ok()).and_then(|i| cases.get(i)).is_some_and(|&(runtime, temp, resume)| {
-                let var = |key: &str| std::env::var_os(key);
-                var("HOME") == Some(here.join("home").into())
-                    && var("XDG_RUNTIME_DIR") == Some(runtime.into())
-                    && var("TMPDIR") == Some(temp.map_or_else(|| own_temp.clone().into_os_string(), Into::into))
-                    && var(crate::RESUME_ENV) == resume.map(Into::into)
-            });
-            assert!(scratch && given, "{case:?}: not this test's child");
-            // The folder chosen before the session says anything: the
-            // case's own temporary folder is the one under its working
-            // folder it may be (no /run/user/UID).
+            std::fs::create_dir(&own_temp).unwrap();
             let expected = olo_xdg::runtime_dir();
             let resume = crate::take_resume();
             crate::take_runtime_dir(resume.is_some());
             let told = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_default();
-            let place = told.is_absolute() && (!told.starts_with(&here) || told == own_temp);
+            let place = told.is_absolute() && (!told.starts_with(here) || told == own_temp);
             assert!(place && told == expected && told == crate::runtime_dir(), "told {told:?}, expected {expected:?}, uses {:?}", crate::runtime_dir());
-            return;
-        }
-        let mut wrong = Vec::new();
-        for (i, (runtime, temp, resume)) in cases.into_iter().enumerate() {
-            let scratch = crate::test_dir::new(SCRATCH);
-            let root = scratch.path();
-            std::fs::create_dir_all(root.join("tmp")).unwrap();
-            let temp = temp.map_or_else(|| root.join("tmp").into_os_string(), Into::into);
-            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-            command
-                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
-                .env_clear()
-                .current_dir(root)
-                .env(CHILD, i.to_string())
-                .env("HOME", root.join("home"))
-                .env("TMPDIR", &temp)
-                .env("XDG_RUNTIME_DIR", runtime);
-            if let Some(resume) = resume {
-                command.env(crate::RESUME_ENV, resume);
-            }
-            let status = command.status().unwrap();
-            if !status.success() {
-                wrong.push(format!("XDG_RUNTIME_DIR={runtime:?} TMPDIR={temp:?} resume {resume:?}: {status}"));
-            }
-        }
-        assert!(wrong.is_empty(), "{wrong:?}");
+        });
     }
 
     #[test]
@@ -738,6 +751,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(gio_drop_in_path(&runtime)).unwrap().lines().filter(|l| l.starts_with("Environment=GIO_USE_")).count(), 2);
         let drop_in = std::fs::read_to_string(portal_drop_in(&runtime)).unwrap();
         assert!(drop_in.contains("[Service]\nEnvironment=XDG_CURRENT_DESKTOP=Olo\n"));
+        // (NixOS's folder of backends would hide the one just written.)
+        assert!(drop_in.contains("\nUnsetEnvironment=NIX_XDG_DESKTOP_PORTAL_DIR\n"));
     }
 
     #[test]
@@ -767,6 +782,51 @@ mod tests {
         for program in ["olo-secrets", "olo-polkit-agent"] {
             std::fs::write(bin.join(program), "").unwrap();
         }
+    }
+
+    #[test]
+    fn a_late_start_cannot_name_programs_after_logout() {
+        crate::children_tests::in_children(&["logout"], alone, |_, root| {
+            let programs = programs_in(root);
+            let (bin, run) = (programs.path(), root.join("run"));
+            for service in [DCONF, FILE_MANAGER] {
+                std::fs::write(bin.join(service.program), "").unwrap();
+            }
+            olo_xdg::session::mark_real("wayland-1").unwrap();
+            name_first(bin, &run);
+            stop();
+            // The worker returns from starting the target after logout.
+            take_dconf(bin, &run);
+            name_file_manager(bin, &run);
+            for service in [DCONF, FILE_MANAGER] {
+                let text = std::fs::read_to_string(service.path(&run)).unwrap_or_default();
+                assert_eq!(olo_xdg::dbus_service::program(&text), None, "{}", service.name);
+            }
+        });
+    }
+
+    #[test]
+    fn a_session_bus_that_resets_the_first_connection_gets_another_request() {
+        crate::children_tests::in_children(&["bus"], alone, |_, root| {
+            let listener = std::os::unix::net::UnixListener::bind(root.join("no-bus")).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let worker = std::thread::spawn(reload_bus);
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let mut attempts = 0;
+            while !worker.is_finished() {
+                assert!(std::time::Instant::now() < until, "waiting for the bus reload");
+                match listener.accept() {
+                    Ok((socket, _)) => {
+                        drop(socket);
+                        attempts += 1;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(std::time::Duration::from_millis(5)),
+                    Err(e) => panic!("{e}"),
+                }
+            }
+            worker.join().unwrap();
+            assert_eq!(attempts, 2);
+        });
     }
 
     /// Without these D-Bus starts GTK's gcr-prompter whenever something
@@ -930,7 +990,14 @@ mod tests {
                 assert_eq!(olo_xdg::session::real_display(), None);
             }
             let names = named();
+            let shared = [run.join("olo/gtk-4.0.css"), run.join(olo_xdg::legacy::OLD).join("gtk-4.0.css"), portal_drop_in(&run), gio_drop_in_path(&run)];
+            for path in &shared {
+                put(path, "for both logins").unwrap();
+            }
             stop();
+            if marks && case != "its mark is a link" {
+                assert!(shared.iter().all(|path| path.is_file()), "the first logout tore down the new session");
+            }
             assert_eq!([&named()[..1], &named()[2..]], [&names[..1], &names[2..]]);
             assert_eq!(started()[1], if case == "its mark is a link" { None } else { olo_s[1].clone() });
             assert_eq!(std::fs::read_to_string(&mark).unwrap(), if marks { format!("wayland-2\n{}\n", next.0.id()) } else { String::new() });
@@ -945,6 +1012,7 @@ mod tests {
                 end(next);
             }
             assert_eq!(started(), [None, None, None], "another desktop's session has its own again");
+            assert!(shared.iter().all(|path| !path.exists()), "the last logout left the graphical session set up");
         });
     }
 
@@ -1327,24 +1395,11 @@ mod tests {
     /// given aren't absolute (empty, or relative to where it started).
     #[test]
     fn xdg_folders_that_arent_absolute_give_way_to_the_home_folder() {
-        const CHILD: &str = "OLO_TEST_SESSION_HOMES";
-        if let Some(home) = std::env::var_os(CHILD).map(PathBuf::from) {
+        let env = |_: &str, root: &Path| vec![("HOME", root.join("home").into_os_string()), ("XDG_CONFIG_HOME", "config".into()), ("XDG_DATA_HOME", "".into())];
+        crate::children_tests::in_children(&["relative config, empty data"], env, |_, root| {
+            let home = root.join("home");
             assert_eq!(homes(), Some((home.join(".config"), home.join(".local/share"))));
-            return;
-        }
-        let scratch = crate::test_dir::new("session-homes-");
-        let home = scratch.path().join("home");
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
-            .env_clear()
-            .current_dir(scratch.path())
-            .env(CHILD, &home)
-            .env("HOME", &home)
-            .env("XDG_CONFIG_HOME", "config")
-            .env("XDG_DATA_HOME", "")
-            .status()
-            .unwrap();
-        assert!(status.success(), "{status}");
+        });
     }
 
     #[test]

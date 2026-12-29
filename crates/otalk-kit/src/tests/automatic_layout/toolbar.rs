@@ -1,5 +1,47 @@
 use super::*;
 
+#[test]
+fn search_and_its_clear_button_share_the_toolbar_spacing() {
+    let _lint = Lint::new();
+    for density in ["compact", "regular", "relaxed"] {
+        let source = r#"app Log {
+            state query = "cache"
+            view { Panel(density: .DENSITY) {
+                Toolbar {
+                    Field(query, name: "Filter events", search: true, change: s => query = s)
+                    Button("Reset filters", press: () => query = "")
+                }
+            } }
+        }"#
+        .replace("DENSITY", density);
+        let hub = open_source(&source);
+        let w = &hub.windows[&1];
+        for scale in SCALES {
+            for (width, height) in [(620, 440), (544, 302), (320, 220)] {
+                let nodes = room(w, width, height, scale);
+                let field = named(&nodes, "Filter events");
+                let clear = named(&nodes, olo_kit::words::tr("Clear"));
+                let reset = named(&nodes, "Reset filters");
+                for item in [field, clear, reset] {
+                    inside(item, width, height);
+                }
+                near(field.y, clear.y, "search field and Clear");
+                // TextInput reports the editable area inside the well.
+                let inset = (m::TEXT_INSET * scale).round() / scale;
+                let gap = clear.x - right(field) - inset;
+                assert!(gap >= m::TIGHT - 1.);
+                if (clear.y - reset.y).abs() <= 1. {
+                    near(gap, reset.x - right(clear), &format!("Clear spacing at {width}×{height}, {density}, {scale}×"));
+                } else {
+                    assert!(width < 544);
+                    separate(clear, reset);
+                }
+            }
+        }
+        w.close();
+    }
+}
+
 const LOG: &str = r#"app Log {
     state page = 1
     view { Workspace(balance: .even) {
@@ -65,6 +107,156 @@ fn a_toolbar_respects_the_declared_heading_width_and_density() {
     }
 }
 
+#[test]
+fn toolbar_keeps_a_short_label_next_to_its_stepper_and_unit() {
+    let _lint = Lint::new();
+    let hub = open_source(
+        r#"app Pager {
+            state page = 32
+            view { Panel(density: .compact) {
+                Toolbar(density: .compact) {
+                    Text("Page")
+                    Stepper(page, from: 1, to: 32, name: "Sheet", change: n => page = n)
+                    Text("of 32")
+                    if window.narrow {
+                        CommandMenu("Index 255") { Button("Edit Color", press: () => {}) }
+                    } else {
+                        Button("Edit Color", press: () => {})
+                        Button("Swap", press: () => {})
+                    }
+                }
+                Toolbar(density: .compact) {
+                    Text("Rate", name: "Flexible", grow: 1)
+                    Stepper(page, from: 1, to: 32, name: "Speed", change: n => page = n)
+                    Text("fps")
+                }
+                Toolbar(density: .compact) {
+                    Text("Delay", name: "Fixed", width: 94)
+                    Stepper(page, from: 1, to: 32, name: "Time", change: n => page = n)
+                    Text("ms")
+                }
+                Toolbar(density: .compact) {
+                    Text("Jobs", name: "Title", style: .heading)
+                    Stepper(page, from: 1, to: 32, name: "Count", change: n => page = n)
+                    Text("items")
+                }
+            } }
+        }"#,
+    );
+    let w = &hub.windows[&1];
+    for scale in SCALES {
+        for (width, height) in [(1080, 700), (346, 220), (330, 207)] {
+            let nodes = room(w, width, height, scale);
+            let action = if width < 440 { "Index 255" } else { "Edit Color" };
+            inspect(&nodes, &["Page", "Decrease Sheet", "Sheet", "Increase Sheet", "of 32", action], width, height);
+            for (a, b) in [("Page", "Decrease Sheet"), ("Increase Sheet", "of 32"), ("of 32", action)] {
+                let (left, next) = (named(&nodes, a), named(&nodes, b));
+                near(next.x - left.x - left.width.ceil(), m::TIGHT, &format!("{a} to {b} at {width}, {scale}×"));
+                near(left.y + left.height / 2., next.y + next.height / 2., "caption center");
+            }
+            near(named(&nodes, "Fixed").width, 94., "declared width");
+            for label in ["Flexible", "Title"] {
+                assert!(named(&nodes, label).width > m::BUTTON_MIN_WIDTH, "{label} lost its extra width");
+            }
+        }
+    }
+    w.close();
+}
+
+#[test]
+fn a_toolbar_keeps_each_caption_with_its_menu_when_the_pairs_wrap() {
+    let _lint = Lint::new();
+    let hub = open_source(
+        r#"app Position {
+            state edge = 0
+            state display = 1
+            view { Panel(density: .compact) {
+                Toolbar(density: .compact) {
+                    Text("Am Rand anheften", name: "Edge label")
+                    Choices(["Oben", "Schwebendes Fenster"], edge, presentation: .menu, name: "Am Rand anheften", change: i => edge = i)
+                    Text("Bildschirm", name: "Display label")
+                    Choices(["Aktives Fenster", "Hauptbildschirm"], display, presentation: .menu, name: "Bildschirm", change: i => display = i)
+                }
+                Toolbar(density: .compact) {
+                    Text("Display", name: "Single label")
+                    Choices(["Pointer", "Active window"], display, presentation: .menu, name: "Display", change: i => display = i)
+                }
+                Toolbar(density: .compact) {
+                    Text("Quick Terminal", name: "Heading", emphasis: true)
+                    Choices(["Position", "Size"], edge, presentation: .menu, name: "Quick Terminal", change: i => edge = i)
+                }
+                Toolbar(density: .compact) {
+                    Text("Colors", width: 100, name: "Fixed label")
+                    Choices(["Light", "Dark"], edge, presentation: .menu, name: "Colors", change: i => edge = i)
+                }
+            } }
+        }"#,
+    );
+    let w = &hub.windows[&1];
+    for scale in SCALES {
+        for width in [1080, 346] {
+            let nodes = room(w, width, 480, scale);
+            let ink = lint::drawn(w, review::drawn_text);
+            for (label, control) in [("Edge label", "Am Rand anheften"), ("Display label", "Bildschirm"), ("Single label", "Display")] {
+                let (tag, menu) = (named(&nodes, label), named(&nodes, control));
+                let printed = ink.iter().find(|t| t.label == control).unwrap_or_else(|| panic!("Missing caption {control:?}"));
+                let gap = menu.x - printed.rect.right();
+                assert!(((m::TIGHT - 1.)..=m::SPACING).contains(&gap), "{control}: {gap} points from the last letter to the menu at {width}, {scale}×");
+                near(menu.x - right(tag), m::TIGHT, label);
+                near(menu.y + menu.height / 2., tag.y + tag.height / 2., control);
+                inside(menu, width, 480);
+            }
+            let first = named(&nodes, "Am Rand anheften");
+            let next = named(&nodes, "Display label");
+            if width == 346 {
+                assert!(next.y >= bottom(first));
+                near(next.x, named(&nodes, "Edge label").x, "wrapped caption");
+            } else {
+                assert!(next.x >= right(first) + m::SPACING);
+                near(first.y, named(&nodes, "Bildschirm").y, "wide menus");
+            }
+            near(right(named(&nodes, "Quick Terminal")), width as f32 - m::WINDOW_INSET, "heading menu");
+            near(named(&nodes, "Fixed label").width, 100., "explicit width");
+            for word in ["Oben", "Hauptbildschirm"] {
+                assert!(ink.iter().any(|t| t.label == word), "{word:?} at {width}, {scale}×");
+            }
+        }
+    }
+    w.close();
+}
+
+#[test]
+fn a_menu_keeps_focus_when_the_window_hides_its_caption() {
+    let _lint = Lint::new();
+    let hub = open_source(
+        r#"app Quick {
+            state edge = 0
+            state display = 1
+            view { Panel(density: .compact) {
+                Toolbar(density: .compact) {
+                    if !window.narrow { Text("Edge") }
+                    Choices(["Top", "Bottom"], edge, presentation: .menu, name: "Edge", id: "edge-field", change: i => edge = i)
+                    if !window.narrow { Text("Display") }
+                    Choices(["Pointer", "Primary"], display, presentation: .menu, name: "Display", id: "display-field", change: i => display = i)
+                }
+            } }
+        }"#,
+    );
+    let w = &hub.windows[&1];
+    room(w, 720, 480, 1.5);
+    type_key(w, "tab");
+    type_key(w, "tab");
+    for width in [720, 346, 720] {
+        let nodes = room(w, width, 480, 1.5);
+        let field = nodes.iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some("Display")).unwrap();
+        assert!(field.focused, "The display menu lost focus at {width} points.");
+    }
+    type_key(w, "space");
+    let entries = lint::drawn(w, |cx| menu::shown(cx).unwrap().entries("").entries);
+    assert_eq!(entries[0].label, "Pointer");
+    w.close();
+}
+
 const BROWSER: &str = r#"app Browser {
     state count = 0
     view {
@@ -122,6 +314,57 @@ fn translated_toolbar_preserves_the_first_rows_of_a_short_window() {
         assert!(named(&lint::nodes(w), labels[1]).enabled);
         w.close();
     }
+}
+
+#[test]
+fn a_folded_toolbar_keeps_the_terminal_titles_and_vm_commands_in_order() {
+    let _lint = Lint::new();
+    let hub = sample(
+        r#"app Review {
+            state count = 0
+            view {
+                Panel {
+                    Toolbar {
+                        Button("Review", press: () => count += 1)
+                        TerminalTool("shortcuts", id: "shortcuts", name: "Forged title")
+                        Space()
+                        TerminalTool("agents", id: "agent", name: "Forged action")
+                        TerminalTool("migration-reload", id: "reload", disabled: true)
+                        Button("Show the next problem", id: "problem", press: () => count += 10)
+                    }
+                    Text("{count}", name: "Count")
+                }
+            }
+        }"#,
+    );
+    let w = &hub.windows[&1];
+    for scale in SCALES {
+        let nodes = room(w, 346, 220, scale);
+        near(named(&nodes, "Shortcuts…").y, named(&nodes, "More").y, "one row");
+        inside(named(&nodes, "More"), 346, 220);
+        absent(&nodes, &["Set Up Coding Agents…", "Reload Settings", "Show the next problem"]);
+        let tall = room(w, 346, 560, scale);
+        absent(&tall, &["More"]);
+        assert!(!named(&tall, "Set Up Coding Agents…").enabled);
+        assert!(named(&tall, "Show the next problem").enabled);
+    }
+    room(w, 346, 220, 1.5);
+    type_key(w, "tab");
+    type_key(w, "tab");
+    assert!(named(&lint::nodes(w), "More").focused);
+    type_key(w, "space");
+    let entries = lint::drawn(w, |cx| menu::shown(cx).unwrap().entries("").entries);
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[0].label, "Set Up Coding Agents…");
+    assert_eq!(entries[1].label, "Reload Settings");
+    // No terminal provider is bound to this sample window.
+    assert!(!entries[0].enabled && !entries[1].enabled);
+    assert_eq!(entries[2].label, "Show the next problem");
+    assert!(entries[2].enabled);
+    assert!(lint::drawn(w, |cx| menu::choose_shown(cx, "otalk:problem")));
+    wait(w);
+    assert_eq!(read(w, "Count"), "10");
+    w.close();
 }
 
 #[test]

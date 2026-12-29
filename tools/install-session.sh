@@ -82,11 +82,12 @@ fi
 # Save the same list for the library check and the copy below. Cargo can
 # leave a retired program in the build tree.
 RETIRED="olo-suggestions olo-smart-tile"
-set --
+# Include the same host as tools/release.sh in the library check.
+set -- target/release/otalk
 for b in target/release/olo-*; do
     [ -x "$b" ] && [ -f "$b" ] || continue
     name=${b##*/}
-    case "$name" in *.*) continue ;; esac
+    case "$name" in *.* | olo-otalk) continue ;; esac
     case " $RETIRED " in *" $name "*) continue ;; esac
     set -- "$@" "$b"
 done
@@ -122,6 +123,7 @@ for name in $RETIRED; do
 done
 for b in "$@"; do
     name=${b##*/}
+    if [ "$name" = otalk ]; then name=olo-otalk; fi
     # Under a temporary name, then renamed: running programs keep their
     # old file and notice the new one (in-place reload). A clone where
     # the file system can (btrfs), else a copy.
@@ -148,6 +150,7 @@ done
 # ours from before the rename is made new.
 [ "$(readlink "$PREFIX/bin/op" 2>/dev/null)" = tabula-op ] && as_user ln -sfn olo-op "$PREFIX/bin/op"
 [ -e "$PREFIX/bin/op" ] || [ -L "$PREFIX/bin/op" ] || as_user ln -s olo-op "$PREFIX/bin/op"
+as_user cp data/otalk/LICENSE-Ply3 "$PREFIX/share/olo/"
 as_user cp -r data/accents data/brand data/fonts data/ocr data/words "$PREFIX/share/olo/"
 # The icons: their drawings (not what a tree may hold beside them).
 as_user mkdir -p "$PREFIX/share/olo/icons"

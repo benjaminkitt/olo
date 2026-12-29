@@ -113,4 +113,39 @@ app Board {
 }
 ```
 
+## Edit a color
+
+Use `ColorPicker` for the color of an object, a series or a palette
+entry. Keep system text and panel colors under the desktop's control.
+The ramps and number fields change red, green and blue. Both the
+control and a check's `fill` keep the current opacity.
+
+```otalk
+app Inks {
+    state ink = #33669980
+    view {
+        Labeled("Accent") {
+            ColorPicker(ink, id: "accent", change: color => ink = color)
+        }
+    }
+}
+```
+
+In a check, `fill("Accent", with: "#00cc10")` sets the color to
+`#00cc1080`. Enter exactly six hex digits after the number sign.
+
+For a hue and saturation wheel, use
+`ColorPicker(ink, plane: true, name: "Ink", change: color => ink = color)`.
+Drag around the center to change hue or outward to increase saturation.
+The marker previews the color until you release the button. Escape cancels
+the drag. Left and Right adjust hue by one degree. Up and Down adjust
+saturation by one percentage point. Hold Shift for steps of ten. Home
+and End choose gray and full saturation.
+
+The wheel shows the full range at half lightness. A pick keeps the
+current HSL lightness unless you add color to pure black or white, when
+it starts at half lightness. To keep an independent lightness control,
+give the wheel `hsl(hue, saturation, 0.5)` and use the returned color's
+`hue` and `strong` to update those two settings.
+
 ## Controls and handlers

@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+olo-emoji = { workspace = true, default-features = false }
 olo-kit.workspace = true
 olo-kit-base.workspace = true
 olo-protocol.workspace = true

@@ -1,0 +1,340 @@
+"""Observe both sides of one split without asking the client for extra paints."""
+
+from pathlib import Path
+from PIL import ImageStat
+import runpy
+import tempfile
+import time
+
+
+ANIMATION = "animation.style"
+OUTLINE = "active_panes.active_border_animation"
+TEXT = "inactive_panes.content_opacity"
+SURFACE = "inactive_panes.surface_opacity"
+
+
+def exercise(session, title, owner, pad, *, screen, focus, grid, send, setting,
+             guard, check, wait_for, record, problems, measure):
+    effects = runpy.run_path(str(Path(__file__).with_name("otalk-rex-effects")))
+    pixels = effects["pixels"]
+    changed = effects["changed"]
+    root = Path("/work/desk")
+    check(session.args.client_case == ["split-motion"] and Path.cwd() == root.parent and
+          session.scratch == root and session.profile.resolve(strict=True) == root / "profile"
+          and Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk"), "Studio lost its test window.")
+    scale = session.args.scale
+    session.kit("move", 0, 0)
+    w, _, panes = screen()
+    area = w["content"].copy()
+    size = (0, 0, round(area["width"] * scale), round(area["height"] * scale))
+
+    def raw(path):
+        session.ipc("screenshot", window=owner["id"], border=False, path=str(path), format="rgba")
+        return pixels(path, size)
+
+    def picture():
+        with tempfile.TemporaryDirectory(dir=root) as folder:
+            return raw(Path(folder) / "cells.rgba")
+
+    def present():
+        session.menu(review=True)
+        session.wait_for_picture(owner["surface"], time.monotonic() + 5, "the split panes")
+        return picture()
+
+    def frames():
+        [count] = [w["frames"] for w in session.menu(frames=True) if w["title"] == title]
+        return count
+
+    def distance(a, b):
+        return max(abs(x - y) for x, y in zip(a, b, strict=True))
+
+    def median(image):
+        return ImageStat.Stat(image).median
+
+    def anchor(index, pane):
+        nx, ny, cw, ch = wait_for("the terminal’s cell grid", lambda: grid(index, pane), 6)
+        check(nx >= 24 and ny >= 16, "The terminal is too small for the image and text sample.")
+        x = round((pane["x"] + pad[0]) * scale)
+        y = round(pane["y"] * scale)
+        return x, y, cw, ch
+
+    cells = [anchor(i, pane) for i, pane in enumerate(panes)]
+
+    def region(image, i, column, row, cols, lines=1):
+        x, y, cw, ch = cells[i]
+        return image.crop((x + column * cw, y + row * ch, x + (column + cols) * cw, y + (row + lines) * ch))
+
+    def parts(image, i):
+        return dict(text=region(image, i, 1, 1, 14), selection=region(image, i, 1, 3, 12),
+                    picture=region(image, i, 1, 5, 7, 3), blank=region(image, i, 1, 10, 7, 2))
+
+    def background(image, i):
+        return median(parts(image, i)["blank"])
+
+    def sample_rgb(parts):
+        return max((rgb for _, rgb in parts["picture"].getcolors(parts["picture"].width * parts["picture"].height)),
+                   key=lambda rgb: rgb[1] - max(rgb[0], rgb[2]))
+
+    def click_point(index, col):
+        x, y, cw, ch = cells[index]
+        return area["x"] + (x + (col + .5) * cw) / scale, area["y"] + (y + 3.5 * ch) / scale
+
+    # The color, text and in-band image identify the actual cell layer.
+    # Reject a blank reference even if all comparisons agree with it.
+    for i in (0, 1):
+        focus(i)
+        send(i, "i")
+        def populated():
+            image = picture()
+            section = parts(image, i)
+            marker = sample_rgb(section)
+            return (section, marker) if marker[1] > max(marker[0], marker[2]) + 65 else None
+        before, marker = wait_for("the green terminal image", populated, 8)
+        check(distance(median(before["blank"]), [114, 31, 83]) <= 4,
+              "The private terminal did not paint its custom background.")
+        session.kit("drag", *click_point(i, 1), *click_point(i, 12))
+        def selected():
+            entries = session.menu(menus_window=owner["surface"])["entries"]
+            if not any(e["command"] == "terminal.copy" and e["enabled"] for e in entries):
+                return
+            area = parts(picture(), i)["selection"]
+            delta = changed(area, before["selection"])
+            return delta if delta > 8 else None
+        delta = wait_for("the new terminal selection", selected, 5)
+        record("selection " + str(i), marker=marker, changed=delta)
+        guard()
+
+    # First read the settings left by the old client before changing them.
+    check(measure(TEXT) == .25 and measure(SURFACE) == .5, "The new process lost the inactive pane appearance.")
+    time.sleep(.3)
+    reopened = present()
+    check(measure(ANIMATION) == "natural" and measure(OUTLINE) == "fade", "The new process lost the saved outline transition.")
+    record("reopened fills", text=measure(TEXT), surface=measure(SURFACE), animation=measure(ANIMATION), outline=measure(OUTLINE),
+           colors=[background(reopened, i) for i in (0, 1)])
+
+    def stable(index):
+        _, _, current = screen()
+        check([anchor(i, pane) for i, pane in enumerate(current)] == cells and guard() == index,
+              "Changing opacity moved the test programs or their selection.")
+
+    for index in (1, 0):
+        inactive = 1 - index
+        focus(index)
+        setting(TEXT, 1)
+        setting(SURFACE, 1)
+        time.sleep(.25)
+        stable(index)
+        full = present()
+        normal = parts(full, inactive)
+        base = median(normal["blank"])
+        active = parts(full, index)
+        marker = sample_rgb(normal)
+        check(marker[1] > max(marker[0], marker[2]) + 65, "An image vanished when its pane lost focus.")
+        setting(TEXT, .25)
+        def dimmer():
+            image = picture()
+            altered = parts(image, inactive)
+            return image if changed(altered["text"], normal["text"]) > 8 else None
+        dim = wait_for("the inactive text to dim", dimmer, 8)
+        dimmed = parts(dim, inactive)
+        changes = {name: changed(original, dimmed[name]) for name, original in normal.items()}
+        other_changes = {name: changed(original, parts(dim, index)[name]) for name, original in active.items()}
+        faint = sample_rgb(dimmed)
+        record("content " + str(inactive), changed=changes, active=other_changes, image=[marker, faint], background=base)
+        check(changes["blank"] == 0 and not any(other_changes.values()),
+              "Content opacity changed the surface or active pane.")
+        if not (changes["selection"] > 8 and changes["picture"] > 8 and
+                0 < distance(faint, base) < distance(marker, base)):
+            problems.append(f"Pane {inactive} did not dim the selected cells and image with the text.")
+        setting(TEXT, 1)
+        restored = wait_for("original text and selection", lambda: (im := picture()) and
+                            all(not changed(v, parts(im, inactive)[k]) for k, v in normal.items()) and im, 6)
+        check(all(not changed(v, parts(restored, index)[k]) for k, v in active.items()), "Restoring opacity changed the active pane.")
+        fills = [base]
+        for alpha in (.5, 0):
+            setting(SURFACE, alpha)
+            def altered():
+                image = picture()
+                sample = background(image, inactive)
+                return (image, sample) if distance(sample, fills[-1]) > 5 else None
+            image, rgb = wait_for("a new inactive surface", altered, 6)
+            fills.append(rgb)
+            ghost = parts(image, inactive)
+            check(all(not changed(v, parts(image, index)[k]) for k, v in active.items()),
+                  "The active terminal faded with its neighbor.")
+            check(distance(sample_rgb(ghost), marker) <= 3,
+                  "Surface opacity faded the terminal image.")
+            # A blank cell and a letter occupy different pixels even
+            # when only the foreground remains.
+            for part in ("text", "selection"):
+                colors = ghost[part].getcolors(ghost[part].width * ghost[part].height)
+                check(sum(count for count, c in colors if distance(c, rgb) > 20) > 8, "Terminal content disappeared.")
+        check(0 < distance(base, fills[1]) < distance(base, fills[2]), "Partial opacity missed the interval.")
+        stable(index)
+        record("surface " + str(inactive), fills=fills, image_retained=True, text_retained=True)
+    setting(SURFACE, 1)
+    for index in (0, 1):
+        focus(index)
+        send(index, "n")
+    focus(0)
+    session.kit("move", 0, 0)
+    stable(0)
+
+    # Read both edges across the terminals in a single frame. The source
+    # and destination may contain different colors. Normalize each pixel
+    # against the two steady pictures of this exact split.
+    def edges(image, areas):
+        result = []
+        for x, y, width, height in areas:
+            left = round(x * scale)
+            right = round((x + width) * scale) - 1
+            for col in (left, right):
+                result.extend(image.getpixel((col, round((y + height * n / 16) * scale))) for n in range(1, 16))
+        return result
+
+    def synthetic(index):
+        keys = [56, 125, 106 if index else 105]
+        session.ipc("synthetic", events=[dict(type="key", key=k, pressed=down)
+                    for down, seq in ((True, keys), (False, reversed(keys))) for k in seq])
+
+    def moving_box(image, areas, color):
+        # The fixture cleared the middle of each pane. A moving outline
+        # crosses these three scanlines in the same two places.
+        left = round(areas[0][0] * scale)
+        right = round((areas[1][0] + areas[1][2]) * scale)
+        sides = []
+        for fraction in (.25, .5, .75):
+            row = round((areas[0][1] + fraction * areas[0][3]) * scale)
+            columns = [x for x in range(left, right) if image.getpixel((x, row)) == color]
+            if not columns:
+                return None
+            lo, hi = columns[0], columns[-1]
+            if any(min(x - lo, hi - x) > 2 for x in columns):
+                return None
+            sides.append((lo, hi + 1))
+        return sides[0] if sides.count(sides[0]) == 3 else None
+
+    def check_glide(label, samples, areas, index, animation):
+        def bounds(pane):
+            x, _, width, _ = areas[pane]
+            return round(x * scale), round((x + width) * scale)
+        origin, goal = bounds(1 - index), bounds(index)
+        positions = []
+        # At the outside of a split, only the inner edge has room
+        # beyond its target. The outer edge must stay on the split.
+        inner, outer = 1 - index, index
+        distance_px = goal[inner] - origin[inner]
+        peak = 0
+        for sample in samples:
+            if not (pair := sample["box"]):
+                continue
+            progress = (pair[inner] - origin[inner]) / distance_px
+            other = origin[outer] + min(1., progress) * (goal[outer] - origin[outer])
+            if abs(pair[outer] - other) > 2:
+                problems.append(f"{label} moved only one side of the outline.")
+                return
+            if .04 < progress < .96:
+                positions.append(progress)
+            if progress > 1:
+                peak = max(peak, abs(pair[inner] - goal[inner]))
+        record(label + " travel", start=origin, end=goal, overshoot_px=peak, intermediate=positions)
+        if not positions or positions != sorted(positions):
+            problems.append(f"{label} did not glide between the two panes in order.")
+        if (peak > 2) != (animation == "natural") or peak > min(12 * scale, .044 * abs(distance_px)) + 2:
+            problems.append(f"{label} moved {peak} px beyond the divider with {animation} motion.")
+
+    def study(label, style, animation, index, areas, endpoints, *, stored=False, reduced=False):
+        if not stored:
+            setting(ANIMATION, animation)
+            setting(OUTLINE, style)
+        check(measure(ANIMATION) == animation and measure(OUTLINE) == style, "The saved transition changed.")
+        focus(1 - index)
+        time.sleep(.27)
+        before = edges(present(), areas)
+        check(before == endpoints[1 - index], "Focus did not reach the starting pane.")
+        goal = endpoints[index]
+        # A covered or ambiguous boundary cannot stand in for a live edge.
+        differences = [distance(a, b) for a, b in zip(before, goal, strict=True)]
+        check(min(differences) > 20, "The two panes need clearly different edges.")
+        samples = []
+        frames()
+        with tempfile.TemporaryDirectory(dir=root) as temp:
+            path = Path(temp) / "edges.rgba"
+            synthetic(index)
+            start = time.monotonic()
+            while time.monotonic() - start < .48:
+                image = raw(path)
+                now = time.monotonic() - start
+                seen = edges(image, areas)
+                old, new = [], []
+                for j, rgb in enumerate(seen):
+                    if j // 30 == index:
+                        new.append(round(100 * distance(rgb, before[j]) / differences[j]))
+                    else:
+                        old.append(round(100 * distance(rgb, goal[j]) / differences[j]))
+                samples.append(dict(ms=round(1000 * now), old=sum(old) // 30, new=sum(new) // 30,
+                                    span=[min(new), max(new)], edges=[sum(new[:15]) // 15, sum(new[15:]) // 15]))
+                if style == "move":
+                    samples[-1]["box"] = moving_box(image, areas, goal[30 * index])
+                time.sleep(.004)
+        total = frames()
+        check(guard() == index, "A focus key selected the wrong terminal.")
+        full = edges(picture(), areas)
+        check(full == goal and samples[-1]["new"] >= 98 and samples[-1]["old"] <= 2,
+              "The outline did not finish on the correct split.")
+        partial = [s for s in samples if 4 < s["new"] < 96]
+        # No further input, settings, or review calls between counter reads.
+        frames()
+        time.sleep(.34)
+        idle = frames()
+        record(label, samples=samples, paints=total, after=idle, active=index)
+        if idle:
+            problems.append(f"{label} still painted {idle} frames after settling.")
+        if style == "off" or animation == "off" or reduced:
+            if any(not ((s["old"] >= 98 and s["new"] <= 2) or (s["new"] >= 98 and s["old"] <= 2)) for s in samples):
+                problems.append(f"{label} still animated the border.")
+        elif style == "fade":
+            if not any(4 < s["old"] < 96 for s in partial):
+                problems.append(f"{label} did not crossfade the previous and new outlines.")
+        elif style == "move":
+            check_glide(label, samples, areas, index, animation)
+
+    def reference(*, reopened=False):
+        _, _, current = screen()
+        areas = [[p[k] for k in ("x", "y", "width", "height")] for p in current]
+        images = []
+        if not reopened:
+            setting(OUTLINE, "off")
+        for index in (0, 1):
+            focus(index)
+            if reopened:
+                time.sleep(.27)
+            images.append(edges(present(), areas))
+        return areas, images
+
+    # Exercise the saved choice before writing either animation setting.
+    areas, ends = reference(reopened=True)
+    study("reopened fade", "fade", "natural", 1, areas, ends, stored=True)
+    for name, style, animation, index in [
+        ("steady", "off", "natural", 0),
+        ("motion disabled", "fade", "off", 1),
+        ("move", "move", "natural", 0),
+        ("fade", "fade", "natural", 1),
+        ("snappy", "fade", "snappy", 0),
+    ]:
+        study(name, style, animation, index, areas, ends)
+    _, nodes, current = screen()
+    [grip] = [n for n in nodes if n["role"] == "Splitter" and n.get("name") == "Pane Width"]
+    x = area["x"] + grip["x"] + grip["width"] / 2
+    y = area["y"] + grip["y"] + grip["height"] / 2
+    session.kit("drag", x - 2, y, x + 46, y)
+    wait_for("the adjusted divider", lambda: screen()[2][1]["x"] > current[1]["x"] + 40, 6)
+    after, ends = reference()
+    check(after[0][2] > areas[0][2] and after[1][2] < areas[1][2], "The split edges did not move together.")
+    study("resized fade", "fade", "natural", 0, after, ends)
+    study("resized move", "move", "natural", 1, after, ends)
+    with effects["reduce_motion"](session, frames, wait_for, check):
+        study("desktop skips move", "move", "natural", 0, after, ends, stored=True, reduced=True)
+        study("desktop skips fade", "fade", "natural", 1, after, ends, reduced=True)
+    study("desktop restores fade", "fade", "natural", 0, after, ends, stored=True)
+    study("snappy move", "move", "snappy", 1, after, ends)

@@ -126,6 +126,9 @@ type Trigger = Arc<std::sync::atomic::AtomicPtr<pw::sys::pw_stream>>;
 pub struct Stats {
     pub ready: AtomicBool,
     pub active: AtomicBool,
+    /// The last reader left since the service last checked. An entire
+    /// recording can fit inside a call to the sound server.
+    pub recording_ended: AtomicBool,
     pub frames: AtomicU64,
     pub frame_ns: AtomicU64,
     pub dropouts: AtomicU64,
@@ -751,6 +754,9 @@ fn run(config: Config, rx: pw::channel::Receiver<Message>, stats: Arc<Stats>, ch
                 }
             }
             stats.active.store(on, Relaxed);
+            if !on {
+                stats.recording_ended.store(true, std::sync::atomic::Ordering::Release);
+            }
             capture_changed.set(true);
             changed();
         }

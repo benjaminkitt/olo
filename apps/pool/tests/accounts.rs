@@ -1,0 +1,137 @@
+use chrono::Local;
+use olo_kit::{WindowOptions, clock, lint, review, words};
+use olo_pool_ui::{
+    aggregate::{Tab, demo_data},
+    ui::{Of, PoolWindow, Told, WinMsg},
+};
+use olo_token_pool::{
+    gateway::Shared,
+    model::{Account, Provider},
+    store::Saved,
+    upstream::Upstreams,
+};
+use std::rc::Rc;
+
+fn window_of(width: f32, height: f32, host: bool, accounts: Vec<Account>) -> olo_kit::WindowHandle<PoolWindow> {
+    olo_kit::open_window(WindowOptions::new("Token Manager", width, height), move |cx| {
+        let mut saved = Saved::default();
+        saved.accounts = accounts;
+        let shared = Shared::new(saved, None, Upstreams::fake("http://127.0.0.1:9"), || {});
+        let of = Of { host: host.then(|| "build".into()), act: Rc::new(|_| {}) };
+        PoolWindow::new(shared, of, Told::default(), Tab::Accounts, cx)
+    })
+}
+
+fn accounts(host: bool, updated: i64) -> olo_kit::WindowHandle<PoolWindow> {
+    let mut account = Account::new("work".into(), "Workspace Dev".into(), Provider::Claude);
+    account.email = Some("alex@work.example".into());
+    account.synced = Some(updated);
+    window_of(530., 357., host, vec![account])
+}
+
+#[test]
+fn signing_in_keeps_the_account_name_below_the_heading_in_a_horizontal_third() {
+    let _lint = lint::Lint::new();
+    words::set("fr");
+    let mut accounts = demo_data().pool.saved.accounts;
+    accounts.retain(|a| a.signed_out.is_none());
+    let window = window_of(530., 230., false, accounts);
+    for (id, provider, account) in [("acc-c2", "Claude Code", "Home Pro"), ("acc-x1", "Codex", "Team Plus")] {
+        let mut told = Told::default();
+        told.signed_in(id, account, false);
+        window.messenger().send(WinMsg::Told(told));
+        lint::settle(&window);
+        let lines = lint::drawn(&window, review::drawn_text);
+        let heading = lines.iter().find(|t| t.label == provider).unwrap_or_else(|| panic!("missing {provider}: {lines:?}"));
+        let name = lines.iter().find(|t| t.label == account).unwrap_or_else(|| panic!("the name scrolled away: {lines:?}"));
+        assert!(name.rect.min.y > heading.rect.max.y, "the pinned heading covered the name");
+    }
+    window.close();
+}
+
+#[test]
+fn a_dotted_account_name_keeps_digits_beside_sign_in_again() {
+    let _lint = lint::Lint::new();
+    words::set("en");
+    let mut account = Account::new("office".into(), "192.168.100.100".into(), Provider::Claude);
+    account.signed_out = Some("Sign in again.".into());
+    let window = window_of(346., 357., false, vec![account]);
+    let lines = lint::drawn(&window, review::drawn_text);
+    let status = lines.iter().find(|t| t.label == "Signed out").expect("account status");
+    assert!(lines.iter().any(|t| t.left < status.left && t.baseline == status.baseline && t.label.chars().any(|c| c.is_ascii_digit())), "{lines:?}");
+    let mut told = Told::default();
+    told.signed_in("office", "192.168.100.100.192.168.100.100.192.168.100.100", true);
+    window.messenger().send(WinMsg::Told(told));
+    let lines = lint::drawn(&window, review::drawn_text);
+    let baseline = lines.iter().find(|t| t.label == "Refresh Quota").unwrap().baseline;
+    assert!(lines.iter().any(|t| t.baseline == baseline && t.label.starts_with("192")), "the footer lost the name: {lines:?}");
+    window.close();
+}
+
+#[test]
+fn a_narrow_german_day_summary_keeps_the_request_and_failure_counts() {
+    let _lint = lint::Lint::new();
+    words::set("de");
+    let account = demo_data().pool.saved.accounts.into_iter().find(|a| a.id == "acc-x1").unwrap();
+    let window = window_of(346., 530., false, vec![account]);
+    let lines = lint::drawn(&window, review::drawn_text);
+    let today = lines.iter().find(|t| t.label.starts_with("Heute: 11 Anfragen")).unwrap_or_else(|| panic!("the day summary was cut: {lines:?}"));
+    assert!(lines.iter().any(|t| t.label.contains("1 fehlgeschlagen") && t.baseline == today.baseline), "{lines:?}");
+    let nodes = lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+    assert!(nodes.iter().any(|n| n.name.as_deref().is_some_and(|name| name.contains("94k ein · 5k aus"))), "agents lost the token totals");
+    window.close();
+}
+
+#[test]
+fn provider_and_account_details_start_on_the_same_pixel() {
+    let _lint = lint::Lint::new();
+    words::set("fr");
+    let account = demo_data().pool.saved.accounts.into_iter().find(|a| a.id == "acc-c1").unwrap();
+    let window = window_of(530., 357., false, vec![account]);
+    for scale in [1.25, 1.5, 1.75, 2.0, 1.0] {
+        window.with(move |cx| cx.set_headless_scale(scale));
+        lint::until_drawn(&window, "the Accounts scale", move |_, cx| cx.scale_factor() == scale);
+        let lines = lint::drawn(&window, review::drawn_text);
+        let line = |label: &str| lines.iter().find(|t| t.label.starts_with(label)).unwrap_or_else(|| panic!("missing {label}"));
+        let x = |label: &str| (line(label).left * scale).round();
+        let name = x("Work Max");
+        assert_eq!((x("Claude Code"), x("alex@work.example")), (name, name), "at {scale}×");
+        let y = ["alex@work.example", "5 heures", "Hebdomadaire", "Aujourd’hui"].map(|label| (line(label).baseline * scale).round());
+        let gaps = y.windows(2).map(|pair| pair[1] - pair[0]);
+        assert!(gaps.clone().fold(0.0, f32::max) - gaps.fold(f32::INFINITY, f32::min) <= 1.0, "uneven baselines at {scale}×: {y:?}");
+    }
+    window.close();
+}
+
+#[test]
+fn a_short_accounts_window_shows_the_update_time_and_the_sign_in_result() {
+    let _lint = lint::Lint::new();
+    let mut missing = Vec::new();
+    for language in &words::LANGUAGES {
+        words::set(language.code);
+        for h24 in [false, true] {
+            clock::set_twenty_four_hour(h24);
+            for host in [false, true] {
+                let updated = Local::now().date_naive().and_hms_opt(23, 58, 0).unwrap().and_local_timezone(Local).earliest().unwrap().timestamp();
+                let window = accounts(host, updated);
+                let time = olo_kit::tr!("Updated {}", olo_pool_ui::clock_in(updated, h24));
+                let idle = lint::drawn(&window, review::drawn_text);
+                let mut told = Told::default();
+                told.signed_in("work", "Workspace Dev", false);
+                window.messenger().send(WinMsg::Told(told));
+                // The agent tree keeps the whole note even if the footer paints none of it.
+                let joined = lint::drawn(&window, review::drawn_text);
+                window.close();
+                let refresh = words::tr("Refresh Quota");
+                let baseline = joined.iter().find(|t| t.label == refresh).expect("Refresh Quota").baseline;
+                if !idle.iter().any(|t| t.label == time && t.baseline == baseline) {
+                    missing.push((language.code, h24, host, time));
+                }
+                if !joined.iter().any(|t| t.label.starts_with("Work") && t.baseline == baseline) {
+                    missing.push((language.code, h24, host, "Work…".into()));
+                }
+            }
+        }
+    }
+    assert!(missing.is_empty(), "missing footer text (language, 24-hour, host, expected text): {missing:?}");
+}

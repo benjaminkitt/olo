@@ -113,10 +113,19 @@ impl std::fmt::Display for Found {
     }
 }
 
+// The shared lint runs for the life of this test process. Leave the
+// socket available for tests that talk to a private server themselves.
+static RESIDENT: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn resident() -> bool {
+    RESIDENT.load(Ordering::Acquire)
+}
+
 /// The program the lint's windows belong to: started once, headless.
 fn program() {
     static STARTED: OnceLock<()> = OnceLock::new();
     STARTED.get_or_init(|| {
+        RESIDENT.store(true, Ordering::Release);
         let _ = start(true, |_| {});
     });
 }

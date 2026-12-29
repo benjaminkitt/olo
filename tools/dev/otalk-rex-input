@@ -1,0 +1,333 @@
+"""Physical keys and two-finger gestures in the private Studio workspace."""
+
+import os
+from pathlib import Path
+import sys
+import time
+import tty
+
+ROOT = Path("/work")
+DESK = ROOT / "desk"
+SELF = Path("/src/tools/dev/otalk-rex-input")
+OPTION = "terminal.keyboard.option"
+GESTURES = "interface.keyboard_trackpad.use_gestures"
+
+
+def receiver():
+    """Accept only fixed test keys. Never save arbitrary terminal input."""
+    if (len(sys.argv) != 2 or sys.argv[1] not in ("left", "right", "other-left", "other-right")
+            or Path(__file__).resolve() != SELF or os.getuid() == 0 or not os.isatty(0)
+            or Path.cwd() != ROOT / "home/Term Project" or not (ROOT / "rex.sock").is_socket()
+            or DESK.resolve(strict=True) != DESK or DESK.stat().st_uid != os.getuid()):
+        raise RuntimeError("Expected a private Studio test pane.")
+    keys = {b"\x1b": "escape", b"x": "x", b"v": "v", b"@": "at", b"\xc3": "acute1", b"\xa9": "acute2"}
+    tty.setraw(0)
+    with (DESK / sys.argv[1]).open("x", encoding="ascii") as events:
+        os.write(1, b"\033[?25l\033[2J\033[HglyphZqy\r\nglyphZqy")
+        print(os.getpid(), file=events, flush=True)
+        while key := os.read(0, 1):
+            print(keys.get(key, "other input"), file=events, flush=True)
+
+
+def smoothing(session, title, owner, place, *, setting, record, check, wait_for, pair, terminal, source):
+    """Change rasterization in one private profile while its neighbor stays put."""
+    import copy
+    import json
+    import tempfile
+    from PIL import Image, ImageChops, ImageStat
+
+    scale = session.args.scale
+    check(scale == 1.75 and session.scratch == DESK and session.private_socket().is_socket(),
+          "Use the private fractional-scale desktop.")
+    other = copy.copy(session)
+    other.profile = DESK / "other-profile"
+    manager = DESK / "other-manager.sock"
+    check(not other.profile.exists() and not manager.exists(), "Expected an unused second profile.")
+    other.env = dict(session.env, OLO_REX_MANAGE_SOCK=str(manager))
+    second = pair(None, "other-")
+    other.pid = int(other.launch("demo", "rex").split()[-1])
+    check(other.pid != owner["pid"], "The second profile reused the first client.")
+
+    def live(ref):
+        return next((w for w in session.screen() if w["id"] == ref["id"] and w["surface"] == ref["surface"]
+                     and w["pid"] == ref["pid"] and w.get("content") and not w.get("settling")), None)
+
+    def activate(ref):
+        if not ((w := live(ref)) and w["focused"]):
+            session.ipc("activate", id=ref["id"])
+        return wait_for("the right Studio client", lambda: (w := live(ref)) and w["focused"] and w, 6)
+
+    neighbor = wait_for("the other private Studio process", lambda: next(
+        (w for w in session.screen() if w["pid"] == other.pid and w["title"] == title and w.get("surface")), None), 12)
+    check(Path(f"/proc/{other.pid}/exe").samefile("/target/debug/otalk"), "The second workspace belongs to another app.")
+    if neighbor.get("group") is not None:
+        session.ipc("ungroup_window", id=neighbor["id"])
+    activate(neighbor)
+
+    def perform(operation, **params):
+        result = other.run(other.program, "--profile", other.profile, "rex", "perform",
+                           env=dict(other.env, OLO_SOCKET=str(other.private_socket())),
+                           data=json.dumps(dict(intent=operation, **params)))
+        return json.loads(result)
+
+    def ready():
+        try:
+            return any(s["id"] == second[0] and s["host"] == "local" and not s["remote"]
+                       for s in perform("GetRexSessionsIntent")["sessions"])
+        except (OSError, RuntimeError, ValueError):
+            return False
+
+    wait_for("a private local session on the other profile", ready, 12)
+    opened = perform("OpenRexSessionIntent", session=dict(host="local", id=second[0]))
+    check(opened["session"]["id"] == second[0], "The other profile chose the wrong private session.")
+    settings = other.profile / "rex/terminal/preferences.json"
+
+    def values():
+        check(settings.resolve(strict=True) == settings and not settings.stat().st_mode & 0o077,
+              "Expected a private second preferences file.")
+        return json.loads(settings.read_bytes())["choices"]["values"]
+
+    wait_for("the second profile", values, 6)
+    saved = values()
+    touched = []
+    option = "terminal.advanced_fonts.smoothing"
+    profiles = [(session, owner, place), (other, neighbor, second)]
+
+    def change(index, name, value):
+        activate(profiles[index][1])
+        if index == 0:
+            setting(name, value)
+        else:
+            key = "client.setting." + name
+            if key not in touched:
+                touched.append(key)
+            result = perform("RunRexActionIntent", action=dict(id=key, args=dict(value=value)))
+            check(result["results"] == [value] and values()[key] == value, "The second client refused its font setting.")
+
+    def image(index):
+        app, ref, context = profiles[index]
+        w = activate(ref)
+        app.pid = w["pid"]
+        active = source(context)[0]
+        tree = next((t for t in app.menu(tree=True) if t.get("surface") == ref["surface"]), None)
+        if not tree:
+            return
+        panes = sorted((p for p in tree["nodes"] if p["role"] == "Terminal" and not p.get("offscreen")), key=lambda p: p["x"])
+        if len(panes) != 2 or not panes[active].get("focused"):
+            return
+        grid = terminal(context[2][active], "size")
+        pane = panes[active]
+        cw, ch = grid["cell_width_px"], grid["cell_height_px"]
+        if grid["columns"] < 9 or grid["rows"] < 4:
+            return
+        if not (-.1 <= (pane["width"] - 34) * scale - grid["columns"] * cw < cw + .1
+                and -.1 <= (pane["height"] - 11) * scale - grid["rows"] * ch < ch + .1):
+            return
+        app.wait_for_picture(w["surface"], time.monotonic() + 5, "terminal ink")
+        with tempfile.TemporaryDirectory(dir=DESK) as folder:
+            path = Path(folder) / "ink.png"
+            app.kit("shot", path, *(w["content"][key] for key in ("x", "y", "width", "height")))
+            with Image.open(path) as frame:
+                x = round((pane["x"] + 17) * scale)
+                y = round(pane["y"] * scale)
+                rows = [frame.crop((x, y + ch*n + 1, x + 8*cw, y + ch*(n+1) - 1)).convert("RGB") for n in (0, 1)]
+        low, high = ImageStat.Stat(rows[0]).extrema[0]
+        if high - low > 70 and not ImageChops.difference(*rows).getbbox():
+            return rows[0]
+
+    def pixels(index, expected=None, same=False):
+        def settled():
+            sample = image(index)
+            if sample is None or expected is None:
+                return sample
+            if sample.size != expected.size:
+                return
+            count = sum(ImageChops.difference(sample, expected).convert("L").histogram()[12:])
+            if (same and count == 0) or (not same and count > 8):
+                return sample
+        return wait_for("the selected eight-glyph sample", settled, 8)
+
+    try:
+        for index in (0, 1):
+            for name, value in (("interface.appearance.scheme", "dark"),
+                                ("interface.pane_padding.horizontal", 17), ("interface.pane_padding.vertical", 11),
+                                ("terminal.typography.size", 16), ("terminal.typography.font", "Noto Sans Mono"),
+                                ("terminal.typography.style", "Regular"), (option, True)):
+                change(index, name, value)
+        smoothed = [pixels(i) for i in (0, 1)]
+        baseline = smoothed.copy()
+        changes = []
+        for i in (0, 1):
+            change(i, option, False)
+            bare = pixels(i, smoothed[i])
+            check(ImageStat.Stat(smoothed[i]).sum[0] > ImageStat.Stat(bare).sum[0], "Disabling smoothing added ink.")
+            changes.append(sum(ImageChops.difference(bare, smoothed[i]).convert("L").histogram()[12:]))
+            baseline[i] = bare
+            pixels(1-i, baseline[1-i], same=True)
+        for i in (0, 1):
+            change(i, option, True)
+            baseline[i] = pixels(i, smoothed[i], same=True)
+            pixels(1-i, baseline[1-i], same=True)
+        record("smoothing", scale=scale, profiles=2, changed=changes, other_unchanged=True, restored=True)
+    finally:
+        for key in reversed(touched):
+            change(1, key.removeprefix("client.setting."), saved[key])
+        check(values() == saved, "The second profile did not restore its choices.")
+        activate(owner)
+
+
+def same_keyboard(before, after):
+    # A layout edit sets layout_from_computer to false. An unset flag
+    # has the same meaning, even when app_server returns it as null.
+    def effective(keyboard):
+        if keyboard.get("layout_from_computer") is None:
+            return dict(keyboard, layout_from_computer=False)
+        return keyboard
+    return effective(before) == effective(after)
+
+
+def option_keys(session, *, setting, key, record, check):
+    def keyboard(layout, variant=""):
+        settings = session.ipc("get_settings")["settings"]
+        settings["keyboard"].update(layout=layout, variant=variant, options="", layout_from_computer=False)
+        session.ipc("set_settings", settings=settings)
+        current = session.ipc("get_settings")["settings"]["keyboard"]
+        check((current["layout"], current["variant"], current["options"]) == (layout, variant, ""),
+              "The private keyboard did not accept the layout.")
+        session.menu(tree=True)
+
+    report = {}
+    for layout, variant in [("us", ""), ("us", "intl"), ("de", "")]:
+        keyboard(layout, variant)
+        tag = layout + ("-" + variant if variant else "")
+        report[tag] = []
+        for policy, left, right in (("automatic", True, True), ("sends_alt", True, True),
+                                    ("composes_characters", False, False),
+                                    ("left_sends_alt", True, False), ("right_sends_alt", False, True)):
+            setting(OPTION, policy)
+            record("key_progress", layout=tag, option=policy)
+            key((56, 45), *(("escape", "x") if left else ("x",)))
+            if tag == "us":
+                key((100, 45), *(("escape", "x") if right else ("x",)))
+                key((56, 100, 45), *(("escape", "x") if left or right else ("x",)))
+            elif tag == "us-intl":
+                key((100, 18), "acute1", "acute2")
+            else:
+                key((100, 16), "at")
+            report[tag].append(policy)
+        if tag == "us-intl":
+            # Left Alt composes, then the next e completes the pending acute.
+            setting(OPTION, "right_sends_alt")
+            key((56, 40))
+            key((18,), "acute1", "acute2")
+    keyboard("us")
+    setting(OPTION, "composes_characters")
+    return report
+
+
+def exercise(session, title, place, owner, *, check, wait_for, record, action, profile,
+             guard, source, observe, screen, focus, pair, terminal, rpc):
+    check(session.args.client_case == ["terminal-input"] and Path(__file__).samefile(SELF)
+          and session.scratch == DESK and session.private_socket().is_socket(), "Expected a private input case.")
+    initial = profile()
+    original = session.ipc("get_settings")["settings"]
+    touched = []
+
+    def setting(name, value):
+        key = "client.setting." + name
+        if key not in touched:
+            touched.append(key)
+        check(action(key, value=value) == value and profile()["values"][key] == value,
+              f"Could not set {name} in the private profile.")
+        session.menu(tree=True)
+
+    def key(codes, *expected):
+        check(guard(place)[0] == 0, "The wrong pane has keyboard focus.")
+        session.kit("key", *codes)
+        if expected:
+            observe(place[2][0], *expected)
+
+    def keys():
+        focus(place, owner, 0)
+        report = option_keys(session, setting=setting, key=key, record=record, check=check)
+        # The existing Mac profile uses Alt + Command + Arrow to change panes.
+        focus(place, owner, 1)
+        focus(place, owner, 0)
+        guard(place)
+        record("option", layouts=report, composed=True, command_won=True)
+
+    def gesture_tests():
+        def send(*events):
+            session.ipc("synthetic", events=list(events))
+
+        def position():
+            index, _, zoom = guard(place)
+            w, _, items = screen(owner, count=1 if zoom else 2)
+            pane = items[0 if zoom else index]
+            check(w["focused"] and pane.get("focused") and pane["width"] > 220,
+                  "The focused test pane needs room for two contacts.")
+            return [w["content"][axis] + pane[axis] + pane[dim] / 2
+                    for axis, dim in (("x", "width"), ("y", "height"))]
+
+        def fingers(gaps, between=None):
+            x, y = position()
+            def event(slot, phase, dx):
+                return dict(type="touch", slot=slot, phase=phase, x=x + dx, y=y)
+            try:
+                send(event(0, "down", -50), event(1, "down", 50))
+                for step, gap in enumerate(gaps):
+                    send(event(1, "motion", gap - 50))
+                    if step == 0 and between:
+                        between()
+            finally:
+                send(event(1, "up", 50), event(0, "up", -50))
+
+        def unchanged():
+            until = time.monotonic() + .45
+            while time.monotonic() < until:
+                check(source(place)[2] is None, "The pane zoomed after the gesture was cancelled.")
+                time.sleep(.035)
+
+        focus(place, owner, 0)
+        setting(GESTURES, False)
+        fingers((140,))
+        unchanged()
+        setting(GESTURES, True)
+        fingers((114, 118))
+        unchanged()
+        fingers((115, 136, 144))
+        wait_for("a spread on the first pane", lambda: source(place)[2] == place[2][0], 6)
+        screen(owner, count=1)
+        fingers((89, 75, 66))
+        wait_for("a pinch back to the original split", lambda: source(place)[2] is None, 6)
+        screen(owner, count=2, selected=0)
+        record("pinch", disabled=True, short_motion=True, spread=True, restored=True)
+        def change_target():
+            focus(place, owner, 1)
+            focus(place, owner, 0)
+        fingers((114, 140), change_target)
+        unchanged()
+        check(guard(place)[0] == 0, "The gesture changed the focused pane.")
+        record("pinch_target", cancelled=True, focus_returned=True)
+
+    try:
+        keys()
+        gesture_tests()
+        if session.args.scale == 1.75:
+            smoothing(session, title, owner, place, setting=setting, record=record, check=check, wait_for=wait_for,
+                      pair=pair, terminal=terminal, source=source)
+    finally:
+        current = session.ipc("get_settings")["settings"]
+        if current["keyboard"] != original["keyboard"]:
+            session.ipc("set_settings", settings=dict(current, keyboard=original["keyboard"]))
+        for key in reversed(touched):
+            action(key, value=initial["values"][key])
+    final = session.ipc("get_settings")["settings"]
+    check(profile() == initial and final["rex"] == original["rex"]
+          and same_keyboard(original["keyboard"], final["keyboard"]),
+          "The input checks changed a saved choice.")
+    record("restored", profile=True, layout=True, grants=True)
+
+
+if __name__ == "__main__":
+    receiver()

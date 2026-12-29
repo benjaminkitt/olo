@@ -15,13 +15,21 @@ struct PendingUpload {
     data: gpu::BufferPiece,
 }
 
+#[derive(Default)]
+struct Uploads {
+    initializations: Vec<AtlasTextureId>,
+    uploads: Vec<PendingUpload>,
+}
+
 struct BladeAtlasState {
     gpu: Arc<gpu::Context>,
     upload_belt: BufferBelt,
     storage: BladeAtlasStorage,
     tiles_by_key: FxHashMap<AtlasKey, AtlasTile>,
-    initializations: Vec<AtlasTextureId>,
-    uploads: Vec<PendingUpload>,
+    pending: Uploads,
+    // A recording can still fail before submission. Keep the copies it
+    // recorded apart from those other windows add in the meantime.
+    recorded: Uploads,
     /// The last frame drawn from it. Until the GPU is done with that one,
     /// it may be reading any texture or upload here.
     last_frame: Option<gpu::SyncPoint>,
@@ -81,8 +89,8 @@ impl BladeAtlas {
             }),
             storage: BladeAtlasStorage::default(),
             tiles_by_key: Default::default(),
-            initializations: Vec::new(),
-            uploads: Vec::new(),
+            pending: Uploads::default(),
+            recorded: Uploads::default(),
             last_frame: None,
             recording: false,
             unused: Vec::new(),
@@ -108,6 +116,8 @@ impl BladeAtlas {
         let mut lock = self.0.lock();
         lock.last_frame = Some(sync_point.clone());
         lock.recording = false;
+        lock.recorded.initializations.clear();
+        lock.recorded.uploads.clear();
         for (_, last) in &mut lock.unused {
             last.get_or_insert_with(|| sync_point.clone());
         }
@@ -119,9 +129,32 @@ impl BladeAtlas {
         // their texture (text in an alert that opened as its window's
         // scale changed came out as stripes). They're kept until the
         // frame that copies them.
-        if lock.uploads.is_empty() {
+        if lock.pending.uploads.is_empty() {
             lock.upload_belt.flush(sync_point);
         }
+    }
+
+    /// The encoder was discarded. Copy the surviving tiles next time,
+    /// before any new uploads. The GPU never saw this frame.
+    pub(super) fn cancel_frame(&self) {
+        let mut lock = self.0.lock();
+        let BladeAtlasState { recording, pending, recorded, last_frame, unused, gpu, .. } = &mut *lock;
+        if !std::mem::take(recording) {
+            return;
+        }
+        recorded.initializations.append(&mut pending.initializations);
+        recorded.uploads.append(&mut pending.uploads);
+        std::mem::swap(recorded, pending);
+        unused.retain_mut(|(texture, last)| {
+            if last.is_none() {
+                last.clone_from(last_frame);
+                if last.is_none() {
+                    texture.destroy(gpu);
+                    return false;
+                }
+            }
+            true
+        });
     }
 
     pub fn get_texture_info(&self, id: AtlasTextureId) -> BladeTextureInfo {
@@ -170,8 +203,11 @@ impl PlatformAtlas for BladeAtlas {
                 // then indexed its empty slot and panicked (the Viewer
                 // crashed playing two videos, 2026-11-05), or wrote into
                 // the texture that took its slot meanwhile.
-                lock.initializations.retain(|i| *i != id);
-                lock.uploads.retain(|u| u.id != id);
+                let BladeAtlasState { pending, recorded, .. } = &mut *lock;
+                for batch in [pending, recorded] {
+                    batch.initializations.retain(|i| *i != id);
+                    batch.uploads.retain(|u| u.id != id);
+                }
                 lock.storage[id.kind].free_list.push(texture.id.index as usize);
                 // (A window lets a frame's pictures go as it begins the
                 // next, and the GPU may still be drawing that frame. A
@@ -202,7 +238,10 @@ impl PlatformAtlas for BladeAtlas {
                 *texture_slot = Some(texture);
                 // (Nothing still to copy into it either: made and let go
                 // before a frame, its pixels are nobody's.)
-                lock.uploads.retain(|u| !(u.id == id && u.bounds == tile.bounds));
+                let BladeAtlasState { pending, recorded, .. } = &mut *lock;
+                for batch in [pending, recorded] {
+                    batch.uploads.retain(|u| !(u.id == id && u.bounds == tile.bounds));
+                }
             }
         }
     }
@@ -272,7 +311,7 @@ impl BladeAtlasState {
             live_atlas_keys: 0,
         };
 
-        self.initializations.push(atlas_texture.id);
+        self.pending.initializations.push(atlas_texture.id);
         self.textures_made += 1;
 
         if let Some(ix) = index {
@@ -286,21 +325,18 @@ impl BladeAtlasState {
 
     fn upload_texture(&mut self, id: AtlasTextureId, bounds: Bounds<DevicePixels>, bytes: &[u8]) {
         let data = self.upload_belt.alloc_bytes(bytes, &self.gpu);
-        self.uploads.push(PendingUpload { id, bounds, data });
-    }
-
-    fn flush_initializations(&mut self, encoder: &mut gpu::CommandEncoder) {
-        for id in self.initializations.drain(..) {
-            let texture = &self.storage[id];
-            encoder.init_texture(texture.raw);
-        }
+        self.pending.uploads.push(PendingUpload { id, bounds, data });
     }
 
     fn flush(&mut self, encoder: &mut gpu::CommandEncoder) {
-        self.flush_initializations(encoder);
+        std::mem::swap(&mut self.pending, &mut self.recorded);
+        for &id in &self.recorded.initializations {
+            let texture = &self.storage[id];
+            encoder.init_texture(texture.raw);
+        }
 
         let mut transfers = encoder.transfer("atlas");
-        for upload in self.uploads.drain(..) {
+        for upload in &self.recorded.uploads {
             let texture = &self.storage[upload.id];
             transfers.copy_buffer_to_texture(
                 upload.data,
@@ -451,13 +487,14 @@ mod tests {
             atlas.before_frame(&mut encoder);
             let sync = gpu.submit(&mut encoder);
             assert!(gpu.wait_for(&sync, 75_000), "the hang guard expired: the GPU never drew the frame");
+            atlas.after_frame(&sync);
         };
         // Made and let go: its slot empty at the frame.
         atlas.get_or_insert_with(&key(1), &mut || Ok(Some((big, Cow::Borrowed(&bytes[..]))))).unwrap();
         atlas.remove(&key(1));
         {
             let state = atlas.0.lock();
-            assert!(state.initializations.is_empty() && state.uploads.is_empty(), "nothing left to do to it");
+            assert!(state.pending.initializations.is_empty() && state.pending.uploads.is_empty(), "nothing left to do to it");
         }
         frame(&atlas);
         // Made, let go, and another taking its slot before the frame: only
@@ -467,9 +504,9 @@ mod tests {
         let tile = atlas.get_or_insert_with(&key(3), &mut || Ok(Some((small, Cow::Borrowed(&bytes[..16 * 16 * 4]))))).unwrap().unwrap();
         {
             let state = atlas.0.lock();
-            assert_eq!(state.uploads.len(), 1);
-            assert_eq!(state.uploads[0].id, tile.texture_id);
-            assert_eq!(state.uploads[0].bounds.size, small);
+            assert_eq!(state.pending.uploads.len(), 1);
+            assert_eq!(state.pending.uploads[0].id, tile.texture_id);
+            assert_eq!(state.pending.uploads[0].bounds.size, small);
         }
         frame(&atlas);
         gpu.destroy_command_encoder(&mut encoder);
@@ -536,7 +573,7 @@ mod tests {
         atlas.remove(&key(5_000));
         {
             let state = atlas.0.lock();
-            assert!(!state.uploads.iter().any(|u| u.id == t.texture_id && u.bounds == t.bounds), "a tile let go is still to be copied into");
+            assert!(!state.pending.uploads.iter().any(|u| u.id == t.texture_id && u.bounds == t.bounds), "a tile let go is still to be copied into");
         }
         // One picture alone, replaced by the next before it is let go.
         let mut last = put(6_000);

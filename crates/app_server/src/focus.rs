@@ -142,6 +142,14 @@ impl<BackendData: Backend> PointerTarget<AnvilState<BackendData>> for PointerFoc
         self.inner_pointer_target().relative_motion(seat, data, event)
     }
     fn button(&self, seat: &Seat<AnvilState<BackendData>>, data: &mut AnvilState<BackendData>, event: &ButtonEvent) {
+        if event.state == smithay::backend::input::ButtonState::Pressed
+            && data.popup_grab.is_some()
+            && let Self::WlSurface(surface) = self
+            && smithay::wayland::compositor::get_role(surface) == Some(smithay::wayland::shell::xdg::XDG_POPUP_ROLE)
+            && let Some(client) = surface.client()
+        {
+            data.menus.press(client.id(), event.serial);
+        }
         self.inner_pointer_target().button(seat, data, event)
     }
     fn axis(&self, seat: &Seat<AnvilState<BackendData>>, data: &mut AnvilState<BackendData>, frame: AxisFrame) {
@@ -240,6 +248,12 @@ impl<BackendData: Backend> KeyboardTarget<AnvilState<BackendData>> for KeyboardF
         }
     }
     fn key(&self, seat: &Seat<AnvilState<BackendData>>, data: &mut AnvilState<BackendData>, key: KeysymHandle<'_>, state: KeyState, serial: Serial, time: InputTime) {
+        if state == KeyState::Pressed
+            && let Self::Popup(popup) = self
+            && let Some(client) = popup.wl_surface().client()
+        {
+            data.menus.press(client.id(), serial);
+        }
         if let Some(target) = self.inner_keyboard_target() {
             target.key(seat, data, key, state, serial, time)
         }

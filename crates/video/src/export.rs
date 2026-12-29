@@ -604,7 +604,9 @@ impl Sound {
                 *b = SampleBuffer::new(decoded.capacity() as u64, spec);
             }
             b.copy_interleaved_ref(decoded);
-            f(b.samples(), spec.channels.count().max(1))?;
+            let channels = spec.channels.count().max(1);
+            let pcm = b.samples().get(..duration * channels).ok_or("incomplete AAC samples")?;
+            f(pcm, channels)?;
         }
         Ok(())
     }

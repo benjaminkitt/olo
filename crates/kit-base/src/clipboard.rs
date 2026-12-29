@@ -14,10 +14,11 @@
 //! ```
 
 use std::{
-    io::{Read as _, Write},
-    os::fd::{AsFd as _, AsRawFd as _},
+    io::{PipeReader, Read as _, Write},
+    os::fd::{AsFd as _, AsRawFd as _, BorrowedFd},
     sync::Arc,
     thread::JoinHandle,
+    time::{Duration, Instant},
 };
 
 use wayland_client::{
@@ -127,24 +128,33 @@ fn connect(display: Option<&str>) -> Result<Connection, String> {
 
 /// The most of one form of what's copied [`read_all`] and [`watch`] take
 /// (a photo's PNG is a few MB).
-const MOST: u64 = 64 << 20;
+const MOST: usize = 64 << 20;
 
 /// Every form `offer` is in (`types`), read whole.
-fn receive_all(conn: &Connection, offer: &ExtDataControlOfferV1, types: &[String]) -> Clip {
+fn receive_all(conn: &Connection, offer: &ExtDataControlOfferV1, types: &[String], stop: Option<&PipeReader>) -> Option<Clip> {
+    read_forms(types, MOST, HAND_OVER, stop, |mime, fd| {
+        offer.receive(mime.to_owned(), fd);
+        conn.flush().is_ok()
+    })
+}
+
+fn read_forms(types: &[String], most: usize, limit: Duration, stop: Option<&PipeReader>, mut request: impl FnMut(&str, BorrowedFd<'_>) -> bool) -> Option<Clip> {
     let mut clip = Clip::new();
+    let until = Instant::now() + limit;
     for mime in types {
+        if Instant::now() >= until {
+            break;
+        }
         let Ok((r, w)) = std::io::pipe() else { continue };
-        offer.receive(mime.clone(), w.as_fd());
-        if conn.flush().is_err() {
+        if !request(mime, w.as_fd()) {
             break;
         }
         drop(w);
-        let mut data = Vec::new();
-        if r.take(MOST).read_to_end(&mut data).is_ok() {
+        if let Some(data) = read_form(r, most, until, stop)? {
             clip.push((mime.clone(), data.into()));
         }
     }
-    clip
+    Some(clip)
 }
 
 /// What's on display `display`'s clipboard, every form of it (None:
@@ -158,9 +168,9 @@ pub fn read_all(display: Option<&str>) -> Result<Option<Clip>, String> {
     let device = manager.get_data_device(&seat, &qh, ());
     let mut reader = Reader::default();
     queue.roundtrip(&mut reader).map_err(|e| e.to_string())?;
-    let clip = reader.selection.take().map(|offer| {
+    let clip = reader.selection.take().and_then(|offer| {
         let types = reader.types.get(&wayland_client::Proxy::id(&offer)).cloned().unwrap_or_default();
-        let clip = receive_all(&conn, &offer, &types);
+        let clip = receive_all(&conn, &offer, &types, None);
         offer.destroy();
         clip
     });
@@ -236,7 +246,10 @@ pub fn watch(display: Option<&str>, now: bool, mut copied: impl FnMut(Clip) + Se
                 if let Some(offer) = reader.selection.take() {
                     if now || !first {
                         let types = reader.types.get(&wayland_client::Proxy::id(&offer)).cloned().unwrap_or_default();
-                        let clip = receive_all(&conn, &offer, &types);
+                        let Some(clip) = receive_all(&conn, &offer, &types, stop.as_ref()) else {
+                            offer.destroy();
+                            break;
+                        };
                         if !clip.is_empty() {
                             copied(clip);
                         }
@@ -263,33 +276,33 @@ pub fn watch(display: Option<&str>, now: bool, mut copied: impl FnMut(Clip) + Se
 
 /// The forms text is read in, the first offered taken.
 const TEXT_FORMS: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
-/// How long a program that copied text has to hand it over
-/// ([`receive_text`]): one that neither writes nor closes its end would
-/// otherwise keep the watch from hearing anything copied after it.
-const HAND_OVER: std::time::Duration = std::time::Duration::from_secs(5);
+/// All forms of one offer share a deadline. A sender that leaves
+/// a pipe open mustn't hold up later copies.
+const HAND_OVER: Duration = Duration::from_secs(5);
 
 /// What's copied, as text: `offer` read in the first text form it has
 /// (None: it has none, the text isn't UTF-8, or it's longer than `most`
 /// bytes). None outside when `stop` says to stop first: a program slow
 /// to hand its text over doesn't hold the watch past its end.
-fn receive_text(conn: &Connection, offer: &ExtDataControlOfferV1, types: &[String], most: usize, stop: &mut Option<std::io::PipeReader>) -> Option<Option<String>> {
+fn receive_text(conn: &Connection, offer: &ExtDataControlOfferV1, types: &[String], most: usize, stop: Option<&PipeReader>) -> Option<Option<String>> {
     let Some(mime) = TEXT_FORMS.iter().find(|t| types.iter().any(|o| o == *t)) else { return Some(None) };
-    let Ok((mut r, w)) = std::io::pipe() else { return Some(None) };
+    let Ok((r, w)) = std::io::pipe() else { return Some(None) };
     offer.receive((*mime).to_owned(), w.as_fd());
     if conn.flush().is_err() {
         return Some(None);
     }
     drop(w);
+    Some(read_form(r, most, Instant::now() + HAND_OVER, stop)?.and_then(|data| String::from_utf8(data).ok()))
+}
+
+/// Return only a complete representation. Skip an oversized or stalled
+/// form. Dropping the watch cancels the whole offer.
+fn read_form(mut r: PipeReader, most: usize, until: Instant, stop: Option<&PipeReader>) -> Option<Option<Vec<u8>>> {
     let mut data = Vec::new();
-    let mut buf = vec![0u8; 64 << 10];
-    let until = std::time::Instant::now() + HAND_OVER;
+    let mut buf = vec![0u8; most.saturating_add(1).min(64 << 10)];
+    let mut fds = [libc::pollfd { fd: r.as_raw_fd(), events: libc::POLLIN, revents: 0 }, libc::pollfd { fd: stop.map_or(-1, |s| s.as_raw_fd()), events: libc::POLLIN, revents: 0 }];
     loop {
-        let mut fds = vec![libc::pollfd { fd: r.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
-        if let Some(s) = stop {
-            fds.push(libc::pollfd { fd: s.as_raw_fd(), events: libc::POLLIN, revents: 0 });
-        }
-        // (Not handed over in time: as if it had no text.)
-        let left = until.saturating_duration_since(std::time::Instant::now());
+        let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Some(None);
         }
@@ -306,18 +319,21 @@ fn receive_text(conn: &Connection, offer: &ExtDataControlOfferV1, types: &[Strin
             continue;
         }
         // (A byte, or the watch dropped.)
-        if fds.get(1).is_some_and(|f| f.revents != 0) {
+        if fds[1].revents != 0 {
             return None;
         }
-        match r.read(&mut buf) {
+        // At the limit, distinguish EOF from one more byte.
+        let left = most - data.len();
+        let n = left.saturating_add(1).min(buf.len());
+        match r.read(&mut buf[..n]) {
             Ok(0) => break,
-            Ok(n) if data.len() + n > most => return Some(None),
+            Ok(n) if n > left => return Some(None),
             Ok(n) => data.extend_from_slice(&buf[..n]),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => return Some(None),
         }
     }
-    Some(String::from_utf8(data).ok())
+    Some(Some(data))
 }
 
 /// [`watch`] for text alone: `copied` is handed what's copied, as text
@@ -350,7 +366,7 @@ pub fn watch_text(display: Option<&str>, now: bool, most: usize, mut copied: imp
                     let types = offer.as_ref().and_then(|o| reader.types.remove(&wayland_client::Proxy::id(o))).unwrap_or_default();
                     // (Read only when it's to be handed over.)
                     let text = match &offer {
-                        Some(o) if now || !first => receive_text(&conn, o, &types, most, &mut stop),
+                        Some(o) if now || !first => receive_text(&conn, o, &types, most, stop.as_ref()),
                         _ => Some(None),
                     };
                     if let Some(o) = offer {
@@ -563,4 +579,50 @@ impl Dispatch<WlSeat, ()> for Holder {
 
 impl Dispatch<WlRegistry, GlobalListContents> for Holder {
     fn event(_: &mut Self, _: &WlRegistry, _: <WlRegistry as wayland_client::Proxy>::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs::File, sync::mpsc::channel};
+
+    #[test]
+    fn the_bridge_forwards_only_complete_clipboard_forms() {
+        let types = ["image/png".into(), "text/plain".into()];
+        let clip = read_forms(&types, 4, HAND_OVER, None, |mime, fd| {
+            let bytes: &[u8] = if mime == "image/png" { b"large" } else { b"four" };
+            File::from(fd.try_clone_to_owned().unwrap()).write_all(bytes).unwrap();
+            true
+        })
+        .unwrap();
+        assert_eq!(clip, vec![("text/plain".into(), Arc::<[u8]>::from(&b"four"[..]))]);
+    }
+
+    #[test]
+    fn an_open_clipboard_pipe_cannot_hold_a_watch() {
+        for cancel in [false, true] {
+            let (stop, write) = std::io::pipe().unwrap();
+            let watch = Watch { _stop: write };
+            let (offer, pipe) = channel();
+            let (done, result) = channel();
+            let worker = std::thread::spawn(move || {
+                let limit = if cancel { HAND_OVER } else { Duration::from_millis(100) };
+                let clip = read_forms(&["text/plain".into()], 64, limit, Some(&stop), |_, fd| {
+                    let mut writer = File::from(fd.try_clone_to_owned().unwrap());
+                    writer.write_all(b"partial").unwrap();
+                    offer.send(writer).unwrap();
+                    true
+                });
+                let _ = done.send(clip);
+            });
+            let sender = pipe.recv_timeout(Duration::from_secs(3)).unwrap();
+            if cancel {
+                drop(watch);
+            }
+            let clip = result.recv_timeout(Duration::from_secs(2));
+            drop(sender);
+            worker.join().unwrap();
+            assert_eq!(clip.unwrap(), if cancel { None } else { Some(Vec::new()) });
+        }
+    }
 }

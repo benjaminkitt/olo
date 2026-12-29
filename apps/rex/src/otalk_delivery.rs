@@ -122,7 +122,7 @@ fn current(hub: &RexHub, target: &LocalAgent) -> Result<(), String> {
     if key.host_key != "local" || target.start_ticks.is_none() || !target.current(hub) {
         return Err(CHANGED.into());
     }
-    if !crate::ui::otalk_target_ready(key, &target.window_id) {
+    if !target.target_ready() {
         return Err("Show the selected pane and turn off Type in All Panes, or copy the request instead.".into());
     }
     if hub.help(key).any() {
@@ -132,6 +132,9 @@ fn current(hub: &RexHub, target: &LocalAgent) -> Result<(), String> {
 }
 
 fn inspect(hub: &RexHub, target: &LocalAgent) -> Result<Checked, String> {
+    if target.harness == Harness::OpenCode {
+        return Err(crate::otalk_tabs::opencode_copy_hint().into());
+    }
     if target.harness == Harness::Droid {
         return Err("Can’t confirm an empty input in Droid. Copy the prompt and paste it there.".into());
     }
@@ -140,7 +143,7 @@ fn inspect(hub: &RexHub, target: &LocalAgent) -> Result<Checked, String> {
     let block = {
         let state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
         let host = state.hosts.get("local").ok_or(CHANGED)?;
-        if !host.sessions.get(&key.session_id).is_some_and(|view| selected(view, key, &target.window_id)) {
+        if !host.sessions.get(&key.session_id).is_some_and(|view| selected(view, key, &target.window_id) && target.split_current(&state, host, view)) {
             return Err(CHANGED.into());
         }
         state.blocks.get(key).cloned().ok_or(CHANGED)?
@@ -204,7 +207,7 @@ pub(crate) async fn prefill(hub: &Arc<RexHub>, target: Arc<LocalAgent>, text: &s
         return Err(CANCELLED.into());
     }
     let Ok(Ok((session, process, mode, status))) = live else { return Err(NOT_READY.into()) };
-    if !selected(&session.payload, key, &target.window_id) || !process.payload.foreground.as_ref().is_some_and(|fg| target.matches(fg)) {
+    if !selected(&session.payload, key, &target.window_id) || !target.same_split(&session.payload) || !process.payload.foreground.as_ref().is_some_and(|fg| target.matches(fg)) {
         return Err(CHANGED.into());
     }
     if !responsive(&mode.payload, &status.payload) {
@@ -238,7 +241,7 @@ async fn write_checked(hub: &RexHub, target: &LocalAgent, checked: Checked, data
         let state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
         let host = state.hosts.get("local").ok_or(CHANGED)?;
         if !host.control.as_ref().is_some_and(|current| current.same_connection(control))
-            || !host.sessions.get(sid).is_some_and(|view| selected(view, key, &target.window_id))
+            || !host.sessions.get(sid).is_some_and(|view| selected(view, key, &target.window_id) && target.split_current(&state, host, view))
             || !state.blocks.get(key).is_some_and(|now| Arc::ptr_eq(&block, now))
         {
             return Err(CHANGED.into());
@@ -267,144 +270,4 @@ async fn confirmation<T, E>(answer: impl Future<Output = Result<T, E>>) -> Resul
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use olo_rex_client::{BlockInfo, LayerView, WindowView};
-
-    #[test]
-    fn place_keeps_the_request_and_context_in_one_paste_without_return() {
-        let request = "Group Thursday’s time by project.\n\nUse the otalk skill.\nApp: hours\nRule: hours.week\nReturn a checked draft and wait for me to apply it.";
-        let formatted = paste(request).unwrap();
-        assert_eq!(formatted, format!("\x1b[200~{request}\x1b[201~"));
-        assert!(!formatted.contains('\r'));
-        assert_eq!(formatted.matches('\x1b').count(), 2);
-        assert!(paste(&"x".repeat(MAX_BYTES)).is_ok());
-        assert!(paste(&"x".repeat(MAX_BYTES + 1)).is_err());
-        for bad in ["", "  \n", "text\r", "text\t", "text\x03", "text\0", "text\x7f", "text\x1b[201~", "\u{9b}201~"] {
-            assert!(paste(bad).is_err(), "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn place_requires_an_empty_recognized_agent_editor() {
-        let rule = "─".repeat(70);
-        let claude = format!("● Done.\n{rule}\n❯ \n{rule}\n  ? for shortcuts\n");
-        let codex = "• Done.\n\n› \n\n  GPT-6.2-Astra max · /var/tmp/x · Context 52% left\n";
-        let agy = format!("● Done.\n{rule}\n> \n{rule}\n? for shortcuts        accept-edits · gemini-4-neon\n");
-        let pi = format!("Done.\n{rule}\n\n{rule}\n/tmp/otalk\n37%/200k\n");
-        for (harness, text, mark) in [(Harness::Claude, claude.as_str(), "❯ "), (Harness::Codex, codex, "› "), (Harness::Agy, agy.as_str(), "> "), (Harness::Pi, pi.as_str(), "\n\n")] {
-            assert!(empty_prompt(harness, text, text), "{harness:?}");
-            let draft = text.replace(mark, &format!("{mark}Keep this draft"));
-            assert!(!empty_prompt(harness, &draft, &draft), "{harness:?}");
-            assert!(!empty_prompt(harness, "$ ", "$ "));
-        }
-        assert!(!empty_prompt(Harness::Droid, codex, codex));
-        let hint = codex.replace("› ", "› Explain this codebase");
-        assert!(!empty_prompt(Harness::Codex, &hint, &hint));
-        assert!(empty_prompt(Harness::Codex, &hint, codex));
-        let mode = agy.replace("> ", "> Plan mode");
-        assert!(!empty_prompt(Harness::Agy, &mode, &mode));
-        assert!(empty_prompt(Harness::Agy, &mode, &agy));
-        assert!(!pi_empty(&pi.replace("37%/200k", "37%/200k no-model")));
-        assert!(!pi_empty(&pi.replace("Done.", "⠋ Thinking")));
-        assert!(!pi_empty(&pi.replace("Done.", "❯ 1. Open")));
-    }
-
-    #[test]
-    fn place_leaves_questions_feedback_and_hidden_drafts_alone() {
-        let rule = "─".repeat(40);
-        let feedback = format!("● Done.\n\n  1 to review · 2 to send · 0 to dismiss\n{rule}\n❯ \n{rule}\n  ? for shortcuts\n");
-        let second_line = format!("{rule}\n❯ \nDo this later\n{rule}\n  ? for shortcuts\n");
-        for text in [&feedback[..], &second_line, "Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel\n"] {
-            assert!(!empty_prompt(Harness::Claude, text, text));
-        }
-        let hint = format!("{rule}\n❯ Try \"refactor <filepath>\"\n{rule}\n  ? for shortcuts\n");
-        assert!(!empty_prompt(Harness::Claude, &hint, &hint));
-        for text in [
-            "• Working (5s • esc to interrupt)\n\n› \n\n  ? for shortcuts\n",
-            "Would you like to run the following command?\n\n› 1. Yes, proceed (y)\n  2. No, tell Codex what to do differently (esc)\n",
-            "Command Center\n› \n  ? help · ↑/↓ move · enter open",
-            "› \n  draft\n\n  ? for shortcuts",
-        ] {
-            assert!(!empty_prompt(Harness::Codex, text, text));
-        }
-    }
-
-    #[test]
-    fn place_requires_raw_input_and_no_active_or_blocked_turn() {
-        let raw = InputMode::default();
-        assert!(responsive(&raw, &[]));
-        assert!(!responsive(&InputMode { echo: true, ..Default::default() }, &[]));
-        assert!(!responsive(&InputMode { canonical: true, ..Default::default() }, &[]));
-        for state in ["working", "blocked", "error"] {
-            assert!(!responsive(&raw, &[ProgramStatusRecord { state: state.into(), ..Default::default() }]));
-        }
-    }
-
-    #[test]
-    fn place_needs_the_live_screen_and_a_terminal_accepting_bracketed_pastes() {
-        let mut live = BlockRuntime::new(80, 16, &olo_rex_vt::TerminalTheme::default());
-        live.data_connected = true;
-        live.agent_activity = AgentActivity::Idle;
-        live.terminal.vt_write(b"\x1b[?2004h");
-        assert!(!usable(&live));
-        live.input_ready = true;
-        assert!(usable(&live));
-        for on in [false, true] {
-            live.predict.set_on(on);
-            let before = live.predict.settled_input();
-            let now = std::time::Instant::now();
-            let (first, _) = live.predict.typed(b"\x1b", None, now);
-            let (enter, _) = live.predict.typed(b"\r", None, now);
-            live.predict.answered(first, now);
-            assert!(!usable(&live), "Return is still in the input queue.");
-            live.predict.answered(enter, now);
-            assert_ne!(live.predict.settled_input(), before);
-            assert!(usable(&live));
-        }
-        live.password_prompt = true;
-        assert!(!usable(&live));
-        live.password_prompt = false;
-        live.agent_activity = AgentActivity::Working;
-        assert!(!usable(&live));
-        live.agent_activity = AgentActivity::Idle;
-        live.terminal.vt_write(b"\x1b[?2004l");
-        assert!(!usable(&live));
-    }
-
-    #[test]
-    fn place_refuses_a_hidden_split_or_changed_selection() {
-        let key = BlockKey { host_key: "local".into(), session_id: "session".into(), block_id: "left".into() };
-        let layer = LayerView { kind: "tiled".into(), blocks: vec![BlockInfo { block_id: key.block_id.clone(), ..Default::default() }], ..Default::default() };
-        let window = WindowView { window_id: "tab".into(), focused_block_id: Some("left".into()), layers: vec![layer], ..Default::default() };
-        let mut view = SessionView { session_id: key.session_id.clone(), active_window_id: Some("tab".into()), windows: vec![window], ..Default::default() };
-        assert!(selected(&view, &key, "tab"));
-        assert!(!selected(&view, &key, "other"));
-        assert!(!selected(&view, &BlockKey { host_key: "remote".into(), ..key.clone() }, "tab"));
-        view.windows[0].zoomed_block_id = Some("right".into());
-        assert!(!selected(&view, &key, "tab"));
-        view.windows[0].zoomed_block_id = None;
-        view.windows[0].focused_block_id = None;
-        assert!(!selected(&view, &key, "tab"));
-        view.windows[0].focused_block_id = Some("left".into());
-        view.windows[0].layers[0].state = Some("minimized".into());
-        assert!(!selected(&view, &key, "tab"));
-    }
-
-    #[tokio::test]
-    async fn a_lost_acknowledgement_leaves_placement_unconfirmed() {
-        assert_eq!(confirmation(async { Err::<(), _>("disconnected") }).await.unwrap_err(), UNCONFIRMED);
-        assert!(confirmation(async { Ok::<_, ()>(()) }).await.is_ok());
-    }
-
-    #[tokio::test]
-    async fn closing_before_dispatch_cancels_but_closing_after_dispatch_keeps_the_receipt() {
-        let cancel = AtomicBool::new(true);
-        let skipped = dispatch(&cancel, || -> Result<(), ()> { panic!("the picker closed before the paste") });
-        assert_eq!(skipped.unwrap_err(), CANCELLED);
-        cancel.store(false, Ordering::Release);
-        let answer = dispatch(&cancel, || Ok::<_, ()>(async { Ok::<_, ()>(()) })).unwrap();
-        cancel.store(true, Ordering::Release);
-        assert!(confirmation(answer).await.is_ok());
-    }
-}
+mod tests;

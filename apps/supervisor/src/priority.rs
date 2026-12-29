@@ -413,6 +413,18 @@ pub mod tests {
         unsafe { libc::sched_getscheduler(0) & !libc::SCHED_RESET_ON_FORK == libc::SCHED_IDLE }
     }
 
+    // A test run under Supervisor can pass both lowered priorities to
+    // its children. Give this one a real change to make before the hook.
+    pub fn prepare_lowering(child: &crate::fixtures::WaitingChild) -> i32 {
+        let pid = child.id() as i32;
+        let ordinary = Scheduling::default();
+        if scheduling(pid).unwrap().policy != libc::SCHED_IDLE {
+            policy(pid, ordinary.policy).unwrap();
+        }
+        ioprio_set(pid, ordinary.io).unwrap();
+        pid
+    }
+
     /// Threads a test has taken for realtime ones (a program's sound:
     /// making one needs a limit this account may not have).
     pub static PLAYING: std::sync::Mutex<Vec<i32>> = std::sync::Mutex::new(Vec::new());
@@ -529,7 +541,7 @@ pub mod tests {
         let nice = nice_of(0).unwrap();
         for what in ["nice", "class", "io"] {
             let child = crate::fixtures::WaitingChild::start("/usr/bin/cat");
-            let pid = child.id() as i32;
+            let pid = prepare_lowering(&child);
             let mut was = None;
             let out = while_refused(pid, what, || lower(pid, Some(19), &mut was));
             let said = match what {

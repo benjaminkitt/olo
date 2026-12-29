@@ -344,11 +344,15 @@ impl Keys {
         keys.iter().map(|k| k.label_in(profile)).collect::<Vec<_>>().join(",   ")
     }
 
-    /// Two shortcuts can't both have these: they're the same keys, or
-    /// one is the other's first part alone (a chord that is a shortcut
-    /// by itself can't start another).
+    /// A chord that is a shortcut by itself can't start another. In a
+    /// group, two shortcuts clash if keeping the first chord's modifiers
+    /// down picks both of them (see [`Keys::picked_by`]).
     pub fn clashes(&self, other: &Keys) -> bool {
-        self.first == other.first && (self.then.is_none() || other.then.is_none() || self.then == other.then)
+        self.first == other.first
+            && match (self.seconds(), other.seconds()) {
+                (Some((_, held)), Some((_, other_held))) => held == other_held,
+                _ => true,
+            }
     }
 
     /// The second chord as it's pressed after `self.first`: `pressed`
@@ -594,6 +598,8 @@ pub enum Shortcut {
     AppOverview,
     /// The command palette (apps/palette).
     Palette,
+    /// Show or hide Quick Terminal in the desktop’s OTalk Rex profile.
+    QuickTerminal,
     /// The emoji picker (apps/emoji-picker): the emoji chosen goes into
     /// the field that had the keyboard.
     EmojiPicker,
@@ -1287,6 +1293,11 @@ pub struct ShortcutInfo {
 }
 
 impl ShortcutInfo {
+    /// Keep a saved binding in its profile while the feature is off.
+    pub fn available(&self) -> bool {
+        self.action != Shortcut::QuickTerminal || olo_xdg::experimental::otalk_enabled()
+    }
+
     /// With no focused window, use the display where the Palette opened.
     pub fn uses_opening_output(&self) -> bool {
         matches!(self.action, Shortcut::Focus(_) | Shortcut::FocusInOrder(_) | Shortcut::SwapMain)
@@ -1338,6 +1349,7 @@ pub const ARRANGE: &str = "Arranging";
 pub const WORKSPACES: &str = "Workspaces";
 pub const TO_WORKSPACES: &str = "Windows to Workspaces";
 pub const SWITCHING: &str = "Switching";
+pub const QUICK_TERMINAL: &str = "otalk-rex-quick-terminal";
 pub const DESKTOP: &str = "Desktop";
 pub const SCREENSHOTS: &str = "Screenshots";
 
@@ -1608,6 +1620,7 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(Shortcut::AppOverview, "app-overview", SWITCHING, "Overview of the application's windows", &["Ctrl+Down"], &["Ctrl+Down"], &["Ctrl+Down"]),
     s(Shortcut::Palette, "palette", DESKTOP, "Command palette", &["Cmd+Space"], &["Cmd+S"], &["Alt+Space"]),
     s(Shortcut::Find, "find", DESKTOP, "Find", &["Alt+Cmd+Space"], &["Cmd+F"], &["Ctrl+Alt+F"]),
+    s(Shortcut::QuickTerminal, QUICK_TERMINAL, DESKTOP, "Show or Hide Quick Terminal", &[], &[], &[]),
     s(Shortcut::EmojiPicker, "emoji-picker", DESKTOP, "Emoji & symbols", &["Ctrl+Cmd+Space"], &["Cmd+Period"], &["Ctrl+Cmd+Space"]),
     s(Shortcut::ShortcutHelp, "shortcut-help", DESKTOP, "Keyboard shortcuts", &["Shift+Cmd+Slash"], &["Shift+Cmd+Slash"], &["Alt+Shift+Slash"]),
     s(Shortcut::ActivityMonitor, "activity-monitor", DESKTOP, "Activity Monitor", &["Alt+Cmd+Escape"], &["Ctrl+Shift+Escape"], &["Ctrl+Alt+Delete"]),
@@ -1641,7 +1654,7 @@ pub const FIXED: &[Fixed] = &[Fixed { id: "olo-rescue", group: DESKTOP, title: "
 
 /// The shortcut with this id.
 pub fn by_id(id: &str) -> Option<&'static ShortcutInfo> {
-    SHORTCUTS.iter().find(|i| i.id == id)
+    SHORTCUTS.iter().find(|i| i.id == id && i.available())
 }
 
 /// The groups, in order.
@@ -1653,6 +1666,9 @@ pub type ShortcutSettings = BTreeMap<String, Vec<String>>;
 
 /// The keys of a shortcut in `profile`.
 pub fn keys_for(info: &ShortcutInfo, profile: &KeyboardProfile) -> Vec<Keys> {
+    if !info.available() {
+        return Vec::new();
+    }
     if info.id == RELEASE {
         return release_keys(profile);
     }
@@ -2155,7 +2171,7 @@ pub fn working_keys(id: &str, profile: &KeyboardProfile) -> Vec<Keys> {
     // (Which don't is worked out from all of them, so it is kept.)
     static LOST: Mutex<Option<(u64, KeyboardProfile, Vec<Shadowed>)>> = Mutex::new(None);
     let Some(entry) = entry(id) else { return Vec::new() };
-    let (letters, now) = (letters::current(), letters::generation());
+    let (letters, now) = (letters::current(), letters::generation().wrapping_add(olo_xdg::experimental::generation()));
     let mut kept = LOST.lock().unwrap_or_else(|e| e.into_inner());
     if kept.as_ref().is_none_or(|(at, of, _)| (*at, of) != (now, profile)) {
         *kept = Some((now, profile.clone(), lost(profile, &letters)));
@@ -2324,7 +2340,7 @@ fn scopes_clash(one: Option<Option<&'static str>>, other: Option<Option<&'static
 
 /// Every shortcut: app_server's, then the apps'.
 pub fn entries() -> impl Iterator<Item = Entry> {
-    let system = SHORTCUTS.iter().map(|i| Entry { id: i.id, title: i.title, scope: None, defaults: i.keys });
+    let system = SHORTCUTS.iter().filter(|i| i.available()).map(|i| Entry { id: i.id, title: i.title, scope: None, defaults: i.keys });
     let apps = crate::app_keys::APP_KEYS.iter().map(|k| Entry { id: k.id, title: k.title, scope: Some(k.app), defaults: k.keys });
     system.chain(apps)
 }
@@ -3415,6 +3431,11 @@ mod tests {
         // Clashes: the same keys; a chord alone and what would begin with it.
         let z: Keys = "Ctrl+Alt+Cmd+Z".parse().unwrap();
         assert!(k.clashes(&k) && k.clashes(&z) && z.clashes(&k) && !k.clashes(&"Ctrl+Alt+Cmd+Z H".parse().unwrap()) && !k.clashes(&"Ctrl+Alt+Cmd+F V".parse().unwrap()));
+        // Keeping all three modifiers down would select either command.
+        let ctrl: Keys = "Ctrl+Alt+Cmd+Z Ctrl+V".parse().unwrap();
+        let alt: Keys = "Ctrl+Alt+Cmd+Z Alt+V".parse().unwrap();
+        assert!(ctrl.clashes(&alt) && alt.clashes(&ctrl) && k.clashes(&ctrl));
+        assert!(!k.clashes(&"Ctrl+Alt+Cmd+Z Shift+V".parse().unwrap()));
         // What ⌃⌥⌘Z begins on a Mac: Zoom's four, by that name.
         let p = KeyboardProfile::default();
         let (name, group) = begun_by(c("Ctrl+Alt+Cmd+Z"), &p);

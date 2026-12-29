@@ -37,7 +37,9 @@ fn outer(case: &str) -> bool {
     if std::env::var_os("OLO_REX_TEST_DIR").is_none() {
         cmd.env("OLO_REX_TEST_DIR", test_dir::root());
     }
-    cmd.args(["-I", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/remote/fixture.py")]).arg(&exe).arg(case).env_remove("REX_SESSION").env_remove("REX_BLOCK").env_remove("SSH_AUTH_SOCK");
+    // Cargo and rex-check both run here. Exported test programs outlive
+    // the build's temporary source directory.
+    cmd.args(["-I", "tests/remote/fixture.py"]).arg(&exe).arg(case).env_remove("REX_SESSION").env_remove("REX_BLOCK").env_remove("SSH_AUTH_SOCK");
     if case.starts_with("ssh_screen") {
         if let Some(helper) = find_screen_helper(&exe) {
             cmd.env("OLO_REX_LINK_BIN", helper);
@@ -110,7 +112,8 @@ async fn session(ctrl: &ControlClient) -> Result<(String, String)> {
 
 async fn version(ep: &RexEndpoint) -> Result {
     let (ctrl, _) = connect(ep, None).await?;
-    assert_eq!(ctrl.server_version().await?.payload.api_revision, REX_API_REVISION);
+    assert_eq!(ctrl.server_version().await?.payload.api_revision, ctrl.welcome.api_server_revision);
+    assert_eq!(ctrl.api_revision(), REX_API_REVISION.min(ctrl.welcome.api_server_revision));
     ctrl.close();
     Ok(())
 }
@@ -216,6 +219,34 @@ case!(ssh_proxy_jump, {
     fs::write("/fixture/home/.ssh/config", "Host jump-test\n HostName 127.0.0.1\n Port 2222\n User scratch\n IdentityFile /fixture/identity\n ProxyJump fixture\n")?;
     let err = connect(&endpoint("jump-test", Some(Ask::new(true, None))), None).await.err().ok_or("ignored configured jump")?.to_string();
     assert!(err.contains("ProxyJump"), "{err}");
+    Ok(())
+});
+
+case!(ssh_otalk_proxy_jump, {
+    let config = |port: u16| {
+        format!(
+            "Host desk\n HostName localhost\n Port 2222\n User scratch\n IdentityFile /fixture/identity\n ProxyJump via\n\
+         Host via\n HostName 127.0.0.1\n Port {port}\n User scratch\n IdentityFile /fixture/identity\n"
+        )
+    };
+    let path = "/fixture/home/.ssh/config";
+    let dial = |trust| RexEndpoint::parse_login("ssh://desk", Arc::default(), Some(Ask::new(trust, None)));
+    // The destination accepts a direct connection. An unavailable jump
+    // must still fail instead of connecting to the destination directly.
+    fs::write(path, config(2223))?;
+    let failure = connect(&dial(true)?, None).await.err().ok_or("ignored the failed jump")?;
+    assert!(failure.to_string().contains("2223"), "{failure}");
+    fs::write(path, config(2222))?;
+    let cancelled = connect(&dial(false)?, None).await.err().ok_or("ignored the cancelled jump login")?;
+    assert!(cancelled.to_string().contains("cancelled"), "{cancelled}");
+    version(&dial(true)?).await?;
+    let known = fs::read_to_string("/fixture/home/.ssh/known_hosts")?;
+    assert!(known.contains("[127.0.0.1]:2222") && known.contains("[localhost]:2222"));
+    let wrong = format!("[localhost]:2222 {}", fs::read_to_string("/fixture/identity.pub")?);
+    let changed = known.lines().map(|line| if line.contains("[localhost]:2222") { wrong.trim() } else { line }).collect::<Vec<_>>().join("\n");
+    fs::write("/fixture/home/.ssh/known_hosts", changed)?;
+    let denied = connect(&dial(true)?, None).await.err().ok_or("accepted changed destination key")?;
+    assert!(matches!(denied.downcast_ref::<RexError>(), Some(RexError::SshHostChanged { .. })), "{denied}");
     Ok(())
 });
 
@@ -419,7 +450,7 @@ async fn negotiated_revisions() -> Result {
             handshake::server::{Request, Response},
         },
     };
-    for (server, chosen, min, ok) in [(18, 18, 1, true), (20, 19, 1, true), (20, 20, 20, false), (19, 0, 0, false)] {
+    for (server, chosen, min, ok) in [(18, 18, 1, true), (20, 19, 1, true), (20, 20, 20, true), (76, 76, 76, false), (19, 0, 0, false)] {
         let (client, peer) = tokio::io::duplex(8192);
         let server_task = tokio::spawn(async move {
             let mut ws = accept_hdr_async(peer, |_: &Request, mut response: Response| {
@@ -589,6 +620,162 @@ async fn terminal(ep: &RexEndpoint, ctrl: &ControlClient, sid: &str, bid: &str) 
 fn hwm_kib() -> Result<u64> {
     let status = fs::read_to_string("/proc/self/status")?;
     Ok(status.lines().find(|line| line.starts_with("VmHWM:")).unwrap().split_whitespace().nth(1).unwrap().parse()?)
+}
+
+// Keep control on one server and present the hosted pane's ticket to
+// the other. Both servers and their loopback live inside this test's bwrap.
+case!(otalk_hosted_pane_direct, {
+    use std::process::Stdio;
+    let (ctrl, _events) = connect(&endpoint("unix:///fixture/rex/rex.sock", None), None).await?;
+    if ctrl.api_revision() < 56 {
+        eprintln!("This server predates direct data tickets.");
+        return Ok(());
+    }
+    struct Peer(std::process::Child);
+    impl Drop for Peer {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let peer_dir = Path::new("/fixture/peer");
+    for name in ["home", "run", "state"] {
+        fs::create_dir_all(peer_dir.join(name))?;
+    }
+    let address = "http://127.0.0.1:7298";
+    let unix = "unix:///fixture/peer/rex.sock";
+    let mut child = Peer(
+        Command::new("rex")
+            .env("HOME", peer_dir.join("home"))
+            .env("XDG_RUNTIME_DIR", peer_dir.join("run"))
+            .env("XDG_STATE_HOME", peer_dir.join("state"))
+            .env("REX_SERVER_SOCKET", peer_dir.join("rex.sock"))
+            .args(["-S", unix, "server", "run", "--listen", unix, "--state-dir", "/fixture/peer/state", "--restore=false", "--extra-listen", address, "--allow-anonymous"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()?,
+    );
+    timeout(Duration::from_secs(6), async {
+        loop {
+            if let Some(exit) = child.0.try_wait()? {
+                return Err::<(), _>(std::io::Error::other(format!("second server exited {exit}")));
+            }
+            if TcpStream::connect("127.0.0.1:7298").await.is_ok() {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await??;
+    let peer = endpoint(address, None);
+    let (check, _events) = connect(&peer, None).await?;
+    let status = check.server_status().await?.payload;
+    assert_ne!(status.instance_id, ctrl.server_status().await?.payload.instance_id);
+    check.close();
+    let record = HostRecord { label: "Second".into(), endpoints: vec![address.into()], ..Default::default() };
+    let put = ctrl.hosts_put(&record).await?.payload;
+    let id = put["host"]["id"].as_str().ok_or("missing peer record")?;
+    assert!(ctrl.hosts_list().await?.payload.hosts.iter().any(|h| h.id.as_deref() == Some(id) && h.endpoints == record.endpoints));
+    let (sid, _) = session(&ctrl).await?;
+    // hosts.put returns before the session server finishes connecting
+    // to the new host. Retry only the explicit pre-creation refusal.
+    let request = json!({
+        "session_id":sid, "flavor":"com.superlogical.terminal.shell", "host":id,
+        "options":{"command":["/bin/sh"],"cwd":"/fixture/peer/home"},
+        "idempotency_key":uuid::Uuid::new_v4().to_string(),
+    });
+    let created = timeout(Duration::from_secs(10), async {
+        loop {
+            match ctrl.call_raw("session.new_block", Some(request.clone())).await {
+                Err(RexError::Api(e)) if e.status == 409 && e.message == "the host has not been reached" => tokio::time::sleep(Duration::from_millis(75)).await,
+                answer => break answer,
+            }
+        }
+    })
+    .await??;
+    let bid = created.payload["block_id"].as_str().ok_or("the hosted block needs an ID")?;
+    let listed = ctrl.session_list_blocks(&sid).await?.payload;
+    let block = listed.blocks.iter().find(|b| b.block_id.as_deref() == Some(bid)).ok_or("missing hosted block")?;
+    assert_eq!(block.host.as_deref(), Some(id));
+    assert_eq!(Some(&block.host_id), status.host_id.as_ref());
+    let mut direct = timeout(Duration::from_secs(12), terminal(&peer, &ctrl, &sid, bid)).await??;
+    let TerminalStreamFrame::Bytes(snapshot) = timeout(Duration::from_secs(6), direct.next_frame()).await?? else { return Err("no direct snapshot".into()) };
+    assert!(snapshot.starts_with(b"GHOSTSNP"));
+    ctrl.terminal_write(&sid, bid, "printf '\\005'\n").await?;
+    timeout(Duration::from_secs(6), async {
+        loop {
+            let TerminalStreamFrame::Bytes(part) = direct.next_frame().await? else { return Err::<(), RexError>(RexError::Closed("direct stream closed".into())) };
+            if part.contains(&5) {
+                return Ok(());
+            }
+        }
+    })
+    .await??;
+    direct.close_clean().await;
+    // The first direct transfer proves the fixture host is reachable. Use
+    // that same record across the exact selection and identity boundaries.
+    let host_id = status.host_id.as_deref().filter(|h| !h.is_empty()).ok_or("Missing peer identity")?;
+    assert!(id != host_id && Some(host_id) != ctrl.server_status().await?.payload.host_id.as_deref());
+    timeout(Duration::from_secs(18), hosted_creations(&ctrl, &sid, id, host_id)).await??;
+    ctrl.session_destroy(&sid).await?;
+    ctrl.hosts_remove(id).await?;
+    Ok(())
+});
+
+async fn hosted_creations(observer: &ControlClient, sid: &str, record: &str, host_id: &str) -> Result {
+    let connect_at = async |revision| {
+        let socket = tokio::net::UnixStream::connect("/fixture/rex/rex.sock").await?;
+        let (client, _) = ControlClient::connect_unix_with_range(socket, ClientIdentity::a_test(), ApiRange::pinned(revision)).await?;
+        assert_eq!(client.api_revision(), revision);
+        client.session_attach(sid).await?;
+        Ok::<_, Box<dyn std::error::Error>>(client)
+    };
+    let old = connect_at(44).await?;
+    let writer = connect_at(45).await?;
+    let named = connect_at(48).await?;
+    let initial = observer.session_list_blocks(sid).await?.payload.blocks.len();
+    let windows = observer.session_view(sid).await?.payload.windows.len();
+    let options = json!({"command":["/bin/sh"],"cwd":"/fixture/peer/home"});
+    let leaf = json!({"flavor":"com.superlogical.terminal.shell","host":record,"options":options});
+    for (method, request) in [
+        ("session.new_block", json!({"session_id":sid, "flavor":leaf["flavor"], "host":record, "options":options})),
+        ("session.new_window", json!({"session_id":sid, "layout":{"block":leaf}})),
+    ] {
+        let reply = old.call_raw(method, Some(request)).await;
+        assert!(matches!(reply, Err(RexError::UnsupportedRevision { required: 45, selected: 44, .. })));
+    }
+    assert_eq!(observer.session_list_blocks(sid).await?.payload.blocks.len(), initial);
+    assert_eq!(observer.session_view(sid).await?.payload.windows.len(), windows);
+
+    let detached = writer.session_create_block(sid, CreateBlock { flavor: "com.superlogical.terminal.shell", host: Some(record), options: Some(options), ..Default::default() }).await?.payload;
+    let first = detached["block_id"].as_str().ok_or("Missing hosted block")?;
+    let intent = writer.creation_intent("session.new_window", json!({"session_id":sid, "layout":{"block":leaf}}))?;
+    let opened = writer.create(&intent).await?.payload;
+    let second = opened["block_ids"][0].as_str().ok_or("Missing hosted pane")?;
+    assert!(first != second);
+    let repeated = writer.create(&intent).await?.payload;
+    assert!(opened["window_id"] == repeated["window_id"] && opened["block_ids"] == repeated["block_ids"]);
+    for ctrl in [&named, observer] {
+        let items = ctrl.session_list_blocks(sid).await?.payload.blocks;
+        assert_eq!(items.len(), initial + 2);
+        for id in [first, second] {
+            let block = items.iter().find(|b| b.block_id.as_deref() == Some(id)).ok_or("Missing hosted block in listing")?;
+            assert!(block.host.as_deref() == Some(record) && block.host_id == host_id);
+        }
+        let view = ctrl.session_view(sid).await?.payload;
+        assert_eq!(view.windows.len(), windows + 1);
+        let (_, _, pane) = view.find_block(second).ok_or("Hosted pane not visible")?;
+        assert!(pane.host.as_deref() == Some(record) && pane.host_id == host_id);
+    }
+    writer.block_close(sid, first).await?;
+    writer.block_close(sid, second).await?;
+    assert_eq!(observer.session_list_blocks(sid).await?.payload.blocks.len(), initial);
+    assert_eq!(observer.session_view(sid).await?.payload.windows.len(), windows);
+    for c in [old, writer, named] {
+        c.close();
+    }
+    eprintln!("PASS hosted creation refused at 44, created once at 45, record and host identity verified at 48");
+    Ok(())
 }
 
 case!(remote_output, {

@@ -361,8 +361,8 @@ fn ask<V: View, R: Send + 'static>(window: &olo_kit::WindowHandle<V>, f: impl Fn
 }
 
 /// The top two rows trade places while the display thread queues input.
-/// A busy looper tries to draw between messages. It must keep the old
-/// targets for that input, then draw even if more presses are coming.
+/// A draw between messages must wait for a second queued press. A
+/// wheel step arriving during that wait must let the rows move.
 #[test]
 fn queued_input_reaches_the_row_drawn_before_the_list_moves() {
     use olo_kit::{FileDropEvent, InteractiveElement as _, MouseButton, point, with_window_on};
@@ -394,8 +394,13 @@ fn queued_input_reaches_the_row_drawn_before_the_list_moves() {
     let window = olo_kit::open_window(WindowOptions::new("Projects", 160.0, 120.0), |_| Rows(["Amber", "Blue"]));
     let at = point(px(12.0), px(12.0));
     let queued = |rx: mpsc::Receiver<()>| rx.recv_timeout(GUARD).expect("input queued");
-    let mut results = Vec::new();
-    for event in ["press", "release", "wheel", "drop"] {
+    #[derive(Clone, Copy)]
+    enum Next {
+        PressAfterRetry,
+        QueuedPress,
+        QueuedWheel,
+    }
+    let run = |event: &'static str, follow: Next| {
         ask(&window, |rows, cx| {
             rows.0 = ["Amber", "Blue"];
             cx.invalidate();
@@ -419,17 +424,37 @@ fn queued_input_reaches_the_row_drawn_before_the_list_moves() {
             cx.looper().defer(move |looper| {
                 with_window_on(looper, next.id(), |cx| {
                     let _ = cx.flush_now();
-                    // Try again after the first input with a second already queued.
-                    next.with(|cx| { let _ = cx.flush_now(); });
-                    queued(cx.headless_button(at, MouseButton::Right, true));
-                    next.with(move |cx| tx.send(std::mem::take(cx.window_state::<Log>())).unwrap());
-                }).expect("the list is open");
+                    // The retry runs after the first input, before the second.
+                    // Only a press already waiting at the retry should delay it.
+                    let report = next.clone();
+                    next.with(move |cx| {
+                        let _ = cx.flush_now();
+                        if matches!(follow, Next::PressAfterRetry) {
+                            queued(cx.headless_button(at, MouseButton::Right, true));
+                        }
+                        report.with(move |cx| {
+                            cx.flush_then(move |cx| tx.send(std::mem::take(cx.window_state::<Log>())).unwrap());
+                        });
+                    });
+                    match follow {
+                        Next::PressAfterRetry => {}
+                        Next::QueuedPress => queued(cx.headless_button(at, MouseButton::Right, true)),
+                        Next::QueuedWheel => queued(cx.headless_wheel(at, point(px(0.), px(4.)))),
+                    }
+                })
+                .expect("the list is open");
             });
         });
-        results.push((event, rx.recv_timeout(GUARD).expect("the window took both inputs")));
-    }
+        (event, rx.recv_timeout(GUARD).expect("the window took both inputs and drew"))
+    };
+    let inputs = ["press", "release", "wheel", "drop"];
+    let results = inputs.map(|event| run(event, Next::PressAfterRetry));
+    let presses = inputs.map(|event| run(event, Next::QueuedPress));
+    let wheels = inputs.map(|event| run(event, Next::QueuedWheel));
     window.close();
     assert!(results.iter().all(|(_, log)| log.as_slice() == ["Amber", "draw", "next press"]), "{results:?}");
+    assert!(presses.iter().all(|(_, log)| log.as_slice() == ["Amber", "next press", "draw"]), "{presses:?}");
+    assert!(wheels.iter().all(|(_, log)| log.as_slice() == ["Amber", "draw", "Blue"]), "{wheels:?}");
 }
 
 /// `Due` wakes its view once, at the time set; set to the same time

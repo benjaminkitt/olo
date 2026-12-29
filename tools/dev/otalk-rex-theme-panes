@@ -1,0 +1,454 @@
+"""Check file imports, indexed colors and crowded tabs in disposable Studio."""
+
+from pathlib import Path
+import json
+import os
+import plistlib
+import tempfile
+import time
+
+from PIL import Image, ImageChops
+
+
+# A private renderer reads one fixed instruction at a time. It never reads
+# terminal input. Keeping it alive preserves its last activity report.
+PANE = r"""
+import os, sys
+with open(sys.argv[1], "rb") as messages:
+    for line in messages:
+        if line == b"swatches\n":
+            row = "".join(f"\x1b[48;5;{i}m      \x1b[0m " for i in (1, 16, 41, 255))
+            os.write(1, ("\x1b[?25l\x1b[2J\x1b[H" + (row + "\r\n") * 5 + "Studio colors").encode())
+        elif line == b"blocked\n":
+            os.write(1, b"\x1b]7501;id=check:state=blocked\x07")
+"""
+
+
+def exercise(session, title, target, intent, sample, *, check, wait_for, save_report, view, rpc, close_tab):
+    root = Path("/work/desk")
+    env = session.desktop()
+    home = root / "desks" / session.name / "home"
+    file = session.profile / "rex/terminal/preferences.json"
+    check(session.args.client and session.args.client_case in (["theme-panes"], ["tab-marks"])
+          and Path.cwd() == Path("/work") and session.scratch == root and os.getuid() != 0
+          and session.profile.resolve(strict=True) == session.profile == root / "profile"
+          and sample.resolve(strict=True) == sample == Path("/work/home/Term Project")
+          and env.get("OLO_TEST_DESKTOP") == session.name and env.get("OLO_TEST_DESKTOP_ID")
+          and Path(env["HOME"]).resolve(strict=True) == home
+          and Path(env["XDG_RUNTIME_DIR"]).resolve(strict=True) == root / "run"
+          and session.env["REX_SERVER_SOCKET"] == os.environ["REX_SERVER_SOCKET"] == "unix:///work/rex.sock"
+          and Path("/work/rex.sock").is_socket(), "Use the disposable Studio desktop and profile.")
+    owner = session.front(title)
+    check(Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk"), "Expected the private OTalk build.")
+    scale = session.args.scale
+    desktop = session.ipc("get_settings")["settings"]["rex"]
+    report = {}
+
+    def record(name, **data):
+        report[name] = data
+        save_report(session.args.client_case[0], report)
+        print("Checked", name, flush=True)
+
+    def profile():
+        check(file.resolve(strict=True) == file and file.is_file() and not file.stat().st_mode & 0o077,
+              "Expected the private client profile.")
+        return json.loads(file.read_bytes())["choices"]
+
+    def action(provider, **args):
+        result = intent("RunRexActionIntent", action=dict(id=provider, args=args) if args else provider)
+        check(result["result"] == "actions" and len(result["results"]) == 1, f"Unexpected result for {provider}.")
+        return result["results"][0]
+
+    initial = profile()
+    changed = set()
+
+    def setting(name, value):
+        key = "client.setting." + name
+        changed.add(key)
+        check(action(key, value=value) == value and profile()["values"][key] == value, f"Could not set {name}.")
+
+    [current] = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+    [first] = view(target)["windows"]
+    check(current["host"] == "local" and not current["remote"] and current["id"] == target
+          and current["name"] == "Studio" and not initial.get("custom_themes") and not initial["palettes"],
+          "Expected a fresh Studio window.")
+    [original] = [b["block_id"] for layer in first["layers"] for b in layer["blocks"]]
+    check(original == first["focused_block_id"], "The original terminal lost focus.")
+
+    def workspace():
+        window, nodes = session.inspect()
+        if window and all(window.get(k) == owner[k] for k in ("id", "surface", "pid")) and window["focused"]:
+            return [n for n in nodes if not n.get("offscreen")]
+
+    def picture(node, window=owner):
+        session.wait_for_picture(window["surface"], time.monotonic() + 6, "pane colors")
+        with tempfile.TemporaryDirectory(dir=root) as folder:
+            shot = Path(folder) / "studio.png"
+            session.kit("shot", shot, round(window["content"]["x"] + node["x"]), round(window["content"]["y"] + node["y"]),
+                        round(node["width"]), round(node["height"]))
+            with Image.open(shot) as image:
+                return image.convert("RGB")
+
+    def child(pipe):
+        options = dict(command=["/usr/bin/python3", "-IB", "-c", PANE, str(pipe)], cwd=str(sample),
+                       shell="none", exit={"on_completion": False})
+        return dict(block=dict(flavor="com.superlogical.terminal.shell", options=options))
+
+    def split(left, right, direction="horizontal"):
+        return dict(split=dict(direction=direction, ratio=.5, before=left, after=right))
+
+    def open_tab(name, layout, count):
+        result = rpc("session.new_window", session_id=target, window_label=name, focus=True, layout=layout)
+        tab, blocks = result["window_id"], result["block_ids"]
+        check(tab and tab != first["window_id"] and len(blocks) == len(set(blocks)) == count and original not in blocks,
+              "Expected a separate Studio tab with fresh panes.")
+
+        def live():
+            data = view(target)
+            state = next((w for w in data["windows"] if w["window_id"] == tab), None)
+            return (state and data["active_window_id"] == tab and len(data["windows"]) == 2
+                    and {b["block_id"] for layer in state["layers"] for b in layer["blocks"]} == set(blocks)
+                    and len([n for n in workspace() or [] if n["role"] == "Terminal"]) == count)
+
+        wait_for("all new terminal panes", live, 12)
+        session.kit("move", 0, 0)
+        return tab, blocks
+
+    def pipe(folder, name):
+        path = Path(folder) / name
+        os.mkfifo(path, 0o600)
+        return os.fdopen(os.open(path, os.O_RDWR), "wb", buffering=0)
+
+    def imports(folder):
+        panel, picker = "Olo Rex Client Preferences", "Import Theme…"
+        day = "client.setting.themes.light.palette"
+        night = "client.setting.themes.dark.palette"
+        changed.update((day, night, "client.setting.themes.light.extended_palette",
+                        "client.setting.themes.dark.extended_palette"))
+        setting("interface.appearance.scheme", "light")
+        action("client.settings")
+        pref = session.front(panel)
+        check(pref["pid"] == owner["pid"], "Another process owns Preferences.")
+        session.fill("Find a setting", panel, night)
+        session.find("Dark colors", panel, role="TextInput")
+
+        def choose(name, data, *, cancel=False, error=None):
+            path = home / name
+            check(path.parent == home and not os.path.lexists(path), "Expected an unused private fixture path.")
+            with path.open("xb") as out:
+                out.write(data)
+            before = profile()
+            session.kit("move", 0, 0)
+            session.click(picker, panel)
+            w, _ = session.find("Open", picker, role="Button")
+            check(w["pid"] == owner["pid"] and w["id"] != pref["id"], "Unexpected import window.")
+            session.click(lambda n: (n.get("name") or "").split("  ", 1)[0] == name, picker, "Row")
+            session.click("Cancel" if cancel else "Open", picker)
+            wait_for("the import picker to close", lambda: all(n["id"] != w["id"] for n in session.screen()))
+            session.find(picker, panel, role="Button", enabled=True)
+            path.unlink()
+            if error:
+                session.find(error, panel, role="Error")
+            if error or cancel:
+                check(profile() == before, "An unapproved or malformed theme changed the profile.")
+
+        ghost = (b"background = #ededd1\nforeground = #11223f\npalette = 1=#bf423b\n"
+                 b"palette = 16=#7639ac\npalette = 41=#cb2f8e\npalette = 255=#1b77cc\n")
+        def color(r, g, b):
+            return {"Red Component": r/255, "Green Component": g/255, "Blue Component": b/255}
+
+        plist = plistlib.dumps({"Background Color": color(49, 23, 44), "Foreground Color": color(254, 253, 237),
+                                "Ansi 1 Color": color(112, 132, 233), "Cursor Text Color": color(82, 13, 22),
+                                "Selected Text Color": color(249, 231, 240)})
+        choose("Studio sky.ghostty", ghost, cancel=True)
+        choose("Studio sky.ghostty", b"background = invalid\n", error="no Ghostty theme color entries found")
+        session.snapshot("bad-ghostty", panel)
+        choose("Studio sky.ghostty", ghost)
+        session.find("Light colors", panel, role="TextInput", value="Studio sky")
+        check(not session.locate(lambda n: True, panel, role="Error"), "The Ghostty error did not clear.")
+        light = profile()
+        check(light["values"][night] == initial["values"][night] and light["custom_themes"]["Studio sky"]["kept"] == [16, 41, 255],
+              "The light import changed Dark colors or lost its overrides.")
+        record("ghostty", canceled=True, invalid=True, kept=[16, 41, 255])
+
+        choose("Studio plum.itermcolors", plist, cancel=True)
+        choose("Studio plum.itermcolors", b"<plist><dict/></plist>", error="no iTerm2 color entries found in plist")
+        session.snapshot("bad-iterm", panel)
+        choose("Studio plum.itermcolors", plist)
+        session.find("Dark colors", panel, role="TextInput", value="Studio plum")
+        check(not session.locate(lambda n: True, panel, role="Error"), "The iTerm error did not clear.")
+        saved = profile()
+        colors = saved["palettes"][night]
+        check(saved["palettes"][day] == light["palettes"][day] and colors["palette"][1] == dict(r=112, g=132, b=233)
+              and colors["cursor_text"] == dict(r=82, g=13, b=22) and colors["selection_fg"] == dict(r=249, g=231, b=240)
+              and saved["custom_themes"]["Studio plum"]["colors"] == colors, "The iTerm picker lost a color.")
+        record("iterm", canceled=True, invalid=True, ansi=colors["palette"][1], cursor=colors["cursor_text"], selection=colors["selection_fg"])
+        session.ipc("close", id=pref["id"])
+        session.gone(panel)
+        check(session.front(title)["id"] == owner["id"], "Studio did not return.")
+        with pipe(folder, "one") as left, pipe(folder, "two") as right:
+            layout = split(child(folder / "one"), child(folder / "two"))
+            tab, blocks = open_tab("Swatches", layout, 2)
+            def ready():
+                sizes = [rpc("com.superlogical.terminal.size", session_id=target, block_id=b) for b in blocks]
+                return all(s.get("rows", 0) >= 8 and s.get("columns", 0) >= 30 for s in sizes)
+            wait_for("two live terminal grids", ready, 8)
+            left.write(b"swatches\n")
+            right.write(b"swatches\n")
+
+            def pair(expected):
+                last = []
+                def sample():
+                    terms = sorted((n for n in workspace() or [] if n["role"] == "Terminal"), key=lambda n:n["x"])
+                    if len(terms) != 2 or terms[0]["x"] + terms[0]["width"] > terms[1]["x"] + 1:
+                        return
+                    last.clear()
+                    for node in terms:
+                        image = picture(node)
+                        areas = image.getcolors(image.width * image.height)
+                        observed = []
+                        for color in expected:
+                            rgb = bytes.fromhex(color)
+                            match = max(((count, shade) for count, shade in areas
+                                         if max(abs(a-b) for a, b in zip(rgb, shade)) <= 4), default=(0, ()))
+                            observed.append([bytes(match[1]).hex(), match[0]])
+                        last.append(observed)
+                    if all(n >= 400*scale*scale for seen in last for _, n in seen):
+                        return last
+                try:
+                    return wait_for("four indexed backgrounds in both terminals", sample, 8)
+                except TimeoutError:
+                    record("swatch-timeout", expected=expected, observed=last)
+                    session.snapshot("swatch-timeout", title)
+                    raise
+
+            base = ["bf423b", "7639ac", "cb2f8e", "1b77cc"]
+            record("both-imported", panes=pair(base))
+            session.snapshot("imported-swatches", title)
+            setting("themes.light.extended_palette", False)
+            record("both-standard", panes=pair(["bf423b", "000000", "00d75f", "eeeeee"]))
+            setting("themes.light.extended_palette", True)
+            pair(base)
+            check(action(day, value="41=#27945f") == "Studio sky", "Changing one index lost the theme name.")
+            record("both-edited", panes=pair([*base[:2], "27945f", base[3]]))
+            session.snapshot("edited-swatches", title)
+            action("client.theme.change", name="Studio sky")
+            pair(base)
+            check(profile() == saved, "Restoring the theme changed unrelated settings.")
+            close_tab(target, tab)
+        return saved["custom_themes"]
+
+
+    def marks(folder):
+        tint = "interface.tabs.shell_icon_theme"
+        limit = "interface.tabs.count"
+        side = "interface.toolbar.layout"
+        setting("interface.tabs.color", "always")
+        setting("interface.tab_behavior.fill", True)
+        setting("notifications.activity.sounds", False)
+        setting("notifications.activity.system_notifications", False)
+        session.appearance("light")
+        label = "Studio checks"
+        leaf = dict(block=dict(flavor="com.superlogical.terminal.shell", options=dict(cwd=str(sample))))
+        column = split(leaf, leaf, "vertical")
+        layout = split(column, split(column, split(leaf, child(folder / "status"), "vertical")))
+        name = label
+
+        def strip():
+            nodes = workspace() or []
+            # Sidebar tabs share the caption. Only the strip reports selection.
+            return next((n for n in nodes if n["role"] == "Tab" and "selected" in n and n.get("name") == name), None)
+
+        def read():
+            session.menu(review=True)
+            return picture(wait_for(name, strip, 6))
+
+        def orientation(where):
+            setting(side, where)
+            def moved():
+                tabs = [n for n in workspace() or [] if n["role"] == "Tab" and "selected" in n]
+                axis = "x" if where == "left" else "y"
+                return len(tabs) == 2 and abs(tabs[0][axis] - tabs[1][axis]) < 1
+            wait_for("tabs " + where, moved, 6)
+
+        def difference(a, b):
+            if a.size != b.size:
+                return []
+            red, green, blue = ImageChops.difference(a, b).split()
+            mask = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+            columns = [(x, sum(mask.getpixel((x, y)) > 12 for y in range(mask.height))) for x in range(mask.width)]
+            # The kit leaves six points between successive icons. Count
+            # the changed regions without assuming their initial inset.
+            spans = []
+            for x, count in columns:
+                if not count:
+                    continue
+                if not spans or x - spans[-1][1] > 4 * scale:
+                    spans.append([x, x, count])
+                else:
+                    spans[-1][1] = x
+                    spans[-1][2] += count
+            return [s for s in spans if s[2] > 8 * scale * scale]
+
+        def previews():
+            panel = "Olo Rex Client Preferences"
+            key = "client.setting." + limit
+            before = profile()
+            check(before["values"][key] == 2, "Expected two shell icons before opening Preferences.")
+            action("client.settings")
+            pref = session.front(panel)
+            check(pref["pid"] == owner["pid"] and pref["surface"] != owner["surface"], "Unexpected Preferences window.")
+            session.fill("Find a setting", panel, key)
+            session.find("Pane icons per tab", panel, role="Slider", value="2")
+            session.kit("key", 28)
+            session.find(lambda n: not n.get("focused") and n.get("name") == "Find a setting", panel, role="TextInput")
+            session.kit("key", 15)
+
+            def pair(n, focused=True):
+                session.find("Pane icons per tab", panel, role="Slider", value=str(n), focused=focused)
+                session.find(str(n), panel, role="Label")
+                session.find(lambda r: r.get("selected") and str(n) in r["name"].split("  "), panel, role="Row")
+                result = []
+                for word, cap in [("Top", 5), ("Left", 3)]:
+                    w, node = session.find(word, panel, role="Image", value=str(min(n, cap)))
+                    check(w["id"] == pref["id"] and w["focused"] and not node.get("clickable"),
+                          "Preferences exposed a sample as an active tab.")
+                    result.append(node)
+                wait_for("the saved icon count", lambda: profile()["values"][key] == n)
+                return result
+
+            pair(2)
+            session.kit("key", 102)  # Home
+            pair(0)
+            session.snapshot("tab-preview-zero", panel)
+            zero = [picture(n, pref) for n in pair(0)]
+            session.kit("key", 106)
+            pair(1)
+            session.kit("key", 107)  # End
+            pair(12)
+            session.snapshot("tab-preview-both", panel)
+            full = [picture(n, pref) for n in pair(12)]
+            spans = [difference(a, b) for a, b in zip(zero, full, strict=True)]
+            check([len(s) for s in spans] == [5, 3], f"The pane samples lost an icon. {spans}")
+            session.click("Revert", panel)
+            pair(2, focused=False)
+            check(profile() == before, "Revert changed another setting.")
+            session.ipc("close", id=pref["id"])
+            session.gone(panel)
+            check(session.front(title)["surface"] == owner["surface"], "The preview replaced Studio.")
+            record("preview", requested=[2, 0, 1, 12], visible=spans, reverted=True)
+
+        def dot(image):
+            start = image.width - round(55 * scale)
+            region = image.crop((start, 0, image.width, image.height))
+            return sum(n for n, (r, g, b) in region.getcolors(region.width * region.height)
+                       if r > 155 and min(r-g, r-b) > 65)
+
+        def measure(n, count, *, unread=False, status=False):
+            setting(limit, n)
+            wait_for(f"{n} requested pane icons", lambda: (tab := strip()) and
+                     (tab.get("value") == "6" if n else not tab.get("value")), 6)
+            setting(tint, "default")
+            normal = read()
+            setting(tint, "theme_accent")
+            last = {}
+
+            def sample():
+                accent = read()
+                spans = difference(normal, accent)
+                dots = dot(accent)
+                last.update(changes=spans, red=dots, width=accent.width)
+                if (len(spans) == count and all(hi - lo < 17 * scale for lo, hi, _ in spans)
+                        and (not unread or dots > 12 * scale * scale)):
+                    return accent, spans, dots
+
+            try:
+                accent, spans, dots = wait_for(f"{count} tinted shells at limit {n}", sample, 6)
+            except TimeoutError:
+                record("tab-timeout", requested=n, expected=count, waiting=status, **last)
+                session.snapshot("tab-timeout", title)
+                raise
+            check(all(19 * scale <= b[0] - a[0] <= 27 * scale for a, b in zip(spans, spans[1:])),
+                  "The shell marks overlap or skip a position.")
+            return accent, spans, dict(requested=n, tinted=spans, red=dots, activity=status)
+
+        with pipe(folder, "status") as status:
+            tab, blocks = open_tab(label, layout, 6)
+            wait_for("the selected Studio checks tab", lambda: (n := strip()) and n["selected"], 6)
+
+            # Follow two shells under the same accent setting when the
+            # desktop changes. Compare the painted pixels inside each icon.
+            light, regions, _ = measure(2, 2)
+            session.appearance("dark")
+            wait_for("dark desktop", lambda: any(r["surface"] == owner["surface"] and r["dark"]
+                                                for r in session.menu(review=True)))
+            live = read()
+            dark, night_regions, _ = measure(2, 2)
+            check(light.size == dark.size == live.size, "Changing appearance moved the active tab.")
+            pixels = []
+            for a, b in zip(regions, night_regions, strict=True):
+                bounds = (max(a[0], b[0]), 0, min(a[1], b[1])+1, light.height)
+                check(not ImageChops.difference(live.crop(bounds), dark.crop(bounds)).getbbox(),
+                      "An icon kept the old accent until the setting was toggled.")
+                region = ImageChops.difference(light.crop(bounds), live.crop(bounds)).convert("L")
+                pixels.append(sum(region.histogram()[16:]))
+            check(min(pixels) >= 20 * scale * scale and profile()["values"]["client.setting." + tint] == "theme_accent",
+                  "The accent did not follow both shell icons.")
+            record("accent", changed=pixels, light=regions, dark=night_regions, matched_reselection=True)
+            previews()
+            session.appearance("light")
+            wait_for("light desktop", lambda: any(r["surface"] == owner["surface"] and not r["dark"]
+                                                 for r in session.menu(review=True)))
+            rpc("session.focus_block", session_id=target, block_id=original)
+            wait_for("the six-pane tab in the background", lambda: (n := strip()) and not n.get("selected"))
+            check(action("client.tab.unread", window_id=tab, unread=True) is True, "Studio did not mark the tab unread.")
+            idle = {}
+            for where, cap in [("above", 5), ("left", 3)]:
+                orientation(where)
+                counts = []
+                for requested in [0, 1, cap, 12]:
+                    image, spans, state = measure(requested, min(cap, requested), unread=True)
+                    counts.append(state)
+                    if requested == cap:
+                        idle[where] = (image, spans)
+                    if requested in (0, 12):
+                        session.snapshot(f"{where}-icons-{requested}", title)
+                record(where, counts=counts)
+
+            status.write(b"blocked\n")
+            name = label + ", Waiting for approval"
+            wait_for("the waiting mark on the inactive tab", strip, 10)
+            reports = [rpc("com.superlogical.terminal.program_status", session_id=target, block_id=b) for b in blocks]
+            check(sum(any(r.get("id") == "check" and r.get("state") == "blocked" for r in reply.get("records") or [])
+                      for reply in reports) == 1, "Expected one waiting pane.")
+            for where, cap in [("above", 5), ("left", 3)]:
+                orientation(where)
+                image, spans, state = measure(12, cap - 1, unread=True, status=True)
+                base, slots = idle[where]
+                check(image.size == base.size and [s[:2] for s in spans] == [s[:2] for s in slots[1:]],
+                      "The waiting mark displaced a sibling shell.")
+                first_icon = (slots[0][0], 0, slots[0][1]+1, image.height)
+                delta = ImageChops.difference(base.crop(first_icon), image.crop(first_icon)).convert("L")
+                changed_pixels = sum(delta.histogram()[12:])
+                check(changed_pixels > 8 * scale * scale, "The waiting pane did not mark the first icon.")
+                session.snapshot(where + "-waiting", title)
+                _, _, zero = measure(0, 0, unread=True, status=True)
+                record(where + "-waiting", first=changed_pixels, visible=state, zero=zero)
+            check(view(target)["active_window_id"] == first["window_id"], "A status report switched tabs.")
+            close_tab(target, tab)
+
+    with tempfile.TemporaryDirectory(dir=root) as private:
+        if session.args.client_case == ["theme-panes"]:
+            library = imports(Path(private))
+        else:
+            marks(Path(private))
+            library = None
+    for key in sorted(changed):
+        if profile()["values"][key] != initial["values"][key]:
+            setting(key.removeprefix("client.setting."), initial["values"][key])
+    session.appearance(session.args.theme)
+    expected = dict(initial, custom_themes=library) if library else initial
+    check(profile() == expected, "Restoring the original choices changed other settings.")
+    wait_for("Studio's original tab", lambda: view(target)["active_window_id"] == first["window_id"])
+    check(session.ipc("get_settings")["settings"]["rex"] == desktop, "The checks changed desktop settings.")
+    record("restored", same_tab=True, same_settings=True)

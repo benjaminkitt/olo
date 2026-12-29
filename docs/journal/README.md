@@ -4,6 +4,394 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-29
+
+### StyledEdit at 1.25×
+
+*03:15*
+
+The ruler gives the numbers space above and below the baseline.
+
+![StyledEdit at 1.25×](2026-12-29/031530-stylededit-at-1-25.png)
+
+### Terminal before logout
+
+*03:15*
+
+Terminal asks before ending the shells in its open tabs.
+
+![Terminal before logout](2026-12-29/031530-terminal-before-logout.png)
+
+### Camera before logout
+
+*03:15*
+
+Camera asks whether to stop and save a recording. Cancel keeps recording.
+
+![Camera before logout](2026-12-29/031530-camera-before-logout.png)
+
+### A narrow Save panel in German
+
+*02:20*
+
+The full name fits in the field. The question wraps so the last word, “Ersetzen?”, stays visible.
+
+![A narrow Save panel in German](2026-12-29/022003-a-narrow-save-panel-in-german.png)
+
+### A long movie title in Deskbar
+
+*02:20*
+
+Deskbar shortens the middle of a 3,000-character title. The receiver, playback state and controls still fit.
+
+![A long movie title in Deskbar](2026-12-29/022003-a-long-movie-title-in-deskbar.png)
+
+### Default Apps keeps a kind that could not be saved
+
+*01:52*
+
+If adding a file kind fails, the panel reports the error and keeps the name, extensions and app ready for another attempt.
+
+![Default Apps keeps a kind that could not be saved](2026-12-29/015258-default-apps-keeps-a-kind-that-could-not-be-save.png)
+
+### Token Manager keeps the failure count in view
+
+*01:52*
+
+At 346 points wide both counts fit. The full totals are available in the tip and the control tree.
+
+![Token Manager keeps the failure count in view](2026-12-29/015220-token-manager-keeps-the-failure-count-in-view.png)
+
+### Token Manager before fitting the German summary
+
+*01:52*
+
+The last word ran into the scroll bar beside Team Plus.
+
+![Token Manager before fitting the German summary](2026-12-29/015220-token-manager-before-fitting-the-german-summary.png)
+
+### Token Manager keeps the selected name below its heading
+
+*01:52*
+
+At 230 points tall the name and address of Home Pro stay in view after sign-in.
+
+![Token Manager keeps the selected name below its heading](2026-12-29/015220-token-manager-keeps-the-selected-name-below-its-.png)
+
+### Token Manager before revealing the signed-in name
+
+*01:52*
+
+The account scrolled behind the heading in a horizontal third. Only its usage remained in view.
+
+![Token Manager before revealing the signed-in name](2026-12-29/015220-token-manager-before-revealing-the-signed-in-nam.png)
+
+### Remote control asks each time
+
+*01:21*
+
+The permission dialog opens with Don’t Allow selected. The same rule applies when an app asks to share and control the screen together.
+
+![Remote control asks each time](2026-12-29/012132-remote-control-asks-each-time.png)
+
+### Share Screen now defaults to Cancel
+
+*01:21*
+
+Return and Escape both cancel. The picker waits half a second before it accepts Share or a double click.
+
+![Share Screen now defaults to Cancel](2026-12-29/012132-share-screen-now-defaults-to-cancel.png)
+
+### Share Screen before the fix
+
+*01:21*
+
+The default button shared the screen if Return arrived while the picker was opening.
+
+![Share Screen before the fix](2026-12-29/012132-share-screen-before-the-fix.png)
+
+### Token Manager keeps the sign-in result visible
+
+*01:13*
+
+When space runs short, the account buttons move up a row. The result or the last update time fits beside Refresh Quota.
+
+![Token Manager keeps the sign-in result visible](2026-12-29/011323-token-manager-keeps-the-sign-in-result-visible.png)
+
+### Token Manager before the fix
+
+*01:13*
+
+At 530 × 357 points in French, the account buttons leave no room for the sign-in result.
+
+![Token Manager before the fix](2026-12-29/011323-token-manager-before-the-fix.png)
+
+### Armada’s disconnected host
+
+*01:11*
+
+At 440 points wide, Manage Hosts lines up with Set Up Host and leaves a gap above Try Again.
+
+![Armada’s disconnected host](2026-12-29/011123-armada-s-disconnected-host.png)
+
+### Armada’s disconnected host before the fix
+
+*01:11*
+
+Manage Hosts sat on the left above two buttons on the right.
+
+![Armada’s disconnected host before the fix](2026-12-29/011123-armada-s-disconnected-host-before-the-fix.png)
+
+### Backup remembers a stopped import
+
+*01:11*
+
+The Import tab shows the reason and keeps the undo backup within reach after the window closes. This example uses a saved report in a test home.
+
+![Backup remembers a stopped import](2026-12-29/011122-backup-remembers-a-stopped-import.png)
+
+### Google setup waits for a choice
+
+*01:11*
+
+Set Up by Hand opens the form directly. Only Set Up with an Agent can ask Olo Passwords for a login.
+
+![Google setup waits for a choice](2026-12-29/011122-google-setup-waits-for-a-choice.png)
+
+### Google setup before the fix
+
+*01:11*
+
+Choosing Add Account opened Olo Passwords before the person could choose manual setup.
+
+![Google setup before the fix](2026-12-29/011122-google-setup-before-the-fix.png)
+
+### Trash stays within reach
+
+*01:09*
+
+Tracker moves Trash to a free cell while the clock is there. Close the clock and Trash returns to its corner.
+
+![Trash stays within reach](2026-12-29/010932-trash-stays-within-reach.png)
+
+### Tracker before the fix
+
+*01:09*
+
+A clock on the Bottom layer covers Trash and takes its clicks.
+
+![Tracker before the fix](2026-12-29/010932-tracker-before-the-fix.png)
+
+## 2026-12-28
+
+### Open OTalk apps from Deskbar
+
+*21:52*
+
+The OTalk Apps menu lists all 18 bundled apps. Choose one to start it. Deskbar keeps New App… at the bottom of the O menu.
+
+![Open OTalk apps from Deskbar](2026-12-28/215220-open-otalk-apps-from-deskbar.png)
+
+### Experimental shows where to find OTalk apps
+
+*21:52*
+
+The note under Enable OTalk points to the O menu. Choose OTalk Apps to try an existing app or New App… to make one.
+
+![Experimental shows where to find OTalk apps](2026-12-28/215220-experimental-shows-where-to-find-otalk-apps.png)
+
+### Change session naming after setup in Rex
+
+*20:56*
+
+The preview scrolls to the instructions that will change. Update Skill saves the choice for Codex and OpenCode, which share this file. Cancel keeps the existing instructions.
+
+![Change session naming after setup in Rex](2026-12-28/205645-change-session-naming-after-setup-in-rex.png)
+
+### Before the fix, Rex locked session naming
+
+*20:34*
+
+Reopening Set Up Coding Agents showed the saved choice. The checkbox was disabled, so the only way to change the instructions was to edit the skill outside Rex.
+
+![Before the fix, Rex locked session naming](2026-12-28/203441-before-the-fix-rex-locked-session-naming.png)
+
+### Rex selects the session with the full name
+
+*19:52*
+
+Typing “Profile 2” selects the second row. Return brings back its tab and the shell that was running when the window closed.
+
+![Rex selects the session with the full name](2026-12-28/195230-rex-selects-the-session-with-the-full-name.png)
+
+### Before the fix, Profile 2 selected Profile 1
+
+*19:52*
+
+The digit 2 occurred in Profile 1’s session ID. Rex kept that row selected and Return opened the wrong shell.
+
+![Before the fix, Profile 2 selected Profile 1](2026-12-28/195230-before-the-fix-profile-2-selected-profile-1.png)
+
+### Rex selects Switch Sessions by name
+
+*19:52*
+
+Type “Switch Sessions” and press Return to open the session picker. The Workspace page stays one Up arrow away.
+
+![Rex selects Switch Sessions by name](2026-12-28/195230-rex-selects-switch-sessions-by-name.png)
+
+### Before the fix, Switch Sessions selected Workspace
+
+*19:52*
+
+Rex matched the words “Switch” and “Sessions” in the Workspace page’s keywords. Return opened that page even though the next row matched the command by name.
+
+![Before the fix, Switch Sessions selected Workspace](2026-12-28/195230-before-the-fix-switch-sessions-selected-workspac.png)
+
+### Rex keeps View commands together in every language
+
+*19:13*
+
+OTalk matches the original menu title before comparing translations. Activity Window, Tabs and Status now share “Darstellung” in German.
+
+![Rex keeps View commands together in every language](2026-12-28/191356-rex-keeps-view-commands-together-in-every-langua.png)
+
+### Before the fix, Rex had two View menus in German
+
+*19:13*
+
+Rex put Activity Window under “Darstellung”. OTalk put Tabs and Status in a separate “Ansicht” menu after the Agents menu.
+
+![Before the fix, Rex had two View menus in German](2026-12-28/191356-before-the-fix-rex-had-two-view-menus-in-german.png)
+
+### Appearance fits a scheduled Night Mode
+
+*11:43*
+
+Light, Dark and Automatic share one row. The gradual shift controls, missing pointer warning and Close button now fit together on the smallest screen.
+
+![Appearance fits a scheduled Night Mode](2026-12-28/114313-appearance-fits-a-scheduled-night-mode.png)
+
+### Watch a build from an OTalk panel
+
+*11:29*
+
+The checklist kept all three answers when the program replaced the picture with a capture of the inspector. Save a Copy keeps the source, screenshot and answers in one file.
+
+![Watch a build from an OTalk panel](2026-12-28/112941-watch-a-build-from-an-otalk-panel.png)
+
+### Answer a program in Rex
+
+*11:29*
+
+The header identifies the program that asked. Approve returns these six fields once. Decline sends no fields. Desktop access still requires a separate decision.
+
+![Answer a program in Rex](2026-12-28/112941-answer-a-program-in-rex.png)
+
+### Follow a file from a table to a chart
+
+*11:29*
+
+The chart keeps list.otalk selected. Send returns the folder, file and view to the program that supplied the entries.
+
+![Follow a file from a table to a chart](2026-12-28/112941-follow-a-file-from-a-table-to-a-chart.png)
+
+### Inspect a slow frame in Rex
+
+*11:29*
+
+A program in one terminal opens a native OTalk inspector. Typing “cache” and choosing “16 ms or more” narrows five events to the missing tile.
+
+![Inspect a slow frame in Rex](2026-12-28/112941-inspect-a-slow-frame-in-rex.png)
+
+### The same picture with room for every task
+
+*10:48*
+
+At 76 columns the picture now fits the rows available below its caption. The work list listens for a resize and redraws after the drag ends.
+
+![The same picture with room for every task](2026-12-28/104855-the-same-picture-with-room-for-every-task.png)
+
+### The work list after a wider split
+
+*10:48*
+
+The old pane sized pictures only when the list changed. After a drag, the top of the tile, the heading and the first entries had scrolled out of view.
+
+![The work list after a wider split](2026-12-28/104855-the-work-list-after-a-wider-split.png)
+
+### Reload Settings from More
+
+*10:16*
+
+When the setup controls need more room, OTalk puts the later commands in More. Reload Settings now waits for the workspace to regain focus. Once the shortcut warning clears, Return to Setup takes the first spot.
+
+![Reload Settings from More](2026-12-28/101648-reload-settings-from-more.png)
+
+### Room for the prompt in both panes
+
+*10:16*
+
+The same window now keeps the notice and its close button below the terminals. Showing or dismissing the notice leaves the programs at the same size.
+
+![Room for the prompt in both panes](2026-12-28/101648-room-for-the-prompt-in-both-panes.png)
+
+### A notice covered the split in Rex
+
+*10:16*
+
+Before the fix, at 1.5× the status row disappeared from this small window. The message about sending a prompt covered the divider and the last lines of both terminals.
+
+![A notice covered the split in Rex](2026-12-28/101648-a-notice-covered-the-split-in-rex.png)
+
+### All Tabs in a tiled Rex window
+
+*08:32*
+
+The menu shows the full warehouse title, marks Run 16 and follows the tab order after a drag. Type the first letters of a title or use the arrow keys to select it.
+
+![All Tabs in a tiled Rex window](2026-12-28/083213-all-tabs-in-a-tiled-rex-window.png)
+
+### Room for Run 03 and Run 04
+
+*08:32*
+
+The shared tab strip now keeps the selected tab and as many neighbors as fit. The chevrons beside New Tab open All Tabs.
+
+![Room for Run 03 and Run 04](2026-12-28/083213-room-for-run-03-and-run-04.png)
+
+### Fourteen tabs lost their titles
+
+*08:32*
+
+At 406 points wide, the Rex window squeezed every tab into the strip. No title fit and the close button landed on the next tab.
+
+![Fourteen tabs lost their titles](2026-12-28/083213-fourteen-tabs-lost-their-titles.png)
+
+### Rex waits for the terminal screen
+
+*08:10*
+
+The host is connected. The pane keeps its last screen visible and shows when it is waiting to accept input again.
+
+![Rex waits for the terminal screen](2026-12-28/081000-rex-waits-for-the-terminal-screen.png)
+
+### A waiting pane in Activity
+
+*08:09*
+
+The build reported 25% and then 75% while its card stayed open. Clicking the card selects the waiting pane in its original tab.
+
+![A waiting pane in Activity](2026-12-28/080959-a-waiting-pane-in-activity.png)
+
+### Olo Rex Client in OTalk
+
+*08:09*
+
+Studio keeps two tabs open. The pane icons, unread mark and Activity count show where a program needs attention.
+
+![Olo Rex Client in OTalk](2026-12-28/080959-olo-rex-client-in-otalk.png)
+
 ## 2026-12-27
 
 ### The warning fits above Screenshot’s buttons

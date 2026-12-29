@@ -1,0 +1,316 @@
+"""Exercise Software Update in the headless session inside otalk-rex."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import time
+
+
+ROOT = Path("/work/desk")
+BIN = ROOT / "installed/bin"
+SHARE = ROOT / "installed/share/olo"
+BUILD = Path("/src/update")
+DISTINCT = os.environ.get("OT_REX_EARLIER") == "1"
+PRIOR = Path("/src/earlier") if DISTINCT else ROOT / "earlier"
+NEWER = ["olo-app-server", "olo-session", "otalk"]
+PROGRAMS = (*NEWER, "olo-preferences", "olo-deskbar", "olo-release")
+ABOUT = "About Olo Desktop"
+DIALOG = "Install Olo"
+
+
+def installed(name):
+    return BIN / ("olo-otalk" if name == "otalk" else name)
+
+
+def sources(check):
+    check(sorted(p.name for p in BUILD.iterdir()) == sorted(PROGRAMS), "Unexpected program in the candidate build.")
+    for name in PROGRAMS:
+        candidate = BUILD / name
+        check(candidate.resolve(strict=True) == candidate and candidate.is_file() and os.access(candidate, os.X_OK)
+              and os.statvfs(candidate).f_flag & os.ST_RDONLY and candidate.samefile(Path("/target/debug") / name),
+              "The candidate must be the read-only build mounted by this test.")
+
+
+def prepare(session, check):
+    check(session.args.client and session.args.client_case in (["update-review"], ["update-accept"], ["update-install"])
+          and os.getuid() != 0 and Path.cwd() == Path("/work") and session.scratch.resolve(strict=True) == ROOT
+          and session.profile == ROOT / "profile" and not os.path.lexists(session.profile)
+          and os.environ["HOME"] == "/work/home" and os.environ["REX_SERVER_SOCKET"] == "unix:///work/rex.sock"
+          and Path("/work/rex.sock").is_socket() and not os.getenv("OLO_REAL_SESSION")
+          and not any(key in session.env for key in ("OLO_UPDATE_SETTINGS", "OLO_UPGRADE_FROM", "TSESSION_SESSION_EXE")),
+          "Use a fresh offline otalk-rex desktop.")
+    sources(check)
+    (ROOT / "installed").mkdir(mode=0o700)
+    BIN.mkdir(mode=0o700)
+    SHARE.mkdir(parents=True, mode=0o700)
+    if DISTINCT:
+        check(sorted(p.name for p in PRIOR.iterdir()) == sorted(NEWER), "Expected the three earlier programs.")
+        for name in NEWER:
+            old = PRIOR / name
+            check(old.is_file() and old.resolve(strict=True) == old and os.statvfs(old).f_flag & os.ST_RDONLY
+                  and old.stat().st_mtime_ns < (BUILD / name).stat().st_mtime_ns, f"Expected an earlier, read-only {name}.")
+    else:
+        PRIOR.mkdir(mode=0o700)
+    for name in PROGRAMS:
+        path = installed(name)
+        shutil.copy2((PRIOR if DISTINCT and name in NEWER else BUILD) / name, path)
+        # Only the single-build fixture ages copies to obtain an offer.
+        if not DISTINCT and name in NEWER:
+            old = (BUILD / name).stat().st_mtime_ns - 60_000_000_000
+            os.utime(path, ns=(old, old))
+    (SHARE / "release.json").write_text(json.dumps(dict(folder=str(PRIOR), recorded=True)))
+    session.client_binary = session.program = installed("otalk")
+    session.env.update(TSESSION_SESSION_EXE=str(BIN / "olo-session"), OLO_UPGRADE_FROM=str(BUILD), OLO_UPGRADE_RELEASES="0")
+
+
+def exercise(session, title, studio, intent, *, check, wait_for, save_report, rpc, view):
+    desk = session.desktop()
+    display = desk["WAYLAND_DISPLAY"]
+    supervisor = int(desk["OLO_SESSION_PID"])
+    first_server = session.server_pid()
+    owner = session.front(title)
+    pid = owner["pid"]
+    runtime = ROOT / "run"
+    home = ROOT / "desks" / session.name
+    state = runtime / "olo-state"
+    source = state / f"upgrade-{display}.source.json"
+    offer = state / f"upgrade-{display}.json"
+    choice = state / f"upgrade-choice-{display}"
+    server = rpc("server.status")["instance_id"]
+    control = session.profile / ".run/terminal"
+
+    def running(process, name):
+        exe = Path(f"/proc/{process}/exe")
+        return process and process > 1 and exe.stat().st_uid == os.getuid() and exe.readlink() == installed(name) and exe.samefile(installed(name))
+
+    def private():
+        now = session.desktop()
+        check(now == desk and desk.get("OLO_SESSION") == "1" and not desk.get("OLO_REAL_SESSION")
+              and desk["OLO_TEST_DESKTOP"] == session.name == "pilot" and desk.get("OLO_TEST_DESKTOP_ID")
+              and session.env.get("OLO_NO_WAYLAND_PROXY") == "1" and session.private_socket().is_socket()
+              and session.env["REX_SERVER_SOCKET"] == "unix:///work/rex.sock" and Path(display).name == display
+              and Path(desk["HOME"]).resolve(strict=True) == home / "home"
+              and Path(desk["XDG_CONFIG_HOME"]).resolve(strict=True) == home / "config"
+              and Path(desk["XDG_RUNTIME_DIR"]).resolve(strict=True) == runtime
+              and session.profile.resolve(strict=True) == ROOT / "profile" and control.is_socket()
+              and state.resolve(strict=True) == state and BIN.resolve(strict=True) == BIN and SHARE.resolve(strict=True) == SHARE
+              and supervisor == int((runtime / f"olo-session-{display}.pid").read_text()) == desk["pid"]
+              and running(supervisor, "olo-session") and running(session.server_pid(), "olo-app-server")
+              and running(pid, "otalk"), "The client, profile or supervisor is outside this test desktop.")
+
+    def digest(path):
+        with path.open("rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest()
+
+    private()
+    process = Path("/proc") / str(pid)
+    started = (process / "stat").read_bytes().rsplit(b") ", 1)[1].split()[19]
+    revisions = {}
+    if DISTINCT:
+        previous = digest(process / "exe")
+        candidate_hash = digest(BUILD / "otalk")
+        check(previous == digest(PRIOR / "otalk") and previous != candidate_hash,
+              "Expected the earlier client to be running and the offered client to differ.")
+        revisions.update(previous_sha256=previous, candidate_sha256=candidate_hash)
+    settings = session.ipc("get_settings")["settings"]
+    apps = session.cli("list")
+    check(settings["otalk_enabled"] and not settings["rex"]["hosts"] and [a["id"] for a in apps] == ["rex"],
+          "Expected one explicitly enabled local example.")
+
+    def shell():
+        live = view(studio)
+        [tab] = live["windows"]
+        pane = tab["focused_block_id"]
+        data = rpc("com.superlogical.terminal.process", session_id=studio, block_id=pane)
+        child = (data.get("child") or {}).get("pid")
+        if child and child == (data.get("foreground") or {}).get("pid"):
+            check(Path(f"/proc/{child}/exe").samefile("/bin/bash") and live["active_window_id"] == tab["window_id"],
+                  "The selected pane is not the original private shell.")
+            return (tab["window_id"], pane, child, Path(f"/proc/{child}/stat").read_text().rsplit(")", 1)[1].split()[19])
+
+    def action(name):
+        result = intent("RunRexActionIntent", action="client.update." + name)
+        check(result["result"] == "actions" and len(result["results"]) == 1, f"Expected one reply for {name}.")
+        return result["results"][0]
+
+    def ready():
+        current = json.loads(source.read_bytes())
+        pending = json.loads(offer.read_bytes())
+        if current.get("build") and current.get("checked") and current["generation"] == pending["generation"]:
+            return current, pending
+
+    original = wait_for("the Studio shell", shell)
+    receipt, offered = wait_for("a build from the headless supervisor", ready)
+    check(receipt["selected"] == offered["selected"] == {"folder": str(BUILD)}
+          and receipt["installed"] == {"folder": str(PRIOR)} and receipt["generation"] and receipt["installation"]
+          and not receipt["repositories"] and not receipt["folders"] and not receipt.get("problem")
+          and offered["programs"] == NEWER and not offered.get("release") and not offered.get("waiting"),
+          "The update must cover only the test client, session and app_server.")
+    before = action("status")
+    check(before["scope"] == "desktop" and before["source"] == "build" and before["status"] == "available"
+          and before["approval_required"] and not before["pending_restart"], "Expected an available local build.")
+
+    def identity(path):
+        stat = path.stat()
+        return (stat.st_dev, stat.st_ino, stat.st_ctime_ns, stat.st_size)
+
+    candidate = {path: identity(path) for path in BUILD.iterdir()}
+    prior = {installed(name): identity(installed(name)) for name in PROGRAMS}
+
+    links = {p: p.stat().st_nlink for p in candidate}
+    guards = []
+
+    def unchanged():
+        private()
+        sources(check)
+        changes = {}
+
+        def compare(field, previous, current):
+            if previous != current:
+                changes[field] = [previous, current]
+
+        compare("server_pid", first_server, session.server_pid())
+        process = shell()
+        for k, field in enumerate(("tab", "pane", "shell_pid", "shell_start")):
+            compare(field, original[k], process[k] if process else None)
+        for p, key in (candidate | prior).items():
+            current = identity(p)
+            for k, field in enumerate(("device", "inode", "ctime_ns", "size")):
+                compare(f"{p.name}.{'candidate' if p in candidate else 'installed'}.{field}", key[k], current[k])
+            if p in candidate:
+                compare(f"{p.name}.candidate.links", links[p], p.stat().st_nlink)
+        compare("choice_exists", False, os.path.lexists(choice))
+        for item, path, previous in (("source", source, receipt), ("offer", offer, offered)):
+            now = json.loads(path.read_bytes()) if path.is_file() else {}
+            for field in previous.keys() | now.keys():
+                compare(f"{item}.{field}", previous.get(field, "<missing>"), now.get(field, "<missing>"))
+        guards.append(dict(action=name, changes=changes))
+        save_report("update-guards", guards)
+        check(not changes and ready() == (receipt, offered),
+              f"Review stopped before approval. Changed fields: {sorted(changes)}. See update-guards.json.")
+
+    def press(panel, label, prefs):
+        window, button = session.find(label, panel, role="Button", enabled=True)
+        check(window["pid"] == prefs and running(prefs, "olo-preferences")
+              and window["focused"] and session.pid == prefs, "Expected the private Preferences window.")
+        # Require the exact source on the confirmation itself. Never follow
+        # a default button, a different window or an unreviewed offer.
+        session.wait_for_picture(window["surface"], time.monotonic() + 10, panel)
+        unchanged()
+        current, nodes = session.inspect()
+        check(current and current["focused"] and all(current[k] == window[k] for k in ("surface", "pid", "id", "content", "title"))
+              and running(prefs, "olo-preferences"), "The review window changed before the click.")
+        shown = [n for n in nodes if not n.get("offscreen")]
+        if panel == DIALOG:
+            labels = {n.get("name") for n in shown}
+            check({str(PRIOR), str(BUILD), "Local build", "Cancel", "Install & Reload"} <= labels,
+                  "The installation dialog identifies a different build.")
+        matches = [n for n in shown if n["role"] == "Button" and n.get("name") == label and n["enabled"]]
+        check(len(matches) == 1 and matches[0] == button, "The selected button is ambiguous or moved.")
+        session.kit("click", *(round(current["content"][k] + button[k] + button[dim] / 2)
+                              for k, dim in (("x", "width"), ("y", "height"))))
+
+    def install(name, prefs):
+        save_report("update-confirmation", dict(action=name, programs=NEWER, requested_by_rex=False))
+        old = os.open(control, os.O_PATH | os.O_NOFOLLOW)
+        try:
+            press(DIALOG, "Install & Reload", prefs)
+            session.pid = pid
+            session.wait(lambda nodes: any(n["role"] == "Terminal" and not n.get("offscreen") for n in nodes),
+                         previous_server=first_server)
+            wait_for("the replacement client's command socket",
+                     lambda: control.is_socket() and not os.path.samestat(os.fstat(old), control.stat()))
+        finally:
+            os.close(old)
+
+        private()
+        if DISTINCT:
+            current = digest(process / "exe")
+            check(current == candidate_hash and (process / "stat").read_bytes().rsplit(b") ", 1)[1].split()[19] == started,
+                  "The original process did not re-execute the offered client.")
+            revisions.update(running_sha256=current, same_process=True)
+        check(session.server_pid() != first_server and not os.path.lexists(choice) and not os.path.lexists(offer),
+              "The supervisor did not consume the offer and reload the server.")
+        for program in PROGRAMS:
+            path = installed(program)
+            changed = identity(path)[:2] != prior[path][:2]
+            check(changed == (program in NEWER) and path.stat().st_size == candidate[BUILD / program][3]
+                  and os.access(path, os.X_OK), f"Unexpected installed program after reload: {program}.")
+        check((SHARE / "LICENSE-Ply3").read_bytes() == Path("/src/data/otalk/LICENSE-Ply3").read_bytes()
+              and not os.path.lexists(BIN / "otalk") and not os.path.lexists(SHARE / "otalk"),
+              "The desktop update omitted the license or added a standalone alias or profile.")
+        after = session.ipc("get_settings")["settings"]
+        check(after["otalk_enabled"] and after["rex"] == settings["rex"] and session.cli("list") == apps
+              and session.cli("access", "rex")["requests"] == [], "The private settings, app or permissions changed.")
+        check(session.front(title)["pid"] == pid and rpc("server.status")["instance_id"] == server
+              and shell() == original, "The updated client did not retain Studio and its shell.")
+
+        def active():
+            try:
+                rows = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+            except RuntimeError:
+                return False
+            return len(rows) == 1 and (rows[0]["host"], rows[0]["id"], rows[0]["window_id"]) == ("local", studio, original[0])
+
+        wait_for("the original tab in the updated client", active)
+        session.find(lambda _: True, title, role="Terminal", focused=True)
+        wait_for("the replacement supervisor to finish checking", lambda: json.loads(source.read_bytes()).get("checked"))
+        result = action("status")
+        check(result["scope"] == "desktop" and result["source"] == "build" and result["status"] == "current"
+              and not result["available"] and not result["pending_restart"], "The client still expects an update or restart.")
+        save_report("update-reload", dict(action=name, confirmed=True, programs=NEWER, reexecuted=True, new_server=True,
+                                         same_rex=True, same_shell=True, same_tab=True, same_profile=True, status=result, **revisions))
+
+    confirm = {"update-accept": "accept", "update-install": "install"}.get(session.args.client_case[0])
+    progress = {"programs": NEWER, "local_build": True}
+    if not confirm:
+        # Asking for the status returns data. Choosing it from the palette
+        # must give the person a window with the matching offer.
+        name = "status"
+        unchanged()
+        check(action("status") == before and session.front(title)["pid"] == pid,
+              "Reading the update status changed the workspace.")
+        palette = "Olo Rex Client Command Palette"
+        intent("RunRexActionIntent", action="client.palette.toggle")
+        window, _ = session.find("Filter commands", palette, role="TextInput", focused=True)
+        check(window["pid"] == pid, "Expected the private workspace palette.")
+        session.fill("Filter commands", palette, "client.update.status")
+        session.find("client.update.status", palette, role="Label")
+        session.click("Run", palette)
+        session.gone(palette)
+        about = session.front(ABOUT)
+        check(running(about["pid"], "olo-preferences"), "Another process opened Software Update.")
+        session.find("A new build of Olo is ready.", ABOUT, role="Label")
+        session.find("Review & Install…", ABOUT, role="Button", enabled=True)
+        session.find("Includes the window server, the session and OTalk. Your windows stay open.", ABOUT, role="Label")
+        check(owner.get("kept"), "The compositor reported that the private client would close.")
+        check(not any(w["title"] == DIALOG for w in session.screen()), "Showing the status requested installation.")
+        session.snapshot("update-status", ABOUT)
+        session.ipc("close", id=about["id"])
+        session.gone(ABOUT)
+        session.front(title)
+        unchanged()
+        progress["status"] = dict(palette=True, offer=True, shell_unchanged=True, install_requested=False)
+        save_report("update-review", progress)
+    for name in ((confirm,) if confirm else ("accept", "install")):
+        unchanged()
+        check(action(name) == dict(before, review_requested=True, install_requested=False),
+              "An update command must open a review and leave installation to Preferences.")
+        about = session.front(ABOUT)
+        prefs = about["pid"]
+        session.find("A new build of Olo is ready.", ABOUT, role="Label")
+        press(ABOUT, "Review & Install…", prefs)
+        if confirm:
+            install(name, prefs)
+            return
+        press(DIALOG, "Cancel", prefs)
+        session.gone(DIALOG)
+        unchanged()
+        progress[name] = dict(reviewed=True, cancelled=True, shell_and_offer_unchanged=True)
+        save_report("update-review", progress)
+        session.ipc("close", id=about["id"])
+        session.gone(ABOUT)
+        session.front(title)
+        check(action("status") == before, "Dismissing Software Update changed the offer.")

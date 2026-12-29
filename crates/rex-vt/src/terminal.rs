@@ -146,6 +146,18 @@ impl Shared {
 struct OwnedTerminal {
     raw: ffi::GhosttyTerminal,
     shared: Arc<Shared>,
+    // Only a visual Copy Mode selection owns a reference. Always take
+    // the terminal lock before the slot and free it before the terminal.
+    copy_start: Mutex<Option<ffi::GhosttyTrackedGridRef>>,
+}
+
+impl OwnedTerminal {
+    fn clear_copy_start_locked(&self) {
+        if let Some(cell) = self.copy_start.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            // SAFETY: Removing the owned handle transfers it to this call once.
+            unsafe { ffi::ghostty_tracked_grid_ref_free(cell) };
+        }
+    }
 }
 // SAFETY: all wrapper access, including native destruction and dependent search
 // or snapshot operations, takes shared.access. The allocator has no thread affinity.
@@ -187,7 +199,7 @@ impl GhosttyTerminal {
         if raw.is_null() {
             return Err(VtError::InvalidValue);
         }
-        Ok(Self { owner: Arc::new(OwnedTerminal { raw, shared }) })
+        Ok(Self { owner: Arc::new(OwnedTerminal { raw, shared, copy_start: Mutex::new(None) }) })
     }
 
     /// Adopt a native terminal.
@@ -198,7 +210,7 @@ impl GhosttyTerminal {
     /// any thread, and already be registered. There must be no
     /// outstanding search, decoder or other unsynchronized user of the handle.
     pub unsafe fn from_raw(raw: ffi::GhosttyTerminal) -> Self {
-        Self { owner: Arc::new(OwnedTerminal { raw, shared: Shared::new() }) }
+        Self { owner: Arc::new(OwnedTerminal { raw, shared: Shared::new(), copy_start: Mutex::new(None) }) }
     }
 
     pub(crate) fn shared(&self) -> &Arc<Shared> {
@@ -378,6 +390,10 @@ impl GhosttyTerminal {
 
     pub fn scrollbar(&self) -> ScrollbarState {
         let _access = self.lock();
+        self.scrollbar_locked()
+    }
+
+    fn scrollbar_locked(&self) -> ScrollbarState {
         let mut sb = ffi::GhosttyTerminalScrollbar::default();
         // SAFETY: SCROLLBAR writes the fixed-layout GhosttyTerminalScrollbar to the local output.
         unsafe {
@@ -398,6 +414,15 @@ impl GhosttyTerminal {
             }
         }
         at_bottom
+    }
+
+    /// Pointer requested by the program, before the host applies a link or selection override.
+    pub fn mouse_shape(&self) -> ffi::GhosttyMouseShape {
+        let _access = self.lock();
+        let mut shape = ffi::GHOSTTY_MOUSE_SHAPE_TEXT;
+        // SAFETY: The locked terminal writes a GhosttyMouseShape for this key.
+        let result = unsafe { ffi::ghostty_terminal_get(self.raw(), ffi::GHOSTTY_TERMINAL_DATA_MOUSE_SHAPE, ptr::from_mut(&mut shape).cast::<c_void>()) };
+        if result == ffi::GHOSTTY_SUCCESS { shape } else { ffi::GHOSTTY_MOUSE_SHAPE_TEXT }
     }
 
     pub fn mouse_tracking(&self) -> bool {
@@ -475,12 +500,29 @@ impl GhosttyTerminal {
     }
 
     pub fn scroll_delta(&mut self, delta: isize) -> Result<(), VtError> {
+        // The entire bounded history fits in an i32. Avoid adding a user-supplied
+        // isize::MAX to a nonzero viewport offset in the native scroll routine.
+        if delta >= i32::MAX as isize {
+            return self.scroll_to_bottom();
+        }
+        if delta <= i32::MIN as isize {
+            return self.scroll_to_top();
+        }
         let _access = self.shared().change();
         let mut behavior = ffi::GhosttyTerminalScrollViewport::default();
         behavior.tag = ffi::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA;
         behavior.value.delta = delta;
         // SAFETY: The viewport tag selects the initialized union field (or no field) in this by-value argument.
         check(unsafe { ffi::ghostty_terminal_scroll_viewport(self.raw(), behavior) })
+    }
+
+    /// Negative pages move toward history. Round to a row only after scaling the whole count.
+    pub fn scroll_pages(&mut self, pages: f64) -> Result<(), VtError> {
+        if !pages.is_finite() {
+            return Err(VtError::InvalidValue);
+        }
+        let lines = (pages * f64::from(self.size().1)).round();
+        self.scroll_delta(lines as isize)
     }
 
     pub fn scroll_to_top(&mut self) -> Result<(), VtError> {
@@ -554,26 +596,68 @@ impl GhosttyTerminal {
     /// Clear any active terminal selection.
     pub fn clear_selection(&mut self) -> Result<(), VtError> {
         let _access = self.shared().change();
+        self.owner.clear_copy_start_locked();
         // SAFETY: NULL is the documented request to clear the selection on the locked terminal.
         check(unsafe { ffi::ghostty_terminal_set(self.raw(), ffi::GHOSTTY_TERMINAL_OPT_SELECTION, ptr::null()) })
     }
 
     /// Set a selection between two viewport cell coordinates (inclusive).
     pub fn set_viewport_selection(&mut self, start: (u16, u32), end: (u16, u32), rectangle: bool) -> Result<(), VtError> {
+        self.select_cells(ffi::GHOSTTY_POINT_TAG_VIEWPORT, start, end, rectangle)
+    }
+
+    /// Inclusive selection in the full screen, with row zero at the start of scrollback.
+    pub fn set_screen_selection(&mut self, start: (u16, u32), end: (u16, u32), rectangle: bool) -> Result<(), VtError> {
+        self.select_cells(ffi::GHOSTTY_POINT_TAG_SCREEN, start, end, rectangle)
+    }
+
+    /// Pin the earliest selected cell. Ghostty can clip the display highlight
+    /// to the new first row when all the selected rows have left history.
+    pub fn set_copy_selection(&mut self, start: (u16, u32), end: (u16, u32), rectangle: bool) -> Result<(), VtError> {
+        self.set_screen_selection(start, end, rectangle)?;
+        let (x, y) = if start.1 <= end.1 { start } else { end };
+        let mut point = ffi::GhosttyPoint { tag: ffi::GHOSTTY_POINT_TAG_SCREEN, ..Default::default() };
+        point.value.coordinate = ffi::GhosttyPointCoordinate { x, y };
+        let _access = self.lock();
+        let mut saved = self.owner.copy_start.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cell) = *saved {
+            // SAFETY: This handle belongs to this terminal. The lock excludes both writes and destruction.
+            check(unsafe { ffi::ghostty_tracked_grid_ref_set(cell, self.raw(), point) })
+        } else {
+            let mut cell = ptr::null_mut();
+            // SAFETY: The selected screen coordinate was validated above and the output is writable.
+            check(unsafe { ffi::ghostty_terminal_grid_ref_track(self.raw(), point, &mut cell) })?;
+            *saved = Some(cell);
+            Ok(())
+        }
+    }
+
+    pub fn copy_selection_retained(&self) -> bool {
+        let _access = self.lock();
+        let Some(cell) = *self.owner.copy_start.lock().unwrap_or_else(|e| e.into_inner()) else { return false };
+        // SAFETY: The terminal and its tracked reference are held under the same lock.
+        unsafe { ffi::ghostty_tracked_grid_ref_has_value(cell) }
+    }
+
+    fn select_cells(&mut self, tag: ffi::GhosttyPointTag, start: (u16, u32), end: (u16, u32), rectangle: bool) -> Result<(), VtError> {
         let _access = self.shared().change();
-        let mut s_pt = ffi::GhosttyPoint::default();
-        s_pt.tag = ffi::GHOSTTY_POINT_TAG_VIEWPORT;
-        s_pt.value.coordinate = ffi::GhosttyPointCoordinate { x: start.0, y: start.1 };
-        let mut e_pt = ffi::GhosttyPoint::default();
-        e_pt.tag = ffi::GHOSTTY_POINT_TAG_VIEWPORT;
-        e_pt.value.coordinate = ffi::GhosttyPointCoordinate { x: end.0, y: end.1 };
-        let mut sel = ffi::GhosttySelection { rectangle, ..Default::default() };
-        // SAFETY: The VIEWPORT tag selects coordinate; the output is used only on success under this lock.
-        check(unsafe { ffi::ghostty_terminal_grid_ref(self.raw(), s_pt, &mut sel.start) })?;
-        // SAFETY: The VIEWPORT tag selects coordinate; the output is used only on success under this lock.
-        check(unsafe { ffi::ghostty_terminal_grid_ref(self.raw(), e_pt, &mut sel.end) })?;
+        let sel = self.selection_locked(tag, start, end, rectangle)?;
         // SAFETY: The selection contains endpoints obtained from this same terminal without an intervening mutation.
         check(unsafe { ffi::ghostty_terminal_set(self.raw(), ffi::GHOSTTY_TERMINAL_OPT_SELECTION, ptr::from_ref(&sel).cast::<c_void>()) })
+    }
+
+    /// Keep the terminal locked until the formatter or selection setter has copied the endpoints.
+    fn selection_locked(&self, tag: ffi::GhosttyPointTag, start: (u16, u32), end: (u16, u32), rectangle: bool) -> Result<ffi::GhosttySelection, VtError> {
+        let mut s_pt = ffi::GhosttyPoint { tag, ..Default::default() };
+        s_pt.value.coordinate = ffi::GhosttyPointCoordinate { x: start.0, y: start.1 };
+        let mut e_pt = ffi::GhosttyPoint { tag, ..Default::default() };
+        e_pt.value.coordinate = ffi::GhosttyPointCoordinate { x: end.0, y: end.1 };
+        let mut sel = ffi::GhosttySelection { rectangle, ..Default::default() };
+        // SAFETY: Both point tags select the coordinate member. The locked terminal owns each returned reference.
+        check(unsafe { ffi::ghostty_terminal_grid_ref(self.raw(), s_pt, &mut sel.start) })?;
+        // SAFETY: The second point has the same coordinate system and owner.
+        check(unsafe { ffi::ghostty_terminal_grid_ref(self.raw(), e_pt, &mut sel.end) })?;
+        Ok(sel)
     }
 
     /// Select the word under viewport `(col, row)`.
@@ -674,6 +758,12 @@ impl GhosttyTerminal {
         Ok(true)
     }
 
+    /// Compare on the same terminal to discard delayed selection updates
+    /// after a write, resize or new selection.
+    pub fn revision(&self) -> u64 {
+        *self.lock()
+    }
+
     /// Whether anything is selected, asked without reading it out (a
     /// menu's Copy is enabled by it at every key that might be its
     /// shortcut: the text itself can be all of the scrollback).
@@ -702,6 +792,30 @@ impl GhosttyTerminal {
     pub fn format(&self, kind: FormatKind, unwrap: bool, trim: bool) -> Result<String, VtError> {
         let _access = self.lock();
         self.format_inner(kind, unwrap, trim, None)
+    }
+
+    /// The last `lines` physical lines of plain text, including scrollback.
+    /// Zero requests all of it. Reading leaves the viewport and selection alone.
+    pub fn plain_text_tail(&self, lines: usize) -> Result<String, VtError> {
+        let _access = self.lock();
+        let mut end = u32::try_from(self.scrollbar_locked().total).map_err(|_| VtError::LimitExceeded)?;
+        if lines == 0 || lines >= end as usize {
+            return self.format_inner(FormatKind::Plain, false, true, None);
+        }
+        let last_col = self.size_locked().0.checked_sub(1).ok_or(VtError::InvalidValue)?;
+        let lines = lines as u32;
+        loop {
+            let start = end.saturating_sub(lines);
+            let selection = self.selection_locked(ffi::GHOSTTY_POINT_TAG_SCREEN, (0, start), (last_col, end - 1), false)?;
+            let text = self.format_inner(FormatKind::Plain, false, true, Some(&selection))?;
+            // The formatter omits empty rows at the end. Move the window up
+            // by exactly that many rows, keeping blank lines within the text.
+            let kept = text.lines().count() as u32;
+            if start == 0 || kept >= lines {
+                return Ok(text);
+            }
+            end = start + kept;
+        }
     }
 
     fn format_inner(&self, kind: FormatKind, unwrap: bool, trim: bool, selection: Option<&ffi::GhosttySelection>) -> Result<String, VtError> {
@@ -746,6 +860,17 @@ impl GhosttyTerminal {
         }
     }
 
+    /// Retain unfinished input for snapshots taken in the middle of a VT or UTF-8 sequence.
+    /// Call before writing the first byte of the sequence. Zero disables tracking.
+    pub fn set_snapshot_continuation_limit(&mut self, bytes: usize) -> Result<(), VtError> {
+        if bytes > limits::SNAPSHOT_BYTES {
+            return Err(VtError::LimitExceeded);
+        }
+        let _access = self.shared().change();
+        // SAFETY: The terminal is exclusively locked and the option copies one size_t.
+        check(unsafe { ffi::ghostty_terminal_set(self.raw(), ffi::GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES, ptr::from_ref(&bytes).cast()) })
+    }
+
     /// Encode this terminal to a `GHOSTSNP` binary snapshot (useful for testing and local state).
     pub fn encode_snapshot(&self) -> Result<Vec<u8>, VtError> {
         let _access = self.lock();
@@ -785,6 +910,24 @@ impl GhosttyTerminal {
             pages: m.primary_pages.saturating_add(m.alternate_pages),
             compressed_pages: m.primary_compressed_pages.saturating_add(m.alternate_compressed_pages),
         }
+    }
+
+    /// The active screen's Kitty storage changes when deferred pixels arrive,
+    /// even if the image ID, pixel generation and placement stay the same.
+    pub fn kitty_storage_generation(&self) -> Option<u64> {
+        let _access = self.lock();
+        let mut storage: ffi::GhosttyKittyGraphics = ptr::null_mut();
+        let mut generation = 0u64;
+        // SAFETY: The terminal lock covers the borrowed handle. The generation
+        // query writes a uint64_t as specified in kitty_graphics.h.
+        unsafe {
+            check(ffi::ghostty_terminal_get(self.raw(), ffi::GHOSTTY_TERMINAL_DATA_KITTY_GRAPHICS, ptr::from_mut(&mut storage).cast::<c_void>())).ok()?;
+            if storage.is_null() {
+                return None;
+            }
+            check(ffi::ghostty_kitty_graphics_get(storage, ffi::GHOSTTY_KITTY_GRAPHICS_DATA_GENERATION, ptr::from_mut(&mut generation).cast::<c_void>())).ok()?;
+        }
+        Some(generation)
     }
 
     /// Fetch decoded RGBA8 pixels for a Kitty graphics image by `image_id`.
@@ -874,6 +1017,34 @@ impl GhosttyTerminal {
         (res == ffi::GHOSTTY_SUCCESS).then_some(next_ms)
     }
 
+    /// Move across visible characters, with zero steps to align a cursor
+    /// after changing rows. Walk only the necessary cells, skipping both
+    /// the second column of a wide glyph and padding before a soft wrap.
+    pub fn shift_viewport_column(&self, row: u32, col: u16, steps: isize) -> u16 {
+        let _access = self.lock();
+        let (cols, rows) = self.size_locked();
+        let mut target = col.min(cols.saturating_sub(1));
+        if row >= u32::from(rows) {
+            return target;
+        }
+        let spacer =
+            |x| self.grid_cell_locked(ffi::GHOSTTY_POINT_TAG_VIEWPORT, row, x).is_some_and(|(_, width)| matches!(width, ffi::GHOSTTY_CELL_WIDE_SPACER_TAIL | ffi::GHOSTTY_CELL_WIDE_SPACER_HEAD));
+        while target > 0 && spacer(target) {
+            target -= 1;
+        }
+        let mut at = target;
+        let mut left = steps.unsigned_abs();
+        while left > 0 {
+            let Some(next) = (if steps < 0 { at.checked_sub(1) } else { at.checked_add(1).filter(|&x| x < cols) }) else { break };
+            at = next;
+            if !spacer(at) {
+                target = at;
+                left -= 1;
+            }
+        }
+        target
+    }
+
     /// Viewport row `row` cell by cell: a character for each column
     /// (the first of a cell's cluster; a space for an empty cell;
     /// `'\0'` for the second half of a wide character), and whether the
@@ -887,17 +1058,72 @@ impl GhosttyTerminal {
             return (Vec::new(), false);
         }
         let mut out = Vec::with_capacity(cols as usize);
+        let wrap = self.row_clusters_locked(ffi::GHOSTTY_POINT_TAG_VIEWPORT, row, cols, false, |_, chars| {
+            out.push(chars.map_or('\0', |cp| cp.first().copied().and_then(char::from_u32).filter(|&c| c != '\0').unwrap_or(' ')));
+        });
+        (out, wrap)
+    }
+
+    /// Append the row to a search string. Each non-spacer cell contributes its byte offset and grid column.
+    pub fn append_viewport_row(&self, row: u32, text: &mut String, columns: &mut Vec<(usize, u32, u16)>) -> bool {
+        let _access = self.lock();
+        let (cols, rows) = self.size_locked();
+        if row >= u32::from(rows) {
+            return false;
+        }
+        self.append_row_locked(ffi::GHOSTTY_POINT_TAG_VIEWPORT, row, cols, text, columns)
+    }
+
+    /// Read one row in absolute screen coordinates without moving the viewport.
+    /// Each appended cluster records its UTF-8 offset, screen row and column.
+    pub fn append_screen_row(&self, row: u32, text: &mut String, columns: &mut Vec<(usize, u32, u16)>) -> Option<bool> {
+        if u64::from(row) >= self.scrollbar().total {
+            return None;
+        }
+        let _access = self.lock();
+        let (cols, _) = self.size_locked();
+        Some(self.append_row_locked(ffi::GHOSTTY_POINT_TAG_SCREEN, row, cols, text, columns))
+    }
+
+    fn append_row_locked(&self, tag: ffi::GhosttyPointTag, row: u32, cols: u16, text: &mut String, columns: &mut Vec<(usize, u32, u16)>) -> bool {
+        self.row_clusters_locked(tag, row, cols, true, |col, chars| {
+            let Some(chars) = chars else { return };
+            let start = text.len();
+            columns.push((start, row, col));
+            text.extend(chars.iter().copied().filter_map(char::from_u32).filter(|&ch| ch != '\0'));
+            if text.len() == start {
+                text.push(' ');
+            }
+        })
+    }
+
+    fn grid_cell_locked(&self, tag: ffi::GhosttyPointTag, row: u32, col: u16) -> Option<(ffi::GhosttyGridRef, ffi::GhosttyCellWide)> {
+        let mut pt = ffi::GhosttyPoint { tag, ..Default::default() };
+        pt.value.coordinate = ffi::GhosttyPointCoordinate { x: col, y: row };
+        let mut gref = ffi::GhosttyGridRef::default();
+        // SAFETY: The caller holds the terminal lock. Both tags use coordinates.
+        if unsafe { ffi::ghostty_terminal_grid_ref(self.raw(), pt, &mut gref) } != ffi::GHOSTTY_SUCCESS {
+            return None;
+        }
+        let mut raw: ffi::GhosttyCell = 0;
+        let mut width = ffi::GHOSTTY_CELL_WIDE_NARROW;
+        // SAFETY: The grid reference is current. These getters write a cell
+        // and the width enum respectively, both under the same lock.
+        unsafe {
+            if ffi::ghostty_grid_ref_cell(&gref, &mut raw) == ffi::GHOSTTY_SUCCESS {
+                let _ = ffi::ghostty_cell_get(raw, ffi::GHOSTTY_CELL_DATA_WIDE, ptr::from_mut(&mut width).cast());
+            }
+        }
+        Some((gref, width))
+    }
+
+    fn row_clusters_locked(&self, tag: ffi::GhosttyPointTag, row: u32, cols: u16, skip_wrap_pad: bool, mut visit: impl FnMut(u16, Option<&[u32]>)) -> bool {
         let mut wrap = false;
         for col in 0..cols {
-            let mut pt = ffi::GhosttyPoint::default();
-            pt.tag = ffi::GHOSTTY_POINT_TAG_VIEWPORT;
-            pt.value.coordinate = ffi::GhosttyPointCoordinate { x: col, y: row };
-            let mut gref = ffi::GhosttyGridRef::default();
-            // SAFETY: The VIEWPORT tag selects coordinate; the output is used only on success under this lock.
-            if unsafe { ffi::ghostty_terminal_grid_ref(self.raw(), pt, &mut gref) } != ffi::GHOSTTY_SUCCESS {
-                out.push(' ');
+            let Some((gref, width)) = self.grid_cell_locked(tag, row, col) else {
+                visit(col, Some(&[]));
                 continue;
-            }
+            };
             if col == 0 {
                 let mut raw_row: ffi::GhosttyRow = 0;
                 // SAFETY: The grid reference is current; the row getter writes one bool.
@@ -907,30 +1133,32 @@ impl GhosttyTerminal {
                     }
                 }
             }
-            let mut raw_cell: ffi::GhosttyCell = 0;
-            let mut wide = ffi::GHOSTTY_CELL_WIDE_NARROW;
-            // SAFETY: The grid reference is current; the cell getter writes the width enum.
-            let tail = unsafe {
-                ffi::ghostty_grid_ref_cell(&gref, &mut raw_cell) == ffi::GHOSTTY_SUCCESS
-                    && ffi::ghostty_cell_get(raw_cell, ffi::GHOSTTY_CELL_DATA_WIDE, ptr::from_mut(&mut wide).cast()) == ffi::GHOSTTY_SUCCESS
-                    && wide == ffi::GHOSTTY_CELL_WIDE_SPACER_TAIL
-            };
-            if tail {
-                out.push('\0');
+            // A grid view keeps one entry per column. Search joins the
+            // actual text on either side of the unused last column.
+            if width == ffi::GHOSTTY_CELL_WIDE_SPACER_TAIL || (skip_wrap_pad && width == ffi::GHOSTTY_CELL_WIDE_SPACER_HEAD) {
+                visit(col, None);
                 continue;
             }
             let mut cp = [0u32; 8];
             let mut written = 0usize;
             // SAFETY: The grid reference remains current; the destination has the supplied number of uint32_t entries.
             let res = unsafe { ffi::ghostty_grid_ref_graphemes(&gref, cp.as_mut_ptr(), cp.len(), &mut written) };
-            out.push(match res {
-                ffi::GHOSTTY_SUCCESS if written > 0 && written <= cp.len() => char::from_u32(cp[0]).filter(|c| *c != '\0').unwrap_or(' '),
-                // (A cluster too long to take: something is there.)
-                ffi::GHOSTTY_OUT_OF_SPACE => '\u{FFFD}',
-                _ => ' ',
-            });
+            match res {
+                ffi::GHOSTTY_SUCCESS if written <= cp.len() => visit(col, Some(&cp[..written])),
+                ffi::GHOSTTY_OUT_OF_SPACE if written <= 1 << 18 => {
+                    let mut long = vec![0u32; written];
+                    // SAFETY: The grid reference is still locked and the buffer holds the requested number of codepoints.
+                    if unsafe { ffi::ghostty_grid_ref_graphemes(&gref, long.as_mut_ptr(), long.len(), &mut written) } == ffi::GHOSTTY_SUCCESS && written <= long.len() {
+                        visit(col, Some(&long[..written]));
+                    } else {
+                        visit(col, Some(&[0xfffd]));
+                    }
+                }
+                ffi::GHOSTTY_OUT_OF_SPACE => visit(col, Some(&[0xfffd])),
+                _ => visit(col, Some(&[])),
+            }
         }
-        (out, wrap)
+        wrap
     }
 
     /// Extract visible plain text of viewport row `row` (0-indexed from top of viewport).
@@ -1163,6 +1391,7 @@ impl VtEngine for GhosttyTerminal {
 impl Drop for OwnedTerminal {
     fn drop(&mut self) {
         let _access = self.shared.lock();
+        self.clear_copy_start_locked();
         // SAFETY: this is the last owner, the allocator is live, and search operations are excluded.
         unsafe { ffi::ghostty_terminal_free(self.raw) };
     }

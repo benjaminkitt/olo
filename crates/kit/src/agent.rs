@@ -25,9 +25,9 @@ pub const MASKED: &str = "••••••••••";
 /// How long a window's looper has to answer (one that's busy is left
 /// out: an agent isn't kept waiting on it).
 #[cfg(not(all(test, feature = "lint")))]
-const WAIT: Duration = Duration::from_millis(1000);
+const WAIT: Duration = commands::WINDOW_WAIT;
 #[cfg(not(all(test, feature = "lint")))]
-const REVIEW_WAIT: Duration = Duration::from_millis(3000);
+const REVIEW_WAIT: Duration = commands::REVIEW_WAIT;
 
 // A busy looper can miss the live socket deadline during a headless
 // test. Wait for its answer unless the window hangs.
@@ -439,12 +439,11 @@ fn answer(query: Query) {
         // scroll bar (a click would change it): it gets the keyboard. A
         // tree's ids are its window's: by surface, else the window with
         // the keyboard.
-        Query::Focus(node) => {
+        Query::Focus(node, reply) => {
             let mut windows = olo_interface::ask_windows(WAIT, |cx| Some((cx.is_window_active(), cx.window_id())));
             windows.sort_by_key(|(active, _)| !*active);
-            if let Some((_, id)) = windows.first().copied() {
-                olo_interface::ask_windows(WAIT, move |cx| (cx.window_id() == id).then(|| focus_node(cx, node)));
-            }
+            let taken = windows.first().copied().is_some_and(|(_, id)| olo_interface::ask_windows(WAIT, move |cx| (cx.window_id() == id).then(|| focus_node(cx, node))).into_iter().any(|t| t));
+            let _ = reply.send(taken);
         }
         Query::FocusIn(ask, reply) => {
             let taken = olo_interface::ask_windows(WAIT, move |cx| (cx.surface_id() == Some(ask.surface)).then(|| focus_node(cx, ask.node)));
@@ -911,16 +910,13 @@ mod tests {
         use crate::moving::{MoveTo, Moved, ask};
 
         // The app id, language, listener and restart check belong to the process.
-        const CHILD: &str = "OLO_TEST_REFUSED_MOVE";
-        if std::env::var_os(CHILD).is_none() {
+        let thread = std::thread::current();
+        let test = thread.name().unwrap();
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_REFUSED_MOVE", test, args: &["--exact", test, "--nocapture"] };
+        if !invocation.is_child() {
             let dir = crate::test_dir::with_limit("move-", 80);
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
-                .env(CHILD, "1")
-                .env("XDG_RUNTIME_DIR", dir.path())
-                .status()
-                .unwrap();
-            assert!(status.success());
+            let result = invocation.prepare(&mut std::process::Command::new(std::env::current_exe().unwrap())).env("XDG_RUNTIME_DIR", dir.path()).output().unwrap();
+            assert!(result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"), "{result:?}");
             return;
         }
         olo_kit_base::keys::set_app_id("olo.pool");
@@ -958,7 +954,18 @@ mod tests {
             }
         }
 
+        let home = crate::test_dir::with_limit("agent-focus-", 80);
+        let test = "agent::tests::an_open_menu_follows_its_window_off_the_commands_socket";
+        if crate::lint::own_program_with(test, |child| {
+            child.env_clear().env("HOME", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("TMPDIR", home.path());
+        })
+        .is_some()
+        {
+            return;
+        }
         let _program = Lint::new();
+        let _listener = commands::listen(answer).unwrap();
+        let pid = std::process::id();
         let window = crate::open_window(WindowOptions::new("Travel plans", 400., 280.), |cx| Form(text_field(cx, |f| f.name("Destination").with_text("Canberra"))));
         let visible = |title: &str| trees().iter().any(|t| t.title == title);
         on(&window, |cx| {
@@ -977,7 +984,7 @@ mod tests {
         assert!(passwords.iter().all(|n| n.value.is_none()));
         assert!(on(&window, |cx| tree(cx).nodes.iter().all(|n| n.role != "PasswordInput" || n.value.is_none())).unwrap());
         let field = shown.nodes.iter().find(|n| n.name.as_deref() == Some("Destination")).unwrap().id;
-        assert_eq!(on(&window, move |cx| focus_node(cx, field)), Some(true));
+        assert!(commands::focus(pid, field));
         assert_eq!(invoke("show-ticket".into(), None), Some(InvocationResult::Handled(true)));
         assert!(!menus(None).entries.is_empty());
 
@@ -997,7 +1004,7 @@ mod tests {
         assert!(menus(None).entries.is_empty());
         assert!(!reviews(true).iter().any(|r| matches!(r.title.as_str(), "Trip options" | "Travel plans")));
         assert!(!frames().iter().any(|f| matches!(f.title.as_str(), "Trip options" | "Travel plans")));
-        assert_eq!(on(&window, move |cx| focus_node(cx, field)), Some(false));
+        assert!(!commands::focus(pid, field));
         assert_eq!(invoke("show-ticket".into(), None), Some(InvocationResult::Handled(false)));
 
         olo_interface::ask_windows(WAIT, move |cx| (cx.window_id() == popup).then(|| cx.close_window()));

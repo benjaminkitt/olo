@@ -1001,6 +1001,17 @@ impl Client {
         }
         if iface.name == "wl_surface" {
             if desc.is_destructor {
+                // Switching connections synthesizes a leave for the old
+                // focus. Forget it before the program can reuse this id.
+                self.shared.at.retain(|(key, dev), at| {
+                    if at.surface != msg.id {
+                        return true;
+                    }
+                    if self.shared.owner.get(dev) == Some(key) {
+                        self.shared.owner.remove(dev);
+                    }
+                    false
+                });
                 self.shared.pictured_launches.remove(&msg.id);
                 // An unseen window can close while a launch is pending. Let
                 // the compositor dispose of its queued callbacks and buffer.
@@ -2816,6 +2827,48 @@ mod tests {
         for id in [10u32, 11, 12, 14, 15, 16] {
             assert!(down_evs.iter().any(|e| e.1 == "wl_display" && e.2 == "delete_id" && e.3.uint(0) == id), "reaped side must deliver delete_id for {id}");
         }
+    }
+
+    #[test]
+    fn a_side_connection_never_names_a_retired_subsurface_in_a_focus_event() {
+        let mut rig = Rig::new(2);
+        let (reg, comp, surf, ptr, kbd) = (rig.kinds[&2], rig.kinds[&3], rig.kinds[&10], rig.kinds[&7], rig.kinds[&8]);
+        let sub = ifs::global(b"wl_subcompositor").unwrap();
+        let get = request(sub, "get_subsurface");
+        let role = sub.requests[get as usize].child_interface.unwrap();
+        rig.kinds.insert(18, sub);
+        rig.down.send(Msg::new(2, request(reg, "bind"), vec![Arg::Uint(5), Arg::Str(Some(b"wl_subcompositor".to_vec())), Arg::Uint(1), Arg::NewId(18)]));
+        for child in [19, 21] {
+            rig.kinds.extend([(child, surf), (child + 1, role)]);
+            rig.down.send(Msg::new(3, request(comp, "create_surface"), vec![Arg::NewId(child)]));
+            rig.down.send(Msg::new(18, get, vec![Arg::NewId(child + 1), Arg::Object(child), Arg::Object(10)]));
+        }
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1]);
+        rig.client.split(10, Some(PathBuf::from("/screen-b"))).unwrap();
+        let mut side = rig.connect_side(0, 202);
+        rig.finish_replay(&mut side);
+        let _ = drain_down(&mut rig.down, &rig.kinds);
+        let ids = rig.client.sides[0].xlate.as_ref().unwrap();
+        let [p, k, first, second] = [7, 8, 19, 21].map(|id| ids.up_id(id).unwrap());
+        let enter = |server: &mut FakeServer, pointer, keyboard, surface| {
+            server.send(Msg::new(pointer, event(ptr, "enter"), vec![Arg::Uint(1), Arg::Object(surface), Arg::Fixed(0), Arg::Fixed(0)]));
+            server.send(Msg::new(keyboard, event(kbd, "enter"), vec![Arg::Uint(2), Arg::Object(surface), Arg::Array(vec![])]));
+        };
+        let focus =
+            |rig: &mut Rig| drain_down(&mut rig.down, &rig.kinds).into_iter().filter(|e| matches!(e.0, 7 | 8) && matches!(e.2, "enter" | "leave")).map(|e| (e.0, e.2, e.3.uint(1))).collect::<Vec<_>>();
+        enter(&mut side, p, k, first);
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1, &mut side]);
+        assert_eq!(focus(&mut rig), [(7, "enter", 19), (8, "enter", 19)]);
+        // The first child held focus. The second child's enters were
+        // in flight as the program destroyed both children.
+        for id in [20, 19, 22, 21] {
+            rig.destroy(id);
+        }
+        enter(&mut side, p, k, second);
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1, &mut side]);
+        enter(&mut rig.srv1, 7, 8, 14);
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1, &mut side]);
+        assert_eq!(focus(&mut rig), [(7, "enter", 14), (8, "enter", 14)]);
     }
 
     /// Input in a surface the program destroyed is forgotten with the

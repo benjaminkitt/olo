@@ -114,7 +114,7 @@ and the fork's own files).
 | `apps/palette/src/main.rs` | `refresh`, `let by_model = …` | `let mut by_model` (All's arm calls it from its own closure) | All's order |
 | `apps/palette/src/main.rs` | `query_changed` and `next_scope`, the files worker's `if` | `fork::searches_files(…)` for upstream's `== Scope::Files` | files looked for in All too |
 | `apps/palette/src/main.rs` | test `ctrl_goes_round_olo_files_and_other_apps` | `Scope::All`/`"All"` where upstream's round came back to Olo | the round has four |
-| `crates/xdg/src/settings.rs` | generated: the `keyboard` `Apps` rows | `Setting { panel: "keyboard", tab: "Apps", … }` (App, Record Keys) | the palette finds it; on conflict take upstream's file and run `OLO_WRITE_SETTINGS=1 cargo ui-lint` |
+| `crates/preferences-index/src/lib.rs` | generated: the `keyboard` `Apps` rows | `Setting { panel: "keyboard", tab: "Apps", … }` (App, Record Keys) | the palette finds it; on conflict take upstream's file and run `OLO_WRITE_SETTINGS=1 cargo ui-lint` |
 
 Each `if` is written over three lines, as rustfmt lays it out.
 

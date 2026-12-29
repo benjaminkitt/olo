@@ -1,6 +1,9 @@
 //! Prepare the skill and prompt for the embedded terminal or the
 //! optional picker in Olo Rex Client. Only the person sends the prompt.
 
+pub(crate) mod program_panels;
+mod program_source;
+
 use std::{
     fs::File,
     os::unix::fs::{MetadataExt, OpenOptionsExt},

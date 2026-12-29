@@ -264,6 +264,7 @@ pub struct RenderState {
     image_iter: ffi::GhosttyRenderStateImageIterator,
     utf8_scratch: Vec<u8>,
     pending: Cell<bool>,
+    terminal_revision: Cell<Option<u64>>,
     overscan: (u16, u16),
     budget: Box<crate::limits::Budget>,
 }
@@ -283,6 +284,7 @@ impl RenderState {
             image_iter: ptr::null_mut(),
             utf8_scratch: vec![0; 64],
             pending: Cell::new(false),
+            terminal_revision: Cell::new(None),
             overscan: (0, 0),
             budget,
         };
@@ -313,6 +315,12 @@ impl RenderState {
         Ok(())
     }
 
+    /// The terminal revision copied by the last completed update, for
+    /// comparisons with the same terminal. A pending copy has no revision yet.
+    pub fn terminal_revision(&self) -> Option<u64> {
+        if self.pending.get() { None } else { self.terminal_revision.get() }
+    }
+
     /// Capture dirty terminal state into this render state in one call.
     pub fn update(&mut self, term: &GhosttyTerminal) -> Result<(), VtError> {
         self.begin_update(term)?;
@@ -322,7 +330,7 @@ impl RenderState {
     /// Phase 1 (while holding terminal lock): copy minimal terminal state.
     pub fn begin_update(&mut self, term: &GhosttyTerminal) -> Result<(), VtError> {
         self.finish_pending()?;
-        let _access = term.lock();
+        let revision = term.lock();
         let (cols, rows) = term.size_locked();
         let captured = usize::from(rows) + usize::from(self.overscan.0) + usize::from(self.overscan.1);
         if captured * usize::from(cols) > crate::limits::MAX_CELLS {
@@ -330,6 +338,7 @@ impl RenderState {
         }
         // SAFETY: Both handles are live; the terminal lock covers the copy and the render state is exclusive.
         check(unsafe { ffi::ghostty_render_state_begin_update(self.raw, term.raw()) })?;
+        self.terminal_revision.set(Some(*revision));
         self.pending.set(true);
         Ok(())
     }
@@ -343,7 +352,7 @@ impl RenderState {
         if self.pending.replace(false) {
             // SAFETY: each successful begin is completed before any other access;
             // the deferred work uses only the uniquely owned render snapshot.
-            check(unsafe { ffi::ghostty_render_state_end_update(self.raw) })?;
+            check(unsafe { ffi::ghostty_render_state_end_update(self.raw) }).inspect_err(|_| self.terminal_revision.set(None))?;
         }
         Ok(())
     }
@@ -425,6 +434,26 @@ impl RenderState {
             password_input: c.password_input,
             style: CursorStyle::from_ffi(c.visual_style),
         }
+    }
+
+    /// A program can change the default ink, paper or cursor without
+    /// touching a cell. Check those colors without copying the palette.
+    pub fn same_default_colors(&self, old: &RenderColors) -> Result<bool, VtError> {
+        self.finish_pending()?;
+        let read = |field| -> Result<Option<Rgb>, VtError> {
+            let mut color = ffi::GhosttyColorRgb::default();
+            // SAFETY: The three fields below each write a GhosttyColorRgb.
+            // The cursor can have no explicit color.
+            let result = unsafe { ffi::ghostty_render_state_get(self.raw, field, ptr::from_mut(&mut color).cast::<c_void>()) };
+            if field == ffi::GHOSTTY_RENDER_STATE_DATA_COLOR_CURSOR && result == ffi::GHOSTTY_NO_VALUE {
+                return Ok(None);
+            }
+            check(result)?;
+            Ok(Some(Rgb::from_ffi(color)))
+        };
+        Ok(read(ffi::GHOSTTY_RENDER_STATE_DATA_COLOR_BACKGROUND)? == Some(old.background)
+            && read(ffi::GHOSTTY_RENDER_STATE_DATA_COLOR_FOREGROUND)? == Some(old.foreground)
+            && read(ffi::GHOSTTY_RENDER_STATE_DATA_COLOR_CURSOR)? == old.cursor)
     }
 
     pub fn colors(&self) -> RenderColors {
@@ -1124,8 +1153,7 @@ mod tests {
             while unsafe { ffi::ghostty_render_state_row_cells_next(state.row_cells) } {
                 let mut raw_cell: ffi::GhosttyCell = 0;
                 unsafe {
-                    check(ffi::ghostty_render_state_row_cells_get(state.row_cells, ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, ptr::from_mut(&mut raw_cell).cast::<c_void>()))
-                        .unwrap();
+                    check(ffi::ghostty_render_state_row_cells_get(state.row_cells, ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, ptr::from_mut(&mut raw_cell).cast::<c_void>())).unwrap();
                 }
                 let (cell, _) = state.cell_here(raw_cell, &colors.palette).unwrap();
                 uncached.push(cell);

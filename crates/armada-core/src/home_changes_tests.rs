@@ -1228,6 +1228,34 @@ fn a_cut_lets_go_only_of_what_it_sent() {
     assert_eq!(names(&home.join("Part")), ["pipe", "x"]);
 }
 
+#[test]
+fn a_cut_moves_both_hard_links_unless_their_contents_changed() {
+    for split in [false, true] {
+        let (eng, dir) = test_engine();
+        let home = dir.join("home");
+        std::fs::write(home.join("A"), "old").unwrap();
+        for alias in ["B", "C"] {
+            std::fs::hard_link(home.join("A"), home.join(alias)).unwrap();
+        }
+        let mut take = Take::open(&eng, Principal::Operator);
+        take.listed(&["A", "B", "C"], true);
+        assert_eq!(take.start(&[]).len(), 3);
+        take.ask(&Ask::LetGo { roots: if split { vec![0] } else { vec![0, 1] } });
+        assert!(matches!(take.reply(), Reply::Went { root: 0, .. }));
+        if split {
+            take.ask(&Ask::LetGo { roots: vec![1] });
+        }
+        let reply = take.reply();
+        assert!(matches!(reply, Reply::Went { root: 1, .. }), "{reply:?}");
+        assert_eq!(names(&home.join(TRASH_FILES)), ["A", "B"]);
+        assert_eq!(names(&home.join(".local/share/Trash/info")), ["A.trashinfo", "B.trashinfo"]);
+        edit_in_place(&home.join("C"), "NEW");
+        take.ask(&Ask::LetGo { roots: vec![2] });
+        assert!(matches!(take.reply(), Reply::Stayed { root: 2, .. }));
+        assert_eq!(std::fs::read(home.join("C")).unwrap(), b"NEW");
+    }
+}
+
 /// Empty Trash removes only what is in the Trash: where `files` or `info` in it is a link
 /// to another folder of home, nothing there is removed. (Fault: a Trash whose `files` led
 /// to Documents emptied Documents.)
@@ -3817,6 +3845,30 @@ fn emptying_leaves_a_folder_that_cannot_have_its_mode_yet() {
     assert_eq!((*removed, stopped.as_ref().map(|why| why.words.as_str())), (1, Some("“locked” couldn’t be removed: Input/output error (os error 5).")));
     super::upload::recover(&eng);
     assert_eq!((names(&trash.join("files")), std::fs::metadata(&locked).unwrap().mode() & 0o777, names(&trash).len()), (vec!["locked".to_owned()], 0o500, 2));
+}
+
+#[test]
+fn emptying_waits_for_an_unreadable_record_of_folders_opened_in_the_trash() {
+    let (eng, dir) = test_engine();
+    let home = dir.join("home").canonicalize().unwrap();
+    let trash = home.join(".local/share/Trash");
+    std::fs::create_dir(home.join("locked")).unwrap();
+    std::fs::write(home.join("locked/key"), "key").unwrap();
+    let mut stream = Stream::person(&eng);
+    stream.change(1, &FolderAsk::Trash { id: 1, items: vec![Source::at("locked")] });
+    let locked = opened_in_the_trash(&trash);
+    let modes = trash.join(".emptying/modes");
+    let saved = home.join("saved");
+    std::fs::rename(&modes, &saved).unwrap();
+    std::fs::create_dir(&modes).unwrap();
+    let answer = stream.change(2, &FolderAsk::EmptyTrash { id: 2, only: None });
+    assert!(done(&answer).1.is_some(), "{answer:?}");
+    assert_eq!(std::fs::read(locked.join("key")).unwrap(), b"key");
+    std::fs::remove_dir(&modes).unwrap();
+    std::fs::rename(&saved, &modes).unwrap();
+    super::upload::recover(&eng);
+    assert_eq!(std::fs::metadata(&locked).unwrap().mode() & 0o777, 0o500);
+    assert!(trash.join("info/locked.trashinfo").is_file());
 }
 
 /// A folder that has its own mode again as the daemon starts, though the disk fails to say that it is

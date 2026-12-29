@@ -169,6 +169,7 @@ struct Grid {
     bar: (Spot, bool),
     cells: Vec<Bounds<Pixels>>,
     corner: Bounds<Pixels>,
+    corner_available: bool,
 }
 
 impl Grid {
@@ -176,7 +177,14 @@ impl Grid {
         let free = free_part(screen, free, spot);
         let room = room(free, spot, folded);
         let (rows, cols) = grid_size(room);
-        Grid { bar: (spot, folded), cells: (0..rows * cols).map(|k| grid_slot(k, room)).collect(), corner: trash_cell(free, spot) }
+        Grid { bar: (spot, folded), cells: (0..rows * cols).map(|k| grid_slot(k, room)).collect(), corner: trash_cell(free, spot), corner_available: true }
+    }
+
+    fn excluding(mut self, covered: &[Bounds<Pixels>]) -> Self {
+        let clear = |cell: &Bounds<Pixels>| !covered.iter().any(|r| r.intersects(cell));
+        self.cells.retain(clear);
+        self.corner_available = clear(&self.corner);
+        self
     }
 
     /// Where each icon of `wanted` goes: the free cell nearest to the
@@ -193,9 +201,10 @@ impl Grid {
             x * x + y * y
         };
         let mut open: Vec<bool> = self.cells.iter().map(|c| !taken.iter().any(|t| covers(t, c))).collect();
-        let mut corner_open = !taken.iter().any(|t| covers(t, &self.corner));
+        let mut corner_open = self.corner_available && !taken.iter().any(|t| covers(t, &self.corner));
         // (How far each is from the nearest cell, free or not.)
-        let near: Vec<f32> = wanted.iter().map(|&(at, trash)| self.cells.iter().chain(trash.then_some(&self.corner)).map(|c| far(c, at)).fold(f32::INFINITY, f32::min)).collect();
+        let near: Vec<f32> =
+            wanted.iter().map(|&(at, trash)| self.cells.iter().chain((trash && self.corner_available).then_some(&self.corner)).map(|c| far(c, at)).fold(f32::INFINITY, f32::min)).collect();
         let mut order: Vec<usize> = (0..wanted.len()).collect();
         order.sort_by(|&a, &b| near[a].total_cmp(&near[b]));
         let mut got = vec![None; wanted.len()];
@@ -267,6 +276,16 @@ pub enum DesktopMsg {
     Renamed(Vec<(PathBuf, PathBuf)>),
     /// Icons back where they were (Undo, Redo).
     PutPlaces(Placed),
+    ReserveDrop {
+        job: u64,
+        count: usize,
+        at: Point<Pixels>,
+        snap: bool,
+    },
+    DropFinished {
+        job: u64,
+        created: Vec<PathBuf>,
+    },
     /// Something it shows that isn't its own changed (a backup's marks).
     Refresh,
     /// Launchers read on a worker, by path (None: gone).
@@ -290,12 +309,14 @@ pub struct Desktop {
     focus_after_edit: bool,
     /// Where icons were put by hand (the rest fill the grid around them).
     places: Places,
+    /// Cells for incoming files, by job. A name belongs to a cell only
+    /// once the worker has created the file.
+    pending_drops: HashMap<u64, Vec<Bounds<Pixels>>>,
     /// Current geometry. Until the next layout, old hit rectangles are stale.
     laid_deskbar: Option<(Spot, bool)>,
     screen: Bounds<Pixels>,
-    /// The part of the screen no panel takes, as last laid out (None
-    /// from a server that doesn't say).
-    free: Option<Bounds<Pixels>>,
+    /// Panel edges and the areas where Bottom surfaces take clicks.
+    area: theme::DesktopArea,
     /// A drag of icons started here: where the button went down, and
     /// where they were then (to put them where they are dropped).
     dragging: Option<(Point<Pixels>, Dragged)>,
@@ -629,9 +650,10 @@ impl Desktop {
             editing: None,
             focus_after_edit: false,
             places: Places::load(),
+            pending_drops: HashMap::new(),
             screen: Bounds::default(),
             laid_deskbar: None,
-            free: None,
+            area: theme::DesktopArea::default(),
             dragging: None,
             press: None,
             last_click: None,
@@ -677,6 +699,14 @@ impl Desktop {
         // UI thread so a menu finds it at once.
         let kinds: std::collections::BTreeSet<String> = items.iter().map(|it| olo_xdg::open::kind_of(&it.entry.name, it.entry.is_dir)).collect();
         std::thread::spawn(move || olo_xdg::open::warm(kinds));
+        if self.press.is_some() || self.last_click.is_some() {
+            let current: HashMap<_, _> = items.iter().map(|it| (&it.entry.path, it.entry.ident)).collect();
+            for old in std::mem::take(&mut self.items) {
+                if current.get(&old.entry.path) != Some(&old.entry.ident) {
+                    self.cancel_click(&old.entry.path);
+                }
+            }
+        }
         self.items = items;
         self.trash = trash_item();
         self.items_changed(&selected);
@@ -690,7 +720,7 @@ impl Desktop {
             return Some(listed);
         }
         let read = self.launchers.get(&listed.path);
-        if !read.is_some_and(|r| (r.modified, r.size, r.is_link) == (listed.modified, listed.size, listed.is_link)) {
+        if !read.is_some_and(|r| (r.ident, r.modified, r.size, r.is_link) == (listed.ident, listed.modified, listed.size, listed.is_link)) {
             unread.push(listed.path);
             return None;
         }
@@ -731,7 +761,7 @@ impl Desktop {
             let shown = shown.get(&path);
             match entry {
                 Some(e) => {
-                    differs |= shown.is_none_or(|s| s.launcher != e.launcher);
+                    differs |= shown.is_none_or(|s| s.ident != e.ident || s.launcher != e.launcher);
                     self.launchers.insert(path, e);
                 }
                 // (Gone: the watch says so.)
@@ -780,14 +810,13 @@ impl Desktop {
                     }
                     if entry.is_none() {
                         self.waiting.remove(path);
-                        if self.last_click.as_ref() == Some(path) {
-                            self.last_click = None;
-                        }
-                        if let Some(press) = &mut self.press {
-                            press.icons.remove(path);
-                        }
                     }
                     let at = self.items.iter().position(|it| it.entry.path == *path);
+                    if let Some(i) = at
+                        && entry.as_ref().is_none_or(|e| self.items[i].entry.ident != e.ident)
+                    {
+                        self.cancel_click(path);
+                    }
                     match (at, entry) {
                         (Some(i), Some(e)) => {
                             // (An edited launcher name comes from its
@@ -798,9 +827,6 @@ impl Desktop {
                             self.items.push(Item::file(e.clone()));
                         }
                         (Some(i), None) => {
-                            if self.press.as_ref().and_then(|p| p.item.as_ref()) == Some(path) {
-                                self.press = None;
-                            }
                             self.items.remove(i);
                         }
                         _ => continue,
@@ -817,27 +843,24 @@ impl Desktop {
         changed
     }
 
+    /// The watcher can coalesce removal and replacement into one update.
+    /// A new file at the same path cannot inherit a click or join a drag.
+    fn cancel_click(&mut self, path: &Path) {
+        if self.press.as_ref().and_then(|p| p.item.as_deref()) == Some(path) {
+            self.press = None;
+        } else if let Some(press) = &mut self.press {
+            press.icons.remove(path);
+        }
+        if self.last_click.as_deref() == Some(path) {
+            self.last_click = None;
+        }
+    }
+
     fn items_changed(&mut self, selected: &[PathBuf]) {
         in_order(&mut self.items);
         self.restore_selection(selected);
         if let Some(band) = &mut self.band {
             band.selection.base = self.items.iter().chain([&self.trash]).enumerate().filter_map(|(i, it)| band.paths.contains(&it.entry.path).then_some(i)).collect();
-        }
-        if let Some(path) = self.press.as_ref().and_then(|p| p.item.as_ref())
-            && self.index(path).is_none()
-        {
-            self.press = None;
-        }
-        // A rescan can lose part of a selection without a removal event.
-        // A later arrival at that path must not join the pending drag.
-        if let Some(press) = &mut self.press
-            && press.icons.len() > 1
-        {
-            let present: std::collections::HashSet<_> = self.items.iter().chain([&self.trash]).map(|it| &it.entry.path).collect();
-            press.icons.retain(|path, _| present.contains(path));
-        }
-        if self.last_click.as_ref().is_some_and(|path| self.index(path).is_none()) {
-            self.last_click = None;
         }
         // The next layout will ask again about a stationary drag. Until
         // then, no old hit rectangle belongs to an item in the new list.
@@ -918,18 +941,47 @@ impl Desktop {
 
     fn geometry(&mut self, cx: &Cx<Self>) -> (Spot, bool) {
         let screen = Bounds { origin: point(px(0.), px(0.)), size: cx.viewport_size() };
-        let free = cx.display_bounds().and_then(olo_kit::theme::free_area_in);
+        let area = cx.display_bounds().map(theme::desktop_area_in).unwrap_or_default();
         let bar = deskbar();
-        if screen != self.screen || free != self.free || self.laid_deskbar != Some(bar) {
+        if screen != self.screen || area != self.area || self.laid_deskbar != Some(bar) {
             self.invalidate_layout();
             self.screen = screen;
-            self.free = free;
+            self.area = area;
         }
         bar
     }
 
-    fn cells(&self, (spot, folded): (Spot, bool)) -> Vec<Bounds<Pixels>> {
-        self.places.cells(self.screen, self.free, spot, folded, self.items.iter().chain([&self.trash]).map(|it| (it.entry.path.as_path(), it.label.as_str(), it.entry.is_link)))
+    fn grid(&self, (spot, folded): (Spot, bool)) -> Grid {
+        Grid::new(self.screen, self.area.free, spot, folded).excluding(&self.area.exclusions)
+    }
+
+    fn cells(&self, bar: (Spot, bool)) -> Vec<Bounds<Pixels>> {
+        let entries = self.items.iter().chain([&self.trash]).map(|it| (it.entry.path.as_path(), it.label.as_str(), it.entry.is_link));
+        let mut cells = self.places.cells(self.screen, self.area.free, bar.0, bar.1, entries);
+        if self.area.exclusions.is_empty() {
+            return cells;
+        }
+        // Move only icons under a surface. Keep the other icons in place
+        // and leave the saved layout intact for when the surface moves.
+        let mut fixed = Vec::new();
+        let mut moving = Vec::new();
+        let mut wanted = Vec::new();
+        for (i, cell) in cells.iter().enumerate() {
+            if self.area.exclusions.iter().any(|r| r.intersects(cell)) {
+                moving.push(i);
+                wanted.push((cell.origin, i == self.items.len()));
+            } else {
+                fixed.push(*cell);
+            }
+        }
+        if !moving.is_empty() {
+            for (i, slot) in moving.into_iter().zip(self.grid(bar).nearest_free(&fixed, &wanted)) {
+                if let Some(slot) = slot {
+                    cells[i] = slot;
+                }
+            }
+        }
+        cells
     }
 
     /// A watch, panel or display change can arrive before the next frame.
@@ -937,7 +989,7 @@ impl Desktop {
     fn placement(&self) -> (Grid, Vec<Shown>) {
         let bar = deskbar();
         let shown = self.items.iter().chain([&self.trash]).map(|it| place_key(&it.entry.path)).zip(self.cells(bar)).collect();
-        (Grid::new(self.screen, self.free, bar.0, bar.1), shown)
+        (self.grid(bar), shown)
     }
 
     fn places_changed(&mut self) {
@@ -997,15 +1049,54 @@ impl Desktop {
         }
     }
 
-    /// Incoming items start side by side where they were dropped. With
-    /// Snap to Grid on, they take the nearest free cells.
-    pub fn place_new(&mut self, names: &[String], at: Point<Pixels>) {
-        if names.is_empty() {
-            return;
+    /// Shift a group left or up as a block to keep its last row and
+    /// column on screen. The desktop grid handles any overflow.
+    fn drop_slots(&self, count: usize, at: Point<Pixels>, snap: bool) -> Vec<Bounds<Pixels>> {
+        if count == 0 || self.screen.is_empty() {
+            return Vec::new();
         }
+        let bar = deskbar();
+        let free = free_part(self.screen, self.area.free, bar.0);
+        let room = if count == 1 && !snap { free } else { room(free, bar.0, bar.1) };
+        let (rows, columns) = grid_size(room);
+        let count = count.min(rows * columns);
+        let across = ((count as f32).sqrt().ceil() as usize).max(count.div_ceil(rows)).min(columns);
+        let down = count.div_ceil(across);
+        let (w, h) = ICON_CELL;
+        let left = (at.x - px(w / 2.)).clamp(room.left(), (room.right() - px(w * across as f32)).max(room.left()));
+        let top = (at.y - px(h / 2.)).clamp(room.top(), (room.bottom() - px(h * down as f32)).max(room.top()));
+        let mut taken = self.cells(bar);
+        taken.extend(self.pending_drops.values().flatten().copied());
+        let mut slots = vec![None; count];
+        let mut wanted = Vec::new();
+        for (i, slot) in slots.iter_mut().enumerate() {
+            let origin = point(left + px((i % across) as f32 * w), top + px((i / across) as f32 * h));
+            let cell = Bounds::new(origin, size(px(w), px(h)));
+            if snap || self.area.exclusions.iter().any(|r| r.intersects(&cell)) || taken.iter().any(|r| inner(*r).intersects(&cell)) {
+                wanted.push((origin, false));
+            } else {
+                *slot = Some(cell);
+                taken.push(cell);
+            }
+        }
+        if !wanted.is_empty() {
+            for (slot, dest) in slots.iter_mut().filter(|s| s.is_none()).zip(self.grid(bar).nearest_free(&taken, &wanted)) {
+                *slot = dest;
+            }
+        }
+        slots.into_iter().flatten().collect()
+    }
+
+    fn place_outputs(&mut self, paths: impl IntoIterator<Item = PathBuf>, slots: Vec<Bounds<Pixels>>) {
+        let wanted = paths.into_iter().zip(slots).map(|(path, slot)| (place_key(&path), slot.origin)).collect();
+        self.put(wanted, None, false);
+    }
+
+    /// A link from Deskbar already has its final name.
+    fn place_new(&mut self, names: &[String], at: Point<Pixels>) {
         let desk = desktop_dir();
-        let wanted = names.iter().enumerate().map(|(k, name)| (place_key(&desk.join(name)), point(at.x - px(ICON_CELL.0 / 2.0) + px(k as f32 * ICON_CELL.0), at.y - px(ICON_CELL.1 / 2.0)))).collect();
-        self.put(wanted, None, self.places.snap_to_grid);
+        let slots = self.drop_slots(names.len(), at, self.places.snap_to_grid);
+        self.place_outputs(names.iter().map(|name| desk.join(name)), slots);
     }
 
     /// `from` is now `to`: its place goes with it.
@@ -1466,6 +1557,19 @@ impl View for Desktop {
                 }
             }
             DesktopMsg::PutPlaces(moved) => self.put_places(&moved),
+            DesktopMsg::ReserveDrop { job, count, at, snap } => {
+                self.geometry(cx);
+                let slots = self.drop_slots(count, at, snap);
+                self.pending_drops.insert(job, slots);
+                return;
+            }
+            DesktopMsg::DropFinished { job, created } => {
+                let Some(slots) = self.pending_drops.remove(&job) else { return };
+                if created.is_empty() {
+                    return;
+                }
+                self.place_outputs(created, slots);
+            }
             DesktopMsg::Refresh => {}
             DesktopMsg::Launchers(read) => {
                 if !self.launchers_read(read) {
@@ -1594,16 +1698,19 @@ impl View for Desktop {
             }
             DropTarget::Folder(dest) => dest,
         };
-        // Dropped on the desktop: they go where they were let go (an
-        // application dragged out of Deskbar: its link, once it's made).
-        let link = drop.types.iter().any(|t| t == olo_kit::dnd::LINK_TYPE) && drop.mime == "text/uri-list" && drop.action != DragAction::Ask;
-        if dest == desk && drop.action != DragAction::Ask && !link {
-            let names: Vec<String> = paths.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).collect();
-            self.place_new(&names, drop.position);
-        }
+        let origin = self.id;
+        let at = drop.position;
+        let snap = self.places.snap_to_grid;
         let on_desk = dest == desk;
-        match crate::dropped_into(&drop, paths, dest, Some(self.id), cx) {
-            Ok(links) if link && on_desk => self.place_new(&links, drop.position),
+        let result = if on_desk {
+            olo_folder_view::dropped_into_with_job(&drop, paths, dest, Some(origin), cx, move |kind, sources, dest| {
+                to_hub(ToHub::DesktopDrop { kind, sources, dest, origin, at, snap });
+            })
+        } else {
+            crate::dropped_into(&drop, paths, dest, Some(origin), cx)
+        };
+        match result {
+            Ok(links) if on_desk && !links.is_empty() => self.place_new(&links, at),
             Ok(_) => {}
             Err(e) => self.error(e, cx),
         }
@@ -2065,6 +2172,7 @@ mod tests {
     enum Request {
         Open(PathBuf),
         DropInto(PathBuf),
+        JobFinished,
         Drag(Vec<PathBuf>),
         Trash(Vec<PathBuf>),
     }
@@ -2108,7 +2216,23 @@ mod tests {
         let (tx, heard) = std::sync::mpsc::channel();
         olo_folder_view::set_holder(DragRecorder(tx.clone()));
         let ended = olo_kit::lint::program_that_ends(move |app| {
+            let mut jobs = None;
             olo_kit::message_handler(app, move |message, _| {
+                // A test that registers its window can run real file jobs.
+                if let Some(window) = message.downcast_ref::<olo_kit::WindowHandle<Desktop>>() {
+                    let mut hub = crate::Hub::new(Default::default(), None, crate::Notifier::unconnected());
+                    hub.windows.push(crate::Shown { id: 1, win: crate::Win::Desktop(window.clone()), path: None });
+                    jobs = Some(hub);
+                    return;
+                }
+                if let Some(hub) = &mut jobs {
+                    let finished = matches!(message.downcast_ref::<ToHub>(), Some(ToHub::JobDone(..)));
+                    hub.message(message);
+                    if finished {
+                        let _ = tx.send(Request::JobFinished);
+                    }
+                    return;
+                }
                 let Some(ToHub::Asked(ask)) = message.downcast_ref::<ToHub>() else { return };
                 match ask {
                     FolderAsk::Open { path, .. } => {
@@ -2535,7 +2659,7 @@ mod tests {
                 let mut free = d.screen;
                 free.origin.y += px(30.);
                 free.size.height -= px(30.);
-                d.free = Some(free);
+                d.area.free = Some(free);
                 let moved = d.clean_up();
                 assert_eq!(moved.len(), 2, "{moved:?}");
                 assert_eq!(d.places.icons["Photos"], [192. + EDGE + 10. * ICON_CELL.0, EDGE + 130.]);
@@ -2553,7 +2677,7 @@ mod tests {
                 d.message(change, cx);
                 set_deskbar(Spot::Top, false);
                 d.screen.size.width = px(1440.);
-                d.free = None;
+                d.area.free = None;
                 d.places.snap_to_grid = true;
                 let room = free_part(d.screen, None, Spot::Top);
                 let (rows, _) = grid_size(room);
@@ -2741,6 +2865,175 @@ mod tests {
             (snapped == Some(cell), visible[0].1 == cell)
         });
         assert_eq!(stays, [(true, true), (true, true), (true, true), (false, true)]);
+    }
+
+    #[test]
+    fn a_bottom_surface_only_moves_the_icons_it_covers_until_it_leaves() {
+        desktop_test("a_bottom_surface_only_moves_the_icons_it_covers_until_it_leaves", &["A", "B", "C"], |window, _| {
+            on_desktop(window, |d, _| {
+                let bar = (Spot::TopRight, false);
+                d.places.icons.insert("C".into(), [600., 300.]);
+                let before = d.cells(bar);
+                let corner = Bounds::new(d.screen.bottom_right() - point(px(200.), px(150.)), size(px(200.), px(150.)));
+                d.area.exclusions = vec![corner];
+                let with_clock = d.cells(bar);
+                assert!(!with_clock[3].intersects(&corner));
+                assert_eq!(with_clock[..3], before[..3]);
+
+                d.area.exclusions = vec![before[0], before[2]];
+                let moved = d.cells(bar);
+                for (i, cell) in moved.iter().enumerate() {
+                    assert!(!d.area.exclusions.iter().any(|r| r.intersects(cell)));
+                    assert!(moved[..i].iter().all(|c| !c.intersects(cell)));
+                }
+                assert_eq!(moved[1], before[1]);
+                assert_eq!(moved[3], before[3]);
+                d.area.exclusions.clear();
+                assert_eq!(d.cells(bar), before);
+                assert_eq!(d.places.icons["C"], [600., 300.]);
+            });
+        });
+    }
+
+    #[test]
+    fn dropping_a_group_at_the_right_edge_keeps_each_icon_reachable() {
+        desktop_test("dropping_a_group_at_the_right_edge_keeps_each_icon_reachable", &[], |window, _| {
+            on_desktop(window, |d, cx| {
+                let at = point(d.screen.right() - px(1.), d.screen.center().y);
+                d.place_new(&["A", "B", "C", "D", "E"].map(String::from), at);
+                for name in ["A", "B", "C", "D", "E"] {
+                    d.message(new_folder(name), cx);
+                }
+                let cells = d.cells(deskbar());
+                assert_eq!(cells[0].top(), cells[2].top());
+                assert_eq!(cells[0].left(), cells[3].left());
+                assert_eq!(cells[0].bottom(), cells[3].top());
+                for (i, cell) in cells.iter().enumerate() {
+                    assert_eq!(cell.intersect(&d.screen), *cell);
+                    assert!(cells[..i].iter().all(|other| !cell.intersects(other)), "{cells:?}");
+                }
+            });
+        });
+    }
+
+    #[test]
+    fn a_drop_does_not_claim_an_existing_name_before_the_copy_finishes() {
+        desktop_test("a_drop_does_not_claim_an_existing_name_before_the_copy_finishes", &[], |window, heard| {
+            olo_kit::proxy().send(window.clone());
+            let source = fs::home().join("report.txt");
+            let existing = desktop_dir().join("report.txt");
+            std::fs::write(&source, "copy").unwrap();
+            std::fs::write(&existing, "original").unwrap();
+            let (mime, data) = items::offered(&[source], false).types.into_iter().find(|(mime, _)| mime == "text/uri-list").unwrap();
+            let existing = arrived(fs::entry(&existing).unwrap());
+            on_desktop(window, move |d, cx| {
+                d.message(existing, cx);
+                let before = d.cells(deskbar());
+                d.dropped(
+                    Dropped {
+                        target: DropTarget::Folder(desktop_dir()).name(),
+                        mime,
+                        data: data.to_vec(),
+                        types: vec![],
+                        action: DragAction::Copy,
+                        from_us: false,
+                        position: point(px(400.), px(300.)),
+                    },
+                    cx,
+                );
+                assert_eq!(d.cells(deskbar()), before);
+                assert!(!d.places.icons.contains_key("report.txt"));
+            });
+            assert_eq!(heard.recv_timeout(GUARD).unwrap(), Request::JobFinished);
+            assert_eq!(std::fs::read_to_string(desktop_dir().join("report.txt")).unwrap(), "original");
+            assert_eq!(std::fs::read_to_string(desktop_dir().join("report 2.txt")).unwrap(), "copy");
+            olo_kit::lint::until_drawn(window, "the copy on the desktop", |d, _| d.index(&desktop_dir().join("report 2.txt")).is_some());
+            on_desktop(window, |d, _| {
+                let copy = d.index(&desktop_dir().join("report 2.txt")).unwrap();
+                assert_eq!(d.cells(deskbar())[copy].center(), point(px(400.), px(300.)));
+                assert!(!d.places.icons.contains_key("report.txt"));
+            });
+        });
+    }
+
+    #[test]
+    fn move_here_reserves_space_only_for_files_that_can_move() {
+        desktop_test("move_here_reserves_space_only_for_files_that_can_move", &["Stays"], |window, heard| {
+            olo_kit::proxy().send(window.clone());
+            let source = fs::home().join("Notes.txt");
+            std::fs::write(&source, "move").unwrap();
+            let paths = [desktop_dir().join("Stays"), source];
+            let (mime, data) = items::offered(&paths, true).types.into_iter().find(|(mime, _)| mime == "text/uri-list").unwrap();
+            let at = on_desktop(window, move |d, cx| {
+                // One item fits under the pointer. A two-item group would
+                // have to move left to clear the right edge.
+                let position = point(d.screen.right() - px(80.), px(360.));
+                let drop = Dropped { target: DropTarget::Folder(desktop_dir()).name(), mime, data: data.to_vec(), types: vec![], action: DragAction::Ask, from_us: false, position };
+                let rejected = olo_folder_view::dropped_into_with_job(&drop, vec![fs::home()], desktop_dir(), Some(d.id), cx, |_, _, _| panic!("cannot move Home into itself"));
+                assert!(rejected.is_err());
+                d.dropped(drop, cx);
+                position
+            });
+            assert!(on_desktop(window, |_, cx| menu::choose_shown(cx, "move")));
+            assert_eq!(heard.recv_timeout(GUARD).unwrap(), Request::JobFinished);
+            assert!(desktop_dir().join("Stays").is_dir());
+            assert_eq!(std::fs::read_to_string(desktop_dir().join("Notes.txt")).unwrap(), "move");
+            on_desktop(window, move |d, _| {
+                let moved = d.index(&desktop_dir().join("Notes.txt")).unwrap();
+                assert_eq!(d.cells(deskbar())[moved].center(), at);
+                assert!(!d.places.icons.contains_key("Stays"));
+            });
+        });
+    }
+
+    #[test]
+    fn concurrent_drops_use_separate_slots_and_release_unfinished_ones() {
+        desktop_test("concurrent_drops_use_separate_slots_and_release_unfinished_ones", &[], |window, _| {
+            on_desktop(window, |d, cx| {
+                let at = point(px(400.), px(300.));
+                let reserve = |job, count| DesktopMsg::ReserveDrop { job, count, at, snap: true };
+                let done = |job, names: &[&str]| DesktopMsg::DropFinished { job, created: names.iter().map(|n| desktop_dir().join(n)).collect() };
+                d.message(reserve(1, 1), cx);
+                d.message(reserve(2, 2), cx);
+                d.message(done(2, &["B"]), cx);
+                d.message(new_folder("B"), cx);
+                let b = d.cells(deskbar())[0];
+                d.message(done(1, &[]), cx);
+                d.message(reserve(3, 1), cx);
+                d.message(done(3, &["C"]), cx);
+                d.message(new_folder("C"), cx);
+                let cells = d.cells(deskbar());
+                assert_eq!(cells[0], b);
+                assert!(!b.intersects(&cells[1]));
+                assert!(cells[1].contains(&at));
+                assert_eq!(d.places.icons.len(), 2);
+            });
+        });
+    }
+
+    #[test]
+    fn replacing_a_folder_cancels_the_double_click_even_without_a_removal_event() {
+        desktop_test("replacing_a_folder_cancels_the_double_click_even_without_a_removal_event", &["Photos", "Trips"], |window, heard| {
+            on_desktop(window, |d, cx| {
+                let photos = desktop_dir().join("Photos");
+                let position = d.layouts.borrow()[0].icon.center();
+                click(d, cx, position, 1);
+                std::fs::rename(&photos, fs::home().join("First")).unwrap();
+                d.message(new_folder("Photos"), cx);
+                click(d, cx, position, 2);
+                click(d, cx, position, 1);
+                d.press(&MouseDownEvent { position, click_count: 2, button: MouseButton::Left, ..Default::default() }, cx);
+                std::fs::rename(&photos, fs::home().join("Second")).unwrap();
+                std::fs::create_dir(&photos).unwrap();
+                d.message(DesktopMsg::Changed(Arc::new(vec![watch::Change::Rescan(desktop_dir())])), cx);
+                d.released(&MouseUpEvent { position, button: MouseButton::Left, ..Default::default() }, cx);
+                let trips = d.index(&desktop_dir().join("Trips")).unwrap();
+                let at = d.cells(deskbar())[trips].center();
+                click(d, cx, at, 1);
+                click(d, cx, at, 2);
+            });
+            assert_eq!(heard.recv_timeout(GUARD).unwrap(), Request::Open(desktop_dir().join("Trips")));
+        });
     }
 
     #[test]

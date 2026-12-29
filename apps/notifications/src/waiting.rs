@@ -19,9 +19,9 @@
 //! waiting" in another, and was deleted, not cleared, by ×: Ben,
 //! 2026-11-18: "the red vs blue types … is all very confusing".)
 
-use std::path::PathBuf;
+use std::{collections::HashMap, path::PathBuf};
 
-use olo_protocol::notifications::{Attention, InboxCard, Waits};
+use olo_protocol::notifications::{Attention, BadgeOwner, InboxCard, WaitingTray, Waits};
 use serde::{Deserialize, Serialize};
 
 use crate::store;
@@ -35,6 +35,9 @@ pub struct Waiting {
     pub id: u32,
     /// Its desktop entry, as its launcher badge names it ("olo-slack").
     pub app: String,
+    /// Only this connection can keep the row's id and Later state.
+    #[serde(skip)]
+    pub owner: Option<BadgeOwner>,
     /// Its name for people ("Slack").
     pub name: String,
     /// How many (0: it only wants attention).
@@ -109,10 +112,21 @@ impl Waiting {
 #[derive(Debug, Default)]
 pub struct WaitingApps {
     pub apps: Vec<Waiting>,
+    /// A tray icon can move without changing any of the cards.
+    pub trays: HashMap<String, WaitingTray>,
     /// What was put off before a restart, by app, until its app says
     /// again what waits in it.
     remembered: Vec<Waiting>,
     path: Option<PathBuf>,
+}
+
+/// Keep the owner in waiting.json, out of the public List response.
+/// Older files contain the row alone.
+#[derive(Serialize, Deserialize)]
+struct Saved<T> {
+    #[serde(flatten)]
+    row: T,
+    owner: Option<BadgeOwner>,
 }
 
 impl WaitingApps {
@@ -123,13 +137,15 @@ impl WaitingApps {
 
     /// With what was put off before (`path` None: nothing kept, a test's).
     pub fn load(path: Option<PathBuf>) -> WaitingApps {
-        let remembered = path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice::<Vec<Waiting>>(&b).ok()).unwrap_or_default();
-        WaitingApps { apps: Vec::new(), remembered, path }
+        let saved = path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice::<Vec<Saved<Waiting>>>(&b).ok()).unwrap_or_default();
+        let remembered = saved.into_iter().map(|s| Waiting { owner: s.owner, ..s.row }).collect();
+        WaitingApps { remembered, path, ..Default::default() }
     }
 
     fn save(&self) {
         if let Some(path) = &self.path {
-            olo_kit::store::save(path.clone(), &self.apps);
+            let saved: Vec<_> = self.apps.iter().map(|row| Saved { row, owner: row.owner.clone() }).collect();
+            olo_kit::store::save(path.clone(), &saved);
         }
     }
 
@@ -141,8 +157,12 @@ impl WaitingApps {
     /// Whether anything changed.
     pub fn update(&mut self, badges: &[Attention], now: u64, name: impl Fn(&str) -> String, mut id: impl FnMut() -> u32) -> bool {
         let before = self.apps.clone();
-        self.apps.retain(|w| badges.iter().any(|b| b.app == w.app));
+        self.apps.retain(|w| badges.iter().any(|b| b.app == w.app && b.owner == w.owner));
+        self.trays.clear();
         for badge in badges {
+            if let Some(tray) = &badge.tray {
+                self.trays.insert(badge.app.clone(), tray.clone());
+            }
             match self.apps.iter_mut().find(|w| w.app == badge.app) {
                 Some(w) => {
                     if badge.count > w.count || (badge.urgent && !w.urgent) {
@@ -154,10 +174,10 @@ impl WaitingApps {
                 }
                 None => {
                     // (Put off before a restart: still put off, for as much.)
-                    let before = self.remembered.iter().find(|w| w.app == badge.app);
+                    let before = self.remembered.iter().find(|w| w.app == badge.app && (w.owner.is_none() || w.owner == badge.owner));
                     let later = before.and_then(|w| w.later).map(|(count, urgent)| (count.min(badge.count), urgent && badge.urgent));
                     let waits = Self::waits(before.map_or(&[][..], |w| &w.waits), &badge.waits, false, &mut id);
-                    self.apps.push(Waiting { id: id(), app: badge.app.clone(), name: name(&badge.app), count: badge.count, urgent: badge.urgent, time: now, later, waits });
+                    self.apps.push(Waiting { id: id(), app: badge.app.clone(), owner: badge.owner.clone(), name: name(&badge.app), count: badge.count, urgent: badge.urgent, time: now, later, waits });
                 }
             }
         }
@@ -174,9 +194,12 @@ impl WaitingApps {
     /// same, and its id (`same_ids`: from this run, not before a restart);
     /// a new one is given one.
     fn waits(had: &[Wait], said: &[Waits], same_ids: bool, id: &mut impl FnMut() -> u32) -> Vec<Wait> {
+        // A tray app can send several rows without a command. Match their
+        // words and use each old id once, even for two identical rows.
+        let mut left: Vec<_> = had.iter().collect();
         said.iter()
             .map(|w| {
-                let before = had.iter().find(|h| h.waits.shows == w.shows);
+                let before = left.iter().position(|h| if w.shows.is_empty() { h.waits == *w } else { h.waits.shows == w.shows }).map(|i| left.remove(i));
                 Wait { id: before.filter(|_| same_ids).map_or_else(&mut *id, |h| h.id), waits: w.clone(), seen: before.is_some_and(|h| h.seen && h.waits.what == w.what) }
             })
             .collect()
@@ -327,7 +350,7 @@ mod tests {
     }
 
     fn badge(app: &str, count: u64, urgent: bool) -> Attention {
-        Attention { app: app.into(), count, urgent, waits: Vec::new() }
+        Attention { app: app.into(), count, urgent, ..Default::default() }
     }
 
     /// What waits in apps follows what they say: there while they say so,
@@ -401,7 +424,7 @@ mod waits {
     }
 
     fn terminal(waits: Vec<Waits>) -> Attention {
-        Attention { app: "olo-terminal".into(), count: waits.len() as u64, urgent: false, waits }
+        Attention { app: "olo-terminal".into(), count: waits.len() as u64, waits, ..Default::default() }
     }
 
     /// Where an app says what waits where (Terminal's tabs), each is its

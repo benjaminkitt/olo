@@ -155,6 +155,11 @@ date too. For `2028-02-30`, the preview keeps the typed date in the
 field’s `props.reading` and sets `props.value` to `null`. If the date is
 required, check that the Save button’s `props.disabled` is `true`.
 
+For a `ColorPicker`, fill the RGB channels together with six hex digits
+after `#`. For example, `{"op":"fill","key":"accent","text":"#00cc10"}`
+changes `#33669980` to `#00cc1080`. The picker keeps the opacity. Read
+`props.color` or use `expect` with the resulting lowercase hex value.
+
 The preview shows both view trees at the same size. The `effects` lists
 include proposed record edits and file saves. They omit changes to
 `keep` values. To check a new Fieldbook outing, reopen it in a later

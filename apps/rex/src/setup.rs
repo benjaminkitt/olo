@@ -26,7 +26,7 @@
 
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 use olo_rex_client::{
@@ -41,10 +41,65 @@ pub use olo_rex_panels::setup::{Address, Setup, Stage, address};
 
 struct Live {
     setup: Setup,
-    /// Counts each piece of work begun: one overtaken says nothing more.
+    /// A late reply can arrive after Add Host has reopened for another host.
     turn: u64,
     stop: Arc<AtomicBool>,
     task: Option<tokio::task::AbortHandle>,
+}
+
+struct Work {
+    setup: Setup,
+    turn: u64,
+    stop: Arc<AtomicBool>,
+}
+
+impl Live {
+    fn start(&mut self, stage: Stage) -> Work {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        self.turn = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.stop = Arc::new(AtomicBool::new(false));
+        self.setup.stage = stage;
+        Work { setup: self.setup.clone(), turn: self.turn, stop: self.stop.clone() }
+    }
+
+    fn approve(&mut self) -> Option<Work> {
+        let steps = match &self.setup.stage {
+            Stage::Confirm { steps, .. } => steps.clone(),
+            Stage::RootKey { steps, keys, chosen } => {
+                self.setup.root_key = keys.get(*chosen).map(|k| k.fingerprint.clone());
+                steps.clone()
+            }
+            _ => return None,
+        };
+        Some(self.start(Stage::Root { steps }))
+    }
+
+    fn cancel(self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if !matches!(self.setup.stage, Stage::Working { .. })
+            && let Some(task) = self.task
+        {
+            task.abort();
+        }
+    }
+}
+
+fn replace(slot: &mut Option<Live>, setup: Setup) {
+    if let Some(previous) = slot.replace(Live { setup, turn: 0, stop: Arc::new(AtomicBool::new(false)), task: None }) {
+        previous.cancel();
+    }
+}
+
+fn inspect(slot: &mut Option<Live>, new: Option<Setup>) -> Option<Work> {
+    if let Some(setup) = new {
+        replace(slot, setup);
+    } else if !matches!(slot.as_ref()?.setup.stage, Stage::Failed { .. }) {
+        return None;
+    }
+    Some(slot.as_mut()?.start(Stage::Looking))
 }
 
 static LIVE: Mutex<Option<Live>> = Mutex::new(None);
@@ -69,27 +124,15 @@ fn set(turn: u64, stage: Stage) {
     crate::ui::setup_changed();
 }
 
-/// Begins a piece of work for the host being set up, on the hub's
-/// threads; the stage is `stage` meanwhile.
-fn work<F, Fut>(hub: &Arc<RexHub>, stage: Stage, f: F)
+fn work<F, Fut>(hub: &Arc<RexHub>, begun: Work, f: F)
 where
     F: FnOnce(Arc<RexHub>, Setup, u64, Arc<AtomicBool>) -> Fut,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-    let begun = {
-        let mut live = live();
-        let Some(live) = live.as_mut() else { return };
-        if let Some(task) = live.task.take() {
-            task.abort();
-        }
-        live.turn += 1;
-        live.stop = Arc::new(AtomicBool::new(false));
-        live.setup.stage = stage;
-        (live.setup.clone(), live.turn, live.stop.clone())
-    };
-    let task = hub.spawn(f(hub.clone(), begun.0, begun.1, begun.2));
-    if let Some(live) = live().as_mut().filter(|l| l.turn == begun.1) {
-        live.task = Some(task);
+    {
+        let mut slot = live();
+        let Some(active) = slot.as_mut().filter(|l| l.turn == begun.turn) else { return };
+        active.task = Some(hub.spawn(f(hub.clone(), begun.setup, begun.turn, begun.stop)));
     }
     crate::ui::setup_changed();
 }
@@ -100,19 +143,19 @@ where
 pub fn begin(hub: &Arc<RexHub>, name: String, target: SshTarget, mode: ServerMode) {
     // (Signed in to with the agent Rex is set to use, here and for root.)
     let target = hub.with_agent(target);
-    *live() = Some(Live { setup: Setup { name, target, mode, stage: Stage::Looking, root_key: None, root_by: RootBy::Login }, turn: 0, stop: Arc::new(AtomicBool::new(false)), task: None });
-    look(hub);
+    look(hub, Some(Setup { name, target, mode, stage: Stage::Looking, root_key: None, root_by: RootBy::Login }));
 }
 
 /// Asks the host how it stands: as it should be, it is added; else what
 /// it needs is put to the person, with how root's steps will reach root
 /// (with sudo, where the account may use it without a password: asked
 /// only where a step is root's).
-fn look(hub: &Arc<RexHub>) {
-    work(hub, Stage::Looking, |hub, setup, turn, _| async move {
+fn look(hub: &Arc<RexHub>, new: Option<Setup>) {
+    let Some(begun) = inspect(&mut live(), new) else { return };
+    work(hub, begun, |hub, setup, turn, _| async move {
         let mut runner = hub.over_ssh(setup.target.clone(), None, RootBy::Login);
         match provision::needs(&mut runner, setup.mode).await {
-            Ok((_, steps)) if steps.is_empty() => finish(&hub, &setup, turn),
+            Ok((_, steps)) if steps.is_empty() => finish(&hub, turn),
             Ok((_, steps)) => {
                 let by = if steps.iter().any(|s| s.root) && provision::can_sudo(&mut runner).await { RootBy::Sudo } else { RootBy::Login };
                 if let Some(live) = live().as_mut().filter(|l| l.turn == turn) {
@@ -161,30 +204,31 @@ fn done_so_far(setup: &Setup, at: usize) -> String {
     }
 }
 
-/// The host as it should be: added under its name, and connected.
-fn finish(hub: &Arc<RexHub>, setup: &Setup, turn: u64) {
+// Commit the choice once while the window still owns this turn.
+// Adding the host runs after the setup lock has been released.
+fn complete(slot: &mut Option<Live>, turn: u64) -> Option<Setup> {
+    let active = slot.as_mut().filter(|l| l.turn == turn)?;
+    if !matches!(active.setup.stage, Stage::Looking | Stage::Working { .. }) {
+        return None;
+    }
+    active.setup.stage = Stage::Done;
+    Some(active.setup.clone())
+}
+
+fn finish(hub: &Arc<RexHub>, turn: u64) {
+    let Some(setup) = complete(&mut live(), turn) else { return };
     let id = format!("host-{}", uuid::Uuid::new_v4().simple());
-    hub.add_and_connect_host(id, setup.name.clone(), provision::address(setup.mode, &setup.target), true);
-    set(turn, Stage::Done);
+    hub.add_and_connect_host(id, setup.name, provision::address(setup.mode, &setup.target), true);
+    crate::ui::setup_changed();
 }
 
 /// The person agreed (or chose a key for root, or asks again): root is
 /// signed in first where a step is root's, so that nothing is changed
 /// if it can't be, then the steps are carried out.
 pub fn go(hub: &Arc<RexHub>) {
-    let Some(setup) = current() else { return };
-    let steps = match &setup.stage {
-        Stage::Confirm { steps, .. } | Stage::Root { steps } => steps.clone(),
-        Stage::RootKey { steps, keys, chosen } => {
-            // (The key chosen, by its fingerprint.)
-            if let Some(live) = live().as_mut() {
-                live.setup.root_key = keys.get(*chosen).map(|k| k.fingerprint.clone());
-            }
-            steps.clone()
-        }
-        _ => return,
-    };
-    work(hub, Stage::Root { steps: steps.clone() }, |hub, setup, turn, stop| async move {
+    let Some(begun) = live().as_mut().and_then(Live::approve) else { return };
+    work(hub, begun, |hub, setup, turn, stop| async move {
+        let Stage::Root { steps } = setup.stage.clone() else { return };
         let mut runner = hub.over_ssh(setup.target.clone(), setup.root_key.clone(), setup.root_by);
         // (Root reached before anything is changed: signed in, or sudo
         // run; a sudo that asks for a password fails at once, and says
@@ -236,7 +280,7 @@ pub fn go(hub: &Arc<RexHub>) {
         hub.forget_ssh(&setup.target.as_root(setup.root_key.clone())).await;
         hub.forget_ssh(&setup.target).await;
         match outcome {
-            Outcome::Done => finish(&hub, &setup, turn),
+            Outcome::Done => finish(&hub, turn),
             Outcome::Stopped { before } => set(
                 turn,
                 Stage::Failed {
@@ -286,9 +330,7 @@ pub fn choose_key(i: usize) {
 /// After it didn't go: the host is looked at again, and what it still
 /// needs is put to the person.
 pub fn again(hub: &Arc<RexHub>) {
-    if current().is_some() {
-        look(hub);
-    }
+    look(hub, None);
 }
 
 /// Stops the work after the step it is at (never in one).
@@ -308,13 +350,8 @@ pub fn stop() {
 pub fn back() {
     // (Taken in a statement of its own: the lock isn't held past it.)
     let gone = live().take();
-    if let Some(mut gone) = gone {
-        gone.stop.store(true, Ordering::Relaxed);
-        if !matches!(gone.setup.stage, Stage::Working { .. })
-            && let Some(task) = gone.task.take()
-        {
-            task.abort();
-        }
+    if let Some(gone) = gone {
+        gone.cancel();
     }
     crate::ui::setup_changed();
 }
@@ -407,46 +444,9 @@ pub fn demo(named: &str) -> Option<Setup> {
 /// Puts a made-up host in a stage (the pictures' and the lint's).
 pub fn show_demo(named: &str) -> bool {
     let Some(setup) = demo(named) else { return false };
-    *live() = Some(Live { setup, turn: 0, stop: Arc::new(AtomicBool::new(false)), task: None });
+    replace(&mut live(), setup);
     true
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_ssh_address_names_an_account_that_isnt_root() {
-        assert_eq!(address(""), Address::Empty);
-        assert_eq!(address("   "), Address::Empty);
-        assert_eq!(address("build.tailnet.ts.net"), Address::Other);
-        assert_eq!(address("https://build.example.com:7297"), Address::Other);
-        assert!(matches!(address("ssh://alice@build.example.com"), Address::Ssh(t) if t.user.as_deref() == Some("alice") && t.host == "build.example.com"));
-        assert!(matches!(address(" ssh://alice@10.0.0.5:2222 "), Address::Ssh(t) if t.port == Some(2222)));
-        assert!(matches!(address("ssh://build.example.com"), Address::Unfit(why) if why.contains("Name the account")));
-        assert!(matches!(address("ssh://root@build.example.com"), Address::Unfit(why) if why.contains("your own account")));
-        assert!(matches!(address("ssh://@build.example.com"), Address::Unfit(_)));
-        assert!(matches!(address("ssh://"), Address::Unfit(_)));
-    }
-
-    #[test]
-    fn every_stage_can_be_pictured() {
-        for named in ["looking", "confirm", "confirm-ends", "confirm-fedora", "unsupported", "root", "key", "nokeys", "working", "stopping", "failed", "failed-later", "refused"] {
-            let setup = demo(named).unwrap_or_else(|| panic!("no demo of {named}"));
-            assert_eq!((setup.host(), setup.root().as_str(), setup.root_by), ("build.example.com", "root@build.example.com", RootBy::Login));
-            // (Each with root's work done through sudo, as the account.)
-            let sudo = demo(&format!("{named}-sudo")).unwrap_or_else(|| panic!("no demo of {named}-sudo"));
-            assert_eq!((sudo.account(), sudo.root_by, &sudo.stage), ("alice", RootBy::Sudo, &setup.stage));
-        }
-        assert!(matches!(demo("confirm").unwrap().stage, Stage::Confirm { steps, ends_sessions: false } if steps.len() == 5 && steps.iter().filter(|s| s.root).count() == 4));
-        assert!(matches!(demo("confirm-ends").unwrap().stage, Stage::Confirm { ends_sessions: true, .. }));
-        assert!(
-            matches!(demo("refused").unwrap().stage, Stage::Failed { what, why, said, icon } if what == "build.example.com didn’t accept your keys for alice" && why.contains("~alice/.ssh/authorized_keys") && said.is_empty() && icon == "key")
-        );
-        assert_eq!(
-            (after_couldnt("Install Rex’s package"), after_couldnt("Allow alice to sign in"), after_couldnt("")),
-            ("install Rex’s package".to_owned(), "allow alice to sign in".to_owned(), String::new())
-        );
-        assert!(demo("nothing").is_none());
-    }
-}
+mod tests;

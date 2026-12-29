@@ -605,7 +605,7 @@ async fn handoff(connected: &mut Connected) -> Result<()> {
         match notice.event {
             ControlEvent::BlockOwnerChanged { session_id, block_id, .. } if session_id == t.session_id && block_id == t.block_id => (),
             ControlEvent::ActiveWindowChanged { session_id, .. } | ControlEvent::SessionViewChanged { session_id, .. } if session_id == t.session_id => (),
-            ControlEvent::BlockClosed { session_id, block_id } if session_id == t.session_id && block_id == t.block_id => bail!(CHANGED),
+            ControlEvent::BlockClosed { session_id, block_id, .. } if session_id == t.session_id && block_id == t.block_id => bail!(CHANGED),
             ControlEvent::SessionDestroyed { session_id } if session_id == t.session_id => bail!(CHANGED),
             _ => continue,
         }

@@ -1,0 +1,81 @@
+app FrameInspector {
+    title "Inspect a frame"
+    state query = ""
+    state level = 0
+    state slowOnly = false
+    state selected = ""
+    let events = trace()
+
+    view {
+        let needle = query.trim().lower
+        let rows = events.filter(event =>
+            (level == 0 || (level == 1 && event.severity == "Warning") || (level == 2 && event.severity == "Error")) &&
+            (!slowOnly || event.elapsed >= 16) &&
+            (needle.is_empty || event.summary.lower.contains(needle) || event.detail.lower.contains(needle)))
+        let errors = rows.count(where: event => event.severity == "Error")
+        let elapsed = rows.sum(of: event => event.elapsed)
+        Panel(density: .compact) {
+            Toolbar {
+                Field(query, hint: "Filter events", name: "Filter events", id: "filter", search: true,
+                    change: text => { query = text; selected = "" })
+                Button("Reset all filters", id: "reset", disabled: query.is_empty && level == 0 && !slowOnly,
+                    press: () => { query = ""; level = 0; slowOnly = false; selected = "" })
+            }
+            Toolbar {
+                Choices(["All", "Warnings", "Errors"], level, name: "Severity", id: "severity",
+                    change: i => { level = i; selected = "" })
+                Check(slowOnly, label: "16 ms or more", id: "slow", change: on => { slowOnly = on; selected = "" })
+            }
+            if !window.short && !window.narrow {
+                Dashboard(density: .compact) {
+                    Metric("Events", "{rows.count}", id: "count")
+                    Metric("Errors", "{errors}", id: "errors")
+                    Metric("Total time", "{elapsed} ms", id: "time")
+                }
+            } else {
+                Text("Events {rows.count} · Errors {errors} · {elapsed} ms", id: "summary", digits: true)
+            }
+            if rows.is_empty {
+                EmptyState {
+                    Text("No matching events", style: .heading)
+                    Text("Clear the filters to see every event.")
+                }
+            } else {
+                ItemList(name: "Frame events", id: "events", density: .compact) {
+                    for event in rows {
+                        ListItem(id: "event-{event.key}", name: event.summary, selected: selected == event.key,
+                            state: event.status, press: () => selected = event.key) {
+                            Text(event.summary)
+                            Text(event.severity)
+                            Text("{event.elapsed} ms", digits: true)
+                        }
+                    }
+                }
+                if let i = rows.position(event => event.key == selected) {
+                    Text(rows[i].detail, id: "detail", name: "Event details", lines: 2)
+                } else {
+                    Text("Select an event to inspect it.", style: .caption)
+                }
+            }
+        }
+    }
+}
+
+record TraceEvent {
+    key: Text
+    summary: Text
+    severity: Text
+    status: ItemState
+    elapsed: Int
+    detail: Text
+}
+
+fn trace() -> List<TraceEvent> {
+    [
+        TraceEvent("input", "Read input", "Info", .normal, 2, "The pointer moved 12 pixels."),
+        TraceEvent("cache", "Glyph cache miss", "Warning", .warning, 6, "The cache had no entry for the check mark."),
+        TraceEvent("layout", "Layout repeated", "Warning", .warning, 19, "The sidebar changed width during layout."),
+        TraceEvent("image", "Image missing", "Error", .error, 24, "The map tile was missing from the image cache."),
+        TraceEvent("paint", "Paint frame", "Info", .normal, 9, "The renderer painted the fallback tile.")
+    ]
+}

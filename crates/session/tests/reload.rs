@@ -130,7 +130,32 @@ fn session_in(home: &std::path::Path, check: impl FnOnce(&mut Session) + Send + 
         fs::copy(exe, &session).unwrap();
     }
     let server = home.join("olo-app-server");
-    fs::write(&server, "#!/bin/sh\nnote=\"$XDG_RUNTIME_DIR/olo-handover-$WAYLAND_DISPLAY\"\ntrap 'echo stopping; read -r go; echo {} >\"$note.json\"; echo x >\"$note.secret\"; exit 0' TERM\necho \"$WAYLAND_DISPLAY $$\"\nread -r end\n").unwrap();
+    // A shell can defer its TERM trap while entering a blocking read. Arm
+    // a wakeup pipe before announcing the PID so even an immediate TERM
+    // stays queued. Also watch stdin so a failed test releases the server.
+    fs::write(
+        &server,
+        r#"#!/usr/bin/python3 -IBS
+import os, select, signal, sys
+from pathlib import Path
+
+display = os.environ["WAYLAND_DISPLAY"]
+note = Path(os.environ["XDG_RUNTIME_DIR"]) / ("olo-handover-" + display)
+reader, writer = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+signal.set_wakeup_fd(writer)
+signal.signal(signal.SIGTERM, lambda *_: None)
+print(display, os.getpid(), flush=True)
+ready, _, _ = select.select([reader, 0], [], [])
+if reader not in ready or os.read(reader, 1) != bytes([signal.SIGTERM]):
+    sys.exit(1)
+print("stopping", flush=True)
+if sys.stdin.readline() != "go\n":
+    sys.exit(1)
+note.with_suffix(".json").write_text("{}\n")
+note.with_suffix(".secret").write_text("x\n")
+"#,
+    )
+    .unwrap();
     fs::set_permissions(server, fs::Permissions::from_mode(0o700)).unwrap();
     // The priority lookup starts D-Bus workers even if the bus is down.
     let bus = format!("unix:path={}/bus", home.display());

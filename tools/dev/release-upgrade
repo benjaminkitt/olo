@@ -149,6 +149,57 @@ def wait_for(what, check, timeout=60):
         time.sleep(.05)
 
 
+def installed_otalk(home, prefix, env, socket_path):
+    """Use the upgraded desktop and a separate offline Rex example."""
+    host = prefix / "bin/olo-otalk"
+    share = prefix / "share/olo"
+    profile = home / "fixture"
+    require(host.is_file() and os.access(host, os.X_OK), "The old updater skipped the OTalk host")
+    require((share / "LICENSE-Ply3").stat().st_size > 0, "Missing OTalk license")
+    require(not (share / "otalk").exists(), "The upgrade created an OTalk profile")
+    require(not (prefix / "bin/otalk").exists(), "The upgrade installed a standalone pilot")
+    private = dict(env, OLO_POOL_PORT="0", OLO_POOL_PROXY_PORT="0",
+                   OLO_REX_AGENTS_DIR=str(home / "no-agents"), REX_SERVER_SOCKET=f"unix://{home}/no-server")
+
+    def run(*args, error=None, via_rex=False):
+        # Rex hands its client an absolute path without an OTalk command.
+        command = [host, *args] if via_rex else [host, "--profile", profile, *args]
+        child_env = dict(private, REX_APP=str(host), OLO_REX_PROFILE=str(profile)) if via_rex else private
+        child = subprocess.run(command, cwd=home, env=child_env, stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=60)
+        if error:
+            require(child.returncode == 1 and json.loads(child.stderr)["error"].startswith(error),
+                    f"Unexpected OTalk response to {args}: {child.stderr}")
+        else:
+            require(child.returncode == 0, f"OTalk failed on {args}: {child.stderr}")
+            return child.stdout
+
+    settings = request(socket_path, type="get_settings")["settings"]
+    require(settings.get("otalk_enabled") is False, "The upgrade enabled OTalk")
+    require(run("help").startswith("olo-otalk ") and "`olo-otalk guide api`" in run("guide"),
+            "OTalk suggested a different executable")
+    off = "Enable OTalk in Preferences"
+    run("demo", "rex", error=off)
+    run("open", "rex", "--quick-terminal", error=off)
+    run(home, error=off, via_rex=True)
+    require(not profile.exists(), "A blocked launch created an OTalk profile")
+
+    demo = json.loads(run("demo", "rex", "--no-open"))
+    require([app["id"] for app in demo["installed"]] == ["rex"], "Expected only the Rex example")
+    require(json.loads(run("access", "rex"))["requests"] == [], "Rex requested access")
+    require(json.loads(run("probe", "rex"))["controls"] > 1, "Rex has no workspace")
+    try:
+        # With the switch on, the request can reach the private profile.
+        # No workspace or Rex server is running in this fixture.
+        request(socket_path, type="set_settings", settings=dict(settings, otalk_enabled=True))
+        run("rex", "inventory", error="Open Rex in this OTalk profile first.")
+    finally:
+        request(socket_path, type="set_settings", settings=settings)
+    run("rex", "inventory", error=off)
+    require(not (share / "otalk").exists(), "The private demo wrote to the default profile")
+    print("Verified the installed OTalk host, desktop switch and embedded Rex example.", flush=True)
+
+
 def desktop(home, prefix, archive, version, tag):
     runtime = home / "r"
     # Linux reserves the last byte of the Unix socket address for NUL.
@@ -249,6 +300,7 @@ def desktop(home, prefix, archive, version, tag):
         print(f"Session {session.pid} and editor {editor.pid} kept running, new server {after}. "
               "Verified settings and saved the unsaved edit.", flush=True)
 
+        installed_otalk(home, prefix, env, path)
         # Exercise the older updater's copy, without a development engine
         # path or network access. The title changes only after script runs.
         article = home / "Article.html"

@@ -1,0 +1,395 @@
+"""Review terminal settings in a private desktop with two live tabs."""
+
+import json
+import os
+from pathlib import Path
+
+
+def exercise(session, title, target, intent, *, check, wait_for, save_report, view, harness, received, invoke):
+    desktop = session.desktop()
+    home = Path(desktop["HOME"])
+    root = Path("/work/desk")
+    prefs = session.profile / "rex/terminal/preferences.json"
+    case = session.args.client_case
+    check(case in (["migration"], ["migration-agent"], ["migration-copy"]) and os.getuid() != 0
+          and Path.cwd() == Path("/work") and session.scratch == root
+          and home.resolve(strict=True) == home == root / "desks" / session.name / "home"
+          and desktop["OLO_TEST_DESKTOP"] == session.name and session.private_socket().is_socket()
+          and prefs.resolve(strict=True) == root / "profile/rex/terminal/preferences.json"
+          and os.getenv("REX_SERVER_SOCKET") == "unix:///work/rex.sock" and Path("/work/rex.sock").is_socket(),
+          "Migration needs the disposable client and its private server.")
+    dialog, picker = "Import Terminal Settings", "Choose Settings"
+    key = "client.setting.terminal.typography.size"
+    owner = session.front(title)
+    grants = session.ipc("get_settings")["settings"]["rex"]
+    tabs = [w["window_id"] for w in view(target)["windows"]]
+    if case != ["migration"]:
+        assisted(session, title, target, intent, owner, grants, check, wait_for, save_report, view, harness, received, invoke,
+                 copy_only=case == ["migration-copy"])
+        return
+    source = home / "Studio appearance.conf"
+    text = "font-size = 17\ncommand = /usr/bin/false\n"
+    with source.open("x") as f:
+        f.write(text)
+
+    def choices():
+        return json.loads(prefs.read_bytes())["choices"]["values"]
+
+    def select():
+        session.click("Choose File…", dialog)
+        window, _ = session.find("Open", picker, role="Button")
+        check(window["pid"] == owner["pid"], "Another app opened the file panel.")
+        session.click(lambda n: (n.get("name") or "").split("  ", 1)[0] == source.name, picker, "Row")
+        session.click("Open", picker)
+        session.gone(picker)
+        session.find("Use this setting", dialog, role="CheckBox", enabled=True)
+
+    def size(points):
+        result = intent("RunRexActionIntent", action=dict(id=key, args=dict(value=points)))
+        check(result.get("results") == [points] and choices()[key] == points, "Font change did not reach disk.")
+
+    original = choices()
+    size(14)
+    before = choices()
+    check(before == {**original, key: 14}, "Font size changed an unrelated preference.")
+    intent("RunRexActionIntent", action="client.agents.setup")
+    session.click("Next", title)
+    session.click("Import Settings…", title)
+    session.find("Import", dialog, role="Button", enabled=False)
+    session.snapshot("migration-empty", dialog)
+    session.click("Choose File…", dialog)
+    session.click("Cancel", picker)
+    session.gone(picker)
+    session.find("Import", dialog, role="Button", enabled=False)
+    select()
+    session.find("Import", dialog, role="Button", enabled=False)
+    session.find("Replace my choices", dialog, role="CheckBox", enabled=True)
+    check(choices() == before, "Review changed an existing preference.")
+    session.snapshot("migration-conflict", dialog)
+    session.click("Replace my choices", dialog, "CheckBox")
+    session.find("Import", dialog, role="Button", enabled=True)
+    session.click("Cancel", dialog)
+    session.gone(dialog)
+    check(choices() == before, "Cancel applied the selected setting.")
+    session.click("Import Settings…", title)
+    select()
+    session.click("Use this setting", dialog, "CheckBox")
+    session.click("Import", dialog)
+    session.find("Undo Import", dialog, role="Button", enabled=True)
+    check(choices() == {**before, key: 17}, "Import should apply only the approved font size.")
+    session.snapshot("migration-applied", dialog)
+    session.click("Undo Import", dialog)
+    session.find("Choose File…", dialog, role="Button", enabled=True)
+    wait_for("restored font size", lambda: choices() == before)
+    session.click("Cancel", dialog)
+    session.gone(dialog)
+    session.click("Close", title)
+    size(original[key])
+    check(choices() == original and source.read_text() == text and session.ipc("get_settings")["settings"]["rex"] == grants
+          and tabs == [w["window_id"] for w in view(target)["windows"]], "Migration changed the source, tabs or grants.")
+    save_report("migration", dict(terminal="Ghostty", cancelled=True, declined_conflicts=True,
+                                  before=14, approved=17, restored=True, commands_ignored=True))
+    print("Checked migration review, conflicts, Cancel, import and Undo.", flush=True)
+
+
+def assisted(session, title, target, intent, owner, grants, check, wait_for, save_report, view, harness, received, invoke, *, copy_only):
+    label = "Migrate Shortcuts"
+    fixtures = {"claude": "Claude", "codex": "Codex", "pi": "Pi"}
+    choice = session.args.migration_agent
+    check(choice is None or (not copy_only and choice in fixtures), "Unexpected migration fixture.")
+    name = "OpenCode" if copy_only else fixtures[choice or "claude"]
+    folder = session.profile / "rex/terminal/migration-review"
+    logs = Path("/work/logs")
+    check(not os.path.lexists(folder) and not list(logs.iterdir()), "Expected an unused review folder and no agent.")
+
+    def layout():
+        current = view(target)
+        check(current["session_id"] == target and current.get("label") == "Studio", "Migration changed the source session.")
+        [tab] = [t for t in current["windows"] if t["window_id"] == current["active_window_id"]]
+        blocks = {b["block_id"] for layer in tab["layers"] for b in layer["blocks"]}
+        return [t["window_id"] for t in current["windows"]], tab["window_id"], blocks, tab["focused_block_id"]
+
+    def choose(witness, value, *, exact=None):
+        def visible():
+            for tree in session.menu(tree=True):
+                rows = [n for n in tree["nodes"] if n["role"] == "MenuItem" and n["enabled"]]
+                labels = [n["name"] for n in rows]
+                if {witness, value} <= set(labels) and session.menu(window_picture=tree["surface"]).get("ready"):
+                    return labels, next((i for i, n in enumerate(rows) if n.get("selected")), -1)
+
+        labels, selected = wait_for("the menu offering " + value, visible)
+        if exact is not None:
+            check(labels == exact, f"Unexpected review choices in More: {labels!r}")
+        wanted = labels.index(value)
+        for _ in labels:
+            if wanted == selected:
+                break
+            session.kit("key", 108 if selected < wanted else 103)
+            _, selected = wait_for("a new highlight", lambda: (v := visible()) and v[0] == labels and v[1] != selected and v)
+        check(selected == wanted and visible() == (labels, selected), "The selection changed.")
+        session.kit("key", 57)
+        wait_for("the menu to close", lambda: visible() is None, 6)
+
+    def pick(field, value):
+        _, before = session.find(field, label, role="ComboBox", enabled=True)
+        if before["value"] == value:
+            return
+        session.click(field, label, "ComboBox")
+        choose(before["value"], value)
+        selected = session.find(field, label, role="ComboBox")[1]
+        try:
+            wait_for(value, lambda: session.locate(field, label, role="ComboBox", value=value), 5)
+        except TimeoutError:
+            session.snapshot("migration-choice", label)
+            raise AssertionError(f"{field} stayed on {selected.get('value')} after choosing {value}.")
+
+    before = layout()
+    intent("RunRexActionIntent", action="client.agents.setup")
+    session.click("Next", title)
+    session.click("Ask an Agent…", title)
+    window = session.front(label)
+    check(window["pid"] == owner["pid"], "The migration chooser belongs to another client.")
+    session.snapshot("migration-review", label)
+    session.find("Open Split", label, role="Button", enabled=True)
+    session.click("Close", label)
+    session.gone(label)
+    check(before == layout() and not os.path.lexists(folder) and not list(logs.iterdir()),
+          "Reviewing or dismissing the prompt created a pane or a folder.")
+
+    session.click("Ask an Agent…", title)
+    draft = "Compare my Ghostty shortcuts. Wait for my approval."
+    session.fill("Prompt", label, draft)
+    pick("From", "tmux")
+    _, field = session.find("Prompt", label, role="TextInput")
+    check("tmux" in field["value"] and "rex skill show" in field["value"], "Changing source kept the wrong draft.")
+    pick("From", "Ghostty")
+    session.find("Prompt", label, role="TextInput", value=draft)
+    pick("Agent", name)
+    session.click("Copy Prompt", label)
+    session.find(lambda n: "Copied. Paste" in (n.get("name") or ""), label)
+    session.find("Open Split", label, role="Button", enabled=True)
+    check(before == layout() and not list(logs.iterdir()) and not os.path.lexists(folder), "Copy started a program.")
+    program = Path("/work/bin") / name.lower()
+    check(program.resolve(strict=True) == program and program.read_bytes().startswith(
+          f"#!/work/libexec/{name.lower()} -I\n".encode()) and (Path("/work/libexec") / name.lower()).is_file()
+          and session.front(label)["pid"] == owner["pid"] and session.private_socket().is_socket(),
+          "The private agent or review changed.")
+    session.click("Open Split", label)
+    after = wait_for("a new pane on the right", lambda: (v := layout()) and v[2] - before[2] and v, 12)
+    [block] = after[2] - before[2]
+    check(before[:2] == after[:2] and before[2] < after[2] and after[3] == block, "The split replaced the source.")
+    pid = harness(target, block, name.lower())
+    review = "Review Prompt"
+    session.find("Prompt", review, role="TextInput", value=draft)
+    check(folder.resolve(strict=True) == folder and not folder.stat().st_mode & 0o077
+          and Path(f"/proc/{pid}/cwd").samefile(folder) and received(pid) == b"", "Opening the split leaked input.")
+    session.snapshot("migration-split", review)
+    if copy_only:
+        check(not session.locate("Place in Pane", review, role="Button"), "OpenCode offered an unchecked paste.")
+        session.click("Copy Prompt", review)
+        session.find(lambda n: "Copied. Paste" in (n.get("name") or ""), review)
+        session.click("Close", review)
+        expected = b""
+    else:
+        session.find("Place in Pane", review, role="Button", enabled=True)
+        check(layout() == after and received(pid) == b"", "The target or its input changed before placement.")
+        session.click("Place in Pane", review)
+        expected = b"\x1b[200~" + draft.encode() + b"\x1b[201~"
+        wait_for("one pending prompt", lambda: received(pid) == expected, 8)
+    session.gone(review)
+    try:
+        session.find("Return to Setup", title, role="Button", enabled=True)
+        manual = session.locate(lambda n: "This server can’t confirm a settings change." in (n.get("name") or ""), title)
+        last = ("Shortcuts…", True) if manual else ("Reload Settings", None)
+        check(not manual or not session.locate("Reload Settings", title, role="Button"),
+              "An unavailable server offered Reload Settings.")
+        for button, enabled in (("Return to Setup", True), ("Dismiss", True), last):
+            current, _ = session.find(button, title, role="Button", enabled=enabled)
+            check(current["pid"] == owner["pid"] and current["surface"] == owner["surface"],
+                  "The migration review moved to another workspace.")
+    finally:
+        session.snapshot("migration-right", title)
+    check(received(pid) == expected and session.ipc("get_settings")["settings"]["rex"] == grants and layout() == after,
+          "Rex submitted the prompt, changed the original workspace or changed permissions.")
+    save_report("migration-assisted", dict(program=name, copied=True, pane=block, source_preserved=True,
+                                          manual_paste=copy_only, bytes_placed=len(expected), submitted=False, review_visible=True))
+    print(f"Checked {name} in a private split, distinct drafts, Copy and pending input.", flush=True)
+    if copy_only:
+        session.click("Dismiss", title)
+        wait_for("the review strip to close", lambda: not session.locate("Return to Setup", title))
+        check(layout() == after and not received(pid), "Dismissing the review changed a pane.")
+        return
+
+    # Mirror an approved shortcut edit in this server's disposable home.
+    # Never use a path supplied by a server to choose a file to write.
+    config = Path("/work/config/rex/init.lua")
+    original = invoke("keymap")["config"]
+    check(config.resolve() == config and not os.path.lexists(config)
+          and original["path"] == str(config) and not original["exists"] and original["instance_id"]
+          and session.private_socket().is_socket(), "The test needs an unused private Rex configuration.")
+    config.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    def reload(previous, notice, *, folded=False):
+        button = "More" if folded else "Reload Settings"
+        window, _ = session.find(button, title, role="Button", enabled=True)
+        check(window["pid"] == owner["pid"] and window["surface"] == owner["surface"] and layout() == after
+              and invoke("keymap")["config"] == previous and received(pid) == expected,
+              "A draft change triggered a reload or submitted the pending text.")
+        session.click(button, title)
+        if folded:
+            choose("Return to Setup", "Reload Settings", exact=["Return to Setup", "Reload Settings"])
+
+        def reported():
+            current, nodes = session.inspect()
+            if not current or current["surface"] != owner["surface"] or current["pid"] != owner["pid"]:
+                return False
+            for node in nodes:
+                if node.get("offscreen") or node["role"] not in ("Label", "Document"):
+                    continue
+                label = node.get("value" if node["role"] == "Document" else "name") or ""
+                if node["role"] == "Label" and notice in label:
+                    return True
+                if any(text in label for text in ("The migration workspace changed.", "Wait for Rex to finish the current step.",
+                                                  "Couldn’t confirm. Check the agent pane.", "Same settings. Check the agent’s file.")):
+                    session.snapshot("migration-reload-refused", title)
+                    raise AssertionError(f"Reload refused: {label}")
+
+        try:
+            wait_for(f"the review message {notice!r}", reported, 12)
+        except TimeoutError:
+            session.snapshot("migration-reload-stalled", title)
+            live = invoke("keymap")
+            save_report("migration-reload-stalled-keymap", dict(previous=previous["generation"], current=live["config"]["generation"],
+                        same_panes=layout() == after, same_input=received(pid) == expected))
+            raise
+
+        def published():
+            try:
+                live = invoke("keymap")
+            except RuntimeError as error:
+                if "shortcuts changed" in str(error):
+                    return None
+                raise
+            now = live["config"]
+            check(now["path"] == str(config) and now["instance_id"] == original["instance_id"],
+                  "The source of the keymap changed.")
+            if now["exists"] and now["generation"] > previous["generation"] and now["hash"] != previous["hash"]:
+                return live
+
+        return wait_for("the changed keymap on the same server", published, 6)
+
+    warning = 'rex.bind("ctrl+f8", "unknown.olo.fixture")\n'
+    with config.open("x+") as stream:
+        stream.write(warning)
+        stream.flush()
+        broken = reload(original, "Rex found shortcut problems")
+        [problem] = broken["diagnostics"]
+        check(problem.get("action") == "unknown.olo.fixture" and problem.get("severity") == "warning"
+              and problem.get("source") == "init.lua:1" and problem.get("key") == "ctrl+f8",
+              "The review reported the wrong binding.")
+        session.snapshot("migration-problems", title)
+        frame, size = owner["frame"], owner["content"]
+        compact = dict(x=51, y=49, width=346 + frame["width"] - size["width"],
+                       height=220 + frame["height"] - size["height"])
+
+        def available(width, height):
+            window, nodes = session.inspect()
+            if (not window or window["surface"] != owner["surface"] or window["pid"] != owner["pid"] or not window["focused"]
+                    or abs(window["content"]["width"] - width) > 1 or abs(window["content"]["height"] - height) > 1):
+                return False
+            visible = [n for n in nodes if not n.get("offscreen") and min(n["width"], n["height"]) > 0]
+            actions = ["Return to Setup", "Shortcuts…", "Dismiss", "Reload Settings"]
+            expected_buttons = ["Shortcuts…", "Dismiss", "More"] if width == 346 else actions
+            controls = sorted((n for n in visible if n["role"] == "Button" and n.get("enabled") and
+                               n.get("name") in [*actions, "More"]), key=lambda n: n["x"])
+            terminals = [n for n in visible if n["role"] == "Terminal"]
+            return ([n["name"] for n in controls] == expected_buttons and len(terminals) == 2
+                    and all(abs(n["y"] - controls[0]["y"]) <= 1 for n in controls)
+                    and all(n["height"] >= 16 for n in terminals)
+                    and all(0 <= n["x"] < n["x"] + n["width"] <= width + 1
+                            and 0 <= n["y"] < n["y"] + n["height"] <= height + 1 for n in controls + terminals))
+
+        session.ipc("place", id=owner["id"], frame=compact)
+        try:
+            wait_for("Shortcuts, Dismiss and More above both terminals", lambda: available(346, 220), 8)
+        finally:
+            try:
+                session.snapshot("migration-problems-compact", title)
+            finally:
+                session.ipc("place", id=owner["id"], frame=frame)
+        wait_for("the original review size", lambda: available(size["width"], size["height"]), 8)
+        check(layout() == after and received(pid) == expected, "Resizing the review changed a pane or sent input.")
+
+        editor = "Olo Rex Client Commands and Shortcuts"
+        earlier = {w["id"] for w in session.screen()}
+        original_window, _ = session.find("Shortcuts…", title, role="Button", enabled=True)
+        check(original_window["surface"] == owner["surface"] and original_window["pid"] == owner["pid"]
+              and layout() == after and received(pid) == expected, "The migration target changed before review.")
+        session.click("Shortcuts…", title)
+        window, _ = session.find("Filter commands", editor, role="TextInput", focused=True)
+        check(window["pid"] == owner["pid"] and window["id"] not in earlier and window["surface"] != owner["surface"],
+              "Expected a new shortcut editor for the same workspace.")
+        session.click("More", editor)
+        choose("Copy Configuration Path", "Next Problem")
+        detail, _ = session.find(lambda n: (n.get("name") or "").startswith(
+            "1 / 1 · warning · init.lua:1 · ctrl+f8 · unknown.olo.fixture · "), editor, role="Label")
+        session.snapshot("migration-diagnostic", editor)
+        check(all(detail[k] == window[k] for k in ("id", "pid", "surface")) and detail["focused"],
+              "The warning appeared in a different editor.")
+        session.ipc("close", id=window["id"])
+        session.gone(editor)
+        back, _ = session.find("Reload Settings", title, role="Button", enabled=True)
+        checked = invoke("keymap")
+        check(back["surface"] == owner["surface"] and back["pid"] == owner["pid"]
+              and layout() == after and received(pid) == expected and checked["config"] == broken["config"]
+              and checked["diagnostics"] == broken["diagnostics"] and session.ipc("get_settings")["settings"]["rex"] == grants,
+              "Review changed the split, input, keymap or host permissions.")
+        save_report("migration-warning", dict(action=problem["action"], source=problem["source"], key=problem["key"],
+                                             generation=checked["config"]["generation"], same_panes=True, submitted=False))
+        stream.seek(0)
+        check(config.resolve(strict=True) == config and os.path.samestat(os.fstat(stream.fileno()), config.stat())
+              and stream.read() == warning and session.private_socket().is_socket(),
+              "The disposable shortcut file changed during review.")
+        stream.seek(0)
+        stream.write('rex.unbind("shift+cmd+p")\nrex.bind("ctrl+f8", "client.palette.toggle")\n')
+        stream.truncate()
+    # Use the compact menu to apply the same reviewed correction. A real
+    # reload must publish the new keymap and leave the split untouched.
+    session.ipc("place", id=owner["id"], frame=compact)
+    try:
+        wait_for("the warning and both terminals before reload", lambda: available(346, 220), 8)
+        current = reload(broken["config"], "Settings loaded. No shortcut warnings.", folded=True)
+        session.find("Return to Setup", title, role="Button", enabled=True)
+        check(not session.locate("Shortcuts…", title, role="Button") and layout() == after and received(pid) == expected,
+              "The compact reload kept the warning, changed the split or submitted the draft.")
+        session.snapshot("migration-reloaded-compact", title)
+    finally:
+        session.ipc("place", id=owner["id"], frame=frame)
+    session.find(lambda n: "Rex loaded the changed settings" in (n.get("name") or ""), title)
+    now = current["config"]
+    check(not current["diagnostics"] and any(b.get("action") == "client.palette.toggle" and b.get("keys") == ["ctrl+f8"]
+          for b in current["bindings"]), "The corrected palette shortcut was not published.")
+    check(not session.locate("Shortcuts…", title, role="Button"),
+          "The warning action stayed visible after the corrected file loaded.")
+    session.snapshot("migration-reloaded", title)
+    session.click("Return to Setup", title)
+    session.find("Ask an Agent…", title, role="Button", enabled=True)
+    check(layout() == (*after[:3], before[3]) and received(pid) == expected,
+          "Return to Setup selected another pane or submitted the pending text.")
+    save_report("migration-return", dict(loaded=True, returned=True, generation=now["generation"], submitted=False,
+                                         compact_panes=2, overflow=["Return to Setup", "Reload Settings"]))
+    session.click("Next", title)
+    session.find("Pair a Device…", title, role="Button", enabled=True)
+    session.click("Next", title)
+    session.find("Done", title, role="Button", enabled=True)
+    try:
+        _, sample = session.find("Command Palette keys", title, role="Label")
+        check(sample.get("value") in ("⌃ F8", "Ctrl+F8"), f"Finish showed {sample.get('value')!r} after remapping the palette.")
+    finally:
+        session.snapshot("migration-finish", title)
+    check(layout() == (*after[:3], before[3]) and received(pid) == expected
+          and session.ipc("get_settings")["settings"]["rex"] == grants, "Review changed a pane, input or host access.")
+    save_report("migration-correction", dict(program=name, warning=broken["config"]["generation"],
+                                             corrected=now["generation"], palette=sample["value"],
+                                             label="Studio", submitted=False))
+    print("Checked a deliberate settings reload and a return to the original pane.", flush=True)

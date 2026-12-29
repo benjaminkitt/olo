@@ -98,6 +98,15 @@ pub(crate) fn path_in<'a>(text: &'a str, given: Option<&str>) -> &'a str {
     if given == Some(text) { text } else { text.trim() }
 }
 
+/// Older daemons trim both ends of a path. A slash keeps the last
+/// folder's trailing spaces inside the path until the host resolves it.
+pub(crate) fn host_folder(mut path: String) -> String {
+    if path.ends_with(char::is_whitespace) {
+        path.push('/');
+    }
+    path
+}
+
 impl RemoteFolderDialog {
     /// Opens the panel on `start` (the account's home when empty or not there).
     pub fn open(conn: Arc<ArmadaConn>, host_label: crate::HostName, start: String, on_chosen: OnFolderChosen) {
@@ -175,7 +184,7 @@ impl RemoteFolderDialog {
         let (turn, conn, show_hidden) = (self.turn, self.conn.clone(), self.show_hidden);
         let messenger = cx.messenger();
         olo_kit::app_kit::pool::run(move || {
-            let res = match conn.call(Request::FsList { path, show_hidden, with_files: false }) {
+            let res = match conn.call(Request::FsList { path: path.map(host_folder), show_hidden, with_files: false }) {
                 Ok(ResponseData::DirListing(listing)) => Ok(listing),
                 Ok(_) => Err(olo_kit::words::tr("The host answered something else than a folder’s listing.").into()),
                 Err(e) => Err(listing_error(e)),
@@ -405,7 +414,7 @@ impl View for RemoteFolderDialog {
         .type_select(|this: &Self, row| this.row_entry(row).map(|e| e.name.clone()).unwrap_or_default().into())
         .empty_text(if self.loading {
             "Reading the folder…"
-        } else if self.listing.is_some() {
+        } else if self.listing.as_ref().is_some_and(|l| !l.truncated) {
             "No folders in here."
         } else {
             ""
@@ -419,6 +428,7 @@ impl View for RemoteFolderDialog {
 
         let said = match &self.listing {
             _ if self.loading => olo_kit::words::tr("Reading the folder…").to_owned(),
+            Some(l) if l.truncated && l.entries.len() < DirListing::MAX => olo_kit::tr!("Some folder names can’t be shown.").to_owned(),
             Some(l) if l.truncated => olo_kit::tr!("The first {} folders of more. Type a path to go further in.", l.entries.len()),
             Some(l) => olo_kit::words::count(l.entries.len() as u64, "1 folder", "{n} folders"),
             None => String::new(),
@@ -430,6 +440,12 @@ impl View for RemoteFolderDialog {
                 if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() && v.naming.is_some() {
                     cx.send(RemoteFolderMsg::NameDone(Named::Escape));
                     cx.stop_propagation();
+                }
+            }))
+            .on_window_key_down(cx.listener(|v: &mut Self, e: &olo_kit::KeyDownEvent, cx| {
+                if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() && !e.is_held && v.naming.is_none() {
+                    cx.stop_propagation();
+                    cx.send(RemoteFolderMsg::Cancel);
                 }
             }))
             .w_full()
@@ -504,13 +520,14 @@ mod tests {
     use olo_armada_proto::{AuthLevel, DirEntryInfo, UserIdentity};
 
     /// The picker on the host whose daemon answers at `sock`, its first folder listed.
-    fn picker(sock: std::path::PathBuf) -> olo_kit::WindowHandle<RemoteFolderDialog> {
+    fn picker(sock: std::path::PathBuf) -> (olo_kit::WindowHandle<RemoteFolderDialog>, std::sync::mpsc::Receiver<String>) {
         let user = UserIdentity { handle: "zoe".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
         let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
         let opts = WindowOptions::new("Choose a Folder", 520.0, 440.0).dialog().child().fits_content();
-        let window = open_window(opts, move |cx| RemoteFolderDialog::new(conn, crate::HostName::Named("build-box".into()), String::new(), Arc::new(|_| {}), cx));
+        let (chosen, answer) = std::sync::mpsc::channel();
+        let window = open_window(opts, move |cx| RemoteFolderDialog::new(conn, crate::HostName::Named("build-box".into()), String::new(), Arc::new(move |path| drop(chosen.send(path))), cx));
         olo_kit::lint::until_drawn(&window, "the folders", |v, _| v.listing.is_some() && !v.loading && v.makes_folders == Some(true));
-        window
+        (window, answer)
     }
 
     /// The folder made is the one Choose takes: gone into where the list leaves it out (its
@@ -523,12 +540,14 @@ mod tests {
         let dir = crate::test_dir::TestDir::new("folder-picker-made");
         let home = dir.join("home");
         std::fs::create_dir_all(home.join("src")).unwrap();
+        std::fs::create_dir(home.join(".private")).unwrap();
         let (go, wait) = std::sync::mpsc::channel::<()>();
         let (at, wait) = (home.clone(), std::sync::Mutex::new(wait));
         let _asked = serve(&dir.join("d.sock"), move |request| match request {
             Request::DaemonStatus => Ok(ResponseData::DaemonStatus(olo_armada_proto::DaemonStatus { fs_make_folder: true, ..status(true) })),
             Request::FsList { path, .. } => {
-                let path = path.clone().map_or(at.clone(), Into::into);
+                // Older hosts trim the request before resolving it.
+                let path = path.as_deref().map_or(at.clone(), |path| std::path::PathBuf::from(path.trim())).canonicalize().unwrap();
                 let mut names: Vec<String> = std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| !n.starts_with('.')).collect();
                 names.sort();
                 let text = |p: &std::path::Path| p.to_str().unwrap().to_owned();
@@ -548,7 +567,7 @@ mod tests {
             }
             _ => Ok(ResponseData::Ok),
         });
-        let window = picker(dir.join("d.sock"));
+        let (window, _answer) = picker(dir.join("d.sock"));
         let make = |name: &'static str| {
             ask(&window, move |v, cx| {
                 v.message(RemoteFolderMsg::NewFolder, cx);
@@ -583,9 +602,11 @@ mod tests {
             v.message(RemoteFolderMsg::Selected, cx);
         });
 
-        make(".private");
+        make(".private ");
         go.send(()).unwrap();
-        chosen("the hidden folder to be the one shown", &home.join(".private"));
+        let from = home.to_str().unwrap().to_owned();
+        olo_kit::lint::until_drawn(&window, "the hidden folder", move |v, _| !v.loading && v.listing.as_ref().is_some_and(|listing| listing.path != from));
+        assert_eq!(ask(&window, |v, _| v.target()).as_deref(), home.join(".private ").to_str());
         assert!(ask(&window, |v, _| v.chosen().is_none()), "a row is selected in it");
         window.close();
     }
@@ -612,14 +633,14 @@ mod tests {
             Request::FsMakeFolder { name, .. } => Ok(ResponseData::FolderMade { path: format!("/home/zoe/{name}") }),
             _ => Ok(ResponseData::Ok),
         });
-        let window = picker(sock);
+        let (window, answer) = picker(sock);
         let key = |key: &'static str| ask(&window, move |_, cx| cx.headless_key(key)).recv_timeout(WAIT).expect("the display thread takes the key");
         let edited = |text: &'static str, refused: bool| {
             olo_kit::lint::until_drawn(&window, "the name to type", move |v, cx| v.error.is_some() == refused && v.naming.as_ref().is_some_and(|f| f.is_focused(cx) && f.read(cx).text() == text))
         };
         let named = || {
             ask(&window, |v, cx| v.message(RemoteFolderMsg::NewFolder, cx));
-            edited("New Folder", false);
+            edited(olo_kit::words::tr("New Folder"), false);
             key("t->t");
         };
         named();
@@ -637,8 +658,12 @@ mod tests {
             v.message(RemoteFolderMsg::Selected, cx);
         });
         olo_kit::lint::until_drawn(&window, "why, with the row chosen kept", |v, _| v.naming.is_none() && v.error.as_deref() == Some(TAKEN) && v.target().as_deref() == Some("/home/zoe/src"));
+        named();
+        key("escape");
+        olo_kit::lint::until_drawn(&window, "the suggested name to be kept", |v, _| v.naming.is_none() && v.error.is_none() && !v.loading);
         let made: Vec<String> = asked.try_iter().filter_map(|r| if let Request::FsMakeFolder { name, .. } = r { Some(name) } else { None }).collect();
-        assert_eq!(made, ["t", "u", "t"]);
-        window.close();
+        assert_eq!(made, ["t", "u", "t", olo_kit::words::tr("New Folder")]);
+        window.update(|_, cx| drop(cx.headless_key("escape")));
+        assert_eq!(answer.recv_timeout(std::time::Duration::from_secs(5)), Err(std::sync::mpsc::RecvTimeoutError::Disconnected), "Escape cancels the picker");
     }
 }

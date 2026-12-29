@@ -2207,6 +2207,10 @@ pub struct UsableArea {
     /// column below or above a corner Deskbar. Older servers omit it.
     #[serde(default)]
     pub free: Option<Frame>,
+    /// Where Bottom surfaces take clicks above the desktop, in desktop
+    /// coordinates. Full-display surfaces leave the icon layout alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub desktop_exclusions: Vec<Frame>,
 }
 
 /// Whether auto-tiling is on for a display (its connector).
@@ -2318,9 +2322,15 @@ pub struct OutputInfo {
     pub current_mode: Option<Mode>,
     pub scale: f64,
     pub position: (i32, i32),
-    /// Clockwise rotation in degrees: 0, 90, 180 or 270.
+    /// Rotation chosen in Preferences, in clockwise degrees.
     #[serde(default)]
     pub rotation: u16,
+    /// Rotation on screen now, including a turn from the accelerometer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_rotation: Option<u16>,
+    /// The rectangle app_server gives this display in the desktop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logical_bounds: Option<Frame>,
     /// The main display: the desktop lives here.
     #[serde(default)]
     pub main: bool,
@@ -2438,6 +2448,23 @@ pub fn workspace_name(display: Option<i32>, index: u32) -> String {
 }
 
 impl OutputInfo {
+    /// Size of a captured picture, in pixels, with the display turned.
+    pub fn pixel_size(&self) -> (u32, u32) {
+        let Some(mode) = &self.current_mode else { return (0, 0) };
+        let (w, h) = (mode.width.max(0) as u32, mode.height.max(0) as u32);
+        if self.effective_rotation.unwrap_or(self.rotation) % 180 == 90 { (h, w) } else { (w, h) }
+    }
+
+    /// Where windows fit, in logical pixels. Older servers sent only
+    /// the mode, scale, position and configured rotation.
+    pub fn desktop_frame(&self) -> Frame {
+        self.logical_bounds.unwrap_or_else(|| {
+            let (w, h) = self.pixel_size();
+            let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
+            Frame { x: self.position.0, y: self.position.1, width: (f64::from(w) / scale).ceil() as i32, height: (f64::from(h) / scale).ceil() as i32 }
+        })
+    }
+
     /// Part of the desktop, with windows of its own. Mirrors and displays
     /// switched off have none.
     pub fn in_desktop(&self) -> bool {
@@ -2609,6 +2636,7 @@ pub struct Settings {
     /// is taken for the one once ([`Settings::migrate`]); five chosen
     /// after that stays.
     pub unread_dot_fade_read: bool,
+    #[serde(default = "Appearance::omitted")]
     pub appearance: Appearance,
     /// The language Olo's own words are in ("de", "pt-BR": one of
     /// `olo_kit_base::words::LANGUAGES`; empty: English). Every running
@@ -3515,7 +3543,7 @@ pub struct RexHost {
 /// What the sessions of a host may do on this computer: each is asked
 /// by a program on that host (through Olo's bridge there), and done
 /// here only if granted. Nothing is granted to a host until the person
-/// grants it; this computer's own sessions have all of it.
+/// grants it. This computer's sessions have a separate set of defaults.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct RexGrants {
@@ -3531,6 +3559,9 @@ pub struct RexGrants {
     pub passwords: bool,
     /// Read and set this computer's clipboard.
     pub clipboard: bool,
+    /// Allow a program on this host to operate the Rex client UI.
+    /// Even local sessions need an explicit grant.
+    pub ui_remote_control: bool,
     /// Sign in from that host with the SSH keys in Passwords (its agent,
     /// forwarded to the host's terminals), each host with the person's
     /// leave as Passwords asks it. Not this computer's own sessions':
@@ -3545,16 +3576,16 @@ pub struct RexGrants {
 }
 
 impl RexGrants {
-    /// Everything: what this computer's own sessions have.
+    /// The initial permissions for sessions on this computer.
     pub const fn all() -> Self {
         // (Not `ssh_keys`: it is a host's alone, and counted here it made
         // this computer's own permissions differ from their defaults.)
-        RexGrants { open_links: true, forward_ports: true, agent_screens: true, passwords: true, clipboard: true, ssh_keys: false, send_files: true, run_commands: true }
+        RexGrants { open_links: true, forward_ports: true, agent_screens: true, passwords: true, clipboard: true, ui_remote_control: false, ssh_keys: false, send_files: true, run_commands: true }
     }
 
     /// Whether anything is granted.
     pub fn any(&self) -> bool {
-        self.open_links || self.forward_ports || self.agent_screens || self.passwords || self.clipboard || self.ssh_keys || self.send_files || self.run_commands
+        self.open_links || self.forward_ports || self.agent_screens || self.passwords || self.clipboard || self.ui_remote_control || self.ssh_keys || self.send_files || self.run_commands
     }
 }
 
@@ -4008,7 +4039,18 @@ impl ScreenSaverSettings {
 
 impl Default for ScreenSaverSettings {
     fn default() -> Self {
-        ScreenSaverSettings { enabled: true, module: "Night Shift".into(), run_minutes: 5, lock: false, lock_minutes: 5, lock_delay_seconds: Some(0), fade_now: None, never_fade: None, show_time: false, options: Default::default() }
+        ScreenSaverSettings {
+            enabled: true,
+            module: "Night Shift".into(),
+            run_minutes: 5,
+            lock: false,
+            lock_minutes: 5,
+            lock_delay_seconds: Some(0),
+            fade_now: None,
+            never_fade: None,
+            show_time: false,
+            options: Default::default(),
+        }
     }
 }
 
@@ -4493,6 +4535,9 @@ pub struct Appearance {
     /// never written.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub colors: String,
+    /// Skip automatic movement. An older client leaves this out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reduce_motion: Option<bool>,
     /// A new window glows for a moment, to draw the eye to it.
     pub glow_new_windows: bool,
     /// For how long (seconds).
@@ -4512,6 +4557,15 @@ fn omitted_pointer() -> Option<String> {
 }
 
 impl Appearance {
+    fn omitted() -> Self {
+        Self { reduce_motion: None, ..Self::default() }
+    }
+
+    /// Whether the desktop should place windows and controls without animation.
+    pub fn reduce_motion(&self) -> bool {
+        self.reduce_motion == Some(true)
+    }
+
     /// The cursor theme chosen ([`Self::pointer`]): empty for Olo's own.
     pub fn pointer(&self) -> &str {
         self.pointer.as_deref().unwrap_or_default()
@@ -4633,6 +4687,7 @@ impl Default for Appearance {
             look: olo_theme::looks::DEFAULT.into(),
             custom: BTreeMap::new(),
             colors: String::new(),
+            reduce_motion: Some(false),
             glow_new_windows: false,
             glow_seconds: 5,
             pointer: Some(String::new()),
@@ -6296,6 +6351,8 @@ mod tests {
             scale: 1.0,
             position: (x, 0),
             rotation: 0,
+            effective_rotation: None,
+            logical_bounds: None,
             main: false,
             mirror_of: mirror.map(Into::into),
             off: false,

@@ -1,15 +1,12 @@
-//! Keep `olo-armada` compatible with glibc 2.39+ when built on Fedora 44 (glibc 2.43).
+//! Keep the standalone `olo-armada` AppImage compatible with glibc 2.39+.
 //!
-//! glibc 2.43 added new symbol versions for six `f32` `libm` functions
-//! (`acosf`, `acoshf`, `asinf`, `atan2f`, `coshf`, `sinhf`). Without explicit
-//! version bindings, a binary linked against glibc 2.43 records `GLIBC_2.43`
-//! in `.gnu.version_r` and fails to start on distributions with older glibc
-//! such as Ubuntu 24.04 (2.39), Debian 13 (2.41), and Ubuntu 25.10 (2.42).
+//! glibc 2.43 added new symbol versions for six `f32` math functions.
+//! glibc 2.44 did the same for `f64` `cosh` and `sinh`. Linking the defaults
+//! would keep Armada from starting on older systems such as Ubuntu 24.04.
 //!
-//! `apps/armada/build.rs` passes `-Wl,--wrap=NAME` for these six symbols on
-//! `x86_64` GNU Linux only. Each hidden `__wrap_NAME` trampoline below
-//! tail-jumps to the `NAME@GLIBC_2.2.5` symbol that glibc keeps for older
-//! binaries.
+//! `apps/armada/build.rs` passes `-Wl,--wrap=NAME` on x86_64 GNU Linux only.
+//! Each hidden `__wrap_NAME` trampoline below tail-jumps to the
+//! `NAME@GLIBC_2.2.5` symbol that glibc keeps for older binaries.
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 core::arch::global_asm!(
@@ -84,6 +81,30 @@ __wrap_sinhf:
     jmp __olo_old_sinhf@PLT
     .cfi_endproc
 .size __wrap_sinhf, .-__wrap_sinhf
+.popsection
+
+.symver __olo_old_cosh, cosh@GLIBC_2.2.5
+.pushsection .text.__wrap_cosh,"ax",@progbits
+.globl __wrap_cosh
+.hidden __wrap_cosh
+.type __wrap_cosh, @function
+__wrap_cosh:
+    .cfi_startproc
+    jmp __olo_old_cosh@PLT
+    .cfi_endproc
+.size __wrap_cosh, .-__wrap_cosh
+.popsection
+
+.symver __olo_old_sinh, sinh@GLIBC_2.2.5
+.pushsection .text.__wrap_sinh,"ax",@progbits
+.globl __wrap_sinh
+.hidden __wrap_sinh
+.type __wrap_sinh, @function
+__wrap_sinh:
+    .cfi_startproc
+    jmp __olo_old_sinh@PLT
+    .cfi_endproc
+.size __wrap_sinh, .-__wrap_sinh
 .popsection
 "#,
     options(att_syntax)
@@ -186,6 +207,14 @@ mod tests {
             black_box(-2.0_f32).sinh(),
             (((-2.0_f64).exp() - 2.0_f64.exp()) * 0.5) as f32,
         );
+    }
+
+    #[test]
+    fn wrapped_libm_f64_functions_return_expected_values() {
+        let x = black_box(-1.0_f64);
+        let e = std::f64::consts::E;
+        assert!((x.cosh() - (e + e.recip()) / 2.0).abs() <= 4.0 * f64::EPSILON);
+        assert!((x.sinh() - (e.recip() - e) / 2.0).abs() <= 4.0 * f64::EPSILON);
     }
 
     fn floor_check_script() -> PathBuf {

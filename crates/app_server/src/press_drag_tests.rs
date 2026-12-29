@@ -138,6 +138,28 @@ fn a_drag_from_inside_keeps_the_window_top_on_the_display() {
     });
 }
 
+#[test]
+fn resizing_from_inside_keeps_the_top_in_reach_and_the_bottom_fixed() {
+    isolated("input_handler::press_drag_tests::resizing_from_inside_keeps_the_top_in_reach_and_the_bottom_fixed", || {
+        let mut rig = Rig::start();
+        let (mut app, window) = framed_at(&mut rig, Frame { x: 100, y: 60, width: 300, height: 200 });
+        let before = frame(&rig, &window);
+        rig.state.settings.keyboard.drag_windows = Some(DragKey::Super);
+        input(&mut rig, Input::Key { key: COMMAND, pressed: true });
+        to(&mut rig, 250.0, 110.0);
+        button(&mut rig, BTN_RIGHT, true);
+        assert!(resizing_by_pointer(&rig));
+        for (y, top) in [(0.0, 0), (50.0, 0), (80.0, 30)] {
+            to(&mut rig, 250.0, y);
+            drawn(&mut rig, &mut app, &window);
+            let now = frame(&rig, &window);
+            assert_eq!((now.loc.y, now.loc.y + now.size.h), (top, before.loc.y + before.size.h));
+        }
+        button(&mut rig, BTN_RIGHT, false);
+        input(&mut rig, Input::Key { key: COMMAND, pressed: false });
+    });
+}
+
 /// The pointer at `at` is as far across and down `frame` as `share` says,
 /// to the point.
 fn keeps_share(frame: Rectangle<i32, Logical>, at: (f64, f64), share: (f64, f64), what: &str) {
@@ -748,6 +770,33 @@ fn glide_to_end(rig: &mut Rig, app: &mut Window, window: &WindowElement) {
         glide_step(rig, app);
     }
     panic!("still gliding after 40 of its longest steps");
+}
+
+#[test]
+fn reduce_motion_finishes_a_zoom_and_restores_the_window_in_one_frame() {
+    isolated("input_handler::press_drag_tests::reduce_motion_finishes_a_zoom_and_restores_the_window_in_one_frame", || {
+        let mut rig = Rig::start();
+        let (mut app, window) = framed_at(&mut rig, Frame { x: 40, y: 40, width: 300, height: 200 });
+        let own = frame(&rig, &window).size;
+        rig.state.toggle_zoom(&window);
+        glide_step(&mut rig, &mut app);
+        assert!(app.resizing(&mut rig));
+
+        rig.state.settings.appearance.reduce_motion = Some(true);
+        rig.state.glide_tick();
+        assert!(!rig.state.gliding(&window));
+        app.sync(&mut rig);
+        assert!(rig.state.is_zoomed(&window));
+        assert!(!app.resizing(&mut rig));
+
+        rig.state.toggle_zoom(&window);
+        rig.state.glide_tick();
+        assert!(!rig.state.gliding(&window));
+        app.sync(&mut rig);
+        app.sync(&mut rig);
+        assert_eq!(frame(&rig, &window).size, own);
+        assert!(!app.resizing(&mut rig));
+    });
 }
 
 #[test]
@@ -1764,8 +1813,6 @@ fn a_spent_touch_moves_and_resizes_nothing() {
 #[test]
 fn a_held_press_takes_every_button_before_the_switcher() {
     isolated("input_handler::press_drag_tests::a_held_press_takes_every_button_before_the_switcher", || {
-        const COMMAND: u32 = 125;
-        const TAB: u32 = 15;
         let mut rig = Rig::start();
         let (_app, window) = framed_at(&mut rig, Frame { x: 100, y: 60, width: 300, height: 200 });
         let _other = Window::framed(&mut rig, 1);
@@ -1778,16 +1825,7 @@ fn a_held_press_takes_every_button_before_the_switcher() {
         input(&mut rig, Input::Key { key: ALT, pressed: false });
         input(&mut rig, Input::Key { key: ESC, pressed: true });
         input(&mut rig, Input::Key { key: ESC, pressed: false });
-        input(&mut rig, Input::Key { key: COMMAND, pressed: true });
-        input(&mut rig, Input::Key { key: TAB, pressed: true });
-        input(&mut rig, Input::Key { key: TAB, pressed: false });
-        assert!(rig.state.twitch.is_some(), "the switcher is open");
-        let cell = (0..2 * WIDTH)
-            .step_by(8)
-            .flat_map(|x| (0..HEIGHT).step_by(8).map(move |y| (f64::from(x), f64::from(y))))
-            .find(|&(x, y)| rig.state.twitch_cell_at((x, y).into()).is_some())
-            .expect("a cell of the switcher");
-        to(&mut rig, cell.0, cell.1);
+        twitcher_with_the_pointer_on_a_cell(&mut rig);
 
         // The right button pressed over the cell chooses nothing, and the
         // press is held till both buttons are let go.
@@ -2271,21 +2309,16 @@ fn a_release_comes_once_after_input_is_lost() {
     });
 }
 
-/// ⌘-Tab: Twitcher shows, with the pointer on one of its cells (the
-/// first found on the first display, a little inside it).
+/// Open Twitcher with ⌘-Tab and move to its first cell on the first display.
 fn twitcher_with_the_pointer_on_a_cell(rig: &mut Rig) {
     input(rig, Input::Key { key: COMMAND, pressed: true });
     input(rig, Input::Key { key: TAB, pressed: true });
     input(rig, Input::Key { key: TAB, pressed: false });
-    assert!(rig.state.twitch.is_some(), "Twitcher didn't show");
-    let geo = rig.state.space.output_geometry(&rig.state.space.outputs().next().unwrap().clone()).unwrap();
-    let inside = |x: i32, y: i32| rig.state.twitch_cell_at((f64::from(x), f64::from(y)).into()).is_some();
-    let at = (0..geo.size.h)
-        .step_by(4)
-        .flat_map(|y| (0..geo.size.w).step_by(4).map(move |x| (geo.loc.x + x, geo.loc.y + y)))
-        .find(|&(x, y)| inside(x, y) && inside(x + 8, y + 8))
-        .expect("no Twitcher cell shown");
-    to(rig, f64::from(at.0 + 8), f64::from(at.1 + 8));
+    let shown = rig.state.twitcher_entries().expect("Twitcher didn't show");
+    let geo = rig.state.space.output_geometry(&rig.panels[0]).unwrap();
+    let (cell, (x, y)) = crate::twitcher::cell_centres(&shown, (geo.size.w, geo.size.h)).next().expect("no Twitcher cell shown");
+    to(rig, f64::from(geo.loc.x) + x, f64::from(geo.loc.y) + y);
+    assert_eq!(rig.state.twitch_cell_at(rig.state.pointer.current_location()), Some(cell), "the pointer missed the first Twitcher cell");
 }
 
 #[test]

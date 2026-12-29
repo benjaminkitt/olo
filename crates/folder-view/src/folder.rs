@@ -352,6 +352,7 @@ pub enum FolderMsg {
     Step(isize),
     /// What a Paste found on the clipboard, for the folder asked in.
     Pasted(PathBuf, Option<(String, Vec<u8>)>),
+    PasteDone(Result<(), String>),
     FilesPasted {
         win: u64,
         from: PathBuf,
@@ -1654,9 +1655,10 @@ impl FolderWin {
             .item("Go to File or Folder…", "go-to")
             .shift_key("g")
             .separator();
-        for (label, dir) in olo_kit_base::places::standard() {
-            let cmd = if dir == fs::home() { "go-home".to_owned() } else { format!("go-place:{}", dir.display()) };
-            go = go.item(label, cmd);
+        let home = fs::home();
+        for (label, dir) in crate::standard_places().iter() {
+            let cmd = if dir == &home { "go-home".to_owned() } else { format!("go-place:{}", dir.display()) };
+            go = go.item(label.clone(), cmd);
         }
         go = go.item(fs::volume_label(), "go-root").item("Trash", "go-trash").separator().submenu(favorites);
         let recent: Vec<&PathBuf> = places.recent.iter().filter(|r| **r != here).collect();
@@ -3489,21 +3491,24 @@ impl FolderWin {
             // that folder: `paste_place`.)
             "paste" | "paste-into" => {
                 let dest = if cmd == "paste-into" { paste_place(&entries, &dir).0 } else { dir.clone() };
-                if self.takes_file_copies() {
-                    let (win, from, connection) = (self.id, dir, crate::holder().connection_of(&dest));
-                    let to = cx.messenger();
-                    olo_kit::clipboard::paste_as(olo_kit_base::clipboard::FILES.map(str::to_owned).to_vec(), move |found| {
-                        if let Some((mime, data)) = found
-                            && let Some((paths, cut)) = olo_kit_base::clipboard::copied_files(&mime, &data)
-                        {
-                            to.send(FolderMsg::FilesPasted { win, from, dest, connection, paths, cut });
-                        }
-                    });
-                    return;
-                }
+                let (win, files_only) = (self.id, self.takes_file_copies());
+                let connection = if files_only { crate::holder().connection_of(&dest) } else { None };
                 let to = cx.messenger();
-                olo_kit::clipboard::paste_as(crate::PASTEABLE.iter().map(|s| s.to_string()).collect(), move |found| {
-                    to.send(FolderMsg::Pasted(dest, found));
+                read_paste(files_only, move |found| {
+                    let Some((mime, transfer)) = found else { return };
+                    let data = match transfer {
+                        Ok(data) => data,
+                        Err(olo_kit::clipboard::ReadError::TooLarge) => {
+                            to.send(FolderMsg::PasteDone(Err(olo_kit::words::tr("The clipboard item is too large to paste.").to_owned())));
+                            return;
+                        }
+                        Err(olo_kit::clipboard::ReadError::Unavailable) => return,
+                    };
+                    if !files_only {
+                        to.send(FolderMsg::Pasted(dest, Some((mime, data))));
+                    } else if let Some((paths, cut)) = olo_kit_base::clipboard::copied_files(&mime, &data) {
+                        to.send(FolderMsg::FilesPasted { win, from: dir, dest, connection, paths, cut });
+                    }
                 });
                 return;
             }
@@ -3598,53 +3603,65 @@ impl FolderWin {
     /// What a Paste found on the clipboard: files (copied, or cut to move
     /// them), a picture (a file of it), or text (a clipping, as a drop of
     /// text makes).
-    fn pasted(&mut self, dir: &Path, mime: &str, data: Vec<u8>, cx: &mut Cx<Self>) {
+    fn pasted(win: u64, dir: &Path, mime: &str, data: Vec<u8>) -> Result<(), String> {
         // A host's items, promised by the app that reaches it: it makes them here.
         if mime == olo_kit_base::promise::MIME {
-            return crate::claim_promise(&data, dir);
+            crate::claim_promise(&data, dir);
+            return Ok(());
         }
-        // Check MIME BEFORE calling `copied_files` so large binary/image pastes
-        // are never read as a list on Tracker's UI thread.
-        if matches!(mime, "x-special/gnome-copied-files" | "text/uri-list") {
+        if olo_kit_base::clipboard::FILES.contains(&mime) {
             // A list that names no file here pastes nothing, not its text.
             let Some((paths, cut)) = olo_kit_base::clipboard::copied_files(mime, &data) else {
-                return;
+                return Ok(());
             };
             // Nothing goes into itself.
-            if let Some(p) = paths.iter().find(|p| (fs::is_remote(p) || p.is_dir()) && fs::starts_with_dir(dir, p)) {
+            if let Some(p) = paths.iter().find(|p| fs::starts_with_dir(dir, p) && (fs::is_remote(p) || p.is_dir())) {
                 let name = fs::leaf_name(p);
-                return self.error(olo_kit::tr!("“{}” can't go inside itself.", name), cx);
+                return Err(olo_kit::tr!("“{}” can't go inside itself.", name));
             }
             if cut {
                 // Moved: the clipboard has them where they are now, copied.
-                let moved: Vec<PathBuf> = paths.iter().map(|p| fs::join_name(dir, &fs::leaf_name(p))).collect();
-                crate::copy_clip(olo_kit_base::clipboard::files(&moved, false));
+                let moved: Option<Vec<PathBuf>> = paths
+                    .iter()
+                    .map(|p| {
+                        if fs::is_remote(p) {
+                            Some(fs::join_name(dir, &fs::leaf_name(p)))
+                        } else if fs::is_remote(dir) {
+                            Some(fs::join_name(dir, p.file_name()?.to_str()?))
+                        } else {
+                            Some(dir.join(p.file_name()?))
+                        }
+                    })
+                    .collect();
+                if let Some(moved) = moved {
+                    crate::copy_clip(olo_kit_base::clipboard::files(&moved, false));
+                }
             }
             let kind = if cut { JobKind::Move } else { JobKind::Copy };
-            return ask(FolderAsk::Job { kind, sources: paths, dest: Some(dir.to_owned()), origin: Some(self.id) });
+            ask(FolderAsk::Job { kind, sources: paths, dest: Some(dir.to_owned()), origin: Some(win) });
+            return Ok(());
         }
         if fs::is_remote(dir) {
-            let Some(save) = crate::prepare_remote_paste(mime, data) else { return };
-            return ask(FolderAsk::RemoteSave { dir: dir.to_owned(), save, origin: Some(self.id) });
+            if let Some(save) = crate::prepare_remote_paste(mime, data) {
+                ask(FolderAsk::RemoteSave { dir: dir.to_owned(), save, origin: Some(win) });
+            }
+            return Ok(());
         }
         let saved = if let Some(kind) = mime.strip_prefix("image/") {
             fs::pasted_picture(dir, kind, &data)
         } else if mime.starts_with("text/") || mime == "UTF8_STRING" {
             let text = String::from_utf8_lossy(&data);
             if text.trim().is_empty() {
-                return;
+                return Ok(());
             }
             fs::clipping(dir, &text)
         } else {
-            return;
+            return Ok(());
         };
-        match saved {
-            Ok(p) => {
-                ask(FolderAsk::Made("Paste".into(), vec![p]));
-                ask(FolderAsk::ReloadAll);
-            }
-            Err(e) => self.error(olo_kit::tr!("Couldn't paste: {}", e), cx),
-        }
+        let path = saved.map_err(|e| olo_kit::tr!("Couldn't paste: {}", e))?;
+        ask(FolderAsk::Made("Paste".into(), vec![path]));
+        ask(FolderAsk::ReloadAll);
+        Ok(())
     }
 
     fn state_for_restore(&self) -> SavedFolder {
@@ -3909,9 +3926,12 @@ impl View for FolderWin {
             }
             FolderMsg::Pasted(dir, found) => {
                 if let Some((mime, data)) = found {
-                    self.pasted(&dir, &mime, data, cx);
+                    let win = self.id;
+                    cx.work(move || Self::pasted(win, &dir, &mime, data), FolderMsg::PasteDone);
                 }
             }
+            FolderMsg::PasteDone(Err(message)) => self.error(message, cx),
+            FolderMsg::PasteDone(Ok(())) => return,
             FolderMsg::DragOver => {
                 self.press = None;
                 self.cols.end_press();
@@ -4281,6 +4301,21 @@ enum ParentAction {
     AtRoot,
 }
 
+fn read_paste(files_only: bool, then: impl FnOnce(Option<(String, olo_kit::clipboard::Transfer)>) + Send + 'static) {
+    use olo_kit::clipboard;
+    clipboard::paste_bounded_first(
+        move |offered| {
+            let wanted = if files_only { &olo_kit_base::clipboard::FILES[..] } else { crate::PASTEABLE };
+            let choice = wanted.iter().find_map(|w| offered.iter().find(|s| if w.ends_with('/') { s.starts_with(*w) } else { *s == w }));
+            let Some(mime) = choice else { return Vec::new() };
+            let limit = if mime.starts_with("image/") { clipboard::OFFERED_MOST } else { 8 << 20 };
+            vec![(mime.clone(), limit)]
+        },
+        |mime, data| Some((mime, data)),
+        then,
+    );
+}
+
 /// Where Paste in the items' menu puts what's pasted, and whether that is
 /// the one folder chosen ("Paste into Folder") rather than the folder
 /// showing ("Paste", as that folder's own menu has it). (Ben, 2026-12-01:
@@ -4635,35 +4670,36 @@ mod tests {
         assert_eq!(resolve_address_input("rex://dev-box/home/dev", local), Some(PathBuf::from("rex://dev-box/home/dev")));
     }
 
-    /// A Paste that takes a list of files naming none here (another
-    /// computer's, or one that isn't UTF-8) pastes nothing: no copy, and
-    /// not its text as a clipping or a save in a Rex folder.
+    #[test]
+    fn folder_paste_refuses_an_oversized_file_list_without_using_its_text() {
+        use olo_kit::{ClipboardItem, clipboard};
+        use std::{sync::mpsc::channel, time::Duration};
+
+        crate::test_language::in_language("en", || {
+            let _lint = olo_kit::lint::Lint::new();
+            let paste = |files_only| {
+                let (send, receive) = channel();
+                super::read_paste(files_only, move |result| send.send(result).unwrap());
+                receive.recv_timeout(Duration::from_secs(5)).unwrap()
+            };
+            clipboard::write(ClipboardItem::new_string("other text".into()).and_data("text/uri-list", vec![b'x'; (8 << 20) + 1]));
+            for files_only in [true, false] {
+                assert!(matches!(paste(files_only), Some((mime, Err(clipboard::ReadError::TooLarge))) if mime == "text/uri-list"));
+            }
+            clipboard::write(ClipboardItem::new_string("caption".into()).and_data("image/avif", &b"image"[..]));
+            assert_eq!(paste(false), Some(("image/avif".into(), Ok(b"image".to_vec()))));
+            assert_eq!(paste(true), None);
+        });
+    }
+
+    /// A list naming no local file must never become a text clipping
+    /// or a remote save.
     #[test]
     fn a_list_naming_no_file_here_pastes_nothing() {
         use std::path::PathBuf;
 
-        use super::{FolderMsg, FolderWin};
-
-        /// Gives a window on `dests[0]` each of `pastes` (a type and its
-        /// data, as Paste takes them) for each of `dests`.
-        fn paste(lint: &mut olo_kit::lint::Lint, dests: &[PathBuf], pastes: Vec<(&'static str, Vec<u8>)>) {
-            let (built, dests) = (dests[0].clone(), dests.to_vec());
-            lint.tree_after(
-                &olo_kit::WindowOptions::new("Files", 820.0, 380.0),
-                move |cx| FolderWin::new(7, built.clone(), crate::ViewMode::List, false, cx),
-                move |v, cx| {
-                    for dest in dests {
-                        for (mime, data) in &pastes {
-                            olo_kit::View::message(v, FolderMsg::Pasted(dest.clone(), Some(((*mime).to_owned(), data.clone()))), cx);
-                        }
-                    }
-                },
-            );
-        }
-
         crate::test_language::in_language("en", || {
             crate::holder::asked::record();
-            let mut lint = olo_kit::lint::Lint::new();
             let scratch = crate::test_dir::new("paste-none-");
             let here = scratch.path().to_owned();
             let notes = here.join("notes");
@@ -4678,11 +4714,17 @@ mod tests {
             let raw = [notes_uri.as_bytes(), b"-\xff\r\n"].concat();
             let names = || std::fs::read_dir(&here).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
             let asked = || (crate::holder::asked::into(&here), crate::holder::asked::into(&remote));
-            paste(&mut lint, &dests, vec![("text/uri-list", elsewhere), ("text/uri-list", raw)]);
+            for dest in &dests {
+                for data in [&elsewhere, &raw] {
+                    super::FolderWin::pasted(7, dest, "text/uri-list", data.clone()).unwrap();
+                }
+            }
             assert_eq!((names(), asked()), (vec!["notes".to_owned()], (vec![], vec![])), "what was pasted, and asked of the app");
             // Text, pasted as text, is seen: a clipping, and a save in the
             // Rex folder.
-            paste(&mut lint, &dests, vec![("text/plain", b"hello".to_vec())]);
+            for dest in &dests {
+                super::FolderWin::pasted(7, dest, "text/plain", b"hello".to_vec()).unwrap();
+            }
             assert_eq!((names().len(), asked()), (2, (vec!["made"], vec!["remote save"])), "a clipping of text, and what was asked of the app");
         });
     }

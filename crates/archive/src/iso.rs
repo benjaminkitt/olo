@@ -242,7 +242,7 @@ pub fn extract(file: &mut File, sink: &mut Sink, ctl: &Control) -> Result<()> {
         return udf::extract(&u, sink, ctl);
     }
     let recs = walk(file).map_err(|e| crate::Error::Bad(e.to_string()))?;
-    ctl.total(recs.iter().filter(|(_, r)| !r.dir && r.link.is_none()).map(|(_, r)| r.len).sum());
+    ctl.total(recs.iter().filter(|(_, r)| !r.dir && r.link.is_none()).map(|(_, r)| r.len).fold(0, u64::saturating_add));
     for (name, r) in recs {
         let Some(rel) = crate::safe_path(&name).and_then(|r| sink.map(r)) else { continue };
         ctl.item(&name)?;
@@ -254,7 +254,7 @@ pub fn extract(file: &mut File, sink: &mut Sink, ctl: &Control) -> Result<()> {
         } else {
             file.seek(SeekFrom::Start(r.lba * SECTOR))?;
             let mut data = ctl.counted((&mut *file).take(r.len));
-            sink.file(&rel, &mut data, mode, r.mtime).map_err(|e| stopped_or(e, ctl))?;
+            sink.sized(&rel, &mut data, r.len, mode, r.mtime).map_err(|e| stopped_or(e, ctl))?;
         }
     }
     Ok(())

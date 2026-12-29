@@ -11,6 +11,12 @@ Kitty graphics protocol, search, selection, and key/mouse encoding in Olo Rex.
 - **Build flags:** `-Dcpu=baseline -Demit-lib-vt=true -Doptimize=ReleaseFast -Dstrip=true` (SIMD enabled)
 - **Runtime link dependencies:** `libc`, `libm` only (fully self-contained static archive).
 
+The build applies `late-mark.patch` to the pinned source. When grapheme
+clustering is off, an accent can arrive after the renderer has drawn its
+base letter. Mark the row dirty when the terminal attaches that accent
+so the next frame includes it. The `a_mark_joined_later` cases in
+`crates/rex-vt/tests/boundaries.rs` cover both whole and split writes.
+
 To rebuild `lib/<arch>-linux-gnu/libghostty-vt.a` (or build for `aarch64`), run:
 
 ```bash

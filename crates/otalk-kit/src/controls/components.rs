@@ -1,6 +1,6 @@
 //! Keep the same otalk control and callback when a row of choices folds.
 
-use super::{Node, Props, Window, art};
+use super::{Node, Props, Window, art, platform};
 use crate::bridge::gestures::{Guard, Picker, PopupButton, buttons, caption as label, current_tab};
 use olo_kit::{
     ClickEvent, Corner, Cx, Element, IntoElement as _, Menu, SharedString, menu, metrics as m,
@@ -62,22 +62,57 @@ fn action(button: &Node) -> Option<&'static str> {
     ["press", "double_press"].into_iter().find(|event| button.callbacks.contains_key(*event))
 }
 
-// Only direct buttons belong to the popup. Keep their public identities,
-// since a fresh render assigns fresh callback IDs even for the same action.
+enum Dispatch {
+    Button(&'static str),
+    Tool((u32, u32), Arc<platform::TerminalTarget>),
+}
+
+// A fresh render assigns new callback IDs. Keep the source keys and
+// check the current control when the user chooses a command.
 struct Command {
     key: String,
     label: SharedString,
-    event: Option<&'static str>,
+    event: Option<Dispatch>,
     selected: bool,
 }
 
 impl Command {
     fn new(button: &Node) -> Self {
-        Self { key: button.key.clone(), label: label(button).to_owned().into(), event: action(button), selected: button.flag("selected") }
+        Self { key: button.key.clone(), label: label(button).to_owned().into(), event: action(button).map(Dispatch::Button), selected: button.flag("selected") }
+    }
+
+    fn entries(parent: &Node, kept: usize, platform: &platform::Platform) -> Vec<Self> {
+        let toolbar = parent.kind == "Toolbar";
+        parent
+            .children
+            .iter()
+            .filter(|n| !n.flag("away") && (n.kind == "Button" || toolbar && n.kind == "TerminalTool"))
+            .skip(kept)
+            .map(|n| {
+                if n.kind == "Button" {
+                    return Self::new(n);
+                }
+                let event = platform.terminal_target(n).map(|target| Dispatch::Tool((parent.start, parent.end), Arc::new(target)));
+                Self { key: n.key.clone(), label: platform::terminal_title(n).into(), selected: false, event }
+            })
+            .collect()
     }
 
     fn invoke(&self, w: &mut Window, parent: &str, kind: &'static str, caption: &str, tab: Option<&str>, cx: &mut Cx<Window>) {
-        let Some(event) = self.event else { return };
+        let event = match &self.event {
+            Some(Dispatch::Button(event)) => *event,
+            Some(Dispatch::Tool(origin, target)) => {
+                let choice = platform::ToolChoice { parent: parent.to_owned(), caption: caption.to_owned(), origin: *origin, key: self.key.clone(), target: target.clone(), revision: w.revision_id() };
+                // The provider must see the agent flag on a scripted call.
+                if olo_kit::agent::invoking() {
+                    choice.invoke(w, cx);
+                } else {
+                    w.controls.platform.choose_tool(choice, cx);
+                }
+                return;
+            }
+            None => return,
+        };
         let item = PopupButton { parent: parent.into(), kind, caption: caption.into(), tab: tab.map(str::to_owned), label: self.label.clone(), selected: self.selected, event };
         if w.component_node(parent).is_some() {
             w.invoke_guarded(&self.key, event, Vec::new(), Guard::Button(Box::new(item)), cx);
@@ -132,6 +167,7 @@ pub(super) fn compact_toolbar(n: &Node, width: f32, gap: f32, short: bool) -> Op
     let mut count = 0;
     let mut kept = 0;
     let mut overflow = short;
+    let mut tools = false;
     let more = Button::new("More").menu().natural_width();
     for child in n.children.iter().filter(|child| !child.flag("away") && !matches!(child.kind.as_str(), "Title" | "Commands")) {
         if explicit_width(child) || inset(child) > 0. {
@@ -144,15 +180,22 @@ pub(super) fn compact_toolbar(n: &Node, width: f32, gap: f32, short: bool) -> Op
             full += gap;
             continue;
         }
-        if child.kind != "Button" {
-            return None;
-        }
-        let text = short_label(child);
-        let button = Button::new(text.to_owned()).min_width(compact_minimum(text));
         let before = if count == 0 { 0. } else { gap };
         count += 1;
-        full += before + button.natural_width();
-        small += before + button.small().natural_width();
+        match child.kind.as_str() {
+            "Button" => {
+                let text = short_label(child);
+                let button = Button::new(text.to_owned()).min_width(compact_minimum(text));
+                full += before + button.natural_width();
+                small += before + button.small().natural_width();
+            }
+            "TerminalTool" => {
+                // Native buttons keep the provider's full title and pitch.
+                full += before + Button::new(platform::terminal_title(child)).natural_width();
+                tools = true;
+            }
+            _ => return None,
+        }
         if full + gap + more <= width {
             kept = count;
         }
@@ -169,7 +212,7 @@ pub(super) fn compact_toolbar(n: &Node, width: f32, gap: f32, short: bool) -> Op
     if full <= width {
         return Some(Compact::Labels);
     }
-    if small <= width {
+    if !tools && small <= width {
         return Some(Compact::Small);
     }
     (overflow && more <= width).then_some(Compact::More(kept))
@@ -212,7 +255,7 @@ fn popup(n: &Node, kind: &'static str, kept: usize, room: f32, cx: &mut Cx<Windo
             }
             cx.stop_propagation();
             let Some(node) = w.component_node(&key).filter(|node| node.kind == kind && label(node) == caption) else { return };
-            let entries: Vec<_> = buttons(node).skip(kept).map(Command::new).collect();
+            let entries = Command::entries(node, kept, &w.controls.platform);
             let mut popup = Menu::new(title.clone());
             for item in &entries {
                 popup = popup.item(item.label.clone(), format!("otalk:{}", item.key)).checked(item.selected).enabled(item.event.is_some());

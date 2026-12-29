@@ -1593,9 +1593,21 @@ mod present_tests {
             .output()
             .unwrap();
         assert_eq!(String::from_utf8_lossy(&via_path.stdout), format!("rex: --timeout 3660s do {}\ncmd=agent argc=4\n[watch]\n[--all]\n[--since]\n[0]\n", lua.display()));
+        let ui = |args: &[&str]| {
+            let out =
+                std::process::Command::new(home.join(".local/bin/olo")).arg("ui").args(args).env("HOME", &home).env("OLO_BRIDGE_REX", &rex).env("XDG_RUNTIME_DIR", home.join("tmp")).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8(out.stdout).unwrap()
+        };
+        assert_eq!(ui(&["next", "panel", "--wait"]), format!("rex: --timeout 3660s do {}\ncmd=ui argc=3\n[next]\n[panel]\n[--wait]\n", lua.display()));
+        assert_eq!(ui(&["next", "panel"]), format!("rex: --timeout 60s do {}\ncmd=ui argc=2\n[next]\n[panel]\n", lua.display()));
+        assert_eq!(
+            ui(&["open", "my panel.otalk", "--asset", "assets/a.png=a = b.png"]),
+            format!("rex: --timeout 60s do {}\ncmd=ui argc=4\n[open]\n[my panel.otalk]\n[--asset]\n[assets/a.png=a = b.png]\n", lua.display())
+        );
         // (Every action the skill names is one the app offers, and it
         // names every one the app offers.)
-        let offered: Vec<&str> = crate::keymap::bridge_catalog().iter().map(|a| a.id).collect();
+        let offered: Vec<&str> = crate::keymap::all_bridge_commands().iter().map(|a| a.id).collect();
         for action in &offered {
             assert!(SKILL.contains(&format!("rex do {action} ")), "the skill says how to ask for {action}");
         }

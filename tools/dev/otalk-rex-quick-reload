@@ -1,0 +1,214 @@
+"""Keep an ordinary workspace and its floating Quick Terminal through a private reload."""
+
+import json
+import os
+from pathlib import Path
+import time
+
+
+def exercise(session, title, studio, intent, *, check, wait_for, save_report, rpc, view):
+    desk = session.desktop()
+    owner = session.front(title)
+    pid = owner["pid"]
+    check(session.args.client_case == ["quick-reload"] and session.args.client
+          and Path.cwd() == Path("/work") and session.scratch == Path("/work/desk") and os.getuid() != 0
+          and session.profile.resolve(strict=True) == Path("/work/desk/profile")
+          and session.private_socket().is_socket() and session.private_socket().parent == session.scratch / "run"
+          and desk["OLO_SESSION"] == "1" and desk["OLO_TEST_DESKTOP"] == session.name and desk.get("OLO_TEST_DESKTOP_ID")
+          and not desk.get("OLO_REAL_SESSION") and session.env.get("OLO_NO_WAYLAND_PROXY") == "1"
+          and os.environ["REX_SERVER_SOCKET"] == session.env["REX_SERVER_SOCKET"] == "unix:///work/rex.sock"
+          and Path("/work/rex.sock").is_socket() and Path(f"/proc/{pid}/exe").samefile("/target/debug/otalk"),
+          "Quick Terminal reload needs the private olo-session, profile and local Rex.")
+    quick = session.profile / "rex/terminal/quick-terminal.json"
+    control = session.profile / ".run/terminal"
+    server = rpc("server.status")["instance_id"]
+    start = session.ipc("get_settings")["settings"]
+    check(not os.path.lexists(quick) and start["otalk_enabled"] and not start["rex"]["hosts"],
+          "Expected one new profile without remote hosts or a pinned tab.")
+
+    def target(sid):
+        live = view(sid)
+        [tab] = live["windows"]
+        pane = tab["focused_block_id"]
+        check(tab["window_id"] == live["active_window_id"] and pane, "Expected one selected tab and shell.")
+        process = rpc("com.superlogical.terminal.process", session_id=sid, block_id=pane)
+        child = (process.get("child") or {}).get("pid")
+        if not child or child != (process.get("foreground") or {}).get("pid"):
+            return
+        proc = Path("/proc") / str(child)
+        check((proc / "exe").samefile("/bin/bash") and proc.stat().st_uid == os.getuid(),
+              "The private shell changed programs.")
+        return (sid, tab["window_id"], pane, child, (proc / "stat").read_text().rsplit(")", 1)[1].split()[19])
+
+    def pinned():
+        check(quick.resolve(strict=True) == quick and quick.stat().st_uid == os.getuid()
+              and not quick.stat().st_mode & 0o077 and not quick.parent.stat().st_mode & 0o077,
+              "The pin or its directory is no longer private.")
+        return quick.read_bytes()
+
+    def geometry(kind):
+        session.pid = pid
+        windows = [w for w in session.screen() if w["pid"] == pid and w.get("content") and not w.get("settling")]
+        if len(windows) != 2:
+            return
+        by_surface = {w["surface"]: w for w in windows}
+        for tree in session.menu(tree=True):
+            w = by_surface.get(tree.get("surface"))
+            if not w or any(abs(w["content"][d] - tree[d]) > 1 for d in ("width", "height")):
+                continue
+            visible = [n for n in tree["nodes"] if not n.get("offscreen")]
+            names = {n.get("name") for n in visible if n["role"] == "Button" and n["enabled"]}
+            if ({"Hide", "Return Tab"} <= names) != (kind == "panel"):
+                continue
+            if sum(n["role"] == "Terminal" for n in visible) == 1:
+                return w
+
+    def matches(w, frame):
+        return w and all(abs(w["frame"][field] - frame[field]) <= 1 for field in ("x", "y", "width", "height"))
+
+    focus_steps = []
+
+    def focus(kind, identity):
+        w = wait_for(kind, lambda: geometry(kind))
+        session.ipc("activate", id=w["id"])
+        trace = dict(kind=kind)
+        focus_steps.append(trace)
+
+        def selected():
+            now = geometry(kind)
+            trace["active"] = bool(now and now["focused"] and now["surface"] == w["surface"])
+            if not trace["active"]:
+                return
+            rows = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+            trace["session"] = len(rows) == 1 and (rows[0]["host"], rows[0]["id"], rows[0]["window_id"]) == ("local", *identity[:2])
+            controls = [n for t in session.menu(tree=True) if t["surface"] == w["surface"] for n in t["nodes"] if not n.get("offscreen")]
+            trace["focus_roles"] = [n["role"] for n in controls if n.get("focused")]
+            terminals = [n for n in controls if n["role"] == "Terminal"]
+            if trace["session"] and len(terminals) == 1:
+                return now, terminals[0]
+
+        try:
+            _, pane = wait_for("the selected " + kind + " and its terminal", selected, 8)
+            trace["initial_focus"] = bool(pane.get("focused"))
+            check(target(identity[0]) == identity, "The chosen workspace lost its original shell.")
+            wait_for("keyboard focus on the " + kind + " terminal without clicking",
+                     lambda: (pair := selected()) and pair[1].get("focused"), 8)
+            check(target(identity[0]) == identity, "The shell, pane or tab changed while taking focus.")
+        finally:
+            save_report("quick-focus", focus_steps)
+
+    session.pid = pid
+    normal = wait_for("the Studio shell", lambda: target(studio))
+    check(owner["focused"] and session.menu(invoke_window=dict(surface=owner["surface"], command="otalk:quick-settings"))["ok"],
+          "The private workspace did not open Quick Terminal settings.")
+    def choose(field, option):
+        session.click(field, title, "ComboBox")
+
+        def popup():
+            for tree in session.menu(tree=True):
+                rows = [n for n in tree["nodes"] if n["role"] == "MenuItem" and n["enabled"]]
+                names = [n.get("name") for n in rows]
+                if names.count(option) == 1 and session.menu(window_picture=tree["surface"]).get("ready"):
+                    return tree["surface"], names, next((i for i, n in enumerate(rows) if n.get("selected")), -1)
+
+        surface, names, chosen = wait_for(field + " choices", popup)
+        if field == "Pin to edge":
+            check(names == ["Top", "Bottom", "Left", "Right", "Floating window"], "The panel positions changed.")
+        goal = names.index(option)
+        for _ in names:
+            if chosen == goal:
+                break
+            session.kit("key", 108 if chosen < goal else 103)
+            _, _, chosen = wait_for("the next choice", lambda: (found := popup()) and found[:2] == (surface, names)
+                                    and found[2] != chosen and found)
+        check(chosen == goal and popup() == (surface, names, goal), "The requested option moved.")
+        session.kit("key", 57)
+        session.find(field, title, role="ComboBox", value=option)
+
+    choose("Pin to edge", "Floating window")
+    session.click("Apply", title)
+    session.find("Apply", title, role="Button", enabled=False)
+    session.click("Done", title)
+
+    def after_sheet(name, role="Terminal"):
+        trace = dict(closed=name, expected=role)
+        focus_steps.append(trace)
+
+        def resumed():
+            window = next((w for w in session.screen() if w["id"] == owner["id"]), None)
+            if not window or not window["focused"] or window["pid"] != pid or window["surface"] != owner["surface"]:
+                return
+            nodes = [n for t in session.menu(tree=True) if t["surface"] == owner["surface"]
+                     for n in t["nodes"] if not n.get("offscreen")]
+            trace["dismissed"] = not any(n["role"] == "ComboBox" and n.get("name") == name for n in nodes)
+            focused = [n for n in nodes if n.get("focused")]
+            trace["focus_roles"] = [n["role"] for n in focused]
+            return (trace["dismissed"] and trace["focus_roles"] == [role]
+                    and (role != "TextInput" or focused[0].get("name") == "Find"))
+
+        try:
+            wait_for(role + " focus after closing " + name + " without clicking", resumed, 5)
+            check(target(studio) == normal, "Closing " + name + " changed the selected shell.")
+        finally:
+            save_report("quick-focus", focus_steps)
+
+    after_sheet("Quick Terminal settings")
+
+    def host_tools():
+        check(session.menu(invoke_window=dict(surface=owner["surface"], command="otalk:host-tools"))["ok"],
+              "Could not toggle Host Tools on the Studio workspace.")
+
+    host_tools()
+    choose("Host tools", "Recovery")
+    session.click("Done", title)
+    after_sheet("Host tools")
+
+    result = intent("RunRexActionIntent", action="client.find.open")
+    check(result["result"] == "actions" and len(result["results"]) == 1, "Could not open Find.")
+    session.find("Find", title, role="TextInput", focused=True)
+    host_tools()
+    session.find("Host tools", title, role="ComboBox")
+    session.find("Find", title, role="TextInput", focused=True)
+    host_tools()
+    after_sheet("Host tools", "TextInput")
+    session.kit("key", 1)
+    wait_for("Find to close", lambda: not session.locate("Find", title, role="TextInput"))
+    session.find(lambda _: True, title, role="Terminal", focused=True)
+
+    session.launch("open", "rex", "--quick-terminal")
+    panel = wait_for("the floating Quick Terminal", lambda: geometry("panel"))
+    saved = wait_for("the saved quick tab", lambda: (b := pinned()) and json.loads(b).get("target") and b)
+    address = json.loads(saved)["target"]
+    special = wait_for("the pinned shell", lambda: target(address["session"]))
+    check(geometry("main")["surface"] == owner["surface"] and normal[0] != special[0]
+          and address == dict(host="local", session=special[0], tab=special[1]), "Expected two distinct local terminals.")
+
+    frames = {"main": dict(x=60, y=65, width=836, height=510), "panel": dict(x=476, y=306, width=614, height=358)}
+    for kind, w in (("main", owner), ("panel", panel)):
+        session.ipc("place", id=w["id"], frame=frames[kind])
+        placed = wait_for(kind + " at its chosen size", lambda: (item := geometry(kind)) and matches(item, frames[kind]) and item)
+        session.wait_for_picture(placed["surface"], time.monotonic() + 10, kind)
+    focus("main", normal)
+    focus("panel", special)
+    old = session.server_pid()
+    check(old and control.is_socket() and pinned() == saved, "The pinned terminal changed before reload.")
+    fd = os.open(control, os.O_PATH | os.O_NOFOLLOW)
+    try:
+        session.reload(lambda nodes: any(n["role"] == "Terminal" for n in nodes))
+        check(session.server_pid() not in (None, old) and session.desktop()["OLO_SESSION_PID"] == desk["OLO_SESSION_PID"]
+              and Path(f"/proc/{pid}/exe").samefile(session.client_binary) and control.is_socket()
+              and not os.path.samestat(os.fstat(fd), control.stat()), "The private session did not reload this client.")
+    finally:
+        os.close(fd)
+    shown = {name: wait_for("restored " + name, lambda: geometry(name))["frame"] for name in frames}
+    save_report("quick-frames", dict(before=frames, after=shown))
+    wait_for("both restored frames", lambda: all(matches(geometry(name), frame) for name, frame in frames.items()), 8)
+    focus("main", normal)
+    focus("panel", special)
+    after = session.ipc("get_settings")["settings"]
+    check(pinned() == saved and after["otalk_enabled"] and after["rex"] == start["rex"]
+          and rpc("server.status")["instance_id"] == server
+          and {row["session_id"] for row in rpc("session.list")["sessions"]} == {studio, special[0]},
+          "Reload changed the private pin, server, settings or sessions.")
+    save_report("quick-reload", dict(frames=True, same_client=True, new_socket=True, private_pin=True, same_shells=True))
+    print("Checked both workspace frames, the private Quick Terminal pin and both original shells after reload.", flush=True)

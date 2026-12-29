@@ -1,6 +1,7 @@
 """Test Cargo command selection without building a project or starting a desktop."""
 
 from itertools import product
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,25 @@ class TestRunners(unittest.TestCase):
         self.tools = Path(__file__).resolve().parents[1] / "dev"
         (self.root / "Cargo.toml").write_text('[package]\nname = "demo"\n')
         (self.root / "target").mkdir()
+
+    def test_test_exports_distinguish_crate_kinds_and_stay_within_the_export(self):
+        exported = runpy.run_path(str(self.tools / "dev-artifacts"))["exported_tests"]
+        folder = self.root / "target"
+        suite = folder / "session"
+        suite.mkdir()
+        entries = []
+        for kind in ("lib", "bin", "test"):
+            path = suite / kind
+            path.touch(mode=0o700)
+            entries.append(dict(name="rex", path=str(path), manifest_path="Cargo.toml", kind=kind))
+        report = dict(directory=str(suite), executables=entries)
+        self.assertEqual(list(exported(report, folder)), [("rex", suite / k) for k in ("lib", "bin", "test")])
+        with self.assertRaisesRegex(ValueError, "Repeated"):
+            list(exported(dict(report, executables=entries + entries), folder))
+        (suite / "alias").symlink_to(suite / "lib")
+        for path in (suite / "alias", self.root / "Cargo.toml", suite / "missing"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                list(exported(dict(report, executables=[dict(entries[0], path=str(path))]), folder))
 
     def test_export_checks_every_program_before_moving_the_first(self):
         export = runpy.run_path(str(self.tools / "dev-artifacts"))["export_executables"]
@@ -58,7 +78,7 @@ class TestRunners(unittest.TestCase):
                         export(["jato", "dev", "build"], folder, [one.name], cwd=self.root)
                     run.assert_called_once()
 
-    def commands(self, tool, args, jato, phases=((),)):
+    def commands(self, tool, args, jato, phases=((),), *, expected_error=None):
         # Only the stand-ins are on PATH. A release run records the test
         # program on disk, so let the driver stand in for that file too.
         log = self.root / "commands"
@@ -68,7 +88,42 @@ class TestRunners(unittest.TestCase):
 [ -z "$JATO_LOG$JATO_CACHE_TESTS" ] || exit 2
 echo "${0##*/} $*" >> commands
 case "$*" in
+    *--workspace*)
+        [ -z "${OLO_SOCKET+x}${OLO_SESSION+x}${OLO_SESSION_PID+x}${OLO_REAL_SESSION+x}${OLO_SHELL_ID+x}" ] || exit 3
+        [ -z "${WAYLAND_DISPLAY+x}${WAYLAND_SOCKET+x}${OLO_LANGUAGE+x}${OLO_THEME+x}${OLO_LOOK+x}" ] || exit 4
+        [ "$OLO_DATA" = "$PWD/data" ] && [ "$OLO_REX_TEST_BUILDS" = "$PWD/builds" ] || exit 5
+        [ "$TMPDIR" = "$PWD" ] && [ "$JATO_CACHE_DIR" = "$PWD/cache" ] && [ "$OLO_RELEASE_TAG" = "test-tag" ] || exit 6
+        [ -z "${JATO_DISABLE+x}" ] || exit 9
+        [ -z "${DBUS_SESSION_BUS_ADDRESS+x}${SSH_AUTH_SOCK+x}${OLO_TERMINAL_SUDO+x}" ] || exit 10
+        [ -z "${OLO_MAIL_ACCOUNTS+x}${OLO_MAIL_SECRETS+x}${OLO_GOOGLE_ACCOUNTS+x}${OLO_FASTMAIL_ACCOUNTS+x}" ] || exit 11
+        [ "$HOME" = "$PWD/outer" ] && [ "$XDG_CACHE_HOME" = "$PWD/cache" ] || exit 12
+        /usr/bin/python3 - "$PPID" "$@" <<'PY' || exit 13
+from pathlib import Path
+import sys, tomllib
+live = "--no-fail-fast" in sys.argv
+suffix = ".out" if live else ".build"
+log, = Path("/var/tmp").glob(f"olo-test-budget-{sys.argv[1]}-*{suffix}")
+assert log.stat().st_mode & 0o777 == 0o600
+if live:
+    config = tomllib.loads(sys.argv[sys.argv.index("--config") + 1])
+    runner = config["target"]["cfg(unix)"]["runner"]
+    for setting in runner[-2:]:
+        folder = Path(setting.split("=", 1)[1])
+        assert folder.is_dir() and folder.stat().st_mode & 0o777 == 0o700
+PY
+        case "${0##*/} $*" in
+            jato*--no-fail-fast*) [ "$JATO_OBSERVE" = compilers ] || exit 7 ;;
+            *) [ -z "${JATO_OBSERVE+x}" ] || exit 8 ;;
+        esac
+        ;;
+esac
+case "$*" in
     *--no-run) echo "Executable unittests lib.rs ($0)" ;;
+    *--report-time*--exact*)
+        echo "Running unittests lib.rs ($0)"
+        echo "test checks::one ... ok"
+        echo "test result: ok. 1 passed"
+        ;;
     *--test-threads=1*) echo "running 2 tests"; echo "test change ... ok"; echo "test save ... ok" ;;
     *) echo "test demo ... ok" ;;
 esac
@@ -76,8 +131,22 @@ esac
         driver.chmod(0o700)
         try:
             env = {"PATH": str(self.root), "CARGO_TARGET_DIR": "target"}
+            if tool.name == "test-budget":
+                env.update(OLO_SOCKET="desktop.sock", OLO_SESSION="1", OLO_SESSION_PID="123", OLO_REAL_SESSION="1",
+                           OLO_SHELL_ID="shell", WAYLAND_DISPLAY="wayland-test", WAYLAND_SOCKET="17",
+                           OLO_LANGUAGE="fr", OLO_THEME="night", OLO_LOOK="host", OLO_DATA="/other/data",
+                           OLO_REX_TEST_BUILDS=str(self.root / "builds"), TMPDIR=str(self.root),
+                           DBUS_SESSION_BUS_ADDRESS="bus", SSH_AUTH_SOCK="agent", OLO_TERMINAL_SUDO="1",
+                           OLO_MAIL_ACCOUNTS="accounts", OLO_MAIL_SECRETS="private", OLO_GOOGLE_ACCOUNTS="google",
+                           OLO_FASTMAIL_ACCOUNTS="fastmail", HOME=str(self.root / "outer"),
+                           XDG_CACHE_HOME=str(self.root / "cache"), JATO_DISABLE="1", JATO_OBSERVE="compilers",
+                           JATO_CACHE_DIR=str(self.root / "cache"), OLO_RELEASE_TAG="test-tag")
             for phase in phases:
                 run = subprocess.run([sys.executable, tool, *args, *phase], cwd=self.root, env=env, capture_output=True, text=True)
+                if expected_error is not None:
+                    self.assertNotEqual(run.returncode, 0)
+                    self.assertIn(expected_error, run.stdout + run.stderr)
+                    continue
                 self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             return log.read_text().splitlines()
         finally:
@@ -107,7 +176,7 @@ exit "${STATUS:-0}"
 
             main = f"en 0 {prefix} -p olo-kit -p olo-preferences -p olo-diskbackup-app --features olo-kit/lint --lib --bins --test lint ui_lint"
             german = (f"de 1 {prefix} -p olo-kit -p olo-preferences -p olo-weather --features olo-kit/lint --lib --bins -- --exact --include-ignored "
-                      "lint::ui_lint_every_panel lint::ui_lint_display_automatic_choices_are_localized "
+                      "lint::ui_lint_every_panel lint::ui_lint_scheduled_night_mode lint::ui_lint_display_automatic_choices_are_localized "
                       "review::tests::ui_lint_words_checks_shown_copy_and_leaves_field_data_alone view::tests::ui_lint_narrow_forecast_shows_whole_titles_and_localized_days")
             if runner == "jato":
                 # Only the test executables should see the language switch.
@@ -180,31 +249,85 @@ exit "${STATUS:-0}"
         for jato, runner in [(True, "jato cargo test"), (False, "cargo test")]:
             for flags, phases in [([], [[]]), (["--release"], [["--build-only"], ["--run-only"]])]:
                 prefix = " ".join([runner, *flags, "--workspace"])
-                self.assertEqual(self.commands(self.tools / "test-budget", ["--repo", self.root, *flags], jato, phases), [
-                    f"{prefix} --no-run",
-                    f"{prefix} --no-fail-fast -- -Z unstable-options --report-time",
+                build, live = self.commands(self.tools / "test-budget", ["--repo", self.root, *flags], jato, phases)
+                self.assertEqual(build, f"{prefix} --no-run")
+                args, config = live.split(" --config ")
+                self.assertEqual(args, f"{prefix} --no-fail-fast")
+                setting, options = config.split(" -- ")
+                self.assertEqual(options, "-Z unstable-options --report-time")
+                launch = tomllib.loads(setting)["target"]["cfg(unix)"]["runner"]
+                home = Path(launch[-2].removeprefix("HOME="))
+                self.assertEqual(home.parent, Path("/var/tmp"))
+                self.assertFalse(home.exists())
+                self.assertEqual(launch, [
+                    "/usr/bin/env", "-u", "XDG_CONFIG_HOME", "-u", "XDG_STATE_HOME", "-u", "XDG_CACHE_HOME",
+                    "-u", "XDG_DATA_HOME", f"HOME={home}", f"XDG_RUNTIME_DIR={home}/run",
                 ])
+
+    def test_release_retry_requires_a_complete_run_and_a_pass_in_the_original_program(self):
+        git = self.root / "git"
+        git.write_text('#!/bin/sh\ncase "$1" in rev-parse|merge-base) echo old ;; esac\n')
+        git.chmod(0o700)
+        previous = self.root / "target/test-budget-built.json"
+        log = self.root / "previous.out"
+        binary = self.root / "jato"
+        full = (f"Running unittests lib.rs ({binary})\n"
+                "test checks::one ... FAILED\ntest checks::two ... ok\n"
+                "test result: FAILED. 1 passed\nerror: test failed, to rerun pass `-p demo --lib`\n"
+                "Doc-tests demo\ntest result: ok. 0 passed\nerror: 1 target failed:\n    `-p demo --lib`\n")
+
+        def retry(text, expected_error=None, *, archived=False):
+            clean = hashlib.sha256(b"\0").hexdigest()
+            if not archived:
+                previous.write_text(json.dumps(dict(head="old", profile=[], changes=clean, programs={str(binary): []})))
+                log.write_text(text)
+                if expected_error is None:
+                    os.link(previous, log.with_suffix(".build.json"))
+            return self.commands(self.tools / "test-budget", ["--repo", self.root, "--retry-failed", log], True, expected_error=expected_error)
+
+        for text, message in [(full.split("Doc-tests")[0], "completed workspace run"),
+                              (full.replace(str(binary), "other"), "does not cover"),
+                              (full.replace("checks::one", "checks::gone"), "did not pass")]:
+            with self.subTest(message=message):
+                retry(text, message)
+        build, live = retry(full)
+        self.assertEqual(build, "jato cargo test --workspace --no-run")
+        self.assertTrue(live.endswith("--report-time --exact checks::one"), live)
+        self.assertEqual(retry(full, archived=True)[0], build)
 
     def test_carried_check_runs_the_executable_reported_by_the_build(self):
         def intercept(args, **kwargs):
+            if args == ["jato", "--help"]:
+                return subprocess.CompletedProcess(args, 0, stdout="--export-executables" if supports_export else "")
             if "--manifest-path" not in args:
                 raise InterruptedError
             manifest = args[args.index("--manifest-path") + 1]
             messages = []
+            if supports_export:
+                export = Path(args[args.index("--export-executables") + 1]) / "private"
+                export.mkdir(parents=True)
+                for target in tomllib.loads(manifest.read_text())["bin"]:
+                    exe = export / target["name"]
+                    exe.touch(mode=0o700)
+                    messages.append(dict(name=exe.name, path=str(exe)))
+                return subprocess.CompletedProcess(args, 0, stdout=json.dumps(dict(directory=str(export), executables=messages)))
             for target in tomllib.loads(manifest.read_text())["bin"]:
                 exe = self.root / target["name"]
                 exe.touch()
                 messages.append(json.dumps(dict(reason="compiler-artifact", target=target, executable=str(exe))))
             return subprocess.CompletedProcess(args, 0, stdout="\n".join(messages))
 
-        for binary, runner in [("/bin/jato", ["jato", "dev", "build"]), (None, ["cargo", "build"])]:
+        for binary, supports_export in [("/bin/jato", True), ("/bin/jato", False), (None, False)]:
+            runner = ["jato", "dev", "build"] if binary else ["cargo", "build"]
             with patch.dict(os.environ, TMPDIR=str(self.root)), patch("shutil.which", return_value=binary), patch("subprocess.run", side_effect=intercept) as run:
                 with self.assertRaises(InterruptedError):
                     runpy.run_path(str(self.tools / "carried-build-check"))
-                build, start = run.call_args_list
-                manifest = Path(build.kwargs["env"]["CARGO_TARGET_DIR"]).parent / "Cargo.toml"
-                self.assertEqual(build.args[0], [*runner, "--manifest-path", manifest, "--message-format=json-render-diagnostics"])
-                self.assertEqual(Path(start.args[0][0]), self.root / "olo-token-pool")
+                build, start = run.call_args_list[-2:]
+                manifest = build.args[0][len(runner)+1]
+                output = manifest.parent / "programs"
+                selection = ["--export-executables", str(output)] if supports_export else ["--message-format=json-render-diagnostics"]
+                self.assertEqual(build.args[0], [*runner, "--manifest-path", manifest, *selection])
+                self.assertEqual(Path(start.args[0][0]), (output if supports_export else self.root) / "olo-token-pool")
 
 
 class StayHome(unittest.TestCase):

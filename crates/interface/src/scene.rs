@@ -1469,8 +1469,11 @@ impl<'a> Iterator for BatchIterator<'a> {
             PrimitiveKind::Path => {
                 let paths_start = self.paths_start;
                 let mut paths_end = paths_start + 1;
+                // Paths in a batch share one premultiplied texture. Convert
+                // each batch from its own primaries when the texture is drawn.
+                let p3 = self.paths[paths_start].color.display_p3();
                 self.paths_iter.next();
-                while self.paths_iter.next_if(|path| (path.order, batch_kind) < max_order_and_kind).is_some() {
+                while self.paths_iter.next_if(|path| (path.order, batch_kind) < max_order_and_kind && path.color.display_p3() == p3).is_some() {
                     paths_end += 1;
                 }
                 self.paths_start = paths_end;
@@ -1667,7 +1670,7 @@ impl From<Quad> for Primitive {
 #[repr(C)]
 pub(crate) struct Underline {
     pub order: DrawOrder,
-    pub pad: u32, // align to 8 bytes
+    pub pad: u32, // Bit 0 marks Display P3 ink.
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub color: Hsla,
@@ -1855,9 +1858,9 @@ impl Default for TransformationMatrix {
 #[repr(C)]
 pub(crate) struct MonochromeSprite {
     pub order: DrawOrder,
-    /// Olo: 1 when the tile is a shape's exact coverage, used as it is
+    /// Bit 0 marks a shape's exact coverage, used as it is
     /// (`crate::outline`); 0 for a glyph's, gamma-corrected as text.
-    /// (It also keeps the fields after it 8-byte aligned.)
+    /// Bit 1 marks Display P3 ink.
     pub coverage: u32,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
@@ -2501,6 +2504,36 @@ mod cull_tests {
             assert_eq!(s.quads[0].bounds, rect(0.0, 0.0, 500.0, 500.0));
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn test_glyph_gfx(tile: AtlasTile) -> crate::painter::Gfx {
+    use crate::painter::Gfx;
+    use crate::{AtlasKey, DevicePixels, NoopTextSystem, PlatformAtlas, SvgRenderer, TextSystem, WindowTextSystem, px};
+    use std::borrow::Cow;
+    /// (No glyph is drawn into it: the one painted is found already.)
+    struct NoAtlas;
+    impl PlatformAtlas for NoAtlas {
+        fn get_or_insert_with<'a>(&self, _: &AtlasKey, _: &mut dyn FnMut() -> anyhow::Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>) -> anyhow::Result<Option<AtlasTile>> {
+            unreachable!("the glyph painted is one found already")
+        }
+        fn remove(&self, _: &AtlasKey) {}
+    }
+    let mut gfx = Gfx {
+        scale_factor: 1.0,
+        rem_size: px(16.0),
+        text_rendering: Default::default(),
+        text_system: Arc::new(WindowTextSystem::new(Arc::new(TextSystem::new(Arc::new(NoopTextSystem::new()))))),
+        sprite_atlas: Arc::new(NoAtlas),
+        svg_renderer: SvgRenderer::new(Arc::new(())),
+        glyph_memo: Default::default(),
+        outlines: Default::default(),
+        text_style: Default::default(),
+        ext: None,
+    };
+    // One glyph, 8 by 8, found.
+    gfx.glyph_memo.insert((0, 7, 12f32.to_bits(), 0, 0), Some((Bounds::new(Point::default(), tile.bounds.size), tile)));
+    gfx
 }
 
 #[cfg(test)]
@@ -3606,6 +3639,39 @@ mod tests {
         assert_eq!(both_ways(&pair(false, false), &pair(false, true)), whole);
     }
 
+    #[test]
+    fn cached_glyphs_change_only_when_their_source_gamut_changes() {
+        use crate::painter::Notes;
+        use crate::{FontId, GlyphId, GlyphRun, Painter, px};
+        let mut gfx = super::test_glyph_gfx(sprite(0., 0, 7).tile);
+        let mut run = GlyphRun::default();
+        let mut built = 0;
+        let mut draw = |p3: bool| {
+            let mut scene = Scene::recording();
+            let (mut notes, mut state) = (Notes::default(), None);
+            let mut p = Painter::new(&mut gfx, &mut scene, &mut notes, &mut state, Bounds::default(), 1., vec![]);
+            p.with_display_p3(p3, |p| {
+                p.paint_glyph_run(&mut run, point(px(4.), px(8.)), 0, |emit| {
+                    built += 1;
+                    emit(Point::default(), FontId(0), GlyphId(7), px(12.), crate::rgb(0xcd2e9f).into());
+                });
+            });
+            scene.seal();
+            (scene, built)
+        };
+        let (old, n) = draw(false);
+        assert_eq!(n, 1);
+        let (changed, n) = draw(true);
+        assert_eq!(n, 2);
+        assert!(!both_ways(&old, &changed).is_empty());
+        let (same, n) = draw(true);
+        assert_eq!(n, 2);
+        assert!(both_ways(&changed, &same).is_empty());
+        let (back, n) = draw(false);
+        assert_eq!(n, 3);
+        assert!(both_ways(&old, &back).is_empty());
+    }
+
     /// A line is put in whole only where what it reaches is exactly
     /// what its glyphs show: the reach is taken from the line's corner
     /// and moved, the glyphs are each moved, and far enough from the
@@ -3616,32 +3682,9 @@ mod tests {
     /// glyph by glyph, and a line on a screen whole, as ever.
     #[test]
     fn a_line_is_put_whole_only_where_its_reach_is_its_glyphs() {
-        use crate::painter::{Gfx, Notes};
-        use crate::{AtlasKey, FontId, GlyphId, GlyphRun, NoopTextSystem, Painter, PlatformAtlas, SvgRenderer, TextSystem, WindowTextSystem, px};
-        use std::borrow::Cow;
-        /// (No glyph is drawn into it: the one painted is found already.)
-        struct NoAtlas;
-        impl PlatformAtlas for NoAtlas {
-            fn get_or_insert_with<'a>(&self, _: &AtlasKey, _: &mut dyn FnMut() -> anyhow::Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>) -> anyhow::Result<Option<AtlasTile>> {
-                unreachable!("the glyph painted is one found already")
-            }
-            fn remove(&self, _: &AtlasKey) {}
-        }
-        let mut gfx = Gfx {
-            scale_factor: 1.0,
-            rem_size: px(16.0),
-            text_rendering: Default::default(),
-            text_system: Arc::new(WindowTextSystem::new(Arc::new(TextSystem::new(Arc::new(NoopTextSystem::new()))))),
-            sprite_atlas: Arc::new(NoAtlas),
-            svg_renderer: SvgRenderer::new(Arc::new(())),
-            glyph_memo: Default::default(),
-            outlines: Default::default(),
-            text_style: Default::default(),
-            ext: None,
-        };
-        // One glyph, 8 by 8, found.
-        let tile = sprite(0.0, 0, 7).tile;
-        gfx.glyph_memo.insert((0, 7, 12f32.to_bits(), 0, 0), Some((tile.bounds, tile)));
+        use crate::painter::Notes;
+        use crate::{FontId, GlyphId, GlyphRun, Painter, px};
+        let mut gfx = super::test_glyph_gfx(sprite(0., 0, 7).tile);
         // Two of it at 0 and 64, in a line whose corner is at `corner`.
         let mut paint = |corner: f32, alpha: f32| {
             let mut s = Scene::recording();

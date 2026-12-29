@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -30,15 +31,19 @@ with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR", "/var/tmp")) as sc
         manifest += f'[[bin]]\nname="{package}"\npath={json.dumps(str(repo / folder / "build.rs"))}\n'
     (work / "Cargo.toml").write_text(manifest)
     runner = ["jato", "dev", "build"] if shutil.which("jato") else ["cargo", "build"]
-    # Jato dev chooses its own target. Direct Cargo uses this scratch folder.
-    env = dict(os.environ, JATO_CACHE_DIR=str(work / "scripts-cache"), CARGO_TARGET_DIR=str(work / "target"))
-    built = subprocess.run([*runner, "--manifest-path", work / "Cargo.toml", "--message-format=json-render-diagnostics"],
-                           cwd=repo, env=env, check=True, stdout=subprocess.PIPE, text=True)
-    executables = {}
-    for line in built.stdout.splitlines():
-        message = json.loads(line)
-        if message.get("reason") == "compiler-artifact" and message.get("executable"):
-            executables[message["target"]["name"]] = message["executable"]
+    artifacts = runpy.run_path(str(repo / "tools/dev/dev-artifacts"))
+    command = [*runner, "--manifest-path", work / "Cargo.toml"]
+    if runner[0] == "jato" and artifacts["supports_export"]():
+        executables = artifacts["export_executables"](command, work / "programs", [pkg for _, pkg, _ in scripts], cwd=repo)
+    else:
+        env = dict(os.environ, CARGO_TARGET_DIR=str(work / "target"))
+        built = subprocess.run([*command, "--message-format=json-render-diagnostics"],
+                               cwd=repo, env=env, check=True, stdout=subprocess.PIPE, text=True)
+        executables = {}
+        for line in built.stdout.splitlines():
+            message = json.loads(line)
+            if message.get("reason") == "compiler-artifact" and message.get("executable"):
+                executables[message["target"]["name"]] = message["executable"]
     for _, package, _ in scripts:
         if package not in executables or not Path(executables[package]).is_file():
             raise SystemExit(f"The build produced no executable for {package}")
@@ -82,10 +87,20 @@ if os.environ["CASE"] == "built":
         out = work / package / root / profile / "build/check/out"
         out.mkdir(parents=True)
         seen.write_text("")
-        env = dict(os.environ, PATH=str(work), CARGO=str(nested), OUT_DIR=str(out), CASE=case, XDG_CACHE_HOME=str(cache), ZIG_SEEN=str(seen))
+        env = dict(os.environ, PATH=str(work), CARGO=str(nested), OUT_DIR=str(out), CASE=case, XDG_CACHE_HOME=str(cache),
+                   ZIG_SEEN=str(seen), PROFILE=profile)
         env.pop(prefix + "_SKIP", None)
         result = subprocess.run([executables[package]], env=env, cwd=work, capture_output=True, text=True)
         builds = [json.loads(line) for line in seen.read_text().splitlines()]
+        if profile == "jato-dev":
+            scratch = out / "helper-work"
+            if scratch.exists() or not builds:
+                raise SystemExit(f"{package} left a private target or skipped the nested build")
+            for row in builds:
+                for name in ("global", "local"):
+                    if not Path(row[name] or "").is_relative_to(scratch):
+                        raise SystemExit(f"{package} used a shared Zig cache for its private target")
+            return result, sorted(build["target"] for build in builds)
         found = set()
         for build in builds:
             home = Path(build["global"] or "").parent.parent.parent
@@ -102,7 +117,7 @@ if os.environ["CASE"] == "built":
         return result, sorted(build["target"] for build in builds)
 
     for _, package, prefix in scripts:
-        for case, profile in (("failed", "debug"), ("empty", "debug"), ("missing", "debug"), ("failed", "release")):
+        for case, profile in (("failed", "debug"), ("empty", "debug"), ("missing", "debug"), ("failed", "release"), ("failed", "jato-dev")):
             result, built = run(package, prefix, case, case, profile)
             details = (package, "x86_64-unknown-linux-musl", "diagnostic from the nested build")
             if result.returncode == 0 or f"cargo:rustc-env={prefix}_" in result.stdout or not all(s in result.stderr for s in details):
@@ -113,8 +128,8 @@ if os.environ["CASE"] == "built":
                 raise SystemExit(f"{package} built for {built} at once, not both machines")
         # The others build one machine after the other: the second is tried
         # only once the first has a program.
-        if package != "olo-armadad":
-            result, built = run(package, prefix, "built", "built", "debug")
+        for profile in ([] if package == "olo-armadad" else ["debug", "jato-dev"]):
+            result, built = run(package, prefix, "built", "built", profile)
             if result.returncode or built != machines or not all(f"cargo:rustc-env={prefix}_{arch}=" in result.stdout for arch in ("X86_64", "AARCH64")):
                 raise SystemExit(f"{package} didn't build for both machines ({built})\n{result.stdout}{result.stderr}")
         print(f"{package} rejected all three builds and gave Zig caches of its own for each machine")

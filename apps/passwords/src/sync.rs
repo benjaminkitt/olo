@@ -1398,7 +1398,7 @@ mod tests {
     fn locking_after_creates_keeps_the_remote_ids() {
         let mut w = world("close-creates");
         let file = w._dir.join("sam.vault");
-        let key = olo_login_key::vault_key(b"sam", [2; 16]);
+        let key = crate::test_app::verified_key();
         w.vault = Vault::verified(file.clone(), &key, None).unwrap();
         w.sync();
         let made = w.vault.create_vault("Work", "").unwrap();
@@ -1449,7 +1449,7 @@ mod tests {
     fn a_lost_receipt_leaves_the_vault_open_for_review() {
         let mut w = world("lost-receipt");
         let file = w._dir.join("sam.vault");
-        let key = olo_login_key::vault_key(b"sam", [3; 16]);
+        let key = crate::test_app::verified_key();
         w.vault = Vault::verified(file.clone(), &key, None).unwrap();
         w.sync();
         let made = w.vault.create_vault("Work", "").unwrap();

@@ -1,0 +1,427 @@
+"""Check the terminal in two windows of one disposable OTalk client."""
+
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from PIL import Image, ImageStat
+import json
+import os
+import re
+import tempfile
+import time
+
+
+PREFIX = "client.setting."
+SIZE = "terminal.typography.size"
+SCHEME = "interface.appearance.scheme"
+
+
+def exercise_appearance(session, title, target, intent, *, check, wait_for, save_report, view, rpc):
+    desk = Path("/work/desk")
+    env = session.desktop()
+    check(session.args.client_case == ["appearance"] and session.scratch == desk and Path.cwd() == desk.parent
+          and session.profile.resolve(strict=True) == session.profile == desk / "profile"
+          and env["OLO_TEST_DESKTOP"] == session.name and env.get("OLO_TEST_DESKTOP_ID")
+          and Path(env["XDG_RUNTIME_DIR"]).resolve(strict=True) == desk / "run"
+          and session.env["REX_SERVER_SOCKET"] == os.environ["REX_SERVER_SOCKET"] == "unix:///work/rex.sock"
+          and (desk.parent / "rex.sock").is_socket() and os.getuid() != 0,
+          "Use the private Studio desktop, client and server.")
+    owner = session.front(title)
+    check(Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk"), "Studio needs the test client.")
+    settings = session.profile / "rex/terminal/preferences.json"
+    report = {}
+
+    def save(stage, **result):
+        report[stage] = result
+        save_report("appearance", report)
+        print("Checked", stage, flush=True)
+
+    def profile():
+        check(settings.resolve(strict=True) == settings and not settings.stat().st_mode & 0o077,
+              "Expected private preferences.")
+        return json.loads(settings.read_bytes())["choices"]
+
+    def selected():
+        live = view(target)
+        return live["active_window_id"], [(w["window_id"], w["focused_block_id"]) for w in live["windows"]]
+
+    def action(identifier, **args):
+        request = dict(id=identifier, args=args) if args else identifier
+        result = intent("RunRexActionIntent", action=request)
+        check(result["result"] == "actions" and len(result["results"]) == 1, f"Unexpected reply to {identifier}. {result.get('reason', '')}")
+        return result["results"][0]
+
+    def setting(path, value=None):
+        key = PREFIX + path
+        if value is None:
+            value = initial["values"][key]
+        check(action(key, value=value) == value and profile()["values"][key] == value, f"{path} was not saved.")
+
+    def windows():
+        return {w["id"]: w for w in session.screen()
+                if w["pid"] == owner["pid"] and w["app_id"] == owner["app_id"] and w["title"] == title}
+
+    def live(ref):
+        w = windows().get(ref["id"])
+        return w if w and w["surface"] == ref["surface"] and w.get("content") and not w.get("settling") else None
+
+    def front(ref):
+        if not (w := live(ref)) or not w["focused"]:
+            session.ipc("activate", id=ref["id"])
+        return wait_for("the selected workspace", lambda: (w := live(ref)) and w["focused"] and w, 6)
+
+    def watch(ref, name, match):
+        last = None
+
+        def settled():
+            nonlocal last
+            w = live(ref)
+            if not w:
+                return
+            t = next((t for t in session.menu(tree=True) if t["surface"] == ref["surface"]), None)
+            if not t or any(abs(t[k] - w["content"][k]) > 1 for k in ("width", "height")):
+                return
+            nodes = [n for n in t["nodes"] if not n.get("offscreen")]
+            terms = [n for n in nodes if n["role"] == "Terminal"]
+            size = next((m for n in nodes if n["role"] == "Label"
+                         and (m := re.search(r"(\d+) × (\d+)$", n.get("name", "")))), None)
+            state = dict(width=w["content"]["width"], height=w["content"]["height"],
+                         side=any(n["role"] == "Segment" and n["name"] == "Sessions" for n in nodes),
+                         tabs=[n for n in nodes if n["role"] == "Tab" and "selected" in n],
+                         head=next((n for n in nodes if n.get("name") == "Close Pane" and n["role"] == "Button"), None),
+                         term=terms[0] if len(terms) == 1 else None,
+                         grid=tuple(map(int, size.groups())) if size else None)
+            last = dict(width=state["width"], height=state["height"], grid=state["grid"],
+                        head=bool(state["head"]), tabs=len(state["tabs"]), side=state["side"], term=bool(state["term"]))
+            return state if match(state) else None
+        try:
+            return wait_for(name, settled, 8)
+        except TimeoutError:
+            save("timeout", check=name, original=ref["id"] == owner["id"], last=last,
+                 frames=[dict(size=(w["frame"]["width"], w["frame"]["height"]),
+                              behind=w.get("behind", False), focused=w["focused"]) for w in windows().values()])
+            raise
+
+    def sidebar(shown, width):
+        # Focus mode removes the status bar as well as the sidebar.
+        return watch(other, f"sidebar shown={shown}", lambda s: s["term"] and s["side"] == shown
+                     and s["width"] == width and bool(s["grid"]) == shown)
+
+    def ready(ref, match=lambda s: True):
+        return watch(ref, "the Studio terminal", lambda s: s["term"] and s["grid"] and match(s))
+
+    def move(ref, x, y):
+        w = front(ref)
+        session.kit("move", round(w["content"]["x"] + x), round(w["content"]["y"] + y))
+
+    def shot(ref):
+        w = front(ref)
+        session.menu(review=True)
+        session.wait_for_picture(w["surface"], time.monotonic() + 5, "workspace colors")
+        with tempfile.TemporaryDirectory(dir=desk) as temp:
+            path = Path(temp) / "client.png"
+            session.kit("shot", path, *(w["content"][k] for k in ("x", "y", "width", "height")))
+            with Image.open(path) as image:
+                return image.convert("RGB")
+
+    def center(ref):
+        t = ready(ref)["term"]
+        return tuple(round((t[key] + t[side] * place) * session.args.scale) for place in (.3, .7)
+                     for key, side in (("x", "width"), ("y", "height")))
+
+    def painted(ref, expected):
+        front(ref)
+        area = center(ref)
+
+        def read():
+            color = ImageStat.Stat(shot(ref).crop(area)).median
+            return color if max(abs(a-b) for a,b in zip(color, expected)) <= 3 else None
+        return wait_for(f"terminal background {expected}", read, 8)
+
+    initial = profile()
+    local = session.ipc("get_settings")["settings"]["rex"]
+    original = selected()
+    check(len(original[1]) == 2 and initial["values"][PREFIX + SCHEME] == "auto"
+          and set(windows()) == {owner["id"]}, "Expected the original two Studio tabs.")
+    session.appearance("light")
+    original_grid = ready(owner, lambda s: s["side"] and len(s["tabs"]) == 2)["grid"]
+    action("client.window.new")
+    other = wait_for("another Rex workspace", lambda: next(
+        (w for w in windows().values() if w["id"] != owner["id"] and w.get("surface") and w["focused"]), None))
+    check(other["surface"] != owner["surface"], "The two workspaces share a surface.")
+    pair = (owner, other)
+    if other.get("group") is not None:
+        session.ipc("ungroup_window", id=other["id"])
+        wait_for("two visible windows", lambda: all((w := live(r)) and not w.get("behind") for r in pair))
+    [area] = session.ipc("usable_areas")["areas"]
+    free = area["free"]
+    # Keep both visible at once. At high scale their edges can overlap.
+    width = max(755, min(owner["frame"]["width"], free["width"] // 2 - 16))
+    height = min(owner["frame"]["height"], free["height"] - 84)
+    for w, x in zip(pair, (8, free["width"] - width - 8)):
+        session.ipc("place", id=w["id"], frame=dict(x=free["x"] + x, y=free["y"] + 48, width=width, height=height))
+    wait_for("two placed windows", lambda: all((w := live(r)) and w["frame"]["width"] == width
+             and w["frame"]["height"] == height for r in pair))
+    base, second = [ready(w, lambda s: s["side"] and len(s["tabs"]) == 2) for w in pair]
+
+    # Alternate the window that receives a shortcut. Both grids should change.
+    def key(ref, code, expected, test=None):
+        front(ref)
+        session.kit("key", 125, code)
+        wait_for(f"text size {expected}", lambda: profile()["values"][PREFIX + SIZE] == expected, 5)
+        if test:
+            return [watch(w, f"grid at {expected} points", lambda s: s["term"] and s["grid"]
+                          and test(s["grid"], before["grid"]))["grid"] for w, before in zip(pair, (base, second))]
+
+    normal = initial["values"][PREFIX + SIZE]
+    save("placed", grids=[base["grid"], second["grid"]])
+    # Neighboring point sizes can snap to the same cell width.
+    key(other, 12, normal - 1)
+    small = key(other, 12, normal - 2, lambda g, b: g[0] >= b[0] and g[1] > b[1])
+    key(owner, 13, normal - 1)
+    back = key(owner, 13, normal, lambda grid, before: grid == before)
+    key(other, 13, normal + 1)
+    big = key(other, 13, normal + 2, lambda g, b: g[0] <= b[0] and g[1] < b[1])
+    reset = key(owner, 11, normal, lambda grid, before: grid == before)
+    check(back == reset and profile() == initial, "Reset changed another setting.")
+    save("shortcuts", smaller=small, larger=big, reset=reset)
+
+    light = [255, 255, 255]
+    dark = [40, 42, 54]
+    setting("themes.light.palette", "classic-light")
+    setting("themes.dark.palette", "dracula-dark")
+    for w in pair:
+        painted(w, light)
+    for mode, desktop, ink in (("dark", "light", dark), ("light", "dark", light)):
+        if mode == "light":
+            session.appearance("dark")
+            for w in pair:
+                painted(w, dark)
+            setting(SCHEME, "auto")
+        check(action("client.appearance.switch_mode", mode="toggle") == mode
+              and profile()["values"][PREFIX + SCHEME] == mode, "Toggle did not follow Auto.")
+        seen = []
+        for look in (desktop, mode, desktop):
+            session.appearance(look)
+            seen.append([painted(w, ink) for w in pair])
+        save("fixed " + mode, colors=seen)
+    setting(SCHEME, "auto")
+    for w in pair:
+        painted(w, dark)
+    session.appearance("light")
+    for w in pair:
+        painted(w, light)
+    save("auto", switched=True, windows=2)
+
+    # A keyboard or pointer gesture changes only the active sidebar.
+    front(other)
+    command = "app.toggle_sidebar"
+
+    def sidebar_key():
+        menus = session.menu(menus_window=other["surface"])["entries"]
+        check(any(e["command"] == command and e["enabled"] and e["keys"] == "⌥⌘S" for e in menus),
+              "The disposable client needs the default Mac keyboard profile.")
+        session.kit("key", 56, 125, 31)
+
+    def unchanged():
+        stable = ready(owner, lambda s: s["side"] and s["width"] == base["width"])
+        check(stable["term"]["width"] == base["term"]["width"] and selected() == original,
+              "An action moved the other workspace or changed the current tab.")
+
+    sidebar_key()
+    folded = sidebar(False, second["width"])
+    check(folded["term"]["width"] > second["term"]["width"], "Hiding the sidebar did not free space.")
+    unchanged()
+    sidebar_key()
+    ready(other, lambda s: s["side"] and s["term"]["width"] == second["term"]["width"])
+    unchanged()
+    save("keyboard sidebar", fixed_width=folded["width"], same_neighbor=True)
+
+
+    # app_server sends a finger scroll and a separate lift. Keep Alt held
+    # until the application sees the movement, as a physical pad would.
+    def swipe(dx, alt, side):
+        t = watch(other, "a swipe target", lambda s: s["term"])["term"]
+        move(other, t["x"] + t["width"] / 2, t["y"] + t["height"] / 2)
+        if alt:
+            session.ipc("synthetic", events=[dict(type="key", key=56, pressed=True)])
+        try:
+            session.kit("scroll", dx, 0)
+            time.sleep(.16)
+            session.kit("scroll", 0, 0)
+            time.sleep(.14)
+            sidebar(side, second["width"])
+        finally:
+            if alt:
+                session.ipc("synthetic", events=[dict(type="key", key=56, pressed=False)])
+        unchanged()
+
+    gestures = "interface.keyboard_trackpad.use_gestures"
+    selector = "interface.window.sidebar_swipe"
+    setting(gestures, False)
+    swipe(72, False, True)
+    setting(gestures, True)
+    swipe(12, False, True)
+    swipe(72, False, False)
+    swipe(-72, False, True)
+    setting(selector, "option_swipe")
+    swipe(72, False, True)
+    swipe(72, True, False)
+    swipe(-72, True, True)
+    setting(selector, "off")
+    swipe(72, False, True)
+    setting(selector)
+    save("swipe", plain=True, alt=True, disabled=True, short=True, same_neighbor=True)
+
+    toolbar = "interface.toolbar.auto_hide_toolbar"
+    headers = "interface.panes.headers"
+
+    # Both windows show the same live terminal. Its host grid must follow
+    # the active workspace even when an inactive sibling repaints.
+    active_block = dict(original[1])[original[0]]
+
+    def host_grid():
+        size = rpc("com.superlogical.terminal.size", session_id=target, block_id=active_block)
+        return size["columns"], size["rows"]
+
+    def fits(ref, cols, expected):
+        front(ref)
+        state = ready(ref, lambda s: cols(s["grid"][0]) and s["width"] == expected)
+        wait_for("the selected terminal size on the server", lambda: host_grid() == state["grid"], 5)
+        return state["grid"]
+
+    original_frame = front(other)["frame"]
+    delta = min(140, original_frame["width"] - 715)
+    session.ipc("place", id=other["id"], frame=dict(original_frame, width=original_frame["width"] - delta))
+    small_width = second["width"] - delta
+    first_grid = base["grid"]
+    smaller = fits(other, lambda n: n < first_grid[0], small_width)
+    check(fits(owner, lambda n: n == first_grid[0], base["width"]) == first_grid, "The first workspace lost its grid.")
+    check(fits(other, lambda n: n == smaller[0], small_width) == smaller, "The second workspace lost its grid.")
+    session.ipc("place", id=other["id"], frame=original_frame)
+    fits(other, lambda n: n == first_grid[0], second["width"])
+    save("size owner", smaller=smaller, original=first_grid, restored=True)
+
+    def hover(full):
+        w = front(other)
+        check(bool(w.get("fullscreen")) == full, "Fullscreen changed in another window.")
+        move(other, w["content"]["width"] / 2, w["content"]["height"] - 5)
+        # Fullscreen and toolbar changes resize the terminal before the
+        # host publishes the new row and column counts in the status bar.
+        def arranged(s):
+            cols, rows = s["grid"]
+            return (not s["tabs"] and not s["head"] and rows > second["grid"][1]
+                    and (not full or (s["width"] > second["width"] and cols > second["grid"][0])))
+
+        plain = ready(other, arranged)
+        wait_for("the original hover grid on the server", lambda: host_grid() == plain["grid"], 5)
+        t = plain["term"]
+        move(other, t["x"] + t["width"] / 2, t["y"] + 1)
+        strip = ready(other, lambda s: len(s["tabs"]) == 2)
+        strip_grid = host_grid()
+        move(other, t["x"] + t["width"] / 2, t["y"] + t["height"] / 2)
+        head = ready(other, lambda s: not s["tabs"] and s["head"])
+        button = head["head"]
+        move(other, button["x"] + button["width"] / 2, button["y"] + button["height"] / 2)
+        on_button = ready(other, lambda s: s["head"] and not s["tabs"])
+        move(other, plain["width"] / 2, plain["height"] - 5)
+        gone = ready(other, lambda s: not s["tabs"] and not s["head"])
+        stages = (plain, strip, head, on_button, gone)
+        after = host_grid()
+        save("fullscreen geometry" if full else "normal geometry",
+             host=[strip_grid, after], grids=[s["grid"] for s in stages],
+             bounds=[[s["term"][k] for k in ("x", "y", "width", "height")] for s in stages])
+        check(strip_grid == after == plain["grid"] and all(s["grid"] == plain["grid"] and
+                  all(s["term"][k] == t[k] for k in ("x", "y", "width", "height"))
+                  for s in (strip, head, on_button, gone)),
+              "The temporary controls moved the terminal.")
+        unchanged()
+        save("fullscreen hover" if full else "hover", grid=plain["grid"], close_button=True, tabs=2)
+
+    setting(headers, "on_hover")
+    setting(toolbar, "on_hover")
+    hover(False)
+    check(action("client.window.fullscreen.toggle")["fullscreen"], "Could not enter fullscreen.")
+    wait_for("fullscreen", lambda: (w := live(other)) and w.get("fullscreen"))
+    hover(True)
+    setting("interface.window.window_width", False)
+    full_width = ready(other)["width"]
+    for shown in (False, True):
+        action("client.sidebar.toggle")
+        sidebar(shown, full_width)
+    unchanged()
+    check(not action("client.window.fullscreen.toggle")["fullscreen"], "Could not leave fullscreen.")
+    wait_for("the original width", lambda: (w := live(other)) and w["content"]["width"] == second["width"])
+    setting("interface.window.window_width")
+    setting(toolbar)
+    setting(headers)
+    restored = ready(other, lambda s: len(s["tabs"]) == 2 and not s["head"])
+    check(restored["term"]["height"] == second["term"]["height"], "The permanent strip did not return.")
+    save("fullscreen width", width=full_width, restored=restored["width"])
+
+    frame = front(other)["frame"]
+    width = 346
+    session.ipc("place", id=other["id"], frame=dict(frame, width=width + frame["width"] - restored["width"]))
+    watch(other, "a narrow terminal", lambda s: abs(s["width"] - width) <= 1 and s["term"] and not s["side"])
+    sidebar_key()
+    watch(other, "the narrow sidebar", lambda s: not s["term"] and s["side"])
+    sidebar_key()
+    watch(other, "the narrow terminal again", lambda s: s["term"] and not s["side"])
+    unchanged()
+    session.ipc("place", id=other["id"], frame=frame)
+    ready(other, lambda s: s["side"] and s["width"] == second["width"])
+    save("narrow", width=width, terminal_restored=True)
+
+    # The theme picker follows the forced mode even on a light desktop.
+    for ref in pair:
+        front(ref)
+        move(ref, 12, 12)
+    setting(SCHEME, "dark")
+    for w in pair:
+        painted(w, dark)
+
+    def refuse(run, reason):
+        try:
+            answer = run()
+        except RuntimeError as exc:
+            check(reason in str(exc), f"Unexpected theme error. {exc}")
+        else:
+            raise RuntimeError(f"Expected a theme refusal, got {answer}.")
+
+    before = profile()
+    for name, reason in (("No such Studio theme", "No terminal theme matches"), ("Dark", "More than one theme matches")):
+        refuse(lambda: action("client.theme.change", name=name), reason)
+        check(before == profile(), "A refused theme overwrote the current choice.")
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        def popup():
+            for tree in session.menu(tree=True):
+                items = {n["name"] for n in tree["nodes"] if n["role"] == "MenuItem" and n["enabled"]}
+                if {"Classic Dark", "BeOS Dark"} <= items:
+                    return tree["surface"]
+
+        pending = worker.submit(action, "client.theme.change")
+        surface = wait_for("the dark terminal theme menu", popup, 6)
+        wait_for("theme menu paint", lambda: session.menu(window_picture=surface).get("ready"))
+        check(not pending.done(), "The picker completed before a choice.")
+        session.kit("key", 1)  # Escape dismisses this menu.
+        refuse(lambda: pending.result(timeout=6), "No terminal theme was selected")
+    check(profile() == before, "Cancelling the picker changed a theme.")
+    action("client.theme.change", name="BeOS Dark")
+    selected_colors = [painted(w, (29, 32, 37)) for w in pair]
+    action("client.theme.change", name="dracula-dark")
+    check(profile() == before, "Restoring the palette changed another setting.")
+    save("theme", unknown=True, ambiguous=True, cancelled=True, selected_colors=selected_colors)
+
+    front(other)
+    check(action("client.window.close") is None, "The second workspace did not close.")
+    wait_for("only the first workspace", lambda: set(windows()) == {owner["id"]})
+    front(owner)
+    session.ipc("place", id=owner["id"], frame=owner["frame"])
+    wait_for("the original frame", lambda: (w := live(owner)) and w["frame"] == owner["frame"])
+    setting("themes.light.palette")
+    setting("themes.dark.palette")
+    setting(SCHEME)
+    session.appearance(session.args.theme)
+    ready(owner, lambda s: s["side"] and s["grid"] == original_grid)
+    check(selected() == original and profile() == initial and session.ipc("get_settings")["settings"]["rex"] == local,
+          "The appearance check changed the session or preferences.")
+    save("restored", grid=original_grid, same_tabs=True)

@@ -16,6 +16,7 @@ olo-crash.workspace = true
 olo-kit.workspace = true
 olo-kit-base.workspace = true
 olo-xdg.workspace = true
+olo-preferences-index = { path = "../../crates/preferences-index" }
 olo-protocol.workspace = true
 olo-calendar.workspace = true
 olo-todo.workspace = true

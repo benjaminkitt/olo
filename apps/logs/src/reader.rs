@@ -159,10 +159,16 @@ fn holds(f: &std::fs::File, at: u64, tail: &[u8]) -> std::io::Result<bool> {
 pub fn run(follow: bool, from: Option<u64>, wake: Wake, on: &mut dyn FnMut(Update) -> bool) {
     // SAFETY: getuid has no preconditions.
     let uid = unsafe { libc::getuid() };
-    let files = journal::user_files(uid);
-    if files.is_empty() {
+    let mut files = journal::user_files(uid);
+    let Some(last) = files.last() else {
         on(Update::Failed(olo_kit::words::tr("There is no journal for this user to read (in /var/log/journal or /run/log/journal).").into()));
         return;
+    };
+    // During rotation only the archives may exist. Watch the name the
+    // next journal will take, even in that gap.
+    let active = last.with_file_name(format!("user-{uid}.journal"));
+    if follow && *last != active {
+        files.push(active);
     }
     run_files(&files, follow, from, wake, on)
 }
@@ -178,12 +184,16 @@ pub fn run(follow: bool, from: Option<u64>, wake: Wake, on: &mut dyn FnMut(Updat
 /// does a file that can't be opened, the one being written or the one
 /// that took its place, except while that one is still being made.
 fn run_files(files: &[std::path::PathBuf], follow: bool, from: Option<u64>, wake: Wake, on: &mut dyn FnMut(Update) -> bool) {
+    // Hold the active file through the initial read. It can rotate while
+    // the reader spends several seconds on the archives.
+    let last = files.len() - 1;
+    let current = Journal::open(&files[last]);
     // Where each begins: a file ends before the next one's first entry,
     // so one whose next begins before `from` holds nothing wanted (one
     // that begins at `from` may have an entry of that microsecond before
     // it, which `from` takes in).
     let begins: Vec<u64> = match from {
-        Some(_) => files.iter().map(|p| Journal::open(p).map_or(0, |j| j.head_realtime())).collect(),
+        Some(_) => files[..last].iter().map(|p| Journal::open(p).map_or(0, |j| j.head_realtime())).chain([current.as_ref().map_or(0, |j| j.head_realtime())]).collect(),
         None => Vec::new(),
     };
     let wanted = |i: usize| match (from, begins.get(i + 1)) {
@@ -193,21 +203,26 @@ fn run_files(files: &[std::path::PathBuf], follow: bool, from: Option<u64>, wake
     let mut builder = Builder::default();
     let mut entries = Vec::new();
     let mut active: Option<Journal> = None;
-    let last = files.len() - 1;
+    let mut positions = std::collections::HashMap::new();
     // (What's read goes to the window at most every `PACE` while it
     // loads, the first batch at once: a frame each batch was every
     // vblank for the seconds a long journal takes, for a count going up.)
     let mut pending = Pending::new(&builder);
     let mut sent: Option<std::time::Instant> = None;
-    for (i, path) in files.iter().enumerate().filter(|(i, _)| wanted(*i)) {
-        let mut j = match Journal::open(path) {
+    let older = files[..last].iter().enumerate().filter(|(i, _)| wanted(*i)).map(|(i, path)| (i, Journal::open(path)));
+    for (i, opened) in older.chain([(last, current)]) {
+        let mut j = match opened {
             Ok(j) => j,
+            Err(e) if follow && i == last && being_created(&e) => continue,
             Err(e) if i == last => {
                 failed(pending, &e, on);
                 return;
             }
             Err(_) => continue,
         };
+        if let Some(position) = positions.remove(&j.id) {
+            j.position = position;
+        }
         loop {
             entries.clear();
             let read = j.read_new(BATCH, &mut entries);
@@ -230,6 +245,8 @@ fn run_files(files: &[std::path::PathBuf], follow: bool, from: Option<u64>, wake
         }
         if i == last {
             active = Some(j);
+        } else if follow {
+            positions.insert(j.id, j.position);
         }
     }
     if !pending.is_empty() && !on(pending.update()) {
@@ -238,9 +255,9 @@ fn run_files(files: &[std::path::PathBuf], follow: bool, from: Option<u64>, wake
     if !on(Update::Loaded) || !follow {
         return;
     }
-    let Some(mut j) = active else { return };
     let Wake { look, poll, tx, rx: woken } = wake;
-    let watched = j.path.clone();
+    let watched = files[last].clone();
+    let initial: std::collections::HashSet<_> = files[..last].iter().collect();
     let watch = olo_kit_base::watch::watch([watched.clone()], move |_| {
         let _ = tx.send(());
     });
@@ -254,36 +271,45 @@ fn run_files(files: &[std::path::PathBuf], follow: bool, from: Option<u64>, wake
         }
         while woken.try_recv().is_ok() {}
         last_read = Some(std::time::Instant::now());
-        loop {
-            entries.clear();
-            if let Err(e) = j.read_new(BATCH, &mut entries) {
-                let mut p = Pending::new(&builder);
-                p.add(&mut builder, &entries);
-                failed(p, &e, on);
-                return;
-            }
-            if entries.is_empty() {
-                break;
-            }
-            if !on(build(&mut builder, &entries)) {
-                return;
-            }
+        if let Some(j) = &mut active
+            && !read_more(j, true, &mut entries, &mut builder, on)
+        {
+            return;
         }
-        // Rotated: what was written to the old file is read above (we
-        // still have it open); go on with the new one, and read what it
-        // holds already at once. (The change that told of it was taken
-        // with this look: the new file's entries waited for the next, or
-        // the half minute of `LOOK`.)
-        if j.replaced() {
-            match Journal::open(&j.path) {
-                Ok(new) => {
-                    j = new;
+        if active.as_ref().is_none_or(Journal::replaced) {
+            let next = Journal::open(&watched);
+            // A last write may have landed between our read and the
+            // rename. Keep this descriptor through the replacement open.
+            if let Some(j) = &mut active
+                && !read_more(j, true, &mut entries, &mut builder, on)
+            {
+                return;
+            }
+            for path in journal::archives(&watched) {
+                if initial.contains(&path) {
+                    continue;
+                }
+                let Ok(mut archive) = Journal::open(&path) else { continue };
+                if positions.contains_key(&archive.id) || active.as_ref().is_some_and(|j| j.id == archive.id) || next.as_ref().is_ok_and(|j| j.id == archive.id) {
+                    continue;
+                }
+                if !read_more(&mut archive, false, &mut entries, &mut builder, on) {
+                    return;
+                }
+                positions.insert(archive.id, archive.position);
+            }
+            match next {
+                Ok(mut new) => {
+                    if let Some(old) = active.take() {
+                        positions.insert(old.id, old.position);
+                    }
+                    if let Some(position) = positions.remove(&new.id) {
+                        new.position = position;
+                    }
+                    active = Some(new);
                     first = true;
                 }
-                // (Moved away and not made again yet, or its header not
-                // all written: the next change tells of it.)
-                Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::UnexpectedEof) => {}
-                // (It stayed on the old file for good.)
+                Err(e) if being_created(&e) => {}
                 Err(e) => {
                     failed(Pending::new(&builder), &e, on);
                     return;
@@ -293,6 +319,31 @@ fn run_files(files: &[std::path::PathBuf], follow: bool, from: Option<u64>, wake
         // Nothing new: check the receiver is still there.
         if !on(Update::Lines { new: Vec::new(), more: Vec::new() }) {
             return;
+        }
+    }
+}
+
+fn being_created(e: &std::io::Error) -> bool {
+    matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::UnexpectedEof)
+}
+
+/// Keep entries read before an error. Only the active file failing
+/// ends the follow, as during the initial load.
+fn read_more(j: &mut Journal, active: bool, entries: &mut Vec<journal::Entry>, builder: &mut Builder, on: &mut dyn FnMut(Update) -> bool) -> bool {
+    loop {
+        entries.clear();
+        let read = j.read_new(BATCH, entries);
+        if !entries.is_empty() && !on(build(builder, entries)) {
+            return false;
+        }
+        if let Err(e) = read {
+            if active {
+                failed(Pending::new(builder), &e, on);
+            }
+            return !active;
+        }
+        if entries.is_empty() {
+            return true;
         }
     }
 }
@@ -766,6 +817,63 @@ mod tests {
         let read = journal_followed(&path, vec![Box::new(move || std::fs::rename(from, to).unwrap())], 3);
         let why = "The journal couldn't be read: not a journal file".to_owned();
         assert_eq!(read, Some((vec!["before".to_owned()], Some((why, true)))), "a file that isn't a journal put in its place");
+    }
+
+    #[test]
+    fn a_journal_fifo_needs_no_writer_to_refuse_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("user-1000.journal");
+        fifo_at(&path);
+        let (done, result) = std::sync::mpsc::channel();
+        let fifo = path.clone();
+        let reader = std::thread::spawn(move || {
+            _ = done.send(Journal::open(&fifo).is_err());
+        });
+        let refused = result.recv_timeout(Duration::from_secs(5));
+        if refused.is_err() {
+            // Release an older reader stuck in open.
+            let _writer = std::fs::OpenOptions::new().read(true).write(true).open(&path);
+        }
+        reader.join().unwrap();
+        assert_eq!(refused, Ok(true));
+    }
+
+    #[test]
+    fn a_journal_follows_two_rotations_and_resumes_a_returning_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("user-1000.journal");
+        let old = dir.path().join("user-1000@first.journal");
+        let earlier = dir.path().join("user-1000@earlier.journal");
+        journal_of(&earlier, 50, &["earlier"], Damage::Not);
+        journal_of(&path, 100, &["one", "two", "three"], Damage::Not);
+        let mut messages = Vec::new();
+        let mut wake = Wake::default();
+        wake.look = Duration::from_millis(100);
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        run_files(&[earlier, path.clone()], true, None, wake, &mut |event| {
+            match event {
+                Update::Loaded => {}
+                Update::Lines { new, .. } => {
+                    for line in new {
+                        if line.message == "earlier" {
+                            // Both rotations happen while reading the first archive.
+                            std::fs::rename(&path, &old).unwrap();
+                            journal_of(&dir.path().join("user-1000@second.journal"), 200, &["middle"], Damage::Not);
+                            journal_of(&path, 300, &["latest"], Damage::Not);
+                        }
+                        if line.message == "latest" {
+                            std::fs::rename(&path, dir.path().join("user-1000@third.journal")).unwrap();
+                            std::fs::rename(&old, &path).unwrap();
+                            journal::tests::append(&path, false, 400_000_000, "again");
+                        }
+                        messages.push(line.message);
+                    }
+                }
+                Update::Failed(why) => panic!("{why}"),
+            }
+            std::time::Instant::now() < until && messages.last().is_none_or(|line| line != "again")
+        });
+        assert_eq!(messages, ["earlier", "one", "two", "three", "middle", "latest", "again"]);
     }
 
     /// A journal file that can't be read: the one being written fails the

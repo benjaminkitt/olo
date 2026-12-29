@@ -6,6 +6,7 @@ use olo_rex_vt::{GhosttyTerminal, MAX_SNAPSHOT_BYTES, SnapshotFramer, VtError, t
 
 #[derive(Default)]
 pub struct Attachment {
+    require_snapshot: bool,
     bytes: Vec<u8>,
     framer: SnapshotFramer,
 }
@@ -17,12 +18,20 @@ pub struct InitialScreen<'a> {
 }
 
 impl Attachment {
+    /// A fresh Rex data ticket begins with a snapshot. Legacy raw VT readers still use Default.
+    pub fn snapshot() -> Self {
+        Self { require_snapshot: true, ..Self::default() }
+    }
+
     pub fn push<'a>(&mut self, chunk: &'a [u8]) -> Result<Option<InitialScreen<'a>>, VtError> {
         const MAGIC: &[u8] = b"GHOSTSNP";
         let previous = self.bytes.len();
         if previous < MAGIC.len() {
             let overlap = (MAGIC.len() - previous).min(chunk.len());
             if chunk[..overlap] != MAGIC[previous..previous + overlap] {
+                if self.require_snapshot {
+                    return Err(VtError::InvalidValue);
+                }
                 let live = if previous == 0 {
                     Cow::Borrowed(chunk)
                 } else {
@@ -67,6 +76,38 @@ mod tests {
         assert!(result.terminal.is_some());
         assert_eq!(result.snapshot_size, bytes.len());
         assert_eq!(&*result.live, b"!\n");
+    }
+
+    #[test]
+    fn the_live_tail_continues_a_partial_escape_and_keeps_the_first_control() {
+        use olo_rex_client::{DemuxItem, InlineApc, InlineApcDemuxer};
+        let mut term = GhosttyTerminal::new(40, 12).unwrap();
+        term.set_snapshot_continuation_limit(1024).unwrap();
+        term.vt_write(b"start\x1b[");
+        let mut bytes = term.encode_snapshot().unwrap();
+        let length = bytes.len();
+        bytes.extend_from_slice(b"2;3H\x1b_rex1;9;{\"type\":\"resize\",\"cols\":40,\"rows\":12}\x1b\\end");
+        let mut attach = Attachment::snapshot();
+        let initial = attach.push(&bytes).unwrap().unwrap();
+        assert_eq!(initial.snapshot_size, length);
+        let mut replica = initial.terminal.unwrap();
+        let mut controls = 0;
+        for item in InlineApcDemuxer::new(9).try_push(&initial.live).unwrap() {
+            match item {
+                DemuxItem::Vt(b) => replica.vt_write(&b),
+                DemuxItem::Apc(InlineApc::Resize { cols, rows, .. }) => {
+                    assert_eq!((cols, rows), (40, 12));
+                    controls += 1;
+                }
+                _ => panic!("unexpected control"),
+            }
+        }
+        assert_eq!(controls, 1);
+        assert_eq!(replica.viewport_row_text(0), "start");
+        assert_eq!(replica.viewport_row_text(1), "  end");
+        assert!(Attachment::snapshot().push(b"plain text").is_err());
+        bytes[length - 1] ^= 1;
+        assert!(Attachment::snapshot().push(&bytes).is_err());
     }
 
     #[test]

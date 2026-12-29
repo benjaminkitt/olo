@@ -58,9 +58,13 @@ pub fn list(mut file: File, pw: Option<&str>) -> Result<Vec<Entry>> {
 
 pub fn extract(file: File, sink: &mut Sink, pw: Option<&str>, ctl: &Control) -> Result<()> {
     let mut r = ArchiveReader::new(file, password(pw)).map_err(seven_error)?;
-    ctl.total(r.archive().files.iter().map(|e| e.size).sum());
+    ctl.total(r.archive().files.iter().map(|e| e.size).fold(0, u64::saturating_add));
     let mut failed: Option<Error> = None;
     let walked = r.for_each_entries(|e, data| {
+        if let Err(err) = ctl.check() {
+            failed = Some(err);
+            return Ok(false);
+        }
         if e.is_anti_item {
             return Ok(true);
         }
@@ -73,7 +77,7 @@ pub fn extract(file: File, sink: &mut Sink, pw: Option<&str>, ctl: &Control) -> 
             sink.dir(&rel, mode(e), mtime(e)).map_err(Error::Io)
         } else {
             let mut counted = ctl.counted(data);
-            sink.file(&rel, &mut counted, mode(e), mtime(e)).map_err(|err| stopped_or(err, ctl))
+            sink.sized(&rel, &mut counted, e.size, mode(e), mtime(e)).map_err(|err| stopped_or(err, ctl))
         };
         match done {
             Ok(()) => Ok(true),
@@ -131,6 +135,6 @@ pub fn compress(walked: &[Walked], file: File, pw: Option<&str>, ctl: &Control) 
             push(None)?;
         }
     }
-    w.finish().map_err(Error::Io)?;
+    w.finish()?.sync_all()?;
     Ok(())
 }

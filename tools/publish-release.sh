@@ -5,7 +5,7 @@
 # make sure you always run it in the background so you can move on with
 # work instead of waiting for a slow upload").
 #
-#   tools/publish-release.sh NOTES.md [--dry-run] [--from-nothing] [--new-image]
+#   tools/publish-release.sh NOTES.md [--dry-run] [--from-nothing] [--new-image] [--retry-failed=FILE]
 #   tools/publish-release.sh --choose-only
 #
 # NOTES.md: the release's notes, beginning with a concise 1-3 sentence
@@ -131,7 +131,8 @@
 #     automatically for me"). OLO_NO_HOST_UPGRADE=1 leaves the host be.
 #     What it couldn't do is said in the log and doesn't undo the publish.
 set -euo pipefail
-USAGE="usage: tools/publish-release.sh NOTES.md [--dry-run] [--from-nothing] [--new-image] | --choose-only"
+USAGE="usage: tools/publish-release.sh NOTES.md [--dry-run] [--from-nothing] [--new-image] [--retry-failed=FILE] | --choose-only"
+RETRY_ARGS=()
 CHOOSE_ONLY=0
 DRY=0
 FROM_NOTHING=0
@@ -148,6 +149,7 @@ else
             --dry-run) DRY=1 ;;
             --from-nothing) FROM_NOTHING=1 ;;
             --new-image) NEW_IMAGE=1 ;;
+            --retry-failed=?*) RETRY_ARGS=(--retry-failed "$(realpath -e -- "${arg#*=}")") ;;
             *) echo "publish-release: $arg? $USAGE" >&2; exit 2 ;;
         esac
     done
@@ -494,13 +496,20 @@ if [ -n "$MACHINE" ]; then
     JATO_BUDGET=(-e "JATO_MAX_SIZE=${RELEASE_JATO_GB}GiB")
 elif $DOCKER --version 2>/dev/null | grep -qi podman && [ "$(id -u)" != 0 ]; then
     USERNS=(--userns=keep-id)
+    # The Git store and Cargo registry are shared with the host. Leave
+    # their labels alone. Rootless Podman can run these release containers
+    # under the caller's label, as it does for the VM's shared directories.
+    if [ "$($DOCKER info --format '{{.Host.Security.Rootless}} {{.Host.Security.SELinuxEnabled}}' 2>/dev/null)" = "true true" ]; then
+        CONTAINER_OPTS+=(--security-opt label=disable)
+    fi
 fi
 # Podman gives a container the caller's proxy settings (HTTPS_PROXY and
 # the rest) unless told not to. One on this computer's own loopback (an
 # agent's session has one: http://127.0.0.1:PORT) is nobody inside a
 # container, where 127.0.0.1 is the container: dnf there "could not
 # connect … via 127.0.0.1" and the check of step 5 ended the script with
-# no word of why (2026-11-26). Such a proxy isn't passed on.
+# no word of why (2026-11-26). Keep loopback proxies out of both
+# the image build and the containers that run its checks.
 NOPROXY=()
 # (In the machine there is no proxy to pass on.)
 if [ -z "$MACHINE" ] && $DOCKER --version 2>/dev/null | grep -qi podman && env | grep -iE '^(https?|all|ftp)_proxy=' | grep -qE '://(127\.[0-9.]+|localhost|\[::1\])[:/]'; then
@@ -1069,7 +1078,7 @@ fi
 # prepared image it is made already, and this finds every layer. Its
 # containers run the id this build printed, checked for OLO_PLATFORM: a
 # name another build points elsewhere meanwhile is never run.)
-IMAGE_ID=$(image_build "$DOCKER" --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" -t "$IMAGE" "$IMAGE_INPUTS" 2> "$IMAGE_DIR/build.err") \
+IMAGE_ID=$(image_build "$DOCKER" "${NOPROXY[@]}" --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" -t "$IMAGE" "$IMAGE_INPUTS" 2> "$IMAGE_DIR/build.err") \
     || { cat "$IMAGE_DIR/build.err" >> "$LOG"; fail "the build image couldn't be made: $(last_words "$(cat "$IMAGE_DIR/build.err")")"; }
 cat "$IMAGE_DIR/build.err" >> "$LOG"
 say "the build image: ${IMAGE_ID#sha256:}"
@@ -1086,7 +1095,10 @@ fi
 lap "container image"
 # test-budget separates its untimed build from the timed run. Let it
 # finish before starting any release compilers on the same machine.
-SUITE=$(suite 2>> "$LOG") || suite_failed "the release suite failed$CACHE_SAID (see $LOG)" "$SUITE"
+if [ "${#RETRY_ARGS[@]}" -gt 0 ] && [ -n "$MACHINE" ]; then
+    fail "A retry needs the local checkout that ran the full release suite."
+fi
+SUITE=$(suite "${RETRY_ARGS[@]}" 2>> "$LOG") || suite_failed "the release suite failed$CACHE_SAID (see $LOG)" "$SUITE"
 while IFS= read -r line; do
     case $line in "test-budget: "*) say "$line" ;; *) printf '%s\n' "$line" >> "$LOG" ;; esac
 done <<< "$SUITE"

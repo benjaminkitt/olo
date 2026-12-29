@@ -1,6 +1,6 @@
 //! Full `rex.control.v1` WebSocket client with uncompressed `< 512 B` `hello`,
 //! `welcome` negotiation, keepalive pings, concurrent + ordered request
-//! correlation, event streaming, and typed RPC methods for all Rex rev-19 calls.
+//! correlation, event streaming, and revision-aware RPCs.
 
 use std::{
     collections::HashMap,
@@ -22,13 +22,14 @@ use tokio::{
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 
 use crate::{
+    ApiRange, Capabilities,
     error::RexError,
     model::{
         ActionResult, AttachResponse, BlobReadResponse, BootstrapResponse, CONTROL_SUBPROTOCOL, ClientIdentity, ConnectedClient, ControlEvent, ControlEventEnvelope, DataConnectResponse,
         DataTicketRequest, DirListing, DownloadBeginResponse, HostRecord, HostsListResponse, InputMode, KeyEvent, KeymapAction, KeymapLayer, KeymapResponse, ListedBlocks, PortsSnapshot,
-        ProgramStatusRecord, REX_API_MIN_REVISION, REX_API_REVISION, ServerStatus, ServerVersion, SessionSummary, SessionView, TailscaleStatus, TerminalProcessSnapshot, TunnelInfo,
-        UploadBeginResponse, WelcomeMessage,
+        ProgramStatusRecord, ServerStatus, ServerVersion, SessionSummary, SessionView, TailscaleStatus, TerminalProcessSnapshot, TunnelInfo, UploadBeginResponse, WelcomeMessage,
     },
+    wire,
 };
 
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(120);
@@ -52,6 +53,58 @@ struct TailscaleReply {
 struct PendingCall {
     method: String,
     tx: oneshot::Sender<Result<RpcResult<Value>, RexError>>,
+    after: Option<String>,
+    followers: Vec<(String, RpcResult<Value>)>,
+}
+
+impl PendingCall {
+    fn new(method: String, tx: oneshot::Sender<Result<RpcResult<Value>, RexError>>) -> Self {
+        Self { method, tx, after: None, followers: Vec::new() }
+    }
+
+    /// An action can finish before its predecessor. Keep reading events
+    /// and client.reply while waiting for the earlier ordered response.
+    fn respond(pending: &mut HashMap<String, Self>, id: &str, mut result: Result<RpcResult<Value>, RexError>) {
+        if let Ok(reply) = &result
+            && pending.get(id).is_some_and(|call| call.method == "client.action")
+            && let Some(before) = reply.payload["ordered_after"].as_str()
+            && pending.contains_key(before)
+        {
+            let mut ancestor = before;
+            while let Some(next) = pending.get(ancestor).and_then(|p| p.after.as_deref()) {
+                ancestor = next;
+            }
+            if ancestor == id {
+                result = Err(RexError::Protocol("cyclic Rex action order".into()));
+            } else {
+                pending.get_mut(id).unwrap().after = Some(before.to_owned());
+                pending.get_mut(before).unwrap().followers.push((id.to_owned(), result.unwrap()));
+                return;
+            }
+        }
+        Self::finish(pending, id, Some(result));
+    }
+
+    fn finish(pending: &mut HashMap<String, Self>, id: &str, result: Option<Result<RpcResult<Value>, RexError>>) {
+        let Some(call) = pending.remove(id) else { return };
+        if let Some(before) = call.after
+            && let Some(prior) = pending.get_mut(&before)
+        {
+            prior.followers.retain(|(next, _)| next != id);
+        }
+        let cancelled = result.is_none();
+        if let Some(result) = result {
+            let _ = call.tx.send(result);
+        }
+        let mut ready = call.followers;
+        while let Some((next, reply)) = ready.pop() {
+            if let Some(call) = pending.remove(&next) {
+                let result = if cancelled { Err(RexError::Closed("preceding Rex request cancelled".into())) } else { Ok(reply) };
+                let _ = call.tx.send(result);
+                ready.extend(call.followers);
+            }
+        }
+    }
 }
 
 enum OutboundCmd {
@@ -102,11 +155,12 @@ pub fn answered<T: DeserializeOwned>(method: &str, answer: Result<RpcResult<Valu
 
 /// The hello a client begins with: under 512 bytes, its label left out
 /// where that is what makes it longer.
-fn hello_text(identity: &ClientIdentity, reconnect_token: Option<&str>) -> Result<String, RexError> {
+fn hello_text(identity: &ClientIdentity, reconnect_token: Option<&str>, range: ApiRange) -> Result<String, RexError> {
+    range.validate()?;
     let mut hello = json!({
         "type": "hello",
-        "api_revision": REX_API_REVISION,
-        "api_min_revision": REX_API_MIN_REVISION,
+        "api_revision": range.max,
+        "api_min_revision": range.min,
         "client": identity,
     });
     if let Some(tok) = reconnect_token
@@ -155,6 +209,7 @@ pub struct ControlClient {
     cmd_tx: mpsc::UnboundedSender<OutboundCmd>,
     next_id: Arc<AtomicU64>,
     pub welcome: Arc<WelcomeMessage>,
+    capabilities: Capabilities,
     pub max_message_bytes: usize,
     /// What Olo's helper on the host does for this connection, as it
     /// said in the upgrade's answer (`olo_rex_link::VERSION`); 0 where
@@ -175,13 +230,46 @@ impl ControlClient {
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        Self::handshake(stream, host_header, identity, reconnect_token, true).await
+        Self::connect_with_range(stream, host_header, identity, reconnect_token, ApiRange::default()).await
+    }
+
+    /// Limit negotiation for a particular connection without changing other hosts.
+    pub async fn connect_with_range<S>(
+        stream: S,
+        host_header: &str,
+        identity: ClientIdentity,
+        reconnect_token: Option<&str>,
+        range: ApiRange,
+    ) -> Result<(Self, mpsc::UnboundedReceiver<ControlEventEnvelope>), RexError>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        Self::handshake(stream, host_header, identity, reconnect_token, true, range, None).await
+    }
+
+    /// Select a login account for this connection. The same selector goes
+    /// on every data upgrade, including terminal stream resumption.
+    pub async fn connect_as<S>(
+        stream: S,
+        host_header: &str,
+        identity: ClientIdentity,
+        reconnect_token: Option<&str>,
+        account: Option<&str>,
+    ) -> Result<(Self, mpsc::UnboundedReceiver<ControlEventEnvelope>), RexError>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        Self::handshake(stream, host_header, identity, reconnect_token, true, ApiRange::default(), account).await
     }
 
     /// Local sockets report peer death directly. Respond to the server's pings
     /// without running a client-side keepalive timer.
     pub async fn connect_unix(stream: tokio::net::UnixStream, identity: ClientIdentity) -> Result<(Self, mpsc::UnboundedReceiver<ControlEventEnvelope>), RexError> {
-        Self::handshake(stream, "localhost", identity, None, false).await
+        Self::connect_unix_with_range(stream, identity, ApiRange::default()).await
+    }
+
+    pub async fn connect_unix_with_range(stream: tokio::net::UnixStream, identity: ClientIdentity, range: ApiRange) -> Result<(Self, mpsc::UnboundedReceiver<ControlEventEnvelope>), RexError> {
+        Self::handshake(stream, "localhost", identity, None, false, range, None).await
     }
 
     async fn handshake<S>(
@@ -190,10 +278,13 @@ impl ControlClient {
         identity: ClientIdentity,
         reconnect_token: Option<&str>,
         keepalive: bool,
+        range: ApiRange,
+        account: Option<&str>,
     ) -> Result<(Self, mpsc::UnboundedReceiver<ControlEventEnvelope>), RexError>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
+        let hello = hello_text(&identity, reconnect_token, range)?;
         let req = http::Request::builder()
             .uri(format!("ws://{host_header}/api/control"))
             .header("Host", host_header)
@@ -201,14 +292,17 @@ impl ControlClient {
             .header("Connection", "Upgrade")
             .header("Sec-WebSocket-Version", "13")
             .header("Sec-WebSocket-Key", tungstenite::handshake::client::generate_key())
-            .header("Sec-WebSocket-Protocol", CONTROL_SUBPROTOCOL)
+            .header("Sec-WebSocket-Protocol", crate::transport::offer(CONTROL_SUBPROTOCOL, account)?)
             .body(())
             .map_err(|e| RexError::Protocol(format!("control request build failed: {e}")))?;
 
         let (mut ws, resp) = time::timeout(Duration::from_secs(5), tokio_tungstenite::client_async(req, stream)).await.map_err(|_| RexError::Timeout)??;
+        if !resp.headers().get("Sec-WebSocket-Protocol").is_some_and(|v| v == CONTROL_SUBPROTOCOL) {
+            return Err(RexError::Protocol("The server did not select the Rex control protocol.".into()));
+        }
         let link = resp.headers().get(olo_rex_link::HEADER).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
-        send_control(&mut ws, Message::Text(hello_text(&identity, reconnect_token)?.into())).await?;
-        let (client, events) = Self::welcomed(ws, link, keepalive, Vec::new()).await?;
+        send_control(&mut ws, Message::Text(hello.into())).await?;
+        let (client, events) = Self::welcomed(ws, link, keepalive, range, Vec::new()).await?;
         Ok((client, events))
     }
 
@@ -216,40 +310,35 @@ impl ControlClient {
     /// speaks, and the connection's loop begun; `asked`: requests sent
     /// already, whose answers the loop is to know ([`Self::
     /// connect_asking`]).
-    async fn welcomed<S>(mut ws: WebSocketStream<S>, link: u32, keepalive: bool, asked: Vec<(String, PendingCall)>) -> Result<(Self, mpsc::UnboundedReceiver<ControlEventEnvelope>), RexError>
+    async fn welcomed<S>(
+        mut ws: WebSocketStream<S>,
+        link: u32,
+        keepalive: bool,
+        range: ApiRange,
+        asked: Vec<(String, PendingCall)>,
+    ) -> Result<(Self, mpsc::UnboundedReceiver<ControlEventEnvelope>), RexError>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
         // Wait up to 5 seconds for `welcome`.
-        let welcome = time::timeout(Duration::from_secs(5), read_welcome(&mut ws)).await.map_err(|_| RexError::Timeout)??;
+        let mut welcome = time::timeout(Duration::from_secs(5), read_welcome(&mut ws)).await.map_err(|_| RexError::Timeout)??;
         if welcome.protocol != CONTROL_SUBPROTOCOL {
             return Err(RexError::Protocol(format!("unexpected control protocol: {}", welcome.protocol)));
         }
 
-        if !(REX_API_MIN_REVISION..=REX_API_REVISION).contains(&welcome.api_revision) || welcome.api_min_revision > welcome.api_revision {
-            return Err(RexError::Protocol(format!(
-                "incompatible Rex API revision {} (server minimum {}, client supports {REX_API_MIN_REVISION}–{REX_API_REVISION})",
-                welcome.api_revision, welcome.api_min_revision
-            )));
-        }
+        let capabilities = Capabilities::negotiate(range, &mut welcome)?;
         let max_message_bytes = welcome.limits.max_message_bytes;
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (evt_tx, evt_rx) = mpsc::unbounded_channel();
         let next_id = asked.len() as u64 + 1;
 
-        tokio::spawn(run_control_loop(ws, cmd_rx, evt_tx, keepalive, asked));
+        tokio::spawn(run_control_loop(ws, cmd_rx, evt_tx, keepalive, asked, capabilities.clone()));
 
-        Ok((Self { cmd_tx, next_id: Arc::new(AtomicU64::new(next_id)), welcome: Arc::new(welcome), max_message_bytes, link, typed: Arc::new(AtomicU64::new(0)) }, evt_rx))
+        Ok((Self { cmd_tx, next_id: Arc::new(AtomicU64::new(next_id)), welcome: Arc::new(welcome), capabilities, max_message_bytes, link, typed: Arc::new(AtomicU64::new(0)) }, evt_rx))
     }
 
-    /// [`Self::connect`], with `asked` (requests: each a method and its
-    /// payload) sent in the same flight as the upgrade and the hello,
-    /// none waiting for the one before: the upgrade's request, the
-    /// hello and the requests leave together, and the server's yes, its
-    /// welcome and its answers come back together, **one round trip of
-    /// the link where they were one each**. The answers, in the order
-    /// asked, are given back to be waited for ([`Asked`]; typed with
-    /// [`answered`]).
+    /// Send the common bootstrap and queries with hello. Revision-dependent
+    /// operations wait for welcome. Answers retain the original request order.
     ///
     /// The Rex server takes it so (tried by hand against one,
     /// 2026-11-23: the yes, the welcome and two answers in a
@@ -260,7 +349,7 @@ impl ControlClient {
     /// answer to it. A server that doesn't take it fails this (the
     /// stream is spent): connect again the plain way.
     pub async fn connect_asking<S>(
-        mut stream: S,
+        stream: S,
         host_header: &str,
         identity: ClientIdentity,
         reconnect_token: Option<&str>,
@@ -269,26 +358,48 @@ impl ControlClient {
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
+        Self::connect_asking_with_range(stream, host_header, identity, reconnect_token, asked, ApiRange::default()).await
+    }
+
+    pub async fn connect_asking_with_range<S>(
+        mut stream: S,
+        host_header: &str,
+        identity: ClientIdentity,
+        reconnect_token: Option<&str>,
+        asked: Vec<(&'static str, Option<Value>)>,
+        range: ApiRange,
+    ) -> Result<(Self, mpsc::UnboundedReceiver<ControlEventEnvelope>, Vec<Asked>), RexError>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        if http::HeaderValue::try_from(host_header).is_err() {
+            return Err(RexError::Protocol("invalid Rex host header".into()));
+        }
         let key = tungstenite::handshake::client::generate_key();
         let mut flight = format!(
             "GET /api/control HTTP/1.1\r\nHost: {host_header}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Protocol: {CONTROL_SUBPROTOCOL}\r\n\r\n"
         )
         .into_bytes();
-        flight.extend(client_text_frame(hello_text(&identity, reconnect_token)?.as_bytes()));
-        let (mut pending, mut answers) = (Vec::new(), Vec::new());
-        for (i, (method, payload)) in asked.into_iter().enumerate() {
-            let id = (i + 1).to_string();
-            let body = serde_json::to_string(&match payload {
-                Some(p) => json!({ "type": "request", "id": id, "method": method, "payload": p }),
-                None => json!({ "type": "request", "id": id, "method": method }),
-            })?;
+        flight.extend(client_text_frame(hello_text(&identity, reconnect_token, range)?.as_bytes()));
+        let mut asked: Vec<_> = asked.into_iter().enumerate().collect();
+        asked.sort_by_key(|(_, (method, _))| *method != "session.bootstrap");
+        let mut pending = Vec::new();
+        let mut early = Vec::new();
+        let mut deferred = Vec::new();
+        let mut wait_for_bootstrap = false;
+        for (index, (method, payload)) in asked {
+            if wait_for_bootstrap || !wire::early(method, payload.as_ref(), range) {
+                wait_for_bootstrap |= method == "session.bootstrap";
+                deferred.push((index, method, payload));
+                continue;
+            }
+            let id = (pending.len() + 1).to_string();
+            let body = wire::encode(&id, method, payload, usize::MAX)?;
             flight.extend(client_text_frame(body.as_bytes()));
             let (tx, rx) = oneshot::channel();
-            pending.push((id, PendingCall { method: method.to_owned(), tx }));
-            let answer: Asked =
-                Box::pin(async move { time::timeout(DEFAULT_REQUEST_TIMEOUT, rx).await.map_err(|_| RexError::Timeout)?.map_err(|_| RexError::Closed("control loop stopped".to_owned()))? });
-            answers.push(answer);
+            pending.push((id.clone(), PendingCall::new(method.to_owned(), tx)));
+            early.push((index, id, rx));
         }
         // The server's answer to the upgrade, read here (the WebSocket
         // library's own client waits for it before anything else is
@@ -319,7 +430,7 @@ impl ControlClient {
         let mut lines = head.split("\r\n");
         let status = lines.next().unwrap_or_default();
         let header = |name: &str| head.split("\r\n").skip(1).filter_map(|line| line.split_once(':')).find(|(n, _)| n.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_owned());
-        if !(status.starts_with("HTTP/1.1 101") || status.starts_with("HTTP/1.0 101")) {
+        if !matches!(status.split_ascii_whitespace().nth(1), Some("101")) || !status.starts_with("HTTP/1.") {
             return Err(RexError::Protocol(format!("the upgrade was answered {status:?}")));
         }
         if header("Sec-WebSocket-Accept").as_deref() != Some(tungstenite::handshake::derive_accept_key(key.as_bytes()).as_str()) {
@@ -327,8 +438,32 @@ impl ControlClient {
         }
         let link = header(olo_rex_link::HEADER).and_then(|v| v.parse().ok()).unwrap_or(0);
         let ws = WebSocketStream::from_partially_read(stream, rest, tungstenite::protocol::Role::Client, None).await;
-        let (client, events) = Self::welcomed(ws, link, true, pending).await?;
-        Ok((client, events, answers))
+        if header("Sec-WebSocket-Protocol").as_deref() != Some(CONTROL_SUBPROTOCOL) {
+            return Err(RexError::Protocol("the server did not select rex.control.v1".into()));
+        }
+        let (client, events) = Self::welcomed(ws, link, true, range, pending).await?;
+        let mut answers: Vec<(usize, Asked)> = Vec::with_capacity(early.len() + deferred.len());
+        for (index, id, rx) in early {
+            let guard = SentGuard { sender: client.cmd_tx.clone(), id: Some(id) };
+            answers.push((
+                index,
+                Box::pin(async move {
+                    let mut guard = guard;
+                    let reply = time::timeout(DEFAULT_REQUEST_TIMEOUT, rx).await.map_err(|_| RexError::Timeout)?;
+                    guard.id = None;
+                    reply.map_err(|_| RexError::Closed("control loop stopped".to_owned()))?
+                }),
+            ));
+        }
+        for (index, method, payload) in deferred {
+            let result: Asked = match client.send_raw(method, payload) {
+                Ok(reply) => Box::pin(reply),
+                Err(error) => Box::pin(async move { Err(error) }),
+            };
+            answers.push((index, result));
+        }
+        answers.sort_unstable_by_key(|(index, _)| *index);
+        Ok((client, events, answers.into_iter().map(|(_, answer)| answer).collect()))
     }
 
     /// Whether what is typed may be sent as it is typed, each request
@@ -362,7 +497,19 @@ impl ControlClient {
     }
 
     pub fn api_revision(&self) -> u32 {
-        self.welcome.api_revision
+        self.capabilities.api_revision
+    }
+
+    pub fn capabilities(&self) -> Capabilities {
+        self.capabilities.clone()
+    }
+
+    pub fn supports(&self, method: &str) -> bool {
+        !self.is_closed() && self.capabilities.supports(method)
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.cmd_tx.is_closed()
     }
 
     /// Resolves when this connection's control loop closes its command receiver.
@@ -405,15 +552,9 @@ impl ControlClient {
     }
 
     pub async fn call_raw_timeout(&self, method: &str, payload: Option<Value>, timeout: Duration) -> Result<RpcResult<Value>, RexError> {
+        let payload = self.capabilities.request(method, payload)?;
         let id = self.next_id.fetch_add(1, Ordering::Relaxed).to_string();
-        let req = match payload {
-            Some(p) => json!({ "type": "request", "id": id, "method": method, "payload": p }),
-            None => json!({ "type": "request", "id": id, "method": method }),
-        };
-        let body = serde_json::to_string(&req)?;
-        if body.len() > self.max_message_bytes {
-            return Err(RexError::MessageTooLarge { size: body.len(), limit: self.max_message_bytes });
-        }
+        let body = wire::encode(&id, method, payload, self.max_message_bytes)?;
         let (tx, rx) = oneshot::channel();
         self.cmd_tx.send(OutboundCmd::Request { id: id.clone(), method: method.to_owned(), body, reply: tx }).map_err(|_| RexError::Closed("control loop stopped".to_owned()))?;
         // A cancelled prompt or a caller's deadline must free the pending
@@ -455,20 +596,12 @@ impl ControlClient {
     /// word naming the last key would look stale and the prompt's
     /// confirmation be lost (Astra, BUG-1 4).
     fn send_raw_typed(&self, method: &str, payload: Option<Value>, typed: bool) -> Result<impl Future<Output = Result<RpcResult<Value>, RexError>> + Send + 'static + use<>, RexError> {
+        let payload = self.capabilities.request(method, payload)?;
         let number = self.next_id.fetch_add(1, Ordering::Relaxed);
-        if typed {
-            // (Said typed before it leaves: a word of the helper's that
-            // names an earlier one is of before this from here on.)
-            self.typed.fetch_max(number, Ordering::Relaxed);
-        }
         let id = number.to_string();
-        let req = match payload {
-            Some(p) => json!({ "type": "request", "id": id, "method": method, "payload": p }),
-            None => json!({ "type": "request", "id": id, "method": method }),
-        };
-        let body = serde_json::to_string(&req)?;
-        if body.len() > self.max_message_bytes {
-            return Err(RexError::MessageTooLarge { size: body.len(), limit: self.max_message_bytes });
+        let body = wire::encode(&id, method, payload, self.max_message_bytes)?;
+        if typed {
+            self.typed.fetch_max(number, Ordering::Relaxed);
         }
         let (tx, rx) = oneshot::channel();
         self.cmd_tx.send(OutboundCmd::Request { id: id.clone(), method: method.to_owned(), body, reply: tx }).map_err(|_| RexError::Closed("control loop stopped".to_owned()))?;
@@ -544,6 +677,17 @@ impl ControlClient {
         tags: Option<&[String]>,
         control_url: Option<&str>,
     ) -> Result<RpcResult<TailscaleStatus>, RexError> {
+        self.tailscale_enable_with_outbound(hostname, allow_tailnet_members, tags, control_url, None).await
+    }
+
+    pub async fn tailscale_enable_with_outbound(
+        &self,
+        hostname: Option<&str>,
+        allow_tailnet_members: Option<bool>,
+        tags: Option<&[String]>,
+        control_url: Option<&str>,
+        outbound: Option<bool>,
+    ) -> Result<RpcResult<TailscaleStatus>, RexError> {
         let mut p = serde_json::Map::new();
         if let Some(h) = hostname {
             p.insert("hostname".into(), json!(h));
@@ -556,6 +700,9 @@ impl ControlClient {
         }
         if let Some(u) = control_url {
             p.insert("control_url".into(), json!(u));
+        }
+        if let Some(outbound) = outbound {
+            p.insert("outbound".into(), json!(outbound));
         }
         self.tailscale_change("server.tailscale.enable", Some(Value::Object(p))).await
     }
@@ -628,7 +775,7 @@ impl ControlClient {
         {
             p["label"] = json!(l);
         }
-        self.call_raw("session.create", Some(p)).await
+        self.create_once("session.create", p).await
     }
 
     pub async fn session_attach(&self, session_id: &str) -> Result<RpcResult<AttachResponse>, RexError> {
@@ -640,7 +787,7 @@ impl ControlClient {
     }
 
     pub async fn session_destroy(&self, session_id: &str) -> Result<RpcResult<Value>, RexError> {
-        self.call_raw("session.destroy", Some(json!({ "session_id": session_id }))).await
+        self.session_destroy_with_undo(session_id, 0).await
     }
 
     pub async fn session_view(&self, session_id: &str) -> Result<RpcResult<SessionView>, RexError> {
@@ -684,15 +831,11 @@ impl ControlClient {
         {
             p["window_label"] = json!(l);
         }
-        self.call_raw("session.new_window", Some(p)).await
+        self.create_once("session.new_window", p).await
     }
 
     pub async fn session_close_window(&self, session_id: &str, window_id: Option<&str>) -> Result<RpcResult<Value>, RexError> {
-        let mut p = json!({ "session_id": session_id });
-        if let Some(w) = window_id {
-            p["window_id"] = json!(w);
-        }
-        self.call_raw("session.close_window", Some(p)).await
+        self.session_close_window_with_undo(session_id, window_id, 0).await
     }
 
     pub async fn session_set_window_label(&self, session_id: &str, window_id: &str, label: &str) -> Result<RpcResult<Value>, RexError> {
@@ -727,7 +870,7 @@ impl ControlClient {
         if let Some(b) = target_block_id {
             p["anchor_id"] = json!(b);
         }
-        self.call_raw("session.new_split", Some(p)).await
+        self.create_once("session.new_split", p).await
     }
 
     pub async fn session_resize_pane(&self, session_id: &str, split_id: &str, ratio: f64) -> Result<RpcResult<Value>, RexError> {
@@ -739,6 +882,20 @@ impl ControlClient {
             .filter_map(|l| l.layout.as_ref())
             .find_map(|layout| layout.find_split(split_id))
             .ok_or_else(|| RexError::Protocol(format!("session.resize_pane: split {split_id} is no longer in the session")))?;
+        self.resize_split(session_id, split, ratio).await
+    }
+
+    /// Apply a ratio calculated from this numbered view to the same
+    /// divider in the pane’s layer, without resolving it a second time.
+    pub async fn session_resize_in_view(&self, view: &SessionView, pane: &str, split_id: &str, ratio: f64) -> Result<RpcResult<Value>, RexError> {
+        let split = view
+            .find_block(pane)
+            .and_then(|(_, layer, _)| layer.layout.as_ref()?.find_split(split_id))
+            .ok_or_else(|| RexError::Protocol("session.resize_pane: divider missing from this pane’s layer".into()))?;
+        self.resize_split(&view.session_id, split, ratio).await
+    }
+
+    async fn resize_split(&self, session_id: &str, split: &crate::SplitNode, ratio: f64) -> Result<RpcResult<Value>, RexError> {
         let before = split.before.first_block_id();
         let after = split.after.first_block_id();
         let (Some(before), Some(after)) = (before, after) else {
@@ -814,18 +971,11 @@ impl ControlClient {
     }
 
     pub async fn session_new_block(&self, session_id: &str, flavor: &str, options: Option<Value>, label: Option<&str>) -> Result<RpcResult<Value>, RexError> {
-        let mut p = json!({ "session_id": session_id, "flavor": flavor });
-        if let Some(o) = options {
-            p["options"] = o;
-        }
-        if let Some(l) = label {
-            p["label"] = json!(l);
-        }
-        self.call_raw("session.new_block", Some(p)).await
+        self.session_create_block(session_id, crate::CreateBlock { flavor, options, label, ..Default::default() }).await
     }
 
     pub async fn block_close(&self, session_id: &str, block_id: &str) -> Result<RpcResult<Value>, RexError> {
-        self.call_raw("block.close", Some(json!({ "session_id": session_id, "block_id": block_id }))).await
+        self.block_close_with_undo(session_id, block_id, 0).await
     }
 
     // ---- Floating Layer Methods ----
@@ -856,7 +1006,7 @@ impl ControlClient {
         if let Some(w) = window_id {
             p["window_id"] = json!(w);
         }
-        self.call_raw("session.new_layer", Some(p)).await
+        self.create_once("session.new_layer", p).await
     }
 
     pub async fn session_resize_layer(&self, session_id: &str, layer_id: &str, bounds: [f64; 4]) -> Result<RpcResult<Value>, RexError> {
@@ -886,7 +1036,10 @@ impl ControlClient {
         if let Some(cursor) = cursor {
             p["cursor"] = json!(cursor);
         }
-        self.call_raw("focus_history.reverse", Some(p)).await
+        // A successful step moves focus. Choose the name before sending
+        // and never retry a lost reply under the other name.
+        let method = if self.supports("server.focus_history.reverse") { "server.focus_history.reverse" } else { "focus_history.reverse" };
+        self.call_raw(method, Some(p)).await
     }
 
     pub async fn client_list(&self) -> Result<RpcResult<Vec<ConnectedClient>>, RexError> {
@@ -1130,25 +1283,44 @@ impl ControlClient {
     }
 
     pub async fn terminal_format(&self, session_id: &str, block_id: &str, format: &str) -> Result<RpcResult<String>, RexError> {
+        self.terminal_format_area(session_id, block_id, format, None).await
+    }
+
+    pub async fn terminal_format_area(&self, session_id: &str, block_id: &str, format: &str, area: Option<&crate::CaptureArea>) -> Result<RpcResult<String>, RexError> {
         #[derive(serde::Deserialize)]
         struct Resp {
             content: String,
             id: Option<u64>,
+            total: Option<usize>,
+            eof: Option<bool>,
         }
         let limit = self.max_message_bytes.saturating_sub(1024).clamp(1, 960 * 1024);
-        let r: RpcResult<Resp> = self.call_block("com.superlogical.terminal.format", session_id, block_id, Some(json!({ "format": format, "trim": true, "max_bytes": limit }))).await?;
-        let mut content = r.payload.content;
-        if let Some(id) = r.payload.id {
-            loop {
-                let chunk = self.terminal_blob_read(session_id, block_id, id, content.len()).await?.payload;
-                if chunk.id != id || (!chunk.eof && chunk.data.is_empty()) {
-                    return Err(RexError::Protocol("com.superlogical.terminal.blob_read returned an inconsistent id or empty data before eof".into()));
-                }
-                content.push_str(&chunk.data);
-                if chunk.eof {
-                    break;
+        let mut args = json!({ "format": format, "trim": true, "max_bytes": limit });
+        if let Some(area) = area {
+            args["area"] = serde_json::to_value(area)?;
+        }
+        let r: RpcResult<Resp> = self.call_block("com.superlogical.terminal.format", session_id, block_id, Some(args)).await?;
+        let Resp { mut content, id, total, eof } = r.payload;
+        let invalid = || RexError::Protocol("inconsistent terminal capture length or end marker".into());
+        if let Some(total) = total {
+            if content.len() > total || eof.is_some_and(|end| end != (content.len() == total)) {
+                return Err(invalid());
+            }
+            if content.len() < total {
+                let id = id.ok_or_else(invalid)?;
+                while content.len() < total {
+                    let chunk = self.terminal_blob_read(session_id, block_id, id, content.len()).await?.payload;
+                    if chunk.id != id || chunk.total != total || chunk.data.is_empty() || chunk.data.len() > total - content.len() {
+                        return Err(invalid());
+                    }
+                    content.push_str(&chunk.data);
+                    if chunk.eof != (content.len() == total) {
+                        return Err(invalid());
+                    }
                 }
             }
+        } else if id.is_some() || eof == Some(false) {
+            return Err(invalid());
         }
         Ok(RpcResult { seq: r.seq, payload: content })
     }
@@ -1206,6 +1378,7 @@ async fn read_welcome<S: AsyncRead + AsyncWrite + Unpin>(ws: &mut WebSocketStrea
                 }
                 return decode("welcome", v);
             }
+            Message::Binary(_) => return Err(RexError::Protocol("binary control frame before welcome".into())),
             Message::Ping(p) => {
                 send_control(ws, Message::Pong(p)).await?;
             }
@@ -1225,6 +1398,7 @@ async fn run_control_loop<S: AsyncRead + AsyncWrite + Unpin>(
     evt_tx: mpsc::UnboundedSender<ControlEventEnvelope>,
     send_keepalives: bool,
     asked: Vec<(String, PendingCall)>,
+    capabilities: Capabilities,
 ) {
     // (Requests sent with the hello are waited for from the start.)
     let mut pending: HashMap<String, PendingCall> = asked.into_iter().collect();
@@ -1252,12 +1426,12 @@ async fn run_control_loop<S: AsyncRead + AsyncWrite + Unpin>(
                 match cmd {
                     Some(OutboundCmd::Request { id, method, body, reply }) => {
                         if reply.is_closed() { continue; }
-                        pending.insert(id, PendingCall { method, tx: reply });
+                        pending.insert(id, PendingCall::new(method, reply));
                         if let Err(e) = send_control(&mut ws, Message::Text(body.into())).await {
                             break format!("send failed: {e}");
                         }
                     }
-                    Some(OutboundCmd::Forget(id)) => { pending.remove(&id); }
+                    Some(OutboundCmd::Forget(id)) => { PendingCall::finish(&mut pending, &id, None); }
                     Some(OutboundCmd::Probe) => {
                         if probe.is_none() {
                             if let Err(e) = send_control(&mut ws, Message::Ping(Vec::new().into())).await {
@@ -1287,8 +1461,13 @@ async fn run_control_loop<S: AsyncRead + AsyncWrite + Unpin>(
                         match val.get("type").and_then(Value::as_str) {
                             Some("response") => {
                                 let Some(id) = val.get("id").and_then(Value::as_str) else { break "response missing string id".into() };
-                                if let Some(call) = pending.remove(id) {
-                                    let _ = call.tx.send(response(&call.method, &mut val));
+                                if let Some(call) = pending.get(id).filter(|call| call.after.is_none()) {
+                                    let id = id.to_owned();
+                                    let result = response(&call.method, &mut val).and_then(|mut result| {
+                                        capabilities.observe(&call.method, result.seq, &mut result.payload)?;
+                                        Ok(result)
+                                    });
+                                    PendingCall::respond(&mut pending, &id, result);
                                 }
                             }
                             Some("event") => {
@@ -1296,7 +1475,12 @@ async fn run_control_loop<S: AsyncRead + AsyncWrite + Unpin>(
                                 if let Some(inner) = val.get_mut("payload") {
                                     let payload = inner.get_mut("payload").map(Value::take).unwrap_or(Value::Null);
                                     let kind = inner.get("type").and_then(Value::as_str).unwrap_or_default();
-                                    let ev = ControlEvent::parse(kind, payload);
+                                    let ev = if crate::revision::available_at(kind, capabilities.api_revision) {
+                                        ControlEvent::parse(kind, payload)
+                                    } else {
+                                        ControlEvent::Unknown { kind: kind.to_owned(), payload }
+                                    };
+                                    capabilities.event(seq, &ev);
                                     let _ = evt_tx.send(ControlEventEnvelope { seq, event: ev });
                                 }
                             }
@@ -1307,6 +1491,7 @@ async fn run_control_loop<S: AsyncRead + AsyncWrite + Unpin>(
                         if let Err(e) = send_control(&mut ws, Message::Pong(p)).await { break format!("pong failed: {e}") }
                     }
                     Some(Ok(Message::Pong(_))) => {}
+                    Some(Ok(Message::Binary(_))) => break "binary control frame".into(),
                     Some(Ok(Message::Close(cf))) => {
                         let r = cf.map(|c| format!("{} {}", c.code, c.reason)).unwrap_or_else(|| "closed".to_owned());
                         break r;

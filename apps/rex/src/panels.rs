@@ -530,7 +530,11 @@ impl OloAskpass {
     /// the two woke first, so "Trust" said of one host's key could
     /// trust the other's, which the person never saw.)
     fn ask(&self, req: AskpassRequest) -> AskpassReply {
+        let screen = crate::ui::sign_in::screen();
         let _turn = self.turn.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(stamp) = screen {
+            return crate::ui::sign_in::ask(stamp, req);
+        }
         let mut g = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         *g = Some((req, None));
         drop(g);
@@ -548,6 +552,11 @@ impl OloAskpass {
 }
 
 impl SshAskpass for OloAskpass {
+    fn login_notice(&self, host: &str, message: &str) -> Option<Box<dyn Send>> {
+        crate::alternate::profile()?;
+        crate::ui::sign_in::login_notice(host, message)
+    }
+
     fn confirm_host_key(&self, host: &str, port: u16, fingerprint: &str, key_type: &str, changed: bool) -> bool {
         match self.ask(AskpassRequest::ConfirmHostKey { host: host.to_owned(), port, fingerprint: fingerprint.to_owned(), key_type: key_type.to_owned(), changed }) {
             AskpassReply::Confirm(ok) => ok,

@@ -34,6 +34,18 @@ use std::{
 #[repr(C)]
 pub struct FontId(pub usize);
 
+/// Optional adjustments to a resolved outline. The font's advances
+/// and shaping stay the same. Color glyphs keep their own pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct FontRaster {
+    /// Keep the original stroke instead of thickening small text.
+    pub no_smoothing: bool,
+    /// Add weight only to a face lighter than semibold.
+    pub synthesize_bold: bool,
+    /// Slant an upright face.
+    pub synthesize_italic: bool,
+}
+
 /// An opaque identifier for a specific font family.
 #[derive(Hash, PartialEq, Eq, Clone, Copy, Debug)]
 pub struct FontFamilyId(pub usize);
@@ -253,6 +265,12 @@ impl TextSystem {
         }
 
         panic!("failed to resolve font '{}' or any of the fallbacks: {}", font.family, self.fallback_font_stack.iter().map(|fallback| &fallback.family).join(", "));
+    }
+
+    /// Resolve a drawing variant after shaping. Use the resulting ID
+    /// when painting each glyph, including those from a fallback face.
+    pub fn raster_face(&self, id: FontId, raster: FontRaster) -> FontId {
+        self.platform_text_system.raster_face(id, raster)
     }
 
     /// Get the bounding box for the given font and font size.
@@ -724,7 +742,11 @@ impl WindowTextSystem {
             }
 
             let next_color = runs.peek().map(|run| run.color);
-            if font_runs.is_empty() && rows_left == Some(1) && following && let Some(run) = runs.peek() {
+            if font_runs.is_empty()
+                && rows_left == Some(1)
+                && following
+                && let Some(run) = runs.peek()
+            {
                 let font_id = self.resolve_font_after(&run.font, &mut last_font);
                 font_runs.push(FontRun { len: 0, font_id, size: run.size });
             }
@@ -733,17 +755,16 @@ impl WindowTextSystem {
             if clipped {
                 let last_visible = layout.runs().iter().rev().flat_map(|run| run.glyphs.iter().rev()).find(|glyph| glyph.index < line_text.len());
                 let at = last_visible.map_or(0, |glyph| glyph.index);
-                let color = decoration_runs.iter().scan(0, |end, run| {
-                    *end += run.len as usize;
-                    Some((*end, run.color))
-                }).find(|(end, _)| at < *end).map(|(_, color)| color).or(next_color);
-                decoration_runs.push(DecorationRun {
-                    len: "…".len() as u32,
-                    color: color.unwrap_or_else(crate::black),
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                });
+                let color = decoration_runs
+                    .iter()
+                    .scan(0, |end, run| {
+                        *end += run.len as usize;
+                        Some((*end, run.color))
+                    })
+                    .find(|(end, _)| at < *end)
+                    .map(|(_, color)| color)
+                    .or(next_color);
+                decoration_runs.push(DecorationRun { len: "…".len() as u32, color: color.unwrap_or_else(crate::black), background_color: None, underline: None, strikethrough: None });
             }
             rows += 1 + layout.wrap_boundaries.len();
 
@@ -1161,12 +1182,8 @@ impl FontFamilyStyles {
         // Keep the contrast of Regular (400) and Bold (700). At equal
         // distances choose the heavier weight, then match the other axes.
         let target = normal.weight.0 + 300.0;
-        let bold = self
-            .styles
-            .iter()
-            .filter(|s| s.weight > normal.weight)
-            .min_by_key(|s| ((s.weight.0 - target).abs().to_bits(), s.weight.0 < target, s.other_axes != normal.other_axes))
-            .unwrap_or(normal);
+        let bold =
+            self.styles.iter().filter(|s| s.weight > normal.weight).min_by_key(|s| ((s.weight.0 - target).abs().to_bits(), s.weight.0 < target, s.other_axes != normal.other_axes)).unwrap_or(normal);
         Some(FontStyleSelection { normal, bold, missing: requested.is_none() && (!name.is_empty() || legacy_weight != FontWeight::NORMAL) })
     }
 }
@@ -1341,15 +1358,9 @@ mod olo_shaping_speed {
     #[test]
     fn locale_figures_keep_their_units_on_the_last_row() {
         let ts = WindowTextSystem::new(TextSystem::standalone());
-        let run = |len| TextRun {
-            len, font: crate::font("Noto Sans"), color: crate::black(), background_color: None, underline: None, strikethrough: None, size: None,
-        };
+        let run = |len| TextRun { len, font: crate::font("Noto Sans"), color: crate::black(), background_color: None, underline: None, strikethrough: None, size: None };
         let shape = |s: &'static str| ts.shape_line(s.into(), px(12.0), &[run(s.len())], None);
-        for (text, room, expected) in [
-            ("CPU 12 345,6 % busy", "CPU 12 345,6 %", "CPU…"),
-            ("Used 120 MB today", "Used 120 MB", "Used…"),
-            ("1234567890 today", "12345…", "12345…"),
-        ] {
+        for (text, room, expected) in [("CPU 12 345,6 % busy", "CPU 12 345,6 %", "CPU…"), ("Used 120 MB today", "Used 120 MB", "Used…"), ("1234567890 today", "12345…", "12345…")] {
             let cut = ts.shape_text(text.into(), px(12.0), &[run(text.len())], Some(shape(room).width + px(0.1)), Some(1)).unwrap();
             let actual: Vec<_> = cut[0].runs().iter().flat_map(|r| r.glyphs.iter().map(|g| g.id)).collect();
             let drawn: Vec<_> = shape(expected).runs.iter().flat_map(|r| r.glyphs.iter().map(|g| g.id)).collect();
@@ -1360,9 +1371,7 @@ mod olo_shaping_speed {
     #[test]
     fn a_clamped_hard_break_draws_an_ellipsis_without_a_wrap_width() {
         let ts = WindowTextSystem::new(TextSystem::standalone());
-        let run = |len| TextRun {
-            len, font: crate::font("Noto Sans"), color: crate::black(), background_color: None, underline: None, strikethrough: None, size: None,
-        };
+        let run = |len| TextRun { len, font: crate::font("Noto Sans"), color: crate::black(), background_color: None, underline: None, strikethrough: None, size: None };
         let font_size = px(12.0);
         let expected = ts.shape_line("Map…".into(), font_size, &[run("Map…".len())], None);
         let full = ts.shape_text("Map".into(), font_size, &[run(3)], None, Some(1)).unwrap();

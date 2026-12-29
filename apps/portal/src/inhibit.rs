@@ -35,6 +35,7 @@ use zbus::{
 use crate::session::Registry;
 
 /// Inhibition flags (bits): logging out, switching user, suspending, idle.
+const LOGOUT: u32 = 1;
 const SUSPEND: u32 = 4;
 const IDLE: u32 = 8;
 
@@ -450,6 +451,11 @@ impl Inhibit {
         #[zbus(header)] header: Header<'_>,
     ) -> fdo::Result<()> {
         let deadline = Instant::now() + ANSWER;
+        // Inhibit has one reply for all flags. A wake lock cannot keep
+        // the desktop from ending the session.
+        if flags & LOGOUT != 0 {
+            return Err(fdo::Error::NotSupported("Olo cannot prevent log out through this portal.".into()));
+        }
         if flags & (SUSPEND | IDLE) == 0 {
             return Ok(());
         }
@@ -919,6 +925,15 @@ pub(crate) mod tests {
         };
         let owner = connect();
         let saver = Proxy::new(&owner, SAVER, "/ScreenSaver", SAVER).unwrap();
+
+        step("the portal cannot promise to prevent log out");
+        let portal = Proxy::new(&owner, portal::NAME, portal::PATH, INHIBIT).unwrap();
+        let path = zbus::zvariant::ObjectPath::try_from(handle(0)).unwrap();
+        for flags in [1u32, 1 | IDLE] {
+            let result = portal.call::<_, _, ()>("Inhibit", &(&path, "example", "", flags, HashMap::<String, OwnedValue>::new()));
+            assert!(matches!(result, Err(zbus::Error::MethodError(name, ..)) if name.as_str() == "org.freedesktop.DBus.Error.NotSupported"));
+        }
+        assert!(close(&owner, &handle(0)).is_err(), "a refused request kept a partial wake lock");
 
         // app_server never answers this one (checked at the end).
         let unanswered = ask(&owner, "Stuck");

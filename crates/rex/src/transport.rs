@@ -28,13 +28,48 @@ use crate::{
     ssh::{SshAskpass, SshSessionPool, SshTarget},
 };
 
+mod bytes;
+mod local;
+mod proxy;
+pub use bytes::{Relay, RelayRoute};
+
+#[cfg(test)]
+mod route_tests;
+
+pub(crate) fn offer(protocol: &str, account: Option<&str>) -> Result<String, RexError> {
+    let Some(account) = account else { return Ok(protocol.to_owned()) };
+    check_account(account)?;
+    Ok(format!("{protocol},rex.as.{account}"))
+}
+
+fn check_account(account: &str) -> Result<(), RexError> {
+    if !(1..=128).contains(&account.len()) || !account.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-+".contains(&b)) {
+        return Err(RexError::InvalidEndpoint("Expected an account name without a password.".into()));
+    }
+    Ok(())
+}
+
+fn login_authority(value: &str) -> Result<(Option<String>, &str), RexError> {
+    let Some((user, rest)) = value.split_once('@') else { return Ok((None, value)) };
+    check_account(user)?;
+    if rest.contains('@') {
+        return Err(RexError::InvalidEndpoint("Expected a single login account.".into()));
+    }
+    Ok((Some(user.to_owned()), rest))
+}
+
+fn user_label(account: Option<&str>) -> String {
+    account.map_or_else(String::new, |name| format!("{name}@"))
+}
+
 /// Parsed Rex server endpoint.
 #[derive(Debug, Clone)]
 pub enum RexEndpoint {
     Local { autostart: bool },
     Unix(PathBuf),
-    Http { host: String, port: u16 },
-    Https { host: String, port: u16 },
+    Http { host: String, port: u16, account: Option<String>, system_proxy: bool },
+    Https { host: String, port: u16, account: Option<String>, system_proxy: bool },
+    Via(Relay),
     Ssh { target: SshTarget, pool: Arc<SshSessionPool>, askpass: Option<Arc<dyn SshAskpass>> },
 }
 
@@ -43,6 +78,71 @@ pub(crate) fn authority_host(host: &str) -> String {
 }
 
 impl RexEndpoint {
+    /// Explicit login accounts require matching control and data upgrades.
+    /// Existing clients which don't send that selector keep using parse().
+    pub fn parse_login(raw: &str, ssh_pool: Arc<SshSessionPool>, askpass: Option<Arc<dyn SshAskpass>>) -> Result<Self, RexError> {
+        let raw = raw.trim();
+        if let Some((scheme @ ("https" | "http"), authority)) = raw.split_once("://") {
+            let (login, address) = login_authority(authority)?;
+            let mut endpoint = Self::parse(&format!("{scheme}://{address}"), ssh_pool, askpass)?;
+            if let Self::Http { account, system_proxy, .. } | Self::Https { account, system_proxy, .. } = &mut endpoint {
+                *system_proxy = true;
+                *account = login;
+            }
+            return Ok(endpoint);
+        }
+        let address = raw.strip_prefix("ssh://").unwrap_or(raw).split('/').next().unwrap_or_default();
+        if let Some((user, _)) = address.rsplit_once('@')
+            && user.contains(':')
+        {
+            return Err(RexError::InvalidEndpoint("Do not include a password in an SSH address.".into()));
+        }
+        let mut ep = Self::parse(raw, ssh_pool, askpass)?;
+        match &mut ep {
+            Self::Ssh { target, .. } => target.allow_proxy_jump = true,
+            Self::Http { system_proxy, .. } | Self::Https { system_proxy, .. } => *system_proxy = true,
+            _ => {}
+        }
+        Ok(ep)
+    }
+
+    /// Interpret a saved plugin address exactly as the client does, without
+    /// checking the installed plugins or opening a connection.
+    pub fn saved_relay(address: &str) -> Result<Option<(RelayRoute, Option<String>)>, RexError> {
+        let Some((scheme, _)) = address.trim().split_once("://") else { return Ok(None) };
+        if matches!(scheme, "http" | "https" | "ssh" | "unix" | "pair") || scheme.starts_with("tailnet+") || scheme.starts_with("net+") {
+            return RexEndpoint::parse_relay(address);
+        }
+        if matches!(scheme, "rex" | "ws" | "wss" | "file" | "local" | "data" | "mailto") {
+            return Err(RexError::InvalidEndpoint("Choose a network address for a saved host.".into()));
+        }
+        // Native plugin locators and net+ locators need the same authorized
+        // plugin on this computer. Neither is an executable name.
+        RexEndpoint::parse_relay(&format!("net+{}", address.trim()))
+    }
+
+    /// Validate a saved network host and identify any selected account.
+    /// Local sockets belong to this computer’s own Rex entry.
+    pub fn saved_account(address: &str) -> Result<Option<String>, RexError> {
+        if let Some((_, account)) = Self::saved_relay(address)? {
+            return Ok(account);
+        }
+        let endpoint = RexEndpoint::parse_login(address, Default::default(), None)?;
+        match &endpoint {
+            RexEndpoint::Ssh { target, .. } => Ok(target.user.clone()),
+            RexEndpoint::Local { .. } | RexEndpoint::Unix(_) => Err(RexError::InvalidEndpoint("Choose a network address for a saved host.".into())),
+            _ => Ok(endpoint.account().map(str::to_owned)),
+        }
+    }
+
+    pub fn account(&self) -> Option<&str> {
+        match self {
+            Self::Http { account, .. } | Self::Https { account, .. } => account.as_deref(),
+            Self::Via(route) => route.account.as_deref(),
+            _ => None,
+        }
+    }
+
     /// Parse a Rex address string (`local`, `unix:///...`, `http://...`,
     /// `https://...`, `ssh://...`, `user@host`, `host.tail.ts.net`, or `host:port`).
     pub fn parse(raw: &str, ssh_pool: Arc<SshSessionPool>, askpass: Option<Arc<dyn SshAskpass>>) -> Result<Self, RexError> {
@@ -83,9 +183,9 @@ impl RexEndpoint {
             host => host.to_string(),
         };
         if http.is_some() || explicit.is_none() && target.port.is_some() {
-            Ok(Self::Http { host, port: target.port.unwrap_or(7297) })
+            Ok(Self::Http { host, port: target.port.unwrap_or(7297), account: None, system_proxy: false })
         } else {
-            Ok(Self::Https { host, port: target.port.unwrap_or(443) })
+            Ok(Self::Https { host, port: target.port.unwrap_or(443), account: None, system_proxy: false })
         }
     }
 
@@ -94,12 +194,13 @@ impl RexEndpoint {
         match self {
             Self::Local { .. } => "Local".to_owned(),
             Self::Unix(p) => format!("unix://{}", p.display()),
-            Self::Http { host, port } => format!("http://{}:{port}", authority_host(host)),
-            Self::Https { host, port } => {
+            Self::Via(route) => route.display(),
+            Self::Http { host, port, .. } => format!("http://{}{}:{port}", user_label(self.account()), authority_host(host)),
+            Self::Https { host, port, .. } => {
                 if *port == 443 {
-                    format!("https://{}", authority_host(host))
+                    format!("https://{}{}", user_label(self.account()), authority_host(host))
                 } else {
-                    format!("https://{}:{port}", authority_host(host))
+                    format!("https://{}{}:{port}", user_label(self.account()), authority_host(host))
                 }
             }
             Self::Ssh { target, .. } => target.display(),
@@ -186,13 +287,14 @@ impl RexEndpoint {
                 let stream = UnixStream::connect(path).await?;
                 Ok((RexStream::Unix(stream), "localhost".to_owned()))
             }
-            Self::Http { host, port } => {
-                let tcp = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect((host.as_str(), *port))).await.map_err(|_| RexError::Timeout)??;
+            Self::Via(route) => route.connect().await,
+            Self::Http { host, port, system_proxy, .. } => {
+                let tcp = tokio::time::timeout(Duration::from_secs(10), proxy::dial(host, *port, false, *system_proxy)).await.map_err(|_| RexError::Timeout)??;
                 let _ = tcp.set_nodelay(true);
                 Ok((RexStream::Tcp(tcp), format!("{}:{port}", authority_host(host))))
             }
-            Self::Https { host, port } => {
-                let tcp = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect((host.as_str(), *port))).await.map_err(|_| RexError::Timeout)??;
+            Self::Https { host, port, system_proxy, .. } => {
+                let tcp = tokio::time::timeout(Duration::from_secs(10), proxy::dial(host, *port, true, *system_proxy)).await.map_err(|_| RexError::Timeout)??;
                 let _ = tcp.set_nodelay(true);
                 let tls_cfg = build_tls_config()?;
                 let connector = TlsConnector::from(Arc::new(tls_cfg));
@@ -324,46 +426,7 @@ pub async fn discover_or_start_local_socket(autostart: bool) -> Result<PathBuf, 
         return Err(RexError::ServerUnavailable("no listener at REX_SERVER_SOCKET".to_owned()));
     }
 
-    // Ask `rex server status --json` if `rex` is installed on PATH (it knows its exact default path).
-    if let Some(p) = probe_rex_cli_socket().await {
-        if is_live_unix_socket(&p).await {
-            return Ok(p);
-        }
-    }
-
-    if !autostart {
-        return Err(RexError::ServerUnavailable("local Rex server is not running (no listening Unix socket found)".to_owned()));
-    }
-
-    // Start local server via `rex server start` (daemonized by rex itself).
-    let status = tokio::process::Command::new(find_rex_binary())
-        .args(["server", "start"])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .output()
-        .await
-        .map_err(|e| RexError::ServerUnavailable(format!("failed to launch `rex server start`: {e}")))?;
-    if !status.status.success() {
-        let err = String::from_utf8_lossy(&status.stderr);
-        return Err(RexError::ServerUnavailable(format!("`rex server start` failed: {}", err.trim())));
-    }
-
-    for _ in 0..30 {
-        for path in local_socket_candidates() {
-            if is_live_unix_socket(&path).await {
-                return Ok(path);
-            }
-        }
-        if let Some(p) = probe_rex_cli_socket().await
-            && is_live_unix_socket(&p).await
-        {
-            return Ok(p);
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-
-    Err(RexError::ServerUnavailable("started local Rex server, but its Unix socket did not appear in time".to_owned()))
+    local::discover(autostart).await
 }
 
 async fn is_live_unix_socket(path: &Path) -> bool {
@@ -378,32 +441,6 @@ pub fn find_rex_binary() -> PathBuf {
         }
     }
     PathBuf::from("rex")
-}
-
-async fn probe_rex_cli_socket() -> Option<PathBuf> {
-    let out = tokio::process::Command::new(find_rex_binary())
-        .args(["--autostart=false", "server", "status", "--json"])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .await
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let val: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    let listeners = val.get("listeners")?.as_array()?;
-    for l in listeners {
-        if l.get("transport").and_then(|v| v.as_str()) == Some("unix") {
-            if let Some(addr) = l.get("addresses").and_then(|v| v.as_array()).and_then(|a| a.first()).and_then(|v| v.as_str()) {
-                return Some(PathBuf::from(addr.strip_prefix("unix://").unwrap_or(addr)));
-            }
-            if let Some(ep) = l.get("endpoint").and_then(|v| v.as_str()) {
-                return Some(PathBuf::from(ep.strip_prefix("unix://").unwrap_or(ep)));
-            }
-        }
-    }
-    None
 }
 
 #[cfg(test)]

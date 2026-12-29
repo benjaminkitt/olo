@@ -20,6 +20,11 @@
 use crate::accounts::Accounts;
 use crate::provision::{self, Facts, Failed, Ran, Runner, ServerMode, Unit, shell_word};
 
+pub mod upgrade;
+
+#[cfg(test)]
+mod update_tests;
+
 /// The login server's unit, and the shared server's.
 pub const LOGIN_SERVICE: &str = "rex-login-server.service";
 pub const SHARED_SERVICE: &str = "rex.service";
@@ -85,6 +90,9 @@ pub struct Person {
 pub struct Server {
     /// The host's facts, as root sees them.
     pub facts: Facts,
+    /// Installed program, release choices and live connection, kept separate.
+    #[serde(default)]
+    pub upgrade: upgrade::Upgrade,
     /// For how many seconds each service has run, if it does (by the
     /// host's own clock: how long the machine has been up, less when
     /// in that the service began).
@@ -222,7 +230,9 @@ impl Server {
 /// of the host's; with `CHECK` set before it, it has the package
 /// manager ask Rex's own repository what is there (apt: that source's
 /// lists alone, read again), so that a newer version is known of.
-pub const MORE: &str = r#"for u in rex-login-server.service rex.service; do
+pub const MORE: &str = concat!(
+    include_str!("manage/version.sh"),
+    r#"for u in rex-login-server.service rex.service; do
   if systemctl is-active --quiet "$u" 2>/dev/null; then printf 'began.%s=%s\n' "$u" "$(systemctl show -p ActiveEnterTimestampMonotonic --value "$u" 2>/dev/null)"; fi
   if systemctl is-failed --quiet "$u" 2>/dev/null; then
     printf 'failed.%s=1\n' "$u"
@@ -236,25 +246,38 @@ getent passwd 2>/dev/null | awk -F: '$3 >= 1000 && $3 < 60000 && $7 !~ /(nologin
 if command -v runuser >/dev/null 2>&1; then
   printf 'sessions.asked=1\n'
   ps -eo user:32=,args= 2>/dev/null | awk '$2 ~ /(^|\/)rex$/ && $3 == "server" && $4 == "run" { at = ""; for (i = 5; i < NF; i++) if ($i == "--listen") at = $(i + 1); print $1, at }' | sort -u | while read -r u at; do
-    if open=$(runuser -u "$u" -- rex --autostart=false --timeout 5s ${at:+-S "$at"} ls -q 2>/dev/null); then printf 'sessions=%s:%s\n' "$u" "$(printf '%s' "$open" | grep -c .)"; fi
+    if open=$(runuser -u "$u" -- rex --autostart=false --timeout 5s ${at:+-S "$at"} ls -q 2>/dev/null); then
+      printf 'sessions=%s:%s\n' "$u" "$(printf '%s' "$open" | grep -c .)"
+      if v=$(rex_report runuser -u "$u" -- rex --autostart=false --timeout 5s ${at:+-S "$at"} api call server.version 2>/dev/null); then
+        printf 'running=%s:%s\n' "$u" "$(printf '%s' "$v" | tr -d '\n')"
+      fi
+    fi
   done
 fi
-if command -v dpkg-query >/dev/null 2>&1; then
+if [ "$DISTRO" != fedora ] && command -v dpkg-query >/dev/null 2>&1; then
   if [ -n "${CHECK:-}" ]; then
-    src=$(grep -rl 'pkgs.superlogical.com/rex' /etc/apt/sources.list.d 2>/dev/null | head -n 1)
-    if [ -n "$src" ] && apt-get update -o Dir::Etc::sourcelist="$src" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 >/dev/null 2>&1; then printf 'checked=1\n'; fi
+    src=/etc/apt/sources.list.d/rex.sources
+    if [ -f "$src" ] && apt-get update -o Dir::Etc::sourcelist="$src" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 -o APT::Update::Error-Mode=any >/dev/null 2>&1; then printf 'checked=1\n'; fi
   fi
-  printf 'installed=%s\n' "$(dpkg-query -W -f='${Version}' rex 2>/dev/null)"
+  printf 'installed=%s\n' "$(dpkg-query -W -f='${Status} ${Version}\n' rex 2>/dev/null | sed -n 's/^install ok installed //p')"
   printf 'candidate=%s\n' "$(apt-cache policy rex 2>/dev/null | sed -n 's/^ *Candidate: //p')"
 elif command -v rpm >/dev/null 2>&1; then
-  printf 'installed=%s\n' "$(rpm -q --qf '%{VERSION}-%{RELEASE}' rex 2>/dev/null | grep -v 'not installed')"
+  if rpm -q rex >/dev/null 2>&1; then printf 'installed=%s\n' "$(rpm -q --qf '%{VERSION}-%{RELEASE}' rex 2>/dev/null)"; fi
+  refresh=--cacheonly
+  [ -z "${CHECK:-}" ] || refresh=--refresh
+  if candidate=$(dnf -q "$refresh" --repo=rex repoquery --available --latest-limit=1 --queryformat='%{version}-%{release}' rex 2>/dev/null) && [ -n "$candidate" ]; then
+    [ -z "${CHECK:-}" ] || printf 'checked=1\n'
+    printf 'candidate=%s\n' "$candidate"
+  fi
 fi
 true
-"#;
+"#
+);
 
 impl Server {
-    /// What [`MORE`] printed, added to the facts.
-    fn add(&mut self, output: &str) {
+    /// Keep the exact index candidate for comparing with the release feed.
+    /// A missing or unchanged candidate is distinct from a newer package.
+    fn add<'a>(&mut self, output: &'a str) -> Option<&'a str> {
         let mut candidate = None;
         let (mut began, mut ended, mut uptime) = ((None, None), (None, None), None);
         for line in output.lines() {
@@ -278,6 +301,16 @@ impl Server {
                         self.sessions.push((name.to_owned(), open));
                     }
                 }
+                "running" => {
+                    if let Some((account, json)) = value.split_once(':')
+                        && let Ok(v) = serde_json::from_str::<crate::ServerVersion>(json)
+                        && !v.version.is_empty()
+                        && upgrade::hex(&v.commit, 40)
+                    {
+                        let runtime = upgrade::Runtime { version: v.version, commit: v.commit, maximum: v.api_revision, selected: 0 };
+                        self.upgrade.accounts.push((account.to_owned(), runtime));
+                    }
+                }
                 "checked" => self.checked = true,
                 "members" => self.members = value.split(',').map(str::trim).filter(|m| !m.is_empty()).map(str::to_owned).collect(),
                 "person" => {
@@ -288,15 +321,17 @@ impl Server {
                     }
                 }
                 "installed" if !value.is_empty() => self.installed = Some(value.to_owned()),
-                "candidate" if !value.is_empty() && value != "(none)" => candidate = Some(value.to_owned()),
+                "candidate" if !value.is_empty() && value != "(none)" => candidate = Some(value),
                 _ => {}
             }
         }
         self.people.sort_by_key(|person| person.uid);
         let up = |began: Option<u64>| Some((uptime? - began? as f64 / 1e6).max(0.0) as u64);
+        self.upgrade.service_starts = [began.1, began.0];
         (self.login_up, self.shared_up) = (up(began.0), up(began.1));
         (self.login_ended, self.shared_ended) = (up(ended.0), up(ended.1));
-        self.newer = candidate.filter(|c| self.installed.as_deref().is_some_and(|i| i != c));
+        self.newer = candidate.filter(|c| self.installed.as_deref().is_some_and(|i| upgrade::newer(i, c))).map(str::to_owned);
+        candidate
     }
 }
 
@@ -323,10 +358,14 @@ fn micros(value: &str) -> Option<u64> {
 pub async fn look(runner: &mut impl Runner, check: bool) -> Result<Server, Failed> {
     let facts = provision::probe(runner, true).await?;
     let mut server = Server { facts, ..Server::default() };
-    let script = if check { format!("CHECK=1\n{MORE}") } else { MORE.to_owned() };
-    let ran = runner.run(true, &format!("sh -c {}", shell_word(&script)), &mut |_| {}).await?;
-    if ran.ok() {
-        server.add(&ran.output);
+    let distro = if server.facts.distro == "fedora" { "fedora" } else { "" };
+    let script = format!("DISTRO={distro}\nCHECK={}\n{MORE}", if check { "1" } else { "" });
+    let ran = runner.run_bounded(true, &format!("sh -c {}", shell_word(&script)), 1024 * 1024, 64 * 1024, &mut |_| {}).await?;
+    if ran.ok() && !ran.truncated {
+        let candidate = server.add(ran.stdout_only());
+        upgrade::discover(runner, &mut server, check, candidate).await;
+    } else {
+        server.upgrade.blocked = Some("The host didn’t report its installation and active work.".into());
     }
     const TUNE_LOOK_MAX_OUTPUT: usize = 4 * 1024 * 1024;
     const TUNE_LOOK_MAX_LINE: usize = 64 * 1024;
@@ -379,8 +418,10 @@ pub enum Action {
     Join(String),
     /// Taken out of it.
     Leave(String),
-    /// Rex's package brought up to date, by its installer.
+    /// Update in place, preserving the selected release channel.
     Update,
+    /// Only an explicit channel change can select a different release.
+    ChangeChannel(upgrade::Channel),
     /// Limits raised for heavy work ([`crate::tune`]): each kind named,
     /// where the host is short of it.
     Tune(Vec<crate::tune::Tune>),
@@ -416,6 +457,18 @@ pub enum Change {
 }
 
 impl Action {
+    pub fn is_update(&self) -> bool {
+        matches!(self, Self::Update | Self::ChangeChannel(_))
+    }
+
+    pub fn update_plan(&self, server: &Server) -> Result<upgrade::Plan, String> {
+        match self {
+            Self::Update => server.update_plan(None),
+            Self::ChangeChannel(channel) => server.update_plan(Some(*channel)),
+            _ => Err("Select a Rex update first.".to_owned()),
+        }
+    }
+
     /// What it is, in a few words: its button, and after "Couldn't" if
     /// it fails.
     pub fn title(&self) -> String {
@@ -428,6 +481,7 @@ impl Action {
             Action::Join(name) => format!("Add {name} to the rex group"),
             Action::Leave(name) => format!("Take {name} out of the rex group"),
             Action::Update => "Update Rex".to_owned(),
+            Action::ChangeChannel(_) => "Change Rex channel".to_owned(),
             Action::Tune(kinds) if kinds.len() == 1 => format!("Apply “{}”", kinds[0].title()),
             Action::Tune(_) => "Apply the suggested settings".to_owned(),
             Action::Untune(kind) => format!("Put back “{}”", kind.title()),
@@ -444,7 +498,7 @@ impl Action {
             Action::Remove(name) => format!("Removing {name}"),
             Action::Join(name) => format!("Adding {name} to the rex group"),
             Action::Leave(name) => format!("Taking {name} out of the rex group"),
-            Action::Update => "Updating Rex".to_owned(),
+            Action::Update | Action::ChangeChannel(_) => "Updating Rex".to_owned(),
             Action::Tune(kinds) if kinds.len() == 1 => format!("Applying “{}”", kinds[0].title()),
             Action::Tune(_) => "Applying the suggested settings".to_owned(),
             Action::Untune(kind) => format!("Putting back “{}”", kind.title()),
@@ -461,6 +515,7 @@ impl Action {
             Action::Remove(_) | Action::Leave(_) => "Remove",
             Action::Join(_) => "Add",
             Action::Update => "Update",
+            Action::ChangeChannel(_) => "Change Channel",
             Action::Tune(_) => "Apply",
             Action::Untune(_) => "Put Back",
         }
@@ -485,13 +540,7 @@ impl Action {
             Action::Remove(_) => String::new(),
             Action::Join(name) => format!("Then {name} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account."),
             Action::Leave(name) => format!("{name} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end."),
-            Action::Update => {
-                let replaces = match (&server.installed, &server.newer) {
-                    (Some(installed), Some(_)) => format!("This replaces {installed}."),
-                    _ => "Rex’s installer installs the newest version there is.".to_owned(),
-                };
-                if server.state(Service::Shared).active { replaces } else { format!("{replaces} Open sessions keep running.") }
-            }
+            Action::Update | Action::ChangeChannel(_) => self.update_plan(server).map_or_else(|reason| reason, |plan| plan.impact()),
             // (One kind: what applying it does besides, then how it is
             // kept. Several: said once for all of them; each kind's
             // own note, one after another, was a wall of words over
@@ -613,7 +662,11 @@ impl Action {
             // (Only what it can cost: what it merely does is said
             // with the rest, in `what`.)
             Action::Tune(kinds) => kinds.iter().find_map(|k| k.cost()).map(str::to_owned),
-            Action::Update if server.state(Service::Shared).active => Some("Updating restarts the shared server, which ends every session on it and every program running in them.".to_owned()),
+            Action::Update | Action::ChangeChannel(_) if self.update_plan(server).is_ok_and(|p| p.downgrade) => {
+                Some("This is a downgrade. Confirm that the older release can read your saved state, or restore a compatible backup first.".into())
+            }
+            Action::ChangeChannel(_) => Some("Future updates will follow the selected channel.".into()),
+            Action::Update if server.facts.shared.active => Some("Save everyone’s work before updating the shared server.".into()),
             _ => None,
         }
     }
@@ -622,6 +675,7 @@ impl Action {
     /// run: a command; or, for the accounts file, what is changed in it.
     pub fn shown(&self, server: &Server) -> String {
         match self {
+            Action::Update | Action::ChangeChannel(_) => self.update_plan(server).map_or_else(|reason| reason, |plan| plan.summary()),
             Action::Allow(p) => format!("\"accounts\": {{ \"{0}\": {{ \"principals\": [\"peer:{1}\"] }} }}\n\"defaults\": {{ \"peer:{1}\": \"{0}\" }}", p.name, p.uid),
             Action::Remove(name) => format!("\"{name}\" is taken out of \"accounts\" and \"defaults\""),
             // (What changes, every setting, from what the host has to
@@ -808,17 +862,7 @@ impl Action {
             Action::Restart(s) => format!("systemctl restart {}", s.unit()),
             Action::Join(name) => format!("usermod --append --groups rex {}", shell_word(name)),
             Action::Leave(name) => format!("gpasswd --delete {} rex", shell_word(name)),
-            Action::Update => {
-                // (Its installer again, on the channel it came from, as
-                // Rex's Upgrading page has it: it finds the host's
-                // package manager and has it upgrade the package.)
-                let options = server.facts.channel().map(|c| format!(" --channel {c}")).unwrap_or_default();
-                let fetch = match server.facts.fetch {
-                    Some(provision::Fetch::Wget) => "wget -qO-",
-                    _ => "curl -fsSL",
-                };
-                format!("{fetch} {} | sh -s --{options}", provision::INSTALLER).trim_end_matches("--").trim().to_owned()
-            }
+            Action::Update | Action::ChangeChannel(_) => return None,
             Action::Tune(kinds) => {
                 let tuning = server.tuning.as_ref()?;
                 let scripts: Vec<(crate::tune::Tune, String)> = kinds.iter().copied().filter_map(|k| k.apply(tuning).map(|s| (k, s))).collect();
@@ -864,6 +908,10 @@ impl Action {
 /// service, what its log says).
 pub async fn act(runner: &mut impl Runner, server: &Server, action: &Action, said: &mut (dyn FnMut(&str) + Send)) -> Result<Server, Failed> {
     match action {
+        Action::Update | Action::ChangeChannel(_) => {
+            let plan = action.update_plan(server)?;
+            return upgrade::apply(runner, &plan, false, &std::sync::atomic::AtomicBool::new(false), said).await;
+        }
         Action::Allow(person) => {
             let mut file = provision::read_accounts(runner).await?;
             let principal = format!("peer:{}", person.uid);
@@ -939,7 +987,7 @@ pub async fn act(runner: &mut impl Runner, server: &Server, action: &Action, sai
     if matches!(action, Action::Tune(_) | Action::Untune(_)) {
         runner.afresh().await;
     }
-    look(runner, *action == Action::Update).await
+    look(runner, false).await
 }
 
 fn last_lines(ran: &Ran, between: &str) -> String {
@@ -1397,12 +1445,14 @@ mod tests {
         assert!(h.ran.iter().any(|c| c == "systemctl restart rex-login-server.service"));
         // A running shared server stopped, restarted or updated: every session ends, and it says so.
         server.facts.shared = Unit { active: true, enabled: true };
-        for action in [Action::Stop(Service::Shared), Action::Restart(Service::Shared), Action::Update] {
+        for action in [Action::Stop(Service::Shared), Action::Restart(Service::Shared)] {
             assert!(action.warning(&server).is_some_and(|w| w.contains("ends every session")), "{action:?}");
         }
         assert_eq!(Action::Stop(Service::Shared).shown(&server), "systemctl disable --now rex.socket rex.service");
-        // Updating is Rex's installer again, on the channel the host is on.
-        assert_eq!(Action::Update.shown(&server), "curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh -s -- --channel snapshot");
+        // Nothing can run before the host has reported a specific release.
+        assert!(Action::Update.warning(&server).is_some());
+        assert!(Action::Update.command(&server).is_none());
+        assert!(Action::Update.update_plan(&server).is_err());
         // The group: added with usermod, taken out with gpasswd.
         assert_eq!(Action::Join("bo".into()).shown(&server), "usermod --append --groups rex bo");
         assert_eq!(Action::Leave("bo".into()).shown(&server), "gpasswd --delete bo rex");
@@ -1500,10 +1550,15 @@ mod tests {
                 Ok(Ran { status: Some(0), ..Ran::default() })
             }
             async fn run_bounded(&mut self, root: bool, command: &str, max_output: usize, max_line: usize, said: &mut (dyn FnMut(&str) + Send)) -> Result<Ran, Failed> {
+                assert!(root);
+                if command.contains("ActiveEnterTimestampMonotonic") {
+                    assert_eq!((max_output, max_line), (1024 * 1024, 64 * 1024));
+                    return self.run(root, command, said).await;
+                }
+                assert!(command.contains("OLO_REX_MODE="), "Unexpected probe: {command}");
                 self.used_bounded = true;
                 assert_eq!((max_output, max_line), (4 * 1024 * 1024, 64 * 1024));
                 self.ran.push(command.to_owned());
-                let _ = (root, said);
                 Ok(self.look_ran.clone())
             }
             fn account(&self) -> Option<&str> {

@@ -32,13 +32,47 @@ fn target_root(out: &Path) -> &Path {
     profile.parent().unwrap_or(profile)
 }
 
+pub struct Target {
+    path: PathBuf,
+    scratch: bool,
+}
+
+impl std::ops::Deref for Target {
+    type Target = Path;
+    fn deref(&self) -> &Self::Target {
+        &self.path
+    }
+}
+
+impl Drop for Target {
+    fn drop(&mut self) {
+        if self.scratch
+            && let Err(error) = std::fs::remove_dir_all(&self.path)
+        {
+            println!("cargo:warning=could not remove the helper build directory: {error}");
+        }
+    }
+}
+
+// Jato retains the incremental state for nested Cargo builds.
+// Leave only the published executables in the build script output.
+fn scratch(out: &Path) -> Option<PathBuf> {
+    (in_development() && out.ancestors().any(|p| p.ends_with("jato-dev/build"))).then(|| out.join("helper-work"))
+}
+
 /// Both nested builds use --release. Keep development builds from
 /// overwriting the optimized binaries that tools/release.sh packages.
-pub fn target_dir(out: &Path, name: &str) -> PathBuf {
+pub fn target_dir(out: &Path, name: &str) -> Target {
     println!("cargo:rerun-if-env-changed=OLO_RELEASE_TAG");
     println!("cargo:rerun-if-env-changed=OLO_CARRY_OPTIMIZED");
+    if let Some(path) = scratch(out) {
+        // Remove only a directory created by this invocation.
+        std::fs::create_dir(&path).unwrap_or_else(|e| panic!("couldn't prepare {}: {e}", path.display()));
+        return Target { path, scratch: true };
+    }
     let root = target_root(out);
-    if in_development() { root.join(format!("{name}-dev")) } else { root.join(name) }
+    let path = if in_development() { root.join(format!("{name}-dev")) } else { root.join(name) };
+    Target { path, scratch: false }
 }
 
 /// Build the host program with its own flags, independent of the desktop
@@ -154,17 +188,13 @@ pub fn publish(path: &Path, variable: &str, arch: &str, bytes: &[u8]) {
 /// removed, and no path or account name is in it. Without a home to put
 /// it in, Zig keeps its own cache as before.
 ///
-/// Zig's own cache (`~/.cache/zig`) is shared by everything that runs
-/// Zig. Jato stores a build only when nothing outside the script that
-/// changed a file there also examined it, so the apps that carry these
-/// programs ran their scripts again on every build. Each checkout has a
-/// folder of its own, since another worktree's C changes what was there
-/// when this one's build was stored, and each program and machine one
-/// below it (`zig_caches`), since the scripts of one build examine each
-/// other's. Kept under the target folder or `OUT_DIR`, the caches still
-/// missed: Jato checks what a build makes there.
+/// Managed development builds use a private directory for Cargo and
+/// Zig so Jato can restore the two helpers without their intermediates.
 pub fn zig_home(root: &Path, out: &Path) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStrExt;
+    if let Some(path) = scratch(out) {
+        return Some(path.join("zig"));
+    }
     println!("cargo:rerun-if-env-changed=XDG_CACHE_HOME");
     println!("cargo:rerun-if-env-changed=HOME");
     let absolute = |variable| std::env::var_os(variable).map(PathBuf::from).filter(|dir| dir.is_absolute());

@@ -371,7 +371,7 @@ fn build_preview(stage: &Stage, owner: Option<&Profile>, cancel: StopFlag) -> Re
     Ok(LivePreview { desktop, sha256, verdict })
 }
 
-fn preview_runtime(program: Arc<Program>, fixture: &Fixture, stop: StopFlag) -> Result<(otalk_sandbox::Runtime, otalk_check::Recorder)> {
+pub(crate) fn preview_runtime(program: Arc<Program>, fixture: &Fixture, stop: StopFlag) -> Result<(otalk_sandbox::Runtime, otalk_check::Recorder)> {
     running(&stop)?;
     let (mut runtime, recorder) = otalk_check::interactive(program, fixture, &[])?;
     running(&stop)?;

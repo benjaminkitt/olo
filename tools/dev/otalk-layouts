@@ -16,8 +16,8 @@ import time
 helper = Path(__file__).with_name("otalk")
 otalk = runpy.run_path(str(helper if helper.is_file() else Path.cwd() / "tools/dev/otalk"))
 DEMOS = ("mixer", "departures", "quiz", "convert", "diskusage", "tracker", "activity", "calculator", "screenshot",
-         "pantry", "fieldbook", "sam", "clatter", "upkeep")
-GERMAN = ("hours", "billing", "pantry", "fieldbook", "roster", "quiz", "mixer", "clatter", "upkeep", "calculator", "screenshot")
+         "pantry", "fieldbook", "sam", "clatter", "upkeep", "rex")
+GERMAN = ("hours", "billing", "pantry", "fieldbook", "roster", "quiz", "mixer", "clatter", "upkeep", "calculator", "screenshot", "rex")
 APPS = ("hours", "billing", "notebook", "planner", "availability", "starter", "roster", *DEMOS)
 THEMES = ("light", "dark", "night")
 SCALES = (1, 1.25, 1.5, 1.75, 2)
@@ -1354,6 +1354,9 @@ def check_controls(app, nodes, content, text, *, opening=False):
         for role, name in (("Group", "Olo dunes"), ("Image", "Sam"), ("Image", "Flying toaster"), ("Image", "O ring")):
             if not shown(role, name):
                 yield f"Cannot see {name} on the starting course."
+    elif app == "rex":
+        if not any(n["role"] == "Terminal" and visible(n, content) for n in nodes):
+            yield "The workspace has no visible terminal."
     elif app == "upkeep" or app.startswith("upkeep-"):
         yield from upkeep_errors(app, nodes, content, text)
     elif app.startswith("calculator"):
@@ -2395,30 +2398,8 @@ class Layouts(otalk["Session"]):
             wait_value("Result", "16.093 km", "Group")
 
     def frame_picture(self, name, window, mode, scale):
-        # The compositor already has RGBA pixels. Compress only the
-        # window crop, once. Keep the display adjustment in night mode.
-        from mmap import ACCESS_READ, mmap
-        from struct import unpack_from
-        from PIL import Image
-
-        raw = self.scratch / "frame.rgba"
-        self.ipc("screenshot", path=str(raw), format="rgba", as_shown=mode == "night")
-        with raw.open("rb") as source:
-            raw.unlink()
-            with mmap(source.fileno(), 0, access=ACCESS_READ) as buf:
-                if len(buf) < 8:
-                    raise ValueError("Missing screenshot dimensions.")
-                size = unpack_from("<II", buf)
-                if not all(size) or len(buf) != 8 + 4 * size[0] * size[1]:
-                    raise ValueError("The screenshot dimensions do not match the pixels.")
-                x, y, w, h = (round(window["frame"][k] * scale) for k in ("x", "y", "width", "height"))
-                image = Image.frombuffer("RGBA", size, memoryview(buf)[8:], "raw", "RGBA", 0, 1)
-                try:
-                    crop = image.crop((x, y, x + w, y + h))
-                finally:
-                    image.close()
-        crop.save(self.out / f"{name}.png")
-        return crop
+        x, y, w, h = (round(window["frame"][k] * scale) for k in ("x", "y", "width", "height"))
+        return otalk["save_frame"](self, self.out / f"{name}.png", box=(x, y, x + w, y + h), as_shown=mode == "night")
 
     def record(self, app, layout, mode, scale, picture):
         name = f"{mode}-{scale:g}-{layout}"
@@ -2511,6 +2492,8 @@ class Layouts(otalk["Session"]):
             if not speaker.is_socket():
                 raise RuntimeError("The private test speaker did not start.")
             sound = [f"PULSE_SERVER=unix:{speaker}"]
+        if app == "rex":
+            sound.extend(["OLO_REX_DEMO=1", f"OLO_REX_MANAGE_SOCK={self.scratch / 'manage.sock'}"])
         started = self.kit("run", *sound, "otalk", "--profile", self.profile, command, target)
         self.pid = int(started.split()[-1])
 
@@ -2524,6 +2507,8 @@ class Layouts(otalk["Session"]):
                 return control(nodes, "TextInput", self.text("Date"))
             if app == "billing":
                 return any(n["role"] == "CheckBox" for n in nodes)
+            if app == "rex":
+                return any(n["role"] == "Terminal" for n in nodes)
             if app in DEMOS:
                 role, name = {"mixer": ("CheckBox", "Mute"), "departures": ("Button", "Last"),
                               "quiz": ("Button", "Reveal"), "convert": ("Button", "Swap"),
@@ -2548,7 +2533,7 @@ class Layouts(otalk["Session"]):
         layouts = ["360x560", "480x560", "720x560", "840x560"]
         if args.small:
             layouts.extend(("330x207", "408x204"))
-        if app in ("activity","diskusage"):
+        if app in ("activity", "diskusage", "rex"):
             layouts = ["360x220" if layout == "330x207" else "408x220" if layout == "408x204" else layout for layout in layouts]
         layouts = list(dict.fromkeys((*layouts, native, requested)))
         if args.tiles:

@@ -25,7 +25,7 @@
 # olo get rex://local/PATH [DEST], olo ls rex://local/PATH, olo op …,
 # olo screen …, olo forward …, olo send PATH…, olo sync …, olo run
 # [--cwd DIR] -- COMMAND…, olo notify TITLE [BODY], olo clipboard TEXT,
-# olo paste. Their status is 69 where the desktop couldn't be asked.
+# olo paste and olo ui. They return 69 if the desktop is unavailable.
 #
 # Part of Olo's skill for agents, and of the desktop commands (xdg-open
 # and the rest, beside it).
@@ -275,6 +275,24 @@ if [ "$OLO_BRIDGE_CMD" = run ]; then
 	rc=$?
 	trap - INT TERM HUP
 	exit "$rc"
+fi
+# A split on a named server can lack the login shell's default connection.
+# Use its own socket. Never start another server to show a panel.
+if [ "$OLO_BRIDGE_CMD" = ui ]; then
+	timeout=60s
+	if [ "${1:-}" = next ] && [ "${3:-}" = --wait ]; then timeout=3660s; fi
+	if [ -z "${OLO_BRIDGE_REX:-}" ]; then
+		case ${REX_SERVER_SOCKET:-} in
+			unix:///*) server=$REX_SERVER_SOCKET ;;
+			/*) server=unix://$REX_SERVER_SOCKET ;;
+			*) server= ;;
+		esac
+		if [ -n "$server" ]; then
+			exec rex --server="$server" --autostart=false --timeout "$timeout" do "$here/olo.lua"
+		fi
+		exec rex --autostart=false --timeout "$timeout" do "$here/olo.lua"
+	fi
+	exec $OLO_BRIDGE_REX --timeout "$timeout" do "$here/olo.lua"
 fi
 # `olo agent watch`: event-driven wait up to 3600s; give outer rex timeout a 60s margin so inner timeout JSON always flushes.
 if [ "$OLO_BRIDGE_CMD" = agent ] && { [ "${1:-}" = watch ] || [ "${1:-}" = wait ]; }; then

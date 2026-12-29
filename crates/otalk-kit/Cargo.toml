@@ -18,6 +18,7 @@ olo-tracker = { path = "../../apps/tracker" }
 olo-screenshot = { path = "../../apps/screenshot" }
 olo-kit.workspace = true
 olo-protocol.workspace = true
+olo-rex = { path = "../../apps/rex" }
 olo-rex-client.workspace = true
 olo-rex-link.workspace = true
 olo-rex-manage.workspace = true

@@ -1,0 +1,197 @@
+// The native workspace reports capabilities when the selection changes.
+// The page decides what to offer without receiving the host's address.
+fn hostPages(flags: List<Text>) -> List<Text> for line rex.hosts {
+    var pages = ["connection"]
+    if !flags.contains("local") && !flags.contains("remote") { return pages }
+    if flags.contains("ready") && !flags.contains("pinned") { pages.add("sessions") }
+    if flags.contains("remote") || flags.contains("forward") || flags.contains("listening") {
+        pages.add("ports")
+    }
+    if flags.contains("ready") && flags.contains("forward") { pages.add("temporary") }
+    if flags.contains("saved") || flags.contains("ssh") || flags.contains("login") || flags.contains("pair") || flags.contains("signin") {
+        pages.add("account")
+    }
+    if flags.contains("ready") && flags.contains("server") { pages.add("server") }
+    if flags.contains("manage") || flags.contains("package") { pages.add("updates") }
+    pages.add("recovery")
+    pages.add("permissions")
+    pages
+}
+
+fn hostPageTitle(page: Text) -> Text for line rex.hosts {
+    match page {
+        "sessions" => "Sessions"
+        "ports" => "Forwarding"
+        "temporary" => "Temporary Forwards"
+        "account" => "Account"
+        "server" => "Server"
+        "updates" => "Updates"
+        "recovery" => "Recovery"
+        "permissions" => "Permissions"
+        _ => "Connection"
+    }
+}
+
+fn hostState(flags: List<Text>) -> Text for line rex.hosts {
+    if flags.contains("ready") { return "Connected" }
+    if flags.contains("waiting") { return "Connecting…" }
+    if flags.contains("retry") { return "Reconnecting…" }
+    if flags.contains("failed") { return "Connection failed" }
+    if flags.contains("offline") { return "Disconnected" }
+    if flags.contains("blocked") { return "Workspace unavailable" }
+    "No host selected"
+}
+
+fn hostGuidance(page: Text, flags: List<Text>) -> Text for line rex.hosts {
+    if flags.contains("blocked") { return "Return to the workspace to use host tools." }
+    if flags.is_empty { return "Waiting for the workspace…" }
+    if page == "sessions" {
+        if flags.contains("session") { return "Switch sessions without stopping the programs in the current one." }
+        return "Choose a host to start a shell in a new session."
+    }
+    if page == "temporary" {
+        return "A fixed time ends active connections. An idle timer waits until the last connection closes. Review the time and both addresses before opening the forward."
+    }
+    if page == "ports" {
+        if flags.contains("listening") { return "Stopping a forward closes every connection using it." }
+        if flags.contains("forward") { return "Choose which computer listens and where it sends each connection." }
+        if flags.contains("ready") { return "Open a session on this host before forwarding a port." }
+        return "Check the route, then reconnect to open a forward."
+    }
+    if page == "account" {
+        if flags.contains("signin") { return "Review the sign-in link from the network plugin before opening it." }
+        if flags.contains("pair") { return "Compare the codes on both devices before you accept an invitation." }
+        if flags.contains("ssh") { return "Choose the agent Olo Rex Client uses for SSH connections." }
+        if flags.contains("login") { return "Save a different login account as a separate host." }
+        return "Removing a saved host disconnects it and removes its permissions."
+    }
+    if page == "server" {
+        if flags.contains("anonymous") { return "A listener accepts connections without signing in. Review Device Access before sharing this server." }
+        if flags.contains("changes") { return "Some policy changes need a restart. Check open sessions in Running Server first." }
+        if flags.contains("limited") { return "Device policy restricts remote access. Check Device Access for the affected services." }
+        if flags.contains("network-login") { return "The server needs its own Tailscale sign-in. Check Tailscale Status before choosing a route." }
+        if flags.contains("older-api") { return "This connection uses an earlier API. Running Server shows the versions each side supports." }
+        if flags.contains("tailnet") { return "Check whether this server accepts connections over Tailscale or can reach other hosts." }
+        return "Check the running build, open sessions and device permissions."
+    }
+    if page == "updates" {
+        if flags.contains("package") { return "Choose Check Server Update in Routes and Forwards to check the installed package." }
+        if flags.contains("shared") { return "Updating a shared server can end programs for everyone. Review open sessions first." }
+        return "Review the installed and running versions before choosing a release channel."
+    }
+    if page == "recovery" {
+        if flags.contains("failed") { return "Check the saved route and Diagnostics before trying again." }
+        if flags.contains("manage") { return "Check the running version and any recovery copy before restarting Rex." }
+        if flags.contains("restart") { return "Restarting Rex ends programs in open sessions. Save your work first." }
+        return "Check the running version and the route each pane uses in Diagnostics."
+    }
+    if flags.contains("retry") { return "Rex is trying again. Disconnect to stop automatic retries." }
+    if flags.contains("failed") { return "Check the saved route and account before reconnecting." }
+    if flags.contains("remote") { return "Disconnecting leaves the host’s programs running." }
+    if flags.contains("pinned") { return "This window stays with its session." }
+    "Use this computer or connect to a saved host."
+}
+
+fn hostOperations(page: Text, flags: List<Text>) -> List<Text> for line rex.hosts {
+    var tools: List<Text> = []
+    if flags.is_empty || flags.contains("blocked") { return tools }
+    if page == "connection" {
+        if flags.contains("multiple") && !flags.contains("pinned") { tools.add("host-switch") }
+        if flags.contains("remote") {
+            if flags.contains("offline") || flags.contains("failed") {
+                tools.add("host-connect")
+            } else {
+                tools.add("host-disconnect")
+            }
+        }
+        tools.add("host-add")
+    }
+    if page == "sessions" {
+        if flags.contains("session") { tools.add("host-sessions") }
+        tools.add("host-new-session")
+    }
+    if page == "temporary" && flags.contains("ready") && flags.contains("forward") {
+        tools.add("host-after")
+        tools.add("host-idle")
+    }
+    if page == "ports" {
+        tools.add("host-routes")
+        if flags.contains("forward") { tools.add("host-forward") }
+        if flags.contains("listening") { tools.add("host-stop-forward") }
+    }
+    if page == "account" {
+        if flags.contains("signin") { tools.add("host-sign-in") }
+        if flags.contains("pair") { tools.add("host-pair") }
+        if flags.contains("ssh") { tools.add("host-agent") }
+        if flags.contains("login") { tools.add("host-add") }
+        if flags.contains("saved") && flags.contains("remote") {
+            tools.add("host-edit")
+            tools.add("host-remove")
+        }
+    }
+    if page == "permissions" {
+        if flags.contains("local") || flags.contains("saved") { tools.add("host-grants") }
+        if flags.contains("ready") && flags.contains("server") { tools.add("host-access") }
+    }
+    if page == "server" && flags.contains("ready") && flags.contains("server") {
+        tools.add("host-details")
+        tools.add("host-access")
+        if flags.contains("tailnet") { tools.add("host-tailnet") }
+    }
+    if page == "updates" {
+        if flags.contains("manage") {
+            tools.add("host-server")
+            tools.add("host-update")
+        } else {
+            tools.add("host-routes")
+        }
+    }
+    if page == "recovery" {
+        tools.add("host-diagnostics")
+        if flags.contains("local") && flags.contains("ready") && flags.contains("resources") {
+            tools.add("host-resources")
+        }
+        if (flags.contains("failed") || flags.contains("retry")) && flags.contains("remote") {
+            tools.add("host-routes")
+            tools.add("host-connect")
+        } else {
+            if flags.contains("manage") { tools.add("host-server") }
+            if flags.contains("restart") { tools.add("host-restart") }
+        }
+    }
+    tools
+}
+
+// @id host-tools
+view hostTools(page: Text, flags: List<Text>) for line rex.hosts {
+    let current = if hostPages(flags).contains(page) { page } else { "connection" }
+    let tools = hostOperations(current, flags)
+    Section(density: .compact) {
+        if current == "permissions" {
+            if !tools.is_empty {
+                Text("Selected host", id: "access-host", emphasis: true)
+            }
+        } else {
+            Text(hostGuidance(current, flags), id: "host-guidance", name: "Host guidance", lines: 3)
+        }
+        if !tools.is_empty {
+            Toolbar(density: .compact) {
+                for tool in tools {
+                    TerminalTool(tool, name: tool, id: tool)
+                }
+            }
+        }
+        if current == "permissions" {
+            Text("On this computer", id: "access-desktop", emphasis: true)
+            if !window.short {
+                Text("Review sound devices and app notifications here. When “Share Screen” opens, choose a window or screen and click “Share”, or click “Cancel”.",
+                    id: "access-sharing", lines: 5)
+            }
+            Toolbar(density: .compact) {
+                TerminalTool("host-sound", name: "Sound Preferences…", id: "host-sound")
+                TerminalTool("host-notifications", name: "Notifications…", id: "host-notifications")
+            }
+        }
+    }
+}
+// @end

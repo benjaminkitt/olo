@@ -1242,14 +1242,25 @@ impl View {
         Ok(InputAction::invoke(id, args))
     }
 
-    /// Commit an input by its exact key and leave the keyboard there.
+    /// Commit an input by its exact key.
     pub fn fill_key(&self, key: &str, text: &str, focus: &mut InputFocus) -> Res<InputAction> {
         self.fill(Lookup::Key, key, text, focus)
     }
 
     fn fill(&self, lookup: Lookup, name: &str, text: &str, focus: &mut InputFocus) -> Res<InputAction> {
-        let node = lookup.select(0, |by| self.inputs().filter(move |(n, _)| by.matches(n, name)));
+        let node = lookup.select(0, |by| self.input_candidates().filter(move |(n, _)| (n.is_input() || n.kind == "ColorPicker") && by.matches(n, name)));
         let Some((n, display)) = node else { return stop("The check could not find the field.") };
+        if n.kind == "ColorPicker" {
+            let Some(&id) = n.callbacks.get("change").filter(|_| !n.unavailable()) else { return stop("That color is read-only.") };
+            let Some(rgb) = text.strip_prefix('#').filter(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit())).and_then(|s| u32::from_str_radix(s, 16).ok()) else {
+                return stop("Use six hex digits after #.");
+            };
+            let Some(current) = text::read_color(n.text()) else { return stop("The control has no color.") };
+            // Changing one of the kit's RGB channels keeps the original opacity.
+            focus.finish_count();
+            focus.target = None;
+            return Ok(InputAction::invoke(id, vec![text::hex(rgb << 8 | (current & 255)).into()]));
+        }
         let action = n.input(text.to_owned(), display, focus)?;
         focus.menu = None;
         focus.target = Some(n.input_target(display.is_some()));
@@ -1257,8 +1268,12 @@ impl View {
     }
 
     // A calculator owns its entry even when its result isn't selected.
+    fn input_candidates(&self) -> impl Iterator<Item = (&Node, Option<bool>)> {
+        visible_with(self, None, |display, n| display.or_else(|| n.readout_entry().map(|(_, selected)| selected)))
+    }
+
     fn inputs(&self) -> impl Iterator<Item = (&Node, Option<bool>)> {
-        visible_with(self, None, |display, n| display.or_else(|| n.readout_entry().map(|(_, selected)| selected))).filter(|(n, _)| n.is_input())
+        self.input_candidates().filter(|(n, _)| n.is_input())
     }
 
     fn focused_input(&self, focus: &InputFocus) -> Option<(&Node, Option<bool>)> {

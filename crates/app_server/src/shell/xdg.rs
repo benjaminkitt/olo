@@ -211,6 +211,7 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
             self.clear_fullscreen_surface(surface.wl_surface(), None);
             return;
         };
+        self.remember_panel_position(&window);
         window.meta().fullscreen.set(false);
         self.clear_fullscreen_surface(surface.wl_surface(), None);
         // Its alerts and dialogs, going after it, are remembered as over
@@ -539,7 +540,13 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
                 }
                 if root.as_ref().is_none_or(IsAlive::alive) {
                     match back.filter(|r| r.alive()) {
-                        Some(back) => keyboard.set_focus(state, Some(back), smithay::utils::SERIAL_COUNTER.next_serial()),
+                        Some(back) => {
+                            let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+                            if let Some(client) = back.wl_surface().and_then(|s| s.client()) {
+                                state.menus.returned(&client.id(), serial);
+                            }
+                            keyboard.set_focus(state, Some(back), serial);
+                        }
                         None => state.focus_topmost(),
                     }
                 }
@@ -782,7 +789,7 @@ fn menus_of<S: PartialEq>(ended: bool, root: Option<&S>, taking: Option<&S>) -> 
 /// Where `frame` goes to be in `area` as far as it can, moved, not made
 /// smaller: its right and bottom edges brought in, then its left and top
 /// (one wider or taller than the area at the area's left or top).
-fn kept_in(frame: smithay::utils::Rectangle<i32, smithay::utils::Logical>, area: smithay::utils::Rectangle<i32, smithay::utils::Logical>) -> smithay::utils::Point<i32, smithay::utils::Logical> {
+pub(super) fn kept_in(frame: smithay::utils::Rectangle<i32, smithay::utils::Logical>, area: smithay::utils::Rectangle<i32, smithay::utils::Logical>) -> smithay::utils::Point<i32, smithay::utils::Logical> {
     held_in(frame, area, 0)
 }
 
@@ -832,11 +839,20 @@ pub struct MenuBook<F, C> {
     generation: u64,
     before: Option<(u64, F)>,
     gone: Option<(u64, C)>,
+    press: Option<MenuPress<C>>,
+}
+
+#[derive(Debug)]
+struct MenuPress<C> {
+    client: C,
+    input: Serial,
+    returned: Option<Serial>,
+    at: std::time::Instant,
 }
 
 impl<F, C> Default for MenuBook<F, C> {
     fn default() -> Self {
-        MenuBook { generation: 0, before: None, gone: None }
+        MenuBook { generation: 0, before: None, gone: None, press: None }
     }
 }
 
@@ -845,6 +861,7 @@ impl<F, C: PartialEq> MenuBook<F, C> {
     /// what had the keyboard as it began.
     pub fn begun(&mut self, before: Option<F>) -> u64 {
         self.generation += 1;
+        self.press = None;
         self.before = before.map(|f| (self.generation, f));
         self.generation
     }
@@ -858,6 +875,34 @@ impl<F, C: PartialEq> MenuBook<F, C> {
     /// to give it back to.
     pub fn put_away(&mut self) {
         self.before = None;
+        self.press = None;
+    }
+
+    // Choosing a command closes the popup. Giving the keyboard back
+    // generates a newer enter serial before the app can raise its panel.
+    // Remember the exact input we delivered, only for that return.
+    pub(crate) fn press(&mut self, client: C, input: Serial) {
+        self.press = Some(MenuPress { client, input, returned: None, at: std::time::Instant::now() });
+    }
+
+    fn returned(&mut self, owner: &C, enter: Serial) {
+        if let Some(press) = self.press.as_mut()
+            && press.client == *owner
+            && press.returned.is_none()
+        {
+            press.returned = Some(enter);
+        } else {
+            self.press = None;
+        }
+    }
+
+    pub(crate) fn take_activation(&mut self, client: &C, input: Serial, enter: Serial) -> bool {
+        if self.press.as_ref().is_some_and(|p| p.client == *client && p.input == input && p.returned == Some(enter) && p.at.elapsed() < std::time::Duration::from_secs(1)) {
+            self.press = None;
+            true
+        } else {
+            false
+        }
     }
 
     /// What had the keyboard before menu `generation`, taken: none for
@@ -1022,10 +1067,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             return;
         }
 
-        self.begin_pointer_resize(&pointer, window, start_data, serial, edges);
+        self.begin_pointer_resize(&pointer, window, start_data, serial, edges, false);
     }
 
-    pub(super) fn begin_pointer_resize(&mut self, pointer: &PointerHandle<Self>, window: WindowElement, start_data: PointerGrabStartData<Self>, serial: Serial, edges: ResizeEdge) {
+    pub(super) fn begin_pointer_resize(&mut self, pointer: &PointerHandle<Self>, window: WindowElement, start_data: PointerGrabStartData<Self>, serial: Serial, edges: ResizeEdge, inside: bool) {
         let Some(surface) = window.0.toplevel() else { return };
         // A finger, or another press, resizing it or another window
         // already, or moving it: one resize at a time (`may_resize`).
@@ -1061,7 +1106,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // app closing it puts it down, `toplevel_destroyed`, and the grab
         // holds the press till it's let go.)
         let start_data = PointerGrabStartData { focus: None, ..start_data };
-        let grab = PointerResizeSurfaceGrab { start_data, window, edges, initial_window_location, initial_window_size, last_window_size: initial_window_size, finished: false, parkings };
+        let grab = PointerResizeSurfaceGrab { start_data, window, edges, inside, initial_window_location, initial_window_size, last_window_size: initial_window_size, finished: false, parkings };
 
         pointer.set_grab(self, grab, serial, Focus::Clear);
     }
@@ -1701,6 +1746,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         self.place_under_pointer(surface);
         let launch = window.meta().launch_place.borrow_mut().take();
         let act = if launch.is_none() { self.act_step_rule(window) } else { None };
+        let ordinary = launch.is_none() && act.is_none();
         if let Some((display, workspace)) = launch {
             let to = self.space.outputs().find(|o| o.name() == display).cloned();
             if let Some(to) = to {
@@ -1711,8 +1757,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         } else {
             self.place_on_app_workspace(surface);
         }
-        self.place_with_act(window, act);
-        self.place_in_middle(surface, window, act);
+        if !ordinary || !self.reopen_panel(window) {
+            self.place_with_act(window, act);
+            self.place_in_middle(surface, window, act);
+        }
         self.place_by_app_pin(surface);
         self.place_beside_deskbar(surface);
         // New (not one coming back as it was): it glows a moment, if asked.
@@ -1741,6 +1789,38 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 #[cfg(test)]
 mod tests {
     use super::{MenuBook, Menus, kept_in, menus_of, replaces, serial_ok};
+
+    #[test]
+    fn a_popup_command_can_raise_only_its_own_panel_after_focus_returns() {
+        let mut menu: MenuBook<&str, &str> = MenuBook::default();
+        let press = 31u32.into();
+        let enter = 33u32.into();
+        menu.begun(Some("owner"));
+        menu.press("owner", press);
+        assert!(!menu.take_activation(&"owner", press, enter));
+        menu.returned(&"owner", enter);
+        assert!(!menu.take_activation(&"other", press, enter));
+        assert!(!menu.take_activation(&"owner", 30u32.into(), enter));
+        assert!(!menu.take_activation(&"owner", press, 34u32.into()));
+        assert!(menu.take_activation(&"owner", press, enter));
+        assert!(!menu.take_activation(&"owner", press, enter));
+
+        menu.press("owner", press);
+        menu.returned(&"other", enter);
+        assert!(!menu.take_activation(&"owner", press, enter));
+        for reset in ["new menu", "dismissed", "expired"] {
+            menu.press("owner", press);
+            menu.returned(&"owner", enter);
+            match reset {
+                "new menu" => {
+                    menu.begun(None);
+                }
+                "dismissed" => menu.put_away(),
+                _ => menu.press.as_mut().unwrap().at -= std::time::Duration::from_secs(2),
+            }
+            assert!(!menu.take_activation(&"owner", press, enter), "{reset}");
+        }
+    }
 
     /// A new window is moved into the room beside Deskbar, as far as it
     /// fits: a panel 544 across, put at the cascade's 48 on a 720-point

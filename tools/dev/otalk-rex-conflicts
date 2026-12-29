@@ -1,0 +1,142 @@
+"""Preserve both sides when a browser drop reaches a changed destination."""
+
+import os
+from pathlib import Path
+import shutil
+import stat
+
+
+def exercise(session, title, owner, tracker, source, inbox, grants, browser, position, *, check, wait_for, save_report):
+    remote = Path("/work/remote")
+    desk = Path("/work/desk/desks") / session.name
+    receiver = desk / "home/Rex deliveries"
+    check(session.args.client_case == ["drop-conflicts"] and session.args.client and os.getuid() != 0
+          and Path.cwd() == Path("/work") and session.desktop()["OLO_TEST_DESKTOP"] == session.name
+          and session.desktop()["OLO_TEST_DESKTOP_ID"] and session.private_socket().is_socket()
+          and (remote / "server.sock").is_socket() and source.resolve(strict=True) == source == remote / "Library/Browser"
+          and inbox.resolve(strict=True) == inbox == receiver / "Inbox" and not list(inbox.iterdir())
+          and Path(f"/proc/{tracker['pid']}/exe").samefile("/target/debug/olo-tracker")
+          and Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk")
+          and len(grants["hosts"]) == 1 and not any(grants["hosts"][0]["grants"].values()),
+          "Expected the private Meridian browser and an empty Tracker Inbox.")
+
+    def no_helper():
+        # Meridian inherits this PATH and has its own home. Its HTTP
+        # route talks to Rex directly and cannot install an SSH helper.
+        check(os.environ["OLO_REX_LINK_LOCAL"] == "/usr/bin/false"
+              and shutil.which("olo-rex-link") is None
+              and not os.path.lexists(remote / ".local/share/olo/rex-link")
+              and not list(remote.rglob("olo-rex-link*")), "The private server acquired a helper.")
+
+    no_helper()
+    original = source / "May notes.txt"
+    original_id = original.stat()
+    data = original.read_bytes()
+    check(data == b"Books in June.\n" * 9000, "Unexpected Meridian sample.")
+    shelf = source / "B shelf"
+    check(shelf.resolve(strict=True) == shelf and len(list(shelf.iterdir())) == 40, "Expected the private sample shelf.")
+    count = 8192
+    payload = b"A page to keep on Meridian.\n" * 18
+    for i in range(count):
+        with (shelf / f"batch-{i:04}.txt").open("xb") as output:
+            output.write(payload)
+    proof = {}
+    failure = "Couldn’t copy the dragged files."
+    conflict = "An item with that name already exists in the destination folder."
+
+    def record(tag, **facts):
+        proof[tag] = facts
+        save_report("drop-conflicts", proof)
+
+    def drag(folder=False):
+        session.front(title)
+        query = ("shelf", (31, 35, 18, 38, 33)) if folder else ("notes", (49, 24, 20, 18, 31))
+        source_win, _, _, start = position(*query)
+        receiving, row = session.find(inbox.name, receiver.name, role="ListItem")
+        check(source_win["id"] == owner["id"] and receiving["id"] == tracker["id"] and browser()
+              and source_win["frame"]["x"] + source_win["frame"]["width"] < receiving["frame"]["x"]
+              and not session.locate(failure, title, role="Label") and not list(inbox.glob(".rex-part-*")),
+              "The drag target changed or a previous transfer remained.")
+        end = tuple(receiving["content"][k] + row[k] + row[size] / 2
+                    for k, size in (("x", "width"), ("y", "height")))
+        session.kit("drag", *start, *end)
+
+    def copying():
+        staged = list(inbox.glob(".rex-part-*/*/B shelf"))
+        if len(staged) == 1:
+            arrived = len(list(staged[0].glob("batch-*.txt")))
+            check(arrived < count, "The download finished before the destination changed.")
+            return arrived
+
+    def refused(tag, detail, folder, staged=0):
+        session.front(title)
+        def shown():
+            win, nodes = session.inspect()
+            if win and win["focused"] and win["surface"] == owner["surface"]:
+                visible = [n for n in nodes if not n.get("offscreen")]
+                return (any(n.get("name") == failure and n["role"] == "Label" for n in visible)
+                        and any(n.get("value") == detail and n["role"] == "Document" for n in visible)
+                        and any(n.get("name") == "Dismiss Error" and n["enabled"] for n in visible))
+        wait_for(detail, shown, 60)
+        wait_for("cleanup of the interrupted download", lambda: not list(folder.glob(".rex-part-*")), 15)
+        check(not session.locate("Stop", title, role="Button") and browser(), "The failed transfer stayed active.")
+        session.snapshot(tag, title)
+        record(tag, detail=detail, staged=staged, staging_removed=True)
+        session.click("Dismiss Error", title)
+        wait_for("the problem to close", lambda: not session.locate(failure, title, role="Label"))
+
+    def keep(path):
+        with path.open("xb") as output:
+            output.write(b"Keep the Tracker copy.")
+        return path.lstat()
+
+    def kept(path, identity):
+        return os.path.samestat(identity, path.lstat()) and path.read_bytes() == b"Keep the Tracker copy."
+
+    occupied = inbox / original.name
+    file_id = keep(occupied)
+    drag()
+    refused("existing-file", conflict, inbox)
+    check(list(inbox.iterdir()) == [occupied] and kept(occupied, file_id), "The existing file changed.")
+
+    drag(folder=True)
+    staged = wait_for("a partial folder before the collision", copying, 10)
+    competing = inbox / shelf.name
+    competing.mkdir(mode=0o700)
+    marker = "Keep me.txt"
+    other_id = keep(competing / marker)
+    refused("late-folder", conflict, inbox, staged)
+    check(set(inbox.iterdir()) == {occupied, competing} and kept(occupied, file_id)
+          and list(competing.iterdir()) == [competing / marker] and kept(competing / marker, other_id),
+          "The download replaced or merged into the competing folder.")
+
+    competing.rename(inbox / "Existing")
+    drag(folder=True)
+    staged = wait_for("a partial folder before moving the Inbox", copying, 10)
+    moved = receiver / "Moved"
+    inbox.rename(moved)
+    inbox.mkdir(mode=0o700)
+    fresh = keep(inbox / marker)
+    refused("moved-destination", "The destination folder changed during the copy.", moved, staged)
+    check(set(moved.iterdir()) == {moved / original.name, moved / "Existing"}
+          and kept(moved / original.name, file_id) and kept(moved / "Existing" / marker, other_id)
+          and list(inbox.iterdir()) == [inbox / marker] and kept(inbox / marker, fresh),
+          "The copy wrote through the old name or damaged a competing file.")
+
+    drag()
+    wait_for("a fresh private download", lambda: set(inbox.iterdir()) == {inbox / marker, occupied}, 12)
+    new = occupied.lstat()
+    check(stat.S_ISREG(new.st_mode) and not new.st_mode & 0o077 and new.st_nlink == 1 and occupied.read_bytes() == data
+          and not os.path.samestat(new, original_id) and os.path.samestat(original_id, original.lstat())
+          and original.read_bytes() == data and kept(inbox / marker, fresh) and kept(moved / original.name, file_id)
+          and all((shelf / f"batch-{i:04}.txt").read_bytes() == payload for i in range(count))
+          and not session.locate(failure, title, role="Label") and browser()
+          and session.ipc("get_settings")["settings"]["rex"] == grants,
+          "A new transfer changed an original or replaced a preserved copy.")
+    no_helper()
+    session.kit("run", "olo-tracker", inbox)
+    received, _ = session.find(original.name, inbox.name, role="ListItem")
+    check(received["pid"] == tracker["pid"], "The Inbox changed owners.")
+    session.snapshot("conflict-retry", inbox.name)
+    record("retry", helper=False, bytes=new.st_size, preserved=True, grants_unchanged=True)
+    print("Checked two collisions, a moved destination and a fresh copy from a server without olo-rex-link.", flush=True)

@@ -94,6 +94,15 @@ pub enum ToHub {
     Deskbar(olo_protocol::deskbar::Spot, bool),
     /// A panel changed the space available for desktop icons.
     FreeAreas,
+    /// A file drop on the desktop. The worker chooses the final names.
+    DesktopDrop {
+        kind: JobKind,
+        sources: Vec<PathBuf>,
+        dest: PathBuf,
+        origin: u64,
+        at: olo_kit::Point<olo_kit::Pixels>,
+        snap: bool,
+    },
     /// A picture is ready: a thumbnail, an AppImage's icon.
     Thumb,
     /// DiskBackup's service said which of a folder's files are backed up
@@ -1360,6 +1369,12 @@ impl Hub {
         if job.kind == ops::Kind::EmptyTrash {
             self.history.retain(undo::Change::still_in_the_trash);
         }
+        if matches!(job.kind, ops::Kind::Copy | ops::Kind::Move)
+            && let Some(Win::Desktop(d)) = origin.and_then(|k| self.shown(k)).map(|s| &s.win)
+        {
+            // A stopped job can still have finished some files.
+            d.messenger().send(DesktopMsg::DropFinished { job: id, created: outcome.created.clone() });
+        }
         self.refresh_menus();
         self.reload_all();
         // New items come up selected, as after a drop.
@@ -1588,6 +1603,12 @@ impl Hub {
                 }
             }
             ToHub::Asked(FolderAsk::Job { kind, sources, dest, origin }) => self.start_job(kind.into(), sources, dest, origin),
+            ToHub::DesktopDrop { kind, sources, dest, origin, at, snap } => {
+                if let Some(Win::Desktop(d)) = self.shown(origin).map(|s| &s.win) {
+                    d.messenger().send(DesktopMsg::ReserveDrop { job: self.next_job, count: sources.len(), at, snap });
+                }
+                self.start_job(kind.into(), sources, Some(dest), Some(origin));
+            }
             ToHub::Asked(FolderAsk::Incoming { .. }) => {}
             ToHub::Asked(FolderAsk::RemoteSave { dir, save, origin }) => self.start_remote_save(dir, save, origin),
             ToHub::Asked(FolderAsk::OpenArchive(path)) => {

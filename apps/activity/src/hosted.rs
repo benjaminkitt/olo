@@ -557,22 +557,72 @@ mod tests {
         assert_eq!(selected, ["Atlas"]);
     }
 
+    /// A tree longer than its window: a process with forty children, the
+    /// third with a child of its own (row 3).
+    fn process_tree() -> WindowHandle<Parent> {
+        let window = process_list();
+        on_processes(&window, |app, cx| {
+            let model = app.processes[0].clone();
+            let process = |pid: i32, ppid: i32| sample::Proc { pid, ppid, name: format!("Process {pid}"), cpu: f64::from(300 - pid), ..model.clone() };
+            let mut processes: Vec<_> = (201..=240).map(|pid| process(pid, 200)).collect();
+            processes.push(process(200, 1));
+            processes.push(process(241, 203));
+            app.settings.tree = true;
+            let sample = sample::Sample { processes: Some(processes), system: app.system.clone(), ..Default::default() };
+            app.message(Msg::Sample(Box::new(sample), false), cx);
+        });
+        window
+    }
+
+    /// Clicks the triangle of row `row`, `depth` deep, where the list shows
+    /// it now, and says whether a process is folded after.
+    fn click_triangle(window: &WindowHandle<Parent>, row: usize, depth: u16) -> bool {
+        let at = on_processes(window, move |app, _| {
+            let shown = app.list.row_bounds(row);
+            let left = shown.left() + app.list.scroll().offset().x;
+            olo_kit::point(left + olo_kit::px(m::CELL_INSET + 2. + 14. * f32::from(depth)), shown.center().y)
+        });
+        for down in [true, false] {
+            lint::drawn(window, move |cx| cx.headless_button(at, olo_kit::MouseButton::Left, down)).recv_timeout(lint::HANG_GUARD).unwrap();
+        }
+        on_processes(window, |app, _| !app.collapsed.is_empty())
+    }
+
+    /// A row that scrolls is moved as it was drawn, not drawn again.
+    #[test]
+    fn a_tree_row_folds_and_opens_wherever_the_list_is_scrolled() {
+        let _lint = Lint::new();
+        let window = process_tree();
+        let folds = [click_triangle(&window, 3, 1), click_triangle(&window, 3, 1)];
+        let mut scrolled = Vec::new();
+        for (x, y) in [(0., 30.), (14., 0.)] {
+            let before = on_processes(&window, |app, _| app.list.scroll().offset());
+            let at = on_processes(&window, |app, _| app.list.rows_bounds().center());
+            lint::drawn(&window, move |cx| cx.headless_wheel(at, olo_kit::point(olo_kit::px(x), olo_kit::px(y)))).recv_timeout(lint::HANG_GUARD).unwrap();
+            let after = on_processes(&window, |app, _| app.list.scroll().offset());
+            scrolled.push((before != after, click_triangle(&window, 3, 1), click_triangle(&window, 3, 1)));
+        }
+        window.close();
+        assert_eq!(folds, [true, false], "not scrolled");
+        assert_eq!(scrolled[0], (true, true, false), "scrolled down");
+        assert_eq!(scrolled[1], (true, true, false), "scrolled sideways too");
+    }
+
     #[test]
     fn process_range_flat_rows_ignore_the_old_tree_controls() {
         let _lint = Lint::new();
         let window = process_list();
-        let at = on_processes(&window, |app, _| {
-            assert!(!app.settings.tree);
-            let row = app.list.row_bounds(1);
-            // A previous tree frame painted its triangle at this point.
-            app.triangles.borrow_mut().insert(1, row);
-            row.center()
+        // Sound Desk has a child, so a tree draws it a triangle.
+        on_processes(&window, |app, cx| {
+            let mut rows = app.processes.clone();
+            rows[2].ppid = rows[1].pid;
+            let sample = sample::Sample { processes: Some(rows), system: app.system.clone(), ..Default::default() };
+            app.message(Msg::Sample(Box::new(sample), false), cx);
+            app.run("tree", cx);
         });
-        for down in [true, false] {
-            lint::drawn(&window, move |cx| cx.headless_button(at, olo_kit::MouseButton::Left, down)).recv_timeout(lint::HANG_GUARD).unwrap();
-        }
+        on_processes(&window, |app, cx| app.run("tree", cx));
+        let folded = click_triangle(&window, 1, 0);
         let selected = selected_rows(&window);
-        let folded = on_processes(&window, |app, _| !app.collapsed.is_empty());
         window.close();
         assert_eq!(selected, ["Sound Desk"]);
         assert!(!folded);

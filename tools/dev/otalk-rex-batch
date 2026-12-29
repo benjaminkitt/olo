@@ -1,0 +1,238 @@
+"""Drop two private Tracker folders into the original shell on Meridian."""
+
+import os
+from pathlib import Path
+import re
+import shlex
+
+
+def exercise(session, title, owner, home, sid, project, remote, check, wait_for, save_report):
+    root = Path("/work")
+    replace = session.args.client_case == ["drop-changed"]
+    check((replace or session.args.client_case == ["drop-batch"]) and session.args.client and os.getuid() != 0
+          and Path.cwd() == root and project.resolve(strict=True) == project == root / "remote/Library"
+          and home.resolve(strict=True) == home == root / "desk/desks" / session.name / "home"
+          and session.desktop()["OLO_TEST_DESKTOP"] == session.name
+          and (root / "remote/server.sock").is_socket() and session.private_socket().is_socket()
+          and Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk"),
+          "Use the disposable Tracker desktop and its private remote server.")
+    [tab] = remote("session.view", session_id=sid)["windows"]
+    pane = dict(session_id=sid, block_id=tab["focused_block_id"])
+    session.ipc("place", id=owner["id"], frame=dict(x=20, y=64, width=836, height=656))
+
+    def terminal(method, **args):
+        return remote("com.superlogical.terminal." + method, **pane, **({"args": args} if args else {}))
+
+    def shell():
+        view = remote("session.view", session_id=sid)
+        [current] = view["windows"]
+        check(current["window_id"] == tab["window_id"] and current["focused_block_id"] == pane["block_id"],
+              "The target pane changed.")
+        proc = terminal("process")
+        fg = proc.get("foreground") or {}
+        if (fg.get("name") == "bash" and fg["pid"] == proc["child"]["pid"] and fg["user_id"] == os.getuid()
+                and Path(f"/proc/{fg['pid']}/exe").samefile("/usr/bin/bash")
+                and terminal("list_dir", path="")["path"] == str(project)):
+            return fg["pid"]
+
+    def line():
+        return terminal("format", format="text", trim=True, unwrap=True, area={"to": "cursor"})["content"].rstrip()
+
+    def center(window, node):
+        return tuple(window["content"][k] + node[k] + node[size] / 2 for k, size in (("x", "width"), ("y", "height")))
+
+    session.front(title)
+    session.find(lambda n: True, title, role="Terminal", focused=True)
+    original = wait_for("the private Bash shell", shell)
+    prompt = wait_for("the empty prompt", line)
+    count = 2048 if replace else 8192
+    payload = b"Only the late folder contains this page.\n" * 12
+    proof = {}
+
+    def pair(tag, cancel):
+        # Choose Tracker's numeric order, the opposite of a bytewise sort.
+        source = home / (tag + " source")
+        source.mkdir(mode=0o700)
+        first, last = [source / f"{tag} {i}" for i in (2, 10)]
+        names = [first.name, last.name]
+        early, late = [project / name for name in names]
+        check(not any(os.path.lexists(p) for p in (early, late)), "Unexpected earlier upload.")
+        if replace:
+            previous, edited = b"Before upload.", b"During upload."
+            with last.open("xb") as f:
+                f.write(previous)
+            replacement = home / (tag + " revision")
+            with replacement.open("xb") as f:
+                f.write(edited)
+            check(last.stat().st_size == replacement.stat().st_size, "The two test revisions differ in length.")
+        else:
+            last.mkdir(mode=0o700)
+        first.mkdir(mode=0o700)
+        large = first if replace else last
+        marker = b"The first folder is complete.\n"
+        with (first / "first.txt").open("xb") as f:
+            f.write(marker)
+        for n in range(count):
+            with (large / f"page-{n:04}.txt").open("xb") as f:
+                f.write(payload)
+        check(session.front(title)["surface"] == owner["surface"] and shell() == original and line() == prompt,
+              "The target changed before the drop.")
+        session.find(lambda n: True, title, role="Terminal", focused=True)
+        if cancel or replace:
+            session.kit("type", "draft")
+        def original_input():
+            text = line()
+            if text.startswith(prompt) and text[len(prompt):].strip() == ("draft" if cancel or replace else ""):
+                return text
+
+        pending = wait_for("the original pending input", original_input)
+
+        session.kit("run", "olo-tracker", source)
+        tracker = session.front(source.name)
+        check(tracker["pid"] != owner["pid"] and Path(f"/proc/{tracker['pid']}/exe").samefile("/target/debug/olo-tracker"),
+              "Expected the test desktop’s Tracker.")
+        session.ipc("place", id=tracker["id"], frame=dict(x=886, y=94, width=368, height=526))
+        wait_for("Tracker beside Meridian", lambda: any(w["id"] == tracker["id"] and w["focused"]
+                 and abs(w["frame"]["x"] - 886) <= 1 and not w.get("settling") for w in session.screen()))
+        def selection(expected):
+            # Tracker titles the window after an open folder. Selecting
+            # the second item can close that column and restore the title.
+            window, nodes = session.inspect()
+            if (window and window["id"] == tracker["id"] and window["pid"] == tracker["pid"]
+                    and window["surface"] == tracker["surface"] and window["focused"]):
+                rows = sorted((n for n in nodes if n["role"] == "ListItem" and n.get("selected")
+                               and not n.get("offscreen")), key=lambda n: n["y"])
+                if [n["name"] for n in rows] == expected:
+                    return window, rows
+
+        session.click(first.name, source.name, "ListItem")
+        wait_for("the first selected item", lambda: selection(names[:1]), 6)
+        session.kit("key", 42, 108)  # Shift+Down extends the selection to the second folder.
+        window, rows = wait_for("both selected items in Tracker order", lambda: selection(names), 6)
+        session.snapshot("batch-" + tag.lower(), window["title"])
+        target, canvas = session.find(lambda n: True, title, role="Terminal")
+        check(target["surface"] == owner["surface"] and line() == pending and shell() == original
+              and target["frame"]["x"] + target["frame"]["width"] < window["frame"]["x"],
+              "The source or destination changed before the drop.")
+        session.kit("drag", *center(window, rows[0]), *center(target, canvas))
+        session.front(title)
+        samples = []
+
+        def uploading():
+            current, nodes = session.inspect()
+            check(line() == pending, "The first folder reached the shell before the last upload finished.")
+            if not current or not current["focused"] or current["surface"] != owner["surface"]:
+                return
+            labels = [n.get("name") or "" for n in nodes if n["role"] == "Label" and not n.get("offscreen")]
+            stop = [n for n in nodes if n.get("name") == "Stop" and n["role"] == "Button"
+                    and n["enabled"] and not n.get("offscreen")]
+            if len(stop) != 1 or f"Uploading {large.name}…" not in labels:
+                return
+            for text in labels:
+                m = re.fullmatch(r"([0-9.]+)\s+([KM]B) of ([0-9.]+)\s+([KM]B)", text)
+                if m:
+                    units = {"KB": 1000, "MB": 1_000_000}
+                    done, total = [float(m[i]) * units[m[i + 1]] for i in (1, 3)]
+                    if 0 < done < total:
+                        samples.append(text)
+                        return current, stop[0]
+
+        current, _ = wait_for("a folder uploading with unchanged input", uploading, 12)
+        if replace:
+            check(last.read_bytes() == previous and last.parent == source and source.parent == home,
+                  "The selected test file changed too soon.")
+            if tag == "Missing":
+                last.rename(home / "Removed test file")
+            else:
+                replacement.replace(last)
+            wait_for("the first upload still in progress", uploading, 3)
+            def refusal():
+                observed = line()
+                copied = late.is_file() and late.read_bytes() == edited
+                if observed != pending or copied:
+                    save_report("changed-source", dict(published=late.exists(), copied_revision=copied,
+                                                        input_changed=observed != pending, progress=samples))
+                    session.snapshot("unexpected-upload", title)
+                    raise AssertionError("The upload used the replacement file or changed the draft.")
+                return session.locate("Couldn’t drop the files.", title, role="Label")
+            wait_for("a changed source refusal", refusal, 90)
+            session.snapshot("changed-" + tag.lower(), title)
+            _, feedback = session.inspect()
+            check(any(n["role"] == "Document" and n.get("value") == "A selected file or folder changed during the transfer."
+                      for n in feedback) and line() == pending and not late.exists() and shell() == original,
+                  "The refusal did not explain the change or preserve the draft.")
+            proof[tag] = dict(selected=names, progress=samples, refused=True, draft_kept=True, second_absent=True)
+            save_report("changed-source", proof)
+            session.click("Dismiss Error", title)
+            wait_for("the error to close", lambda: not session.locate("Dismiss Error", title, role="Button"))
+            session.find(lambda n: True, title, role="Terminal", focused=True)
+            session.kit("key", 29, 22)
+            wait_for("the original prompt", lambda: line() == prompt)
+            return
+        session.kit("shot", session.out / f"batch-{tag.lower()}-later.png",
+                    *(current["content"][k] for k in ("x", "y", "width", "height")))
+        current, stop = wait_for("an incomplete final item", uploading, 3)
+        report = dict(selection=names, pending_unchanged=True, progress=samples)
+        proof[tag] = report
+        save_report("drop-batch", proof)
+
+        if cancel:
+            x, y = center(current, stop)
+            session.ipc("synthetic", events=[dict(type="move", x=x, y=y),
+                        *[dict(type="button", button=0x110, pressed=b) for b in (True, False)]])
+            wait_for("the second upload to stop", lambda: not session.locate("Stop", title, role="Button"), 10)
+            check(line() == pending and shell() == original, "Stop changed the draft or inserted a path.")
+            session.snapshot("batch-stopped", title)
+            check(not session.locate("Couldn’t drop the files.", title, role="Label"),
+                  "The client reported a failed drop after the user chose Stop.")
+            check(not late.exists() and line() == pending, "Stopping published the final folder or changed the draft.")
+            report.update(stopped=True, draft_kept=True, first_present=early.exists())
+        else:
+            def delivery():
+                observed = line()
+                if observed == pending:
+                    return
+                check(observed.startswith(prompt) and early.is_dir() and late.is_dir(),
+                      "The shell got a path before both folders arrived.")
+                check((early / "first.txt").read_bytes() == marker and len(list(late.iterdir())) == count,
+                      "The shell received an incomplete folder.")
+                return observed
+
+            # The receiver can still be committing thousands of files
+            # after the upload. Check the prompt throughout that work.
+            try:
+                inserted = wait_for("the two paths at the prompt", delivery, 90)
+            except TimeoutError:
+                report.update(first_present=early.is_dir(), last_present=late.is_dir(),
+                              last_files=len(list(late.iterdir())) if late.is_dir() else 0)
+                save_report("drop-batch", proof)
+                session.snapshot("batch-pending", title)
+                raise
+            words = shlex.split(inserted[len(prompt):])
+            check([project / word for word in words] == [early, late], "Bash received the wrong path or order.")
+            check(early.resolve(strict=True) == early and late.resolve(strict=True) == late
+                  and (early / "first.txt").read_bytes() == marker
+                  and all((late / f"page-{n:04}.txt").read_bytes() == payload for n in range(count)),
+                  "The remote copy changed or lost a file.")
+            wait_for("the finished upload to clear", lambda: not session.locate("Stop", title, role="Button"))
+            check(line() == inserted and shell() == original, "The batch inserted twice or ran a command.")
+            session.snapshot("batch-inserted", title)
+            report.update(inserted=[p.name for p in (early, late)], files_present_at_insertion=count + 1)
+
+        check((first / "first.txt").read_bytes() == marker and len(list(last.iterdir())) == count,
+              "The drop changed the source folders.")
+        save_report("drop-batch", proof)
+        check(session.front(title)["surface"] == owner["surface"] and shell() == original,
+              "The shell changed before clearing the fixture.")
+        session.find(lambda n: True, title, role="Terminal", focused=True)
+        session.kit("key", 29, 22)
+        wait_for("the clean prompt", lambda: line() == prompt)
+
+    if replace:
+        pair("Changed", False)
+        pair("Missing", False)
+        print("Rex refused a same-size replacement and a removed file while preserving the pending draft.", flush=True)
+        return
+    pair("Set", False)
+    pair("Stop", True)
+    print("Checked the order of a two-folder drop and Stop during the second upload.", flush=True)

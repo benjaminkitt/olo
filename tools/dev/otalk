@@ -98,6 +98,37 @@ def build(scratch, experimental=False, cargo_profile=False):
     raise SystemExit(f"The build did not report an executable for {expected}.")
 
 
+def save_frame(session, path, *, box=None, as_shown=False):
+    """Save one compositor frame. A cropped picture also feeds the layout checks."""
+    from mmap import ACCESS_READ, mmap
+    from struct import unpack_from
+    from PIL import Image
+
+    # Avoid a full desktop PNG encode, decode and second encode. Keep
+    # raw pixels in the private session only until the file is open.
+    with tempfile.TemporaryDirectory(dir=session.scratch) as directory:
+        raw = Path(directory) / "frame.rgba"
+        session.ipc("screenshot", path=str(raw), format="rgba", as_shown=as_shown)
+        with raw.open("rb") as source:
+            raw.unlink()
+            if os.fstat(source.fileno()).st_size < 8:
+                raise ValueError("Missing screenshot dimensions.")
+            with mmap(source.fileno(), 0, access=ACCESS_READ) as buf:
+                size = unpack_from("<II", buf)
+                if not all(size) or len(buf) != 8 + 4 * size[0] * size[1]:
+                    raise ValueError("The screenshot dimensions do not match the pixels.")
+                image = Image.frombuffer("RGBA", size, memoryview(buf)[8:], "raw", "RGBA", 0, 1)
+                try:
+                    if box is None:
+                        image.save(path, compress_level=3)
+                        return
+                    crop = image.crop(box)
+                finally:
+                    image.close()
+    crop.save(path)
+    return crop
+
+
 class Session:
     def __init__(self, scratch, out, program=PROGRAM):
         self.name = "pilot"
@@ -265,7 +296,7 @@ class Session:
         (self.out / f"{name}.review.json").write_text(json.dumps(review, indent=2))
         (self.out / f"{name}.json").write_text(json.dumps(nodes, ensure_ascii=False, indent=2))
         (self.out / f"{name}.txt").write_text(report)
-        self.kit("shot", self.out / f"{name}.png")
+        save_frame(self, self.out / f"{name}.png")
         if " findings" not in report or re.search(r"\b[1-9][0-9]* findings", report):
             self.failures.append(name)
 
@@ -604,7 +635,58 @@ class Session:
             press(enabled)
             pane(enabled)
 
-        def menu(enabled):
+        data = home / ".local/share/olo"
+        apps = {json.loads(p.read_bytes())["name"].removesuffix(" (otalk)")
+                for p in (ROOT / "data/otalk/apps").glob("*/manifest.json")}
+
+        def submenu(parent, name, launch):
+            def wait_item(label, selected=False):
+                until = time.monotonic() + 8
+                while time.monotonic() < until:
+                    for tree in self.menu(tree=True):
+                        for item in tree["nodes"]:
+                            if (item["role"] == "MenuItem" and item.get("name") == label
+                                    and item["enabled"] and not item.get("offscreen")
+                                    and (not selected or item.get("selected"))):
+                                self.wait_for_picture(tree["surface"], until, label)
+                                return tree, item
+                    time.sleep(.05)
+                raise TimeoutError(f"Deskbar did not show {label}.")
+
+            trees = self.menu(tree=True)
+            bar_height = next(t["height"] for t in trees if any(
+                n["role"] == "Button" and n.get("name") == "Olo" for n in t["nodes"]))
+            self.kit("move", 24, round(bar_height + parent["y"] + parent["height"] / 2))
+            wait_item("OTalk Apps", selected=True)
+            self.kit("key", 106)  # Right
+            tree, _ = wait_item("Quiz")
+            rows = [n for n in tree["nodes"] if n["role"] == "MenuItem" and not n.get("offscreen")]
+            if len(rows) != len(apps) or {r["name"] for r in rows if r["enabled"]} != apps:
+                raise RuntimeError(f"Unexpected bundled apps: {rows}")
+            review = self.menu(review_menus=True)
+            if not any(r["surface"] == tree["surface"] and not r.get("resizing") for r in review):
+                raise RuntimeError("No review for the open OTalk Apps menu.")
+            # The parent may flag the standard optical lift on its highlighted
+            # row. Keep all findings and require a clean submenu.
+            if any(f["level"] == "error" or r["surface"] == tree["surface"] for r in review for f in r["findings"]):
+                self.failures.append(name)
+            (self.out / f"{name}.json").write_text(json.dumps(tree, indent=2))
+            (self.out / f"{name}.review.json").write_text(json.dumps(review, indent=2))
+            save_frame(self, self.out / f"{name}.png", as_shown=name.startswith("apps-night"))
+            if launch:
+                if not rows[0].get("selected"):
+                    self.kit("key", 108)  # Down selects the first item in a new popup.
+                for row in rows:
+                    wait_item(row["name"], selected=True)
+                    if row["name"] == launch:
+                        self.kit("key", 28)
+                        return
+                    self.kit("key", 108)
+                raise RuntimeError(f"Missing menu item {launch}.")
+            self.kit("key", 105)  # Left
+            self.kit("key", 1)
+
+        def menu(enabled, name=None, launch=None):
             self.pid = bar
             deadline = time.monotonic() + 20
             opened = False
@@ -618,8 +700,12 @@ class Session:
                 nodes = [n for tree in trees for n in tree["nodes"] if not n.get("offscreen")]
                 labels = [n["name"] for n in nodes if n["role"] == "MenuItem" and n.get("name")]
                 if "Preferences" in labels:
-                    if labels.count("New App…") == int(enabled) and (not enabled or labels[-1] == "New App…"):
-                        self.kit("shot", self.out / ("menu-enabled.png" if enabled else "menu-disabled.png"))
+                    if (labels.count("New App…") == labels.count("OTalk Apps") == int(enabled)
+                            and (not enabled or labels[-1] == "New App…")):
+                        if name:
+                            parent = next(n for n in nodes if n.get("name") == "OTalk Apps")
+                            return submenu(parent, name, launch)
+                        save_frame(self, self.out / ("menu-enabled.png" if enabled else "menu-disabled.png"))
                         self.kit("key", 1)
                         return
                     self.kit("key", 1)
@@ -631,6 +717,42 @@ class Session:
                         opened = True
                 time.sleep(.08)
             raise RuntimeError(f"Deskbar did not follow the switch ({enabled}): {labels}")
+
+        def invoke_billing(enabled):
+            self.pid = bar
+            tree = next(t for t in self.menu(tree=True) if any(
+                n["role"] == "Button" and n.get("name") == "Olo" for n in t["nodes"]))
+            result = self.menu(invoke_window=dict(surface=tree["surface"], command="otalk-app:billing"))
+            if result.get("ok") != enabled:
+                raise RuntimeError(f"Unexpected Deskbar response to otalk-app:billing. {result}")
+
+        def launched(title, control, stage):
+            deadline = time.monotonic() + 25
+            while time.monotonic() < deadline:
+                windows = self.ipc("list_windows")["windows"]
+                match = next((w for w in windows if w["title"] == title and w.get("content")), None)
+                if match:
+                    break
+                time.sleep(.05)
+            else:
+                raise TimeoutError(f"{title} did not open. Found {[w['title'] for w in windows]}")
+            self.pid = match["pid"]
+
+            def ready(nodes):
+                return any(n.get("name") == control for n in nodes)
+
+            window, _ = self.wait(ready)
+            if args.reload and stage == "first":
+                window, _ = self.reload(ready)
+                argv = Path(f"/proc/{self.pid}/cmdline").read_bytes().split(b"\0")[1:-1]
+                if argv != [b"--profile", os.fsencode(data / "otalk"), b"open", b"quiz"]:
+                    raise RuntimeError(f"Quiz did not retain its original profile on reload. {argv}")
+                deadline = time.monotonic() + 25
+            self.ipc("close", id=window["id"])
+            while self.windows():
+                if time.monotonic() > deadline:
+                    raise TimeoutError(f"{title} did not close.")
+                time.sleep(.05)
 
         def refused():
             result = subprocess.run([self.program, "--profile", self.profile, "open", "hours"], cwd=ROOT,
@@ -652,6 +774,23 @@ class Session:
                     self.kit("scale", scale)
                     window, nodes = pane(enabled)
                     self.capture(f"{'enabled' if enabled else 'disabled'}-{mode}-{scale}", window, nodes, scale, mode != "light")
+                    if enabled:
+                        menu(True, f"apps-{mode}-{scale}")
+
+        receipt = data / "otalk/quiz/active.json"
+        if receipt.exists() or (data / "otalk-demo").exists():
+            raise RuntimeError("Opening the menu installed an app.")
+        menu(True, "first", "Quiz")
+        launched("Quiz", "Reveal", "first")
+        first = receipt.read_bytes()
+        menu(True, "repeat", "Quiz")
+        launched("Quiz", "Reveal", "repeat")
+        if receipt.read_bytes() != first:
+            raise RuntimeError("Deskbar reinstalled Quiz.")
+        invoke_billing(True)
+        launched("Billing", "Invoices", "sample")
+        if (data / "otalk-demo/.fixture").read_bytes() != b"atlas" or (data / "otalk/.fixture").exists():
+            raise RuntimeError("Billing did not use separate sample data.")
 
         # Hold the same lock a live source change holds. Hours has asked
         # to start but has no window for the compositor to count yet.
@@ -698,6 +837,9 @@ class Session:
             time.sleep(.05)
         toggle(False)
         menu(False)
+        invoke_billing(False)
+        if receipt.read_bytes() != first:
+            raise RuntimeError("Turning off OTalk removed a bundled app.")
         refused()
         if args.reload:
             pane(False)

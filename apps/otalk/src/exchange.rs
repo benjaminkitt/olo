@@ -241,8 +241,8 @@ pub fn trial_with_cancel(profile: &Profile, path: &str, digest: &str, cancel: St
     publish(stage, &destination)?;
     Ok(json!({"profile":destination,"app":receipt.id,"revision":receipt.revision,"sha256":digest,
         "preview":preview,"checks":checked.report,"synthetic":true,"grants":[],"preflight":plan,
-        "access":["otalk","--profile",destination,"access",receipt.id],
-        "open":["otalk","--profile",destination,"open",receipt.id]}))
+        "access":[crate::program_name(),"--profile",destination,"access",receipt.id],
+        "open":[crate::program_name(),"--profile",destination,"open",receipt.id]}))
 }
 
 pub fn trial_result(profile: &Profile, path: &str, digest: &str) -> Result<Value> {
@@ -314,8 +314,8 @@ pub fn adopt_with_cancel(profile: &Profile, app: &str, path: &str, digest: &str,
     save_feature(profile, &draft, &layer, &plan, &cancel)?;
     Ok(json!({"app":app,"base":base,"draft":draft.id,"sha256":digest,"preview":preview,
         "checks":checked.report,"applied":false,"grants":[],"preflight":plan,
-        "access_after_apply":["otalk","--profile",profile.root,"access",app],
-        "apply":["otalk","--profile",profile.root,"apply-feature",app,draft.id,base]}))
+        "access_after_apply":[crate::program_name(),"--profile",profile.root,"access",app],
+        "apply":[crate::program_name(),"--profile",profile.root,"apply-feature",app,draft.id,base]}))
 }
 
 pub fn adopt_result(profile: &Profile, app: &str, path: &str, digest: &str) -> Result<Value> {

@@ -261,6 +261,9 @@ pub struct TurnRecord {
     /// How the rollout read begins, once it was found to be its conversation's: one written
     /// over in place begins otherwise.
     head: Vec<u8>,
+    /// Offset and fingerprint of the last bounded read while a Codex screen
+    /// can still receive an answer without a task ID.
+    rollout_check: Option<(u64, [u8; 32])>,
     /// The file at its path as it was found to be another conversation's: nothing of it is
     /// read, and it is asked whose it is again only once it has changed.
     refused: Option<quick_record::Stamp>,
@@ -469,27 +472,31 @@ impl TurnRecord {
     }
 
     pub(crate) fn read_observed(&mut self, observed: std::io::Result<fs::Metadata>) -> u64 {
+        use sha2::Digest as _;
         use std::io::{Read as _, Seek as _};
         use std::os::unix::fs::{FileExt as _, MetadataExt};
         self.accepted.clear();
         let Ok(mut file) = observed else { return self.unavailable() };
         let id = |m: &fs::Metadata| (m.dev(), m.ino());
-        if self.refused.as_ref().is_some_and(|refused| *refused == quick_record::Stamp::of(&file)) {
+        let mut stamp = quick_record::Stamp::of(&file);
+        if self.refused.as_ref() == Some(&stamp) {
             return 0;
         }
         let mut replaced = !self.agy && self.file_id.is_some_and(|old| old != id(&file));
         let unknown = self.its.is_some() && self.head.is_empty();
+        let restamped = self.rollout_check.is_some() && self.question_file.as_ref().is_some_and(|old| !old.can_append(&stamp));
         // A quiet pass only needs the path's metadata. Before using
         // the cursor, check the file we actually opened.
         let mut input = None;
         let mut head = Vec::new();
-        if file.len() != self.read_to || replaced || (unknown && file.len() > 0) {
+        if file.len() != self.read_to || replaced || restamped || (unknown && file.len() > 0) {
             let cli = if self.agy { CliKind::Antigravity } else { CliKind::Codex };
             let Ok(opened) = crate::conversations::open_transcript(cli, &self.path) else { return self.unavailable() };
             if !self.agy {
                 let Ok(actual) = opened.metadata() else { return self.unavailable() };
                 replaced |= id(&actual) != id(&file);
                 file = actual;
+                stamp = quick_record::Stamp::of(&file);
                 if let Some((conversation, cwd)) = &self.its {
                     head = vec![0; file.len().min(ROLLOUT_HEAD) as usize];
                     if opened.read_exact_at(&mut head, 0).is_err() {
@@ -511,7 +518,7 @@ impl TurnRecord {
             input = Some(opened);
         }
         let len = file.len();
-        let stamp = quick_record::Stamp::of(&file);
+        let fingerprint = |bytes: &[u8]| -> [u8; 32] { sha2::Sha256::digest(bytes).into() };
         if let Some(old) = &self.question_file
             && !old.can_append(&stamp)
         {
@@ -521,7 +528,20 @@ impl TurnRecord {
                 self.asked.invalidate();
             }
             if !self.agy {
-                self.boundary(true);
+                // An append can advance ctime before the file grows. Keep the
+                // pending screen correction only if the bytes at the cursor
+                // still belong to that turn. A cached answer needs a new input.
+                let intact = !replaced
+                    && old.same_file_and_size(&stamp)
+                    && self.awaiting_codex_words()
+                    && self.rollout_check.is_some_and(|(from, expected)| {
+                        let mut bytes = vec![0; (self.read_to - from) as usize];
+                        input.as_ref().is_some_and(|file| file.read_exact_at(&mut bytes, from).is_ok()) && fingerprint(&bytes) == expected
+                    });
+                if !intact {
+                    self.boundary(true);
+                    self.rollout_check = None;
+                }
             }
         }
         if len < self.read_to || replaced {
@@ -573,6 +593,7 @@ impl TurnRecord {
             let Some(nl) = added.iter().position(|&b| b == b'\n') else {
                 self.read_to = from + read;
                 self.passing = true;
+                self.rollout_check = None;
                 return read;
             };
             start = nl + 1;
@@ -602,6 +623,9 @@ impl TurnRecord {
             if !self.agy {
                 self.boundary(false);
             }
+        }
+        if !self.agy && self.read_to > from {
+            self.rollout_check = (!self.passing && !self.catching_up && self.awaiting_codex_words()).then(|| (from, fingerprint(&added[..(self.read_to - from) as usize])));
         }
         read
     }
@@ -1848,7 +1872,7 @@ pub fn import_session(cli: CliKind, source_home: &Path, target: &Store, conversa
                 .find_map(|r| find_file_containing(r, conversation_id, "jsonl"))
                 .ok_or_else(|| format!("source Pi session `{conversation_id}` not found under {}", source_home.display()))?;
             let fname = src_file.file_name().ok_or("invalid Pi session filename")?;
-            let dst_file = target.home.join(".pi/agent/sessions").join(fname);
+            let dst_file = target.pi_sessions().join(fname);
             if same_file(&src_file, &dst_file) {
                 return if moved { Err(same_file_moved(&src_file)) } else { Ok(imported(dst_file, true)) };
             }
@@ -3261,7 +3285,7 @@ pub fn antigravity_account_servers(home: &std::path::Path) -> Vec<String> {
 /// as Pi 1.10.0 finds it: its last `--agent-dir`, else `PI_CODING_AGENT_DIR` as its run is
 /// given it (its manifest's, else the daemon's own, `inherited`, and neither where the
 /// manifest strips it). `~` is the home, and a relative one is in the agent's folder.
-fn pi_folder(manifest: &AgentManifest, home: &Path, inherited: Option<String>) -> Option<PathBuf> {
+pub(crate) fn pi_folder(manifest: &AgentManifest, home: &Path, inherited: Option<String>) -> Option<PathBuf> {
     const NAME: &str = "PI_CODING_AGENT_DIR";
     let flags: Vec<&String> = manifest.flags.iter().take_while(|a| *a != "--").collect();
     let flag = flags.windows(2).rfind(|pair| pair[0] == "--agent-dir").map(|pair| pair[1].clone());

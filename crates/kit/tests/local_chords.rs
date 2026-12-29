@@ -134,3 +134,56 @@ fn a_picture_without_a_bar_takes_the_terminal_command_key_on_first_offer_and_ref
     assert_eq!(olo_kit::lint::drawn(&w, lookup).as_deref(), Some("zoom-100"));
     w.close();
 }
+
+// Run with a cold palette and the kit built as an application dependency.
+// Kit unit tests already isolate the settings server.
+#[test]
+fn a_layout_lint_keeps_its_keyboard_profile_when_it_inherits_a_desktop_socket() {
+    use olo_protocol::{KeyboardProfile, Reply, Request, Settings, shortcuts::Platform};
+    use std::{
+        io::{BufRead as _, BufReader, Write as _},
+        os::unix::net::UnixListener,
+    };
+
+    const TEST: &str = "a_layout_lint_keeps_its_keyboard_profile_when_it_inherits_a_desktop_socket";
+    let root = tempfile::tempdir().unwrap();
+    if olo_kit::lint::own_program_with(TEST, |child| {
+        child
+            .current_dir(root.path())
+            .env_clear()
+            .env("HOME", root.path())
+            .env("TMPDIR", root.path())
+            .env("XDG_RUNTIME_DIR", root.path())
+            .env("OLO_DATA", root.path())
+            .env("OLO_LANGUAGE", "en")
+            .env(olo_protocol::SOCKET_ENV, "desktop.sock");
+    })
+    .is_some()
+    {
+        return;
+    }
+
+    let listener = UnixListener::bind("desktop.sock").unwrap();
+    let server = std::thread::spawn(move || {
+        let mut socket = listener.accept().unwrap().0;
+        socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut line = String::new();
+        BufReader::new(&socket).read_line(&mut line).unwrap();
+        assert!(matches!(serde_json::from_str::<Request>(&line).unwrap(), Request::GetSettings));
+        let mut settings = Settings::default();
+        settings.keyboard.profile = KeyboardProfile::builtin(Platform::Mac);
+        serde_json::to_writer(&mut socket, &Reply::Settings { settings }).unwrap();
+        socket.write_all(b"\n").unwrap();
+    });
+
+    keys::set_app_id("olo.armada");
+    keys::set(&KeyboardProfile::builtin(Platform::Windows));
+    let _lint = Lint::new();
+    let _ = olo_kit::theme::palette();
+    assert_eq!(keys::platform(), Platform::Windows);
+    assert!(!keys::command_key());
+
+    // The fixture can still use its private socket explicitly.
+    assert_eq!(olo_kit_base::settings::current().unwrap().keyboard.profile.platform, Platform::Mac);
+    server.join().unwrap();
+}

@@ -39,7 +39,6 @@ pub mod realtime;
 pub mod reference;
 pub mod scope;
 pub mod session;
-pub mod settings;
 pub mod svg;
 pub mod themes;
 pub mod wallpapers;

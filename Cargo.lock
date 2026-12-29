@@ -499,27 +499,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ashpd"
-version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2f3f79755c74fd155000314eb349864caa787c6592eace6c6882dad873d9c39"
-dependencies = [
- "async-fs",
- "async-net",
- "enumflags2",
- "futures-channel",
- "futures-util",
- "rand 0.9.5",
- "serde",
- "serde_repr",
- "url",
- "wayland-backend",
- "wayland-client",
- "wayland-protocols 0.32.13",
- "zbus",
-]
-
-[[package]]
 name = "asn1-rs"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7924,6 +7903,8 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
 dependencies = [
+ "bitflags 2.13.2",
+ "block2",
  "objc2",
  "objc2-foundation",
 ]
@@ -8636,6 +8617,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "olo-deskbar-item"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "async-io",
+ "futures-lite",
+ "tracing",
+ "zbus",
+]
+
+[[package]]
 name = "olo-deskcalc"
 version = "0.1.0"
 dependencies = [
@@ -9145,7 +9137,6 @@ version = "0.1.0"
 dependencies = [
  "ab_glyph_rasterizer",
  "anyhow",
- "ashpd",
  "async-task",
  "blade-graphics",
  "blade-macros",
@@ -9293,11 +9284,16 @@ dependencies = [
 name = "olo-kit-base"
 version = "0.1.0"
 dependencies = [
+ "block2",
+ "dispatch2",
  "getrandom 0.4.3",
  "icu_collator",
  "icu_locale_core",
  "libc",
  "memchr",
+ "objc2",
+ "objc2-foundation",
+ "objc2-user-notifications",
  "olo-boot-gpu",
  "olo-protocol",
  "olo-sync",
@@ -9541,7 +9537,9 @@ name = "olo-otalk"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "blake3",
+ "getrandom 0.4.3",
  "jiff",
  "libc",
  "olo-crash",
@@ -9568,6 +9566,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -9602,6 +9601,7 @@ dependencies = [
  "olo-keychain",
  "olo-kit",
  "olo-kit-base",
+ "olo-preferences-index",
  "olo-protocol",
  "olo-todo",
  "olo-xdg",
@@ -9838,6 +9838,7 @@ dependencies = [
  "olo-net",
  "olo-palm",
  "olo-pqc",
+ "olo-preferences-index",
  "olo-protocol",
  "olo-release",
  "olo-rex-client",
@@ -9866,6 +9867,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "olo-preferences-index"
+version = "0.1.0"
+
+[[package]]
 name = "olo-preview"
 version = "0.1.0"
 dependencies = [
@@ -9880,6 +9885,7 @@ dependencies = [
  "liblzma",
  "lofty",
  "matroska-demuxer",
+ "memmap2",
  "mp4",
  "olo-archive",
  "olo-color",
@@ -10043,6 +10049,7 @@ dependencies = [
  "libc",
  "olo-agent-screen",
  "olo-crash",
+ "olo-deskbar-item",
  "olo-diskbackup",
  "olo-diskbackup-host-builds",
  "olo-diskbackup-ui",
@@ -10052,6 +10059,7 @@ dependencies = [
  "olo-kit-base",
  "olo-net",
  "olo-pool",
+ "olo-preview",
  "olo-protocol",
  "olo-rex-client",
  "olo-rex-link",
@@ -10067,14 +10075,19 @@ dependencies = [
  "olo-theme",
  "olo-token-pool",
  "olo-xdg",
+ "plist",
+ "qrcode",
  "regex",
  "rustls",
  "serde",
  "serde_json",
  "smallvec",
+ "tar",
  "tempfile",
  "tokio",
+ "toml",
  "tracing",
+ "url",
  "uuid",
  "zeroize",
 ]
@@ -10205,6 +10218,7 @@ version = "0.1.0"
 dependencies = [
  "image",
  "libc",
+ "olo-emoji",
  "olo-kit",
  "olo-kit-base",
  "olo-protocol",
@@ -11219,6 +11233,7 @@ dependencies = [
  "olo-disk-usage",
  "olo-kit",
  "olo-protocol",
+ "olo-rex",
  "olo-rex-client",
  "olo-rex-link",
  "olo-rex-manage",
@@ -12116,6 +12131,7 @@ dependencies = [
  "base64 0.23.1",
  "indexmap 2.14.2",
  "quick-xml 0.42.0",
+ "serde",
  "time",
 ]
 
@@ -17091,7 +17107,6 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
- "serde_derive",
 ]
 
 [[package]]
@@ -19129,7 +19144,6 @@ dependencies = [
  "endi",
  "enumflags2",
  "serde",
- "url",
  "winnow",
  "zcheapstr",
  "zvariant_derive",

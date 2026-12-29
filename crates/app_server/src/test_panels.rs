@@ -7,6 +7,7 @@ use std::{
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
     path::Path,
     process::Command,
+    sync::{Mutex, mpsc},
     time::Duration,
 };
 
@@ -30,6 +31,25 @@ const CASE_ENV: &str = "OLO_TEST_PANEL_CASE";
 pub(crate) const WIDTH: i32 = 640;
 pub(crate) const HEIGHT: i32 = 480;
 
+/// Hold the next settings read after the file has supplied its bytes.
+/// The test can replace it then, as a restore from backup might.
+static NEXT_READ: Mutex<Option<mpsc::Sender<mpsc::Sender<()>>>> = Mutex::new(None);
+
+pub(crate) fn hold_settings_read() -> impl FnOnce() -> mpsc::Sender<()> {
+    let (tx, rx) = mpsc::channel();
+    assert!(NEXT_READ.lock().unwrap().replace(tx).is_none());
+    move || rx.recv_timeout(HANG_GUARD).expect("nobody read the settings")
+}
+
+pub(crate) fn settings_read() {
+    let waiting = NEXT_READ.lock().unwrap().take();
+    if let Some(waiting) = waiting {
+        let (tx, rx) = mpsc::channel();
+        waiting.send(tx).unwrap();
+        rx.recv_timeout(HANG_GUARD).expect("the settings read was never released");
+    }
+}
+
 type ModeCommit = fn(&mut AnvilState<TestBackend>, &Output, Mode, bool) -> bool;
 
 #[derive(Default)]
@@ -46,6 +66,8 @@ pub(crate) struct TestBackend {
     pub(crate) allow_resolution_change: bool,
     /// The session has the computer's seat (`Backend::has_the_seat`).
     pub(crate) has_the_seat: bool,
+    /// A seat running the touch filter, with a pad present or unplugged.
+    pub(crate) filtered_pad: Option<olo_palm::Kind>,
     pub(crate) on_mode_commit: Option<ModeCommit>,
     /// Every switch of the displays on (true) or off for idleness.
     pub(crate) displays: Vec<bool>,
@@ -59,6 +81,13 @@ impl Backend for TestBackend {
     const HAS_GESTURES: bool = true;
     fn has_the_seat(&self) -> bool {
         self.has_the_seat
+    }
+    fn palm_kind(&self) -> Option<olo_palm::Kind> {
+        self.filtered_pad
+    }
+    fn touch_health(&self) -> olo_protocol::TouchHealth {
+        let enabled = self.filtered_pad.is_some();
+        olo_protocol::TouchHealth { filter: enabled, model: enabled, ..Default::default() }
     }
     /// (A laptop's panels.)
     fn output_local(&self, _: &Output) -> bool {

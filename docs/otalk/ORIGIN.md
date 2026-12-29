@@ -9,7 +9,8 @@ step, external checkout or runtime dependency on Ply3.
 
 The [MIT notice](../../data/otalk/LICENSE-Ply3) accompanies the code and
 must accompany packages containing it. The pilot archive includes a copy
-at its root as `LICENSE-Ply3`.
+at its root as `LICENSE-Ply3`. Olo installs the notice in
+`share/olo/LICENSE-Ply3` beside the desktop data.
 
 | Original path | Olo destination | What we keep |
 | --- | --- | --- |

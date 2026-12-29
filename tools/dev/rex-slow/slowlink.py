@@ -21,11 +21,19 @@ no more than REX_SLOW_QUEUE bytes (64,000 unless said: a router's queue) wait at
 read from the sender, whose own buffers then fill, as on a link that is narrow and not only far. A flood then holds
 up what comes behind it on the same connection, which a delay alone never shows.
 
+With REX_SLOW_DATA_GATE_FD set to an inherited pipe, /api/data waits for its writer to close. The control
+connection can finish while a test checks how the client waits for a terminal to attach.
+
+With REX_SLOW_CUT_DATA=1, SIGUSR1 closes the active data sockets and holds the next ones. SIGUSR2 lets
+them through again. Set REX_SLOW_REJECT_DATA=1 to reject them until SIGUSR2 instead of holding them.
+REX_SLOW_REJECT_DATA=initial rejects every data connection from startup until the first SIGUSR2.
+The control connection stays open. The counts include upgrades by path in this mode.
+
 With REX_SLOW_TRACE (a file), every chunk read is noted there as it is read, before its delay: the time in ms since
 the link started, which connection, which way (> from the side that connects), its size and how it begins (a
 WebSocket frame's text where it is one whole unmasked frame, else the bytes as text): the order of what an app
 asks and is told, to count the round trips of something (connecting)."""
-import asyncio, json, os, random, sys
+import asyncio, json, os, random, signal, sys
 
 LISTEN, UPSTREAM, DELAY = sys.argv[1], sys.argv[2], float(sys.argv[3]) / 1000
 JITTER = float(sys.argv[4]) / 1000 if len(sys.argv) > 4 else 0.0
@@ -36,6 +44,11 @@ COUNT = os.environ.get("REX_SLOW_COUNT")
 RATE = float(os.environ.get("REX_SLOW_RATE") or 0)
 QUEUE = int(os.environ.get("REX_SLOW_QUEUE") or 64000)
 TRACE = os.environ.get("REX_SLOW_TRACE")
+GATE_FD = os.environ.get("REX_SLOW_DATA_GATE_FD")
+CUT_DATA = os.environ.get("REX_SLOW_CUT_DATA") == "1"
+REJECT_DATA = os.environ.get("REX_SLOW_REJECT_DATA")
+gate = asyncio.Event() if CUT_DATA or GATE_FD is not None else None
+streams = set()
 trace = open(TRACE, "w", buffering=1) if TRACE else None
 began = None
 
@@ -135,9 +148,18 @@ async def pump(reader, writer, first=None, way="down", n=0):
     await task
 
 async def serve(reader, writer):
+    global dirty
     try:
         # (What it asks for is in its first bytes: the upgrade's request line.)
-        first = await reader.read(65536)
+        first = await reader.read(65536) if gate is None else await reader.readuntil(b"\n")
+        data = gate is not None and b" /api/data " in first
+        if data:
+            if CUT_DATA and not gate.is_set() and REJECT_DATA in ("1", "initial"):
+                passed["refused"] = passed.get("refused", 0) + 1
+                dirty = True
+                writer.close()
+                return
+            await gate.wait()
         if HELPER and b" /api/control " in first.split(b"\r\n", 1)[0]:
             helper = await asyncio.create_subprocess_exec(*HELPER, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
             up_reader, up_writer = helper.stdout, helper.stdin
@@ -150,11 +172,38 @@ async def serve(reader, writer):
         return
     passed["connections"] += 1
     n = passed["connections"]
-    await asyncio.gather(pump(reader, up_writer, first, "up", n), pump(up_reader, writer, None, "down", n))
+    if CUT_DATA:
+        kind = "data" if data else "control" if b" /api/control " in first else "other"
+        passed[kind] = passed.get(kind, 0) + 1
+        if data:
+            streams.add((writer, up_writer))
+    try:
+        await asyncio.gather(pump(reader, up_writer, first, "up", n), pump(up_reader, writer, None, "down", n))
+    finally:
+        if CUT_DATA and data:
+            streams.discard((writer, up_writer))
 
 async def main():
     global began
-    began = asyncio.get_running_loop().time()
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    if CUT_DATA:
+        def interrupt():
+            gate.clear()
+            for client, server in streams:
+                client.close()
+                server.close()
+        if REJECT_DATA != "initial":
+            gate.set()
+        loop.add_signal_handler(signal.SIGUSR1, interrupt)
+        loop.add_signal_handler(signal.SIGUSR2, gate.set)
+    elif gate is not None:
+        fd = int(GATE_FD)
+        def release():
+            loop.remove_reader(fd)
+            os.close(fd)
+            gate.set()
+        loop.add_reader(fd, release)
     if COUNT:
         asyncio.create_task(counted())
     if LISTEN.startswith("tcp:"):

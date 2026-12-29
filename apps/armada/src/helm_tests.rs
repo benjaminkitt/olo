@@ -584,6 +584,31 @@ fn a_held_project_refreshes_after_attach_or_its_deadline() {
 }
 
 #[test]
+fn helm_opens_the_active_host_after_it_reconnects_in_the_background() {
+    use helm::{Key, Link, Message};
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::TestDir::new("helm-reconnect");
+    let host = HostFixture::new("Office", "a", &dir.join("a.sock"));
+    let window = window_of(vec![host.entry.clone()]);
+    let _before = host.listing("before", "a", "Testing");
+    assert!(comes_saying(&window, "a", "Office", || ()));
+    // Leave Project between the lost connection and the host's next answer.
+    ask(&window, |app, cx| {
+        let generation = app.connections.generation("Office").unwrap();
+        app.message(Msg::HostLost("Office".into(), generation, String::new()), cx);
+        app.command("helm", cx);
+    });
+    let _after = host.listing("after", "a", "Packaging");
+    assert!(comes_to_show(&window, "Packaging"));
+    ask(&window, |app, cx| {
+        app.message(Msg::Helm(Message::Open(Key { host: "Office".into(), tree: "t".into(), link: Link::Project(Some("a".into())) })), cx);
+    });
+    olo_kit::lint::until_drawn(&window, "the visit to Office", |app, _| !app.navigation.waiting_for_test());
+    assert!(ask(&window, |app, _| !app.helm.active && app.conn.is_some() && app.current_agent_ref().is_some_and(|a| a.handle == "a")), "Project stayed disconnected");
+    window.close();
+}
+
+#[test]
 fn helm_replaces_only_the_interrupted_hosts_rows_and_jumps_once() {
     use helm::{Key, Link, Message};
     let _lint = olo_kit::lint::Lint::new();

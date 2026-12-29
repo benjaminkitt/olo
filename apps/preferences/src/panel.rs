@@ -925,6 +925,7 @@ impl Panel {
                 settings.tab_font_size = from.tab_font_size;
                 settings.tab_title_chars = from.tab_title_chars;
                 settings.appearance.menu_icons = from.appearance.menu_icons;
+                settings.appearance.reduce_motion = Some(from.appearance.reduce_motion());
             }
             Panel::Backgrounds => {
                 settings.workspace_colors = from.workspace_colors.clone();
@@ -1236,7 +1237,7 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
                 (Panel::Display, State::Display(st)) => display::ui(&mut ui, &outputs, power, &server, st),
                 (Panel::Experimental, _) => {
                     ui.check("Enable OTalk", ui.s.otalk_enabled(), |s, on| s.otalk_enabled = Some(on));
-                    ui.note("With the OTalk pilot installed, you can run its apps and choose New App… from the Deskbar menu.");
+                    ui.note("Choose OTalk Apps from the O menu in Deskbar. To make your own app, choose New App…");
                 }
                 (Panel::Keyboard, State::Keyboard(st)) => keyboard::ui(&mut ui, &outputs, power, &server, st),
                 (Panel::Power, State::Power(st)) => power::ui(&mut ui, power, &server, st),
@@ -1340,6 +1341,22 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn appearance_resets_motion_without_changing_other_panels() {
+        let page = Page::Whole(Panel::Appearance);
+        let defaults = Settings::default();
+        let mut opened = defaults.clone();
+        opened.appearance.reduce_motion = Some(true);
+        let mut now = opened.clone();
+        now.workspace_count += 1;
+        let edited = now.clone();
+        page.reset(&mut now, &defaults, true);
+        assert_eq!(now.appearance.reduce_motion, Some(false));
+        assert_eq!(now.workspace_count, edited.workspace_count);
+        page.reset(&mut now, &opened, false);
+        assert_eq!(now, edited);
+    }
 
     #[test]
     fn experimental_defaults_and_revert_change_only_otalk() {

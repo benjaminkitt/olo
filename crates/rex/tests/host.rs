@@ -1,12 +1,9 @@
-//! Against a real host, where one is given (never in an ordinary run:
-//! every test here is ignored): `OLO_REX_TEST_HOST=ssh://USER@HOST`, with
-//! an agent (`SSH_AUTH_SOCK`) whose keys let USER and root in, and a
-//! `HOME` whose `.ssh/known_hosts` knows the host. It runs commands
-//! there, asks how the host stands as the account and as root, and reads
-//! the login server's accounts; it changes nothing on the host. What it
-//! prints names neither the host nor the account.
+//! Tests that contact a host are ignored in an ordinary run. Some change
+//! the selected host. Use only a disposable fixture with its own `HOME`,
+//! `OLO_REX_TEST_HOST=ssh://USER@HOST`, known hosts and SSH agent.
+//! The setup completion check uses synthetic service readings.
 //!
-//!   HOME=SCRATCH OLO_REX_TEST_HOST=ssh://USER@HOST cargo test -p olo-rex-client --test host -- --ignored --nocapture
+//!   HOME=SCRATCH OLO_REX_TEST_HOST=ssh://USER@HOST jato dev test -p olo-rex-client --test host -- --ignored --nocapture
 
 use std::sync::Arc;
 
@@ -33,6 +30,7 @@ async fn over_what(endpoint: &olo_rex_client::RexEndpoint, pool: &SshSessionPool
         }
         RexEndpoint::Unix(_) | RexEndpoint::Local { .. } => "over Unix socket",
         RexEndpoint::Http { .. } | RexEndpoint::Https { .. } => "over HTTP",
+        RexEndpoint::Via(_) => "over the local relay",
     }
 }
 
@@ -224,7 +222,7 @@ fn the_server_is_read_as_root_and_nothing_is_changed() {
 /// write before it, then makes its own trip), and each sent as it is
 /// typed ([`ControlClient::send_terminal_write`]).
 ///
-///   HOME=SCRATCH OLO_REX_TEST_HOST=ssh://USER@HOST cargo test -p olo-rex-client --test host typing -- --ignored --nocapture
+///   HOME=SCRATCH OLO_REX_TEST_HOST=ssh://USER@HOST jato dev test -p olo-rex-client --test host typing -- --ignored --nocapture
 #[ignore = "live: ssh, a real server on a host"]
 #[test]
 #[ignore = "needs a real host: OLO_REX_TEST_HOST"]
@@ -853,10 +851,55 @@ fn roots_commands_run_with_sudo_where_the_account_may() {
     println!("sudo: root's commands ran as root, from root's home");
 }
 
-/// A host set up from nothing, as Add Host sets one up: looked at,
-/// planned, every step carried out (root's with sudo, as the account),
-/// and looked at again, with nothing left and the account's server kept
-/// running while it is logged out. `OLO_REX_TEST_SETUP` names the mode
+fn service_ready(mode: provision::ServerMode, facts: &provision::Facts) -> bool {
+    match mode {
+        provision::ServerMode::Personal => facts.rex.is_some() && facts.own_server_stays(),
+        provision::ServerMode::Login => (facts.login.active || facts.login_socket.active) && facts.own_server_stays(),
+        provision::ServerMode::Shared => facts.shared.active || facts.shared_socket.active,
+    }
+}
+
+#[test]
+fn setup_checks_the_service_selected_for_the_host() {
+    use provision::ServerMode::{Login, Personal, Shared};
+    let mut facts = provision::Facts {
+        os: "Linux".into(),
+        distro: "ubuntu".into(),
+        uid: 1000,
+        user: "alice".into(),
+        groups: vec!["rex".into()],
+        rex: Some("/usr/bin/rex".into()),
+        rex_shell: Some("/bin/bash".into()),
+        systemd: true,
+        packaged: true,
+        ..Default::default()
+    };
+    facts.shared_socket.active = true;
+    assert!(provision::plan(Shared, &facts).unwrap().is_empty());
+    assert!(service_ready(Shared, &facts));
+    assert!(!service_ready(Personal, &facts));
+    facts.shared_socket.active = false;
+    facts.shared.enabled = true;
+    assert!(!service_ready(Shared, &facts));
+    facts.shared.active = true;
+    assert!(service_ready(Shared, &facts));
+
+    facts.shared = Default::default();
+    facts.login.active = true;
+    facts.own.enabled = true;
+    assert!(!service_ready(Login, &facts));
+    facts.linger = true;
+    assert!(service_ready(Login, &facts));
+    assert!(!service_ready(Shared, &facts));
+    facts.login.active = false;
+    assert!(!service_ready(Login, &facts));
+    assert!(service_ready(Personal, &facts));
+}
+
+/// Set up a disposable host as Add Host does. Check that a second plan
+/// needs no work and that the selected service is ready. Personal and
+/// Login keep the account's server running after logout. Shared uses the
+/// system service. `OLO_REX_TEST_SETUP` names the mode
 /// (`login`, `personal`, `shared`). It changes the host: a host of the
 /// test's own, never anyone's (the rig's Fedora 44, `farhost.py fedora`:
 /// a cloud image's, no polkit, so root turns lingering on; it looped on
@@ -882,6 +925,7 @@ fn a_host_is_set_up_from_nothing_and_needs_nothing_after() {
     }));
     assert_eq!(outcome, provision::Outcome::Done, "every step done and nothing left");
     let (after, left) = block(provision::needs(&mut host, mode)).unwrap();
-    assert!(left.is_empty() && after.linger && after.own_server_stays(), "after: lingering {}, own {:?}, left {:?}", after.linger, after.own, shown(&left, &after.user));
-    println!("set up: {} steps, then nothing left; lingering on, the account's server kept", steps.len());
+    assert!(left.is_empty(), "remaining steps: {:?}", shown(&left, &after.user));
+    assert!(service_ready(mode, &after), "{} service is not ready", mode.name());
+    println!("set up: {} steps, then nothing left. {} service is ready.", steps.len(), mode.name());
 }

@@ -176,18 +176,16 @@ pub fn own_accounts() -> Vec<Account> {
 /// an app password), then those on other IMAP servers (Integrations ▸
 /// IMAP, [`servers`]).
 pub fn accounts() -> Vec<Account> {
-    // (A test's own list: this computer's accounts elsewhere aren't in it,
-    // unless it names a list of theirs too.)
+    // use_files supplies the whole list. Environment fixtures can name
+    // each provider's list alongside OLO_MAIL_ACCOUNTS.
     let test = std::env::var_os("OLO_MAIL_ACCOUNTS").is_some();
-    let mut all: Vec<Account> = if test && std::env::var_os("OLO_GOOGLE_ACCOUNTS").is_none() {
-        Vec::new()
-    } else {
-        olo_google::accounts::serving(olo_google::accounts::Service::Mail).into_iter().map(|a| Account { provider: Provider::Gmail, address: a.address }).collect()
-    };
-    if !test || std::env::var_os("OLO_GOOGLE_ACCOUNTS").is_some() {
+    let include = |key: &str| FILES.get().is_none() && (!test || std::env::var_os(key).is_some());
+    let mut all = Vec::new();
+    if include("OLO_GOOGLE_ACCOUNTS") {
+        all.extend(olo_google::accounts::serving(olo_google::accounts::Service::Mail).into_iter().map(|a| Account { provider: Provider::Gmail, address: a.address }));
         drop_gmail_under_google();
     }
-    if !test || std::env::var_os("OLO_FASTMAIL_ACCOUNTS").is_some() {
+    if include("OLO_FASTMAIL_ACCOUNTS") {
         adopt_fastmail();
         all.extend(olo_fastmail::serving(olo_fastmail::Service::Mail).into_iter().map(|a| Account { provider: Provider::Fastmail, address: a.address }));
     }
@@ -302,7 +300,11 @@ fn merged(mut all: Vec<Account>, own: Vec<Account>) -> Vec<Account> {
 /// The files that say which accounts there are: followed by whoever
 /// shows or watches them.
 pub fn watched() -> Vec<PathBuf> {
-    vec![accounts_path(), servers::path(), olo_google::accounts::path(), olo_fastmail::path()]
+    let mut paths = vec![accounts_path(), servers::path()];
+    if FILES.get().is_none() {
+        paths.extend([olo_google::accounts::path(), olo_fastmail::path()]);
+    }
+    paths
 }
 
 /// What signs an account in.
@@ -353,11 +355,16 @@ impl From<&Auth> for Auth {
 /// from the keyring. Err: neither, in words. Blocking.
 pub fn auth_of(account: &Account) -> Result<Auth, String> {
     use olo_google::accounts::{self, Service};
-    if account.provider == Provider::Gmail && standin_imap().is_none() && accounts::accounts().iter().any(|a| a.address.eq_ignore_ascii_case(&account.address) && a.serves(Service::Mail)) {
+    if account.provider == Provider::Gmail
+        && FILES.get().is_none()
+        && standin_imap().is_none()
+        && accounts::accounts().iter().any(|a| a.address.eq_ignore_ascii_case(&account.address) && a.serves(Service::Mail))
+    {
         return accounts::token(&account.address, false, "Olo Mail").map(Auth::Token).map_err(|e| e.to_string());
     }
     // (A Fastmail account's, as Integrations ▸ Fastmail keeps it.)
     if account.provider == Provider::Fastmail
+        && FILES.get().is_none()
         && standin_imap().is_none()
         && let Some(p) = olo_fastmail::password(&account.address)
     {

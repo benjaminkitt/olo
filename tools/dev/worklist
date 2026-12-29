@@ -7,9 +7,8 @@ a brief 1 line entry for each one and check them off as you go".
 
   worklist open [FILE]   a pane to the right of this Rex pane ($REX_BLOCK)
                          showing FILE, drawn again whenever it changes
-  worklist show FILE     what that pane runs: FILE drawn, and drawn again
-                         the moment it changes (inotify on its folder:
-                         nothing done while it doesn't)
+  worklist show FILE     watches FILE for changes and fits any inline
+                         pictures again when the pane changes size
   worklist path          the list's file (FILE's default)
 
 FILE, by default /var/tmp/olo-worklist/list.txt, holds one line an item:
@@ -19,24 +18,62 @@ pane never draws half of it): `worklist` itself never writes it.
 """
 import base64
 import ctypes
+import fcntl
 import json
 import os
-import shutil
+import re
+import select
+import signal
 import struct
 import subprocess
 import sys
+import termios
+import time
+import unicodedata
 
 DEFAULT = "/var/tmp/olo-worklist/list.txt"
 GREEN, DIM, BOLD, YELLOW, CYAN, RESET = "\x1b[32m", "\x1b[2m", "\x1b[1m", "\x1b[33m", "\x1b[36m", "\x1b[0m"
 
 
-def kitty_png(img_path):
-    """Emit a Kitty graphics protocol inline PNG scaled to the pane's width."""
+def pane_size():
+    """Read this PTY, even when the parent exported COLUMNS and LINES."""
     try:
-        data = open(img_path, "rb").read()
+        raw = fcntl.ioctl(sys.stdout.fileno(), termios.TIOCGWINSZ, bytes(8))
+        rows, cols, width, height = struct.unpack("HHHH", raw)
+    except OSError:
+        return 80, 24, 0, 0
+    return cols or 80, rows or 24, width, height
+
+
+def text_rows(parts, cols):
+    """Reserve space for the work list, including wrapped titles and captions."""
+    count = 0
+    for line in re.sub(r"\x1b\[[0-9;]*m", "", "".join(parts)).splitlines():
+        cells = 0
+        for ch in line:
+            if ch == "\t":
+                cells += 8 - cells % 8
+            elif not unicodedata.combining(ch):
+                cells += 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+        count += max(1, (cells + cols - 1) // cols)
+    return count
+
+
+def kitty_png(img_path, pane, available):
+    """Leave room for the text. Kitty infers the height from the PNG."""
+    try:
+        with open(img_path, "rb") as f:
+            data = f.read()
     except OSError:
         return ""
-    cols = max(20, shutil.get_terminal_size((80, 24)).columns - 2)
+    columns, rows, width, height = pane
+    cols = max(1, columns - 2)
+    if len(data) >= 24 and data.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"):
+        w, h = struct.unpack_from(">II", data, 16)
+        if w and h:
+            # With no PTY pixel dimensions, use a cell twice as tall as it is wide.
+            ratio = height * columns / (width * rows) if width and height else 2
+            cols = min(cols, max(1, int(available * ratio * w / h)))
     b64 = base64.b64encode(data).decode("ascii")
     chunk_size = 4096
     parts = []
@@ -50,14 +87,15 @@ def kitty_png(img_path):
     return "".join(parts) + "\n"
 
 
-def draw(path):
+def draw(path, pane):
     try:
-        lines = open(path, encoding="utf-8").read().splitlines()
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
     except OSError:
         lines = ["(no list yet)"]
     items = [l for l in lines if l[:3] in ("[x]", "[ ]", "[>]")]
-    # Clear any prior Kitty image placements before redrawing the pane.
-    out = ["\x1b_Ga=d,d=A,q=2\x1b\\\x1b[H\x1b[2J\x1b[3J", f"{BOLD}The work{RESET}  {DIM}{sum(1 for l in items if l.startswith('[x]'))} of {len(items)} done{RESET}\n"]
+    out = [f"{BOLD}The work{RESET}  {DIM}{sum(1 for l in items if l.startswith('[x]'))} of {len(items)} done{RESET}\n"]
+    pictures = []
     for l in lines:
         if l.startswith("[x]"):
             out.append(f"{GREEN}✓{RESET} {DIM}{l[3:].strip()}{RESET}\n")
@@ -75,11 +113,31 @@ def draw(path):
                 out.append(f"\n{CYAN}{BOLD}{caption}{RESET}\n")
             else:
                 out.append("\n")
-            out.append(kitty_png(img_path))
+            pictures.append((len(out), img_path))
+            out.append("")
         elif l.strip():
             out.append(f"{DIM}{l}{RESET}\n")
-    sys.stdout.write("".join(out))
+    if pictures:
+        # Keep one row for the cursor after the last newline.
+        room = max(1, (pane[1] - text_rows(out, pane[0]) - 1) // len(pictures))
+        for index, file in pictures:
+            out[index] = kitty_png(file, pane, room)
+    # Hide the clear and the incomplete PNG chunks until the frame is ready.
+    clear = "\x1b_Ga=d,d=A,q=2\x1b\\\x1b[H\x1b[2J\x1b[3J"
+    sys.stdout.write("\x1b[?2026h" + clear + "".join(out) + "\x1b[?2026l")
     sys.stdout.flush()
+    return bool(pictures)
+
+
+def changed(fd, name):
+    buf = os.read(fd, 65536)
+    i = 0
+    while i < len(buf):
+        _, _, _, length = struct.unpack_from("iIII", buf, i)
+        if buf[i + 16:i + 16 + length].rstrip(b"\0") == name:
+            return True
+        i += 16 + length
+    return False
 
 
 def show(path):
@@ -87,20 +145,41 @@ def show(path):
     folder, name = os.path.split(path)
     os.makedirs(folder, exist_ok=True)
     libc = ctypes.CDLL(None, use_errno=True)
-    fd = libc.inotify_init1(0)
-    if fd < 0 or libc.inotify_add_watch(fd, folder.encode(), 0x008 | 0x080 | 0x100) < 0:
+    fd = libc.inotify_init1(os.O_CLOEXEC)
+    if fd < 0 or libc.inotify_add_watch(fd, os.fsencode(folder), 0x008 | 0x080 | 0x100) < 0:
         sys.exit(f"worklist: can't watch {folder}")
-    sys.stdout.write("\x1b[?25l")
-    draw(path)
-    while True:
-        buf = os.read(fd, 4096)
-        i, changed = 0, False
-        while i < len(buf):
-            _, _, _, length = struct.unpack_from("iIII", buf, i)
-            changed |= buf[i + 16:i + 16 + length].rstrip(b"\0").decode(errors="replace") == name
-            i += 16 + length
-        if changed:
-            draw(path)
+    # A SIGWINCH can arrive in the middle of a multipart PNG. Wake the
+    # event loop instead of drawing from the signal handler.
+    read, write = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+    previous_fd = signal.set_wakeup_fd(write, warn_on_full_buffer=False)
+    previous_handler = signal.signal(signal.SIGWINCH, lambda *_: None)
+    try:
+        sys.stdout.write("\x1b[?25l")
+        pane = pane_size()
+        pictures = draw(path, pane)
+        deadline = None
+        while True:
+            timeout = None if deadline is None else max(0, deadline - time.monotonic())
+            ready, _, _ = select.select([fd, read], [], [], timeout)
+            if read in ready:
+                os.read(read, 65536)
+                if pictures:
+                    # Send the new image once the divider stops moving.
+                    deadline = time.monotonic() + .08
+            edited = fd in ready and changed(fd, os.fsencode(name))
+            if not edited and (deadline is None or time.monotonic() < deadline):
+                continue
+            deadline = None
+            size = pane_size()
+            if edited or size != pane:
+                pane = size
+                pictures = draw(path, pane)
+    finally:
+        signal.signal(signal.SIGWINCH, previous_handler)
+        signal.set_wakeup_fd(previous_fd)
+        os.close(read)
+        os.close(write)
+        os.close(fd)
 
 
 def shown_beside(path, block):

@@ -13,16 +13,15 @@ use olo_kit::{
 
 use crate::parts::{ADD_HOST_WIDTH, COMMAND_SIZE, command_lines, command_room, key_called, mono_lines, well};
 
-/// The Add Host window: a host's address and the name it goes by; for a
-/// host reached over SSH, how Rex runs there and whether to set it up;
-/// Cancel and Add. (`kind`: what the address typed is.)
+/// Add Host shares its address and name fields. A server mode also
+/// offers SSH setup. With no mode the form saves a disconnected host.
 #[allow(clippy::too_many_arguments)]
 pub fn render_add_host_panel(
     cx: &WindowCx,
     name_field: &Child<TextField>,
     address_field: &Child<TextField>,
     kind: &crate::setup::Address,
-    mode: olo_rex_client::ServerMode,
+    mode: impl Into<Option<olo_rex_client::ServerMode>>,
     set_up: bool,
     on_mode: impl Fn(&usize, &mut WindowCx) + 'static,
     on_set_up: impl Fn(&bool, &mut WindowCx) + 'static,
@@ -33,18 +32,16 @@ pub fn render_add_host_panel(
     let can_add = matches!(kind, Address::Ssh(_) | Address::Other);
     // (How Rex runs there is said of a host reached over SSH; any other
     // address is of a server that runs already.)
-    let over_ssh = !matches!(kind, Address::Other);
+    let mode = mode.into();
+    let over_ssh = mode.is_some() && !matches!(kind, Address::Other);
     let on_done = std::rc::Rc::new(on_done);
     let (cancel, add) = (on_done.clone(), on_done);
     let divider = divider_for(&["Address:", "Name:", "Server:"]);
     let width = ADD_HOST_WIDTH - 2.0 * m::WINDOW_INSET;
     let under = |text: StringView| div().pl(px(divider)).child(text.size(style::SMALL_SIZE).wrap(true));
-    let modes: Vec<SharedString> = olo_rex_client::ServerMode::ALL.iter().map(|m| olo_kit::words::tr(m.name()).into()).collect();
-    let chosen = olo_rex_client::ServerMode::ALL.iter().position(|m| *m == mode).unwrap_or(0);
-    let says = if over_ssh { mode.says() } else { "Only a host reached over SSH (ssh://you@host) is set up from here." };
     // (More follows Add where the host is looked at first: "Add…".)
     let add_label = if over_ssh && set_up { "Add…" } else { "Add" };
-    div()
+    let form = div()
         .flex()
         .flex_col()
         .gap(px(m::SPACING))
@@ -54,24 +51,32 @@ pub fn render_add_host_panel(
             Address::Unfit(why) => Some(under(StringView::new(*why).color(style::c(p.failure)))),
             _ => None,
         }))
-        .child(TextControl::new(cx, name_field).label("Name:").divider(divider))
-        // (What the menu's choice means, close under it: its own.)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(m::TIGHT))
-                .w_full()
-                .child(MenuField::new("add-host-server", modes, chosen).label("Server:").divider(divider).width(width).enabled(over_ssh).on_change(on_mode))
-                .child(under(StringView::new(says).dim(true))),
-        )
-        .child(div().pl(px(divider)).child(CheckBox::new("Set Rex up there if it needs it", set_up && over_ssh).id("add-host-set-up").enabled(over_ssh).on_toggle(on_set_up)))
-        .child(
-            olo_kit::widgets::button_row()
-                .pt(px(m::TIGHT))
-                .child(Button::new("Cancel").on_click(move |_, cx| cancel(&false, cx)))
-                .child(Button::new(add_label).id("add-host-add").default(true).enabled(can_add).on_click(move |_, cx| add(&true, cx))),
-        )
+        .child(TextControl::new(cx, name_field).label("Name:").divider(divider));
+    let form = if let Some(mode) = mode {
+        let modes: Vec<SharedString> = olo_rex_client::ServerMode::ALL.iter().map(|m| olo_kit::words::tr(m.name()).into()).collect();
+        let chosen = olo_rex_client::ServerMode::ALL.iter().position(|m| *m == mode).unwrap_or(0);
+        let says = if over_ssh { mode.says() } else { "Only a host reached over SSH (ssh://you@host) is set up from here." };
+        form
+            // (What the menu's choice means, close under it: its own.)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(m::TIGHT))
+                    .w_full()
+                    .child(MenuField::new("add-host-server", modes, chosen).label("Server:").divider(divider).width(width).enabled(over_ssh).on_change(on_mode))
+                    .child(under(StringView::new(says).dim(true))),
+            )
+            .child(div().pl(px(divider)).child(CheckBox::new("Set Rex up there if it needs it", set_up && over_ssh).id("add-host-set-up").enabled(over_ssh).on_toggle(on_set_up)))
+    } else {
+        form.child(under(StringView::new("To connect later, choose Connect to Host… in Olo Rex Client.").dim(true)))
+    };
+    form.child(
+        olo_kit::widgets::button_row()
+            .pt(px(m::TIGHT))
+            .child(Button::new("Cancel").on_click(move |_, cx| cancel(&false, cx)))
+            .child(Button::new(add_label).id("add-host-add").default(true).enabled(can_add).on_click(move |_, cx| add(&true, cx))),
+    )
 }
 
 /// What a person may do about a host being set up.
@@ -236,7 +241,8 @@ pub fn render_setup_panel(setup: &crate::setup::Setup, phase: f32, on_do: impl F
             // (The window's title 2 points over its groups' headings, so the
             // eye starts at the top: Opus's look, "Heading sizes are flat".)
             let title = StringView::new(heading).bold(true).size(style::PLAIN_SIZE + 2.0).wrap(true);
-            col().child(title).child(list.pt(px(m::SPACING))).child(buttons().child(button("Back", SetupDo::Back)).child(button(go, SetupDo::Go).default(true)))
+            let foot = buttons().child(button("Back", SetupDo::Back).default(*ends_sessions)).child(button(go, SetupDo::Go).default(!*ends_sessions));
+            col().child(title).child(list.pt(px(m::SPACING))).child(foot)
         }
         // What needs the person: an alert.
         Stage::RootKey { keys, .. } if keys.is_empty() => AlertFrame::new("key")

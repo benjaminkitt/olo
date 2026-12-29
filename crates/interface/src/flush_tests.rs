@@ -13,6 +13,51 @@ use crate::{Cx, Element, ParentElement as _, Styled as _, View, WindowSpec, canv
 
 const HANG_GUARD: Duration = Duration::from_secs(20);
 
+#[test]
+fn a_view_handle_never_redirects_to_the_parent_or_a_replacement() {
+    struct Part(u32, Option<crate::Child<Part>>);
+    impl View for Part {
+        type Message = u32;
+
+        fn message(&mut self, value: u32, _: &mut Cx<Self>) {
+            self.0 += value;
+        }
+
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            div().children(self.1.iter().map(|c| c.element()))
+        }
+    }
+
+    crate::clock_tests::program();
+    let (tx, rx) = mpsc::channel();
+    let host = crate::open_window(WindowSpec::new("host", 90., 90.), move |cx| {
+        Part(
+            10,
+            Some(cx.new_view(|cx| {
+                tx.send(cx.view_handle()).unwrap();
+                Part(1, None)
+            })),
+        )
+    });
+    let part = rx.recv_timeout(HANG_GUARD).unwrap();
+    let sender = part.clone().messenger();
+    sender.send(2);
+    part.update(|p, _| p.0 += 4);
+    let (tx, rx) = mpsc::channel();
+    let first = tx.clone();
+    host.update(move |p, cx| {
+        first.send((p.0, p.1.take().unwrap().read(cx).0)).unwrap();
+        p.1 = Some(cx.new_view(|_| Part(20, None)));
+        cx.invalidate();
+    });
+    assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), (10, 7));
+    sender.send(8);
+    part.update(|p, _| p.0 += 16);
+    part.retyped::<Part>().update(move |p, cx| tx.send((p.0, p.1.as_ref().unwrap().read(cx).0)).unwrap());
+    assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), (10, 20));
+    host.close();
+}
+
 /// A number, drawn by a canvas that names it for agents.
 struct Counter(u64);
 
@@ -23,6 +68,56 @@ impl View for Counter {
         let count = self.0;
         div().size_full().child(canvas(move |g, bounds| g.agent(crate::agent::Node::label(count.to_string(), bounds))).paint_key(count).size_full())
     }
+}
+
+#[test]
+fn a_popup_takes_queued_presses_and_releases_in_order_until_escape() {
+    use crate::{Corner, InteractiveElement as _, WindowKind};
+
+    struct Keys(mpsc::Sender<String>);
+    impl View for Keys {
+        type Message = ();
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            let (press, release) = (self.0.clone(), self.0.clone());
+            div()
+                .on_key_down(move |e, cx| {
+                    press.send(format!("+{}", e.keystroke.key)).unwrap();
+                    if e.keystroke.key == "escape" {
+                        cx.close_window();
+                    }
+                })
+                .on_key_up(move |e, _| release.send(format!("-{}", e.keystroke.key)).unwrap())
+        }
+    }
+
+    crate::clock_tests::program();
+    let (send, events) = mpsc::channel();
+    let (done, queued) = mpsc::channel();
+    let owner = crate::open_window(WindowSpec::new("owner", 100., 100.), |_| Counter(0));
+    owner.with(move |cx| {
+        let kind = WindowKind::Popup { parent: cx.window_id(), anchor: Default::default(), corner: Corner::TopLeft, offset: Default::default() };
+        let popup = cx.open_window_here(WindowSpec { kind, ..WindowSpec::new("keys", 80., 80.) }, |_| Keys(send)).unwrap();
+        popup
+            .with(cx, |cx| {
+                for key in ["a", "b", "escape", "c"] {
+                    cx.headless_key(key).recv_timeout(HANG_GUARD).unwrap();
+                }
+                // This release keeps even a busy looper from drawing
+                // between the keys. The popup must ignore c after Escape.
+                cx.headless_button(Default::default(), crate::MouseButton::Left, false).recv_timeout(HANG_GUARD).unwrap();
+            })
+            .unwrap();
+        popup.handle(cx).with(|cx| {
+            let _ = cx.flush_now();
+        });
+        done.send(()).unwrap();
+    });
+    queued.recv_timeout(HANG_GUARD).unwrap();
+    let (done, drained) = mpsc::channel();
+    owner.with(move |_| done.send(()).unwrap());
+    drained.recv_timeout(HANG_GUARD).unwrap();
+    owner.close();
+    assert_eq!(events.try_iter().collect::<Vec<_>>(), ["+a", "-a", "+b", "-b", "+escape"]);
 }
 
 #[test]

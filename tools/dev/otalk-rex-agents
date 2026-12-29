@@ -1,0 +1,274 @@
+"""Review local agent skills on a disposable OTalk desktop."""
+
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+import tempfile
+import time
+
+
+WORK = Path("/work")
+CODEX = Path("/opt/olo-check/codex")
+
+
+def codex_skills(home, check):
+    """Start a fresh local skill index. Never create a thread or send a prompt."""
+    with tempfile.TemporaryDirectory(dir=WORK / "tmp") as cwd:
+        env = dict(HOME=str(home), TMPDIR=cwd, PATH="/usr/bin", LANG="C.UTF-8")
+        with subprocess.Popen([CODEX, "app-server", "--listen", "stdio://"], cwd=cwd, env=env,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+            pending = bytearray()
+            deadline = time.monotonic() + 15
+
+            def send(**request):
+                process.stdin.write(json.dumps(request).encode() + b"\n")
+                process.stdin.flush()
+
+            def reply(number):
+                while True:
+                    line, split, tail = pending.partition(b"\n")
+                    if split:
+                        pending[:] = tail
+                        message = json.loads(line)
+                        if message.get("id") == number:
+                            check("result" in message, "Codex refused a skill discovery request.")
+                            return message["result"]
+                        continue
+                    left = deadline - time.monotonic()
+                    check(left > 0 and select.select([process.stdout], [], [], left)[0],
+                          "Codex did not return the skill list in time.")
+                    chunk = os.read(process.stdout.fileno(), 65536)
+                    check(chunk and len(pending) + len(chunk) <= 4 * 1024 * 1024, "Incomplete or oversized Codex reply.")
+                    pending.extend(chunk)
+
+            try:
+                send(id=1, method="initialize", params=dict(clientInfo=dict(name="olo_skill_check", version="1")))
+                check(reply(1)["codexHome"] == str(home / ".codex"), "Unexpected Codex home.")
+                send(method="initialized")
+                send(id=2, method="skills/list", params=dict(cwds=[cwd], forceReload=True))
+                [listing] = reply(2)["data"]
+                check(listing["cwd"] == cwd and not listing["errors"], "Codex reported a skill error.")
+            finally:
+                process.stdin.close()
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            check(process.returncode == 0, "The Codex skill check did not exit cleanly.")
+            return [s for s in listing["skills"] if s["name"] == "olo-rex"]
+
+
+def exercise(session, title, studio, intent, connected, *, check, wait_for, save_report, view, sessions):
+    """Review the exact file before consenting. The desktop owns a separate home."""
+    root = WORK / "desk"
+    home = root / "desks" / session.name / "home"
+    desktop = session.desktop()
+    check(session.args.client_case == ["agents"] and Path.cwd() == WORK == Path("/work")
+          and session.profile.resolve(strict=True) == root / "profile"
+          and home == home.resolve(strict=True) == Path(desktop["HOME"])
+          and desktop["OLO_TEST_DESKTOP"] == session.name and session.private_socket().is_socket()
+          and (WORK / "rex.sock").is_socket() and os.getuid() != 0, "Expected a disposable Rex client.")
+    config = session.ipc("get_settings")["settings"]["rex"]
+    original = {s["session_id"] for s in sessions()}
+    tabs = [w["window_id"] for w in view(studio)["windows"]]
+    owner = session.front(title)
+    dialog = "Set Up Coding Agents"
+    skill = home / ".agents/skills/olo-rex/SKILL.md"
+    discovery = {}
+
+    def discover(stage, expected):
+        if not CODEX.is_file():
+            return
+        found = codex_skills(home, check)
+        if expected:
+            check(len(found) == 1 and found[0]["path"] == str(skill) and found[0]["enabled"]
+                  and found[0]["scope"] == "user" and skill.read_bytes() == expected,
+                  "Codex did not discover the reviewed user skill.")
+        else:
+            check(not found and not os.path.lexists(skill), "Codex still lists the removed skill.")
+        discovery[stage] = len(found)
+        save_report("codex-discovery", discovery)
+
+    check(not os.path.lexists(home / ".agents"), "Expected a new test home.")
+    opened = intent("RunRexActionIntent", action="client.agents.setup")
+    check(opened["result"] == "actions", "Coding agent setup did not open.")
+    session.click("Set Up Coding Agents…", title)
+    window, _ = session.find("Install Skill", dialog, role="Button", enabled=False)
+    check(window["pid"] == owner["pid"], "Unexpected owner of agent setup.")
+    session.find("Scan Again", dialog, role="Button", enabled=True)
+    session.snapshot("agents-empty", dialog)
+    _, empty_preview = session.find(lambda _: True, dialog, role="Document")
+    (home / ".codex").mkdir(mode=0o700)
+    session.click("Scan Again", dialog)
+    session.find("Install Skill", dialog, role="Button", enabled=True)
+    session.find(str(skill), dialog, role="Label")
+    _, document = session.find(lambda n: n.get("value", "").startswith("---\nname: olo-rex\n"), dialog, role="Document")
+    option = "Ask agents to name new sessions"
+    _, names = session.find(option, dialog, role="CheckBox", enabled=True)
+    check(not names["checked"] and "session rename" not in document["value"], "Session naming must start off.")
+    # The Document node leaves off the final line terminator.
+    preview = document["value"].removesuffix("\n").encode() + b"\n"
+    session.snapshot("agents-preview", dialog)
+    _, scanned = session.find(lambda _: True, dialog, role="Document")
+    check(scanned["height"] + names["height"] <= empty_preview["height"],
+          "The empty preview kept the space needed by the new controls after Scan Again.")
+    session.click(option, dialog, "CheckBox")
+    session.find(lambda n: "session rename" in n.get("value", ""), dialog, role="Document")
+    session.find("Scroll Bar", dialog, role="ScrollBar", value="1.00")
+    session.click("Cancel", dialog)
+    wait_for("cancelled agent setup", lambda: all(w["title"] != dialog for w in session.screen()))
+    check(not os.path.lexists(home / ".agents"), "Preview wrote to the skill folder.")
+    session.click("Set Up Coding Agents…", title)
+    session.find(str(skill), dialog, role="Label")
+    _, names = session.find(option, dialog, role="CheckBox", enabled=True)
+    check(not names["checked"], "A discarded naming choice survived Cancel.")
+    session.click("Install Skill", dialog)
+    session.find("Undo Setup", dialog, role="Button", enabled=True)
+    check(skill.resolve(strict=True) == skill and skill.read_bytes() == preview
+          and skill.stat().st_mode & 0o777 == 0o600, "Installed skill differs from the approved text or permissions.")
+    session.snapshot("agents-installed", dialog)
+    session.click("Undo Setup", dialog)
+    session.find("Install Skill", dialog, role="Button", enabled=True)
+    check(not os.path.lexists(home / ".agents") and not list((home / ".codex").iterdir()), "Undo left agent files behind.")
+    config_home = Path(desktop["XDG_CONFIG_HOME"])
+    check(config_home.resolve(strict=True) == home.parent / "config", "Expected private OpenCode settings.")
+    (config_home / "opencode").mkdir(mode=0o700)
+    session.click("Scan Again", dialog)
+    session.find(lambda n: "Codex, OpenCode" in (n.get("name"), n.get("value")), dialog)
+    session.click(option, dialog, "CheckBox")
+    _, labeled = session.find(lambda n: "session rename" in n.get("value", ""), dialog, role="Document")
+    session.click("Install Skill", dialog)
+    session.find("Undo Setup", dialog, role="Button", enabled=True)
+    session.find(option, dialog, role="CheckBox", enabled=True)
+    named = labeled["value"].removesuffix("\n").encode() + b"\n"
+    check(skill.read_bytes() == named, "The naming instructions changed.")
+    discover("installed", named)
+    session.snapshot("agents-shared", dialog)
+    check(session.locate("Scroll Bar", dialog, role="ScrollBar", value="1.00"),
+          "The preview lost the end of the naming instructions after a scale change.")
+    session.click(option, dialog, "CheckBox")
+    session.click("Update Skill", dialog)
+    panel, _ = session.find("Undo Setup", dialog, role="Button", enabled=True)
+    check(skill.read_bytes() == preview, "Turning off naming changed the base instructions.")
+    # Undo replaces Update under the pointer. Move away before clicking
+    # so the kit treats this as a new choice, not a second press.
+    session.kit("move", panel["content"]["x"] + 12, panel["content"]["y"] + 12)
+    session.click("Undo Setup", dialog)
+    session.find("Install Skill", dialog, role="Button", enabled=True)
+    check(not os.path.lexists(home / ".agents") and not list((config_home / "opencode").iterdir()), "Extra OpenCode files remained.")
+    discover("undone", None)
+    # Close the installer, leaving a real, named skill and no Undo receipt.
+    session.click(option, dialog, "CheckBox")
+    session.click("Install Skill", dialog)
+    session.find("Undo Setup", dialog, role="Button", enabled=True)
+    session.click("Close", dialog)
+    session.gone(dialog)
+    check(skill.resolve(strict=True) == skill and skill.read_bytes() == named, "Missing approved shared instructions.")
+    before = skill.stat()
+
+    def reviewed(expected, *, pending=False):
+        panel, _ = session.find(str(skill), dialog, role="Label")
+        check(panel["pid"] == owner["pid"], "Unexpected owner of the reopened skill preview.")
+        session.find(option, dialog, role="CheckBox", enabled=True)
+        session.find("Update Skill", dialog, role="Button", enabled=pending)
+        session.find(lambda n: n.get("value", "").removesuffix("\n").encode() + b"\n" == expected, dialog, role="Document")
+        _, box = session.find(option, dialog, role="CheckBox", enabled=True)
+        check(box["checked"] == (expected == named) and not session.locate("Undo Setup", dialog, role="Button"),
+              "Setup forgot the naming choice or offered to remove an earlier installation.")
+        if pending:
+            return
+        session.find("The skill is installed. The next agent session can use it.", dialog, role="Label")
+        check(skill.read_bytes() == expected and skill.stat().st_mode & 0o777 == 0o600,
+              "The updated skill differs from its preview or permissions.")
+
+    session.click("Set Up Coding Agents…", title)
+    reviewed(named)
+    session.snapshot("agents-reopened", dialog)
+    _, reopened = session.find(lambda _: True, dialog, role="Document")
+    check(abs(reopened["height"] - scanned["height"]) <= 2,
+          "Opening setup directly and scanning for agents produced different preview sizes.")
+    session.click(option, dialog, "CheckBox")
+    reviewed(preview, pending=True)
+    session.snapshot("agents-update", dialog)
+    session.click("Cancel", dialog)
+    session.gone(dialog)
+    check(os.path.samestat(before, skill.stat()) and before.st_mtime_ns == skill.stat().st_mtime_ns
+          and skill.read_bytes() == named, "Cancel changed the previously installed skill.")
+    session.click("Set Up Coding Agents…", title)
+    reviewed(named)
+    session.click(option, dialog, "CheckBox")
+    reviewed(preview, pending=True)
+    session.click("Update Skill", dialog)
+    reviewed(preview)
+    session.click("Close", dialog)
+    session.gone(dialog)
+    session.click("Close", title)
+    session.find(lambda _: True, title, role="Terminal", focused=True)
+    session.kit("key", 42, 125, 17)
+    session.gone(title)
+    previous = owner["pid"]
+    wait_for("the previous client to exit", lambda: not Path(f"/proc/{previous}/exe").exists(), 12)
+    session.launch("open", "rex", "--new-window")
+    owner = session.front(title)
+    check(owner["pid"] != previous and Path(f"/proc/{owner['pid']}/exe").samefile(session.client_binary),
+          "Expected a new OTalk client.")
+    # The connection can precede registration of the new workspace.
+    def ready():
+        listing = connected()
+        return listing and listing["frontmost"] and any(
+            s["host"] == "local" and s["id"] == studio for s in listing["sessions"])
+
+    wait_for("the new workspace and its original session", ready)
+    intent("OpenRexSessionIntent", session=dict(host="local", id=studio))
+    session.find(lambda _: True, title, role="Terminal", focused=True)
+    intent("RunRexActionIntent", action="client.agents.setup")
+    session.click("Set Up Coding Agents…", title)
+    reviewed(preview)
+    discover("restarted", preview)
+    session.click(option, dialog, "CheckBox")
+    reviewed(named, pending=True)
+    session.find("Scroll Bar", dialog, role="ScrollBar", value="1.00")
+    session.snapshot("agents-naming", dialog)
+    check(session.locate("Scroll Bar", dialog, role="ScrollBar", value="1.00"),
+          "The preview moved after reopening setup and changing the scale.")
+    session.click("Update Skill", dialog)
+    reviewed(named)
+    discover("updated", named)
+
+    # An editor can preserve both the byte count and the modification time.
+    session.click(option, dialog, "CheckBox")
+    reviewed(preview, pending=True)
+    personal = named.replace(b"## Session names", b"## Session notes")
+    check(personal != named and len(personal) == len(named) and skill.resolve(strict=True) == skill
+          and skill.stat().st_nlink == 1, "Expected the disposable skill.")
+    stamp = skill.stat()
+    skill.write_bytes(personal)
+    os.utime(skill, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    session.click("Update Skill", dialog)
+    session.find("The skill changed after setup. Rex left the file alone.", dialog, role="Label")
+    session.find("Scan Again", dialog, role="Button", enabled=True)
+    session.find(option, dialog, role="CheckBox", enabled=False)
+    check(not any(session.locate(label, dialog, role="Button", enabled=True)
+                  for label in ("Install Skill", "Update Skill", "Undo Setup")),
+          "An earlier review still allowed a write after a conflict.")
+    session.snapshot("agents-conflict", dialog)
+    session.click("Scan Again", dialog)
+    session.find("This folder is already in use or linked. Rex will leave it alone.", dialog, role="Label")
+    session.find("Install Skill", dialog, role="Button", enabled=False)
+    session.find(option, dialog, role="CheckBox", enabled=False)
+    check(os.path.samestat(stamp, skill.stat()) and skill.read_bytes() == personal, "Setup replaced a later edit.")
+    session.click("Cancel", dialog)
+    session.gone(dialog)
+    session.click("Close", title)
+    session.find(lambda _: True, title, role="Terminal", focused=True)
+    check(config == session.ipc("get_settings")["settings"]["rex"]
+          and original == {s["session_id"] for s in sessions()}
+          and tabs == [w["window_id"] for w in view(studio)["windows"]], "Setup changed grants or sessions.")
+    save_report("agent-setup", dict(preview_bytes=len(preview), cancel=True, installed=True, undone=True,
+                                   session_names="opt-in", shared=["Codex", "OpenCode"], grants_unchanged=True,
+                                   existing_names=True, cancel_unchanged=True, changed_both_ways=True,
+                                   restarted=True, kept_personal_edit=True))
+    print("Checked skill preview, Cancel, Undo, naming across restart and a later edit.", flush=True)

@@ -398,6 +398,11 @@ pub fn restore_page() -> Option<HostBackupRestorePage> {
 /// Host page). Starts/stops the zero-polling `olo-diskbackup-host watch` stream
 /// and refreshes connected Google account choices.
 pub fn show_host(hub: &Arc<RexHub>, key: Option<&str>) {
+    // The sample hosts have no transport. Opening a page must never
+    // probe their addresses or look up the desktop's cloud accounts.
+    if crate::server::demo_mode() {
+        return;
+    }
     let changed_host = {
         let mut m = mgr();
         let same = m.shown_host.as_deref() == key;
@@ -419,6 +424,9 @@ pub fn show_host(hub: &Arc<RexHub>, key: Option<&str>) {
 
 /// Refresh the list of desktop Google accounts allowed for Google Drive.
 pub fn refresh_drive_choices(hub: &Arc<RexHub>, key: &str) {
+    if crate::server::demo_mode() {
+        return;
+    }
     let key = key.to_owned();
     hub.rt.spawn(async move {
         let choices = tokio::task::spawn_blocking(drive_choices).await.unwrap_or_default();

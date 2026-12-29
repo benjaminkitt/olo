@@ -8,7 +8,6 @@ use std::{
 };
 
 use crate::util::ResultExt;
-use ashpd::url::Url;
 use calloop::{
     EventLoop, Interest, LoopHandle, Mode, PostAction,
     generic::Generic,
@@ -60,7 +59,7 @@ use super::{
     window::{ImeInput, WaylandWindowStatePtr},
 };
 
-use crate::platform::{PlatformWindow, blade::BladeContext};
+use crate::platform::{PlatformWindow, blade::BladeContext, local_uri_paths};
 use crate::{
     Bounds, Capslock, CursorStyle, DOUBLE_CLICK_INTERVAL, DevicePixels, DisplayId, FileDropEvent, ForegroundExecutor, KeyDownEvent, KeyUpEvent, Keystroke, LinuxCommon, LinuxKeyboardLayout, Modifiers,
     ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, PlatformDisplay, PlatformInput, PlatformKeyboardLayout, Point,
@@ -459,6 +458,7 @@ pub(crate) struct WaylandClientState {
     button_pressed: Option<MouseButton>,
     mouse_focused_window: Option<WaylandWindowStatePtr>,
     keyboard_focused_window: Option<WaylandWindowStatePtr>,
+    alt_keys: crate::platform::AltKeys,
     loop_handle: LoopHandle<'static, WaylandClientStatePtr>,
     cursor_style: Option<CursorStyle>,
     clipboard: Clipboard,
@@ -473,6 +473,7 @@ pub(crate) struct WaylandClientState {
     /// (`Window::export_handle`), by its surface.
     export_requests: FxHashMap<ObjectId, Vec<Box<dyn FnOnce(Option<String>)>>>,
     event_loop: Option<EventLoop<'static, WaylandClientStatePtr>>,
+    command_source: Option<calloop::RegistrationToken>,
     common: LinuxCommon,
     /// Olo: quit while holding the clipboard: running on, windowless,
     /// until something else is copied (or ours is taken off).
@@ -582,7 +583,7 @@ pub(crate) struct KeyRepeat {
     characters_per_second: u32,
     delay: Duration,
     current_id: u64,
-    current_keycode: Option<xkb::Keycode>,
+    current_keycode: Option<crate::platform::PhysicalKey>,
     /// What the key held down types, as its press made it (a composed
     /// character and all): what a repeat of it types again.
     current_keystroke: Option<Keystroke>,
@@ -972,6 +973,10 @@ impl WaylandClientStatePtr {
         self.0.upgrade().unwrap().borrow().serial_tracker.get(kind)
     }
 
+    pub fn latest_press(&self) -> u32 {
+        self.get_client().borrow().serial_tracker.latest_press()
+    }
+
     /// The text-input turned on afresh (`settle_ime`).
     pub fn enable_ime(&self) {
         self.settle_ime(true);
@@ -1141,6 +1146,7 @@ impl WaylandClientStatePtr {
             // delay, by itself.)
             state.repeat.current_id += 1;
             state.repeat.current_keycode = None;
+            state.alt_keys = Default::default();
         }
         // (Olo: an app with no windows left decides itself whether it
         // ends: olo-kit quits unless it stays resident, as an agent does.)
@@ -1371,6 +1377,7 @@ impl WaylandClient {
             button_pressed: None,
             mouse_focused_window: None,
             keyboard_focused_window: None,
+            alt_keys: Default::default(),
             loop_handle: handle.clone(),
             enter_token: None,
             cursor_style: None,
@@ -1382,6 +1389,7 @@ impl WaylandClient {
             next_token_request: 0,
             export_requests: FxHashMap::default(),
             event_loop: Some(event_loop),
+            command_source: None,
             lingering: false,
             session_end_asked: None,
             session_end_quit: false,
@@ -1466,7 +1474,7 @@ impl WaylandClient {
     /// (`crate::display`).
     pub(crate) fn take_commands<T: 'static>(&self, commands: calloop::channel::Channel<T>, mut run: impl FnMut(T) + 'static) {
         let handle = self.0.borrow().loop_handle.clone();
-        handle
+        self.0.borrow_mut().command_source = handle
             .insert_source(commands, move |event, _, _: &mut WaylandClientStatePtr| {
                 if let calloop::channel::Event::Msg(command) = event {
                     run(command);
@@ -1674,6 +1682,12 @@ impl LinuxClient for WaylandClient {
             let Some(state) = ptr.0.upgrade() else { return };
             compositor_lost_check(&state, false);
         });
+        // Windows can hold loop handles after dispatch ends. Disconnect
+        // the queue now so callers waiting for replies wake up at Log Out.
+        let commands = self.0.borrow_mut().command_source.take();
+        if let Some(token) = commands {
+            event_loop.handle().remove(token);
+        }
         // (The loop may end on the error itself, before a turn's check.
         // An error from a connection that has gone is that going, said
         // once below, not an error of its own: every upgrade wrote
@@ -2507,7 +2521,8 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
 
                 this.handle_keyboard_layout_change();
             }
-            wl_keyboard::Event::Enter { surface, .. } => {
+            wl_keyboard::Event::Enter { surface, keys, .. } => {
+                state.alt_keys = crate::platform::AltKeys::from_enter(&keys);
                 // (Olo: a key held before this window had the keyboard
                 // doesn't repeat into it.)
                 state.repeat.current_id += 1;
@@ -2524,6 +2539,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
             wl_keyboard::Event::Leave { surface, .. } => {
                 let keyboard_focused_window = get_window(&mut state, &surface.id());
                 state.keyboard_focused_window = None;
+                state.alt_keys = Default::default();
                 state.enter_token.take();
                 crate::platform::RIGHT_CONTROL.store(false, std::sync::atomic::Ordering::Relaxed);
                 // Prevent keyboard events from repeating after opening e.g. a file chooser and closing it quickly
@@ -2570,6 +2586,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                     return;
                 };
 
+                if key_state != wl_keyboard::KeyState::Repeated {
+                    state.alt_keys.update(key, key_state == wl_keyboard::KeyState::Pressed);
+                }
                 let Some(keymap_state) = state.keymap_state.as_ref() else { return };
                 let keycode = Keycode::from(key + MIN_KEYCODE);
                 let keysym = keymap_state.key_get_one_sym(keycode);
@@ -2586,7 +2605,10 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                         let mut keystroke = Keystroke::from_xkb(keymap_state, state.modifiers, keycode);
                         // (A shortcut's key is no accent: ⌘^ is Back on a
                         // French keyboard, and the next letter is its own.)
-                        let chord = keystroke.modifiers.control || keystroke.modifiers.alt || keystroke.modifiers.platform;
+                        let mods = keystroke.modifiers;
+                        let compose_alt = if mods.alt { focused_window.alt_composition() } else { Default::default() };
+                        let physical = state.alt_keys.key(key, mods, compose_alt);
+                        let chord = mods.control || mods.platform || mods.alt && !physical.alt_as_text;
                         if !chord && let Some(mut compose) = state.compose_state.take() {
                             compose.feed(keysym);
                             match compose.status() {
@@ -2629,7 +2651,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                         let input = PlatformInput::KeyDown(KeyDownEvent { keystroke: keystroke.clone(), is_held: false });
 
                         state.repeat.current_id += 1;
-                        state.repeat.current_keycode = Some(keycode);
+                        state.repeat.current_keycode = Some(physical);
                         state.repeat.current_keystroke = Some(keystroke.clone());
 
                         let rate = state.repeat.characters_per_second;
@@ -2658,7 +2680,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                                         let focused_window = state.keyboard_focused_window.as_ref().unwrap().clone();
 
                                         drop(state);
-                                        focused_window.handle_input_with_keycode(input.clone(), Some(key));
+                                        focused_window.handle_input_with_keycode(input.clone(), Some(physical));
 
                                         TimeoutAction::ToDuration(Duration::from_secs(1) / rate)
                                     }
@@ -2667,28 +2689,29 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                         }
 
                         drop(state);
-                        focused_window.handle_input_with_keycode(input, Some(key));
+                        focused_window.handle_input_with_keycode(input, Some(physical));
                     }
                     // The compositor's repeat of the key held down: typed
                     // again as its press typed it.
                     wl_keyboard::KeyState::Repeated if !keysym.is_modifier_key() => {
-                        if state.repeat.current_keycode != Some(keycode) {
-                            return;
-                        }
+                        let Some(physical) = state.repeat.current_keycode.filter(|k| k.code == key) else { return };
                         let keystroke = state.repeat.current_keystroke.clone().unwrap_or_else(|| Keystroke::from_xkb(keymap_state, state.modifiers, keycode));
                         drop(state);
-                        focused_window.handle_input_with_keycode(PlatformInput::KeyDown(KeyDownEvent { keystroke, is_held: true }), Some(key));
+                        focused_window.handle_input_with_keycode(PlatformInput::KeyDown(KeyDownEvent { keystroke, is_held: true }), Some(physical));
                     }
                     wl_keyboard::KeyState::Released if !keysym.is_modifier_key() => {
                         let input = PlatformInput::KeyUp(KeyUpEvent { keystroke: Keystroke::from_xkb(keymap_state, state.modifiers, keycode) });
 
-                        if state.repeat.current_keycode == Some(keycode) {
+                        let physical = if let Some(press) = state.repeat.current_keycode.filter(|k| k.code == key) {
                             state.repeat.current_keycode = None;
                             state.repeat.current_keystroke = None;
-                        }
+                            press
+                        } else {
+                            crate::platform::PhysicalKey { code: key, alt_as_text: false }
+                        };
 
                         drop(state);
-                        focused_window.handle_input_with_keycode(input, Some(key));
+                        focused_window.handle_input_with_keycode(input, Some(physical));
                     }
                     _ => {}
                 }
@@ -3138,7 +3161,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                         data_offer.set_actions(DndAction::empty(), DndAction::empty());
                     }
                     if let Some(out) = &state.drag_out {
-                        offer.paths = out.types.iter().find(|(t, _)| t == FILE_LIST_MIME_TYPE).map(|(_, d)| uri_paths(d)).unwrap_or_default();
+                        offer.paths = out.types.iter().find(|(t, _)| t == FILE_LIST_MIME_TYPE).map(|(_, data)| local_uri_paths(&String::from_utf8_lossy(data)).collect()).unwrap_or_default();
                     }
                     drop(state);
                     drag_window.handle_input(PlatformInput::FileDrop(FileDropEvent::Offered { offer, position }));
@@ -3183,8 +3206,8 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
 
                 let read_task = state.common.background_executor.spawn(async {
                     let buffer = unsafe { read_fd(fd)? };
-                    let text = String::from_utf8(buffer)?;
-                    anyhow::Ok(text)
+                    let paths: SmallVec<[_; 2]> = local_uri_paths(std::str::from_utf8(&buffer)?).collect();
+                    anyhow::Ok(paths)
                 });
 
                 let this = this.clone();
@@ -3192,15 +3215,13 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                     .common
                     .foreground_executor
                     .spawn(async move {
-                        let file_list = match read_task.await {
-                            Ok(list) => list,
+                        let paths = match read_task.await {
+                            Ok(paths) => paths,
                             Err(err) => {
                                 log::error!("error reading drag and drop pipe: {err:?}");
                                 return;
                             }
                         };
-
-                        let paths: SmallVec<[_; 2]> = file_list.lines().filter_map(|path| Url::parse(path).log_err()).filter_map(|url| url.to_file_path().log_err()).collect();
 
                         // (Gone meanwhile, or another drag now.)
                         let position = {
@@ -3486,7 +3507,7 @@ impl WaylandClientStatePtr {
         state.next_token_request += 1;
         state.token_requests.insert(id, done);
         let token = activation.get_activation_token(&state.globals.qh, id);
-        let serial = state.serial_tracker.get(SerialKind::MousePress);
+        let serial = state.serial_tracker.latest_press();
         token.set_serial(serial, &state.wl_seat);
         token.set_surface(surface);
         if let Some(app_id) = app_id {
@@ -3621,11 +3642,6 @@ fn compositor_lost_check(state: &Rc<RefCell<WaylandClientState>>, ended: bool) {
         state.borrow_mut().common.callbacks.compositor_lost = Some(f);
     }
     state.borrow().common.signal.stop();
-}
-
-/// Olo: the paths in a `text/uri-list`.
-fn uri_paths(data: &[u8]) -> Vec<std::path::PathBuf> {
-    String::from_utf8_lossy(data).lines().filter(|l| !l.starts_with('#')).filter_map(|l| crate::file_uri_path(l.trim())).collect()
 }
 
 #[cfg(test)]

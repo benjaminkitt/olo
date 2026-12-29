@@ -1,0 +1,124 @@
+"""Round-trip Quick Terminal shortcuts in the disposable Keyboard panel."""
+
+import os
+from pathlib import Path
+
+QUICK = "otalk-rex-quick-terminal"
+NAME = "Show or Hide Quick Terminal"
+FILTER = "Find a command or key…"
+
+
+def exercise(session, title, owner, keyboard, *, settings, focused, layers, keyboard_focus, identity, shell,
+             check, wait_for, record, read, original):
+    desk = Path("/work/desk")
+    desktop = session.desktop()
+    home = desk / "desks" / session.name / "home"
+    check(session.args.client_case == ["quick"] and os.getuid() != 0 and session.scratch == desk
+          and Path.cwd() == Path("/work") and session.private_socket().parent == desk / "run"
+          and desktop["OLO_TEST_DESKTOP"] == session.name and desktop["OLO_TEST_DESKTOP_ID"]
+          and Path(desktop["HOME"]).resolve(strict=True) == home
+          and session.profile.resolve(strict=True) == home / ".local/share/olo/otalk"
+          and Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk")
+          and Path(f"/proc/{keyboard['pid']}/exe").samefile("/target/debug/olo-preferences")
+          and keyboard_focus() and not layers(), "Expected the two private Quick Terminal windows.")
+    panel = keyboard["title"]
+    baseline = settings()
+    saved = baseline["keyboard"]
+    check(saved["layout"] == "us" and not saved["variant"] and saved["profile"]["shortcuts"][QUICK] == ["Ctrl+F11"],
+          "Start with the recorder's Ctrl+F11 in the private US profile.")
+
+    def current():
+        return settings()["keyboard"]["profile"]["shortcuts"]
+
+    def capture(name, identifier, codes, expected):
+        session.click(lambda n: (n.get("name") or "").startswith(name + "  "), panel, "Row")
+        check(keyboard_focus(), "Keyboard lost focus before recording.")
+        session.kit("key", 28)
+        session.find(lambda n: (n.get("name") or "").startswith(name + "  Type the keys…"), panel, role="Row")
+        check(keyboard_focus(), "The shortcut recorder lost focus.")
+        session.kit("key", *codes)
+        wait_for("the recording " + expected, lambda: current().get(identifier) == [expected], 6)
+        check(keyboard_focus() and not layers(), "A recorded shortcut ran while it was being saved.")
+
+    def layout(code, letter):
+        change = settings()
+        change["keyboard"].update(layout=code, variant="", options="", layout_from_computer=False)
+        session.ipc("set_settings", settings=change)
+        wait_for("xkb layout " + code, lambda: session.ipc("keyboard_layouts")["in_use"] == [code, ""], 6)
+        session.click(FILTER, panel, "TextInput")
+        session.find(FILTER, panel, role="TextInput", focused=True, value="Quick Terminal")
+        # Use the US S position in an ordinary text field so a silent
+        # fallback to the US layout can't make a shortcut check pass.
+        session.kit("key", 107)  # End
+        session.kit("key", 31)
+        session.find(FILTER, panel, role="TextInput", focused=True, value="Quick Terminal" + letter)
+        session.kit("key", 14)
+        session.find(FILTER, panel, role="TextInput", focused=True, value="Quick Terminal")
+        check(keyboard_focus() and not layers() and identity() == shell, "Switching layouts redirected Quick Terminal.")
+
+    def shortcut(label, conflict=""):
+        def matches():
+            session.pid = owner["pid"]
+            entries = session.menu(menus_window=owner["surface"])["entries"]
+            return [e.get("keys") or "" for e in entries if e["command"] == "client.quick_terminal.toggle" and e["enabled"]] == [label]
+        wait_for("the effective shortcut in the Rex menu", matches, 6)
+        session.find(label or "Shortcut unavailable", title, role="Label")
+        def row(n):
+            text = n.get("name") or ""
+            return (text.startswith(NAME + "  ") and (conflict in text if conflict else
+                    label in text and "uses these keys" not in text))
+        session.find(row, panel, role="Row")
+        check(read() == original and keyboard_focus(), "Updating the shortcut changed the size draft or focus.")
+
+    def toggle(layout_name, key, label):
+        shortcut(label)
+        session.kit("key", 29, 56, key)
+        wait_for("the original quick layer", focused, 8)
+        check(identity() == shell, "The shortcut opened another terminal.")
+        session.kit("key", 29, 56, key)
+        wait_for("the layer to hide", lambda: not layers(), 8)
+        session.front(panel)
+        check(keyboard_focus() and read() == original and identity() == shell, "The pinned tab or recorder changed.")
+        record("shortcut layout", layout=layout_name, label=label, key=key, same_shell=True)
+
+    try:
+        # Shift+7 and Slash use distinct keys on US and Cyrillic layouts.
+        session.fill(FILTER, panel, "Left half")
+        capture("Left half", "tile-left", (29, 56, 42, 8), "Ctrl+Alt+Shift+7")
+        session.fill(FILTER, panel, "Quick Terminal")
+        layout("ru", "ы")
+        capture(NAME, QUICK, (29, 56, 21), "Ctrl+Alt+Y")
+        session.find("⌃⌥Y was taken from “Top two thirds”.", panel)
+        check(current().get("tile-top-two-thirds") == [], "The previous owner kept the shortcut.")
+        toggle("ru", 21, "⌃⌥Y")
+
+        layout("ua", "і")
+        toggle("ua", 21, "⌃⌥Y")
+        capture(NAME, QUICK, (29, 56, 53), "Ctrl+Alt+Slash")
+        toggle("ua", 53, "⌃⌥/")
+        both = current()
+        check(both["tile-left"] == ["Ctrl+Alt+Shift+7"] and both[QUICK] == ["Ctrl+Alt+Slash"],
+              "Expected separate saved bindings before switching to German.")
+
+        # The German layout borrows Shift+7 for Slash. The explicit
+        # Shift wins. The assignments must survive the conflict.
+        layout("de", "s")
+        shortcut("", "“Left half” uses these keys on this layout.")
+        check(current() == both, "Resolving a layout conflict rewrote the saved shortcuts.")
+        record("shortcut conflict", layout="de", owner="tile-left", saved=True, menu_unbound=True)
+        layout("ru", "ы")
+        toggle("ru", 53, "⌃⌥/")
+        check(current() == both, "The recorded keys changed on returning to Russian.")
+    finally:
+        now = settings()
+        now["keyboard"] = saved
+        session.ipc("set_settings", settings=now)
+
+    shortcut("⌃ F11")
+    restored = settings()
+    def keyboard_state(k):
+        return dict(k, layout_from_computer=bool(k.get("layout_from_computer")))
+    check(keyboard_state(restored["keyboard"]) == keyboard_state(saved)
+          and restored["rex"] == baseline["rex"] and restored["otalk_enabled"] == baseline["otalk_enabled"]
+          and read() == original and identity() == shell, "Quick Terminal left a change outside the disposable shortcut.")
+    record("shortcut layouts restored", profile=True, pinned=True, grants=True)

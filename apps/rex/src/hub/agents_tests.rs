@@ -128,7 +128,7 @@ fn the_app_shows_and_asks_what_a_hosts_service_says() {
         // What it may ask of this computer: nothing, said at once from what the service said.
         let perform = |action: &str, block: &str, pid: Option<u32>| {
             let (inner, action, sid, block) = (hub.inner.clone(), action.to_owned(), sid.clone(), block.to_owned());
-            async move { inner.handle_client_perform("local", action, Some(json!({ "args": ["whoami"], "title": "t", "body": "b" })), Some(sid), Some(block), pid).await }
+            async move { inner.handle_client_perform("local", action, Some(json!({ "args": ["whoami"], "title": "t", "body": "b" })), Some(sid), Some(block), pid, None).await }
         };
         let refused = perform("olo.op", &shown.block_id, None).await.expect("an answer");
         assert_eq!((&refused["ok"], &refused["data"]["code"]), (&json!(false), &json!(69)), "{refused}");
@@ -154,7 +154,7 @@ fn the_app_shows_and_asks_what_a_hosts_service_says() {
         // `rex do olo.agent.list`: the service's answer.
         let listed = hub
             .inner
-            .handle_client_perform("local", "olo.agent.list".into(), Some(json!({ "args": ["--json"], "cwd": dir })), Some(sid.clone()), Some(lead_block.clone()), None)
+            .handle_client_perform("local", "olo.agent.list".into(), Some(json!({ "args": ["--json"], "cwd": dir })), Some(sid.clone()), Some(lead_block.clone()), None, None)
             .await
             .expect("an answer");
         assert_eq!(listed["ok"], true, "{listed}");
@@ -164,13 +164,13 @@ fn the_app_shows_and_asks_what_a_hosts_service_says() {
         // …and in its structured form.
         let status = hub
             .inner
-            .handle_client_perform("local", "olo.agent.status".into(), Some(json!({ "target": "late", "json": true })), Some(sid.clone()), Some(lead_block.clone()), None)
+            .handle_client_perform("local", "olo.agent.status".into(), Some(json!({ "target": "late", "json": true })), Some(sid.clone()), Some(lead_block.clone()), None, None)
             .await
             .expect("an answer");
         assert_eq!(status["data"]["desktop"], "screens=qa-1", "{status}");
         // A mistake's status is the service's.
         let wrong =
-            hub.inner.handle_client_perform("local", "olo.agent.status".into(), Some(json!({ "args": ["nobody"] })), Some(sid.clone()), Some(lead_block.clone()), None).await.expect("an answer");
+            hub.inner.handle_client_perform("local", "olo.agent.status".into(), Some(json!({ "args": ["nobody"] })), Some(sid.clone()), Some(lead_block.clone()), None, None).await.expect("an answer");
         assert_eq!((&wrong["ok"], &wrong["data"]["code"]), (&json!(false), &json!(1)), "{wrong}");
 
         // The window's Stop: the service closes the tab, and says so.

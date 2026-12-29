@@ -93,11 +93,24 @@ const PAD_Y: f32 = 2.0;
 /// Token Manager's footer, 2026-11-27).
 const LIFT_Y: f32 = 1.0;
 
+/// An action for one row of a card. Keep the key with the item if the rows move.
+#[derive(Clone)]
+pub struct CardAction {
+    key: SharedString,
+    run: Rc<dyn Fn()>,
+}
+
+impl CardAction {
+    pub fn new(key: impl Into<SharedString>, run: impl Fn() + 'static) -> Self {
+        Self { key: key.into(), run: Rc::new(run) }
+    }
+}
+
 /// What a tip shows: words, or a card.
 #[derive(Clone)]
 enum Body {
     Text(SharedString),
-    Card(Rc<Card>),
+    Card(Rc<Card>, Option<Rc<[CardAction]>>),
 }
 
 impl Body {
@@ -114,14 +127,14 @@ impl Body {
     fn size(&self) -> (f32, f32) {
         match self {
             Body::Text(t) => tip_size(t),
-            Body::Card(c) => c.size(),
+            Body::Card(c, _) => c.size(),
         }
     }
 
     fn same(&self, other: &Body) -> bool {
         match (self, other) {
             (Body::Text(a), Body::Text(b)) => a == b,
-            (Body::Card(a), Body::Card(b)) => Rc::ptr_eq(a, b),
+            (Body::Card(a, None), Body::Card(b, None)) => Rc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -138,10 +151,30 @@ impl View for TipView {
         let text = match &self.body {
             Body::Text(t) => t.clone(),
             // (The pointer on it keeps it: `card_hovered`.)
-            Body::Card(card) => {
+            Body::Card(card, actions) => {
                 use olo_interface::InteractiveElement as _;
-                let card = card.clone();
-                return div().id("tip-card").size_full().on_hover(|on: &bool, cx| card_hovered(cx, *on)).child(olo_interface::canvas(move |g, b| card.paint(g, b)).size_full()).into_element();
+                let paint = card.clone();
+                let surface = div().id("tip-card").size_full().on_hover(|on: &bool, cx| card_hovered(cx, *on)).child(olo_interface::canvas(move |g, b| paint.paint(g, b)).size_full());
+                let Some(actions) = actions else { return surface.into_element() };
+                let mut buttons = Vec::new();
+                card.layout(|row, top, height| {
+                    let Some(action) = actions.get(buttons.len()) else { return };
+                    let run = action.run.clone();
+                    let button = crate::widgets::control(action.key.clone(), crate::card::CARD_INNER + 2.0 * m::TIGHT, height, |g, b, state| {
+                        if state.hovered || state.pressed {
+                            let p = theme::palette();
+                            style::frame_rect(g, b, if state.pressed { style::c(p.keyboard_navigation) } else { style::secondary_text(&p) });
+                        }
+                    })
+                    .agent_value("Button", row.name.clone(), row.value.clone())
+                    .pointing()
+                    .on_click(move |_, cx| {
+                        cx.request_close();
+                        run();
+                    });
+                    buttons.push(div().absolute().left(px(crate::card::CARD_PAD - m::TIGHT)).top(px(top)).child(button));
+                });
+                return surface.relative().children(buttons).into_element();
             }
         };
         let p = theme::palette();
@@ -282,6 +315,32 @@ pub fn on_row(element: Element, key: impl Into<SharedString>, text: impl Into<Sh
     on_side(element, key.into(), crate::words::of(text), TipPlace::Below, Reach::default(), true)
 }
 
+/// Like [`on_row`], with a card beside the row and one action per card row.
+/// The builder runs on hover and while the card is waiting or visible.
+/// Return `None` when the item has gone away.
+pub fn on_row_card(cx: &mut WindowCx, element: Element, key: impl Into<SharedString>, build: impl Fn() -> Option<(Card, Vec<CardAction>)> + 'static) -> Element {
+    use olo_interface::InteractiveElement as _;
+    let key = key.into();
+    let parent = cx.window_id();
+    let current = tips(cx);
+    let make = move || match build() {
+        Some((card, actions)) => Body::Card(Rc::new(card), Some(actions.into())),
+        None => Body::text(SharedString::default()),
+    };
+    if current.shown.as_ref().is_some_and(|s| s.window == parent && s.key == key) || current.waiting.as_ref().is_some_and(|w| w.window == parent && w.key == key) {
+        rebody(cx, key.clone(), make());
+    }
+    let hovered_key = key.clone();
+    element
+        .hover_key(key.clone())
+        .on_hover(move |hovered, cx| {
+            let at = cx.listener_bounds();
+            let body = if *hovered { make() } else { Body::text(SharedString::default()) };
+            hover_body(cx, hovered_key.clone(), body, at, Place { at, side: TipPlace::Right, rests: true }, *hovered);
+        })
+        .on_any_mouse_down(move |_, cx| pressed(cx, key.clone()))
+}
+
 /// [`on`], the tip above the element: for what is at a window's foot
 /// (a status bar's marks), where a tip under it would lie on the
 /// window's frame. Below it where there is no room above.
@@ -339,7 +398,7 @@ pub fn hover(cx: &mut WindowCx, key: impl Into<SharedString>, text: impl Into<Sh
 /// it: it stays while the pointer is on it, and goes once the pointer
 /// has left it (and isn't back on the widget).
 pub fn hover_card(cx: &mut WindowCx, key: impl Into<SharedString>, card: Rc<Card>, anchor: Bounds<Pixels>, hovered: bool) {
-    hover_body(cx, key.into(), Body::Card(card), anchor, Place { at: anchor, side: TipPlace::Below, rests: false }, hovered);
+    hover_body(cx, key.into(), Body::Card(card, None), anchor, Place { at: anchor, side: TipPlace::Below, rests: false }, hovered);
 }
 
 /// [`hover_card`], the card opening beside `beside` (in the window) at
@@ -349,7 +408,7 @@ pub fn hover_card(cx: &mut WindowCx, key: impl Into<SharedString>, card: Rc<Card
 /// ([`SWITCH`]) while the card lingers, so it isn't swapped for theirs.
 #[allow(clippy::too_many_arguments)]
 pub fn hover_card_beside(cx: &mut WindowCx, key: impl Into<SharedString>, card: Rc<Card>, anchor: Bounds<Pixels>, beside: Bounds<Pixels>, side: TipPlace, hovered: bool) {
-    hover_body(cx, key.into(), Body::Card(card), anchor, Place { at: beside, side, rests: false }, hovered);
+    hover_body(cx, key.into(), Body::Card(card, None), anchor, Place { at: beside, side, rests: false }, hovered);
 }
 
 /// The key of the window's tip showing, if one is (a card the pointer
@@ -426,7 +485,7 @@ fn hover_body(cx: &mut WindowCx, key: SharedString, text: Body, anchor: Bounds<P
     if matches!(text, Body::Text(_)) {
         let still_on = |k: &SharedString| tips_now.over.iter().any(|o| o.window == parent && o.key == *k);
         let around_shown = tips_now.shown.as_ref().is_some_and(|s| s.card && s.window == parent && tips_now.lingering.is_none() && within(s.anchor, anchor) && still_on(&s.key));
-        let around_waiting = tips_now.waiting.as_ref().is_some_and(|w| matches!(w.body, Body::Card(_)) && w.window == parent && within(w.anchor, anchor) && still_on(&w.key));
+        let around_waiting = tips_now.waiting.as_ref().is_some_and(|w| matches!(w.body, Body::Card(..)) && w.window == parent && within(w.anchor, anchor) && still_on(&w.key));
         if around_shown || around_waiting {
             return;
         }
@@ -608,7 +667,7 @@ pub fn retext(cx: &mut WindowCx, key: impl Into<SharedString>, text: impl Into<S
 /// [`retext`] for a card's tip: it shows `card` from now (resized for
 /// it, if it grew or shrank).
 pub fn recard(cx: &mut WindowCx, key: impl Into<SharedString>, card: Rc<Card>) {
-    rebody(cx, key.into(), Body::Card(card));
+    rebody(cx, key.into(), Body::Card(card, None));
 }
 
 fn rebody(cx: &mut WindowCx, key: SharedString, text: Body) {
@@ -695,7 +754,7 @@ fn show(cx: &mut WindowCx, key: SharedString, text: Body, anchor: Bounds<Pixels>
     // (Named for agents: a card by its title. A card takes the pointer:
     // it may be moved onto and rested on.)
     let (title, card) = match &text {
-        Body::Card(card) => (card.title.to_string(), true),
+        Body::Card(card, _) => (card.title.to_string(), true),
         Body::Text(_) => (String::new(), false),
     };
     let spec = WindowSpec { kind: WindowKind::Tip { parent, anchor: place.at, place: place.side, takes_pointer: card }, focus: false, ..WindowSpec::new(&title, w, h) };
@@ -827,6 +886,38 @@ fn tip_size(text: &str) -> (f32, f32) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "lint")]
+    #[test]
+    fn clicking_a_card_row_targets_that_row_after_a_progress_bar() {
+        use super::*;
+        use crate::{
+            card::{Part, Row},
+            lint::drawn,
+        };
+        let _lint = crate::lint::Lint::new();
+        let (send, receive) = std::sync::mpsc::channel();
+        let host = olo_interface::open_window(WindowSpec::new("Reports", crate::card::CARD_WIDTH, 160.), move |_| {
+            let rows = vec![Row::new("Build", "Working").level(0.5, None).note("Checking files"), Row::new("Sync", "Idle")];
+            let card = Card::new("Reports").part(Part::Rows { heading: None, rows });
+            let actions = ["build", "sync"].map(|name| {
+                let send = send.clone();
+                CardAction::new(name, move || send.send(name).unwrap())
+            });
+            TipView { body: Body::Card(Rc::new(card), Some(Vec::from(actions).into())) }
+        });
+        let peer = drawn(&host, |cx| {
+            let buttons: Vec<_> = cx.agent_nodes().into_iter().filter(|node| node.role == "Button" && node.clickable).collect();
+            assert_eq!(buttons.len(), 2);
+            assert_eq!(buttons[1].name.as_deref().map(|name| &name[..]), Some("Sync"));
+            assert!(buttons[0].bounds.bottom() <= buttons[1].bounds.top());
+            buttons[1].bounds.center()
+        });
+        for down in [true, false] {
+            drawn(&host, move |cx| cx.headless_button(peer, olo_interface::MouseButton::Left, down)).recv_timeout(Duration::from_secs(10)).unwrap();
+        }
+        assert_eq!(receive.recv_timeout(Duration::from_secs(10)).unwrap(), "sync");
+    }
+
     #[cfg(feature = "lint")]
     #[test]
     fn leaving_or_pressing_cancels_a_tip_and_only_its_replacement_can_show() {

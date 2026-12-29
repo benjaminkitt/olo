@@ -116,10 +116,13 @@ impl super::Context {
                 }
             }
             _ => unsafe {
-                let size = if manager.refuse {
-                    u64::MAX
-                } else {
-                    requirements.size
+                let size = match &mut manager.refuse_after {
+                    None => requirements.size,
+                    Some(0) => u64::MAX,
+                    Some(left) => {
+                        *left -= 1;
+                        requirements.size
+                    }
                 };
                 manager
                     .allocator

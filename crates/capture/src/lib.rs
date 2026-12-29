@@ -94,9 +94,7 @@ impl State {
     fn window(&self, id: u64, app_id: &str, title: &str) -> Option<&Toplevel> {
         if id != 0 {
             let wanted = format!("olo-{id}");
-            if let Some(window) = self.toplevels.iter().find(|t| t.identifier == wanted) {
-                return Some(window);
-            }
+            return self.toplevels.iter().find(|t| t.identifier == wanted);
         }
         if app_id.is_empty() && title.is_empty() {
             return None;
@@ -266,8 +264,9 @@ pub enum Source {
     /// The output with this name (the first one if None).
     Output(Option<String>),
     /// A window by its Olo id (`olo-ID` in the foreign-toplevel list).
-    /// If the id is missing, the app id and title together must identify
-    /// exactly one window. Leave both empty to require the exact id.
+    /// A nonzero id must match exactly, even if the window has closed.
+    /// After a reload, [`Capture::again`] uses zero to look up a window
+    /// by its app id and title. Together they must identify one window.
     Window { id: u64, app_id: String, title: String },
     /// Another display's app_server's first screen, by its Wayland
     /// display (an agent screen's `wayland-9`): shared into a call from
@@ -1265,6 +1264,7 @@ mod tests {
         assert!(back.window(id, &app_id, &title).is_none(), "two windows match after reload");
         assert!(back.window(2, &app_id, &title).is_none());
         back.toplevels.pop();
+        assert!(back.window(4, &app_id, &title).is_none(), "the window chosen in the picker closed before Share");
         assert_eq!(back.window(id, &app_id, &title).unwrap().identifier, "olo-3");
     }
 

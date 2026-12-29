@@ -57,6 +57,24 @@ fn opened(path: &Path) -> WindowHandle<Doc> {
     showing(path)
 }
 
+#[test]
+fn a_slow_watch_does_not_prevent_quitting_viewer() {
+    if !own_program("a_slow_watch_does_not_prevent_quitting_viewer") {
+        return;
+    }
+    let ended = viewer();
+    let dir = crate::test_dir::new("viewer-watch-");
+    let picture = dir.path().join("Photo.png");
+    picture_fixture(&picture);
+    let (asked, answer) = key_tests::stall(dir.path());
+    to_hub(ToHub::Open(picture));
+    asked();
+    to_hub(ToHub::Quit);
+    let quit = ended.recv_timeout(std::time::Duration::from_secs(5));
+    drop(answer);
+    assert_eq!(quit, Ok(()), "Viewer waited for the disk before handling Quit");
+}
+
 /// The window that shows `path`, once it shows it.
 fn showing(path: &Path) -> WindowHandle<Doc> {
     let wanted = path.to_owned();
@@ -315,6 +333,41 @@ fn a_picture_another_program_replaced_is_not_saved_over() {
     assert_eq!(shown_document(&windows[0]), ("Harbour.png".into(), true), "the failed window lost its edit");
     assert_eq!(shown_document(&windows[1]), ("Lighthouse.png".into(), false));
     for window in &windows {
+        window.close();
+    }
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end with its last window");
+}
+
+#[test]
+fn save_all_does_not_offer_a_copy_in_an_unavailable_folder() {
+    if !own_program("save_all_does_not_offer_a_copy_in_an_unavailable_folder") {
+        return;
+    }
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let ended = viewer();
+    let dir = crate::test_dir::new("viewer-copy-folder-");
+    let folder = dir.path().join("Badges");
+    std::fs::create_dir(&folder).unwrap();
+    let ico = folder.join("Badge.ico");
+    let png = dir.path().join("Harbour.png");
+    ico_fixture(&ico);
+    picture_fixture(&png);
+    let windows = [edited(&ico), edited(&png)];
+    let away = dir.path().join("Moved");
+    std::fs::rename(&folder, &away).unwrap();
+    std::fs::write(&folder, "not a folder").unwrap();
+    to_hub(ToHub::Quit);
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    assert!(!shows(&question, "Badge copy.png"), "{:?}", shown(&question));
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::rename(&away, &folder).unwrap();
+    press(&question, "Save All");
+    until_shown(&question, "OK");
+    assert_eq!(names_in(&folder), ["Badge.ico"]);
+    assert_eq!(image::image_dimensions(&png).unwrap(), (10, 30));
+    assert_eq!(shown_document(&windows[0]), ("Badge.ico".into(), true));
+    press(&question, "OK");
+    for window in windows {
         window.close();
     }
     ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end with its last window");
@@ -1116,6 +1169,82 @@ fn a_reveal_tracker_never_answers_lets_viewer_end_in_time() {
     // (Tracker never answers: the worker stays held until the program
     // ends with the test.)
     std::mem::forget(reveal);
+}
+
+#[test]
+fn next_file_closes_the_previous_pdfs_save_as_and_export_panels() {
+    if !own_program("next_file_closes_the_previous_pdfs_save_as_and_export_panels") {
+        return;
+    }
+    let ended = viewer();
+    let dir = crate::test_dir::new("viewer-step-panels-");
+    let path = dir.path().join("Form.pdf");
+    std::fs::write(&path, pdfdoc::tests::sample_form()).unwrap();
+    picture_fixture(&dir.path().join("Photo.png"));
+    to_hub(ToHub::Open(path));
+    let window = hub(|h| h.docs[0].window.clone());
+    olo_kit::lint::until_drawn(&window, "the PDF and its neighbour", |d, cx| d.siblings.len() == 2 && matches!(&d.content, Content::Pdf(v) if v.read(cx).loaded()));
+    window.update(|d, cx| {
+        d.run("save-as", cx);
+        d.run("export", cx);
+    });
+    after(&window);
+    let panels = || {
+        olo_kit::ask_windows_with(HANG_GUARD, |cx, reply| {
+            let title = cx.window_title().to_string();
+            if matches!(title.as_str(), "Save As" | "Export Flattened PDF") {
+                let _ = reply.send(title);
+            }
+        })
+    };
+    assert_eq!(panels().len(), 2);
+    window.update(|d, cx| d.run("next-file", cx));
+    loaded(&window, "Photo.png");
+    assert_eq!(shown_document(&window), ("Photo.png".into(), false));
+    assert!(panels().is_empty(), "a panel for Form.pdf remained open");
+    window.close();
+    ended.recv_timeout(HANG_GUARD).expect("Viewer still has an open panel");
+}
+
+#[test]
+fn a_late_picture_copy_leaves_a_text_fields_newer_copy_alone() {
+    if !own_program("a_late_picture_copy_leaves_a_text_fields_newer_copy_alone") {
+        return;
+    }
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("Harbour.png");
+    picture_fixture(&path);
+    picture_fixture(&scratch.path().join("Pier.png"));
+    let window = opened(&path);
+    // Hold the previous reply so Copy Picture waits in the queue.
+    let (release, wait) = mpsc::channel();
+    let first = Editor::new(path, (30, 10), |_| {});
+    hub(|h| h.shared.copies.clone()).copy(&first, move |_, _| wait.recv_timeout(HANG_GUARD).expect("the first copy was never released"));
+    window.update(|d, cx| {
+        d.run("copy", cx);
+        // A field's context menu copies directly, bypassing the window's Edit menu.
+        let find = text_field(cx, |f| f.hint("Find"));
+        find.update(cx, |f, cx| {
+            f.set_text("Harbour", cx);
+            f.select_all_text(cx);
+            f.copy_to_clipboard();
+        });
+        // Close waits for the copy. Stepping on cancels that request
+        // for Harbour, so the reply can't close Pier.
+        d.run("close", cx);
+        d.run("next-file", cx);
+    });
+    loaded(&window, "Pier.png");
+    olo_kit::lint::until_drawn(&window, "Copy Picture waiting", |d, _| d.copying.is_some());
+    release.send(()).unwrap();
+    olo_kit::lint::until_drawn(&window, "Copy Picture finished", |d, _| d.copying.is_none());
+    assert_eq!(shown_document(&window), ("Pier.png".into(), false));
+    let (tx, rx) = mpsc::channel();
+    olo_kit::clipboard::paste_item(move |item| tx.send(item.and_then(|i| i.text())).unwrap());
+    assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap().as_deref(), Some("Harbour"));
+    window.close();
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn't end with its last window");
 }
 
 /// The picture shown is what its edits are made on. Replaced by another

@@ -12,16 +12,22 @@
 //! connection is kept while the window is open, so each thing asked is
 //! answered at once, and dropped when it closes.
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use olo_rex_client::{
-    AgentKey, SshTarget,
+    AgentKey, RexEndpoint, SshTarget,
+    manage::upgrade::{self, Channel},
     manage::{self, Action, LogRange, Person, Server, Service},
     provision::{Failed, RootBy},
 };
 use olo_sync::Mutex;
 
 use crate::hub::RexHub;
+
+pub(crate) mod local;
 
 // (Where the page stands and the host it is of: the records the page is
 // drawn from, which Preferences draws too.)
@@ -38,6 +44,7 @@ struct Live {
     /// finishes, go straight into the Update confirmation unless the
     /// server was already confirmed up to date.
     pending_update: bool,
+    cancel_update: Arc<AtomicBool>,
 }
 
 /// Whose record of a host this is. There are two places a host is
@@ -143,6 +150,9 @@ where
     let begun = {
         let mut live = live();
         let Some(live) = live.as_mut() else { return };
+        if matches!(live.managed.stage, Stage::Working { .. }) {
+            return;
+        }
         if let Some(task) = live.task.take() {
             task.abort();
         }
@@ -210,7 +220,7 @@ pub fn open(hub: &Arc<RexHub>, name: String, target: SshTarget) {
         log_reading: false,
         confirm_id: 0,
     };
-    *live() = Some(Live { managed, turn: next_turn(), task: None, pending_update: false });
+    *live() = Some(Live { managed, turn: next_turn(), task: None, pending_update: false, cancel_update: Arc::default() });
     look(hub);
 }
 
@@ -233,6 +243,25 @@ pub fn open_for_update(hub: &Arc<RexHub>, name: String, target: SshTarget) {
     }
 }
 
+/// Query the existing control connection. Looking at the installed
+/// program must never start a stopped server or switch accounts.
+async fn check_running(hub: &RexHub, target: &SshTarget, server: &mut Server) {
+    let connection = || {
+        let state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.hosts.values().find_map(|host| match &host.endpoint {
+            Some(RexEndpoint::Ssh { target: at, .. }) if at == target => host.control.clone(),
+            _ => None,
+        })
+    };
+    let Some(control) = connection() else { return };
+    let Ok(Ok(reply)) = tokio::time::timeout(std::time::Duration::from_secs(8), control.server_version()).await else { return };
+    if !connection().is_some_and(|now| now.same_connection(&control)) {
+        return;
+    }
+    let v = reply.payload;
+    server.upgrade.running = Some(upgrade::Runtime { version: v.version, commit: v.commit, maximum: v.api_revision, selected: control.api_revision() });
+}
+
 /// Asks the host, as root, how its server stands (and its package
 /// manager, whether Rex's repository has a newer version). The first
 /// look asks first how root is reached: with sudo, where the account
@@ -250,13 +279,14 @@ fn look(hub: &Arc<RexHub>) {
         };
         let mut runner = hub.over_ssh(managed.target.clone(), managed.root_key.clone(), by);
         match manage::look(&mut runner, true).await {
-            Ok(server) => {
+            Ok(mut server) => {
+                check_running(&hub, &managed.target, &mut server).await;
                 hub.set_server_newer(&managed.target, server.newer.clone());
                 {
                     let mut guard = live_of(of_turn(turn));
                     if let Some(live) = guard.as_mut().filter(|l| l.turn == turn) {
                         let wants_update = std::mem::take(&mut live.pending_update);
-                        let should_confirm = wants_update && (server.newer.is_some() || !server.checked);
+                        let should_confirm = wants_update && server.update_plan(None).is_ok();
                         shown(&mut live.managed, server);
                         if should_confirm {
                             live.managed.confirm_id = next_confirm();
@@ -284,10 +314,15 @@ fn shown(managed: &mut Managed, mut server: Server) {
     // (What Rex's repository said as the window opened still holds
     // where this look didn't ask it: the same version is installed.)
     if !server.checked
-        && let Some(was) = managed.server.as_ref().filter(|was| was.checked && was.installed == server.installed)
+        && !server.upgrade.queried
+        && server.upgrade.blocked.is_none()
+        && let Some(was) = managed.server.as_ref().filter(|was| {
+            was.checked && was.installed == server.installed && was.upgrade.path == server.upgrade.path && was.upgrade.commit == server.upgrade.commit && was.upgrade.channel == server.upgrade.channel
+        })
     {
         server.checked = true;
         server.newer = was.newer.clone();
+        server.upgrade.candidates = was.upgrade.candidates.clone();
     }
     managed.log_of = if server.state(Service::Shared).used() && !server.state(Service::Login).used() { Service::Shared } else { Service::Login };
     managed.log = None;
@@ -389,6 +424,12 @@ pub fn everyone(on: bool) {
 /// Back to the page shown: from what was asked, or from what didn't go
 /// (where the server is known; else there is nothing to go back to).
 pub fn back() {
+    if let Some(live) = live().as_ref()
+        && matches!(&live.managed.stage, Stage::Working { action, .. } if action.is_update())
+    {
+        live.cancel_update.store(true, Ordering::Release);
+        return;
+    }
     if let Some(live) = live().as_mut()
         && live.managed.server.is_some()
         && matches!(live.managed.stage, Stage::Confirm { .. } | Stage::Failed { .. })
@@ -438,6 +479,7 @@ fn still(server: Option<&Server>, action: &Action) -> String {
         // that couldn't be doesn't keep the others from it, and
         // "nothing else was changed" would be untrue of them.)
         (_, Action::Tune(kinds)) if kinds.len() > 1 => olo_kit::words::tr("What could be applied was: the list shows how each stands now.").to_string(),
+        (_, Action::Update | Action::ChangeChannel(_)) => olo_kit::words::tr("Check the installed and running versions before trying again.").to_string(),
         _ => nothing_else,
     }
 }
@@ -448,22 +490,33 @@ pub fn go(hub: &Arc<RexHub>) {
     if demo_mode() {
         return back();
     }
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Some(live) = live().as_mut() {
+        live.cancel_update = cancel.clone();
+    }
     work(hub, Stage::Working { action: action.clone(), said: String::new() }, |hub, managed, turn| async move {
         let mut runner = hub.over_ssh(managed.target.clone(), managed.root_key.clone(), managed.root_by.unwrap_or_default());
         let mut last_told = std::time::Instant::now();
-        let done = manage::act(&mut runner, &server, &action, &mut |line| {
+        let mut progress = |line: &str| {
             {
                 let mut live = live_of(of_turn(turn));
                 let Some(live) = live.as_mut().filter(|l| l.turn == turn) else { return };
                 // (What a script here says it is at, less its mark.)
                 live.managed.stage = Stage::Working { action: action.clone(), said: olo_rex_client::tune::shown_line(line).to_owned() };
             }
-            if last_told.elapsed() >= std::time::Duration::from_millis(100) {
+            if action.is_update() || last_told.elapsed() >= std::time::Duration::from_millis(100) {
                 last_told = std::time::Instant::now();
                 told(of_turn(turn));
             }
-        })
-        .await;
+        };
+        let done = if action.is_update() {
+            match action.update_plan(&server) {
+                Ok(plan) => upgrade::apply(&mut runner, &plan, true, &cancel, &mut progress).await,
+                Err(why) => Err(Failed::from(why)),
+            }
+        } else {
+            manage::act(&mut runner, &server, &action, &mut progress).await
+        };
         // (The window closed while it ran: it was let finish, and
         // root's connection, kept for it, goes now.)
         if !ours(turn) {
@@ -471,11 +524,23 @@ pub fn go(hub: &Arc<RexHub>) {
             return;
         }
         match done {
-            Ok(server) => set(turn, |m| shown(m, server)),
+            Ok(mut server) => {
+                check_running(&hub, &managed.target, &mut server).await;
+                if action.is_update() {
+                    hub.set_server_newer(&managed.target, server.newer.clone());
+                }
+                set(turn, |m| shown(m, server));
+            }
+            Err(failed) if action.is_update() && failed.why == upgrade::CANCELLED => {
+                set(turn, |m| m.stage = Stage::Shown);
+            }
             Err(failed) => {
                 // (How it stands now, whatever became of the action: a
                 // service that didn't start is shown stopped.)
-                let now = manage::look(&mut runner, false).await.ok();
+                let mut now = manage::look(&mut runner, false).await.ok();
+                if let Some(server) = now.as_mut() {
+                    check_running(&hub, &managed.target, server).await;
+                }
                 set(turn, |m| {
                     // (What a script of Olo's said of why it stopped is the
                     // alert's own words, before how things stand; what the
@@ -579,6 +644,7 @@ pub fn close(hub: &Arc<RexHub>) {
     let gone = live().take();
     if let Some(mut gone) = gone {
         if matches!(gone.managed.stage, Stage::Working { .. }) {
+            gone.cancel_update.store(true, Ordering::Release);
             return;
         }
         if let Some(task) = gone.task.take() {
@@ -844,7 +910,55 @@ pub fn demo(named: &str) -> Option<Managed> {
         "log-empty" => Managed { page: Page::Log, log: Some(Vec::new()), log_read: Some(std::time::Instant::now()), log_range: LogRange::Today, ..base },
         "confirm" => Managed { stage: Stage::Confirm { action: Action::Allow(people[2].clone()), choose: true }, page: Page::People, ..base },
         "confirm-stop" => Managed { stage: Stage::Confirm { action: Action::Stop(Service::Shared), choose: false }, server: Some(shared), log_of: Service::Shared, ..base },
-        "confirm-update" => Managed { stage: Stage::Confirm { action: Action::Update, choose: false }, ..base },
+        "upgrade" | "confirm-update" | "confirm-channel" | "pending-update" | "failed-update" | "checking-update" => {
+            let mut managed = base;
+            let server = managed.server.as_mut()?;
+            let pending = named == "pending-update";
+            let release = |channel, version: &str, commit: &str| upgrade::Candidate {
+                channel,
+                version: version.into(),
+                commit: commit.into(),
+                url: format!("https://blob.superlogical.com/download/rex/{}/{commit}/rex-linux-amd64.tar.gz", channel.name()),
+                sha256: String::new(),
+                size: 0,
+            };
+            let stable = release(Channel::Stable, "1.0.1", "fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0");
+            let preview = release(Channel::Preview, "1.1.0-preview.4", "7d21151e83b8e4add3ca8c690a676058c9d47a90");
+            let old = release(Channel::Snapshot, "1.1.0-snapshot.3927", "0be549e9f9f2537082dd3f0bd0832907e12d4f89");
+            let latest = release(Channel::Snapshot, "1.1.0-snapshot.3930", "bd39af3f1a26671e1a3581c77360bbeca6900d0e");
+            let installed = if pending { &latest } else { &old };
+            server.facts.architecture = "x86_64".into();
+            server.facts.version = Some(format!("rex {}", installed.version));
+            server.facts.commit = installed.commit.clone();
+            server.installed = Some(installed.version.replace("-snapshot.", "~alpha."));
+            server.newer = (!pending).then(|| latest.version.clone());
+            server.upgrade = upgrade::Upgrade {
+                method: Some(upgrade::Installation::Apt),
+                scope: Some(olo_rex_client::tune::RexScope::User),
+                channel: Some(Channel::Snapshot),
+                path: "/usr/bin/rex".into(),
+                version: installed.version.clone(),
+                commit: installed.commit.clone(),
+                account: "alice".into(),
+                candidates: vec![stable, preview, latest],
+                running: Some(upgrade::Runtime { version: old.version, commit: old.commit, maximum: 75, selected: 75 }),
+                ..Default::default()
+            };
+            managed.stage = match named {
+                "confirm-update" => Stage::Confirm { action: Action::Update, choose: false },
+                "confirm-channel" => Stage::Confirm { action: Action::ChangeChannel(Channel::Stable), choose: false },
+                "checking-update" => Stage::Working { action: Action::Update, said: upgrade::CHECKING.into() },
+                "failed-update" => Stage::Failed {
+                    what: "Couldn’t update Rex on build".into(),
+                    why: still(Some(server), &Action::Update),
+                    said: "The connection ended during installation. The update may still be running.".into(),
+                    icon: "stop".into(),
+                    log: None,
+                },
+                _ => Stage::Shown,
+            };
+            managed
+        }
         "working" => Managed { stage: Stage::Working { action: Action::Update, said: "Unpacking rex (0.1.0~alpha.2510) over (0.1.0~alpha.2506) ...".into() }, ..base },
         "failed" => Managed {
             stage: Stage::Failed {
@@ -905,7 +1019,7 @@ fn limits(applied: usize) -> olo_rex_client::tune::Tuning {
 /// Shows the demo's stage `named` in the window (Rex's demo only).
 pub fn show_demo(named: &str) -> bool {
     let Some(managed) = demo(named) else { return false };
-    *live() = Some(Live { managed, turn: next_turn(), task: None, pending_update: false });
+    *live() = Some(Live { managed, turn: next_turn(), task: None, pending_update: false, cancel_update: Arc::default() });
     true
 }
 
@@ -914,7 +1028,7 @@ pub fn show_demo(named: &str) -> bool {
 pub fn show_demo_tweaks(named: &str, host: &str, target: SshTarget) -> bool {
     let Some(mut managed) = demo(named) else { return false };
     as_host(&mut managed, host, target);
-    *live_of(Of::Tweaks) = Some(Live { managed, turn: next_turn(), task: None, pending_update: false });
+    *live_of(Of::Tweaks) = Some(Live { managed, turn: next_turn(), task: None, pending_update: false, cancel_update: Arc::default() });
     true
 }
 
@@ -1137,7 +1251,7 @@ mod tests {
         assert_eq!(still(Some(&stopped), &Action::Start(Service::Shared)), "The shared server isn’t running. Nothing else was changed.");
         let running = demo("login").unwrap().server.unwrap();
         assert_eq!(still(Some(&running), &Action::Restart(Service::Login)), "Nothing else was changed.");
-        assert_eq!(still(None, &Action::Update), "Nothing else was changed.");
+        assert!(still(None, &Action::Update).contains("installed and running"));
         use olo_rex_client::tune::Tune;
         assert_eq!(still(Some(&running), &Action::Tune(vec![Tune::Kernel])), "Nothing else was changed.");
         assert_eq!(still(Some(&running), &Action::Tune(vec![Tune::Kernel, Tune::Memory])), "What could be applied was: the list shows how each stands now.");

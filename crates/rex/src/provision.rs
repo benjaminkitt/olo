@@ -134,6 +134,20 @@ pub struct Facts {
     pub rex: Option<String>,
     /// Its `rex version`'s first line ("rex 0.1.0-snapshot.2506").
     pub version: Option<String>,
+    #[serde(default)]
+    pub commit: String,
+    #[serde(default)]
+    pub architecture: String,
+    /// The selected binary belongs to this account.
+    #[serde(default)]
+    pub personal: bool,
+    /// Distinct executable files would serve the account and system.
+    #[serde(default)]
+    pub multiple: bool,
+    #[serde(default)]
+    pub repository_channel: Option<String>,
+    #[serde(default)]
+    pub repository_hash: String,
     /// A copy in `/usr/local/bin` (installed alone, without services).
     pub bare: bool,
     /// Rex's package is installed (its system units are there).
@@ -160,13 +174,47 @@ pub struct Facts {
 
 /// The script a host answers with: `key=value` lines, read by
 /// [`Facts::parse`]. POSIX sh; it changes nothing.
-pub const PROBE: &str = r#"os=$(uname -s); printf 'os=%s\n' "$os"
+pub const PROBE: &str = concat!(
+    include_str!("manage/version.sh"),
+    r#"os=$(uname -s); printf 'os=%s\n' "$os"
 [ -r /etc/os-release ] && . /etc/os-release; printf 'distro=%s\n' "${ID:-}"; printf 'distro_name=%s\n' "${PRETTY_NAME:-${NAME:-}}"
 [ -e /usr/share/dbus-1/system-services/org.freedesktop.PolicyKit1.service ] && echo polkit=1
 printf 'user=%s\n' "$(id -un)"; printf 'uid=%s\n' "$(id -u)"; printf 'groups=%s\n' "$(id -Gn)"
 rex=$(command -v rex 2>/dev/null); [ -z "$rex" ] && [ -x "$HOME/.local/bin/rex" ] && rex="$HOME/.local/bin/rex"
+printf 'architecture=%s\n' "$(uname -m)"
+if [ -n "$rex" ]; then
+  rex=$(readlink -f "$rex" 2>/dev/null || printf '%s' "$rex")
+  [ "$rex" = "$HOME/.local/bin/rex" ] && echo personal=1
+  (IFS=:
+   set -f
+   for d in /usr/bin /usr/local/bin "$HOME/.local/bin" $PATH; do
+     if [ -x "$d/rex" ] && ! [ "$d/rex" -ef "$rex" ]; then echo multiple=1; break; fi
+   done)
+  if rex_build "$rex"; then
+    printf 'version=%s\ncommit=%s\n' "$rex_release" "$rex_commit"
+  fi
+fi
 printf 'rex=%s\n' "$rex"
-[ -n "$rex" ] && printf 'version=%s\n' "$("$rex" version 2>/dev/null | head -n 1)"
+repo=
+case "$ID" in
+  ubuntu)
+    repo=/etc/apt/sources.list.d/rex.sources
+    if grep -qx 'URIs: *https://pkgs\.superlogical\.com/rex/apt/*' "$repo" 2>/dev/null &&
+       grep -Eq '^Signed-By: *(/usr/share/keyrings|/etc/apt/keyrings)/rex-archive-keyring\.gpg$' "$repo" &&
+       [ "$(grep -ic '^URIs:' "$repo")" = 1 ] &&
+       ! grep -Eiq '^(Trusted|Allow-Insecure|Allow-Weak|Allow-Downgrade-To-Insecure):' "$repo"; then
+      sed -n 's/^Suites: */repository_channel=/p' "$repo"
+    fi ;;
+  fedora)
+    repo=/etc/yum.repos.d/rex.repo
+    if grep -qx 'gpgcheck=1' "$repo" 2>/dev/null && grep -qx 'repo_gpgcheck=1' "$repo" &&
+       grep -qx 'gpgkey=https://pkgs\.superlogical\.com/rex/keys/rex\.asc' "$repo" &&
+       [ "$(grep -ic '^baseurl=' "$repo")" = 1 ] &&
+       ! grep -Eiq '^(mirrorlist|metalink|sslverify|gpgcheck=0|repo_gpgcheck=0)' "$repo"; then
+      sed -n 's|^baseurl=https://pkgs\.superlogical\.com/rex/rpm/\([^/]*\)/.*|repository_channel=\1|p' "$repo"
+    fi ;;
+esac
+if [ -f "$repo" ] && [ ! -L "$repo" ]; then printf 'repository_hash=%s\n' "$(sha256sum "$repo" | cut -d' ' -f1)"; fi
 [ -x /usr/local/bin/rex ] && echo bare=1
 { [ -e /usr/lib/systemd/system/rex-login-server.service ] || [ -e /lib/systemd/system/rex-login-server.service ]; } && echo packaged=1
 if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
@@ -179,7 +227,8 @@ printf 'rexshell=%s\n' "$(getent passwd rex 2>/dev/null | cut -d: -f7)"
 if command -v curl >/dev/null 2>&1; then echo fetch=curl; elif command -v wget >/dev/null 2>&1; then echo fetch=wget; fi
 if [ -r /etc/rex/accounts.jsonc ]; then printf 'accounts=%s\n' "$(base64 < /etc/rex/accounts.jsonc | tr -d '\n')"; elif [ -e /etc/rex/accounts.jsonc ]; then echo accounts=unreadable; fi
 true
-"#;
+"#
+);
 
 impl Facts {
     /// What [`PROBE`] printed.
@@ -207,6 +256,12 @@ impl Facts {
                 "groups" => facts.groups = value.split_whitespace().map(str::to_owned).collect(),
                 "rex" => facts.rex = (!value.is_empty()).then(|| value.to_owned()),
                 "version" => facts.version = (!value.is_empty()).then(|| value.to_owned()),
+                "commit" => facts.commit = value.to_owned(),
+                "architecture" => facts.architecture = value.to_owned(),
+                "personal" => facts.personal = value == "1",
+                "multiple" => facts.multiple = value == "1",
+                "repository_channel" => facts.repository_channel = Some(value.to_owned()),
+                "repository_hash" => facts.repository_hash = value.to_owned(),
                 "bare" => facts.bare = value == "1",
                 "packaged" => facts.packaged = value == "1",
                 "systemd" => facts.systemd = value == "1",
@@ -238,11 +293,16 @@ impl Facts {
         Ok(facts)
     }
 
-    /// The channel its Rex is of, if its version says ("snapshot",
-    /// "preview"; a release says none).
+    /// Installed packages follow the repository. A standalone binary
+    /// records its release channel in its version.
     pub fn channel(&self) -> Option<&'static str> {
-        let version = self.version.as_deref()?;
-        ["snapshot", "preview"].into_iter().find(|c| version.contains(c))
+        use crate::manage::upgrade::{Channel, version_channel};
+        if self.packaged
+            && let Some(channel) = self.repository_channel.as_deref()
+        {
+            return Channel::parse(channel).map(Channel::name);
+        }
+        version_channel(self.version.as_deref()?).map(Channel::name)
     }
 
     /// How Rex runs there now, as far as its units say: the login server
@@ -583,12 +643,16 @@ impl std::fmt::Display for Failed {
 /// What runs commands on the host: as the account that connects, or as
 /// root. Each line a command writes goes to `said` as it comes.
 pub trait Runner {
+    /// Bound to the account and socket path of this management session.
+    fn management_address(&self) -> String {
+        String::new()
+    }
+
     fn run(&mut self, root: bool, command: &str, said: &mut (dyn FnMut(&str) + Send)) -> impl std::future::Future<Output = Result<Ran, Failed>> + Send;
 
     /// Runs `command` with explicit output and single-line caps, setting
-    /// [`Ran::truncated`] if any byte is dropped. Used solely by
-    /// [`crate::manage::look`]'s tweaks probe so every other caller stays
-    /// unbounded.
+    /// [`Ran::truncated`] if any byte is dropped. Server checks reject
+    /// incomplete replies before proposing an update.
     fn run_bounded(&mut self, root: bool, command: &str, _max_output: usize, _max_line: usize, said: &mut (dyn FnMut(&str) + Send)) -> impl std::future::Future<Output = Result<Ran, Failed>> + Send {
         self.run(root, command, said)
     }
@@ -673,6 +737,10 @@ pub struct OverSsh {
 }
 
 impl Runner for OverSsh {
+    fn management_address(&self) -> String {
+        self.target.display()
+    }
+
     async fn run(&mut self, root: bool, command: &str, said: &mut (dyn FnMut(&str) + Send)) -> Result<Ran, Failed> {
         let (target, command) = match (root, self.root_by) {
             (true, RootBy::Login) => (self.target.as_root(self.root_key.clone()), command.to_owned()),

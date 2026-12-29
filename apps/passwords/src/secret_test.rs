@@ -87,8 +87,8 @@ fn what_a_person_has_shown_of_a_secret_is_read_and_kept_nowhere() {
         drawn(&main, move |cx| cx.headless_click(show));
         node(&main, "Hide", named("Button", "Hide"));
         let shown = node(&main, row, named("Label", row));
-        if shown.width <= hidden.width {
-            wrong.push(format!("{row}: Show drew nothing longer than its bullets"));
+        if shown.width != hidden.width {
+            wrong.push(format!("{row}: Show changed the width reported to agents from {} to {}", hidden.width, shown.width));
         }
         if shown.value != hidden.value || !shown.value.as_deref().unwrap_or_default().starts_with("••••") {
             wrong.push(format!("{row}: agents read {:?} once shown, {:?} before", shown.value, hidden.value));
@@ -146,6 +146,32 @@ fn what_a_person_has_shown_of_a_secret_is_read_and_kept_nowhere() {
     }
     wrong.extend(given_away(&window, &[&made]).into_iter().map(|w| format!("the generator: {w}")));
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn the_unlock_password_and_key_passphrase_do_not_report_their_lengths() {
+    const TEST: &str = "secret_test::the_unlock_password_and_key_passphrase_do_not_report_their_lengths";
+    let Some(main) = crate::test_app::start_under_password(TEST, [1000, 860]) else { return };
+    let type_in = |field: &'static str, text: &'static str| {
+        let input = || {
+            let inputs = crate::test_app::nodes(&main, |n| n.role == "TextInput");
+            inputs.iter().find(|n| named("TextInput", field)(n)).unwrap_or_else(|| panic!("missing {field} in {inputs:?}")).clone()
+        };
+        lint::settle(&main);
+        crate::test_app::click(&main, &input());
+        drawn(&main, move |cx| cx.headless_text_input(TextInputEvent::Insert(text.into())));
+        input().value
+    };
+    {
+        let mut a = app();
+        a.new_item(ItemCategory::SshKey);
+        let editor = a.editor.as_ref().unwrap().number;
+        a.key_work(KeyWork::Opened { editor, field: "private_key".into(), text: "sealed".into(), name: "test key".into(), got: Err(sshkey::Refused::Passphrase { wrong: false }) });
+    }
+    let passphrase = type_in("Passphrase", "abc");
+    app().do_lock();
+    let password = type_in("Password", TYPED);
+    assert_eq!([passphrase.as_deref(), password.as_deref()], [Some(agent::MASKED); 2]);
 }
 
 /// A key made for tests.

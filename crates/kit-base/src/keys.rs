@@ -108,7 +108,7 @@ pub fn terminal_app() -> bool {
 /// says the same.
 pub fn generation() -> u64 {
     // (Each only grows, so their sum is never one it was before.)
-    GENERATION.load(Ordering::Relaxed) + letters::generation()
+    GENERATION.load(Ordering::Relaxed) + letters::generation() + olo_xdg::experimental::generation()
 }
 
 /// A shortcut as the app sees it: an evdev key, with the command key

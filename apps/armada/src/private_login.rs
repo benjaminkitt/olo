@@ -411,6 +411,7 @@ fn private_bytes_never_go_with_a_window_on_move_or_reload() {
 fn return_belongs_to_the_program_until_it_exits_then_saves_the_account() {
     use std::{sync::Mutex, time::Duration};
     const HANG_GUARD: Duration = Duration::from_secs(75);
+    let Some(csd) = crate::projects::test_host::both_desktops("private_login::return_belongs_to_the_program_until_it_exits_then_saves_the_account") else { return };
     let _lint = olo_kit::lint::Lint::new();
     let (app, mut server) = UnixStream::pair().unwrap();
     server.set_read_timeout(Some(HANG_GUARD)).unwrap();
@@ -430,7 +431,7 @@ fn return_belongs_to_the_program_until_it_exits_then_saves_the_account() {
             cx.after_flush(move |_| tx.send(()).unwrap());
         });
         rx.recv_timeout(HANG_GUARD).unwrap();
-        let buttons: Vec<_> = olo_kit::lint::nodes(&win).into_iter().filter(|n| n.role == "Button").filter_map(|n| n.name).collect();
+        let buttons = crate::projects::test_host::dialog_buttons(&win, csd);
         assert_eq!(buttons, expected);
         // (The terminal shows the keyboard while the program has it, and
         // gives it up, drawn so at once, when the program ends.)
@@ -452,6 +453,7 @@ fn return_belongs_to_the_program_until_it_exits_then_saves_the_account() {
 fn a_sign_in_the_daemon_refuses_keeps_what_the_program_printed_and_tries_again() {
     use std::{sync::Mutex, time::Duration};
     const HANG_GUARD: Duration = Duration::from_secs(75);
+    let Some(csd) = crate::projects::test_host::both_desktops("private_login::a_sign_in_the_daemon_refuses_keeps_what_the_program_printed_and_tries_again") else { return };
     let _lint = olo_kit::lint::Lint::new();
     let (first, mut server) = UnixStream::pair().unwrap();
     let (second, mut again) = UnixStream::pair().unwrap();
@@ -475,7 +477,7 @@ fn a_sign_in_the_daemon_refuses_keeps_what_the_program_printed_and_tries_again()
     let tr = olo_kit::words::tr;
     let names: Vec<_> = olo_kit::lint::nodes(&win).into_iter().filter_map(|n| n.name).collect();
     assert!(names.iter().any(|n| n == tr("No account added")));
-    let buttons: Vec<_> = olo_kit::lint::nodes(&win).into_iter().filter(|n| n.role == "Button").filter_map(|n| n.name).collect();
+    let buttons = crate::projects::test_host::dialog_buttons(&win, csd);
     assert_eq!(buttons, [tr("Cancel"), tr("Try Again")]);
     assert!(!terminal_focused(&win));
     // (Typing reaches no one, and the refused sign-in's connection is closed.)
@@ -491,7 +493,7 @@ fn a_sign_in_the_daemon_refuses_keeps_what_the_program_printed_and_tries_again()
     win.update(move |_, cx| tx.send(cx.headless_key("enter")).unwrap());
     rx.recv_timeout(HANG_GUARD).unwrap().recv_timeout(HANG_GUARD).unwrap();
     assert_eq!(Kind::read(&mut again).unwrap().0, Kind::Start);
-    let buttons: Vec<_> = olo_kit::lint::nodes(&win).into_iter().filter(|n| n.role == "Button").filter_map(|n| n.name).collect();
+    let buttons = crate::projects::test_host::dialog_buttons(&win, csd);
     assert_eq!(buttons, [tr("Cancel")]);
     win.update(|_, cx| cx.close_window());
 }

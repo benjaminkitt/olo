@@ -1481,10 +1481,15 @@ mod tests {
         private.env_names.push("OPENAI_API_KEY".into());
         let mut folder = agent("other", CliKind::Pi);
         folder.env_names.push("PI_CODING_AGENT_DIR".into());
+        let seeded = AgentView { pi_default_folder: true, ..folder.clone() };
+        let mut with_key = seeded.clone();
+        with_key.env_names.push("OPENAI_API_KEY".into());
         for (signed, detail, agents, status) in [
             (false, None, vec![], "Not signed in"),
             (true, Some("Direct host endpoint configuration"), vec![host.clone()], "Check Pi settings"),
             (false, Some("Check Pi settings"), vec![host.clone()], "Check Pi settings"),
+            (false, None, vec![seeded], "Sign in needed"),
+            (false, None, vec![with_key], "Not signed in"),
             (false, None, vec![private.clone(), folder], "Not signed in"),
             (false, None, vec![private, host.clone()], "Sign in needed"),
             (true, Some("Pi credentials configured"), vec![host], "Ready"),

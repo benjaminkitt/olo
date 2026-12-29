@@ -1,0 +1,297 @@
+"""Check the palette reported by Studio’s disposable terminal server."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import tempfile
+import time
+
+from PIL import Image, ImageStat
+
+# Only the server owns the PTY and answers OSC color queries. Keep this
+# process alive through the client restart, without typing into a shell.
+PROBE = r"""
+import json, os, re, select, sys, tty
+from pathlib import Path
+from time import monotonic
+root = Path(sys.argv[1])
+assert os.isatty(0) and os.isatty(1) and root.resolve().parent == Path("/work/desk")
+assert Path.cwd() == Path("/work/home/Term Project") and root.joinpath("ask").is_fifo()
+tty.setraw(0)
+# Each six-cell band tests text, paper or a graphic. The white H
+# is an independent check on the lightest ANSI entry.
+bands = ("38;5;1", "38;5;41", "38;5;2", "38;2;61;198;181", "38;2;48;48;48",
+         "38;2;16;24;32;48;5;41;7", "48;5;41", "48;2;61;198;181", "38;2;61;198;181", "38;5;15")
+row = "".join("\033[0;" + code + "m" + (" " if i in (6, 7) else "█" if i == 8 else "H") * 6 for i, code in enumerate(bands))
+os.write(1, ("\033[2J\033[?25l" + "".join(f"\033[{y};1H{row}\033[0m" for y in range(3, 10))).encode())
+
+def sample(index):
+    os.write(1, b"\033]4;%d;?\007" % index)
+    buf = bytearray()
+    end = monotonic() + 2
+    while len(buf) < 256 and select.select([0], [], [], max(0, end-monotonic()))[0]:
+        part = os.read(0, 256-len(buf))
+        if not part:
+            break
+        buf.extend(part)
+        match = re.fullmatch(rb"\x1b\]4;%d;rgb:([\da-fA-F]{2,4})/([\da-fA-F]{2,4})/([\da-fA-F]{2,4})(?:\x07|\x1b\\)" % index, buf)
+        if match:
+            return "".join(v[:2].decode().lower() for v in match.groups())
+    raise ValueError(index)
+with (root / "ask").open("rb", buffering=0) as request:
+    while request.read(1) == b"?":
+        try:
+            answer = dict(colors=[sample(i) for i in (1, 41, 255)])
+        except ValueError as e:
+            answer = dict(failed_index=e.args[0])
+        (root / "part").write_text(json.dumps(dict(pid=os.getpid(), **answer)))
+        (root / "part").replace(root / "answer")
+"""
+
+
+def exercise(session, title, target, intent, sample, *, check, wait_for, save_report, view, rpc, close_tab):
+    root = Path("/work/desk")
+    env = session.desktop()
+    check(session.args.client and session.args.client_case == ["theme-server"] and Path.cwd() == Path("/work")
+          and os.getuid() != 0 and session.scratch == root and session.profile.resolve(strict=True) == session.profile == root / "profile"
+          and sample.resolve(strict=True) == sample == Path("/work/home/Term Project")
+          and env.get("OLO_TEST_DESKTOP") == session.name and env.get("OLO_TEST_DESKTOP_ID")
+          and Path(env["HOME"]).resolve(strict=True) == root / "desks" / session.name / "home"
+          and Path(env["XDG_RUNTIME_DIR"]).resolve(strict=True) == root / "run"
+          and session.env["REX_SERVER_SOCKET"] == os.environ.get("REX_SERVER_SOCKET") == "unix:///work/rex.sock"
+          and Path("/work/rex.sock").is_socket(), "Use the private Studio fixture.")
+    profile = session.profile / "rex/terminal/preferences.json"
+    lock = session.profile / ".run/terminal-automation"
+    check(all(p.is_file() and p.resolve(strict=True) == p for p in [profile, lock])
+          and not profile.stat().st_mode & 0o077, "Expected private client files.")
+    desktop = session.ipc("get_settings")["settings"]["rex"]
+    result = {}
+
+    def record(step, **item):
+        result[step] = item
+        save_report("server-palette", result)
+        print("Checked", step, flush=True)
+
+    def owner():
+        w = session.front(title)
+        check(w["focused"] and Path(f"/proc/{w['pid']}/exe").samefile("/target/debug/otalk"), "Expected the test client.")
+        return w
+
+    def settings():
+        return json.loads(profile.read_bytes())["choices"]
+
+    def action(command, **args):
+        reply = intent("RunRexActionIntent", action=dict(id=command, args=args) if args else command)
+        check(reply["result"] == "actions" and len(reply["results"]) == 1, "Expected one completed change.")
+        return reply["results"][0]
+
+    def setting(suffix, value):
+        key = "client.setting." + suffix
+        check(action(key, value=value) == value and settings()["values"][key] == value, f"Could not set {suffix}.")
+
+    def clients():
+        return [c for c in rpc("client.list", session_id=target)["clients"]
+                if c.get("info", {}).get("kind") == "app" and c.get("connection_state") == "connected"]
+
+    def released():
+        with lock.open("rb") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+        return not clients() and all(w["pid"] != first["pid"] for w in session.screen())
+
+    def connected():
+        try:
+            listing = intent("GetRexSessionsIntent")["sessions"]
+        except (OSError, RuntimeError, ValueError):
+            return False
+        return any(s["id"] == target and s["host"] == "local" for s in listing)
+
+    first = owner()
+    [active] = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+    [original] = view(target)["windows"]
+    check(active["id"] == target and active["name"] == "Studio" and not active["remote"] and active["host"] == "local"
+          and not settings().get("custom_themes") and not settings()["palettes"], "Expected a fresh local Studio session.")
+    scheme = "interface.appearance.scheme"
+    extended = "themes.dark.extended_palette"
+    force = "terminal.colors.palette"
+    contrast = "terminal.colors.contrast"
+    chosen = ["f48958", "d79727", "bd618f"]
+    ansi = ["000000", chosen[0], "4af0ce", "f9ec82", "557df4", "c368e3", "189cdc", "cadce4",
+            "727e92", "ff5370", "b9f84b", "fff9c6", "97bcff", "ff80df", "92f6ff", "ffffff"]
+    sentinel = ["012345", "234567", "456789"]
+    with tempfile.TemporaryDirectory(dir=root) as path:
+        folder = Path(path)
+        theme = folder / "Studio tide.ghostty"
+        theme.write_text("background = #101820\nforeground = #f5f0dd\n"
+                         + "".join(f"palette = {i}=#{rgb}\n" for i, rgb in enumerate(ansi))
+                         + "palette = 41=#d79727\npalette = 255=#bd618f\n")
+        setting(scheme, "dark")
+        setting(contrast, False)
+        check(not settings()["values"]["client.setting." + force], "New profiles must keep program text colors.")
+        action("client.theme.import", path=str(theme))
+        theme.unlink()
+        check(settings()["values"]["client.setting." + extended], "The extended palette is off.")
+        os.mkfifo(folder / "ask", mode=0o600)
+        with os.fdopen(os.open(folder / "ask", os.O_RDWR), "wb", buffering=0) as ask:
+            options = dict(shell="none", command=["/usr/bin/python3", "-IB", "-c", PROBE, path],
+                           cwd=str(sample), exit={"on_completion": False})
+            created = rpc("session.new_window", session_id=target, window_label="Colors", focus=True,
+                          layout=dict(block=dict(flavor="com.superlogical.terminal.shell", options=options)))
+            tab = created["window_id"]
+            [block] = created["block_ids"]
+            check(tab != original["window_id"] and block != original["focused_block_id"], "Expected the private color probe.")
+
+            def owns(pid):
+                apps = clients()
+                if len(apps) == 1 and apps[0]["principal"]["pid"] == pid:
+                    return any(b["block_id"] == block and b.get("owner") == apps[0]["client_id"]
+                               for w in view(target)["windows"] if w["window_id"] == tab
+                               for layer in w["layers"] for b in layer["blocks"])
+
+            def query():
+                out = folder / "answer"
+                check(not out.exists(), "An earlier color reply was not consumed.")
+                ask.write(b"?")
+                wait_for("the server's palette reply", out.is_file, 9)
+                check(out.resolve(strict=True) == out and out.stat().st_size <= 256, "Unexpected color reply file.")
+                answer = json.loads(out.read_bytes())
+                out.unlink()
+                check("colors" in answer, f"The server did not report palette entry {answer.get('failed_index')}.")
+                return answer
+
+            def expect(label, expected):
+                latest = {}
+                def matches():
+                    latest.update(query())
+                    return latest["colors"] == expected
+                try:
+                    wait_for(label, matches, 8)
+                except TimeoutError:
+                    record("mismatch", expected=expected, received=latest["colors"])
+                    raise
+                record(label, colors=latest["colors"])
+                return latest["pid"]
+
+            def painted(label, mapped):
+                values = settings()["values"]
+                check(values["client.setting." + force] == mapped and not values["client.setting." + contrast],
+                      "Mapping changed the manual contrast choice.")
+                left, top = (values["client.setting.interface.pane_padding." + k] for k in ("horizontal", "vertical"))
+                last = {}
+
+                def actual():
+                    window, nodes = session.inspect()
+                    if not window or not window.get("focused") or window["title"] != title:
+                        return
+                    panes = [n for n in nodes if n["role"] == "Terminal" and n.get("focused") and not n.get("offscreen")]
+                    if len(panes) != 1 or view(target)["active_window_id"] != tab:
+                        return
+                    grid = rpc("com.superlogical.terminal.size", session_id=target, block_id=block)
+                    if grid["columns"] < 60 or grid["rows"] < 10 or not grid.get("cell_width_px") or not grid.get("cell_height_px"):
+                        return
+                    cw, ch = grid["cell_width_px"], grid["cell_height_px"]
+                    scale = session.args.scale
+                    x = round((panes[0]["x"] + left) * scale)
+                    y = round((panes[0]["y"] + top) * scale) + 4 * ch
+                    session.wait_for_picture(window["surface"], time.monotonic() + 5, label)
+                    shot = folder / "colors.png"
+                    session.kit("shot", shot, *(window["content"][k] for k in ("x", "y", "width", "height")))
+                    with Image.open(shot) as source:
+                        image = source.convert("RGB")
+                    bands = []
+                    for i in range(10):
+                        start = x + i * 6 * cw
+                        cells = image.crop((start + cw, y, start + 5 * cw, y + 3 * ch))
+                        bands.append([hi for _, hi in ImageStat.Stat(cells).extrema])
+                    white = bands.pop()
+                    red, extended_ink, mint, rgb, low, inverse, paper, true_paper, graphic = bands
+                    last.update(bands=bands, white=white)
+
+                    def close(a, b):
+                        return max(abs(a - b) for a, b in zip(a, b)) <= 4
+
+                    # The rasterizer adjusts coverage for each text color.
+                    # Fit only its opacity over the known paper. A change in
+                    # hue still has to agree in every channel.
+                    def glyph(sample, color):
+                        bg = (16, 24, 32)
+                        direction = [a - b for a, b in zip(color, bg)]
+                        opacity = sum((p - b) * d for p, b, d in zip(sample, bg, direction)) / sum(d*d for d in direction)
+                        return .75 <= opacity <= 1.01 and close(sample, [round(b + opacity*d) for b, d in zip(bg, direction)])
+
+                    if not (min(white) >= 180 and glyph(red, bytes.fromhex(ansi[1])) and glyph(mint, bytes.fromhex(ansi[2]))
+                            and close(paper, bytes.fromhex(chosen[1])) and close(true_paper, (61, 198, 181))
+                            and close(graphic, true_paper) and close(inverse, extended_ink)):
+                        return False
+                    if mapped:
+                        return close(extended_ink, red) and close(rgb, mint) and min(low) > 100
+                    return (not close(extended_ink, red) and not close(rgb, mint) and glyph(extended_ink, paper)
+                            and glyph(rgb, true_paper) and glyph(low, (48, 48, 48)))
+
+                try:
+                    wait_for(label, actual, 9)
+                except TimeoutError:
+                    record("ink-timeout", stage=label, mapped=mapped, **last)
+                    session.snapshot("ink-timeout", title)
+                    raise
+                record(label, mapped=mapped, **last)
+
+            wait_for("the first color owner", lambda: owns(first["pid"]))
+            pid = expect("imported", chosen)
+            painted("original-ink", False)
+            action("client.settings")
+            panel = "Olo Rex Client Preferences"
+            pref = session.front(panel)
+            check(pref["pid"] == first["pid"] and pref["id"] != first["id"], "Unexpected Preferences owner.")
+            session.fill("Find a setting", panel, "client.setting." + force)
+            caption = "Force theme palette for text"
+            _, toggle = session.find(caption, panel, role="CheckBox", enabled=True)
+            check(not toggle.get("checked"), "Preferences started with text matching on.")
+            session.click(caption, panel, "CheckBox")
+            session.find(lambda n: n.get("name") == caption and n.get("checked"), panel, role="CheckBox")
+            session.snapshot("palette-setting", panel)
+            session.fill("Find a setting", panel, "client.setting." + contrast)
+            _, manual = session.find("Increase text contrast", panel, role="CheckBox", enabled=True)
+            check(manual.get("checked") is False, "Automatic contrast replaced the manual setting.")
+            session.find("Forcing theme colors always adjusts contrast.", panel, role="Label")
+            session.snapshot("palette-contrast", panel)
+            session.ipc("close", id=pref["id"])
+            session.gone(panel)
+            check(owner()["id"] == first["id"], "Lost Studio after editing colors.")
+            painted("forced-ink", True)
+            check(expect("unchanged-palette", chosen) == pid, "Text matching replaced the server palette.")
+            session.snapshot("forced-ink", title)
+            saved = settings()
+            check(not released() and owner()["id"] == first["id"], "Studio lost its client.")
+            session.ipc("close", id=first["id"])
+            wait_for("Studio to release the profile and terminal", released, 15)
+
+            # A second client must actually replace these colors. Retaining
+            # the first client's existing palette would otherwise look correct.
+            rpc("com.superlogical.terminal.set_theme", session_id=target, block_id=block,
+                args=dict(palette=[f"{i}=#{rgb}" for i, rgb in zip([1, 41, 255], sentinel)]))
+            check(expect("without-client", sentinel) == pid, "The server replaced the test PTY.")
+            session.launch("open", "rex", "--new-window")
+            second = owner()
+            check(second["pid"] != first["pid"], "The original client is still running.")
+            wait_for("the saved Studio session", connected)
+            intent("OpenRexSessionIntent", session=dict(host="local", id=target))
+            wait_for("a new client to own the same PTY", lambda: owns(second["pid"]), 15)
+            check(expect("reopened", chosen) == pid and settings() == saved, "Restart replaced a pane or a saved setting.")
+            painted("restored-ink", True)
+            setting(force, False)
+            painted("unforced-ink", False)
+            setting(force, True)
+            setting(extended, False)
+            check(expect("standard-extension", [chosen[0], "00d75f", "eeeeee"]) == pid, "The server replaced the test PTY.")
+            setting(extended, True)
+            check(expect("restored", chosen) == pid and settings() == saved, "Restoring extended colors changed the profile.")
+            ask.write(b".")
+            close_tab(target, tab)
+        [final] = view(target)["windows"]
+        check(final["window_id"] == original["window_id"] and final["focused_block_id"] == original["focused_block_id"]
+              and session.ipc("get_settings")["settings"]["rex"] == desktop, "The palette probe changed the original pane or desktop.")
+        record("same-pane", reopened=True, source_removed=True)

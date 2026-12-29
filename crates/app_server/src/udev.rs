@@ -4,6 +4,7 @@ use std::{
     collections::hash_map::HashMap,
     ops::Not,
     path::Path,
+    process::ExitCode,
     sync::{Once, atomic::Ordering},
     time::{Duration, Instant},
 };
@@ -146,6 +147,8 @@ pub struct UdevData {
     touch_filter: Option<String>,
     /// The touchpad's reports' latencies (Activity's Touchpad card).
     touch: crate::touch_health::Track,
+    /// Which palm model applies to the current set of pointing devices.
+    palm_kind: Option<olo_palm::Kind>,
     /// Bumped by each change to the filter, so only the newest restart runs.
     filter_restart: u64,
     /// Where libinput's way to the devices says which pads it opened
@@ -287,6 +290,7 @@ impl UdevData {
         if !threaded && let Some(thread) = self.input_thread.take() {
             self.thread_keyboards.clear();
             self.thread_pointers.clear();
+            self.palm_kind = None;
             if thread.send(crate::input_thread::Command::Quit) {
                 self.input_thread_stopping = true;
                 info!("libinput back to the loop, once the input thread has let go of the devices");
@@ -299,6 +303,7 @@ impl UdevData {
                 self.loop_handle.remove(token);
                 self.keyboards.clear();
                 self.pointers.clear();
+                self.palm_kind = None;
             }
             let touchpad = self.input_settings.as_ref().map(|s| s.touchpad.clone()).unwrap_or_default();
             self.touch_filter = crate::touch_filter::install(&touchpad);
@@ -324,6 +329,7 @@ impl UdevData {
             // They went with the old context, and come back as added.
             self.keyboards.clear();
             self.pointers.clear();
+            self.palm_kind = None;
         }
         let context = Libinput::new_with_udev(crate::contacts::Interface::new(self.session.clone(), self.pads_opened.clone()));
         let touchpad = self.input_settings.as_ref().map(|s| s.touchpad.clone()).unwrap_or_default();
@@ -392,6 +398,14 @@ fn watch_pad(state: &mut AnvilState<UdevData>, pad: crate::contacts::Pad) {
     }
 }
 
+/// Preferences needs the full device details. Reuse that snapshot for
+/// Activity's frame reports so they never open sysfs or udev files.
+fn input_devices_changed(data: &mut AnvilState<UdevData>) {
+    let devices = data.backend_data.input_devices();
+    data.backend_data.palm_kind = crate::touch_filter::kind_among(&devices);
+    data.ipc.broadcast(olo_protocol::Event::InputDevicesChanged { devices });
+}
+
 /// An event from libinput: keep track of the devices, then handle it.
 fn on_input_event(data: &mut AnvilState<UdevData>, mut event: InputEvent<LibinputInputBackend>) {
     let dh = data.backend_data.dh.clone();
@@ -403,7 +417,7 @@ fn on_input_event(data: &mut AnvilState<UdevData>, mut event: InputEvent<Libinpu
             data.backend_data.keyboards.push(device.clone());
             // (Preferences ▸ Keyboard follows the keyboards too.)
             if !device.has_capability(DeviceCapability::Pointer) {
-                data.ipc.broadcast(olo_protocol::Event::InputDevicesChanged { devices: data.backend_data.input_devices() });
+                input_devices_changed(data);
             }
         }
         if device.has_capability(DeviceCapability::Pointer) {
@@ -411,18 +425,18 @@ fn on_input_event(data: &mut AnvilState<UdevData>, mut event: InputEvent<Libinpu
                 configure_pointer(device, settings);
             }
             data.backend_data.pointers.push(device.clone());
-            data.ipc.broadcast(olo_protocol::Event::InputDevicesChanged { devices: data.backend_data.input_devices() });
+            input_devices_changed(data);
         }
     } else if let InputEvent::DeviceRemoved { ref device } = event {
         let keyboards = data.backend_data.keyboards.len();
         data.backend_data.keyboards.retain(|item| item != device);
         if data.backend_data.keyboards.len() != keyboards && !device.has_capability(DeviceCapability::Pointer) {
-            data.ipc.broadcast(olo_protocol::Event::InputDevicesChanged { devices: data.backend_data.input_devices() });
+            input_devices_changed(data);
         }
         let pointers = data.backend_data.pointers.len();
         data.backend_data.pointers.retain(|item| item != device);
         if data.backend_data.pointers.len() != pointers {
-            data.ipc.broadcast(olo_protocol::Event::InputDevicesChanged { devices: data.backend_data.input_devices() });
+            input_devices_changed(data);
         }
     }
     note_touch(&mut data.backend_data.touch, &event);
@@ -441,6 +455,7 @@ fn on_thread_input(data: &mut AnvilState<UdevData>, items: Vec<crate::input_thre
             Item::Restarted => {
                 data.backend_data.thread_keyboards.clear();
                 data.backend_data.thread_pointers.clear();
+                data.backend_data.palm_kind = None;
                 data.touch_input_restarted();
                 continue;
             }
@@ -468,7 +483,7 @@ fn on_thread_input(data: &mut AnvilState<UdevData>, items: Vec<crate::input_thre
         }
         // (Preferences ▸ Keyboard and ▸ Touchpad & Mouse follow them.)
         if data.backend_data.thread_keyboards.len() + data.backend_data.thread_pointers.len() != devices {
-            data.ipc.broadcast(olo_protocol::Event::InputDevicesChanged { devices: data.backend_data.input_devices() });
+            input_devices_changed(data);
         }
         note_thread_touch(&mut data.backend_data.touch, &event);
         data.process_input_event(&dh, event);
@@ -873,6 +888,10 @@ impl Backend for UdevData {
         self.pointers.iter().map(|d| device_info(&crate::input_thread::DevInfo::of(d, 0))).collect()
     }
 
+    fn palm_kind(&self) -> Option<olo_palm::Kind> {
+        self.palm_kind
+    }
+
     fn render_node(&self) -> Option<std::path::PathBuf> {
         self.primary_gpu.dev_path_with_type(NodeType::Render).or_else(|| self.primary_gpu.dev_path())
     }
@@ -973,13 +992,13 @@ impl Backend for UdevData {
         let device = self.backends.get_mut(&id.device_id).ok_or("its GPU is gone")?;
         let render_node = device.render_node.unwrap_or(primary);
         let surface = device.surfaces.get_mut(&id.crtc).ok_or("its CRTC is gone")?;
-        let drm_mode = *surface.drm_modes.iter().find(|m| WlMode::from(**m) == mode).ok_or("the display doesn't offer that mode")?;
+        let drm_mode = surface.drm_modes.find(mode).ok_or("the display doesn't offer that mode")?;
         let mut renderer = self.gpus.single_renderer(&render_node).map_err(|e| e.to_string())?;
         surface
             .drm_output
             .use_mode::<_, OutputRenderElements<UdevRenderer<'_>, WindowRenderElement<UdevRenderer<'_>>>>(drm_mode, &mut renderer, &DrmOutputRenderElements::default())
             .map_err(|e| e.to_string())?;
-        output.change_current_state(Some(mode), None, None, None);
+        surface.drm_modes.committed(output, mode);
         info!(output = output.name(), ?mode, "mode changed");
         Ok(())
     }
@@ -1579,7 +1598,7 @@ impl CaptureFences {
     }
 }
 
-pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitCode {
     // Where each frame's time goes inside Smithay's compositor, for the
     // timings and the record of dropped frames (frames.rs).
     let _ = smithay::backend::renderer::PHASE_HOOK.set(crate::render::add_part);
@@ -1594,7 +1613,7 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         Ok(ret) => ret,
         Err(err) => {
             error!("Could not initialize a session: {}", err);
-            return;
+            return ExitCode::FAILURE;
         }
     };
 
@@ -1656,6 +1675,7 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
                 libinput: None,
                 touch_filter: None,
                 touch: Default::default(),
+                palm_kind: None,
                 filter_restart: 0,
                 pads_opened,
                 pad_watches: HashMap::new(),
@@ -1954,13 +1974,13 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         Ok(state) => state,
         Err(SeatStartError::Activation(SeatActivationError::TimedOut)) => {
             error!("the login session wasn't activated within 10 seconds; not opening DRM devices");
-            return;
+            return ExitCode::FAILURE;
         }
         Err(SeatStartError::Activation(SeatActivationError::Loop(err))) => {
             error!("couldn't wait for login session activation: {err}");
-            return;
+            return ExitCode::FAILURE;
         }
-        Err(SeatStartError::Init(())) => return,
+        Err(SeatStartError::Init(())) => return ExitCode::FAILURE,
     };
 
     /*
@@ -1968,12 +1988,16 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
      */
 
     let mut fences = CaptureFences::default();
+    let mut status = ExitCode::SUCCESS;
     while state.running.load(Ordering::SeqCst) {
         // A capture shortens the usual timeout only while the GPU has
         // work outstanding without a pollable fence.
         let result = event_loop.dispatch(Some(fences.timeout(state.loop_timeout())), &mut state);
-        if result.is_err() {
-            state.running.store(false, Ordering::SeqCst);
+        if let Err(err) = result {
+            if state.running.swap(false, Ordering::SeqCst) {
+                error!(%err, "the desktop event loop failed");
+                status = ExitCode::FAILURE;
+            }
         } else {
             let start = Instant::now();
             state.space.refresh();
@@ -2011,6 +2035,7 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
     for backend in state.backend_data.backends.values_mut() {
         backend.drm_output_manager.pause();
     }
+    status
 }
 
 impl DrmLeaseHandler for AnvilState<UdevData> {
@@ -2075,7 +2100,7 @@ struct SurfaceData {
     render_node: Option<DrmNode>,
     output: Output,
     /// The connector's modes, for `Backend::set_mode`.
-    drm_modes: Vec<smithay::reexports::drm::control::Mode>,
+    drm_modes: ConnectorModes,
     drm_output: DrmOutput<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<DrmDeviceFd>, Presented, DrmDeviceFd>,
     disable_direct_scanout: bool,
     #[cfg(feature = "debug")]
@@ -2141,6 +2166,23 @@ fn mirror_mode_change(output: &Output, last: &mut Option<OutputModeSource>, scal
     }
     *last = next.clone();
     Some(next.unwrap_or_else(|| output.into()))
+}
+
+/// A page flip reached the display. Finish timing the input it showed
+/// and use that display's refresh period to schedule its next frame.
+fn frame_arrived(
+    space: &Space<WindowElement>,
+    mirrors: &[Output],
+    hidden: &[Output],
+    felt: &mut crate::felt::Felt<smithay::reexports::wayland_server::backend::ClientId>,
+    flipped: impl Fn(&Output) -> bool,
+) -> Option<(Output, Duration)> {
+    // A mirror has a scanout of its own even though its windows live
+    // on the source. Finish its flip before asking for the next frame.
+    let output = space.outputs().chain(mirrors).chain(hidden).find(|o| flipped(o))?;
+    let mode = output.current_mode()?;
+    crate::state::felt_shown(felt, output);
+    Some((output.clone(), Duration::from_secs_f64(1_000f64 / mode.refresh as f64)))
 }
 
 /// If the driver refuses the queued frame, no flip may be left to wake us.
@@ -2666,6 +2708,58 @@ fn mode_fits_tile(mode: DrmMode, tile: crate::tiles::Tile) -> bool {
     (u32::from(width), u32::from(height)) == (tile.width, tile.height)
 }
 
+fn preferred_mode(mut modes: impl Iterator<Item = DrmMode> + Clone) -> Option<DrmMode> {
+    modes.clone().find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED)).or_else(|| modes.next())
+}
+
+/// The driver can replace its fallback modes after we've published the
+/// output. Keep the timings used for a switch and the choices shown in
+/// Preferences in step, without changing what the display is showing.
+struct ConnectorModes {
+    handle: connector::Handle,
+    timings: Vec<DrmMode>,
+}
+
+impl ConnectorModes {
+    fn find(&self, mode: WlMode) -> Option<DrmMode> {
+        self.timings.iter().copied().find(|m| WlMode::from(*m) == mode)
+    }
+
+    fn refresh(&mut self, output: &Output, handle: connector::Handle, modes: &[DrmMode]) -> bool {
+        if handle != self.handle || self.timings == modes {
+            return false;
+        }
+        self.timings.clear();
+        self.timings.extend_from_slice(modes);
+        let current = output.current_mode();
+        for old in output.modes() {
+            // Smithay clears the current mode when it is deleted.
+            if Some(old) != current && self.find(old).is_none() {
+                output.delete_mode(old);
+            }
+        }
+        for &mode in modes {
+            output.add_mode(mode.into());
+        }
+        if let Some(preferred) = preferred_mode(modes.iter().copied()) {
+            output.set_preferred(preferred.into());
+        }
+        true
+    }
+
+    fn committed(&self, output: &Output, mode: WlMode) {
+        let previous = output.current_mode();
+        output.change_current_state(Some(mode), None, None, None);
+        // Retire a withdrawn mode only once the driver accepts a switch.
+        if let Some(old) = previous
+            && old != mode
+            && self.find(old).is_none()
+        {
+            output.delete_mode(old);
+        }
+    }
+}
+
 /// Select the saved mode if the monitor still offers it, and keep its
 /// preferred mode for the initial scale.
 fn prepare_output(
@@ -2679,7 +2773,7 @@ fn prepare_output(
 ) -> Option<(Output, DrmMode, WlMode)> {
     setup.awaiting_retry.insert(connector);
     let allowed = || modes.iter().copied().filter(|mode| tile_only.is_none_or(|tile| mode_fits_tile(*mode, tile)));
-    let preferred = allowed().find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED)).or_else(|| allowed().next())?;
+    let preferred = preferred_mode(allowed())?;
     let native = WlMode::from(preferred);
     let selected = config
         .and_then(|c| c.mode.as_ref())
@@ -2880,16 +2974,29 @@ impl AnvilState<UdevData> {
                 .or_else(|| output.user_data().get::<crate::power::DrmConnector>()?.edid().map(|e| (e.maker, e.model.unwrap_or_default(), e.serial.unwrap_or_default())))?;
             // (The modes listed now. Those it was set up with may be the
             // kernel's own, for a monitor without an EDID.)
-            Some((who, drm.get_connector(handle, false).map(|c| c.modes().to_vec()).unwrap_or_default()))
+            Some((who, handle, drm.get_connector(handle, false).ok().map(|c| c.modes().to_vec())))
         });
         let more = !device.unidentified.displays.is_empty();
         if !more {
             device.unidentified.timer = None;
         }
-        for (output, (who, modes)) in told {
-            self.backend_data.seen_monitors.saw(&output.name(), &who, &modes);
+        for (output, (who, handle, modes)) in told {
+            let refreshed = modes.as_deref().is_some_and(|modes| {
+                self.backend_data
+                    .backends
+                    .get_mut(&node)
+                    .and_then(|device| device.surfaces.values_mut().find(|s| s.output == output))
+                    .is_some_and(|surface| surface.drm_modes.refresh(&output, handle, modes))
+            });
+            self.backend_data.seen_monitors.saw(&output.name(), &who, modes.as_deref().unwrap_or_default());
+            // An identity change already announces the display. The EDID
+            // can also confirm the guessed monitor with a different list.
+            let only_modes = refreshed && crate::desktop::display_identity(&output) == who;
             let (make, model, serial) = who;
             self.display_identified(&output, make, model, serial);
+            if only_modes {
+                self.ipc.broadcast(olo_protocol::Event::OutputsChanged { outputs: self.output_infos() });
+            }
         }
         more
     }
@@ -3170,7 +3277,7 @@ impl AnvilState<UdevData> {
                 device_id: node,
                 render_node: device.render_node,
                 output,
-                drm_modes: connector.modes().to_vec(),
+                drm_modes: ConnectorModes { handle, timings: connector.modes().to_vec() },
                 drm_output,
                 disable_direct_scanout,
                 #[cfg(feature = "debug")]
@@ -3421,6 +3528,13 @@ impl AnvilState<UdevData> {
                 DrmScanEvent::Changed { connector, crtc } => (ConnectorChange::ModesChanged, connector, crtc),
             };
             let Some(device) = self.backend_data.backends.get_mut(&node) else { break };
+            if matches!(change, ConnectorChange::ModesChanged)
+                && let Some(surface) = crtc.and_then(|crtc| device.surfaces.get_mut(&crtc))
+                && surface.drm_modes.handle == connector.handle()
+            {
+                surface.drm_modes.refresh(&surface.output, connector.handle(), connector.modes());
+                continue;
+            }
             if matches!(change, ConnectorChange::Disconnected) && crtc.is_none() {
                 device.covered.forget(connector.handle());
             }
@@ -3543,16 +3657,8 @@ impl AnvilState<UdevData> {
 
         // (A display out of the layout for a remote session shows the
         // curtain: its frames are finished too.)
-        let output = if let Some(output) =
-            self.space.outputs().chain(self.remote_desktop.hidden.iter()).find(|o| o.user_data().get::<UdevOutputId>() == Some(&UdevOutputId { device_id: surface.device_id, crtc }))
-        {
-            output.clone()
-        } else {
-            // somehow we got called with an invalid output
-            return;
-        };
-
-        let Some(frame_duration) = output.current_mode().map(|mode| Duration::from_secs_f64(1_000f64 / mode.refresh as f64)) else {
+        let id = UdevOutputId { device_id: surface.device_id, crtc };
+        let Some((output, frame_duration)) = frame_arrived(&self.space, &self.mirrors, &self.remote_desktop.hidden, &mut self.felt, |o| o.user_data().get::<UdevOutputId>() == Some(&id)) else {
             return;
         };
 
@@ -3562,9 +3668,6 @@ impl AnvilState<UdevData> {
         });
 
         let seq = metadata.as_ref().map(|metadata| metadata.sequence).unwrap_or(0);
-
-        // (A key or a click followed to the display: here it is.)
-        crate::state::felt_shown(&mut self.felt, &output);
 
         let (clock, flags) = if let Some(tp) = tp {
             (tp.into(), wp_presentation_feedback::Kind::Vsync | wp_presentation_feedback::Kind::HwClock | wp_presentation_feedback::Kind::HwCompletion)
@@ -4859,6 +4962,34 @@ mod tests {
     }
 
     #[test]
+    fn a_flip_still_completes_after_the_display_becomes_a_mirror() {
+        use crate::input_handler::touch_input_tests::Window;
+        use crate::test_panels::{Rig, isolated};
+
+        isolated("udev::tests::a_flip_still_completes_after_the_display_becomes_a_mirror", || {
+            let mut rig = Rig::start();
+            let _app = Window::framed(&mut rig, 1);
+            let client = rig.state.all_windows()[0].meta().owner.borrow().as_ref().unwrap().1.clone();
+            let state = &mut rig.state;
+            let [source, mirror] = &rig.panels;
+            // Publish the window's new output after the fixture moved it.
+            state.space.refresh();
+            let now = std::time::Instant::now();
+            state.felt.pressed(crate::felt::What::Key, client.clone(), || "test".into(), None, now);
+            state.felt.drew(&client, now);
+            crate::state::felt_framed(&mut state.felt, &state.space, mirror);
+            assert!(state.felt.awaits_show());
+
+            state.space.unmap_output(mirror);
+            state.mirrors.push(mirror.clone());
+            crate::render::set_mirror_source(mirror, Some(source.clone()));
+            let arrived = super::frame_arrived(&state.space, &state.mirrors, &state.remote_desktop.hidden, &mut state.felt, |o| o == mirror);
+            assert_eq!(state.felt.kept().count(), 1, "the key is still waiting for the frame that showed it");
+            assert_eq!(arrived.unwrap().0, *mirror);
+        });
+    }
+
+    #[test]
     fn a_lit_mirror_takes_its_dark_sources_shots_too() {
         use crate::input_handler::touch_input_tests::Window;
         use crate::test_panels::{Rig, isolated};
@@ -5035,6 +5166,46 @@ mod tests {
         assert_eq!(selected, modes[0]);
         assert_eq!(output.current_mode(), Some(selected.into()));
         assert_eq!(native, modes[1].into());
+        // A saved mode the monitor has withdrawn cannot be selected.
+        let (output, selected, _) = probe(&modes[1..]).unwrap();
+        assert_eq!(selected, modes[1]);
+        assert_eq!(output.current_mode(), Some(modes[1].into()));
+    }
+
+    #[test]
+    fn a_late_native_mode_is_selectable_without_switching_the_display() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("udev::tests::a_late_native_mode_is_selectable_without_switching_the_display", || {
+            let mut rig = Rig::start();
+            rig.state.backend_data.allow_resolution_change = true;
+            let output = rig.attach_sized("DP-2", 1280, 720);
+            let [active, fallback] = test_modes();
+            let native = test_mode((3840, 2560, 4000, 2600, 624_000, super::ModeTypeFlags::PREFERRED.bits()));
+            let handle = smithay::reexports::drm::control::from_u32(1).unwrap();
+            let mut modes = super::ConnectorModes { handle, timings: vec![active, fallback] };
+            output.add_mode(fallback.into());
+            output.set_preferred(fallback.into());
+            let info = |rig: &Rig| rig.state.output_infos().into_iter().find(|o| o.name == "DP-2").unwrap();
+            let before = info(&rig);
+
+            modes.refresh(&output, handle, &[active, native]);
+            let now = info(&rig);
+            assert_eq!((now.current_mode, now.position, now.scale), (before.current_mode, before.position, before.scale));
+            assert_eq!(output.preferred_mode(), Some(native.into()));
+            assert!(now.modes.contains(&configured_mode(native.into()).mode.unwrap()));
+            assert!(rig.state.configure_output("DP-2", configured_mode(fallback.into())).is_err());
+            assert_eq!(modes.find(native.into()), Some(native));
+            rig.state.configure_output("DP-2", configured_mode(native.into())).unwrap();
+            assert_eq!(output.current_mode(), Some(native.into()));
+
+            // A second rescan drops even the mode on screen. Keep the
+            // picture until the person chooses one still offered.
+            modes.refresh(&output, handle, &[active]);
+            assert_eq!(output.current_mode(), Some(native.into()));
+            assert!(info(&rig).modes.contains(&configured_mode(native.into()).mode.unwrap()));
+            modes.committed(&output, active.into());
+            assert!(rig.state.configure_output("DP-2", configured_mode(native.into())).is_err());
+        });
     }
 
     #[test]

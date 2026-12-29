@@ -1,0 +1,331 @@
+"""Two OTalk clients edit one Rex guide while replies to one client wait."""
+
+from contextlib import contextmanager, suppress
+import json
+import os
+from pathlib import Path
+import socket
+import socketserver
+from threading import Event, Lock, Thread
+
+
+SERVER = Path("/work/rex.sock")
+RELAY = Path("/work/desk/guide.sock")
+SETUP = "com.superlogical.onboarding."
+TOOLS = {"welcome": "Command Palette…", "styling": "Appearance…", "integrations": "Set Up Coding Agents…",
+         "migrate": "Import Settings…", "devices": "Pair a Device…", "finish": "Shortcuts…"}
+
+
+def shutdown(pair):
+    for sock in pair:
+        with suppress(OSError):
+            sock.shutdown(socket.SHUT_RDWR)
+
+
+class Stream(socketserver.BaseRequestHandler):
+    """Hold at most one chunk per stream. Outgoing edits still reach Rex."""
+
+    def handle(self):
+        gate = self.server
+        with socket.socket(socket.AF_UNIX) as upstream:
+            pair = (upstream, self.request)
+            with gate.lock:
+                if gate.offline:
+                    return
+                upstream.connect(str(SERVER))
+                gate.streams.add(pair)
+
+            def forward(src, dst):
+                try:
+                    while chunk := src.recv(65536):
+                        if src is upstream and gate.waiting():
+                            gate.held.set()
+                            if not gate.deliver.wait(30):
+                                return
+                        dst.sendall(chunk)
+                except OSError:
+                    pass
+                finally:
+                    shutdown(pair)
+
+            replies = Thread(target=forward, args=pair, daemon=True)
+            replies.start()
+            forward(self.request, upstream)
+            replies.join(2)
+            with gate.lock:
+                gate.streams.discard(pair)
+
+
+class Relay(socketserver.ThreadingUnixStreamServer):
+    daemon_threads = True
+
+    def __init__(self):
+        self.lock = Lock()
+        self.offline = False
+        self.streams = set()
+        self.deliver = Event()
+        self.deliver.set()
+        self.held = Event()
+        self.pause_when = None
+        super().__init__(str(RELAY), Stream)
+
+    def waiting(self):
+        if self.pause_when is not None:
+            with self.lock:
+                if self.pause_when is not None and self.pause_when():
+                    self.pause_when = None
+                    self.delay()
+        return not self.deliver.is_set()
+
+    def delay(self):
+        self.held.clear()
+        self.deliver.clear()
+
+    def disconnect(self):
+        with self.lock:
+            self.offline = True
+            for pair in self.streams:
+                shutdown(pair)
+            self.deliver.set()
+
+    def reconnect(self):
+        with self.lock:
+            self.offline = False
+
+
+@contextmanager
+def relaying():
+    with Relay() as gate:
+        thread = Thread(target=gate.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield gate
+        finally:
+            gate.disconnect()
+            gate.shutdown()
+            thread.join()
+
+
+def exercise(session, title, studio, intent, *, check, wait_for, save_report, rpc, view):
+    desk = session.desktop()
+    owner = session.front(title)
+    peer = session.scratch / "peer"
+    program = session.program
+    check(session.args.client and session.args.client_case == ["setup-peers"] and os.getuid() != 0
+          and Path.cwd() == Path("/work") and session.scratch == Path("/work/desk")
+          and session.profile == session.scratch / "profile" and session.private_socket().is_socket()
+          and desk.get("OLO_TEST_DESKTOP") == session.name and desk.get("OLO_TEST_DESKTOP_ID")
+          and Path(desk["XDG_RUNTIME_DIR"]).resolve(strict=True) == session.scratch / "run"
+          and session.env["REX_SERVER_SOCKET"] == os.environ.get("REX_SERVER_SOCKET") == "unix://" + str(SERVER)
+          and desk["OLO_REX_MANAGE_SOCK"] == session.env["OLO_REX_MANAGE_SOCK"]
+          and SERVER.is_socket() and SERVER.resolve() == SERVER and {n for _, n in socket.if_nameindex()} == {"lo"}
+          and all(p.resolve() == p and not os.path.lexists(p) for p in (peer, RELAY))
+          and program == session.client_binary == Path("/target/debug/otalk")
+          and Path(f"/proc/{owner['pid']}/exe").samefile(program)
+          and [s["session_id"] for s in rpc("session.list")["sessions"]] == [studio],
+          "Use a new isolated Studio workspace and its own Rex server.")
+    before = view(studio)["windows"]
+    grants = session.ipc("get_settings")["settings"]["rex"]
+    instance = rpc("server.status")["instance_id"]
+    report = dict(steps=[])
+
+    def create():
+        layout = dict(block=dict(flavor=SETUP + "onboarding"))
+        added = rpc("session.create", label="Guide", initial_windows=[dict(layout=layout)])
+        [tab] = added["initial_windows"]
+        [block] = tab["block_ids"]
+        return added["session_id"], tab["window_id"], block
+
+    # Both guides have the same title. Use the session, tab and block IDs.
+    shared, separate = create(), create()
+    check(len({studio, shared[0], separate[0]}) == 3 and shared[2] != separate[2], "Expected two new guides.")
+    report.update(shared=shared, separate=separate)
+
+    def state(guide, generation, step=None):
+        sid, _, block = guide
+        expected = dict(generation=generation)
+        if step:
+            expected["step"] = step
+        wait_for(f"{sid} at {expected}", lambda: rpc(SETUP + "state", session_id=sid, block_id=block) == expected, 8)
+        report["steps"].append(dict(session=sid, **expected))
+        save_report("setup-peers", report)
+
+    def read(operation, data=None):
+        env = dict(session.env, OLO_SOCKET=str(session.private_socket()))
+        return json.loads(session.run(program, "--profile", peer, "rex", operation, env=env, data=data))
+
+    def send(operation, **params):
+        return read("perform", json.dumps(dict(intent=operation, **params)))
+
+    def connected():
+        try:
+            return any(h["id"] == "local" and h["connected"] and not h["remote"] for h in read("inventory")["hosts"])
+        except RuntimeError:
+            return False
+
+    def attached():
+        # The server sees the relay process as the second Unix peer.
+        return {row["principal"]["pid"]: row["client_id"] for row in rpc("client.list", session_id=shared[0])["clients"]
+                if row.get("connection_state") == "connected" and (row.get("info") or {}).get("kind") == "app"}
+
+    def clients():
+        ids = attached()
+        if set(ids) == {owner["pid"], os.getpid()} and len(set(ids.values())) == 2:
+            return [ids[owner["pid"]], ids[os.getpid()]]
+
+    def selected(i, guide):
+        sid, tab, _ = guide
+        return any(s["host"] == "local" and not s["remote"] and (s["id"], s["window_id"]) == (sid, tab)
+                   for s in commands[i]("GetRexSessionsIntent", onlyCurrent=True)["sessions"])
+
+    def choose(i, guide):
+        sid, tab, _ = guide
+        wait_for(f"client {i} to list {sid}", lambda: any((s["id"], s["window_id"]) == (sid, tab)
+                 for s in commands[i]("GetRexSessionsIntent")["sessions"]), 10)
+        commands[i]("OpenRexSessionIntent", session=dict(host="local", id=sid))
+        check(selected(i, guide), "The client switched to a different session.")
+
+    def locate(i):
+        return next((w for w in session.screen() if w.get("content") and not w.get("settling")
+                     and all(w.get(k) == windows[i][k] for k in ("id", "pid", "surface", "app_id", "title"))), None)
+
+    def controls(i, page):
+        w = locate(i)
+        if not w:
+            return
+        session.pid = w["pid"]
+        for tree in session.menu(tree=True):
+            if (tree.get("surface") != w["surface"] or tree["title"] != title
+                    or any(abs(tree[k] - w["content"][k]) > 1 for k in ("width", "height"))):
+                continue
+            nodes = [n for n in tree["nodes"] if not n.get("offscreen") and min(n["width"], n["height"]) > 0]
+            names = [n.get("name") for n in nodes if n["role"] == "Button"]
+            if any(n["role"] == "Terminal" for n in nodes):
+                return
+            if not page:
+                if "Next" not in names and "Get Started…" in names:
+                    return w, nodes
+                return
+            progress = f"{list(TOOLS).index(page) + 1} / 6"
+            if (names.count(TOOLS[page]) == 1 and "Get Started…" not in names
+                    and any(n["role"] == "ProgressBar" and n.get("name") == progress for n in nodes)):
+                return w, nodes
+
+    def shown(i, page):
+        return wait_for(f"client {i} to show {page or 'Get Started'}", lambda: controls(i, page), 10)
+
+    def press(i, page, name, guide=shared):
+        sid, tab, block = guide
+        check(name in ("Next", "Back", "Close") and locate(i), "Unexpected setup action or window.")
+        session.ipc("activate", id=windows[i]["id"])
+        wait_for("focus in the chosen client", lambda: (w := locate(i)) and w["focused"], 6)
+        w, _ = shown(i, page)
+        session.kit("move", round(w["content"]["x"] + 12), round(w["content"]["y"] + 12))
+        check(selected(i, guide) and view(sid)["active_window_id"] == tab
+              and view(sid)["windows"][0]["focused_block_id"] == block, "The selected guide changed.")
+        w, nodes = controls(i, page)
+        [button] = [n for n in nodes if n["role"] == "Button" and n.get("name") == name and n.get("enabled")]
+        front = locate(i)
+        check(front and front["focused"] and front["content"] == w["content"]
+              and all(0 <= button[k] < button[k] + button[d] <= w["content"][d] + 1
+                      for k, d in (("x", "width"), ("y", "height"))), "The setup window moved or lost focus.")
+        session.kit("click", *(round(w["content"][k] + button[k] + button[d] / 2)
+                              for k, d in (("x", "width"), ("y", "height"))))
+
+    commands = intent, send
+    state(shared, 0)
+    state(separate, 0)
+    session.run(program, "--profile", peer, "demo", "rex", "--no-open")
+    with relaying() as gate:
+        session.kit("run", "REX_SERVER_SOCKET=unix://" + str(RELAY), "OLO_REX_MANAGE_SOCK=" + desk["OLO_REX_MANAGE_SOCK"],
+                    program, "--profile", peer, "open", "rex", "--new-window")
+        second = wait_for("another OTalk process", lambda: next((w for w in session.screen() if w["title"] == title
+                          and w["pid"] != owner["pid"] and w["focused"] and w.get("surface") and not w.get("settling")), None), 15)
+        check(second["app_id"] != owner["app_id"] and Path(f"/proc/{second['pid']}/exe").samefile(program),
+              "The second window needs its own OTalk profile.")
+        windows = owner, second
+        wait_for("the second client on the test server", connected, 12)
+        for i in (0, 1):
+            choose(i, shared)
+            shown(i, "welcome")
+        left, right = wait_for("two connected clients on the same guide", clients, 10)
+        report.update(clients=[left, right], pids=[w["pid"] for w in windows])
+
+        # Both users edit Styling. The second user has yet to receive
+        # the first user's choice when Back reaches the shared server.
+        press(0, "welcome", "Next")
+        state(shared, 1, "styling")
+        shown(1, "styling")
+        gate.delay()
+        press(0, "styling", "Next")
+        state(shared, 2, "integrations")
+        check(gate.held.wait(3), "The relay did not hold the first change.")
+        press(1, "styling", "Back")
+        state(shared, 3, "welcome")
+        shown(1, "welcome")
+        shown(0, "welcome")
+        gate.deliver.set()
+        press(0, "welcome", "Next")
+        state(shared, 4, "styling")
+        shown(1, "styling")
+        report["competing"] = True
+
+        # Change guides while the first guide's set_step reply is pending.
+        gate.delay()
+        press(1, "styling", "Next")
+        state(shared, 5, "integrations")
+        check(gate.held.wait(3), "The relay did not hold a pending update.")
+        choose(1, separate)
+        press(0, "integrations", "Next")
+        state(shared, 6, "migrate")
+        gate.deliver.set()
+        shown(1, "welcome")
+        press(1, "welcome", "Next", separate)
+        state(separate, 1, "styling")
+        shown(0, "migrate")
+        state(shared, 6, "migrate")
+        report["switch"] = True
+        choose(1, shared)
+        shown(1, "migrate")
+
+        # Queue Back behind the second client's pending Next. Drop its
+        # connection before either the reply or the other edit arrives.
+        gate.delay()
+        press(1, "migrate", "Next")
+        state(shared, 7, "devices")
+        check(gate.held.wait(3), "The relay did not hold the reply before disconnect.")
+        press(1, "devices", "Back")
+        shown(1, "migrate")
+        press(0, "devices", "Next")
+        state(shared, 8, "finish")
+        gate.disconnect()
+        wait_for("only the original client on the guide", lambda: attached() == {owner["pid"]: left}, 10)
+        wait_for("the peer to notice its lost connection", lambda: not connected(), 10)
+        report["disconnected"] = True
+        press(0, "finish", "Back")
+        state(shared, 9, "devices")
+        gate.reconnect()
+        wait_for("the second client to reconnect", connected, 20)
+        restored = wait_for("both clients back on the guide", clients, 15)
+        check(restored[0] == left and selected(1, shared) and instance == rpc("server.status")["instance_id"],
+              "Reconnection changed the server, workspace or other client.")
+        shown(1, "devices")
+        state(shared, 9, "devices")
+        report["restored"] = restored
+
+        press(1, "devices", "Next")
+        state(shared, 10, "finish")
+        shown(0, "finish")
+        press(1, "finish", "Back")
+        state(shared, 11, "devices")
+        press(0, "devices", "Close")
+        state(shared, 12)
+        for i in (0, 1):
+            shown(i, None)
+        state(separate, 1, "styling")
+        check(clients() == restored and view(studio)["windows"] == before
+              and session.ipc("get_settings")["settings"]["rex"] == grants,
+              "Setup changed the connections, Studio or saved host permissions.")
+        report["closed"] = True
+        save_report("setup-peers", report)
+        print("Checked two live guides, a delayed edit, a workspace switch and a reconnect.", flush=True)

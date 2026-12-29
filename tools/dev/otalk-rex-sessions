@@ -1,0 +1,293 @@
+"""Exercise the session selector and sidebar on the private desktop."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import subprocess
+
+
+def exercise_sessions(session, title, studio, intent, sample, client, *, check, wait_for, save_report, view, rpc):
+    desk = session.desktop()
+    owner = session.front(title)
+    endpoint = "unix:///work/rex.sock"
+    work = Path("/work")
+    check(session.args.client and session.args.client_case == ["sessions"] and os.getuid() != 0
+          and Path.cwd() == work and os.environ.get("HOME") == "/work/home"
+          and session.scratch == work / "desk" and session.profile.resolve(strict=True) == work / "desk/profile"
+          and sample.resolve(strict=True) == work / "home/Term Project" and session.private_socket().is_socket()
+          and desk.get("OLO_SESSION") == "1" and desk.get("OLO_TEST_DESKTOP") == session.name and desk.get("OLO_TEST_DESKTOP_ID")
+          and not desk.get("OLO_REAL_SESSION") and session.env.get("OLO_NO_WAYLAND_PROXY") == "1"
+          and Path(desk["HOME"]).resolve(strict=True) == work / "desk/desks" / session.name / "home"
+          and Path(desk["XDG_RUNTIME_DIR"]).resolve(strict=True) == work / "desk/run"
+          and os.environ.get("REX_SERVER_SOCKET") == session.env["REX_SERVER_SOCKET"] == endpoint
+          and (work / "rex.sock").is_socket() and Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk"),
+          "Sessions needs the isolated OTalk desktop and Rex server.")
+    grants = session.ipc("get_settings")["settings"]["rex"]
+    check(not grants["hosts"] and not grants.get("host_policies", {}).get("local", {}).get("allow_ui_remote_control"),
+          "This case needs the initial local host policy.")
+    instance = rpc("server.status")["instance_id"]
+    log = []
+
+    def action(name, **args):
+        command = dict(id=name, args=args) if args else name
+        reply = intent("RunRexActionIntent", action=command)
+        check(reply["result"] == "actions" and len(reply["results"]) == 1, f"Unexpected result from {name}.")
+        return reply["results"][0]
+
+    def shell(sid, block):
+        process = rpc("com.superlogical.terminal.process", session_id=sid, block_id=block)
+        fg = process.get("foreground") or {}
+        pid = fg.get("pid")
+        if not pid or pid != (process.get("child") or {}).get("pid"):
+            return
+        path = Path(f"/proc/{pid}")
+        check(fg.get("name") == "bash" and fg["user_id"] == os.getuid() and (path / "exe").samefile("/bin/bash"),
+              "Expected an idle private shell.")
+        return pid, int((path / "stat").read_text().rsplit(")", 1)[1].split()[19])
+
+    def tabs(sid):
+        live = view(sid)
+        result = {}
+        for tab in live["windows"]:
+            [block] = [p["block_id"] for layer in tab["layers"] for p in layer["blocks"]]
+            check(block and block == tab["focused_block_id"], "A session lost focus in a tab.")
+            result[tab["window_id"]] = block
+        check(live["session_id"] == sid and len(result) == len(live["windows"]), "The session or one of its tabs changed.")
+        return result
+
+    members = {}
+    selected = {}
+    shells = {}
+    names = {}
+    expanded = {}
+
+    def remember(sid, label, count):
+        check(sid and sid not in members, "New Session reused a session.")
+        members[sid] = tabs(sid)
+        selected[sid] = view(sid)["active_window_id"]
+        names[sid] = label
+        check(len(members[sid]) == count and selected[sid] in members[sid], "A new session selected the wrong tab.")
+        for pane in members[sid].values():
+            identity = wait_for("a new session’s shell", lambda: shell(sid, pane))
+            check(pane not in shells and identity not in shells.values(), "The new session reused a shell.")
+            shells[pane] = identity
+
+    def server():
+        return {s["session_id"]: s["label"] for s in rpc("session.list")["sessions"]}
+
+    def guard():
+        check(rpc("server.status")["instance_id"] == instance and server() == names,
+              "The private server, sessions or names changed.")
+        for sid, windows in members.items():
+            check(tabs(sid) == windows and view(sid)["active_window_id"] == selected[sid]
+                  and all(shell(sid, b) == shells[b] for b in windows.values()), "A tab, selection or shell changed.")
+
+    def rendered(nodes, sid, order):
+        visible = [n for n in nodes if not n.get("offscreen")]
+        strip = [n["selected"] for n in visible if n["role"] == "Tab" and "selected" in n]
+        pane = [n for n in visible if n["role"] == "Terminal"]
+        if strip != [w == selected[sid] for w in members[sid]] or len(pane) != 1 or not pane[0].get("focused"):
+            return
+        rows = sorted((n for n in visible if n["role"] == "DisclosureTriangle" and n.get("name") in names.values()),
+                      key=lambda n: n["y"])
+        if len(rows) != len(order):
+            return
+        children = sorted((n for n in visible if n["role"] == "Tab" and "checked" in n), key=lambda n: n["y"])
+        for i, (item, row) in enumerate(zip(order, rows)):
+            opened = expanded.get(item, item == sid)
+            if row["name"] != names[item] or row["checked"] != opened:
+                return
+            end = rows[i + 1]["y"] if i + 1 < len(rows) else float("inf")
+            shown = [t["checked"] for t in children if row["y"] < t["y"] < end]
+            if shown != ([item == sid and t == selected[item] for t in members[item]] if opened else []):
+                return
+        return rows
+
+    def verify(sid, step):
+        order = list(server())
+
+        def read():
+            rows = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+            if len(rows) != 1 or rows[0]["id"] != sid or rows[0]["window_id"] != selected[sid]:
+                return
+            check(rows[0]["host"] == "local" and not rows[0]["remote"], "The request selected a different host.")
+            w, nodes = session.inspect()
+            if w and w["pid"] == owner["pid"] and w["surface"] == owner["surface"] and w["focused"]:
+                return rendered(nodes, sid, order)
+
+        visible = wait_for("the requested session, selected shell and sidebar after " + step, read, 10)
+        guard()
+        log.append(dict(step=step, session=sid, tab=selected[sid], order=order,
+                        expanded=[s for s, n in zip(order, visible) if n["checked"]]))
+        save_report("sessions", dict(sessions=members, shells=shells, steps=log))
+        return visible
+
+    def choose(sid, window=None):
+        if window:
+            action("session.select", session_id=sid, window_id=window)
+            selected[sid] = window
+        else:
+            check(action("session.select", session_id=sid) == {"session_id": sid}, "Go to Session returned another ID.")
+        verify(sid, "explicit-tab" if window else "remembered-tab")
+
+    def cycle(sid, forward):
+        order = list(server())
+        chosen = order[(order.index(sid) + (1 if forward else -1)) % len(order)]
+        cmd = "session.next" if forward else "session.previous"
+        check(action(cmd) == {"session_id": chosen}, f"{cmd} returned a different session.")
+        verify(chosen, cmd)
+        return chosen
+
+    def rejected(run, reason):
+        try:
+            run()
+        except RuntimeError as error:
+            result = json.loads(str(error).split(" failed. ", 1)[1])
+            check(result.get("ok") is False and result.get("error") == reason, f"Unexpected refusal. {error}")
+        else:
+            raise RuntimeError("The client accepted an unavailable or ambiguous session.")
+
+    def disclose(command, active, sid=None):
+        target = sid or active
+        result = action("session." + command, **({"session_id": sid} if sid else {}))
+        if command == "collapse_others":
+            expanded.update({s: False for s in names if s != target})
+        else:
+            expanded[target] = command == "expand"
+        check(result == dict(session_id=target, expanded=expanded.get(target, target == active)),
+              "The disclosure reply addressed a different session.")
+        return verify(active, command + ("-named" if sid else "-current"))
+
+    def switch(destination=None):
+        caption = "Switch Sessions"
+        previous = {w["id"] for w in session.screen()}
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            pending = worker.submit(action, "session.switch")
+            dialog = session.front(caption)
+            check(dialog["id"] not in previous and dialog["pid"] == owner["pid"], "Unexpected session picker.")
+            try:
+                session.find("Switch", caption, role="Button", enabled=True)
+                session.fill("Search", caption, destination or "missing-session-fixture")
+                session.find("Switch", caption, role="Button", enabled=bool(destination))
+                check(not pending.done() and session.front(caption)["id"] == dialog["id"], "The session picker changed.")
+                session.click("Switch" if destination else "Cancel", caption)
+                session.gone(caption)
+                if destination:
+                    check(pending.result(timeout=15)["session_id"] == destination, "The picker chose the wrong session.")
+                else:
+                    rejected(lambda: pending.result(timeout=15), "The choice was canceled.")
+            finally:
+                if any(w["id"] == dialog["id"] and w["pid"] == owner["pid"] and w["title"] == caption for w in session.screen()):
+                    session.ipc("close", id=dialog["id"])
+
+    check(server() == {studio: "Studio"} and instance and client, "Expected one Studio session.")
+    remember(studio, "Studio", 2)
+    original = selected[studio]
+    verify(studio, "studio")
+    cycle(studio, True)
+    cycle(studio, False)
+    choose(studio, next(w for w in members[studio] if w != original))
+    peers = []
+    for _ in range(2):
+        entry = intent("NewRexSessionIntent", name="Notes", host="local", folder=str(sample))["session"]
+        check(entry["host"] == "local" and not entry["remote"], "New Session used a different host.")
+        remember(entry["id"], "Notes", 1)
+        peers.append(entry["id"])
+        verify(entry["id"], "new")
+    first, second = peers
+    rejected(lambda: intent("OpenRexSessionIntent", session="Notes"), "More than one session matches. Choose a host and use the ID.")
+    verify(second, "ambiguous")
+    switch()
+    verify(second, "cancelled")
+    switch(first)
+    verify(first, "picked-by-id")
+    choose(studio)
+    # Cross both ends in both directions with a second tab selected in Studio.
+    order = list(server())
+    choose(order[0])
+    active = cycle(order[0], False)
+    for _ in range(len(order)):
+        active = cycle(active, True)
+    for _ in range(len(order)):
+        active = cycle(active, False)
+
+    choose(first)
+    disclose("expand", first, studio)
+    disclose("expand", first, second)
+    disclose("expand", first)
+    disclose("collapse", first, second)
+    rows = disclose("collapse_others", first)
+    # Two identically named controls. Address the second session by its
+    # server position, then confirm that only its own children appeared.
+    row = rows[list(server()).index(second)]
+    session.kit("click", *(round(owner["content"][k] + row[k] + row[n] / 2)
+                           for k, n in (("x", "width"), ("y", "height"))))
+    expanded[second] = True
+    verify(first, "click-duplicate")
+    disclose("collapse", first)
+    disclose("expand", first)
+    disclose("collapse_others", first, second)
+    missing = "not-an-attached-session"
+    check(missing not in server(), "The missing fixture ID is live.")
+    for cmd in ("session.collapse", "session.expand", "session.collapse_others", "session.select"):
+        reason = "The requested session is not attached." if cmd == "session.select" else "The session is no longer available."
+        rejected(lambda: action(cmd, session_id=missing), reason)
+        verify(first, "stale-" + cmd)
+    stale = dict(id="session.select", args=dict(session_id=second, window_id=selected[first]))
+    wrong_tab = "The requested tab is no longer in that session."
+    rejected(lambda: intent("RunRexActionIntent", action=stale), wrong_tab)
+    verify(first, "wrong-session-tab")
+    batch = [dict(id="session.select", args=dict(session_id=second)), stale, "session.next"]
+    result = intent("RunRexActionIntent", action=batch)
+    check(result == dict(result="interrupted", completed=1, operation=2, status="failed", results=[dict(session_id=second)], reason=wrong_tab),
+          "A refused second step ran a later action or lost the first selection.")
+    verify(second, "interrupted-selection")
+
+
+    # This request goes through the original app connection. The host
+    # has no UI Remote Control grant and must leave the selection alone.
+    peers = [c for c in rpc("client.list", session_id=studio)["clients"]
+             if (c.get("info") or {}).get("kind") == "app" and c.get("connection_state") == "connected"]
+    check(len(peers) == 1 and peers[0]["client_id"] == client and peers[0]["principal"]["pid"] == owner["pid"]
+          and session.ipc("get_settings")["settings"]["rex"] == grants, "The client or its policy changed.")
+    request = dict(client_id=client, action="session.select", args=dict(session_id=first), timeout_ms=3000)
+    denied = subprocess.run(["/usr/bin/rex", "--server=" + endpoint, "--autostart=false", "api", "call",
+                             "client.perform", json.dumps(request)], stdin=subprocess.DEVNULL,
+                            capture_output=True, text=True, timeout=8)
+    check(denied.returncode != 0 and "UI Remote Control is disabled" in denied.stdout + denied.stderr,
+          "The private client did not refuse the remote selection for the expected reason.")
+    verify(second, "denied-remote")
+
+    # Rename the first session's tab from a second caller, then select
+    # the session by ID without a tab and refresh its current view.
+    rpc("session.set_window_label", session_id=first, window_id=selected[first], label="Outline")
+    verify(second, "inactive-edit")
+    choose(first)
+    check(action("session.refresh") == dict(session_id=first), "Refresh returned another session.")
+    session.find(lambda n: n.get("name") == "Outline" and n.get("selected"), title, role="Tab")
+    verify(first, "refresh")
+
+    # Leave both inactive sessions open and collapse the selected one.
+    # Default expansion on a fresh desktop would invert all three rows.
+    disclose("expand", first, studio)
+    disclose("collapse", first)
+    session.snapshot("sessions-before", title)
+    control = session.profile / ".run/terminal"
+    previous = session.server_pid()
+    check(previous and control.is_socket(), "Expected a live private workspace.")
+    fd = os.open(control, os.O_PATH | os.O_NOFOLLOW)
+    try:
+        owner, _ = session.reload(lambda nodes: rendered(nodes, first, order))
+        check(owner["pid"] == peers[0]["principal"]["pid"] and owner["title"] == title
+              and session.server_pid() != previous and session.desktop()["OLO_SESSION_PID"] == desk["OLO_SESSION_PID"]
+              and control.is_socket() and not os.path.samestat(os.fstat(fd), control.stat()),
+              "The original OTalk client did not restore in the private desktop.")
+    finally:
+        os.close(fd)
+    verify(first, "restored")
+    session.snapshot("sessions-restored", title)
+    disclose("expand", first)
+    choose(studio, original)
+    verify(studio, "returned")
+    check(session.ipc("get_settings")["settings"]["rex"] == grants, "The replay changed the host settings.")
+    print("Checked session traversal, duplicate names, stale and denied choices, and sidebar restore.", flush=True)

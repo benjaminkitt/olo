@@ -157,7 +157,13 @@ impl Options {
             }
             ready.push(Handoff { window: Some((saved.window, saved.access_epoch)), data });
         }
-        self.protection.encode(&ready)
+        let handoff = self.protection.encode(&ready)?;
+        if self.foundation == crate::Foundation::Rex {
+            let windows = serde_json::from_str(&handoff).ok()?;
+            serde_json::to_string(&olo_rex::HostedRex::handoff(windows)).ok()
+        } else {
+            Some(handoff)
+        }
     }
 }
 

@@ -699,7 +699,7 @@ impl Drop for TempPartGuard {
     }
 }
 
-fn ensure_private_dir_sync(dir: &Path) -> io::Result<()> {
+pub(crate) fn ensure_private_dir_sync(dir: &Path) -> io::Result<()> {
     match std::fs::symlink_metadata(dir) {
         Ok(md) => {
             if md.file_type().is_symlink() || !md.is_dir() {
@@ -1033,7 +1033,7 @@ fn validate_single_name(name: &str) -> Result<(), String> {
 /// with `Unsupported` when neither native no-replace rename nor hard links are
 /// supported (never copying bytes directly into the final pathname), and keeps
 /// linked `dst` intact if removing `src` fails.
-fn rename_noreplace(src: &Path, dst: &Path) -> io::Result<()> {
+pub(crate) fn rename_noreplace(src: &Path, dst: &Path) -> io::Result<()> {
     rename_noreplace_inner(src, dst, false, false)
 }
 
@@ -1210,7 +1210,7 @@ async fn remove_stage_dir_async(stage: PathBuf) {
 }
 
 /// Create a fresh private `0700` staging directory exclusively (`mkdir(2)`).
-fn create_private_stage_dir(parent: &Path, prefix: &str) -> io::Result<PathBuf> {
+pub(crate) fn create_private_stage_dir(parent: &Path, prefix: &str) -> io::Result<PathBuf> {
     std::fs::create_dir_all(parent)?;
     let stage = parent.join(format!("{prefix}{}", uuid::Uuid::new_v4().simple()));
     let mut b = std::fs::DirBuilder::new();
@@ -2458,7 +2458,7 @@ async fn handle_upload(
 
 /// Start listening on the Rex files Unix socket for Tracker (`rex://HOST/PATH`).
 pub fn spawn(rt: &tokio::runtime::Handle, state: Arc<Mutex<HubState>>) {
-    let sock = olo_kit_base::tracker::rex_files_socket();
+    let sock = crate::alternate::endpoint(olo_kit_base::tracker::rex_files_socket());
     rt.spawn(async move {
         if let Some(parent) = sock.parent() {
             let _ = std::fs::create_dir_all(parent);

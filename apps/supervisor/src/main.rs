@@ -165,6 +165,8 @@ struct Treated {
     /// has neither the core limit nor the memory group.
     shown: Lowered,
     did: Did,
+    /// The look that first lowered its scheduling, if a look did that.
+    scheduled_in: Option<u64>,
     /// Whether the look has seen to it (one met as it started waits for
     /// that), and whether all of it was lowered then.
     settled: bool,
@@ -176,7 +178,7 @@ struct Treated {
 
 impl Treated {
     fn new(shown: Lowered, did: Did) -> Treated {
-        let mut l = Treated { shown, did, settled: false, whole: false, unit_told: false };
+        let mut l = Treated { shown, did, scheduled_in: None, settled: false, whole: false, unit_told: false };
         l.set("normal", "normal");
         l
     }
@@ -900,6 +902,18 @@ impl Supervisor {
         }
     }
 
+    /// A sampled child was already running when this look lowered its
+    /// parent, even when both times round to the same kernel tick.
+    /// A start event can arrive after that change and uses `born` directly.
+    fn sampled_birth(&self, above: Option<(i32, Known)>, p: &sample::Proc) -> Option<Did> {
+        let already_here = matches!(&above, Some((_, Known::Treated(parent))) if parent.scheduled_in == Some(self.looks));
+        let mut did = self.born(above, p.pid, p.start)?;
+        if already_here {
+            did.was = None;
+        }
+        Some(did)
+    }
+
     /// The record for process `pid` that started at `start` and becomes
     /// background work, maybe again. What it is still owed stays in its
     /// record, to be undone later. If it has no record, `born` is what it was
@@ -1305,7 +1319,7 @@ impl Supervisor {
     fn treat(&mut self, p: &sample::Proc, why: String) -> bool {
         if !self.lowered.contains_key(&p.pid) {
             let Some(nice) = priority::nice_of(p.pid) else { return false };
-            let did = self.taken_up(p.pid, p.start, self.born(self.above_followed(p.pid), p.pid, p.start));
+            let did = self.taken_up(p.pid, p.start, self.sampled_birth(self.above_followed(p.pid), p));
             self.lowered.insert(p.pid, Treated::new(Lowered { pid: p.pid, start: p.start, name: self.name_of(p.pid), why, nice_before: nice, nice, ..Default::default() }, did));
         }
         true
@@ -1405,7 +1419,11 @@ impl Supervisor {
     /// `weigh_units`.)
     fn lower(&mut self, p: &sample::Proc, nice: Option<i32>) {
         let Some(l) = self.lowered.get_mut(&p.pid) else { return };
+        let first = l.did.was.is_none();
         let out = priority::lower(p.pid, nice, &mut l.did.was);
+        if first && l.did.was.is_some() {
+            l.scheduled_in = Some(self.looks);
+        }
         l.set(out.policy, out.io);
         l.whole = out.whole;
         l.shown.nice = out.nice.unwrap_or(l.shown.nice);
@@ -1440,7 +1458,7 @@ impl Supervisor {
         if !treated && self.known(p.pid, |start| start == p.start).is_none() {
             let limited = match self.above_followed(p.pid) {
                 None => self.release_unknown(p.pid, p.start),
-                above => match self.born(above, p.pid, p.start) {
+                above => match self.sampled_birth(above, p) {
                     Some(did) => {
                         self.give_back(p.pid, p.start, did);
                         true
@@ -1902,7 +1920,7 @@ impl Supervisor {
     /// after that. The state doesn't say whether a thread was refused, so
     /// every thread is looked at again.)
     fn taken_over(&mut self, shown: Lowered, did: Did, settled: bool) {
-        self.lowered.insert(shown.pid, Treated { shown, did, settled, whole: false, unit_told: false });
+        self.lowered.insert(shown.pid, Treated { shown, did, scheduled_in: None, settled, whole: false, unit_told: false });
     }
 
     /// Asks again about those that couldn't be told apart then.
@@ -2946,10 +2964,17 @@ mod look_tests {
     fn foreground_job(through_shell: bool) {
         let dir = fixtures::scratch("olo-supervisor-front-");
         let mut terminal = Shell::start(dir.path(), "my-terminal");
+        // A build can pass Supervisor's mark to this shell. Give the
+        // fixture its own starting class before it starts any jobs.
+        if priority::at_our_level(terminal.pid()).unwrap() {
+            assert!(priority::restore(terminal.pid(), &mut priority::left_behind()));
+        }
         let other = if through_shell { terminal.run(Some(&Shell::script(dir.path(), "shell"))) } else { terminal.run_beside() };
-        let job = terminal.run(Some(&Shell::script(dir.path(), "rustc")));
+        // The desktop's own Supervisor lowers rustc as soon as it starts.
+        let compiler = "test-compiler";
+        let job = terminal.run(Some(&Shell::script(dir.path(), compiler)));
         let helper = terminal.run(None);
-        let mut sup = supervisor_under(terminal.pid(), "rustc", &dir.path().join("state.json"));
+        let mut sup = supervisor_under(terminal.pid(), compiler, &dir.path().join("state.json"));
         let settings = PerformanceSettings { priorities: true, background_limit: false, background_memory: false, ..sup.settings.lock().unwrap().clone() };
         let priorities = || (priority::scheduling(job).unwrap(), priority::nice_of(job).unwrap());
         let before = priorities();
@@ -3373,6 +3398,12 @@ mod look_tests {
         can
     }
 
+    // On a hybrid CPU the fixture starts with one efficiency core.
+    // Add one performance core there, or a second core of the same kind.
+    fn two_cores() -> BackgroundCores {
+        BackgroundCores { performance: Share::Count(1), efficiency: Share::Count(1), same: Some(Share::Count(2)) }
+    }
+
     /// A build, and what it started, limited at the look, and all of it
     /// put back when its name is taken off the list; a nice raised in
     /// Preferences reaches it while it runs.
@@ -3637,6 +3668,42 @@ mod look_tests {
             sup.tick();
             assert_eq!(priority::scheduling(child).unwrap(), had, "{since}");
         }
+    }
+
+    #[test]
+    fn a_child_already_sampled_keeps_its_batch_class_in_the_tick_its_parent_is_lowered() {
+        use priority::scheduling;
+        if !can_show() {
+            return;
+        }
+        let dir = fixtures::scratch("olo-supervisor-look-");
+        let mut build = Shell::start(dir.path(), "my-build");
+        let mut sup = supervisor_under(build.pid(), "my-build", &dir.path().join("state.json"));
+        sup.starts.refuse();
+        sup.settings.lock().unwrap().background_limit = false;
+        let before = build.run_beside();
+        // SAFETY: Both calls affect only this fixture's waiting processes.
+        unsafe {
+            assert_eq!(libc::sched_setscheduler(before, libc::SCHED_BATCH, &libc::sched_param { sched_priority: 0 }), 0);
+            assert_eq!(libc::syscall(libc::SYS_ioprio_set, 1, build.pid(), 2 << 13 | 7), 0);
+        }
+        let (own, inherited) = (scheduling(before).unwrap(), scheduling(build.pid()).unwrap());
+        let look = sup.look(1.);
+        let parent = look.procs.iter().find(|p| p.pid == build.pid()).unwrap();
+        let child = look.procs.iter().find(|p| p.pid == before).unwrap();
+        // Lower the parent first. Put its recorded change in the child's
+        // start tick even on a slow machine.
+        sup.background(parent, "my-build", None, false, 10, &mut Some(false));
+        sup.lowered.get_mut(&build.pid()).unwrap().did.since = child.start;
+        let later = build.run_beside();
+        sup.starts.meet(met(later, &[build.pid()], Held::default()));
+        let settings = sup.settings.lock().unwrap().clone();
+        sup.take_look(&settings, &look, 1.);
+        assert!(priority::at_our_level(before).unwrap() && priority::at_our_level(later).unwrap());
+        sup.settings.lock().unwrap().enabled = false;
+        sup.tick();
+        assert_eq!(scheduling(before).unwrap(), own);
+        assert_eq!(scheduling(later).unwrap(), inherited);
     }
 
     /// The supervisor before this one didn't say when the programs it
@@ -4028,7 +4095,7 @@ mod look_tests {
                 assert_eq!(runs(build.pid()).0, before.0);
                 sup.settings.lock().unwrap().background_limit = true;
             }
-            sup.settings.lock().unwrap().background_cores.same = Some(Share::Count(2));
+            sup.settings.lock().unwrap().background_cores = two_cores();
             if how != "seen" {
                 fixtures::while_missed(child, Missed::Later, || sup.tick());
                 assert_eq!([build.pid(), child].map(|pid| runs(pid).0), [&sup.limit.to, &narrow].map(Clone::clone));
@@ -4547,7 +4614,7 @@ mod look_tests {
                 // (Two cores for others until now. Then one of a number that
                 // isn't there to be had.)
                 sup.settings.lock().unwrap().background.clear();
-                sup.settings.lock().unwrap().background_cores.same = Some(Share::Count(2));
+                sup.settings.lock().unwrap().background_cores = two_cores();
                 sup.tick();
                 sup.cores = Cores { same: vec![vec![libc::CPU_SETSIZE as usize - 1], vec![0]], ..Default::default() };
                 cores::set_affinity(script, &one).unwrap();
@@ -4986,8 +5053,9 @@ mod look_tests {
                 // (The shell answers once it has reaped that one.)
                 session.told("echo $$".into());
                 if by == "a look that missed it" {
-                    // (Other builds come and go meanwhile. Nothing is kept of
-                    // them for the app's sake.)
+                    // A build in the same kernel tick as the app would be a
+                    // second possible parent with a different I/O priority.
+                    until_later();
                     fixtures::while_missed(app, Missed::PassedOver, || {
                         for _ in 0..5 {
                             let another = session.run_beside_as(&Shell::script(dir.path(), "my-build"));
@@ -5288,7 +5356,7 @@ mod look_tests {
             {
                 let mut settings = sup.settings.lock().unwrap();
                 settings.background_limit = !off;
-                (settings.background_cores.efficiency, settings.background_cores.same) = (Share::Count(2), Some(Share::Count(2)));
+                settings.background_cores = two_cores();
             }
             if refused {
                 fixtures::while_refused(|| (0..3).for_each(|_| sup.tick()));

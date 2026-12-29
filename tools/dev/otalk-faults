@@ -319,7 +319,7 @@ class Run:
 
     def memory(self):
         before = self.stable()
-        # Constrain the child more strictly than its normal 512 MiB limit.
+        # The worker must respect a limit below its usual 2 GiB.
         limited = subprocess.run(
             [PYTHON, HERE, "--limited-probe"],
             cwd=ROOT,

@@ -22,6 +22,14 @@ struct GlobalParams {
     pad: u32,
 }
 
+impl GlobalParams {
+    fn path_source(mut self, path: &Path<ScaledPixels>) -> Self {
+        // Bit 1 records the source of the intermediate texture.
+        self.pad |= u32::from(path.color.display_p3()) << 1;
+        self
+    }
+}
+
 //Note: we can't use `Bounds` directly here because
 // it doesn't implement Pod + Zeroable
 #[repr(C)]
@@ -1070,21 +1078,14 @@ impl BladeRenderer {
         }
         let format = self.surface.info().format;
         let size = self.surface_config.size;
-        let (texture, view) = create_path_intermediate_texture(&self.gpu, format, size.width, size.height);
-        let msaa = create_msaa_texture_if_needed(&self.gpu, format, size.width, size.height, self.rendering_parameters.path_sample_count);
-        let targets = PathTargets { texture, view, msaa };
+        let targets = PathTargets::new(&self.gpu, format, size, self.rendering_parameters.path_sample_count);
         self.path_targets = Some(targets);
         targets
     }
 
     fn destroy_path_targets(&mut self) {
         if let Some(targets) = self.path_targets.take() {
-            self.gpu.destroy_texture(targets.texture);
-            self.gpu.destroy_texture_view(targets.view);
-            if let Some((msaa_texture, msaa_view)) = targets.msaa {
-                self.gpu.destroy_texture(msaa_texture);
-                self.gpu.destroy_texture_view(msaa_view);
-            }
+            targets.destroy(&self.gpu);
         }
     }
 
@@ -1357,7 +1358,7 @@ impl BladeRenderer {
                         vec![PathSprite { bounds }]
                     };
                     let instance_buf = unsafe { self.instance_belt.alloc_typed(&sprites, &self.gpu) };
-                    encoder.bind(0, &ShaderPathsData { globals, t_sprite: path_view, s_sprite: self.atlas_sampler, b_path_sprites: instance_buf });
+                    encoder.bind(0, &ShaderPathsData { globals: globals.path_source(first_path), t_sprite: path_view, s_sprite: self.atlas_sampler, b_path_sprites: instance_buf });
                     each_part!(encoder, encoder.draw(0, 4, 0, sprites.len() as u32));
                 }
                 PrimitiveBatch::Underlines(underlines) => {
@@ -1513,41 +1514,78 @@ struct PathTargets {
     msaa: Option<(gpu::Texture, gpu::TextureView)>,
 }
 
-fn create_path_intermediate_texture(gpu: &gpu::Context, format: gpu::TextureFormat, width: u32, height: u32) -> (gpu::Texture, gpu::TextureView) {
-    let texture = gpu.create_texture(gpu::TextureDesc {
-        name: "path intermediate",
-        format,
-        size: gpu::Extent { width, height, depth: 1 },
-        array_layer_count: 1,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: gpu::TextureDimension::D2,
-        usage: gpu::TextureUsage::COPY | gpu::TextureUsage::RESOURCE | gpu::TextureUsage::TARGET,
-        external: None,
-    });
-    let texture_view = gpu.create_texture_view(texture, gpu::TextureViewDesc { name: "path intermediate view", format, dimension: gpu::ViewDimension::D2, subresources: &Default::default() });
-    (texture, texture_view)
+impl PathTargets {
+    fn new(gpu: &gpu::Context, format: gpu::TextureFormat, size: gpu::Extent, samples: u32) -> Self {
+        let target = render_target(gpu, "path intermediate", format, size, 1, gpu::TextureUsage::COPY | gpu::TextureUsage::RESOURCE);
+        let msaa = (samples > 1).then(|| render_target(gpu, "path intermediate msaa", format, size, samples, gpu::TextureUsage::empty()).keep());
+        let (texture, view) = target.keep();
+        Self { texture, view, msaa }
+    }
+
+    fn destroy(self, gpu: &gpu::Context) {
+        destroy_target(gpu, (self.texture, self.view));
+        if let Some(msaa) = self.msaa {
+            destroy_target(gpu, msaa);
+        }
+    }
 }
 
-fn create_msaa_texture_if_needed(gpu: &gpu::Context, format: gpu::TextureFormat, width: u32, height: u32, sample_count: u32) -> Option<(gpu::Texture, gpu::TextureView)> {
-    if sample_count <= 1 {
-        return None;
+/// Blade returns plain handles. Give each one back if a later allocation
+/// fails before a frame or a picture takes ownership.
+pub(super) struct Allocation<'a, T> {
+    gpu: &'a gpu::Context,
+    value: Option<T>,
+    destroy: fn(&gpu::Context, T),
+}
+
+impl<T> Allocation<'_, T> {
+    pub(super) fn keep(mut self) -> T {
+        self.value.take().unwrap()
     }
-    let texture_msaa = gpu.create_texture(gpu::TextureDesc {
-        name: "path intermediate msaa",
+
+    pub(super) fn handle(&self) -> T
+    where
+        T: Copy,
+    {
+        self.value.unwrap()
+    }
+}
+
+impl<T> Drop for Allocation<'_, T> {
+    fn drop(&mut self) {
+        if let Some(value) = self.value.take() {
+            (self.destroy)(self.gpu, value);
+        }
+    }
+}
+
+pub(super) fn render_target<'a>(
+    gpu: &'a gpu::Context,
+    name: &str,
+    format: gpu::TextureFormat,
+    size: gpu::Extent,
+    sample_count: u32,
+    usage: gpu::TextureUsage,
+) -> Allocation<'a, (gpu::Texture, gpu::TextureView)> {
+    let texture = gpu.create_texture(gpu::TextureDesc {
+        name,
         format,
-        size: gpu::Extent { width, height, depth: 1 },
+        size,
         array_layer_count: 1,
         mip_level_count: 1,
         sample_count,
         dimension: gpu::TextureDimension::D2,
-        usage: gpu::TextureUsage::TARGET,
+        usage: gpu::TextureUsage::TARGET | usage,
         external: None,
     });
-    let texture_view_msaa =
-        gpu.create_texture_view(texture_msaa, gpu::TextureViewDesc { name: "path intermediate msaa view", format, dimension: gpu::ViewDimension::D2, subresources: &Default::default() });
+    let held = Allocation { gpu, value: Some(texture), destroy: |gpu, t| gpu.destroy_texture(t) };
+    let view = gpu.create_texture_view(texture, gpu::TextureViewDesc { name, format, dimension: gpu::ViewDimension::D2, subresources: &Default::default() });
+    Allocation { gpu, value: Some((held.keep(), view)), destroy: destroy_target }
+}
 
-    Some((texture_msaa, texture_view_msaa))
+pub(super) fn destroy_target(gpu: &gpu::Context, (texture, view): (gpu::Texture, gpu::TextureView)) {
+    gpu.destroy_texture_view(view);
+    gpu.destroy_texture(texture);
 }
 
 /// A set of parameters that can be set using a corresponding environment variable.
@@ -1607,6 +1645,10 @@ impl RenderingParameters {
         [ratios[0] * NORM13, ratios[1] * NORM24, ratios[2] * NORM13, ratios[3] * NORM24]
     }
 }
+
+#[cfg(test)]
+#[path = "p3_tests.rs"]
+mod p3_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1734,6 +1776,11 @@ mod tests {
     /// (`ShadePicture`), eight pixels square. What comes back is received.
     #[cfg(target_os = "linux")]
     fn start(renderer: &mut OffscreenRenderer) -> std::sync::mpsc::Receiver<Result<crate::OffscreenPicture, String>> {
+        start_with_limit(renderer, None)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn start_with_limit(renderer: &mut OffscreenRenderer, limit: Option<u32>) -> std::sync::mpsc::Receiver<Result<crate::OffscreenPicture, String>> {
         use crate::{AtlasKey, ContentMask, ImageId, PaintSurface, PlatformAtlas as _, RenderImageParams, ShadeBlend, ShadeDraw, ShadePicture, SurfaceFrame, point, size};
 
         const SHADER: &str = r#"
@@ -1755,7 +1802,13 @@ mod tests {
         scene.insert_primitive(PaintSurface { order: 0, bounds: half(4.0), content_mask: ContentMask { bounds: half(4.0) }, frame: SurfaceFrame::Paint(Arc::new(green), 1.0) });
         scene.finish();
         let (tx, rx) = std::sync::mpsc::channel();
+        if limit.is_some() {
+            renderer.gpu.refuse_memory_after(limit);
+        }
         renderer.draw(&scene, size(DevicePixels(8), DevicePixels(8)), Box::new(move |got| drop(tx.send(got))));
+        if limit.is_some() {
+            renderer.gpu.refuse_memory(false);
+        }
         rx
     }
 
@@ -1905,6 +1958,28 @@ mod tests {
         });
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "live: rendering, a Vulkan device (lavapipe will do)"]
+    fn a_refused_offscreen_frame_leaves_the_uploads_for_the_next_window() {
+        alone("platform::blade::blade_renderer::tests::a_refused_offscreen_frame_leaves_the_uploads_for_the_next_window", |gpu| {
+            count();
+            // Refuse the readback buffer, the picture's colour and depth
+            // textures, then its drawing data. The two windows share an atlas.
+            for limit in 1..=4 {
+                let shared = context(gpu);
+                let mut first = OffscreenRenderer::new(&shared);
+                let failed = start_with_limit(&mut first, Some(limit)).recv().unwrap();
+                assert!(failed.is_err(), "the first window drew with only {limit} allocations");
+                let mut other = OffscreenRenderer::new(&shared);
+                let image = image::load_from_memory(&draw(&mut other).unwrap().png).unwrap().to_rgba8();
+                assert_eq!(image.get_pixel(1, 4).0, [255, 0, 0, 255], "the other window lost the picture with a limit of {limit}");
+            }
+            only_one(gpu);
+            assert_eq!(destroyed(), made(), "the refused frames kept GPU memory");
+        });
+    }
+
     /// An offscreen frame refused its memory, and one refused a thread to
     /// read it, each say so. Neither spoils anything: the next is drawn, and
     /// the program ends giving all of the GPU's memory back.
@@ -1957,6 +2032,8 @@ const OFFSCREEN_GPU_WAIT_MS: u32 = 1500;
 /// the GPU (never the display thread), makes the PNG and lets the frame's
 /// textures go. A video's picture (`Surfaces`) isn't drawn.
 pub struct OffscreenRenderer {
+    #[cfg(test)]
+    test_target: crate::Gamut,
     pictures: Pictures,
     gpu: Arc<gpu::Context>,
     pipelines: Arc<BladePipelines>,
@@ -1991,15 +2068,9 @@ impl OffscreenFrame {
         for target in self.retired {
             target.destroy(gpu);
         }
-        gpu.destroy_texture_view(self.target.1);
-        gpu.destroy_texture(self.target.0);
+        destroy_target(gpu, self.target);
         if let Some(paths) = self.paths {
-            gpu.destroy_texture_view(paths.view);
-            gpu.destroy_texture(paths.texture);
-            if let Some((texture, view)) = paths.msaa {
-                gpu.destroy_texture_view(view);
-                gpu.destroy_texture(texture);
-            }
+            paths.destroy(gpu);
         }
         gpu.destroy_command_encoder(&mut self.encoder);
     }
@@ -2012,6 +2083,8 @@ impl OffscreenRenderer {
         let pipelines = shared_pipelines(&context.gpu, &context.pipelines, info, rendering_parameters.path_sample_count);
         let atlas_sampler = context.gpu.create_sampler(gpu::SamplerDesc { name: "offscreen sampler", mag_filter: gpu::FilterMode::Linear, min_filter: gpu::FilterMode::Linear, ..Default::default() });
         OffscreenRenderer {
+            #[cfg(test)]
+            test_target: crate::Gamut::Srgb,
             pictures: Pictures::default(),
             gpu: Arc::clone(&context.gpu),
             pipelines,
@@ -2038,6 +2111,15 @@ impl OffscreenRenderer {
         let frame = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.record(scene, width, height))) {
             Ok(frame) => frame,
             Err(_) => {
+                self.atlas.cancel_frame();
+                // The discarded encoder may have initialized new picture
+                // targets. Older ones may still be in use by the last frame.
+                let mut pictures = std::mem::take(&mut self.pictures);
+                let mut belt = self.instance_belt.take();
+                once_drawn(&self.gpu, self.last.clone(), move |gpu| {
+                    pictures.destroy(gpu);
+                    belt.destroy(gpu);
+                });
                 done(Err("the GPU refused to draw it".into()));
                 return;
             }
@@ -2065,30 +2147,21 @@ impl OffscreenRenderer {
     fn record(&mut self, scene: &Scene, width: u32, height: u32) -> OffscreenFrame {
         let gpu = Arc::clone(&self.gpu);
         let extent = gpu::Extent { width, height, depth: 1 };
-        let texture = gpu.create_texture(gpu::TextureDesc {
-            name: "offscreen",
-            format: OFFSCREEN_FORMAT,
-            size: extent,
-            array_layer_count: 1,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: gpu::TextureDimension::D2,
-            usage: gpu::TextureUsage::TARGET | gpu::TextureUsage::COPY,
-            external: None,
-        });
-        let view = gpu.create_texture_view(texture, gpu::TextureViewDesc { name: "offscreen view", format: OFFSCREEN_FORMAT, dimension: gpu::ViewDimension::D2, subresources: &Default::default() });
-        let paths = (!scene.paths.is_empty()).then(|| {
-            let (texture, view) = create_path_intermediate_texture(&gpu, OFFSCREEN_FORMAT, width, height);
-            PathTargets { texture, view, msaa: create_msaa_texture_if_needed(&gpu, OFFSCREEN_FORMAT, width, height, self.rendering_parameters.path_sample_count) }
-        });
+        let target = render_target(&gpu, "offscreen", OFFSCREEN_FORMAT, extent, 1, gpu::TextureUsage::COPY);
+        let (texture, view) = target.handle();
+        let paths = (!scene.paths.is_empty()).then(|| PathTargets::new(&gpu, OFFSCREEN_FORMAT, extent, self.rendering_parameters.path_sample_count));
+        let held_paths = paths.map(|paths| Allocation { gpu: &gpu, value: Some(paths), destroy: |gpu, p| p.destroy(gpu) });
         // (Rows apart by a multiple of 256 bytes, as every backend takes.)
         let row = (width * 4).next_multiple_of(256);
         let buffer = gpu.create_buffer(gpu::BufferDesc { name: "offscreen read", size: row as u64 * height as u64, memory: gpu::Memory::Shared });
-        let mut encoder = gpu.create_command_encoder(gpu::CommandEncoderDesc { name: "offscreen", buffer_count: 1 });
+        let read = Allocation { gpu: &gpu, value: Some(buffer), destroy: |gpu, b| gpu.destroy_buffer(b) };
+        let encoder = gpu.create_command_encoder(gpu::CommandEncoderDesc { name: "offscreen", buffer_count: 1 });
+        let mut commands = Allocation { gpu: &gpu, value: Some(encoder), destroy: |gpu, mut e| gpu.destroy_command_encoder(&mut e) };
+        let encoder = commands.value.as_mut().unwrap();
         encoder.start();
-        self.atlas.before_frame(&mut encoder);
+        self.atlas.before_frame(encoder);
         encoder.init_texture(texture);
-        self.pictures.prepare(scene, &gpu, &mut encoder, &mut self.instance_belt);
+        self.pictures.prepare(scene, &gpu, encoder, &mut self.instance_belt);
         if let Some(paths) = paths {
             encoder.init_texture(paths.texture);
             if let Some((msaa, _)) = paths.msaa {
@@ -2096,6 +2169,8 @@ impl OffscreenRenderer {
             }
         }
         let globals = GlobalParams { viewport_size: [width as f32, height as f32], premultiplied_alpha: 0, pad: 0 };
+        #[cfg(test)]
+        let globals = GlobalParams { pad: u32::from(self.test_target == crate::Gamut::DisplayP3), ..globals };
         let mut pass = encoder.render(
             "offscreen",
             gpu::RenderTargetSet { colors: &[gpu::RenderTarget { view, init_op: gpu::InitOp::Clear(gpu::TextureColor::TransparentBlack), finish_op: gpu::FinishOp::Store }], depth_stencil: None },
@@ -2118,7 +2193,7 @@ impl OffscreenRenderer {
                 PrimitiveBatch::Paths(paths_batch) => {
                     let (Some(first_path), Some(targets)) = (paths_batch.first(), paths) else { continue };
                     drop(pass);
-                    rasterize_paths(&gpu, &mut encoder, &self.pipelines, &mut self.instance_belt, targets, paths_batch, width as f32, height as f32);
+                    rasterize_paths(&gpu, encoder, &self.pipelines, &mut self.instance_belt, targets, paths_batch, width as f32, height as f32);
                     pass =
                         encoder.render("offscreen", gpu::RenderTargetSet { colors: &[gpu::RenderTarget { view, init_op: gpu::InitOp::Load, finish_op: gpu::FinishOp::Store }], depth_stencil: None });
                     let mut draw = pass.with(&self.pipelines.paths);
@@ -2130,7 +2205,7 @@ impl OffscreenRenderer {
                         vec![PathSprite { bounds }]
                     };
                     let instance_buf = unsafe { self.instance_belt.alloc_typed(&sprites, &gpu) };
-                    draw.bind(0, &ShaderPathsData { globals, t_sprite: targets.view, s_sprite: self.atlas_sampler, b_path_sprites: instance_buf });
+                    draw.bind(0, &ShaderPathsData { globals: globals.path_source(first_path), t_sprite: targets.view, s_sprite: self.atlas_sampler, b_path_sprites: instance_buf });
                     draw.draw(0, 4, 0, sprites.len() as u32);
                 }
                 PrimitiveBatch::Underlines(underlines) => {
@@ -2218,10 +2293,21 @@ impl OffscreenRenderer {
         if let mut transfer = encoder.transfer("offscreen read") {
             transfer.copy_texture_to_buffer(texture.into(), buffer.into(), row, extent);
         }
-        let sync = gpu.submit(&mut encoder);
-        self.instance_belt.flush(&sync);
-        self.atlas.after_frame(&sync);
-        OffscreenFrame { retired: std::mem::take(&mut self.pictures.retired), sync, encoder, target: (texture, view), paths, buffer, width, height, row }
+        let sync = gpu.submit(encoder);
+        let frame = OffscreenFrame {
+            retired: std::mem::take(&mut self.pictures.retired),
+            sync,
+            encoder: commands.keep(),
+            target: target.keep(),
+            paths: held_paths.map(Allocation::keep),
+            buffer: read.keep(),
+            width,
+            height,
+            row,
+        };
+        self.instance_belt.flush(&frame.sync);
+        self.atlas.after_frame(&frame.sync);
+        frame
     }
 }
 

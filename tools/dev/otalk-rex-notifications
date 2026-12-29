@@ -1,0 +1,485 @@
+"""Drive the private Rex server, desktop notification service and fake speaker."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+
+
+# The process writes only the fixed events below. A line in its terminal
+# confirms the server consumed the event even when no banner is expected.
+REPORTER = r"""
+import base64, os, sys
+with open(sys.argv[1], "rb") as pipe:
+    for line in pipe:
+        step, osc = line.rstrip().split(b" ", 1)
+        if osc.startswith(b"7501;"):
+            prefix, message = osc.split(b":msg=", 1)
+            osc = prefix + b":msg=" + base64.b64encode(message)
+        os.write(1, b"\x1b]" + osc + b"\x07" + step + b"\r\n")
+"""
+
+SERVICE = Path("/target/debug/olo-notifications")
+TERMINAL = "client.setting.notifications.macos.terminal_notifications"
+ACTIVITY = "client.setting.notifications.activity."
+STATUS = {
+    "working": ("Agent working", "information"),
+    "blocked": ("Agent blocked", "important"),
+    "error": ("Agent failed", "error"),
+    "done": ("Agent finished", "information"),
+}
+CUES = {
+    "loading": "device-added", "attention": "message-new-instant",
+    "error": "dialog-error", "success": "complete", "warning": "dialog-warning",
+    "ready": "service-login", "tap": "bell",
+}
+
+
+def exercise(session, title, target, intent, *, check, wait_for, save_report, view, rpc, close_tab):
+    owner = session.front(title)
+    root = Path("/work/desk")
+    folder = root / "desks" / session.name
+    env = session.desktop()
+    bus = "unix:path=" + str(folder / "bus")
+    check(session.args.client_case == ["notifications"] and Path.cwd() == Path("/work")
+          and session.scratch == root == root.resolve(strict=True)
+          and session.profile.resolve(strict=True) == root / "profile"
+          and env["OLO_TEST_DESKTOP"] == session.name and env.get("OLO_TEST_DESKTOP_ID")
+          and env["DBUS_SESSION_BUS_ADDRESS"] == bus and (folder / "bus").is_socket()
+          and env["XDG_RUNTIME_DIR"] == str(root / "run")
+          and os.environ["REX_SERVER_SOCKET"] == session.env["REX_SERVER_SOCKET"] == "unix:///work/rex.sock"
+          and Path("/work/rex.sock").is_socket() and not env.get("OLO_REAL_SESSION")
+          and owner["app_id"].startswith("olo.otalk.") and Path(f"/proc/{owner['pid']}/exe").samefile(session.program),
+          "Use the private notification desktop and Studio client.")
+    [original] = view(target)["windows"]
+    start = original["focused_block_id"]
+    profile = session.profile / "rex/terminal/preferences.json"
+
+    def saved():
+        return json.loads(profile.read_bytes())["choices"]["values"]
+
+    initial = saved()
+    position = "client.setting.notifications.overview.position"
+    changed = set()
+    evidence = {}
+
+    def action(label, **args):
+        reply = intent("RunRexActionIntent", action=dict(id=label, args=args))
+        check(reply["result"] == "actions" and len(reply["results"]) == 1, f"Rex refused {label}.")
+        return reply["results"][0]
+
+    def setting(suffix, value):
+        key = TERMINAL if suffix == "terminal" else ACTIVITY + suffix
+        if saved()[key] != value:
+            changed.add(suffix)
+            args = value if isinstance(value, dict) else {"value": value}
+            check(action(key, **args) == value and saved()[key] == value,
+                  f"Rex did not apply and save {key}.")
+
+    def notes(*args):
+        result = session.run(SERVICE, "--bus", bus, *args, env={**session.env, **{k: v for k, v in env.items() if isinstance(v, str)}})
+        return json.loads(result) if "--json" in args else result
+
+    def ready():
+        try:
+            return notes("--list", "--json")
+        except RuntimeError:
+            return None
+
+    def own():
+        [w] = [w for w in session.screen() if w["id"] == owner["id"]]
+        check(w["pid"] == owner["pid"] and w["surface"] == owner["surface"], "The Studio window changed.")
+        return w
+
+    def active(tab, pane):
+        state = view(target)
+        return state["active_window_id"] == tab and any(
+            w["window_id"] == tab and w["focused_block_id"] == pane for w in state["windows"])
+
+    def hide():
+        check(active(original["window_id"], start), "The Studio shell changed before the report.")
+        session.ipc("minimize", id=owner["id"])
+        wait_for("Studio to leave the foreground", lambda: (w := own())["minimized"] and not w["focused"])
+
+    def banner(summary):
+        previous = session.pid
+        session.pid = service
+        try:
+            for tree in session.menu(tree=True):
+                if tree.get("layer") != "notifications":
+                    continue
+                for node in tree["nodes"]:
+                    if (node["role"] == "Label" and node.get("name") == summary and not node.get("offscreen")
+                            and 0 <= node["x"] < node["x"] + node["width"] <= tree["width"] + 1
+                            and 0 <= node["y"] < node["y"] + node["height"] <= tree["height"] + 1):
+                        return True
+        finally:
+            session.pid = previous
+
+    def current():
+        return [n for n in notes("--list", "--json")["notifications"] if n["app"] == title]
+
+    def observe(stage, osc, *, state=None, delivered=True, shown=True, cue=None, volume=0, visit=False, hold=False, source=None):
+        check(own()["minimized"] and active(original["window_id"], start), "A report moved Studio.")
+        before = {n["id"] for n in current()}
+        record = evidence[stage] = {}
+        save_report("notification-events", evidence)
+        meter.before(stage)
+        reports, block = source or (writer, pane)
+        reports.write((stage + " " + osc + "\n").encode())
+
+        def processed():
+            text = rpc("com.superlogical.terminal.format", session_id=target, block_id=block,
+                       args=dict(format="text", trim=True, unwrap=True, area={"to": "cursor"}))["content"]
+            record["marker"] = stage in text.splitlines()
+            if not record["marker"]:
+                return False
+            if state:
+                rows = rpc("com.superlogical.terminal.program_status", session_id=target, block_id=block)["records"]
+                record["state"] = any(r["id"] == "build" and r["state"] == state for r in rows)
+                return any(r["id"] == "build" and r["state"] == state and r.get("msg") == stage for r in rows)
+            return True
+
+        def latest():
+            fresh = [n for n in current() if n["id"] not in before]
+            check(len(fresh) <= 1, f"{stage} sent duplicate notifications.")
+            if fresh:
+                return fresh[0]
+
+        try:
+            wait_for(stage + " on the private server", processed, 8)
+            record["processed"] = True
+            if delivered:
+                n = wait_for(stage + " in Notifications", latest, 8)
+                record.update(summary=n["summary"], body=n["text"], kind=n["kind"],
+                              live=n["live"], shown=n["shown"], unread=n["unread"])
+                check(n["desktop_entry"] == owner["app_id"] and n["live"] and n["unread"]
+                      and n["shown"] == shown and any(a[0] == "default" for a in n["actions"]),
+                      f"{stage} reached the wrong application or presentation. {record}")
+                if state:
+                    label, kind = STATUS[state]
+                    check((n["summary"], n["kind"], n["text"]) == ("Studio · " + label, kind, stage),
+                          f"Wrong {state} notification. {record}")
+                else:
+                    check(n["kind"] == "information" and stage in (n["summary"] + " " + n["text"]),
+                          f"Wrong terminal notification. {record}")
+                    if osc.startswith("777;"):
+                        check(n["summary"] == "Studio · Build <report>" and n["text"] == stage,
+                              "OSC 777 changed the literal title or body.")
+                if shown:
+                    wait_for("the visible " + stage + " title", lambda: banner(n["summary"]), 4)
+                    record["visible_title"] = True
+            record["streams"] = meter.after(stage, cue, volume)["streams"]
+            if delivered and not shown:
+                check(not banner(n["summary"]), f"{stage} showed a disabled banner.")
+                record["visible_title"] = False
+            if not delivered:
+                check(not latest(), f"{stage} sent a disabled banner.")
+                record["delivered"] = False
+            check(own()["minimized"] and active(original["window_id"], start), "A notification stole focus.")
+            if hold:
+                return n["id"] if delivered else None
+            if visit:
+                notes("--invoke", str(n["id"]), "default")
+                def arrived():
+                    w = own()
+                    record["activation"] = dict(focused=w["focused"], minimized=w["minimized"], pane=active(tab, pane))
+                    return w["focused"] and record["activation"]["pane"]
+
+                wait_for("the originating Studio pane", arrived, 8)
+                wait_for("the activated notice to leave", lambda: not any(
+                    v["id"] == n["id"] and (v["shown"] or v["unread"]) for v in current()))
+                record["selected_origin"] = True
+                rpc("session.focus_block", session_id=target, block_id=start)
+                wait_for("the starting Studio shell", lambda: active(original["window_id"], start))
+            else:
+                check(action("client.tab.unread", block_id=pane, unread=False) is False, "Could not read the reporting pane.")
+                if delivered:
+                    wait_for("withdrawal of " + stage, lambda: all(v["id"] != n["id"] for v in current()), 5)
+                    check(any(v["id"] == n["id"] and v.get("why") == "withdrawn"
+                              for v in notes("--cleared", "--json")["archived"]), "Wrong withdrawal reason.")
+                    record["withdrawn"] = True
+        finally:
+            save_report("notification-events", evidence)
+
+    def status(stage, state, name, volume=.25, *, delivered=True, sound=True, master=True, quiet=False, visit=False, hold=False, source=None):
+        setting("system_notifications", master)
+        setting("sound_volume", volume)
+        setting("sounds", sound)
+        setting("status_" + state, dict(tabs=True, dock_badge=True, notifications=delivered, sound=True, sound_name=name))
+        return observe(stage, f"7501;id=build:state={state}:msg={stage}", state=state, delivered=delivered and master,
+                       shown=not quiet, cue=CUES[name] if sound and not quiet else None,
+                       volume=volume if sound and not quiet else 0, visit=visit, hold=hold, source=source)
+
+    def outstanding(other, peer, second):
+        def withdrawn(identifier):
+            return any(n["id"] == identifier and n.get("why") == "withdrawn"
+                       for n in notes("--cleared", "--json")["archived"])
+
+        def live():
+            return {n["id"] for n in current() if n["live"] and n["unread"]}
+
+        approval = status("Waiting", "blocked", "attention", sound=False, hold=True)
+        failure = status("Broken", "error", "error", sound=False, hold=True, source=(second, peer))
+        check(approval != failure and live() == {approval, failure}, "One pane replaced the other pane’s notification.")
+        # Do not mark either pane read. A new working report answers the request.
+        status("Answered", "working", "loading", sound=False, delivered=False, hold=True)
+        wait_for("only the error to remain", lambda: withdrawn(approval) and live() == {failure}, 5)
+        check(action("client.tab.mute", window_id=other) is True, "The first toggle did not mute the job.")
+        wait_for("the error to leave on mute", lambda: withdrawn(failure) and not live(), 5)
+        setting("sounds", True)
+        observe("Muted", "7501;id=build:state=done:msg=Muted", state="done", delivered=False, hold=True, source=(second, peer))
+        check(action("client.tab.mute", window_id=other) is False, "The second toggle did not restore the job.")
+        check(action("client.tab.unread", block_id=pane, unread=False) is False and not live(),
+              "Unmuting replayed an old report.")
+        evidence["pair"] = dict(independent=True, answered=True, failure_kept=True, mute_withdrew=True, unmuted=True)
+        save_report("notification-events", evidence)
+
+    def detached():
+        # Put the reporting pane and a different active pane in the same tab.
+        # The previous OSC 9 click returned to this pane in the main window.
+        check(evidence["Nine"]["selected_origin"] and own()["focused"], "The original notice lost Studio.")
+        report = evidence["detached"] = {}
+        session.pid = owner["pid"]
+
+        def visible(window, count, index):
+            windows = [w for w in session.screen() if w["id"] == window["id"] and w["pid"] == owner["pid"]
+                       and w.get("surface") == window["surface"] and w["focused"] and not w.get("settling")]
+            if len(windows) != 1:
+                return False
+            trees = [t for t in session.menu(tree=True) if t.get("surface") == window["surface"]]
+            if len(trees) != 1:
+                return False
+            panes = sorted((n for n in trees[0]["nodes"] if n["role"] == "Terminal" and not n.get("offscreen")),
+                           key=lambda n: (n["x"], n["y"]))
+            return len(panes) == count and [i for i, n in enumerate(panes) if n.get("focused")] == [index]
+
+        def select(block):
+            rpc("session.focus_block", session_id=target, block_id=block)
+            wait_for("the requested Studio pane", lambda: active(tab if block != start else original["window_id"], block))
+
+        def reporter():
+            proc = rpc("com.superlogical.terminal.process", session_id=target, block_id=pane)["child"]
+            pid = proc["pid"]
+            check(Path(f"/proc/{pid}/exe").samefile("/usr/bin/python3"), "The reporter was replaced.")
+            return pid, Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+
+        process = reporter()
+        select(pane)
+        session.find(lambda n: n.get("selected") and (n.get("name") or "").startswith("Reporter"), title, role="Tab")
+        [sibling] = action("pane.split.right")["block_ids"]
+        check(sibling not in (pane, start), "The split reused an existing pane.")
+        wait_for("the other half of the split", lambda: active(tab, sibling) and visible(owner, 2, 1))
+        action("client.tab.move_to_new_window")
+
+        def detached_window():
+            return next((w for w in session.screen() if w["pid"] == owner["pid"] and w["id"] != owner["id"]
+                         and w.get("surface") and visible(w, 2, 1)), None)
+
+        torn = wait_for("the detached reporting tab", detached_window, 10)
+        check(torn["surface"] != owner["surface"] and active(tab, sibling), "The detached selection changed.")
+        report.update(original=owner["surface"], detached=torn["surface"], reporter=pane, sibling=sibling)
+        save_report("notification-events", evidence)
+
+        def background():
+            session.ipc("minimize", id=torn["id"])
+            wait_for("the detached window to minimize", lambda: any(
+                w["id"] == torn["id"] and w["minimized"] for w in session.screen()))
+            select(start)
+            session.ipc("activate", id=owner["id"])
+            wait_for("the original tab to return", lambda: visible(owner, 1, 0))
+            hide()
+
+        background()
+        ident = observe("Detached", "777;notify;Build <report>;Detached", hold=True)
+        [note] = [n for n in current() if n["id"] == ident and n["live"] and n["unread"]]
+        check(not note.get("show") and not note.get("runs"), "A live pane alert must not relaunch an app.")
+        check(reporter() == process, "Detaching the tab restarted the reporter.")
+        notes("--invoke", str(ident), "default")
+
+        def arrived():
+            destination = visible(torn, 2, 0)
+            report.update(primary=own()["focused"], destination=destination, exact=active(tab, pane))
+            return destination and report["exact"] and not report["primary"]
+
+        try:
+            wait_for("the left pane in the detached window", arrived, 8)
+            check(reporter() == process, "The activated reporter changed.")
+            wait_for("the detached notice to clear", lambda: all(
+                n["id"] != ident or not n["unread"] and not n["shown"] for n in current()))
+        finally:
+            save_report("notification-events", evidence)
+
+        # Return the same tab, then remove just its reporting pane while
+        # the desktop still has its alert. The sibling must not receive it.
+        action("client.tab.move_to_new_window")
+        def returned():
+            report["windows"] = [{k: w.get(k) for k in ("id", "surface", "focused", "minimized")}
+                                 for w in session.screen() if w["pid"] == owner["pid"]]
+            return not any(w["id"] == torn["id"] for w in report["windows"])
+
+        try:
+            wait_for("the detached window to close", returned)
+            wait_for("the reporting pane on the server", lambda: active(tab, pane))
+            wait_for("the primary workspace and left terminal to regain focus", lambda: returned() and visible(owner, 2, 0))
+        finally:
+            report["returned"] = active(tab, pane)
+            save_report("notification-events", evidence)
+        select(start)
+        wait_for("the original terminal", lambda: visible(owner, 1, 0))
+        hide()
+        removed = observe("Removed", "9;Removed", hold=True)
+        check(reporter() == process and removed != ident, "Expected a new alert from the original reporter.")
+        rpc("block.close", session_id=target, block_id=pane, undoable_for_secs=0)
+        wait_for("the reporter to leave its sibling", lambda: any(
+            w["window_id"] == tab and [b["block_id"] for layer in w["layers"] for b in layer["blocks"]] == [sibling]
+            for w in view(target)["windows"]))
+        wait_for("the old notice to be withdrawn", lambda: any(
+            n["id"] == removed and n.get("why") == "withdrawn" for n in notes("--cleared", "--json")["archived"]))
+        # There is no default action on an archived row. Invoking it
+        # from the CLI would ask the desktop to relaunch the application.
+        check(all(n["id"] != removed for n in current()) and own()["minimized"] and active(original["window_id"], start),
+              "The old alert opened a different pane.")
+        report["withdrawn_after_close"] = True
+        save_report("notification-events", evidence)
+        # The minimized window has no content rectangle for front().
+        session.ipc("activate", id=owner["id"])
+        wait_for("the original terminal before cleanup", lambda: visible(owner, 1, 0))
+
+    meter = runpy.run_path(str(Path(__file__).with_name("otalk-rex-notification-sound")))["make_meter"](session)
+    meter.start()
+    try:
+        service = int(session.kit("run", *meter.env, SERVICE, "--bus", bus).split()[-1])
+        check(Path(f"/proc/{service}/exe").samefile(SERVICE), "Expected the private notification service.")
+        first = wait_for("the private notification bus", ready, 10)
+        check(not first["quiet"] and not first["notifications"], "Expected an empty notification history.")
+        meter.preview(title, action=action, saved=saved, wait_for=wait_for)
+
+        # Make the first alert after a restart audible except for the saved volume.
+        setting("system_notifications", True)
+        check(initial[ACTIVITY + "sounds"] is False and action(ACTIVITY + "sounds") is True,
+              "The sound switch did not turn on from its default.")
+        changed.add("sounds")
+        setting("sound_volume", 0)
+        setting("terminal", False)
+        silent = saved()
+        previous = owner
+        lock = session.profile / ".run/terminal-automation"
+        check(lock.resolve(strict=True) == lock, "The private notification profile lost its lock.")
+
+        def released():
+            with lock.open("rb") as handle:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return False
+            return all(w["pid"] != previous["pid"] for w in session.screen())
+
+        def connected():
+            try:
+                listing = intent("GetRexSessionsIntent")
+            except (OSError, ValueError, RuntimeError):
+                return False
+            return any(s["host"] == "local" and s["id"] == target for s in listing["sessions"])
+
+        session.ipc("close", id=previous["id"])
+        wait_for("the notification client to release its profile", released, 15)
+        session.launch("open", "rex", "--new-window")
+        owner = session.front(title)
+        check(owner["pid"] != previous["pid"] and owner["app_id"] == previous["app_id"]
+              and Path(f"/proc/{owner['pid']}/exe").samefile(session.program), "Expected a new private client.")
+        wait_for("the original Studio session", connected)
+        intent("OpenRexSessionIntent", session=dict(host="local", id=target))
+        wait_for("the original terminal", lambda: active(original["window_id"], start))
+        check(silent == saved(), "The new client lost its notification settings.")
+        evidence["reopened"] = dict(same_terminal=True, preferences=True, volume=silent[ACTIVITY+"sound_volume"], terminal=silent[TERMINAL])
+
+        with tempfile.TemporaryDirectory(prefix="notify-", dir="/work") as temp:
+            pipe = Path(temp) / "reports"
+            os.mkfifo(pipe, 0o600)
+            with os.fdopen(os.open(pipe, os.O_RDWR), "wb", buffering=0) as writer:
+                options = dict(command=["/usr/bin/python3", "-IB", "-c", REPORTER, str(pipe)], cwd=temp,
+                               shell="none", exit={"on_completion": False})
+                job = rpc("session.new_window", session_id=target, window_label="Reporter", focus=False,
+                          layout=dict(block=dict(flavor="com.superlogical.terminal.shell", options=options)))
+                tab = job["window_id"]
+                [pane] = job["block_ids"]
+                check(tab and pane and tab != original["window_id"] and pane != start, "Expected a new reporting pane.")
+                session.find("Reporter", title, role="Tab")
+                hide()
+                try:
+                    observe("Restarted", "7501;id=build:state=error:msg=Restarted", state="error", cue=CUES["error"])
+                    # Check the stock status rules before changing any channel.
+                    level = initial[ACTIVITY + "sound_volume"]
+                    setting("sound_volume", level)
+                    check(all(initial[ACTIVITY + "status_" + state] == saved()[ACTIVITY + "status_" + state]
+                              for state in STATUS), "The master switch changed a status rule.")
+                    for state, sound in (("working", None), ("blocked", "attention"), ("error", "error"), ("done", "success")):
+                        stage = "Default" + state.title()
+                        observe(stage, f"7501;id=build:state={state}:msg={stage}", state=state, delivered=bool(sound),
+                                cue=CUES[sound] if sound else None, volume=level if sound else 0)
+                    status("Compiling", "working", "loading")
+                    # Neither the tab indicator nor the position of a copy notice
+                    # controls a desktop banner. Keep terminal alerts disabled.
+                    setting("tab_activity", False)
+                    check(action(position, value="bottom_left") == "bottom_left" and saved()[position] == "bottom_left",
+                          "Could not change the position of an in-window notice.")
+                    status("Approval", "blocked", "attention")
+                    evidence["independent"] = dict(tabs=saved()[ACTIVITY + "tab_activity"], position=saved()[position],
+                                                   terminal=saved()[TERMINAL])
+                    check(action(position, value=initial[position]) == initial[position], "Could not restore notice placement.")
+                    setting("tab_activity", initial[ACTIVITY + "tab_activity"])
+                    status("Failed", "error", "error", .75)
+                    status("Lower", "error", "error", .25, master=False)
+                    status("WithoutBanner", "done", "ready", delivered=False)
+                    status("Warning", "blocked", "warning")
+                    status("Tap", "working", "tap")
+                    status("Disabled", "done", "success", sound=False)
+                    status("Zero", "error", "error", 0)
+                    setting("sound_volume", .25)
+                    meter.permissions(title, notes=notes, saved=saved, observe=observe)
+                    notes("--dnd", "on")
+                    wait_for("Do Not Disturb", lambda: notes("--list", "--json")["quiet"])
+                    status("Quiet", "working", "loading", quiet=True)
+                    notes("--dnd", "off")
+                    wait_for("normal delivery", lambda: not notes("--list", "--json")["quiet"])
+                    status("Finished", "done", "success", visit=True)
+                    session.front(title)
+                    other_pipe = Path(temp) / "other"
+                    os.mkfifo(other_pipe, 0o600)
+                    with os.fdopen(os.open(other_pipe, os.O_RDWR), "wb", buffering=0) as second:
+                        options = dict(options, command=[*options["command"][:-1], str(other_pipe)])
+                        peer = rpc("session.new_window", session_id=target, window_label="Second task", focus=False,
+                                   layout=dict(block=dict(flavor="com.superlogical.terminal.shell", options=options)))
+                        second_tab = peer["window_id"]
+                        [second_pane] = peer["block_ids"]
+                        check(second_tab not in (tab, original["window_id"]) and second_pane not in (pane, start),
+                              "Expected a second reporting tab.")
+                        try:
+                            session.find("Second task", title, role="Tab")
+                            hide()
+                            outstanding(second_tab, second_pane, second)
+                        finally:
+                            close_tab(target, second_tab)
+                    setting("sounds", False)
+                    check(saved()[TERMINAL] is False, "Rex forgot the terminal notification switch.")
+                    observe("DeniedNine", "9;DeniedNine", delivered=False)
+                    observe("DeniedBody", "777;notify;Build;DeniedBody", delivered=False)
+                    setting("terminal", True)
+                    observe("Details", "777;notify;Build <report>;Details", visit=True)
+                    hide()
+                    observe("Nine", "9;Nine", visit=True)
+                    detached()
+                finally:
+                    close_tab(target, tab)
+        session.front(title)
+        for suffix in sorted(changed):
+            setting(suffix, initial[TERMINAL if suffix == "terminal" else ACTIVITY + suffix])
+        check(saved() == initial and active(original["window_id"], start), "The notification check changed Studio.")
+        evidence["restored"] = True
+        save_report("notification-events", evidence)
+    finally:
+        meter.finish()

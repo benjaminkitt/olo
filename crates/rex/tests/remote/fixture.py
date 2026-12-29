@@ -15,7 +15,10 @@ ADDR = "unix://" + str(SOCKET)
 
 
 def outer(binary, case):
-    programs = ["bwrap", "rex"]
+    server = os.environ.get("OLO_REX_TEST_BIN")
+    if server and (not Path(server).is_absolute() or not Path(server).is_file() or not os.access(server, os.X_OK)):
+        raise ValueError("OLO_REX_TEST_BIN must name an absolute executable path.")
+    programs = ["bwrap"] if server else ["bwrap", "rex"]
     if case.startswith("ssh") or case.startswith("remote"):
         programs += ["sshd", "ssh-keygen"]
     if case == "ssh_agent":
@@ -64,6 +67,10 @@ def outer(binary, case):
                 "--setenv", "USER", "scratch", "--setenv", "SHELL", "/bin/sh", "--setenv", "XDG_RUNTIME_DIR", "/fixture/run",
                 "--setenv", "XDG_STATE_HOME", "/fixture/state", "--setenv", "REX_SERVER_SOCKET", str(SOCKET),
                 "--chdir", "/fixture/home", "--", "/usr/bin/python3", "-I", "/fixture.py", "inside", case]
+        if server:
+            # Give the test server, its CLI and the fake SSH host the same
+            # pinned build. The bind lives only in this private namespace.
+            args[args.index("--"):args.index("--")] = ["--ro-bind", server, "/usr/bin/rex"]
         if helper_bin:
             idx = args.index("--")
             extra = ["--ro-bind", helper_bin, "/fixture/olo-rex-link", "--setenv", "OLO_REX_LINK_BIN", "/fixture/olo-rex-link"]

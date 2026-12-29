@@ -1,0 +1,208 @@
+"""Check public Host Tools on two disposable Rex servers, with all remote grants off."""
+
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+
+
+def exercise(session, owner, studio, studio_tab, intent, invoke, rpc, remote, listener, *,
+             check, wait_for, save_report, install, set_records, action, refused, settings, selected, guard_local, apps,
+             link, denial, changed, choose, permissions, workspace):
+    case = "host-states"
+    server = Path("/work/remote/server.sock")
+    check(session.args.client_case == [case] and listener[0] == "127.0.0.1"
+          and Path.cwd() == Path("/work") and os.getuid() != 0
+          and {name for _, name in socket.if_nameindex()} == {"lo"}
+          and session.profile.resolve(strict=True) == Path("/work/desk/profile")
+          and server.is_socket() and server.resolve() == server,
+          "Use the isolated two-server client case.")
+    out = Path("/out")
+    title = owner["title"]
+    host = "host:coast"
+    address = f"http://127.0.0.1:{listener[1]}"
+    name = "Meridian"
+    first = dict(id=host, label=name, endpoint=address, connect_at_start=False)
+    plugin = dict(id="host:glacier", label="Glacier", endpoint="net+no-fixture-plugin://127.0.0.1",
+                  connect_at_start=False)
+    instance = remote("server.status")["instance_id"]
+    check(instance and instance != rpc("server.status")["instance_id"]
+          and not remote("session.list").get("sessions"), "Expected an empty second server.")
+    initial = settings()["rex"]
+    saved = install([first, plugin])
+    proof = {}
+
+    def unchanged():
+        guard_local()
+        check(settings()["rex"] == dict(initial, hosts=saved)
+              and not any(any(s["grants"].values()) for s in saved)
+              and remote("server.status")["instance_id"] == instance,
+              "The client, private server, grants or saved host changed.")
+
+    def picture(label, caption, test):
+        session.snapshot(label, caption)
+        paths = ([p for p in (out / label).glob("*.json") if not p.name.endswith(".review.json")]
+                 if session.args.pictures else [out / (label + ".json")])
+        expected = (15 if session.args.fractional else 9) if session.args.pictures else 1
+        check(len(paths) == expected, f"Expected {expected} trees for {label}.")
+        for p in paths:
+            nodes = [n for n in json.loads(p.read_text()) if not n.get("offscreen")]
+            check(test(nodes), f"Wrong state in {label}/{p.stem}.")
+        proof[label] = len(paths)
+        save_report(case, proof)
+
+    def rejected(identifier, operation, reason, label):
+        session.launch("open", "rex", link(identifier, operation))
+
+        def capture(caption):
+            def correct(nodes):
+                buttons = [n["name"] for n in nodes if n["role"] == "Button" and n["enabled"]]
+                return buttons == ["OK"] and any(n.get("name") == reason for n in nodes)
+            picture(label, caption, correct)
+        denial(reason, capture)
+        unchanged()
+        selected("local", studio, studio_tab)
+        check(not apps(remote) and not remote("session.list").get("sessions")
+              and not any(w["app_id"] == "olo.preferences" for w in session.screen()),
+              "The rejected link connected, created a session or opened an editor.")
+
+    def open_tools():
+        workspace()
+        check(session.menu(invoke_window=dict(surface=owner["surface"], command="otalk:host-tools"))["ok"],
+              "Host Tools did not open.")
+        session.find("Host tools", title, role="ComboBox", value="Connection")
+
+    def page(which, state, required, forbidden, guidance=None, *, empty=None, capture=None):
+        def matches(nodes):
+            def text(role, name, value):
+                return any(n["role"] == role and n.get("name") == name and n.get("value") == value for n in nodes)
+            # The sidebar also has Add Host and New Session buttons.
+            buttons = [n for n in nodes if n["role"] == "Button"]
+            done = next((n for n in buttons if n.get("name") == "Done"), None)
+            help_text = next((n for n in nodes if n.get("name") == "Host guidance"), None)
+            if not done or not help_text:
+                return False
+            offered = {n.get("name") for n in buttons}
+            active = {n.get("name") for n in buttons if n["enabled"]
+                      and help_text["y"] + help_text["height"] < n["y"] and n["y"] + n["height"] < done["y"]}
+            if empty:
+                prompt = next((n for n in nodes if n["role"] == "Label" and n.get("name") == empty), None)
+                if not prompt or any(n["role"] == "Terminal" for n in nodes):
+                    return False
+                active.update(n.get("name") for n in buttons if n["enabled"]
+                              and n["y"] > prompt["y"] + prompt["height"]
+                              and prompt["x"] <= n["x"] + n["width"]/2 <= prompt["x"] + prompt["width"])
+            return (text("ComboBox", "Host tools", which) and text("Label", "Host status", state)
+                    and (guidance is None or text("Label", "Host guidance", guidance))
+                    and required <= active and not (forbidden & offered))
+
+        def showing():
+            w, nodes = session.inspect()
+            return w and w["surface"] == owner["surface"] and w["focused"] and matches(
+                [n for n in nodes if not n.get("offscreen")])
+        try:
+            wait_for(f"{which} on {state} with {sorted(required)}", showing, 12)
+        except Exception:
+            save_report("last-host-page", session.inspect()[1])
+            raise
+        if capture:
+            picture(capture, title, matches)
+        unchanged()
+
+    def program():
+        child = remote("com.superlogical.terminal.process", session_id=sid, block_id=block).get("child") or {}
+        if child.get("pid"):
+            proc = Path("/proc") / str(child["pid"])
+            check((proc / "exe").samefile("/usr/bin/sleep") and proc.stat().st_uid == os.getuid(),
+                  "Expected the private remote program.")
+            return child["pid"], (proc / "stat").read_text().rsplit(")", 1)[1].split()[19]
+
+    try:
+        rejected(name, "edit", changed, "refused-host")
+        rejected(plugin["id"], "connect", "invalid endpoint: This network plugin isn’t registered on the local server.",
+                 "unsupported-plugin")
+        session.click(name, title)
+        empty = "“Meridian” is disconnected."
+        session.find(empty, title, role="Label")
+        open_tools()
+        page("Connection", "Disconnected", {"Connect to Host…", "Reconnect"}, {"Disconnect from Host…"}, empty=empty)
+        choose("Host tools", title, "Forwarding")
+        routes, forward = "Routes and Forwards…", "Forward a Port…"
+        page("Forwarding", "Disconnected", {routes}, {forward},
+             "Check the route, then reconnect to open a forward.", empty=empty)
+        connected = action("connect", host=host)
+        check(connected["host"] == host and connected["endpoint"] == address and connected["api_revision"] > 0,
+              "The host command used another destination.")
+        proof["api"] = connected["api_revision"]
+        page("Forwarding", "Connected", {routes, "New Session"}, {forward},
+             "Open a session on this host before forwarding a port.", empty="“Meridian” has no sessions.",
+             capture="empty-forwarding")
+        check(not remote("session.list").get("sessions"), "Viewing Forwarding created a session.")
+
+        # The page must respond to an event from the server, without a second selection.
+        options = dict(command=["/usr/bin/sleep", "1200"], cwd="/work/remote", shell="none")
+        layout = dict(block=dict(flavor="com.superlogical.terminal.shell", options=options))
+        made = remote("session.create", label="Coast", initial_windows=[dict(layout=layout)])
+        sid = made["session_id"]
+        [tab] = made["initial_windows"]
+        [block] = tab["block_ids"]
+        before = wait_for("the second server's program", program, 8)
+        page("Forwarding", "Connected", {routes, forward}, {"Stop Forwarding a Port…"},
+             "Choose which computer listens and where it sends each connection.", capture="live-forwarding")
+        session.click("Done", title)
+        selected(host, sid, tab["window_id"])
+        [client] = apps(remote, session_id=sid)
+        check(client["principal"]["pid"] == os.getpid(), "The remote client was not our bridge.")
+        request = dict(client_id=client["client_id"], action="session.rename", timeout_ms=3000)
+        answer = subprocess.run(["/usr/bin/rex", "--server=unix://" + str(server), "--autostart=false",
+                                 "api", "call", "client.perform", json.dumps(request)], stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=8)
+        check(answer.returncode != 0 and "UI Remote Control is disabled" in answer.stdout + answer.stderr
+              and not any(w["title"] == "Rename Session" for w in session.screen())
+              and remote("session.view", session_id=sid)["label"] == "Coast",
+              "The remote rename did not stop at the saved host’s permission check.")
+        proof["rename_refused"] = True
+        prefs = permissions(host, name, saved[0]["grants"], hold=True)
+        picture("remote-control-off", prefs["title"], lambda nodes:
+                any(n["role"] == "CheckBox" and n.get("name") == "Control Rex windows and panes"
+                    and n.get("checked") is False for n in nodes))
+        session.ipc("close", id=prefs["id"])
+        session.gone(prefs["title"])
+        workspace()
+        selected(host, sid, tab["window_id"])
+        open_tools()
+        choose("Host tools", title, "Server")
+        server_tools = {"Running Server…", "Device Access…"}
+        page("Server", "Connected", server_tools, {"Restart Rex Server…", "Manage Rex Server…"})
+        check(action("disconnect", host=host) == {"disconnected": host}, "Another host disconnected.")
+        wait_for("the original remote client to leave", lambda: not apps(remote), 10)
+        page("Connection", "Disconnected", {"Connect to Host…", "Reconnect"},
+             server_tools | {"Disconnect from Host…", forward}, empty=empty, capture="server-removed")
+        check(remote("session.view", session_id=sid)["active_window_id"] == tab["window_id"] and program() == before,
+              "A host view change stopped or replaced the remote program.")
+        proof.update(program_retained=True, grants_changed=False)
+        save_report(case, proof)
+    finally:
+        saved = install([])
+
+    def returned():
+        row = invoke("inventory")["current"] or {}
+        return (row.get("host"), row.get("id"), row.get("window_id")) == ("local", studio, studio_tab)
+
+    try:
+        wait_for("Studio after removing Meridian", returned, 10)
+        page("Connection", "Connected", {"Add Host…"},
+             server_tools | {"Switch Hosts…", "Connect to Host…", "Disconnect from Host…", "Reconnect"},
+             "Use this computer or connect to a saved host.")
+        session.click("Done", title)
+        selected("local", studio, studio_tab)
+    except Exception:
+        save_report("return-inventory", invoke("inventory"))
+        save_report("return-tree", session.inspect()[1])
+        session.kit("shot", out / "return.png")
+        raise
+    proof["returned_to_studio"] = True
+    save_report(case, proof)
+    guard_local()
+    check(settings()["rex"] == initial, "The isolated desktop retained a saved host or grant.")

@@ -1,0 +1,998 @@
+"""Check terminal color editing in the private desktop made by otalk-rex."""
+
+import colorsys
+import fcntl
+import json
+import os
+from pathlib import Path
+import tempfile
+import time
+
+from PIL import Image, ImageStat
+
+
+def exercise_themes(session, title, target, intent, *, check, wait_for, save_report, view, rpc):
+    root = Path("/work/desk")
+    env = session.desktop()
+    desk = root / "desks" / session.name
+    endpoint = "unix:///work/rex.sock"
+    check(session.args.client and ("themes" in (session.args.client_case or ()) or session.args.client_case in (["theme-indexed"], ["theme-roles"]))
+          and Path.cwd() == Path("/work") and session.scratch == root
+          and env.get("OLO_TEST_DESKTOP") == session.name and env.get("OLO_TEST_DESKTOP_ID")
+          and Path(env["HOME"]).resolve(strict=True) == desk / "home"
+          and Path(env["XDG_CONFIG_HOME"]).resolve(strict=True) == desk / "config"
+          and Path(env["XDG_RUNTIME_DIR"]).resolve(strict=True) == root / "run"
+          and session.profile.resolve(strict=True) == session.profile == root / "profile"
+          and session.env["REX_SERVER_SOCKET"] == os.environ.get("REX_SERVER_SOCKET") == endpoint
+          and Path("/work/rex.sock").is_socket(), "Themes needs the isolated Studio workspace.")
+    path = session.profile / "rex/terminal/preferences.json"
+    lock = session.profile / ".run/terminal-automation"
+    check(lock.resolve(strict=True) == lock and lock.is_file(), "Missing private workspace lock.")
+
+    def profile():
+        check(path.resolve(strict=True) == path and path.is_file() and not path.stat().st_mode & 0o077,
+              "Expected private terminal preferences.")
+        return json.loads(path.read_bytes())["choices"]
+
+    def owner():
+        window = session.front(title)
+        check(Path(f"/proc/{window['pid']}/exe").samefile("/target/debug/otalk"), "Expected the test client.")
+        return window
+
+    def placement():
+        [item] = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+        check(item["id"] == target and item["host"] == "local" and not item["remote"], "Studio lost focus.")
+        layout = view(target)
+        return layout["active_window_id"], [(w["window_id"], w["focused_block_id"]) for w in layout["windows"]]
+
+    def attached(pid):
+        apps = [c for c in rpc("client.list", session_id=target)["clients"]
+                if c.get("info", {}).get("kind") == "app" and c.get("connection_state") == "connected"]
+        return len(apps) == 1 and apps[0]["principal"]["pid"] == pid
+
+    def evidence(step, **values):
+        report.append(dict(step=step, **values))
+        save_report("theme-edits", report)
+
+    def field(name, role, value=None):
+        return session.find(name, title, role=role, value=value)[1]
+
+    def page_caption():
+        for a, b in [(field("Page", "Label"), field("Decrease Swatch page", "Button")),
+                     (field("Increase Swatch page", "Button"), field("of 32", "Label"))]:
+            gap = b["x"] - a["x"] - a["width"]
+            check(4 <= gap <= 9 and abs(a["y"] + a["height"]/2 - b["y"] - b["height"]/2) <= 2,
+                  f"The page caption is detached from the stepper ({gap:g} pt).")
+
+    def palette_page(page, control="Theme editor"):
+        """Choose by caption, including on short tiles where menus open upward."""
+        labels_needed = {"Theme editor": {"Color", "HSL", "Swatches", "Save"},
+                         "Color role": {"Background", "Text", "Cursor", "Cursor text", "Selection", "Selected text"},
+                         "Channel": {"Hue", "Saturation", "Lightness"}}[control]
+        combo = field(control, "ComboBox")
+        if combo.get("value") == page:
+            return
+        session.click(control, title, "ComboBox")
+
+        def options():
+            for tree in session.menu(tree=True):
+                rows = [n for n in tree["nodes"] if n["role"] == "MenuItem" and n["enabled"]]
+                labels = [n["name"] for n in rows]
+                if (labels_needed | {page}) <= set(labels):
+                    if session.menu(window_picture=tree["surface"]).get("ready"):
+                        return labels, next((i for i, n in enumerate(rows) if n.get("selected")), -1)
+
+        rows, selected = wait_for("the " + control + " menu", options, 5)
+        desired = rows.index(page)
+        for _ in rows:
+            if selected == desired:
+                break
+            session.kit("key", 108 if selected < desired else 103)
+            _, selected = wait_for("the next highlighted page",
+                                   lambda: (new := options()) and new[0] == rows and new[1] != selected and new, 5)
+        check(selected == desired, "Could not highlight " + page)
+        session.kit("key", 57)
+        field(control, "ComboBox", page)
+
+    def size(width, height):
+        w = owner()
+        frame, content = w["frame"], w["content"]
+        session.ipc("place", id=w["id"], frame=dict(
+            x=51, y=49, width=width + frame["width"] - content["width"],
+            height=height + frame["height"] - content["height"]))
+
+        def settled():
+            window, nodes = session.inspect()
+            if (window and window["surface"] == w["surface"] and window["focused"]
+                    and abs(window["content"]["width"] - width) <= 1
+                    and abs(window["content"]["height"] - height) <= 1):
+                # The native surface resizes before OTalk lays out the
+                # compact editor. Require a visible terminal in that layout.
+                return any(n["role"] == "Terminal" and not n.get("offscreen")
+                           and min(n["width"], n["height"]) > 0 for n in nodes)
+
+        try:
+            wait_for(f"a visible terminal in the {width} by {height} editor", settled, 8)
+        except TimeoutError:
+            session.snapshot("theme-missing-terminal", title)
+            raise
+
+    def middle(role, name=None):
+        # Only sample the center third of this private terminal or sample row.
+        window, node = session.find(name or (lambda n: True), title, role=role)
+        check(window["focused"] and window["surface"] == owner()["surface"], "Unexpected color probe surface.")
+        session.menu(review=True)
+        session.wait_for_picture(window["surface"], time.monotonic() + 6, "theme color")
+        with tempfile.TemporaryDirectory(dir=root) as folder:
+            picture = Path(folder) / "color.png"
+            origin = [round(window["content"][k] + node[k] + node[d] / 3) for k, d in (("x", "width"), ("y", "height"))]
+            session.kit("shot", picture, *origin, round(node["width"] / 3), round(node["height"] / 3))
+            with Image.open(picture) as image:
+                return ImageStat.Stat(image.convert("RGB")).median
+
+    def sees(role, expected, name=None):
+        def sample():
+            actual = middle(role, name)
+            if all(abs(a - b) <= 4 for a, b in zip(actual, expected)):
+                return actual
+        return wait_for(f"{role} background {expected}", sample, 8)
+
+    def wheel():
+        name = "Hue and saturation"
+
+        def drag(left):
+            window, disk = session.find(name, title, role="ColorPicker", enabled=True)
+            check(window["focused"] and window["surface"] == first["surface"]
+                  and disk.get("clickable"), "The color picker lost its workspace.")
+            content = window["content"]
+            x = content["x"] + disk["x"] + disk["width"] / 2
+            y = content["y"] + disk["y"] + disk["height"] / 2
+            dx = disk["width"] / 2 - 2
+            session.kit("drag", x, y, x - dx if left else x + dx, y)
+
+        def picked(degrees, tolerance):
+            def reported():
+                found = session.locate(name, title, role="ColorPicker", enabled=True, focused=True)
+                if found and found[0]["surface"] == first["surface"]:
+                    value = found[1]["value"]
+                    rgb = bytes.fromhex(value.removeprefix("#"))
+                    hue, light, saturation = colorsys.rgb_to_hls(*(v / 255 for v in rgb))
+                    if light == .5 and saturation == 1 and abs((hue * 360 - degrees + 180) % 360 - 180) <= tolerance:
+                        return value, hue * 360
+            return wait_for(f"full saturation near {degrees} degrees", reported, 6)
+
+        # Pick a color while the background is still black. Only the
+        # reference wheel and the two hue controls should move.
+        palette_page("Color")
+        session.fill("Hex color", title, "#000000")
+        palette_page("HSL")
+        field("Hue", "TextInput", "0")
+        field("#000000", "Label")
+        compact = field(name, "ColorPicker")
+        channel = field("Channel", "ComboBox", "Hue")
+        check(46 <= compact["width"] <= 50 and abs(compact["width"] - compact["height"]) <= 1
+              and compact["x"] + compact["width"] + 5 <= channel["x"],
+              "The wheel must leave room for the channel selector.")
+        drag(True)
+        cyan, hue = picked(180, 4)
+        field("Hue", "TextInput", str(round(hue)))
+        field("Adjust channel", "Slider", str(round(hue)))
+        field("#000000", "Label")
+        session.kit("key", 42, 106)  # Shift+Right changes hue by ten degrees.
+        chosen, shifted = picked(hue + 10, 1)
+        field("Hue", "TextInput", str(round(shifted)))
+        field("Adjust channel", "Slider", str(round(shifted)))
+        field("#000000", "Label")
+        palette_page("Lightness", "Channel")
+        session.fill("Lightness", title, "50")
+        session.kit("key", 15)
+        field("Adjust channel", "Slider", "50")
+        field(chosen, "Label")
+        session.snapshot("theme-wheel-compact", title)
+
+        # A drag crosses several colors but makes one undo entry.
+        size(720, 480)
+        large = field(name, "ColorPicker", chosen)
+        check(large["width"] > compact["width"] and abs(large["width"] - large["height"]) <= 1,
+              "The wheel did not grow with the editor.")
+        drag(False)
+        red, _ = picked(0, 4)
+        field(red, "Label")
+        session.snapshot("theme-wheel", title)
+        session.click("Undo", title)
+        field(chosen, "Label")
+        palette_page("Color")
+        field("Hex color", "TextInput", chosen)
+        field("Colour", "ColorWell", " ".join(map(str, bytes.fromhex(chosen[1:]))))
+        for restored in ("#000000", proposed):
+            session.click("Undo", title)
+            field("Hex color", "TextInput", restored)
+        field("Colour", "ColorWell", " ".join(map(str, rgb)))
+        untouched()
+        check(placement() == before and attached(first["pid"]), "Color editing changed the active terminal.")
+        evidence("wheel", cyan=cyan, shifted=chosen, red=red, restored=proposed)
+        size(346, 220)
+        palette_page("HSL")
+        palette_page("Hue", "Channel")
+
+    def answer(verb, approve):
+        """Alert gives Return and Escape to Cancel. Tab focuses the first choice."""
+        button = verb + " Theme…"
+        caption = verb + " Theme"
+        active = owner()
+        session.click(button, title)
+
+        def question():
+            return next((w for w in session.screen() if w.get("focused") and not w.get("settling")
+                         and w.get("surface") and w["title"] == caption and w["pid"] == active["pid"]), None)
+
+        dialog = wait_for(caption, question)
+        check(not any(t.get("surface") == dialog["surface"] for t in session.menu(tree=True)),
+              "The confirmation appeared in the agent tree.")
+        keys = (15, 57) if approve else ((28,) if verb == "Save" else (1,))
+        for key in keys:
+            current = question()
+            check(current and all(current[k] == dialog[k] for k in ("id", "surface", "pid")),
+                  "The protected theme dialog lost focus.")
+            session.kit("key", key)
+        session.gone(caption)
+        check(owner()["surface"] == active["surface"], "The confirmation replaced the workspace.")
+
+    report = []
+    first = owner()
+    initial = profile()
+    before = placement()
+    desktop = session.ipc("get_settings")["settings"]["rex"]
+    original = path.stat()
+    settings = initial["values"]
+    scheme = settings["client.setting.interface.appearance.scheme"]
+    dark = scheme == "dark" or (scheme != "light" and session.args.theme != "light")
+    slot = "client.setting.themes." + ("dark" if dark else "light") + ".palette"
+    label = "Dark colors" if dark else "Light colors"
+    name = "Harbor lights"
+    proposed = "#284365" if dark else "#caeacf"
+    rgb = list(bytes.fromhex(proposed[1:]))
+    check(not settings[slot] and not initial.get("custom_themes") and not initial.get("palettes")
+          and not settings["client.setting.terminal.colors.palette"], "Start the theme case with a fresh profile.")
+    check(attached(first["pid"]), "Studio needs its private terminal.")
+
+
+    def indexed():
+        import copy
+        name = "Studio range"
+        bg, fg = ("#142635", "#e9eef1") if dark else ("#f1eee3", "#102233")
+        old = {16: "#6245a3", 17: "#8f3965", 255: "#3760b8"}
+        edits = {16: "#927341", 255: "#5e8e82"}
+        with tempfile.TemporaryDirectory(dir=root) as folder:
+            sample = Path(folder) / (name + ".ghostty")
+            sample.write_text(f"background = {bg}\nforeground = {fg}\ncursor-color = #663399\ncursor-text = #fcfad9\n"
+                              "selection-background = #234271\nselection-foreground = #f3c89d\n"
+                              + "".join(f"palette = {i}={color}\n" for i, color in old.items()))
+            imported = intent("RunRexActionIntent", action=dict(id="client.theme.import", args={"path": str(sample)}))
+            check(imported["result"] == "actions" and imported["results"] == [None], "The sample theme was not imported.")
+        saved = profile()
+        check(saved["values"][slot] == name and saved["custom_themes"][name]["kept"] == list(old),
+              "The initial named palette or overrides changed.")
+
+        def open_colors():
+            check(owner()["surface"] == first["surface"] and
+                  session.menu(invoke_window=dict(surface=first["surface"], command="otalk:theme-colors"))["ok"],
+                  "Theme Colors did not open in Studio.")
+            field("Theme", "ComboBox", "Current colors")
+            session.click("Load Theme", title)
+            field("Hex color", "TextInput", bg)
+
+        def swatch(i, color):
+            palette_page("Swatches")
+            page = str(i // 8 + 1)
+            if field("Swatch page", "TextInput")["value"] != page:
+                session.fill("Swatch page", title, page)
+                session.find("Swatch page", title, role="TextInput", focused=True, value=page)
+                session.kit("key", 28)
+            return field(f"Color {i}", "Button", color)
+
+        def edit(i):
+            swatch(i, old[i])
+            session.click(f"Color {i}", title)
+            session.click("Edit", title)
+            field("Color role", "ComboBox", f"Index {i}")
+            field("Hex color", "TextInput", old[i])
+            session.fill("Hex color", title, edits[i])
+            field("Configuration", "Label", f"palette = {i}={edits[i]}")
+
+        def unchanged():
+            check(profile() == saved and placement() == before, "A draft affected the active palette or terminal.")
+
+        open_colors()
+        palette_page("Browse")
+        session.fill("Find theme", title, "No Studio theme here")
+        session.find("No matching themes.", title, role="Label")
+        check(not session.locate("Load Theme", title), "An empty search still has a load action.")
+        session.fill("Find theme", title, "preset:beos-dark")
+        field("Theme", "ComboBox", "BeOS Dark")
+        session.click("Load Theme", title)
+        field("Hex color", "TextInput", "#1d2025")
+        palette_page("Browse")
+        session.fill("Find theme", title, "studio ran")
+        field("Theme", "ComboBox", name)
+        session.click("Load Theme", title)
+        field("Hex color", "TextInput", bg)
+        unchanged()
+        evidence("browse", empty=True, preset=True, saved=True)
+
+        edit(16)
+        session.click("Done", title)
+        session.find("Keep Editing", title, role="Button")
+        session.snapshot("theme-keep-editing", title)
+        session.click("Keep Editing", title)
+        field("Hex color", "TextInput", edits[16])
+        session.click("Done", title)
+        session.click("Discard", title)
+        wait_for("closing Theme Colors", lambda: not session.locate("Theme editor", title))
+        unchanged()
+        evidence("discard", retained_then_discarded=True)
+
+        open_colors()
+        edit(16)
+        palette_page("Save")
+        field("Theme name", "TextInput", name)
+        session.fill("Theme name", title, "New draft name")
+        session.click("Undo", title)
+        field("Theme name", "TextInput", name)
+        swatch(16, edits[16])
+        session.click("Revert", title)
+        swatch(16, old[16])
+        unchanged()
+        evidence("revert", original_name=name, original_color=old[16])
+
+        # Cancel a destination on another page before making the same exchange.
+        session.click("Color 16", title)
+        session.click("Swap", title)
+        swatch(255, old[255])
+        session.click("Color 255", title)
+        field("Current swatch", "Group", "Index 16 ↔ 255 " + old[255])
+        session.click("Cancel", title)
+        field("Current swatch", "Group", "Index 255 " + old[255])
+        swatch(16, old[16])
+        session.find("Undo", title, role="Button", enabled=False)
+        unchanged()
+        evidence("cancel-swap", slots=[16, 255], kept_both=True)
+
+        # Match the visible Swap controls, including a jump across pages.
+        session.click("Color 16", title)
+        session.click("Swap", title)
+        swatch(255, old[255])
+        session.click("Color 255", title)
+        session.click("Swap here", title)
+        swatch(255, old[16])
+        swatch(16, old[255])
+        session.click("Undo", title)
+        swatch(16, old[16])
+        swatch(255, old[255])
+        unchanged()
+        evidence("swap", slots=[16, 255], restored=True)
+
+        for i in edits:
+            edit(i)
+        palette_page("Save")
+        field("Theme name", "TextInput", name)
+        answer("Save", True)
+        field("Theme editor", "ComboBox", "Color")
+        expected = copy.deepcopy(saved)
+        for i, color in edits.items():
+            for record in (expected["custom_themes"][name]["colors"], expected["palettes"][slot]):
+                record["palette"][i] = dict(zip("rgb", bytes.fromhex(color[1:])))
+        check(profile() == expected, "Saving two slots changed another color or preference.")
+
+        # Keep editing after Save. Undo and Revert must use the new snapshot.
+        palette_page("Save")
+        session.fill("Theme name", title, "After save")
+        session.click("Undo", title)
+        field("Theme name", "TextInput", name)
+        swatch(16, edits[16])
+        session.click("Color 16", title)
+        session.click("Edit", title)
+        field("Hex color", "TextInput", edits[16])
+        session.fill("Hex color", title, old[16])
+        field("Configuration", "Label", "palette = 16=" + old[16])
+        palette_page("Save")
+        session.fill("Theme name", title, "Another name")
+        session.click("Revert", title)
+        field("Theme name", "TextInput", name)
+        swatch(16, edits[16])
+        swatch(255, edits[255])
+        session.find("Undo", title, role="Button", enabled=False)
+        check(profile() == expected, "Undo or Revert wrote a draft after Save.")
+        evidence("after-save", undo_name=True, reverted=[16, 255], same_editor=True)
+        session.click("Done", title)
+        wait_for("the saved editor to close", lambda: not session.locate("Theme editor", title))
+        open_colors()
+        swatch(16, edits[16])
+        swatch(17, old[17])
+        swatch(255, edits[255])
+
+        def focus(name, key, role="Button"):
+            check(owner()["surface"] == first["surface"], "The editor lost its workspace.")
+            session.kit("key", *key)
+            return session.find(name, title, role=role, enabled=True, focused=True)[1]
+
+        def chosen(label, hex_color):
+            field("Current swatch", "Group", f"{label} {hex_color}")
+
+        # Shift+Tab goes from the page number to the last color. A focus
+        # indicator can surround the sample but must leave its ink visible.
+        session.find("Swatch page", title, role="TextInput", focused=True, value="32")
+        tile = focus("Color 255", (42, 15))
+        focus("Color 255", (57,))
+        chosen("Index 255", edits[255])
+        session.snapshot("theme-index-255", title)
+        page_caption()
+        with tempfile.TemporaryDirectory(dir=root) as folder:
+            picture = Path(folder) / "focused.png"
+            pos = [round(first["content"][k] + tile[k]) for k in ("x", "y")]
+            session.kit("shot", picture, *pos, round(tile["width"]), round(tile["height"]))
+            with Image.open(picture) as image:
+                rgb = tuple(bytes.fromhex(edits[255][1:]))
+                samples = image.convert("RGB").getcolors(image.width * image.height)
+                matches = sum(n for n, c in samples if max(abs(a-b) for a, b in zip(c, rgb)) <= 4)
+                check(matches * 3 > image.width * image.height, "Focus obscured the selected swatch.")
+
+        tab, back, space = (15,), (42, 15), (57,)
+        focus("Swatch page", tab, "TextInput")
+        focus("Edit", tab)
+        focus("Swap", tab)
+        focus("Cancel", space)
+        session.find("Swap here", title, role="Button", enabled=False)
+        focus("Swap", space)
+        chosen("Index 255", edits[255])
+        focus("Cancel", space)
+        focus("Swatch page", back, "TextInput")
+        focus("Color 255", back)
+        before_254 = focus("Color 254", back)["value"]
+        focus("Color 254", space)
+        chosen("Index 255 ↔ 254", before_254)
+        focus("Color 255", tab)
+        focus("Swatch page", tab, "TextInput")
+        focus("Swap here", tab)
+        session.kit("key", *space)
+        chosen("Index 254", edits[255])
+        field("Color 255", "Button", before_254)
+        session.click("Undo", title)
+        chosen("Index 254", before_254)
+        field("Color 255", "Button", edits[255])
+        evidence("keyboard-swap", slots=[255, 254], focus_pixels=matches, cancel=True, restored=True)
+        check(profile() == expected and placement() == before, "Reloading changed the saved slots or active terminal.")
+        evidence("saved-swatches", changed=[16, 255], other_slots=254, reopened=True)
+
+        def center(n):
+            return [round(first["content"][k] + n[k] + n[d] / 2) for k, d in (("x", "width"), ("y", "height"))]
+        source = swatch(16, edits[16])
+        dest = swatch(17, old[17])
+        session.kit("drag", *center(source), *center(dest))
+        swatch(16, old[17])
+        swatch(17, edits[16])
+        session.click("Revert", title)
+        swatch(16, edits[16])
+        swatch(17, old[17])
+        session.click("Done", title)
+        wait_for("the editor to close after Revert", lambda: not session.locate("Theme editor", title))
+        check(profile() == expected and placement() == before and attached(first["pid"]), "A swap changed saved state.")
+        check(session.ipc("get_settings")["settings"]["rex"] == desktop, "Editing swatches changed desktop settings.")
+        evidence("drag", slots=[16, 17], restored=True)
+
+    if session.args.client_case == ["theme-indexed"]:
+        indexed()
+        return
+
+    def untouched():
+        current = path.stat()
+        check(profile() == initial and (original.st_ino, original.st_mtime_ns) == (current.st_ino, current.st_mtime_ns),
+              "The theme editor wrote preferences before approval.")
+
+    if session.args.client_case == ["theme-roles"]:
+        from PIL import ImageChops
+
+        def capture(node):
+            window = owner()
+            check(window["surface"] == first["surface"], "The role sample moved to another window.")
+            session.menu(review=True)
+            session.wait_for_picture(window["surface"], time.monotonic() + 6, "role sample")
+            pos = [round(window["content"][k] + node[k]) for k in ("x", "y")]
+            with tempfile.TemporaryDirectory(dir=root) as folder:
+                shot = Path(folder) / "sample.png"
+                session.kit("shot", shot, *pos, round(node["width"]), round(node["height"]))
+                with Image.open(shot) as image:
+                    return image.convert("RGB")
+
+        def sample(word):
+            row = field("Terminal sample", "Group")
+            if not word:
+                return capture(row)
+            return capture(field(lambda n: n.get("name") == word and row["y"] <= n["y"] < row["y"] + row["height"], "Label"))
+
+        def change(entry, word):
+            original_hex = field("Hex color", "TextInput")["value"]
+            proposed_hex = f"#{int(original_hex[1:], 16) ^ 0x808080:06x}"
+            old = sample(word) if word is not None else None
+            session.fill("Hex color", title, proposed_hex)
+            field("Configuration", "Label", entry + proposed_hex)
+            if old is not None:
+                def moved():
+                    delta = ImageChops.difference(old, sample(word)).convert("L")
+                    return sum(delta.histogram()[16:])
+                evidence(entry, changed=wait_for("paint in " + entry, moved, 6))
+            return original_hex, proposed_hex
+
+        check(session.menu(invoke_window=dict(surface=first["surface"], command="otalk:theme-colors"))["ok"],
+              "Could not open Theme Colors.")
+        field("Theme", "ComboBox", "Current colors")
+        session.click("Load Theme", title)
+        field("Theme editor", "ComboBox", "Color")
+        palette_page("Save")
+        initial_name = field("Theme name", "TextInput").get("value", "")
+        session.fill("Theme name", title, "Studio sample")
+        palette_page("Color")
+        named = [("Background", "background", ""), ("Text", "foreground", "build"),
+                 ("Cursor", "cursor-color", "a"), ("Cursor text", "cursor-text", "a"),
+                 ("Selection", "selection-background", "source"), ("Selected text", "selection-foreground", "source")]
+        roles = {}
+        for caption, config, word in named:
+            palette_page(caption, "Color role")
+            roles[caption] = change(config + " = ", word)
+        session.snapshot("theme-named-roles", title)
+
+        def go(page):
+            palette_page("Swatches")
+            if field("Swatch page", "TextInput")["value"] != str(page):
+                session.fill("Swatch page", title, str(page))
+                session.kit("key", 28)
+            field(f"Color {8 * (page - 1)}", "Button")
+
+        base, counts = [], []
+        for index in range(16):
+            go(index // 8 + 1)
+            tile = f"Color {index}"
+            ink = field(tile, "Button")["value"]
+            session.click(tile, title)
+            field("Current swatch", "Group", f"Index {index} {ink}")
+            session.click("Edit", title)
+            field("Color role", "ComboBox", f"Index {index}")
+            old, new = change(f"palette = {index}=", {2: "$", 3: "done"}.get(index))
+            base.append(old)
+            palette_page("Swatches")
+            image = capture(field(tile, "Button", new))
+            expected = tuple(bytes.fromhex(new[1:]))
+            matches = sum(n for n, rgb in image.getcolors(image.width * image.height)
+                          if max(abs(c - v) for c, v in zip(rgb, expected)) <= 4)
+            check(matches * 3 > image.width * image.height, f"Color {index} did not repaint its swatch.")
+            counts.append(matches)
+            if index in (7, 15):
+                session.snapshot(f"theme-ansi-{index}", title)
+
+        palette_page("Save")
+        field("Theme name", "TextInput", "Studio sample")
+        session.click("Revert", title)
+        wait_for("the opening name", lambda: (item := session.locate("Theme name", title, role="TextInput"))
+                 and item[1].get("value", "") == initial_name)
+        for index, old in enumerate(base):
+            if index % 8 == 0:
+                go(index // 8 + 1)
+            field(f"Color {index}", "Button", old)
+        palette_page("Color")
+        for caption, (old, _) in roles.items():
+            palette_page(caption, "Color role")
+            field("Hex color", "TextInput", old)
+        session.find("Undo", title, role="Button", enabled=False)
+        session.click("Done", title)
+        wait_for("a clean editor to close", lambda: not session.locate("Theme editor", title))
+        untouched()
+        check(placement() == before and session.ipc("get_settings")["settings"]["rex"] == desktop,
+              "A preview changed Studio or desktop settings.")
+        evidence("roles", named=list(roles), swatch_pixels=counts, reverted=True)
+        return
+
+    normal = (first["content"]["width"], first["content"]["height"])
+    original_bg = middle("Terminal")
+    entries = session.menu(menus_window=first["surface"])["entries"]
+    command = "otalk:theme-colors"
+    check(any(e["path"][-1:] == ["View"] and e["command"] == command and e["enabled"] for e in entries),
+          "View lacks Theme Colors.")
+    check(session.menu(invoke_window=dict(surface=first["surface"], command=command))["ok"], "Theme Colors was unavailable.")
+    field("Theme", "ComboBox", "Current colors")
+    session.click("Load Theme", title)
+    old = field("Hex color", "TextInput")["value"]
+    field("Terminal sample", "Group", old)
+    check(old != proposed, "Choose another color for this test.")
+    session.fill("Hex color", title, "#12")
+    field("Color problem", "Label")
+    field("Terminal sample", "Group", old)
+    session.fill("Hex color", title, proposed)
+    field("Terminal sample", "Group", proposed)
+    sample = sees("Group", rgb, "Terminal sample")
+    unchanged = sees("Terminal", original_bg)
+    untouched()
+    evidence("draft", old=old, preview=sample, terminal=unchanged, slot=slot)
+    session.snapshot("theme-preview", title)
+    session.click("Live preview", title, "CheckBox")
+    field("Terminal sample", "Group", old)
+    size(346, 220)
+    palette_page("HSL")
+    field("Channel", "ComboBox", "Hue")
+    session.snapshot("theme-hsl-compact", title)
+    wheel()
+    palette_page("Swatches")
+    for index in range(8):
+        field(f"Color {index}", "Button")
+    field("Swatch page", "TextInput", "1")
+    field("Background", "Button")
+    session.snapshot("theme-swatches-compact", title)
+    page_caption()
+    palette_page("Save")
+    session.fill("Theme name", title, name)
+    field("Terminal sample", "Group", proposed)
+    size(346, 220)
+    session.snapshot("theme-save-compact", title)
+    size(*normal)
+    answer("Save", False)
+    field("Theme name", "TextInput", name)
+    field("Terminal sample", "Group", proposed)
+    untouched()
+    evidence("cancel", terminal=sees("Terminal", original_bg))
+    answer("Save", True)
+    field("Theme editor", "ComboBox", "Color")
+    field("Hex color", "TextInput", proposed)
+    saved = wait_for("approved private color profile", lambda: (p := profile()) and p["values"][slot] == name and p)
+    colors = saved["custom_themes"][name]["colors"]
+    check(set(saved["custom_themes"]) == {name} and saved["palettes"][slot] == colors
+          and len(colors["palette"]) == 256 and colors["background"] == dict(zip("rgb", rgb))
+          and saved["values"] == {**settings, slot: name}, "Unexpected saved palette or unrelated preference change.")
+    session.click("Done", title)
+    evidence("approved", terminal=sees("Terminal", rgb))
+    check(attached(first["pid"]) and placement() == before, "Saving colors replaced a pane or moved focus.")
+
+    def released(instance=first):
+        with lock.open("rb") as file:
+            try:
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+        return all(w["pid"] != instance["pid"] for w in session.screen())
+
+    check(not released(), "The running client did not own its profile.")
+    session.ipc("close", id=first["id"])
+    wait_for("the first theme editor to release its profile", released, 15)
+    session.launch("open", "rex")
+    second = owner()
+    check(second["pid"] != first["pid"], "Expected a new terminal client.")
+
+    def connected():
+        try:
+            result = intent("GetRexSessionsIntent")
+        except (OSError, RuntimeError, ValueError):
+            return False
+        return any(s["host"] == "local" and s["id"] == target for s in result["sessions"])
+
+    wait_for("the original Studio session", connected)
+    intent("OpenRexSessionIntent", session=dict(host="local", id=target))
+    wait_for("the second Studio client", lambda: attached(second["pid"]))
+    check(profile() == saved and placement() == before, "The saved theme or workspace changed on reopening.")
+    evidence("reopened", terminal=sees("Terminal", rgb))
+    session.snapshot("theme-reopened", title)
+
+    panel = "Olo Rex Client Preferences"
+    intent("RunRexActionIntent", action="client.settings")
+    session.find("Find a setting", panel, role="TextInput", focused=True)
+    session.fill("Find a setting", panel, slot)
+    session.find(label, panel, role="TextInput", value=name)
+    session.click("Edit Colors…", panel)
+    session.gone(panel)
+    field("Theme", "ComboBox", label)
+    session.click("Load Theme", title)
+    field("Hex color", "TextInput", proposed)
+    palette_page("Save")
+    field("Theme name", "TextInput", name)
+    answer("Delete", False)
+    check(profile() == saved, "Escape deleted a theme.")
+    answer("Delete", True)
+    wait_for("the original terminal preferences", lambda: profile() == initial)
+    field("Hex color", "TextInput", old)
+    session.click("Done", title)
+    evidence("deleted", terminal=sees("Terminal", original_bg))
+    check(placement() == before and attached(second["pid"]), "The editor changed the active terminal.")
+    check(session.ipc("get_settings")["settings"]["rex"] == desktop, "The editor changed desktop settings.")
+
+    if session.args.client_case != ["themes"]:
+        return
+
+    # Exercise imports in two live panes of one tab, without
+    # sending either shell any terminal input.
+    import plistlib
+
+    scheme_id = "client.setting.interface.appearance.scheme"
+    force_palette = "client.setting.terminal.colors.palette"
+    day = "client.setting.themes.light.palette"
+    night = "client.setting.themes.dark.palette"
+    day_ext = "client.setting.themes.light.extended_palette"
+    night_ext = "client.setting.themes.dark.extended_palette"
+    paper, ink = [244, 237, 205], [35, 23, 64]
+    day_name, night_name = "Studio paper", "Studio ink"
+    check(not settings[day] and not settings[night] and settings[scheme_id] == "auto"
+          and settings["client.setting.interface.inactive_panes.surface_opacity"] == 1,
+          "Expected automatic appearance and opaque panes in the fresh Studio profile.")
+
+    def action(ident, **args):
+        reply = intent("RunRexActionIntent", action=dict(id=ident, args=args) if args else ident)
+        check(reply["result"] == "actions" and len(reply["results"]) == 1, f"No result for {ident}.")
+        return reply["results"][0]
+
+    def setting(key, value):
+        check(action(key, value=value) == profile()["values"][key] == value, f"Did not save {key}.")
+
+    def refused(file, reason):
+        unchanged = profile()
+        try:
+            action("client.theme.import", path=str(file))
+        except RuntimeError as error:
+            check(reason in str(error), f"Unexpected theme import error. {error}")
+        else:
+            raise RuntimeError("Expected a theme import refusal.")
+        check(profile() == unchanged, "A rejected file changed saved colors.")
+
+    active = before[0]
+    original = dict(before[1])[active]
+    [other] = action("pane.split.right")["block_ids"]
+    check(other and other != original, "Studio did not create a second pane.")
+    split = (active, [(tab, other if tab == active else block) for tab, block in before[1]])
+
+    def claimed():
+        clients = rpc("client.list", session_id=target)["clients"]
+        connected = [c for c in clients if c.get("info", {}).get("kind") == "app"
+                     and c.get("connection_state") == "connected"]
+        if len(connected) != 1 or connected[0]["principal"]["pid"] != owner()["pid"]:
+            return False
+        window = next((t for t in view(target)["windows"] if t["window_id"] == active), None)
+        if window is None or window["focused_block_id"] != other:
+            return False
+        panes = {b["block_id"]: b.get("owner") for layer in window["layers"] for b in layer["blocks"]}
+        return panes == {original: connected[0]["client_id"], other: connected[0]["client_id"]}
+
+    def both(expected):
+        def read():
+            window, nodes = session.inspect()
+            if not window or not window["focused"] or window["surface"] != current["surface"]:
+                return
+            panes = sorted((n for n in nodes if n["role"] == "Terminal" and not n.get("offscreen")
+                            and min(n["width"], n["height"]) >= 40), key=lambda n: n["x"])
+            if len(panes) != 2 or panes[0]["x"] + panes[0]["width"] > panes[1]["x"] + 1:
+                return
+            session.wait_for_picture(window["surface"], time.monotonic() + 5, "both terminal colors")
+            with tempfile.TemporaryDirectory(dir=root) as tmp:
+                shot = Path(tmp) / "pair.png"
+                session.kit("shot", shot, *(window["content"][k] for k in ("x", "y", "width", "height")))
+                with Image.open(shot) as image:
+                    def center(n):
+                        area = [round((n[k] + n[d] * r) * session.args.scale) for r in (.3, .7)
+                                for k, d in (("x", "width"), ("y", "height"))]
+                        return ImageStat.Stat(image.crop(area).convert("RGB")).median
+                    colors = [center(n) for n in panes]
+            if all(max(abs(a-b) for a, b in zip(rgb, expected)) <= 4 for rgb in colors):
+                return colors
+        check(placement() == split, "A color change moved the active pane.")
+        return wait_for(f"both terminal backgrounds {expected}", read, 8)
+
+    def swatches():
+        check(session.menu(invoke_window=dict(surface=current["surface"], command=command))["ok"],
+              "Could not inspect terminal swatches.")
+        field("Theme", "ComboBox", "Current colors")
+        session.click("Load Theme", title)
+        field("Theme editor", "ComboBox", "Color")
+        palette_page("Swatches")
+        base = field("Color 1", "Button")["value"]
+        for page in (2, 3):
+            session.kit("move", 0, 0)
+            session.click("Increase Swatch page", title)
+            field("Swatch page", "TextInput", str(page))
+        extended = field("Color 17", "Button")["value"]
+        session.click("Done", title)
+        wait_for("the swatches to close", lambda: not session.locate("Theme editor", title, role="ComboBox"))
+        return base, extended
+
+    current = second
+    wait_for("Studio's two terminal owners", claimed)
+    setting(scheme_id, "light")
+    with tempfile.TemporaryDirectory(dir=root) as folder:
+        folder = Path(folder)
+        bad = folder / "Invalid.ghostty"
+        bad.write_text("background = impossible\n")
+        refused(bad, "no Ghostty theme color entries")
+        ghost = folder / (day_name + ".ghostty")
+        ghost.write_text("background = #f4edcd\nforeground = #142536\npalette = 1=#ac1843\npalette = 17=#7c3217\n")
+        action("client.theme.import", path=str(ghost))
+        day_choice = profile()
+        check(day_choice["values"][day] == day_name and day_choice["values"][day_ext]
+              and not day_choice["values"][night], "Ghostty colors did not select just the light palette.")
+        evidence("import-light", panes=both(paper))
+
+        def color(rgb):
+            return dict(zip(("Red Component", "Green Component", "Blue Component"), [c / 255 for c in rgb]))
+
+        plist = folder / (night_name + ".itermcolors")
+        plist.write_bytes(plistlib.dumps({"Background Color": color(ink), "Foreground Color": color([233, 248, 255]),
+                                         "Ansi 1 Color": color([202, 34, 112]), "Cursor Text Color": color([28, 35, 42]),
+                                         "Selected Text Color": color([250, 231, 220])}))
+        action("client.theme.import", path=str(plist))
+        saved = profile()
+        dark_colors = saved["palettes"][night]
+        check(saved["palettes"][day] == day_choice["palettes"][day] and saved["values"][night] == night_name
+              and not saved["values"][night_ext] and dark_colors["cursor_text"] == dict(r=28, g=35, b=42)
+              and dark_colors["selection_fg"] == dict(r=250, g=231, b=220), "The iTerm import lost an independent color.")
+        evidence("import-dark-while-light", panes=both(paper))
+        check(saved["custom_themes"] == {
+            day_name: dict(colors=saved["palettes"][day], kept=[17], harmonious=True),
+            night_name: dict(colors=dark_colors, kept=[], harmonious=True),
+        }, "The saved library does not contain both imported palettes.")
+        ghost.write_text("background = #fff4c2\nforeground = #29232b\n")
+        refused(ghost, "That name is in use")
+
+    light_inks = swatches()
+    check(light_inks == ("#ac1843", "#7c3217"), "The light terminal lost a Ghostty palette entry.")
+    setting(day_ext, False)
+    basic = swatches()
+    check(basic[0] == light_inks[0] and basic[1] != light_inks[1], "Disabling extended colors changed an ANSI entry or kept an override.")
+    setting(force_palette, True)
+    forced = swatches()
+    check(forced == basic, "Forcing text colors changed the theme's indexed palette.")
+    setting(force_palette, False)
+    setting(day_ext, True)
+    check(swatches() == light_inks, "Restoring the light palette lost the extended entry.")
+    setting(scheme_id, "dark")
+    dark_inks = swatches()
+    check(dark_inks == ("#ca2270", basic[1]), "The selected iTerm palette is missing.")
+    setting(night_ext, True)
+    generated = swatches()
+    check(generated[0] == dark_inks[0] and generated[1] != dark_inks[1], "Generating extended colors changed the ANSI palette.")
+    setting(night_ext, False)
+    check(swatches() == dark_inks, "Disabling generation lost an imported color.")
+    evidence("palette-switches", light=light_inks, dark=dark_inks, standard=basic, forced=forced, generated=generated, panes=both(ink))
+    session.snapshot("theme-two-panes-dark", title)
+
+    expected = profile()
+    check(expected["values"] == {**settings, day: day_name, day_ext: True, night: night_name,
+                                  night_ext: False, scheme_id: "dark"} and attached(current["pid"]),
+          "Palette edits changed another setting or detached the live panes.")
+    check(not released(current), "The active Studio window must still own the profile.")
+    session.ipc("close", id=current["id"])
+    wait_for("the split to detach", lambda: released(current), 15)
+    session.launch("open", "rex")
+    current = owner()
+    check(current["pid"] not in [first["pid"], second["pid"]], "The imported palette needs a fresh client.")
+    wait_for("Studio to reconnect after removing the source files", connected)
+    intent("OpenRexSessionIntent", session=dict(host="local", id=target))
+    wait_for("the new client to own the same two panes", claimed)
+    check(profile() == expected, "Restarting lost an imported appearance.")
+    evidence("imports-reopened", panes=both(ink))
+
+    # The custom theme is last in this fixture's dark appearance menu.
+    # Up from an unselected popup highlights it. Verify it before Space.
+    from concurrent.futures import ThreadPoolExecutor
+    setting(night, "beos-dark")
+    preset = both([29, 32, 37])
+    session.kit("move", 0, 0)
+
+    def menu():
+        for tree in session.menu(tree=True):
+            enabled = [n for n in tree["nodes"] if n["role"] == "MenuItem" and n["enabled"]]
+            names = [n["name"] for n in enabled]
+            if {"Classic Dark", "BeOS Dark"} <= set(names):
+                check(day_name not in names, "The dark picker offered the light import.")
+                if session.menu(window_picture=tree["surface"]).get("ready"):
+                    return tree["surface"], [n["name"] for n in enabled if n.get("selected")], names
+
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        future = worker.submit(action, "client.theme.change")
+        try:
+            popup, selected, names = wait_for("the dark theme chooser", menu, 6)
+            check(not future.done() and night_name in names, "The dark import is missing.")
+            for _ in names:
+                if selected == [night_name]:
+                    break
+                session.kit("key", 103)
+                _, selected, _ = wait_for("the next highlighted theme",
+                    lambda: (row := menu()) and row[0] == popup and row[1] != selected and row, 4)
+            check(selected == [night_name] and not future.done(), "Studio ink was not selected.")
+            session.kit("key", 57)
+            check(future.result(timeout=8) == night_name, "The theme chooser returned a different name.")
+        finally:
+            if not future.done() and menu():
+                session.kit("key", 1)
+
+    check(profile() == expected, "Restoring Studio ink changed another preference.")
+    evidence("theme-menu-restored", preset=preset, imported=both(ink))
+    setting(scheme_id, "light")
+    setting(day, "classic-light")
+    both([255, 255, 255])
+    check(action("client.theme.change", name=day_name) == day_name, "Named selection lost the saved import.")
+    check(profile()["palettes"] == expected["palettes"] and swatches() == light_inks,
+          "Reselecting Studio paper lost its indexed color.")
+    evidence("theme-name-restored", panes=both(paper))
+    setting(scheme_id, "auto")
+    session.appearance("light")
+    restored = both(paper)
+    session.appearance("dark")
+    evidence("imports-automatic", light=restored, dark=both(ink))
+    session.appearance(session.args.theme)
+    check(session.ipc("get_settings")["settings"]["rex"] == desktop, "The private imports changed desktop preferences.")
+
+    # Exercise the actual file chooser and protected approval in Preferences.
+    # Both windows use the same caption. Only the chooser has an agent tree.
+    setting(scheme_id, "light")
+    unchanged = profile()
+    action("client.settings")
+    settings_window = session.front(panel)
+    check(settings_window["pid"] == current["pid"], "Preferences is not owned by this client.")
+    session.fill("Find a setting", panel, night)
+    session.find("Dark colors", panel, role="TextInput", value=night_name)
+    caption = "Import Theme…"
+    source = desk / "home" / (day_name + ".ghostty")
+    check(source.resolve() == source and not os.path.lexists(source), "Expected an unused private theme path.")
+
+    def choose(text):
+        with source.open("x") as stream:
+            stream.write(text)
+        session.click(caption, panel)
+        picker, _ = session.find("Open", caption, role="Button")
+        check(picker["pid"] == current["pid"], "The import picker belongs to another program.")
+        session.click(lambda n: (n.get("name") or "").split("  ", 1)[0] == source.name, caption, "Row")
+        session.click("Open", caption)
+        # The next dialog can reuse the Wayland surface number.
+        wait_for("the file picker to close", lambda: all(w["id"] != picker["id"] for w in session.screen()))
+        return picker
+
+    choose("background = #f4edcd\nforeground = #142536\npalette = 1=#ac1843\npalette = 17=#7c3217\n")
+    session.find("Light colors", panel, role="TextInput", value=day_name)
+    check(profile() == unchanged, "Picking the same light theme should only reveal its setting.")
+    source.unlink()
+
+    for approve in (False, True):
+        picker = choose("background = #fff4c2\nforeground = #29232b\npalette = 17=#541332\n")
+
+        def question():
+            return next((w for w in session.screen() if w["id"] != picker["id"] and w["pid"] == current["pid"]
+                         and w["title"] == caption and w.get("focused") and not w.get("settling") and w.get("surface")), None)
+
+        dialog = wait_for("the import decision", question, 6)
+        check(not any(t.get("surface") == dialog["surface"] for t in session.menu(tree=True)),
+              "The decision to keep both themes must be private.")
+        evidence("keep-both-dialog", same_surface=dialog["surface"] == picker["surface"], protected=True)
+        source.unlink()
+        for key in ((15, 57) if approve else (28,)):
+            showing = question()
+            check(showing and all(showing[k] == dialog[k] for k in ("id", "surface", "pid")) and profile() == unchanged,
+                  "The collision dialog or the current selection changed before approval.")
+            session.kit("key", key)
+        session.gone(caption)
+        session.find(caption, panel, role="Button", enabled=True)
+        if not approve:
+            check(profile() == unchanged, "Return should cancel the import.")
+    duplicate = day_name + " (2)"
+    session.find("Light colors", panel, role="TextInput", value=duplicate)
+    copied = profile()
+    both_names = copied["custom_themes"]
+    check(set(both_names) == {day_name, night_name, duplicate} and
+          all(both_names[k] == v for k, v in unchanged["custom_themes"].items()) and
+          copied["palettes"][day] == both_names[duplicate]["colors"] and
+          copied["palettes"][day]["background"] == dict(r=255, g=244, b=194),
+          "Approval did not retain both the reviewed bytes and the original palette.")
+    session.find("Scope", panel, role="ComboBox", value="Setting")
+    session.click("Revert", panel)
+    session.find("Light colors", panel, role="TextInput", value=day_name)
+    check(profile() == dict(unchanged, custom_themes=both_names), "Revert should restore just the selection.")
+    session.ipc("close", id=settings_window["id"])
+    session.gone(panel)
+    session.front(title)
+    action("client.theme.change", name=duplicate)
+    copy_ink = both([255, 244, 194])
+    action("client.theme.change", name=day_name)
+    evidence("import-keep-both", canceled=True, reverted=True, copy=copy_ink, original=both(paper))
+    setting(scheme_id, "auto")
+    check(session.ipc("get_settings")["settings"]["rex"] == desktop, "The file picker changed desktop preferences.")

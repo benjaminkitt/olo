@@ -117,7 +117,7 @@ impl Review {
         }
         let others: Vec<_> = imports.iter().map(|(name, parts)| (name.clone(), parts)).collect();
         let ready = std::sync::Arc::new(store.ready_for_review(app, Some(&self.app), &broker::parts(&draft, draft.effective()?), &others)?);
-        let need = ready.program.needs.get(self.index).context("Use otalk access to list permission numbers.")?;
+        let need = ready.program.needs.get(self.index).with_context(|| format!("Use {} access to list permission numbers.", crate::program_name()))?;
         let mut summary = format!("{} ({}) requests “{}”", draft.base.manifest.name, self.app, ready.real(&need.access));
         if !self.scope.layer.is_empty() {
             summary.push_str(&format!(" in layer “{}”", self.scope.layer));

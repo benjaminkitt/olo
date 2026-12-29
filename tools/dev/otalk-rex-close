@@ -1,0 +1,552 @@
+"""Exercise Close and Undo on shells created inside the private Rex fixture."""
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import runpy
+
+
+def tabs(view):
+    return {w["window_id"]: frozenset(p["block_id"] for layer in w["layers"] for p in layer["blocks"])
+            for w in view.get("windows") or []}
+
+
+def members(windows):
+    return set().union(*windows.values())
+
+
+def exercise_close(session, title, studio, sample, intent, client_id, revision, *, check, wait_for, save_report, view, rpc):
+    work = Path("/work")
+    desktop = session.desktop()
+    owner = session.front(title)
+    prefs = session.profile / "rex/terminal/preferences.json"
+    socket = "unix:///work/rex.sock"
+    check(session.args.client and session.args.client_case in (["close"], ["close-focused"], ["close-input"], ["groups"], ["child-exit"]) and os.getuid() != 0
+          and Path.cwd() == work and os.environ.get("HOME") == "/work/home"
+          and session.scratch == work / "desk" and session.profile.resolve(strict=True) == work / "desk/profile"
+          and sample.resolve(strict=True) == work / "home/Term Project"
+          and desktop.get("OLO_TEST_DESKTOP") == session.name and desktop.get("OLO_TEST_DESKTOP_ID")
+          and Path(desktop["HOME"]).resolve(strict=True) == work / "desk/desks" / session.name / "home"
+          and Path(desktop["XDG_RUNTIME_DIR"]).resolve(strict=True) == work / "desk/run"
+          and os.environ.get("REX_SERVER_SOCKET") == session.env["REX_SERVER_SOCKET"] == socket
+          and (work / "rex.sock").is_socket() and prefs.resolve(strict=True) == prefs and not prefs.stat().st_mode & 0o077
+          and Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk"),
+          "Close tests require a fresh, isolated OTalk desktop and server.")
+    identity = ("pid", "id", "surface", "title")
+    instance = rpc("server.status")["instance_id"]
+    last_tab = "client.setting.interface.tab_closing.last_tab"
+    confirm = "client.setting.interface.undo_close.confirm"
+
+    def choices():
+        return json.loads(prefs.read_text())["choices"]["values"]
+
+    def action(command, **args):
+        request = dict(id=command, args=args) if args else command
+        reply = intent("RunRexActionIntent", action=request)
+        check(reply.get("result") == "actions" and len(reply["results"]) == 1, f"Unexpected result from {command}.")
+        return reply["results"][0]
+
+    def listing():
+        return {s["session_id"]: s["label"] for s in rpc("session.list")["sessions"]}
+
+    def alive(pid):
+        path = Path("/proc") / str(pid)
+        check((path / "exe").samefile("/bin/bash"), "A shell changed its executable.")
+        return pid, int((path / "stat").read_text().rsplit(")", 1)[1].split()[19])
+
+    def shell(sid, pane):
+        process = rpc("com.superlogical.terminal.process", session_id=sid, block_id=pane)
+        fg = process.get("foreground") or {}
+        if not fg.get("pid") or fg.get("pid") != (process.get("child") or {}).get("pid"):
+            return None
+        check(fg.get("name") == "bash" and fg["user_id"] == os.getuid(), "Expected an idle test shell.")
+        return alive(fg["pid"])
+
+    def focused(window):
+        return any(w["focused"] and not w.get("settling") and all(w.get(k) == window[k] for k in identity)
+                   for w in session.screen())
+
+    def current(sid, tab, count):
+        def shown():
+            rows = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+            if len(rows) != 1 or rows[0]["id"] != sid or rows[0].get("window_id") != tab:
+                return
+            check(rows[0]["host"] == "local" and not rows[0]["remote"], "The selected host changed.")
+            window, nodes = session.inspect()
+            if not window or not window["focused"] or any(window.get(k) != owner[k] for k in identity):
+                return
+            visible = [n for n in nodes if not n.get("offscreen")]
+            panes = [n for n in visible if n["role"] == "Terminal"]
+            if count:
+                return len(panes) == count and sum(bool(n.get("focused")) for n in panes) == 1
+            return not panes and any(n["role"] == "Button" and n["enabled"] and n.get("name") == "New Terminal" for n in visible)
+        wait_for("the original workspace to display the selected shells", shown, 10)
+
+    original = view(studio)
+    original_tabs = tabs(original)
+    original_focus = original["active_window_id"]
+    check(instance and client_id and listing() == {studio: "Studio"} and len(original_tabs) == 2
+          and len(members(original_tabs)) == 2 and choices()[confirm] == "automatic" and choices()[last_tab] == "keep_session",
+          "Expected only the two original Studio terminals.")
+    protected = {p: wait_for("a Studio shell", lambda: shell(studio, p)) for p in members(original_tabs)}
+    current(studio, original_focus, 1)
+    grants = session.ipc("get_settings")["settings"]["rex"]
+    entry = intent("NewRexSessionIntent", name="Close checks", host="local", folder=str(sample))["session"]
+    sid, tab = entry["id"], entry["window_id"]
+    check(sid and sid != studio and tab and tab not in original_tabs and entry["host"] == "local" and not entry["remote"],
+          "The new session must be separate from Studio.")
+    expected = {studio: "Studio", sid: "Close checks"}
+    check(listing() == expected, "The private session list changed.")
+    processes = {}
+    proof = dict(revision=revision, cases=[])
+
+    def remember(pane, source=sid):
+        check(pane and pane not in protected and pane not in processes, "A pane ID was reused.")
+        process = wait_for("a new private shell", lambda: shell(source, pane))
+        check(process not in protected.values() and process not in processes.values(), "A process was reused.")
+        processes[pane] = process
+        return pane
+
+    def guard():
+        check(rpc("server.status")["instance_id"] == instance and choices()[confirm] == "automatic",
+              "The server or confirmation policy changed.")
+        peers = [c for c in rpc("client.list", session_id=studio)["clients"]
+                 if (c.get("info") or {}).get("kind") == "app" and c.get("connection_state") == "connected"]
+        check(len(peers) == 1 and peers[0]["client_id"] == client_id and peers[0]["principal"]["pid"] == owner["pid"],
+              "The original client reconnected or was replaced.")
+        other = view(studio)
+        check(tabs(other) == original_tabs and other["active_window_id"] == original_focus
+              and all(shell(studio, p) == identity for p, identity in protected.items()), "Studio changed.")
+        check(all(alive(pid) == (pid, start) for pid, start in processes.values()), "A retained process changed.")
+
+    def verified():
+        guard()
+        live = view(sid)
+        visible = tabs(live)
+        listed = rpc("session.list_blocks", session_id=sid)["blocks"]
+        names = listing()
+        checks = dict(session=live["session_id"] == sid, session_ids=names.keys() == expected.keys(),
+                      studio_name=names.get(studio) == expected[studio], test_name=names.get(sid) == expected[sid],
+                      tabs=visible == known, separate=visible.keys().isdisjoint(original_tabs),
+                      pane_ids=members(visible) == set(processes), count=len(listed) == len(processes),
+                      listed={b["block_id"] for b in listed} == set(processes),
+                      owned=all(b.get("owner") == client_id for b in listed))
+        if not all(checks.values()):
+            # Record fixture positions and ownership only. A window can be
+            # restored before its hidden panes are presented to the client.
+            def status(block):
+                pane = block.get("block_id")
+                return dict(pane=list(processes).index(pane) if pane in processes else None,
+                            owner="ours" if block.get("owner") == client_id else "other" if block.get("owner") else "none")
+            windows = [dict(tab=list(known).index(w["window_id"]) if w["window_id"] in known else None,
+                            selected=w["window_id"] == live.get("active_window_id"),
+                            panes=[status(b) for layer in w["layers"] for b in layer["blocks"]])
+                       for w in live.get("windows") or []]
+            failed = [k for k, matched in checks.items() if not matched]
+            save_report("close-state", dict(failed=failed, revision=live["revision"], windows=windows,
+                                            listed=[status(b) for b in listed], cases=len(proof["cases"])))
+            raise RuntimeError(f"Unexpected private session state. Check close-state.json for {failed}.")
+        check(all(shell(sid, p) == identity for p, identity in processes.items()), "A test shell changed.")
+        return live
+
+    def protected_question(caption, previous):
+        rows = [w for w in session.screen() if w["id"] not in previous and w["pid"] == owner["pid"]
+                and w["title"] == caption and w.get("surface") and w["focused"] and not w.get("settling")]
+        if len(rows) != 1:
+            return
+        [prompt] = rows
+        session.pid = owner["pid"]
+        check(not any(t.get("surface") == prompt["surface"] for t in session.menu(tree=True)),
+              "Expected a protected question.")
+        return prompt
+
+    def ask(command, caption, baseline, approve):
+        current(sid, baseline["active_window_id"], len(tabs(baseline)[baseline["active_window_id"]]))
+        check(focused(owner) and verified() == baseline, "The close target changed before opening the question.")
+        previous = {w["id"] for w in session.screen()}
+
+        def question():
+            return protected_question(caption, previous)
+
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            pending = worker.submit(action, command)
+            prompt = wait_for(caption, question, 8)
+            try:
+                # The scope is first, Cancel is the default. Tab reaches the
+                # scope button. Space presses it only after a second check.
+                for key in ((15, 57) if approve else (28,)):
+                    check(not pending.done() and verified() == baseline, "The proposed close changed before the answer.")
+                    live = question()
+                    check(live and all(live[k] == prompt[k] for k in identity) and focused(prompt) and not pending.done(),
+                          "The original protected question lost focus.")
+                    session.kit("key", key)
+                session.gone(caption)
+                try:
+                    pending.result(timeout=20)
+                except RuntimeError as error:
+                    if approve or "cancel" not in str(error).lower():
+                        raise
+                else:
+                    check(approve, "Return should have cancelled the close.")
+            finally:
+                if any(all(w.get(k) == prompt[k] for k in identity) for w in session.screen()):
+                    session.ipc("close", id=prompt["id"])
+        wait_for("the original workspace to regain focus", lambda: focused(owner), 8)
+
+
+    def restored(target, pane):
+        reply = action("session.undo_close")
+        check(reply["session_id"] == sid and (not target or reply.get("window_id") == target)
+              and (not pane or reply.get("block_id") == pane), "Undo returned the wrong session, tab or pane.")
+        return reply
+
+    def exercise(command, caption, effects, *, after_close=None):
+        before = verified()
+        start = tabs(before)
+        active = before["active_window_id"]
+        focus = next(w["focused_block_id"] for w in before["windows"] if w["window_id"] == active)
+        check(effects and len(set(effects)) == len(effects), "A close needs a distinct, known scope.")
+        if command in ("pane.close", "client.close"):
+            check(effects == [(active, focus)], "The selected pane changed.")
+        elif command == "pane.close_others":
+            check(effects == [(active, b["block_id"]) for w in before["windows"] if w["window_id"] == active
+                              for layer in w["layers"] for b in layer["blocks"] if b["block_id"] != focus],
+                  "The pane siblings changed.")
+        elif command == "client.tab.close":
+            closes_session = len(start) == 1 and choices()[last_tab] == "close_session"
+            check(effects == [(None if closes_session else active, None)], "The selected tab or policy changed.")
+        elif command == "client.tab.close_others":
+            check(effects == [(wid, None) for wid in start if wid != active], "The other tabs changed.")
+        else:
+            check(command == "session.close" and effects == [(None, None)], "Unexpected close operation.")
+        event = dict(command=command, caption=caption, tabs=sorted(start), focus=focus, effects=effects, undone=[])
+        proof["cases"].append(event)
+        ask(command, caption, before, False)
+        check(verified() == before, "Cancellation changed the original target.")
+        event["cancelled"] = True
+        save_report("close", proof)
+        if revision < 20:
+            return
+        expected_tabs = start.copy()
+        for wid, pane in effects:
+            if pane:
+                check(wid == active and pane in start[wid], "The target pane moved.")
+                expected_tabs[wid] -= {pane}
+                if not expected_tabs[wid]:
+                    del expected_tabs[wid]
+            elif wid:
+                del expected_tabs[wid]
+            else:
+                expected_tabs = None
+
+        def verify_selection(wanted=None, pane=None):
+            guard()
+            if expected_tabs is None:
+                wait_for("only Studio to remain", lambda: listing() == {studio: "Studio"})
+                wait_for("session removal in the client", lambda: all(s["id"] != sid for s in intent("GetRexSessionsIntent")["sessions"]))
+                return
+            state = view(sid)
+            check(tabs(state) == expected_tabs, "A close or Undo affected the wrong siblings.")
+            selected = state.get("active_window_id") or None
+            if wanted:
+                check(selected == wanted, "The wrong tab took focus.")
+            if pane:
+                check(any(w["window_id"] == selected and w["focused_block_id"] == pane for w in state["windows"]),
+                      "The wrong pane took focus.")
+            current(sid, selected, len(expected_tabs.get(selected, ())))
+
+        ask(command, caption, before, True)
+        event["approved"] = True
+        save_report("close", proof)
+        kept = command in ("pane.close_others", "client.tab.close_others")
+        verify_selection(active if kept else None, focus if kept else None)
+        event["survivors"] = None if expected_tabs is None else sorted(members(expected_tabs))
+        if after_close:
+            after_close()
+        for wid, pane in reversed(effects):
+            reply = restored(wid, pane)
+            if pane:
+                expected_tabs[wid] = expected_tabs.get(wid, frozenset()) | {pane}
+            elif wid:
+                expected_tabs[wid] = start[wid]
+            else:
+                expected_tabs = start.copy()
+            verify_selection(wid or active, pane)
+            event["undone"].append(reply)
+            save_report("close", proof)
+        if expected_tabs and len(start) > 1 and effects == [(None, None)]:
+            # Undo presents only the active tab. Visit each hidden tab so
+            # the client can request ownership, then restore the selection.
+            order = [wid for wid in start if wid != active] + [active]
+            seen = {}
+            for wid in order:
+                guard()
+                live = view(sid)
+                check(tabs(live) == start and all(b.get("owner") in (None, "", client_id)
+                                                 for w in live["windows"] for layer in w["layers"] for b in layer["blocks"]),
+                      "The restored session gained a pane or another client.")
+                action("session.select", session_id=sid, window_id=wid)
+                current(sid, wid, len(start[wid]))
+
+                def presented():
+                    live = view(sid)
+                    check(live["active_window_id"] == wid and tabs(live) == start, "A restored tab changed during presentation.")
+                    [shown] = [w for w in live["windows"] if w["window_id"] == wid]
+                    return all(b.get("owner") == client_id for layer in shown["layers"] for b in layer["blocks"])
+
+                wait_for("the original client to own the newly displayed panes", presented, 5)
+                check(all(shell(sid, p) == processes[p] for p in start[wid]), "Presenting a restored tab replaced a shell.")
+                seen[wid] = len(start[wid])
+            event["presented"] = seen
+        after = verified()
+        check(tabs(after) == start, "Undo failed to restore every original address.")
+        event["order_restored"] = list(tabs(after)) == list(start)
+        save_report("close", proof)
+
+    def add_tab():
+        result = action("client.tab.new")
+        wid = result["window_id"]
+        check(result["session_id"] == sid and wid not in known, "New Tab replaced an existing tab.")
+        current(sid, wid, 1)
+        [pane] = tabs(view(sid))[wid]
+        known[wid] = frozenset([remember(pane)])
+        return wid
+
+    def split():
+        answer = action("pane.split.right")
+        [pane] = answer["block_ids"]
+        known[tab] |= {remember(pane)}
+        current(sid, tab, len(known[tab]))
+        check(view(sid)["windows"][0]["focused_block_id"] == pane, "The new pane did not take focus.")
+        return pane
+
+    def finish():
+        action("session.select", session_id=studio, window_id=original_focus)
+        current(studio, original_focus, 1)
+        guard()
+        check(session.ipc("get_settings")["settings"]["rex"] == grants, "The test changed a client grant.")
+        proof["shells"] = processes
+        save_report(session.args.client_case[0], proof)
+
+    current(sid, tab, 1)
+    [first] = tabs(view(sid))[tab]
+    known = {tab: frozenset([remember(first)])}
+    if session.args.client_case == ["close-focused"]:
+        check(revision >= 31 and choices()[last_tab] == "keep_session", "Focus checks require the original last-tab policy.")
+        before = verified()
+        windows = {w["id"] for w in session.screen()}
+        action("client.tab.move_to_new_window")
+
+        def detached():
+            active = [w for w in session.screen() if w["pid"] == owner["pid"] and w["id"] not in windows
+                      and w["focused"] and w.get("surface") and not w.get("settling")]
+            if len(active) != 1:
+                return
+            [source] = active
+            session.pid = owner["pid"]
+            trees = {t["surface"]: t["nodes"] for t in session.menu(tree=True)}
+            panes = [n for n in trees.get(source["surface"], []) if n["role"] == "Terminal" and not n.get("offscreen")]
+            if (len(panes) == 1 and panes[0].get("focused")
+                    and any(n["role"] == "Button" and n.get("name") == "Return Tab" for n in trees.get(owner["surface"], []))):
+                return source
+
+        torn = wait_for("the private presentation and source placeholder", detached, 8)
+        [row] = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+        check((row["host"], row["id"], row["window_id"]) == ("local", sid, tab) and verified() == before
+              and focused(torn), "Only the detached test terminal can receive Close.")
+        action("client.close")
+        wait_for("the detached view to close", lambda: not any(w["id"] == torn["id"] for w in session.screen()), 8)
+        session.front(title)
+        current(sid, tab, 1)
+        check(verified() == before, "Closing the detached view changed its terminal.")
+        proof["closed_presentation"] = dict(tab=tab, block=first)
+        save_report("close-focused", proof)
+
+        exercise("pane.close", "Close Pane", [(tab, first)])
+        second = split()
+        exercise("client.close", "Close Pane", [(tab, second)])
+        # Close the last pane of its own extra tab, leaving the original
+        # pair visible. Undo must restore the same tab and process.
+        last = add_tab()
+        [single] = known[last]
+        exercise("pane.close", "Close Pane", [(last, single)])
+        finish()
+        print(f"Checked the detached terminal, focused pane and sole pane on API {revision}.", flush=True)
+        return
+
+    if session.args.client_case == ["close-input"]:
+        check(revision >= 31, "Close inputs need a server with shortcuts and Undo.")
+        middle, last = add_tab(), add_tab()
+        labels = {tab: "Dock", middle: "Pier", last: "Quarry"}
+        check(list(tabs(verified())) == list(labels), "Expected three new single-shell tabs.")
+        for wid, label in labels.items():
+            rpc("session.set_window_label", session_id=sid, window_id=wid, label=label)
+
+        config = work / "config/rex/init.lua"
+        env = dict(session.env, OLO_SOCKET=str(session.private_socket()))
+
+        def keymap():
+            return json.loads(session.run(session.program, "--profile", session.profile, "rex", "keymap", env=env))
+
+        initial = keymap()["config"]
+        check(config.resolve() == config and initial["path"] == str(config) and not initial["exists"]
+              and not os.path.lexists(config), "The fixture requires a fresh server keymap.")
+        config.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with config.open("x") as output:
+            output.write('rex.bind("ctrl+b>x", "client.tab.close")\n')
+        generation = action("client.config.reload")["generation"]
+
+        def mapped():
+            try:
+                data = keymap()
+            except RuntimeError as error:
+                if "shortcuts changed" in str(error) or "Wait for Rex to load" in str(error):
+                    return False
+                raise
+            info = data["config"]
+            found = [b for b in data["bindings"] if b["keys"] == ["ctrl+b", "x"]]
+            return (info["instance_id"] == initial["instance_id"] and info["generation"] == generation
+                    and not data["diagnostics"] and len(found) == 1 and found[0]["source"] == "init.lua:1"
+                    and found[0]["action"] == "client.tab.close")
+
+        def inactive_box():
+            windows = [w for w in session.screen() if w["focused"] and not w.get("settling")
+                       and all(w.get(k) == owner[k] for k in identity)]
+            if len(windows) != 1:
+                return
+            session.pid = owner["pid"]
+            nodes = [n for t in session.menu(tree=True) if t.get("surface") == owner["surface"]
+                     for n in t["nodes"] if not n.get("offscreen")]
+            rows = sorted((n for n in nodes if n["role"] == "Tab" and "selected" in n), key=lambda n: n["x"])
+            if ([(n.get("name") or "").partition(", ")[0] for n in rows] != list(labels.values())
+                    or [n["selected"] for n in rows] != [False, False, True]):
+                return
+            boxes = [n for n in nodes if n["role"] == "Button" and n["enabled"] and n["name"] == "Close Pier"]
+            if len(boxes) == 1:
+                content, row, box = windows[0]["content"], rows[1], boxes[0]
+                point = []
+                for axis, extent in (("x", "width"), ("y", "height")):
+                    centre = box[axis] + box[extent] / 2
+                    check(box[extent] > 2 and row[axis] < centre < row[axis] + row[extent], "The close box moved.")
+                    point.append(round(content[axis] + centre))
+                return point
+
+        wait_for("the private Close Tab shortcut", mapped, 8)
+        for route, chosen in (("shortcut", last), ("inactive", middle)):
+            current(sid, last, 1)
+            baseline = verified()
+            check(baseline["active_window_id"] == last and list(tabs(baseline)) == list(labels)
+                  and {w["window_id"]: w["label"] for w in baseline["windows"]} == labels
+                  and all(len(panes) == 1 for panes in known.values()), "The three labeled tabs changed.")
+            event = dict(route=route, active=last, target=chosen, tabs=list(labels))
+            proof["cases"].append(event)
+            for approve in (False, True):
+                point = wait_for("the close box inside the inactive Pier tab", inactive_box, 8)
+                previous = {w["id"] for w in session.screen()}
+                current(sid, last, 1)
+                check(verified() == baseline and mapped() and inactive_box() == point,
+                      "The binding, session or selection changed before Close Tab.")
+                if route == "shortcut":
+                    session.kit("key", 29, 48)
+                    check(focused(owner), "The original window lost the shortcut.")
+                    session.kit("key", 45)
+                else:
+                    session.kit("move", *point)
+                    check(verified() == baseline and inactive_box() == point, "The tab moved during hover.")
+                    session.kit("click", *point)
+                prompt = wait_for("Close Tab", lambda: protected_question("Close Tab", previous), 8)
+                try:
+                    for key in ((15, 57) if approve else (28,)):
+                        check(verified() == baseline, "The selected tab or test shell changed during confirmation.")
+                        live = protected_question("Close Tab", previous)
+                        check(live and all(live[k] == prompt[k] for k in identity) and focused(prompt),
+                              "The original protected question lost focus.")
+                        session.kit("key", key)
+                    session.gone("Close Tab")
+                finally:
+                    if any(all(w.get(k) == prompt[k] for k in identity) for w in session.screen()):
+                        session.ipc("close", id=prompt["id"])
+                wait_for("the workspace to regain focus", lambda: focused(owner), 8)
+                if not approve:
+                    check(verified() == baseline, "Cancellation changed a tab.")
+                    event["cancelled"] = True
+                    save_report("close-input", proof)
+            remaining = {wid: panes for wid, panes in known.items() if wid != chosen}
+            wait_for("only the chosen tab to close", lambda: tabs(view(sid)) == remaining, 8)
+            guard()
+            current_tab = view(sid)["active_window_id"]
+            check(current_tab in remaining and (chosen == last or current_tab == last),
+                  "Closing the inactive tab displaced the active shell.")
+            current(sid, current_tab, 1)
+            event.update(approved=True, survivors=list(remaining), selected=current_tab)
+            event["undo"] = restored(chosen, None)
+            current(sid, chosen, 1)
+            check(list(tabs(verified())) == list(labels), "Undo lost a shell or tab position.")
+            save_report("close-input", proof)
+        finish()
+        print(f"Checked the close shortcut and inactive tab on API {revision}.", flush=True)
+        return
+
+    if session.args.client_case in (["groups"], ["child-exit"]):
+        check(revision >= 22, "Transferring a tab group needs API 22.")
+        groups = runpy.run_path(str(Path(__file__).with_name("otalk-rex-groups")))
+        exiting = session.args.client_case == ["child-exit"]
+        if exiting:
+            guard()
+            launched = groups["wait_for_exit"](sid, sample, rpc, check)
+            child = launched["window_id"]
+            [pane] = launched["block_ids"]
+            check(child and child not in known and child not in original_tabs, "The child reused another tab.")
+            current(sid, child, 1)
+            known[child] = frozenset([remember(pane)])
+        else:
+            child = add_tab()
+        spare = add_tab()
+        groups["exercise_group"](session, sid, tab, child, spare, known, sample, client_id, owner, proof,
+                                 studio=(studio, original_focus), guard=guard, verified=verified,
+                                 current=current, action=action, intent=intent,
+                                 undo=lambda notify: exercise("client.tab.close", "Close Tab", [(child, None)], after_close=notify),
+                                 shell=shell, remember=remember, processes=processes,
+                                 view=view, tabs=tabs, rpc=rpc, wait_for=wait_for, check=check, save_report=save_report)
+        finish()
+        operation = "ordinary child exit and return to its parent" if exiting else "child tab close, return and group moves"
+        print(f"Checked {operation} on API {revision}.", flush=True)
+        return
+    exercise("client.tab.close", "Close Tab", [(tab, None)])
+    if revision >= 20:
+        try:
+            check(action(last_tab, value="close_session") == "close_session", "The last-tab policy did not change.")
+            wait_for("Close Session on the last tab", lambda: choices()[last_tab] == "close_session")
+            exercise("client.tab.close", "Close Session", [(None, None)])
+        finally:
+            check(action(last_tab, value="keep_session") == "keep_session", "Could not restore the last-tab policy.")
+            wait_for("Keep Session on the last tab", lambda: choices()[last_tab] == "keep_session")
+
+    second = split()
+    exercise("pane.close", "Close Pane", [(tab, second)])
+    split()
+    siblings = view(sid)["windows"][0]["layers"][0]["blocks"]
+    exercise("pane.close_others", "Close Other Panes", [(tab, b["block_id"]) for b in siblings if b["block_id"] in (first, second)])
+    other = add_tab()
+    exercise("client.tab.close", "Close Tab", [(other, None)])
+    last = add_tab()
+    windows = view(sid)["windows"]
+    check(windows[-1]["window_id"] == last, "The last new tab was not appended.")
+    exercise("client.tab.close_others", "Close Other Tabs", [(w["window_id"], None) for w in windows[:-1]])
+    exercise("session.close", "Close Session", [(None, None)])
+    if revision >= 20:
+        final = verified()
+        # This RPC went to the server. The intent reports an interruption
+        # even when no earlier command completed.
+        empty = intent("RunRexActionIntent", action="session.undo_close")
+        proof["empty_undo"] = empty
+        save_report("close", proof)
+        check(empty.get("result") == "interrupted" and empty["operation"] == 1 and empty["completed"] == 0
+              and empty["results"] == [] and empty["status"] == "unknown"
+              and empty["reason"].startswith("rex api error: not_found ("),
+              "The empty Undo request returned an unexpected result. See empty_undo in close.json.")
+        check(verified() == final, "An exhausted Undo changed the session.")
+        proof["exhausted"] = True
+    finish()
+    print(f"Checked {len(proof['cases'])} protected close scopes on API {revision}.", flush=True)

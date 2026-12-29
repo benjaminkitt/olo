@@ -312,9 +312,9 @@ fn preferences(items: &mut Vec<Item>, otalk: bool) {
             Item::new(Kind::Preference, *name, Action::Spawn(vec!["olo-preferences".into(), arg.to_string()])).icon(*icon).subtitle("Preferences").keywords(format!("settings preferences {arg}")),
         );
     }
-    // Every setting in the panels (`olo_xdg::settings`, made from them as
+    // Every setting in the panels (`olo_preferences_index`, made from them as
     // they're drawn), named with its panel: Preferences opens on it, lit.
-    for s in olo_xdg::settings::PREFERENCE_SETTINGS {
+    for s in olo_preferences_index::PREFERENCE_SETTINGS {
         let Some((_, panel, icon)) = preference_panes().find(|(arg, _, _)| *arg == s.panel) else { continue };
         // (A choice, or a short name, says what it's of: "Theme: Dark",
         // "Night Mode: Warmth"; by its box's own part, "Syncing with
@@ -433,7 +433,7 @@ pub fn context() -> (Option<WindowInfo>, Vec<Item>) {
     let front = windows.iter().find(|w| w.focused).cloned();
     // (Nothing is captured while the palette has the keyboard.)
     let here = [olo_protocol::Shortcut::Palette, olo_protocol::Shortcut::ReleaseKeyboardCapture];
-    for info in shortcuts::SHORTCUTS.iter().filter(|i| !here.contains(&i.action)) {
+    for info in shortcuts::SHORTCUTS.iter().filter(|i| i.available() && !here.contains(&i.action)) {
         let keys = shortcuts::working_keys(info.id, &profile);
         // (Deskbar's fold said as it stands: Hide Deskbar, Show Deskbar; off
         // everywhere but the top right, saying why.)
@@ -1655,7 +1655,7 @@ mod tests {
     #[test]
     fn settings_by_their_names_and_other_names() {
         for (panel, name, _) in KNOWN_AS {
-            assert!(olo_xdg::settings::PREFERENCE_SETTINGS.iter().any(|s| s.panel == *panel && (s.name == *name || s.group == *name)), "no setting or box called {name:?} in {panel}");
+            assert!(olo_preferences_index::PREFERENCE_SETTINGS.iter().any(|s| s.panel == *panel && (s.name == *name || s.group == *name)), "no setting or box called {name:?} in {panel}");
         }
         let mut items = Vec::new();
         preferences(&mut items, false);

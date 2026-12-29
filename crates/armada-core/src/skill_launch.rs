@@ -373,10 +373,15 @@ fn codex(home: &Path, found: io::Result<InHome>, made: &mut u64, cwd: &Path, sta
         let entry = entry.map_err(|_| unreadable())?;
         let path = entry.path();
         let dest = path.read_link().map_err(|_| conflict())?;
-        if !dest.starts_with(state.join("skills/objects")) {
+        let expected = known.get(&dir.join(entry.file_name()));
+        // Older links named the state folder relative to the daemon's
+        // working folder. Only replace one that names this exact revision.
+        let old =
+            dest.is_relative() && expected.is_some_and(|target| target.ends_with(dest.strip_prefix(".").unwrap_or(&dest)) && target.strip_prefix(state).is_ok_and(|object| dest.ends_with(object)));
+        if !old && !dest.starts_with(state.join("skills/objects")) {
             return Err(conflict());
         }
-        if known.get(&dir.join(entry.file_name())) != Some(&dest) {
+        if expected != Some(&dest) {
             fs::remove_file(&path).map_err(|_| unreadable())?;
         }
     }
@@ -499,7 +504,9 @@ impl ArmadaEngine {
                     }
                     let key = group.iter().map(|r| (&r.name, &r.revision)).collect::<Vec<_>>();
                     let plugin = if scope == Scope::Host { "olo-armada-global" } else { "olo-armada-project" };
-                    let hash = hex(Sha256::digest(serde_json::to_vec(&(plugin, key)).unwrap()));
+                    // The links contain the state path. A bundle made with
+                    // a relative path must never stand in for this one.
+                    let hash = hex(Sha256::new().chain_update(state.as_os_str().as_bytes()).chain_update(serde_json::to_vec(&(plugin, key)).unwrap()).finalize());
                     let bundle = state.join("skills/bundles").join(&hash);
                     if !bundle.exists() {
                         publish(&bundle, |stage| {

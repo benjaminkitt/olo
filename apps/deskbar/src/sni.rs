@@ -15,7 +15,11 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, OnceLock, mpsc},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -92,6 +96,14 @@ pub struct Entry {
     pub children: Vec<Entry>,
 }
 
+/// An opt-in applies to the process that exported the item. An SNI's Id
+/// and bus name can both describe a different application.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Presentation {
+    pub pid: i32,
+    pub tray_only: bool,
+}
+
 /// A tray icon, as last read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
@@ -103,6 +115,7 @@ pub struct Item {
     pub program: String,
     pub tooltip: String,
     pub status: Status,
+    pub(super) presentation: Option<Presentation>,
     /// A theme icon's name, or the file it was found as in the item's own
     /// theme folder.
     pub icon: String,
@@ -147,6 +160,8 @@ struct Registration {
     // An app can register a service from a different connection.
     // GetAll's reply identifies the connection exporting the item.
     owner: OnceLock<String>,
+    // Property replies can arrive out of order across a pair of NewStatus signals.
+    reading: AtomicU64,
 }
 
 impl Registration {
@@ -189,9 +204,16 @@ enum Event {
         path: String,
         menu: bool,
     },
+    Disconnected,
+    Unavailable {
+        registration: Arc<Registration>,
+        reading: u64,
+    },
     /// An item's properties, read.
     Read {
         registration: Arc<Registration>,
+        reading: u64,
+        at: Sequence,
         owner: String,
         item: Box<Item>,
         menu_path: Option<String>,
@@ -202,6 +224,7 @@ enum Event {
         entries: Vec<Entry>,
     },
     Do(String, Do),
+    Positions(Vec<(String, At)>),
     /// A launcher badge's update: who sent it, its app's URI, what changed.
     Badge {
         at: Sequence,
@@ -214,17 +237,27 @@ enum Event {
 /// Deskbar's side: tell the worker what was done to an item.
 pub struct Host {
     tx: mpsc::Sender<Event>,
+    positions: Vec<(String, At)>,
 }
 
 impl Host {
     /// No tray behind it, for a Deskbar with no D-Bus.
     #[cfg(test)]
     pub fn none() -> Host {
-        Host { tx: mpsc::channel().0 }
+        Host { tx: mpsc::channel().0, positions: Vec::new() }
     }
 
     pub fn send(&self, key: &str, what: Do) {
         let _ = self.tx.send(Event::Do(key.to_owned(), what));
+    }
+
+    /// A click in Notifications can come from any display. Use the
+    /// main bar's icon and tell the worker only when the layout changes.
+    pub fn positions<'a>(&mut self, positions: impl ExactSizeIterator<Item = (&'a str, At)> + Clone) {
+        if positions.len() != self.positions.len() || positions.clone().zip(&self.positions).any(|((key, at), (old, point))| key != old.as_str() || at != *point) {
+            self.positions = positions.map(|(key, at)| (key.to_owned(), at)).collect();
+            let _ = self.tx.send(Event::Positions(self.positions.clone()));
+        }
     }
 }
 
@@ -243,7 +276,7 @@ impl Watcher {
 
     fn record(&self, bus: String, path: String, at: Sequence) -> (Arc<Registration>, bool) {
         let owner = if bus.starts_with(':') { OnceLock::from(bus.clone()) } else { OnceLock::new() };
-        let registration = Arc::new(Registration { bus, path, at, owner });
+        let registration = Arc::new(Registration { bus, path, at, owner, reading: AtomicU64::new(0) });
         let mut items = self.items.lock().unwrap();
         if let Some(old) = items.iter_mut().find(|r| r.same_item(&registration)) {
             if old.at < at {
@@ -374,7 +407,7 @@ impl Interface for OrderedWatcher {
 /// is reached on the worker, so a slow one holds up nothing.
 pub fn start(address: Option<String>, changed: impl Fn(Tray) + Send + 'static) -> Host {
     let (tx, rx) = mpsc::channel();
-    let host = Host { tx: tx.clone() };
+    let host = Host { tx: tx.clone(), positions: Vec::new() };
     let _ = std::thread::Builder::new().name("tray-host".into()).spawn(move || {
         let items = Arc::new(olo_sync::Mutex::new(Vec::new()));
         let builder = match &address {
@@ -482,6 +515,7 @@ fn listen_badges(conn: &Connection, tx: mpsc::Sender<Event>) -> zbus::Result<Bad
                 let _ = tx.send(Event::Badge { at: m.recv_position(), sender: sender.to_string(), app, props });
             }
         }
+        let _ = tx.send(Event::Disconnected);
     })?;
     Ok(BadgeFeed { exits: Some(gone), update })
 }
@@ -513,6 +547,7 @@ struct Known {
     /// The unique bus name that answered GetAll.
     owner: String,
     menu_path: Option<String>,
+    recheck_presentation: bool,
 }
 
 /// Where the badges are kept from one Deskbar to the next (it starts
@@ -621,13 +656,24 @@ fn run(
     // (`Attention::path`, written as it changes; at the start, what a
     // Deskbar before this one knew of the programs still running).
     let mut waiting = None;
-    let mut tell_waiting = |badges: &[Badge]| {
-        use olo_protocol::notifications::Attention;
+    let mut positions = Vec::new();
+    let mut tell_waiting = |badges: &[Badge], known: &[Known], positions: &[(String, At)]| {
+        use olo_protocol::notifications::{Attention, BadgeOwner, WaitingTray};
         let now: Vec<Attention> = badges
             .iter()
             .filter_map(|b| {
                 let count = b.count.unwrap_or(0).max(0) as u64;
-                (count > 0 || b.urgent).then(|| Attention { app: b.app.clone(), count, urgent: b.urgent, waits: b.waits.clone() })
+                if count == 0 && !b.urgent {
+                    return None;
+                }
+                // Only GetAll's actual sender can activate this item. Its
+                // registered service name may already have changed hands.
+                let owner = Some(BadgeOwner { bus: bus.to_owned(), sender: b.sender.clone() });
+                let tray = known
+                    .iter()
+                    .find(|k| k.owner == b.sender && current(&k.registration))
+                    .map(|k| WaitingTray { path: k.registration.path.clone(), at: positions.iter().find(|(key, _)| *key == k.item.key).map_or((0, 0), |(_, at)| *at) });
+                Some(Attention { app: b.app.clone(), count, urgent: b.urgent, waits: b.waits.clone(), owner, tray })
             })
             .collect();
         if waiting.as_ref() != Some(&now) {
@@ -653,10 +699,11 @@ fn run(
                     slot @ None => slot.insert(listen(&conn, tx.clone())?),
                 };
                 let (at, live) = feed.snapshot(&conn)?;
-                if since.is_none() {
+                let first = since.is_none();
+                if first {
                     since = Some(at);
                     badges = kept_badges(bus, &live);
-                    tell_waiting(&badges);
+                    tell_waiting(&badges, &known, &positions);
                 } else {
                     // ListNames has no counts. Keep the first cutoff and
                     // any direct changes received since that reply.
@@ -664,19 +711,27 @@ fn run(
                     badges.retain(|b| live.contains(&b.sender));
                     if badges.len() != count {
                         save_badges(bus, &badges);
-                        tell_waiting(&badges);
+                        tell_waiting(&badges, &known, &positions);
                     }
                 }
                 // Show what the live senders already reported even if
                 // the bus refuses the match for future updates.
                 publish(&known, &badges, false);
-                feed.subscribe(&conn)
+                let subscribed = feed.subscribe(&conn);
+                if first {
+                    for k in &known {
+                        if k.recheck_presentation && live.contains(&k.owner) && current(&k.registration) {
+                            read(&conn, &tx, k.registration.clone(), false);
+                        }
+                    }
+                }
+                subscribed
             })();
             retry = result.err().map(|e| {
                 if since.is_none() {
                     // No sender has been confirmed yet. Clear stale rows
                     // in Notifications but keep the cache for the retry.
-                    tell_waiting(&badges);
+                    tell_waiting(&badges, &known, &positions);
                 }
                 tracing::warn!("tray: cannot follow launcher badges and exits, retrying in {delay:?}: {e}");
                 let retry = Instant::now() + delay;
@@ -698,20 +753,52 @@ fn run(
         match event {
             Event::Registered(registration) => {
                 if current(&registration) {
-                    read(&conn, &tx, registration);
+                    // A replacement may be a different process, even if
+                    // the previous exporter is still connected.
+                    if let Some(k) = known.iter_mut().find(|k| k.registration.same_item(&registration)) {
+                        if k.item.presentation.take().is_some() {
+                            publish(&known, &badges, true);
+                        }
+                        tell_waiting(&badges, &known, &positions);
+                    }
+                    read(&conn, &tx, registration, false);
                 }
             }
-            Event::Read { registration, owner, mut item, menu_path } => {
-                if !current(&registration) || !registration.accepts(&owner) {
+            Event::Disconnected => {
+                if !known.is_empty() {
+                    publish(&[], &badges, true);
+                }
+                break;
+            }
+            Event::Unavailable { registration, reading } => {
+                if registration.reading.load(Ordering::Relaxed) == reading
+                    && let Some(k) = known.iter_mut().find(|k| Arc::ptr_eq(&k.registration, &registration))
+                    && k.item.presentation.take().is_some()
+                {
+                    publish(&known, &badges, true);
+                }
+            }
+            Event::Read { registration, reading, at, owner, mut item, menu_path } => {
+                if !current(&registration) || registration.reading.load(Ordering::Relaxed) != reading || !registration.accepts(&owner) {
                     continue;
                 }
+                // Until the exit watch starts, the PID can outlive its bus owner.
+                // Keep the ordinary icon and verify the owner again after ListNames,
+                // including when the earlier GetAll reply reaches us late.
+                if item.presentation.is_some() && since.is_some_and(|start| at <= start) {
+                    read(&conn, &tx, registration, false);
+                    continue;
+                }
+                let recheck_presentation = since.is_none() && item.presentation.take().is_some();
                 serial += 1;
                 item.serial = serial;
                 if let Some(menu) = &menu_path {
                     read_menu(&conn, &tx, owner.clone(), menu.clone(), registration.clone());
                 }
-                let mut new = Known { item: *item, registration, owner, menu_path };
+                let mut new = Known { item: *item, registration, owner, menu_path, recheck_presentation };
+                let new_registration;
                 if let Some(k) = known.iter_mut().find(|k| k.item.key == new.item.key) {
+                    new_registration = !Arc::ptr_eq(&k.registration, &new.registration);
                     if k.owner == new.owner && k.menu_path == new.menu_path {
                         new.item.menu = k.item.menu.take();
                     }
@@ -720,7 +807,11 @@ fn run(
                     }
                     *k = new;
                 } else {
+                    new_registration = true;
                     known.push(new);
+                }
+                if new_registration {
+                    tell_waiting(&badges, &known, &positions);
                 }
                 publish(&known, &badges, true);
             }
@@ -735,11 +826,19 @@ fn run(
             Event::Badge { at, sender, app, props } => {
                 if since.is_some_and(|first| at > first) && receive_badge(&mut badges, sender, &app, &props) {
                     save_badges(bus, &badges);
-                    tell_waiting(&badges);
+                    tell_waiting(&badges, &known, &positions);
                     publish(&known, &badges, false);
                 }
             }
             Event::Changed { sender, path, menu } => {
+                // A process can change its preference while the first
+                // GetAll is still resolving the icon.
+                if !menu && !known.iter().any(|k| k.owner == sender && k.registration.path == path) {
+                    let opening = registered.lock().unwrap().iter().find(|r| r.path == path && r.owner.get() == Some(&sender)).cloned();
+                    if let Some(registration) = opening {
+                        read(&conn, &tx, registration, false);
+                    }
+                }
                 for k in known.iter().filter(|k| k.owner == sender) {
                     let expected = if menu { k.menu_path.as_deref() } else { Some(k.registration.path.as_str()) };
                     if expected != Some(path.as_str()) {
@@ -752,7 +851,7 @@ fn run(
                     } else {
                         // If a repeat registration failed its first read,
                         // get the current properties and menu together.
-                        read(&conn, &tx, registration);
+                        read(&conn, &tx, registration, k.item.presentation.is_some());
                     }
                 }
             }
@@ -761,15 +860,19 @@ fn run(
                 let badges_changed = remove_badges(&mut badges, &name);
                 if badges_changed {
                     save_badges(bus, &badges);
-                    tell_waiting(&badges);
                 }
                 if icons_changed || badges_changed {
+                    tell_waiting(&badges, &known, &positions);
                     publish(&known, &badges, icons_changed);
                 }
             }
+            Event::Positions(points) => {
+                positions = points;
+                tell_waiting(&badges, &known, &positions);
+            }
             Event::Do(key, what) => {
                 if let Some(k) = known.iter().find(|k| k.item.key == key) {
-                    act(&conn, k, what);
+                    act(&conn, k, what, &tx);
                 }
             }
         }
@@ -845,7 +948,9 @@ fn unregistered(conn: &Connection, keys: &[String]) {
 
 /// Do `what` to item `k`, on a thread of its own (the app may be slow to
 /// answer).
-fn act(conn: &Connection, k: &Known, what: Do) {
+fn act(conn: &Connection, k: &Known, what: Do, tx: &mpsc::Sender<Event>) {
+    let fallback = (matches!(what, Do::Activate(_)) && k.item.presentation.is_some_and(|p| p.tray_only))
+        .then(|| (tx.clone(), Event::Unavailable { registration: k.registration.clone(), reading: k.registration.reading.load(Ordering::Relaxed) }));
     let (conn, bus, path, menu) = (conn.clone(), k.owner.clone(), k.registration.path.clone(), k.menu_path.clone());
     let _ = std::thread::Builder::new().name("tray-act".into()).spawn(move || {
         let r = match what {
@@ -867,6 +972,9 @@ fn act(conn: &Connection, k: &Known, what: Do) {
         };
         if let Err(e) = r {
             tracing::debug!("tray: {bus}{path}: {what:?}: {e}");
+            if let Some((tx, event)) = fallback {
+                let _ = tx.send(event);
+            }
         }
     });
 }
@@ -940,7 +1048,7 @@ fn item_of(key: String, props: &HashMap<String, OwnedValue>) -> (Item, Option<St
         }
     }
     let theme_path = string(props, "IconThemePath");
-    let icon = in_theme_path(&theme_path, &name).unwrap_or(name);
+    let icon = if props.contains_key("XOloDeskbarMode") { if safe_icon(&name) { name } else { String::new() } } else { in_theme_path(&theme_path, &name).unwrap_or(name) };
     let tooltip = props
         .get("ToolTip")
         .and_then(|v| <(String, Vec<(i32, i32, Vec<u8>)>, String, String)>::try_from(v.try_clone().ok()?).ok())
@@ -952,7 +1060,7 @@ fn item_of(key: String, props: &HashMap<String, OwnedValue>) -> (Item, Option<St
     let title = string(props, "Title");
     let menu = props.get("Menu").and_then(|v| zbus::zvariant::OwnedObjectPath::try_from(v.try_clone().ok()?).ok()).map(|p| p.to_string()).filter(|p| p != "/");
     let item_is_menu = props.get("ItemIsMenu").and_then(|v| bool::try_from(v).ok()).unwrap_or(false);
-    (Item { key, title, program: String::new(), tooltip, status, icon, pixmaps: pix, item_is_menu, menu: None, serial: 0 }, menu)
+    (Item { key, title, program: String::new(), tooltip, status, presentation: None, icon, pixmaps: pix, item_is_menu, menu: None, serial: 0 }, menu)
 }
 
 /// Text with its markup (`<b>`, `<br/>`, `&amp;`) taken out.
@@ -970,32 +1078,61 @@ fn strip_markup(s: &str) -> String {
     out.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").trim().to_owned()
 }
 
-/// Read an item's properties, on a thread of its own.
-fn read(conn: &Connection, tx: &mpsc::Sender<Event>, registration: Arc<Registration>) {
+fn safe_icon(name: &str) -> bool {
+    (1..=128).contains(&name.len()) && name.as_bytes()[0].is_ascii_alphanumeric() && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')) && !name.contains("..")
+}
+
+/// Use the original status. For ordinary items item_of accepts an unknown
+/// status as Active, but that must never remove a window's only row.
+fn presentation(props: &HashMap<String, OwnedValue>, pid: u32, icon: &str, installed: impl FnOnce(&str) -> bool) -> Option<Presentation> {
+    let text = |key: &str| <&str>::try_from(props.get(key)?).ok();
+    let tray_only = match (text("XOloDeskbarMode")?, text("Status")?) {
+        ("app", "Passive") | ("both", "Active") => false,
+        ("tray", "Active") => true,
+        _ => return None,
+    };
+    let pid = i32::try_from(pid).ok().filter(|&id| id > 0)?;
+    if !safe_icon(icon)
+        || text("IconName")? != icon
+        || props.contains_key("IconThemePath") && text("IconThemePath")? != ""
+        || tray_only && (text("Title")?.trim().is_empty() || props.get("ItemIsMenu").is_some_and(|v| bool::try_from(v).ok() != Some(false)))
+        || !installed(icon)
+    {
+        return None;
+    }
+    Some(Presentation { pid, tray_only })
+}
+
+/// Read an item's properties and resolve its installed icon off the UI thread.
+fn read(conn: &Connection, tx: &mpsc::Sender<Event>, registration: Arc<Registration>, was_presented: bool) {
+    let reading = registration.reading.fetch_add(1, Ordering::Relaxed) + 1;
     let (conn, tx) = (conn.clone(), tx.clone());
     let _ = std::thread::Builder::new().name("tray-read".into()).spawn(move || {
-        let (bus, path) = (&registration.bus, &registration.path);
-        let reply = match conn.call_method(Some(bus.as_str()), path.as_str(), Some("org.freedesktop.DBus.Properties"), "GetAll", &(ITEM,)) {
-            Ok(reply) => reply,
-            Err(e) => return tracing::debug!("tray: can't read {bus}{path}: {e}"),
+        let event = match read_item(&conn, &registration) {
+            Some((at, owner, item, menu_path)) => Event::Read { registration, reading, at, owner, item: Box::new(item), menu_path },
+            None if was_presented => Event::Unavailable { registration, reading },
+            None => return,
         };
-        let Ok(props) = reply.body().deserialize::<HashMap<String, OwnedValue>>() else { return };
-        // GetNameOwner after GetAll could already name a different app.
-        let Some(owner) = reply.header().sender().map(|s| s.to_string()) else { return };
-        let (mut item, menu_path) = item_of(format!("{bus}{path}"), &props);
-        item.program = conn
-            .call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "GetConnectionUnixProcessID", &(owner.as_str(),))
-            .and_then(|m| m.body().deserialize::<u32>())
-            .ok()
-            .and_then(|pid| std::fs::read_link(format!("/proc/{pid}/exe")).ok())
-            .and_then(|exe| Some(exe.file_name()?.to_string_lossy().into_owned()))
-            .unwrap_or_default();
-        // Neither a title nor a program to name it by: its id, at least.
-        if item.title.is_empty() && item.program.is_empty() {
-            item.title = string(&props, "Id");
-        }
-        let _ = tx.send(Event::Read { registration, owner, item: Box::new(item), menu_path });
+        let _ = tx.send(event);
     });
+}
+
+fn read_item(conn: &Connection, registration: &Registration) -> Option<(Sequence, String, Item, Option<String>)> {
+    let (bus, path) = (&registration.bus, &registration.path);
+    let reply =
+        conn.call_method(Some(bus.as_str()), path.as_str(), Some("org.freedesktop.DBus.Properties"), "GetAll", &(ITEM,)).inspect_err(|e| tracing::debug!("tray: can't read {bus}{path}: {e}")).ok()?;
+    let props = reply.body().deserialize::<HashMap<String, OwnedValue>>().ok()?;
+    // GetNameOwner after GetAll could already name a different app.
+    let owner = reply.header().sender()?.to_string();
+    let (mut item, menu_path) = item_of(format!("{bus}{path}"), &props);
+    if let Ok(pid) = conn.call_method(Some(DBUS), DBUS_PATH, Some(DBUS), "GetConnectionUnixProcessID", &(owner.as_str(),)).and_then(|m| m.body().deserialize::<u32>()) {
+        item.program = std::fs::read_link(format!("/proc/{pid}/exe")).ok().and_then(|exe| Some(exe.file_name()?.to_string_lossy().into_owned())).unwrap_or_default();
+        item.presentation = presentation(&props, pid, &item.icon, |name| olo_xdg::load_icon(name, 16).is_some_and(|i| i.rgba.chunks_exact(4).any(|pixel| pixel[3] != 0)));
+    }
+    if item.title.is_empty() && item.program.is_empty() {
+        item.title = string(&props, "Id");
+    }
+    Some((reply.recv_position(), owner, item, menu_path))
 }
 
 /// Read an item's menu, on a thread of its own.
@@ -1145,6 +1282,113 @@ mod tests {
         assert_eq!(split_key("org.kde.StatusNotifierItem-12-1"), ("org.kde.StatusNotifierItem-12-1".into(), ITEM_PATH.into()));
     }
 
+    fn preference(mode: &str, status: &str, icon: &str) -> HashMap<String, OwnedValue> {
+        [("XOloDeskbarMode", mode), ("Status", status), ("IconName", icon), ("Title", "Notes")].into_iter().map(|(k, v)| (k.into(), OwnedValue::try_from(Value::from(v)).unwrap())).collect()
+    }
+
+    #[test]
+    fn the_team_icon_requires_a_safe_installed_name_and_a_known_publisher() {
+        for name in ["rex", "otalk-rex-bright", "otalk-rex-twilight", "otalk-rex-vibe", "otalk-rex-shell", "otalk-rex-spook", "org.example.Edit_2"] {
+            for (mode, status) in [("app", "Passive"), ("both", "Active"), ("tray", "Active")] {
+                let props = preference(mode, status, name);
+                assert_eq!(presentation(&props, 17, name, |n| n == name), Some(Presentation { pid: 17, tray_only: mode == "tray" }));
+                assert_eq!(presentation(&props, 17, name, |_| false), None);
+            }
+        }
+        for name in ["", ".", "../rex", "/tmp/rex", "icon/rex", "a..b", "a\\b", "a\0b", "a\nb", "a?b", &"a".repeat(129)] {
+            let props = preference("tray", "Active", name);
+            assert_eq!(presentation(&props, 17, name, |_| panic!("must reject {name:?} before lookup")), None);
+        }
+        for (mode, status) in [("tray", ""), ("tray", "Passive"), ("tray", "unknown"), ("other", "Active"), ("app", "Active")] {
+            assert_eq!(presentation(&preference(mode, status, "rex"), 17, "rex", |_| true), None);
+        }
+        let mut props = preference("tray", "Active", "rex");
+        assert!(presentation(&props, 0, "rex", |_| true).is_none());
+        assert!(presentation(&props, u32::MAX, "rex", |_| true).is_none());
+        props.insert("IconThemePath".into(), OwnedValue::try_from(Value::from("/tmp")).unwrap());
+        assert!(presentation(&props, 17, "rex", |_| true).is_none());
+        props.remove("IconThemePath");
+        props.insert("ItemIsMenu".into(), OwnedValue::from(true));
+        assert!(presentation(&props, 17, "rex", |_| true).is_none());
+        props.remove("ItemIsMenu");
+        props.insert("XOloDeskbarMode".into(), OwnedValue::from(true));
+        assert!(presentation(&props, 17, "rex", |_| true).is_none());
+    }
+
+    #[test]
+    fn deskbar_follows_the_get_all_sender_and_falls_back_on_failure_or_exit() {
+        private_tray(|| {
+            let peer = Peer::start();
+            peer.ready();
+            let service = "org.example.Notes";
+            let answer = |mode: &str, status: &str| peer.answer_preference(mode, status);
+            let change = || peer.worker.send(Event::Changed { sender: ":1.5".into(), path: ITEM_PATH.into(), menu: false }).unwrap();
+            let next = || peer.trays.recv_timeout(GUARD).unwrap().items.remove(0);
+            peer.register(service, ":1.6");
+            peer.worker.send(answer("app", "Passive")).unwrap();
+            let app = next();
+            let pid = std::process::id() as i32;
+            assert_eq!(app.status, Status::Passive);
+            assert_eq!(app.presentation, Some(Presentation { pid, tray_only: false }));
+            change();
+            let late = answer("tray", "Active");
+            change();
+            peer.worker.send(answer("both", "Active")).unwrap();
+            assert_eq!(next().presentation, Some(Presentation { pid, tray_only: false }));
+            peer.worker.send(late).unwrap();
+            change();
+            peer.worker.send(answer("tray", "Active")).unwrap();
+            let tray = next();
+            assert_eq!(tray.presentation, Some(Presentation { pid, tray_only: true }));
+            peer.worker.send(Event::Do(tray.key, Do::Activate((0, 0)))).unwrap();
+            peer.refuse(peer.call("Activate"));
+            peer.worker.send(peer.events.recv_timeout(GUARD).unwrap()).unwrap();
+            assert!(next().presentation.is_none());
+            change();
+            peer.worker.send(answer("tray", "Active")).unwrap();
+            assert!(next().presentation.is_some());
+            change();
+            peer.refuse(peer.call("GetAll"));
+            peer.worker.send(peer.events.recv_timeout(GUARD).unwrap()).unwrap();
+            assert!(next().presentation.is_none());
+            change();
+            peer.worker.send(answer("tray", "Active")).unwrap();
+            assert!(next().presentation.is_some());
+            peer.owner(":1.5", ":1.5", "");
+            peer.forward_through_exit(":1.5");
+            let rest = peer.finish();
+            assert_eq!(rest.len(), 1);
+            assert!(rest[0].items.is_empty());
+        });
+    }
+
+    #[test]
+    fn an_item_can_replace_its_row_only_after_deskbar_can_follow_exits() {
+        private_tray(|| {
+            let peer = Peer::start();
+            let add = peer.call("AddMatch");
+            // Queue a completed read while the worker is waiting for the exit match.
+            let watcher = Watcher::new(mpsc::channel().0, peer.items.clone());
+            let (registration, _) = watcher.record(":1.5".into(), ITEM_PATH.into(), Sequence::default());
+            let props = preference("tray", "Active", "rex");
+            let (mut item, menu_path) = item_of(registration.key(), &props);
+            item.presentation = presentation(&props, 17, "rex", |_| true);
+            peer.worker.send(Event::Read { registration, reading: 0, at: Sequence::default(), owner: ":1.5".into(), item: Box::new(item), menu_path }).unwrap();
+            peer.refuse(add);
+            let waiting = peer.trays.recv_timeout(GUARD).unwrap();
+            assert_eq!(waiting.items[0].icon, "rex");
+            assert!(waiting.items[0].presentation.is_none());
+
+            peer.ready();
+            peer.worker.send(peer.answer_preference("tray", "Active")).unwrap();
+            let live = peer.trays.recv_timeout(GUARD).unwrap();
+            assert_eq!(live.items[0].presentation, Some(Presentation { pid: std::process::id() as i32, tray_only: true }));
+            peer.owner(":1.5", ":1.5", "");
+            peer.forward_through_exit(":1.5");
+            assert!(peer.finish().last().unwrap().items.is_empty());
+        });
+    }
+
     #[test]
     fn a_launcher_badge_and_its_waiting_rows_belong_to_one_sender() {
         let props = |count: i64, waits: &'static str| HashMap::from([("count".into(), OwnedValue::from(count)), ("olo-waits".into(), OwnedValue::try_from(Value::from(waits)).unwrap())]);
@@ -1281,6 +1525,16 @@ mod tests {
             self.worker.send(self.registrations.recv_timeout(GUARD).expect("registration")).unwrap();
         }
 
+        fn answer_preference(&self, mode: &str, status: &str) -> Event {
+            let get = self.call("GetAll");
+            let props = preference(mode, status, "rex");
+            self.conn.send(&zbus::Message::method_return(&get.header()).unwrap().sender(":1.5").unwrap().build(&props).unwrap()).unwrap();
+            let pid = self.call("GetConnectionUnixProcessID");
+            assert_eq!(pid.body().deserialize::<String>().unwrap(), ":1.5");
+            self.conn.reply(&pid.header(), &std::process::id()).unwrap();
+            self.events.recv_timeout(GUARD).unwrap()
+        }
+
         fn answer_read(&self, sender: &str, title: &str) -> Event {
             self.answer_get(self.call("GetAll"), sender, title, None)
         }
@@ -1323,7 +1577,7 @@ mod tests {
     fn private_tray(test: impl FnOnce()) {
         let dir = crate::test_dir::new("tray-");
         if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
-            child.env("XDG_RUNTIME_DIR", dir.path());
+            child.env("XDG_RUNTIME_DIR", dir.path()).env("XDG_CACHE_HOME", dir.path()).env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
         })
         .is_none()
         {
@@ -1379,16 +1633,30 @@ mod tests {
 
     #[test]
     fn a_name_handoff_removes_the_previous_icon_while_its_owner_is_still_running() {
+        use olo_protocol::notifications::{Attention, WaitingTray};
         private_tray(|| {
             let peer = Peer::start();
             peer.ready();
             let name = "org.example.Notes";
+            peer.badge(3);
+            peer.worker.send(peer.events.recv_timeout(GUARD).unwrap()).unwrap();
+            assert_eq!(peer.trays.recv_timeout(GUARD).unwrap().badges.len(), 1);
+            peer.worker.send(Event::Positions(vec![(format!("{name}{ITEM_PATH}"), (415, 72))])).unwrap();
             peer.worker.send(peer.read(name)).unwrap();
             assert_eq!(peer.trays.recv_timeout(GUARD).unwrap().items[0].title, "Notes");
+            olo_kit::store::flush();
+            let rows: Vec<Attention> = olo_kit::store::load(&Attention::path()).unwrap();
+            assert_eq!(rows[0].owner.as_ref().unwrap().sender, ":1.5");
+            assert_eq!(rows[0].tray, Some(WaitingTray { path: ITEM_PATH.into(), at: (415, 72) }));
             peer.owner(name, ":1.5", ":1.6");
             peer.owner(":1.7", ":1.7", "");
             peer.forward_through_exit(":1.7");
-            assert!(peer.finish().last().is_some_and(|t| t.items.is_empty()));
+            assert!(peer.trays.recv_timeout(GUARD).unwrap().items.is_empty());
+            peer.worker.send(peer.read_as(name, ":1.6", "Notes")).unwrap();
+            assert_eq!(peer.finish().last().unwrap().items.len(), 1);
+            let rows: Vec<Attention> = olo_kit::store::load(&Attention::path()).unwrap();
+            assert_eq!(rows[0].owner.as_ref().unwrap().sender, ":1.5");
+            assert!(rows[0].tray.is_none(), "the replacement icon took another connection's waiting row");
         });
     }
 
@@ -1549,7 +1817,7 @@ mod tests {
             let live = Badge { app: "mail".into(), count: Some(4), sender: ":1.5".into(), ..Default::default() };
             let saved = vec![old, live.clone()];
             save_badges(peer.conn.server_guid(), &saved);
-            let stale = Attention { app: "notes".into(), count: 7, urgent: false, waits: vec![] };
+            let stale = Attention { app: "notes".into(), count: 7, ..Default::default() };
             olo_kit::store::save_bytes(Attention::path(), serde_json::to_vec(&[stale]).unwrap());
             olo_kit::store::flush();
             peer.subscribe("NameOwnerChanged");
@@ -1566,7 +1834,8 @@ mod tests {
             let restored: Vec<Attention> = olo_kit::store::load(&Attention::path()).unwrap();
             assert_eq!(waiting, []);
             assert_eq!(cached, saved);
-            assert_eq!(restored, [Attention { app: "mail".into(), count: 4, urgent: false, waits: vec![] }]);
+            let owner = olo_protocol::notifications::BadgeOwner { bus, sender: live.sender.clone() };
+            assert_eq!(restored, [Attention { app: "mail".into(), count: 4, owner: Some(owner), ..Default::default() }]);
             assert_eq!(trays.len(), 1);
             assert_eq!(trays[0].badges, [live]);
         });
@@ -1579,7 +1848,7 @@ mod tests {
             let peer = Peer::start();
             let badge = Badge { app: "notes".into(), count: Some(7), sender: ":1.5".into(), ..Default::default() };
             save_badges(peer.conn.server_guid(), &[badge]);
-            let old = Attention { app: "notes".into(), count: 7, urgent: false, waits: vec![] };
+            let old = Attention { app: "notes".into(), count: 7, ..Default::default() };
             olo_kit::store::save_bytes(Attention::path(), serde_json::to_vec(&[old]).unwrap());
             olo_kit::store::flush();
             peer.subscribe("NameOwnerChanged");

@@ -1,0 +1,37 @@
+app AccessReview {
+    title "Review access"
+    state project = "Map tiles"
+    state reviewer = "Sam"
+    state access = 0
+    state hours = 4
+    state note = ""
+    state notifyOwner = true
+
+    view {
+        Panel(density: .compact) {
+            Text("Temporary project access", style: .heading)
+            Form(density: .compact) {
+                Labeled("Project") {
+                    Field(project, id: "project", change: s => project = s)
+                    if project.trim().is_empty { Problem("Enter a project name.") }
+                }
+                Labeled("Reviewer") {
+                    Field(reviewer, id: "reviewer", change: s => reviewer = s)
+                    if reviewer.trim().is_empty { Problem("Enter a reviewer’s name.") }
+                }
+                Labeled("Access") {
+                    Choices(["Read", "Comment"], access, name: "Access level",
+                        id: "access", change: i => access = i)
+                }
+                Labeled("Duration") {
+                    Stepper(hours, from: 1, to: 24, name: "Hours", id: "hours", change: n => hours = n)
+                    Text("hours")
+                }
+                Labeled("Note") {
+                    Field(note, hint: "Reason for access", id: "note", change: s => note = s)
+                }
+                Check(notifyOwner, label: "Notify the owner", id: "notify-owner", change: on => notifyOwner = on)
+            }
+        }
+    }
+}

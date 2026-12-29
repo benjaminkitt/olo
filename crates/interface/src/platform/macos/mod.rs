@@ -370,6 +370,7 @@ impl PlatformDisplay for MacDisplay {
 struct MacClientState {
     loop_handle: calloop::LoopHandle<'static, MacClient>,
     event_loop: Option<calloop::EventLoop<'static, MacClient>>,
+    command_source: Option<calloop::RegistrationToken>,
     common: LinuxCommon,
     blade: Option<BladeContext>,
 }
@@ -391,16 +392,18 @@ impl MacClient {
             }
         });
         let blade = BladeContext::new().ok();
-        MacClient(Rc::new(RefCell::new(MacClientState { loop_handle: handle, event_loop: Some(event_loop), common, blade })))
+        MacClient(Rc::new(RefCell::new(MacClientState { loop_handle: handle, event_loop: Some(event_loop), command_source: None, common, blade })))
     }
 
     pub(crate) fn take_commands<T: 'static>(&self, commands: calloop::channel::Channel<T>, mut run: impl FnMut(T) + 'static) {
         let handle = self.0.borrow().loop_handle.clone();
-        let _ = handle.insert_source(commands, move |ev, _, _: &mut MacClient| {
-            if let calloop::channel::Event::Msg(cmd) = ev {
-                run(cmd);
-            }
-        });
+        self.0.borrow_mut().command_source = handle
+            .insert_source(commands, move |ev, _, _: &mut MacClient| {
+                if let calloop::channel::Event::Msg(cmd) = ev {
+                    run(cmd);
+                }
+            })
+            .ok();
     }
 
     /// A group raised as one act is Olo's app_server's (olo-raise-group-v1):
@@ -478,6 +481,10 @@ impl LinuxClient for MacClient {
         if let Some(ref mut event_loop) = el {
             let mut me = self.clone();
             let _ = event_loop.run(None, &mut me, |_| {});
+            let commands = self.0.borrow_mut().command_source.take();
+            if let Some(token) = commands {
+                event_loop.handle().remove(token);
+            }
         }
     }
 }

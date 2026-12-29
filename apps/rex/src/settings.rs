@@ -17,6 +17,8 @@ use std::{collections::HashMap, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub mod otalk;
+
 /// Where a session's tabs are: along the top, or down the side (as
 /// Terminal's). (There were four; below and on the right are read as
 /// these two.)
@@ -73,6 +75,8 @@ pub struct HostBridgePolicy {
     pub allow_agent_screens: bool,
     pub allow_passwords_op: bool,
     pub allow_remote_control: bool,
+    /// Perform client actions. The older remote control grant covers the clipboard.
+    pub allow_ui_remote_control: bool,
     /// Passwords' SSH agent in the host's terminals (`hub`, "The SSH
     /// agent on a host").
     pub allow_ssh_agent: bool,
@@ -92,6 +96,7 @@ impl HostBridgePolicy {
             allow_agent_screens: true,
             allow_passwords_op: true,
             allow_remote_control: true,
+            allow_ui_remote_control: false,
             allow_ssh_agent: true,
             allow_send_files: true,
             allow_run_commands: true,
@@ -122,6 +127,7 @@ impl HostBridgePolicy {
             // (In the order the Host window's description says them.)
             (self.allow_agent_screens, "Agent Screens"),
             (self.allow_remote_control, "Clipboard"),
+            (self.allow_ui_remote_control, "UI Remote Control"),
         ]
         .into_iter()
         .filter_map(|(on, name)| on.then_some(name))
@@ -129,7 +135,14 @@ impl HostBridgePolicy {
     }
 
     pub fn any_enabled(&self) -> bool {
-        self.allow_open_url || self.allow_localhost_autoforward || self.allow_agent_screens || self.allow_passwords_op || self.allow_remote_control || self.allow_send_files || self.allow_run_commands
+        self.allow_open_url
+            || self.allow_localhost_autoforward
+            || self.allow_agent_screens
+            || self.allow_passwords_op
+            || self.allow_remote_control
+            || self.allow_ui_remote_control
+            || self.allow_send_files
+            || self.allow_run_commands
     }
 }
 
@@ -159,12 +172,21 @@ pub struct Settings {
     pub sidebar_collapsed: bool,
     pub sidebar_mode: SidebarMode,
     pub activity_include_idle: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) muted_tabs: Vec<crate::attention::MutedTab>,
     pub scheme_choice: SchemeChoice,
     /// The colours for light and for dark, by their id among Olo's
     /// (`olo_theme::looks::terminal`); none: the look's own, followed.
     pub light_theme_id: Option<String>,
     pub dark_theme_id: Option<String>,
     pub font_size: f32,
+    /// Only the alternate client overrides terminal metrics.
+    #[serde(skip)]
+    pub typography: Option<otalk::Typography>,
+    #[serde(skip)]
+    pub legacy_right_tabs: bool,
+    #[serde(skip)]
+    pub legacy_hover: bool,
     /// What is typed is drawn at once where the host's echo is slow to
     /// come back (`predict`).
     pub type_ahead: bool,
@@ -197,6 +219,8 @@ pub struct Settings {
     /// Rex's copy of the desktop's hosts (`shared::apply`), so that it
     /// knows them at once as it starts.
     pub saved_hosts: Vec<SavedHost>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) route_choices: std::collections::BTreeMap<String, crate::hub::routes::HostRoutes>,
     pub ssh_agent_socket: Option<String>,
     /// The desktop's (`shared::apply`); not kept: with the desktop's
     /// settings unread, a remote host may do nothing here.
@@ -229,10 +253,14 @@ impl Default for Settings {
             sidebar_collapsed: false,
             sidebar_mode: SidebarMode::Sessions,
             activity_include_idle: false,
+            muted_tabs: Vec::new(),
             scheme_choice: SchemeChoice::Auto,
             light_theme_id: None,
             dark_theme_id: None,
             font_size: TEXT_SIZE,
+            typography: None,
+            legacy_right_tabs: false,
+            legacy_hover: false,
             type_ahead: true,
             host_helper: true,
             helper_hosts: std::collections::BTreeMap::new(),
@@ -241,6 +269,7 @@ impl Default for Settings {
             carried_look_to_preferences: false,
             home_server_address: "local".to_owned(),
             saved_hosts: Vec::new(),
+            route_choices: Default::default(),
             ssh_agent_socket: None,
             host_policies: HashMap::new(),
             notices: Notices::default(),
@@ -252,13 +281,32 @@ impl Default for Settings {
 }
 
 pub fn settings_path() -> PathBuf {
-    olo_xdg::config_dir().join("rex.json")
+    crate::alternate::profile().map_or_else(olo_xdg::config_dir, PathBuf::from).join("rex.json")
 }
 
 impl Settings {
     pub fn load() -> Self {
-        let text = std::fs::read_to_string(settings_path()).ok();
-        Self::read(text.as_deref())
+        let path = settings_path();
+        let native = crate::alternate::profile().map(|_| olo_xdg::config_dir().join("rex.json"));
+        Self::read_profile(&path, native.as_deref())
+    }
+
+    fn read_profile(path: &std::path::Path, native: Option<&std::path::Path>) -> Self {
+        match std::fs::read_to_string(path) {
+            Ok(text) => Self::read(Some(&text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && native.is_some() => {
+                let text = native.and_then(|path| std::fs::read_to_string(path).ok());
+                let settings = Self::read(text.as_deref());
+                // A private copy keeps the source file and its upgrade markers intact.
+                if let Some(text) = text.as_deref().filter(|text| serde_json::from_str::<Self>(text).is_ok())
+                    && let Err(e) = olo_kit::store::write_private(path, text.as_bytes())
+                {
+                    tracing::warn!("Could not copy the Olo Rex Client settings: {e}");
+                }
+                settings
+            }
+            Err(_) => Self::read(None),
+        }
     }
 
     /// From the file's text: and, until it has been carried into the
@@ -266,6 +314,15 @@ impl Settings {
     /// notices as the app wrote them before (read from the same text).
     pub fn read(text: Option<&str>) -> Self {
         let mut settings: Self = text.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+        // The native aliases collapse these earlier choices. Keep them
+        // available to the alternate client on its first launch.
+        if let Some(text) = text
+            && (text.contains("RightSidebar") || text.contains("Hover"))
+            && let Ok(old) = serde_json::from_str::<serde_json::Value>(text)
+        {
+            settings.legacy_right_tabs = old["toolbar_layout"] == "RightSidebar";
+            settings.legacy_hover = old["pane_header_behavior"] == "Hover";
+        }
         if !settings.carried_to_preferences && settings.before_preferences.is_none() {
             settings.before_preferences = Some(text.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default());
         }
@@ -297,6 +354,34 @@ impl olo_rex_term::settings::TermChoices for Settings {
         self.font_size
     }
 
+    fn font_family(&self) -> Option<&str> {
+        self.typography.as_ref()?.family.as_deref()
+    }
+
+    fn line_height(&self) -> f32 {
+        self.typography.as_ref().map_or(1., |t| t.line_height)
+    }
+
+    fn char_spacing(&self) -> f32 {
+        self.typography.as_ref().map_or(0., |t| t.spacing)
+    }
+
+    fn padding(&self) -> (f32, f32) {
+        self.typography.as_ref().map_or(PADDING, |t| t.padding)
+    }
+
+    fn minimum_contrast(&self) -> f32 {
+        self.typography.as_ref().map_or(olo_rex_term::settings::MINIMUM_CONTRAST, |t| t.contrast)
+    }
+
+    fn bold_is_bright(&self) -> bool {
+        self.typography.as_ref().is_some_and(|t| t.bold_bright)
+    }
+
+    fn pane_style(&self) -> olo_rex_term::settings::PaneStyle {
+        self.typography.as_ref().map(|t| t.pane.clone()).unwrap_or_default()
+    }
+
     fn scheme_choice(&self) -> SchemeChoice {
         self.scheme_choice
     }
@@ -313,6 +398,23 @@ impl olo_rex_term::settings::TermChoices for Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ui_remote_control_requires_its_own_grant_even_on_the_local_host() {
+        let settings = Settings::default();
+        for local in [false, true] {
+            let policy = settings.policy_for_host("unknown", local);
+            assert!(!policy.allow_ui_remote_control);
+            assert_eq!(policy.allow_remote_control, local);
+            assert!(!policy.granted().contains(&"UI Remote Control"));
+        }
+        let clipboard = HostBridgePolicy { allow_remote_control: true, ..Default::default() };
+        assert_eq!(clipboard.granted(), ["Clipboard"]);
+        let ui = HostBridgePolicy { allow_ui_remote_control: true, ..Default::default() };
+        assert!(ui.any_enabled());
+        assert_eq!(ui.granted(), ["UI Remote Control"]);
+        assert!(!ui.allow_remote_control);
+    }
 
     /// A file the app wrote before: the choices that stay are read (the
     /// placements that went, as the two that stayed), what went is passed

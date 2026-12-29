@@ -266,7 +266,9 @@ impl NewApp {
     fn show(&mut self, status: &str, error: bool, cx: &mut Cx<Self>) {
         self.error = error;
         self.status = single_line(status);
-        let text = self.checked.as_ref().filter(|_| !error).map_or_else(|| status.to_owned(), |checked| checked.summary.clone());
+        // Keep the original status for draft comparisons. A submission’s
+        // summary belongs to the author and stays as written.
+        let text = self.checked.as_ref().filter(|_| !error).map_or_else(|| olo_kit::words::of_said(status), |checked| checked.summary.clone());
         self.summary.update(cx, |v, cx| v.set_text(text, None, cx));
         cx.invalidate();
     }
@@ -577,7 +579,7 @@ impl View for NewApp {
         }
         let mut result = div().flex().flex_col().gap(px(GAP)).child(preview).child(div().h(px(preview_height)).child(&self.summary));
         if !self.error && self.checked.is_some() && (!short || !free || installed) {
-            result = result.child(StringView::new(self.status.clone()).wrap(true));
+            result = result.child(StringView::new(olo_kit::words::of_said(&self.status)).wrap(true));
         }
         let form_view = div().w_full().flex().flex_col().gap(px(if short { GAP } else { m::WINDOW_INSET })).child(name).child(request).child(result);
         let actions = || div().flex().flex_row().items_center().justify_end().gap(px(GAP));

@@ -18,7 +18,7 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 use crate::portal::ToUi;
 
 /// What the panel is for.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Purpose {
     Open,
     Folder,

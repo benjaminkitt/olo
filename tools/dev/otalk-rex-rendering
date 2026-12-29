@@ -1,0 +1,897 @@
+"""Measure cell and pointer effects in the disposable Studio shell."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+from PIL import Image, ImageChops, ImageStat
+import tempfile
+import time
+
+
+PREFIX = "client.setting."
+PAD = "interface.pane_padding."
+ALIGN = "developer.experimental.terminal_anchor"
+CURSOR = "terminal.cursor."
+SELECT = "terminal.selection."
+FONT = "terminal.advanced_fonts."
+COLOR = "terminal.colors."
+LIGHT = (246, 246, 230)
+DARK = (14, 24, 34)
+CUSTOM = (205, 46, 159)
+HIGHLIGHT = (246, 202, 66)
+INK = (23, 74, 101)
+
+
+def distance(a, b):
+    return max(abs(x-y) for x, y in zip(a, b, strict=True))
+
+
+def median(image):
+    return tuple(ImageStat.Stat(image).median)
+
+
+def changed(a, b):
+    return sum(ImageChops.difference(a, b).convert("L").histogram()[12:])
+
+
+def exercise_rendering(session, title, target, intent, *, check, wait_for, save_report, view, rpc, sample):
+    root = Path("/work")
+    desk = root / "desk"
+    env = session.desktop()
+    srgb_only = session.args.client_case == ["rendering-srgb"]
+    check((srgb_only or session.args.client_case == ["rendering"]) and Path.cwd() == root and session.scratch == desk
+          and session.profile.resolve(strict=True) == session.profile == desk / "profile"
+          and sample.resolve(strict=True) == sample == root / "home/Term Project"
+          and env["OLO_TEST_DESKTOP"] == session.name and env.get("OLO_TEST_DESKTOP_ID")
+          and Path(env["XDG_RUNTIME_DIR"]).resolve(strict=True) == desk / "run"
+          and session.env["REX_SERVER_SOCKET"] == os.environ["REX_SERVER_SOCKET"] == "unix:///work/rex.sock"
+          and (root / "rex.sock").is_socket() and os.getuid() != 0,
+          "Use the isolated Studio desktop and Rex socket.")
+    owner = session.front(title)
+    check(Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk"), "Studio needs the test client.")
+    file = session.profile / "rex/terminal/preferences.json"
+    [tab] = view(target)["windows"]
+    block = tab["focused_block_id"]
+    results = {}
+
+    def record(label, **values):
+        results[label] = values
+        save_report("rendering", results)
+        print("Checked", label, flush=True)
+
+    if srgb_only:
+        check(env.get("OLO_HEADLESS_RENDERER") == "software" and env.get("LIBGL_ALWAYS_SOFTWARE") == "1"
+              and env.get("GALLIUM_DRIVER") == "llvmpipe" and env.get("VK_LOADER_DRIVERS_SELECT") == "lvp*"
+              and not Path("/dev/dri").exists(), "Expected software EGL and lavapipe without GPU devices.")
+        [output] = session.ipc("outputs")["outputs"]
+        check(output["name"] == "HEADLESS-1" and output["model"] == "Headless", "Expected one virtual display.")
+        server_log = desk / "desks" / session.name / "app_server.log"
+        check(server_log.resolve(strict=True) == server_log, "Expected the private compositor log.")
+        with server_log.open("rb") as stream:
+            omitted = b"software test without wp_color_manager_v1" in stream.read(65536)
+        record("software_display", output=output["name"], scale=output["scale"], driver=env["VK_LOADER_DRIVERS_SELECT"],
+               no_gpu_devices=True, omitted_color_manager=omitted)
+
+    def profile():
+        check(file.resolve(strict=True) == file and not file.stat().st_mode & 0o077, "Expected private settings.")
+        return json.loads(file.read_bytes())["choices"]
+
+    def action(identifier, **args):
+        request = dict(id=identifier, args=args) if args else identifier
+        r = intent("RunRexActionIntent", action=request)
+        check(r.get("result") == "actions" and len(r["results"]) == 1, f"Unexpected reply to {identifier}.")
+        return r["results"][0]
+
+    def set_value(path, value):
+        key = PREFIX + path
+        check(action(key, value=value) == value and profile()["values"][key] == value, f"{path} was not saved.")
+
+    def terminal(method, **args):
+        return rpc("com.superlogical.terminal." + method, session_id=target, block_id=block, args=args)
+
+    def guard():
+        [active] = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+        [current] = view(target)["windows"]
+        check(active["id"] == target and active["name"] == "Studio" and active["host"] == "local" and not active["remote"]
+              and current["window_id"] == tab["window_id"] and current["focused_block_id"] == block,
+              "The private terminal selection changed.")
+        process = terminal("process")
+        shell = process["foreground"]
+        check(shell["name"] == "bash" and shell["pid"] == process["child"]["pid"] and shell["user_id"] == os.getuid()
+              and Path(f"/proc/{shell['pid']}/exe").samefile("/usr/bin/bash")
+              and terminal("list_dir", path="")["path"] == str(sample), "Expected Studio’s private shell.")
+        return shell["pid"]
+
+    pid = guard()
+    initial = profile()
+    before = initial["values"]
+    scale = session.args.scale
+    palette = "interface.appearance.scheme"
+
+    def lines():
+        return terminal("format", format="text", trim=True, unwrap=True, area={"to": "cursor"})["content"].rstrip().splitlines()
+
+    prompt = wait_for("the unmodified Studio prompt", lambda: (v := lines()) and v[-1])
+
+    def write(text):
+        check(guard() == pid and lines()[-1] == prompt, "The fixture needs Studio’s unmodified prompt.")
+        check(terminal("write", data=text)["bytes_written"] == len(text.encode()), "Incomplete fixture input.")
+
+    # Two tiny palettes exercise the same indexed cells on either background.
+    check(not initial.get("custom_themes"), "Expected a fresh palette library.")
+    imported = {}
+    with tempfile.TemporaryDirectory(dir=desk) as folder:
+        for name, bg, fg in (("Cloud", LIGHT, DARK), ("Sky", DARK, LIGHT)):
+            path = Path(folder) / (name + ".ghostty")
+            path.write_text(f"background = #{bytes(bg).hex()}\nforeground = #{bytes(fg).hex()}\n"
+                            "cursor-color = #ee5ac0\npalette = 1=#087393\npalette = 9=#f37c2f\npalette = 41=#cd2e9f\n")
+            action("client.theme.import", path=str(path))
+            key = PREFIX + ("themes.light.palette" if bg == LIGHT else "themes.dark.palette")
+            stored = profile()
+            check(stored["values"][key] == name, "The import chose the other slot.")
+            imported[name] = dict(colors=stored["palettes"][key], kept=[41], harmonious=True)
+            check(stored["custom_themes"] == imported, "The library lost an imported palette.")
+    set_value(palette, "dark")
+    set_value("terminal.typography.size", 16)
+    set_value(PAD + "horizontal", 19)
+    set_value(PAD + "vertical", 13)
+    set_value(COLOR + "contrast", False)
+    set_value(COLOR + "display_p3", False)
+    set_value(SELECT + "foreground", "cell_background")
+    set_value(SELECT + "background", "cell_foreground")
+    set_value(CURSOR + "style", "underline")
+    set_value(CURSOR + "force", True)
+    set_value(COLOR + "bold_bright", "always")
+
+    family = "terminal.typography.font"
+    face = "terminal.typography.style"
+    spacing = FONT + "character_spacing"
+    set_value(family, "Noto Sans")
+    set_value(face, "Bold")
+    set_value(spacing, "2px")
+
+    # Reopen the session without either of the theme source files.
+    lock = session.profile / ".run/terminal-automation"
+    check(lock.is_file() and lock.resolve() == lock, "Missing private client lock.")
+    old = owner
+    saved = profile()
+
+    def released():
+        with lock.open("rb") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+        return all(w["pid"] != old["pid"] for w in session.screen())
+
+    def connected():
+        try:
+            sessions = intent("GetRexSessionsIntent")["sessions"]
+        except (OSError, RuntimeError, ValueError):
+            return False
+        return any(s["host"] == "local" and s["id"] == target for s in sessions)
+
+    session.ipc("close", id=old["id"])
+    wait_for("Studio to release its profile", released, 15)
+    session.launch("open", "rex", "--new-window")
+    owner = session.front(title)
+    check(owner["pid"] != old["pid"] and Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk"),
+          "Expected a new private OTalk process.")
+    wait_for("the original Studio session", connected)
+    intent("OpenRexSessionIntent", session=dict(host="local", id=target))
+    session.find(lambda n: n["role"] == "Terminal", title, focused=True)
+    check(guard() == pid and profile() == saved, "A new client lost the original shell or preferences.")
+    record("reopened", source_files_removed=True, same_shell=True)
+
+    def bounds():
+        w, nodes = session.inspect()
+        if not w or w.get("surface") != owner["surface"] or w["pid"] != owner["pid"] or not w["focused"]:
+            return
+        terms = [n for n in nodes if n["role"] == "Terminal" and n.get("focused") and not n.get("offscreen")]
+        if len(terms) != 1:
+            return
+        [pane] = terms
+        grid = terminal("size")
+        cw, ch = grid["cell_width_px"], grid["cell_height_px"]
+        nx, ny = grid["columns"], grid["rows"]
+        values = profile()["values"]
+        vx, vy = (values[PREFIX + PAD + k] for k in ("horizontal", "vertical"))
+        sx = (pane["width"] - 2 * vx) * scale - nx * cw
+        sy = (pane["height"] - 2 * vy) * scale - ny * ch
+        if not (-.01 <= sx < cw + .01 and -.01 <= sy < ch + .01 and nx >= 20 and ny >= 12):
+            return
+        return dict(cw=cw, ch=ch, cols=nx, rows=ny, spare=round(sy),
+                    x=round((pane["x"] + vx) * scale), y=round((pane["y"] + vy) * scale),
+                    left=round(pane["x"] * scale), top=round(pane["y"] * scale))
+
+    def shot():
+        live = session.front(title)
+        check(live["pid"] == owner["pid"] and live["surface"] == owner["surface"], "The active window changed.")
+        session.wait_for_picture(owner["surface"], time.monotonic() + 5, "Studio cells")
+        with tempfile.TemporaryDirectory(dir=desk) as folder:
+            path = Path(folder) / "cells.png"
+            session.kit("shot", path, *(live["content"][k] for k in ("x", "y", "width", "height")))
+            with Image.open(path) as image:
+                return image.convert("RGB")
+
+    # These are shipped faces. The symbols are present in both Math and
+    # Symbols 2, but absent from Noto Sans Mono.
+    glyph_sample = (r"printf '\033[2J\033[Hofficeffl\n↯⇫⇮⇳⎔␢␣✹\033[9G👩‍💻Z\033[13G👩‍💻Z\nglyphZqy\n"
+                    r"\033[3mglyphZqy\033[0m\nofficeffl界\nweights\n'")
+    write(glyph_sample + "\r")
+    wait_for("the type samples", lambda: lines()[-2:] == ["weights", prompt])
+    geometry = wait_for("the reopened grid", bounds)
+
+    def copy(expected="gel-box"):
+        action("pane.copy")
+        action("client.find.open")
+        session.find("Find", title, role="TextInput", focused=True)
+        session.kit("key", 29, 47)
+        session.find("Find", title, role="TextInput", focused=True, value=expected)
+        session.kit("key", 29, 30)
+        session.kit("key", 14)
+        session.find(lambda n: n.get("name") == "Find" and not n.get("value"), title, role="TextInput", focused=True)
+        session.kit("key", 1)
+        wait_for("the original Studio grid", lambda: not session.locate("Find", title, role="TextInput")
+                 and bounds() == geometry)
+        session.find(lambda n: n["role"] == "Terminal", title, focused=True)
+        check(lines()[-1] == prompt, "Find changed the sample prompt.")
+
+    def sample_row(row=0):
+        im = shot()
+        a = geometry["x"]
+        b = geometry["y"] + row * geometry["ch"]
+        return im.crop((a, b + 1, a + round(200*scale), b + geometry["ch"] - 1))
+
+    def altered(caption, previous, row=0):
+        return wait_for(caption, lambda: (after := sample_row(row)) and changed(previous, after) > 8 and after, 6)
+
+    def resize_for(path, value, matches):
+        set_value(path, value)
+        return wait_for(value or "the default face", lambda: (g := bounds()) and matches(g) and g, 6)
+
+    spaced = geometry["cw"]
+    geometry = resize_for(spacing, "0", lambda g: g["cw"] == spaced - 2)
+    base, columns = geometry["cw"], geometry["cols"]
+    bold = sample_row()
+    geometry = resize_for(spacing, "100%", lambda g: 2*base - 1 <= g["cw"] <= 2*base)
+    stretched = geometry["cw"]
+    check(geometry["cols"] < 0.75 * columns, "The double advance did not shrink the grid.")
+    geometry = resize_for(spacing, "0", lambda g: g["cw"] == base)
+    wait_for("the original advance", lambda: not changed(sample_row(), bold), 5)
+    set_value(face, "Regular")
+    regular = altered("the regular face", bold)
+    geometry = wait_for("regular cells", bounds)
+    # Olo ships an italic Noto Sans. The same glyph sample later uses
+    # Noto Sans Mono, whose missing italic face needs synthesis.
+    upright, italic = sample_row(2), sample_row(3)
+    check(changed(upright, italic) > 8, "The supplied italic face did not change the glyphs.")
+    set_value(FONT + "synthesize", False)
+    set_value(FONT + "bold_italic", "neither")
+    wait_for("regular Noto Sans", lambda: not changed(sample_row(3), upright), 5)
+    set_value(FONT + "bold_italic", "both")
+    wait_for("the supplied italic without synthesis", lambda: not changed(sample_row(3), italic), 5)
+    set_value(FONT + "synthesize", True)
+    record("italic", native_pixels=changed(italic, upright), without_synthesis=True)
+
+    set_value(FONT + "ligatures", True)
+    shaped = altered("ligatures in office", regular)
+    # The second copy has a wide letter immediately after the two ligatures.
+    mixed = sample_row(4)
+    cw = geometry["cw"]
+    prefix = (0, 0, 6 * cw, mixed.height)
+    suffix = (9 * cw, 0, 11 * cw, mixed.height)
+    shift = changed(shaped.crop(prefix), mixed.crop(prefix))
+    added = changed(shaped.crop(suffix), mixed.crop(suffix))
+    record("ligature_before_wide", shifted=shift, added=added)
+    check(added > 8, "The ideograph after officeffl disappeared.")
+    check(shift == 0, "A wide letter moved the preceding ffi ligature.")
+    # Start at the second f of office. The ligature spans three cells,
+    # but the selection begins inside it and ends after the i.
+    w = session.front(title)
+    check(w["surface"] == owner["surface"] and bounds() == geometry, "The font sample moved.")
+
+    def at(column):
+        return w["content"]["x"] + (geometry["x"] + (column + .5)*geometry["cw"]) / scale
+
+    row = w["content"]["y"] + (geometry["y"] + geometry["ch"]/2) / scale
+    session.kit("drag", at(2), row, at(3), row)
+    wait_for("part of the ligature selected", lambda: changed(shaped, sample_row()) > 8)
+    copy("fi")
+    session.kit("click", at(12), row)
+    wait_for("the original shaped line", lambda: not changed(shaped, sample_row()), 5)
+    record("ligature_selection", copied="fi", cells=2)
+
+    # Move a real terminal cursor through the ffi cluster. Each empty line
+    # advances Bash's read builtin once. The timeout also releases the shell
+    # if the fixture stops before the last position.
+    set_value(CURSOR + "style", "bar")
+    write(glyph_sample + r"""; for c in 2 3 4 5; do printf '\033[1;%sH' "$c"; IFS= read -r -t 15 || break; done; printf '\033[7;1H\033[J'""" + "\r")
+
+    def bar_at(column):
+        pixels = sample_row()
+        data = pixels.get_flattened_data() if hasattr(pixels, "get_flattened_data") else pixels.getdata()
+        points = [(i % pixels.width, i // pixels.width) for i, (red, green, blue) in enumerate(data)
+                  if red > green + 55 and blue > green + 45 and red > 125]
+        if not points:
+            return
+        xs, ys = zip(*points)
+        left, right = min(xs), max(xs) + 1
+        if abs(left - column * geometry["cw"]) > 1 or max(ys) - min(ys) < pixels.height - 3:
+            return
+        if right - left >= geometry["cw"] / 2:
+            return
+        diff = ImageChops.difference(shaped, pixels)
+        diff.paste((0, 0, 0), (left - 1, 0, right + 1, pixels.height))
+        if not diff.getbbox():
+            return left
+
+    offsets = []
+    for column in (1, 2, 3, 4):
+        offsets.append(wait_for("the caret in cell " + str(column), lambda: bar_at(column), 5))
+        check(guard() == pid and bounds() == geometry, "The caret test changed its shell or grid.")
+        check(terminal("write", data="\r")["bytes_written"] == 1, "The next caret position was not requested.")
+    wait_for("the Studio prompt after the ligature", lambda: lines()[-2:] == ["weights", prompt])
+    set_value(CURSOR + "style", "underline")
+    check(all(abs(b - a - geometry["cw"]) <= 1 for a, b in zip(offsets, offsets[1:])),
+          "The ligature swallowed a caret position.")
+    record("ligature_caret", x=offsets, advance=geometry["cw"], unchanged_outside_bar=True)
+    set_value(FONT + "ligatures", False)
+    wait_for("individual glyphs", lambda: not changed(sample_row(), regular), 5)
+    geometry = resize_for(family, before[PREFIX + family], lambda g: g["cw"] < base)
+    mono = altered("monospace glyphs", regular)
+    record("typeface", bold=changed(bold, regular), family=changed(regular, mono),
+           advance=dict(mono=geometry["cw"], plain=base, spaced=spaced, doubled=stretched),
+           ligatures=changed(regular, shaped))
+
+    fallbacks = FONT + "fallback_fonts"
+    set_value(fallbacks, "Noto Sans Math, Noto Sans Symbols 2")
+    first = sample_row(1)
+    set_value(fallbacks, "Noto Sans Symbols 2, Noto Sans Math")
+    reverse = altered("the reversed symbol fallbacks", first, 1)
+    set_value(fallbacks, "Noto Sans Math, Noto Sans Symbols 2")
+    wait_for("the original fallback", lambda: not changed(sample_row(1), first), 5)
+    check(not changed(sample_row(), mono), "A fallback replaced available Latin glyphs.")
+    set_value(fallbacks, before[PREFIX + fallbacks])
+    # Column eight touches the star, whose ink can overhang its cell.
+    # Column twelve repeats the emoji and letter after a blank cell.
+    # Use that copy to locate every painted pixel, including the dark eyes.
+    width = geometry["cw"]
+
+    def neighbors(row, column):
+        return row.crop((column * width, 0, (column + 3) * width, row.height))
+
+    def pixels(image):
+        return image.get_flattened_data() if hasattr(image, "get_flattened_data") else image.getdata()
+
+    control = neighbors(first, 12)
+    check(not changed(control, neighbors(reverse, 12)), "The isolated emoji changed with the fallback.")
+    mask = [i for i, color in enumerate(pixels(control)) if distance(color, DARK) > 16]
+    yellow = sum(r > 145 and r - b > 70 and g - b > 36 for r, g, b in pixels(control))
+    check(yellow >= 8 and any(i % control.width >= 2 * width for i in mask), "The emoji or trailing letter disappeared.")
+    errors = []
+    for image in (first, reverse):
+        adjacent = pixels(neighbors(image, 8))
+        reference = pixels(control)
+        errors.append(sum(distance(adjacent[i], reference[i]) > 12 for i in mask))
+    record("fallback", changed_pixels=changed(first, reverse), unchanged_latin=True, emoji_ink=yellow, joined=True,
+           painted=len(mask), mismatches=errors)
+    check(errors == [0, 0], "The adjacent symbol changed an emoji or letter pixel.")
+
+    geometry = wait_for("the padded grid", bounds)
+    # Leave more than half a row free. A stale pointer mapping would
+    # select the row below when the terminal is anchored at the bottom.
+    ch = geometry["ch"]
+    pad = max(range(8, 28), key=lambda n: (geometry["spare"] + (13 - n) * 2 * scale) % ch)
+    set_value(PAD + "vertical", pad)
+    geometry = wait_for("a partial row below the terminal", lambda: (g := bounds()) and g["spare"] > .6 * ch and g)
+    cw, x, top = (geometry[k] for k in ("cw", "x", "y"))
+    y = top
+    record("grid", **geometry)
+
+    # Print only fixed escape sequences and labels. No command, path or
+    # argument from an external session is sent to the fixture shell.
+    script = (r"printf '\033[2J\033[H"
+              r"glyphZqy\n\033[1mglyphZqy\033[0m\n\033[3mglyphZqy\033[0m\n\033[1;3mglyphZqy\033[0m\n"
+              r"\033[38;2;98;98;98;48;2;94;94;94mMMMMMMMM"
+              r"\033[38;2;202;202;202;48;2;206;206;206mMMMMMMMM\033[0m\n"
+              r"\033[1;31mMMMMMMMM\033[0m\n"
+              r"\033[48;5;41m        \033[0m\033[41m        \033[0m\033[38;2;61;198;181mMMMM\033[0m\n"
+              r"\033[38;2;246;202;66;48;2;23;74;101m  gel-box  \033[0m\n"
+              r"finished\n\033[6 q'")
+    write(script + "\r")
+    wait_for("the nine terminal rows", lambda: lines()[-2:] == ["finished", prompt])
+    check(guard() == pid, "The sample changed the shell.")
+
+    def cell(image, row, start=0, count=8):
+        a, b = x + start * cw, y + row * ch
+        return image.crop((a, b, a + count*cw, b + ch))
+
+    def observe(stage, sample_value, matches):
+        last = None
+
+        def ready():
+            nonlocal last
+            last = sample_value(shot())
+            return (last,) if matches(last) else None
+
+        try:
+            return wait_for(stage, ready, 6)[0]
+        except TimeoutError:
+            record("timeout", stage=stage, last=last if not isinstance(last, Image.Image) else last.size)
+            raise
+
+    def background(which):
+        return observe("the terminal background", lambda im: median(cell(im, 0, 16, 3)),
+                       lambda rgb: distance(rgb, which) <= 3)
+
+    def slot(expected):
+        return observe("indexed background", lambda im: median(cell(im, 6)), expected)
+
+    def ink(image, row, color, start=0, count=8):
+        patch = cell(image, row, start, count)
+        pixels = patch.get_flattened_data() if hasattr(patch, "get_flattened_data") else patch.getdata()
+        return sum(distance(p, color) <= 8 for p in pixels)
+
+    background(DARK)
+    slot(lambda rgb: distance(rgb, CUSTOM) <= 3)
+    observe("restored bold ink", lambda im: ink(im, 5, (243, 124, 47)), lambda n: n >= 8)
+    for mode, bg in (("light", LIGHT), ("dark", DARK)):
+        set_value(palette, mode)
+        background(bg)
+        ext = "themes." + mode + ".extended_palette"
+        custom = slot(lambda rgb: distance(rgb, CUSTOM) <= 3)
+        set_value(ext, False)
+        standard = slot(lambda rgb: distance(rgb, CUSTOM) > 32)
+        set_value(ext, True)
+        slot(lambda rgb: distance(rgb, custom) <= 2)
+        for choice in ("always", "light_themes", "dark_themes", "off"):
+            set_value(COLOR + "bold_bright", choice)
+            bright = choice in ("always", mode+"_themes")
+            target_ink = (243, 124, 47) if bright else (8, 115, 147)
+            observe(choice + " on " + mode, lambda im: ink(im, 5, target_ink), lambda n: n >= 8)
+        record(mode, background=bg, custom=custom, standard=standard, bold_choices=4)
+    check(not profile()["values"][PREFIX + COLOR + "palette"], "The client forced text colors without a request.")
+    slot(lambda rgb: distance(rgb, CUSTOM) <= 3)
+    # Manual contrast can darken ink without forcing the text palette.
+    # Exclude one boundary pixel at fractional origins.
+    def pale(im):
+        patch = cell(im, 4, 8, 8)
+        return ImageStat.Stat(patch.crop((1, 1, patch.width - 1, patch.height - 1))).extrema[0][0]
+
+    set_value(palette, "light")
+    background(LIGHT)
+    original = observe("the original light sample", pale, lambda value: 198 <= value <= 205)
+    set_value(COLOR + "contrast", True)
+    corrected = observe("darker ink on the pale cell", pale, lambda value: value < 170)
+    set_value(COLOR + "contrast", False)
+    observe("restored light ink", pale, lambda value: value == original)
+    record("manual-contrast", light=[original, corrected], restored=True)
+    set_value(palette, "dark")
+    background(DARK)
+    set_value(COLOR + "palette", True)
+    slot(lambda rgb: distance(rgb, CUSTOM) <= 3)
+    check(not profile()["values"][PREFIX + COLOR + "contrast"], "Automatic contrast changed the manual choice.")
+    set_value(COLOR + "palette", False)
+    set_value(COLOR + "contrast", True)
+    raised = observe("increased contrast", lambda im: ImageStat.Stat(cell(im, 4)).extrema[0][1], lambda v: v >= 130)
+    set_value(COLOR + "contrast", False)
+    low = observe("original contrast", lambda im: ImageStat.Stat(cell(im, 4)).extrema[0][1], lambda v: 95 <= v <= 103)
+    record("palette", restored=True, contrast=[low, raised])
+
+    # The desktop returns sRGB pixels even for a P3 swapchain. The enabled
+    # values below are Display P3 converted to sRGB with Olo's 2.2 curve.
+    samples = []
+    for p3 in (True, False):
+        set_value(COLOR + "display_p3", p3)
+        normal, custom = ((0, 219, 77), (224, 0, 163)) if p3 else (standard, CUSTOM)
+        paper, target_ink = ((0, 75, 104), (0, 201, 181)) if p3 else (INK, (61, 198, 181))
+        # Toggling the source alone must update the same cached glyphs.
+        count = observe("program ink after a gamut switch", lambda im: ink(im, 6, target_ink, 16, 4), lambda n: n >= 8)
+        ground = observe("program background after a gamut switch", lambda im: median(cell(im, 7, 0, 2)),
+                         lambda rgb: distance(rgb, paper) <= 4)
+        set_value("themes.dark.extended_palette", False)
+        plain = slot(lambda rgb: distance(rgb, normal) <= 4)
+        set_value("themes.dark.extended_palette", True)
+        authored = slot(lambda rgb: distance(rgb, custom) <= 4)
+        base = background((10, 24, 35) if p3 else DARK)
+        samples.append(dict(requested_p3=p3, standard=plain, custom=authored, background=base,
+                            program_background=ground, ink_target=target_ink, ink_pixels=count))
+    # The renderer reports the swapchain it obtained independently of
+    # the saved preference and the screenshot's sRGB encoding.
+    log = desk / "desks" / session.name / "otalk.log"
+    surfaces = []
+    if log.is_file() and log.resolve() == log:
+        with log.open("rb") as stream:
+            stream.seek(max(0, log.stat().st_size - 65536))
+            notices = stream.read(65536).splitlines()
+        for line in notices:
+            if b"asked to draw in DisplayP3: drawing in it" in line:
+                surfaces.append("DisplayP3")
+            elif b"asked to draw in DisplayP3: the surface doesn't offer it, sRGB" in line:
+                surfaces.append("sRGB")
+    record("srgb_swatches", samples=samples, surface_after_p3_request=surfaces[-1] if surfaces else None,
+           p3_requests=len(surfaces))
+    if srgb_only:
+        check(omitted and surfaces == ["sRGB"], f"Expected one Display P3 refusal on a software desktop. Got {surfaces}.")
+
+    def letters(im, row):
+        # A fractional cell origin can include one device pixel of the
+        # solid background below the fourth sample. Compare the glyphs.
+        patch = cell(im, row)
+        return patch.crop((0, 1, patch.width, patch.height - 1))
+
+    def emphasis(im):
+        plain = letters(im, 0)
+        return [changed(plain, letters(im, row)) for row in (1, 2, 3)]
+
+    faces = {}
+    for choice, enabled in (("neither", (False, False, False)), ("bold_only", (True, False, True)),
+                            ("italic_only", (False, True, True)), ("both", (True, True, True))):
+        set_value(FONT + "bold_italic", choice)
+        faces[choice] = observe(choice, emphasis, lambda counts: tuple(n > 4 for n in counts) == enabled)
+    smooth = letters(shot(), 0)
+    set_value(FONT + "smoothing", False)
+    delta = observe("unsmoothed text", lambda im: changed(smooth, letters(im, 0)), lambda n: n > 4)
+    bare = letters(shot(), 0)
+    check(bounds() == geometry and ImageStat.Stat(smooth).sum[0] > ImageStat.Stat(bare).sum[0],
+          "Smoothing moved the grid or lost light ink on a dark background.")
+    set_value(FONT + "smoothing", True)
+    observe("restored smoothing", lambda im: changed(smooth, letters(im, 0)), lambda n: n == 0)
+    # Noto Sans Mono has real bold weights and no italic face. A disabled
+    # synthetic slant must leave both the upright and real bold glyphs alone.
+    bold = letters(shot(), 1)
+    italic = letters(shot(), 2)
+    set_value(FONT + "synthesize", False)
+    observe("upright text without a synthesized face", emphasis, lambda v: v[1] == 0)
+    upright = shot()
+    check(not changed(smooth, letters(upright, 0)) and not changed(bold, letters(upright, 1)),
+          "Disabling synthesis changed a real face.")
+    set_value(FONT + "synthesize", True)
+    observe("restored slant", lambda im: changed(italic, letters(im, 2)), lambda n: n == 0)
+    record("glyphs", emphasis=faces, smoothing_changes=delta, red_sum=[ImageStat.Stat(bare).sum[0], ImageStat.Stat(smooth).sum[0]],
+           slant=changed(italic, letters(upright, 2)))
+
+    # Bash may append a space to its prompt. Find the visible cursor on
+    # the next row without assuming a prompt length.
+    def cursor(im):
+        row = cell(im, 9, 0, 20)
+        pixels = row.get_flattened_data() if hasattr(row, "get_flattened_data") else row.getdata()
+        coords = [(i % row.width, i // row.width) for i, (r,g,b) in enumerate(pixels)
+                  if r > g+55 and b > g+45 and r > 125]
+        if not coords:
+            return 0, 0
+        xs, ys = zip(*coords)
+        return max(xs)-min(xs)+1, max(ys)-min(ys)+1
+
+    bar = lambda wh: 0 < wh[0] < cw / 2 and wh[1] >= ch - 1
+    wide = lambda wh: wh[0] >= cw - 1 and wh[1] >= ch - 1
+    under = lambda wh: wh[0] >= cw - 1 and 0 < wh[1] < ch / 2
+    cursors = dict(restored=observe("saved underline", cursor, under))
+    set_value(CURSOR + "force", False)
+    cursors["program"] = observe("program bar", cursor, bar)
+    set_value(CURSOR + "force", True)
+    for shape, matches in (("block", wide), ("bar", bar), ("underline", under)):
+        set_value(CURSOR + "style", shape)
+        cursors[shape] = observe(shape, cursor, matches)
+    set_value(CURSOR + "force", False)
+    cursors["program_again"] = observe("the original program bar", cursor, bar)
+    set_value(CURSOR + "style", before[PREFIX + CURSOR + "style"])
+    record("cursor", **cursors)
+
+    def drag(start, end, first=7, last=7):
+        check(guard() == pid and bounds() == geometry, "The grid changed before selection.")
+        box = owner["content"]
+        ax = box["x"] + (x + (start+.5)*cw) / scale
+        bx = box["x"] + (x + (end+.5)*cw) / scale
+        ay = box["y"] + (y + (first+.5)*ch) / scale
+        by = box["y"] + (y + (last+.5)*ch) / scale
+        session.kit("drag", ax, ay, bx, by)
+
+    def selection(im):
+        return cell(im, 7, 2, 7)
+
+    def selected(im):
+        patch = selection(im)
+        pixels = patch.get_flattened_data() if hasattr(patch, "get_flattened_data") else patch.getdata()
+        return median(patch), sum(distance(p, INK) <= 8 for p in pixels)
+
+    def check_selection():
+        observe("selected cell colors", selected, lambda pair: distance(pair[0], HIGHLIGHT) <= 3 and pair[1] > 8)
+
+    drag(2, 8)
+    check_selection()
+    square = selection(shot())
+    set_value(SELECT + "corners", True)
+    rounded = observe("rounded selection ends", lambda im: selection(im), lambda image: changed(square, image) > 0)
+    box = ImageChops.difference(square, rounded)
+    check(box.crop((cw, 0, 6*cw, ch)).getbbox() is None and box.crop((0, 0, cw, ch)).getbbox()
+          and box.crop((6*cw, 0, 7*cw, ch)).getbbox(), "Rounding changed a middle cell or missed an end.")
+    copy()
+    set_value(ALIGN, "bottom")
+    y = top + geometry["spare"]
+    observe("the shifted index swatch", lambda im: median(cell(im, 6)), lambda rgb: distance(rgb, CUSTOM) <= 3)
+    drag(2, 8)
+    check_selection()
+    copy()
+    record("selection", copied_twice=True, corner_pixels=changed(square, rounded), anchor_shift=y-top)
+
+    # Five letters end the first row. The next six wrap to the left
+    # margin. Redraw the palette swatch on row seven for the later check.
+    cols = geometry["cols"]
+    write(r"printf '\033[2J\033[H" + rf"\033[1;{cols-4}H"
+          r"\033[38;2;246;202;66;48;2;23;74;101mFir"
+          r"\033[38;2;132;128;124;48;2;94;94;94mstSecond\033[0m"
+          r"\033[7;1H\033[48;5;41m        \033[0m\nwrapped\n'" + "\r")
+    wait_for("the wrapped row", lambda: lines()[-2:] == ["wrapped", prompt])
+    slot(lambda rgb: distance(rgb, CUSTOM) <= 3)
+    drag(cols-5, 5, 0, 1)
+
+    def ends(im):
+        return (cell(im, 0, cols-5, 5), cell(im, 1, 0, 6))
+
+    def wrapped(im):
+        samples = []
+        for row, col in ((0, cols-4), (0, cols-1), (1, 0), (1, 3)):
+            tile = cell(im, row, col, 1)
+            samples.append(median(tile))
+        right = x + cols*cw
+        return samples + [im.getpixel((right+3, y+ch//2)), im.getpixel((x-3, y+ch+ch//2))]
+
+    faint = (132, 128, 124)
+    wanted = [HIGHLIGHT, faint, faint, faint, DARK, DARK]
+    sampled = observe("two selection fills and clear margins", wrapped,
+                      lambda values: all(distance(color, target) <= 3 for color, target in zip(values, wanted)))
+    rounded = ends(shot())
+    set_value(SELECT + "corners", False)
+    # Compare both ends and the straight join between the two fills in
+    # the same frame. The join sits on a half-pixel at 1.5×.
+    def corner_changes(im):
+        rows = []
+        for old, new in zip(rounded, ends(im)):
+            cuts = (0, cw, old.width - cw, old.width)
+            # The caps extend at most three points down an outer edge.
+            # Allow a pixel for the fractional start of the sampled row.
+            reach = round(3 * scale) + 1
+            band = (0, reach, old.width, ch - reach)
+            counts = [changed(old.crop((a, 0, b, ch)), new.crop((a, 0, b, ch))) for a, b in zip(cuts, cuts[1:])]
+            rows.append([*counts, changed(old.crop(band), new.crop(band))])
+        return rows
+
+    caps = observe("rounded selection ends on both rows", corner_changes, lambda rows: all(sum(r) for r in rows))
+    for left, middle, right, band in caps:
+        check(left and right, "Rounding missed a selection end.")
+        check(not middle, f"Rounding changed {middle} pixels between the end cells.")
+        check(not band, f"Rounding changed {band} pixels along a straight edge or through the text.")
+    changes = [sum(row) for row in caps]
+
+    def darkest(im):
+        # The central four letters, away from the end caps.
+        tile = cell(im, 1, 1, 4)
+        return ImageStat.Stat(tile.crop((0, 1, tile.width, ch-1))).extrema[0][0]
+
+    original_ink = observe("the selected cell's original background", darkest, lambda v: 89 <= v <= 99)
+    set_value(COLOR+"contrast", True)
+    adjusted = observe("legible selection ink", darkest, lambda v: v < original_ink-10)
+    set_value(COLOR+"contrast", False)
+    observe("restored selection ink", darkest, lambda v: v == original_ink)
+    copy("FirstSecond")
+    record("wrapped", samples=sampled, corners=changes, caps=caps, contrast=[original_ink, adjusted], copied=True)
+
+    def padding(label, expected):
+        # Sample the left and right insets beside a blank group of cells.
+        def colors(im):
+            middle = y + ch // 2
+            right = x + geometry["cols"] * cw
+            return [im.getpixel((u, middle)) for u in ((geometry["left"] + x)//2, x + cw*15, right + 5)]
+        def matches(rgb):
+            return (distance(rgb[0], rgb[2]) <= 3 and distance(rgb[1], program) <= 3
+                    and (distance(rgb[0], expected) <= 3 if expected else
+                         min(distance(rgb[0], ref) for ref in (program, DARK)) > 8))
+        return observe(label, colors, matches)
+
+    program = (114, 31, 83)
+    write(r"printf '\033]11;#721f53\007'" + "\r")
+    fills = dict(automatic=padding("program padding", program))
+    set_value(PAD + "program_background", False)
+    fills["without_header"] = padding("program padding with header tint off", program)
+    set_value(PAD + "program_background", True)
+    for option, expected in (("always", program), ("off", None), ("automatic", program)):
+        set_value(PAD + "color", option)
+        fills[option] = padding(option, expected)
+    write(r"printf '\033]111\007\033[0 q'" + "\r")
+    background(DARK)
+    record("padding", **fills)
+
+    for mode, name in (("light", "classic-light"), ("dark", "dracula-dark")):
+        set_value(palette, mode)
+        set_value("themes." + mode + ".palette", name)
+        ext = "themes." + mode + ".extended_palette"
+        generated = slot(lambda rgb: distance(rgb, CUSTOM) > 8 and distance(rgb, standard) > 8)
+        set_value(ext, False)
+        slot(lambda rgb: distance(rgb, standard) <= 3)
+        set_value(ext, True)
+        slot(lambda rgb: distance(rgb, generated) <= 3)
+        record("generated " + mode, generated=generated, standard=standard)
+
+    # A write from the private Rex server does not click away a selection.
+    # Finish the wrapped-copy test before a split can reflow those cells.
+    def copy_enabled():
+        entries = session.menu(menus_window=owner["surface"])["entries"]
+        [copy] = [e for e in entries if e["path"] == ["Edit"] and e["command"] == "terminal.copy"]
+        return copy["enabled"]
+
+    if copy_enabled():
+        check(guard() == pid and bounds() == geometry, "Studio moved before clearing its selection.")
+        box = owner["content"]
+        session.kit("click", box["x"] + (x + 12.5*cw) / scale, box["y"] + (y + 3.5*ch) / scale)
+        wait_for("the wrapped selection to clear", lambda: not copy_enabled())
+    session.kit("move", 0, 0)
+
+    # Both panes paint the same eight characters twice. The second copy
+    # lets us distinguish a new frame from the old prompt during a resize.
+    set_value(ALIGN, "top")
+    # The global fallback starts with Noto Sans Mono. Choose a different
+    # family so falling all the way back cannot pass as a regular face.
+    set_value(family, "Noto Sans")
+    set_value(face, "Regular")
+    check(guard() == pid and lines()[-1] == prompt, "The font fixture lost its shell.")
+    split = action("pane.split", direction="right")
+    [sibling] = split["block_ids"]
+    check(split["anchor_id"] == block and sibling != block, "The test split the wrong pane.")
+
+    def child(ident, method, **args):
+        return rpc("com.superlogical.terminal." + method, session_id=target, block_id=ident, args=args)
+
+    def both_panes():
+        [active] = view(target)["windows"]
+        layers = active["layers"]
+        branch = (layers[0].get("layout") or {}).get("split") if len(layers) == 1 else None
+        if (active["window_id"] != tab["window_id"] or not branch
+                or branch["before"].get("block_id") != block or branch["after"].get("block_id") != sibling):
+            return
+        w, nodes = session.inspect()
+        if not w or w.get("surface") != owner["surface"] or w["pid"] != owner["pid"]:
+            return
+        panes = sorted((n for n in nodes if n["role"] == "Terminal" and not n.get("offscreen")), key=lambda n: n["x"])
+        headers = [n for n in nodes if n["role"] == "Button" and n.get("name") == "Close Pane" and not n.get("offscreen")]
+        if len(panes) == len(headers) == 2:
+            return panes
+
+    wait_for("both Studio panes", both_panes, 8)
+    # A blank row on either side keeps tall symbols out of their twins.
+    marks = "↯⇫⇮⇳⎔␢␣✹"
+    sample_text = rf"printf '\033[2J\033[HcacheZqy\ncacheZqy\n\n{marks}\n\n{marks}\n\n'" + "\r"
+    processes = []
+    for ident in (block, sibling):
+        proc = wait_for("a second Studio shell", lambda: child(ident, "process").get("foreground"))
+        shell = proc["pid"]
+        check(proc["name"] == "bash" and shell == child(ident, "process")["child"]["pid"]
+              and proc["user_id"] == os.getuid() and Path(f"/proc/{shell}/exe").samefile("/usr/bin/bash")
+              and child(ident, "list_dir", path="")["path"] == str(sample)
+              and ((ident == block and shell == pid) or (ident == sibling and shell != pid)),
+              "Both test panes must use their own private Studio shell.")
+        processes.append(shell)
+        check(child(ident, "write", data=sample_text)["bytes_written"] == len(sample_text.encode()),
+              "The pane did not receive its private font sample.")
+
+    rows_seen = {}
+    def samples(pair=(0, 1)):
+        panes = both_panes()
+        if not panes:
+            return
+        image = shot()
+        result = []
+        ready = True
+        for ident, pane in zip((block, sibling), panes, strict=True):
+            grid = child(ident, "size")
+            advance, line = grid["cell_width_px"], grid["cell_height_px"]
+            if grid["columns"] < 10 or grid["rows"] < 8:
+                return
+            x0 = round((pane["x"] + 19) * scale)
+            y0 = round(pane["y"] * scale)
+            rows = [image.crop((x0, y0 + n * line + 1, x0 + advance * 8, y0 + (n + 1) * line - 1)) for n in pair]
+            lo, hi = ImageStat.Stat(rows[0]).extrema[0]
+            mismatches = changed(*rows)
+            if pair[0]:
+                index = len(result)
+                rows_seen[index] = dict(cell=[advance, line], ink=[lo, hi], mismatch=mismatches,
+                                        median=[median(row) for row in rows], origin=[x0, y0])
+            if hi - lo < 36 or mismatches:
+                ready = False
+            result.append(rows[0])
+        return result if ready else None
+
+    def compare(previous, current):
+        return [changed(a, b) if a.size == b.size else -1 for a, b in zip(previous, current, strict=True)]
+
+    def different(previous, pair=(0, 1)):
+        now = samples(pair)
+        if now and all(n == -1 or n > 8 for n in compare(previous, now)):
+            return now
+
+    original = wait_for("regular text in both panes", samples, 8)
+    set_value(face, "Bold")
+    heavy = wait_for("bold text in both panes", lambda: different(original), 8)
+    set_value(face, "Unavailable Studio Face")
+    substituted = wait_for("fallback text in both panes", lambda: different(heavy), 8)
+    difference = compare(original, substituted)
+    record("missing_face", changed=difference, regular=[p.size for p in original],
+           requested=[p.size for p in substituted], bold_changes=compare(original, heavy))
+    set_value(face, "Regular")
+    wait_for("the original glyphs in both panes", lambda: (p := samples()) and compare(original, p) == [0, 0], 8)
+
+    def same(previous, pair=(0, 1)):
+        now = samples(pair)
+        if now and compare(previous, now) == [0, 0]:
+            return now
+
+    # Use Noto Sans Mono as the reference for a missing family.
+    set_value(fallbacks, "Noto Sans Math, Noto Sans Symbols 2")
+    set_value(family, "Noto Sans Mono")
+    fixed = wait_for("the shipped monospace family in both panes", lambda: different(original), 8)
+    set_value(family, "Noto Sans")
+    wait_for("the proportional family in both panes", lambda: same(original), 8)
+    set_value(family, "Unavailable Studio Family")
+    try:
+        fallback = wait_for("a missing family in both panes", lambda: same(fixed), 8)
+    except TimeoutError:
+        # Measure the actual face before reporting the mismatch below.
+        fallback = wait_for("the two matching sample rows", samples, 6)
+    regular_delta = compare(fixed, fallback)
+    record("missing_family", requested=profile()["values"][PREFIX + family],
+           proportional=[v.width for v in original], monospace=[v.width for v in fixed],
+           fallback=[v.width for v in fallback], changed=regular_delta, compared_to_sans=compare(original, fallback))
+    set_value(family, "Noto Sans")
+    wait_for("the known proportional face", lambda: same(original), 8)
+    set_value(face, "Unavailable Studio Face")
+    set_value(family, "Unavailable Studio Family")
+    named = wait_for("both a missing face and family", lambda: same(fixed), 8)
+    record("missing_both", changed=compare(fixed, named), fallback=[v.width for v in named])
+    set_value(face, "Regular")
+
+    # Only the symbols need the two ordered fallback families.
+    set_value(family, "Noto Sans Mono")
+    wait_for("both regular cells after the missing face", lambda: same(fixed), 8)
+    text = [child(i, "format", format="text", trim=True, unwrap=True, area={"to": "cursor"})["content"].splitlines()
+            for i in (block, sibling)]
+    printed = [lines.count(marks) for lines in text]
+    layout = [[{"cacheZqy": "latin", marks: "symbols", "": "blank"}.get(line, "other")
+               for line in lines[-9:]] for lines in text]
+    pair = (3, 5)
+    try:
+        math = wait_for("the Math family in both panes", lambda: samples(pair), 8)
+        set_value(fallbacks, "Noto Sans Symbols 2, Noto Sans Math")
+        symbols = wait_for("the Symbols family in both panes", lambda: different(math, pair), 8)
+    finally:
+        record("symbol_rows", printed=printed, rows=rows_seen, layout=layout)
+    check(printed == [2, 2], "A pane lost one of the two symbol rows.")
+    delta = compare(math, symbols)
+    check(min(delta) > 8, "Changing the fallback order moved the grid or missed a pane.")
+    latin = wait_for("unchanged Latin letters in both panes", lambda: same(fixed), 8)
+    set_value(fallbacks, "Noto Sans Math, Noto Sans Symbols 2")
+    again = wait_for("both original symbol samples", lambda: same(math, pair), 8)
+    set_value(fallbacks, before[PREFIX + fallbacks])
+    set_value(family, "Noto Sans")
+    wait_for("the original families in both panes", lambda: same(original), 8)
+    record("pane_fallbacks", changed=delta, latin=compare(fixed, latin), restored=compare(math, again))
+    check(both_panes() and [child(i, "process")["child"]["pid"] for i in (block, sibling)] == processes,
+          "Changing the requested face replaced a Studio shell.")
+    rpc("block.close", session_id=target, block_id=sibling, undoable_for_secs=0)
+    wait_for("the original Studio pane", lambda: view(target)["windows"][0]["focused_block_id"] == block and bounds(), 8)
+    set_value(face, before[PREFIX + face])
+    set_value(family, before[PREFIX + family])
+    check(difference == [0, 0], "An unavailable face changed the selected family or left stale glyphs.")
+
+    for path in (ALIGN, SELECT+"background", SELECT+"foreground", SELECT+"corners", COLOR+"contrast", COLOR+"display_p3",
+                 "themes.dark.palette", "themes.light.palette", "themes.dark.extended_palette",
+                 "themes.light.extended_palette", palette, PAD+"horizontal", PAD+"vertical", "terminal.typography.size"):
+        set_value(path, before[PREFIX+path])
+    check(profile() == dict(initial, custom_themes=imported) and guard() == pid,
+          "Restoring the original selection changed the imported colors, other settings or the shell.")
+    if srgb_only:
+        check(session.ipc("outputs")["outputs"] == [output], "The test changed the virtual display.")
+        record("display_unchanged", output=output["name"], scale=output["scale"])
+    record("restored", preferences=True, same_shell=True)
+    check(regular_delta == [0, 0], "A missing family changed the terminal when its face was Regular.")

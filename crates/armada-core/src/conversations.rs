@@ -41,7 +41,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use olo_armada_proto::{CliKind, new_id};
+use olo_armada_proto::{AgentManifest, CliKind, new_id};
 
 /// Where an agent's harness keeps its conversations, and where the daemon reads its copies.
 #[derive(Clone, Debug)]
@@ -52,7 +52,7 @@ pub struct Store {
     /// it (a relative one from the agent's folder), else `HOME/.codex`.
     pub codex: PathBuf,
     claude: Option<PathBuf>,
-    pi: Vec<PathBuf>,
+    pi: Option<PathBuf>,
     /// A folder of the daemon's own, for the copies it reads.
     pub scratch: PathBuf,
 }
@@ -64,14 +64,27 @@ impl Store {
             None => home.join(".codex"),
         };
         let given = |key: &str| env.get(key).filter(|value| !value.is_empty()).map(|value| Path::new(cwd).join(value));
-        let pi = [
-            given("PI_CODING_AGENT_SESSION_DIR"),
-            given("PI_CODING_AGENT_DIR").map(|dir| dir.join("sessions")),
-            Some(home.join(".pi/agent/sessions")),
-            Some(home.join(".pi/sessions")),
-        ]
-        .into_iter().flatten().collect();
+        let pi = given("PI_CODING_AGENT_SESSION_DIR").or_else(|| given("PI_CODING_AGENT_DIR").map(|dir| dir.join("sessions")));
         Store { home: home.to_path_buf(), codex, claude: None, pi, scratch: scratch.to_path_buf() }
+    }
+
+    pub(crate) fn for_agent(home: &Path, manifest: &AgentManifest, scratch: &Path) -> Store {
+        let mut store = Self::of(home, &manifest.cwd, &manifest.env, scratch);
+        if manifest.cli == CliKind::Pi {
+            // Pi sees the environment left after env_strip. Its --agent-dir
+            // takes precedence over the environment's settings folder.
+            const SESSIONS: &str = "PI_CODING_AGENT_SESSION_DIR";
+            let sessions = manifest.env.get(SESSIONS).map(PathBuf::from).or_else(|| std::env::var_os(SESSIONS).map(PathBuf::from));
+            store.pi = sessions
+                .filter(|dir| !dir.as_os_str().is_empty() && !manifest.env_strip.iter().any(|key| key == SESSIONS))
+                .map(|dir| Path::new(&manifest.cwd).join(dir))
+                .or_else(|| crate::harness::pi_folder(manifest, home, std::env::var("PI_CODING_AGENT_DIR").ok()).map(|dir| dir.join("sessions")));
+        }
+        store
+    }
+
+    pub(crate) fn pi_sessions(&self) -> PathBuf {
+        self.pi.clone().unwrap_or_else(|| self.home.join(".pi/agent/sessions"))
     }
 
     /// Use only the roots the daemon actually passed to this run. A
@@ -301,7 +314,8 @@ fn names(cli: CliKind, store: &Store, record: &Path, id: &str) -> Names {
 /// Pi stores sessions directly in a configured directory, or under one
 /// directory for each working folder. The header must give the exact ID.
 pub(super) fn pi_record(store: &Store, id: &str) -> Option<PathBuf> {
-    for root in &store.pi {
+    let legacy = store.pi.is_none().then(|| store.home.join(".pi/sessions"));
+    for root in std::iter::once(store.pi_sessions()).chain(legacy) {
         let Ok(entries) = fs::read_dir(root) else { continue };
         for entry in entries.flatten() {
             let Ok(file_type) = entry.file_type() else { continue };

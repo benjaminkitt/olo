@@ -60,6 +60,7 @@ pub fn policy(g: RexGrants) -> HostBridgePolicy {
         allow_agent_screens: g.agent_screens,
         allow_passwords_op: g.passwords,
         allow_remote_control: g.clipboard,
+        allow_ui_remote_control: g.ui_remote_control,
         allow_ssh_agent: g.ssh_keys,
         allow_send_files: g.send_files,
         allow_run_commands: g.run_commands,
@@ -96,6 +97,7 @@ impl OldPolicy {
             agent_screens: self.allow_agent_screens,
             passwords: self.allow_passwords_op,
             clipboard: self.allow_remote_control,
+            ui_remote_control: false,
             // (Rex's own file wrote one for this and never acted on
             // it: not carried over as a yes.)
             ssh_keys: false,
@@ -255,6 +257,20 @@ pub fn settled(rex: &RexSettings) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipboard_permission_never_authorizes_ui_control() {
+        let previous: RexGrants = serde_json::from_str(r#"{"clipboard":true}"#).unwrap();
+        for grants in [previous, RexGrants::all(), OldPolicy { allow_remote_control: true, ..Default::default() }.grants()] {
+            assert!(policy(grants).allow_remote_control);
+            assert!(!policy(grants).allow_ui_remote_control);
+        }
+        let control_only = RexGrants { ui_remote_control: true, ..Default::default() };
+        assert!(control_only.any());
+        let restored: RexGrants = serde_json::from_value(serde_json::to_value(control_only).unwrap()).unwrap();
+        assert!(policy(restored).allow_ui_remote_control);
+        assert!(!policy(restored).allow_remote_control);
+    }
 
     fn host(id: &str, label: &str, endpoint: &str) -> RexHost {
         RexHost { id: id.into(), label: label.into(), endpoint: endpoint.into(), ..Default::default() }

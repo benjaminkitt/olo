@@ -41,6 +41,221 @@ local function opt_args(t)
   if #t > 0 then return t end
   return nil
 end
+local session, block = os.getenv("REX_SESSION"), os.getenv("REX_BLOCK")
+local function perform(client, name, with, timeout)
+  return rex.call("client.perform", { client_id = client, action = name, args = with, session_id = session, block_id = block, timeout_ms = timeout or 30000 })
+end
+
+if cmd == "ui" then
+  local function usage()
+    fail([[usage: olo ui open FILE.otalk [--mode panel|form|approval] [--asset assets/name.png=PATH ...]
+       olo ui open FILE.otpanel
+       olo ui update PANEL FILE.otalk [--asset assets/name.png=PATH ...]
+       olo ui next PANEL [--wait]
+       olo ui close PANEL]], 2)
+  end
+  local op, i = args[1], 2
+  local request = { op = op }
+  if op ~= "open" then
+    if op ~= "update" and op ~= "next" and op ~= "close" then usage() end
+    request.panel = args[i]
+    if not request.panel or request.panel == "" then usage() end
+    i = i + 1
+  end
+  local source, copy, assets, count = nil, nil, {}, 0
+  if op == "open" and args[i] and args[i]:match("%.otpanel$") then
+    copy = args[i]
+    i = i + 1
+  elseif op == "open" or op == "update" then
+    source = args[i]
+    if not source or not source:match("%.otalk$") then usage() end
+    i = i + 1
+    while i <= #args do
+      local option, value = args[i], args[i + 1]
+      if not value then usage() end
+      if option == "--mode" and op == "open" and not request.mode then
+        if value ~= "panel" and value ~= "form" and value ~= "approval" then usage() end
+        request.mode = value
+      elseif option == "--asset" then
+        local name, path = value:match("^(assets/[a-zA-Z0-9_./%-]+)=(.+)$")
+        if not name or #name > 240 or not name:lower():match("%.png$") or name:find("//", 1, true)
+          or name:find("/%.") or name:find("%./") then usage() end
+        local _, depth = name:gsub("/", "")
+        if depth >= 6 then usage() end
+        for used in pairs(assets) do
+          if used:lower() == name:lower() then fail("give each panel picture a different name", 2) end
+        end
+        count = count + 1
+        if count > 16 then fail("olo ui accepts up to 16 pictures", 2) end
+        assets[name] = path
+      else
+        usage()
+      end
+      i = i + 2
+    end
+    if op == "open" and not request.mode then request.mode = "panel" end
+  elseif op == "next" then
+    request.wait = args[i] == "--wait"
+    if request.wait then i = i + 1 end
+  end
+  if i <= #args then usage() end
+  if not block or block == "" then fail("run olo ui inside a Rex pane", 69) end
+  -- A program started directly in a split can have only REX_BLOCK.
+  -- Require the exact block ID, never a label or the selected tab.
+  if not session or session == "" then
+    local found = rex.call("target.resolve", { kinds = {"block"}, queries = {block} })
+    local row = found and found.results and found.results[1]
+    local target = row and row.status == "resolved" and row.target
+    if not target or target.kind ~= "block" or target.block_id ~= block or not target.session_id then
+      fail("couldn't find this pane's Rex session", 69)
+    end
+    session = target.session_id
+  end
+
+  -- Encode in small groups. Large argument lists overflow Rex's Lua
+  -- stack, and putting source bytes on a command line would expose them.
+  local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  local pairs64 = {}
+  local function encode64(bytes)
+    if not pairs64[0] then
+      for a = 1, 64 do
+        for b = 1, 64 do
+          pairs64[64 * (a - 1) + b - 1] = alphabet:sub(a, a) .. alphabet:sub(b, b)
+        end
+      end
+    end
+    local blocks = {}
+    for start = 1, #bytes, 3072 do
+      local bin = {}
+      for pos = start, math.min(start + 3071, #bytes), 3 do
+        local a, b, c = bytes:byte(pos, pos + 2)
+        local left = pairs64[16 * a + math.floor((b or 0) / 16)]
+        local right = pairs64[256 * ((b or 0) % 16) + (c or 0)]
+        bin[#bin + 1] = left .. (c and right or b and right:sub(1, 1) .. "=" or "==")
+      end
+      blocks[#blocks + 1] = table.concat(bin)
+    end
+    return table.concat(blocks)
+  end
+
+  local function read(path, limit, kind)
+    local f = io.open(here_path(path), "rb")
+    if not f then fail("couldn't open the " .. kind) end
+    local bytes = f:read(limit + 1)
+    f:close()
+    if not bytes or bytes == "" then fail("couldn't read the " .. kind) end
+    if #bytes > limit then
+      if copy then fail("an OTalk panel copy can hold up to 2 MiB", 2) end
+      fail("olo ui accepts up to 128 KiB of source and 1 MiB of pictures", 2)
+    end
+    return bytes
+  end
+  if source then
+    request.source = read(source, 128 * 1024, "OTalk file")
+    if request.source:find("\000", 1, true) then fail("the OTalk file contains a zero byte", 2) end
+    request.assets = {}
+    local left = 1024 * 1024
+    for name, path in pairs(assets) do
+      local bytes = read(path, left, "picture")
+      if bytes:sub(1, 8) ~= "\137PNG\r\n\026\n" then fail("olo ui needs a PNG picture", 2) end
+      request.assets[name] = encode64(bytes)
+      left = left - #bytes
+    end
+  end
+
+  local encoded
+  if copy then
+    -- Preserve the saved values byte for byte. The only input file is
+    -- the copy the caller named, even if it contains paths.
+    encoded = read(copy, 2 * 1024 * 1024, "saved OTalk panel")
+    local ok, saved = pcall(rex.json.decode, encoded)
+    if not ok or type(saved) ~= "table" or saved.op ~= "open" or type(saved.source) ~= "string"
+      or #saved.source > 128 * 1024 or (saved.assets ~= nil and type(saved.assets) ~= "table") then
+      fail("the saved panel must contain an OTalk open request", 2)
+    end
+    local left = 1024 * 1024
+    for _, data in pairs(saved.assets or {}) do
+      count = count + 1
+      if count > 16 or type(data) ~= "string" or #data % 4 ~= 0 then fail("invalid pictures in the saved panel", 2) end
+      local padding = data:sub(-2) == "==" and 2 or data:sub(-1) == "=" and 1 or 0
+      left = left - (#data / 4 * 3 - padding)
+      if left < 0 then fail("the saved panel has more than 1 MiB of pictures", 2) end
+    end
+  else
+    encoded = rex.json.encode(request)
+  end
+  if #encoded > 2 * 1024 * 1024 then fail("the encoded olo ui request exceeds 2 MiB", 2) end
+  -- Both clients use the same name. Probe with no user data and bind
+  -- the whole transfer and every wait to one client in this session.
+  local list = rex.call("client.list", { session_id = session })
+  if not list then fail("couldn't list the clients in this Rex session", 69) end
+  local app
+  for _, c in ipairs(list.clients or {}) do
+    if c.connection_state == "connected" and c.info and c.info.kind == "app" and c.info.name == "Olo Rex" and c.client_id and c.client_id ~= "" then
+      for _, id in ipairs(c.session_ids or {}) do
+        if id == session then
+          local r = perform(c.client_id, "olo.ui", { request = rex.json.encode({ op = "probe" }) }, 3000)
+          if r and type(r.result) == "table" and r.result.ok == true then
+            if app and app ~= c.client_id then fail("more than one OTalk client is showing this session", 69) end
+            app = c.client_id
+          end
+          break
+        end
+      end
+    end
+  end
+  if not app then fail("open this session in Olo Rex Client (otalk) and check Control Rex windows and panes for this host", 69) end
+
+  local function send(payload)
+    local ok, reply = pcall(perform, app, "olo.ui", { request = payload })
+    local r = ok and type(reply) == "table" and reply.result
+    if type(r) ~= "table" or type(r.ok) ~= "boolean" then fail("the OTalk client didn't confirm the request", 75) end
+    if not r.ok then
+      local message = type(r.stderr) == "string" and r.stderr:match("^[^\r\n]+")
+      fail(message or "the OTalk client declined the request")
+    end
+    return r
+  end
+  local r
+  if #encoded > 192 * 1024 then
+    local upload = send(rex.json.encode({ op = "begin", size = #encoded })).upload
+    if type(upload) ~= "string" or upload == "" then fail("the OTalk client didn't start the upload", 75) end
+    local chunk = 96 * 1024
+    for offset = 0, #encoded - 1, chunk do
+      local data = encode64(encoded:sub(offset + 1, offset + chunk))
+      send(rex.json.encode({ op = "chunk", upload = upload, index = offset / chunk, data = data }))
+    end
+    r = send(rex.json.encode({ op = "commit", upload = upload }))
+  elseif request.wait then
+    -- A waiting CLI can be interrupted. Leave the answer in the
+    -- panel until this process is awake to collect it.
+    repeat
+      r = send(encoded)
+      if type(r.ready) ~= "boolean" then fail("the OTalk client didn't confirm the wait", 75) end
+    until r.ready
+    r = send(rex.json.encode({ op = "next", panel = request.panel }))
+  else
+    r = send(encoded)
+  end
+
+  -- UI replies carry one JSON line. Never consume file transfers or
+  -- destination paths supplied by the client for another bridge command.
+  local line = type(r.stdout) == "string" and r.stdout:match("^([^\r\n]+)\n?$")
+  local ok, body = pcall(rex.json.decode, line or "")
+  local valid = { open = {opened=true}, update = {updated=true}, close = {closed=true},
+                  next = {empty=true, sent=true, approved=true, declined=true, closed=true} }
+  if not ok or type(body) ~= "table" or not valid[op][body.status]
+    or type(body.panel) ~= "string" or #body.panel ~= 32 or body.panel:find("[^0-9a-f]")
+    or (op ~= "open" and body.panel ~= request.panel)
+    or type(body.revision) ~= "number" or body.revision < 1 or body.revision % 1 ~= 0
+    or (body.values ~= nil and type(body.values) ~= "table")
+    or ((body.status == "sent" or body.status == "approved") ~= (body.values ~= nil)) then
+    fail("the OTalk client returned an unexpected panel reply", 75)
+  end
+  if not io.write(line .. "\n") or not io.stdout:flush() then fail("couldn't print the olo ui reply") end
+  os.exit(0)
+end
+
 local asked = ({
   open = function() return "olo.open", { target = args[1] or "" } end,
   op = function() return "olo.op", { args = opt_args(args) } end,
@@ -150,7 +365,7 @@ local asked = ({
   end,
 })[cmd]
 if not asked then
-  fail("usage: olo agent <start|list|status|read|watch|send|approve|stop|prune|focus> … | olo open URL | olo get rex://local/PATH [DEST] | olo ls rex://local/PATH | olo op ARGS… | olo screen ARGS… | olo forward ARGS… | olo send PATH… | olo sync ARGS… | olo run [--cwd DIR] -- COMMAND… | olo notify TITLE [BODY] | olo clipboard TEXT | olo paste", 2)
+  fail("usage: olo agent <start|list|status|read|watch|send|approve|stop|prune|focus> … | olo open URL | olo get rex://local/PATH [DEST] | olo ls rex://local/PATH | olo op ARGS… | olo screen ARGS… | olo forward ARGS… | olo send PATH… | olo sync ARGS… | olo run [--cwd DIR] -- COMMAND… | olo notify TITLE [BODY] | olo clipboard TEXT | olo paste | olo ui <open|update|next|close> …", 2)
 end
 local action, a = asked()
 
@@ -240,7 +455,6 @@ elseif cmd == "screen" or cmd == "get" or cmd == "fetch" or cmd == "agent" then
   force, mode = true, "644"
 end
 
-local session, block = os.getenv("REX_SESSION"), os.getenv("REX_BLOCK")
 local list, err = rex.call("client.list", {})
 -- (69: the desktop couldn't be asked, here or for this. The desktop
 -- commands beside this go on to the host's own then.)
@@ -274,7 +488,7 @@ if option_error then fail(option_error) end
 -- better than one not opened.)
 local asked_once = false
 local function ask(name, with, on_loss)
-  local r, why = rex.call("client.perform", { client_id = app, action = name, args = with, session_id = session, block_id = block, timeout_ms = 30000 })
+  local r, why = perform(app, name, with)
   if not r then
     if on_loss then on_loss() end
     if asked_once or cmd == "op" then fail("the Olo desktop was asked and its answer was lost (" .. fmt_err(why) .. "): whether it was done isn't known; nothing more was done here", 75) end

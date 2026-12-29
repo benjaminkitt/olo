@@ -593,8 +593,16 @@ impl Home {
     /// home as what it leads to, one out of home or to nothing said so. None where it
     /// has gone.
     pub(crate) fn item(&self, dir: &Found, name: &OsStr) -> Option<FolderItem> {
-        let c = CString::new(name.as_bytes()).ok()?;
-        let lst = stat_at(dir.fd.as_raw_fd(), &c).ok()?;
+        self.listed_item(dir, name).ok().flatten()
+    }
+
+    /// Only a vanished entry may be left out of a complete listing.
+    fn listed_item(&self, dir: &Found, name: &OsStr) -> Result<Option<FolderItem>, Unfound> {
+        let c = CString::new(name.as_bytes()).map_err(|e| Unfound::Other(e.to_string()))?;
+        let lst = match before(DiskCall::Look, &dir.fd, &c).and_then(|()| stat_at(dir.fd.as_raw_fd(), &c)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            stat => stat.map_err(Unfound::of)?,
+        };
         let shown = name.to_string_lossy().into_owned();
         let raw = (shown.as_bytes() != name.as_bytes()).then(|| name.as_bytes().to_vec());
         let mut item =
@@ -618,7 +626,7 @@ impl Home {
         } else if item.kind == ItemKind::Folder {
             item.size = 0;
         }
-        Some(item)
+        Ok(Some(item))
     }
 
     /// The items of folder `path` (its links inside home followed), in pages given to
@@ -657,7 +665,7 @@ impl Home {
             if upload::staging_name(name.as_bytes()) || (!hidden && name.as_bytes().starts_with(b".")) {
                 continue;
             }
-            let Some(mut item) = self.item(&found, name) else { continue };
+            let Some(mut item) = self.listed_item(&found, name)? else { continue };
             item.visit = trash.as_ref().and_then(|trash| trash.visit(name).ok()?);
             // (Measured as it is said: a name's quotes are longer there than on the disk.)
             let length = said_length(&item) + 1;
@@ -1384,6 +1392,7 @@ fn change_taken(asks: &Arc<Asks>, out: &Out, id: u64, work: impl FnOnce(&AtomicB
 
 /// Why an ask that no thread could be started for isn't answered.
 fn unstarted_words() -> String {
+    /* words */
     "The host couldn’t start reading it.".into()
 }
 
@@ -1445,11 +1454,13 @@ fn said_changes(home: &Home, out: &Out, dirs: &HashMap<PathBuf, Vec<String>>, ch
     // (Each folder touched, with the names in it that changed, in the order seen.)
     let mut touched: Vec<(&PathBuf, Vec<OsString>)> = Vec::new();
     for path in changed {
-        if let Some((dir, _)) = dirs.get_key_value(path) {
-            if !touched.iter().any(|(d, _)| *d == dir) {
-                touched.push((dir, Vec::new()));
-            }
-        } else if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+        if let Some((dir, _)) = dirs.get_key_value(path)
+            && !touched.iter().any(|(d, _)| *d == dir)
+        {
+            touched.push((dir, Vec::new()));
+        }
+        // A watched folder is also an entry in its parent.
+        if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
             && let Some((dir, _)) = dirs.get_key_value(parent)
             && !upload::staging_name(name.as_bytes())
         {
@@ -1465,12 +1476,16 @@ fn said_changes(home: &Home, out: &Out, dirs: &HashMap<PathBuf, Vec<String>>, ch
         let again = || FolderSaid::Changed { dir: dir.clone(), items: Vec::new(), gone: Vec::new(), relist: true };
         let said = match home.find(dir, true) {
             // (The folder itself changed, or too much to say in a line: list it again.)
-            Ok(found) if found.is_folder() && !names.is_empty() => {
+            Ok(found) if found.is_folder() && !names.is_empty() => 'changes: {
                 let (mut items, mut gone) = (Vec::new(), Vec::new());
                 for name in names {
-                    match home.item(&found, &name) {
-                        Some(item) => items.push(item),
-                        None => gone.push(name.to_string_lossy().into_owned()),
+                    match home.listed_item(&found, &name) {
+                        Ok(Some(item)) => items.push(item),
+                        Ok(None) => match name.into_string() {
+                            Ok(name) => gone.push(name),
+                            Err(_) => break 'changes again(),
+                        },
+                        Err(_) => break 'changes again(),
                     }
                 }
                 let said = FolderSaid::Changed { dir: dir.clone(), items, gone, relist: false };
@@ -1729,6 +1744,31 @@ mod tests {
         assert_eq!(items.len(), 10_001, "hidden files shown when asked");
     }
 
+    #[test]
+    fn a_listing_distinguishes_a_missing_entry_from_a_failed_lookup() {
+        let (eng, dir) = test_engine();
+        let home = dir.join("home");
+        let folder = home.join("Documents");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("notes"), b"keep").unwrap();
+        let mut stream = Stream::person(&eng);
+        for (id, error) in [(1, libc::ENOENT), (2, libc::EIO)] {
+            let _fault = super::disk_calls::watch(&folder, move |call, path| {
+                if call == super::DiskCall::Look && path.ends_with("notes") {
+                    return Err(std::io::Error::from_raw_os_error(error));
+                }
+                Ok(())
+            });
+            let (_, end, _) = stream.list(id, "Documents", false);
+            if error == libc::ENOENT {
+                assert!(matches!(end, FolderSaid::Listed { count: 0, .. }), "{end:?}");
+            } else {
+                assert!(matches!(end, FolderSaid::Refused { .. }), "{end:?}");
+            }
+        }
+        assert_eq!(stream.list(3, "Documents", false).0.len(), 1);
+    }
+
     /// A burst of changes longer than the app reads in a line (an archive opened in a folder
     /// shown) has it list the folder again: such a line ended its stream.
     #[test]
@@ -1754,6 +1794,29 @@ mod tests {
         });
         assert!(matches!(s.next(), Some(FolderSaid::Changed { items, relist: true, .. }) if items.is_empty()));
         assert!(matches!(s.next(), Some(FolderSaid::Changed { items, relist: false, .. }) if items.len() == 2));
+    }
+
+    #[test]
+    fn a_watched_folder_removed_in_a_burst_is_also_gone_from_its_parent() {
+        let (_eng, dir) = test_engine();
+        let home = Home::open(&dir.join("home")).unwrap();
+        let parent = home.path.join("P");
+        let child = parent.join("child");
+        let sibling = parent.join("sibling");
+        std::fs::create_dir_all(&child).unwrap();
+        let dirs = HashMap::from([(parent.clone(), vec!["P".to_owned()]), (child.clone(), vec!["P/child".to_owned()])]);
+        std::fs::remove_dir(&child).unwrap();
+        std::fs::write(&sibling, b"changed").unwrap();
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        ours.set_read_timeout(Some(REPLY_HANG_GUARD)).unwrap();
+        let mut stream = Stream { to: ours.try_clone().unwrap(), from: BufReader::new(ours) };
+        let out = Out(Arc::new(Mutex::new(theirs)));
+        assert!(said_changes(&home, &out, &dirs, &[parent, child, sibling]));
+        let Some(FolderSaid::Changed { dir, items, gone, relist: false }) = stream.next() else { panic!("missing parent update") };
+        assert_eq!(dir, "P");
+        assert_eq!(gone, ["child"]);
+        assert_eq!(items[0].name, "sibling");
+        assert!(matches!(stream.next(), Some(FolderSaid::Changed { dir, relist: true, .. }) if dir == "P/child"));
     }
 
     /// Nothing outside home is listed, looked at or read, by any road: `..` above home, a

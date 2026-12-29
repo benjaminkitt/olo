@@ -32,6 +32,8 @@ fn outputs() -> Vec<OutputInfo> {
         scale,
         position,
         rotation: 0,
+        effective_rotation: None,
+        logical_bounds: None,
         main,
         mirror_of: None,
         off: false,
@@ -1111,11 +1113,16 @@ fn ui_lint_scheduled_night_mode() {
     let night = &mut settings.appearance.night_light;
     night.mode = olo_protocol::NightLightMode::Scheduled;
     night.gradual = true;
-    crate::prefs().settings = Some(settings.clone());
     let (w, h) = Panel::Appearance.size();
     let options = WindowOptions::new(Panel::Appearance.window_title(), w as f32, h as f32).fits_content();
-    let found = lint.window(&options, move |cx| PanelView::new(Panel::Appearance, settings.clone(), cx));
-    assert_clean("Appearance with a gradual shift", &found);
+    crate::appearance::read_pointer_themes(Vec::new).join().unwrap();
+    for pointer in [None, Some("Missing theme".to_owned())] {
+        let mut settings = settings.clone();
+        settings.appearance.pointer = pointer;
+        crate::prefs().settings = Some(settings.clone());
+        let found = lint.window(&options, move |cx| PanelView::new(Panel::Appearance, settings.clone(), cx));
+        assert_clean("Appearance with a gradual shift", &found);
+    }
 }
 
 /// AirPlay & Chromecast with a Chromecast chosen, and with a receiver
@@ -1510,7 +1517,7 @@ fn generic_group(group: &str, name: &str) -> String {
 /// What the palette finds of Preferences: every control of every panel
 /// (each of its tabs too) and of every app's own sections of its pane,
 /// drawn headlessly as it shows, with the box it's in, written to
-/// `olo_xdg::settings` (`OLO_WRITE_SETTINGS=1 cargo ui-lint` to write it
+/// `olo_preferences_index` (`OLO_WRITE_SETTINGS=1 cargo ui-lint` to write it
 /// again). Fails when the panels have a setting it lacks or one they
 /// don't, so a new one is found without listing it. A pane's section that
 /// is one of the desktop's pages is indexed there, once, and not again
@@ -1736,12 +1743,12 @@ fn ui_lint_settings_index() {
         let _ = writeln!(out, "    Setting {{ panel: {}, tab: {}, group: {}, name: {}, role: {} }},", q(panel), q(tab), q(group), q(name), q(role));
     }
     out.push_str("];\n");
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/xdg/src/settings.rs");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/preferences-index/src/lib.rs");
     let now = std::fs::read_to_string(&path).unwrap_or_default();
     if std::env::var_os("OLO_WRITE_SETTINGS").is_some() {
         std::fs::write(&path, &out).unwrap();
     } else {
-        assert!(now == out, "crates/xdg/src/settings.rs isn't the panels' settings as drawn now: OLO_WRITE_SETTINGS=1 cargo ui-lint writes it again");
+        assert!(now == out, "crates/preferences-index/src/lib.rs isn't the panels' settings as drawn now: OLO_WRITE_SETTINGS=1 cargo ui-lint writes it again");
     }
 }
 

@@ -10,6 +10,7 @@ name = "olo-rex"
 path = "src/main.rs"
 
 [dependencies]
+olo-deskbar-item = { path = "../../crates/deskbar-item" }
 olo-system.workspace = true
 olo-agent-screen.workspace = true
 # (The children of a tab, `olo agent`: what this app and the host's agents
@@ -25,6 +26,7 @@ olo-kit.workspace = true
 olo-kit-base.workspace = true
 olo-net.workspace = true
 olo-protocol.workspace = true
+olo-preview.workspace = true
 # (A far host's Token Manager: its window is the Token Manager app's own, and
 # its program for hosts is carried with it; asked over its control socket.)
 olo-pool.workspace = true
@@ -49,6 +51,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 regex = "1"
+qrcode = { version = "0.14", default-features = false }
 smallvec = "1.6"
 uuid = { version = "1", features = ["v4"] }
 jiff = "0.2"
@@ -56,6 +59,10 @@ libc = "0.2"
 git2 = { version = "0.20", default-features = false, features = ["vendored-libgit2"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum"] }
 zeroize = "1"
+tar = "0.4"
+toml = "1.1"
+plist = "1.10"
+url = "2"
 
 [dev-dependencies]
 olo-kit = { workspace = true, features = ["lint"] }

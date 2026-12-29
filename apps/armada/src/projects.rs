@@ -245,24 +245,29 @@ pub(crate) mod test_host {
             }
             cx.invalidate();
         });
+        // The display sends the new size on another thread. Once it arrives, compare
+        // two flushed trees and check the Section menu against the same frame's tabs.
+        let what = format!("Armada to draw the requested controls at {width} × {height}");
+        olo_kit::lint::until_drawn(window, &what, |_, cx| !cx.resize_pending());
         let until = std::time::Instant::now() + WAIT;
-        let mut last = Vec::new();
+        let mut last = None;
         loop {
-            // (The size comes from the display's thread, and a tree is the last frame's: till
-            // both have come, what is read is the last size's. So a tree read twice alike once
-            // the size has come, its tabs' form (the pop-up named Section in the person's
-            // language, folded) the one the window has now, and `found` in it.)
-            if !ask(window, |_, cx| cx.resize_pending()) {
-                let nodes = olo_kit::lint::nodes(window);
+            let (nodes, tabs_folded) = olo_kit::lint::drawn(window, |cx| {
+                let tabs_folded = cx.update_main_view::<crate::ArmadaApp, _>(|app, _| app.tabs_folded).expect("Armada's main view");
+                (olo_kit::agent::tree(cx).nodes, tabs_folded)
+            });
+            assert!(std::time::Instant::now() < until, "waiting for {what}: {:?}", nodes.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>());
+            if last.as_ref() == Some(&nodes) {
                 let folded = nodes.iter().any(|n| n.role == "ComboBox" && n.name.as_deref() == Some(olo_kit::words::tr("Section")));
-                if nodes == last && folded == ask(window, |app, _| app.tabs_folded) && found(&nodes) {
+                if folded == tabs_folded && found(&nodes) {
                     return (nodes, folded);
                 }
-                assert!(std::time::Instant::now() < until, "drawn {width} × {height}, never as asked: {:?}", nodes.iter().filter_map(|n| n.name.clone()).collect::<Vec<_>>());
-                last = nodes;
+                // Some pages still await a worker. Sleep until the window changes.
+                olo_kit::lint::until_drawn(window, &what, move |app, cx| app.tabs_folded != tabs_folded || olo_kit::agent::tree(cx).nodes != nodes);
+                last = None;
+            } else {
+                last = Some(nodes);
             }
-            assert!(std::time::Instant::now() < until, "never given {width} × {height}");
-            std::thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -351,6 +356,34 @@ pub(crate) mod test_host {
         let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(out.status.success() && said.contains("1 passed"), "in {language}: {said}");
         false
+    }
+
+    /// Run the case once with compositor decorations and once where Armada
+    /// draws its own title bar. Each child has its own desktop name.
+    pub(crate) fn both_desktops(test: &str) -> Option<bool> {
+        for desktop in ["KDE", "GNOME"] {
+            if alone_with("en", test, |child| {
+                child.env_remove("OLO_SOCKET").env_remove("OLO_ARMADA_CSD").env("XDG_CURRENT_DESKTOP", desktop);
+            }) {
+                let csd = cfg!(target_os = "linux") && std::env::var("XDG_CURRENT_DESKTOP").as_deref() == Ok("GNOME");
+                assert_eq!(crate::is_standalone_csd_env(), csd);
+                return Some(csd);
+            }
+        }
+        None
+    }
+
+    /// Check the title bar's close button separately from the dialog's actions.
+    #[track_caller]
+    pub(crate) fn dialog_buttons<V: View>(window: &WindowHandle<V>, csd: bool) -> Vec<String> {
+        let nodes = olo_kit::lint::drawn(window, |cx| olo_kit::agent::tree(cx).nodes);
+        let mut buttons = nodes.into_iter().filter(|n| n.role == "Button");
+        if csd {
+            let close = buttons.next().expect("the title bar has a close button");
+            assert_eq!(close.name.as_deref(), Some("×"));
+            assert!(close.enabled && !close.offscreen && close.y >= 0.0 && close.y + close.height <= crate::CSD_BAR_HEIGHT + 0.5);
+        }
+        buttons.map(|n| n.name.expect("a named button")).collect()
     }
 
     /// Each column's title and width in what is drawn, left to right, in whole points.

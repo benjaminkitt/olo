@@ -69,7 +69,9 @@ fn follow(child: Child) -> Option<ExitStatus> {
 #[test]
 #[ignore = "live: another program asks Tracker to show several files at once"]
 fn reveal_several() {
-    if std::env::var_os(OTHER).is_some() {
+    if std::env::var(OTHER).is_ok_and(|parent| parent == std::os::unix::process::parent_id().to_string())
+        && std::env::args_os().skip(1).eq(["--ignored", "--exact", "reveal_several", "--nocapture", "--test-threads=1"])
+    {
         return olo_kit::run("olo.test.other", |_| {
             olo_kit::open_window(WindowOptions::new("Other", 480.0, 320.0), |_| Other);
         });

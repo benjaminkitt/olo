@@ -291,18 +291,15 @@ fn quit_if_empty(shared: &'static Shared) {
     });
 }
 
-/// A window said no to closing (`View::close_requested`): a program
-/// resident before `close_all_and_quit` stays so. (A window that asks
-/// first and closes itself after counts as a no: a program whose windows
-/// do that quits by a handler of its own, `olo_kit::on_quit_requested`,
-/// and a debug build says so when one doesn't.)
+/// The first refusal restores the residency that Quit suspended.
+/// Other windows may still be saving or waiting for an answer.
 pub(crate) fn close_refused() {
     if let Some(shared) = shared()
         && shared.was_resident.swap(false, Ordering::AcqRel)
     {
         shared.resident.store(true, Ordering::Release);
         if cfg!(debug_assertions) {
-            tracing::warn!("{}: a window refused to close when asked to quit, so the app runs on; an app whose windows ask first quits by its own handler (olo_kit::on_quit_requested)", shared.app_id);
+            tracing::warn!("{}: a window declined Quit. The app stays resident.", shared.app_id);
         }
     }
 }
@@ -654,12 +651,13 @@ impl WindowSpec {
 pub struct WindowHandle<V> {
     id: WindowId,
     looper: LooperHandle,
+    target: Option<crate::tree::ViewId>,
     _view: PhantomData<fn() -> V>,
 }
 
 impl<V> Clone for WindowHandle<V> {
     fn clone(&self) -> Self {
-        WindowHandle { id: self.id, looper: self.looper.clone(), _view: PhantomData }
+        WindowHandle { id: self.id, looper: self.looper.clone(), target: self.target, _view: PhantomData }
     }
 }
 
@@ -668,27 +666,27 @@ impl<V: View> WindowHandle<V> {
         self.id
     }
 
-    /// Has `f` run on the window's own view, on its looper.
+    /// Run `f` on the addressed view while it still belongs to the window.
     pub fn update(&self, f: impl FnOnce(&mut V, &mut Cx<V>) + Send + 'static) {
-        let id = self.id;
+        let (id, target) = (self.id, self.target);
         self.looper.post(move |looper| {
             with_window(looper, id, |cx| {
-                if let Some(view) = cx.core.main_view.or(cx.core.root_view) {
+                if let Some(view) = target.or(cx.core.main_view).or(cx.core.root_view) {
                     cx.update_view(view, f);
                 }
             });
         });
     }
 
-    /// A messenger to the window's own view.
+    /// A messenger to the same view as [`Self::update`].
     pub fn messenger(&self) -> Messenger<V::Message>
     where
         V::Message: Send,
     {
-        let id = self.id;
+        let (id, target) = (self.id, self.target);
         Messenger::new(self.looper.clone(), move |looper, message| {
             with_window(looper, id, |cx| {
-                if let Some(view) = cx.core.main_view.or(cx.core.root_view) {
+                if let Some(view) = target.or(cx.core.main_view).or(cx.core.root_view) {
                     cx.update_view::<V, _>(view, |v, cx| v.message(message, cx));
                 }
             });
@@ -716,7 +714,7 @@ impl<V: View> WindowHandle<V> {
     /// `WindowCx::set_main_view` named: a window whose first view is a
     /// frame round the view the program knows it by).
     pub fn retyped<T: View>(self) -> WindowHandle<T> {
-        WindowHandle { id: self.id, looper: self.looper, _view: PhantomData }
+        WindowHandle::on(self.id, self.looper)
     }
 
     /// The looper the window is on.
@@ -726,7 +724,11 @@ impl<V: View> WindowHandle<V> {
 
     /// Window `id` on `looper`.
     pub(crate) fn on(id: WindowId, looper: LooperHandle) -> WindowHandle<V> {
-        WindowHandle { id, looper, _view: PhantomData }
+        WindowHandle { id, looper, target: None, _view: PhantomData }
+    }
+
+    pub(crate) fn for_view(id: WindowId, looper: LooperHandle, view: crate::tree::ViewId) -> Self {
+        WindowHandle { id, looper, target: Some(view), _view: PhantomData }
     }
 }
 
@@ -804,7 +806,7 @@ pub fn open_window<V: View>(options: WindowSpec, build: impl FnOnce(&mut Cx<V>) 
         loopers.push(looper.clone());
     }
     drop(loopers);
-    WindowHandle { id, looper, _view: PhantomData }
+    WindowHandle::on(id, looper)
 }
 
 /// Runs the program: `build` opens its windows; this returns when the
@@ -929,7 +931,13 @@ fn run_inner(app_id: &str, build: impl FnOnce(&mut AppCx)) {
             })
         })
     });
-    if lingers.recv_timeout(quit_limit()).unwrap_or(false) {
+    // The clipboard reply can arrive while Quit would be waiting for
+    // the display to stop. Listen for it through both waits, keeping
+    // the same deadline if the display hangs.
+    let limit = quit_limit();
+    let budget = limit.saturating_mul(2);
+    let start = std::time::Instant::now();
+    if lingers.recv_timeout(budget).unwrap_or(false) {
         let hook = BEFORE_LINGERING.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(hook) = hook {
             hook();
@@ -937,7 +945,7 @@ fn run_inner(app_id: &str, build: impl FnOnce(&mut AppCx)) {
         TEST_LINGERING.store(true, Ordering::Release);
         display.wait_until_ended(None);
     } else {
-        display.wait_until_ended(Some(quit_limit()));
+        display.wait_until_ended(Some(limit.min(budget.saturating_sub(start.elapsed()))));
     }
 }
 
@@ -1004,6 +1012,51 @@ static TEST_LINGERING: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn test_linger() -> bool {
     TEST_LINGER.load(Ordering::Acquire)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
+#[cfg(all(test, target_os = "linux"))]
+mod quit_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn quit_honours_a_late_clipboard_handoff() {
+        // Each app gets one display for the lifetime of its process.
+        let thread = std::thread::current();
+        let test = thread.name().unwrap();
+        let invocation = test_invocation::Invocation { marker: "OLO_TEST_LATE_CLIPBOARD", test, args: &["--exact", test] };
+        if !invocation.is_child() {
+            let dir = tempfile::tempdir_in("/var/tmp").unwrap();
+            let mut child = invocation
+                .prepare(std::process::Command::new(std::env::current_exe().unwrap()).env_clear())
+                .env("OLO_HEADLESS", "1")
+                .env("HOME", dir.path())
+                .env("XDG_RUNTIME_DIR", dir.path())
+                .env("TMPDIR", dir.path())
+                .spawn()
+                .unwrap();
+            assert!(test_child::wait(&mut child, Instant::now() + Duration::from_secs(10)).success());
+            return;
+        }
+        quit_limit_for_tests(Duration::from_secs(1));
+        linger_for_tests();
+        before_lingering(end_linger_for_tests);
+        on_looper_exit(|| {
+            // Hold the display past the first quit timeout but let it
+            // answer before the application gives up waiting for exit.
+            display().post(|_| std::thread::sleep(Duration::from_millis(1250)));
+        });
+        run("olo.late-clipboard", |app| app.quit());
+        assert!(lingering_for_tests(), "Quit lost the display's clipboard handoff");
+    }
 }
 
 /// The size a window is given when nothing says.

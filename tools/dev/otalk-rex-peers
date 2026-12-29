@@ -1,0 +1,389 @@
+"""Two private OTalk processes share one tab and its terminal streams."""
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+from threading import Barrier
+
+
+def exercise_peers(session, owner, sample, studio, originals, *, intent, action, current, shell,
+                   blocks, owned, check, wait_for, save_report, view, rpc):
+    desk = session.desktop()
+    endpoint = "unix:///work/rex.sock"
+    peer = session.scratch / "peer"
+    program = session.program
+    config = Path("/work/config/rex/init.lua")
+    check(session.args.client_case == ["peers"] and session.args.client and os.getuid() != 0
+          and session.scratch == Path("/work/desk") and session.profile == session.scratch / "profile"
+          and desk.get("OLO_TEST_DESKTOP") == session.name and desk.get("OLO_TEST_DESKTOP_ID")
+          and Path(desk["XDG_RUNTIME_DIR"]).resolve(strict=True) == session.scratch / "run"
+          and session.env["REX_SERVER_SOCKET"] == os.environ["REX_SERVER_SOCKET"] == endpoint
+          and desk["OLO_REX_MANAGE_SOCK"] == session.env["OLO_REX_MANAGE_SOCK"]
+          and [s["session_id"] for s in rpc("session.list")["sessions"]] == [studio]
+          and program == session.client_binary == Path("/target/debug/otalk")
+          and peer.resolve() == peer and not os.path.lexists(peer)
+          and config.resolve() == config and not os.path.lexists(config),
+          "Use the isolated Studio client with a fresh desktop and private Rex server.")
+    grants = session.ipc("get_settings")["settings"]["rex"]
+    instance = rpc("server.status")["instance_id"]
+    env = dict(session.env, OLO_SOCKET=str(session.private_socket()))
+
+    def call(profile, operation, data=None):
+        return json.loads(session.run(program, "--profile", profile, "rex", operation, env=env, data=data))
+
+    def send(operation, **args):
+        return call(peer, "perform", json.dumps(dict(intent=operation, **args)))
+
+    def bindings(profile, expected=None):
+        try:
+            data = call(profile, "keymap")
+        except RuntimeError as error:
+            if "shortcuts changed" in str(error) or "Wait for Rex to load" in str(error):
+                return
+            raise
+        info = data["config"]
+        check(info["instance_id"] and info["path"] == str(config), "The client uses another keyboard configuration.")
+        if expected is None:
+            return not info["exists"]
+        if info["generation"] != expected:
+            return
+        check(not data["diagnostics"] and info["exists"], "The private keyboard configuration failed.")
+        return all(any(row["keys"] == ["ctrl+b", key] and row["action"] == name
+                       for row in data["bindings"]) for key, (name, _) in keys.items())
+
+    keys = {"h": ("pane.focus.left", 35), "l": ("pane.focus.right", 38),
+            "j": ("pane.resize", 36), "k": ("pane.balance", 37),
+            "z": ("pane.zoom", 44), "m": ("pane.minimize_floating", 50),
+            "p": ("client.pane_header.reveal", 25)}
+    check(bindings(session.profile), "The private server already has keyboard settings.")
+    config.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with config.open("x") as output:
+        for key, (name, _) in keys.items():
+            extra = ', {direction="left"}' if key == "j" else ""
+            output.write(f'rex.bind("ctrl+b>{key}", "{name}"{extra})\n')
+    generation = action("client.config.reload")["generation"]
+    wait_for("the first private keymap", lambda: bindings(session.profile, generation), 8)
+    entry = intent("NewRexSessionIntent", name="Shared terminal", host="local", folder=str(sample))["session"]
+    sid, tab = entry["id"], entry["window_id"]
+    check(sid and tab and sid != studio and entry["host"] == "local" and not entry["remote"], "Expected a new local tab.")
+    processes = {}
+    proof = dict(shells=processes, stages=[])
+
+    def remember(pane):
+        process = wait_for("a distinct Bash process", lambda: shell(sid, pane), 8)
+        check(pane and pane not in originals and pane not in processes and process not in originals.values()
+              and process not in processes.values(), "A test shell was reused.")
+        processes[pane] = process
+        return pane
+
+    [first] = view(sid)["windows"]
+    [a] = blocks(first)
+    remember(a)
+    owned(sid, tab, [a])
+    [b] = action("pane.split.right")["block_ids"]
+    remember(b)
+    owned(sid, tab, [a, b])
+
+    before = {w["id"] for w in session.screen()}
+    session.run(program, "--profile", peer, "demo", "rex", "--no-open")
+    session.kit("run", "REX_SERVER_SOCKET=" + endpoint, "OLO_REX_MANAGE_SOCK=" + desk["OLO_REX_MANAGE_SOCK"],
+                program, "--profile", peer, "open", "rex", "--new-window")
+    second = wait_for("a second OTalk process", lambda: next((w for w in session.screen() if w["id"] not in before
+                      and w["title"] == owner["title"] and w["focused"] and w.get("surface") and not w.get("settling")), None), 12)
+    check(second["pid"] != owner["pid"] and Path(f"/proc/{second['pid']}/exe").samefile(program),
+          "A different program opened the second window.")
+    windows = (owner, second)
+
+    def connected():
+        try:
+            return any(h["id"] == "local" and h["connected"] and not h["remote"] for h in call(peer, "inventory")["hosts"])
+        except RuntimeError:
+            return False
+
+    wait_for("the second client on the same server", connected, 12)
+    wait_for("the second private keymap", lambda: bindings(peer, generation), 8)
+    send("OpenRexSessionIntent", session=dict(host="local", id=sid))
+
+    def attached():
+        live = {row["principal"]["pid"]: row["client_id"] for row in rpc("client.list", session_id=sid)["clients"]
+                if row["connection_state"] == "connected" and (row.get("info") or {}).get("kind") == "app"}
+        if set(live) == {w["pid"] for w in windows} and len(set(live.values())) == 2:
+            return [live[w["pid"]] for w in windows]
+
+    clients = wait_for("two attached connections with different client IDs", attached, 10)
+    proof["clients"] = clients
+    settings = json.loads((session.profile / "rex/terminal/preferences.json").read_text())["choices"]["values"]
+    padx = settings["client.setting.interface.pane_padding.horizontal"]
+    pady = settings["client.setting.interface.pane_padding.vertical"]
+
+    def size(pane):
+        return rpc("com.superlogical.terminal.size", session_id=sid, block_id=pane, args={})
+
+    def locate(i):
+        return next((w for w in session.screen() if all(w.get(k) == windows[i][k] for k in ("id", "pid", "surface", "title"))), None)
+
+    def visible(i):
+        session.pid = windows[i]["pid"]
+        items = [n for t in session.menu(tree=True) if t.get("surface") == windows[i]["surface"]
+                 for n in t["nodes"] if n["role"] == "Terminal" and not n.get("offscreen")]
+        return sorted(items, key=lambda n: (n["x"], n["y"]))
+
+    def live():
+        state = view(sid)
+        [chosen] = state["windows"]
+        check(state["active_window_id"] == chosen["window_id"] == tab and sorted(blocks(chosen)) == sorted(processes),
+              "The selected tab or a pane changed.")
+        return chosen
+
+    def guard():
+        check(instance == rpc("server.status")["instance_id"] and attached() == clients and current(sid, tab),
+              "A window changed hosts, sessions or connections.")
+        [item] = send("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+        check(item["host"] == "local" and not item["remote"] and (item["id"], item["window_id"]) == (sid, tab)
+              and all(shell(sid, p) == original for p, original in processes.items()), "A peer changed tabs or shells.")
+
+    def activate(i):
+        check(locate(i), "The selected client window closed.")
+        session.ipc("activate", id=windows[i]["id"])
+        wait_for("the selected client window", lambda: (w := locate(i)) and w["focused"], 8)
+
+    def shortcut(i, key):
+        guard()
+        check(locate(i)["focused"] and sum(bool(n.get("focused")) for n in visible(i)) == 1,
+              "The private window lost focus before a shortcut.")
+        session.kit("key", 29, 48)
+        check(locate(i)["focused"], "The private window lost focus during a shortcut.")
+        session.kit("key", keys[key][1])
+
+    def together(left, right):
+        start = Barrier(2, timeout=6)
+
+        def work(job):
+            start.wait()
+            return job()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            calls = [pool.submit(work, job) for job in (left, right)]
+            return [call.result(timeout=15) for call in calls]
+
+    def place(pair):
+        guard()
+        check(all(locate(i) for i in (0, 1)), "A window was replaced.")
+        together(*(lambda i=i: session.ipc("place", id=windows[i]["id"], frame=pair[i]) for i in (0, 1)))
+        wait_for("both resized windows", lambda: all((w := locate(i)) and not w.get("settling")
+                 and all(w["frame"][k] == pair[i][k] for k in ("width", "height")) for i in (0, 1)), 8)
+
+    def matches(n, grid, headers):
+        cw = grid["cell_width_px"] / session.args.scale
+        ch = grid["cell_height_px"] / session.args.scale
+        return (cw > 0 and ch > 0 and -.01 <= n["width"] - 2 * padx - grid["columns"] * cw < cw + .01
+                and -.01 <= n["height"] - (1 if headers else 2) * pady - grid["rows"] * ch < ch + .01)
+
+    def grids():
+        return {p: {k: v for k, v in size(p).items() if k in ("owner", "columns", "rows", "cell_width_px", "cell_height_px")}
+                for p in processes}
+
+    def observe(stage, front, order, focus, hidden=None, *, ratios=(), headers=True):
+        seen = dict(stage=stage, front=front, expected=order, focused=focus)
+
+        def settled():
+            state = live()
+            if ratios:
+                tree = state["layers"][0]["layout"]
+                seen["ratios"] = []
+                for ratio in ratios:
+                    seen["ratios"].append(tree["split"]["ratio"])
+                    if abs(seen["ratios"][-1] - ratio) > 1e-6:
+                        return
+                    tree = tree["split"]["after"]
+            nodes = [visible(i) for i in (0, 1)]
+            active = [i for i in (0, 1) if (locate(i) or {}).get("focused")]
+            seen.update(active=active, selected=state["focused_block_id"],
+                        rects=[[[n["x"], n["y"], n["width"], n["height"], bool(n.get("focused"))] for n in items]
+                               for items in nodes])
+            if (state["focused_block_id"] != focus or active != [front]
+                    or any(len(items) != len(order) for items in nodes)
+                    or any([i for i, n in enumerate(items) if n.get("focused")] != [order.index(focus)] for items in nodes)):
+                return
+            sizes = grids()
+            seen.update(sizes=sizes)
+            if hidden:
+                check(all(sizes[p] == value for p, value in hidden.items()), "A hidden terminal changed owner or size.")
+            if all(sizes[p]["owner"] == clients[front] and matches(n, sizes[p], headers) for p, n in zip(order, nodes[front])):
+                return sizes
+
+        try:
+            result = wait_for(stage, settled, 10)
+        finally:
+            proof["stages"].append(seen)
+            save_report("peers", proof)
+        guard()
+        return result
+
+    def race(label, commands, order, source, other):
+        guard()
+        check(live()["focused_block_id"] == source and locate(0)["focused"], "The initial focus changed.")
+        before = view(sid)["revision"]
+
+        def request(invoke, command):
+            try:
+                outcome = invoke("RunRexActionIntent", action=command)
+            except RuntimeError as error:
+                refusal = json.loads(str(error).split(" failed. ", 1)[1])
+                check(refusal.get("ok") is False and refusal.get("error") == "The selected tab or pane changed.",
+                      f"Unexpected reply to {command}. {error}")
+                return None
+            check(outcome["result"] == "actions" and len(outcome["results"]) == 1, f"{command} interrupted.")
+            return outcome["results"][0]["revision"]
+
+        replies = together(lambda: request(intent, commands[0]), lambda: request(send, commands[1]))
+        accepted = [rev for rev in replies if rev is not None]
+        seen = view(sid)["revision"]
+        proof.setdefault("focus_races", []).append(dict(commands=commands, replies=replies, before=before, seen=seen))
+        save_report("peers", proof)
+        check(accepted and len(set(accepted)) == len(accepted) and before < min(accepted) <= max(accepted) <= seen,
+              "An acknowledged focus step did not produce its own revision.")
+        # In this pair both directions reach the opposite pane. A second
+        # accepted step returns to the first. A stale refusal leaves one.
+        expected = source if len(accepted) == 2 else other
+        observe(label, 0, order, expected)
+        if expected != source:
+            action(commands[1])
+            observe(label + "-return", 0, order, source)
+
+    def reveal():
+        setting = "client.setting.interface.panes.headers"
+        saved = settings[setting]
+
+        def headers(i):
+            panes = visible(i)
+            if len(panes) != 2:
+                return
+            buttons = [n for t in session.menu(tree=True) if t.get("surface") == windows[i]["surface"]
+                       for n in t["nodes"] if n.get("name") == "Close Pane" and n["role"] == "Button" and not n.get("offscreen")]
+            return [sum(p["x"] <= n["x"] + n["width"] / 2 < p["x"] + p["width"] for n in buttons) for p in panes]
+
+        def expect(where, focus, stage, timeout=2):
+            def ready():
+                return (headers(0) == where and headers(1) == [1, 1] and live()["focused_block_id"] == focus
+                        and [n.get("focused", False) for n in visible(0)] == [a == focus, b == focus])
+            wait_for(stage, ready, timeout)
+            proof.setdefault("headers", []).append(dict(stage=stage, first=where, second=[1, 1], focus=focus))
+            save_report("peers", proof)
+
+        check(saved == "always_show", "Expected the original pane headers.")
+        expect([1, 1], b, "both clients show both headers", 8)
+        try:
+            check(action(setting, value="hidden") == "hidden", "Could not hide the first client’s pane headers.")
+            expect([0, 0], b, "hidden in the first client")
+            previous = observe("headers-hidden", 0, [a, b], b, headers=False)
+            shortcut(0, "p")
+            expect([0, 1], b, "reveal on right")
+            shortcut(0, "h")
+            expect([0, 1], a, "right header stays on its own pane")
+            shortcut(0, "p")
+            expect([1, 0], a, "reveal on left replaces the right header")
+            check(grids() == previous, "Temporary headers resized a terminal.")
+            expect([0, 0], a, "the temporary header expires", 6)
+            shortcut(0, "l")
+            expect([0, 0], b, "focus returns without a stale header")
+        finally:
+            check(action(setting, value=saved) == saved, "Could not restore the first client’s pane headers.")
+        expect([1, 1], b, "both original headers restored", 8)
+
+    try:
+        activate(0)
+        pair = [a, b]
+        observe("two-attached", 0, pair, b)
+        reveal()
+        place((dict(x=12, y=54, width=1040, height=680), dict(x=360, y=141, width=878, height=590)))
+        left = observe("simultaneous-1", 0, pair, b)
+        shortcut(0, "h")
+        observe("focus-left", 0, pair, a)
+        activate(1)
+        right = observe("second-owns", 1, pair, a)
+        check(all(right[p]["columns"] < left[p]["columns"] and right[p]["rows"] < left[p]["rows"] for p in pair),
+              "The second client kept the larger terminal grid.")
+        place((dict(x=40, y=54, width=930, height=558), dict(x=178, y=82, width=1070, height=680)))
+        grown = observe("simultaneous-2", 1, pair, a)
+        check(all(grown[p]["columns"] > right[p]["columns"] and grown[p]["rows"] > right[p]["rows"] for p in pair),
+              "The smaller background window set the terminal size.")
+        shortcut(1, "l")
+        observe("focus-right", 1, pair, b)
+        shortcut(1, "j")
+        resized = observe("shortcut-left", 1, pair, b, ratios=(.45,))
+        check(abs(live()["layers"][0]["layout"]["split"]["ratio"] - .45) < 1e-6
+              and resized[a]["columns"] < grown[a]["columns"] and resized[b]["columns"] > grown[b]["columns"],
+              "The default resize shortcut did not move the divider by five percentage points.")
+        shortcut(1, "k")
+        check(observe("shortcut-balance", 1, pair, b, ratios=(.5,)) == grown, "Balance did not restore both original grids.")
+
+        # Zoom hides the left pane on both clients. Its grid stays with
+        # the second client when the first one comes forward.
+        shortcut(1, "z")
+        hidden = {a: grown[a]}
+        observe("zoom", 1, [b], b, hidden)
+        activate(0)
+        observe("claim-visible", 0, [b], b, hidden)
+        shortcut(0, "z")
+        wait_for("the original split", lambda: not live().get("zoomed_block_id") and len(visible(0)) == 2, 8)
+        activate(1)
+        observe("unzoom", 1, pair, b)
+        activate(0)
+        observe("all-visible", 0, pair, b)
+        race("horizontal-focus", ["pane.focus.left", "pane.focus.right"], pair, b, a)
+        race("cycle-focus", ["pane.focus_next", "pane.focus_previous"], pair, b, a)
+
+        # Each application resizes a different divider of the same pane.
+        [c] = action("pane.split.down")["block_ids"]
+        remember(c)
+        tiled = [a, b, c]
+        observe("two-dividers", 0, tiled, c)
+        race("vertical-focus", ["pane.focus.up", "pane.focus.down"], tiled, c, b)
+
+        def resize(send, direction):
+            result = send("RunRexActionIntent", action=dict(id="pane.resize", args=dict(direction=direction)))
+            check(result["result"] == "actions" and len(result["results"]) == 1, "The server refused a resize.")
+            return result["results"][0]["revision"]
+
+        revisions = together(lambda: resize(intent, "left"), lambda: resize(send, "up"))
+        observe("two-resizes", 0, tiled, c, ratios=(.45, .45))
+        split = live()["layers"][0]["layout"]["split"]
+        check(len(set(revisions)) == 2 and view(sid)["revision"] >= max(revisions)
+              and split["before"]["block_id"] == a and abs(split["ratio"] - .45) < 1e-6
+              and abs(split["after"]["split"]["ratio"] - .45) < 1e-6,
+              "Concurrent horizontal and vertical edits did not reach both dividers.")
+        proof["accepted_resizes"] = revisions
+        shortcut(0, "k")
+        observe("two-balanced", 0, tiled, c, ratios=(.5, .5))
+        split = live()["layers"][0]["layout"]["split"]
+        check(split["ratio"] == split["after"]["split"]["ratio"] == .5, "Balance skipped a divider.")
+
+        layer = action("pane.new_floating")
+        [head] = layer["block_ids"]
+        remember(head)
+        [foot] = action("pane.split.down")["block_ids"]
+        remember(foot)
+        full = [a, head, foot, b, c]
+        observe("split-float", 0, full, foot)
+        shortcut(0, "z")
+        observe("floating-zoom", 0, [a, foot, b, c], foot)
+        shortcut(0, "z")
+        unzoomed = observe("floating-unzoom", 0, full, foot)
+        shortcut(0, "m")
+        wait_for("the nested layer to minimize", lambda: any(l["layer_id"] == layer["layer_id"]
+                 and l.get("state") == "minimized" for l in live()["layers"]), 8)
+        focus = live()["focused_block_id"]
+        check(focus in tiled, "A hidden floating pane kept the keyboard.")
+        hidden = {p: unzoomed[p] for p in [head, foot]}
+        observe("floating-minimized", 0, tiled, focus, hidden)
+        activate(1)
+        observe("minimized-not-taken", 1, tiled, focus, hidden)
+        check(session.ipc("get_settings")["settings"]["rex"] == grants, "The test changed a host grant.")
+    finally:
+        session.pid = owner["pid"]
+    guard()
+    activate(0)
+    session.pid = owner["pid"]
+    print("Checked shared focus, simultaneous sizes and nested floats on two private OTalk clients.", flush=True)

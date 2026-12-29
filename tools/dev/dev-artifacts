@@ -8,10 +8,36 @@ from pathlib import Path
 
 
 @cache
-def supports_export():
+def jato_help():
     help_text = subprocess.run(["jato", "--help"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                text=True, errors="replace")
-    return help_text.returncode == 0 and "--export-executables" in help_text.stdout
+    return help_text.stdout if help_text.returncode == 0 else ""
+
+
+def supports_export():
+    return "--export-executables" in jato_help()
+
+
+def supports_test_export():
+    return "dev test --no-run, --export-executables" in jato_help()
+
+
+def exported_tests(report, destination):
+    """Keep each test suite, including a library and binary with the same name."""
+    root = Path(report["directory"])
+    if root.parent != Path(destination).resolve() or root.resolve() != root:
+        raise ValueError(f"Unexpected Jato test directory {root}")
+    seen = set()
+    for item in report["executables"]:
+        path = Path(item["path"])
+        name = item["name"]
+        key = (item.get("manifest_path"), item["kind"], name)
+        if key in seen:
+            raise ValueError(f"Repeated Jato test suite {key}")
+        seen.add(key)
+        if not path.is_relative_to(root) or path.resolve() != path or not path.is_file() or not os.access(path, os.X_OK):
+            raise ValueError(f"Invalid exported test for {name} at {path}")
+        yield name, path
 
 
 def export_executables(command, destination, required, *, cwd):

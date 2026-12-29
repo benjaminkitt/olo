@@ -25,7 +25,10 @@ use olo_kit::{
     Element, IntoElement as _, ParentElement as _, SharedString, Styled as _, WindowCx, canvas, div, metrics as m, px, style, theme,
     widgets::{AlertFrame, Button, Column, ColumnListView, ListModel, MenuField, StatusBar, StringView, TAB_HEIGHT, TabView, TextView, alert_title, button_row, divider_for, separator},
 };
-use olo_rex_client::manage::{Action, LogRange, Server, Service};
+use olo_rex_client::manage::{
+    Action, LogRange, Server, Service,
+    upgrade::{Activation, Channel, Installation},
+};
 
 use crate::parts::{self, Light};
 use crate::records::{Managed, Page, Stage};
@@ -362,7 +365,7 @@ pub fn render_server_panel<V: crate::Holds>(
     let tabs: Vec<SharedString> = ["Server", people, "Log"].into_iter().map(SharedString::from).collect();
     let at = Page::ALL.iter().position(|p| *p == managed.page).unwrap_or(0);
     let page: Vec<Element> = match managed.page {
-        Page::Server => server_page(managed, server, &button, &small),
+        Page::Server => server_page(managed, server, &button, &small, on_do.clone()),
         Page::People => people_page(cx, managed, server, list, rows, chosen, &button, &small, on_chosen),
         Page::Log => log_page(cx.scale_factor(), managed, log, &button, on_range),
     };
@@ -528,12 +531,26 @@ pub fn render_stage(
     };
     Some(match &managed.stage {
         Stage::Confirm { action, choose } => {
+            let what = if action.is_update() {
+                match action.update_plan(server) {
+                    Ok(plan) => plan.impact_with(olo_kit::words::of_said),
+                    Err(reason) => {
+                        return Some(wrap(
+                            "warning",
+                            vec![alert_title(olo_kit::words::tr("Rex update unavailable").to_string()).into_element(), gap(m::SPACING), body(olo_kit::words::of(reason).to_string())],
+                            button_row().child(button("Back", ServerDo::Back).default(true)),
+                        ));
+                    }
+                }
+            } else {
+                action.what_on(server, Some(&managed.name))
+            };
             let warning = action.warning(server);
-            let what = action.what_on(server, Some(&managed.name));
             let costly = warning.is_some();
             // (An update says to what, where the repository said.)
             let title: SharedString = match (action, &server.newer) {
                 (Action::Update, Some(newer)) => olo_kit::tr!("Update Rex on {} to {}?", managed.name, newer).into(),
+                (Action::ChangeChannel(channel), _) => olo_kit::tr!("Switch Rex on {} to {}?", managed.name, channel.name()).into(),
                 _ => olo_kit::tr!("{} on {}?", olo_kit::words::of(action.title()), managed.name).into(),
             };
             let mut said = vec![alert_title(title).into_element()];
@@ -626,20 +643,24 @@ pub fn render_stage(
         Stage::Working { action, said } => waiting(
             olo_kit::tr!("{} on {}…", olo_kit::words::of(action.doing()), managed.name).into(),
             match action {
-                Action::Update => olo_kit::tr!("Running Rex’s installer as {}", managed.root()),
+                Action::Update | Action::ChangeChannel(_) => olo_kit::tr!("Updating Rex as {}", confirm_actor(action, server, managed)),
                 Action::Start(_) | Action::Stop(_) | Action::Restart(_) => olo_kit::tr!("Running systemctl as {}", managed.root()),
                 Action::Allow(_) | Action::Remove(_) => olo_kit::tr!("Changing {} as {}", olo_rex_client::provision::ACCOUNTS_FILE, managed.root()),
                 Action::Join(_) | Action::Leave(_) => olo_kit::tr!("Changing the rex group as {}", managed.root()),
                 Action::Tune(_) | Action::Untune(_) => olo_kit::tr!("Changing the machine’s settings as {}", confirm_actor(action, server, managed)),
             }
             .into(),
-            Some(said.clone()),
-            olo_kit::words::tr("It can’t be stopped once it has started.").to_string(),
+            Some(if action.is_update() { olo_kit::words::of(said.clone()).to_string() } else { said.clone() }),
+            if action.is_update() && said == olo_rex_client::manage::upgrade::CHECKING {
+                olo_kit::words::tr("You can cancel before installation starts.").to_string()
+            } else {
+                olo_kit::words::tr("It can’t be stopped once it has started.").to_string()
+            },
             // (A Cancel that can't be pressed beside words that say it
             // can't be stopped said one thing twice, once with a button
             // that does nothing: Opus's look. The window keeps it, for
             // its foot's place.)
-            if in_tab { div() } else { button_row().child(button("Cancel", ServerDo::Back).enabled(false)) },
+            if in_tab { div() } else { button_row().child(button("Cancel", ServerDo::Back).enabled(action.is_update() && said == olo_rex_client::manage::upgrade::CHECKING)) },
         ),
         Stage::Failed { what, why, said, icon, log } => {
             let mut foot = button_row();
@@ -657,6 +678,9 @@ pub fn render_stage(
 /// own config directory as that account), and root otherwise.
 pub fn confirm_actor(action: &Action, server: &Server, managed: &Managed) -> String {
     use olo_rex_client::tune::{RexScope, Tune};
+    if action.is_update() && server.upgrade.method == Some(Installation::User) {
+        return format!("{}@{}", server.upgrade.account, managed.target.host);
+    }
     let personal_rex = matches!(action, Action::Untune(Tune::RexLimits)) || matches!(action, Action::Tune(kinds) if kinds.as_slice() == [Tune::RexLimits]);
     if personal_rex
         && server.tuning.as_ref().is_some_and(|t| t.rex_limits.scope == RexScope::User)
@@ -674,6 +698,7 @@ pub fn confirm_over(command: bool, action: &Action, root: &str, changes: Option<
     let changed = changes.map_or(0, |lines| lines.iter().filter(|line| matches!(line, olo_rex_client::manage::Change::Value { .. })).count());
     let shell_only = matches!(action, Action::Untune(Tune::Shell)) || matches!(action, Action::Tune(kinds) if kinds.as_slice() == [Tune::Shell]);
     match (command, action) {
+        (_, Action::Update | Action::ChangeChannel(_)) => olo_kit::tr!("Olo Rex Client will install this build as {}.", root).into(),
         (true, _) => olo_kit::tr!("Olo Rex Client runs this as {}:", root).into(),
         // (One of them is "this".)
         (false, Action::Tune(_)) if changed == 1 => olo_kit::tr!("Rex sets this as {}:", root).into(),
@@ -938,7 +963,13 @@ fn section(title: &'static str) -> Element {
 
 /// The Server page: each service in use (both, where neither is), then
 /// Rex's version.
-fn server_page(managed: &Managed, server: &Server, button: &dyn Fn(&'static str, ServerDo) -> Button, small: &dyn Fn(String) -> StringView) -> Vec<Element> {
+fn server_page(
+    managed: &Managed,
+    server: &Server,
+    button: &dyn Fn(&'static str, ServerDo) -> Button,
+    small: &dyn Fn(String) -> StringView,
+    on_do: Rc<dyn Fn(&ServerDo, &mut WindowCx)>,
+) -> Vec<Element> {
     let p = theme::palette();
     let row = |lamp: Option<Light>, words: String, actions: Vec<Button>| {
         let mut said = div().flex_1().min_w_0().flex().flex_row().items_center().gap(px(m::TIGHT));
@@ -1018,9 +1049,76 @@ fn server_page(managed: &Managed, server: &Server, button: &dyn Fn(&'static str,
         };
         page.push(block(service.name(), line, note, cost));
     }
-    // Rex itself: the version there, and whether its repository has a
-    // newer one (asked as the window opened, where the host's package
-    // manager could be).
+    let release = &server.upgrade;
+    if let Some(current) = release.channel {
+        let choices: Vec<_> = Channel::ALL.into_iter().filter(|c| *c == current || server.update_plan(Some(*c)).is_ok()).collect();
+        let at = choices.iter().position(|c| *c == current).unwrap_or_default();
+        let labels = choices
+            .iter()
+            .map(|c| match c {
+                Channel::Stable => olo_kit::words::tr("Stable").to_string().into(),
+                Channel::Preview => olo_kit::words::tr("Preview").to_string().into(),
+                Channel::Snapshot => olo_kit::words::tr("Snapshot").to_string().into(),
+            })
+            .collect();
+        let channel = MenuField::new("rex-server-channel", labels, at).label("Channel:").enabled(choices.len() > 1).on_change(move |i, cx| {
+            if let Some(selected) = choices.get(*i).filter(|c| **c != current) {
+                on_do(&ServerDo::Ask(Action::ChangeChannel(*selected)), cx);
+            }
+        });
+        let plan = server.update_plan(None);
+        let caption = if release.version.is_empty() { "Install…" } else { "Update…" };
+        let controls = div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(m::SPACING))
+            .child(channel)
+            .child(div().flex_1())
+            .child(button("Check Again", ServerDo::Again))
+            .child(button(caption, ServerDo::Ask(Action::Update)).enabled(plan.is_ok()));
+        let mut lines = Vec::<String>::new();
+        if !release.version.is_empty() {
+            let install = release.method.map(Installation::name).unwrap_or_default();
+            let build = format!("{} ({:.12})", release.version, release.commit);
+            let platform = format!("Linux {} · {install}", server.facts.architecture);
+            lines.push(olo_kit::tr!("Installed {} · {} · {}", build, platform, release.path).into());
+        }
+        if let Some(runtime) = &release.running {
+            let build = format!("{} ({:.12})", runtime.version, runtime.commit);
+            lines.push(olo_kit::tr!("Running {} · API {} of {}", build, runtime.selected, runtime.maximum).into());
+        }
+        if let Some(backup) = &release.recovery {
+            lines.push(olo_kit::tr!("Recovery copy · {}", backup).into());
+        }
+        if server.facts.login.active {
+            let affected = release.pending_accounts().filter(|account| *account != release.account || release.running.is_none()).collect::<Vec<_>>();
+            if !affected.is_empty() {
+                lines.push(olo_kit::tr!("Still running another build · {}", affected.join(", ")).into());
+            }
+        }
+        if let Ok(plan) = &plan {
+            lines.push(olo_kit::tr!("Available on this channel · {}", plan.candidate.version).into());
+        } else if let Some(reason) = &release.blocked {
+            lines.push(olo_kit::words::of(reason.clone()).to_string());
+        } else if release.candidates.iter().all(|c| c.channel != current) {
+            lines.push(olo_kit::words::tr("Couldn’t verify a release on this channel.").to_string());
+        }
+        let pending = match release.activation() {
+            Activation::Pending => Some(olo_kit::words::tr("Activation pending. The running server still uses another build.").to_string()),
+            Activation::Unverified if !release.version.is_empty() => Some(olo_kit::words::tr("The running build hasn’t been verified.").to_string()),
+            _ => None,
+        };
+        page.push(block("Version", controls, lines.join("\n"), pending));
+        return vec![div().w_full().flex().flex_col().gap(px(m::SECTION - m::TIGHT)).children(page).into_element()];
+    }
+    if let Some(reason) = &release.blocked {
+        let line = row(None, server.version().unwrap_or_default(), vec![button("Check Again", ServerDo::Again)]);
+        page.push(block("Version", line, olo_kit::words::of(reason.clone()).to_string(), None));
+        return vec![div().w_full().flex().flex_col().gap(px(m::SECTION - m::TIGHT)).children(page).into_element()];
+    }
+    // A server page from an older client has only package information.
     let version = server.version();
     let asked = |checked: bool| -> String {
         if checked {
@@ -1218,12 +1316,16 @@ mod tests {
     #[test]
     fn the_log_is_set_by_its_days_and_its_levels() {
         crate::test_language::in_language("en", || {
-            let lines: Vec<String> = ["2026-11-22", "14:03:11 INFO  login server starting", "16:12:55 WARN  sign-in refused", "2026-11-23", "00:00:14 ERROR it ended", "00:00:15 ERRORS aren't a level"]
-                .iter()
-                .map(|l| (*l).to_owned())
-                .collect();
+            let lines: Vec<String> =
+                ["2026-11-22", "14:03:11 INFO  login server starting", "16:12:55 WARN  sign-in refused", "2026-11-23", "00:00:14 ERROR it ended", "00:00:15 ERRORS aren't a level"]
+                    .iter()
+                    .map(|l| (*l).to_owned())
+                    .collect();
             let (text, runs) = log_text(&lines);
-            assert_eq!(text, "Sunday, November 22 (host time)\n14:03:11 INFO  login server starting\n16:12:55 WARN  sign-in refused\n\nMonday, November 23 (host time)\n00:00:14 ERROR it ended\n00:00:15 ERRORS aren't a level");
+            assert_eq!(
+                text,
+                "Sunday, November 22 (host time)\n14:03:11 INFO  login server starting\n16:12:55 WARN  sign-in refused\n\nMonday, November 23 (host time)\n00:00:14 ERROR it ended\n00:00:15 ERRORS aren't a level"
+            );
             // The runs cover the text, to the byte (the view takes no others).
             assert_eq!(runs.iter().map(|r| r.len).sum::<usize>(), text.len());
             // A day's heading, a plain line, a line with its level apart, the next day's heading with its room over it.

@@ -5358,7 +5358,7 @@ pub fn conn_state_to_rex(s: &HostConnState) -> (RexHostConn, Option<String>) {
 
 /// Default socket and state file paths (from `olo_screen_pane::paths`).
 pub fn default_paths() -> (PathBuf, PathBuf) {
-    (screen_paths::rex_screens_socket(), screen_paths::rex_screens_state_path())
+    (crate::alternate::endpoint(screen_paths::rex_screens_socket()), crate::alternate::endpoint(screen_paths::rex_screens_state_path()))
 }
 
 /// Isolated paths for demo mode (`OLO_REX_DEMO=1`): requires a non-empty
@@ -5921,7 +5921,9 @@ mod tests {
         release.send(()).unwrap();
         assert!(worker.join().unwrap());
         if !interleaved {
-            let _lock = acquire_lock_at(&rt_fd, "qa.lifecycle.lock", None).unwrap();
+            // A child forked by another test can keep the worker's flock
+            // until exec. Give the replacement the same wait as Start.
+            let _lock = acquire_lock_at(&rt_fd, "qa.lifecycle.lock", Some(DESKTOP_LIFECYCLE_LOCK_TIMEOUT)).unwrap();
             publish_replacement();
         }
         assert_eq!((interleaved, std::fs::read(rt_dir.join("qa.owner.json")).ok().as_deref()), (false, Some(replacement.as_slice())));

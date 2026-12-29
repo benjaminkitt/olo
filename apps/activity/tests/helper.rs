@@ -60,9 +60,9 @@ fn a_number_is_used_again() {
         }
     };
     let why = |result: &Value| result.pointer("/Err/message").map(|why| why.as_str().unwrap().to_owned());
-    let actions = |process: Value| {
+    let actions = |process: Value, nice: i32| {
         [
-            ("Nice", json!({"nice": 7})),
+            ("Nice", json!({"nice": nice})),
             ("Affinity", json!({"cores": [0]})),
             ("Limit", json!({"resource": "nofile", "soft": 64, "hard": 128})),
             ("OomAdjust", json!({"value": 700})),
@@ -94,14 +94,14 @@ fn a_number_is_used_again() {
     assert_eq!(let_go(shown).code(), Some(0));
     let (next, start) = numbers.next_with(id.pid, id.start.unwrap());
     let was = state(id.pid);
-    for action in actions(json!(id)) {
+    for action in actions(json!(id), 7) {
         assert_eq!(ask(action.clone()).as_deref(), Some("The process has quit."), "{action}");
     }
     // (The number alone, no start at all, and numbers that are no process's:
     // to `kill`, 0 and -1 are many.)
     let mut unanswered = Vec::new();
     for process in [json!({"pid": id.pid}), json!({"pid": id.pid, "start": 0}), json!({"pid": 0, "start": 5}), json!({"pid": -1, "start": 5}), json!({"pid": -id.pid, "start": start})] {
-        for action in actions(process) {
+        for action in actions(process, 7) {
             let why = ask(action.clone());
             if !why.as_deref().is_some_and(|why| why.contains("couldn’t be verified")) {
                 unanswered.push(format!("{action}: {why:?}"));
@@ -113,11 +113,14 @@ fn a_number_is_used_again() {
     assert_eq!(let_go(next).code(), Some(0), "it was signalled");
 
     let (meant, start) = numbers.next_with(id.pid, start);
-    let [nice, affinity, limit, oom, end] = actions(json!(Id::new(id.pid, start)));
+    // The child inherits the runner's nice value. Even root in this
+    // namespace may lack permission to raise the child's priority.
+    let lower = (olo_system::priority::nice_of(meant.id()).unwrap() + 5).min(19);
+    let [nice, affinity, limit, oom, end] = actions(json!(Id::new(id.pid, start)), lower);
     for action in [nice, affinity, limit, oom] {
         assert_eq!(ask(action.clone()), None, "{action}");
     }
-    assert_eq!(state(id.pid), ["7", "Cpus_allowed_list: 0", "Max open files 64 128 files", "700"]);
+    assert_eq!(state(id.pid), [lower.to_string().as_str(), "Cpus_allowed_list: 0", "Max open files 64 128 files", "700"]);
     assert_eq!(ask(end), None);
     // (An Activity Monitor from before an upgrade shows a process by its
     // number alone. It is still told of the one that has it.)

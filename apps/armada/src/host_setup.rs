@@ -8211,7 +8211,7 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
                 daemon_status_tool(&bin, quiet, "exit 0");
             }
             daemon_status_tool(&bin, "runuser", "shift 3\nexec \"$@\"");
-            daemon_status_tool(&bin, "sleep", &format!("IFS=. read -r t _ < '{0}'\necho \"$((t + 5)).00 0.00\" > '{0}'", clock.display()));
+            daemon_status_tool(&bin, "sleep", "IFS=. read -r t _ < \"$TMPDIR/uptime\"\necho \"$((t + 5)).00 0.00\" > \"$TMPDIR/uptime\"");
             let program = format!(
                 r#"#!/bin/sh
 [ "$1" = ctl ] || exit 0
@@ -8228,12 +8228,17 @@ esac
 
             let step = StepAction::UpdateTokenPool { target_user: DEFAULT_HOST_USER.into(), as_dedicated, arch: "x86_64".into() };
             let sha: String = Sha256::digest(&program).iter().map(|b| format!("{b:02x}")).collect();
-            let script = update_pool_from_upload(&upload.display().to_string(), &sha, program.len() as u64, &render_step_script(&step, false, false)).unwrap();
-            let script = script.replace("/proc/uptime", &clock.display().to_string()).replace("/var/tmp/", &format!("{}/", dir.display()));
+            // Redirect the step before adding the upload path. The test
+            // directory itself can be under /var/tmp.
+            let body = render_step_script(&step, false, false)
+                .replace("/var/tmp/olo-armada-pool.XXXXXX", r#""$TMPDIR/olo-armada-pool.XXXXXX""#)
+                .replace("/proc/uptime", r#""$TMPDIR/uptime""#);
+            let script = update_pool_from_upload(&upload.display().to_string(), &sha, program.len() as u64, &body).unwrap();
             let out = std::process::Command::new("/bin/sh")
                 .args(["-c", &script])
                 .env_clear()
                 .env("HOME", &home)
+                .env("TMPDIR", dir.as_os_str())
                 .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
                 .stdin(std::process::Stdio::null())
                 .output()

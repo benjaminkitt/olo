@@ -142,6 +142,7 @@ pub struct Painter<'a> {
     content_mask_stack: Vec<ContentMask<Pixels>>,
     text_style_stack: Vec<TextStyleRefinement>,
     element_opacity: f32,
+    display_p3: bool,
     /// What can be seen of the view being painted (in the window).
     visible: Bounds<Pixels>,
     /// What the element being painted keeps (`node_state`).
@@ -199,7 +200,7 @@ impl<'a> Painter<'a> {
         opacity: f32,
         text_style: Vec<TextStyleRefinement>,
     ) -> Self {
-        Painter { gfx, scene, notes, content_mask_stack: Vec::new(), text_style_stack: text_style, element_opacity: opacity, visible, state, shift: Point::default(), moment: std::time::Duration::ZERO, lineage: Vec::new() }
+        Painter { gfx, scene, notes, content_mask_stack: Vec::new(), text_style_stack: text_style, element_opacity: opacity, display_p3: false, visible, state, shift: Point::default(), moment: std::time::Duration::ZERO, lineage: Vec::new() }
     }
 
     /// What the element being painted keeps from one drawing to the
@@ -285,6 +286,22 @@ impl<'a> Painter<'a> {
     pub fn visible_bounds(&mut self) -> Bounds<Pixels> {
         self.notes.by_visible = true;
         self.visible.intersect(&self.content_mask().bounds)
+    }
+
+    /// Read the colors of quads, paths, glyphs, text decorations and monochrome
+    /// masks as Display P3 inside this call. Pass false to draw in sRGB again.
+    /// The renderer converts to the actual surface, including sRGB fallbacks.
+    /// Images and emoji keep their own color spaces. Shadows, sectors and
+    /// segments keep the desktop's sRGB colors.
+    pub fn with_display_p3<R>(&mut self, display_p3: bool, f: impl FnOnce(&mut Self) -> R) -> R {
+        let previous = std::mem::replace(&mut self.display_p3, display_p3);
+        let result = f(self);
+        self.display_p3 = previous;
+        result
+    }
+
+    fn mask_flags(&self) -> u32 {
+        u32::from(self.display_p3) << 1
     }
 
     /// The opacity in force (what holds the view may be faded).
@@ -531,7 +548,7 @@ impl<'a> Painter<'a> {
             order: 0,
             bounds: quad.bounds.scale(scale_factor),
             content_mask: content_mask.scale(scale_factor),
-            background: quad.background.opacity(opacity),
+            background: quad.background.opacity(opacity).paint_source(self.display_p3),
             border_color: quad.border_color.opacity(opacity),
             corner_radii: quad.corner_radii.scale(scale_factor),
             border_widths: quad.border_widths.scale(scale_factor),
@@ -555,7 +572,7 @@ impl<'a> Painter<'a> {
             if let Some(tile) = tile {
                 self.scene.insert_primitive(MonochromeSprite {
                     order: 0,
-                    coverage: 1,
+                    coverage: self.mask_flags() | 1,
                     bounds: placed.bounds,
                     content_mask: content_mask.scale(scale_factor),
                     color: color.solid.opacity(opacity),
@@ -572,7 +589,7 @@ impl<'a> Painter<'a> {
             path = made;
         }
         path.content_mask = content_mask;
-        path.color = color.opacity(opacity);
+        path.color = color.opacity(opacity).paint_source(self.display_p3);
         self.scene.insert_primitive(path.scale(scale_factor));
     }
 
@@ -717,7 +734,7 @@ impl<'a> Painter<'a> {
 
         self.scene.insert_primitive(Underline {
             order: 0,
-            pad: 0,
+            pad: u32::from(self.display_p3),
             bounds: bounds.scale(scale_factor),
             content_mask: content_mask.scale(scale_factor),
             color: style.color.unwrap_or_default().opacity(element_opacity),
@@ -736,7 +753,7 @@ impl<'a> Painter<'a> {
 
         self.scene.insert_primitive(Underline {
             order: 0,
-            pad: 0,
+            pad: u32::from(self.display_p3),
             bounds: bounds.scale(scale_factor),
             content_mask: content_mask.scale(scale_factor),
             thickness: style.thickness.scale(scale_factor),
@@ -786,7 +803,7 @@ impl<'a> Painter<'a> {
         if let Some((raster_bounds, tile)) = found {
             let bounds = Bounds { origin: glyph_origin.map(|px| px.floor()) + raster_bounds.origin.map(Into::into), size: tile.bounds.size.map(Into::into) };
             let content_mask = self.content_mask().scale(scale_factor);
-            self.scene.insert_primitive(MonochromeSprite { order: 0, coverage: 0, bounds, content_mask, color: color.opacity(element_opacity), tile, transformation: TransformationMatrix::unit() });
+            self.scene.insert_primitive(MonochromeSprite { order: 0, coverage: self.mask_flags(), bounds, content_mask, color: color.opacity(element_opacity), tile, transformation: TransformationMatrix::unit() });
         }
         Ok(())
     }
@@ -802,7 +819,7 @@ impl<'a> Painter<'a> {
             if let Some((bounds, tile)) = self.glyph_sprite(origin, font_id, glyph_id, font_size) {
                 sprites.push(MonochromeSprite {
                     order: 0,
-                    coverage: 0,
+                    coverage: self.mask_flags(),
                     bounds,
                     content_mask: content_mask.clone(),
                     color: color.opacity(element_opacity),
@@ -826,7 +843,7 @@ impl<'a> Painter<'a> {
         // Its whole device pixel and where within it (in 64ths).
         let base = Point { x: device.x.0.floor(), y: device.y.0.floor() };
         let phase = (((device.x.0 - base.x) * 64.0).round() as i32, ((device.y.0 - base.y) * 64.0).round() as i32);
-        let key = GlyphRunKey { scale: scale_factor.to_bits(), rendering: self.gfx.text_rendering, stamp, phase };
+        let key = GlyphRunKey { scale: scale_factor.to_bits(), rendering: self.gfx.text_rendering, display_p3: self.display_p3, stamp, phase };
         if run.key != Some(key) {
             let cold = crate::stats::frame_phases().then(std::time::Instant::now);
             run.key = Some(key);
@@ -836,7 +853,7 @@ impl<'a> Painter<'a> {
             for (at, font_id, glyph_id, font_size, color) in found {
                 if let Some((bounds, tile)) = self.glyph_sprite(at, font_id, glyph_id, font_size) {
                     let rel = Bounds { origin: Point { x: ScaledPixels(bounds.origin.x.0 - base.x), y: ScaledPixels(bounds.origin.y.0 - base.y) }, size: bounds.size };
-                    sprites.push(MonochromeSprite { order: 0, coverage: 0, bounds: rel, content_mask: ContentMask::default(), color, tile, transformation: TransformationMatrix::unit() });
+                    sprites.push(MonochromeSprite { order: 0, coverage: self.mask_flags(), bounds: rel, content_mask: ContentMask::default(), color, tile, transformation: TransformationMatrix::unit() });
                 }
             }
             // (Not known when a glyph shows nothing: each is looked at.
@@ -999,7 +1016,7 @@ impl<'a> Painter<'a> {
 
         self.scene.insert_primitive(MonochromeSprite {
             order: 0,
-            coverage: 0,
+            coverage: self.mask_flags(),
             bounds: svg_bounds.map_origin(|origin| origin.round()).map_size(|size| size.ceil()),
             content_mask,
             color: color.opacity(element_opacity),
@@ -1220,6 +1237,7 @@ static FOUND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1
 struct GlyphRunKey {
     scale: u32,
     rendering: TextRendering,
+    display_p3: bool,
     stamp: u64,
     phase: (i32, i32),
 }

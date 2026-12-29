@@ -1,0 +1,399 @@
+"""A disposable peer for the SSH case of tools/dev/otalk-rex."""
+
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import fcntl
+import json
+import os
+from pathlib import Path
+import runpy
+import socket
+import subprocess
+import threading
+
+FIXTURE = Path("/fixture")
+AGENT = FIXTURE / "agent.sock"
+HOST = "host:ssh"
+DEST = "tester@127.0.0.1:2222"
+PATH = "client.setting.remote_hosts.ssh.custom_path"
+CHOICE = "client.setting.remote_hosts.ssh.agent"
+
+
+def mount(cmd, scratch):
+    """The account files belong to this namespace. Bind only the required tools."""
+    private = scratch / "ssh"
+    private.mkdir(mode=0o700)
+    cmd += ["--bind", private, FIXTURE, "--dir", "/run/sshd", "--dir", "/var/empty/sshd"]
+    for name in ("sshd", "ssh-keygen", "ssh-agent", "ssh-add"):
+        tool = next((p for p in (Path("/usr/bin", name), Path("/usr/sbin", name)) if p.is_file()), None)
+        if not tool:
+            raise RuntimeError(f"Missing {name} for the private SSH fixture.")
+        cmd += ["--ro-bind", tool.resolve(), "/usr/bin/" + name]
+    for name in ("sshd-session", "sshd-auth"):
+        path = Path("/usr/libexec/openssh", name)
+        cmd += ["--ro-bind-try", path, path]
+    with (scratch / "passwd").open("a") as users:
+        users.write("sshd:x:74:74:Privilege separation:/var/empty:/bin/false\n")
+    for name, text in (
+        ("group", f"tester:x:{os.getgid()}:\nsshd:x:74:\n"),
+        ("shadow", "tester:*:19000:0:99999:7:::\n"),
+        ("hosts", "127.0.0.1 localhost\n"),
+        ("nsswitch.conf", "passwd: files\ngroup: files\nshadow: files\nhosts: files\n"),
+    ):
+        source = scratch / name
+        source.write_text(text)
+        cmd += ["--ro-bind", source, "/etc/" + name]
+
+
+@contextmanager
+def peer(check):
+    fixture = runpy.run_path("/fixture.py")
+    check(fixture["ROOT"] == FIXTURE and not any(FIXTURE.iterdir()) and not os.getenv("SSH_AUTH_SOCK")
+          and {name for _, name in socket.if_nameindex()} == {"lo"} and Path("/work/remote/server.sock").is_socket(),
+          "SSH needs the isolated loopback, a fresh fixture and the second Rex socket.")
+    # The SSH server can only attach to the disposable second server. It
+    # never runs the command sent by the client.
+    dial = FIXTURE / "dial"
+    dial.write_text("""#!/bin/sh
+case "$SSH_ORIGINAL_COMMAND" in
+    *'__internal dial-stdio'*) ;;
+    *) exit 1 ;;
+esac
+exec /usr/bin/rex -S unix:///work/remote/server.sock --autostart=false __internal dial-stdio
+""")
+    dial.chmod(0o700)
+    fixture["key"](FIXTURE / "host")
+    fixture["key"](FIXTURE / "identity")
+    config = FIXTURE / "sshd.conf"
+    config.write_text("""Port 2222
+ListenAddress 127.0.0.1
+HostKey /fixture/host
+AuthorizedKeysFile /fixture/identity.pub
+AllowUsers tester
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+DisableForwarding yes
+PermitTTY no
+PidFile none
+ForceCommand /fixture/dial
+""")
+    service = fixture["service"]
+    with service(["/usr/bin/ssh-agent", "-D", "-a", str(AGENT)], "agent.log") as agent:
+        fixture["wait_ready"](agent, str(AGENT), "agent.log")
+        identity = FIXTURE / "identity"
+        subprocess.run(["/usr/bin/ssh-add", str(identity)], env=dict(os.environ, SSH_AUTH_SOCK=str(AGENT)),
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=True)
+        identity.unlink()
+        with service(["/usr/bin/sshd", "-D", "-e", "-f", str(config)], "sshd.log") as server:
+            fixture["wait_ready"](server, ("127.0.0.1", 2222), "sshd.log")
+            yield fixture
+
+
+def exercise_ssh(session, owner, studio, studio_tab, intent, invoke, remote, *, bridge, thread, switch, reopened, check, wait_for, action, refused,
+                 settings, install, selected, guard_local, apps, record):
+    home = Path(session.desktop()["HOME"])
+    profile = session.profile / "rex/terminal/preferences.json"
+    check(session.args.client_case == ["ssh"] and profile.resolve(strict=True) == profile
+          and not profile.stat().st_mode & 0o077 and home.resolve(strict=True) == home
+          and home == Path("/work/desk/desks", session.name, "home"),
+          "Use only the fresh desktop and profile in the isolated SSH case.")
+    ssh = home / ".ssh"
+    ssh.mkdir(mode=0o700, exist_ok=True)
+    check(ssh.resolve(strict=True) == ssh and not any(ssh.iterdir()), "Expected an empty private SSH folder.")
+    known = ssh / "known_hosts"
+    original = settings()["rex"]
+    initial = json.loads(profile.read_bytes())["choices"]
+    check(initial["values"][CHOICE] == "system" and not initial["values"][PATH], "Expected fresh SSH settings.")
+
+    def setting(key, value):
+        result = intent("RunRexActionIntent", action={"id": key, "args": {"value": value}})
+        check(result.get("results") == [value] and json.loads(profile.read_bytes())["choices"]["values"][key] == value,
+              f"OTalk didn’t save {key}.")
+
+    def prompt():
+        return next((w for w in session.screen() if w["title"] == "Sign In" and w["pid"] == owner["pid"]
+                     and w.get("surface") and not w.get("settling")), None)
+
+    def failed_connect(expected, *, sidebar=False):
+        # Connect has already started its worker. Such failures return
+        # the interrupted operation rather than an admission error.
+        reply = intent("RunRexActionIntent", action=dict(id="client.host.connect", args=dict(host=HOST)))
+        check(reply == dict(result="interrupted", completed=0, operation=1, status="unknown", reason=expected, results=[]),
+              f"Wrong result after the test server declined Connect. {reply}")
+        if sidebar:
+            session.find("Cove", owner["title"], role="Button", value="Disconnected: " + expected)
+
+    def reject():
+        check(not prompt(), "An earlier sign-in question is still open.")
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            request = worker.submit(failed_connect, "ssh error: SSH authentication cancelled")
+            try:
+                question = wait_for("the first host-key question", lambda: prompt() or request.done(), 12)
+                check(isinstance(question, dict) and question["focused"] and not request.done(),
+                      "Expected a pending protected sign-in question.")
+                session.pid = owner["pid"]
+                check(not any(t.get("surface") == question["surface"] for t in session.menu(tree=True))
+                      and (prompt() or {}).get("id") == question["id"], "The sign-in question lost its protection or identity.")
+                # Closing Sign In discards the answer. Never accept a key from a dialog.
+                session.ipc("close", id=question["id"])
+
+                def finished():
+                    other = prompt()
+                    check(not other or other["id"] == question["id"], "Reject asked for the same host key twice.")
+                    return request.done() and not other
+
+                wait_for("one cancelled SSH request", finished, 12)
+                request.result()
+            finally:
+                if left := prompt():
+                    session.ipc("close", id=left["id"])
+        guard_local()
+        check((not known.exists() or not known.read_bytes()) and not apps(remote), "Rejection trusted a key or connected.")
+        record("reject", prompts=1, connected=False, remembered=False)
+
+    def restore(path):
+        nonlocal owner
+        guard_local()
+        previous = owner
+        snapshot = json.loads(profile.read_bytes())["choices"]
+        lock = session.profile / ".run/terminal-automation"
+        check(lock.resolve(strict=True) == lock, "Expected the private Studio lock.")
+
+        def released():
+            with lock.open("rb") as handle:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return False
+            return all(w["pid"] != previous["pid"] for w in session.screen())
+
+        def connected():
+            try:
+                result = intent("GetRexSessionsIntent")
+            except (OSError, RuntimeError, ValueError):
+                return False
+            return any(s["host"] == "local" and s["id"] == studio for s in result["sessions"])
+
+        session.ipc("close", id=previous["id"])
+        wait_for("the first client to release the SSH choices", released, 15)
+        session.launch("open", "rex", "--new-window")
+        owner = session.front(previous["title"])
+        check(owner["pid"] != previous["pid"] and Path(f"/proc/{owner['pid']}/exe").samefile(session.program),
+              "Expected a new private client.")
+        wait_for("Studio in the new client", connected)
+        intent("OpenRexSessionIntent", session=dict(host="local", id=studio))
+        reopened(owner)
+        selected("local", studio, studio_tab)
+        check(snapshot == json.loads(profile.read_bytes())["choices"] and settings()["rex"] == dict(original, hosts=saved)
+              and not apps(remote) and not prompt(), "Restoring the socket changed the connection or sign-in settings.")
+        caption = "Olo Rex Client Preferences"
+        intent("RunRexActionIntent", action="client.settings")
+        panel = session.front(caption)
+        check(panel["pid"] == owner["pid"], "Expected the new client's Preferences.")
+        session.fill("Find a setting", caption, CHOICE)
+        session.find("SSH agent", caption, role="ComboBox", value="custom")
+        session.fill("Find a setting", caption, PATH)
+        session.find("Custom socket", caption, role="TextInput", value=str(path))
+        session.ipc("close", id=panel["id"])
+        session.gone(caption)
+        selected("local", studio, studio_tab)
+        record("restore agent", custom=True, stopped_path=True, grants_changed=False, automatic=False)
+
+    def independent():
+        # Start Connect from the palette so other commands can still use the local queue.
+        other = "host:harbor"
+        title = owner["title"]
+        ip, port = bridge.server_address
+        check(ip == "127.0.0.1" and not thread.is_alive(), "Expected the unused private bridge.")
+        url = f"http://127.0.0.1:{port}"
+        ssh_row = dict(id=HOST, label="Cove", endpoint=address, connect_at_start=False)
+        web_row = dict(id=other, label="Harbor", endpoint=url, connect_at_start=True)
+        install([ssh_row])
+        palette = "Olo Rex Client Command Palette"
+        picker = "Choose a Host"
+        check(not prompt() and not apps(remote), "Saving a disconnected address started a session.")
+        intent("RunRexActionIntent", action="client.palette.toggle")
+        window, _ = session.find("Filter commands", palette, role="TextInput", focused=True)
+        check(window["pid"] == owner["pid"], "The palette belongs to another client.")
+        session.fill("Filter commands", palette, "client.host.connect")
+        session.find("client.host.connect", palette, role="Label")
+        session.click("Run", palette)
+        session.gone(palette)
+        window, _ = session.find("Host", picker, role="ComboBox", value="Cove")
+        check(window["pid"] == owner["pid"], "The host picker belongs to another client.")
+        session.find(HOST, picker, role="Label")
+        session.find(address, picker, role="Label")
+        session.click("Connect", picker)
+        session.gone(picker)
+        question = wait_for("Cove to ask about signing in", prompt, 12)
+
+        def pending():
+            questions = [w for w in session.screen() if w["title"] == "Sign In"]
+            check(len(questions) == 1 and all(questions[0][k] == question[k] for k in ("id", "pid", "surface"))
+                  and not any(t.get("surface") == question["surface"] for t in session.menu(tree=True)),
+                  "The pending question changed or lost its protection.")
+            session.find("Cove", title, role="Button", value="Connecting…")
+            guard_local()
+
+        # Close the first connections until Disconnect ends the automatic retry.
+        allow = threading.Event()
+        attempts = 0
+
+        def available(_, peer):
+            nonlocal attempts
+            if not allow.is_set():
+                attempts += 1
+                return False
+            return peer[0] == ip
+
+        bridge.verify_request = available
+        thread.start()
+        try:
+            check(question["focused"] and session.front(title)["id"] == owner["id"],
+                  "The sign-in question or workspace was replaced.")
+            pending()
+            records = install([ssh_row, web_row])
+            wait_for("Harbor to retry the private bridge", lambda: attempts >= 2, 12)
+            session.find(lambda n: n.get("name") == "Harbor" and n.get("value", "").startswith("Disconnected: "),
+                         title, role="Button")
+            pending()
+            check(action("disconnect", host=other) == {"disconnected":other}, "Disconnect chose the waiting SSH host.")
+            session.find("Harbor", title, role="Button", value="Disconnected")
+            check(not apps(remote), "A disconnected bridge retained a client.")
+            pending()
+            record("stop retry", automatic=True, disconnected=True, question_unchanged=True, palette=True)
+
+            allow.set()
+            connected = action("connect", host=other)
+            check(connected["host"] == other and connected["endpoint"] == url and connected["api_revision"] > 0,
+                  "Retry chose the wrong destination.")
+            wait_for("the bridge's terminal", lambda: any(
+                s["host"] == other and s["id"] == sid and s["window_id"] == tab["window_id"]
+                for s in invoke("inventory")["sessions"]), 10)
+            [linked] = apps(remote)
+            check(linked["principal"]["pid"] == os.getpid(), "Expected one client from the private bridge.")
+            pending()
+            [local] = [h for h in invoke("inventory")["hosts"] if h["id"] == "local"]
+            switch(other, "Harbor")
+            selected(other, sid, tab["window_id"])
+            pending()
+            switch("local", local["name"])
+            selected("local", studio, studio_tab)
+            pending()
+            check([c["client_id"] for c in apps(remote)] == [linked["client_id"]]
+                  and child() == pid and settings()["rex"] == dict(original, hosts=records),
+                  "Switch changed the guest, the saved hosts or their grants.")
+            check(action("disconnect", host=other) == {"disconnected":other}, "Disconnect chose the wrong host.")
+            wait_for("Harbor to disconnect", lambda: not apps(remote), 10)
+            pending()
+            record("switch while signing in", retried=True, selected_guest=True, returned=True,
+                   same_prompt=True, same_job=True, grants_changed=False)
+        finally:
+            # Refuse only the original private question. Never answer it with a key.
+            if (prompt() or {}).get("id") == question["id"]:
+                session.ipc("close", id=question["id"])
+        wait_for("Cove to finish cancelling", lambda: not prompt() and session.locate(
+            "Cove", title, role="Button", value="Disconnected: ssh error: SSH authentication cancelled"), 10)
+        check((not known.exists() or known.stat().st_size == 0) and not apps(remote), "Cancelling changed the guest.")
+        install([])
+        guard_local()
+
+    address = "ssh://" + DEST
+    with peer(check) as fixture:
+        before = remote("server.status")["instance_id"]
+        options = dict(command=["/usr/bin/sleep", "600"], shell="none", cwd="/work/remote")
+        layout = dict(block=dict(flavor="com.superlogical.terminal.shell", options=options))
+        job = remote("session.create", label="Cove", initial_windows=[dict(layout=layout)])
+        sid, tab = job["session_id"], job["initial_windows"][0]
+        block = tab["block_ids"][0]
+
+        def child():
+            process = remote("com.superlogical.terminal.process", session_id=sid, block_id=block)
+            return (process.get("child") or {}).get("pid")
+
+        pid = wait_for("the private job", child, 8)
+        check(Path(f"/proc/{pid}/exe").samefile("/usr/bin/sleep"), "Unexpected private job.")
+        try:
+            independent()
+            saved = install([dict(id=HOST, label="Cove", endpoint=address, connect_at_start=False)])
+            check(not apps(remote) and not any(saved[0]["grants"].values()), "Saving the address connected or granted access.")
+            refused(lambda: setting(CHOICE, "custom"), "Set the custom socket path before choosing the custom SSH agent.")
+            refused(lambda: setting(PATH, "agent.sock"), "Choose an absolute path for the SSH agent socket.")
+            check(json.loads(profile.read_bytes())["choices"] == initial, "An invalid agent setting changed the profile.")
+            setting(PATH, "/fixture/missing.sock")
+            setting(CHOICE, "custom")
+            reject()
+
+            # The discarded pin and the peer key both came from this fixture.
+            old = (FIXTURE / "identity.pub").read_text().split()
+            previous = f"[127.0.0.1]:2222 {old[0]} {old[1]}\n"
+            known.write_text(previous)
+            failed_connect(f"ssh error: the key of 127.0.0.1:2222 isn’t the one this computer knows for it (line 1 of {known})")
+            check(known.read_text() == previous and not prompt() and not apps(remote),
+                  "A changed host key was accepted, replaced or prompted for approval.")
+            record("changed host key", refused=True, unchanged=True)
+
+            # Trust only the public key generated inside this namespace.
+            key = (FIXTURE / "host.pub").read_text().split()
+            known.write_text(f"[127.0.0.1]:2222 {key[0]} {key[1]}\n")
+            denied = "ssh error: SSH authentication failed for " + DEST
+            failed_connect(denied + ". The custom SSH agent socket is unavailable. Check the path in Preferences.")
+            check(not apps(remote) and not prompt(), "A missing socket opened a connection or another prompt.")
+            record("missing socket", refused=True, explained=True)
+            ordinary = FIXTURE / "ordinary-file"
+            ordinary.touch(mode=0o600, exist_ok=False)
+            setting(PATH, str(ordinary))
+            failed_connect(denied + ". The custom SSH agent path doesn’t point to a socket.")
+            check(not apps(remote) and not prompt(), "A regular file opened a connection or another prompt.")
+            record("regular file", refused=True, explained=True)
+            # This second private agent starts empty. The fixture stops it
+            # without removing its socket, so retry the same saved choice.
+            empty = FIXTURE / "empty.sock"
+            check(not os.path.lexists(empty), "Expected a new test agent.")
+            with fixture["service"](["/usr/bin/ssh-agent", "-D", "-a", str(empty)], "empty.log") as agent:
+                wait_for("the empty agent to start", lambda: agent.poll() is None and empty.is_socket(), 6)
+                setting(PATH, str(empty))
+                failed_connect(denied + ". The custom SSH agent has no keys. Add a key or unlock the agent.", sidebar=True)
+                check(agent.poll() is None and not apps(remote) and not prompt(), "An empty agent opened a session.")
+                record("empty agent", refused=True, question=False, connected=False, explained=True, sidebar=True)
+            check(agent.poll() is not None and empty.is_socket(), "The stopped agent must leave a socket.")
+            restore(empty)
+            failed_connect(denied + ". The custom SSH agent didn’t respond. Start it or choose another socket in Preferences.", sidebar=True)
+            check(not apps(remote) and not prompt() and settings()["rex"] == dict(original, hosts=saved)
+                  and child() == pid, "An unavailable agent changed the guest or its settings.")
+            record("stopped agent", refused=True, socket_present=True, same_job=True, explained=True, sidebar=True)
+            setting(PATH, str(AGENT))
+            connected = action("connect", host=HOST)
+            check(connected["host"] == HOST and connected["endpoint"] == address and connected["api_revision"] > 0,
+                  "The selected socket did not connect to the requested host.")
+            wait_for("the private SSH session", lambda: any(
+                s["host"] == HOST and s["id"] == sid and s["window_id"] == tab["window_id"]
+                for s in invoke("inventory")["sessions"]), 10)
+            intent("OpenRexSessionIntent", session=dict(host=HOST, id=sid))
+            selected(HOST, sid, tab["window_id"])
+            check(len(apps(remote)) == 1 and settings()["rex"] == dict(original, hosts=saved),
+                  "SSH opened a second client or changed the saved record.")
+            record("custom agent", selected=True, grants_changed=False)
+            intent("OpenRexSessionIntent", session=dict(host="local", id=studio))
+            selected("local", studio, studio_tab)
+            check(action("disconnect", host=HOST) == {"disconnected": HOST}, "Disconnect chose another host.")
+            wait_for("the private SSH client to detach", lambda: not apps(remote), 10)
+            setting(CHOICE, "system")
+            check(json.loads(profile.read_bytes())["choices"]["values"][PATH] == str(AGENT), "System lost the custom path.")
+            failed_connect(denied)
+            guard_local()
+            check(not apps(remote) and not prompt() and remote("server.status")["instance_id"] == before
+                  and child() == pid and settings()["rex"] == dict(original, hosts=saved),
+                  "The system agent reused the custom connection or changed the job or grants.")
+            record("system agent", refused=True, retained_path=True, kept_program=True)
+        finally:
+            install([])
+            setting(CHOICE, "system")
+            setting(PATH, "")
+    check(settings()["rex"] == original and json.loads(profile.read_bytes())["choices"] == initial,
+          "The SSH case did not restore its original settings.")
+    guard_local()
+    record("restored", saved_hosts=0)
+    print("Checked SSH rejection, custom agent selection, retry and disconnect.", flush=True)

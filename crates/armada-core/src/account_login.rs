@@ -286,10 +286,9 @@ impl ArmadaEngine {
 struct Child(SpawnedPty, SyncSender<Bytes>);
 impl Drop for Child {
     fn drop(&mut self) {
-        // The exit watcher uses WNOWAIT. Only this worker reaps the child.
-        if self.0.ended().is_none() {
-            self.0.signal(libc::SIGKILL);
-        }
+        // A helper can keep the terminal open after its leader exits.
+        // The watcher uses WNOWAIT, so we still own the group ID until we reap.
+        self.0.signal(libc::SIGKILL);
         olo_armada_pty::ended_unwaited(self.0.pid, true);
         self.0.try_wait();
     }
@@ -576,7 +575,7 @@ impl Stage {
         let id = format!("{:016x}", u64::from_le_bytes(id));
         let program = lease.program.as_str();
         let root = pool.folder(&lease.engine.home_dir).ok_or(io::ErrorKind::NotFound)?.join("managed").join(program).join(format!(".login-{id}"));
-        let mut stream = UnixStream::connect(pool.host().ok_or(io::ErrorKind::NotFound)?)?;
+        let mut stream = crate::pool::connect_to(pool.host().ok_or(io::ErrorKind::NotFound)?)?;
         *session.pool.lock().unwrap() = Some(stream.try_clone()?);
         if session.stop.load(Ordering::Acquire) || Instant::now() >= deadline {
             return Err(io::ErrorKind::Interrupted.into());
@@ -664,5 +663,34 @@ impl ArmadaEngine {
         assert!(self.sign_ins.0.lock().unwrap().live.insert(program, session).is_none());
         let _lease = Lease { engine: self.clone(), program, released: None };
         run(peer, daemon);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::fd::AsRawFd as _;
+
+    #[test]
+    fn ending_a_private_login_stops_helpers_after_the_leader_exits() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = crate::agy_auth::private_login_config(CliKind::Codex, "/bin/sh".into(), dir.path().to_owned(), "/usr/bin:/bin".into(), false);
+        cfg.argv = vec!["/bin/sh".into(), "-c".into(), "trap '' HUP; sleep 6 & exit 0".into()];
+        let child = Child(SpawnedPty::spawn(&cfg).unwrap(), mpsc::sync_channel(1).0);
+        let master = child.0.master.try_clone().unwrap();
+        let hung_up = |within| {
+            let mut fd = libc::pollfd { fd: master.as_raw_fd(), events: 0, revents: 0 };
+            // SAFETY: one poll entry for the private terminal held by this test.
+            assert!(unsafe { libc::poll(&mut fd, 1, within) } >= 0);
+            fd.revents & libc::POLLHUP != 0
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while child.0.ended().is_none() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(child.0.ended(), Some(0), "the login program did not exit");
+        assert!(!hung_up(0), "the helper must still hold the terminal");
+        drop(child);
+        assert!(hung_up(2000), "a helper survived the end of the private login");
     }
 }

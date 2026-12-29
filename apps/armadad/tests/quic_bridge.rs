@@ -8,6 +8,10 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[path = "../../../tools/dev/test_socket.rs"]
+mod socket;
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
 #[path = "../src/test_dir.rs"]
 mod test_dir;
 
@@ -1292,30 +1296,26 @@ fn bridge_rpc_stale_reconnect_no_double_execute_and_handshake_eof() {
     let bind_sock = std::path::PathBuf::from(format!("/proc/self/fd/{}/d.sock", dir_fd.as_raw_fd()));
     let listener = std::os::unix::net::UnixListener::bind(&bind_sock).unwrap();
     let bridge_handshakes = Arc::new(AtomicUsize::new(0));
-    let id3_execs = Arc::new(AtomicUsize::new(0));
+    let id4_execs = Arc::new(AtomicUsize::new(0));
     let hs_srv = bridge_handshakes.clone();
-    let exec_srv = id3_execs.clone();
+    let exec_srv = id4_execs.clone();
     let (closed_tx, closed_rx) = std::sync::mpsc::channel::<()>();
 
-    // Scripted daemon runs the exact 3-connection sequence twice: once for stdio bridge,
-    // once for QUIC bridge.
-    let server = std::thread::spawn(move || {
+    let serve = move || {
         for _round in 0..2 {
             // Conn 1: receive BRIDGE_RPC handshake, close immediately (Ok(0) EOF).
             {
-                let (conn, _) = listener.accept().unwrap();
-                conn.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                let conn = socket::accept(&listener, "the bridge to connect");
                 let mut r = BufReader::new(&conn);
                 let mut line = String::new();
                 r.read_line(&mut line).unwrap();
                 assert!(line.starts_with("BRIDGE_RPC "), "expected BRIDGE_RPC on conn 1, got {line:?}");
                 hs_srv.fetch_add(1, Ordering::SeqCst);
-                drop(conn);
+                conn.shutdown(std::net::Shutdown::Both).unwrap();
             }
             // Conn 2: accept BRIDGE_RPC, serve RPC id=2, then close while idle (hot-upgrade).
             {
-                let (mut conn, _) = listener.accept().unwrap();
-                conn.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                let mut conn = socket::accept(&listener, "the bridge to connect");
                 let mut r = BufReader::new(conn.try_clone().unwrap());
                 let mut line = String::new();
                 r.read_line(&mut line).unwrap();
@@ -1328,59 +1328,94 @@ fn bridge_rpc_stale_reconnect_no_double_execute_and_handshake_eof() {
                 assert_eq!(env.id, 2);
                 let reply = serde_json::to_string(&RpcReply::ok(2, olo_armada_proto::ResponseData::Ok)).unwrap();
                 writeln!(conn, "{reply}").unwrap();
-                // Drop BOTH socket clones before signaling so the peer is guaranteed to observe EOF.
-                drop(r);
-                drop(conn);
+                // A concurrent fork can keep a copy open until exec. Shut down the
+                // socket itself so the bridge sees EOF before it writes request 3.
+                conn.shutdown(std::net::Shutdown::Both).unwrap();
                 closed_tx.send(()).unwrap();
             }
-            // Conn 3: accept BRIDGE_RPC after pre-write stale-socket reconnect, serve RPC id=3,
-            // then read RPC id=4 (mutating), count execution, and close WITHOUT replying.
-            {
-                let (mut conn, _) = listener.accept().unwrap();
-                conn.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            // Drop the reply to RPC 4. The next connection must carry RPC 5.
+            // Closing the listener here would hide a retry behind a connection error.
+            for expected in [3, 5] {
+                let mut conn = socket::accept(&listener, "the bridge to reconnect");
                 let mut r = BufReader::new(conn.try_clone().unwrap());
                 let mut line = String::new();
                 r.read_line(&mut line).unwrap();
-                assert!(line.starts_with("BRIDGE_RPC "), "expected BRIDGE_RPC on conn 3, got {line:?}");
+                assert!(line.starts_with("BRIDGE_RPC "), "expected BRIDGE_RPC before RPC {expected}, got {line:?}");
                 hs_srv.fetch_add(1, Ordering::SeqCst);
                 writeln!(conn, "OK").unwrap();
-                let mut rpc3 = String::new();
-                r.read_line(&mut rpc3).unwrap();
-                let env3: RpcEnvelope = serde_json::from_str(rpc3.trim()).unwrap();
-                assert_eq!(env3.id, 3);
-                let reply3 = serde_json::to_string(&RpcReply::ok(3, olo_armada_proto::ResponseData::Ok)).unwrap();
-                writeln!(conn, "{reply3}").unwrap();
+                let mut rpc = String::new();
+                r.read_line(&mut rpc).unwrap();
+                let env: RpcEnvelope = serde_json::from_str(rpc.trim()).unwrap();
+                assert_eq!(env.id, expected, "unexpected RPC on reconnect");
+                assert!(matches!(env.request, Request::DaemonStatus), "unexpected request on reconnect");
+                let reply = serde_json::to_string(&RpcReply::ok(expected, olo_armada_proto::ResponseData::Ok)).unwrap();
+                writeln!(conn, "{reply}").unwrap();
+                if expected == 5 {
+                    break;
+                }
 
                 let mut rpc4 = String::new();
                 r.read_line(&mut rpc4).unwrap();
                 let env4: RpcEnvelope = serde_json::from_str(rpc4.trim()).unwrap();
                 assert_eq!(env4.id, 4);
+                assert!(matches!(env4.request, Request::JobRerun { .. }));
                 exec_srv.fetch_add(1, Ordering::SeqCst);
-                // Drop both clones without replying: bridge must NOT replay RPC 4!
-                drop(r);
-                drop(conn);
+                conn.shutdown(std::net::Shutdown::Both).unwrap();
             }
         }
-    });
+    };
 
-    let req_line = |id: u64| RpcEnvelope { id, caller: CallerContext::default(), request: Request::DaemonStatus }.line().unwrap();
+    let req_line = |id: u64| {
+        let request = if id == 4 { Request::JobRerun { job_id: "test-job".into() } } else { Request::DaemonStatus };
+        RpcEnvelope { id, caller: CallerContext::default(), request }.line().unwrap()
+    };
 
-    // Round 1: stdio bridge.
-    {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_olo-armadad"))
+    // A partial reply can leave read_line waiting after the first byte arrives.
+    // Give every read on the pipe the same deadline.
+    struct Output(std::process::ChildStdout, Instant);
+    impl std::io::Read for Output {
+        fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+            socket::readable(&self.0, self.1.saturating_duration_since(Instant::now()), "the bridge's output");
+            std::io::Read::read(&mut self.0, bytes)
+        }
+    }
+
+    struct Bridge(std::process::Child);
+    impl Drop for Bridge {
+        fn drop(&mut self) {
+            drop(self.0.stdin.take());
+            if std::thread::panicking() {
+                let _ = self.0.kill();
+            }
+            let status = test_child::wait(&mut self.0, Instant::now() + Duration::from_secs(5));
+            if !std::thread::panicking() {
+                assert!(status.success(), "bridge exited with {status}");
+            }
+        }
+    }
+
+    let start = |mode: &str| {
+        let child = Command::new(env!("CARGO_BIN_EXE_olo-armadad"))
             .current_dir(dir.path())
-            .args(["bridge", "rpc", "--sock", "d.sock"])
+            .args(["bridge", mode, "--sock", "d.sock"])
             .env("HOME", dir.path())
             .env("OLO_ARMADA_STATE_DIR", dir.path())
             .env("OLO_ARMADA_SOCK", "d.sock")
             .env("XDG_RUNTIME_DIR", dir.path())
+            .env("OLO_ARMADA_QUIC_BIND", "127.0.0.1:0")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let mut stdin = child.stdin.take().unwrap();
-        let mut stdout = BufReader::new(child.stdout.take().unwrap());
-        stdin.write_all(hello("sam", "sam@example.org", "Sam", Some("SHA256:samfp")).as_bytes()).unwrap();
+        let mut child = Bridge(child);
+        let stdout = BufReader::new(Output(child.0.stdout.take().unwrap(), Instant::now() + Duration::from_secs(30)));
+        child.0.stdin.as_mut().unwrap().write_all(hello("sam", "sam@example.org", "Sam", Some("SHA256:samfp")).as_bytes()).unwrap();
+        (child, stdout)
+    };
+
+    let stdio = || {
+        let (mut child, mut stdout) = start("rpc");
+        let mut stdin = child.0.stdin.take().unwrap();
 
         // RPC 1 hits handshake Ok(0) -> returns daemon_unreachable, does not disable BRIDGE_RPC.
         writeln!(stdin, "{}", req_line(1)).unwrap();
@@ -1388,7 +1423,7 @@ fn bridge_rpc_stale_reconnect_no_double_execute_and_handshake_eof() {
         let mut r1 = String::new();
         stdout.read_line(&mut r1).unwrap();
         let rep1: RpcReply = serde_json::from_str(r1.trim()).unwrap();
-        assert!(!rep1.ok && rep1.error_code.as_deref() == Some("daemon_unreachable"), "expected daemon_unreachable on handshake EOF: {r1}");
+        assert!(!rep1.ok && rep1.id == 1 && rep1.error_code.as_deref() == Some("daemon_unreachable"), "expected daemon_unreachable on handshake EOF: {r1}");
 
         // RPC 2 opens BRIDGE_RPC cleanly and succeeds; server then closes idle socket.
         writeln!(stdin, "{}", req_line(2)).unwrap();
@@ -1398,7 +1433,7 @@ fn bridge_rpc_stale_reconnect_no_double_execute_and_handshake_eof() {
         let rep2: RpcReply = serde_json::from_str(r2.trim()).unwrap();
         assert!(rep2.ok && rep2.id == 2, "expected RPC 2 ok over BRIDGE_RPC after handshake EOF: {r2}");
 
-        // Wait for the server to close both socket handles before issuing RPC 3.
+        // Wait for the idle connection to shut down before issuing RPC 3.
         closed_rx.recv_timeout(Duration::from_secs(5)).expect("server closed idle socket");
         writeln!(stdin, "{}", req_line(3)).unwrap();
         stdin.flush().unwrap();
@@ -1413,35 +1448,24 @@ fn bridge_rpc_stale_reconnect_no_double_execute_and_handshake_eof() {
         let mut r4 = String::new();
         stdout.read_line(&mut r4).unwrap();
         let rep4: RpcReply = serde_json::from_str(r4.trim()).unwrap();
-        assert!(!rep4.ok && rep4.error_code.as_deref() == Some("daemon_unreachable"), "expected daemon_unreachable when server drops mid-RPC: {r4}");
+        assert!(!rep4.ok && rep4.id == 4 && rep4.error_code.as_deref() == Some("daemon_unreachable"), "expected daemon_unreachable when server drops mid-RPC: {r4}");
 
-        drop(stdin);
-        assert!(child.wait().unwrap().success());
-    }
-    assert_eq!(id3_execs.load(Ordering::SeqCst), 1, "stdio bridge must not replay RPC 4 after live write");
+        writeln!(stdin, "{}", req_line(5)).unwrap();
+        stdin.flush().unwrap();
+        let mut r5 = String::new();
+        stdout.read_line(&mut r5).unwrap();
+        let rep5: RpcReply = serde_json::from_str(r5.trim()).unwrap();
+        assert!(rep5.ok && rep5.id == 5, "expected RPC 5 after the lost reply: {r5}");
+    };
 
-    // Round 2: QUIC bridge.
-    {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_olo-armadad"))
-            .current_dir(dir.path())
-            .args(["bridge", "quic", "--sock", "d.sock"])
-            .env("HOME", dir.path())
-            .env("OLO_ARMADA_STATE_DIR", dir.path())
-            .env("OLO_ARMADA_SOCK", "d.sock")
-            .env("XDG_RUNTIME_DIR", dir.path())
-            .env("OLO_ARMADA_QUIC_BIND", "127.0.0.1:0")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child.stdin.as_mut().unwrap().write_all(hello("sam", "sam@example.org", "Sam", Some("SHA256:samfp")).as_bytes()).unwrap();
+    let quic = || {
+        let (_child, mut stdout) = start("quic");
         let mut boot = String::new();
-        BufReader::new(child.stdout.take().unwrap()).read_line(&mut boot).unwrap();
+        stdout.read_line(&mut boot).unwrap();
         let ready: serde_json::Value = serde_json::from_str(&boot).unwrap();
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        rt.block_on(async {
+        let exchange = async {
             use tokio::io::AsyncBufReadExt as _;
-            const HANG_GUARD: Duration = Duration::from_secs(30);
             let (_ep, conn) = connected(ready["port"].as_u64().unwrap() as u16, ready["cert_sha384"].as_str().unwrap().to_owned()).await;
             let token = ready["token"].as_str().unwrap();
             let (mut send, recv) = conn.open_bi().await.unwrap();
@@ -1450,36 +1474,47 @@ fn bridge_rpc_stale_reconnect_no_double_execute_and_handshake_eof() {
 
             send.write_all(format!("{}\n", req_line(1)).as_bytes()).await.unwrap();
             let mut r1 = String::new();
-            tokio::time::timeout(HANG_GUARD, r.read_line(&mut r1)).await.unwrap().unwrap();
+            r.read_line(&mut r1).await.unwrap();
             let rep1: RpcReply = serde_json::from_str(r1.trim()).unwrap();
-            assert!(!rep1.ok && rep1.error_code.as_deref() == Some("daemon_unreachable"), "QUIC RPC 1 handshake EOF: {r1}");
+            assert!(!rep1.ok && rep1.id == 1 && rep1.error_code.as_deref() == Some("daemon_unreachable"), "QUIC RPC 1 handshake EOF: {r1}");
 
             send.write_all(format!("{}\n", req_line(2)).as_bytes()).await.unwrap();
             let mut r2 = String::new();
-            tokio::time::timeout(HANG_GUARD, r.read_line(&mut r2)).await.unwrap().unwrap();
+            r.read_line(&mut r2).await.unwrap();
             let rep2: RpcReply = serde_json::from_str(r2.trim()).unwrap();
             assert!(rep2.ok && rep2.id == 2, "QUIC RPC 2 over BRIDGE_RPC after handshake EOF: {r2}");
 
             closed_rx.recv_timeout(Duration::from_secs(5)).expect("server closed idle socket");
             send.write_all(format!("{}\n", req_line(3)).as_bytes()).await.unwrap();
             let mut r3 = String::new();
-            tokio::time::timeout(HANG_GUARD, r.read_line(&mut r3)).await.unwrap().unwrap();
+            r.read_line(&mut r3).await.unwrap();
             let rep3: RpcReply = serde_json::from_str(r3.trim()).unwrap();
             assert!(rep3.ok && rep3.id == 3, "QUIC RPC 3 after stale-socket reconnect: {r3}");
 
             send.write_all(format!("{}\n", req_line(4)).as_bytes()).await.unwrap();
             let mut r4 = String::new();
-            tokio::time::timeout(HANG_GUARD, r.read_line(&mut r4)).await.unwrap().unwrap();
+            r.read_line(&mut r4).await.unwrap();
             let rep4: RpcReply = serde_json::from_str(r4.trim()).unwrap();
-            assert!(!rep4.ok && rep4.error_code.as_deref() == Some("daemon_unreachable"), "QUIC RPC 4 drop mid-RPC: {r4}");
+            assert!(!rep4.ok && rep4.id == 4 && rep4.error_code.as_deref() == Some("daemon_unreachable"), "QUIC RPC 4 drop mid-RPC: {r4}");
+
+            send.write_all(format!("{}\n", req_line(5)).as_bytes()).await.unwrap();
+            let mut r5 = String::new();
+            r.read_line(&mut r5).await.unwrap();
+            let rep5: RpcReply = serde_json::from_str(r5.trim()).unwrap();
+            assert!(rep5.ok && rep5.id == 5, "QUIC RPC 5 after the lost reply: {r5}");
             let _ = send.finish();
-        });
-        drop(child.stdin.take());
-        let _ = child.wait();
-    }
-    server.join().unwrap();
-    assert_eq!(bridge_handshakes.load(Ordering::SeqCst), 6, "both bridges must keep using BRIDGE_RPC across all 3 connections");
-    assert_eq!(id3_execs.load(Ordering::SeqCst), 2, "neither bridge may double-execute RPC 4");
+        };
+        rt.block_on(async { tokio::time::timeout(Duration::from_secs(30), exchange).await.expect("waiting for the QUIC bridge exchange") });
+    };
+
+    std::thread::scope(|scope| {
+        scope.spawn(serve);
+        stdio();
+        assert_eq!(id4_execs.load(Ordering::SeqCst), 1, "stdio bridge must not replay RPC 4 after live write");
+        quic();
+    });
+    assert_eq!(bridge_handshakes.load(Ordering::SeqCst), 8, "both bridges must keep using BRIDGE_RPC across all four connections");
+    assert_eq!(id4_execs.load(Ordering::SeqCst), 2, "neither bridge may double-execute RPC 4");
 }
 
 /// Verifies that a truncated reply without a trailing newline on EOF is never forwarded as

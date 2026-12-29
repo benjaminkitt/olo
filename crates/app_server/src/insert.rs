@@ -1,9 +1,8 @@
 //! Text put into the focused field as an input method would
 //! (`Request::InsertText`): the emoji picker's choice, or an agent's text
-//! that no keyboard layout types. A field that speaks text-input-v3 takes
-//! it whole (`commit_string`), app_server acting as the input method just
-//! until it has; one that doesn't (a terminal) gets it as keys, through a
-//! keymap made for the text (`inject_text_keysyms`).
+//! that no keyboard layout types. app_server sends bounded commits to
+//! a text-input-v3 field. Other clients such as terminals receive keys
+//! through a keymap made for the text (`inject_text_keysyms`).
 //!
 //! The asking program usually has the keyboard as it asks (the picker's
 //! panel, on its way out), so the text waits, a second at most, for the
@@ -43,6 +42,23 @@ const HANDBACK: Duration = Duration::from_secs(1);
 /// How long a focused window has to turn its field on once app_server
 /// offers to be its input method, before the text goes in as keys.
 const TURN_ON: Duration = Duration::from_millis(150);
+
+// text-input-v3 allows 4,000 bytes of UTF-8 per string. Keep CRLF
+// together so a single-line field turns the pair into one space.
+fn commits(mut text: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        if text.is_empty() {
+            return None;
+        }
+        let mut end = text.floor_char_boundary(4000);
+        if text[..end].ends_with('\r') && text[end..].starts_with('\n') {
+            end -= 1;
+        }
+        let (part, rest) = text.split_at(end);
+        text = rest;
+        Some(part)
+    })
+}
 
 #[derive(Default)]
 pub struct Inserting {
@@ -100,6 +116,9 @@ impl<B: Backend> AnvilState<B> {
         }
         if text.is_empty() {
             return Some(Reply::Ok);
+        }
+        if text.contains('\0') {
+            return Some(Reply::Error { message: "Cannot insert text containing NUL.".into() });
         }
         self.screen_fill_cancel();
         self.insert_done(Err("Other text came to put in first.".into()));
@@ -166,16 +185,16 @@ impl<B: Backend> AnvilState<B> {
 
     /// Commit the text into the field that's on, if one is.
     fn commit_text(&mut self, input: &smithay::wayland::text_input::TextInputHandle) -> bool {
-        let Some(text) = self.inserting.text.clone() else { return false };
-        let mut sent = false;
-        input.with_active_text_input(|field, _| {
-            field.commit_string(Some(text.clone()));
-            sent = true;
-        });
-        if !sent {
-            return false;
+        let Some(text) = self.inserting.text.as_deref() else { return false };
+        let mut selected = None;
+        input.with_active_text_input(|field, _| selected = Some(field.clone()));
+        let Some(field) = selected else { return false };
+        // Done takes the same Smithay lock as with_active_text_input.
+        // Finish each commit before the next one replaces its text.
+        for part in commits(text) {
+            field.commit_string(Some(part.to_owned()));
+            input.done(false);
         }
-        input.done(false);
         info!(chars = text.chars().count(), "text put in a field");
         self.insert_done(Ok(()));
         true

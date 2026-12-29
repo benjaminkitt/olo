@@ -12,7 +12,7 @@ use std::{
 
 use olo_theme::Syntax;
 
-use super::load::{Body, Image, Update, open_regular_file, read_regular_file, reopen_regular_file};
+use super::load::{Body, Image, Update, open_regular_file, read_document, reopen_regular_file};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Span {
@@ -516,6 +516,10 @@ fn zip_text(z: &mut zip::ZipArchive<std::fs::File>, name: &str) -> Option<String
 }
 
 pub fn office(path: &Path, ext: &str) -> Result<Update, String> {
+    office_while(path, ext, &std::sync::atomic::AtomicBool::new(false))
+}
+
+pub(crate) fn office_while(path: &Path, ext: &str, cancel: &std::sync::atomic::AtomicBool) -> Result<Update, String> {
     let unreadable = || "This document can't be read.".to_string();
     if let Some(kind) = match ext {
         "docx" => Some("Word document"),
@@ -523,8 +527,8 @@ pub fn office(path: &Path, ext: &str) -> Result<Update, String> {
         "rtf" => Some("Rich Text document"),
         _ => None,
     } {
-        let bytes = read_regular_file(path).map_err(|_| unreadable())?;
-        let doc = olo_richtext::read_bytes(path, &bytes).map_err(|_| unreadable())?;
+        let (bytes, _) = read_document(path, |_| {}, || cancel.load(std::sync::atomic::Ordering::Relaxed))?;
+        let doc = olo_richtext::read_bytes(path, bytes.as_ref()).map_err(|_| unreadable())?;
         return Ok(Update::Body(Body::Rich { blocks: rich(doc), note: kind.into() }));
     }
     let (file, _) = open_regular_file(path)?;

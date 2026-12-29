@@ -80,6 +80,7 @@ impl Account {
             body: string(&options, "reason"),
             deny: "Don't Share".into(),
             grant: "Share".into(),
+            remote_control: false,
             icon: pic.as_ref().map_or_else(|| "people".to_owned(), |p| p.display().to_string()),
             choices: Vec::new(),
             reply: tx,

@@ -1,0 +1,156 @@
+"""Check the live two-pane tab in the private workspace case."""
+
+import json
+from pathlib import Path
+import tempfile
+import time
+
+from PIL import Image, ImageChops, ImageStat
+
+
+def exercise_split_paint(session, settings, action, state, *, check, wait_for, save_report):
+    check(session.args.client_case == ["workspace"] and session.profile.resolve(strict=True) == Path("/work/desk/profile")
+          and settings.resolve(strict=True) == session.profile / "rex/terminal/preferences.json",
+          "Use the disposable workspace profile.")
+    _, owner, nodes, panes = wait_for("a two-pane tab", state)
+    scale = session.args.scale
+    def snapshot():
+        return json.loads(settings.read_bytes())["choices"]
+
+    initial = snapshot()
+    touched = set()
+    report = {}
+
+    def change(setting, value):
+        key = "client.setting.interface." + setting
+        touched.add(key)
+        if value is None:
+            value = initial["values"][key]
+        check(action(key, value=value) == value and snapshot()["values"][key] == value,
+              f"The profile did not record {setting}.")
+
+    def proof(label, **data):
+        report[label] = data
+        save_report("split-paint", report)
+        print("Checked", label, flush=True)
+
+    def pixels():
+        current = wait_for("the focused split", state)
+        check(current[1]["surface"] == owner["surface"] and all((a["x"], a["y"], a["width"], a["height"]) ==
+              (b["x"], b["y"], b["width"], b["height"]) for a, b in zip(current[-1], panes, strict=True)),
+              "The paint choices moved a terminal or changed focus.")
+        session.wait_for_picture(owner["surface"], time.monotonic() + 5, "the two Studio panes")
+        with tempfile.TemporaryDirectory(dir=session.scratch) as tmp:
+            path = Path(tmp) / "panes.png"
+            session.kit("shot", path, *(owner["content"][k] for k in ("x", "y", "width", "height")))
+            with Image.open(path) as source:
+                return source.convert("RGB")
+
+    def until(label, measure, matches):
+        def read():
+            v = measure(pixels())
+            return v if matches(v) else None
+        return wait_for(label, read, 5)
+
+    def clip(img, x, y, width, height):
+        return img.crop(tuple(round(v * scale) for v in (x, y, x+width, y+height)))
+
+    def delta(a, b):
+        return sum(ImageChops.difference(a, b).convert("L").histogram()[8:])
+
+    def bars(img):
+        # Compare the dominant background over the terminal with the
+        # empty area below it. The labels take less than half of either.
+        header = clip(img, left["x"] + 3, rail, left["width"]-6, left["y"]-rail-2)
+        status = clip(img, right["x"], bottom+2, right["width"]/2, height-bottom-4)
+        return [ImageStat.Stat(area).median for area in (header, status)]
+
+    def outline(img):
+        x = round(right["x"] * scale)
+        y = round((right["y"] + right["height"]/2) * scale)
+        return img.getpixel((x, y)), img.getpixel((x + round(6*scale), y))
+
+    def contrast(a, b):
+        return max(abs(i-j) for i,j in zip(a, b))
+
+    left, right = panes
+    height = owner["content"]["height"]
+    [active] = [n for n in nodes if n["role"] == "Tab" and n.get("selected")]
+    rail = active["y"] + active["height"]
+    bottom = right["y"] + right["height"]
+    border = "active_panes.active_border"
+    session.kit("move", 0, 0)
+    for look in ("light", "dark"):
+        session.appearance(look)
+        wait_for(look, lambda: any(r.get("surface")==owner["surface"] and r["dark"] == (look == "dark")
+                                   for r in session.menu(review=True)))
+        change("appearance.tint", False)
+        plain = until("matching bar colors", bars, lambda colors: colors[0] == colors[1])
+        change("appearance.tint", True)
+        tinted = until("the two tinted bars", bars,
+                       lambda colors: colors[0] == colors[1] and colors[0] != plain[0])
+        change("appearance.tint", False)
+        until("the original bars", bars, lambda colors: colors == plain)
+        change(border, True)
+        change(border+"_color", "red")
+        change(border+"_opacity", 1)
+        full, ground = until("the red edge", outline, lambda pair: pair[0][0] > max(pair[0][1:]) + 20)
+        change(border+"_opacity", .5)
+        mid, _ = until("a translucent edge", outline,
+                       lambda pair: 5 < contrast(pair[0], ground) < contrast(full, ground)-5)
+        change(border+"_opacity", 0)
+        clear, _ = until("a transparent edge", outline, lambda pair: pair[0] == pair[1])
+        change(border+"_opacity", 1)
+        change(border+"_color", "blue")
+        blue, _ = until("the blue edge", outline, lambda pair: pair[0][2] > pair[0][0]+20)
+        change(border, False)
+        until("a disabled edge", outline, lambda pair: pair[0] == pair[1] == clear)
+        proof(look, bars=plain, tinted=tinted, red=full, half=mid, clear=clear, blue=blue)
+
+    def pane_parts(img):
+        return [(clip(img, p["x"]+3,p["y"]+4,p["width"]/2,p["height"]/5),
+                 img.getpixel((round((p["x"]+p["width"]/2)*scale), round((p["y"]+p["height"]/2)*scale))))
+                for p in panes]
+
+    base = pane_parts(pixels())
+    change("inactive_panes.content_opacity", .2)
+    dim = until("inactive text", pane_parts, lambda pair: delta(pair[0][0], base[0][0]) > 10)
+    check(dim[0][1] == base[0][1] and dim[1][1] == base[1][1] and delta(dim[1][0], base[1][0]) == 0,
+          "Inactive text opacity changed the active terminal or a surface.")
+    change("inactive_panes.content_opacity", None)
+    until("restored text", pane_parts, lambda pair: delta(pair[0][0], base[0][0]) == 0)
+    change("inactive_panes.surface_opacity", 0)
+    clear = until("transparent inactive surface", pane_parts, lambda pair: pair[0][1] != base[0][1])
+    check(clear[1][1] == base[1][1] and delta(clear[1][0], base[1][0]) == 0,
+          "Inactive surface opacity changed the active terminal.")
+    change("inactive_panes.surface_opacity", None)
+    until("restored surfaces", pane_parts, lambda pair: pair[0][1] == base[0][1])
+    proof("inactive", text_pixels=delta(dim[0][0], base[0][0]), ground=base[0][1], transparent=clear[0][1])
+
+    def icons(img):
+        # A tab with two idle shells has two 16-point icons at its start.
+        return clip(img, active["x"], active["y"], 2.5*active["height"], active["height"])
+
+    def bounds(a, b):
+        return ImageChops.difference(a, b).getbbox()
+
+    change("tabs.shell_icon_theme", "theme")
+    change("tabs.color", "never")
+    grey = icons(pixels())
+    change("tabs.color", "active_panes")
+    focused = until("a single tinted icon", icons, lambda im: delta(grey, im) > 24)
+    change("tabs.color", "active_tabs")
+    both = until("both icons tinted", icons, lambda im: delta(focused, im) > 24)
+    first, second = bounds(focused, both), bounds(grey, focused)
+    check(first and second and (first[2] <= second[0] or second[2] <= first[0]),
+          "The two tab color modes repainted the same mark.")
+    change("tabs.shell_icon_theme", "theme_accent")
+    accent = until("the accent tint", icons, lambda im: delta(both, im) > 24)
+    proof("icons", focused=second, sibling=first, accent_pixels=delta(both, accent))
+
+    for key in sorted(touched):
+        if snapshot()["values"][key] != initial["values"][key]:
+            change(key.removeprefix("client.setting.interface."), None)
+    session.appearance(session.args.theme)
+    check(snapshot() == initial and state(), "The split checks did not restore the workspace.")
+    proof("restored", same_tab=True)

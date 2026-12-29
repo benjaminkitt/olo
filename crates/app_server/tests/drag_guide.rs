@@ -528,10 +528,10 @@ impl DragWindow {
     }
 
     fn open_with_key(server: &TestServer, title: &str, app_id: &str, w: i32, h: i32, key: Option<&str>) -> Self {
-        Self::open_as(server, title, app_id, w, h, key, true)
+        Self::open_as(server, title, app_id, w, h, key.map(|k| format!("restore:{k}")), true)
     }
 
-    fn open_as(server: &TestServer, title: &str, app_id: &str, w: i32, h: i32, key: Option<&str>, framed: bool) -> Self {
+    fn open_as(server: &TestServer, title: &str, app_id: &str, w: i32, h: i32, tag: Option<String>, framed: bool) -> Self {
         let stream = UnixStream::connect(&server.wayland_socket).expect("connect wayland");
         let conn = Connection::from_socket(stream).expect("wayland connection");
         let mut queue = conn.new_event_queue::<ClientState>();
@@ -551,8 +551,8 @@ impl DragWindow {
         });
         toplevel.set_title(title.to_string());
         toplevel.set_app_id(app_id.to_string());
-        if let Some(key) = key {
-            app.tags.as_ref().unwrap().set_toplevel_tag(&toplevel, format!("restore:{key}"));
+        if let Some(tag) = tag {
+            app.tags.as_ref().unwrap().set_toplevel_tag(&toplevel, tag);
         }
         toplevel.set_min_size(120, 80);
         surface.commit();

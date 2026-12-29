@@ -71,6 +71,7 @@ git -C "$WORK/ghostty" init -q
 git -C "$WORK/ghostty" remote add origin https://github.com/ghostty-org/ghostty.git
 git -C "$WORK/ghostty" fetch -q --depth 1 origin "$GHOSTTY_COMMIT"
 git -C "$WORK/ghostty" checkout -q FETCH_HEAD
+git -C "$WORK/ghostty" apply "$PWD/vendor/ghostty-vt/late-mark.patch"
 
 echo "Building libghostty-vt.a for ${ZIG_TARGET} (ReleaseFast, SIMD, stripped)..."
 (

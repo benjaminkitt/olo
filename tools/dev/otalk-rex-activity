@@ -1,0 +1,253 @@
+"""Exercise an auxiliary Activity window in the private otalk-rex desktop."""
+
+import base64
+import json
+import os
+import time
+from pathlib import Path
+
+
+def exercise_window(session, owner, target, tab, block, active, original, name, action, *,
+                    commands, check, wait_for, save_report, view, rpc):
+    """Keep the existing reporting job alive until its jump is verified."""
+    root = Path("/work")
+    panel = "Activity"
+    title = owner["title"]
+    field = "Filter Activity"
+    endpoint = "unix:///work/rex.sock"
+    check(session.args.client and Path.cwd() == root and session.scratch == root / "desk"
+          and session.profile.resolve(strict=True) == root / "desk/profile"
+          and session.env.get("REX_SERVER_SOCKET") == os.environ.get("REX_SERVER_SOCKET") == endpoint
+          and (root / "rex.sock").is_socket() and session.private_socket().is_socket()
+          and title == "Olo Rex Client (otalk)" and owner["app_id"].startswith("olo.otalk.")
+          and Path(f"/proc/{owner['pid']}/exe").samefile(session.program),
+          "Activity needs the private OTalk desktop and its local server.")
+    check(name == "Sample build" and active in original and len(original) == 2
+          and tab not in original and block not in original.values(), "Expected the extra job in Studio.")
+    records = rpc("com.superlogical.terminal.program_status", session_id=target, block_id=block)["records"]
+    check(any(r.get("id") == "build/test" and r["state"] == "blocked" for r in records),
+          "The fixture no longer has a waiting job.")
+    stages = []
+
+    def record(test, **observed):
+        stages.append(dict(test="B7.window." + test, **observed))
+        save_report("activity-window", stages)
+
+    def current(label):
+        windows = [w for w in session.screen() if w["title"] == label]
+        check(len(windows) <= 1 and all(w["pid"] == owner["pid"] for w in windows),
+              f"Unexpected window for {label}.")
+        if not windows or windows[0].get("settling") or not windows[0].get("content"):
+            return None
+        w = windows[0]
+        if label == title:
+            check(all(w[k] == owner[k] for k in ("id", "surface", "app_id")), "Studio was replaced.")
+        else:
+            check(w["id"] != owner["id"] and w["surface"] != owner["surface"],
+                  "Activity replaced the workspace.")
+        return w
+
+    def selected(window, pane):
+        state = view(target)
+        expected = {**original, tab: block}
+        return (state["active_window_id"] == window and expected[window] == pane
+                and {w["window_id"]: w["focused_block_id"] for w in state["windows"]} == expected)
+
+    def job_row(where, chosen=False):
+        return session.find(lambda n: n.get("name") == name and n.get("selected") == chosen
+                            and n.get("value") == "An agent is waiting for you here",
+                            where, role="ListItem", enabled=True)
+
+    def open_window():
+        wait_for("the original Studio window", lambda: current(title))
+        session.front(title)
+        entries = session.menu(menus_window=owner["surface"])["entries"]
+        check(all(sum(e["command"] == command and e["enabled"] and e["path"] == ["View"]
+                      for e in entries) == 1 for command in ("app.view_activity", "activity.window")),
+              "View must offer the sidebar and a separate Activity window.")
+        # A menu invocation over IPC supplies no input serial. Open the
+        # workspace menu and confirm the exact selection before using Space.
+        command = next(e["label"] for e in entries if e["command"] == "activity.window" and e["path"] == ["View"])
+        session.click("View", title, "MenuBarItem")
+
+        def popup():
+            for tree in session.menu(tree=True):
+                items = [n for n in tree["nodes"] if n["role"] == "MenuItem"]
+                if sum(n.get("name") == command and n["enabled"] for n in items) == 1:
+                    return items
+
+        limit = len(wait_for("the View menu", popup, 5))
+        for _ in range(limit + 1):
+            rows = wait_for("the Activity Window command", popup, 5)
+            selected = [n.get("name") for n in rows if n.get("selected")]
+            if selected == [command]:
+                session.kit("key", 57)
+                break
+            session.kit("key", 108)
+        else:
+            raise RuntimeError("The keyboard could not reach Activity Window.")
+        result = wait_for("Activity above Studio", lambda: (w := current(panel)) and w["focused"] and w)
+        session.find("Show in Sidebar", panel, role="Button", enabled=True)
+        return result
+
+    def choose(control, choices, goal):
+        session.click(control, panel, "ComboBox")
+
+        def popup():
+            for tree in session.menu(tree=True):
+                items = [n for n in tree["nodes"] if n["role"] == "MenuItem" and not n.get("offscreen")]
+                if [i.get("name") for i in items] == choices and all(i["enabled"] for i in items):
+                    return [i for i in items if i.get("selected")] or [dict(name=None)]
+
+        # Check the popup before each key. The pointer may have highlighted
+        # a different row when the initial choice opened under it.
+        for _ in range(len(choices) + 1):
+            [item] = wait_for(control + " choices", popup, 5)
+            if item["name"] == goal:
+                session.kit("key", 57)
+                session.find(control, panel, role="ComboBox", value=goal)
+                return
+            session.kit("key", 108)
+            wait_for("the next choice", lambda: (now := popup()) and now[0]["name"] != item["name"], 5)
+        raise RuntimeError(f"{goal} was not reachable in {control}.")
+
+    def private(marker):
+        check(selected(active, original[active]), "Filtering moved a tab or pane.")
+        # Only the private shell and reporting job are read. Do not retain their output.
+        for pane in (original[active], block):
+            text = rpc("com.superlogical.terminal.format", session_id=target, block_id=pane,
+                       args=dict(format="text", trim=True, unwrap=True, area={"to": "cursor"}))["content"]
+            check(marker not in text, "The filter reached a terminal.")
+        for file in ("preferences.json", "rex.json"):
+            path = session.profile / "rex/terminal" / file
+            check(path.resolve() == path and (not path.exists() or marker not in path.read_text()),
+                  "A temporary filter was saved in the client settings.")
+
+    check(selected(active, original[active]) and not current(panel) and not session.locate(field, title),
+          "Start with Sessions and the original Studio tab.")
+    first = open_window()
+    session.find("Group Activity", panel, role="ComboBox", value="Group by Session")
+    job_row(panel)
+    raised = open_window()
+    check(all(raised[k] == first[k] for k in ("id", "surface")), "Activity opened a duplicate.")
+    record("open", raised=True, task="waiting")
+
+    marker = "Compiler"
+    session.fill(field, panel, marker)
+    session.find("Show All", panel, role="Button", enabled=True)
+    filtered = next(t for t in session.menu(tree=True) if t.get("surface") == first["surface"])
+    check(sum(n["role"] == "Button" and n.get("name") == "Show All" and not n.get("offscreen")
+              for n in filtered["nodes"]) == 1, "The empty list duplicated the filter reset button.")
+    check(not session.locate(name, panel, role="ListItem"), "The filtered job stayed visible.")
+    main = next(t for t in session.menu(tree=True) if t.get("surface") == owner["surface"])
+    check(marker not in json.dumps(main["nodes"]) and not session.locate(field, title),
+          "A panel-only filter changed Studio.")
+    private(marker)
+    session.snapshot("activity-window-filtered", panel)
+    check(current(panel)["id"] == first["id"], "The filtered window was replaced.")
+    session.ipc("close", id=first["id"])
+    session.gone(panel)
+    private(marker)
+    record("privacy", owner="sessions", marker_absent_from_terminals=True, saved_filter=False)
+
+    reopened = open_window()
+    check(reopened["id"] != first["id"], "Closing Activity left the previous window open.")
+    session.find(lambda n: n.get("name") == field and not n.get("value"), panel, role="TextInput")
+    job_row(panel)
+    choose("Group Activity", ["Group by Session", "Group by Priority"], "Group by Priority")
+    choose("State", ["All states", "Active", "Working", "Waiting", "Failed", "Done"], "Waiting")
+    session.fill(field, panel, "sample")
+    job_row(panel)
+    session.snapshot("activity-window-waiting", panel)
+    record("reopen", private_filter_cleared=True, grouping="priority", state="waiting")
+
+    session.click("Show in Sidebar", panel)
+    session.gone(panel)
+    wait_for("the owner to regain focus", lambda: (w := current(title)) and w["focused"])
+    session.find(field, title, role="TextInput", value="sample")
+    session.find("State", title, role="ComboBox", value="Waiting")
+    job_row(title)
+    action("client.sidebar.filter.focus")
+    session.find(field, title, role="TextInput", focused=True, value="sample")
+    check(selected(active, original[active]), "Docking selected a job.")
+    session.snapshot("activity-window-docked", title)
+    record("dock", search_restored=True, state="waiting", filter_focused=True)
+
+    auxiliary = open_window()
+    session.find("Group Activity", panel, role="ComboBox", value="Group by Priority")
+    session.find("State", panel, role="ComboBox", value="Waiting")
+    session.find(field, panel, role="TextInput", value="sample")
+    job_row(panel)
+    session.click(name, panel, "ListItem")
+    wait_for("the exact job on the server", lambda: selected(tab, block))
+    wait_for("the same workspace after the jump", lambda: (w := current(title)) and w["focused"])
+    job_row(title, chosen=True)
+    check(current(panel)["id"] == auxiliary["id"], "Jumping replaced the independent view.")
+    session.ipc("close", id=auxiliary["id"])
+    session.gone(panel)
+    record("jump", same_owner=True, exact_tab=True, exact_pane=True)
+
+    rpc("session.focus_block", session_id=target, block_id=original[active])
+    wait_for("Studio's starting pane", lambda: selected(active, original[active]))
+    session.click("Show All", title)
+    session.find(lambda n: n.get("name") == field and not n.get("value"), title, role="TextInput")
+    session.find("State", title, role="ComboBox", value="All states")
+    for command in ("client.sidebar.activity.by_priority", "client.sidebar.activity.by_session"):
+        action(command)
+        job_row(title)
+    # Stay on one live card while the program changes its own record.
+    # The compositor supplies the popup origin. The kit supplies the button.
+    def progress(value):
+        message = base64.b64encode(f"Review {value}".encode()).decode()
+        commands.write(f"id=build/test:state=blocked:kind=permission:progress={value}:msg={message}\n".encode())
+
+        def posted():
+            rows = rpc("com.superlogical.terminal.program_status", session_id=target, block_id=block)["records"]
+            return any(r["id"] == "build/test" and r["state"] == "blocked" and r.get("kind") == "permission"
+                       and r.get("progress") == value and r.get("msg") == f"Review {value}" for r in rows)
+        wait_for("the reporting pane at " + str(value) + "%", posted, 6)
+
+    def card(value):
+        window = current(title)
+        if not window or len(window.get("popups") or []) != 1:
+            return
+        [popup] = window["popups"]
+        for tree in session.menu(tree=True):
+            if (tree.get("surface") == owner["surface"] or not tree.get("surface")
+                    or not tree.get("title", "").endswith(" · Studio")
+                    or any(abs(tree[k] - popup[k]) > 1 for k in ("width", "height"))):
+                continue
+            buttons = [n for n in tree["nodes"] if n["role"] == "Button" and n.get("clickable")
+                       and n["enabled"] and not n.get("offscreen")]
+            if len(buttons) == 1 and buttons[0].get("value") == f"Waiting · {value}%":
+                button = buttons[0]
+                check(button.get("name") and button["width"] > 0 and button["height"] > 0, "Missing pane target.")
+                point = [popup[k] + button[k] + button[span]/2 for k, span in (("x", "width"), ("y", "height"))]
+                return tree["surface"], point
+
+    guard = current(title)
+    check(guard and guard['focused'] and selected(active, original[active]), "Expected the original Studio window.")
+    progress(25)
+    window, row = job_row(title)
+    session.kit("move", *(window["content"][k] + row[k] + row[span]/2 for k, span in (("x", "width"), ("y", "height"))))
+    first_card, _ = wait_for("the waiting pane in its hover card", lambda: card(25), 8)
+    progress(75)
+    same_card, point = wait_for("the new progress on the open card", lambda: card(75), 8)
+    check(same_card == first_card and selected(active, original[active]), "The update replaced the card or moved Studio.")
+    session.kit("move", *point)
+    session.wait_for_picture(first_card, time.monotonic() + 6, "the hovered pane button")
+    session.kit("shot", Path("/out/activity-card.png"))
+    check(card(75) == (first_card, point), "The handoff lost or moved the pane button.")
+    session.kit("click", *point)
+    wait_for("the card’s exact tab and pane", lambda: selected(tab, block), 8)
+    wait_for("the hover card to close", lambda: not any(t.get("surface") == first_card for t in session.menu(tree=True)), 5)
+    job_row(title, chosen=True)
+    rpc("session.focus_block", session_id=target, block_id=original[active])
+    wait_for("the original pane after the preview", lambda: selected(active, original[active]), 6)
+    save_report("activity-card", dict(progress=[25, 75], same_popup=True, pointer_handoff=True,
+                                      exact_tab=True, exact_pane=True, original_restored=True))
+
+    action("client.sidebar.activity.toggle")
+    wait_for("Sessions in Studio", lambda: not session.locate(field, title))
+    check(selected(active, original[active]) and not current(panel), "Activity did not leave Studio intact.")
+    record("return", original_workspace=True, grouping="session")

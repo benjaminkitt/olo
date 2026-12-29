@@ -72,6 +72,9 @@ pub struct WindowOptions {
     /// Opens at the size the window of this name was last left at, `size`
     /// the first time (`kept`): an app's main window, a document's.
     pub keep_size: Option<SharedString>,
+    /// Reopen a floating panel at the position kept for its size key
+    /// on this desktop (see [`Self::keep_frame`]).
+    pub keep_position: bool,
     /// What it shows needs this height: in a window less tall (on a short
     /// screen) it's laid out at it all the same and scrolls (the window's
     /// `Frame` does it; a panel needn't).
@@ -110,6 +113,7 @@ impl WindowOptions {
             restore_key: None,
             fullscreen: false,
             keep_size: None,
+            keep_position: false,
             content_height: None,
             fit_content: false,
             raise_group: None,
@@ -229,6 +233,14 @@ impl WindowOptions {
         self
     }
 
+    /// Keep the size as with [`Self::keep_size`]. For a floating panel,
+    /// also ask app_server to remember its position on this desktop.
+    /// Use a stable name without spaces, up to 128 bytes.
+    pub fn keep_frame(mut self, name: impl Into<SharedString>) -> Self {
+        self.keep_position = true;
+        self.keep_size(name)
+    }
+
     pub fn max_size(mut self, width: f32, height: f32) -> Self {
         self.max_size = Some((width, height));
         self
@@ -292,6 +304,14 @@ impl WindowOptions {
 }
 
 impl WindowOptions {
+    fn position_tag(&self) -> Option<String> {
+        let name = self.keep_size.as_ref()?.as_str();
+        if !self.keep_position || !self.floating || self.under_pointer || self.child || self.dialog.is_some() || self.foreign_parent.is_some() {
+            return None;
+        }
+        (!name.is_empty() && name.len() <= 128 && !name.contains(char::is_whitespace) && !name.contains(char::is_control)).then(|| format!("position:{name}"))
+    }
+
     /// What the display thread is asked for.
     fn spec(&self) -> WindowSpec {
         let (mut w, mut h) = self.size;
@@ -308,6 +328,8 @@ impl WindowOptions {
         let restore = self.restore_key.as_ref().map(|k| format!("restore:{}", k.split_whitespace().collect::<String>()));
         let mut tags: Vec<&str> = [(self.floating, "floating"), (self.under_pointer, "under-pointer")].into_iter().filter_map(|(on, tag)| on.then_some(tag)).collect();
         tags.extend(restore.as_deref());
+        let position = self.position_tag();
+        tags.extend(position.as_deref());
         if crate::chord::local() {
             tags.push(olo_protocol::app_keys::LOCAL_CHORDS_TAG);
         }
@@ -1295,10 +1317,10 @@ pub fn message_handler(app: &mut AppCx, handler: impl FnMut(Box<dyn Any + Send>,
 /// Background Applications widget lists it while it has no windows.
 /// Choosing the app opens a window. Quit on its row asks the app to quit
 /// ([`on_quit_requested`](crate::roster::on_quit_requested)).
-/// An app whose windows can ask before they close (a "save changes?"
-/// first) registers that handler and runs its own Quit: without one, a
-/// window that asks counts as one that said no, and the app runs on once
-/// it closes. A service that opens windows only when asked calls
+/// A window waiting for a save or a reply calls [`WindowCx::defer_close`]
+/// before returning false from `close_requested`. Otherwise false
+/// cancels Quit. For a decision across windows, register the handler
+/// above. A service that opens windows only when asked calls
 /// [`background_app`] instead.
 pub fn stay_resident() {
     olo_interface::stay_resident();
@@ -1438,6 +1460,7 @@ pub fn run(app_id: &str, build: impl FnOnce(&mut AppCx)) {
     // may linger for the clipboard.)
     olo_interface::on_looper_exit(|| crate::roster::withdraw());
     olo_interface::run(app_id, |app| {
+        crate::kept::start(olo_interface::has_compositor());
         crate::agent::init();
         crate::upgrade::init();
         carry_messages(app);
@@ -1452,176 +1475,4 @@ pub fn run(app_id: &str, build: impl FnOnce(&mut AppCx)) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::widgets::SCROLL_BAR;
-
-    fn now(w: f32, h: f32) -> Size<Pixels> {
-        size(px(w), px(h))
-    }
-
-    /// A window that follows what it shows: as big as it needs where the
-    /// screen has room; past the room down, as tall as the room and
-    /// widened by its bar; past it across (a fixed panel wider than the
-    /// screen), as wide as the room and scrolled across too.
-    #[test]
-    fn a_fitted_window_stays_in_the_screens_room() {
-        // The smallest screen, beside Deskbar: Display (950 × 551) fits,
-        // as it is.
-        let room = (1094.0, 736.0);
-        assert_eq!(fitted((950.0, 400.0), 950.0, true, now(950.0, 400.0), 551.0, room), ((950.0, 551.0), (false, false)));
-        // Too tall: the room's height, the bar beside it.
-        assert_eq!(fitted((950.0, 400.0), 950.0, true, now(950.0, 551.0), 900.0, room), ((950.0 + SCROLL_BAR, 736.0), (true, false)));
-        // 1440 × 900 at 2× (720 × 450): too wide and too tall, both ways.
-        let small = (656.0, 386.0);
-        assert_eq!(fitted((950.0, 400.0), 950.0, true, now(950.0, 551.0), 551.0, small), ((656.0, 386.0), (true, true)));
-        // Too wide only, but the bar across takes it past the room down.
-        assert_eq!(fitted((700.0, 300.0), 700.0, true, now(700.0, 380.0), 380.0, small), ((656.0, 386.0), (true, true)));
-        // Too wide, room down for the bar across: as tall as it needs and the bar.
-        assert_eq!(fitted((700.0, 300.0), 700.0, true, now(700.0, 300.0), 300.0, small), ((656.0, 300.0 + SCROLL_BAR), (false, true)));
-        // Its bar down would take it past the room across.
-        assert_eq!(fitted((1088.0, 400.0), 1088.0, true, now(1088.0, 400.0), 900.0, room), ((1094.0, 736.0), (true, true)));
-        // One the person sizes: their width, never scrolled across.
-        assert_eq!(fitted((950.0, 400.0), 950.0, false, now(900.0, 500.0), 551.0, small), ((900.0, 386.0), (true, false)));
-    }
-
-    /// A fixed window that can be laid out narrower (its columns stacked:
-    /// `narrowest`) is as wide as the room has for it, scrolled only
-    /// down; narrower than that room, it is laid out at its narrowest and
-    /// scrolled across; as wide as its own where there's room.
-    #[test]
-    fn a_window_that_can_narrow_scrolls_only_down() {
-        let small = (534.0, 386.0);
-        // Display (940, its columns stacked at 480): 534 across, its bar
-        // down its side, laid out at 520.
-        assert_eq!(fitted((940.0, 520.0), 480.0, true, now(940.0, 520.0), 900.0, small), ((534.0, 386.0), (true, false)));
-        assert_eq!(fitted((940.0, 300.0), 480.0, true, now(940.0, 300.0), 300.0, small), ((534.0, 300.0), (false, false)));
-        // A room narrower than it can be: at its narrowest, across.
-        assert_eq!(fitted((940.0, 300.0), 480.0, true, now(940.0, 300.0), 300.0, (400.0, 386.0)), ((400.0, 300.0 + SCROLL_BAR), (false, true)));
-        // Room for it: its own width.
-        assert_eq!(fitted((940.0, 520.0), 480.0, true, now(940.0, 520.0), 551.0, (1094.0, 736.0)), ((940.0, 551.0), (false, false)));
-        // Held at a width it can be laid out at: down only.
-        assert_eq!(scrolls_at((940.0, 520.0), 480.0, true, now(534.0, 386.0), 900.0), (true, false));
-    }
-
-    /// A fitted view chooses its layout using the room inside the Frame.
-    /// Its bar used to make the view choose columns it had no room for,
-    /// and the two layouts kept asking the window for different sizes.
-    #[cfg(feature = "lint")]
-    #[test]
-    fn ui_lint_a_fitted_view_keeps_its_width_beside_its_scroll_bar() {
-        use std::sync::mpsc::{Sender, channel};
-
-        const FIT_HANG_GUARD: Duration = Duration::from_secs(60);
-        struct Files {
-            tall: bool,
-            sized: Sender<(Size<Pixels>, Pixels)>,
-        }
-
-        impl View for Files {
-            type Message = ();
-
-            fn command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
-                self.tall = command == "show-files";
-                cx.invalidate();
-                true
-            }
-
-            fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-                let width = cx.viewport_size().width;
-                let outer = olo_interface::WindowCx::viewport_size(cx);
-                let _ = self.sized.send((outer, width));
-                let height = if self.tall && width < px(730.0) { 760.0 } else { 617.0 };
-                div().h(px(height)).flex_shrink_0().into_element()
-            }
-        }
-
-        let _lint = crate::lint::Lint::new();
-        let (sized, sizes) = channel();
-        let options = WindowOptions { fixed: true, ..WindowOptions::new("DiskBackup", 720.0, 300.0).fits_content() };
-        let window = open_window(options, move |_| Files { tall: false, sized });
-        let saw = |outer, width| {
-            let end = Instant::now() + FIT_HANG_GUARD;
-            loop {
-                let (seen, inside) = sizes.recv_timeout(end.saturating_duration_since(Instant::now())).expect("fitted window hang guard expired waiting for its size");
-                if seen == outer {
-                    assert!(inside < px(730.0), "the view laid out on the scrollbar's width at {seen:?}");
-                    if inside == width {
-                        break;
-                    }
-                }
-            }
-        };
-
-        let plain = now(720.0, 617.0);
-        saw(plain, px(720.0));
-        window.with(|cx| {
-            cx.command("show-files");
-        });
-        saw(now(720.0 + SCROLL_BAR, 736.0), px(720.0));
-        let scroll = crate::lint::on(&window, |cx| {
-            assert!(cx.flush_now());
-            crate::lint::frame_scroll(cx.window_id()).unwrap().1.height
-        });
-        assert!(scroll.is_some_and(|range| range > px(0.0)), "the bottom of the Files page is reachable");
-        window.with(|cx| {
-            cx.command("show-schedule");
-        });
-        saw(plain, px(720.0));
-        window.close();
-    }
-
-    /// The room across is beside Deskbar: on 1440 × 900 at 2× (720
-    /// points), 534, as app_server's `usable_area` leaves a window's
-    /// content there (Deskbar's 172, its gap of 4, the frame's 5 each
-    /// side); on the smallest screen, 1,094, Display's 940 fitting whole.
-    #[test]
-    fn the_room_across_is_beside_deskbar() {
-        assert_eq!(room_across(720.0), 534.0);
-        assert_eq!(room_across(1280.0), 1094.0);
-        assert!(room_across(1280.0) >= 950.0);
-        // Never under 320.
-        assert_eq!(room_across(200.0), 320.0);
-    }
-
-    /// On a display whose room app_server has said, a window has all of
-    /// it but its frame: beside Deskbar the same room as the estimate
-    /// (the smallest screen's 1,104 less 10, 1,094), and with Deskbar
-    /// folded away its whole width (1,280 less 10), a 1,200-point panel
-    /// fitting whole there; never under 320.
-    #[test]
-    fn the_room_is_the_displays_once_it_is_known() {
-        assert_eq!(room_in(1104.0), room_across(1280.0));
-        assert_eq!(room_in(1280.0), 1270.0);
-        let ((w, _), (down, across)) = fitted((1200.0, 160.0), 1200.0, true, now(1094.0, 160.0), 150.0, (room_in(1280.0), 736.0));
-        assert_eq!((w, down, across), (1200.0, false, false));
-        let ((w, _), (_, across)) = fitted((1200.0, 160.0), 1200.0, true, now(1094.0, 160.0), 150.0, (room_in(1104.0), 736.0));
-        assert_eq!((w, across), (1094.0, true));
-        assert_eq!(room_in(200.0), 320.0);
-        // Down, its display's room less the tab's and edges' (a panel's
-        // zone of 120 over an 800-point display: 680, so 616).
-        assert_eq!(room_down_in(680.0), 616.0);
-        assert_eq!(room_down_in(800.0), 736.0);
-        assert_eq!(room_down_in(100.0), 240.0);
-    }
-
-    /// Held at a size (a tile, a zoom, given less than asked): scrolled
-    /// as it is there, across too where a fixed window is narrower than
-    /// its own width, the bar across taking from the height.
-    #[test]
-    fn a_held_window_scrolls_as_it_is() {
-        // Put beside Deskbar on a 720-point screen: across, and down for
-        // the bar along its foot.
-        assert_eq!(scrolls_at((940.0, 520.0), 940.0, true, now(534.0, 386.0), 380.0), (true, true));
-        // Room down for the bar: across only.
-        assert_eq!(scrolls_at((940.0, 300.0), 940.0, true, now(534.0, 386.0), 300.0), (false, true));
-        // As wide as it is: down only, as before.
-        assert_eq!(scrolls_at((520.0, 300.0), 520.0, true, now(534.0, 300.0), 386.0), (true, false));
-        // Its bar down takes it past the width held.
-        assert_eq!(scrolls_at((530.0, 300.0), 530.0, true, now(534.0, 300.0), 386.0), (true, true));
-        // One the person sizes is never scrolled across.
-        assert_eq!(scrolls_at((940.0, 520.0), 940.0, false, now(534.0, 386.0), 380.0), (false, false));
-        // Nothing to scroll.
-        assert_eq!(scrolls_at((520.0, 300.0), 520.0, true, now(534.0, 386.0), 300.0), (false, false));
-    }
-}
+mod tests;

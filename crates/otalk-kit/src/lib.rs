@@ -16,6 +16,7 @@ mod files;
 mod inputs;
 mod opening;
 mod permissions;
+pub mod program_panel;
 mod table;
 mod timing;
 mod tones;
@@ -31,6 +32,14 @@ pub use access::AccessRequest;
 pub use author::preview_controls;
 use bridge::{Message, Snapshot, Window};
 use olo_kit::{Proxy, WindowHandle, WindowOptions, instance};
+pub use olo_rex::automation as terminal_automation;
+pub use olo_rex::program_ui;
+
+/// The launcher and the running terminal must agree on which links
+/// belong to a workspace and which belong to Tracker.
+pub fn accepts_terminal_link(raw: &str) -> Result<bool, String> {
+    olo_rex::HostedRex::accepts_link(raw)
+}
 pub use opening::opening_size;
 use otalk_sandbox::{PendingWindow, Runtime};
 use serde_json::Value;
@@ -123,6 +132,10 @@ pub struct Barrier {
 /// Configuration for one registered app and its windows.
 pub struct Desktop {
     options: Options,
+    terminal: Option<olo_rex::HostedRex>,
+    quick: bool,
+    force_window: bool,
+    terminal_link: Option<String>,
     offers: Option<mpsc::Receiver<Offer>>,
     barriers: Option<mpsc::Receiver<Barrier>>,
     files: Vec<PathBuf>,
@@ -178,6 +191,7 @@ pub enum Foundation {
     Files,
     Storage,
     Activity,
+    Rex,
     Capture,
     Calculator,
 }
@@ -189,7 +203,7 @@ pub fn prepare_folder_previews() {
 struct Options {
     foundation: Foundation,
     native_base: Option<otalk_package::Package>,
-    assets: Option<Arc<assets::Files>>,
+    assets: Option<assets::Source>,
     app_id: String,
     title: String,
     size: (f32, f32),
@@ -256,6 +270,10 @@ impl Desktop {
                 timings: None,
             },
             offers: None,
+            terminal: None,
+            quick: false,
+            force_window: false,
+            terminal_link: None,
             barriers: None,
             files: vec![],
         }
@@ -267,11 +285,28 @@ impl Desktop {
         self
     }
 
+    /// Prepare the installed terminal profile before the UI starts.
+    pub fn terminal_profile(mut self, dir: &std::path::Path, quick: bool, force_window: bool, link: Option<&str>) -> anyhow::Result<Self> {
+        anyhow::ensure!(self.options.foundation == Foundation::Rex && !self.options.private && !self.options.preview, "Only an installed terminal app can open this profile.");
+        self.terminal = Some(olo_rex::HostedRex::prepare(dir)?);
+        self.quick = quick;
+        self.force_window = force_window;
+        self.terminal_link = link.map(str::to_owned);
+        Ok(self)
+    }
+
     /// Supply the effective package assets for a standalone preview or a
     /// safe launch. Installed windows use the assets of their own revision.
     pub fn assets(mut self, files: BTreeMap<String, Vec<u8>>) -> Self {
-        self.options.assets = Some(Arc::new(files));
+        self.options.assets = Some(assets::Source::Files(Arc::new(files)));
         self
+    }
+
+    /// Decode a complete set of supplied PNGs on a worker before replacing
+    /// an interactive preview. The windows share the checked pixels.
+    pub fn preview_assets(mut self, files: &BTreeMap<String, Vec<u8>>, cancel: &AtomicBool) -> anyhow::Result<Self> {
+        self.options.assets = Some(assets::Source::checked(files, cancel)?);
+        Ok(self.preview())
     }
 
     pub fn size(mut self, width: f32, height: f32) -> Self {
@@ -448,21 +483,29 @@ impl Desktop {
 
     /// The host has already tried forwarding this launch and holds the
     /// app's exclusive registration for live changes.
-    pub fn run_local(mut self) {
+    pub fn run_local(self) {
+        self.run_local_with_ready(|| {});
+    }
+
+    /// Release the caller's launch lock once another request can reach
+    /// this process, including during a simultaneous first launch.
+    pub fn run_local_with_ready(mut self, ready: impl FnOnce()) {
         let preview = self.options.preview;
         if preview {
             self.isolate_preview();
         }
-        if self.options.private || self.options.installation.is_none() {
+        if self.options.private || self.options.installation.is_none() || self.options.foundation == Foundation::Rex && self.terminal.is_none() {
             self.options.foundation = Foundation::None;
             self.options.native_base = None;
         }
         let options = Arc::new(self.options);
+        let terminal = options.foundation == Foundation::Rex;
         let id = options.app_id.clone();
         match options.foundation {
             Foundation::Storage => olo_kit::keys::use_command_profile("olo.disk-usage"),
             Foundation::Files => olo_kit::keys::use_command_profile("olo.tracker"),
             Foundation::Activity => olo_kit::keys::use_command_profile("olo.activity"),
+            Foundation::Rex => olo_kit::keys::use_command_profile("olo.rex"),
             Foundation::Calculator => olo_kit::keys::use_command_profile("olo.deskcalc"),
             _ => {}
         }
@@ -490,13 +533,16 @@ impl Desktop {
                     }
                 });
             }
-            let saved = if preview {
+            let mut saved = if preview {
                 vec![]
             } else {
                 let options = Arc::downgrade(&hub.options);
                 olo_kit::on_upgrade(move |windows| options.upgrade()?.handoff(windows));
                 olo_kit::restored_state().and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok()).unwrap_or_default()
             };
+            if terminal && let Some(rex) = self.terminal.take() {
+                rex.start(&mut saved);
+            }
             for data in saved {
                 if let Ok(snapshot) = serde_json::from_str::<Snapshot>(&data)
                     && snapshot.app == id
@@ -511,11 +557,36 @@ impl Desktop {
                 }
             }
             if hub.windows.is_empty() {
-                hub.launch(self.files);
+                if terminal {
+                    if let Some(link) = self.terminal_link.take() {
+                        hub.terminal_link(&link);
+                    } else if self.quick {
+                        olo_kit::stay_resident();
+                        olo_rex::toggle_quick_terminal();
+                    } else if !self.force_window && self.files.is_empty() && !olo_rex::HostedRex::show_window() {
+                        olo_kit::stay_resident();
+                    } else {
+                        hub.terminal_launch(self.files);
+                    }
+                } else {
+                    hub.launch(self.files);
+                }
             }
             olo_kit::message_handler(app, move |message, _| {
                 if let Some(launch) = message.downcast_ref::<instance::Launch>() {
-                    hub.launch(launch.args.iter().map(PathBuf::from).filter(|path| path.is_absolute()).collect());
+                    let files = launch.args.iter().map(PathBuf::from).filter(|path| path.is_absolute()).collect();
+                    if terminal && launch.args.as_slice() == ["--quick-terminal"] {
+                        olo_rex::toggle_quick_terminal();
+                    } else if terminal
+                        && let [link] = launch.args.as_slice()
+                        && link.starts_with("rex://")
+                    {
+                        hub.terminal_link(link);
+                    } else if terminal {
+                        hub.terminal_launch(files);
+                    } else {
+                        hub.launch(files);
+                    }
                 } else if message.is::<HubEvent>() {
                     hub.event(*message.downcast::<HubEvent>().unwrap());
                 } else if message.is::<Offer>() {
@@ -524,12 +595,27 @@ impl Desktop {
                     folders.message(message);
                 } else if let Some(activity) = &mut activity {
                     activity.message(message);
+                } else if terminal {
+                    if message.is::<olo_rex::ShowWorkspace>() {
+                        if !olo_rex::automation::activate_workspace() {
+                            hub.terminal_launch(Vec::new());
+                        }
+                    } else if message.is::<olo_rex::NewWorkspace>() {
+                        let request = *message.downcast::<olo_rex::NewWorkspace>().unwrap();
+                        hub.launch_window(vec![], Some(WindowTarget::Terminal(request)));
+                    } else {
+                        olo_rex::HostedRex::message(message);
+                    }
                 }
             });
             if !preview {
                 instance::listen(&id, olo_kit::proxy());
             }
+            ready();
         });
+        if terminal {
+            olo_rex::HostedRex::shutdown();
+        }
     }
 }
 
@@ -564,6 +650,11 @@ struct Broker {
     failed: Option<String>,
 }
 
+enum WindowTarget {
+    Folder(String),
+    Terminal(olo_rex::NewWorkspace),
+}
+
 struct Hub {
     options: Arc<Options>,
     proxy: Proxy,
@@ -573,7 +664,7 @@ struct Hub {
     next: u64,
     turn: u64,
     decision: Option<Decision>,
-    launches: Vec<(Vec<PathBuf>, Option<String>)>,
+    launches: Vec<(Vec<PathBuf>, Option<WindowTarget>)>,
     _watches: Vec<olo_kit::watch::Watch>,
 }
 
@@ -593,17 +684,47 @@ impl Hub {
         Self { options, proxy, windows: BTreeMap::new(), author: None, access: None, next: 1, turn: 0, decision: None, launches: Vec::new(), _watches: watches }
     }
 
+    fn terminal_link(&mut self, raw: &str) {
+        fn report(result: Result<(), String>) {
+            if let Err(message) = result {
+                olo_kit::widgets::open_app_alert("Couldn’t open the Rex link", "warning", &message, &["OK"], |_| {});
+            }
+        }
+        if !self.windows.values().any(|window| window.is_open()) {
+            self.launch_window(Vec::new(), None);
+        }
+        match olo_rex::HostedRex::activate_link(raw, report) {
+            Ok(true) => {}
+            Ok(false) => report(Err("Open remote file paths in Tracker.".into())),
+            Err(message) => report(Err(message)),
+        }
+    }
+
+    fn terminal_launch(&mut self, folders: Vec<PathBuf>) {
+        if folders.is_empty() || !self.windows.values().any(|window| window.is_open()) {
+            self.launch_window(Vec::new(), None);
+        }
+        if !folders.is_empty()
+            && let Err(message) = olo_rex::HostedRex::open_folders(folders)
+        {
+            olo_kit::widgets::open_app_alert("Couldn’t open the folder", "warning", &message, &["OK"], |_| {});
+        }
+    }
+
     fn launch(&mut self, paths: Vec<PathBuf>) {
         self.launch_window(paths, None)
     }
 
-    fn launch_window(&mut self, paths: Vec<PathBuf>, folder: Option<String>) {
+    fn launch_window(&mut self, paths: Vec<PathBuf>, target: Option<WindowTarget>) {
+        if matches!(&target, Some(WindowTarget::Terminal(request)) if request.cancelled()) {
+            return;
+        }
         if self.broker().is_some() {
-            self.launches.push((paths, folder));
+            self.launches.push((paths, target));
             return;
         }
         let id = self.next;
-        self.open_folder(None, folder);
+        self.open_target(None, target);
         if !paths.is_empty()
             && let Some(window) = self.windows.get(&id)
         {
@@ -612,10 +733,10 @@ impl Hub {
     }
 
     fn open(&mut self, state: Option<Snapshot>) {
-        self.open_folder(state, None)
+        self.open_target(state, None)
     }
 
-    fn open_folder(&mut self, state: Option<Snapshot>, folder: Option<String>) {
+    fn open_target(&mut self, state: Option<Snapshot>, target: Option<WindowTarget>) {
         // Activity has one sampler and set of inspectors per app.
         // Both a restored window and a second launch use this path.
         if self.options.foundation == Foundation::Activity
@@ -635,14 +756,23 @@ impl Hub {
         let spec = match options.foundation {
             Foundation::Calculator => spec.min_size(216., 84.).floating(),
             Foundation::Files => spec.min_size(240., 160.),
+            Foundation::Rex => {
+                let pin = match &target {
+                    Some(WindowTarget::Terminal(request)) => request.pinned(),
+                    _ => state.as_ref().and_then(|s| olo_rex::PinnedWorkspace::restored(s.native.get("workspace")?.as_str()?)),
+                };
+                pin.map_or_else(|| spec.min_size(346., 220.), |p| p.options())
+            }
             Foundation::Activity | Foundation::Storage => spec.min_size(346., 220.),
             _ => spec.min_size(320., 176.),
         };
         let to = self.proxy.clone();
         let handle = olo_kit::open_window(spec, move |cx| {
             let mut window = Window::new(id, options, to, state, cx);
-            if let Some(state) = folder {
-                window.controls.platform.new_folder(state);
+            match target {
+                Some(WindowTarget::Folder(state)) => window.controls.platform.new_folder(state),
+                Some(WindowTarget::Terminal(request)) => window.controls.platform.workspace = Some(request),
+                None => {}
             }
             window
         });
@@ -751,7 +881,7 @@ impl Hub {
     fn event(&mut self, event: HubEvent) {
         match event {
             HubEvent::New => self.launch(Vec::new()),
-            HubEvent::OpenFolder(state) if self.options.foundation == Foundation::Files => self.launch_window(Vec::new(), Some(state)),
+            HubEvent::OpenFolder(state) if self.options.foundation == Foundation::Files => self.launch_window(Vec::new(), Some(WindowTarget::Folder(state))),
             HubEvent::Author(command) => self.author(&command, None),
             HubEvent::Closed(window) => {
                 self.windows.remove(&window);
@@ -868,8 +998,8 @@ impl Hub {
                     let _ = complete.send(result);
                 }
             }
-            for (paths, folder) in std::mem::take(&mut self.launches) {
-                self.launch_window(paths, folder);
+            for (paths, target) in std::mem::take(&mut self.launches) {
+                self.launch_window(paths, target);
             }
         }
     }

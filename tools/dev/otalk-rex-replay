@@ -1,0 +1,86 @@
+#!/usr/bin/python3
+"""Run one Rex terminal trace or reconnect test inside a fresh Bubblewrap guest.
+
+Supply trusted, absolute paths to the exported olo-rex library tests and
+a private server binary. Add --helper to run the same trace using the
+exported olo-rex-link. See docs/otalk/rex/README.md for build commands.
+"""
+
+import argparse
+from pathlib import Path
+import os
+import subprocess
+import tempfile
+
+EXISTING = ("private_resize_across_data_and_control_loss", "a_transfer_with_a_lost_reply_keeps_the_running_program",
+            "input_during_disconnect", "a_stream_lost_while_connected", "event_recovery", "forward_restoration", "sizes_in_a_row_end_at_the_last",
+            "a_claim_answered_after_a_later_owner_change_stands_aside", "a_takeover_cut_on_its_way_is_tried_again",
+            "a_claim_is_sent_once_while_a_window_is_dragged", "a_pane_caught_up_waits_for_its_new_screen",
+            "programs_are_told_the_panes_colours")
+
+
+def executable(value):
+    path = Path(value)
+    if not path.is_absolute():
+        raise argparse.ArgumentTypeError("Supply an absolute path.")
+    try:
+        path = path.resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+    if not path.is_file() or not os.access(path, os.X_OK) or path.is_relative_to("/usr") or path.is_relative_to("/opt"):
+        raise argparse.ArgumentTypeError("Supply an executable from a test export or private server folder.")
+    return path
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--test-bin", required=True, type=executable, help="exported olo-rex --lib tests")
+    parser.add_argument("--server-bin", required=True, type=executable, help="private Rex server")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--helper", type=executable, help="exported olo-rex-link")
+    mode.add_argument("--existing", choices=EXISTING, help="run a separate reconnect case")
+    args = parser.parse_args()
+    if os.getuid() == 0:
+        parser.error("Run as a normal user.")
+    os.umask(0o077)
+    case = args.existing or ("private_terminal_trace_helper" if args.helper else "private_terminal_trace_direct")
+    full = "hub::reconnect_tests::" + case
+    with tempfile.TemporaryDirectory(prefix="rex-replay-", dir="/var/tmp") as folder:
+        root = Path(folder)
+        work = root / "work"
+        work.mkdir(mode=0o700)
+        for name in ("home", "runtime"):
+            (work / name).mkdir(mode=0o700)
+        (root / "passwd").write_text(f"tester:x:{os.getuid()}:{os.getgid()}:Tester:/var/tmp/home:/bin/bash\n")
+        # The reconnect tests start a server by its usual name. Only the
+        # private binary is visible at that path inside the guest.
+        command = ["/usr/bin/bwrap", "--die-with-parent", "--new-session", "--unshare-all", "--clearenv",
+                   "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run",
+                   "--bind", work, "/var/tmp", "--ro-bind", root / "passwd", "/etc/passwd",
+                   "--ro-bind", args.test_bin, "/fixture/tests", "--ro-bind", args.server_bin, "/fixture/rex",
+                   "--symlink", "usr/bin", "/bin", "--symlink", "/fixture/rex", "/usr/bin/rex"]
+        for path in ("/usr/lib", "/usr/lib64", "/usr/share", "/etc/ld.so.cache", "/etc/localtime"):
+            command += ["--ro-bind-try", path, path]
+        for lib in ("lib", "lib64"):
+            if (Path("/usr") / lib).is_dir():
+                command += ["--symlink", "usr/" + lib, "/" + lib]
+        for name in ("python3", "sh", "bash", "true", "false", "env", "sleep", "cat", "stty", "seq"):
+            dest = Path("/usr/bin") / name
+            command += ["--ro-bind", dest.resolve(strict=True), dest]
+        if args.helper:
+            command += ["--ro-bind", args.helper, "/fixture/olo-rex-link"]
+        for key, value in {"HOME": "/var/tmp/home", "XDG_RUNTIME_DIR": "/var/tmp/runtime", "TMPDIR": "/var/tmp",
+                           "SHELL": "/bin/sh", "PATH": "/fixture:/usr/bin:/bin", "LANG": "C.UTF-8"}.items():
+            command += ["--setenv", key, value]
+        command += ["--chdir", "/var/tmp", "--", "/fixture/tests", "--ignored", "--exact", full, "--nocapture"]
+        print(f"Testing {args.server_bin} with {args.helper or 'no helper'} using {full}", flush=True)
+        run = subprocess.run(command, env={"PATH": "/usr/bin:/bin"}, capture_output=True,
+                             stdin=subprocess.DEVNULL, timeout=120, text=True, errors="replace")
+        print(run.stdout, run.stderr, sep="\n", flush=True)
+        if (run.returncode != 0 or "test result: ok. 1 passed;" not in run.stdout or "not tried:" in run.stderr
+                or (not args.existing and "Verified private terminal trace" not in run.stderr)):
+            raise SystemExit("The private Rex test failed or did not run.")
+
+
+if __name__ == "__main__":
+    main()

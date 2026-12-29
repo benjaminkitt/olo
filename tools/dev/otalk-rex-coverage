@@ -1,0 +1,323 @@
+#!/usr/bin/python3
+"""Compare the compiled OTalk Rex command table with a private live client."""
+import argparse
+import hashlib
+import json
+import math
+import re
+import sys
+from html.parser import HTMLParser
+from pathlib import Path
+
+REFERENCE = Path(__file__).resolve().parents[2] / "docs" / "otalk" / "rex"
+SIGNATURE = "400552c793d5fc8d488ac593f39afec43b516c4d859f94de54ae0466066fbf76"
+CONTRACT = ("id", "group", "setting_path", "arguments", "mac_keys", "minProperties")
+# These change the Mac app's release feed. On Olo the desktop handles
+# installation. Server channels have their own controls on either platform.
+APP_UPDATE_POLICY = {"client.update.set_channel", "client.update.set_automation"}
+DETAILS = "cf4776e3734b10dd15d3b4ac7117246cf275d23b0bc357c91ba153ce32d72ef1"
+DEEP_DIVE = "4aec158fb743e638715248b084684745a71a670f018e63d160e1ec3f5d07c04d"
+
+
+def unique(items):
+    result = {}
+    for name, value in items:
+        if name in result:
+            raise ValueError(f"Duplicate key {name}")
+        result[name] = value
+    return result
+
+
+def load(path):
+    return json.loads(path.read_text(), object_pairs_hook=unique)
+
+
+def index(rows, field="id"):
+    return unique((row[field], row) for row in rows)
+
+
+def read_list(name):
+    path = REFERENCE / (name + ".jsonl")
+    return index(json.loads(line, object_pairs_hook=unique) for line in path.read_text().splitlines())
+
+
+def signature(rows):
+    ordered = [{key: rows[name][key] for key in CONTRACT if key in rows[name]} for name in sorted(rows)]
+    return hashlib.sha256(json.dumps(ordered, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def schema(value):
+    if value is None:
+        return {}, [], 0, []
+    if not isinstance(value, dict) or value.get("type") != "object":
+        raise ValueError("Expected an object schema.")
+    properties = value.get("properties", {})
+    if value.get("additionalProperties", True) and properties:
+        raise ValueError("Unexpected arguments allowed.")
+    required = sorted(value.get("required", []))
+    minimum = value.get("minProperties", 0)
+    choices = sorted(tuple(sorted(choice["required"])) for choice in value.get("anyOf", []))
+    unknown = set(value) - {"type", "additionalProperties", "properties", "required", "minProperties", "anyOf", "description", "title"}
+    if unknown:
+        raise ValueError(f"Unchecked schema keywords {sorted(unknown)}")
+    return properties, required, minimum, choices
+
+
+def reference(row):
+    props = {k: dict(v) for k, v in row.get("arguments", {}).items()}
+    required = sorted(k for k, v in props.items() if v.pop("required", False))
+    return props, required, row.get("minProperties", 0), []
+
+
+def action_schema(name, value):
+    props, required, minimum, choices = schema(value)
+    # The older Olo spelling names a mode with 'mode'. The Mac shape
+    # requires 'name'. Keep both spellings without making either optional.
+    if name == "client.mode.enter" and "mode" in props:
+        props = dict(props)
+        if props.pop("mode") != {"type": "string"} or choices != [("mode",), ("name",)] or required:
+            raise ValueError("Check the legacy mode alias.")
+        required, choices = ["name"], []
+    return props, required, minimum, choices
+
+
+def actions(data):
+    if isinstance(data, dict):
+        data = data["actions"]
+    if not isinstance(data, list):
+        raise ValueError("Expected an array of Rex actions.")
+    return index(data, "name")
+
+
+class MacActions(HTMLParser):
+    """Read the action ID and shortcut cells, ignoring examples in the description."""
+
+    def __init__(self):
+        super().__init__()
+        self.rows = []
+        self.cells = []
+        self.action = self.code = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "tr":
+            self.cells = []
+            self.action = False
+        elif tag == "td":
+            self.cells.append([])
+        elif tag == "span" and (dict(attrs).get("id") or "").startswith("action-"):
+            self.action = True
+        elif tag == "code" and self.cells:
+            self.code = True
+            self.cells[-1].append("")
+
+    def handle_data(self, data):
+        if self.code:
+            self.cells[-1][-1] += data
+
+    def handle_endtag(self, tag):
+        if tag == "code":
+            self.code = False
+        elif tag == "tr":
+            if self.action:
+                # A hidden search hint can have more code after the ID.
+                if len(self.cells) != 3 or not self.cells[1]:
+                    raise ValueError("Check the Mac Actions table format.")
+                self.rows.append((self.cells[1][0], self.cells[2]))
+            self.cells = []
+            self.action = False
+
+
+def compare_mac_page(rows, html):
+    parser = MacActions()
+    parser.feed(html)
+    parser.close()
+    published = unique(parser.rows)
+    if published.keys() != rows.keys():
+        changed = sorted(published.keys() ^ rows.keys())
+        raise ValueError("Check the Mac action IDs " + ", ".join(changed))
+    differences = sorted(name for name in rows if published[name] != rows[name]["mac_keys"])
+    if differences:
+        raise ValueError("Check the Mac shortcut lists for " + ", ".join(differences))
+    print(f"The published table matches {len(published)} IDs and {sum(map(len, published.values()))} default shortcuts.")
+
+
+def complete(row):
+    return not row["remaining"] and all(row.get(key) for key in ("location", "user", "automation", "expected", "check", "observed"))
+
+
+def olo_registration(missing):
+    absent = set(missing)
+    return ([f"Missing Olo action {name}" for name in sorted(absent - APP_UPDATE_POLICY)]
+            + [f"Unexpected app update policy {name}" for name in sorted(APP_UPDATE_POLICY - absent)])
+
+
+def check_details(details, reference=None):
+    """Preserve individual comparison cases as implementations change."""
+    fixed = [{k: row[k] for k in ("id", "lines", "section", "behavior", "inferred")} for row in details.values()]
+    digest = hashlib.sha256(json.dumps(fixed, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    if digest != DETAILS:
+        raise ValueError("The Mac behavior inventory changed. Review additions and removals against the deep dive.")
+    bounds = {}
+    if reference:
+        source = reference.read_bytes()
+        if hashlib.sha256(source).hexdigest() != DEEP_DIVE:
+            raise ValueError("The reference changed. Compare the updated sections before accepting their evidence.")
+        headings = [(i, m[1]) for i, line in enumerate(source.decode().splitlines(), 1)
+                    if (m := re.match(r"^### (\d+\.\d+) ", line))]
+        bounds = {key: (begin, next_heading - 1)
+                  for (begin, key), (next_heading, _) in zip(headings, headings[1:] + [(998, "")])}
+        if set(bounds) != {row["section"] for row in fixed}:
+            raise ValueError("A detailed section has no comparison.")
+    for row in details.values():
+        start, end = row["lines"]
+        low, high = bounds.get(row["section"], (1, 997))
+        if not low <= start <= end <= high or not row["check"] or row["bundle"] not in {f"B{i}" for i in range(1, 10)}:
+            raise ValueError(f"Check the reference and test for {row['id']}.")
+        if not row["remaining"] and (not row["location"] or not row["observed"]):
+            raise ValueError(f"Missing implementation or observation for {row['id']}.")
+    return sum(not r["remaining"] for r in details.values())
+
+
+def compare(rows, report, legacy, live, keymap):
+    problems = []
+    commands = index(report["commands"])
+    aliases = unique((name, entry["id"]) for entry in commands.values() for name in [entry["id"], *entry["aliases"]])
+    bridge = index(report["bridge"])
+    if not report["alternate"]:
+        problems.append("This is a standalone client report.")
+    if set(bridge) & set(aliases):
+        problems.append("The same ID names a bridge and a workspace action.")
+    wire = actions(report["registration"])
+    for section, registered in [("workspace", aliases), ("bridge", bridge)]:
+        for name in sorted(set(legacy[section]) - set(registered)):
+            problems.append(f"{name} is missing from the old {section} ID set.")
+    for name, row in rows.items():
+        command = commands.get(name)
+        if command is None:
+            problems.append(f"{name} has no declaration.")
+            continue
+        if not command["provider"]:
+            problems.append(f"{name} has no provider.")
+        try:
+            if schema(command.get("args")) != reference(row):
+                problems.append(f"{name} has different declared arguments.")
+            if command["supported"] != (name in wire):
+                problems.append(f"{name} disagrees with registration.")
+            if name in wire and action_schema(name, wire[name].get("args")) != reference(row):
+                problems.append(f"{name} has different registered arguments.")
+        except (KeyError, ValueError) as error:
+            problems.append(f"{name} {error}")
+        if complete(row) and (not command["supported"] or command["result"] == "interactive"):
+            problems.append(f"{name} claims evidence without a complete provider.")
+    for name, owner in aliases.items():
+        if commands[owner]["supported"] and name not in wire:
+            problems.append(f"{name} has no registration.")
+    if live is not None:
+        for name, entry in wire.items():
+            if name not in live:
+                problems.append(f"{name} is absent on the connected client.")
+            elif entry.get("args") != live[name].get("args"):
+                problems.append(f"{name} changed its arguments on the connected client.")
+        for name, entry in live.items():
+            if entry.get("kind") == "client" and name not in wire:
+                problems.append(f"{name} is advertised outside the compiled table.")
+    if keymap is not None:
+        offered = actions(keymap)
+        if keymap.get("diagnostics"):
+            problems.append("The effective keymap reports diagnostics.")
+        for binding in keymap["bindings"]:
+            name = binding.get("action")
+            if not name or name not in offered and name not in wire:
+                problems.append(f"Unresolved binding for {name!r}.")
+            if not binding.get("keys"):
+                problems.append(f"Missing chord for {name!r}.")
+            if name in wire:
+                try:
+                    props, required, minimum, choices = schema(wire[name].get("args"))
+                    args = binding.get("args")
+                    if args is None:
+                        args = {}
+                    if not isinstance(args, dict):
+                        raise ValueError("Expected an object of arguments.")
+                    if name == "client.mode.enter" and "mode" in args and "name" in args and args["mode"] != args["name"]:
+                        raise ValueError("The mode names disagree.")
+                    if set(args) - set(props) or not set(required) <= set(args) or len(args) < minimum or choices and not any(set(keys) <= set(args) for keys in choices):
+                        problems.append(f"Check the arguments bound to {name}.")
+                    for k, v in args.items():
+                        if k in props and not accepts(props[k], v):
+                            problems.append(f"Check {k} bound to {name}.")
+                except (KeyError, ValueError) as error:
+                    problems.append(f"Binding for {name} {error}")
+    return problems, sorted(set(rows) - set(wire))
+
+
+def accepts(spec, value):
+    valid = {"boolean": (bool,), "integer": (int,), "number": (int, float), "string": (str,), "array": (list,), "object": (dict,)}
+    if type(value) not in valid[spec["type"]] or ("enum" in spec and value not in spec["enum"]):
+        return False
+    if type(value) is float and not math.isfinite(value):
+        return False
+    if spec["type"] in ("integer", "number"):
+        return (("minimum" not in spec or value >= spec["minimum"])
+                and ("maximum" not in spec or value <= spec["maximum"])
+                and ("exclusiveMinimum" not in spec or value > spec["exclusiveMinimum"])
+                and ("exclusiveMaximum" not in spec or value < spec["exclusiveMaximum"]))
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--inventory", action="store_true", help="Check declarations without signing off on behavior.")
+    mode.add_argument("--olo", action="store_true", help="Check Olo's complete live command registration, aliases, argument types and shortcuts.")
+    parser.add_argument("--report", type=Path, help="JSON from the command_report example")
+    parser.add_argument("--actions", type=Path, help="JSON from rex -C CLIENT actions --json")
+    parser.add_argument("--keymap", type=Path, help="Effective client.keymap response for this connection")
+    parser.add_argument("--mac-actions", type=Path, help="Saved HTML from Rex Docs, References, Mac Actions")
+    parser.add_argument("--deep-dive", type=Path, help="Check source ranges against the local build 2522 deep dive")
+    options = parser.parse_args()
+    rows, workflows = read_list("actions"), read_list("checks")
+    details = read_list("details")
+    verified_details = check_details(details, options.deep_dive)
+    print(f"Deep dive covers {len({r['section'] for r in details.values()})} sections. "
+          f"{verified_details}/{len(details)} comparisons complete, "
+          f"{sum(bool(r['observed']) for r in details.values())} with observations.")
+    if options.mac_actions:
+        compare_mac_page(rows, options.mac_actions.read_text())
+    if len(rows) != 239 or sum("setting_path" in r for r in rows.values()) != 88 or signature(rows) != SIGNATURE:
+        raise ValueError("The Mac 1.0.2 build 2522 contracts changed.")
+    if len(workflows) != 96 or sum("@" in k for k in workflows) != 51:
+        raise ValueError("The non-catalog checklist changed.")
+    if not options.inventory and not all((options.report, options.actions, options.keymap)):
+        parser.error("Supply the compiled report, live actions and effective keymap, or select --inventory.")
+    if (options.actions or options.keymap) and not options.report:
+        parser.error("A live comparison needs --report.")
+    applicable = set(rows) - APP_UPDATE_POLICY
+    verified = sum(complete(rows[name]) for name in applicable)
+    closed = sum(complete(r) for r in workflows.values())
+    print(f"Mac 2522 has {len(rows)} actions including 88 settings. Olo handles updates at the desktop level.")
+    print(f"Verified {verified}/{len(applicable)} applicable outcomes and {closed}/{len(workflows)} workflow checks.")
+    if not options.report:
+        return 0
+    report = load(options.report)
+    live = actions(load(options.actions)) if options.actions else None
+    keymap = load(options.keymap) if options.keymap else None
+    problems, missing = compare(rows, report, load(REFERENCE / "olo-ids.json"), live, keymap)
+    print(f"API {report['revision']} registers {len(rows) - len(missing)}/{len(rows)} reference IDs.")
+    if missing:
+        print("Unregistered " + ", ".join(missing))
+    if options.olo:
+        problems.extend(olo_registration(missing))
+    for issue in problems:
+        print(issue, file=sys.stderr)
+    if options.olo:
+        return int(bool(problems))
+    return int(bool(problems) or not options.inventory and (
+        bool(missing) or not all(map(complete, rows.values())) or closed != len(workflows) or verified_details != len(details)))
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ValueError, TypeError, KeyError, OSError) as error:
+        sys.exit(f"Cannot validate the Rex inventory. {error}")

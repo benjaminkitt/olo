@@ -1,0 +1,219 @@
+"""Exercise a pinned Rex tab against the two private servers from the hosts case."""
+
+import json
+import os
+from pathlib import Path
+
+
+def exercise(session, owner, studio, studio_tab, intent, invoke, rpc, remote, listener, *, bridge, check, wait_for, save_report,
+             install, action, settings, selected, guard_local, apps, set_records, refused):
+    path = session.profile / "rex/terminal/quick-terminal.json"
+    server = Path("/work/remote/server.sock")
+    check(session.args.client_case == ["quick-remote"] and listener[0] == "127.0.0.1"
+          and Path.cwd() == Path("/work") and server.is_socket() and server.resolve() == server
+          and session.profile == Path("/work/desk/profile") and not os.path.lexists(path),
+          "Start with the guarded two-server fixture and no Quick Terminal.")
+    host = "host:harbor"
+    address = f"http://127.0.0.1:{listener[1]}"
+    saved = dict(id=host, label="Harbor", endpoint=address, connect_at_start=False)
+    initial = settings()["rex"]
+    instance = remote("server.status")["instance_id"]
+    check(instance and instance != rpc("server.status")["instance_id"], "Expected separate Rex servers.")
+    # The title duplicates the local session. Only the full address is safe.
+    options = dict(command=["/usr/bin/sleep", "600"], shell="none", cwd="/work/remote")
+    layout = dict(block=dict(flavor="com.superlogical.terminal.shell", options=options))
+    created = remote("session.create", label="Studio", initial_windows=[dict(layout=layout)])
+    sid = created["session_id"]
+    [window] = created["initial_windows"]
+    tab = window["window_id"]
+    [pane] = window["block_ids"]
+    target = dict(host=host, session=sid, tab=tab)
+    proof = []
+
+    def record(stage, **values):
+        proof.append(dict(stage=stage, **values))
+        save_report("quick-remote", proof)
+
+    def program():
+        child = remote("com.superlogical.terminal.process", session_id=sid, block_id=pane).get("child") or {}
+        if not child.get("pid"):
+            return
+        process = Path("/proc") / str(child["pid"])
+        check((process / "exe").samefile("/usr/bin/sleep") and process.stat().st_uid == os.getuid(),
+              "Unexpected remote program.")
+        return child["pid"], (process / "stat").read_text().rsplit(")", 1)[1].split()[19]
+
+    original = wait_for("the private remote program", program, 8)
+
+    def check_target():
+        guard_local()
+        check(path.resolve(strict=True) == path and path.stat().st_mode & 0o077 == 0
+              and json.loads(path.read_bytes())["target"] == target, "The saved Quick Terminal was redirected.")
+        check(remote("server.status")["instance_id"] == instance and program() == original
+              and [s["session_id"] for s in remote("session.list")["sessions"]] == [sid]
+              and [s["session_id"] for s in rpc("session.list")["sessions"]] == [studio],
+              "Quick Terminal replaced the server, program or session.")
+
+    def connect():
+        answer = action("connect", host=host)
+        check(answer["host"] == host and answer["endpoint"] == address, "The wrong host connected.")
+        wait_for("the remote Studio session", lambda: any(
+            row["remote"] and (row["host"], row["id"]) == (host, sid)
+            for row in invoke("inventory")["sessions"]))
+        [client] = apps(remote)
+        check(client["client_id"] and client["principal"]["pid"] == os.getpid()
+              and remote("server.status")["instance_id"] == instance, "The remote host changed.")
+        return client["client_id"]
+
+    def disconnect():
+        check(action("disconnect", host=host) == {"disconnected": host}, "The wrong host disconnected.")
+        wait_for("the remote client to leave", lambda: not apps(remote))
+        selected("local", studio, studio_tab)
+        check_target()
+
+    def layers():
+        session.pid = owner["pid"]
+        return [t for t in session.menu(tree=True) if (t.get("layer") or "").startswith("rex-quick-terminal")]
+
+    def panel(label=None):
+        rows = layers()
+        if len(rows) != 1 or not rows[0].get("active"):
+            return
+        nodes = [n for n in rows[0]["nodes"] if not n.get("offscreen")]
+        terminals = [n for n in nodes if n["role"] == "Terminal"]
+        if label:
+            return (not terminals and any(n["role"] == "Button" and n.get("name") == label and n["enabled"] for n in nodes))
+        current = invoke("inventory")["current"] or {}
+        return (len(terminals) == 1 and terminals[0].get("focused") and current.get("remote")
+                and (current["host"], current["id"], current["window_id"]) == (host, sid, tab))
+
+    def hide():
+        check(len(layers()) == 1, "Expected one Quick Terminal before hiding it.")
+        session.launch("open", "rex", "--quick-terminal")
+        wait_for("the panel to hide", lambda: not layers())
+        check_target()
+
+    def open_panel(label=None):
+        selected("local", studio, studio_tab)
+        check(not layers(), "Quick Terminal was already open.")
+        session.launch("open", "rex", "--quick-terminal")
+        wait_for("the saved remote panel or its recovery controls", lambda: panel(label), 12)
+        check_target()
+        if label:
+            listing = invoke("inventory")
+            check(not apps(remote) and not any(h["remote"] and h["connected"] for h in listing["hosts"])
+                  and not listing["current"], "The blocked panel connected or fell back to another shell.")
+        hide()
+        selected("local", studio, studio_tab)
+
+    def choose(name, key):
+        def menu():
+            for tree in session.menu(tree=True):
+                rows = [n for n in tree["nodes"] if n["role"] == "MenuItem" and n["enabled"]]
+                if sum(n.get("name") == name for n in rows) == 1 and session.menu(window_picture=tree["surface"]).get("ready"):
+                    return tree["surface"], [n["name"] for n in rows], next((i for i, n in enumerate(rows) if n.get("selected")), -1)
+        surface, labels, index = wait_for(name, menu, 6)
+        for _ in labels:
+            if labels.index(name) == index:
+                break
+            session.kit("key", 108 if index < labels.index(name) else 103)
+            _, _, index = wait_for("the tab menu highlight",
+                                   lambda: (m := menu()) and m[:2] == (surface, labels) and m[2] != index and m, 5)
+        check(index >= 0 and labels[index] == name and menu() == (surface, labels, index), "The tab menu changed.")
+        guard_local()
+        session.kit("key", key)
+
+    def failed_attach():
+        import threading
+
+        check(bridge.server_address == listener and bridge.server_address[0] == "127.0.0.1",
+              "Expect the same private listener throughout the retry.")
+        failed, retry, ready = threading.Event(), threading.Event(), threading.Event()
+        verify = bridge.verify_request
+
+        def one_drop(request, peer):
+            # Reject the first connection before forwarding any bytes.
+            # Hold the next one until we inspect the panel and both servers.
+            if not failed.is_set():
+                failed.set()
+                return False
+            retry.set()
+            return ready.wait(12) and verify(request, peer)
+
+        bridge.verify_request = one_drop
+        try:
+            selected("local", studio, studio_tab)
+            session.launch("open", "rex", "--quick-terminal")
+            wait_for("the disconnected panel before retry", lambda: panel("Reconnect"), 10)
+            [layer] = layers()
+            reconnect = [n for n in layer["nodes"] if n["role"] == "Button" and n.get("name") == "Reconnect"
+                         and n["enabled"] and not n.get("offscreen")]
+            check_target()
+            check(settings()["rex"] == dict(initial, hosts=records) and not failed.is_set() and not apps(remote)
+                  and len(reconnect) == 1 and panel("Reconnect") and layers()[0]["surface"] == layer["surface"],
+                  "The panel connected on its own or changed the reconnect target.")
+            # Reconnect is the default on the disconnected pane.
+            session.kit("key", 28)
+            check(failed.wait(6) and retry.wait(12), "The bridge did not see the failed attach and a retry.")
+            [waiting] = layers()
+            listing = invoke("inventory")
+            check(waiting["surface"] == layer["surface"] and waiting.get("active")
+                  and not any(n["role"] == "Terminal" and not n.get("offscreen") for n in waiting["nodes"])
+                  and not listing["current"] and not any(h["remote"] and h["connected"] for h in listing["hosts"])
+                  and not apps(remote), "The failed attach exposed or selected another terminal.")
+            check_target()
+        finally:
+            bridge.verify_request = verify
+            ready.set()
+        wait_for("the original remote pane after retry", panel, 16)
+        check(layers()[0]["surface"] == layer["surface"] and len(apps(remote)) == 1,
+              "Retry replaced the panel or created extra clients.")
+        hide()
+        selected("local", studio, studio_tab)
+        record("dropped connection", attempted_on_request=True, empty_during_retry=True,
+               same_panel=True, original_program=True, local_selected=True)
+
+    records = install([saved])
+    try:
+        first = connect()
+        intent("OpenRexSessionIntent", session=dict(host=host, id=sid))
+        selected(host, sid, tab)
+        win, nodes = session.inspect()
+        [item] = [n for n in nodes if n["role"] == "Tab" and n.get("selected") and not n.get("offscreen")]
+        check(win["surface"] == owner["surface"] and win["pid"] == owner["pid"] and win["focused"],
+              "The tab left the private workspace.")
+        session.kit("click", *(round(win["content"][axis] + item[axis] + item[dim] / 2)
+                               for axis, dim in (("x", "width"), ("y", "height"))), "right")
+        choose("Quick Terminal", 106)
+        choose("Use This Tab", 57)
+        wait_for("the remote tab in Quick Terminal", panel, 12)
+        wait_for("the private target record", path.is_file, 8)
+        check_target()
+        check([c["client_id"] for c in apps(remote)] == [first], "Pinning reconnected the host.")
+        hide()
+        intent("OpenRexSessionIntent", session=dict(host="local", id=studio))
+        selected("local", studio, studio_tab)
+        record("pin remote", context_menu=True, original_program=True)
+
+        disconnect()
+        open_panel("Reconnect")
+        check(settings()["rex"] == dict(initial, hosts=records), "The failed presentation changed the saved host.")
+        record("disconnected", empty=True, offered_reconnect=True, connected=False, local_selected=True)
+        second = connect()
+        open_panel()
+        check([c["client_id"] for c in apps(remote)] == [second], "Opening the pinned tab reconnected the host.")
+        record("explicit reconnect", original_target=True, original_program=True, local_selected=True)
+
+        disconnect()
+        failed_attach()
+        disconnect()
+        install([])
+        open_panel("Return to Workspace")
+        check(settings()["rex"] == initial, "The missing host was recreated.")
+        record("removed", empty=True, offered_return=True, connected=False, original_program=True)
+    finally:
+        if apps(remote):
+            action("disconnect", host=host)
+        if settings()["rex"]["hosts"]:
+            install([])
+    print("Checked remote Quick Terminal, disconnect, explicit reconnect and host removal.", flush=True)

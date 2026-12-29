@@ -205,7 +205,9 @@ impl ArmadaEngine {
             Err(e) => return Err(("folder_unreadable".into(), format!("{said} can’t be read: {e}"))),
         };
         let whole = std::fs::canonicalize(&path).map_err(|e| ("folder_unreadable".to_owned(), format!("{said} can’t be read: {e}")))?;
-        Ok((whole.to_string_lossy().into_owned(), made))
+        // A link can resolve to a name the project manifest can't store.
+        let whole = whole.into_os_string().into_string().map_err(|_| ("folder_unreadable".to_owned(), /* words */ "The folder path isn’t valid UTF-8.".to_owned()))?;
+        Ok((whole, made))
     }
 
     /// `path` as a person reads it: `~/…` within the account's home.

@@ -1,0 +1,1251 @@
+"""Exercise saved hosts on a disposable desktop with its own private loopback."""
+
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import errno
+import json
+import os
+from pathlib import Path
+import select
+import socket
+import socketserver
+import subprocess
+import tempfile
+import threading
+from urllib.parse import urlencode
+
+
+KEY = "host:server-update"
+OTHER = "host:other"
+PANEL = "Meridian · Olo Rex Client"
+ERROR = "Couldn’t open the Rex link"
+CHANGED = "The host or its connection changed. Choose the host again."
+ROOT = Path("/work/remote")
+SOCKET = ROOT / "server.sock"
+
+
+# These two private jobs accept three fixed messages. A mark identifies
+# the stream at the relay and the color identifies it on the desktop.
+RECEIVER = r"""
+import os, signal, sys, tty
+name = sys.argv[1]
+if name not in ("North", "South") or os.getcwd() != "/work/remote" or not os.isatty(0) or not os.getuid():
+    raise RuntimeError("Expected one of the two private terminals.")
+signal.alarm(600)
+tty.setraw(0)
+while key := os.read(0, 1):
+    if key not in (b"A", b"B", b"C"):
+        continue
+    color = {"North": {b"A": 0, b"B": 1, b"C": 2}, "South": {b"A": 1, b"B": 2, b"C": 0}}[name][key]
+    rgb = (b"244;35;51", b"26;228;67", b"38;64;249")[color]
+    frame = b"\033[?25l\033[2J\033[HRexGrid-" + name.encode() + b"-" + key + b"\033[48;2;" + rgb + b"m"
+    frame += b"".join(b"\033[%d;1H" % n + b" " * 26 for n in range(2, 10)) + b"\033[0m"
+    while frame:
+        frame = frame[os.write(1, frame):]
+"""
+
+
+class TerminalProbe:
+    """Observe only the two fixture labels in terminal responses on this listener."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.controls = 0
+        self.seen = {}
+
+    def notice(self, sender, data):
+        with self.lock:
+            for phase in "ABC":
+                for name in ("North", "South"):
+                    if f"RexGrid-{name}-{phase}".encode() in data:
+                        self.seen.setdefault((name, phase), sender)
+
+    def pair(self, phase):
+        with self.lock:
+            north, south = (self.seen.get((name, phase)) for name in ("North", "South"))
+            if north and south:
+                return north, south, self.controls
+
+    def cut_north(self, pair):
+        with self.lock:
+            north, south, controls = pair
+            if (north is south or not controls or self.controls != controls or north.fileno() < 0
+                    or south.fileno() < 0 or north.getpeername()[0] != "127.0.0.1"):
+                raise RuntimeError("The private terminal connections changed before the cut.")
+            north.shutdown(socket.SHUT_RDWR)
+
+
+class Bridge(socketserver.BaseRequestHandler):
+    """Each port reaches one private Rex server."""
+
+    def handle(self):
+        with socket.socket(socket.AF_UNIX) as server:
+            server.connect(str(self.server.rex_socket))
+            peers = {server: self.request, self.request: server}
+            probe = getattr(self.server, "terminal_probe", None)
+            header = b""
+            terminal = False
+            tail = b""
+            try:
+                while peers:
+                    for src in select.select(list(peers), [], [])[0]:
+                        data = src.recv(65536)
+                        if data:
+                            if probe and src is server:
+                                # Classify the upgrade response only. Never read
+                                # client requests or save frame contents.
+                                if header is not None:
+                                    header += data[:8192 - len(header)]
+                                    if b"\r\n\r\n" in header:
+                                        head = header.partition(b"\r\n\r\n")[0].lower().splitlines()
+                                        protocols = {line.partition(b":")[2].strip() for line in head
+                                                     if line.startswith(b"sec-websocket-protocol:")}
+                                        terminal = b"rex.data.terminal.v1" in protocols
+                                        if b"rex.control.v1" in protocols:
+                                            with probe.lock:
+                                                probe.controls += 1
+                                        header = None
+                                    elif len(header) == 8192:
+                                        header = None
+                                if terminal:
+                                    joined = tail + data
+                                    probe.notice(self.request, joined)
+                                    tail = joined[-16:]
+                            peers[src].sendall(data)
+                        else:
+                            try:
+                                peers.pop(src).shutdown(socket.SHUT_WR)
+                            except OSError as exc:
+                                if exc.errno != errno.ENOTCONN:
+                                    raise
+            except ConnectionError:
+                pass
+
+
+@contextmanager
+def remote_server(check, wait_for, *, extra=False):
+    root = Path("/work/extra") if extra else ROOT
+    path = root / "server.sock"
+    log_path = Path("/out/host-extra.log" if extra else "/out/host-server.log")
+    root.mkdir(mode=0o700)
+    endpoint = "unix://" + str(path)
+    env = dict(os.environ, HOME=str(root), REX_SERVER_SOCKET=endpoint)
+    for key in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"):
+        directory = root / key
+        directory.mkdir(mode=0o700)
+        env[key] = str(directory)
+    rex = ["/usr/bin/rex", "--server=" + endpoint, "--autostart=false"]
+
+    def query(method, **args):
+        check(server.poll() is None, "The private server stopped.")
+        return json.loads(subprocess.check_output([*rex, "api", "call", method, json.dumps(args)],
+                                                  cwd=root, env=env, stdin=subprocess.DEVNULL, timeout=10))
+
+    # Saved addresses require a network transport. Keep the listener inside
+    # Bubblewrap and leave the accept queue untouched until the positive case.
+    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Bridge) as listener, \
+            log_path.open("xb") as log, \
+            subprocess.Popen([*rex, "server", "run", "--listen", endpoint, "--restore=false", "--state-dir", root / "state"],
+                             env=env, cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=log) as server:
+        listener.rex_socket = path
+        thread = threading.Thread(target=listener.serve_forever, args=(.05,), daemon=True)
+        try:
+            wait_for("the private Rex socket", path.is_socket, 10)
+            check(not query("session.list").get("sessions"), "The test server already has sessions.")
+            status = query("server.status")
+            check(status["pid"] == server.pid and status["instance_id"], "The test server has an unexpected PID.")
+            yield query, listener, thread
+        finally:
+            if thread.is_alive():
+                listener.shutdown()
+                thread.join()
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
+
+
+def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, wait_for, save_report, view, rpc):
+    desktop = session.desktop()
+    work = Path("/work")
+    owner = session.front(title)
+    local = "unix:///work/rex.sock"
+    check(session.args.client and session.args.client_case in (["hosts"], ["ssh"], ["cross-host"], ["quick-remote"], ["host-reminders"], ["host-states"]) and os.getuid() != 0
+          and Path.cwd() == work and os.environ["HOME"] == "/work/home"
+          and session.scratch == work / "desk" and session.profile.resolve(strict=True) == work / "desk/profile"
+          and desktop["OLO_TEST_DESKTOP"] == session.name and desktop["OLO_TEST_DESKTOP_ID"]
+          and Path(desktop["HOME"]).resolve(strict=True) == work / "desk/desks" / session.name / "home"
+          and Path(desktop["XDG_RUNTIME_DIR"]).resolve(strict=True) == work / "desk/run"
+          and session.private_socket().is_socket() and (work / "rex.sock").is_socket()
+          and os.environ["REX_SERVER_SOCKET"] == session.env["REX_SERVER_SOCKET"] == local
+          and Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk")
+          and {name for _, name in socket.if_nameindex()} == {"lo"},
+          "Hosts requires the isolated Rex fixture with its own loopback.")
+
+    def settings():
+        return session.ipc("get_settings")["settings"]
+
+    initial = settings()["rex"]
+    check(not initial["hosts"] and not initial["kept_forwards"] and not initial["kept"], "Expected a fresh desktop.")
+    server_id = rpc("server.status")["instance_id"]
+    studio_tab = view(studio)["active_window_id"]
+    proof = []
+
+    def record(step, **info):
+        proof.append(dict(step=step, **info))
+        save_report("hosts", proof)
+
+    def same(a, b):
+        return all(a.get(k) == b[k] for k in ("pid", "id", "surface", "title"))
+
+    def window(caption, pid=owner["pid"]):
+        return next((w for w in session.screen() if w["title"] == caption and w["focused"] and w.get("surface")
+                     and not w.get("settling") and (pid is None or w["pid"] == pid)), None)
+
+    def workspace():
+        wait_for("the original Rex window", lambda: (w := window(title, owner["pid"])) and same(w, owner), 8)
+        session.pid = owner["pid"]
+
+    def apps(call, **scope):
+        return [c for c in call("client.list", **scope)["clients"]
+                if (c.get("info") or {}).get("kind") == "app" and c.get("connection_state") == "connected"]
+
+    def guard_local():
+        clients = apps(rpc, session_id=studio)
+        check(rpc("server.status")["instance_id"] == server_id and view(studio)["active_window_id"] == studio_tab
+              and len(clients) == 1 and clients[0]["client_id"] == client_id and clients[0]["principal"]["pid"] == owner["pid"]
+              and Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk")
+              and any(same(w, owner) for w in session.screen()), "Studio or its connection changed.")
+
+    def set_records(rows):
+        s = settings()
+        check(dict(s["rex"], hosts=[]) == initial, "The desktop changed outside the saved records.")
+        session.ipc("set_settings", settings=dict(s, rex=dict(initial, hosts=rows)))
+        actual = settings()["rex"]["hosts"]
+        check(len(rows) == len(actual) and all(not any(entry["grants"].values()) and
+              all(entry[k] == value for k, value in requested.items()) for entry, requested in zip(actual, rows)),
+              "The saved host or its grants changed.")
+        return actual
+
+    def followed_by_rex(rows):
+        expected = {row["id"]: row["label"] for row in rows}
+
+        def followed():
+            hosts = invoke("inventory")["hosts"]
+            return ({h["id"]: h["name"] for h in hosts if h["remote"]} == expected
+                    and not any(h["connected"] for h in hosts if h["remote"]))
+        wait_for("Rex to follow the saved hosts", followed, 10)
+
+    def install(rows):
+        actual = set_records(rows)
+        followed_by_rex(rows)
+        return actual
+
+    def action(name, **args):
+        command = "client.host." + name
+        result = intent("RunRexActionIntent", action=dict(id=command, args=args) if args else command)
+        check(result["result"] == "actions" and len(result["results"]) == 1, f"Unexpected {name} response.")
+        return result["results"][0]
+
+    def refused(call, expected):
+        try:
+            call()
+        except RuntimeError as exc:
+            response = json.loads(str(exc).split(" failed. ", 1)[1])
+            check(response.get("ok") is False and response.get("error") == expected, f"Unexpected refusal. {exc}")
+        else:
+            raise RuntimeError("An invalid host request succeeded.")
+
+    def link(host, op):
+        return "rex://host?" + urlencode(dict(host_id=host, action=op))
+
+    def denial(reason, capture=None):
+        alert = wait_for("the rejected link", lambda: window(ERROR), 10)
+        session.pid = owner["pid"]
+        session.find(reason, ERROR)
+        shown, _ = session.find("OK", ERROR, role="Button", enabled=True)
+        buttons = [n["name"] for tree in session.menu(tree=True) if tree["surface"] == alert["surface"]
+                   for n in tree["nodes"] if n["role"] == "Button"]
+        check(buttons == ["OK"] and alert["id"] != owner["id"] and same(shown, alert)
+              and same(window(ERROR) or {}, alert), "The link replaced Studio or its alert.")
+        if capture:
+            capture(ERROR)
+            check(same(window(ERROR) or {}, alert), "The rejection alert changed during the capture.")
+        session.kit("key", 28)  # The only button is the default.
+        session.gone(ERROR)
+        workspace()
+
+    def selected(host, sid, tab):
+        def showing():
+            row = invoke("inventory")["current"] or {}
+            if (row.get("host"), row.get("id"), row.get("window_id")) != (host, sid, tab):
+                return
+            w, nodes = session.inspect()
+            return (row["remote"] == (host != "local") and w and w["focused"] and same(w, owner)
+                    and any(n.get("focused") and n["role"] == "Terminal" and not n.get("offscreen") for n in nodes))
+        workspace()
+        wait_for("the selected terminal in " + host, showing, 12)
+
+    def choose(field, caption, label):
+        def menu():
+            for tree in session.menu(tree=True):
+                items = [n for n in tree["nodes"] if n["role"] == "MenuItem" and n["enabled"]]
+                labels = [n["name"] for n in items]
+                if label in labels and session.menu(window_picture=tree["surface"]).get("ready"):
+                    return labels, next((i for i, n in enumerate(items) if n.get("selected")), -1)
+
+        session.click(field, caption, "ComboBox")
+        labels, at = wait_for("the menu choices", menu, 5)
+        check(labels.count(label) == 1, "The menu label is ambiguous.")
+        goal = labels.index(label)
+        for _ in labels:
+            if at == goal:
+                break
+            session.kit("key", 108 if at < goal else 103)
+            _, at = wait_for("the next menu choice", lambda: (now := menu()) and now[0] == labels and now[1] != at and now, 5)
+        check(at == goal, "Could not select the intended item.")
+        session.kit("key", 57)
+        session.find(field, caption, role="ComboBox", value=label)
+
+    def switch(host, label):
+        caption = "Choose a Host"
+
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            result = worker.submit(action, "switch")
+            picker = wait_for(caption, lambda: window(caption), 6)
+            try:
+                choose("Host", caption, label)
+                session.find(host, caption, role="Label")
+                session.click("Switch", caption)
+                session.gone(caption)
+                check(result.result(timeout=10)["host"] == host, "The client switched to the wrong saved host.")
+            finally:
+                if any(same(w, picker) for w in session.screen()):
+                    session.ipc("close", id=picker["id"])
+
+    def client(command):
+        reply = intent("RunRexActionIntent", action=command)
+        check(reply["result"] == "actions" and len(reply["results"]) == 1, "Expected one local command result.")
+        return reply["results"][0]
+
+    def permissions(host, name, grants, *, hold=False):
+        workspace()
+        guard_local()
+        saved = settings()["rex"]
+        check(invoke("inventory")["current"]["host"] == host, "The selected host changed before Permissions.")
+        before = settings()
+        if hold:
+            check(client("host.permissions") is None, "The direct inspector returned an unexpected result.")
+        else:
+            check(client("client.permissions") is None, "Unexpected Permissions response.")
+
+            def page():
+                workspace()
+                session.find("Host tools", title, role="ComboBox", value="Permissions")
+                session.find("Review sound devices and app notifications here. When “Share Screen” opens, choose a window or screen and click “Share”, or click “Cancel”.", title, role="Label")
+                for label in ("Host Permissions…", "Device Access…", "Sound Preferences…", "Notifications…"):
+                    session.find(label, title, role="Button", enabled=True)
+                check(settings() == before and invoke("inventory")["current"]["host"] == host,
+                      "The Permissions page changed a setting or switched hosts.")
+
+            page()
+            if host != "local":
+                log = Path("/out/host-server.log")
+                offset = log.stat().st_size
+                session.click("Device Access…", title)
+                access = wait_for("the protected device report", lambda: window("Device Access"), 8)
+                wait_for("the remote access policy", lambda: b"netapi_method=server.status rpc_status=200"
+                         in log.read_bytes()[offset:], 8)
+                check(not any(t.get("surface") == access["surface"] for t in session.menu(tree=True))
+                      and same(window("Device Access") or {}, access), "The private report changed or exposed its contents.")
+                session.ipc("close", id=access["id"])
+                session.gone("Device Access")
+                page()
+                for label, caption, tab in (("Sound Preferences…", "Sound", "Devices"),
+                                            ("Notifications…", "Notifications Preferences", "Applications")):
+                    session.click(label, title)
+                    pane = wait_for(caption, lambda: window(caption, None), 8)
+                    check(pane["pid"] != owner["pid"]
+                          and Path(f"/proc/{pane['pid']}/exe").samefile("/target/debug/olo-preferences"),
+                          "A device shortcut left private desktop Preferences.")
+                    session.pid = pane["pid"]
+                    shown, _ = session.find(lambda n: n.get("name") == tab and n.get("selected"), caption, role="Tab")
+                    check(same(shown, pane) and same(window(caption, pane["pid"]) or {}, pane),
+                          "The device shortcut opened another window or tab.")
+                    session.ipc("close", id=pane["id"])
+                    session.gone(caption)
+                    page()
+                record("permissions page", device_access=True, sound="Devices", notifications="Applications", sharing_guidance=True, settings_unchanged=True)
+            session.click("Host Permissions…", title)
+        caption = name + " · Olo Rex Client"
+        panel = wait_for(caption, lambda: window(caption, None), 10)
+        check(panel["pid"] != owner["pid"] and Path(f"/proc/{panel['pid']}/exe").samefile("/target/debug/olo-preferences"),
+              "Permissions must open in desktop Preferences.")
+        session.pid = panel["pid"]
+        matches, _ = session.find(lambda n: n.get("name") == "Permissions" and n.get("selected"), caption, role="ListItem")
+        check(same(matches, panel), "Permissions changed the host inspector.")
+        local_host = host == "local"
+        session.find("Sessions on this computer may:" if local_host else f"Sessions on {name} may:", caption, role="Label")
+        for key, label in (("open_links", "Open links on this computer"), ("ui_remote_control", "Control Rex windows and panes")):
+            _, node = session.find(label, caption, role="CheckBox")
+            check(node.get("checked") == grants[key], "Permissions displayed another host’s choices.")
+        check(settings()["rex"] == saved and same(window(caption, panel["pid"]) or {}, panel),
+              "Opening Permissions changed a grant or selected another host.")
+        if hold:
+            return panel
+        session.ipc("close", id=panel["id"])
+        session.gone(caption)
+        workspace()
+        page()
+        session.click("Done", title)
+        wait_for("Permissions to close", lambda: not session.locate("Host tools", title, role="ComboBox"))
+        check(settings() == before and settings()["rex"] == saved, "Closing Permissions changed a setting, host or grant.")
+        record("client.permissions", local=local_host, matched=True, unchanged=True)
+
+    def tools(address, revision):
+        command = "otalk:host-tools"
+        items = session.menu(menus_window=owner["surface"])["entries"]
+        check(any(item["command"] == command and item["enabled"] and not item["checked"] for item in items),
+              "The workspace did not offer Host Tools.")
+        check(session.menu(invoke_window=dict(surface=owner["surface"], command=command))["ok"],
+              "Host Tools did not open.")
+        session.find("Host tools", title, role="ComboBox", value="Connection")
+        for name in ("Switch Hosts…", "Add Host…", "Disconnect from Host…"):
+            session.find(name, title, role="Button", enabled=True)
+        check(not session.locate("Connect to Host…", title, role="Button"), "A connected host still offers Connect.")
+        choose("Host tools", title, "Account")
+        for name in ("Edit Host…", "Remove Host…"):
+            session.find(name, title, role="Button", enabled=True)
+
+        choose("Host tools", title, "Recovery")
+        session.find("Diagnostics…", title, role="Button", enabled=True)
+        check(not session.locate("Restart Rex Server…", title, role="Button"),
+              "Host Tools offered a managed restart on an HTTP host.")
+        choose("Host tools", title, "Server")
+        session.find("Device Access…", title, role="Button", enabled=True)
+        # The report is protected. Verify the fresh request on our second
+        # server without reading or recording the dialog contents.
+        log = Path("/out/host-server.log")
+        start = log.stat().st_size
+        session.click("Running Server…", title)
+        report = wait_for("the protected server report", lambda: window("Running Server"), 8)
+        wait_for("a fresh remote server status", lambda: b"netapi_method=server.status rpc_status=200"
+                 in log.read_bytes()[start:], 8)
+        check(not any(tree.get("surface") == report["surface"] for tree in session.menu(tree=True))
+              and same(window("Running Server") or {}, report), "The server report changed or exposed its contents.")
+        session.ipc("close", id=report["id"])
+        session.gone("Running Server")
+        workspace()
+
+        choose("Host tools", title, "Forwarding")
+        routes = "Routes and Forwards"
+        session.click("Routes and Forwards…", title)
+        panel = wait_for("the connected host's routes", lambda: window(routes), 8)
+        session.find("Harbor", routes, role="Label")
+        session.find(address, routes, role="Label")
+        session.find(lambda n: f"API {revision} of " in (n.get("name") or ""), routes, role="Label")
+        session.find("Preferred route", routes, role="TextInput", value=address)
+        session.find("Listener", routes, role="TextInput", value="0")
+        session.find("Open Forward…", routes, role="Button", enabled=True)
+        # A local Unix socket must never become a remote route.
+        session.fill("Preferred route", routes, "unix://" + str(SOCKET))
+        session.click("Use Route…", routes)
+        session.find("invalid endpoint: Choose a network address for a saved host.", routes, role="Label")
+        check(same(window(routes) or {}, panel), "A local socket advanced to route confirmation.")
+        session.click("Refresh", routes)
+        session.find("Preferred route", routes, role="TextInput", value=address)
+        session.ipc("close", id=panel["id"])
+        session.gone(routes)
+        workspace()
+        session.click("Done", title)
+        wait_for("Host Tools to close", lambda: not session.locate("Host tools", title, role="ComboBox"))
+        record("host tools", server_status=True, selected_api=revision, local_route_refused=True)
+
+    workspace()
+    guard_local()
+    if session.args.client_case in (["cross-host"], ["quick-remote"], ["host-reminders"], ["host-states"]):
+        import runpy
+        driver = "otalk-rex-" + session.args.client_case[0]
+        case = runpy.run_path(str(Path(__file__).with_name(driver)))
+        with remote_server(check, wait_for) as (remote, listener, thread):
+            thread.start()
+            extra = {"bridge": listener} if session.args.client_case == ["quick-remote"] else {}
+            if session.args.client_case == ["host-states"]:
+                extra = dict(link=link, denial=denial, changed=CHANGED, choose=choose,
+                             permissions=permissions, workspace=workspace)
+            case["exercise"](session, owner, studio, studio_tab, intent, invoke, rpc, remote, listener.server_address,
+                             check=check, wait_for=wait_for, save_report=save_report, install=install, set_records=set_records, **extra,
+                             action=action, refused=refused, settings=settings, selected=selected, guard_local=guard_local, apps=apps)
+        return
+    if session.args.client_case == ["ssh"]:
+        import runpy
+        ssh = runpy.run_path(str(Path(__file__).with_name("otalk-rex-ssh")))
+
+        def reopened(new_owner):
+            nonlocal owner, client_id
+
+            def attached():
+                links = apps(rpc, session_id=studio)
+                if len(links) == 1 and links[0]["principal"]["pid"] == new_owner["pid"]:
+                    return links[0]["client_id"]
+
+            client_id = wait_for("the replacement Studio client", attached, 10)
+            owner = new_owner
+            guard_local()
+
+        with remote_server(check, wait_for) as (remote, bridge, thread):
+            ssh["exercise_ssh"](session, owner, studio, studio_tab, intent, invoke, remote, check=check, wait_for=wait_for,
+                                bridge=bridge, thread=thread, switch=switch, reopened=reopened,
+                                action=action, refused=refused, settings=settings, install=install, selected=selected,
+                                guard_local=guard_local, apps=apps, record=record)
+        return
+    local_label = invoke("inventory")["hosts"][0]["name"]
+
+    def no_invitation():
+        status = rpc("server.status")
+        pairing = status.get("pairing") or {}
+        check(status["instance_id"] == server_id and not any(pairing.get(k) for k in ("open_until", "devices", "request")),
+              "Pair a Device needs an empty local test server.")
+
+    no_invitation()
+    check(intent("RunRexActionIntent", action="client.pair_device") == dict(result="actions", results=[{"visible": True}]),
+          "Pair a Device did not confirm its window.")
+    devices = wait_for("the private device window", lambda: window("Pair a Device"))
+    session.find("This computer", devices["title"], role="Label")
+    dialog, _ = session.find("Done", devices["title"], role="Button", enabled=True)
+    check(same(dialog, devices) and devices["id"] != owner["id"], "Pairing opened another client.")
+    no_invitation()
+    session.click("Done", devices["title"])
+    session.gone(devices["title"])
+    workspace()
+    guard_local()
+    no_invitation()
+    check(settings()["rex"] == initial, "Opening Pair a Device changed a local grant.")
+    record("client.pair_device", visible=True, dismissed=True, invitation=False)
+
+    with remote_server(check, wait_for) as (remote, listener, thread):
+        instance = remote("server.status")["instance_id"]
+        check(instance != server_id, "The servers must have distinct identities.")
+        address = "http://127.0.0.1:" + str(listener.server_address[1])
+        host = dict(id=KEY, label="Meridian", endpoint=address, connect_at_start=False)
+        # This display name is the other record's exact ID. Its transport
+        # has no registered plugin on the private server.
+        other = dict(id=OTHER, label=KEY, endpoint="net+no-fixture-plugin://127.0.0.1", connect_at_start=False)
+
+        def quiet():
+            check(not thread.is_alive() and not select.select([listener], [], [], 0)[0],
+                  "The saved address received a connection before an explicit Connect.")
+
+        def answer(edit, records, stale=False):
+            caption = "Edit Host" if edit else "Connect to Host"
+            workspace()
+            previous = {w["id"] for w in session.screen()}
+            check(settings()["rex"] == dict(initial, hosts=records), "The desktop record changed before the link.")
+            session.launch("open", "rex", link(KEY, "edit" if edit else "connect"))
+            prompt = wait_for(caption, lambda: window(caption), 8)
+            check(prompt["id"] not in previous, "An existing prompt took the request.")
+            if stale:
+                # Keep the same normalized address, label and ID in the hub.
+                # Only a second read of the exact desktop record can detect this.
+                records = install([dict(host, endpoint=address + " "), other])
+            # Edit is the first button. Return on Connect must choose Cancel.
+            for key in ((15, 57) if edit else (28,)):
+                guard_local()
+                check(remote("server.status")["instance_id"] == instance
+                      and settings()["rex"] == dict(initial, hosts=records)
+                      and records[0]["endpoint"].strip() == address and records[0]["id"] == KEY
+                      and not records[0]["moved_to"] and not any(records[0]["grants"].values()),
+                      "The identity or permissions changed under the host question.")
+                quiet()
+                session.pid = owner["pid"]
+                live = window(caption)
+                check(live and same(live, prompt)
+                      and not any(t.get("surface") == live["surface"] for t in session.menu(tree=True))
+                      and same(window(caption) or {}, prompt), "The original protected question lost focus.")
+                session.kit("key", key)
+            session.gone(caption)
+            quiet()
+
+        try:
+            records = install([host, other])
+            invalid = link(KEY, "edit") + "&host_id=" + OTHER
+            refused(lambda: session.run(session.program, "--profile", session.profile, "open", "rex", invalid,
+                                        env=dict(session.env, OLO_SOCKET=str(session.private_socket()))),
+                    "This saved host link is incomplete or invalid.")
+            session.launch("open", "rex", link(host["label"], "edit"))
+            denial(CHANGED)
+            session.launch("open", "rex", link(OTHER, "connect"))
+            denial("invalid endpoint: This network plugin isn’t registered on the local server.")
+            record("denied", duplicate_id=True, display_name=True, absent_plugin=True)
+            install([dict(host, moved_to=OTHER), other])
+            session.launch("open", "rex", link(KEY, "connect"))
+            denial(CHANGED)
+            install([other])
+            session.launch("open", "rex", link(KEY, "edit"))
+            denial(CHANGED)
+            record("moved and removed", alias=OTHER)
+            records = install([host, other])
+            answer(True, records, stale=True)
+            denial(CHANGED)
+            check(not any(w.get("app_id") == "olo.preferences" for w in session.screen()), "A stale link opened Preferences.")
+            record("stale edit", stored_address_changed=True)
+            records = install([host, other])
+            answer(False, records)
+            workspace()
+            answer(True, records)
+            panel = wait_for("the desktop saved host editor", lambda: window(PANEL, None), 10)
+            check(panel["pid"] != owner["pid"] and Path(f"/proc/{panel['pid']}/exe").samefile("/target/debug/olo-preferences"),
+                  "Edit must use desktop Preferences.")
+            session.find("Address", PANEL, role="TextInput", value=address)
+            session.find("Name", PANEL, role="TextInput", value=host["label"])
+            check(settings()["rex"] == dict(initial, hosts=records), "Opening Preferences changed the saved record.")
+            # The host inspector's title follows the name as it changes.
+            session.click("Name", PANEL, "TextInput")
+            session.find("Name", PANEL, role="TextInput", focused=True)
+            session.kit("key", 29, 30)
+            session.ipc("insert_text", text="Harbor")
+            changed = "Harbor · Olo Rex Client"
+            renamed, _ = session.find("Name", changed, role="TextInput", value="Harbor")
+            check(same(renamed, dict(panel, title=changed)), "Renaming the host replaced the editor.")
+            edited = [dict(records[0], label="Harbor"), records[1]]
+            wait_for("only the selected record to change", lambda: settings()["rex"] == dict(initial, hosts=edited))
+            session.ipc("close", id=panel["id"])
+            session.gone(changed)
+            workspace()
+            wait_for("the renamed host", lambda: any(h["id"] == KEY and h["name"] == "Harbor"
+                                                     for h in invoke("inventory")["hosts"]))
+            quiet()
+            record("edit and cancel", id=KEY, listener_connections=0, label="Harbor")
+
+            check(session.args.client_case == ["hosts"] and listener.server_address[0] == "127.0.0.1",
+                  "The stream check needs its private Hosts listener.")
+            listener.terminal_probe = probe = TerminalProbe()
+            sessions = {}
+            labels = {}
+            for name in ("North", "South"):
+                options = dict(command=["/usr/bin/python3", "-IB", "-c", RECEIVER, name], shell="none", cwd=str(ROOT))
+                layout = dict(block=dict(flavor="com.superlogical.terminal.shell", options=options))
+                created = remote("session.create", label=name, initial_windows=[dict(layout=layout)])
+                tab = created["initial_windows"][0]
+                sessions[created["session_id"]] = (tab["window_id"], tab["block_ids"][0])
+                labels[created["session_id"]] = name
+
+            def programs():
+                result = {}
+                for sid, (_, pane) in sessions.items():
+                    process = remote("com.superlogical.terminal.process", session_id=sid, block_id=pane)
+                    pid = (process.get("child") or {}).get("pid")
+                    if not pid:
+                        return
+                    proc = Path("/proc") / str(pid)
+                    with (proc / "cmdline").open("rb") as command:
+                        argv = command.read(8192).split(b"\0")
+                    check((proc / "exe").samefile("/usr/bin/python3") and (proc / "cwd").samefile(ROOT)
+                          and argv[-3:] == [RECEIVER.encode(), labels[sid].encode(), b""],
+                          "A private terminal receiver changed.")
+                    result[sid] = (pid, int((proc / "stat").read_text().rsplit(")", 1)[1].split()[19]))
+                return result
+
+            original = wait_for("two private jobs", programs, 8)
+            quiet()
+
+            # The empty recording desktop still owns both private jobs.
+            # Keep the network listener idle until an explicit Connect.
+            install([])
+
+            def add_host(save, destination=address):
+                workspace()
+                guard_local()
+                prior = {w["id"] for w in session.screen()}
+                check(settings()["rex"] == initial and client("client.host.add") == {"requested": "add-host"},
+                      "Expected Add Host to request the private Preferences form.")
+                caption = "Add Host"
+                form = wait_for("the saved host form", lambda: window(caption, None), 10)
+                check(form["id"] not in prior and form["pid"] != owner["pid"]
+                      and Path(f"/proc/{form['pid']}/exe").samefile("/target/debug/olo-preferences"),
+                      "The host form is not from the private Preferences build.")
+                session.pid = form["pid"]
+                # The kit omits the value of an empty field.
+                for label in ("Address", "Name"):
+                    current, field = session.find(label, caption, role="TextInput", enabled=True)
+                    check(same(form, current) and not field.get("value"), f"Expected an empty {label} field in Add Host.")
+                session.find("Add", caption, role="Button", enabled=False)
+                check(not session.locate("Set Rex up there if it needs it", caption),
+                      "A settings-only host form offered server provisioning.")
+                session.fill("Address", caption, "unix:///work/rex.sock")
+                session.find("Choose a network address for a saved host.", caption, role="Label")
+                session.find("Add", caption, role="Button", enabled=False)
+                session.fill("Address", caption, destination)
+                session.find("Add", caption, role="Button", enabled=True)
+                check(not session.locate("Set Rex up there if it needs it", caption),
+                      "Saving a destination should not offer server setup.")
+                session.fill("Name", caption, "Cove")
+                button = "Add" if save else "Cancel"
+                ready, _ = session.find(button, caption, role="Button", enabled=True)
+                check(same(form, ready) and settings()["rex"] == initial, "A draft host was saved early.")
+                wait_for("the painted host form", lambda: session.menu(window_picture=form["surface"]).get("ready"), 6)
+                quiet()
+                session.click(button, caption)
+                session.gone(caption)
+                # Close only the host pane that this launch opened.
+                parent = "Olo Rex Client Preferences"
+                pane = wait_for("the Hosts list", lambda: window(parent, form["pid"]), 8)
+                check(pane["id"] not in prior, "Add Host reused an earlier Preferences window.")
+                session.ipc("close", id=pane["id"])
+                session.gone(parent)
+                workspace()
+                quiet()
+                guard_local()
+
+            add_host(False)
+            check(settings()["rex"] == initial and not any(h["remote"] for h in invoke("inventory")["hosts"]),
+                  "Cancel saved a draft host.")
+            record("client.host.add", outcome="cancelled", listener_connections=0)
+            for scheme, destination in (("SSH", address.replace("http://", "ssh://tester@")),
+                                        ("plugin", other["endpoint"])):
+                add_host(True, destination)
+                [row] = wait_for("one saved " + scheme + " destination", lambda: settings()["rex"]["hosts"])
+                check(row["label"] == "Cove" and row["endpoint"] == destination and not row["connect_at_start"]
+                      and not row["moved_to"] and not any(row["grants"].values())
+                      and settings()["rex"] == dict(initial, hosts=[row]), "Add changed the destination or its grants.")
+                followed_by_rex([row])
+                quiet()
+                check(not apps(remote) and not any(w["title"] == "Sign In" for w in session.screen()),
+                      "Saving a host started a connection or asked a sign-in question.")
+                install([])
+                record("client.host.add", outcome="saved", scheme=scheme, endpoint_preserved=True, grants=False, automatic=False)
+            add_host(True)
+            [saved] = wait_for("one new saved host", lambda: settings()["rex"]["hosts"])
+            key = saved["id"]
+            check(key and key not in ("local", KEY, OTHER) and saved["label"] == "Cove" and saved["endpoint"] == address
+                  and not saved["connect_at_start"] and not saved["moved_to"] and not any(saved["grants"].values())
+                  and settings()["rex"] == dict(initial, hosts=[saved]), "Add changed startup, grants or other settings.")
+            wait_for("the disconnected host in OTalk", lambda: any(
+                h["id"] == key and h["remote"] and h["name"] == "Cove" and not h["connected"]
+                for h in invoke("inventory")["hosts"]), 10)
+            quiet()
+            check(not apps(remote), "Saving a host opened a control connection.")
+            record("client.host.add", outcome="saved", listener_connections=0, grants=False, automatic=False)
+            thread.start()
+            connected = action("connect", host=key)
+            check(connected["host"] == key and connected["endpoint"] == address and connected["api_revision"] > 0,
+                  "Explicit Connect picked the wrong address.")
+            wait_for("both jobs on the newly added host", lambda: {
+                s["id"] for s in invoke("inventory")["sessions"] if s["host"] == key and s["remote"]} == set(sessions), 15)
+            check(len(apps(remote)) == 1 and programs() == original and settings()["rex"] == dict(initial, hosts=[saved]),
+                  "Connect changed grants, settings or running programs.")
+            check(action("disconnect", host=key) == {"disconnected": key}, "Disconnect selected another record.")
+            wait_for("the added host to disconnect", lambda: not apps(remote), 10)
+            selected("local", studio, studio_tab)
+            guard_local()
+            record("client.host.add", outcome="connected on request", kept_programs=len(original))
+            install(edited)
+            opened = action("connect", host=KEY)
+            check(opened["host"] == KEY and opened["endpoint"] == address and opened["api_revision"] > 0,
+                  "Connect used the wrong record.")
+            pinned = apps(remote)
+            check(len(pinned) == 1 and pinned[0]["principal"]["pid"] == os.getpid(),
+                  "Expected one client from the private bridge.")
+            # KEY also names the disconnected record. Filtering first would
+            # try the missing plugin instead of declining a second Connect.
+            refused(lambda: action("connect", host=KEY), "There’s no available host for this action.")
+
+            def listed():
+                rows = [s for s in invoke("inventory")["sessions"] if s["remote"]]
+                if len(rows) == 2 and all(s["host"] == KEY and s["window_id"] for s in rows):
+                    return rows
+
+            rows = wait_for("both private sessions", listed, 15)
+            check({s["id"]: s["window_id"] for s in rows} == {k: v[0] for k, v in sessions.items()},
+                  "The published sessions differ from the second server.")
+            sid, tab = rows[1]["id"], rows[1]["window_id"]
+            intent("OpenRexSessionIntent", session=dict(host=KEY, id=sid))
+            selected(KEY, sid, tab)
+            tools(address, opened["api_revision"])
+            check(settings()["rex"] == dict(initial, hosts=edited), "Opening Host Tools changed the saved hosts.")
+            switch("local", local_label)
+            selected("local", studio, studio_tab)
+            switch(KEY, "Harbor")
+            selected(KEY, sid, tab)
+
+            # A desktop window is separate from a server tab. Leave the first
+            # workspace on the second remote session while the new one moves.
+            def check_window(w, sid):
+                tab, block = sessions[sid]
+
+                def presented():
+                    inventory = invoke("inventory")
+                    row = inventory["current"] or {}
+                    shown, nodes = session.inspect()
+                    return (inventory["frontmost"] and row.get("remote") and row["host"] == KEY
+                            and row["id"] == sid and row["window_id"] == tab and shown and shown["focused"]
+                            and same(shown, w) and any(n["role"] == "Terminal" and n.get("focused")
+                                                     and not n.get("offscreen") for n in nodes))
+
+                wait_for("the selected window and remote terminal", presented, 10)
+                remote_tab = remote("session.view", session_id=sid)
+                check(remote_tab["session_id"] == sid and remote_tab["active_window_id"] == tab
+                      and [(t["window_id"], t["focused_block_id"]) for t in remote_tab["windows"]] == [(tab, block)]
+                      and remote("server.status")["instance_id"] == instance
+                      and [c["client_id"] for c in apps(remote)] == [pinned[0]["client_id"]],
+                      "The remote server, connected client, tab or pane changed.")
+
+            def workspaces():
+                return [w for w in session.screen() if w.get("pid") == owner["pid"]
+                        and w["app_id"] == owner["app_id"] and w["title"] == title and w.get("surface")]
+
+            def new_window():
+                pair = workspaces()
+                if len(pair) == 2 and any(same(w, owner) for w in pair):
+                    return next((w for w in pair if w["id"] != owner["id"] and w["surface"] != owner["surface"]
+                                 and w["focused"] and not w.get("settling")), None)
+
+            check(len(workspaces()) == 1, "Expected one workspace before New Window.")
+            created = intent("RunRexActionIntent", action="client.window.new")
+            check(created["result"] == "actions" and len(created["results"]) == 1
+                  and created["results"][0]["window_id"] > 0, "New Window did not return a workspace.")
+            extra = wait_for("a second OTalk window on the same host", new_window, 10)
+            check_window(extra, sid)
+            first = rows[0]["id"]
+            intent("OpenRexSessionIntent", session=dict(host=KEY, id=first))
+            check_window(extra, first)
+            for w, current in ((owner, sid), (extra, first)):
+                session.ipc("activate", id=w["id"])
+                check_window(w, current)
+
+            def one_lost_stream():
+                from PIL import Image
+
+                pair = ((owner, sid), (extra, first))
+
+                def send(phase):
+                    check(programs() == original and remote("server.status")["instance_id"] == instance
+                          and [c["client_id"] for c in apps(remote)] == [pinned[0]["client_id"]],
+                          "The private programs or their client changed.")
+                    with ThreadPoolExecutor(max_workers=2) as jobs:
+                        writes = [jobs.submit(remote, "com.superlogical.terminal.write", session_id=current,
+                                              block_id=sessions[current][1], args={"data": phase}) for _, current in pair]
+                        for write in writes:
+                            write.result(timeout=12)
+
+                def painted(w, current, channel):
+                    session.ipc("activate", id=w["id"])
+                    check_window(w, current)
+
+                    def visible():
+                        shown, nodes = session.inspect()
+                        if not same(shown or {}, w) or not shown["focused"]:
+                            return
+                        panes = [n for n in nodes if n["role"] == "Terminal" and n.get("focused") and not n.get("offscreen")]
+                        if len(panes) != 1 or not session.menu(window_picture=w["surface"]).get("ready"):
+                            return
+                        box, pane = shown["content"], panes[0]
+                        x = round(box["x"] + pane["x"])
+                        y = round(box["y"] + pane["y"])
+                        width, height = round(min(pane["width"], 370)), round(min(pane["height"], 220))
+                        check(width > 0 and height > 0, "The test terminal has no visible bounds.")
+                        with tempfile.TemporaryDirectory(dir=session.scratch) as folder:
+                            path = Path(folder) / "pane.png"
+                            session.kit("shot", path, x, y, width, height)
+                            with Image.open(path) as frame:
+                                colors = frame.convert("RGB").getcolors(16384) or []
+                                hits = sum(count for count, rgb in colors if rgb[channel] >= 150 and
+                                           all(v < rgb[channel] - 75 for k, v in enumerate(rgb) if k != channel))
+                                return hits * 24 > frame.width * frame.height
+
+                    wait_for("the new terminal color in " + labels[current], visible, 8)
+
+                send("A")
+                before_cut = wait_for("both marked terminal streams", lambda: probe.pair("A"), 8)
+                probe.cut_north(before_cut)
+                send("B")
+                for w, current in pair:
+                    painted(w, current, 1 if labels[current] == "North" else 2)
+                send("C")
+                after_cut = wait_for("fresh output from both streams", lambda: probe.pair("C"), 8)
+                check(after_cut[0] is not before_cut[0] and after_cut[1] is before_cut[1]
+                      and after_cut[2] == before_cut[2], "A different terminal or the shared control connection restarted.")
+                for w, current in pair:
+                    painted(w, current, 2 if labels[current] == "North" else 0)
+                check(programs() == original, "A stream cut restarted a terminal program.")
+                record("terminal recovery", windows=2, programs_preserved=True, control_preserved=True,
+                       recovered="North", uninterrupted="South", both_repainted=True)
+
+            one_lost_stream()
+            check(same(new_window() or {}, extra), "The extra window lost focus before Close Window.")
+            closed = intent("RunRexActionIntent", action="client.window.close")
+            check(closed == {"result": "actions", "results": [None]}, "Close Window did not confirm closing.")
+            wait_for("only the original workspace", lambda: len(pair := workspaces()) == 1 and same(pair[0], owner), 10)
+            check_window(owner, sid)
+            guard_local()
+            check(programs() == original, "A remote job changed while opening or closing a desktop window.")
+            record("remote windows", original_selection_retained=True, same_server=True, same_client=True, kept_programs=len(original))
+            switch("local", local_label)
+            selected("local", studio, studio_tab)
+            check([c["client_id"] for c in apps(remote)] == [pinned[0]["client_id"]], "Switch reconnected the host.")
+            record("switch", host=KEY, revision=opened["api_revision"], returned_to_second=True)
+
+            def cancel_choice(command):
+                caption = "Choose a Host"
+                prior = {w["id"] for w in session.screen()}
+                connected = [c["client_id"] for c in apps(remote)]
+                selected("local", studio, studio_tab)
+                with ThreadPoolExecutor(max_workers=1) as worker:
+                    result = worker.submit(action, command)
+                    pick = wait_for(caption, lambda: window(caption), 8)
+                    try:
+                        session.find(command.capitalize(), caption, role="Button", enabled=True)
+                        wait_for("the painted picker", lambda: session.menu(window_picture=pick["surface"]).get("ready"), 6)
+                        cancel, _ = session.find("Cancel", caption, role="Button", enabled=True)
+                        check(pick["id"] not in prior and same(pick, cancel) and same(window(caption) or {}, pick)
+                              and not result.done(), "The picker finished before Cancel.")
+                        session.kit("move", round(pick["content"]["x"] + 8), round(pick["content"]["y"] + 8))
+                        session.click("Cancel", caption)
+                        session.gone(caption)
+                        refused(lambda: result.result(timeout=8), "Host selection cancelled.")
+                    finally:
+                        if any(same(w, pick) for w in session.screen()):
+                            session.ipc("close", id=pick["id"])
+                guard_local()
+                selected("local", studio, studio_tab)
+                check([c["client_id"] for c in apps(remote)] == connected and programs() == original
+                      and settings()["rex"] == dict(initial, hosts=edited), "Cancel changed a connection, program or record.")
+                record("cancel host picker", command="client.host." + command, connected=bool(connected))
+
+            cancel_choice("switch")
+            cancel_choice("disconnect")
+
+            def disconnect():
+                check(action("disconnect", host=KEY) == {"disconnected": KEY}, "Disconnect chose another host.")
+                wait_for("the remote control connection to close", lambda: not apps(remote), 10)
+                listing = invoke("inventory")
+                check(not any(s["remote"] for s in listing["sessions"])
+                      and {h["id"] for h in listing["hosts"] if h["remote"] and not h["connected"]} == {KEY, OTHER}
+                      and settings()["rex"] == dict(initial, hosts=edited) and programs() == original,
+                      "Disconnect changed the saved hosts, their grants or the running programs.")
+                guard_local()
+                selected("local", studio, studio_tab)
+
+            disconnect()
+            record("disconnect", kept_programs=len(original), studio_connected=True)
+            cancel_choice("connect")
+            # Keep the record and both sessions. A new control connection
+            # must choose its first session, even if Rex reuses a client ID.
+            again = action("connect", host=KEY)
+            check(again["host"] == KEY and again["endpoint"] == address, "Reconnect used another address.")
+            fresh = wait_for("the reconnected sessions", listed, 15)
+            check([s["id"] for s in fresh] == [s["id"] for s in rows], "The session order changed during reconnect.")
+            switch(KEY, "Harbor")
+            selected(KEY, fresh[0]["id"], fresh[0]["window_id"])
+            permissions(KEY, "Harbor", edited[0]["grants"])
+            selected(KEY, fresh[0]["id"], fresh[0]["window_id"])
+            # The command always targets this computer. This client
+            # uses an explicit Unix socket that it must not manage.
+            check(address == f"http://127.0.0.1:{listener.server_address[1]}"
+                  and again["endpoint"] == address and remote("server.status")["instance_id"] == instance,
+                  "The test endpoint changed before the restart refusal.")
+            refused(lambda: client("client.server.restart"), "Ask this server’s administrator to restart it.")
+            check(programs() == original and remote("server.status")["instance_id"] == instance,
+                  "A refused restart affected a server or one of its jobs.")
+            guard_local()
+            selected(KEY, fresh[0]["id"], fresh[0]["window_id"])
+            record("client.server.restart", active="http", target="custom unix", refused=True, kept_programs=len(original))
+
+            # Both ends of this forward are new Unix sockets in the same
+            # private fixture. No desktop grants or external ports change.
+            with tempfile.TemporaryDirectory(dir=work, prefix="sockets-") as folder, socket.socket(socket.AF_UNIX) as sink:
+                root = Path(folder)
+                here, there, destination = root / "from", root / "back", root / "to"
+                check(root.parent == work and root.resolve() == root and root.stat().st_uid == os.getuid()
+                      and root.stat().st_mode & 0o077 == 0 and not any(os.path.lexists(p) for p in (here, there, destination)),
+                      "Expected a new private socket folder.")
+                sink.bind(str(destination))
+                sink.listen(1)
+                sink.settimeout(8)
+
+                def stable():
+                    guard_local()
+                    check(programs() == original and remote("server.status")["instance_id"] == instance
+                          and settings()["rex"] == dict(initial, hosts=edited) and not any(edited[0]["grants"].values()),
+                          "A forward affected the test host, programs or grants.")
+
+                def forward(stop, mode, source=here):
+                    check(source in (here, there), "Only the two private listener paths are allowed.")
+                    command = "close_port_forward" if stop else "forward_port"
+                    caption = "Stop Forward" if stop else "Open Forward"
+                    selected(KEY, fresh[0]["id"], fresh[0]["window_id"])
+                    stable()
+                    check(not window(caption) and os.path.lexists(source) == stop and destination.is_socket(),
+                          "The private socket state changed before selection.")
+                    prior = {w["id"] for w in session.screen()}
+                    with ThreadPoolExecutor(max_workers=1) as worker:
+                        result = worker.submit(action, command)
+                        try:
+                            form = wait_for(caption, lambda: window(caption), 8)
+                            check(form["id"] not in prior and not result.done(), "A forward finished before selection.")
+                            session.find("Harbor", caption, role="Label")
+                            session.find(address, caption, role="Label")
+                            if stop:
+                                session.find("Open forwards", caption, role="ComboBox", value=f"Local {here} → {destination}")
+                                if source == there:
+                                    choose("Open forwards", caption, f"Remote {there} → {destination}")
+                                    session.find(lambda n: "closes after 15 minutes" in (n.get("name") or ""), caption, role="Label")
+                            else:
+                                session.find("Listen on", caption, role="ComboBox", value="This computer")
+                                if source == there:
+                                    choose("Listen on", caption, "Remote host")
+                                    choose("Close", caption, "After 15 minutes")
+                                session.find("Listener", caption, role="TextInput", value="0")
+                                session.fill("Listener", caption, str(source))
+                                session.fill("Destination", caption, "0" if mode == "invalid" else str(destination))
+                            button, _ = session.find(caption + "…", caption, role="Button", enabled=True)
+                            check(same(button, form) and not result.done(), "The forward form changed.")
+                            wait_for("the painted forward form", lambda: session.menu(window_picture=form["surface"]).get("ready"), 6)
+                            session.kit("move", round(form["content"]["x"] + 8), round(form["content"]["y"] + 8))
+                            session.click(caption + "…", caption)
+                            if mode == "invalid":
+                                session.find("Enter a loopback port or an absolute Unix socket path.", caption, role="Label")
+                                check(same(window(caption) or {}, form) and not os.path.lexists(source)
+                                      and not result.done(), "An invalid destination started a listener.")
+                                session.click("Cancel", caption)
+                            else:
+                                # Both windows have the same title. The second,
+                                # protected dialog alone can approve this pair.
+                                question = wait_for("the forward confirmation", lambda: (w := window(caption))
+                                                    and w["id"] not in prior and w["id"] != form["id"] and w, 8)
+                                for key in ((28,) if mode == "decline" else (15, 57)):
+                                    stable()
+                                    check(os.path.lexists(source) == stop and destination.is_socket() and not result.done()
+                                          and same(window(caption) or {}, question)
+                                          and not any(t.get("surface") == question["surface"] for t in session.menu(tree=True))
+                                          and same(window(caption) or {}, question), "The protected forward question changed.")
+                                    session.kit("key", key)
+                            session.gone(caption)
+                            if mode == "approve":
+                                check(result.result(timeout=12) == dict(host=KEY, stopped=stop), "The wrong host answered.")
+                                check(source.is_socket() if not stop else not os.path.lexists(source),
+                                      "The listener had not completed the change it reported.")
+                            else:
+                                refused(lambda: result.result(timeout=8), "Forward selection cancelled.")
+                                check(os.path.lexists(source) == stop, "Declining changed the listener.")
+                        finally:
+                            for w in session.screen():
+                                if w["id"] not in prior and w["pid"] == owner["pid"] and w["title"] == caption:
+                                    session.ipc("close", id=w["id"])
+                    stable()
+                    record("client.host." + command, outcome=mode, direction="remote" if source == there else "local",
+                           local_listener=here.is_socket(), remote_listener=there.is_socket())
+
+                def exchange(source=here):
+                    def expect(stream, message):
+                        with stream.makefile("rb") as data:
+                            check(data.read(len(message) + 1) == message, "The forward changed bytes or lost EOF.")
+
+                    check(source.is_socket() and destination.is_socket() and not source.is_symlink()
+                          and not destination.is_symlink(), "Only the two private sockets can carry this message.")
+                    with socket.socket(socket.AF_UNIX) as sender:
+                        sender.settimeout(8)
+                        sender.connect(str(source))
+                        sender.sendall(b"Studio")
+                        sender.shutdown(socket.SHUT_WR)
+                        with sink.accept()[0] as receiver:
+                            receiver.settimeout(8)
+                            expect(receiver, b"Studio")
+                            receiver.sendall(b"Harbor")
+                            receiver.shutdown(socket.SHUT_WR)
+                        expect(sender, b"Harbor")
+
+                refused(lambda: action("close_port_forward"), "This host has no open forwards.")
+                forward(False, "invalid")
+                forward(False, "decline")
+                forward(False, "approve")
+                exchange()
+                forward(False, "approve", there)
+                exchange(there)
+                exchange()
+                forward(True, "decline", there)
+                exchange(there)
+                forward(True, "approve", there)
+                check(here.is_socket() and not os.path.lexists(there), "Stop closed the wrong listener.")
+                exchange()
+                record("two Unix forwards", reverse_minutes=15, selected_second=True, first_still_works=True)
+                forward(True, "decline")
+                exchange()
+                forward(True, "approve")
+                refused(lambda: action("close_port_forward"), "This host has no open forwards.")
+                stable()
+                record("private Unix forward", two_way_trips=6, empty_refused=True, grants_changed=False)
+
+            switch("local", local_label)
+            selected("local", studio, studio_tab)
+            permissions("local", "This computer", initial["local"])
+            selected("local", studio, studio_tab)
+            disconnect()
+            record("reconnect", first_session=True, kept_programs=len(original))
+
+            # Work with one disposable, disconnected record. Never choose
+            # a host by its position in the picker.
+            only = install([edited[0]])
+            picker, confirm = "Choose a Host", "Remove Host"
+
+            def clean(records, connected=False):
+                guard_local()
+                expected = [pinned[0]["client_id"]] if connected else []
+                check(settings()["rex"] == dict(initial, hosts=records) and programs() == original
+                      and [c["client_id"] for c in apps(remote)] == expected and remote("server.status")["instance_id"] == instance,
+                      "A removal step changed an unrelated setting, connection or program.")
+
+            def remove(mode):
+                workspace()
+                connected = mode == "connected"
+                clean(only, connected)
+                def report(name):
+                    value = invoke(name)
+                    if name == "inventory":
+                        return value["hosts"], value["current"]
+                    return value
+
+                before = {name: report(name) for name in ("inventory", "commands", "keymap")} if mode == "cancel" else {}
+                prior = {w["id"] for w in session.screen()}
+                with ThreadPoolExecutor(max_workers=2) as worker:
+                    result = worker.submit(action, "remove")
+                    try:
+                        chosen = wait_for(picker, lambda: window(picker))
+                        check(chosen["id"] not in prior and not result.done(), "Remove finished before selection.")
+                        session.find("Host", picker, role="ComboBox", value="Harbor")
+                        session.find(KEY, picker, role="Label")
+                        session.find(address, picker, role="Label")
+                        wait_for("the painted host picker", lambda: session.menu(window_picture=chosen["surface"]).get("ready"), 6)
+                        if mode == "picker":
+                            session.click("Cancel", picker)
+                            session.gone(picker)
+                            refused(lambda: result.result(timeout=8), "Host selection cancelled.")
+                            workspace()
+                            clean(only)
+                            return
+                        # Return on this picker only opens the confirmation.
+                        choice, _ = session.find("Remove…", picker, role="Button", enabled=True)
+                        check(same(choice, chosen) and same(window(picker) or {}, chosen) and not result.done(),
+                              "The host selection changed before opening the confirmation.")
+                        session.kit("key", 28)
+                        try:
+                            session.gone(picker)
+                        except TimeoutError:
+                            save_report("remove-picker", dict(stage=mode, pending=not result.done(),
+                                        original=bool(same(window(picker) or {}, chosen)), question=bool(window(confirm))))
+                            raise
+                        question = wait_for(confirm, lambda: window(confirm))
+                        check(question["id"] not in prior and not result.done(), "Remove finished before approval.")
+                        # Hold the original question open while each read goes
+                        # through the same profile socket. Save no binding data.
+                        for name, expected in before.items():
+                            current = worker.submit(report, name).result(timeout=8)
+                            check(current == expected and not result.done() and same(window(confirm) or {}, question),
+                                  f"{name} changed the workspace or interrupted the pending approval.")
+                        if before:
+                            record("reports during removal", reports=list(before), pending=True)
+                        records = set_records([dict(edited[0], endpoint=address + " ")]) if mode == "stale" else only
+                        # The protected question has Remove Host first and
+                        # Cancel last. Return must take the default Cancel.
+                        for key in ((28,) if mode == "cancel" else (15, 57)):
+                            clean(records, connected)
+                            session.pid = owner["pid"]
+                            check(records[0]["id"] == KEY and records[0]["endpoint"].strip() == address
+                                  and not any(records[0]["grants"].values()) and not records[0]["moved_to"]
+                                  and not records[0]["connect_at_start"] and not result.done()
+                                  and same(window(confirm) or {}, question)
+                                  and not any(t["surface"] == question["surface"] for t in session.menu(tree=True))
+                                  and same(window(confirm) or {}, question), "The protected confirmation changed.")
+                            session.kit("key", key)
+                        session.gone(confirm)
+                        if connected:
+                            session.ipc("activate", id=owner["id"])
+                        workspace()
+                        if mode == "accept" or connected:
+                            check(result.result(timeout=12) == {"removed": KEY}, "Remove returned the wrong host.")
+                            if connected:
+                                wait_for("the removed host to disconnect", lambda: not apps(remote), 10)
+                            clean([])
+                            check(not any(h["remote"] for h in invoke("inventory")["hosts"]),
+                                  "The removed host stayed in the workspace.")
+                        else:
+                            refused(lambda: result.result(timeout=8), CHANGED if mode == "stale" else "The request was cancelled.")
+                            clean(records)
+                            followed_by_rex(records)
+                    finally:
+                        for w in session.screen():
+                            if w["id"] not in prior and w["pid"] == owner["pid"] and w["title"] in (picker, confirm):
+                                session.ipc("close", id=w["id"])
+
+            for mode in ("picker", "cancel", "stale", "accept"):
+                remove(mode)
+                record("client.host.remove", outcome=mode, kept_programs=len(original))
+                if mode == "stale":
+                    only = install([edited[0]])
+            refused(lambda: action("remove"), "There’s no available host for this action.")
+            clean([])
+            record("client.host.remove", outcome="no eligible host")
+
+            # Remove the same disposable host while both workspaces and
+            # the Permissions inspector still refer to it.
+            only = install([edited[0]])
+            reopened = action("connect", host=KEY)
+            check(reopened["host"] == KEY and reopened["endpoint"] == address, "Connected to the wrong host.")
+            rows = wait_for("both jobs before removal", listed, 15)
+            pinned = apps(remote)
+            check(len(pinned) == 1 and pinned[0]["principal"]["pid"] == os.getpid()
+                  and {r["id"] for r in rows} == set(sessions), "The private server changed before removal.")
+            a, b = rows
+            intent("OpenRexSessionIntent", session=dict(host=KEY, id=a["id"]))
+            check_window(owner, a["id"])
+            check(client("client.window.new")["window_id"] > 0, "Expected another workspace.")
+            extra = wait_for("the second Harbor workspace", new_window, 10)
+            intent("OpenRexSessionIntent", session=dict(host=KEY, id=b["id"]))
+            check_window(extra, b["id"])
+            session.ipc("activate", id=owner["id"])
+            check_window(owner, a["id"])
+            panel = permissions(KEY, "Harbor", only[0]["grants"], hold=True)
+            session.ipc("activate", id=owner["id"])
+            workspace()
+            check_window(owner, a["id"])
+            remove("connected")
+
+            def back_to_hosts():
+                session.pid = panel["pid"]
+                for tree in session.menu(tree=True):
+                    if tree.get("surface") != panel["surface"]:
+                        continue
+                    controls = [n for n in tree["nodes"] if not n.get("offscreen")]
+                    return (any(n["role"] == "Row" and (n.get("name") or "").startswith("This computer") for n in controls)
+                            and not any("Harbor" in (n.get("name") or "") or n.get("name") == "Control Rex windows and panes"
+                                        for n in controls))
+                return False
+
+            check(any(w["pid"] == panel["pid"] and w.get("surface") == panel["surface"] and w["id"] == panel["id"]
+                      for w in session.screen()), "The Permissions window was replaced.")
+            session.ipc("activate", id=panel["id"])
+            wait_for("Preferences to return to the host list without grants", back_to_hosts, 10)
+            clean([])
+            session.ipc("close", id=panel["id"])
+            wait_for("the inspector to close", lambda: not any(w["id"] == panel["id"] for w in session.screen()))
+            record("host.permissions", removed=True, host_list=True, local_unchanged=True)
+
+            for active in (owner, extra):
+                session.ipc("activate", id=active["id"])
+                session.pid = owner["pid"]
+                wait_for("focus after host removal", lambda: same(window(title) or {}, active), 8)
+                wait_for("Studio in the surviving workspace", lambda: (row := invoke("inventory")["current"])
+                         and row["host"] == "local" and row["id"] == studio and row["window_id"] == studio_tab, 8)
+            check(len(workspaces()) == 2 and same(new_window() or {}, extra), "A workspace disappeared with its host.")
+            check(client("client.window.close") is None, "The second workspace did not close.")
+            wait_for("only the Studio workspace", lambda: len(workspaces()) == 1 and same(workspaces()[0], owner), 10)
+            selected("local", studio, studio_tab)
+            clean([])
+            record("client.host.remove", outcome="connected", returned_windows=2, kept_programs=len(original))
+        finally:
+            install([])
+        check(settings()["rex"] == initial, "The original Rex settings did not return.")
+        guard_local()
+        record("restored", saved_hosts=0)
+    print("Checked saved host links, Preferences, host switching and disconnect.", flush=True)

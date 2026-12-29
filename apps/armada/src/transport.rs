@@ -2439,7 +2439,9 @@ impl OrderedLink {
         if let Some(dial) = dial {
             dial.check()?;
         }
-        if let Some(line) = self.conn.navigation_line() {
+        if let Some(line) = self.conn.navigation_line()
+            && !matches!(request, Request::ScreenInventory | Request::ScreenList)
+        {
             return line.call(request, wait);
         }
         let daemon_wire = self.conn.daemon_wire();
@@ -6200,9 +6202,7 @@ pub(crate) mod test_rpc {
         assert!(ArmadaConn::use_navigation_line(&Request::ReminderAdd { tree_id: "t".into(), handle: "a".into(), text: "ping".into(), give_now: false, place: None }));
         assert!(!ArmadaConn::use_navigation_line(&Request::ReminderAdd { tree_id: "t".into(), handle: "a".into(), text: "ping".into(), give_now: true, place: None }));
 
-        // 2. Real AppPort::Add + AppPort::Bound callback, a live Refresh batch holding
-        // DaemonStatus/ScreenList on the lists pipe, and standalone cold DaemonStatus:
-        // NO server auto-release timeouts; every blocker stays held until explicitly released.
+        // The server holds each callback or probe until the test releases it.
         let (add_seen_tx, add_seen_rx) = std::sync::mpsc::channel();
         let add_seen_tx = Arc::new(std::sync::Mutex::new(Some(add_seen_tx)));
         let (bound_tx, bound_rx) = tokio::sync::watch::channel(false);
@@ -6246,7 +6246,7 @@ pub(crate) mod test_rpc {
                         Request::AppPort { change: olo_armada_proto::ports::FromApp::Bound { .. }, .. } => {
                             let _ = bound_tx.send(true);
                         }
-                        Request::ScreenList => {
+                        Request::ScreenInventory => {
                             if let Some(tx) = batch_seen_tx.lock().unwrap().take() {
                                 let _ = tx.send(());
                             }
@@ -6254,7 +6254,7 @@ pub(crate) mod test_rpc {
                                 break;
                             }
                         }
-                        Request::DaemonStatus => {
+                        Request::DaemonStatus if *batch_rel_rx.borrow() => {
                             if let Some(tx) = status_seen_tx.lock().unwrap().take() {
                                 let _ = tx.send(());
                             }
@@ -6273,7 +6273,7 @@ pub(crate) mod test_rpc {
                 let _ = send.finish();
             }
         });
-        let nav = conn.open_navigation().expect("open navigation pipes");
+        let _nav = conn.open_navigation().expect("open navigation pipes");
 
         // 2a. AppPort::Bound must arrive and unblock held AppPort::Add without any server timeout.
         let conn_add = conn.clone();
@@ -6291,22 +6291,27 @@ pub(crate) mod test_rpc {
         assert!(add_thread.join().unwrap().unwrap().ok);
         let _ = bound_thread.join();
 
-        // 2b. While a live Refresh batch holds ScreenList on the NavigationLine lists pipe,
-        // AppPort::Bound must still complete immediately without queuing behind the batch.
-        let nav_batch = nav.clone();
-        let batch_thread = std::thread::spawn(move || nav_batch.batch([Request::TreeList, Request::ScreenList], ANSWER_WAIT));
-        batch_seen_rx.recv_timeout(HANG).expect("Refresh batch ScreenList reached server");
+        // Refresh can wait for an external screen probe. The project list must still work.
+        let refresh = conn.clone();
+        let batch_thread = std::thread::spawn(move || crate::fetch_snapshot(&refresh, None, Some(1)));
+        batch_seen_rx.recv_timeout(HANG).expect("the screen inventory reached the host");
         let conn_bound2 = conn.clone();
         let (b2_tx, b2_rx) = std::sync::mpsc::channel();
         let bound2_thread = std::thread::spawn(move || {
             let _ = b2_tx.send(conn_bound2.call_reply(Request::AppPort { ticket: "tk".into(), change: olo_armada_proto::ports::FromApp::Bound { id: "p2".into(), revision: 1, local: Some(8081) } }));
         });
         let bound2_res = b2_rx.recv_timeout(HANG);
+        let lists = conn.clone();
+        let (read, done) = std::sync::mpsc::channel();
+        let listing = std::thread::spawn(move || read.send(lists.call_reply(Request::TreeList)).unwrap());
+        let projects = done.recv_timeout(Duration::from_secs(2));
         let _ = batch_rel_tx.send(true);
         let batch_res = batch_thread.join().unwrap();
+        listing.join().unwrap();
         let _ = bound2_thread.join();
         assert!(bound2_res.expect("AppPort::Bound must not queue behind cold Refresh lists batch").unwrap().ok);
-        assert_eq!(batch_res.unwrap().len(), 2);
+        assert!(projects.expect("the screen probe blocked the project list").unwrap().ok);
+        batch_res.unwrap();
 
         // 2c. While standalone DaemonStatus is held, both PtyResize (terminal pipe) and
         // TreeList (lists pipe) complete immediately before DaemonStatus is released.

@@ -1,0 +1,549 @@
+"""Exercise Quick Terminal on the two displays in otalk-rex’s disposable desktop."""
+
+import json
+import os
+import runpy
+import time
+from pathlib import Path
+
+
+SHORTCUT = "otalk-rex-quick-terminal"
+TOGGLE = "client.quick_terminal.toggle"
+SETTINGS = "otalk:quick-settings"
+
+
+def exercise_quick(session, title, intent, *, check, wait_for, save_report, sessions, view, rpc):
+    root = Path("/work")
+    desk = root / "desk"
+    env = session.desktop()
+    data = Path(env["XDG_DATA_HOME"])
+    endpoint = "unix:///work/rex.sock"
+    check(session.args.client_case == ["quick"] and session.args.client and Path.cwd() == root
+          and session.scratch == desk and session.private_socket().is_socket() and os.getuid() != 0
+          and env["OLO_TEST_DESKTOP"] == session.name and env.get("OLO_TEST_DESKTOP_ID")
+          and data == desk / "desks" / session.name / "home/.local/share"
+          and data.resolve() == data and Path(env["XDG_RUNTIME_DIR"]).resolve() == desk / "run"
+          and session.client_binary == Path("/target/debug/otalk")
+          and Path(f"/proc/{env['pid']}/exe").samefile("/target/debug/olo-app-server")
+          and os.environ.get("REX_SERVER_SOCKET") == session.env["REX_SERVER_SOCKET"] == endpoint
+          and (root / "rex.sock").is_socket() and not sessions(), "Quick Terminal needs the private desktop and server.")
+    # app_server always launches the desktop profile.
+    session.profile = data / "olo/otalk"
+    session.profile.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    check(not session.profile.exists() and session.profile.resolve() == session.profile, "Expected an empty desktop profile.")
+    session.cli("demo", "rex", "--no-open")
+    file = session.profile / "rex/terminal/quick-terminal.json"
+    evidence = []
+
+    def record(stage, **values):
+        evidence.append(dict(stage=stage, **values))
+        save_report("quick-desktop", evidence)
+
+    def settings():
+        return session.ipc("get_settings")["settings"]
+
+    start = settings()
+    check(start["otalk_enabled"] and SHORTCUT not in start["keyboard"]["profile"]["shortcuts"],
+          "The fixture should start without a Quick Terminal shortcut.")
+
+    def bind(key, on=True):
+        change = settings()
+        change["keyboard"]["profile"]["shortcuts"][SHORTCUT] = [key] if key else []
+        change["otalk_enabled"] = on
+        session.ipc("set_settings", settings=change)
+        current = settings()
+        check(current["otalk_enabled"] == on and current["keyboard"]["profile"]["shortcuts"][SHORTCUT] == ([key] if key else []),
+              "The desktop did not retain the chosen binding.")
+
+    bind("Ctrl+F12", False)
+    try:
+        session.ipc("run_shortcut", id=SHORTCUT)
+    except RuntimeError as error:
+        check("no shortcut" in str(error), "The disabled action should be absent.")
+    else:
+        raise RuntimeError("An inactive OTalk shortcut ran.")
+    session.kit("key", 29, 88)
+    check(not sessions() and not file.exists(), "Disabled OTalk opened a session.")
+    record("disabled", hidden=True)
+    bind("Ctrl+F12")
+    session.ipc("record_shortcut", on=True)
+    session.kit("key", 29, 88)
+    check(not sessions() and not file.exists(), "Recording ran the shortcut.")
+    session.kit("key", 29, 88)
+    [quick] = wait_for("a cold Quick Terminal launch", sessions)
+    sid = quick["session_id"]
+    check(quick["label"] == "Quick Terminal", "The shortcut opened a normal session.")
+
+    def clients():
+        return [c["principal"]["pid"] for c in rpc("client.list", session_id=sid)["clients"]
+                if c.get("info", {}).get("kind") == "app" and c["connection_state"] == "connected"]
+
+    [pid] = wait_for("the new OTalk owner", clients)
+    check(Path(f"/proc/{pid}/exe").samefile(session.program), "Another program owns Quick Terminal.")
+    session.pid = pid
+
+    def read():
+        check(not file.is_symlink() and file.is_file() and file.resolve() == file and not file.stat().st_mode & 0o077,
+              "Quick Terminal did not use a private file.")
+        return json.loads(file.read_bytes())
+
+    def identity():
+        [tab] = view(sid)["windows"]
+        block = tab["focused_block_id"]
+        target = dict(host="local", session=sid, tab=tab["window_id"])
+        check(read()["target"] == target and clients() == [pid], "The shortcut was redirected.")
+        process = rpc("com.superlogical.terminal.process", session_id=sid, block_id=block)
+        fg = process.get("foreground") or {}
+        child = fg.get("pid")
+        if not child or child != (process.get("child") or {}).get("pid") or fg.get("name") != "bash":
+            return None
+        path = Path(f"/proc/{child}")
+        check(fg["user_id"] == os.getuid() and (path / "exe").samefile("/bin/bash"), "Expected a private shell.")
+        return target, block, child, (path / "stat").read_text().rsplit(")", 1)[1].split()[19]
+
+    def layers():
+        session.pid = pid
+        return [t for t in session.menu(tree=True) if (t.get("layer") or "").startswith("rex-quick-terminal")]
+
+    def focused(kind="active", size=(880, 380)):
+        visible = layers()
+        if len(visible) != 1:
+            return None
+        [layer] = visible
+        name = "rex-quick-terminal" + ("-" + kind if kind else "")
+        if (layer["active"] and layer["layer"] == name and (layer["width"], layer["height"]) == size
+                and any(n["role"] == "Terminal" and n.get("focused") and not n.get("offscreen") for n in layer["nodes"])):
+            return layer
+
+    wait_for("cold keyboard focus", focused)
+    wait_for("the Quick Terminal record", file.exists)
+    shell = wait_for("the original shell", identity)
+    check(not any(w["pid"] == pid for w in session.screen()), "The panel opened a normal workspace.")
+    record("cold launch", focused=True, pinned=True)
+
+    def hide(key):
+        session.kit("key", 29, key)
+        wait_for("the quick layer to hide", lambda: not layers())
+        check(identity() == shell, "Hiding the panel replaced its program.")
+
+    hide(88)
+    session.launch("open", "rex")
+    owner = session.front(title)
+    check(owner["pid"] == pid and owner["focused"], "Open did not reach the original client.")
+    # The window can take focus before its first OTalk frame mounts the
+    # workspace. Wait for the provider on this surface before creating Studio.
+    wait_for("the workspace menu after cold launch", lambda: any(
+        e["command"] == TOGGLE and e["enabled"] for e in session.menu(menus_window=owner["surface"]).get("entries", [])))
+    studio = intent("NewRexSessionIntent", name="Studio", host="local", folder="/work/home/Term Project")["session"]["id"]
+    check(studio != sid, "The main workspace reused the pinned session.")
+    back = view(studio)["active_window_id"]
+
+    def command(window, name):
+        session.pid = pid
+        check(window["pid"] == pid and any(w["id"] == window["id"] and w["focused"] for w in session.screen()),
+              "The workspace lost focus before a command.")
+        check(session.menu(invoke_window=dict(surface=window["surface"], command=name))["ok"], f"Rex declined {name}.")
+
+    def label(wanted):
+        session.pid = pid
+        [row] = [e for e in session.menu(menus_window=owner["surface"])["entries"] if e["command"] == TOGGLE and e["enabled"]]
+        return row["keys"] if wanted in (row.get("keys") or "") else None
+
+    wait_for("the active shortcut in the app menu", lambda: label("F12"))
+    command(owner, TOGGLE)
+    wait_for("menu activation", focused)
+    hide(88)
+    record("app menu", same_shell=True)
+
+    def pick(name, label, window=None):
+        current = (wait_for(name, lambda: node(window, "ComboBox", name)) if window else session.find(name, title, role="ComboBox")[1])["value"]
+        if current == label:
+            return
+        if window:
+            button(window, name, "ComboBox")
+        else:
+            session.click(name, title, "ComboBox")
+
+        def options():
+            for tree in session.menu(tree=True):
+                rows = [n for n in tree["nodes"] if n["role"] == "MenuItem" and n["enabled"]]
+                names = [n["name"] for n in rows]
+                if {label, current} <= set(names) and session.menu(window_picture=tree["surface"]).get("ready"):
+                    return names, next((i for i, n in enumerate(rows) if n.get("selected")), -1)
+
+        names, selected = wait_for(name, options)
+        wanted = names.index(label)
+        for _ in names:
+            if selected == wanted:
+                break
+            session.kit("key", 108 if selected < wanted else 103)
+            _, selected = wait_for("highlight", lambda: (rows := options()) and rows[0] == names and rows[1] != selected and rows)
+        check(wanted == selected, "The active menu changed.")
+        session.kit("key", 57)
+        if window:
+            wait_for(label, lambda: node(window, "ComboBox", name, value=label))
+        else:
+            session.find(name, title, role="ComboBox", value=label)
+
+    original = read()
+    session.front(title)
+    command(owner, SETTINGS)
+    page = "Quick Terminal settings"
+    pick("Pin to edge", "Right")
+    pick("Display", "Pointer")
+    pick(page, "Size")
+    pick("Size", "Percent of display")
+    pick(page, "Shortcut")
+    session.find(label("F12"), title, role="Label")
+    session.snapshot("quick-shortcut", title)
+    session.click("Keyboard Shortcuts…", title, role="Button")
+    keyboard = wait_for("the desktop keyboard recorder", lambda: next((w for w in session.screen()
+                        if w["focused"] and w["pid"] != pid and Path(f"/proc/{w['pid']}/exe").samefile("/target/debug/olo-preferences")), None))
+    session.find("All Default Keys", keyboard["title"], role="Button")
+    def keyboard_focus():
+        return any(w["id"] == keyboard["id"] and w["surface"] == keyboard["surface"]
+                   and w["pid"] == keyboard["pid"] and w["focused"] for w in session.screen())
+
+    def quick_row(n):
+        return (n.get("name") or "").startswith("Show or Hide Quick Terminal")
+
+    def begin_recording():
+        session.find(lambda n: quick_row(n) and n.get("selected"), keyboard["title"], role="Row")
+        check(keyboard_focus(), "Keyboard lost focus before editing the shortcut.")
+        session.kit("key", 28)
+        session.find(lambda n: quick_row(n) and "Type the keys…" in n["name"], keyboard["title"], role="Row")
+        check(keyboard_focus(), "Another window took the recording.")
+
+    session.fill("Find a command or key…", keyboard["title"], "Quick Terminal")
+    session.click(quick_row, keyboard["title"], role="Row")
+    begin_recording()
+    session.kit("key", 42, 16)  # Shift+Q types text and cannot be a desktop shortcut.
+    session.find(lambda n: (n.get("name") or "").startswith("Keys that type are kept for typing."), keyboard["title"])
+    check(settings()["keyboard"]["profile"]["shortcuts"][SHORTCUT] == ["Ctrl+F12"] and not layers(),
+          "The recorder installed a typing key or opened the panel.")
+    begin_recording()
+    session.kit("key", 29, 87)
+    wait_for("Keyboard to save Ctrl+F11", lambda: settings()["keyboard"]["profile"]["shortcuts"][SHORTCUT] == ["Ctrl+F11"])
+    check(keyboard_focus() and not layers(), "Recording Ctrl+F11 opened the panel or left Keyboard.")
+    record("recorder", rejected_typing_key=True, applied="Ctrl+F11")
+    hint = wait_for("the new keys in the Rex menu", lambda: label("F11"))
+    session.find(hint, title, role="Label")
+    check(read() == original and any(w["focused"] and w["id"] == keyboard["id"] for w in session.screen()),
+          "Recording changed the unsaved layout or took focus from Keyboard.")
+    layouts = runpy.run_path(str(Path(__file__).with_name("otalk-rex-quick-keys")))
+    layouts["exercise"](session, title, owner, keyboard, settings=settings, focused=focused, layers=layers,
+                        keyboard_focus=keyboard_focus, identity=identity, shell=shell,
+                        check=check, wait_for=wait_for, record=record, read=read, original=original)
+    session.kit("key", 29, 87)
+    wait_for("the saved size while editing", focused)
+    hide(87)
+    check(read() == original and identity() == shell, "A pending change reached the running panel.")
+    record("editing", preview=hint, old_layout=True, same_shell=True)
+    session.ipc("close", id=keyboard["id"])
+    session.front(title)
+    session.click("Apply", title)
+    session.find("Apply", title, role="Button", enabled=False)
+    session.click("Done", title)
+    saved = read()
+    check(saved == {**original, "display": "Pointer", "edge": "Right", "proportion": [70, 50]}, "Wrong saved choices.")
+
+    areas = [item["free"] for item in session.ipc("usable_areas")["areas"]]
+    check(len(areas) == 2 and areas[0]["width"] != areas[1]["width"], "Expected two distinct output sizes.")
+    for area in areas:
+        session.front(title)
+        session.kit("move", round(area["x"] + area["width"] * .8), round(area["y"] + area["height"] * .9))
+        size = tuple(int(area[k] * fraction + .5) for k, fraction in (("width", .7), ("height", .5)))
+        session.kit("key", 29, 87)
+        wait_for("Quick Terminal on the pointer display", lambda: focused("pointer", size))
+        check(identity() == shell, "Crossing displays replaced the shell.")
+        hide(87)
+        record("pointer display", size=list(size))
+    # Keep a pending display change in the first workspace. Editing
+    # through the second must invalidate, never replace, that draft.
+    def active(w):
+        return next((fresh for fresh in session.screen()
+                     if fresh["id"] == w["id"] and fresh["surface"] == w["surface"] and fresh["pid"] == pid
+                     and fresh.get("content") and fresh["focused"] and not fresh.get("settling")), None)
+
+    def node(w, role, name, enabled=True, value=None):
+        session.pid = pid
+        return next((n for t in session.menu(tree=True) if t.get("surface") == w["surface"] for n in t["nodes"]
+                     if n["role"] == role and n.get("name") == name and not n.get("offscreen")
+                     and n["enabled"] == enabled and (value is None or n.get("value") == value)), None)
+
+    def button(w, name, role="Button"):
+        control = wait_for(name, lambda: node(w, role, name))
+        bounds = wait_for("the intended owner", lambda: active(w))["content"]
+        session.kit("click", *(round(bounds[d] + control[d] + control[k] / 2) for d, k in (("x", "width"), ("y", "height"))))
+
+    def selected(w, option):
+        return node(w, "ComboBox", "Display", value=option)
+
+    def action(name):
+        reply = intent("RunRexActionIntent", action=name)
+        check(reply["result"] == "actions" and len(reply["results"]) == 1, "Expected one workspace action.")
+
+    def place(w, area):
+        frame = {**w["frame"], "x": area["x"] + 40, "y": area["y"] + 48}
+        session.ipc("place", id=w["id"], frame=frame)
+        wait_for("a workspace on its own display", lambda: (row := active(w)) and row["frame"]["x"] == frame["x"])
+
+    primary = next(o["name"] for o in session.ipc("outputs")["outputs"] if o.get("main"))
+    frames = {a["output"]: a["free"] for a in session.ipc("usable_areas")["areas"]}
+    other = next(frame for name, frame in frames.items() if name != primary)
+    place(owner, frames[primary])
+    unplug = next(name for name in frames if name != primary)
+
+    def at_pointer(area):
+        check(active(owner) and read() == saved and identity() == shell, "The pointer test lost the pinned tab.")
+        session.kit("move", round(area["x"] + area["width"] * .8), round(area["y"] + area["height"] * .9))
+        size = tuple(int(area[k] * factor + .5) for k, factor in (("width", .7), ("height", .5)))
+        session.kit("key", 29, 87)
+        wait_for("the panel on the chosen virtual display", lambda: focused("pointer", size))
+        return size
+
+    def live_areas():
+        return {a["output"]: a["free"] for a in session.ipc("usable_areas")["areas"]}
+
+    before = at_pointer(other)
+    try:
+        # A pointer layer belongs to one connector. Removing it closes
+        # that view. The next shortcut should still select the same shell.
+        session.ipc("plug_display", name=unplug, plugged=False)
+        remaining = wait_for("one virtual display and no orphaned panel",
+                             lambda: (current := live_areas()) and set(current) == {primary}
+                             and not layers() and active(owner) and current[primary], 12)
+        check(view(studio)["active_window_id"] == back, "Removing an output selected a different workspace tab.")
+        after = at_pointer(remaining)
+        check(before != after and identity() == shell, "The surviving display used the old size or another shell.")
+        hide(87)
+        record("virtual display removed", before=list(before), after=list(after), same_tab=True, same_shell=True)
+    finally:
+        session.ipc("plug_display", name=unplug, plugged=True)
+    frames = wait_for("the original two virtual displays",
+                      lambda: (current := live_areas()) and set(current) == {primary, unplug}
+                      and current[unplug]["width"] != current[primary]["width"] and active(owner) and current, 12)
+    other = frames[unplug]
+    check(at_pointer(other) == before and identity() == shell, "Reconnecting the display lost the original placement.")
+    hide(87)
+    wait_for("Studio after reconnecting the virtual display", lambda: active(owner))
+    record("virtual display restored", same_shell=True, same_size=True)
+    command(owner, SETTINGS)
+    pick(page, "Position")
+    pick("Display", "Active window")
+    session.find("Apply", title, role="Button", enabled=True)
+    action("client.window.new")
+    second = wait_for("a second view of Studio", lambda: next((w for w in session.screen()
+                      if w["pid"] == pid and w["id"] != owner["id"] and w["title"] == title and active(w)), None))
+    check(second["surface"] != owner["surface"] and identity() == shell, "New Window replaced an existing workspace.")
+    place(second, other)
+    command(second, SETTINGS)
+    wait_for("the saved value in the new workspace", lambda: selected(second, "Pointer"))
+    # Activate the target explicitly. Both have the same application ID and title.
+    pick("Display", "Primary display", second)
+    button(second, "Apply")
+    wait_for("the second workspace to save", lambda: node(second, "Button", "Apply", False))
+    button(second, "Done")
+    conflict = "Quick Terminal settings changed in another window. Revert to see the saved choices."
+    wait_for("a stale first draft", lambda: node(owner, "Label", conflict) and node(owner, "Button", "Apply", False))
+    check(read() == {**saved, "display": "Primary"} and active(second), "An older draft replaced the selected display.")
+    record("conflict", first_apply_disabled=True, original_shell=identity() == shell)
+
+    def placement(kind, expected, pointer, origin):
+        session.kit("move", pointer["x"] + 5, pointer["y"] + 5)
+        check(active(origin), "The pointer took keyboard focus.")
+        session.kit("key", 29, 87)
+        size = tuple(int(expected[k] * fraction + .5) for k, fraction in (("width", .7), ("height", .5)))
+        wait_for("the selected output", lambda: focused(kind, size))
+        check(identity() == shell, "Moving the quick layer changed the running terminal.")
+        hide(87)
+        record(kind or "primary", size=list(size), same_shell=True)
+
+    placement("", frames[primary], other, second)
+    session.ipc("activate", id=owner["id"])
+    button(owner, "Revert")
+    wait_for("the current choice after Revert", lambda: selected(owner, "Primary display"))
+    pick("Display", "Active window", owner)
+    button(owner, "Apply")
+    wait_for("the active-window setting", lambda: node(owner, "Button", "Apply", False))
+    button(owner, "Done")
+    session.ipc("activate", id=second["id"])
+    wait_for("the other display’s workspace", lambda: active(second))
+    placement("active", other, frames[primary], second)
+
+    def target_link():
+        from urllib.parse import urlencode
+
+        def current(s, tab):
+            rows = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+            return (len(rows) == 1 and not rows[0]["remote"] and rows[0]["host"] == "local"
+                    and rows[0]["id"] == s and rows[0]["window_id"] == tab)
+
+        def select(w, s, tab):
+            check(any(all(row.get(key) == w[key] for key in ("pid", "surface", "id"))
+                      for row in session.screen()), "The workspace closed before activation.")
+            session.ipc("activate", id=w["id"])
+            wait_for("the original workspace and selected tab", lambda: active(w) and current(s, tab))
+
+        select(second, studio, back)
+        other_session = intent("NewRexSessionIntent", name="Chart Room", host="local",
+                               folder="/work/home/Term Project")["session"]
+        sample, tab = other_session["id"], other_session["window_id"]
+        check(other_session["host"] == "local" and sample not in (studio, sid)
+              and view(sample)["active_window_id"] == tab, "Expected a separate local session.")
+        wait_for("the second workspace on Chart Room", lambda: active(second) and current(sample, tab))
+        size = tuple(int(other[k] * fraction + .5) for k, fraction in (("width", .7), ("height", .5)))
+        session.launch("open", "rex", "--quick-terminal")
+        layer = wait_for("Quick Terminal over Chart Room", lambda: focused("active", size))
+        pin, block, *_ = shell
+        wait_for("the pinned session before activation", lambda: current(sid, pin["tab"]))
+        select(owner, studio, back)
+        wait_for("an inactive panel over the second workspace",
+                 lambda: len(rows := layers()) == 1 and rows[0]["surface"] == layer["surface"] and not rows[0]["active"])
+        # Studio and Chart Room share the same title. Hiding them must
+        # leave the pinned layer alone and bring Studio back in front.
+        pair = {(w["id"], w["surface"]) for w in [owner, second]}
+        for show in (False, True):
+            reply = intent("RunRexActionIntent", action="client.visibility.toggle")
+            check(reply["result"] == "actions" and reply["results"] == [dict(shown=show)],
+                  "The workspace group did not change visibility.")
+
+            def visibility():
+                group = [w for w in session.screen() if w["pid"] == pid]
+                return ({(w["id"], w["surface"]) for w in group} == pair
+                        and all(w["minimized"] != show and not w.get("settling") for w in group)
+                        and [w["id"] for w in group if w["focused"]] == ([owner["id"]] if show else []))
+
+            wait_for("the original focus order on both displays", visibility, 8)
+            [retained] = layers()
+            check(retained["surface"] == layer["surface"] and not retained["active"] and identity() == shell,
+                  "Toggling the workspace group changed Quick Terminal.")
+        wait_for("the original Studio selection after showing the client", lambda: current(studio, back))
+        record("visibility", restored_studio=True, same_layer=True, same_shell=True)
+        instance = rpc("server.status")["instance_id"]
+        query = urlencode(dict(instance_id=instance, session_id=sid, window_id=pin["tab"], block_id=block))
+        check(identity() == shell and active(owner), "The linked shell or the other workspace changed.")
+        session.launch("open", "rex", "rex://session?" + query)
+        linked = wait_for("the original Quick Terminal to accept the session link",
+                          lambda: (shown := focused("active", size)) and current(sid, pin["tab"]) and shown, 10)
+        check(linked["surface"] == layer["surface"] and identity() == shell
+              and rpc("server.status")["instance_id"] == instance, "The session link chose another terminal.")
+        hide(87)
+        select(owner, studio, back)
+        select(second, sample, tab)
+        workspaces = {(w["id"], w["surface"]) for w in session.screen() if w["pid"] == pid}
+        check(workspaces == {(w["id"], w["surface"]) for w in [owner, second]}, "A link opened an extra window.")
+        record("targeted link", distinct_workspaces=True, same_layer=True, same_shell=True, both_tabs_preserved=True)
+
+    target_link()
+    session.ipc("activate", id=second["id"])
+    wait_for("the second window after the layer closes", lambda: active(second))
+    action("client.window.close")
+    wait_for("only the first workspace", lambda: not any(w["id"] == second["id"] for w in session.screen()))
+    check(view(studio)["active_window_id"] == back and identity() == shell, "The second window owned the first tab.")
+    record("return", kept_workspaces=1, original_tab=True)
+    # A floating panel participates in the ordinary window protocol.
+    # The main workspace keeps its own frame throughout.
+    session.front(title)
+    command(owner, SETTINGS)
+    pick(page, "Position", owner)
+    pick("Pin to edge", "Floating window", owner)
+    wait_for("the single floating position choice", lambda: not node(owner, "ComboBox", "Display"))
+    button(owner, "Apply")
+    wait_for("floating placement to save", lambda: node(owner, "Button", "Apply", False))
+    button(owner, "Done")
+    normal = wait_for("the original workspace frame", lambda: active(owner))["frame"]
+
+    def floating(size=None):
+        for w in session.screen():
+            if (w["id"] != owner["id"] and w["pid"] == pid and active(w) and node(w, "Button", "Return Tab")
+                    and node(w, "Button", "Hide") and not layers()):
+                # The compositor can report the new frame while the kit still
+                # has the previous viewport. Keep the panel open until both agree.
+                def matches(rect):
+                    return all(abs(rect[k] - v) <= 1 for k, v in zip(("width", "height"), size))
+
+                if size is None or (matches(w["content"]) and any(
+                        t.get("surface") == w["surface"] and t.get("active") and matches(t) for t in session.menu(tree=True))):
+                    return w
+
+    def hide_window(w):
+        check(active(w) and identity() == shell, "The floating panel lost its original shell.")
+        session.kit("key", 29, 87)
+        wait_for("the floating panel to close", lambda: not any(row["id"] == w["id"] for row in session.screen()))
+        check(wait_for("the unchanged main workspace", lambda: active(owner))["frame"] == normal and identity() == shell,
+              "The quick frame or tab replaced the main workspace.")
+
+    session.kit("key", 29, 87)
+    panel = wait_for("a free Quick Terminal window", floating)
+
+    def on_display(window, area):
+        x = window["content"]["x"] + window["content"]["width"] / 2
+        return area["x"] <= x < area["x"] + area["width"]
+
+    check(on_display(panel, frames[primary]), "The floating panel should open on the workspace’s display.")
+    for area, moved in ((frames[primary], (768, 444)), (other, (704, 412))):
+        panel_frame, panel_content = panel["frame"], panel["content"]
+        session.ipc("place", id=panel["id"], frame=dict(
+            x=area["x"] + 60, y=area["y"] + 64,
+            width=moved[0] + panel_frame["width"] - panel_content["width"],
+            height=moved[1] + panel_frame["height"] - panel_content["height"]))
+        changed = wait_for("the resized floating panel", lambda: floating(moved))
+        check(changed["id"] == panel["id"] and on_display(changed, area), "The floating window missed its target display.")
+        session.wait_for_picture(changed["surface"], time.monotonic() + 10, "floating panel")
+        hide_window(changed)
+        session.kit("key", 29, 87)
+        fresh = wait_for("the floating panel to reopen", floating)
+        record("reopened", resized=changed["content"], reopened=fresh["content"])
+        panel = wait_for("the saved floating size", lambda: floating(moved))
+        check(panel["id"] != changed["id"], "The floating panel never closed.")
+        if area == frames[primary]:
+            check(on_display(panel, area), "The first resize and reopen must share one display.")
+    hide_window(panel)
+    record("floating", width=moved[0], height=moved[1], same_shell=True, kept_main_frame=True)
+    session.front(title)
+    command(owner, SETTINGS)
+    session.click("Defaults", title)
+    session.click("Apply", title)
+    session.find("Apply", title, role="Button", enabled=False)
+    session.click("Done", title)
+    check(read() == original and identity() == shell and view(studio)["active_window_id"] == back,
+          "Defaults changed the selected pane or tab.")
+    # The shell belongs to the private server. A full client quit
+    # releases the default profile, leaving the hidden quick tab running.
+    import fcntl
+    previous = pid
+    session.front(title)
+    command(owner, "quit")
+
+    def stopped():
+        with (session.profile / ".run/terminal-automation").open("rb") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+        return not clients() and not any(w["pid"] == previous for w in session.screen())
+
+    try:
+        wait_for("the first default-profile client to exit", stopped, 15)
+    except TimeoutError:
+        record("quit pending", active_clients=clients(), remaining=[w["title"] for w in session.screen() if w["pid"] == previous],
+               threads=sorted(t.read_text().strip() for t in Path(f"/proc/{previous}/task").glob("*/comm") if t.is_file()))
+        raise
+    check(read() == original and view(studio)["active_window_id"] == back,
+          "Quitting changed the quick panel selection or the other session.")
+    session.kit("key", 29, 87)
+    [pid] = wait_for("a new client for the saved quick tab", clients, 20)
+    check(pid != previous and Path(f"/proc/{pid}/exe").samefile(session.program), "The fixture reused a stale client.")
+    wait_for("the saved quick tab after a cold restart", focused)
+    check(identity() == shell and not any(w["pid"] == pid for w in session.screen()),
+          "A restart introduced a workspace or a replacement shell.")
+    hide(87)
+    record("restart", new_client=True, same_shell=True, same_tab=True)
+    restore = settings()
+    check(restore["rex"] == start["rex"], "Quick Terminal changed desktop grants.")
+    restore["keyboard"] = start["keyboard"]
+    session.ipc("set_settings", settings=restore)
+    record("restored", keyboard=settings()["keyboard"]["profile"] == start["keyboard"]["profile"])
+    check(evidence[-1]["keyboard"], "The desktop kept the test shortcut.")
+    print("Checked the global shortcut, live draft, focused program and both pointer displays.", flush=True)

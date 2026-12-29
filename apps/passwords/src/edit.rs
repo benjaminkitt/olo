@@ -1553,7 +1553,7 @@ impl EditForm {
         });
         // (Its Return imports the key: the window's default button, Add or
         // Save, would take it.)
-        let passphrase = text_field(cx, |f| f.name("Passphrase").password(true).keeps_enter());
+        let passphrase = text_field(cx, |f| f.name("Passphrase").password(true).secret(true).keeps_enter());
         cx.subscribe(&passphrase, |d: &mut Detail, ev: &TextFieldEvent, cx| {
             if let TextFieldEvent::Entered = ev {
                 d.open_key(cx);

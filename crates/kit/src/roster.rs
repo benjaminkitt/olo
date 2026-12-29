@@ -215,12 +215,10 @@ fn announce(app_id: &str, control: &Control) {
 /// `Request::QuitApp`) asks the app to quit: the app's own Quit, which
 /// may ask the person first. Without one, every window is asked to close
 /// as its close box would ask it, and the app quits once none is left
-/// (`olo_interface::close_all_and_quit`). That default is only for an app
-/// whose windows answer at once: one that says no (`close_requested`
-/// false) keeps the app running, resident again, even if it closes itself
-/// a moment later after asking the person. So an app listed in Deskbar
-/// whose windows can ask before closing registers this and runs its own
-/// Quit, as Mail does.
+/// (`olo_interface::close_all_and_quit`). A window waiting for a draft
+/// or a decision calls `WindowCx::defer_close` before returning false.
+/// A refusal keeps the app running, resident again. Apps that need one
+/// decision for all their windows can run their own Quit, as Mail does.
 pub fn on_quit_requested(app: &mut AppCx, f: impl FnMut(&mut AppCx) + 'static) {
     app.looper().set_state(QuitHandler(Box::new(f)));
 }

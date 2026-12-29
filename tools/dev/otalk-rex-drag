@@ -1,0 +1,555 @@
+"""Drag a streamed file to Tracker or another private Rex browser."""
+
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import socket
+import stat
+
+
+def exercise_drag(session, title, target, intent, sample, identifier, *, invoke, check, wait_for, save_report, view, rpc):
+    work = Path("/work")
+    root = work / "desk"
+    desktop = session.desktop()
+    home = root / "desks" / session.name / "home"
+    owner = session.front(title)
+    cases = (["drag"], ["remote-drag"], ["tree-drag"], ["remote-tree-drag"], ["tree-stop"], ["drop-batch"], ["drop-changed"], ["drop-conflicts"], ["relay"], ["remote-files"], ["open-url"])
+    check(session.args.client and session.args.client_case in cases and os.getuid() != 0
+          and Path.cwd() == work and session.scratch == root and os.getenv("HOME") == "/work/home"
+          and session.profile.resolve(strict=True) == root / "profile"
+          and sample.resolve(strict=True) == sample == work / "home/Term Project"
+          and desktop["OLO_TEST_DESKTOP"] == session.name and desktop["OLO_TEST_DESKTOP_ID"]
+          and Path(desktop["HOME"]).resolve(strict=True) == home
+          and session.private_socket().parent == Path(desktop["XDG_RUNTIME_DIR"]) == root / "run"
+          and os.getenv("REX_SERVER_SOCKET") == session.env["REX_SERVER_SOCKET"] == "unix:///work/rex.sock"
+          and (work / "rex.sock").is_socket() and session.env["OLO_REX_LINK_LOCAL"] == "/usr/bin/false"
+          and Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk"),
+          "The drag needs the disposable OTalk workspace and private server.")
+    [studio] = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+    check(studio["id"] == target and studio["host"] == "local" and not studio["remote"], "Expected local Studio.")
+    def exercise(sid, project, client, query):
+        granted = session.ipc("get_settings")["settings"]["rex"]
+        relay = (sample, rpc, invoke, identifier) if session.args.client_case == ["relay"] else None
+        browser_drag(session, title, owner, home, sid, intent, project, client, granted, query, check, wait_for, save_report, relay)
+
+    if session.args.client_case in (["drag"], ["tree-drag"], ["tree-stop"]):
+        exercise(target, sample, identifier, rpc)
+        return
+
+    check({name for _, name in socket.if_nameindex()} == {"lo"}, "Expected only the test loopback.")
+    initial = session.ipc("get_settings")["settings"]["rex"]
+    check(not initial["hosts"] and not initial["kept"] and not initial["kept_forwards"], "Expected a fresh desktop.")
+    hosts = runpy.run_path(str(Path(__file__).with_name("otalk-rex-hosts")))
+    local_id = rpc("server.status")["instance_id"]
+    [local_tab] = view(target)["windows"]
+    with hosts["remote_server"](check, wait_for) as (remote, listener, thread):
+        remote_id = remote("server.status")["instance_id"]
+        check(local_id and remote_id and remote_id != local_id and listener.server_address[0] == "127.0.0.1",
+              "Expected two distinct test servers on private sockets.")
+        project = Path("/work/remote/Library")
+        check(project.parent.resolve(strict=True) == project.parent == hosts["ROOT"], "Expected the private remote home.")
+        project.mkdir(mode=0o700)
+        shadow = sample / "Browser/May notes.txt"
+        shadow.parent.mkdir(mode=0o700)
+        with shadow.open("xb") as f:
+            f.write(b"Local Studio only.")
+        files = session.args.client_case == ["remote-files"]
+        links = session.args.client_case == ["open-url"]
+        options = dict(cwd=str(project))
+        if not files and session.args.client_case not in (["remote-tree-drag"], ["drop-batch"], ["drop-changed"]):
+            options.update(shell="none", command=["/usr/bin/sleep", "300"])
+        layout = dict(block=dict(flavor="com.superlogical.terminal.shell", options=options))
+        created = remote("session.create", label="Books", initial_windows=[dict(layout=layout)])
+        sid = created["session_id"]
+        key = "host:drag"
+        endpoint = "http://127.0.0.1:" + str(listener.server_address[1])
+        record = dict(id=key, label="Meridian", endpoint=endpoint, connect_at_start=False)
+        settings = session.ipc("get_settings")["settings"]
+        session.ipc("set_settings", settings=dict(settings, rex=dict(initial, hosts=[record])))
+        [saved] = session.ipc("get_settings")["settings"]["rex"]["hosts"]
+        check(not any(saved["grants"].values()) and all(saved[k] == v for k, v in record.items()), "Unexpected host settings.")
+        wait_for("the saved Meridian host", lambda: any(
+            h["id"] == key and h["remote"] and not h["connected"] for h in invoke("inventory")["hosts"]))
+
+        def host_action(name):
+            reply = intent("RunRexActionIntent", action=dict(id="client.host." + name, args=dict(host=key)))
+            check(reply["result"] == "actions", f"The private {name} request failed.")
+            return reply["results"][0]
+
+        thread.start()
+        connected = host_action("connect")
+        check(connected["host"] == key and connected["endpoint"] == endpoint and connected["api_revision"] >= 51,
+              "Expected the new file provider on the private bridge.")
+        wait_for("the Books session on Meridian", lambda: any(
+            row["id"] == sid and row["host"] == key and row["remote"] for row in invoke("inventory")["sessions"]))
+        [peer] = [c for c in remote("client.list", session_id=sid)["clients"]
+                  if c.get("info", {}).get("kind") == "app" and c.get("connection_state") == "connected"]
+        check(peer["principal"]["pid"] == os.getpid(), "Expected the bridge owned by the test driver.")
+        opened = intent("OpenRexSessionIntent", session=dict(host=key, id=sid))["session"]
+        check(opened["host"] == key and opened["id"] == sid and opened["remote"], "Selected the wrong session.")
+        if links:
+            driver = runpy.run_path(str(Path(__file__).with_name("otalk-rex-open-url")))
+            driver["exercise"](session, title, intent, key, sid, remote, peer["client_id"], listener.server_address,
+                               invoke=invoke, check=check, wait_for=wait_for, save_report=save_report)
+        elif session.args.client_case in (["drop-batch"], ["drop-changed"]):
+            driver = runpy.run_path(str(Path(__file__).with_name("otalk-rex-batch")))
+            driver["exercise"](session, title, owner, home, sid, project, remote, check, wait_for, save_report)
+        elif files:
+            driver = runpy.run_path(str(Path(__file__).with_name("otalk-rex-remote-files")))
+            driver["exercise_files"](session, title, intent, target, sample, rpc, key, sid, project, remote,
+                                     inventory=lambda: invoke("inventory"), connect=lambda: host_action("connect"),
+                                     check=check, wait_for=wait_for, save_report=save_report)
+        else:
+            exercise(sid, project, peer["client_id"], remote)
+        check(shadow.read_bytes() == b"Local Studio only." and rpc("server.status")["instance_id"] == local_id
+              and view(target)["windows"] == [local_tab] and remote("server.status")["instance_id"] == remote_id,
+              "The browser changed the local Studio file or switched servers.")
+        check(host_action("disconnect") == {"disconnected": key}, "Failed to disconnect the new host.")
+        settings = session.ipc("get_settings")["settings"]
+        check(settings["rex"] == dict(initial, hosts=[saved]), "The transfer changed settings or host grants.")
+        session.ipc("set_settings", settings=dict(settings, rex=initial))
+        receipt = dict(remote=True, isolated_bridge=True, revision=connected["api_revision"],
+                       local_source_unchanged=True, no_grants=True)
+        if links:
+            receipt["permissions_restored"] = receipt.pop("no_grants")
+            save_report("open-url-host", receipt)
+        else:
+            save_report("remote-files-host" if files else "remote-drop", receipt)
+
+
+def browser_drag(session, title, owner, home, target, intent, sample, identifier, grants, rpc, check, wait_for, save_report, relay):
+    def view(sid):
+        return rpc("session.view", session_id=sid)
+
+    [terminal] = view(target)["windows"]
+    source = sample / "Browser"
+    receiver = home / "Rex deliveries"
+    inbox = receiver / "Inbox"
+    index = source / "A index"
+    shelf = source / "B shelf"
+    for folder in (source, receiver, inbox, index, shelf):
+        folder.mkdir(mode=0o700)
+    for number in range(1, 41):
+        (shelf / f"page-{number:02}.txt").touch(exist_ok=False)
+    original = source / "May notes.txt"
+    copy = inbox / original.name
+    # A payload larger than the inline limit needs a drag stream.
+    data = (b"Studio in May.\n" if sample.parent == Path("/work/home") else b"Books in June.\n") * 9000
+    with original.open("xb") as f:
+        f.write(data)
+    # Use a known whole second. The peer can omit subsecond precision.
+    os.utime(original, (1_710_000_000, 1_710_000_000))
+    before = original.stat()
+
+    try:
+        if not relay:
+            tracker_pid = int(session.kit("run", "olo-tracker", receiver).split()[-1])
+            tracker = session.front(receiver.name)
+            check(tracker["pid"] == tracker_pid != owner["pid"]
+                  and Path(f"/proc/{tracker_pid}/exe").samefile("/target/debug/olo-tracker"),
+                  "The receiving window must belong to this desktop’s new Tracker.")
+            session.ipc("place", id=tracker["id"], frame=dict(x=886, y=94, width=368, height=526))
+        session.ipc("place", id=owner["id"], frame=dict(x=20, y=64, width=836, height=656))
+        session.front(title)
+
+        # Only the shell accepts terminal.size. The browser uses the same
+        # font and scale, and supplies its own rows through the file API.
+        prefs = json.loads((session.profile / "rex/terminal/preferences.json").read_text())["choices"]["values"]
+        check(prefs["client.setting.developer.experimental.terminal_anchor"] == "top", "Expected a fresh profile.")
+        px = prefs["client.setting.interface.pane_padding.horizontal"]
+        py = prefs["client.setting.interface.pane_padding.vertical"]
+        scale = session.args.scale
+
+        def grid():
+            focused = session.locate(lambda n: n["role"] == "Terminal", title, focused=True)
+            if not focused or abs(focused[0]["frame"]["width"] - 836) > 1:
+                return None
+            window, pane = focused
+            size = rpc("com.superlogical.terminal.size", session_id=target, block_id=terminal["focused_block_id"], args={})
+            cw, ch = size["cell_width_px"] / scale, size["cell_height_px"] / scale
+            if (window["surface"] == owner["surface"] and size.get("owner") in (None, identifier)
+                    and -.01 <= pane["width"] - 2 * px - size["columns"] * cw < cw + .01
+                    and -.01 <= pane["height"] - 2 * py - size["rows"] * ch < ch + .01):
+                return cw, ch
+
+        cw, ch = wait_for("Studio’s resized shell grid", grid)
+        layout = {"block": {"flavor": "com.superlogical.fs.browser", "options": {"working_dir": str(source)}}}
+        created = rpc("session.new_window", session_id=target, window_label="Browser", layout=layout, focus=True)
+        [block] = created["block_ids"]
+
+        def browser():
+            live = view(target)
+            if live["active_window_id"] != created["window_id"]:
+                return False
+            [tab] = [w for w in live["windows"] if w["window_id"] == created["window_id"]]
+            [info] = [b for layer in tab["layers"] for b in layer["blocks"]]
+            return (tab["focused_block_id"] == info["block_id"] == block and info["creator_name"] == "com.superlogical.fs"
+                    and info["flavor"] == "com.superlogical.fs.browser" and info.get("drag")
+                    and info.get("owner") in (None, identifier))
+
+        wait_for("the active file browser", browser)
+        session.find(lambda n: n.get("selected") and n["role"] == "Tab" and n.get("name") == "Browser", title)
+        # The server creates the block before the browser reads its first
+        # directory. Search the workspace grid to confirm what it displays.
+        def action(*commands):
+            result = intent("RunRexActionIntent", action=list(commands))
+            check(result["result"] == "actions" and len(result["results"]) == len(commands),
+                  f"Studio could not finish {commands!r}. Received {result!r}.")
+
+        def move(to):
+            return dict(id="pane.copy_mode.move", args=dict(to=to))
+
+        info = rpc("session.describe_block", session_id=target, block_id=block)
+        save_report("drag-block", info["block"])
+        def listed(name):
+            action("client.find.open")
+            session.find("Find", title, role="TextInput", focused=True)
+            session.fill("Find", title, name)
+            wait_for(name + " in the browser", lambda: session.locate("1 of 1", title, role="Label"), 8)
+            session.find("Find", title, role="TextInput", value=name, focused=True)
+            session.kit("key", 1)  # Escape closes the focused Find field.
+            wait_for("Find to close", lambda: not session.locate("Find", title, role="TextInput"))
+
+        def position(query, codes, expected=owner, current=browser):
+            action("pane.copy_mode.enter", move("screen_top"), move("line_start"),
+                   dict(id="pane.copy_mode.search", args=dict(direction="forward")))
+            session.find("/", title, role="Status")
+            for i, code in enumerate(codes, 1):
+                session.kit("key", code)
+                session.find("/" + query[:i], title, role="Status")
+            check(any(w["focused"] and w["id"] == expected["id"] for w in session.screen()) and current(),
+                  "The Copy Mode search lost its browser.")
+            session.find("/" + query, title, role="Status")
+            session.kit("key", 28)  # Return accepts this Copy Mode search.
+            match = re.compile(r"COPY  Ln (\d+), Col (\d+)")
+            _, badge = session.find(lambda n: match.fullmatch(n.get("name") or ""), title, role="Status")
+            row, col = (int(n) - 1 for n in match.fullmatch(badge["name"]).groups())
+            check(col > 0, f"Copy Mode did not find {query}.")
+            action("pane.copy_mode.exit")
+            wait_for("Copy Mode to close", lambda: not session.locate(badge["name"], title, role="Status"))
+            window, pane = session.find(lambda n: n["role"] == "Terminal", title, focused=True)
+            x = px + (col + .5) * cw
+            y = py + (row + .5) * ch
+            check(window["id"] == expected["id"] and y < pane["height"] and x < pane["width"] and row > 0,
+                  "The requested browser cell is outside the original pane.")
+            point = window["content"]["x"] + pane["x"] + x, window["content"]["y"] + pane["y"] + y
+            return window, pane, [col, row], point
+
+        listed(original.name)
+        if relay:
+            local, query, inventory, local_client = relay
+            dest = local / "Receiving"
+            parcel = dest / "Parcel"
+            dest.mkdir(mode=0o700)
+            parcel.mkdir(mode=0o700)
+            # Rex copies into the folder on screen. The row under the
+            # pointer identifies a cell, without changing folders.
+            saved = dest / original.name
+            layout = {"block": {"flavor": "com.superlogical.fs.browser", "options": {"working_dir": str(dest)}}}
+            added = query("session.create", label="Harbor", initial_windows=[dict(layout=layout)])
+            sid = added["session_id"]
+            [tab] = added["initial_windows"]
+            [bid] = tab["block_ids"]
+
+            def windows():
+                return [w for w in session.screen() if w["pid"] == owner["pid"] and w["app_id"] == owner["app_id"]
+                        and w["title"] == title and w.get("surface") and not w.get("settling")]
+
+            def focused(which, host, session_id):
+                current = inventory("inventory")["current"] or {}
+                return (any(w["id"] == which["id"] and w["focused"] for w in windows()) and
+                        current.get("host") == host and current.get("id") == session_id)
+
+            def destination():
+                live = query("session.view", session_id=sid)
+                [current] = live["windows"]
+                [item] = [i for layer in current["layers"] for i in layer["blocks"]]
+                return (current["window_id"] == tab["window_id"] == live["active_window_id"]
+                        and current["focused_block_id"] == item["block_id"] == bid
+                        and item["flavor"] == "com.superlogical.fs.browser" and "file" in item["drop"]
+                        and item.get("owner") in (None, local_client))
+
+            wait_for("the private local destination", lambda: any(
+                r["id"] == sid and r["host"] == "local" for r in inventory("inventory")["sessions"]))
+            check(len(windows()) == 1, "Another workspace is already open.")
+            action("client.window.new")
+            other = wait_for("a second workspace", lambda: next((w for w in windows() if w["id"] != owner["id"]
+                                                                 and w["surface"] != owner["surface"] and w["focused"]), None))
+            intent("OpenRexSessionIntent", session=dict(host="local", id=sid))
+            wait_for("the local browser in the second workspace", lambda: focused(other, "local", sid) and destination())
+            if other.get("group") is not None:
+                session.ipc("ungroup_window", id=other["id"])
+                wait_for("both workspace frames", lambda: len(pair := windows()) == 2 and all(
+                    not w.get("behind") for w in pair) and focused(other, "local", sid))
+            for w, x in [(owner, 15), (other, 647)]:
+                session.ipc("place", id=w["id"], frame=dict(x=x, y=64, width=614, height=656))
+            wait_for("two adjacent browser windows", lambda: len(pair := windows()) == 2 and all(
+                abs(w["frame"]["width"] - 614) <= 1 and not w.get("behind")
+                and abs(w["frame"]["x"] - (15 if w["id"] == owner["id"] else 647)) <= 1 for w in pair))
+            session.find(lambda n: (n.get("name") or "").endswith("/Receiving"), title, role="Terminal", focused=True)
+            right, _, to_cell, end = position("parcel", (25, 30, 19, 46, 18, 38), other, destination)
+            session.ipc("activate", id=owner["id"])
+            wait_for("the source window on Meridian", lambda: focused(owner, "host:drag", target) and browser())
+            session.find(lambda n: (n.get("name") or "").endswith("/Library/Browser"), title, role="Terminal", focused=True)
+            left, _, from_cell, start = position("notes", (49, 24, 20, 18, 31))
+            check(left["frame"]["x"] + left["frame"]["width"] < right["frame"]["x"]
+                  and destination() and browser() and not list(parcel.iterdir()), "The two browsers changed.")
+            save_report("relay-positions", dict(source=from_cell, target=to_cell, start=start, end=end, scale=scale))
+            session.kit("shot", session.out / "relay-before.png")
+            session.kit("drag", *start, *end)
+            wait_for("a complete transfer between the browser windows", lambda: saved.is_file() and saved.stat().st_size == len(data))
+            check(not saved.is_symlink() and not os.path.samestat(before, saved.lstat()) and saved.read_bytes() == data
+                  and set(dest.iterdir()) == {parcel, saved} and not list(parcel.iterdir())
+                  and os.path.samestat(before, original.lstat()) and original.read_bytes() == data
+                  and browser() and destination() and session.ipc("get_settings")["settings"]["rex"] == grants,
+                  "The relay changed its source, destination, content or grants.")
+            session.kit("shot", session.out / "relay-after.png")
+            check(saved.stat().st_mtime_ns == before.st_mtime_ns, "The relay lost the file’s modified time.")
+            session.ipc("activate", id=other["id"])
+            wait_for("focus on the destination workspace", lambda: focused(other, "local", sid))
+            action("client.window.close")
+            wait_for("only the original workspace", lambda: len(pair := windows()) == 1 and pair[0]["id"] == owner["id"])
+            session.front(title)
+            save_report("relay-drop", dict(folder=dest.name, name=saved.name, bytes=len(data), sha256=hashlib.sha256(data).hexdigest(),
+                                          source_kept=True, independent_copy=True, grants_unchanged=True))
+            print("Checked the browser-to-browser drag from Meridian.", flush=True)
+            return
+        if session.args.client_case == ["drop-conflicts"]:
+            driver = runpy.run_path(str(Path(__file__).with_name("otalk-rex-conflicts")))
+            driver["exercise"](session, title, owner, tracker, source, inbox, grants, browser, position,
+                               check=check, wait_for=wait_for, save_report=save_report)
+            return
+        if session.args.client_case in (["tree-drag"], ["remote-tree-drag"], ["tree-stop"]):
+            import shlex
+
+            remote = session.args.client_case == ["remote-tree-drag"]
+            check(sample.parent == Path("/work/remote" if remote else "/work/home") and inbox.parent == receiver
+                  and inbox.resolve(strict=True) == inbox and not list(inbox.iterdir()) and not list(index.iterdir()),
+                  "The folder drag needs an empty private Inbox and source.")
+            files = {"Drafts/Jo's map.txt": data, "Summary.txt": b"Read me.\n", "Empty.txt": b""}
+            folders = {"Drafts", "Drafts/Unfiled"}
+            for name in sorted(folders):
+                (index / name).mkdir(mode=0o700)
+            for name, contents in files.items():
+                with (index / name).open("xb") as file:
+                    file.write(contents)
+                os.utime(index / name, (1_710_000_000, 1_710_000_000))
+
+            def verify_tree(root, *, private):
+                check(root.resolve(strict=True) == root and root.is_dir(), "Expected a real directory.")
+                entries = {p.relative_to(root).as_posix(): p for p in root.rglob("*")}
+                check(entries.keys() == folders | files.keys(), "The folder has extra or missing entries.")
+                identity = []
+                for name in ["", *sorted(entries)]:
+                    path = root / name
+                    metadata = path.lstat()
+                    check(not private or not metadata.st_mode & 0o077, "A Tracker copy was not private.")
+                    if name in files:
+                        check(stat.S_ISREG(metadata.st_mode) and metadata.st_nlink == 1
+                              and path.read_bytes() == files[name], "The folder copy changed a file.")
+                    else:
+                        check(stat.S_ISDIR(metadata.st_mode), "The folder copy changed a directory.")
+                    identity.append((metadata.st_dev, metadata.st_ino))
+                return set(identity)
+
+            source_ids = verify_tree(index, private=True)
+            listed(index.name)
+            window, _, _, origin = position("index", (23, 49, 32, 18, 45))
+            receiver_window, folder = session.find(inbox.name, receiver.name, role="ListItem")
+            check(receiver_window["id"] == tracker["id"] and window["id"] == owner["id"] and browser()
+                  and window["frame"]["x"] + window["frame"]["width"] < receiver_window["frame"]["x"],
+                  "The source browser or receiving Tracker moved.")
+            def center(w, node):
+                return tuple(w["content"][axis] + node[axis] + node[size] / 2
+                             for axis, size in (("x", "width"), ("y", "height")))
+
+            if session.args.client_case == ["tree-stop"]:
+                # A folder offer has no byte count. Give the unpacker
+                # enough entries to reach Stop through the real desktop.
+                batch = 8192
+                payload = b"Page to leave in the browser.\n" * 16
+                for number in range(batch):
+                    with (shelf / f"batch-{number:04}.txt").open("xb") as file:
+                        file.write(payload)
+                _, _, _, at = position("shelf", (31, 35, 18, 38, 33))
+                check(not session.locate("Stop", title, role="Button") and not list(inbox.iterdir()),
+                      "Another transfer was already running.")
+                session.kit("drag", *at, *center(receiver_window, folder))
+                session.front(title)
+
+                def active():
+                    check(not (inbox / shelf.name).exists(), "The folder arrived before Stop.")
+                    current, nodes = session.inspect()
+                    if not current or current["surface"] != owner["surface"] or not current["focused"]:
+                        return
+                    stop = [n for n in nodes if n["role"] == "Button" and n.get("name") == "Stop"
+                            and n["enabled"] and not n.get("offscreen")]
+                    labels = [n.get("name") or "" for n in nodes if n["role"] == "Label" and not n.get("offscreen")]
+                    if len(stop) != 1 or not any("Downloading B shelf" in s for s in labels):
+                        return
+                    amounts = [s for s in labels if re.match(r"[1-9].*(KB|MB)$", s)]
+                    if len(amounts) == 1:
+                        return current, stop[0], amounts[0]
+
+                window, _, amount = wait_for("progress on the folder download", active, 8)
+                session.kit("shot", session.out / "tree-progress.png",
+                            *(window["content"][k] for k in ("x", "y", "width", "height")))
+                [partial] = inbox.glob(".rex-part-*/*/B shelf")
+                received = len(list(partial.glob("batch-*.txt")))
+                check(0 < received < batch, "Expected an incomplete folder in the private staging area.")
+                current, stop, _ = wait_for("the same Stop button", active, 2)
+                x, y = center(current, stop)
+                session.ipc("synthetic", events=[dict(type="move", x=x, y=y),
+                            *[dict(type="button", button=0x110, pressed=b) for b in (True, False)]])
+                wait_for("the stopped transfer to clear staging", lambda: not list(inbox.iterdir())
+                         and not session.locate("Stop", title, role="Button"), 10)
+                check(browser() and len(list(shelf.iterdir())) == batch + 40
+                      and all((shelf / f"batch-{i:04}.txt").read_bytes() == payload for i in range(batch)),
+                      "Stopping the download changed the browser or the source.")
+                save_report("tree-stop", dict(staged=received, total=batch, visible=amount, empty=True, source_kept=True))
+                session.snapshot("tree-cancelled", title)
+                check(re.fullmatch(r"[0-9]+(?:\.[0-9]+)?\s+(?:KB|MB)", amount),
+                      f"The server gave no total for this directory. The client showed {amount!r}.")
+                window, _, _, origin = position("index", (23, 49, 32, 18, 45))
+                receiver_window, folder = session.find(inbox.name, receiver.name, role="ListItem")
+                check(window["id"] == owner["id"] and receiver_window["id"] == tracker["id"] and browser(),
+                      "The source or destination changed while stopping.")
+
+            saved = inbox / index.name
+            session.kit("shot", session.out / "tree-source.png")
+            session.kit("drag", *origin, *center(receiver_window, folder))
+            wait_for("Tracker to publish the directory and remove staging", lambda: list(inbox.iterdir()) == [saved], 12)
+            copied = verify_tree(saved, private=True)
+            check(copied.isdisjoint(source_ids) and verify_tree(index, private=True) == source_ids
+                  and all((saved / name).stat().st_mtime_ns == (index / name).stat().st_mtime_ns for name in files)
+                  and browser(), "Tracker moved the source or lost a file timestamp.")
+            save_report("tree-copy", dict(files=len(files), directories=len(folders) + 1, independent=True,
+                                          remote=remote, sha256=hashlib.sha256(data).hexdigest()))
+
+            # Return to the original shell. Only Ctrl+U will touch the pending input.
+            session.front(title)
+            action(dict(id="client.tab.goto", args=dict(index=1)))
+            pane = dict(session_id=target, block_id=terminal["focused_block_id"])
+            def shell():
+                current = view(target)
+                if current["active_window_id"] != terminal["window_id"]:
+                    return
+                [tab] = [w for w in current["windows"] if w["window_id"] == terminal["window_id"]]
+                check(tab["focused_block_id"] == pane["block_id"], "The shell pane changed.")
+                process = rpc("com.superlogical.terminal.process", **pane)
+                foreground = process.get("foreground") or {}
+                check(foreground.get("name") == "bash" and foreground["pid"] == process["child"]["pid"]
+                      and rpc("com.superlogical.terminal.list_dir", args={"path": ""}, **pane)["path"] == str(sample),
+                      "The folder drop needs the original private Bash shell.")
+                return foreground["pid"]
+
+            def line():
+                args = dict(format="text", trim=True, unwrap=True, area={"to": "cursor"})
+                return rpc("com.superlogical.terminal.format", args=args, **pane)["content"].rstrip()
+
+            pid = wait_for("the original shell", shell)
+            prompt = wait_for("the initial prompt", line)
+            session.kit("run", "olo-tracker", inbox)
+            box = session.front(inbox.name)
+            check(box["pid"] == tracker_pid, "Another process opened the directory.")
+            session.ipc("place", id=box["id"], frame=dict(x=886, y=94, width=368, height=526))
+            wait_for("Tracker beside the shell", lambda: any(w["id"] == box["id"] and w["focused"]
+                     and abs(w["frame"]["x"] - 886) <= 1 and not w.get("settling") for w in session.screen()))
+            session.snapshot("tree-tracker", inbox.name)
+            w, row = session.find(saved.name, inbox.name, role="ListItem")
+            desk, canvas = session.find(lambda n: True, title, role="Terminal")
+            check(w["id"] == box["id"] and desk["surface"] == owner["surface"] and shell() == pid
+                  and desk["frame"]["x"] + desk["frame"]["width"] < w["frame"]["x"] and line() == prompt,
+                  "The directory or its terminal changed before the drop.")
+            session.kit("drag", *center(w, row), *center(desk, canvas))
+
+            def inserted():
+                text = line()
+                if text.startswith(prompt):
+                    try:
+                        words = shlex.split(text[len(prompt):])
+                    except ValueError:
+                        return
+                    if len(words) == 1:
+                        return words[0]
+
+            path = wait_for("one quoted directory at the prompt", inserted, 12)
+            dest = sample.parent / path[2:] if path.startswith("~/") else sample / path
+            if remote:
+                check(dest.is_relative_to(sample.parent) and not dest.is_relative_to(source)
+                      and ".." not in dest.parts, "The remote shell used a local or original path.")
+                check(verify_tree(dest, private=False).isdisjoint(source_ids | copied),
+                      "The remote shell did not receive a separate tree.")
+            else:
+                check(dest == saved, "The local shell received a different directory.")
+            session.front(title)
+            session.snapshot("tree-shell", title)
+            check(shell() == pid and inserted() == path and verify_tree(saved, private=True) == copied
+                  and verify_tree(index, private=True) == source_ids
+                  and session.ipc("get_settings")["settings"]["rex"] == grants,
+                  "The directory drop changed a folder, shell or desktop grant.")
+            session.kit("key", 29, 22)
+            wait_for("the original prompt", lambda: line() == prompt)
+            save_report("tree-insertion", dict(remote=remote, separate_upload=remote, quoted=True,
+                                           input_cleared=True, original_and_copy_unchanged=True))
+            print("Checked a folder from the file browser to Tracker and back to the original shell.", flush=True)
+            return
+        target_window, folder = session.find(inbox.name, receiver.name, role="ListItem")
+        window, pane, at, start = position("notes", (49, 24, 20, 18, 31))
+        end = tuple(target_window["content"][axis] + folder[axis] + folder[size] / 2
+                    for axis, size in (("x", "width"), ("y", "height")))
+        check(window["id"] == owner["id"] and target_window["id"] == tracker["id"]
+              and window["frame"]["x"] + window["frame"]["width"] < target_window["frame"]["x"]
+              and list(receiver.iterdir()) == [inbox] and not list(inbox.iterdir()) and browser(),
+              "The browser, Tracker row or empty destination changed before the drag.")
+        save_report("drag-positions", dict(scale=scale, cell=[cw, ch], press=at, start=start, end=end,
+                                           browser=pane, row=folder))
+        session.kit("shot", session.out / "drag-before.png")
+        session.kit("drag", *start, *end)
+        wait_for("Tracker to receive the complete file and clear staging", lambda: list(inbox.iterdir()) == [copy])
+        after = copy.lstat()
+        check(after.st_mtime_ns == before.st_mtime_ns, "The Tracker copy lost the file’s modified time.")
+        check(stat.S_ISREG(after.st_mode) and not after.st_mode & 0o077 and after.st_nlink == 1
+              and not os.path.samestat(before, after) and copy.read_bytes() == data
+              and os.path.samestat(before, original.lstat()) and original.read_bytes() == data
+              and set(source.iterdir()) == {index, shelf, original} and list(receiver.iterdir()) == [inbox],
+              "The drag moved the source, left extra files or changed the copied bytes or permissions.")
+        check(session.ipc("get_settings")["settings"]["rex"] == grants and browser(),
+              "The drag changed Rex permissions or left the file tab.")
+        session.kit("run", "olo-tracker", inbox)
+        shown, _ = session.find(copy.name, inbox.name, role="ListItem")
+        check(shown["pid"] == tracker_pid, "Tracker handed the received file to another process.")
+        session.snapshot("drag-arrived", inbox.name)
+        save_report("tracker-drop", dict(name=copy.name, folder=inbox.name, bytes=after.st_size,
+                                          sha256=hashlib.sha256(data).hexdigest(), source_kept=True,
+                                          independent_copy=True, grants_unchanged=True, listed=True))
+        print("Checked the Studio browser drag to Tracker and the saved file.", flush=True)
+
+        # Select the second of two folders by clicking the name. Enter
+        # Folder takes no path, so it must follow the browser's selection.
+        session.front(title)
+        listed(shelf.name)
+        _, _, cell, click = position("shelf", (31, 35, 18, 38, 33))
+        save_report("browser-position", dict(name=shelf.name, cell=cell, click=click))
+        check(cell[1] > 0 and browser(), "The search hit the folder heading or the browser changed.")
+        session.kit("click", *click)
+        action("com.superlogical.fs.enter_folder")
+        listed("page-01.txt")
+        session.kit("shot", session.out / "browser-first.png")
+        session.kit("move", *click)
+        session.kit("wheel", 24)
+        listed("page-40.txt")
+        session.kit("shot", session.out / "browser-last.png")
+        check(browser() and session.ipc("get_settings")["settings"]["rex"] == grants,
+              "Browsing changed the active tab or Rex permissions.")
+        save_report("browser-pointer", dict(selected=shelf.name, cell=cell, click=click, first=1, last=40))
+        print("Checked selecting the folder in Studio and scrolling to the last file.", flush=True)
+    except Exception:
+        with contextlib.suppress(Exception):
+            save_report("drag-windows", session.screen())
+            session.kit("shot", session.out / "drag-failed.png")
+        raise

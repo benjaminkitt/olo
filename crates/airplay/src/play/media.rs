@@ -2,7 +2,7 @@
 //! only when it's a kind it knows (it fetches the file and decodes it,
 //! so nothing is converted and nothing is lost).
 
-use std::{io::Read as _, path::Path};
+use std::{fs::File, io::Read as _, os::unix::fs::OpenOptionsExt as _, path::Path};
 
 use super::Error;
 
@@ -112,10 +112,10 @@ pub fn kind_of(start: &[u8]) -> Result<Kind, &'static str> {
     })
 }
 
-/// The kind of a file, by `of` ([`kind_of`] or [`cast_kind_of`]).
-pub(crate) fn kind_of_file(path: &Path, of: fn(&[u8]) -> Result<Kind, &'static str>) -> Result<Kind, Error> {
+/// Serve the same file whose header `of` recognized, even if its name changes.
+pub(crate) fn open_file(path: &Path, of: fn(&[u8]) -> Result<Kind, &'static str>) -> Result<(File, Kind), Error> {
     let mut start = [0u8; 512];
-    let mut file = std::fs::File::open(path).map_err(|e| Error::File(format!("{}: {e}", path.display())))?;
+    let mut file = File::options().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open(path).map_err(|e| Error::File(format!("{}: {e}", path.display())))?;
     if !file.metadata().is_ok_and(|m| m.is_file()) {
         return Err(Error::File(format!("{} isn't a file", path.display())));
     }
@@ -124,10 +124,11 @@ pub(crate) fn kind_of_file(path: &Path, of: fn(&[u8]) -> Result<Kind, &'static s
         match file.read(&mut start[n..]) {
             Ok(0) => break,
             Ok(more) => n += more,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(Error::File(format!("{}: {e}", path.display()))),
         }
     }
-    of(&start[..n]).map_err(Error::CantPlay)
+    Ok((file, of(&start[..n]).map_err(Error::CantPlay)?))
 }
 
 #[cfg(test)]

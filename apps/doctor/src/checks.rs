@@ -9940,7 +9940,14 @@ WantedBy=multi-user.target
         w("proc/cmdline", "BOOT_IMAGE=(hd0,gpt2)/vmlinuz ro rhgb quiet\n");
         w("etc/kernel/cmdline", "root=UUID=1 ro rhgb quiet\n");
         w("sys/kernel/debug/sched/preempt", "none voluntary full (lazy)\n");
-        w("proc/vmstat", "nr_dirty 100\nnr_writeback 0\nnr_dirty_threshold 3748981\noom_kill 0\n");
+        // The kernel reports dirty thresholds in pages, including on
+        // machines with 16 KiB pages. Keep the USB limit at 14.3 GiB.
+        const LIMIT: u64 = 15_355_826_176;
+        // SAFETY: sysconf has no preconditions.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        assert!(page > 0);
+        let threshold = LIMIT / page as u64;
+        w("proc/vmstat", &format!("nr_dirty 100\nnr_writeback 0\nnr_dirty_threshold {threshold}\noom_kill 0\n"));
         // Sixteen processors.
         w("sys/devices/system/cpu/online", "0-15\n");
         w("sys/kernel/debug/sched/base_slice_ns", "2800000\n");
@@ -9948,7 +9955,7 @@ WantedBy=multi-user.target
             w(&format!("sys/block/{name}/removable"), removable);
             w(&format!("sys/block/{name}/size"), "60000");
             w(&format!("sys/block/{name}/bdi/strict_limit"), "0\n");
-            w(&format!("sys/block/{name}/bdi/max_bytes"), "15355826176\n");
+            w(&format!("sys/block/{name}/bdi/max_bytes"), &format!("{LIMIT}\n"));
             w(&format!("sys/block/{name}/bdi/max_ratio"), "100\n");
         }
         assert_eq!(ids(&roots), ["kernel:preemption", "kernel:short-turns", "kernel:slow-disks"]);

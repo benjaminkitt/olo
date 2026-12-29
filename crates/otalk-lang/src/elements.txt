@@ -107,6 +107,7 @@ VolumePicker(action: Text, change: (Text) -> Nothing) | Choose a volume or folde
 UsageMap(action: Text, collector: Bool, change: (Text) -> Nothing) | Inspect a folder with an interactive ring chart, list and collector in DiskUsage.
 FolderView(mode: Text, navigator: Bool, change: (Text) -> Nothing) | Browse a folder with Tracker's native commands. Choose list, icons, mini or columns.
 ActivityBrowser(section: Text, sections: List<Text>, change: (Text) -> Nothing) | Show a named Activity page with a sidebar for the available sections.
+TerminalTool(sheet: Text, data: Text) | requires sheet | Open a native terminal sheet from a click. Use palette, appearance, agents, permissions, migration, migration-agent, devices or shortcuts. In a reviewed migration use migration-reload, migration-return or migration-dismiss. Open Keyboard with quick-shortcut. Only quick-apply accepts data, a Quick Terminal layout edit.
 CapturePreview(window: Bool, border: Bool, pointer: Bool, delay: Int, filename: Text, format: Int, change: (Text) -> Nothing) | The current capture with its dimensions and status. Only native capture controls can take or save a picture.
 CaptureDestination() | The native save folder menu for the current capture.
 CaptureActions() | Trusted controls for copying, recording, taking and saving screenshots.
@@ -114,3 +115,34 @@ DayTrack(spans: List<DaySpan>) | requires spans | Show one day of local time. Na
 Stepper(value: Int, from: Int, to: Int, step: Int, change: (Int) -> Nothing, focus: Bool, enter: () -> Nothing, edit: (Int?) -> Nothing) | requires value to | Set a whole number with an entry and two buttons. The lower limit defaults to zero and the step to one. Use change to commit on Enter or blur. Use edit to receive each number while typing and none for an invalid entry. Omit both for a read-only count.
 DatePicker(value: Date?, earliest: Date, latest: Date, marks: List<Date>, mark: Text, change: (Date?) -> Nothing) | requires value | Type a date or pick one from a month. Put the field inside Labeled or supply a name. Start with none or a date between earliest and latest, including both days. Use marks for up to 512 dates and mark for their shared description. Clearing the field or entering an invalid date sends none. Omit change for a read-only date.
 ToggleMatrix(rows: List<Text>, columns: List<Text>, values: List<List<Bool>>, current: Int, row_keys: List<Text>, column_keys: List<Text>, short_rows: List<Text>, short_columns: List<Text>, empty: Text, locked: Text, problem: Text, change: (Int, Int, Bool) -> Nothing) | requires rows columns values | Give each row one boolean per column. Use at most 128 rows, 128 columns and 4,096 cells. The change handler receives the row and column starting at zero and the new checked state. Set current to a column index or -1. A locked message or missing handler makes the matrix read-only.
+TerminalLayout(navigation: Text, setup: Text, resume: Text, change: (Text) -> Nothing) { } | Lay out the active terminal window. Set resume to the page Get Started opens next. A trusted provider supplies live surfaces and reports changes to navigation and available tools.
+Navigator(mode: Text) { } | A collapsible list of related destinations. Put one list in each NavigationItem.
+NavigationItem(label: Text, key: Text, icon: Text) { } | requires label key | Offer a named view in the navigator.
+NavigationAction(label: Text, command: Text) | requires label command | Add a user action to this list.
+HostTree(preview_rows: Int) | List the connected accounts, hosts, sessions and tabs. Set preview_rows to 1 through 6 for a pane preview on each tab.
+ActivityList(preview_rows: Int, minimap: Bool) | Show the current activity with search and scope controls. Set preview_rows to 1 through 6 for a pane preview. Enable minimap to show pane positions in each tab.
+PaneContent(slot: Text) { } | requires slot | Put a Panel inside a focused workspace pane. Rex offers "setup" for Get Started. Only display controls, buttons and existing terminal sheets are available.
+WorkspaceArea() { } | Arrange the active document, its tabs and contextual controls.
+TabStrip(new_tab: Bool, child_tabs: Bool, icons: Bool, orientation: Text) | Use preference, above, below, left or right. A saved side takes priority.
+Breadcrumbs() | Show the route back to a parent item.
+FindBar() | Place the search controls here when a search is open.
+PaneGrid(actions: List<Text>, empty: Text, cursor_thickness: Num, cursor_rounded: Bool, cursor_glide: Bool, corner: Text, taskbar: List<Text>) | Display running panes. Choose header commands, the empty session action and cursor appearance. Use 0.5 to 3 pixels for the stroke. For minimized panes, offer restore_all and corners such as top_left or bottom_right. TerminalLayout receives floats: followed by the chosen corner.
+StatusLine() { } | Order the details that accompany this view.
+StatusItem(kind: Text, detail: Bool) | requires kind | Show a context value, transfer or live indicator when available.
+AppMenu(title: Text) { } | requires title | Put commands, dividers and changing lists into a named application menu.
+CommandItem(label: Text, command: Text) | requires label command | Offer a command from the active provider. The provider checks availability and protects sensitive actions.
+CommandList(source: Text) | requires source | Include a changing group of choices from the current view.
+KeyBindings() { } | App defaults for single shortcuts, sequences and named modes.
+KeyBinding(action: Text, keys: Text, mode: Text, args: Text, profile: Text, platform: Text) | requires action keys | Separate consecutive chords with >. Use platform to add an unused shortcut on Mac, Windows or BeOS. The optional profile ID lets a custom menu shortcut replace that addition.
+CommandBrowser(title: Text, palette: Text, hint: Text, command: Text, shortcut: Text, source: Text, arguments: Text, empty: Text) { } | Choose the sections, columns and tools of a command browser.
+CommandPage(title: Text, groups: List<Text>, keywords: List<Text>, hint: Text, empty: Text, query: Text) { } | requires title | Group commands in a palette. Give each page a stable id. Nest pages and put CommandItem choices before matches from groups. Use groups named sessions or tabs for the current host, or modes for the active keymap. Their names and targets stay in the picker.
+CommandCategory(label: Text, filter: Text) | requires label filter | Add a named filter to a command browser.
+CommandTool(label: Text, action: Text) | requires label action | Put an action on the command toolbar.
+PreferenceBook(title: Text, search: Text) { } | Choose sections and the initial search scope for the settings window.
+PreferenceSection(title: Text, category: Text) { } | requires title | Give a settings page a stable id. Group related pages under the same category.
+PreferenceItem(setting: Text, label: Text, editor: Text, keywords: Text, detail: Text) | requires setting label editor | Choose an editor for a stored setting. Search also looks in the keywords and help text. The provider checks and applies edits.
+ColorPicker(color: Color, change: (Color) -> Nothing, plane: Bool) | requires color | Use RGB ramps and number fields, or set plane to true to choose hue and saturation on a wheel. Both keep the input alpha.
+ThemeTool(operation: Text, data: Text, change: (Text) -> Nothing) | requires operation data change | Request a terminal palette from the installed Rex app. The workspace confirms changes to saved colors.
+ReportBook() { } | Define one to four protected report pages in a terminal workspace.
+ReportPage(title: Text) { } | requires title | Put a group of report values on a tab. The first available tab opens first.
+ReportValue(label: Text, source: Text) | requires label source | Label a native report value. The app never receives its contents.

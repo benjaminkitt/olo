@@ -1,0 +1,557 @@
+"""Exercise Studio's file commands inside the disposable otalk-rex desktop."""
+
+import base64
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+
+WORK = Path("/work")
+PROJECT = WORK / "home/Term Project"
+VIEW = PROJECT / "Show me.txt"
+CONTENTS = b"Only this Studio file belongs in Quick Look.\n"
+SEEN = WORK / "quick-look.receipt"
+LINK = "rex-studio-test://paper/42"
+LINK_SEEN = WORK / "studio-link.receipt"
+
+
+def viewer():
+    """Accept only the two known targets in this private desktop."""
+    if (not os.getenv("OLO_TEST_DESKTOP_ID") or not (WORK / "rex.sock").is_socket()
+            or Path(__file__) != Path("/src/tools/dev/otalk-rex-files")
+            or not Path(os.environ["HOME"]).resolve(strict=True).is_relative_to(WORK / "desk/desks")):
+        raise SystemExit("Expected the private Studio desktop.")
+    if sys.argv[1:] == [LINK]:
+        with LINK_SEEN.open("x") as f:
+            f.write(LINK)
+        return
+    if len(sys.argv) != 4 or sys.argv[3] != str(VIEW) or VIEW.resolve(strict=True) != VIEW:
+        raise SystemExit("Expected the private Quick Look fixture.")
+    with os.fdopen(os.open(VIEW, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as f:
+        entry = os.fstat(f.fileno())
+        if (not stat.S_ISREG(entry.st_mode) or (entry.st_dev, entry.st_ino) != tuple(map(int, sys.argv[1:3]))
+                or f.read(len(CONTENTS) + 1) != CONTENTS):
+            raise SystemExit("The selected file changed.")
+    with SEEN.open("xb") as f:
+        f.write(CONTENTS)
+
+
+def answer_link(session, owner, worker, check, wait_for, allow, seen, command):
+    previous = {w["id"] for w in session.screen()}
+    check(not seen.exists(), "An earlier private link receipt already exists.")
+    pending = worker.submit(command)
+
+    def protected():
+        check(not pending.done() and not seen.exists(), "Rex answered before the link decision.")
+        found = [w for w in session.screen() if w["id"] not in previous and w["pid"] == owner["pid"]
+                 and w["title"] == "Open Link" and w["focused"] and w.get("surface") and not w.get("settling")]
+        if len(found) != 1:
+            return None
+        [dialog] = found
+        session.pid = owner["pid"]
+        check(not any(t.get("surface") == dialog["surface"] for t in session.menu(tree=True)),
+              "The protected link question appeared in the command tree.")
+        return dialog["id"], dialog["surface"]
+
+    identity = wait_for("the protected Open Link question", protected)
+    try:
+        # Open Link has Open first and Cancel last. Return chooses
+        # Cancel. Only this private URI may reach the test handler.
+        for code in ((15, 57) if allow else (28,)):
+            check(protected() == identity, "The link question changed or lost focus.")
+            session.kit("key", code)
+        session.gone("Open Link")
+        return pending.result(timeout=10)
+    finally:
+        if any(w["pid"] == owner["pid"] and w["title"] == "Open Link"
+               and (w["id"], w.get("surface")) == identity for w in session.screen()):
+            session.ipc("close", id=identity[0])
+
+
+def unlisted_paths(session, intent, picker, check, wait_for, rpc):
+    """Insert a file with recent paths enabled on a server that omitted its account."""
+    import time
+
+    profile = session.profile / "rex/terminal"
+    prefs = profile / "preferences.json"
+    history = profile / "recent-directories.json"
+    key = "client.setting.terminal.path_browser.recent_paths"
+    note = PROJECT / "Jo's log.txt"
+    private = PROJECT / "Jo private.txt"
+    quoted = "'" + str(note).replace("'", "'\\''") + "'"
+    check(prefs.resolve(strict=True) == prefs and not prefs.stat().st_mode & 0o077
+          and history.resolve() == history and not os.path.lexists(history) and note.is_file()
+          and not private.exists(), "Expected a fresh private profile and sample folder.")
+
+    def choices():
+        return json.loads(prefs.read_bytes())["choices"]["values"]
+
+    def remember(value):
+        result = intent("RunRexActionIntent", action=dict(id=key, args=dict(value=value)))
+        check(result["result"] == "actions" and result["results"] == [value] and choices()[key] is value,
+              "The client did not apply the recent paths preference.")
+
+    def hidden(window):
+        session.find("Jo's log.txt  File", window, role="Row")
+        check(not session.locate(lambda n: "  Recent " in (n.get("name") or "")
+                                 or private.name in (n.get("name") or ""), window, role="Row"),
+              "The server supplied no account but the picker exposed a saved path.")
+
+    def choose(window):
+        hidden(window)
+        session.click("Jo's log.txt  File", window, "Row")
+
+    def search(window):
+        session.find("Site plans  Folder", window, role="Row")
+        hidden(window)
+        session.fill("Name prefix", window, "Jo")
+        wait_for("prefix results", lambda: not session.locate("Site plans  Folder", window, role="Row"))
+        hidden(window)
+        session.snapshot("unlisted-prefix", window)
+        choose(window)
+
+    identity = rpc("server.whoami")
+    status = rpc("server.status")
+    check(isinstance(identity.get("principal"), dict) and "account" not in identity,
+          "The private server did not omit its account.")
+    before = choices()
+    check(before[key] is False, "Expected recent paths to start disabled.")
+    try:
+        remember(True)
+        picker("pane.insert_path", "Insert Path", "Insert", choose, text=quoted)
+        check(not os.path.lexists(history), "Rex created history without an account.")
+        scope = dict(host="local", machine=status.get("host_id") or "", account="fixture")
+        saved = json.dumps([dict(scope=scope, path=str(private), file=True, used=int(time.time()))]).encode()
+        with os.fdopen(os.open(history, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+            f.write(saved)
+        picker("pane.insert_path", "Insert Path", "Insert", search, text=quoted)
+        check(history.read_bytes() == saved, "The picker changed another account’s saved path.")
+    finally:
+        remember(False)
+    check(choices() == before and history.read_bytes() == saved and "account" not in rpc("server.whoami")
+          and rpc("server.status")["instance_id"] == status["instance_id"], "The private peer or settings changed.")
+    return dict(api_revision=status["api_revision"], account="omitted", inserted=2, input_cleared=True,
+                history_created=False, saved_path_hidden=True, search_hidden=True, history_unchanged=True)
+
+
+def exercise_choices(session, title, target, intent, sample, block, prompt, terminal, workspace_ready,
+                     *, check, wait_for, save_report, rpc):
+    root = WORK / "desk"
+    desktop = session.desktop()
+    desk = root / "desks" / session.name
+    home = desk / "home"
+    data = home / ".local/share"
+    owner = session.front(title)
+    check(session.args.client and Path.cwd() == WORK and os.getenv("HOME") == "/work/home"
+          and session.scratch == root and session.profile.resolve(strict=True) == root / "profile"
+          and sample.resolve(strict=True) == sample == PROJECT and session.name == desk.name
+          and desktop["OLO_TEST_DESKTOP"] == session.name and desktop["OLO_TEST_DESKTOP_ID"]
+          and Path(desktop["HOME"]).resolve(strict=True) == home
+          and Path(desktop["XDG_DATA_HOME"]).resolve() == data
+          and Path(desktop["XDG_CONFIG_HOME"]).resolve(strict=True) == desk / "config"
+          and session.private_socket().parent == Path(desktop["XDG_RUNTIME_DIR"]) == root / "run"
+          and os.getenv("REX_SERVER_SOCKET") == session.env["REX_SERVER_SOCKET"] == "unix:///work/rex.sock"
+          and (WORK / "rex.sock").is_socket() and Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk"),
+          "Expected the disposable Studio client and private server.")
+    [studio] = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+    check(studio["id"] == target and studio["host"] == "local" and not studio["remote"], "Expected local Studio.")
+    workspace_ready()
+    grants = session.ipc("get_settings")["settings"]["rex"]
+    evidence = {}
+
+    def record(action, case):
+        evidence.setdefault(action, []).append(case)
+        save_report("files-effects", evidence)
+
+    def check_input(text=""):
+        workspace_ready()
+        if text:
+            wait_for("the complete pending input", lambda: (s := terminal()).startswith(prompt)
+                     and s[len(prompt):].strip() == text)
+            session.kit("key", 29, 22)  # Ctrl+U, never Return.
+            wait_for("the shell prompt", lambda: terminal() == prompt)
+        check(terminal() == prompt, "A file command left unexpected input in Studio.")
+
+    def interrupted(reply, reason, status="failed"):
+        check(reply["result"] == "interrupted" and reply["operation"] == 2 and reply["completed"] == 1
+              and reply["results"] == [block] and reply["status"] == status and reply["reason"] == reason,
+              f"Unexpected outcome of the second file command. Received {reply!r}.")
+
+    def picker(action, window, button="Cancel", select=None, *, text="", failure=None, prefix="JO"):
+        pending = worker.submit(intent, "RunRexActionIntent", action=["pane.copy_id", action])
+
+        def opened():
+            if pending.done():
+                raise RuntimeError(f"{action} returned before opening {window}. Received {pending.result()!r}.")
+            return session.locate("Cancel", window, role="Button", enabled=True)
+
+        panel, _ = wait_for(window, opened)
+        check(panel["pid"] == owner["pid"], "A different process opened the picker.")
+        try:
+            if select:
+                select(window)
+            if button is not None:
+                session.find(button, window, role="Button", enabled=True)
+            check(not pending.done() and session.front(window)["surface"] == panel["surface"],
+                  "The file command finished or the picker changed before confirmation.")
+            if button is None:
+                current, field = session.find("Name prefix", window, role="TextInput", focused=True)
+                check(window == "Insert Path" and current["surface"] == panel["surface"] and (field.get("value") or "") == prefix,
+                      "The completion lost focus or the typed prefix changed.")
+                session.kit("key", 28)
+            else:
+                session.click(button, window)
+            session.gone(window)
+        except Exception:
+            cancel = session.locate("Cancel", window, role="Button", enabled=True)
+            if cancel and cancel[0]["pid"] == owner["pid"] and cancel[0]["surface"] == panel["surface"]:
+                session.click("Cancel", window)
+            raise
+        reply = pending.result(timeout=10)
+        if button == "Cancel":
+            interrupted(reply, "The dialog closed.", "cancelled")
+        elif failure:
+            interrupted(reply, failure)
+        else:
+            check(reply["result"] == "actions" and reply["results"] == [block, None], f"Unexpected result for {action}.")
+        check_input(text)
+
+    if session.args.client_case == ["files-unlisted"]:
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            report = unlisted_paths(session, intent, picker, check, wait_for, rpc)
+        check(session.ipc("get_settings")["settings"]["rex"] == grants, "Insert Path changed the desktop grants.")
+        save_report("files-unlisted", report)
+        print("Checked Insert Path before and after adding another account’s saved path.", flush=True)
+        return
+
+    # Paste the ID into the client's own Find field, away from the shell.
+    reply = intent("RunRexActionIntent", action=["pane.copy_id", "client.find.open"])
+    check(reply["result"] == "actions" and reply["results"][0] == block, "Copy Pane ID returned the wrong pane.")
+    win, _ = session.find("Find", title, role="TextInput", focused=True)
+    check(win["surface"] == owner["surface"], "Another window has the Find field.")
+    session.kit("key", 29, 47)  # Ctrl+V
+    session.find("Find", title, role="TextInput", focused=True, value=block)
+    session.kit("key", 29, 30)  # Ctrl+A
+    session.kit("key", 14)  # Backspace
+    session.find(lambda n: n.get("name") == "Find" and not n.get("value"), title, role="TextInput", focused=True)
+    session.kit("key", 1)  # Escape closes this Find field.
+    wait_for("Find to close", lambda: not session.locate("Find", title, role="TextInput"))
+    check_input()
+    record("pane.copy_id", "Matched the focused pane in both the result and the clipboard.")
+
+    def fresh(path, content):
+        check(path.resolve() == path, "A file fixture points outside its folder.")
+        path.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
+        with path.open("xb") as f:
+            cleanup.callback(path.unlink, missing_ok=True)
+            f.write(content)
+        return path
+
+    def quote(path):
+        return "'" + str(path).replace("'", "'\\''") + "'"
+
+    with ExitStack() as cleanup, ThreadPoolExecutor(max_workers=1) as worker:
+        first = fresh(home / "00 Rex A.txt", b"A\n")
+        second = fresh(home / "00 Rex B.txt", b"B\n")
+        # One synthetic 1 by 1 PNG.
+        image = fresh(home / "00 Rex C.PNG", base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+
+        def matches(path, selected=False):
+            return lambda n: ((n.get("name") or "").split("  ", 1)[0] == path.name
+                              and (not selected or n.get("selected")))
+
+        def pair(window):
+            session.click(matches(first), window, "Row")
+            session.find(matches(first, selected=True), window, role="Row")
+            session.kit("key", 42, 108)  # Shift+Down extends the selection.
+            for path in (first, second):
+                session.find(matches(path, selected=True), window, role="Row")
+
+        def photo(window):
+            session.find(matches(image), window, role="Row")
+            check(not session.locate(matches(first), window, role="Row"), "Insert Photo offered a text file.")
+            session.click(matches(image), window, "Row")
+
+        for action, window, select, paths in (
+                ("pane.insert_file", "Insert File", pair, [first, second]),
+                ("pane.insert_photo", "Insert Photo", photo, [image])):
+            picker(action, window, select=select)
+            record(action, "Cancelled after selecting files. The shell stayed empty.")
+            picker(action, window, "Open", select, text=" ".join(map(quote, paths)))
+            record(action, "Only the selected local paths reached the prompt, in order.")
+
+        # Supply a handler only for this desktop. Its receipt requires the
+        # exact path, device, inode and contents from the original selection.
+        entry = fresh(VIEW, CONTENTS).stat()
+        app = fresh(data / "applications/studio-view.desktop", (
+            "[Desktop Entry]\nType=Application\nName=Studio Test Viewer\nMimeType=text/plain;\n"
+            f"Exec=/usr/bin/python3 -IB /src/tools/dev/otalk-rex-files {entry.st_dev} {entry.st_ino} %f\n").encode())
+        handler = fresh(data / "applications/studio-link.desktop", (
+            "[Desktop Entry]\nType=Application\nName=Studio Test Link\nMimeType=x-scheme-handler/rex-studio-test;\n"
+            "Exec=/usr/bin/python3 -IB /src/tools/dev/otalk-rex-files %u\n").encode())
+        fresh(desk / "config/olo/default-apps.list", (
+            f"[Default Applications]\ntext/plain={app.name};\nx-scheme-handler/rex-studio-test={handler.name};\n").encode())
+        check(not SEEN.exists() and not LINK_SEEN.exists(), "An earlier Studio receipt already exists.")
+        for action, window, button in (("pane.insert_path", "Insert Path", "Insert"),
+                                       ("client.quick_look", "Quick Look", "Quick Look")):
+            missing = fresh(sample / "Gone.txt", b"Gone\n")
+
+            def remove(window):
+                session.click("Gone.txt  File", window, "Row")
+                session.find(button, window, role="Button", enabled=True)
+                missing.unlink()
+
+            picker(action, window, button, remove, failure="The file is no longer in that folder.")
+            check(not SEEN.exists(), "A missing file reached the viewer.")
+            record(action, "Rejected a file removed after selection.")
+        picker("client.quick_look", "Quick Look", "Quick Look", lambda w: session.click("Show me.txt  File", w, "Row"))
+        wait_for("the private Quick Look receipt", lambda: SEEN.read_bytes() == CONTENTS)
+        cleanup.callback(SEEN.unlink, missing_ok=True)
+        record("client.quick_look", "The viewer opened the same file with the same bytes.")
+        SEEN.unlink()
+
+        # Keep a local file URI on the command line without pressing Return.
+        check_input()
+        draft = " " + VIEW.as_uri()
+        written = rpc("com.superlogical.terminal.write", session_id=target, block_id=block, args={"data": draft})
+        check(written["bytes_written"] == len(draft), "Incomplete path fixture.")
+        wait_for("the pending file link", lambda: terminal().endswith(draft))
+        workspace_ready()
+        session.kit("key", 125, 21)  # Command+Y
+        dialog = "Quick Look"
+        panel, _ = session.find("Visible Links", dialog, role="Button")
+        check(panel["pid"] == owner["pid"], "Unexpected Quick Look owner.")
+        try:
+            session.click("Visible Links", dialog)
+            # Visit a row on each page. The kit guards a second click
+            # where the new page put a different button.
+            session.click(str(VIEW), dialog, "Row")
+            session.find("Quick Look", dialog, role="Button", enabled=True)
+            session.click("Browse Files", dialog)
+            session.click("Show me.txt  File", dialog, "Row")
+            session.find("Quick Look", dialog, role="Button", enabled=True)
+            session.click("Visible Links", dialog)
+            session.find("Open Link", dialog, role="Button", enabled=False)
+            session.click(str(VIEW), dialog, "Row")
+            session.find("Quick Look", dialog, role="Button", enabled=True)
+            session.snapshot("quick-look-local-link", dialog)
+            check(not SEEN.exists() and session.front(dialog)["surface"] == panel["surface"],
+                  "Choosing a link opened the viewer early or changed the dialog.")
+            session.click("Quick Look", dialog)
+            session.gone(dialog)
+        finally:
+            cancel = session.locate("Cancel", dialog, role="Button")
+            if cancel and cancel[0]["surface"] == panel["surface"] and cancel[0]["pid"] == owner["pid"]:
+                session.click("Cancel", dialog)
+        wait_for("the local file link receipt", lambda: SEEN.read_bytes() == CONTENTS)
+        check_input(VIEW.as_uri())
+        record("client.quick_look", "Command+Y found the visible file link, returned to browsing and opened the exact file on confirmation.")
+
+        profile = session.profile / "rex/terminal"
+        prefs = profile / "preferences.json"
+        history = profile / "recent-directories.json"
+        check(prefs.resolve(strict=True) == prefs and not prefs.stat().st_mode & 0o077
+              and history.resolve() == history and not history.exists(), "Expected a fresh private Rex profile.")
+
+        def choices():
+            return json.loads(prefs.read_bytes())["choices"]["values"]
+
+        before = choices()
+        schemes = "client.setting.terminal.links.custom_schemes"
+        recents = "client.setting.terminal.path_browser.recent_paths"
+
+        def setting(key, value):
+            change = dict(id=key, args=dict(value=value))
+            result = intent("RunRexActionIntent", action=change)
+            check(result["result"] == "actions" and result["results"] == [value] and choices()[key] == value,
+                  f"Rex did not apply {key}.")
+
+        def link(uri):
+            return intent("RunRexActionIntent", action=["pane.copy_id", dict(id="client.url.open", args=dict(url=uri))])
+
+        def ask(allow):
+            workspace_ready()
+            check(choices()[schemes] == "ask", "Expected Ask for custom links.")
+            result = answer_link(session, owner, worker, check, wait_for, allow, LINK_SEEN, lambda: link(LINK))
+            if allow:
+                check(result["result"] == "actions" and result["results"] == [block, None],
+                      "Open did not return the original command result.")
+                wait_for("the approved private URI", lambda: LINK_SEEN.read_text() == LINK)
+                LINK_SEEN.unlink()
+            else:
+                interrupted(result, "Opening the link was cancelled.", "cancelled")
+                check(not LINK_SEEN.exists(), "Cancelling the link launched the viewer.")
+            check_input()
+            check(choices()[schemes] == "ask", "Answering one link changed the preference.")
+
+        check(before[schemes] == "ask" and not before[recents], "Unexpected link or history settings.")
+        ask(False)
+        ask(True)
+        record(schemes, "Cancel left the private handler idle. Open delivered the exact link. Ask stayed on.")
+        try:
+            setting(schemes, "never")
+            interrupted(link(LINK), "Custom links are disabled.")
+            interrupted(link(VIEW.as_uri()), "Choose a local file in Tracker instead.")
+            check(not LINK_SEEN.exists(), "The disabled URI reached its handler.")
+            record("client.url.open", "Rejected the disabled scheme and a local file URL.")
+            setting(schemes, "always")
+            result = link(LINK)
+            check(result["result"] == "actions" and result["results"] == [block, None], "The private URI failed.")
+            wait_for("the private URI receipt", lambda: LINK_SEEN.read_text() == LINK)
+            cleanup.callback(LINK_SEEN.unlink)
+            record("client.url.open", "The private URI handler received the exact address.")
+        finally:
+            setting(schemes, before[schemes])
+        check_input()
+        record(schemes, "Restored Ask after checking Never and Always with a private URI handler.")
+
+        # Recent paths require a server account. A private server with no
+        # account must not leave a path that a different user could see.
+        account = rpc("server.whoami").get("account")
+        folder = sample / "Site plans"
+        note = sample / "Jo's log.txt"
+        file_row = f"{note}  Recent file"
+        folder_row = f"{folder}  Recent folder"
+
+        def several(window):
+            session.find("Show me.txt  File", window, role="Row")
+            session.fill("Name prefix", window, "S")
+            session.find("Site plans  Folder", window, role="Row")
+            session.find("Show me.txt  File", window, role="Row")
+            session.find("Insert", window, role="Button", enabled=False)
+            pane, _ = session.find("Name prefix", window, role="TextInput", focused=True, value="S")
+            session.snapshot("files-two-matches", window)
+            check(not session.locate(lambda n: n.get("selected"), window, role="Row"),
+                  "The ambiguous prefix selected a path.")
+            session.kit("key", 28)
+            current = session.locate("Name prefix", window, role="TextInput", focused=True, value="S")
+            if not current:
+                session.snapshot("files-unexpected-insert", title)
+            check(current and current[0]["surface"] == pane["surface"] and terminal() == prompt,
+                  "Return chose a path while Insert was disabled.")
+            session.fill("Name prefix", window, "SI")
+            session.find(lambda n: n.get("selected") and n.get("name") == "Site plans  Folder", window, role="Row")
+            session.find("Insert", window, role="Button", enabled=True)
+            session.snapshot("files-folder-prefix", window)
+
+        def current_folder(window):
+            session.find(str(sample), window, role="Label")
+            session.find("Site plans  Folder", window, role="Row")
+            session.find("Insert", window, role="Button", enabled=True)
+            check(not session.locate(lambda n: n.get("selected"), window, role="Row"), "A blank prefix selected a path.")
+
+        picker("pane.insert_path", "Insert Path", None, several, text=quote(folder), prefix="SI")
+        picker("pane.insert_path", "Insert Path", None, current_folder, text=quote(sample), prefix="")
+        record("pane.insert_path", "Return waited for a choice with two matches and inserted the selected or current folder.")
+
+        def completion(window, picture="files-prefix"):
+            session.fill("Name prefix", window, "JO")
+            session.find("Jo's log.txt  File", window, role="Row")
+            session.find("Insert", window, role="Button", enabled=True)
+            session.snapshot(picture, window)
+            current, nodes = session.inspect()
+            check(current["title"] == window and current["focused"], "Lost the Insert Path window.")
+            [query] = [n for n in nodes if n.get("name") == "Name prefix" and n.get("focused")]
+            [hidden] = [n for n in nodes if n.get("name") == "Show hidden" and n["role"] == "CheckBox"]
+            [choice] = [n for n in nodes if n["role"] == "Row" and not n.get("offscreen")]
+            center = lambda n: n["y"] + n["height"] / 2
+            check(abs(center(query) - center(hidden)) * session.args.scale <= .51
+                  and query["y"] + query["height"] < choice["y"] and choice.get("selected")
+                  and choice.get("name") == "Jo's log.txt  File", "The prefix and its result are misaligned.")
+
+        picker("pane.insert_path", "Insert Path", None, lambda w: completion(w, "files-prefix-return"), text=quote(note))
+        picker("pane.insert_path", "Insert Path", "Insert", completion, text=quote(note))
+        check(not history.exists(), "An untracked completion created a history file.")
+        record("pane.insert_path", "Return and Insert both quoted the single match without running it.")
+
+        def saved():
+            check(history.resolve(strict=True) == history and not history.stat().st_mode & 0o077,
+                  "Recent paths were not saved privately.")
+            visits = json.loads(history.read_bytes())
+            check(all(v["scope"]["host"] == "local" and v["scope"]["account"] == account for v in visits),
+                  "Recent paths crossed hosts or accounts.")
+            return [(v["path"], v["file"]) for v in visits]
+
+        def hidden(window):
+            session.find("Site plans  Folder", window, role="Row")
+            check(not session.locate(lambda n: "  Recent " in (n.get("name") or ""), window, role="Row"),
+                  "A hidden recent path appeared.")
+
+        def remove_recent(window):
+            session.find(file_row, window, role="Row")
+            session.find(folder_row, window, role="Row")
+            current, nodes = session.inspect()
+            rows = sorted((n for n in nodes if n["role"] == "Row" and not n.get("offscreen")), key=lambda n: n["y"])
+            session.snapshot("files-recent", window)
+            check(current["title"] == window and [row["name"] for row in rows[:2]] == [file_row, folder_row]
+                  and any(n["name"] == "Jo's log.txt  File" for n in rows[2:]),
+                  "Insert Path should show recent choices first, most recent at the top.")
+            session.click(file_row, window, "Row")
+            _, forget = session.find("Forget", window, role="Button", enabled=True)
+            hint = forget.get("value")
+            check(hint in ("⌘⌫", "Ctrl+Backspace", "Alt+Backspace"), "Forget did not show the removal shortcut.")
+            session.click("Forget", window)
+            wait_for("the recent file to disappear", lambda: not session.locate(file_row, window, role="Row")
+                     and session.locate(folder_row, window, role="Row") and saved() == [(str(folder), False)])
+            session.click(folder_row, window, "Row")
+            session.find("Forget", window, role="Button", enabled=True, value=hint)
+            record(recents, f"Forget offered {hint} for the selected file and folder.")
+            modifier = {"⌘⌫": 125, "Ctrl+Backspace": 29, "Alt+Backspace": 56}[hint]
+            session.kit("key", modifier, 14)
+            wait_for("the last recent folder to disappear", lambda: not session.locate(folder_row, window, role="Row")
+                     and not saved())
+            record(recents, f"The advertised {hint} removed the selected folder.")
+
+        def remove_control(window):
+            session.click(folder_row, window, "Row")
+            session.find("Forget", window, role="Button", enabled=True)
+            session.kit("key", 29, 14)
+            wait_for("Ctrl+Backspace to remove the new visit", lambda: not session.locate(folder_row, window, role="Row")
+                     and not saved())
+
+        try:
+            setting(recents, True)
+            picker("pane.go_to_directory", "Go to Directory", "Insert cd",
+                   lambda w: session.click("Site plans  Folder", w, "Row"), text=f"cd {quote(folder)}")
+            record("pane.go_to_directory", "Returned after inserting cd into the original shell.")
+            picker("pane.insert_path", "Insert Path", "Insert",
+                   lambda w: session.click("Jo's log.txt  File", w, "Row"), text=quote(note))
+            record("pane.insert_path", "Inserted the exact quoted path without pressing Return.")
+            expected = [(str(note), True), (str(folder), False)]
+            if account:
+                check(saved() == expected, "Rex did not remember both selections in order.")
+            else:
+                check(not history.exists(), "Rex saved recent paths without a server account.")
+                machine = rpc("server.status").get("host_id") or ""
+                existing = json.dumps([["local", f"{machine}:fixture", str(folder)]]).encode()
+                fresh(history, existing)
+                picker("pane.insert_path", "Insert Path", select=hidden)
+                picker("pane.insert_path", "Insert Path", "Insert",
+                       lambda w: session.click("Jo's log.txt  File", w, "Row"), text=quote(note))
+                check(history.read_bytes() == existing, "A visit without an account changed another account’s history.")
+            setting(recents, False)
+            picker("pane.insert_path", "Insert Path", select=hidden)
+            if account:
+                check(saved() == expected, "Disabling recent paths changed the saved selections.")
+                setting(recents, True)
+                picker("pane.insert_path", "Insert Path", select=remove_recent)
+                picker("pane.go_to_directory", "Go to Directory", "Insert cd",
+                       lambda w: session.click("Site plans  Folder", w, "Row"), text=f"cd {quote(folder)}")
+                picker("pane.insert_path", "Insert Path", select=remove_control)
+                record(recents, "Hid both visits, then forgot one by button and one by keyboard. Ctrl+Backspace removed a fresh visit.")
+            else:
+                record(recents, "The peer supplied no account. The picker hid the other account’s visit and inserted a file without changing history.")
+        finally:
+            setting(recents, before[recents])
+        check(choices() == before, "The file exercise left changed preferences.")
+    check(session.ipc("get_settings")["settings"]["rex"] == grants, "A file command changed the desktop grants.")
+    record("workspace", "Kept the same pane, shell, folder, desktop grants and preferences.")
+    print("Checked file and photo insertion, stale picks, Quick Look, links and recent paths.", flush=True)
+
+
+if __name__ == "__main__":
+    viewer()

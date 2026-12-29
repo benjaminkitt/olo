@@ -32,6 +32,10 @@ use crate::{
 /// The ruler's height, in points.
 pub const HEIGHT: f32 = 26.0;
 
+/// Space for the indent handles above and below the numbered strip.
+const ABOVE: f32 = 6.0;
+const BELOW: f32 = 7.0;
+
 /// How far a marker (an indent's triangle, a tab's mark) reaches either
 /// side of its place, as drawn and as agents are told.
 const MARK_HALF: f32 = 4.5;
@@ -176,7 +180,7 @@ impl Ruler {
         let i = self.setting.indents;
         let x_of = |v: f32| self.origin + v;
         let (top, bottom) = (f32::from(rect.top()), f32::from(rect.bottom()));
-        let mid = (top + 6.0 + bottom - 7.0) / 2.0;
+        let mid = (top + ABOVE + bottom - BELOW) / 2.0;
         let reach = move |x: f32, upper: bool| {
             let (t, b) = if upper { (top, mid) } else { (mid, bottom) };
             Bounds::from_corners(point(px(x - REACH), px(t)), point(px(x + REACH), px(b)))
@@ -229,7 +233,7 @@ impl Ruler {
 
     /// The scale's strip (the paper behind the numbers).
     fn strip(&self) -> (f32, f32) {
-        (f32::from(self.bounds.top()) + 6.0, f32::from(self.bounds.bottom()) - 7.0)
+        (f32::from(self.bounds.top()) + ABOVE, f32::from(self.bounds.bottom()) - BELOW)
     }
 
     fn hit(&self, pos: Point<Pixels>, s: &Setting) -> Option<Held> {
@@ -417,11 +421,15 @@ impl Ruler {
         // (Where it is drawn, not where it last heard the pointer: it
         // has heard nothing yet when it's first shown.)
         let (top, bottom) = (f32::from(rect.top()), f32::from(rect.bottom()));
-        let (st, sb) = (top + 6.0, bottom - 7.0);
+        let (st, sb) = (top + ABOVE, bottom - BELOW);
 
         // The panel, the text's strip and its scale, then the markers.
         style::fill_rect(window, rect, style::c(p.panel_background));
-        let paper = Bounds::from_corners(point(px(snap(self.origin)), px(snap(st))), point(px(snap(self.origin + self.width)), px(snap(sb))));
+        // Round the strip's height once. At 1.25× rounding both edges
+        // separately can take a pixel from under the numbers.
+        let height = snap(HEIGHT - ABOVE - BELOW);
+        let y = snap((st + sb - height) / 2.0);
+        let paper = Bounds::from_corners(point(px(snap(self.origin)), px(y)), point(px(snap(self.origin + self.width)), px(y + height)));
         style::fill_rect(window, paper, style::c(p.document_background));
         style::frame_rect(window, Bounds::from_corners(point(paper.left() - px(line), paper.top() - px(line)), point(paper.right() + px(line), paper.bottom() + px(line))), style::c(p.control_border));
         let ink = style::c(p.document_text);
@@ -588,21 +596,45 @@ mod tests {
         assert_eq!(next_align(TabAlign::Decimal), TabAlign::Left);
     }
 
-    /// A number a marker stands on, or comes within a point of, isn't
-    /// drawn; one clear of every marker is.
+    /// Two adjacent rulers can round to different heights in device
+    /// pixels. Both need room for their numbers between the frame lines.
     #[test]
-    fn numbers_clear_of_the_markers() {
-        // "14", 9.6 points across, at the Right Indent's place (a window
-        // 1,078 points wide), or just beside it.
-        let wide = 9.6;
-        assert!(!clear_of(1008.0, wide, &[20.0, 20.0, 1008.0]));
-        assert!(!clear_of(1008.0, wide, &[20.0, 20.0, 1008.0 + wide / 2.0 + MARK_HALF]));
-        // A point and more further, it shows.
-        assert!(clear_of(1008.0, wide, &[20.0, 20.0, 1008.0 + wide / 2.0 + MARK_HALF + 1.25]));
-        // Under the first line's indent, or a tab's mark, too.
-        assert!(!clear_of(92.0, 4.8, &[92.0, 20.0, 1008.0]));
-        assert!(!clear_of(164.0, 4.8, &[20.0, 20.0, 1008.0, 166.0]));
-        // No markers near: every number shows.
-        assert!((1..=13).all(|i| clear_of(20.0 + 72.0 * i as f32, 9.6, &[20.0, 20.0, 1008.0])));
+    fn ruler_numbers_keep_room_and_clear_the_markers() {
+        use crate::{Child, IntoElement as _, ParentElement as _, div, lint};
+        struct Pair(Child<Ruler>, Child<Ruler>);
+        impl View for Pair {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                div().size_full().flex().flex_col().child(&self.0).child(&self.1).into_element()
+            }
+        }
+        let _lint = lint::Lint::new();
+        let window = crate::open_window(crate::WindowOptions::new("Rulers", 1078.0, 160.0), |cx| {
+            let ruler = |_: &mut Cx<Ruler>| {
+                let mut r = Ruler { metric: false, ..Ruler::new() };
+                r.follow(20.0, 14.0 * INCH);
+                r.setting.indents.first = INCH;
+                r.setting.tabs.push(TabStop { x: 2.0 * INCH + 2.0, align: TabAlign::Left });
+                r
+            };
+            Pair(cx.new_view(ruler), cx.new_view(ruler))
+        });
+        let mut cramped = Vec::new();
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            window.with(move |cx| cx.set_headless_scale(scale));
+            lint::until_drawn(&window, "the ruler at the new scale", move |_, cx| cx.scale_factor() == scale);
+            let parts = lint::on(&window, crate::review::drawn_parts).unwrap();
+            // The first indent, tab and right indent cover 1, 2 and 14.
+            let numbers: Vec<_> = parts.texts.iter().filter_map(|t| t.label.parse::<usize>().ok()).collect();
+            assert_eq!(numbers, (3..14).chain(3..14).collect::<Vec<_>>(), "{scale}×");
+            for finding in olo_kit_base::layout_review::review(&parts, 1078.0, 160.0, scale) {
+                if finding.kind == "cramped" {
+                    cramped.push(format!("{scale}×: {}", finding.text));
+                }
+            }
+        }
+        window.close();
+        assert!(cramped.is_empty(), "{}", cramped.join("\n"));
     }
 }

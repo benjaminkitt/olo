@@ -209,6 +209,14 @@ fn take_result_json(s: &screens::Screen, outcome: &moving::Outcome) -> serde_jso
     })
 }
 
+fn start_for_take() -> Result<screens::Screen, String> {
+    #[cfg(test)]
+    if let Some(screen) = tests::take_fixture_launch() {
+        return Ok(screen);
+    }
+    screens::start(&screens::free_name(), &screens::Options::default())
+}
+
 fn number(s: Option<&String>, what: &str) -> Result<f64, String> {
     s.ok_or_else(|| format!("missing {what}"))?.parse().map_err(|_| format!("{what} must be a number"))
 }
@@ -1493,16 +1501,28 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 return Err("take needs the windows to move (--window ID, as the person's display lists them)".into());
             }
             let person = moving::Place::person()?;
-            let s = if has(rest, "--new") {
-                let opts = screens::Options::default();
-                screens::start(&screens::free_name(), &opts)?
+            let new = has(rest, "--new");
+            let s = if new { start_for_take()? } else { screen()? };
+            // A named transfer already holds its lifecycle lock. A fresh
+            // launch acquires it here and checks who has the name now.
+            let lifecycle = if new {
+                let lock = lock_direct_lifecycle(&screens::dir(), &s.name, DIRECT_LIFECYCLE_LOCK_TIMEOUT).map_err(|e| e.to_string())?;
+                if screens::get(&s.name)?.launch_identity() != s.launch_identity() {
+                    return Err(format!("Screen {} was replaced before its windows could move.", s.name));
+                }
+                Some(lock)
             } else {
-                screen()?
+                None
             };
-            let outcome = moving::move_windows(&person, &ids, &moving::Place::screen(&s))?;
-            let v = take_result_json(&s, &outcome);
-            answered(v);
-            if outcome.went.is_empty() { Err(stayed_why(&outcome)) } else { Ok(()) }
+            let moved = moving::move_windows(&person, &ids, &moving::Place::screen(&s)).and_then(|outcome| {
+                answered(take_result_json(&s, &outcome));
+                if outcome.went.is_empty() { Err(stayed_why(&outcome)) } else { Ok(()) }
+            });
+            drop(lifecycle);
+            if new && let Err(problem) = &moved && let Err(why) = screens::stop_if_launch_expected(&s.name, s.launch_identity(), None) {
+                return Err(format!("{problem}. Couldn't stop screen {}: {why}", s.name));
+            }
+            moved
         })(),
         "give" => screen().and_then(|s| {
             let workspace = option(rest, "--workspace").map(|n| n.parse::<u32>().ok().filter(|n| *n >= 1).ok_or("--workspace is a number from 1")).transpose()?;
@@ -3213,9 +3233,9 @@ fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-fn local_list_json() -> Vec<serde_json::Value> {
-    let running = screens::list();
-    screens::all()
+fn local_list_json() -> Result<Vec<serde_json::Value>, String> {
+    let running = screens::list_checked()?;
+    Ok(screens::including_kept(&running)
         .into_iter()
         .map(|(name, state)| {
             let title = history::title(&name);
@@ -3230,7 +3250,7 @@ fn local_list_json() -> Vec<serde_json::Value> {
             v["title"] = json!(title);
             v
         })
-        .collect()
+        .collect())
 }
 
 /// Validate a `watch` target (`NAME` or `HOST:NAME`, splitting on the LAST colon
@@ -3326,7 +3346,7 @@ fn parse_list_cli_args(rest: &[String]) -> Result<ListCliArgs, String> {
 fn list_screens_cli(rest: &[String]) -> Result<(), String> {
     let parsed = parse_list_cli_args(rest)?;
     if !parsed.all && parsed.host_filter.is_none() {
-        let listed = local_list_json();
+        let listed = local_list_json()?;
         println!("{}", serde_json::to_string_pretty(&listed).unwrap_or_default());
         return Ok(());
     }
@@ -3343,7 +3363,7 @@ fn list_screens_cli(rest: &[String]) -> Result<(), String> {
         }
         return Ok(());
     }
-    let local = local_list_json();
+    let local = local_list_json()?;
     let hosts = rex_state.map(|s| s.hosts).unwrap_or_default();
     if parsed.as_json {
         println!("{}", serde_json::to_string_pretty(&json!({ "local": local, "hosts": hosts })).unwrap_or_default());
@@ -3475,6 +3495,7 @@ mod tests {
     type PresenceOverride = Box<dyn FnMut() -> Option<screens::SessionPresence>>;
     thread_local! {
         static CLI_FIXTURE: std::cell::RefCell<Option<CliFixture>> = const { std::cell::RefCell::new(None) };
+        static TAKE_LAUNCH: std::cell::RefCell<Option<screens::Screen>> = const { std::cell::RefCell::new(None) };
         static DIRECT_LOCK_CONTENDED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
         static AFTER_DIRECT_LEASE_REFUSAL: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
         static DIRECT_LOCK_TIMEOUT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
@@ -3486,6 +3507,10 @@ mod tests {
 
     pub(super) fn run_cli_fixture(args: &[String], at: u64) -> Option<Result<(), String>> {
         if let Some(run) = CLI_FIXTURE.with(|slot| slot.take()) { run(args, at) } else { run_command(args, at) }
+    }
+
+    pub(super) fn take_fixture_launch() -> Option<screens::Screen> {
+        TAKE_LAUNCH.with(|slot| slot.take())
     }
 
     pub(super) fn direct_lock_contended() {
@@ -5027,6 +5052,46 @@ mod tests {
         DIRECT_PRESENCE.with(|slot| slot.take());
         assert!(gone.is_ok_and(|result| result.is_none()));
         assert!(history::read(name).is_empty());
+    }
+
+    #[test]
+    fn a_failed_take_stops_only_the_screen_it_started() {
+        if private_cli_test_with("tests::a_failed_take_stops_only_the_screen_it_started", |cmd, path| {
+            cmd.env("WAYLAND_DISPLAY", "fixture-person").env("OLO_SOCKET", path.join("person.sock")).env_remove("OLO_HOME");
+        }) {
+            return;
+        }
+        let _person = CliFixtureServer::new(std::env::current_dir().unwrap().join("person.sock"), |line| {
+            assert_eq!(serde_json::from_str::<Request>(line).unwrap(), Request::ListWindows);
+            json!({"type":"windows","windows":[{"id":1,"app_id":"fixture","title":"Fixture","surface":1,"workspace":0,"minimized":false,"focused":false,"kept":false}]})
+        });
+        for (name, window, replaced) in [("missing", "2", false), ("refused", "1", false), ("reused", "2", true)] {
+            let child = live_cli_fixture(name);
+            let _recorder = screens::take_recorder_lock(name).unwrap();
+            TAKE_LAUNCH.with(|slot| slot.replace(Some(screens::get(name).unwrap())));
+            if replaced {
+                write_cli_fixture_screen(name, &child, [2; 16]);
+            }
+            assert!(cli(&args(&["take", "--new", "--window", window])).unwrap().is_err());
+            assert_eq!(screens::dir().join(format!("{name}.json")).exists(), replaced, "{name}");
+        }
+    }
+
+    #[test]
+    fn listing_screens_reports_unreadable_runtime_data() {
+        if private_cli_test("tests::listing_screens_reports_unreadable_runtime_data") {
+            return;
+        }
+        own_folders();
+        let directory = screens::dir();
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("qa-settings.json"), r#"{"display":{}}"#).unwrap();
+        assert!(cli(&args(&["list"])).unwrap().is_ok());
+        std::fs::write(directory.join("qa.json"), "{").unwrap();
+        assert!(cli(&args(&["list"])).unwrap().is_err());
+        std::fs::rename(&directory, directory.with_file_name("saved")).unwrap();
+        std::fs::write(directory, "not a directory").unwrap();
+        assert!(cli(&args(&["list"])).unwrap().is_err());
     }
 
     #[test]

@@ -1,0 +1,351 @@
+"""Resize a synthetic code review in a private Studio pane."""
+
+import json
+import os
+from pathlib import Path
+import select
+import signal
+import sys
+import tty
+import unicodedata
+
+from PIL import Image, ImageChops, ImageStat
+
+
+DESK = Path("/work/desk")
+SELF = Path("/src/tools/dev/otalk-rex-coding")
+PREFIX = "client.setting."
+PAPER = (20, 32, 48)
+ACTIVE = (42, 89, 137)
+FOOT = (35, 99, 91)
+TAG = (178, 73, 48)
+CSI = "\x1b["
+PROMPT = "> Fix 界面 width in cafe\u0301_view.rs"
+
+
+def cells(char):
+    # The fixture has two wide characters and one combining accent.
+    return 2 if char in "界面" else 0 if char == "\u0301" else 1
+
+
+def wrap(text, space):
+    lines = [""]
+    used = 0
+    for char in text:
+        width = cells(char)
+        if used + width > space:
+            lines.append("")
+            used = 0
+        lines[-1] += char
+        used += width
+    return lines, used
+
+
+def position(y, x):
+    return f"{CSI}{y+1};{x+1}H"
+
+
+def color(bg):
+    return f"{CSI}38;2;222;237;252;48;2;{bg[0]};{bg[1]};{bg[2]}m"
+
+
+def receiver():
+    if (len(sys.argv) != 2 or sys.argv[1] not in ("left", "right") or Path(__file__).resolve() != SELF
+            or os.getuid() == 0 or not os.isatty(0) or Path.cwd() != Path("/work/home/Term Project")
+            or not Path("/work/rex.sock").is_socket() or DESK.resolve(strict=True) != DESK
+            or DESK.stat().st_uid != os.getuid()):
+        raise RuntimeError("Expected the private Studio coding fixture.")
+    side = sys.argv[1]
+    tty.setraw(0)
+    wake, notify = os.pipe2(os.O_NONBLOCK)
+    signal.set_wakeup_fd(notify)
+    signal.signal(signal.SIGWINCH, lambda *_: None)
+    picked = 0
+    prompt = PROMPT
+    shown = True
+    epoch = 0
+    paper = color(PAPER)
+
+    def redraw(key):
+        nonlocal epoch
+        cols, rows = os.get_terminal_size(0)
+        if not (17 <= cols <= 500 and 14 <= rows <= 300):
+            return
+        if side == "right":
+            os.write(1, (CSI + "?25l" + CSI + "2J" + CSI + "HReview notes").encode())
+            return
+        if key in ("hide", "visible"):
+            os.write(1, (CSI + ("?25h" if shown else "?25l")).encode())
+            return
+        lines, used = wrap(prompt, cols-4)
+        first = rows - 2 - len(lines)
+        out = [CSI + "?25l", paper]
+
+        def line(y, text):
+            out.extend((position(y, 0), "│", text, paper, "│"))
+
+        if key in ("full", "resize"):
+            out.extend((position(0, 0), "┌" + "─" * (cols - 2) + "┐"))
+            line(1, " Review changes".ljust(cols-2))
+            for y in range(4, first-1):
+                line(y, " " * (cols-2))
+            # Two equal end columns after a wide glyph and a combining accent.
+            for y, lead in ((5, "a界e\u0301"), (6, "a   ")):
+                out.extend((position(y, 2), lead, color(TAG), "Z", paper))
+            out.extend((position(rows-1, 0), "└" + "─" * (cols-2) + "┘"))
+            status = " EDIT".ljust(cols-4) + color(TAG) + "  "
+            line(rows-2, color(FOOT) + status)
+        if key in ("full", "resize", "j", "k"):
+            for i, name in enumerate(("main.rs", "cafe\u0301_view.rs")):
+                text = (" > " if i == picked else "   ") + name
+                line(i+2, color(ACTIVE if i == picked else PAPER) + text + " " * (cols-2-sum(map(cells, text))))
+        if key not in ("j", "k"):
+            if key == "erase" and len(wrap(PROMPT+"x", cols-4)[0]) > len(lines):
+                line(first-2, " " * (cols-2))
+            out.extend((position(first-1, 0), "├" + "─" * (cols-2) + "┤"))
+            for y, text in enumerate(lines, first):
+                line(y, " " + text + " " * (cols-3-sum(map(cells, text))))
+        out.extend((position(rows-3, 2+used), CSI + "6 q"))
+        if shown:
+            out.append(CSI + "?25h")
+        data = memoryview("".join(out).encode())
+        while data:
+            data = data[os.write(1, data):]
+        if key == "resize":
+            epoch += 1
+        stamp = DESK / "repaint.tmp"
+        stamp.write_text(json.dumps([cols, rows, epoch]))
+        stamp.replace(DESK / "repaint")
+
+    with (DESK / side).open("x", encoding="ascii") as events:
+        print(os.getpid(), file=events, flush=True)
+        os.write(1, b"\x1b[?1049h\x1b[?7l\x1b[?25l\x1b]12;#fa85c3\x07")
+        redraw("full")
+        while True:
+            pending = select.select([0, wake], [], [])[0]
+            if wake in pending:
+                os.read(wake, 4096)
+                redraw("resize")
+            if 0 not in pending:
+                continue
+            data = os.read(0, 1)
+            if not data:
+                break
+            key = {b"j": "j", b"k": "k", b"h": "hide", b"v": "visible", b"x": "x",
+                   b"\x7f": "erase", b"\x08": "erase"}.get(data)
+            if not key or side == "right":
+                print("other input", file=events, flush=True)
+                continue
+            if key in ("j", "k"):
+                picked = int(key == "j")
+            elif key in ("hide", "visible"):
+                shown = key == "visible"
+            elif key in ("x", "erase"):
+                prompt = PROMPT + ("x" if key == "x" else "")
+            redraw(key)
+            print(key, file=events, flush=True)
+
+
+def exercise(session, pad, *, check, wait_for, record, action, profile, focus, guard, screen, grid, terminal, observe):
+    scale = session.args.scale
+    check(session.args.client_case == ["terminal-coding"] and session.desktop()["OLO_HEADLESS_RENDERER"] == "software"
+          and not Path("/dev/dri").exists(), "Use the private software desktop.")
+    settings = {
+        "interface.pane_padding.horizontal": pad[0],
+        "interface.pane_padding.vertical": pad[1],
+        "developer.experimental.terminal_anchor": "top",
+        "terminal.typography.size": 16,
+        "terminal.typography.font": "Noto Sans Mono",
+        "terminal.colors.display_p3": False,
+        "terminal.colors.contrast": False,
+        "terminal.selection.foreground": "cell_background",
+        "terminal.selection.background": "cell_foreground",
+        "terminal.selection.corners": False,
+        "terminal.cursor.force": False,
+    }
+    before = profile()
+    grants = session.ipc("get_settings")["settings"]["rex"]
+    focus()
+    owner = screen()[0]
+    area = session.ipc("arrangement")["area"]
+    original = guard()
+    cache = {}
+    epoch = -1
+    last = {}
+
+    def send(code, key):
+        check(guard() == original, "The coding fixture lost its pane.")
+        last.update(input=key)
+        if code:
+            session.kit("key", code)
+        else:
+            check(terminal("write", data=key[0])["bytes_written"] == 1, "Incomplete cursor request.")
+        observe(key)
+        check(guard() == original, "Input reached the wrong pane.")
+
+    def stage(name, width, height, selected, *, drag=False, edit=False):
+        nonlocal epoch
+        last.clear()
+        last.update(stage=name, requested=[width, height])
+        session.ipc("arrange", windows=[dict(id=owner["id"], x=0, y=0, w=width/area["width"], h=height)])
+
+        def measured():
+            w, _, (pane, _) = screen()
+            size = grid(pane)
+            stamp = json.loads((DESK / "repaint").read_text())
+            last.update(frame=w["content"], size=size, tty=stamp)
+            if (w["focused"] and abs(w["content"]["width"] - width) < 40 and size
+                    and list(size[:2]) == stamp[:2] and stamp[2] > epoch):
+                return w, pane, size, stamp[2]
+
+        w, pane, (cols, rows, cw, ch), epoch = wait_for("SIGWINCH at " + name, measured, 8)
+        x, y = round((pane["x"]+pad[0])*scale), round(pane["y"]*scale)
+        check(cols >= 20 and rows >= 14, "The coding sample needs at least 20 columns and 14 rows.")
+        check(guard() == original and w["surface"] == owner["surface"], "The terminal changed while tiling.")
+        output = Path("/out") / ("coding-" + name + ".png")
+        path = DESK / "coding.png"
+
+        def read():
+            session.ipc("screenshot", window=w["id"], border=False, path=str(path), format="png")
+            with Image.open(path) as image:
+                check(x >= 0 and y >= 0 and x+cols*cw <= image.width and y+rows*ch <= image.height,
+                      "The server grid extends beyond the client surface.")
+                return image.crop((x, y, x+cols*cw, y+rows*ch)).convert("RGB")
+
+        def patch(image, col, row):
+            return image.crop((col*cw+1, row*ch+1, (col+1)*cw-1, (row+1)*ch-1))
+
+        def bands(image, active):
+            checks = [(cols-3, row+2, ACTIVE if active == row else PAPER) for row in (0, 1)]
+            checks += [(6, 5, TAG), (6, 6, TAG), (cols-4, rows-2, FOOT), (cols-2, rows-2, TAG)]
+            found = [ImageStat.Stat(patch(image, i, j)).median for i, j, _ in checks]
+            last.update(bands=found)
+            return all(max(abs(x-y) for x, y in zip(color, expected)) < 6
+                       for color, (_, _, expected) in zip(found, checks))
+
+        def snapshot(active):
+            image = read()
+            return image if bands(image, active) else None
+
+        # The prompt has 32 cells. Both wide glyphs precede the first
+        # possible break. Derive the caret separately from the program.
+        def cursor(added):
+            count = 32 + int(added)
+            return 3 + (count-1) % (cols-4), 1 + (count-1) // (cols-4)
+
+        col, wraps = cursor(False)
+        last.update(expected_caret=[col, rows-3], wrap=wraps)
+        check(wraps == (2 if width < 660 else 1), "The prompt did not cross the wrap boundary.")
+
+        def text():
+            content = terminal("format", format="text", trim=True, unwrap=False, area={"to":"cursor"})["content"]
+            text = unicodedata.normalize("NFD", content)
+            body = text.translate(str.maketrans("", "", " │\r\n"))
+            last.update(text=dict(head="Review changes" in text,
+                                  file=" > " + ("cafe" if selected else "main.rs") in text,
+                                  sample="a界e\u0301Z" in text,
+                                  draft=PROMPT.replace(" ", "") in body))
+            return all(last["text"].values())
+
+        wait_for("the current code and wide prompt", text, 6)
+        live = wait_for(name + " list highlight, column markers and footer", lambda: snapshot(selected), 6)
+        live.save(output)
+        mask = live.getchannel("G").point(lambda v: 255 if v >= 85 else 0)
+        for n in (0, rows-3-wraps, rows-1):
+            band = mask.crop((cw, n*ch, (cols-1)*cw, (n+1)*ch))
+            check(all(band.getprojection()[0]), f"Broken divider at row {n+1}.")
+        for n in (0, cols-1):
+            band = mask.crop((n*cw, ch, (n+1)*cw, (rows-1)*ch))
+            check(all(band.getprojection()[1]), f"Broken border at column {n+1}.")
+
+        def hide(previous, expected):
+            send(None, "hide")
+
+            def caret():
+                hidden = read()
+                diff = ImageChops.difference(previous, hidden).convert("L").point(lambda v: 255 if v > 18 else 0)
+                edges = diff.getbbox()
+                last.update(caret=edges)
+                if edges:
+                    l, t, r, b = edges
+                    if (abs(l-expected*cw) <= 2 and abs(t-(rows-3)*ch) <= 2
+                            and 0 < r-l < cw/2 and abs(b-t-ch) <= 2):
+                        return hidden
+            return wait_for("the prompt caret in its own cell", caret, 5)
+
+        hidden = hide(live, col)
+        caret = last["caret"]
+        if drag:
+            def point(u, v):
+                return (w["content"]["x"] + (x+(u+.5)*cw)/scale, w["content"]["y"] + (y+(v+.5)*ch)/scale)
+
+            session.kit("drag", *point(2, 5), *point(6, 5))
+            session.kit("move", 0, 0)
+
+            def highlight():
+                im = read()
+                levels = [ImageStat.Stat(patch(im, i, 5)).mean[1] for i in range(1, 8)]
+                last.update(highlight=levels)
+                return im if min(levels[1:-1]) > 125 and max(levels[0], levels[-1]) < 70 else None
+            picked = wait_for("a five-cell selection across 界 and the accent", highlight, 6)
+            picked.save(output.with_stem(output.stem + "-selected"))
+            session.kit("click", *point(9, 7))
+            session.kit("move", 0, 0)
+            wait_for("the unselected code", lambda: ImageChops.difference(hidden, read()).getbbox() is None, 5)
+
+        if selected:
+            send(37, "k")
+            hidden = wait_for("the original list row", lambda: snapshot(0), 6)
+        key = (cols, rows)
+        if key in cache:
+            diff = ImageChops.difference(hidden, cache[key])
+            check(diff.getbbox() is None, f"Returning to {key} left stale cells at {diff.getbbox()}.")
+        else:
+            cache[key] = hidden
+        send(None, "visible")
+        if edit:
+            send(45, "x")
+            after = wait_for("the appended x", lambda: (im := read()) and ImageChops.difference(hidden, im).crop(
+                (col*cw+cw//2, (rows-3)*ch, (col+1)*cw, (rows-2)*ch)).getbbox() and im, 6)
+            hide(after, cursor(True)[0])
+            send(14, "erase")
+            wait_for("Backspace to restore the full prompt", lambda: ImageChops.difference(hidden, read()).getbbox() is None, 5)
+            send(None, "visible")
+        if drag:
+            send(36, "j")
+            wait_for("the next list row", lambda: snapshot(1), 5)
+        record(name, size=[cols, rows], cells=[cw, ch], scale=scale, signal=epoch, prompt_rows=wraps,
+               cursor=[col, rows-3], caret_pixels=caret, selected=selected, drag=drag, edited=edit)
+
+    try:
+        for key, value in settings.items():
+            if before["values"][PREFIX+key] != value:
+                check(action(PREFIX+key, value=value) == value, "Could not set " + key)
+        session.kit("move", 0, 0)
+        wide = min(area["width"], 1360)
+        stage("narrow", 586, 1, 0, drag=True, edit=True)
+        stage("wide", wide, 1, 1, drag=True, edit=True)
+        stage("short", 603, .76, 1)
+        stage("wide-again", wide, 1, 0)
+        stage("narrow-again", 586, 1, 0)
+        check(len(cache) == 3, "The same widths did not return to the same grids.")
+    except Exception:
+        record("failed", **last)
+        path = DESK / "coding.png"
+        if path.exists():
+            with Image.open(path) as frame:
+                frame.save("/out/coding-last.png")
+        raise
+    finally:
+        session.ipc("place", id=owner["id"], frame=owner["frame"])
+        for key in reversed(settings):
+            old = before["values"][PREFIX+key]
+            if profile()["values"][PREFIX+key] != old:
+                action(PREFIX+key, value=old)
+    check(profile() == before and session.ipc("get_settings")["settings"]["rex"] == grants and guard() == original,
+          "The fixture left changed settings or switched panes.")
+    record("restored", grids=len(cache), settings=True, shells=True)
+
+
+if __name__ == "__main__":
+    receiver()

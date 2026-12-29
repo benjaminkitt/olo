@@ -1,0 +1,783 @@
+"""Measure the private Studio terminal's motion without retaining its pixels."""
+
+from contextlib import contextmanager
+import fcntl
+import json
+import os
+from pathlib import Path
+import struct
+import tempfile
+import time
+
+from PIL import Image, ImageChops, ImageStat
+
+
+PREFIX = "client.setting."
+ANIMATION = "interface.animation.style"
+CURSOR = "terminal.cursor."
+SCROLL = "terminal.scrolling.smooth"
+COPY = "terminal.selection.play_animation_on_copy"
+MARK = (42, 201, 131)
+PAPER = (18, 75, 112)
+TEXT = "quiet-lantern"
+
+
+@contextmanager
+def reduce_motion(session, frames, wait_for, check):
+    """Change only the private desktop, keeping the same Studio process."""
+    desk = Path("/work/desk")
+    env = session.desktop()
+    check(Path.cwd() == desk.parent and session.scratch == desk and os.getuid() != 0
+          and session.profile.resolve(strict=True) == desk / "profile"
+          and env["OLO_TEST_DESKTOP"] == session.name and env.get("OLO_TEST_DESKTOP_ID")
+          and Path(env["XDG_RUNTIME_DIR"]).resolve(strict=True) == desk / "run",
+          "Reduce motion needs the isolated Studio desktop.")
+
+    def read():
+        return session.ipc("get_settings")["settings"]
+
+    def set_motion(reduced):
+        settings = read()
+        settings["appearance"]["reduce_motion"] = reduced
+        frames()
+        session.ipc("set_settings", settings=settings)
+        wait_for("the desktop motion setting", lambda: read()["appearance"].get("reduce_motion") is reduced, 5)
+        wait_for("Studio to repaint after Reduce motion changed", frames, 5)
+
+    check(read()["appearance"].get("reduce_motion") is False, "Expected full motion in this fresh desktop.")
+    try:
+        set_motion(True)
+        yield
+    finally:
+        set_motion(False)
+
+
+# The only process that receives input. Keep both cursor cells blank so
+# the marks between them can come only from the renderer. A wheel reply
+# records the button and position, never a transcript or clipboard bytes.
+FIXTURE = r'''
+import json, os, re, tty
+from pathlib import Path
+
+root = Path("/work/desk")
+assert Path.cwd() == Path("/work/home/Term Project") and root.is_dir() and os.isatty(0)
+tty.setraw(0)
+def show(data):
+    os.write(1, data)
+def position(col):
+    show(b"\x1b[9;%dH" % col)
+def draw():
+    show(b"history\r\n" * 200 + b"\x1b[0m\x1b[2J\x1b[H\x1b[3;3H"
+         b"\x1b[38;2;18;75;112;48;2;244;202;77mquiet-lantern\x1b[0m"
+         b"\x1b[6;1H\x1b[48;2;42;201;131m      \x1b[0m\x1b[?25h")
+    position(16)
+(root / "moving.pid").write_text(str(os.getpid()))
+while key := os.read(0, 1):
+    if key == b"z":
+        draw()
+    elif key == b"w":
+        col = os.get_terminal_size(0).columns - 4
+        show(b"\x1b[2J\x1b[1;%dH\x1b[38;2;246;202;66;48;2;23;74;101mFir"
+             b"\x1b[38;2;132;128;124;48;2;94;94;94mstSecond\x1b[0m" % col)
+        position(16)
+    elif key == b"a":
+        position(8)
+    elif key == b"d":
+        position(16)
+    elif key == b"g":
+        position(13)
+    elif key == b"h":
+        show(b"\x1b[?25l")
+    elif key == b"v":
+        show(b"\x1b[?25h")
+    elif key == b"m":
+        show(b"\x1b[?1006h\x1b[?1000h\x1b[?25l")
+    elif key == b"x":
+        show(b"\x1b[?1000l\x1b[?1006l\x1b[?25h")
+    elif key == b"\x1b":
+        while len(key) < 32 and key[-1:] not in (b"M", b"m"):
+            value = os.read(0, 1)
+            if not value:
+                break
+            key += value
+        found = re.fullmatch(rb"\x1b\[<(\d+);(\d+);(\d+)M", key)
+        result = list(map(int, found.groups())) if found else []
+        with (root / "wheel.jsonl").open("a") as log:
+            print(json.dumps(result), file=log)
+'''
+
+
+def difference(a, b):
+    # A hue can change even when two colors have the same brightness.
+    r, g, b = ImageChops.difference(a, b).split()
+    return ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda c: 255 if c > 6 else 0)
+
+
+def changed(a, b):
+    return difference(a, b).histogram()[255]
+
+
+def pixels(path, box):
+    left, top, right, bottom = box
+    with path.open("rb") as f:
+        w, h = struct.unpack("<II", f.read(8))
+        if not (0 <= left < right <= w <= 8192 and 0 <= top < bottom <= h <= 8192):
+            raise RuntimeError("The terminal sample is outside its window.")
+        f.seek(8 + 4*w*top)
+        rows = Image.frombytes("RGBA", (w, bottom-top), f.read(4*w*(bottom-top)))
+    return rows.crop((left, 0, right, bottom-top)).convert("RGB")
+
+
+def exercise(session, title, target, intent, sample, *, check, wait_for, save_report, view, rpc, close_tab):
+    root = Path("/work")
+    desk = root / "desk"
+    env = session.desktop()
+    check(session.args.client_case == ["effects"] and Path.cwd() == root and session.scratch == desk
+          and session.profile.resolve(strict=True) == session.profile == desk / "profile"
+          and sample.resolve(strict=True) == sample == root / "home/Term Project"
+          and env["OLO_TEST_DESKTOP"] == session.name and env.get("OLO_TEST_DESKTOP_ID")
+          and Path(env["HOME"]).resolve() == desk / "desks" / session.name / "home"
+          and Path(env["XDG_RUNTIME_DIR"]).resolve(strict=True) == desk / "run"
+          and session.env["REX_SERVER_SOCKET"] == os.environ.get("REX_SERVER_SOCKET") == "unix:///work/rex.sock"
+          and (root / "rex.sock").is_socket() and os.getuid() != 0, "Expected the isolated Studio desktop.")
+    owner = session.front(title)
+    check(Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk"), "Expected the private OTalk client.")
+    scale = session.args.scale
+    config = session.profile / "rex/terminal/preferences.json"
+    grants = session.ipc("get_settings")["settings"]["rex"]
+    report = {"scale": scale}
+    changes = []
+
+    def record(name, value):
+        report[name] = value
+        save_report("effects", report)
+        print("Checked", name, flush=True)
+
+    def profile():
+        check(config.resolve(strict=True) == config and not config.stat().st_mode & 0o077, "Expected private settings.")
+        return json.loads(config.read_bytes())["choices"]
+
+    def action(name, **args):
+        call = dict(id=name, args=args) if args else name
+        r = intent("RunRexActionIntent", action=call)
+        check(r["result"] == "actions" and len(r["results"]) == 1, f"Unexpected reply to {name}.")
+        return r["results"][0]
+
+    def set_value(suffix, value):
+        name = PREFIX + suffix
+        if suffix not in changes:
+            changes.append(suffix)
+        check(action(name, value=value) == value and profile()["values"][name] == value,
+              f"Setting did not persist. {name}")
+
+    initial = profile()
+    default = initial["values"]
+    check(default[PREFIX + CURSOR + "blink"] == "off" and not default[PREFIX + CURSOR + "shaders"]
+          and not default[PREFIX + COPY], "Expected a fresh client with a steady cursor.")
+    [first] = view(target)["windows"]
+    [active] = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+    check(active["id"] == target and active["name"] == "Studio" and active["host"] == "local"
+          and not active["remote"], "The original Studio session changed.")
+    path = desk / "motion.py"
+    with path.open("x") as out:
+        out.write(FIXTURE)
+    options = dict(command=["/usr/bin/python3", "-I", str(path)], cwd=str(sample), shell="none", exit={"on_completion": False})
+    layout = dict(block=dict(flavor="com.superlogical.terminal.shell", options=options))
+    tab = rpc("session.new_window", session_id=target, window_label="Motion", focus=True, layout=layout)
+    [block] = tab["block_ids"]
+    pid = wait_for("the test terminal", lambda: int((desk / "moving.pid").read_text() or "0"))
+
+    def terminal(method, **kwargs):
+        return rpc("com.superlogical.terminal." + method, args=kwargs, session_id=target, block_id=block)
+
+    def selected():
+        current = view(target)
+        p = terminal("process").get("foreground")
+        return (p and p["user_id"] == os.getuid() and p["pid"] == pid and Path(f"/proc/{pid}/exe").samefile("/usr/bin/python3")
+                and current.get("active_window_id") == tab["window_id"]
+                and any(w["window_id"] == tab["window_id"] and w["focused_block_id"] == block for w in current["windows"]))
+
+    def guard():
+        window, _ = session.find(lambda n: n["role"] == "Terminal", title, focused=True)
+        check(window["pid"] == owner["pid"] and window["surface"] == owner["surface"]
+              and selected(), "The test terminal lost input focus.")
+
+    def write(key):
+        guard()
+        check(key in ("z", "v", "h", "m", "x", "w", "g", "d") and terminal("write", data=key)["bytes_written"] == 1,
+              "The private terminal did not receive the fixture command.")
+
+    def grid(finding=False):
+        w, nodes = session.inspect()
+        if not w or not w["focused"] or w["pid"] != owner["pid"] or w.get("surface") != owner["surface"]:
+            return
+        terms = [n for n in nodes if n["role"] == "Terminal" and not n.get("offscreen")]
+        if len(terms) != 1 or bool(terms[0].get("focused")) == finding:
+            return
+        [pane] = terms
+        size = terminal("size")
+        cw, ch = size["cell_width_px"], size["cell_height_px"]
+        nx, ny = size["columns"], size["rows"]
+        if not (nx >= 24 and ny >= 12 and -.1 <= (pane["width"]-24)*scale - nx*cw < cw+.1
+                and -.1 <= (pane["height"]-24)*scale - ny*ch < ch+.1):
+            return
+        return (round((pane["x"] + 12)*scale), round((pane["y"] + 12)*scale), cw, ch)
+
+    def capture(columns=22):
+        with tempfile.TemporaryDirectory(dir=desk) as folder:
+            raw = Path(folder) / "sample.rgba"
+            session.ipc("screenshot", window=owner["id"], border=False, path=str(raw), format="rgba")
+            return pixels(raw, (x, y, x + columns*cw, y + 11*ch))
+
+    def row(im, index, start, end):
+        return im.crop((start*cw, index*ch, end*cw, (index+1)*ch))
+
+    def marker():
+        band = capture()
+        line = [j for j in range(band.height) if max(abs(a-b) for a, b in zip(band.getpixel((3*cw, j)), MARK)) <= 4]
+        return line[0] if len(line) >= ch - 1 else None
+
+    def setup():
+        wait_for("the raw Studio program", selected)
+        guard()
+        write("z")
+        action("client.scroll.bottom")
+        wait_for("the green band on row six", lambda: (i := marker()) is not None and abs(i - 5*ch) <= 1, 6)
+
+    def frames():
+        [count] = [r["frames"] for r in session.menu(frames=True) if r["title"] == title]
+        return count
+
+    def watch(seconds, read, delay=.02):
+        start = time.monotonic()
+        values = []
+        while True:
+            t = time.monotonic()
+            value = read()
+            end = time.monotonic()
+            values.append((round(1000*((t+end)/2 - start)), value))
+            if end - start >= seconds:
+                return values
+            time.sleep(delay)
+
+    def caret():
+        return row(capture(), 8, 5, 18)
+
+    def quiet(name, duration, expected):
+        time.sleep(.18)
+        frames()
+        samples = watch(duration, lambda: changed(caret(), expected), .086)
+        count = frames()
+        record(name, dict(samples=len(samples), changed=max(v for _, v in samples), frames=count))
+        check(len(samples) >= 3 and not any(v for _, v in samples), f"An inactive cursor moved during {name}.")
+
+    wait_for("Studio’s own motion tab", selected)
+    set_value("interface.appearance.scheme", "dark")
+    set_value("terminal.typography.size", 16)
+    set_value("interface.pane_padding.horizontal", 12)
+    set_value("interface.pane_padding.vertical", 12)
+    set_value("developer.experimental.terminal_anchor", "top")
+    set_value("terminal.colors.contrast", False)
+    set_value("terminal.selection.foreground", "cell_background")
+    set_value("terminal.selection.background", "cell_foreground")
+    set_value(CURSOR+"style", "bar")
+    set_value(CURSOR+"force", True)
+    x, y, cw, ch = wait_for("the padded grid", grid)
+    setup()
+    record("grid", dict(cell=[cw, ch], marker=marker(), default_blink="off"))
+    right = caret()
+    write("h")
+    blank = wait_for("the hidden cursor", lambda: changed(right, (im := caret())) >= ch and im, 5)
+    write("v")
+    wait_for("the steady cursor", lambda: not changed(right, caret()), 5)
+    quiet("steady", .91, right)
+
+    def blink(label, period, *, focus=False):
+        # The profile reply may arrive while the previous preset's frame
+        # is still on screen. Measure full periods from a fresh visible bar.
+        if not focus:
+            write("h")
+            time.sleep(.16)
+            wait_for("the hidden bar", lambda: not changed(caret(), blank), 5)
+            write("v")
+        wait_for("the start of the visible phase", lambda: not changed(caret(), right), 5)
+        samples = watch(5*period/1000, lambda: changed(caret(), blank) >= ch, .027)
+        changes = [t for (_, was), (t, now) in zip(samples, samples[1:]) if now != was]
+        mean = round((changes[-1] - changes[0]) / (len(changes)-1)) if len(changes) > 1 else 0
+        record("blink " + label, dict(ms=period, measured_ms=mean, transitions_ms=changes, samples=len(samples)))
+        check(len(changes) >= 4 and abs(mean - period) <= max(65, period*.16),
+              f"The cursor did not blink at {period} ms.")
+
+    for preset, ms in (("fast", 300), ("slow", 800), ("normal", 500)):
+        set_value(CURSOR+"blink", preset)
+        blink(preset, ms)
+
+    set_value(CURSOR+"interval", 700)
+    set_value(CURSOR+"blink", "custom")
+    set_value(CURSOR+"shader", "comet")
+    set_value(CURSOR+"shaders", True)
+    set_value(COPY, True)
+    set_value(ANIMATION, "natural")
+    saved = profile()
+    old = owner
+    lock = session.profile / ".run/terminal-automation"
+    check(lock.resolve(strict=True) == lock, "Missing private profile lock.")
+
+    def released():
+        with lock.open("rb") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+        return not any(w["pid"] == old["pid"] for w in session.screen())
+
+    def connected():
+        try:
+            listing = intent("GetRexSessionsIntent")["sessions"]
+        except (OSError, RuntimeError, ValueError):
+            return False
+        return any(s["host"] == "local" and s["id"] == target for s in listing)
+
+    session.ipc("close", id=old["id"])
+    wait_for("the client to release its profile", released, 15)
+    session.launch("open", "rex", "--new-window")
+    owner = session.front(title)
+    check(owner["pid"] != old["pid"] and Path(f"/proc/{owner['pid']}/exe").samefile("/target/debug/otalk"),
+          "Expected a new private client.")
+    wait_for("the original Studio session", connected)
+    intent("OpenRexSessionIntent", session=dict(host="local", id=target))
+    action("client.tab.goto", index=2)
+    wait_for("the same motion process", selected)
+    check(profile() == saved, "The private motion choices changed after reopening.")
+    x, y, cw, ch = wait_for("the reopened grid", grid)
+    setup()
+    record("reopened", dict(cell=[cw, ch], same_terminal=True, preferences=True))
+    blink("custom after restart", 700)
+    write("h")
+    wait_for("a hidden cursor", lambda: not changed(caret(), blank), 5)
+    quiet("hidden", 1.57, blank)
+    write("v")
+    wait_for("the active cursor", lambda: not changed(caret(), right), 5)
+    set_value(CURSOR+"blink", "normal")
+    set_value(CURSOR+"blink", "custom")
+    check(profile()["values"][PREFIX+CURSOR+"interval"] == 700, "A preset replaced the saved custom interval.")
+    action("client.diagnostics")
+    dialog = session.front("Olo Rex Client Diagnostics")
+    check(dialog["pid"] == owner["pid"] and dialog["id"] != owner["id"]
+          and any(w["id"] == owner["id"] and not w["focused"] for w in session.screen()),
+          "The protected dialog did not take keyboard focus.")
+    outline = wait_for("the idle cursor outline",
+                       lambda: changed((im := caret()), right) >= ch and changed(im, blank) >= ch and im, 5)
+    quiet("blurred", 1.57, outline)
+
+    # Cover the whole workspace with the existing protected inspector.
+    # A window screenshot here would draw the very pane we want left idle.
+    [area] = session.ipc("usable_areas")["areas"]
+    session.ipc("place", id=dialog["id"], frame=area["free"])
+
+    def covered():
+        windows = {w["id"]: w for w in session.screen()}
+        over, under = windows.get(dialog["id"]), windows.get(owner["id"])
+        if not over or not under or not over["focused"] or under["focused"]:
+            return False
+        if any(w["pid"] != owner["pid"] or w.get("behind") or w.get("settling") or not w.get("content") for w in (over, under)):
+            return False
+        outer, inner = over["content"], under["content"]
+        return all(outer[start] <= inner[start] and inner[start]+inner[length] <= outer[start]+outer[length]
+                   for start, length in (("x", "width"), ("y", "height")))
+
+    wait_for("the inspector to cover the entire Studio workspace", covered, 5)
+    time.sleep(.25)
+    frames()
+    time.sleep(1.57)
+    idle = frames()
+    check(covered(), "The terminal moved out from under the inspector.")
+    record("occluded", dict(frames=idle, duration_ms=1570, covered=True))
+    check(idle == 0, "The covered terminal kept drawing.")
+    session.ipc("close", id=dialog["id"])
+    guard()
+    blink("custom after focus", 700, focus=True)
+    set_value(CURSOR+"blink", "off")
+
+    def key(code):
+        session.ipc("synthetic", events=[dict(type="key", key=code, pressed=b) for b in (True, False)])
+
+    def trail(label, expected=True, *, return_to_tab=False):
+        # The two letters move the cursor eight cells in the same row.
+        # Ignore the previous cursor and measure only after the new one lands.
+        guard()
+        right_box = difference(right, blank).getbbox()
+        if return_to_tab:
+            action("client.tab.goto", index=1)
+            wait_for("the original idle tab", lambda: view(target)["active_window_id"] == first["window_id"])
+            session.find(lambda n: n["role"] == "Terminal", title, focused=True)
+            time.sleep(.26)
+        else:
+            key(30)  # A
+            time.sleep(.26)
+            left_box = difference(caret(), blank).getbbox()
+            check(left_box and right_box and abs(right_box[0] - left_box[0] - 8*cw) <= 1,
+                  "The raw terminal did not move eight cells.")
+        box = (right_box[0] - 4*cw, 0, right_box[0] + 2*cw, ch)
+        baseline = right.crop(box)
+        def sample_trail():
+            im = caret()
+            if changed(im.crop(right_box), blank.crop(right_box)) < ch:
+                return
+            return changed(im.crop(box), baseline)
+        if return_to_tab:
+            action("client.tab.goto", index=2)
+        else:
+            key(32)  # D
+        taken = watch(.37, sample_trail, .006)
+        guard()
+        live = [(t, n) for t, n in taken if n is not None]
+        active = [(t, n) for t, n in live if n]
+        record("cursor " + label, dict(changed=active, observed=len(live), final=live[-1] if live else None))
+        check(len(live) >= 3 and live[-1][1] == 0, "The cursor did not settle on its destination.")
+        check(bool(active) == expected, f"Unexpected cursor motion for {label}.")
+
+    trail("comet after restart")
+    trail("comet on focus", return_to_tab=True)
+    chosen = profile()
+    with reduce_motion(session, frames, wait_for, check):
+        trail("desktop reduced", False)
+        trail("desktop reduced on focus", False, return_to_tab=True)
+    check(profile() == chosen, "Reduce motion changed the stored cursor effect.")
+    trail("desktop restored")
+    for effect in ("warp", "sweep", "blaze", "blaze_tapered", "blaze_no_trail", "gradient", "rainbow", "frozen"):
+        set_value(CURSOR+"shader", effect)
+        trail(effect)
+    set_value(CURSOR+"shaders", False)
+    trail("switch off", False)
+    check(profile()["values"][PREFIX+CURSOR+"shader"] == "frozen", "Turning effects off discarded the choice.")
+    set_value(CURSOR+"shaders", True)
+    check(profile()["values"][PREFIX+CURSOR+"shader"] == "frozen", "Turning effects on replaced the choice.")
+    record("retained", dict(shader="frozen"))
+    set_value(ANIMATION, "off")
+    trail("motion off", False)
+    trail("no motion on focus", False, return_to_tab=True)
+    set_value(ANIMATION, "snappy")
+    trail("snappy")
+    quiet("settled", .95, right)
+    set_value(CURSOR+"shaders", False)
+
+    # The layout has three independent cursor choices in OTalk. Apply
+    # them to the same running program and restore each stored value.
+    def layout_values():
+        stamp = session.cli("status", "rex")["revision"]
+        revision = session.profile / "rex/revisions" / (stamp + ".json")
+        check(revision.resolve(strict=True) == revision, "Expected a private app revision.")
+        return json.loads(revision.read_bytes())["snapshot"]["settings"]
+
+    original = layout_values()
+    check(all(name not in original for name in ("cursorThickness", "cursorRounded", "cursorGlide")),
+          "Expected the stock cursor settings in this private layout.")
+    edited = []
+
+    def layout(name, value):
+        if name not in edited:
+            edited.append(name)
+        session.cli("setting", "rex", name, json.dumps(value))
+        check(layout_values().get(name) == value, f"OTalk did not keep {name}.")
+        guard()
+
+    def stroke(image):
+        box = difference(image, blank).getbbox()
+        return box[2] - box[0] if box else 0
+
+    before = difference(right, blank).getbbox()
+
+    def short_move(name, moving):
+        write("g")
+        def at_start():
+            origin = difference(caret(), blank).getbbox()
+            return origin and abs(before[0] - origin[0] - 3*cw) <= 1
+        wait_for("the cursor three cells to the left", at_start, 5)
+        time.sleep(.21)
+        def offset():
+            box = difference(caret(), blank).getbbox()
+            return box[0] - before[0] if box else None
+        write("d")
+        samples = watch(.36, offset, .005)
+        positions = [n for t, n in samples if n is not None]
+        record("OTalk glide " + name, dict(cell=cw, positions=positions))
+        check(len(positions) >= 3 and positions[-1] == 0, "The cursor did not settle on the destination cell.")
+        intermediates = [n for n in positions if -3*cw < n < 0]
+        check(bool(intermediates) == moving and min(positions) >= -3*cw, "The cursor ignored the motion choice.")
+        if moving:
+            check(0 < max(positions) <= .14*cw + 1, "The natural cursor did not spring back to its cell.")
+        else:
+            check(max(positions) == 0, "The cursor overshot while motion was off.")
+
+    try:
+        set_value(ANIMATION, "natural")
+        layout("cursorThickness", 1.0)
+        thin = wait_for("a thin bar", lambda: (n := stroke(caret())) and n < stroke(right) and n, 8)
+        layout("cursorThickness", 3.0)
+        wide = wait_for("a wide bar", lambda: (n := stroke(caret())) > stroke(right) and n, 8)
+        check(wide - thin == 2, "The two requested stroke widths differed by the wrong number of pixels.")
+        record("OTalk thickness", dict(thin=thin, default=stroke(right), wide=wide))
+        set_value(CURSOR+"style", "block")
+        square = wait_for("a square block", lambda: stroke((im := caret())) >= cw - 1 and im, 8)
+        layout("cursorRounded", True)
+        rounded = wait_for("rounded corners", lambda: changed((im := caret()), square) >= 4 and im, 8)
+        left, top, end, bottom = difference(square, blank).getbbox()
+        corners = difference(square, rounded).crop((left, top, end, bottom))
+        w, h = corners.size
+        check(corners.crop((0, h//3, w, 2*h//3)).getbbox() is None and
+              all(corners.getpixel((x, y)) for x in (0, w-1) for y in (0, h-1)),
+              "Rounding must change only the block’s corners.")
+        record("OTalk rounded", dict(size=[w, h], corners=corners.histogram()[255]))
+        layout("cursorRounded", False)
+        wait_for("the original corners", lambda: not changed(caret(), square), 8)
+        set_value(CURSOR+"style", "bar")
+        # Glide leaves a stationary cursor unchanged. Use a later stroke
+        # change to see when the terminal has applied the new layout.
+        wait_for("the wide bar", lambda: stroke(caret()) == wide, 8)
+        layout("cursorGlide", True)
+        layout("cursorThickness", 2.0)
+        wait_for("the original bar", lambda: not changed(caret(), right), 8)
+        short_move("natural", True)
+        with reduce_motion(session, frames, wait_for, check):
+            short_move("desktop reduced", False)
+        short_move("desktop restored", True)
+        layout("cursorThickness", 3.0)
+        wait_for("the wide bar before restoring defaults", lambda: stroke(caret()) == wide, 8)
+    finally:
+        for name in reversed(edited):
+            session.cli("setting", "rex", name, "null")
+    check(layout_values() == original, "The private app retained a cursor override.")
+    wait_for("the default bar", lambda: not changed(caret(), right), 8)
+    short_move("restored layout", False)
+
+    def at(col, r):
+        content = owner["content"]
+        return (content["x"] + (x + (col+.5)*cw)/scale, content["y"] + (y + (r+.5)*ch)/scale)
+
+    def selection():
+        return row(capture(), 2, 2, 2 + len(TEXT))
+
+    def pulse(label, expected, release=None):
+        guard()
+        base = selection()
+        color = ImageStat.Stat(base).median
+        check(max(abs(a-b) for a,b in zip(color, PAPER)) < 5, "The sample is not selected.")
+        def moving():
+            delta = difference(selection(), base)
+            limits = delta.getbbox()
+            return (limits[0], limits[2]) if limits else None
+        if release:
+            release()
+        else:
+            action("pane.copy")
+        samples = watch(.34, moving, .006)
+        active = [(t, span) for t, span in samples if span]
+        record("copy " + label, dict(samples=len(samples), changed=active))
+        check(len(samples) >= 3 and not samples[-1][1], "The copy pulse did not settle.")
+        check(bool(active) == expected, f"Unexpected copy motion for {label}.")
+        if expected:
+            check(len(active) >= 2 and active[-1][1][0] > active[0][1][0],
+                  "The copy highlight did not travel along the selection.")
+
+    set_value(ANIMATION, "natural")
+    guard()
+    session.kit("drag", *at(2, 2), *at(1+len(TEXT), 2))
+    wait_for("the selected text", lambda: max(abs(a-b) for a, b in zip(ImageStat.Stat(selection()).median, PAPER)) <= 4, 5)
+    pulse("after restart", True)
+    chosen = profile()
+    with reduce_motion(session, frames, wait_for, check):
+        pulse("desktop reduced", False)
+    check(profile() == chosen, "Reduce motion changed the copy preference.")
+    pulse("desktop restored", True)
+    set_value(ANIMATION, "off")
+    pulse("motion off", False)
+    set_value(COPY, False)
+    set_value(ANIMATION, "natural")
+    pulse("switch off", False)
+
+    def clipboard(expected):
+        action("client.find.open")
+        session.find("Find", title, role="TextInput", focused=True)
+        session.kit("key", 29, 47)
+        session.find("Find", title, role="TextInput", focused=True, value=expected)
+        session.kit("key", 29, 30)
+        session.kit("key", 14)
+        session.kit("key", 1)
+        wait_for("the original grid", lambda: grid() == (x, y, cw, ch))
+
+    clipboard(TEXT)
+    record("clipboard", dict(matched=True, cells=len(TEXT)))
+
+    # The release itself requests the copy. Select a different substring
+    # so an unchanged clipboard cannot count as a successful automatic copy.
+    set_value("terminal.selection.copy_on_select", True)
+    set_value(COPY, True)
+    setup()
+    guard()
+    def point(col, line=2):
+        left, top = at(col, line)
+        session.ipc("synthetic", events=[dict(type="move", x=left, y=top)])
+    def button(down):
+        session.ipc("synthetic", events=[dict(type="button", button=0x110, pressed=down)])
+    point(2)
+    button(True)
+    held = True
+    def release():
+        nonlocal held
+        if held:
+            button(False)
+            held = False
+    try:
+        point(5)
+        time.sleep(.05)
+        point(11)
+        def partial_selection():
+            # Require all ten cells before release. The final three
+            # should still have the original yellow background.
+            patch = selection()
+            first = ImageStat.Stat(patch.crop((0, 0, 10*cw, ch))).median
+            tail = ImageStat.Stat(patch.crop((10*cw, 0, 13*cw, ch))).median
+            return max(abs(a-b) for a, b in zip(first, PAPER)) <= 4 and tail[0] > 220
+        wait_for("a shorter selection before release", partial_selection, 5)
+        pulse("automatic", True, release=release)
+    finally:
+        release()
+    clipboard(TEXT[:10])
+    record("automatic clipboard", dict(matched=True, cells=10))
+
+    # Repeat the rendering case’s two-color soft wrap. Only releasing
+    # the drag can put the joined line on the clipboard this time.
+    cols = terminal("size")["columns"]
+    set_value("terminal.selection.corners", True)
+    write("w")
+    # Measure the soft wrap before and after release. Only the release
+    # should put both parts of the line on the clipboard.
+    wrap_colors = {}
+    def wrap(stage, first, second):
+        im = capture(cols)
+        colors = [ImageStat.Stat(row(im, 0, cols-5, cols-2)).median,
+                  ImageStat.Stat(row(im, 1, 0, 6)).median]
+        wrap_colors[stage] = colors
+        return all(abs(a-b) <= 4 for rgb, expected in zip(colors, (first, second))
+                   for a, b in zip(rgb, expected, strict=True))
+
+    dark, gray = (23, 74, 101), (94, 94, 94)
+    bright, faint = (246, 202, 66), (132, 128, 124)
+    try:
+        wait_for("the wrapped row", lambda: wrap("plain", dark, gray), 5)
+        guard()
+        point(cols-5, 0)
+        button(True)
+        held = True
+        point(cols-3, 0)
+        wait_for("the start of First", lambda: wrap("held", bright, gray), 5)
+        point(5, 1)
+        wait_for("the selected continuation", lambda: wrap("both", bright, faint), 5)
+    finally:
+        release()
+        record("wrapped selection", wrap_colors)
+    wait_for("both selected rows after release", lambda: wrap("released", bright, faint), 5)
+    clipboard("FirstSecond")
+    record("wrapped clipboard", dict(matched=True, rows=2, cells=11))
+
+    # Let the fingers rest before lifting. Even one quick turn starts
+    # a glide if released inside app_server's 50 ms momentum threshold.
+    def turn(fraction):
+        session.ipc("synthetic", events=[dict(type="scroll", dx=0., dy=-fraction*ch/scale)])
+        time.sleep(.11)
+        session.ipc("synthetic", events=[dict(type="scroll", dx=0., dy=0.)])
+        time.sleep(.06)
+
+    def point_at_pane():
+        px, py = at(10, 4)
+        session.ipc("synthetic", events=[dict(type="move", x=px, y=py)])
+        time.sleep(.06)
+
+    def shifted(origin):
+        return wait_for("the history marker", marker, 4) - origin
+
+    def whole_rows(label):
+        point_at_pane()
+        origin = wait_for("the green band", marker, 4)
+        turn(.375)
+        first_shift = shifted(origin)
+        turn(.75)
+        second_shift = shifted(origin)
+        record(label, dict(first_px=first_shift, second_px=second_shift, row_px=ch))
+        check(first_shift == 0 and second_shift == ch, f"{label} did not move a whole row.")
+
+    set_value(ANIMATION, "off")
+    set_value(SCROLL, True)
+    setup()
+    origin = marker()
+    point_at_pane()
+    turn(.375)
+    delta = shifted(origin)
+    action("client.scroll.bottom")
+    time.sleep(.14)
+    returned = shifted(origin)
+    record("smooth", dict(pixels=delta, expected_px=.375*ch, bottom_px=returned))
+    check(0 < delta < ch and abs(delta - .375*ch) <= 1, "The terminal did not scroll by the requested fraction.")
+    set_value(SCROLL, False)
+    wait_for("the realigned grid", lambda: marker() == origin, 4)
+    whole_rows("line scrolling")
+    action("client.scroll.bottom")
+    wait_for("the bottom after a line", lambda: marker() == origin)
+    set_value(SCROLL, True)
+    action("client.find.open")
+    session.find("Find", title, role="TextInput", focused=True)
+    original = x, y, cw, ch
+    x, y, cw, ch = wait_for("the grid below Find", lambda: grid(finding=True))
+    whole_rows("find")
+    session.kit("key", 1)
+    x, y, cw, ch = original
+    wait_for("the restored Studio grid", lambda: grid() == original)
+    action("client.scroll.bottom")
+    wait_for("the bottom after Find", lambda: marker() == origin)
+
+    # A program that tracks the mouse gets a complete SGR wheel event
+    # instead of a fractional screen translation, even in smooth mode.
+    reports = desk / "wheel.jsonl"
+    check(not reports.exists(), "Unexpected mouse input before tracking was enabled.")
+    write("m")
+    wait_for("the tracking cursor to hide", lambda: not changed(caret(), blank), 5)
+    point_at_pane()
+    turn(.375)
+    check(not reports.exists() and shifted(origin) == 0, "The first partial turn reached the program.")
+    turn(.75)
+    wheel = wait_for("the application wheel report", lambda: [json.loads(s) for s in reports.read_text().splitlines()], 4)
+    write("x")
+    record("application", dict(reports=wheel, shifted=shifted(origin)))
+    check(wheel == [[64, 11, 5]] and shifted(origin) == 0, "A tracking program needs a single wheel-up at cell 11,5.")
+
+    # A quick lift after a three-point report starts a glide. A new
+    # finger stroke must stop it before we ask to return to the live row.
+    wait_for("the visible cursor after mouse reporting", lambda: not changed(caret(), right), 5)
+    point_at_pane()
+    session.ipc("synthetic", events=[dict(type="scroll", dx=0., dy=-3.), dict(type="scroll", dx=0., dy=0.)])
+    gliding = watch(.125, marker, .008)
+    turn(-.05)
+    stopped = shifted(origin)
+    time.sleep(.14)
+    rested = shifted(origin)
+    offsets = [v - origin for _, v in gliding if v is not None]
+    record("glide", dict(input_px=3.*scale, movement_px=offsets, stopped_px=[stopped, rested]))
+    check(len(offsets) >= 2 and max(offsets) > 3.*scale + ch/2 and offsets[-1] > offsets[0],
+          "A touchpad flick did not continue moving through history.")
+    check(stopped == rested and stopped > 0, "A new touchpad gesture did not stop the glide.")
+    action("client.scroll.bottom")
+    wait_for("the live row after the interrupted glide", lambda: marker() == origin, 4)
+
+    guard()
+    for path in reversed(changes):
+        set_value(path, default[PREFIX+path])
+    check(profile() == initial and grants == session.ipc("get_settings")["settings"]["rex"],
+          "The motion case changed another preference or a grant.")
+    guard()
+    close_tab(target, tab["window_id"])
+    [remaining] = view(target)["windows"]
+    check(remaining["window_id"] == first["window_id"] and remaining["focused_block_id"] == first["focused_block_id"],
+          "The original Studio tab changed.")
+    record("restored", dict(settings=True, grants=True, original_tab=True))
+    check(returned == 0, "Scroll to Bottom left a fractional offset on the live row.")

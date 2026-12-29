@@ -36,7 +36,9 @@ fn fixture() -> Snapshot {
 
 fn run(args: &[&str], terminal: Option<File>, mut answer: impl FnMut(&str, UnixStream) + Send) -> Output {
     let dir = test_dir::TestDir::new("providers");
-    let sock = dir.join("peer");
+    use std::os::unix::ffi::OsStrExt as _;
+    // oa must use the socket the agent inherited, even outside UTF-8.
+    let sock = dir.join(std::ffi::OsStr::from_bytes(b"peer-\xff"));
     let listener = UnixListener::bind(&sock).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_oa"));
     cmd.env_clear()

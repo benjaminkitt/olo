@@ -22,25 +22,26 @@ pub fn unpack() -> Option<PathBuf> {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
+#[cfg(test)]
 #[test]
 fn setup_has_its_words_before_olo_is_installed() {
     // Run the kit with only Setup's data. A test under target/ would
     // otherwise find the checkout's catalogs beside it.
-    const CHILD: &str = "OLO_SETUP_WORDS_TEST";
-    if std::env::var_os(CHILD).is_none() {
+    let thread = std::thread::current();
+    let name = thread.name().unwrap();
+    let invocation = test_invocation::Invocation { marker: "OLO_SETUP_WORDS_TEST", test: name, args: &["--exact", name, "--nocapture"] };
+    if !invocation.is_child() {
         let home = crate::test_dir::new("setup-words");
         let exe = home.path().join("setup-test");
         let source = std::env::current_exe().unwrap();
         if std::fs::hard_link(&source, &exe).is_err() {
             std::fs::copy(source, &exe).unwrap();
         }
-        let thread = std::thread::current();
-        let name = thread.name().unwrap();
-        let mut child = std::process::Command::new(exe)
-            .args(["--exact", name, "--nocapture"])
-            .current_dir(home.path())
-            .env_clear()
-            .env(CHILD, "1")
+        let mut child = invocation
+            .prepare(std::process::Command::new(exe).current_dir(home.path()).env_clear())
             .env("HOME", home.path())
             .env("XDG_RUNTIME_DIR", home.path())
             .env("OLO_DATA", home.path().join("olo-installer-data"))

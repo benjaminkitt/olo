@@ -1,0 +1,280 @@
+"""Restart only the local server started by the private OTalk client."""
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import runpy
+import socket
+import subprocess
+
+
+CAPTION = "Restart Rex Server"
+REX = Path("/usr/bin/rex")
+WORK = Path("/work")
+DESK = WORK / "desk"
+
+
+def exercise(session, title, sample, invoke, intent, *, check, wait_for, save_report, other, resources):
+    desk = session.desktop()
+    root = DESK / "desks/pilot"
+    runtime = DESK / "run"
+    check(session.args.client and session.args.client_case in (["server-restart"], ["server-restart-host"]) and os.getuid() != 0
+          and Path.cwd() == WORK and os.environ["HOME"] == "/work/home" and not os.getenv("OLO_REAL_SESSION")
+          and session.scratch == DESK and session.profile.resolve(strict=True) == DESK / "profile"
+          and sample.resolve(strict=True) == WORK / "home/Term Project" and session.private_socket().is_socket()
+          and desk.get("OLO_TEST_DESKTOP") == session.name == "pilot" and desk.get("OLO_TEST_DESKTOP_ID")
+          and not desk.get("OLO_REAL_SESSION") and {name for _, name in socket.if_nameindex()} == {"lo"}
+          and Path(desk["HOME"]).resolve(strict=True) == root / "home"
+          and Path(desk["XDG_CONFIG_HOME"]).resolve(strict=True) == root / "config"
+          and Path(desk["XDG_STATE_HOME"]).resolve(strict=True) == root / "state"
+          and Path(desk["XDG_RUNTIME_DIR"]).resolve(strict=True) == runtime
+          and session.env["REX_SERVER_SOCKET"] == os.environ["REX_SERVER_SOCKET"] == "unix:///work/rex.sock"
+          and session.env["OLO_REX_LINK_LOCAL"] == "/usr/bin/false" and (WORK / "rex.sock").is_socket(),
+          "Use the isolated otalk-rex desktop, home and private bus.")
+    settings = session.ipc("get_settings")["settings"]
+    separate = other("server.status")
+    check(settings["otalk_enabled"] and not settings["rex"]["hosts"] and separate["session_count"] == 0
+          and separate["instance_id"], "Expected a fresh desktop and an idle second server.")
+
+    # The ordinary fixture socket is unmanaged. Leave its server running
+    # and let OTalk discover and start its own under this desktop's HOME.
+    session.kit("run", "/usr/bin/env", "-u", "REX_SERVER_SOCKET", session.client_binary,
+                "--profile", session.profile, "open", "rex")
+    owner = session.front(title)
+    pid = owner["pid"]
+    proof = []
+
+    def record(step, **data):
+        proof.append(dict(step=step, **data))
+        save_report("server-restart", proof)
+        print("Checked", step, flush=True)
+
+    def ours():
+        state = other("server.status")
+        check(session.desktop() == desk and session.ipc("get_settings")["settings"]["rex"] == settings["rex"]
+              and Path(f"/proc/{pid}/exe").samefile("/target/debug/otalk")
+              and not state["session_count"] and state["instance_id"] == separate["instance_id"] and state["pid"] == separate["pid"],
+              "The original client, desktop or unrelated private server changed.")
+
+    def connected():
+        try:
+            hosts = invoke("inventory")["hosts"]
+        except RuntimeError:
+            return False
+        expected = {"local"} | {record["id"] for record in settings["rex"]["hosts"]}
+        return {h["id"] for h in hosts} == expected and all(h["connected"] and h["remote"] == (h["id"] != "local") for h in hosts)
+
+    ours()
+    wait_for("the client to start its own server", connected, 20)
+    directories = (runtime / "rex", runtime, root / "home/.local/state/rex", root / "state/rex", root / "home/.rex")
+    paths = [d / n for d in directories for n in ("rex.sock", "server.sock") if (d / n).is_socket()]
+    check(len(paths) == 1, f"Expected one managed Unix socket under the private desktop, found {paths}.")
+    [path] = paths
+
+    def rpc(method, **args):
+        check(path.resolve(strict=True) == path and path.is_socket() and path.stat().st_uid == os.getuid()
+              and not path.samefile(WORK / "rex.sock"), "The managed socket moved.")
+        run = subprocess.run([REX, "--server=unix://" + str(path), "--autostart=false", "api", "call", method, json.dumps(args)],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=8, check=True)
+        return json.loads(run.stdout)
+
+    def status():
+        state = rpc("server.status")
+        # A local server can advertise other transports too. The fixture
+        # contacts only the Unix socket in this desktop's runtime directory.
+        listeners = state["listeners"]
+        local = [item for item in listeners if item["transport"] == "unix"
+                 and item["endpoint"].removeprefix("unix://") == str(path)]
+        save_report("server-listeners", [dict(transport=item["transport"], primary=item.get("primary", False),
+                                             admission=item.get("admission"), managed=item in local) for item in listeners])
+        check(state["instance_id"] != separate["instance_id"] and state["pid"] not in (pid, separate["pid"])
+              and state["pid"] > 1 and state["instance_id"] and Path(f"/proc/{state['pid']}/exe").samefile(REX)
+              and len(local) == 1 and local[0].get("primary") and local[0].get("admission") == "peer_credentials"
+              and {name for _, name in socket.if_nameindex()} == {"lo"},
+              "The managed server must use the private desktop's local Unix socket.")
+        return state["instance_id"], state["pid"], state.get("host_id"), state["session_count"]
+
+    def shell(sid, tab):
+        live = rpc("session.view", session_id=sid)
+        [window] = live["windows"]
+        pane = window["focused_block_id"]
+        proc = rpc("com.superlogical.terminal.process", session_id=sid, block_id=pane)
+        child = (proc.get("child") or {}).get("pid")
+        if not child or (proc.get("foreground") or {}).get("pid") != child:
+            return
+        directory = Path("/proc") / str(child)
+        check(tab == live["active_window_id"] == window["window_id"] and (directory / "exe").samefile("/bin/bash")
+              and (directory / "cwd").samefile(sample) and proc["foreground"]["user_id"] == os.getuid(),
+              "Expected a fresh idle shell in the test folder.")
+        clients = [c for c in rpc("client.list", session_id=sid)["clients"]
+                   if c["connection_state"] == "connected" and c.get("info", {}).get("kind") == "app"]
+        if not clients:
+            return
+        check(len(clients) == 1 and clients[0]["principal"]["pid"] == pid, "The session belongs to another client.")
+        started = (directory / "stat").read_text().rsplit(")", 1)[1].split()[19]
+        return clients[0]["client_id"], pane, child, started
+
+    def create(name):
+        entry = intent("NewRexSessionIntent", name=name, host="local", folder=str(sample))["session"]
+        check(entry["host"] == "local" and not entry["remote"], "The new tab reached another host.")
+        sid, tab = entry["id"], entry["window_id"]
+        session.find(lambda _: True, title, role="Terminal", focused=True)
+        return sid, tab, wait_for("the local test shell", lambda: shell(sid, tab), 12)
+
+    check(status()[3] == 0, "The managed server already has a session.")
+    sid, tab, original = create("Studio")
+    before = status()
+    revision = invoke("commands")["revision"]
+    check(before[3] == 1 and revision >= 31, "Expected one managed Studio session.")
+    record("local startup", revision=revision, sessions=1, other_server_idle=True)
+
+    with_peer = session.args.client_case == ["server-restart-host"]
+    if with_peer:
+        case = runpy.run_path(str(Path(__file__).with_name("otalk-rex-hosts")))
+        peer, bridge, thread = resources.enter_context(case["remote_server"](check, wait_for))
+        host = "host:harbor"
+        address = "http://127.0.0.1:" + str(bridge.server_address[1])
+        remote_id = peer("server.status")["instance_id"]
+        check(bridge.server_address[0] == "127.0.0.1" and remote_id not in (before[0], separate["instance_id"])
+              and not peer("session.list").get("sessions"), "Expected a separate private host on loopback.")
+        thread.start()
+        layout = dict(block=dict(flavor="com.superlogical.terminal.shell",
+                                 options=dict(command=["/usr/bin/sleep", "240"], shell="none", cwd="/work/remote")))
+        made = peer("session.create", label="Studio", initial_windows=[dict(layout=layout)])
+        remote_sid = made["session_id"]
+        [window] = made["initial_windows"]
+        [remote_pane] = window["block_ids"]
+        saved = dict(id=host, label="Harbor", endpoint=address, connect_at_start=False)
+        session.ipc("set_settings", settings=dict(settings, rex=dict(settings["rex"], hosts=[saved])))
+        [actual] = session.ipc("get_settings")["settings"]["rex"]["hosts"]
+        check(all(actual[k] == v for k, v in saved.items()) and not any(actual["grants"].values()),
+              "The test host or its grants changed.")
+        settings["rex"]["hosts"] = [actual]
+        wait_for("the new saved host", lambda: any(h["id"] == host and h["remote"] and not h["connected"]
+                                                    for h in invoke("inventory")["hosts"]))
+        reply = intent("RunRexActionIntent", action=dict(id="client.host.connect", args=dict(host=host)))
+        [link] = reply["results"]
+        check(link["host"] == host and link["endpoint"] == address, "The client connected to another host.")
+        wait_for("the other Studio session", lambda: connected() and any(
+            (s["host"], s["id"]) == (host, remote_sid) for s in invoke("inventory")["sessions"]))
+        intent("OpenRexSessionIntent", session=dict(host=host, id=remote_sid))
+
+        def remote_selected():
+            return any((s["host"], s["id"], s["window_id"]) == (host, remote_sid, window["window_id"])
+                       for s in intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"])
+
+        def remote_identity():
+            state = peer("server.status")
+            data = peer("com.superlogical.terminal.process", session_id=remote_sid, block_id=remote_pane)
+            process = Path("/proc") / str(data["child"]["pid"])
+            [client] = [c for c in peer("client.list", session_id=remote_sid)["clients"]
+                        if c.get("info", {}).get("kind") == "app" and c["connection_state"] == "connected"]
+            check(state["instance_id"] == remote_id and state["session_count"] == 1
+                  and (process / "exe").samefile("/usr/bin/sleep") and client["principal"]["pid"] == os.getpid(),
+                  "The other server or its test program changed.")
+            return client["client_id"], process.name, (process / "stat").read_text().rsplit(")", 1)[1].split()[19]
+
+        wait_for("the selected saved host", remote_selected)
+        peer_job = remote_identity()
+        record("second Studio selected", active_host="Harbor")
+
+    def guard():
+        ours()
+        if with_peer:
+            check(remote_identity() == peer_job, "The other host changed.")
+        check(status() == before and shell(sid, tab) == original
+              and [b["block_id"] for b in rpc("session.list_blocks", session_id=sid)["blocks"]] == [original[1]],
+              "The reviewed server, job or connection changed.")
+
+    def same(a, b):
+        return all(a.get(k) == b[k] for k in ("id", "pid", "surface", "title"))
+
+    def request(approve):
+        guard()
+        check(not with_peer or remote_selected(), "The other host is no longer selected.")
+        windows = session.screen()
+        check(any(same(w, owner) and w["focused"] for w in windows), "Studio lost focus.")
+        previous = {w["id"] for w in windows}
+
+        def question():
+            found = [w for w in session.screen() if w["id"] not in previous and w["focused"]
+                     and w["pid"] == pid and w["title"] == CAPTION and w.get("surface") and not w.get("settling")]
+            if len(found) == 1:
+                [prompt] = found
+                session.pid = pid
+                check(not any(t.get("surface") == prompt["surface"] for t in session.menu(tree=True)),
+                      "The restart alert must remain protected.")
+                return prompt
+
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            pending = worker.submit(intent, "RunRexActionIntent", action="client.server.restart")
+            def shown():
+                if pending.done():
+                    pending.result()
+                    raise RuntimeError("Restart finished without asking about the local server.")
+                return question()
+
+            prompt = wait_for(CAPTION, shown, 10)
+            try:
+                # Return cancels. On retry, Tab reaches Restart. Check the
+                # alert, original shell and server again before Space.
+                for key in ((15, 57) if approve else (28,)):
+                    guard()
+                    live = question()
+                    check(live and same(live, prompt) and not pending.done(), "The restart prompt changed.")
+                    session.kit("key", key)
+                session.gone(CAPTION)
+                if approve:
+                    reply = pending.result(timeout=70)
+                    check(reply["result"] == "actions" and len(reply["results"]) == 1,
+                          "The client did not confirm the new connection.")
+                    return reply["results"][0]
+                try:
+                    pending.result(timeout=10)
+                except RuntimeError as exc:
+                    error = json.loads(str(exc).split(" failed. ", 1)[1])
+                    check(error.get("ok") is False and error.get("error") == "The request was cancelled.",
+                          "Expected an explicit cancellation.")
+                else:
+                    raise RuntimeError("Cancel accepted the restart.")
+            finally:
+                if any(same(w, prompt) for w in session.screen()):
+                    session.ipc("close", id=prompt["id"])
+
+    request(False)
+    wait_for("Studio after cancellation", lambda: any(same(w, owner) and w["focused"] for w in session.screen()))
+    guard()
+    record("cancel", same_instance=True, same_client=True, same_shell=True)
+
+
+    result = request(True)
+    ours()
+    check(result == dict(host="local", endpoint="local", api_revision=revision),
+          "The command did not return the expected local connection.")
+    after = status()
+    check(after[0] != before[0] and after[1] != before[1] and after[2] == before[2]
+          and connected() and invoke("commands")["revision"] == revision,
+          "Restart did not reconnect to a new instance of the same local host.")
+    if with_peer:
+        check(remote_identity() == peer_job and remote_selected(), "Restart affected the selected saved host.")
+        record("saved host unchanged", same_server=True, same_client=True, same_job=True, still_selected=True)
+    record("restart", new_instance=True, new_server_pid=True, stable_host=True, revision=revision)
+
+    def exited():
+        path = Path("/proc") / str(original[2]) / "stat"
+        try:
+            fields = path.read_text().rsplit(")", 1)[1].split()
+        except FileNotFoundError:
+            return True
+        return fields[0] == "Z" or fields[19] != original[3]
+
+    wait_for("the reviewed shell to exit", exited, 10)
+    new_sid, new_tab, job = create("After restart")
+    [row] = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+    ours()
+    check((row["host"], row["id"], row["window_id"]) == ("local", new_sid, new_tab)
+          and same(session.front(title), owner) and status()[:3] == after[:3]
+          and job[2:] != original[2:] and shell(new_sid, new_tab) == job,
+          "The original window did not reach the new shell on the restarted server.")
+    record("reconnected", original_job_ended=True, same_window=True, new_job=True, other_server_idle=True)
