@@ -24,5 +24,6 @@
   "show-proofs.label": "显示校样",
   "show-samples.label": "显示字体示例",
   "show-tools.label": "显示字体工具",
-  "two-columns.label": "分两列比较"
+  "two-columns.label": "分两列比较",
+  "spec.fontbook.library": "Font Book 重新扫描后仍会保留你收藏的字体，并在字体文件有变化时提醒你。如果保存的视图不可用，Font Book 会打开“字体样张”。"
 }

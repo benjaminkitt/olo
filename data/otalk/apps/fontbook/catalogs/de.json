@@ -24,5 +24,6 @@
   "show-proofs.label": "Schriftproben einblenden",
   "show-samples.label": "Schriftmuster anzeigen",
   "show-tools.label": "Schriftwerkzeuge anzeigen",
-  "two-columns.label": "In zwei Spalten vergleichen"
+  "two-columns.label": "In zwei Spalten vergleichen",
+  "spec.fontbook.library": "Font Book behält Ihre Favoriten beim erneuten Einlesen und warnt Sie, wenn sich eine Schriftdatei ändert. Ist die gespeicherte Ansicht nicht verfügbar, öffnet Font Book die „Schriftprobe“."
 }

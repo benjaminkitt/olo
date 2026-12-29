@@ -24,5 +24,6 @@
   "show-proofs.label": "Drukproeven tonen",
   "show-samples.label": "Lettertypevoorbeelden tonen",
   "show-tools.label": "Lettertypegereedschap tonen",
-  "two-columns.label": "In twee kolommen vergelijken"
+  "two-columns.label": "In twee kolommen vergelijken",
+  "spec.fontbook.library": "Font Book bewaart je favorieten bij het opnieuw scannen en waarschuwt je als een lettertypebestand verandert. Als de opgeslagen weergave niet beschikbaar is, opent Font Book ‘Letterproef’."
 }

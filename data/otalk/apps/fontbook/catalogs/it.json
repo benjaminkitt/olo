@@ -24,5 +24,6 @@
   "show-proofs.label": "Mostra prove di stampa",
   "show-samples.label": "Mostra esempi di caratteri",
   "show-tools.label": "Mostra strumenti carattere",
-  "two-columns.label": "Confronta in due colonne"
+  "two-columns.label": "Confronta in due colonne",
+  "spec.fontbook.library": "Font Book conserva i preferiti a ogni nuova scansione e ti avvisa se cambia un file di caratteri. Se la vista salvata non è disponibile, Font Book apre “Campione”."
 }

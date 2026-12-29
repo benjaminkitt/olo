@@ -1,4 +1,4 @@
-// @layer {"id":"recorder-dialogue","name":"Dialogue editor","app":"recorder","origin":"olo","version":1,"host":[1,1],"base":[2,2]}
+// @layer {"id":"recorder-dialogue","name":"Dialogue editor","app":"recorder","origin":"olo","version":2,"host":[1,1],"base":[2,3]}
 // @add dialogue-tools
 keep dialogueTools = true "Show speech controls in the mixer"
 // @after recorder-presets

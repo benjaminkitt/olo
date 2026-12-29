@@ -1,6 +1,6 @@
 app Paint {
     title "Paint (otalk)"
-    icon "image"
+    icon "otalk-paint"
     width 976
     height 648
 

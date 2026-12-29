@@ -36,5 +36,6 @@
   "tool.options.7": "Penna",
   "tool.options.8": "Nodi",
   "tool.options.9": "Connettore",
-  "view.label": "Vista"
+  "view.label": "Vista",
+  "spec.draw.canvas": "L’importazione SVG conserva le forme piene e i fori. Usa “Testo” per etichettare forme e connettori. “Salva” mantiene modificabili tutte le pagine. Esporta una pagina in SVG o PNG oppure l’intero disegno in PDF."
 }

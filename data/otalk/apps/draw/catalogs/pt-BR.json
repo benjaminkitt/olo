@@ -36,5 +36,6 @@
   "tool.options.7": "Caneta",
   "tool.options.8": "Nós",
   "tool.options.9": "Conector",
-  "view.label": "Exibir"
+  "view.label": "Exibir",
+  "spec.draw.canvas": "A importação de SVG preserva as formas preenchidas e os vazados. Use “Texto” para rotular formas e conectores. Ao salvar, todas as páginas continuam editáveis. Exporte uma página em SVG ou PNG, ou o desenho inteiro em PDF."
 }

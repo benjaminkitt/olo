@@ -24,5 +24,6 @@
   "show-proofs.label": "Mostrar pruebas",
   "show-samples.label": "Mostrar muestras de fuentes",
   "show-tools.label": "Mostrar herramientas de fuentes",
-  "two-columns.label": "Comparar en dos columnas"
+  "two-columns.label": "Comparar en dos columnas",
+  "spec.fontbook.library": "Font Book conserva tus favoritos al volver a analizar las fuentes y te avisa si cambia un archivo de fuente. Si la vista guardada no está disponible, Font Book abre «Muestra»."
 }

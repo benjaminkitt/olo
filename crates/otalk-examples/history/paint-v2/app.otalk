@@ -1,0 +1,257 @@
+app Paint {
+    title "Paint (otalk)"
+    icon "image"
+    width 976
+    height 648
+
+    keep tool = "brush" "Selected painting tool"
+    keep widthInPixels = "5" "Brush diameter in pixels"
+    keep showToolbox = true "Show the tool strip beside the painting"
+    keep showActions = false "Show editing shortcuts above the painting"
+    keep showSwatches = true "Show color swatches above the layer list"
+
+    action chooseTool(next: Text) for line paint.tools {
+        tool = next
+        // @anchor choose-paint-tool
+    }
+
+    action chooseWidth(next: Text) for line paint.width {
+        widthInPixels = next
+        // @anchor choose-paint-width
+    }
+
+    view for lines paint.tools, paint.width, paint.canvas, paint.layout {
+        let tools = drawingTools()
+        let sizes = ["1", "3", "5", "9", "15", "25", "49"]
+        let plan = brushPlan(tool, widthInPixels)
+        let current = tools.index_of(plan.tool) ?? 0
+        let size = sizes.index_of(plan.width) ?? 2
+        let mode = "{tools[current]}/{sizes[size]}"
+        let layout = PaintLayout(toolbox: showToolbox, shortcuts: showActions, swatches: showSwatches, inkFirst: plan.inkFirst)
+        Commands("Presets", id: "presets-menu") {
+            Button("Show Toolbox", id: "show-toolbox", selected: showToolbox,
+                press: () => showToolbox = !showToolbox)
+            Button("Show Edit Shortcuts", id: "show-edits", selected: showActions,
+                press: () => showActions = !showActions)
+            Button("Show Layer Colors", id: "show-swatches", selected: showSwatches,
+                press: () => showSwatches = !showSwatches)
+            // @anchor paint-menu-end
+        }
+        paintWorkspace(tools, current, sizes, size, mode, layout)
+    }
+}
+
+record PaintLayout { toolbox: Bool, shortcuts: Bool, swatches: Bool, inkFirst: Bool }
+record BrushPlan { tool: Text, width: Text, inkFirst: Bool = false }
+
+// @id brush-plan
+fn brushPlan(chosen: Text, diameter: Text) -> BrushPlan for lines paint.tools, paint.width {
+    BrushPlan(tool: chosen, width: diameter)
+}
+// @end
+
+fn drawingTools() -> List<Text> for line paint.tools {
+    ["brush", "pixel", "line", "box", "erase", "fill", "pick", "select",
+     "move", "ellipse", "lasso", "wand", "color", "gradient", "airbrush", "clone", "smudge", "text", "pan"]
+}
+
+fn usesWidth(name: Text) -> Bool for line paint.width {
+    ["brush", "line", "box", "erase", "airbrush", "clone", "smudge"].contains(name)
+}
+
+// @id paint-workspace
+view paintWorkspace(tools: List<Text>, current: Int, sizes: List<Text>, size: Int, mode: Text, layout: PaintLayout) for lines paint.tools, paint.width, paint.canvas, paint.layout {
+    Workspace(density: .compact) {
+        paintTools(tools, current, sizes, size)
+        Pane(.document) {
+            paintDocument(tools[current], mode, layout)
+        }
+        // @anchor paint-side-panel
+    }
+}
+// @end
+
+// @id paint-tools
+view paintTools(tools: List<Text>, current: Int, sizes: List<Text>, size: Int) for lines paint.tools, paint.width {
+    let stroke = usesWidth(tools[current])
+    Toolbar {
+        Choices(["Brush", "Pixel", "Line", "Rectangle", "Eraser", "Fill", "Pick color", "Select",
+            "Move", "Ellipse", "Lasso", "Magic wand", "Select by color", "Gradient", "Airbrush", "Clone stamp", "Smudge", "Text", "Pan"], current,
+            name: "Tool", id: "tool", presentation: .menu,
+            change: i => chooseTool(tools[i]))
+        if stroke || tools[current] == "pixel" {
+            if window.wide { Text("Width", id: "width-label", align: .end) }
+            Choices(["1 px", "3 px", "5 px", "9 px", "15 px", "25 px", "49 px"], if stroke { size } else { 0 },
+                name: "Stroke width", id: "size", presentation: .menu, disabled: !stroke,
+                change: i => chooseWidth(sizes[i]))
+        }
+    }
+}
+// @end
+
+// @id paint-document
+view paintDocument(selected: Text, mode: Text, layout: PaintLayout) for lines paint.tools, paint.canvas, paint.layout {
+    DocumentModel(provider: "paint", mode: mode, id: "canvas", name: "Painting", value: mode, change: next => chooseTool(next)) {
+        paintParts(selected, layout, layout.inkFirst)
+    }
+}
+// @end
+
+// @id paint-parts
+view paintParts(selected: Text, layout: PaintLayout, inkFirst: Bool) for lines paint.tools, paint.canvas, paint.layout {
+    if layout.shortcuts && window.height >= 420 { editShortcuts() }
+    paintDesk(selected, layout, inkFirst)
+    paintStatus()
+}
+// @end
+
+// @id paint-desk
+view paintDesk(selected: Text, layout: PaintLayout, inkFirst: Bool) for lines paint.tools, paint.canvas, paint.layout {
+    BitmapDesk(id: "bitmap-desk") {
+        paintPanels(selected, layout, inkFirst)
+        if layout.toolbox && window.width >= 548 && window.height >= 420 {
+            paintToolbox(inkFirst)
+        }
+        BitmapSurface(id: "bitmap")
+    }
+}
+// @end
+
+// @id paint-panels
+view paintPanels(selected: Text, layout: PaintLayout, inkFirst: Bool) for lines paint.tools, paint.canvas, paint.layout {
+    BitmapInspector(id: "paint-inspector") {
+        if inkFirst { brushOptions(selected) }
+        layerOptions(layout.swatches)
+        if !inkFirst { brushOptions(selected) }
+        colorOptions()
+        filterOptions()
+        BitmapPanel("history") { BitmapHistory(id: "paint-history") }
+        BitmapPanel("navigator") {
+            BitmapNavigator()
+            BitmapDimensions()
+            Row {
+                BitmapAction("paint-fit")
+                BitmapAction("paint-actual")
+            }
+        }
+    }
+}
+// @end
+
+// @id paint-shortcuts
+view editShortcuts() for line paint.layout {
+    ToolStrip(id: "quick-edits") {
+        ToolButton("paint-open", "folder-open")
+        ToolButton("paint-save", "save-document")
+        ToolButton("paint-export", "image")
+        Line()
+        ToolButton("paint-cut", "cut")
+        ToolButton("paint-copy", "copy")
+        ToolButton("paint-paste", "paste")
+        Space()
+        ToolButton("paint-page-4", "list-numbers", toggle: true)
+        ToolButton("paint-inspector", "preferences", toggle: true)
+    }
+}
+// @end
+
+// @id paint-toolbox
+view paintToolbox(inkFirst: Bool) for lines paint.tools, paint.layout {
+    let order = if inkFirst {
+        ["brush", "airbrush", "erase", "smudge", "clone", "pick", "gradient", "fill", "pixel", "line", "box",
+         "select", "move", "ellipse", "lasso", "wand", "color", "text", "pan"]
+    } else { drawingTools() }
+    BitmapToolbox(id: "toolbox") {
+        for name in order { BitmapTool(name, id: "tool-{name}") }
+    }
+}
+// @end
+
+// @id paint-layers
+view layerOptions(swatches: Bool) for lines paint.canvas, paint.layout {
+    BitmapPanel("layers") {
+        if swatches && window.height >= 500 { BitmapSwatches(rows: 2, id: "layer-colors") }
+        LayerHeading()
+        LayerList(id: "layer-list")
+        if window.height >= 352 { LayerBlend() }
+        if window.height >= 412 {
+            LayerText()
+            Row(wrap: true) {
+                LayerAlpha(id: "lock-alpha")
+                Space()
+                if window.height >= 500 { LayerMask(id: "layer-mask") }
+            }
+        }
+        if window.height >= 300 {
+            Row(wrap: true) {
+                LayerVisibility()
+                Space()
+                LayerOrder()
+            }
+            LayerOpacity()
+        }
+    }
+}
+// @end
+
+// @id paint-brush
+view brushOptions(selected: Text) for lines paint.tools, paint.width {
+    let stroke = usesWidth(selected)
+    let shape = selected == "line" || selected == "box"
+    let matchColor = selected == "wand" || selected == "color"
+    if stroke || matchColor || selected == "gradient" {
+        BitmapPanel("brush", id: "tool-options") {
+            if matchColor { ColorTolerance(id: "selection-tolerance") }
+            if stroke && selected != "airbrush" { BrushHardness(id: "hardness") }
+            if stroke { BrushSpacing(id: "spacing") }
+            if stroke || selected == "gradient" { BrushOpacity(id: "brush-opacity") }
+            if stroke && !shape {
+                BrushSmoothing(id: "smoothing")
+                BrushPressure(id: "pressure")
+            }
+            if selected == "clone" { CloneSource(id: "clone-source") }
+        }
+    }
+}
+// @end
+
+// @id paint-inks
+view colorOptions() for lines paint.tools, paint.layout {
+    BitmapPanel("color") {
+        BitmapInks()
+        HueWheel()
+        InkChannel("hue")
+        InkChannel("saturation")
+        InkChannel("value")
+        InkPalette()
+        RecentInks()
+        InkRamps()
+    }
+}
+// @end
+
+// @id paint-effects
+view filterOptions() for line paint.canvas {
+    BitmapPanel("effects") {
+        BitmapFilter()
+        if window.height >= 540 { FilterCurve() }
+        FilterSettings()
+        ApplyFilter()
+    }
+}
+// @end
+
+// @id paint-status
+view paintStatus() for lines paint.canvas, paint.layout {
+    BitmapStatus {
+        BitmapInkMenu()
+        BitmapTitle()
+        if window.width >= 540 { BitmapDimensions() }
+        if window.width >= 740 {
+            BitmapAction("paint-undo")
+            BitmapAction("paint-redo")
+        }
+        BitmapZoom()
+    }
+}
+// @end

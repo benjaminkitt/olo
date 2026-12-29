@@ -29,5 +29,6 @@
   "sync-heading.content": "Sincronizza",
   "review-changes.label": "Rivedi modifiche",
   "compact-review.label": "Revisione compatta",
-  "review-tools.name": "Strumenti di revisione"
+  "review-tools.name": "Strumenti di revisione",
+  "spec.compare.selection": "Quando riapri un confronto, Compare conserva le modifiche e ti avvisa se un file è cambiato. Scegli i file nei pannelli di sistema. OTalk riceve solo il nome della vista. Se la vista salvata non è disponibile, Compare apre “File”."
 }

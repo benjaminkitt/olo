@@ -26,5 +26,6 @@
   "view-mode.name": "Ansicht",
   "view-mode.options.0": "Daten",
   "view-mode.options.1": "Schema",
-  "view-mode.options.2": "Abfrage"
+  "view-mode.options.2": "Abfrage",
+  "spec.databases.review": "Ist der eingefügte Text zu lang, bleiben der Feldwert und der Bearbeitungsverlauf erhalten. Prüfen Sie die Änderungen vor dem Bestätigen. „Widerrufen“ macht einen Vorgang rückgängig. „Zurückrollen…“ verwirft alle ausstehenden Änderungen."
 }

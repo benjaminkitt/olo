@@ -29,5 +29,6 @@
   "sync-heading.content": "Synchroniseren",
   "review-changes.label": "Wijzigingen bekijken",
   "compact-review.label": "Compacte weergave",
-  "review-tools.name": "Controlehulpmiddelen"
+  "review-tools.name": "Controlehulpmiddelen",
+  "spec.compare.selection": "Bij het opnieuw openen bewaart Compare je bewerkingen en waarschuwt je als een bestand is gewijzigd. Kies bestanden in de bestandsvensters van het systeem. OTalk krijgt alleen de naam van de weergave. Is de opgeslagen weergave niet beschikbaar, dan opent Compare ‘Bestanden’."
 }

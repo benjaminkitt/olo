@@ -29,5 +29,6 @@
   "sync-heading.content": "同步",
   "review-changes.label": "檢閱變更",
   "compact-review.label": "精簡檢閱",
-  "review-tools.name": "檢閱工具"
+  "review-tools.name": "檢閱工具",
+  "spec.compare.selection": "重新開啟比較時，Compare 會保留你的編輯，並在檔案有變動時提醒你。請在系統檔案面板中選取檔案。OTalk 只會收到檢視名稱。若儲存的檢視無法使用，Compare 會開啟「檔案」檢視。"
 }

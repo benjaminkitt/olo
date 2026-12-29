@@ -36,5 +36,6 @@
   "tool.options.7": "钢笔",
   "tool.options.8": "节点",
   "tool.options.9": "连接线",
-  "view.label": "视图"
+  "view.label": "视图",
+  "spec.draw.canvas": "导入 SVG 时会保留实心形状和镂空部分。用“文本”工具给形状和连接线添加标签。保存后仍可编辑每一页。可将单页导出为 SVG 或 PNG，或将整份图稿导出为 PDF。"
 }

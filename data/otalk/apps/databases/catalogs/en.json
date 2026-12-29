@@ -26,5 +26,6 @@
   "view-mode.name": "View",
   "view-mode.options.0": "Browse",
   "view-mode.options.1": "Schema",
-  "view-mode.options.2": "Query"
+  "view-mode.options.2": "Query",
+  "spec.databases.review": "If pasted text is too long, the value and edit history stay intact. Review changes before committing. Undo removes one operation. Roll Back discards the batch."
 }

@@ -29,5 +29,6 @@
   "sync-heading.content": "Synchronize",
   "review-changes.label": "Review Changes",
   "compact-review.label": "Compact Review",
-  "review-tools.name": "Review tools"
+  "review-tools.name": "Review tools",
+  "spec.compare.selection": "Compare keeps edits and warns if a file changed. Choose files in native panels. OTalk gets only the view name. Missing views reopen in Files."
 }

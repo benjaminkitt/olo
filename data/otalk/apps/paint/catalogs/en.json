@@ -42,5 +42,6 @@
   "tool.options.9": "Ellipse",
   "wash-menu.label": "Broad wash",
   "wash.label": "Broad wash",
-  "width-label.content": "Width"
+  "width-label.content": "Width",
+  "spec.paint.canvas": "Merge Down stops if the picture would change. Save keeps layers, masks and editable text. Export Image combines visible layers. OTalk gets no pixels or paths."
 }

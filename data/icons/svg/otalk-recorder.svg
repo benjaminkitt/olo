@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<!-- A studio microphone in its blue cradle, with a red record button. -->
+<style>.o{paint-order:stroke;stroke:#1b1b1f;stroke-width:1.2;stroke-linejoin:round}.h{fill:none;stroke:#fff;stroke-linecap:round}</style>
+<defs>
+<radialGradient id="shadow"><stop stop-opacity=".38"/><stop offset=".5" stop-opacity=".2"/><stop offset="1" stop-opacity="0"/></radialGradient>
+<linearGradient id="foot"><stop stop-color="#343a47"/><stop offset=".22" stop-color="#787e8a"/><stop offset=".65" stop-color="#464b59"/><stop offset="1" stop-color="#262b37"/></linearGradient>
+<linearGradient id="metal"><stop stop-color="#737987"/><stop offset=".31" stop-color="#f6f8fd"/><stop offset=".68" stop-color="#bec5d1"/><stop offset="1" stop-color="#737c8a"/></linearGradient>
+<linearGradient id="rim" x2=".55" y2="1"><stop stop-color="#f9fbff"/><stop offset=".54" stop-color="#d1d6df"/><stop offset="1" stop-color="#959cae"/></linearGradient>
+<linearGradient id="blue" x2=".34" y2="1"><stop stop-color="#64bdff"/><stop offset=".47" stop-color="#2a8dfb"/><stop offset="1" stop-color="#0a50bb"/></linearGradient>
+<linearGradient id="side" x1="-10" y1="-20.5" x2="-14" y2="11" gradientUnits="userSpaceOnUse"><stop stop-color="#fbfcff"/><stop offset=".25" stop-color="#aab0bb"/><stop offset=".64" stop-color="#777f91"/><stop offset="1" stop-color="#555d6e"/></linearGradient>
+<linearGradient id="grille" x2=".32" y2="1"><stop stop-color="#e8ecf5"/><stop offset=".29" stop-color="#fff"/><stop offset=".72" stop-color="#c8ceda"/><stop offset="1" stop-color="#949caf"/></linearGradient>
+<linearGradient id="slots" x2=".2" y2="1"><stop stop-color="#151a24"/><stop offset=".4" stop-color="#434b5a"/><stop offset="1" stop-color="#20232d"/></linearGradient>
+<linearGradient id="edge" x2=".2" y2="1"><stop stop-color="#d3d8e4"/><stop offset=".47" stop-color="#6b7181"/><stop offset="1" stop-color="#323742"/></linearGradient>
+<linearGradient id="red" x2=".46" y2="1"><stop stop-color="#ff8264"/><stop offset=".5" stop-color="#ff3927"/><stop offset="1" stop-color="#d51319"/></linearGradient>
+</defs>
+<ellipse class="from48" fill="url(#shadow)" cx="25" cy="58" rx="21" ry="5.4"/>
+<ellipse class="from48" fill="url(#shadow)" cx="46" cy="60" rx="16" ry="3"/>
+<!-- The base, swivel and cradle. -->
+<path class="o" fill="url(#foot)" d="M7 51.5A17 6 0 0 1 41 51.5V54A17 6 0 0 1 7 54Z"/>
+<ellipse cx="24" cy="51.5" rx="17" ry="6" fill="url(#rim)"/>
+<ellipse class="from48" cx="24" cy="51.5" rx="8" ry="2.9" fill="#626878"/>
+<path class="o" d="M20.5 42H27.5V51.5A3.5 1.3 0 0 1 20.5 51.5Z" fill="url(#metal)"/>
+<g transform="matrix(1 -.25 0 1 25 24)">
+<path class="o" fill="#123e8d" d="M-21-1Q-21-3-19-3H-17L-15-1.5V6Q-15 16 0 16Q13 16 13 6V-1Q13-3 15-3H17L19-1.5V7C19 18 13 23 0 23C-13 23-21 17-21 6Z"/>
+<path fill="url(#blue)" d="M-19 .5Q-19-1.5-17-1.5H-15V7.5Q-15 18.5 0 18.5Q15 18.5 15 7.5V.5Q15-1.5 17-1.5H19V7C19 18 13 23 0 23C-12 23-19 18-19 7Z"/>
+<path class="h from48" stroke-opacity=".62" stroke-width=".7" d="M-18.1 .7V7Q-18.1 15.5-10.5 19.6M16 0V6"/>
+</g>
+<!-- The microphone's slotted housing and the blue enamel plaque. -->
+<g transform="matrix(1 -.25 0 1 28 24)">
+<path class="o" fill="url(#side)" d="M8.4-14.2A9 9 0 0 1 12-7V7A9 9 0 0 1 3 16H-3A9 9 0 0 1-8.4 14.2L-14.4 9.7A9 9 0 0 1-18 2.5V-11.5A9 9 0 0 1-9-20.5H-3A9 9 0 0 1 2.4-18.7Z"/>
+<g class="upto16">
+<rect x="-13" y="-16" width="25" height="32" rx="9" fill="url(#grille)"/>
+<path fill="none" stroke="#1a202d" stroke-linecap="round" stroke-width="4.3" d="M-7-10H6M-8.7-2H7.7M-8.5 6H7.5"/>
+</g>
+<g class="from24 upto32">
+<rect x="-12" y="-16" width="24" height="32" rx="9" fill="url(#grille)"/>
+<path fill="none" stroke="#212736" stroke-linecap="round" stroke-width="3.8" d="M-6.5-10H6.5M-8.1-3H8.1M-8 4H8"/>
+<rect x="-7" y="8" width="14" height="5" rx="2.5" fill="url(#blue)"/>
+</g>
+<g class="from48">
+<rect x="-12" y="-16" width="24" height="32" rx="9" fill="url(#grille)"/>
+<path d="M-16.4-11.3L-13.4-9.05M-16.4-7.3L-13.4-5.05M-16.4-3.3L-13.4-1.05M-16.4 .7L-13.4 2.95" stroke="#3d4351" stroke-linecap="round" stroke-width="1.6"/>
+<path class="h" stroke-opacity=".82" stroke-width=".76" d="M-11.6-2V-6.8A8.7 8.7 0 0 1-3-15.5H2.7M-16-15.4Q-13.5-19.8-8-19.8"/>
+<path fill="none" stroke="url(#slots)" stroke-linecap="round" stroke-width="2.35" d="M-6-12H-2.4M2.4-12H6M-8.6-8H-2.4M2.4-8H8.6M-9-4H-2.4M2.4-4H9M-9 0H-2.4M2.4 0H9M-8.8 4H-2.4M2.4 4H8.8"/>
+<rect x="-7.8" y="6.5" width="14.8" height="7.4" rx="3.6" fill="#606a7e"/>
+<rect x="-7.3" y="7.1" width="13.8" height="6.4" rx="3.1" fill="url(#blue)"/>
+<path class="h" stroke-width="1.05" d="M-5.5 9.8V10.8M-3.8 9V11.6M-2.1 8.1V12.5M-.4 9.55V11.05M1.3 8.9V11.7M3 8.6V12M4.7 9.8V10.8"/>
+</g>
+</g>
+<g class="from48" transform="matrix(1 .5 0 1 7 30)">
+<ellipse rx="2.55" ry="3" fill="#18375e"/>
+<ellipse rx="1.9" ry="2.3" fill="url(#rim)"/>
+<path class="from96" d="M-.8 1L.8-1" stroke="#555e70" stroke-width=".64"/>
+</g>
+<!-- A thick red button in a silver bezel. -->
+<g transform="matrix(1 -.25 0 1 47 46.5)">
+<path class="o" fill="url(#edge)" d="M8.4-11.2A14 14 0 0 1-8.4 11.2L-12.4 8.2A14 14 0 0 1 4.4-14.2Z"/>
+<circle r="14" fill="url(#rim)"/>
+<circle class="from48" r="11.8" fill="#602125"/>
+<circle r="10.8" fill="url(#red)"/>
+<path class="h from48" stroke-width="1.4" stroke-opacity=".8" d="M-8.1-2.2A8.5 8.5 0 0 1-2.5-8.2"/>
+<path class="h from48" stroke-width=".69" stroke-opacity=".9" d="M-13 3.2A13.4 13.4 0 0 1 5-12.4"/>
+</g>
+</svg>

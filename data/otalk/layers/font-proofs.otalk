@@ -1,4 +1,4 @@
-// @layer {"id":"font-proofs","name":"Type proofs","app":"fontbook","origin":"olo","version":1,"host":[1,1],"base":[2,2]}
+// @layer {"id":"font-proofs","name":"Type proofs","app":"fontbook","origin":"olo","version":2,"host":[1,1],"base":[2,3]}
 // @add proof-panel
 keep showProofs = true "Show the proof samples beside the font preview"
 // @add proof-sample

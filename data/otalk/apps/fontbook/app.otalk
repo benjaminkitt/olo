@@ -1,6 +1,6 @@
 app FontBook {
     title "Font Book (otalk)"
-    icon "font"
+    icon "otalk-fontbook"
     width 900
     height 620
 

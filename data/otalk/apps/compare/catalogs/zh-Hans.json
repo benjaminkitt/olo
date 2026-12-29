@@ -29,5 +29,6 @@
   "sync-heading.content": "同步",
   "review-changes.label": "审阅更改",
   "compact-review.label": "紧凑审阅",
-  "review-tools.name": "审阅工具"
+  "review-tools.name": "审阅工具",
+  "spec.compare.selection": "重新打开比较时，Compare 会保留你的编辑，并在文件有变化时提醒你。请在系统文件面板中选择文件。OTalk 只会收到视图名称。如果保存的视图不可用，Compare 会打开“文件”视图。"
 }

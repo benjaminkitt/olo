@@ -31,5 +31,6 @@
   "use-min.label": "Mínimo rápido",
   "use-sum.label": "Suma rápida",
   "usual-order.label": "Orden predeterminado",
-  "worksheet.label": "Hoja de cálculo"
+  "worksheet.label": "Hoja de cálculo",
+  "spec.tables.data": "Al rellenar un rango filtrado, las filas ocultas no cambian. Usa «Datos» para ordenar o filtrar, «Reglas» para validar entradas, «Buscar» para reemplazar texto y «Tabla dinámica» para agrupar registros."
 }

@@ -2,11 +2,11 @@
   "format": 1,
   "id": "recorder",
   "publisher": "olo",
-  "version": 2,
+  "version": 3,
   "host": [1, 1],
   "entry": "app.otalk",
   "name": "Sound Recorder (otalk)",
-  "icon": "microphone",
+  "icon": "otalk-recorder",
   "operations": [],
   "access": []
 }

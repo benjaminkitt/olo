@@ -75,6 +75,7 @@ fn latest(id: &str) -> u32 {
     match id {
         "rex" => 4,
         "calculator" | "activity" | "tracker" | "diskusage" | "screenshot" => 3,
+        "compare" | "databases" | "draw" | "fontbook" | "paint" | "recorder" | "tables" => 3,
         _ => 2,
     }
 }

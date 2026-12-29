@@ -36,5 +36,6 @@
   "tool.options.7": "Plume",
   "tool.options.8": "Nœuds",
   "tool.options.9": "Connecteur",
-  "view.label": "Présentation"
+  "view.label": "Présentation",
+  "spec.draw.canvas": "L’import SVG conserve les formes pleines et les trous. Ajoutez des légendes aux formes et aux connecteurs avec « Texte ». « Enregistrer » garde chaque page modifiable. Exportez une page en SVG ou PNG, ou tout le dessin en PDF."
 }

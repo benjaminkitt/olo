@@ -29,5 +29,6 @@
   "sync-heading.content": "同期",
   "review-changes.label": "変更を確認",
   "compact-review.label": "コンパクト表示",
-  "review-tools.name": "確認ツール"
+  "review-tools.name": "確認ツール",
+  "spec.compare.selection": "比較を開き直すと、Compare は編集内容を保ち、ファイルに変更があれば警告します。ファイルはシステムのファイル選択画面で選びます。OTalk に渡るのは選んだ表示モードの名前だけです。保存した表示が使えない場合、Compare は「ファイル」で開きます。"
 }

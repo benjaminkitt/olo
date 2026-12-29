@@ -42,5 +42,6 @@
   "tool.options.9": "橢圓",
   "wash-menu.label": "寬幅淡彩",
   "wash.label": "寬幅淡彩",
-  "width-label.content": "寬度"
+  "width-label.content": "寬度",
+  "spec.paint.canvas": "如果合併會改變畫面，「向下合併」會保留兩個獨立圖層。儲存時會保留圖層、遮色片和可編輯的文字。「輸出影像」會合併可見圖層。原生畫布不會將像素或檔案路徑傳給 OTalk。"
 }

@@ -1,6 +1,6 @@
 app Draw {
     title "Draw (otalk)"
-    icon "ruler"
+    icon "otalk-draw"
     width 1056
     height 720
 

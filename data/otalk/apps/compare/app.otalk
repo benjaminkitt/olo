@@ -1,6 +1,6 @@
 app Compare {
     title "Compare (otalk)"
-    icon "query"
+    icon "otalk-compare"
     width 960
     height 616
 

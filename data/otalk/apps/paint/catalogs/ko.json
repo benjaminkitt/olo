@@ -42,5 +42,6 @@
   "tool.options.9": "타원",
   "wash-menu.label": "넓은 수채 붓",
   "wash.label": "넓은 수채 붓",
-  "width-label.content": "너비"
+  "width-label.content": "너비",
+  "spec.paint.canvas": "‘아래 레이어와 병합’을 선택해도 그림이 달라지는 경우에는 두 레이어를 합치지 않습니다. ‘저장’ 후에도 레이어와 마스크가 유지되며 텍스트를 계속 편집할 수 있습니다. ‘이미지 내보내기…’는 보이는 레이어를 합칩니다. 네이티브 캔버스는 픽셀과 경로를 OTalk에 전달하지 않습니다."
 }

@@ -36,5 +36,6 @@
   "tool.options.7": "Stift",
   "tool.options.8": "Knoten",
   "tool.options.9": "Verbinder",
-  "view.label": "Darstellung"
+  "view.label": "Darstellung",
+  "spec.draw.canvas": "Beim SVG-Import bleiben gefüllte Formen und Aussparungen erhalten. Mit „Text“ beschriften Sie Formen und Verbinder. Nach „Sichern“ bleiben alle Seiten bearbeitbar. Exportieren Sie einzelne Seiten als SVG oder PNG und die ganze Zeichnung als PDF."
 }

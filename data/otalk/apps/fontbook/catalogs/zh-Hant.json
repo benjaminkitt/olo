@@ -24,5 +24,6 @@
   "show-proofs.label": "顯示校樣",
   "show-samples.label": "顯示字體範例",
   "show-tools.label": "顯示字體工具",
-  "two-columns.label": "分兩欄比較"
+  "two-columns.label": "分兩欄比較",
+  "spec.fontbook.library": "Font Book 重新掃描後仍會保留你加入喜好項目的字型，並在字型檔案有變動時提醒你。若儲存的檢視無法使用，Font Book 會開啟「字型樣張」。"
 }

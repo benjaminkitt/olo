@@ -42,5 +42,6 @@
   "tool.options.9": "Elipse",
   "wash-menu.label": "Aguada ancha",
   "wash.label": "Aguada ancha",
-  "width-label.content": "Ancho"
+  "width-label.content": "Ancho",
+  "spec.paint.canvas": "«Combinar hacia abajo» deja las capas separadas si al unirlas cambia la imagen. «Guardar» conserva las capas, las máscaras y el texto editable. «Exportar imagen» combina las capas visibles. El lienzo nativo no envía a OTalk los píxeles ni las rutas de los archivos."
 }

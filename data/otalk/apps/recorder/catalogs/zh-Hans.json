@@ -28,5 +28,6 @@
   "scale.options.1": "适应峰值",
   "scale.options.2": "突出弱音",
   "speech.label": "人声",
-  "transport-first.label": "控制条置于音轨上方"
+  "transport-first.label": "控制条置于音轨上方",
+  "spec.recorder.editor": "“合并片段”会保留应用增益后的音量。点击“录制”从光标处开始录音。“暂停”和“继续”之间的声音不会录入。点击“停止”会将本次录音添加为一条音轨。拖动选中要播放的片段。"
 }

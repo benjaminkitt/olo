@@ -36,5 +36,6 @@
   "tool.options.7": "펜",
   "tool.options.8": "노드",
   "tool.options.9": "연결선",
-  "view.label": "보기"
+  "view.label": "보기",
+  "spec.draw.canvas": "SVG를 가져와도 도형의 채워진 부분과 뚫린 부분이 그대로 유지됩니다. ‘텍스트’로 도형과 연결선에 레이블을 붙이세요. ‘저장’ 후에도 모든 페이지를 편집할 수 있습니다. 한 페이지는 SVG나 PNG로, 그림 전체는 PDF로 내보낼 수 있습니다."
 }

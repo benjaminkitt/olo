@@ -31,5 +31,6 @@
   "use-min.label": "Minimo rapido",
   "use-sum.label": "Somma rapida",
   "usual-order.label": "Ordine standard",
-  "worksheet.label": "Foglio di lavoro"
+  "worksheet.label": "Foglio di lavoro",
+  "spec.tables.data": "Quando riempi un intervallo filtrato, le righe nascoste restano invariate. Usa “Dati” per ordinare o filtrare, “Regole” per convalidare i valori, “Trova” per sostituire il testo e “Tabella pivot” per raggruppare i record."
 }

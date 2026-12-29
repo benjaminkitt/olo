@@ -42,5 +42,6 @@
   "tool.options.9": "Elipse",
   "wash-menu.label": "Aguada larga",
   "wash.label": "Aguada larga",
-  "width-label.content": "Largura"
+  "width-label.content": "Largura",
+  "spec.paint.canvas": "“Mesclar com a camada inferior” só une as camadas se a imagem continuar igual. “Salvar” preserva camadas, máscaras e texto editável. “Exportar imagem” combina as camadas visíveis. A tela de pintura nativa não envia pixels nem caminhos de arquivos ao OTalk."
 }

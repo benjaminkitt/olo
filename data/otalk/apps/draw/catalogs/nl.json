@@ -36,5 +36,6 @@
   "tool.options.7": "Pen",
   "tool.options.8": "Knopen",
   "tool.options.9": "Verbindingslijn",
-  "view.label": "Weergave"
+  "view.label": "Weergave",
+  "spec.draw.canvas": "Bij het importeren van SVG blijven gevulde vormen en uitsparingen behouden. Geef vormen en verbindingslijnen een bijschrift met ‘Tekst’. Na ‘Opslaan’ kun je elke pagina blijven bewerken. Exporteer één pagina als SVG of PNG of de hele tekening als PDF."
 }

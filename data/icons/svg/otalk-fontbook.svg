@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<!-- Font Book, a type specimen bound in blue cloth. -->
+<style>.o{paint-order:stroke;stroke:#1b1b1f;stroke-width:1.2;stroke-linejoin:round}.h{fill:none;stroke:#fff;stroke-linecap:round}</style>
+<defs>
+<radialGradient id="shadow"><stop stop-opacity=".4"/><stop offset=".55" stop-opacity=".22"/><stop offset="1" stop-opacity="0"/></radialGradient>
+<linearGradient id="cloth" x2=".62" y2="1"><stop stop-color="#418cf4"/><stop offset=".48" stop-color="#185cce"/><stop offset="1" stop-color="#14378b"/></linearGradient>
+<linearGradient id="spine" gradientUnits="userSpaceOnUse" x1="6" x2="22"><stop stop-color="#194fa7"/><stop offset=".28" stop-color="#133b88"/><stop offset=".67" stop-color="#0b285f"/><stop offset="1" stop-color="#3071d8"/></linearGradient>
+<linearGradient id="edge" x2=".8" y2=".7"><stop stop-color="#acd5ff"/><stop offset="1" stop-color="#65a6fc"/></linearGradient>
+<linearGradient id="paper" x2=".88" y2=".22"><stop stop-color="#d1bea0"/><stop offset=".44" stop-color="#fff6d8"/><stop offset="1" stop-color="#fffefa"/></linearGradient>
+<linearGradient id="gilt"><stop stop-color="#ffbd30"/><stop offset=".29" stop-color="#ffe682"/><stop offset=".6" stop-color="#ea8f0c"/><stop offset="1" stop-color="#ffca2b"/></linearGradient>
+<clipPath id="book"><path d="M6 16Q6 13.5 8 13L43 4.25Q44 4 45 4.5L46 5V6L53 9.5L55 9Q56 8.75 57 9.25Q58 9.75 58 11V50Q58 51.5 56.5 51.875L23 60.25Q19 61.25 16.5 60L8.5 56Q6 54.75 6 52Z"/></clipPath>
+</defs>
+<ellipse class="from48" cx="31" cy="56" rx="30" ry="7" fill="url(#shadow)"/>
+<path class="o" fill="#10295d" d="M6 16Q6 13.5 8 13L43 4.25Q44 4 45 4.5L46 5V6L53 9.5L55 9Q56 8.75 57 9.25Q58 9.75 58 11V50Q58 51.5 56.5 51.875L23 60.25Q19 61.25 16.5 60L8.5 56Q6 54.75 6 52Z"/>
+<g clip-path="url(#book)">
+<path fill="url(#spine)" d="M5 10H24V61H5Z"/>
+<path fill="url(#edge)" d="M6 14L15 18.5Q17.5 19.875 20 19.25L58 9.75V3H6Z"/>
+<path fill="url(#paper)" d="M10 14L46 5L54 9L19 17.75Q16 18.5 10 14Z"/>
+<path class="from48" d="M14 15.25L47 7M16.5 16.5L49.5 8.25" fill="none" stroke="#a8986b" stroke-width=".45" stroke-opacity=".65"/>
+<path fill="url(#gilt)" d="M6 20L16.5 25.25Q18 26 20 26V29.5Q18 29.5 16.5 28.75L6 23.5ZM6 44L16.5 49.25Q18 50 20 50V53.5Q18 53.5 16.5 52.75L6 47.5Z"/>
+<g transform="matrix(1 -.25 0 1 20 19.25)">
+<path fill="url(#cloth)" d="M0 0H39V43H0Z"/>
+<path class="from48" fill="#0f398c" d="M2 0H3.5V43H2Z"/>
+<path class="h from48" stroke-opacity=".67" stroke-width=".7" d="M4 41V.4H37M.25 .7V41"/>
+<path fill="#fff9df" fill-rule="evenodd" d="M8 12.5C8 8 13.5 5.5 20.5 5.5C28 5.5 31.25 9 31.25 15.25V29C31.25 32 32.75 32.25 35 30.25L36.25 32C32.5 37 26 36.75 23.75 32.5C16 39 6 36 6 28.5C6 22 12.5 19.5 23.5 17.25V13.25C23.5 7.5 17.5 7.5 14 9.25C17.5 11.5 16.25 16 12 16C9.5 16 8 14.75 8 12.5ZM23.5 20.75C17.25 22.25 14 24.25 14 28C14 32.75 19 33.5 23.5 29Z"/>
+</g>
+</g>
+</svg>

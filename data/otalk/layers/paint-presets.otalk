@@ -1,4 +1,4 @@
-// @layer {"id":"paint-presets","name":"Ink and wash","app":"paint","origin":"olo","version":1,"host":[1,1],"base":[2,2]}
+// @layer {"id":"paint-presets","name":"Ink and wash","app":"paint","origin":"olo","version":2,"host":[1,1],"base":[2,3]}
 // @add show-presets
 keep showPresets = true "Show the brush presets beside the canvas"
 // @add preset-tool

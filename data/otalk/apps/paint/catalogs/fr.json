@@ -42,5 +42,6 @@
   "tool.options.9": "Ellipse",
   "wash-menu.label": "Lavis large",
   "wash.label": "Lavis large",
-  "width-label.content": "Largeur"
+  "width-label.content": "Largeur",
+  "spec.paint.canvas": "« Fusionner avec le calque inférieur » garde les calques séparés si la fusion modifie l’image. « Enregistrer » conserve les calques, masques et textes modifiables. « Exporter l’image » réunit les calques visibles. La zone de dessin native ne transmet ni pixels ni chemins de fichiers à OTalk."
 }

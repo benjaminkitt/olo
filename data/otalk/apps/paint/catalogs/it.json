@@ -42,5 +42,6 @@
   "tool.options.9": "Ellisse",
   "wash-menu.label": "Acquerello largo",
   "wash.label": "Acquerello largo",
-  "width-label.content": "Larghezza"
+  "width-label.content": "Larghezza",
+  "spec.paint.canvas": "“Unisci al livello inferiore” lascia separati i livelli se l’unione altererebbe l’immagine. “Salva” conserva livelli, maschere e testo modificabile. “Esporta immagine” unisce i livelli visibili. L’area di disegno nativa non invia a OTalk i pixel né i percorsi dei file."
 }

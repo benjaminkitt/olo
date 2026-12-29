@@ -36,5 +36,6 @@
   "tool.options.7": "ペン",
   "tool.options.8": "ノード",
   "tool.options.9": "コネクタ",
-  "view.label": "表示"
+  "view.label": "表示",
+  "spec.draw.canvas": "SVG を読み込んでも、図形の塗りつぶしと穴が保たれます。「テキスト」で図形やコネクタにラベルを付けられます。「保存」後もすべてのページを編集できます。1 ページだけなら SVG または PNG、図面全体なら PDF で書き出せます。"
 }

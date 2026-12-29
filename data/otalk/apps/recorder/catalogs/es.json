@@ -28,5 +28,6 @@
   "scale.options.1": "Ajustar a picos",
   "scale.options.2": "Sonidos suaves",
   "speech.label": "Voz",
-  "transport-first.label": "Controles encima de las pistas"
+  "transport-first.label": "Controles encima de las pistas",
+  "spec.recorder.editor": "«Unir clips» conserva el volumen de los clips con ganancia adicional. «Grabar» empieza en el cursor. Usa «Pausa» y «Reanudar» para omitir un intervalo. «Detener» añade la toma como pista. Arrastra para seleccionar el fragmento que quieres escuchar."
 }

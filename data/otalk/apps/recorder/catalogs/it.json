@@ -28,5 +28,6 @@
   "scale.options.1": "Adatta ai picchi",
   "scale.options.2": "Suoni deboli",
   "speech.label": "Voce",
-  "transport-first.label": "Controlli sopra le tracce"
+  "transport-first.label": "Controlli sopra le tracce",
+  "spec.recorder.editor": "“Unisci clip” conserva il volume delle clip di cui hai aumentato il guadagno. “Registra” parte dal cursore. Usa “Pausa” e “Riprendi” per saltare un intervallo. “Interrompi” aggiunge la registrazione come traccia. Trascina per selezionare la parte da ascoltare."
 }

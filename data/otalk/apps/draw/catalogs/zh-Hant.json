@@ -36,5 +36,6 @@
   "tool.options.7": "鋼筆",
   "tool.options.8": "節點",
   "tool.options.9": "連接線",
-  "view.label": "檢視"
+  "view.label": "檢視",
+  "spec.draw.canvas": "匯入 SVG 時會保留實心形狀和鏤空部分。用「文字」工具為形狀和連接線加上標籤。儲存後仍可編輯每一頁。可將單頁匯出為 SVG 或 PNG，或將整份圖稿匯出為 PDF。"
 }

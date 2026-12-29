@@ -28,5 +28,6 @@
   "scale.options.1": "Ajuster aux crêtes",
   "scale.options.2": "Sons faibles",
   "speech.label": "Voix",
-  "transport-first.label": "Commandes au-dessus des pistes"
+  "transport-first.label": "Commandes au-dessus des pistes",
+  "spec.recorder.editor": "« Joindre les clips » préserve le volume des clips dont vous avez augmenté le gain. « Enregistrer » démarre au curseur. « Pause » puis « Reprendre » permettent de sauter un passage. « Arrêter » ajoute la prise comme piste. Faites glisser pour choisir l’extrait à écouter."
 }

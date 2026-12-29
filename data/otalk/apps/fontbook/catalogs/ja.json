@@ -24,5 +24,6 @@
   "show-proofs.label": "組見本を表示",
   "show-samples.label": "書体見本を表示",
   "show-tools.label": "フォントツールを表示",
-  "two-columns.label": "2 列で比較"
+  "two-columns.label": "2 列で比較",
+  "spec.fontbook.library": "Font Book は再スキャンしてもお気に入りを保持し、フォントファイルが変わると警告します。保存した表示が使えない場合は「書体見本」で開きます。"
 }

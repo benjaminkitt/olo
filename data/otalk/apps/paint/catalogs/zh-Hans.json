@@ -42,5 +42,6 @@
   "tool.options.9": "椭圆",
   "wash-menu.label": "宽幅淡彩",
   "wash.label": "宽幅淡彩",
-  "width-label.content": "宽度"
+  "width-label.content": "宽度",
+  "spec.paint.canvas": "如果合并会改变画面，“向下合并”会保留两个独立图层。保存时会保留图层、蒙版和可编辑的文本。“导出图像”会合并可见图层。原生画布不会把像素或文件路径传给 OTalk。"
 }

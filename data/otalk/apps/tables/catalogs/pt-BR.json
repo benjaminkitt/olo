@@ -31,5 +31,6 @@
   "use-min.label": "Mínimo rápido",
   "use-sum.label": "Soma rápida",
   "usual-order.label": "Ordem padrão",
-  "worksheet.label": "Planilha"
+  "worksheet.label": "Planilha",
+  "spec.tables.data": "Ao preencher um intervalo filtrado, as linhas ocultas ficam intactas. Use “Dados” para ordenar ou filtrar, “Regras” para validar entradas, “Buscar” para substituir texto e “Tabela dinâmica” para agrupar registros."
 }

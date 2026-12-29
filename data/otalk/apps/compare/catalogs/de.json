@@ -29,5 +29,6 @@
   "sync-heading.content": "Synchronisieren",
   "review-changes.label": "Änderungen prüfen",
   "compact-review.label": "Kompakte Ansicht",
-  "review-tools.name": "Prüfwerkzeuge"
+  "review-tools.name": "Prüfwerkzeuge",
+  "spec.compare.selection": "Beim erneuten Öffnen behält Compare Ihre Änderungen und warnt Sie, wenn sich eine Datei geändert hat. Wählen Sie die Dateien im Systemdialog. OTalk erhält nur den Namen der Ansicht. Fehlt die gespeicherte Ansicht, öffnet Compare „Dateien“."
 }

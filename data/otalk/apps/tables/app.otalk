@@ -1,6 +1,6 @@
 app Tables {
     title "Tables (otalk)"
-    icon "spreadsheet"
+    icon "otalk-tables"
     width 904
     height 596
 

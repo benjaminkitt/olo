@@ -28,5 +28,6 @@
   "scale.options.1": "Aan pieken aanpassen",
   "scale.options.2": "Zachte geluiden",
   "speech.label": "Spraak",
-  "transport-first.label": "Bediening boven sporen"
+  "transport-first.label": "Bediening boven sporen",
+  "spec.recorder.editor": "‘Clips samenvoegen’ behoudt het volume ook als je clips hebt versterkt. ‘Opnemen’ begint bij de cursor. Met ‘Pauzeren’ en ‘Hervatten’ sla je een stukje over. ‘Stoppen’ voegt de opname als spoor toe. Sleep over de golfvorm om te kiezen welk deel je wilt afspelen."
 }

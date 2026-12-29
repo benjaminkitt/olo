@@ -28,5 +28,6 @@
   "scale.options.1": "Fit peaks",
   "scale.options.2": "Quiet detail",
   "speech.label": "Speech",
-  "transport-first.label": "Transport Above Tracks"
+  "transport-first.label": "Transport Above Tracks",
+  "spec.recorder.editor": "Join Clips keeps adjusted levels. Record starts at the cursor. Pause and Resume skip an interval. Stop adds a track. Drag to select audio for playback."
 }

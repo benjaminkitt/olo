@@ -2,11 +2,11 @@
   "format": 1,
   "id": "draw",
   "publisher": "olo",
-  "version": 2,
+  "version": 3,
   "host": [1, 1],
   "entry": "app.otalk",
   "name": "Draw (otalk)",
-  "icon": "ruler",
+  "icon": "otalk-draw",
   "operations": [],
   "access": []
 }

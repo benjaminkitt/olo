@@ -31,5 +31,6 @@
   "use-min.label": "Minimum rapide",
   "use-sum.label": "Somme rapide",
   "usual-order.label": "Ordre par défaut",
-  "worksheet.label": "Feuille de calcul"
+  "worksheet.label": "Feuille de calcul",
+  "spec.tables.data": "Le remplissage d’une plage filtrée ne modifie pas les lignes masquées. Triez ou filtrez avec « Données », validez les saisies avec « Règles », remplacez du texte avec « Rechercher » et regroupez les enregistrements avec « Tableau croisé »."
 }

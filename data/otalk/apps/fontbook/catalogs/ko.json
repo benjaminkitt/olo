@@ -24,5 +24,6 @@
   "show-proofs.label": "교정쇄 표시",
   "show-samples.label": "글꼴 샘플 표시",
   "show-tools.label": "글꼴 도구 표시",
-  "two-columns.label": "두 열로 비교"
+  "two-columns.label": "두 열로 비교",
+  "spec.fontbook.library": "Font Book은 글꼴을 다시 검색해도 즐겨찾기를 유지하고 글꼴 파일이 바뀌면 경고합니다. 저장한 보기를 사용할 수 없으면 ‘글꼴 견본’으로 열립니다."
 }

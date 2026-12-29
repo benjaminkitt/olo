@@ -26,5 +26,6 @@
   "view-mode.name": "Vista",
   "view-mode.options.0": "Datos",
   "view-mode.options.1": "Esquema",
-  "view-mode.options.2": "Consulta"
+  "view-mode.options.2": "Consulta",
+  "spec.databases.review": "Si el texto pegado es demasiado largo, el campo conserva su valor y su historial de edición. Revisa los cambios antes de confirmarlos. «Deshacer» elimina la última operación. «Revertir» descarta todo el lote."
 }

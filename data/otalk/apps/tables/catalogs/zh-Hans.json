@@ -31,5 +31,6 @@
   "use-min.label": "快速求最小值",
   "use-sum.label": "快速求和",
   "usual-order.label": "默认顺序",
-  "worksheet.label": "工作表"
+  "worksheet.label": "工作表",
+  "spec.tables.data": "填充筛选后的区域时，隐藏行保持不变。用“数据”排序或筛选，用“规则”验证输入，用“查找”替换文本，用“数据透视表”将记录分组。"
 }

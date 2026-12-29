@@ -29,5 +29,6 @@
   "sync-heading.content": "Sincronizar",
   "review-changes.label": "Revisar alterações",
   "compact-review.label": "Revisão compacta",
-  "review-tools.name": "Ferramentas de revisão"
+  "review-tools.name": "Ferramentas de revisão",
+  "spec.compare.selection": "Ao reabrir uma comparação, o Compare mantém suas edições e avisa se algum arquivo mudou. Escolha os arquivos nos painéis nativos. O OTalk recebe apenas o nome da exibição. Se a exibição salva estiver indisponível, o Compare abre em “Arquivos”."
 }

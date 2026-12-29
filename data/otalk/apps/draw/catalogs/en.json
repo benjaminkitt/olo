@@ -36,5 +36,6 @@
   "tool.options.7": "Pen",
   "tool.options.8": "Nodes",
   "tool.options.9": "Connector",
-  "view.label": "View"
+  "view.label": "View",
+  "spec.draw.canvas": "SVG import keeps fills and holes. Label shapes and connectors with Text. Save keeps all pages editable. Export a page as SVG or PNG, or all pages as PDF."
 }

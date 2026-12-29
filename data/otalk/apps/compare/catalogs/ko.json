@@ -29,5 +29,6 @@
   "sync-heading.content": "동기화",
   "review-changes.label": "변경 사항 검토",
   "compact-review.label": "간략히 검토",
-  "review-tools.name": "검토 도구"
+  "review-tools.name": "검토 도구",
+  "spec.compare.selection": "비교를 다시 열면 Compare는 편집 내용을 유지하고 파일이 바뀐 경우 경고합니다. 시스템의 파일 선택 창에서 파일을 선택하세요. OTalk에는 보기 이름만 전달됩니다. 저장한 보기를 사용할 수 없으면 Compare가 ‘파일’ 보기로 열립니다."
 }

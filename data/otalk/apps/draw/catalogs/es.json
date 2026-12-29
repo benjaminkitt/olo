@@ -36,5 +36,6 @@
   "tool.options.7": "Pluma",
   "tool.options.8": "Nodos",
   "tool.options.9": "Conector",
-  "view.label": "Visualización"
+  "view.label": "Visualización",
+  "spec.draw.canvas": "La importación de SVG conserva las formas rellenas y los huecos. Etiqueta las formas y los conectores con «Texto». «Guardar» mantiene todas las páginas editables. Exporta una página en SVG o PNG, o el dibujo entero en PDF."
 }

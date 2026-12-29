@@ -8,4 +8,4 @@ Open or create SQLite files. Connect to PostgreSQL or MySQL for read-only browsi
 - Find searches the whole table. Click a column to sort. Double-click a cell to edit it. Paste puts rows in a transaction for review. {databases.records}
 - Inspect SQL definitions beside the column list. Relationships links tables by key. Follow Key opens related records. {databases.schema}
 - Run a selection or one SQL statement. Each result keeps its query for paging. Use Plan to inspect SQLite scans and index lookups. {databases.sql}
-- Review the pending operations before committing. Undo removes one operation. Roll Back discards the batch. {databases.review}
+- If pasted text is too long, the value and edit history stay intact. Review changes before committing. Undo removes one operation. Roll Back discards the batch. {databases.review}

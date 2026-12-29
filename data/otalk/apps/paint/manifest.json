@@ -2,11 +2,11 @@
   "format": 1,
   "id": "paint",
   "publisher": "olo",
-  "version": 2,
+  "version": 3,
   "host": [1, 1],
   "entry": "app.otalk",
   "name": "Paint (otalk)",
-  "icon": "image",
+  "icon": "otalk-paint",
   "operations": [],
   "access": []
 }

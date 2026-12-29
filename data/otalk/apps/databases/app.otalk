@@ -1,6 +1,6 @@
 app Databases {
     title "Databases (otalk)"
-    icon "database"
+    icon "otalk-databases"
     width 960
     height 640
 

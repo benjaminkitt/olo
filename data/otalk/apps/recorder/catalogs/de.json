@@ -28,5 +28,6 @@
   "scale.options.1": "An Spitzen anpassen",
   "scale.options.2": "Leise Stellen betonen",
   "speech.label": "Sprache",
-  "transport-first.label": "Wiedergabesteuerung über den Spuren"
+  "transport-first.label": "Wiedergabesteuerung über den Spuren",
+  "spec.recorder.editor": "„Clips verbinden“ erhält die Lautstärke verstärkter Clips. „Aufnehmen“ startet am Cursor. Mit „Pausieren“ und „Fortsetzen“ lassen Sie eine Passage aus. „Stoppen“ fügt die Aufnahme als Spur hinzu. Ziehen Sie über die Wellenform, um den Wiedergabebereich zu wählen."
 }

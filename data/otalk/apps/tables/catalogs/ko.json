@@ -31,5 +31,6 @@
   "use-min.label": "빠른 최솟값",
   "use-sum.label": "빠른 합계",
   "usual-order.label": "기본 순서",
-  "worksheet.label": "워크시트"
+  "worksheet.label": "워크시트",
+  "spec.tables.data": "필터를 적용한 범위를 채워도 숨겨진 행은 바뀌지 않습니다. ‘데이터’에서 정렬하거나 필터를 적용하고, ‘규칙’에서 입력값을 검증하세요. ‘찾기’에서 텍스트를 바꾸고 ‘피벗’에서 레코드를 그룹으로 묶을 수 있습니다."
 }

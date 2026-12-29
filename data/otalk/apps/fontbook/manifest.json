@@ -2,11 +2,11 @@
   "format": 1,
   "id": "fontbook",
   "publisher": "olo",
-  "version": 2,
+  "version": 3,
   "host": [1, 1],
   "entry": "app.otalk",
   "name": "Font Book (otalk)",
-  "icon": "font",
+  "icon": "otalk-fontbook",
   "operations": [],
   "access": []
 }

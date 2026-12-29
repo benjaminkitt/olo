@@ -31,5 +31,6 @@
   "use-min.label": "快速求最小值",
   "use-sum.label": "快速加總",
   "usual-order.label": "預設順序",
-  "worksheet.label": "工作表"
+  "worksheet.label": "工作表",
+  "spec.tables.data": "填滿篩選過的範圍時，隱藏的資料列會維持原樣。用「資料」排序或篩選，用「規則」驗證輸入，用「尋找」取代文字，用「樞紐分析表」將記錄分組。"
 }

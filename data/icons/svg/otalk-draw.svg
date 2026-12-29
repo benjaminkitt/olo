@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<!-- Draw. A blue curve joins two nodes on a drafting square. -->
+<style>.o{paint-order:stroke;stroke:#1b1b1f;stroke-width:1.2;stroke-linejoin:round}.h{fill:none;stroke:#fff;stroke-linejoin:round;stroke-linecap:round}</style>
+<defs>
+<linearGradient id="shadow" x1="30" y1="54" x2="31.3" y2="59.2" gradientUnits="userSpaceOnUse"><stop stop-opacity=".38"/><stop offset="1" stop-opacity="0"/></linearGradient>
+<linearGradient id="side" x2=".16" y2="1"><stop stop-color="#ef9c08"/><stop offset=".5" stop-color="#cf6900"/><stop offset="1" stop-color="#a24a00"/></linearGradient>
+<linearGradient id="gold" x2=".6" y2="1"><stop stop-color="#fff27c"/><stop offset=".48" stop-color="#ffcf29"/><stop offset="1" stop-color="#f8a307"/></linearGradient>
+<linearGradient id="lip" x2=".72" y2="1"><stop stop-color="#fff8b0"/><stop offset="1" stop-color="#ffe566"/></linearGradient>
+<linearGradient id="curve" x2=".8" y2="1"><stop stop-color="#6abbff"/><stop offset=".48" stop-color="#2781fa"/><stop offset="1" stop-color="#0a55cc"/></linearGradient>
+<linearGradient id="node" x2=".54" y2="1"><stop stop-color="#fff"/><stop offset=".53" stop-color="#f1f6ff"/><stop offset="1" stop-color="#b4caeb"/></linearGradient>
+</defs>
+<path class="from48" d="M5 58L57 45L63 51L12 63Z" fill="url(#shadow)"/>
+<g transform="matrix(1 -.25 0 1 8 8)">
+<!-- Widen the cutout below 24 pixels to leave the center open. -->
+<path class="o upto16" fill="url(#side)" fill-rule="evenodd" d="M-4 0Q-4 -3 -1.6 -1.2L2.4 1.8L50 50Q52 52 49 52H2Q.5 52 -.5 51.25L-3 49.375Q-4 48.625 -4 47ZM7 17V45H35Z"/>
+<path class="o from24" fill="url(#side)" fill-rule="evenodd" d="M-4 0Q-4 -3 -1.6 -1.2L2.4 1.8L50 50Q52 52 49 52H2Q.5 52 -.5 51.25L-3 49.375Q-4 48.625 -4 47ZM8 21.4V40Q8 41 9 41H27.6Q29 41 28 40L9 21Q8 20 8 21.4Z"/>
+<path fill="url(#gold)" fill-rule="evenodd" d="M0 3Q0 0 2.4 1.8L50 50Q52 52 49 52H2Q0 52 0 50ZM8 20.4V43Q8 44 9 44H31.6Q33 44 32 43L9 20Q8 19 8 20.4Z"/>
+<path class="from24" fill="url(#lip)" d="M8 40Q8 41 9 41H27.6Q29 41 28 40L32 43Q33 44 31.6 44H9Q8 44 8 43Z"/>
+<g class="from48">
+<path fill="none" stroke="#743a06" stroke-width=".8" d="M4 52V47M6.5 52V49M9 52V49M11.5 52V49M14 52V47M16.5 52V49M19 52V49M21.5 52V49M24 52V47M26.5 52V49M29 52V49M31.5 52V49M34 52V47M36.5 52V49M39 52V49"/>
+<path class="h" stroke-opacity=".78" stroke-width=".9" d="M.85 49V4M7.2 20V43Q7.2 44.8 9 44.8H31.6"/>
+</g>
+<path class="o" fill="#0e438e" d="M6 3C36 3 49 7 49 43H42C42 16 33 11 6 11Z"/>
+<path fill="#82c9ff" d="M6 3C36 3 49 7 49 43H47C47 10 35 5 8 5Z"/>
+<path fill="url(#curve)" d="M8 5C36 5 49 9 49 43H44C44 14 34 10 8 10Z"/>
+<path class="h from48" stroke-opacity=".72" stroke-width=".8" d="M12 5.8C37 6 47.2 11 48 36"/>
+<!-- The white start node and the selected end node. -->
+<g transform="translate(2 4)">
+<path class="o" d="M-2 8.5V-1.5H8L10 0V10H0Z" fill="#547ab0"/>
+<path d="M-2 -1.5H8L10 0H0Z" fill="#bed8ff"/>
+<path d="M0 0H10V10H0Z" fill="url(#node)"/>
+<path class="h from48" stroke-width=".75" d="M.8 9V.8H9"/>
+</g>
+<g transform="translate(41 38)">
+<path class="o" d="M-2 8.5V-1.5H8L10 0V10H0Z" fill="#164c9e"/>
+<path d="M-2 -1.5H8L10 0H0Z" fill="#76baff"/>
+<path d="M0 0H10V10H0Z" fill="url(#curve)"/>
+<path class="h from48" stroke-width=".75" stroke-opacity=".8" d="M.8 9V.8H9"/>
+</g>
+</g>
+</svg>

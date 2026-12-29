@@ -42,5 +42,6 @@
   "tool.options.9": "Ellips",
   "wash-menu.label": "Brede wassing",
   "wash.label": "Brede wassing",
-  "width-label.content": "Breedte"
+  "width-label.content": "Breedte",
+  "spec.paint.canvas": "‘Omlaag samenvoegen’ houdt de lagen apart als het samenvoegen de afbeelding zou veranderen. ‘Opslaan’ bewaart de lagen, maskers en bewerkbare tekst. ‘Afbeelding exporteren…’ voegt de zichtbare lagen samen. Het systeemeigen canvas geeft geen pixels of bestandspaden door aan OTalk."
 }

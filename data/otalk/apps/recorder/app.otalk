@@ -1,6 +1,6 @@
 app SoundRecorder {
     title "Sound Recorder (otalk)"
-    icon "microphone"
+    icon "otalk-recorder"
     width 960
     height 600
 

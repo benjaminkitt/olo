@@ -24,5 +24,6 @@
   "show-proofs.label": "Afficher les épreuves",
   "show-samples.label": "Afficher les exemples de polices",
   "show-tools.label": "Afficher les outils de polices",
-  "two-columns.label": "Comparer sur deux colonnes"
+  "two-columns.label": "Comparer sur deux colonnes",
+  "spec.fontbook.library": "Font Book conserve vos favoris à chaque nouvelle analyse et vous avertit si un fichier de police change. Si la vue mémorisée est indisponible, Font Book ouvre « Spécimen »."
 }

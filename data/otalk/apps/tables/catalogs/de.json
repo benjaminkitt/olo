@@ -31,5 +31,6 @@
   "use-min.label": "Schnelles Minimum",
   "use-sum.label": "Schnellsumme",
   "usual-order.label": "Standardreihenfolge",
-  "worksheet.label": "Arbeitsblatt"
+  "worksheet.label": "Arbeitsblatt",
+  "spec.tables.data": "Beim Ausfüllen eines gefilterten Bereichs bleiben ausgeblendete Zeilen unverändert. Unter „Daten“ sortieren oder filtern Sie. Mit „Regeln“ prüfen Sie Eingaben, mit „Suchen“ ersetzen Sie Text und mit „Pivot“ gruppieren Sie Datensätze."
 }

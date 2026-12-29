@@ -1,4 +1,4 @@
-// @layer {"id":"draw-diagrams","name":"Diagram palette","app":"draw","origin":"olo","version":1,"host":[1,1],"base":[2,2]}
+// @layer {"id":"draw-diagrams","name":"Diagram palette","app":"draw","origin":"olo","version":2,"host":[1,1],"base":[2,3]}
 // @add use-diagrams
 keep diagramPalette = false "Put connectors, labels and diagram shapes first"
 // @after diagram-chosen

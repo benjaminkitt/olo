@@ -28,5 +28,6 @@
   "scale.options.1": "配合峰值",
   "scale.options.2": "突顯微弱聲音",
   "speech.label": "語音",
-  "transport-first.label": "控制列置於音軌上方"
+  "transport-first.label": "控制列置於音軌上方",
+  "spec.recorder.editor": "「合併片段」會保留套用增益後的音量。按一下「錄製」即可從游標處開始錄音。「暫停」和「繼續」之間的聲音不會錄下來。按一下「停止」會將這次錄音新增為一條音軌。拖曳即可選取要播放的片段。"
 }

@@ -26,5 +26,6 @@
   "view-mode.name": "视图",
   "view-mode.options.0": "浏览",
   "view-mode.options.1": "架构",
-  "view-mode.options.2": "查询"
+  "view-mode.options.2": "查询",
+  "spec.databases.review": "粘贴的文本过长时，字段会保留原值和编辑历史。提交前请检查更改。“撤销”只取消上一步操作，“回滚”会放弃整批更改。"
 }

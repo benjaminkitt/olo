@@ -1,4 +1,4 @@
-// @layer {"id":"tables-analysis","name":"Selection analysis","app":"tables","origin":"olo","version":1,"host":[1,1],"base":[2,2]}
+// @layer {"id":"tables-analysis","name":"Selection analysis","app":"tables","origin":"olo","version":2,"host":[1,1],"base":[2,3]}
 // @add results-layout
 keep resultsFirst = false "Put the selection result before the sheet picker"
 // @add analysis-preset

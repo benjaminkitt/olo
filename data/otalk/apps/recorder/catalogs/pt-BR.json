@@ -28,5 +28,6 @@
   "scale.options.1": "Ajustar aos picos",
   "scale.options.2": "Sons baixos",
   "speech.label": "Fala",
-  "transport-first.label": "Controles acima das faixas"
+  "transport-first.label": "Controles acima das faixas",
+  "spec.recorder.editor": "“Unir clipes” preserva o volume dos clipes com ganho aplicado. “Gravar” inicia a gravação na posição do cursor. Use “Pausar” e “Retomar” para pular um trecho. “Parar” adiciona a gravação como faixa. Arraste para selecionar o trecho que quer ouvir."
 }

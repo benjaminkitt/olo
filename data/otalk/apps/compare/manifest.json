@@ -2,11 +2,11 @@
   "format": 1,
   "id": "compare",
   "publisher": "olo",
-  "version": 2,
+  "version": 3,
   "host": [1, 1],
   "entry": "app.otalk",
   "name": "Compare (otalk)",
-  "icon": "query",
+  "icon": "otalk-compare",
   "operations": [],
   "access": []
 }

@@ -31,5 +31,6 @@
   "use-min.label": "Snel minimum",
   "use-sum.label": "Snelle som",
   "usual-order.label": "Standaardvolgorde",
-  "worksheet.label": "Werkblad"
+  "worksheet.label": "Werkblad",
+  "spec.tables.data": "Als je een gefilterd bereik vult, blijven verborgen rijen ongewijzigd. Gebruik ‘Gegevens’ om te sorteren of te filteren, ‘Regels’ om invoer te controleren, ‘Zoeken’ om tekst te vervangen en ‘Draaitabel’ om records te groeperen."
 }

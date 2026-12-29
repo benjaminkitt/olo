@@ -31,5 +31,6 @@
   "use-min.label": "Quick Minimum",
   "use-sum.label": "Quick Sum",
   "usual-order.label": "Standard Order",
-  "worksheet.label": "Worksheet"
+  "worksheet.label": "Worksheet",
+  "spec.tables.data": "Filling a filtered range leaves hidden rows unchanged. Use Data to sort or filter, Rules to validate entries, Find to replace text and Pivot to group records."
 }

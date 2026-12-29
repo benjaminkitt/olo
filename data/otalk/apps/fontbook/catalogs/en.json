@@ -24,5 +24,6 @@
   "show-proofs.label": "Show Proofs",
   "show-samples.label": "Show Font Samples",
   "show-tools.label": "Show Font Tools",
-  "two-columns.label": "Compare in Two Columns"
+  "two-columns.label": "Compare in Two Columns",
+  "spec.fontbook.library": "Font Book keeps your favorites across rescans and warns when a font file changes. If a saved view is unavailable, Font Book opens on Specimen."
 }
