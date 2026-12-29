@@ -38461,6 +38461,9 @@ Token Manager приостановит свои аккаунты при след
 Token Manager will pause its saved Antigravity accounts when it next opens them.
 Token Manager приостановит сохранённые аккаунты Antigravity при следующем открытии.
 
+Olo saved the command shortcuts from the backup’s settings in “commands.json”.
+Olo сохранила сочетания клавиш для команд из настроек резервной копии в файле «commands.json».
+
 1 of the backup’s files was already written here.
 1 файл из резервной копии уже записан здесь.
 

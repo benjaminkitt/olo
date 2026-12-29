@@ -37793,6 +37793,9 @@ Token Manager अगली बार खोलने पर अपने खा�
 Token Manager will pause its saved Antigravity accounts when it next opens them.
 Token Manager अगली बार खोलने पर अपने सहेजे गए Antigravity खाते रोक देगा।
 
+Olo saved the command shortcuts from the backup’s settings in “commands.json”.
+Olo ने बैकअप की सेटिंग से कमांड के शॉर्टकट “commands.json” में सहेजे।
+
 1 of the backup’s files was already written here.
 बैकअप की 1 फ़ाइल यहाँ पहले ही लिखी जा चुकी थी।
 

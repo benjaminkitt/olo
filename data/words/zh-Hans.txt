@@ -37459,6 +37459,9 @@ Token Manager 下次打开账户时会将其暂停。请在 Token Manager 中启
 Token Manager will pause its saved Antigravity accounts when it next opens them.
 Token Manager 下次打开时会暂停保存的 Antigravity 账户。
 
+Olo saved the command shortcuts from the backup’s settings in “commands.json”.
+Olo 已将备份设置中的命令快捷键保存到“commands.json”。
+
 1 of the backup’s files was already written here.
 备份中有 1 个文件已写入此处。
 

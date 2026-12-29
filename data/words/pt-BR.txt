@@ -37797,6 +37797,9 @@ O Token Manager pausará as contas na próxima vez que abri-las. Ative-as no Tok
 Token Manager will pause its saved Antigravity accounts when it next opens them.
 O Token Manager pausará as contas Antigravity salvas na próxima vez que abri-las.
 
+Olo saved the command shortcuts from the backup’s settings in “commands.json”.
+O Olo salvou em “commands.json” os atalhos de comandos das configurações do backup.
+
 1 of the backup’s files was already written here.
 1 arquivo do backup já foi gravado aqui.
 

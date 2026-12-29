@@ -37797,6 +37797,9 @@ Token Manager metterà in pausa i suoi account alla prossima apertura. Attivali 
 Token Manager will pause its saved Antigravity accounts when it next opens them.
 Token Manager metterà in pausa i suoi account Antigravity salvati alla prossima apertura.
 
+Olo saved the command shortcuts from the backup’s settings in “commands.json”.
+Olo ha salvato in “commands.json” le scorciatoie dei comandi presenti nelle impostazioni del backup.
+
 1 of the backup’s files was already written here.
 1 file del backup è già stato scritto qui.
 

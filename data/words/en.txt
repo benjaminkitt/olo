@@ -12484,6 +12484,7 @@ Token Manager can’t open accounts with a key from another set.
 Token Manager’s saved Antigravity accounts came in paused.
 Token Manager will pause its accounts when it next opens them. Turn them on in Token Manager.
 Token Manager will pause its saved Antigravity accounts when it next opens them.
+Olo saved the command shortcuts from the backup’s settings in “commands.json”.
 1 of the backup’s files was already written here.
 {} of the backup’s files were already written here.
 It was new here.

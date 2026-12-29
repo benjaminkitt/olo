@@ -37459,6 +37459,9 @@ Token Manager は次にアカウントを開くときに一時停止します。
 Token Manager will pause its saved Antigravity accounts when it next opens them.
 Token Manager は次に開くときに保存されている Antigravity アカウントを一時停止します。
 
+Olo saved the command shortcuts from the backup’s settings in “commands.json”.
+Olo はバックアップの設定に含まれるコマンドのショートカットを「commands.json」に保存しました。
+
 1 of the backup’s files was already written here.
 バックアップのファイル 1 件がすでにここへ書き込まれました。
 

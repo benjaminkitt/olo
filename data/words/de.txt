@@ -37792,6 +37792,9 @@ Token Manager pausiert seine Konten beim nächsten Öffnen. Schalten Sie sie in 
 Token Manager will pause its saved Antigravity accounts when it next opens them.
 Token Manager pausiert seine gespeicherten Antigravity-Konten beim nächsten Öffnen.
 
+Olo saved the command shortcuts from the backup’s settings in “commands.json”.
+Olo hat die Befehlskürzel aus den gesicherten Einstellungen in „commands.json“ gespeichert.
+
 1 of the backup’s files was already written here.
 1 Datei aus der Sicherung wurde hier bereits geschrieben.
 

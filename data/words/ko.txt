@@ -37459,6 +37459,9 @@ Token Manager는 다음에 계정을 열 때 계정을 일시 정지합니다. T
 Token Manager will pause its saved Antigravity accounts when it next opens them.
 Token Manager는 다음에 열 때 저장된 Antigravity 계정을 일시 정지합니다.
 
+Olo saved the command shortcuts from the backup’s settings in “commands.json”.
+Olo가 백업의 설정에 있던 명령 단축키를 ‘commands.json’에 저장했습니다.
+
 1 of the backup’s files was already written here.
 백업의 파일 1개가 이미 여기에 쓰였습니다.
 

@@ -1445,19 +1445,19 @@ fn write_backup(
     // The command shortcuts belong with the settings beside them. Those may
     // say which layout the commands' keys were recorded on, and an earlier
     // version's commands are in the settings themselves until app_server puts
-    // them in their own file. So the settings are read once and `commands.json`
-    // stays open meanwhile: if it is the same file after that, unchanged, the
-    // two were there together. If not, both are looked for again. (The
-    // settings may be saved again and again meanwhile. The commands seldom are.)
-    // Where there is no such file, none came and went while the settings were
-    // those that are read: they may have none of its commands either.
+    // them in their own file. Hold a copy of `commands.json` open while
+    // reading the settings. An unchanged file at the same path means the two
+    // were there together. If the name changed, read both again. A program
+    // that keeps replacing the list or writing into the open settings can
+    // keep export trying until it stops or the person cancels.
     //
     // A `commands.json` hides commands in the settings from app_server, also
     // one that isn't exported. The settings go without them then: an import
     // would take them for the only ones. So a look at that name counts only
     // while the settings that were opened are the ones there, and once they are
-    // read it must still say the same. Where a look fails nobody knows if they
-    // are hidden, and they may be the only copy. Nothing is exported then.
+    // read it must still say the same. If a lookup fails, only a successful
+    // read of the list lets us leave out the hidden commands. A simultaneous
+    // replacement can then go undetected.
     let look = |name: &str| {
         let Some(path) = target(roots, Path::new(name)) else { return Ok(None) };
         match here.files.look(&path) {
@@ -1492,8 +1492,12 @@ fn write_backup(
         let mut held = None;
         let commands = at(COMMANDS).filter(|_| chosen[1]).map(|path| {
             let file = open(here.files, COMMANDS, path)?;
-            held = Some((version(&file.metadata()?), file.try_clone()?));
-            read_with_mode(here.files, path, file)
+            let opened = (version(&file.metadata()?), file.try_clone()?);
+            let read = read_with_mode(here.files, path, file);
+            if read.is_ok() {
+                held = Some(opened);
+            }
+            read
         });
         // (The settings may not be among the parts chosen.)
         let undated = matches!(include, Include::Parts(_)) && commands.as_ref().is_some_and(|read| read.as_ref().is_ok_and(|(bytes, _)| commands_without_layout(bytes)));
@@ -2134,6 +2138,9 @@ pub struct Left {
     /// how many of those weren't here before.
     pub written: usize,
     pub new_here: usize,
+    /// A separate commands.json made from the settings. Whether the file
+    /// was new here, or None if we didn't write one.
+    commands_created: Option<bool>,
     /// Whether the desktop's settings file (`config/app_server.json`) was
     /// among them: the running desktop keeps its own settings, and may
     /// save them over it.
@@ -2185,6 +2192,12 @@ impl Left {
                 (m, _) => now.push(olo_kit::tr!("{} of them were new here.", m)),
             }
         }
+        if let Some(new) = self.commands_created {
+            now.push(tr("Olo saved the command shortcuts from the backup’s settings in “commands.json”.").into());
+            if new {
+                now.push(tr("It was new here.").into());
+            }
+        }
         if self.settings_written {
             now.push(tr("The backup’s desktop settings are saved on disk, and the running desktop may save its own settings over them.").into());
         }
@@ -2210,7 +2223,7 @@ impl Left {
                 Some(false) => todo.push(tr("Token Manager may still pause its saved Antigravity accounts when it next opens.").into()),
                 None => {}
             }
-            match self.new_here {
+            match self.new_here + usize::from(self.commands_created == Some(true)) {
                 0 => {}
                 1 => todo.push(tr("The file that was new here stays.").into()),
                 _ => todo.push(tr("The files that were new here stay.").into()),
@@ -2417,7 +2430,9 @@ fn pieces_sentence(state: Piece, vault: bool, later: bool, key: bool) -> Option<
 
 /// The backup's files (name, mode, bytes) and secrets, opened: sealed
 /// ones with `passphrase` (or the keyring's key, for those sealed so).
-fn contents(input: &Selected, passphrase: Option<&str>, keyring: &dyn Keyring, mut each: impl FnMut(&Path, u32, Zeroizing<Vec<u8>>) -> Result<(), String>) -> Result<Sealed, String> {
+/// A folder has no body. Its name can still conflict with a file made
+/// from the settings, even if the folder itself is empty.
+fn contents(input: &Selected, passphrase: Option<&str>, keyring: &dyn Keyring, mut each: impl FnMut(&Path, u32, Option<Zeroizing<Vec<u8>>>) -> Result<(), String>) -> Result<Sealed, String> {
     let mut file = &input.file;
     let check = || {
         let meta = input.file.metadata().map_err(|e| unreadable(&input.path, e).to_string())?;
@@ -2434,6 +2449,9 @@ fn contents(input: &Selected, passphrase: Option<&str>, keyring: &dyn Keyring, m
     for entry in archive.entries().map_err(|_| damaged())? {
         let mut entry = entry.map_err(|_| damaged())?;
         let name = entry.path().map_err(|_| damaged())?.into_owned();
+        if manifest.sealed.is_none() && entry.header().entry_type().is_dir() {
+            each(&name, 0, None)?;
+        }
         if name == Path::new(MANIFEST) || entry.header().entry_type() != tar::EntryType::Regular {
             continue;
         }
@@ -2443,7 +2461,7 @@ fn contents(input: &Selected, passphrase: Option<&str>, keyring: &dyn Keyring, m
         match &manifest.sealed {
             Some(_) if name == Path::new(SEALED) => sealed = Some(bytes),
             Some(_) => {}
-            None => each(&name, mode, bytes)?,
+            None => each(&name, mode, Some(bytes))?,
         }
     }
     // tar stops at the first end block. Ask zstd to check the end of
@@ -2478,7 +2496,9 @@ fn contents(input: &Selected, passphrase: Option<&str>, keyring: &dyn Keyring, m
         } else if name == Path::new(WIFI) {
             kept.wifi = Some(serde_json::from_slice(&bytes).map_err(|_| olo_kit::words::tr("The backup is damaged.").to_string())?);
         } else if entry.header().entry_type() == tar::EntryType::Regular {
-            each(&name, mode, bytes)?;
+            each(&name, mode, Some(bytes))?;
+        } else if entry.header().entry_type().is_dir() {
+            each(&name, mode, None)?;
         }
     }
     Ok(kept)
@@ -2556,6 +2576,19 @@ pub fn for_here(settings: &mut olo_protocol::Settings, now: Option<&olo_protocol
         (keyboard.layout, keyboard.variant) = (now.layout.clone(), now.variant.clone());
     }
     settings.security.keys.put_back_touches(now.map(|n| &n.security.keys));
+    lock_delay_for_here(settings, now);
+}
+
+/// Older desktops read whole minutes from the last input. On a backup
+/// without a seconds field, keep the shorter delay here if both times
+/// still agree, as app_server does for settings from an older client.
+fn lock_delay_for_here(settings: &mut olo_protocol::Settings, now: Option<&olo_protocol::Settings>) {
+    let saver = &mut settings.screen_saver;
+    if let Some(now) = now {
+        saver.keep_lock_delay(&now.screen_saver);
+    } else if let Some(seconds) = saver.lock_delay_seconds {
+        saver.set_lock_delay(seconds);
+    }
 }
 
 /// app_server's command shortcuts, and the settings beside them.
@@ -2617,9 +2650,20 @@ fn settings_beside(roots: &[(&'static str, PathBuf)], files: &dyn Files) -> io::
 /// `settings` beside them, whether those are exported and imported too or not.
 /// None: they say none. An error: they are damaged, and may have said it.
 fn layout_said(settings: &[u8]) -> io::Result<Option<(String, String)>> {
-    let mut settings: std::collections::BTreeMap<String, Box<serde_json::value::RawValue>> = serde_json::from_slice(settings)?;
+    let mut settings: Fields = serde_json::from_slice(settings)?;
     let Some(keyboard) = settings.remove("keyboard") else { return Ok(None) };
-    Ok(olo_protocol::shortcuts::commands_on(&serde_json::from_str(keyboard.get())?))
+    if !keyboard.get().starts_with('{') {
+        return Ok(None);
+    }
+    Ok(recorded_layout(&serde_json::from_str(keyboard.get())?))
+}
+
+/// Keep newer fields as raw JSON. Even a valid number in one of them
+/// can be too large for serde_json::Value.
+fn recorded_layout(keyboard: &Fields) -> Option<(String, String)> {
+    use olo_protocol::shortcuts::{COMMANDS_ON, commands_on};
+    let fields = [COMMANDS_ON, "layout", "variant"].into_iter().filter_map(|key| Some((key.to_owned(), serde_json::from_str(keyboard.get(key)?.get()).ok()?)));
+    commands_on(&serde_json::Value::Object(fields.collect()))
 }
 
 /// The `commands` of a backup, from before each said which keyboard layout
@@ -2685,13 +2729,14 @@ fn keep_otalk(files: &dyn Files, dest: &Path, held: &Destination, bytes: &mut Ze
 fn commands_in_settings(settings: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     use serde_json::{from_slice, from_str};
     let keyboard = from_slice::<Fields>(settings).ok()?.remove("keyboard")?;
-    let rows = from_str::<Fields>(keyboard.get()).ok()?.remove("commands")?;
+    let mut fields = from_str::<Fields>(keyboard.get()).ok()?;
+    let rows = fields.remove("commands")?;
     let rows = rows.get().as_bytes();
     if commands_read(rows)?.is_empty() {
         return None;
     }
-    let on = layout_said(settings).ok()?.unwrap_or_else(|| {
-        let keyboard = from_slice::<olo_protocol::Settings>(settings).unwrap_or_default().keyboard;
+    let on = recorded_layout(&fields).unwrap_or_else(|| {
+        let keyboard = from_str::<olo_protocol::KeyboardSettings>(keyboard.get()).unwrap_or_default();
         (keyboard.layout, keyboard.variant)
     });
     Some(commands_with_layout(rows, &on).unwrap_or_else(|| Zeroizing::new(rows.to_vec())))
@@ -2707,29 +2752,39 @@ fn without_commands(settings: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     serde_json::to_vec_pretty(&settings).ok().map(Zeroizing::new)
 }
 
-/// A backup's `settings` from before there was a choice of when a security
-/// key's touch types, with the choice in the settings file here. app_server
-/// takes a file without one for three touches, so typing would be on again
-/// after its next start, where Never was chosen. None: the settings say it, or
-/// nothing here does. An error: what is here can't be read.
-fn with_touches_here(settings: &[u8], roots: &[(&'static str, PathBuf)], files: &dyn Files) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
+/// Keep the lock delay and security key choice on disk too. With no live
+/// desktop the next sign-in reads this file. A missing touch count would
+/// turn typing on after three touches even where Never was chosen.
+fn settings_for_disk(settings: &[u8], roots: &[(&'static str, PathBuf)], files: &dyn Files) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
     use serde_json::{from_slice, from_str, value::to_raw_value};
-    let omitted = |settings: &olo_protocol::Settings| settings.security.keys.touches_omitted();
-    if !from_slice(settings).is_ok_and(|settings| omitted(&settings)) {
+    let Ok(mut incoming) = from_slice::<olo_protocol::Settings>(settings) else { return Ok(None) };
+    let touches = incoming.security.keys.touches_omitted();
+    let here =
+        if touches || incoming.screen_saver.lock_delay_seconds.is_none() { settings_beside(roots, files)?.and_then(|(bytes, _)| from_slice::<olo_protocol::Settings>(&bytes).ok()) } else { None };
+    let before = (incoming.screen_saver.lock_minutes, incoming.screen_saver.lock_delay_seconds);
+    lock_delay_for_here(&mut incoming, here.as_ref());
+    let saver = incoming.screen_saver;
+    let changed = before != (saver.lock_minutes, saver.lock_delay_seconds);
+    let keys = here.filter(|h| touches && !h.security.keys.touches_omitted()).map(|h| h.security.keys);
+    if keys.is_none() && !changed {
         return Ok(None);
     }
-    let Some((here, _)) = settings_beside(roots, files)? else { return Ok(None) };
-    // (Damaged ones say none to app_server either.)
-    let Some(here) = from_slice::<olo_protocol::Settings>(&here).ok().filter(|here| !omitted(here)) else { return Ok(None) };
-    let mut keys = here.security.keys;
-    keys.put_back_touches(None);
     let within = |fields: &Fields, name: &str| fields.get(name).map_or_else(|| Ok(Fields::new()), |inner| from_str(inner.get()));
     let mut settings: Fields = from_slice(settings)?;
-    let mut security = within(&settings, "security")?;
-    let mut said = within(&security, "keys")?;
-    said.extend(from_str::<Fields>(to_raw_value(&keys)?.get())?);
-    security.insert("keys".into(), to_raw_value(&said)?);
-    settings.insert("security".into(), to_raw_value(&security)?);
+    if let Some(mut keys) = keys {
+        keys.put_back_touches(None);
+        let mut security = within(&settings, "security")?;
+        let mut said = within(&security, "keys")?;
+        said.extend(from_str::<Fields>(to_raw_value(&keys)?.get())?);
+        security.insert("keys".into(), to_raw_value(&said)?);
+        settings.insert("security".into(), to_raw_value(&security)?);
+    }
+    if changed {
+        let mut fields = within(&settings, "screen_saver")?;
+        fields.insert("lock_minutes".into(), to_raw_value(&saver.lock_minutes)?);
+        fields.insert("lock_delay_seconds".into(), to_raw_value(&saver.lock_delay_seconds)?);
+        settings.insert("screen_saver".into(), to_raw_value(&fields)?);
+    }
     Ok(Some(Zeroizing::new(serde_json::to_vec_pretty(&settings)?)))
 }
 
@@ -2791,14 +2846,18 @@ pub fn import_selected(
     let mut files: Vec<(PathBuf, u32, Zeroizing<Vec<u8>>)> = Vec::new();
     let mut skipped_login = manifest.omitted_login;
     let (mut settings, mut has_commands) = (None, false);
+    let mut commands_folder = false;
     let Sealed { secrets: mut kept, wifi } = contents(selected, passphrase, keyring, |name, mode, bytes| {
         // (By its name as the file it's written to is found: `normal`.)
         let Some(name) = normal(name) else {
             tracing::info!("backup: ignoring {}", name.display());
             return Ok(());
         };
-        if name == SETTINGS {
-            settings = Some(bytes.clone());
+        let path = Path::new(&name);
+        commands_folder |= path.starts_with(COMMANDS) && (name != COMMANDS || bytes.is_none());
+        let Some(bytes) = bytes else { return Ok(()) };
+        if name == SETTINGS && settings.replace(bytes.clone()).is_some() || name == COMMANDS && has_commands {
+            return Err(damaged());
         }
         has_commands |= name == COMMANDS;
         if login_file(Path::new(&name)) {
@@ -2837,6 +2896,9 @@ pub fn import_selected(
                 own_file = true;
             }
         }
+    }
+    if commands_folder && (has_commands || own_file) {
+        return Err(damaged().into());
     }
     if kept.iter().any(|s| !s.valid()) {
         return Err(olo_kit::words::tr("The backup is damaged.").into());
@@ -2978,15 +3040,33 @@ pub fn import_selected(
     // (`kept`: of the files written, those the undo backup holds a copy
     // of; a file another program made after it was saved isn't among
     // them; code review, 2026-12-18.)
-    let stopped = |failed: FailureMessage, retry: Retry, pool: Option<PoolLeft>, changed: bool, written: usize, new_here: usize, kept: usize, settings_written: bool| {
-        if let Some(undo) = &undo {
-            undo.enroll_retention();
-        }
-        let (pool_back, undo_runs, again) = remedies(roots, here.files, marks, pool.as_ref(), undo.as_ref(), pool_key);
-        let undo_files = if undo_runs { kept } else { 0 };
-        let failed = failed.text(before.as_deref(), undo_runs);
-        ImportError::Left(Box::new(Left { failed, source: src.to_owned(), retry, pool, written, new_here, settings_written, undo: before.clone(), undo_pool: changed && pool_back, undo_files, again }))
-    };
+    let stopped =
+        |failed: FailureMessage, retry: Retry, pool: Option<PoolLeft>, changed: bool, written: usize, new_here: usize, kept: usize, settings_written: bool, commands_created: Option<bool>| {
+            if let Some(undo) = &undo {
+                undo.enroll_retention();
+            }
+            let (pool_back, undo_runs, again) = remedies(roots, here.files, marks, pool.as_ref(), undo.as_ref(), pool_key);
+            let undo_files = if undo_runs { kept } else { 0 };
+            let failed = failed.text(before.as_deref(), undo_runs);
+            // Undo can restore an earlier commands.json even when the archive
+            // itself supplied only app_server.json.
+            let written = written - usize::from(commands_created.is_some());
+            let new_here = new_here - usize::from(commands_created == Some(true));
+            ImportError::Left(Box::new(Left {
+                failed,
+                source: src.to_owned(),
+                retry,
+                pool,
+                written,
+                new_here,
+                commands_created,
+                settings_written,
+                undo: before.clone(),
+                undo_pool: changed && pool_back,
+                undo_files,
+                again,
+            }))
+        };
     let (mut pool_written, mut written) = (0usize, 0usize);
     // (What Token Manager's part left, and whether it changed anything: a
     // skip changes nothing, whatever it read of the key.)
@@ -3008,7 +3088,7 @@ pub fn import_selected(
                 places = Some((found, false));
             }
             Err(PoolFailed { failed, left: None, .. }) => return Err(refuse(failed)),
-            Err(PoolFailed { failed, retry, left }) => return Err(stopped(FailureMessage::Text(failed), retry, left, true, 0, 0, 0, false)),
+            Err(PoolFailed { failed, retry, left }) => return Err(stopped(FailureMessage::Text(failed), retry, left, true, 0, 0, 0, false, None)),
         }
         written += pool_written;
     }
@@ -3031,6 +3111,7 @@ pub fn import_selected(
     let total: u64 = files.iter().map(|(_, _, b)| b.len() as u64).sum();
     let (mut done, mut settings): (u64, Option<Settings>) = (0, None);
     let mut commands = false;
+    let mut commands_created = None;
     let (mut gpus, mut vault) = (None, None);
     let (mut others, mut new_here, mut kept, mut desktop_written) = (0usize, 0usize, 0usize, false);
     for (name, mode, bytes) in files {
@@ -3080,7 +3161,7 @@ pub fn import_selected(
             }
             // (In the file alone: a running app_server knows better than the
             // file what is chosen, and is asked after this.)
-            let filled = if desktop { with_touches_here(&bytes, roots, here.files)? } else { None };
+            let filled = if desktop { settings_for_disk(&bytes, roots, here.files)? } else { None };
             let bytes = filled.as_ref().unwrap_or(&bytes);
             if here.files.same(root, &dest, held.as_ref(), bytes, mode) {
                 let there = held.as_ref().map_or(Ok(true), |held| held.is_at(root, &dest))?;
@@ -3120,7 +3201,7 @@ pub fn import_selected(
                 return Err(refuse(failed));
             }
             let retry = if cancelled { Retry::Now } else { Retry::Write };
-            return Err(stopped(FailureMessage::Text(failed), retry, pool, pool_changed, others, new_here, kept, desktop_written));
+            return Err(stopped(FailureMessage::Text(failed), retry, pool, pool_changed, others, new_here, kept, desktop_written, commands_created));
         }
         if desktop {
             settings = serde_json::from_slice(&bytes).ok();
@@ -3134,7 +3215,11 @@ pub fn import_selected(
         // doesn't hold, and that wasn't here, is new and stays; code
         // review, 2026-12-18.)
         let held = undo.as_ref().is_some_and(|u| u.captured.contains(&name));
-        new_here += usize::from(matches!(put, Ok(Some(true))) && !held);
+        let new = matches!(put, Ok(Some(true))) && !held;
+        if own_file && name == Path::new(COMMANDS) {
+            commands_created = Some(new);
+        }
+        new_here += usize::from(new);
         kept += usize::from(held);
         done += incoming_len;
         progress(done, total);
@@ -3164,7 +3249,7 @@ pub fn import_selected(
                 let others = others + usize::from(vault_written);
                 let new_here = new_here + usize::from(vault_written && saved.is_none());
                 let kept = kept + usize::from(vault_written && saved.is_some());
-                return Err(stopped(failure.reason, failure.retry, pool, pool_changed, others, new_here, kept, desktop_written));
+                return Err(stopped(failure.reason, failure.retry, pool, pool_changed, others, new_here, kept, desktop_written, commands_created));
             }
         }
     }
@@ -5899,6 +5984,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_backups_lock_delay_reaches_both_current_and_older_desktops() {
+        let (base, source) = dirs("lock-delay");
+        let no = AtomicBool::new(false);
+        let keys = Memory::default();
+        let me = on(&keys, &here("/home/sam", "here"));
+        let mut current = Settings::default();
+        current.screen_saver.run_minutes = 4;
+        current.screen_saver.set_lock_delay(3);
+        let archive = base.path().join("lock.olo-backup");
+        for (saver, minutes, disk, live) in [
+            (r#"{"run_minutes":4,"lock_minutes":9,"lock_delay_seconds":2,"future":1e400}"#, 5, 2, 2),
+            (r#"{"run_minutes":4,"lock_minutes":5,"future":1e400}"#, 5, 5, 3),
+            (r#"{"run_minutes":4,"lock_minutes":6,"future":1e400}"#, 6, 120, 120),
+        ] {
+            let (_target, target) = dirs("lock-delay-target");
+            let file = target[0].1.join("app_server.json");
+            write_atomic(&file, br#"{"screen_saver":{"run_minutes":4,"lock_minutes":5,"lock_delay_seconds":5}}"#, 0o600).unwrap();
+            write_atomic(&source[0].1.join("app_server.json"), format!(r#"{{"screen_saver":{saver}}}"#).as_bytes(), 0o600).unwrap();
+            export(&source, &archive, &Seal::Open, &me, &|_, _| {}, &no).unwrap();
+            let mut settings = import(&target, &archive, None, &me, &|_, _| {}, &no).unwrap().settings.unwrap();
+            let raw = std::fs::read_to_string(&file).unwrap();
+            let stored = serde_json::from_str::<Settings>(&raw).unwrap().screen_saver;
+            assert_eq!((stored.lock_delay_seconds, stored.lock_minutes), (Some(disk), minutes), "{saver}");
+            assert!(raw.contains("1e400"), "{saver}");
+            for_here(&mut settings, Some(&current));
+            let got = settings.screen_saver;
+            assert_eq!((got.lock_delay_seconds, got.lock_minutes), (Some(live), minutes), "{saver}");
+        }
+    }
+
     /// A build from before the first release with command shortcuts kept them in
     /// the settings, and a backup of it has no file of them. app_server looks
     /// for them there only as it starts. A running one gets the backup's
@@ -5935,6 +6051,8 @@ mod tests {
             ("recorded on another layout", r#""layout":"us","commands_on":["de",""]"#, &both, None, &all, None, made("de", "")),
             ("no layout said", r#""num_lock":true"#, &both, None, &all, None, made("us", "")),
             ("a variant alone", r#""variant":"dvorak""#, &both, None, &all, None, made("us", "dvorak")),
+            ("a later keyboard setting", r#""layout":"de","future":1e400"#, &both, None, &all, None, made("de", "")),
+            ("a variant with a later setting", r#""variant":"dvorak","future":1e400"#, &both, None, &all, None, made("us", "dvorak")),
             ("over those here", r#""layout":"de""#, &both, None, &all, ours_now(), made("de", "")),
             ("the settings alone, over those here", r#""layout":"de""#, &both, None, &desktop, ours_now(), made("de", "")),
             ("over an empty list here", r#""layout":"de""#, &both, None, &desktop, Some("[]".into()), made("de", "")),
@@ -6052,6 +6170,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn commands_are_not_omitted_when_both_lookup_and_read_fail() {
+        struct Broken<'a>(OutOfSight<'a>);
+        impl Files for Broken<'_> {
+            fn look(&self, path: &Path) -> io::Result<Metadata> {
+                self.0.look(path)
+            }
+            fn read(&self, path: &Path, file: File) -> io::Result<Vec<u8>> {
+                if path.ends_with("commands.json") { Err(io::Error::other("the command list couldn’t be read")) } else { Disk.read(path, file) }
+            }
+        }
+        let (base, roots) = dirs("commands-double-fault");
+        let no = AtomicBool::new(false);
+        let files = Broken(OutOfSight("commands.json", AtomicUsize::new(0), &no));
+        let keys = Memory::default();
+        let me = Here { files: &files, ..on(&keys, &here("/home/sam", "here")) };
+        let backup = base.path().join("export.olo-backup");
+        write_atomic(&roots[0].1.join("app_server.json"), br#"{"keyboard":{"commands":[{"name":"Old","command":"/bin/true","keys":["Cmd+F9"]}]}}"#, 0o600).unwrap();
+        write_atomic(&roots[0].1.join("commands.json"), b"[]", 0o600).unwrap();
+        let made = export(&roots, &backup, &Seal::Open, &me, &|_, _| {}, &no);
+        assert!(made.is_err() && !backup.exists(), "export lost both possible lists of commands");
+    }
+
     /// `commands.json` can't be looked at, by a fault of the disk, or the
     /// settings beside it can't. Nobody knows then whether the commands in the
     /// settings are in use or hidden, and they may be the only copy: they were
@@ -6138,11 +6279,47 @@ mod tests {
         }
 
         let left = left(import_with("app_server.json", Fault::Write), "the settings can't be written");
-        assert_eq!((left.written, left.new_here, left.undo_files, left.settings_written), (1, 0, 1, false));
+        assert_eq!((left.written, left.new_here, left.undo_files, left.settings_written), (0, 0, 1, false));
+        assert!(left.paragraphs(&name_of).join(" ").contains("commands.json"), "the only file written was made from settings");
         assert_eq!(there()[0], "{}");
         assert!(there()[1].contains("Old one"));
         import(&ours, &left.undo.unwrap(), None, &me(), &|_, _| {}, &cancel).unwrap();
         assert_eq!(there(), ["{}", HERE]);
+
+        std::fs::remove_file(ours[0].1.join("commands.json")).unwrap();
+        let stopped = self::left(import_with("app_server.json", Fault::Write), "no previous command list");
+        assert_eq!((stopped.written, stopped.new_here, stopped.undo_files), (0, 0, 0));
+        assert!(stopped.paragraphs(&name_of).join(" ").contains("commands.json"));
+        assert!(there()[1].contains("Old one"));
+    }
+
+    #[test]
+    fn commands_and_settings_with_conflicting_archive_names_are_refused_before_writing() {
+        let (base, roots) = dirs("commands-conflict");
+        let keys = Memory::default();
+        let me = on(&keys, &here("/home/sam", "here"));
+        let no = AtomicBool::new(false);
+        let settings = br#"{"keyboard":{"commands":[{"name":"Old","command":"/bin/true","keys":["Cmd+F9"]}]}}"#;
+        write_atomic(&roots[0].1.join("app_server.json"), settings, 0o600).unwrap();
+        let m = export(&roots, &base.path().join("original.olo-backup"), &Seal::Open, &me, &|_, _| {}, &no).unwrap();
+        for conflict in ["config//app_server.json", "config/commands.json/", "config/commands.json/nested"] {
+            let (_target, target) = dirs("commands-conflict-target");
+            let path = base.path().join("conflict.olo-backup");
+            let mut archive = tar::Builder::new(zstd::Encoder::new(File::create(&path).unwrap(), 1).unwrap());
+            append(&mut archive, MANIFEST, &serde_json::to_vec(&m).unwrap(), 0o600).unwrap();
+            append(&mut archive, "config/terminal.json", b"incoming", 0o600).unwrap();
+            append(&mut archive, SETTINGS, settings, 0o600).unwrap();
+            let mut extra = tar::Header::new_gnu();
+            extra.set_mode(0o600);
+            extra.set_size(0);
+            extra.set_entry_type(if conflict.ends_with('/') { tar::EntryType::Directory } else { tar::EntryType::Regular });
+            extra.as_mut_bytes()[..conflict.len()].copy_from_slice(conflict.as_bytes());
+            extra.set_cksum();
+            archive.append(&extra, io::empty()).unwrap();
+            archive.into_inner().unwrap().finish().unwrap();
+            refused(import(&target, &path, None, &me, &|_, _| {}, &no), conflict);
+            assert!(!target[0].1.join("terminal.json").exists(), "{conflict}");
+        }
     }
 
     /// The settings can't be read, or are damaged, and only they say which layout
@@ -6244,9 +6421,9 @@ mod tests {
     /// were read from the first and the file looked for in the second, and the
     /// commands were restored as if they had been used.
     ///
-    /// Settings that are saved again and again don't hold an export up, also
-    /// where their folder can't be listed, and a file is only read where it is
-    /// exported or has the layout of commands that don't say theirs.
+    /// Atomic saves of the settings don't hold up an export with a stable
+    /// command list. If the folder can't be listed, we skip both. Otherwise
+    /// read a file only when exporting it or looking up a missing layout.
     #[test]
     fn commands_and_settings_are_exported_as_they_were_together() {
         /// Told of each file before it is opened, once it was, and before it is
@@ -11127,7 +11304,9 @@ mod tests {
                 assert_eq!(manifest.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["config/terminal.json"]);
                 let mut files = Vec::new();
                 let opened = contents(&selected, sealed.then_some(original), &Memory::default(), |_, _, bytes| {
-                    files.push(bytes.to_vec());
+                    if let Some(bytes) = bytes {
+                        files.push(bytes.to_vec());
+                    }
                     Ok(())
                 });
                 if manifest.sealed.is_some() != sealed || opened.is_err() || files != [b"terminal".to_vec()] {
@@ -11215,6 +11394,7 @@ mod tests {
                         pool: None,
                         written: 1,
                         new_here: 0,
+                        commands_created: None,
                         settings_written: false,
                         undo,
                         undo_pool: false,

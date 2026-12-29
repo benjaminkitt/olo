@@ -684,15 +684,13 @@ fn command_keys(rig: &Rig) -> Vec<String> {
     rig.state.commands.iter().map(|c| c.keys.join(", ")).collect()
 }
 
-/// A release from before command shortcuts had a file of their own, on a
-/// German keyboard: this one is on ß there.
+/// Builds before PR #70 merged could write commands here. Hand-edited
+/// settings can contain them too. This key is ß on a German keyboard.
 const OLD_COMMANDS: &str = r#"{"keyboard":{"layout":"de","commands":[{"name":"Read","command":"/bin/true","keys":["Cmd+Minus"]}]}}"#;
 
-/// Someone who skipped the releases that moved their command shortcuts out
-/// of the settings file keeps them, on their keys, though they can't be
-/// written to their own file and the keyboard gets another layout meanwhile.
-/// No change of a setting writes that file: a slider would wait for the disk
-/// at each step.
+/// Inline commands keep their keys across a layout change even if
+/// app_server cannot create the separate file. Changing a setting must
+/// not write the file on every step of a slider.
 #[test]
 fn commands_in_an_old_releases_settings_survive_the_upgrade() {
     isolated("input_handler::keyboard_layout_tests::commands_in_an_old_releases_settings_survive_the_upgrade", || {

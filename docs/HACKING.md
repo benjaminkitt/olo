@@ -15107,11 +15107,13 @@ else once it has read them, it reads them again. If a look at either file
 fails for another reason than that there is no such file, nobody knows whether
 those commands are in use, and they may be the only copy. Then nothing is
 exported, and Preferences says which file it was. It doesn't import anything
-either, because the undo backup can't be made. If the backup has the
-`commands.json` itself, such a look doesn't matter.
+either, because the undo backup can't be made. Preferences can
+continue after a failed lookup if it read and kept `commands.json`.
+If another program replaced that name during the failed lookup,
+Preferences cannot verify that both files were there together.
 
-An export has `commands.json` and `app_server.json` as they were at one
-moment. app_server may be moving commands from the settings to their own
+An export checks that `commands.json` and `app_server.json` were there
+at the same time. app_server may be moving commands from the settings to their own
 file, and a backup could have them in neither, or with the layout of
 settings that were written later. So Preferences keeps `commands.json` open
 while it reads the settings once. It lists the files and reads both again if
@@ -15125,13 +15127,14 @@ it read them, and, if the settings are exported, if they came while it
 listed the files, or were saved then and the list left them out. They
 wouldn't be in the backup otherwise.
 
-Settings that are saved again and again hold no export up, with one
-exception. If the backup gets no `commands.json`, and the settings have
-commands or the person chose to export them, the settings that Preferences has
-opened must still be the ones there when it looks. If others take their place
-before that each time, it tries again until that stops or the person cancels.
-A folder that can't be listed holds no export up either: nothing in it is
-found, and Preferences looks no further. Preferences reads the settings only
+If `commands.json` stays put, repeated atomic saves of
+`app_server.json` can finish alongside the export. If there is no
+command file, Preferences checks the open settings again when they
+contain commands or the person chose them for export. Replacing
+them before each check, writing into the open file or repeatedly
+changing the command list can keep export retrying until the files
+settle or the person cancels. When Preferences cannot list a folder,
+it finds no files there and moves on. It reads the settings only
 if they are exported or a command that is exported doesn't say its layout,
 and the commands only if they are exported. It takes no lock for that,
 because app_server's loop saves the settings without one. If a command needs
