@@ -9237,6 +9237,51 @@ mod box_tests {
     }
 
     #[tokio::test]
+    async fn a_window_stop_cannot_pick_an_agent_named_after_the_tab() {
+        let closed = Arc::new(Mutex::new(Vec::new()));
+        let seen = closed.clone();
+        let mock = spawn_mock_service(
+            "stop-window",
+            Arc::new(move |_, method, payload| {
+                if method == "session.close_window" {
+                    seen.lock().unwrap().push(payload.clone());
+                }
+                Box::pin(async { Ok(json!({})) })
+            }),
+        )
+        .await;
+        let svc = &mock.service;
+        let mut tab = test_entry("build", "Build");
+        tab.tab = true;
+        let mut agent = test_entry("helper", &tab.window_id);
+        agent.cli_session_id = Some("fixture".into());
+        agent.transcript_path = Some(mock.service.paths.dir.join("transcript").display().to_string());
+        svc.lock().reg.register(agent.clone());
+        let mut caller = crate::agentd::ops::Caller { session: Some(tab.session_id.clone()), window: None, window_from_block: false, block: None, child: None };
+        let stop = |window: &str| Request { op: "stop".into(), session: tab.session_id.clone(), obj: Some(json!({ "exact_window": window, "force": true, "json": true })), ..Default::default() };
+        let request = stop(&tab.window_id);
+        // The tab is gone, but its ID still resolves to the other agent by name.
+        assert!(!svc.agent_op(&request, &caller).await.ok);
+        svc.lock().reg.tabs.push(tab.clone());
+        caller.session = Some("another".into());
+        assert!(!svc.agent_op(&request, &caller).await.ok);
+        caller.session = Some(tab.session_id.clone());
+        caller.child = Some(agent.clone());
+        assert!(!svc.agent_op(&request, &caller).await.ok);
+        caller.child = None;
+        assert!(closed.lock().unwrap().is_empty());
+
+        let reply = svc.agent_op(&request, &caller).await;
+        assert!(reply.ok, "code {}: {}", reply.code, reply.stderr);
+        assert_eq!(reply.data["id"], tab.id);
+        assert_eq!(*closed.lock().unwrap(), [json!({ "session_id": tab.session_id, "window_id": tab.window_id })]);
+        let reply = svc.agent_op(&stop(&agent.window_id), &caller).await;
+        assert!(reply.ok, "{}", reply.stderr);
+        assert_eq!(reply.data["id"], agent.id);
+        assert_eq!(closed.lock().unwrap()[1]["window_id"], agent.window_id);
+    }
+
+    #[tokio::test]
     async fn window_inventory_must_prove_the_whole_window_gone_after_a_close_error() {
         let entry = test_entry("sa-close", "close");
         let view = |windows: Value| Ok(json!({ "session_id": entry.session_id, "windows": windows }));

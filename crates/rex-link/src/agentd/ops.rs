@@ -5922,7 +5922,25 @@ impl Service {
 
     // ---- stop ----
 
+    /// Activity names a window in one session. A name or ID prefix that
+    /// still matches an agent after the window closes is no substitute.
+    fn stop_window(&self, session: &str, window: &str) -> Option<NativeSubagent> {
+        let st = self.lock();
+        let mut rows = st.reg.entries.iter().chain(&st.reg.tabs).filter(|e| e.host_key == HOST && e.session_id == session && e.window_id == window);
+        let row = rows.next()?;
+        rows.next().is_none().then(|| row.clone())
+    }
+
     async fn stop(self: &Arc<Self>, req: &Request, raw: &Value, caller: &Caller) -> Response {
+        let exact = raw.get("exact_window");
+        if exact.is_some() {
+            if caller.child.is_some() || req.session.trim().is_empty() || caller.session.as_deref() != Some(req.session.as_str()) {
+                return Response::err("stop", "an exact window stop needs the desktop's session", 69);
+            }
+            if !req.args.is_empty() || ["args", "target", "id", "save", "keep_tab"].iter().any(|&k| raw.get(k).is_some()) {
+                return Response::err("stop", "an exact window stop cannot include a second target or file operation", 2);
+            }
+        }
         let (mut target, mut force, mut tree, mut keep_tab, mut as_json, mut save) = (None::<String>, false, false, false, false, None::<String>);
         if let Some(args) = args_of(raw) {
             let mut i = 0;
@@ -5943,7 +5961,7 @@ impl Service {
                 i += 1;
             }
         } else {
-            target = raw.get("target").or_else(|| raw.get("id")).and_then(Value::as_str).map(str::to_owned);
+            target = exact.or_else(|| raw.get("target")).or_else(|| raw.get("id")).and_then(Value::as_str).map(str::to_owned);
             force = raw["force"].as_bool().unwrap_or(false);
             tree = raw["tree"].as_bool().unwrap_or(false);
             keep_tab = raw["keep_tab"].as_bool().unwrap_or(false);
@@ -5962,7 +5980,18 @@ impl Service {
         if force && keep_tab {
             return Response::err("stop", "`--force` and `--keep-tab` cannot be combined", 2);
         }
-        let entry = match self.resolve(caller, &target) {
+        let selected = if exact.is_some() {
+            let Some(row) = self.stop_window(&req.session, &target).filter(|_| !target.is_empty()) else {
+                return Response::err("stop", "the window is no longer available in this session", 1);
+            };
+            if row.tab {
+                return self.stop_made_tab(row, force, tree, as_json).await;
+            }
+            Ok(row)
+        } else {
+            self.resolve(caller, &target)
+        };
+        let entry = match selected {
             Ok(e) => e,
             Err(e) => {
                 // A tab an agent made itself (`reg.tabs`), named by its
@@ -6041,7 +6070,14 @@ impl Service {
         if entry.cli_session_id.is_none() || entry.transcript_path.is_none() {
             let _ = self.inspect(std::slice::from_ref(&entry)).await;
         }
-        let entry = self.entry(&entry.id).unwrap_or(entry);
+        let entry = if exact.is_some() {
+            let Some(current) = self.stop_window(&req.session, &target).filter(|e| !e.tab && e.id == entry.id && e.block_id == entry.block_id) else {
+                return Response::err("stop", "the agent in the selected window changed", 1);
+            };
+            current
+        } else {
+            self.entry(&entry.id).unwrap_or(entry)
+        };
 
         // All it showed, saved on this host before it is closed.
         let saved = match save.map(|p| if p.starts_with('/') || req.cwd.is_empty() { p } else { Path::new(&req.cwd).join(&p).display().to_string() }) {

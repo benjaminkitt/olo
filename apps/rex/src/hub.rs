@@ -7521,14 +7521,8 @@ impl RexHub {
     /// captured when a confirmation dialog opened so a host replacement or
     /// reconnect cannot route the stop to a different server (Astra #5).
     pub fn stop_subagent_pinned(&self, host_key: &str, pin: Option<(u64, u64)>, session_id: &str, window_id: &str, force: bool, tree: bool) {
-        // (Asked of the host's agents service, as `olo agent stop` asks it.)
-        let mut args = vec![window_id.to_owned(), "--json".to_owned()];
-        if force {
-            args.push("--force".into());
-        }
-        if tree {
-            args.push("--tree".into());
-        }
+        // Older services see no CLI selector and refuse the request.
+        let args = json!({ "exact_window": window_id, "force": force, "tree": tree, "json": true });
         let (inner, hk, sid) = (self.inner.clone(), host_key.to_owned(), session_id.to_owned());
         self.rt.spawn(async move {
             if let Some((want_inst, want_conn)) = pin
@@ -7537,7 +7531,7 @@ impl RexHub {
                 tracing::warn!("Refusing stale subagent stop on {hk}: host instance or connection changed");
                 return;
             }
-            let answer = inner.ask_agents_pinned(&hk, pin, "stop", Some(json!({ "args": args })), Some(sid), None, None).await;
+            let answer = inner.ask_agents_pinned(&hk, pin, "stop", Some(args), Some(sid), None, None).await;
             if !answer.ok {
                 tracing::warn!("Stopping a child tab on {hk}: {}", answer.stderr.unwrap_or_default().trim());
             }
@@ -7570,7 +7564,8 @@ impl RexHub {
                     tracing::warn!("Aborting remaining subagent stops on {hk}: host instance or connection changed");
                     break;
                 }
-                let answer = inner.ask_agents_pinned(&hk, pin, "stop", Some(json!({ "args": [window_id, "--json", "--tree"] })), Some(sid.clone()), None, None).await;
+                let args = json!({ "exact_window": window_id, "tree": true, "json": true });
+                let answer = inner.ask_agents_pinned(&hk, pin, "stop", Some(args), Some(sid.clone()), None, None).await;
                 if !answer.ok {
                     tracing::warn!("Stopping a child tab on {hk}: {}", answer.stderr.unwrap_or_default().trim());
                 }
