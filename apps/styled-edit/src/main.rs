@@ -1864,7 +1864,7 @@ fn doc_menus(app: &Common, d: &DocView, ink: olo_kit::Hsla) -> Vec<Menu> {
     // The picture selected, alone.
     let picked = picture_selected(&d.doc, d.bytes());
     // (Each step named, as every app's: Undo Typing, Redo Bold.)
-    let edit = olo_kit::undo::edit_items_named(Menu::new("Edit"), d.doc.undo_name().filter(|_| editable), d.doc.redo_name().filter(|_| editable))
+    let mut edit = olo_kit::undo::edit_items_named(Menu::new("Edit"), d.doc.undo_name().filter(|_| editable), d.doc.redo_name().filter(|_| editable))
         .separator()
         .item("Cut", "cut")
         .key("x")
@@ -1893,6 +1893,19 @@ fn doc_menus(app: &Common, d: &DocView, ink: olo_kit::Hsla) -> Vec<Menu> {
         .separator()
         .item("Check Spelling While Typing", "spelling")
         .checked(app.spelling);
+    if app.spelling
+        && let Some(checker) = olo_kit::spell::loaded()
+    {
+        // The dictionary can differ from both the desktop language and
+        // the locale requested at login.
+        let language = match checker.language.as_str() {
+            "en_US" => olo_kit::words::tr("English (US)").to_owned(),
+            "en_GB" => olo_kit::words::tr("English (UK)").to_owned(),
+            "en_AU" => olo_kit::words::tr("English (Australia)").to_owned(),
+            locale => olo_kit::words::LANGUAGES.iter().find(|l| l.locale == locale).map_or_else(|| style::one_line(locale).replace('_', "-"), |l| l.name.to_owned()),
+        };
+        edit = edit.detail(language);
+    }
 
     // The style where the selection starts (or what typing will use).
     let cur = d.doc.style_at(d.bytes().start);
@@ -2905,6 +2918,43 @@ struct Search {
     wrap: bool,
     backwards: bool,
     all: bool,
+    options_file: Option<PathBuf>,
+}
+
+/// Search text, replacement text and Replace All stay in this session.
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct FindOptions {
+    case: bool,
+    wrap: bool,
+    backwards: bool,
+}
+
+impl Search {
+    fn options(&self) -> FindOptions {
+        FindOptions { case: self.case, wrap: self.wrap, backwards: self.backwards }
+    }
+
+    fn opening(path: PathBuf) -> Self {
+        let defaults = Self { wrap: true, ..Self::default() };
+        // Leave unreadable files, links and newer settings intact.
+        let options = match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.is_file() => olo_xdg::reference::read_text(&path, 4096).and_then(|s| serde_json::from_str(&s).ok()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(defaults.options()),
+            _ => None,
+        };
+        let Some(FindOptions { case, wrap, backwards }) = options else { return defaults };
+        Self { case, wrap, backwards, options_file: Some(path), ..defaults }
+    }
+
+    fn remember(&mut self, next: &Search) {
+        if let Some(path) = &self.options_file
+            && self.options() != next.options()
+        {
+            olo_kit::store::save(path, &next.options());
+        }
+        self.clone_from(next);
+    }
 }
 
 /// What every document's window reads and sets.
@@ -6311,7 +6361,7 @@ impl FindView {
         // (Kept for the menus' Find Again and the next window; the
         // document searches as this window asked, whatever another
         // window sets meanwhile.)
-        self.shared.common().search = self.s.clone();
+        self.shared.common().search.remember(&self.s);
         let (replace, me, s) = (self.replace, cx.view_ref(), self.s.clone());
         self.doc.update(cx, move |d, cx| {
             let found = if replace { d.replace_with(&s, cx) } else { d.find_with(&s, false, cx) };
@@ -6538,11 +6588,12 @@ fn main() {
     if instance::forward(APP_ID, &args) {
         return;
     }
+    let search = Search::opening(olo_xdg::config_dir().join("styled-edit-find.json"));
     olo_kit::run(APP_ID, move |app| {
         instance::listen(APP_ID, olo_kit::proxy());
         let fonts = fonts::Fonts::start(olo_kit::text_system(), |e| to_hub(ToHub::Fonts(e)));
         let shared = Arc::new(Shared {
-            common: Mutex::new(Common { search: Search { wrap: true, ..Search::default() }, spelling: true, fonts }),
+            common: Mutex::new(Common { search, spelling: true, fonts }),
             ruler: AtomicBool::new(true),
             tool_bars: AtomicBool::new(true),
             saving: Mutex::default(),
@@ -10661,6 +10712,92 @@ mod tests {
             let _ = tx.send((d.command("spell:learn", cx), d.command("spell:0", cx), d.doc.text().to_owned()));
         });
         assert_eq!(rx.recv_timeout(HANG_GUARD).ok(), Some((false, false, "abé".to_owned())), "a spelling command about a word that is gone ran, or took the window down");
+        window.close();
+    }
+
+    #[test]
+    fn stylededit_remembers_only_the_three_search_switches_after_quit() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::new("styled-find-");
+        let file = dir.path().join("styled-edit-find.json");
+        let start = || {
+            let app = shared();
+            app.common().search = super::Search::opening(file.clone());
+            let window = olo_kit::open_window(WindowOptions::new("Document", 560.0, 440.0), move |cx| DocView::new(1, app, None, 1, cx));
+            on(&window, |d, cx| d.open_find(true, cx));
+            window
+        };
+        let search = |window: &WindowHandle<DocView>| {
+            on(window, |d, cx| {
+                d.finds[1]
+                    .unwrap()
+                    .update(cx, |v, cx| {
+                        v.find.update(cx, |f, cx| f.set_text("private query", cx));
+                        v.with.update(cx, |f, cx| f.set_text("private replacement", cx));
+                        v.s.case = true;
+                        v.s.wrap = false;
+                        v.s.backwards = true;
+                        v.s.all = true;
+                        v.done(true, cx);
+                    })
+                    .unwrap();
+            });
+            window.close();
+            olo_kit::store::flush();
+        };
+        search(&start());
+        let again = start();
+        let choices =
+            on(&again, |d, cx| d.finds[1].unwrap().update(cx, |v, cx| (v.s.case, v.s.wrap, v.s.backwards, v.s.all, v.find.read(cx).text().is_empty(), v.with.read(cx).text().is_empty())).unwrap());
+        assert_eq!(choices, (true, false, true, false, true, true));
+        again.close();
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert!(!saved.contains("private"));
+
+        let newer = r#"{"case":false,"wrap":true,"backwards":false,"newer":42}"#;
+        std::fs::write(&file, newer).unwrap();
+        search(&start());
+        assert_eq!(std::fs::read_to_string(file).unwrap(), newer);
+    }
+
+    #[test]
+    fn the_spelling_menu_names_the_fallback_dictionary() {
+        if olo_xdg::reference::privileged() {
+            return;
+        }
+        let home = crate::test_dir::new("styled-spell-");
+        let ran = olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let dict = home.path().join("hunspell");
+            std::fs::create_dir(&dict).unwrap();
+            std::fs::write(dict.join("en_US.aff"), "SET UTF-8\n").unwrap();
+            std::fs::write(dict.join("en_US.dic"), "1\ncolouring\n").unwrap();
+            child
+                .env("HOME", home.path())
+                .env("XDG_CONFIG_HOME", home.path())
+                .env("XDG_DATA_HOME", home.path())
+                .env("XDG_DATA_DIRS", home.path())
+                .env("LC_ALL", "zz_ZZ.UTF-8")
+                .env("OLO_LANGUAGE", "de");
+        });
+        if ran.is_some() {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let window = open(None);
+        on(&window, |d, cx| {
+            d.shared.common().spelling = true;
+            olo_kit::spell::checker(&cx.invalidator());
+        });
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while olo_kit::spell::loaded().is_none() {
+            assert!(std::time::Instant::now() < until, "the test dictionary did not load");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let language = on(&window, |d, _| {
+            let menus = super::doc_menus(&d.shared.common(), d, super::style::c(super::theme::palette().document_text));
+            menus.iter().find_map(|m| m.find_action("spelling")).unwrap().detail.as_ref().map(|value| value.prefix.to_string())
+        });
+        assert_eq!(language.as_deref(), Some(tr("English (US)")));
         window.close();
     }
 
