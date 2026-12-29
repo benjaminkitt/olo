@@ -151,12 +151,6 @@ release candidate's layouts before publication.
   aligned with TP2's OpenAI-compatible API accounts); the Phase 1
   research and trial plan is done and live trials on isolated test
   screens are underway under a $20 spend cap.
-- **Doctor's kernel fixture assumes 4 KiB pages (P3).** In
-  `apps/doctor/src/checks.rs:9943,9967`, the fixture sets a threshold of
-  3,748,981 pages and expects 14.3 GB. That count gives 57.2 GB on a
-  16 KiB kernel. Derive the count from the byte total using the page size
-  from `crates/system/src/kernel_tuning.rs`. Commit `b63d38f02` fixed the
-  corresponding conversion in `crates/rex-link/tests/quic.rs`.
 - **Browser: Clear Site Data same-site worker cache stale read (P3,
   remaining from the dark pages review).** Confirmed on the built engine
   for the IP-host case: both pages and workers saw a stale cached
@@ -191,14 +185,6 @@ release candidate's layouts before publication.
   about 40 replies in `crates/pool/src` to the words layer and supply
   all twelve translations. The sign-in messages when an account goes
   away (`gateway.rs:1448` and `:1497`) reach the window verbatim.
-- **StyledEdit: opening a path that names a pipe waits without end (P3,
-  older fault, from `code-review` on 2026-12-17).** `doc::load` opens
-  the path with a blocking `File::open` on its worker thread, so a
-  document whose path has been replaced by a FIFO with no writer never
-  finishes opening and its window never says why. Open without blocking,
-  check the descriptor is a regular file and report anything else as an
-  error the window shows. The probe added with the styles fix already
-  does this.
 - **The layout check can miss the Hosts tab (P2).** Two pre-push
   runs missed it at 1.5×. The same failure occurred twice at 2×
   under load. Choosing Operator Identity shrank Manage Hosts from
@@ -253,23 +239,6 @@ release candidate's layouts before publication.
   stored, when the watcher records the menu first
   (`crates/armada-core/src/engine/tests/codex_wait_tests.rs:1635`).
   Confirm the order before changing that test.
-- **StyledEdit: Save turns a document opened through a link into a file
-  of its own (P3, older fault; found by the lead reading Save All's
-  writer).** `load` follows a link, and Save writes a sibling beside the
-  link's own name and renames it over the link. The file the link
-  pointed to keeps its old text, and whatever else used that file (a
-  folder of settings kept as links, another name for the same notes) no
-  longer sees the edits. Save should write the file the link names, or
-  say what it is about to do. Needs a reproduction and a small design
-  before it is built.
-- **StyledEdit: a save is published before its bytes are known to be on
-  disk (P3, older; a question for Save All's second stage).** No road of
-  Save, Save As or Save All syncs the staged file or its folder before
-  the rename. On ext4 and btrfs a rename over an existing file is
-  ordered behind its data, but a new name is not, so power lost within
-  the file system's write-back time of a Save All can leave new files
-  empty. A sync for every document costs time on Quit and Shut Down.
-  Measure it on a release build before deciding.
 - **StyledEdit's status line is English in every language (P3, found by
   design-saveall on 2026-12-17).** “Line 1, Column 1”, the word count,
   “Loading…”, “Saving…” and “Latin-1 (saved as UTF-8)” are literals in
@@ -278,10 +247,6 @@ release candidate's layouts before publication.
   words   Schreibgeschützt   Stile unlesbar”. The styles fix translated
   the two words it put there. Move the rest to the catalog, use
   counted plurals for the word count and provide all twelve translations.
-- **StyledEdit: Save asks before replacing a file that another program
-  changed since it was opened or saved (P2, needs a design; from
-  design-saveall).** Today Save replaces it without asking. Save All
-  already refuses such a file (stage 1) and says so on its row.
 - **Armada words a failed save in the system's English (P3).** A
   save that fails shows the system's own text under the alert's
   first line, such as "File exists (os error 17)", in every
@@ -19909,11 +19874,7 @@ spaces when another filter changes. Four tests, each failing on main
 
 ## Not started (highest priority first)
 
-### Open P1, P2, P3, and feature items (updated 2026-12-28)
-
-#### P1
-
-- **P1 (macOS release gate) · `notify_nonlinux.rs` builds AppleScript directly from notification text (`crates/kit-base/src/notify_nonlinux.rs:107-112`):** Unsanitized notification titles and bodies (including agent-written text) are interpolated directly into an `osascript -e` script string, creating a script-injection vector on macOS. Replace with native macOS UserNotifications before shipping any macOS build.
+### Open P2, P3, and feature items (updated 2026-12-29)
 
 #### P2
 
@@ -20072,8 +20033,6 @@ spaces when another filter changes. Four tests, each failing on main
 
 - P2 (pre-existing, `crates/pool/src/managed.rs:351,367-369,394-407,458,1131`): A second independent edit of the same file during one quota check can leave the check without a repair copy (`.original-NAME` was renamed away on the first conflict, so moving `NAME.before-check` back and editing again before `F` fails `fingerprint` with `Invalid`/`incomplete` and leaves nothing to restore). Keep a private source copy until reconciliation succeeds and publish a separate no-replace copy beside the edited file.
 - P2 (pre-existing, `apps/styled-edit/src/pictures.rs:309-327` & `doc.rs:1302`): A failed copy from the holding cache into the folder beside a legacy styled document still saves the cache path (eviction loses the picture), and an existing partial copy is accepted unchecked.
-- P2 (pre-existing, `crates/richtext/src/lib.rs:338-352`): A header or footer with four tab-separated parts (`"A\tB\tC\tD"`) loses `"D"` because `resize(3,...)` truncates before joining the remainder into the right-hand part, and leading/trailing spaces on individual parts are also trimmed.
-- P2 (StyledEdit P4, queued by design review): Inline pictures inside a paragraph in `olo_richtext` (model + Word/ODT/RTF readers and writers) so inline icons/formulas/signatures round-trip without splitting into separate paragraphs.
 - P2 (pre-existing, `apps/deskbar/src/main.rs:2844`, live QA on `3a4182b52`): Deskbar's AirPlay tray menu formats `"{} on {}{doing}"` with the full un-truncated play title; a ~300-char title stretches the menu across the entire screen, and a 2,600+ char title (URL/long filename; ~half at 2×) exceeds the 16,384 px surface limit so the tray menu fails to open at all, leaving Pause/Stop/Preferences unreachable from Deskbar. Truncate/elide play titles cleanly inside a bounded menu width.
 - P2 (pre-existing, `apps/styled-edit/src/main.rs:686`): Pasting a picture when `pictures::hold` fails (full disk / unwritable picture cache) silently drops both the picture and any text fallback with no alert; needs a design call (fall back to text vs alert).
 - P2 (design review ruling for `apps/styled-edit/src/main.rs:686` paste when `pictures::hold` fails): Never drop silently and never fall back to clipboard text; keep document unchanged (no Undo step) and show a window alert saying the picture couldn't be pasted because it couldn't be stored (with "Free some space in your home folder, then paste again." on `ENOSPC`/`EDQUOT`, or cleaned system reason without `(os error N)` otherwise).
@@ -20084,10 +20043,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 · `pictures::settle` copies held pictures without verifying `held_whole` or destination bytes (`apps/styled-edit/src/pictures.rs:462`):** Legacy styled-xattr save (`doc.rs:1347`, being superseded by P2) copies held pictures to `<stem> pictures` without checking `held_whole` on the cache source or checking an existing file at `to`. Also note `settle` names copies `held-<64 hex>.png` rather than stripping `held-`. Track alongside the earlier `settle` error-handling item.
 - **P2 · Legacy styled saves (`pictures::settle`) trust changed source and existing sidecar (`apps/styled-edit/src/pictures.rs:465-479`, `doc.rs:1347`):** Check `held_whole` on source and verify destination bytes beside `<stem> pictures` (combine with `docs/TODO.md:597-616`; confirm visible sidecar filenames with design review).
 - **P2 · Flaky / potential race in `olo-passwords` (`sync::tests::closing_after_a_send_does_not_duplicate_the_edit`, `sync.rs:1383`):** Failed under host load with `"an edit already sent was offered for review again"` (passed alone); investigate potential real race between send and vault reopen.
-- **P2 · `crates/richtext/src/docx.rs` nested `w:p` inside text box (`w:txbxContent`) loses outer paragraph text:** A `w:p` nested inside the paragraph being read resets `para`, dropping the outer paragraph's text before the text box and pushing the outer paragraph after the inner one silently.
-- **P2 · `crates/richtext/src/odt.rs` picture description (`svg:desc`) with `&` / XML entities truncated and trimmed:** `A & B` is written as `A &amp; B`, producing three XML text events; reader keeps only the first (`"A"`) and trims significant spaces (affects standalone and inline picture descriptions).
-- **P2 · `crates/richtext/src/rtf.rs` adjacent tables without an intervening paragraph merge on read-back:** Two adjacent table paragraphs without an intervening text paragraph read back as one table with the first table's widths and header setting.
-- **P2 · `crates/richtext/src/rtf.rs` numbered list only inside table cells reads back bulleted:** When a document has numbered lists only inside table cells, `numbered_lists` stays 0, so cells reference `ls1` (the bullet list) and come back bulleted.
 - **P2 · `crates/kit/src/file_panel.rs:896` and `crates/folder-view/src/folder.rs:1477` call `places::standard()` on their UI loopers:** On cold cache or after 2 s expiry, `places::standard()` reads `user-dirs.dirs` and stats six standard folders synchronously on the looper, which can stall if a mount hangs. Move standard-places refresh off the UI looper.
 - **P2 (pre-existing, code review) · Non-reveal Tracker launch path & `FolderAsk::Open` run `is_dir`, `fs::entry`, and `canonicalize` on the hub (`apps/tracker/src/main.rs:505,733-735,1228`):** A stalled mount holds up Tracker requests behind it; move non-reveal argument resolution and `FolderAsk::Open` off the hub looper as `--reveal` now does.
 - **P2 (pre-existing, code review) · `apps/armada/src/host_setup.rs:2312-2315,2390-2433` `Runner::Local` ignores its `timeout` parameter:** A local Set Up process that never exits or closes output can hold the step indefinitely (so local tests pass `HANG_GUARD` without enforcing it). Bound local command execution covering pipes, child cleanup, and a stalled fixture.
@@ -20101,13 +20056,11 @@ spaces when another filter changes. Four tests, each failing on main
 - **P2 (pre-existing, code review) · Remaining UI-looper filesystem probes in FilePanel & StyledEdit (`crates/kit/src/file_panel.rs:298,928,1332,1342,1360,2006-2009,2025,2036,2050,2166-2168`, `apps/styled-edit/src/main.rs:3173,3843`):** `FilePanel` still calls `is_dir` at construction, in Go To, on Favorites/Recent Folders, and via `places::load` when opening the path menu even for a local folder, and StyledEdit still stats via `stamp()` on the document looper (related to `main.rs:2396` above); move these remaining probes off UI loopers.
 - **P2 (pre-existing perf, code review) · `apps/styled-edit/src/convert.rs:617-624,662,670,712,759` `to_markdown` O(paragraphs × runs) scan:** Walking all runs per paragraph/table cell and scanning `raw` indices per piece scales quadratically on long documents; replace with a forward run cursor and per-piece picture flag.
 - **P3 (pre-existing, code review) · `apps/styled-edit/src/main.rs:4287-4305` non-PDF Export uses plain `std::fs::write` after panel close:** Does not guard against concurrent replacement (outside P2's save roads); migrate Export to safe replace road.
-- **P2 (pre-existing, code review) · Direct road-d Save of a restored edited plain document over a FIFO replaces the FIFO with a regular file (`apps/styled-edit/src/doc.rs:1306-1307,1511-1516`, `entry.rs:546-548`):** Refuse a known non-regular target (FIFO/socket/device) on road d instead of renaming a regular draft over it.
 - **P2 (pre-existing, code review, P1 `main.rs:3186`) · `apps/styled-edit/src/main.rs` successful save records `stamp(&path)` on delivery instead of installed file's own stamp:** If another program replaces newly saved A with B before the window takes `DocMsg::Saved`, the window marks A clean with B's stamp and later `OnDisk` skips reloading B (so a plain-file in-place Save can overwrite B). Report the installed file's own post-install stamp from the worker and reconsider changes after install.
 - **P2 (pre-existing, code review, base `7ec5119ff` `connections.rs:739,771`, `main.rs:2357,6805`) · Armada `leave_host` caches an incomplete/empty project snapshot while a newly selected project's read is still in flight or failed:** Returning to host A with no background push applies the empty cached listing as complete and skips refreshing, leaving the project showing no agents until manual refresh. Mark cached snapshots incomplete/dirty when leaving while `reading_project` or `project_unread` is set.
 - **P2 (pre-existing, code review, base `89a1cd585`) · `crates/kit-base/src/tracker.rs:319-325` and `apps/tracker/src/main.rs:1595-1596` lossy `display().to_string()` on Show in Tracker:** A non-UTF-8 filename (`\xE9.txt`) beside a `U+FFFD` namesake makes Show in Tracker select the wrong file; migrate Tracker reveal/open paths to byte-preserving transport (or skip unrepresentable paths cleanly).
 - **P2 (pre-existing, code review &, base `89a1cd585`, `apps/styled-edit/src/main.rs:3017-3039`, `crates/richtext/src/lib.rs:488-494`) · Generic File ▸ Import and non-`.rtf` document import use blocking `std::fs::read`:** Importing a FIFO or non-regular file blocks the import worker indefinitely while holding `ExpectedWindow`, preventing the app from quitting when the last window closes; check for regular files without blocking (`O_NONBLOCK` / `fstat` on one open handle).
 - **P2 (pre-existing, code review &, design review, base `89a1cd585`, `apps/styled-edit/src/convert.rs:362-370,527-540`, `doc.rs:621-629`, `crates/richtext/src/lib.rs:411-415`) · Rich Text table rows lose alignment, indentation/level, paragraph kind, and tab links on round-trip:** Table cells are exported as default Body paragraphs and imported into a default row, dropping right alignment, indent level, and Heading kind (contradicting the Save panel's `"Rich Text keeps everything in this document."` note), while a link on a cell-boundary tab loses its URL.
-- **P2 (pre-existing, code review, base `89a1cd585`, `crates/richtext/src/lib.rs:196-217,420-425`, `rtf.rs:294-319`) · Short table rows come back with extra tabs after Rich Text Save:** Every table row is emitted at the widest row's cell count, adding extra tabs to shorter rows and scaling output/work as height × max width.
 - **P2 (pre-existing, code review &, design review, base `89a1cd585`, `apps/styled-edit/src/convert.rs:277-297`, `crates/richtext/src/rtf.rs:479-491,1587-1593`) · `Builder::styled` forces heading/link/quote/code defaults back onto ordinary text spans that explicitly overrode them:** Turning Bold off on text inside a Heading, Underline off on a Link, or Italic off in a Quote loses the explicit override when read back from Rich Text (contradicting the Save panel's `"Rich Text keeps everything in this document."` note; prioritize ahead of cosmetic P3s).
 - **P2 (pre-existing, review & design review, `crates/app_server/src/shell/wm.rs:534` `restore_window` & `desktop.rs:1921` `focus_parent_or_topmost`) · Giving the keyboard to a window that has an open modal alert over it (via Activate / `restore_window`, or when one of multiple sibling alerts closes) leaves the keyboard on the parent underneath its alert:** Unify under one rule: whenever keyboard focus would go to a parent that still has an alert/dialog open over it, pass keyboard focus to the topmost remaining alert/dialog (NOT non-question panels such as Find). Prioritize first among RaiseGroup follow-ups.
 - **P3 (pre-existing, design review, base `89a1cd585`, `apps/styled-edit/src/main.rs:2361`) · `named_for` proposes `Notes.docx.rtf` / `Notes.docx.md` for a styled window holding styles over a `.docx`/`.odt` name:** `named_for` currently strips only `.rtf`, `.txt`, and Markdown extensions; when proposing from the window's own file, replace `.docx`/`.odt` with the target format's extension while keeping P2's rule for user-typed names.
@@ -20185,7 +20138,6 @@ spaces when another filter changes. Four tests, each failing on main
 - P3 (pre-existing, `crates/preview/src/kit/mod.rs` `text_view`, live QA `FINDING 077` on `3a4182b52`): In Viewer/Quick Look text previews, the line-number gutter is painted inside the horizontally scrolled content so pressing `→` scrolls line numbers and gutter tint out of view instead of pinning them at the left edge (needs design call).
 - P3 (pre-existing, `data/words/en.txt` & `apps/styled-edit` / `apps/viewer` / `apps/tracker`): Sweep the 224 straight apostrophes in `en.txt` contractions (including `“{}” couldn't be saved/imported/opened. {}`) to typographic `’` preserving catalog translations, and share a kit system-error formatter stripping `(os error N)` with a closing period across Tracker, StyledEdit, and Viewer.
 - P3 (pre-existing bonus notes from live QA on `3a4182b52`): (a) With Find open in Quick Look, the top text line is clipped in half; (b) clipped table columns report negative widths in the accessibility/agent tree; (c) German (`OLO_LANGUAGE=de`) file-panel dates use 12-hour AM times instead of 24-hour; (d) typing a path starting with `/` in the Save As name field moves the panel to `/` and drops slashes cleanly (no save), worth verifying UX intent.
-- P3 (`crates/richtext/src/docx.rs:86-94` & `odt.rs:230-244`, code review): Exporting an explicitly empty header and footer (`page_set: true` with all-empty parts) to Word (`.docx`) or OpenDocument (`.odt`) omits both parts, so reopening restores default page numbers (currently `page_set` is honored on RTF output only).
 - P3 (pre-existing, `apps/armada/src/{term_sync/window_tests.rs:15,tree_rows/quick_visits.rs:90,main.rs:9801,17371,projects.rs:125,pins.rs:2766,sidebar_filter.rs:1033,terminal_view.rs:1954}`): Several Armada fast tests use a 10 s `WAIT` constant instead of 75 s (or event-driven waits), causing occasional timeouts under heavy host build load while passing alone.
 - P3 (pre-existing, `apps/armada/src/host_setup.rs:4435`): Live test `a_host_with_another_build_of_the_daemon_is_updated_and_keeps_its_agents` downloads `brush` from GitHub inside the test container under a 180 s remote timeout and can flake when GitHub is slow.
 - P3 (pre-existing, `crates/armada-core/src/projects.rs:151-154` & `db.rs:691-710`, code review): Two simultaneous `project_edit` calls can broadcast `TreesUpdated` out of order so the older project list reaches Armada last until the next update.
@@ -20209,10 +20161,8 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 · `crates/app_server` `place` in a tab group leaves focus and yellow tab on the other window:** Reported during Save All 1a Tracker review (when placing/activating in a tab group, focus and the yellow tab stay on the other window).
 - **Stage 2 design note (not a bug) · `FolderMenu` `"Choose a Folder…"` as `MenuField::actions`:** design review recommends moving `"Choose a Folder…"` into `MenuField::actions` (after a separator line under choices) when Screenshot adopts `FolderMenu` in Stage 2 so both menus match (put on Decisions for Ben at Stage 2 since it adds a separator line to the menu Ben approved).
 - **Issue #146 follow-up (pending reporter logs, NOT a release blocker) · `crates/app_server/src/udev.rs:2344` rejects software-only EGL on live seats:** Hyper-V fresh Fedora VM (`hyperv_drm` / `simpledrm` with no 3D render node) hits `egl_device.is_software() && test_seat().is_none() => NoRenderNode => PrimaryGpuMissing` and bounces back to greeter. Waiting on reporter's `olo-app-server --probe-gpus` and `journalctl` logs (`issuecomment-7860862859`).
-- **P3 · `crates/richtext/src/docx.rs` trailing table gains an extra empty paragraph on read-back:** The DOCX writer adds a trailing `<w:p/>` after a final table (for Word), and the reader keeps it on round-trip.
 - **P3 (feature) · Quick Look & Viewer omit all pictures from office documents (`.docx`, `.odt`, `.rtf`) without indication:** `crates/preview/src/doc.rs:544` skips picture paragraphs and inline pictures without showing them or noting figures are omitted.
 - **P3 (Save All Stage 2 follow-up) · Preferences Saving pane & Screenshot save-folder menu live-watch missing/returning folder:** Watch the nearest existing ancestor folder (no polling) so the missing-folder problem note appears when a disk/folder disappears and disappears automatically when it comes back while the pane is open.
-- **P3 · `crates/richtext/src/docx.rs:295-316,352,784-788` header/footer XML walk ignores tracked-change history filter:** A one-part DOCX header/footer with current default left alignment and a former right alignment inside `w:pPrChange` reads on the right because the header/footer parser has its own walk outside the main document's history skip.
 - **P3 · `crates/preview/src/kit/mod.rs:19,2743` pre-existing rustfmt formatting drift (introduced in `3a4182b52`):** Clean up the 2 formatting hunks separately.
 - **P3 · `crates/richtext` `is_mono` heuristic collapses named monospace fonts (e.g. `"Fira Code"`) to generic `monospace = true` (`Courier New` on next write):** Across RTF/DOCX/ODT readers, `xml::is_mono` normalizes any monospaced family name to `(font: None, monospace: true)`. Distinguish named monospace families from the writer's generic monospace choice if StyledEdit needs to preserve named monospace fonts across RTF round-trips.
 - **P3 (test hygiene, pre-existing, review) · Polling-loop test waits in `apps/armada/src/`:** `host_setup.rs:7456` (`try_wait` loop), `host_setup.rs:8574` (250 ms sleep loop), and `main.rs:11302` (2 ms sleep loop) poll with sleeps instead of waiting on events/channels; replace with event-driven waits.
@@ -20371,16 +20321,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (`crates/app_server/src/shell/groups.rs:294-304`) · Bundle panel selects group front before checking `no_buffer`:** Frame rendering when a bundle loses its last drawable tab and SSD state on a later remap need a focused remap review.
 - **P3 (pre-existing, code review, `apps/armada/src/activity_preview.rs:919-936,1772-1784`, `activity_tab.rs:1888`) · Activity text preview cache ignores saved revision:** Previewing a locally edited copy, removing it, and saving the original again can keep showing the stale edited text because the text cache keys only by `(item_id, sha256)`.
 
-- **StyledEdit: ordinary Save replaces an externally changed file
-  without checking, and Word/OpenDocument export skips unreadable
-  pictures (P1, pre-existing, separate from Save All and File-attributes
-  designs).** `apps/styled-edit/src/doc.rs:1365-1381` and
-  `main.rs:2650-2657` save without checking whether the file changed on
-  disk since load; `convert.rs:518-527` and `pictures.rs:183-186` skip
-  unreadable pictures during conversion. Both stay open as separate
-  fixes outside the accepted `save-all-build.md` (which keeps ordinary
-  Markdown, plain text, and code Save unchanged) and `fa-builder-note.md`
-  (which applies the picture rule only to Rich Text).
 - **1Password support across all Olo features and Google setup fix
   (issue #131, medium priority, after the upcoming release).** On
   2026-12-18 Ben approved the settled design for all five remaining
@@ -38116,6 +38056,27 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**StyledEdit protects the file on disk and checks pictures on
+  export (`8f19032e6`).**~~ If another program changed the file or a
+  link points elsewhere, Save asks before replacing it. A pipe can't
+  take the place of a document. Word, OpenDocument and Rich Text
+  exports stop when a local picture can't be read. The file code from
+  `89a1cd585` through `76ade6a2b` already opens without waiting on a
+  pipe, follows links and syncs the draft and its folder.
+- ~~**Reopening Word, OpenDocument and Rich Text files
+  (`5e40839e6`).**~~ The tests cover adjacent tables, short rows,
+  numbering inside cells, text around a Word text box, a final table
+  and the current header alignment. Page fields keep spaces, extra
+  tabs and a deliberately blank page number. Picture descriptions
+  keep spaces and XML entities. Inline pictures already travel with
+  their paragraph (`760ef4104`, `8ba490709`).
+- ~~**macOS notifications (`1dfe6e999`).**~~ The kit sends the title
+  and message through UserNotifications after authorization. The
+  module and its test type-checked for Apple silicon on Linux. Run
+  the test and check delivery from a signed Mac app before shipping.
+- ~~**Doctor's dirty page fixture (`c388b54ec`).**~~ The kernel test
+  derives the page count from the same byte limit on each machine.
 
 - ~~**File drops and clipboard pictures keep trailing spaces and tabs (`cb3a349ca`).**~~
   A file named "Draft " now reaches the app with the space intact.
