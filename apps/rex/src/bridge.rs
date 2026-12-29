@@ -1452,6 +1452,9 @@ mod tests {
 
     #[tokio::test]
     async fn op_carries_only_the_final_output_in_a_readable_private_file() {
+        if !crate::test_isolated::here(op_carries_only_the_final_output_in_a_readable_private_file) {
+            return;
+        }
         use std::os::unix::fs::PermissionsExt;
         let scratch = crate::test_dir::new("op-draft-");
         let op = scratch.path().join("op");
@@ -1602,6 +1605,9 @@ mod present_tests {
     /// read: Ben, 2026-12-01.)
     #[test]
     fn the_skill_is_asked_about_for_each_agent_on_a_host() {
+        if !crate::test_isolated::here(the_skill_is_asked_about_for_each_agent_on_a_host) {
+            return;
+        }
         use SkillFor::*;
         let scratch = crate::test_dir::new("agents-");
         let home = scratch.path().to_owned();
@@ -1653,6 +1659,9 @@ mod present_tests {
     /// in a scratch home. The shims of before are seen and taken off.
     #[test]
     fn a_host_is_asked_what_it_has_and_the_skill_is_what_it_finds() {
+        if !crate::test_isolated::here(a_host_is_asked_what_it_has_and_the_skill_is_what_it_finds) {
+            return;
+        }
         let scratch = crate::test_dir::new("present-");
         let home = scratch.path().to_owned();
         std::fs::create_dir_all(home.join(".local/share/olo-rex-bridge/bin")).unwrap();
@@ -1875,6 +1884,9 @@ mod commands_tests {
     /// input's copy" is the caller's, and stays.
     #[test]
     fn a_refused_op_gives_the_hosts_own_its_input() {
+        if !crate::test_isolated::here(a_refused_op_gives_the_hosts_own_its_input) {
+            return;
+        }
         // (A folder of this run's own, made new: never one found there and emptied.)
         let scratch = crate::test_dir::new("shim-in-");
         let dir = scratch.path().to_owned();
@@ -2050,6 +2062,9 @@ mod commands_tests {
 
     #[test]
     fn the_installed_op_alias_gets_the_original_input_and_owns_its_answer() {
+        if !crate::test_isolated::here(the_installed_op_alias_gets_the_original_input_and_owns_its_answer) {
+            return;
+        }
         use std::os::unix::fs::PermissionsExt as _;
         use std::process::{Command, Stdio};
 
@@ -2103,6 +2118,9 @@ mod commands_tests {
     /// commands (what they were given).
     #[test]
     fn each_asks_the_desktop_or_is_the_hosts_own() {
+        if !crate::test_isolated::here(each_asks_the_desktop_or_is_the_hosts_own) {
+            return;
+        }
         let scratch = crate::test_dir::new("shim-");
         let dir = scratch.path().to_owned();
         let (shims, own) = (dir.join("shims"), dir.join("own"));
