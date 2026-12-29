@@ -333,14 +333,15 @@ fn in_home(cwd: &Held, home: &Path) -> io::Result<InHome> {
     Ok(InHome { repository, linked, skills: skills.map(|skills| skills.there) })
 }
 
-/// Links `selected` in Codex's `home` for an agent in `cwd`, and gives the skills there it is to
-/// be told not to use. `found` is what the start found in that home. Counts in `made` a folder
-/// made for the links.
-fn codex(home: &Path, found: io::Result<InHome>, made: &mut u64, cwd: &Path, state: &Path, rows: &[Installed], selected: &[Installed]) -> Result<Vec<String>> {
+/// Link the selected skills in this Codex home. Give the start the paths
+/// to hide, or ask it to look again if the selection changed.
+fn codex(engine: &ArmadaEngine, home: &Path, found: io::Result<InHome>, revision: u64, cwd: &Path, rows: &[Installed], selected: &[Installed]) -> Result<Option<Vec<String>>> {
+    let state = &engine.state_dir;
+    let registry = &engine.integrations.files;
     let dir = home.join(CODEX_SKILLS);
     let found = found.map_err(|_| unreadable())?;
     if rows.is_empty() && found.skills.is_none() {
-        return Ok(vec![]);
+        return Ok(Some(vec![]));
     }
     if home.starts_with(cwd) || !home.is_absolute() || found.repository.map_err(|_| unreadable())? {
         return Err(conflict());
@@ -362,14 +363,26 @@ fn codex(home: &Path, found: io::Result<InHome>, made: &mut u64, cwd: &Path, sta
         }
         fs::create_dir_all(home).map_err(|_| unreadable())?;
         private_folder(&home.join("skills"))?;
-        *made += u64::from(private_folder(&dir)?);
+        if private_folder(&dir)? {
+            registry.lock().unwrap().folders += 1;
+        }
         Some(fs::File::open(&dir).map_err(|_| unreadable())?.into())
     };
+    let gate = if let Some(fd) = &skills {
+        let folder = id(&fs::metadata(by_fd(fd)).map_err(|_| unreadable())?);
+        Some(registry.lock().unwrap().linking(folder))
+    } else {
+        None
+    };
+    let _linking = gate.as_ref().map(|gate| gate.lock().unwrap());
+    if registry.lock().unwrap().revision != revision {
+        return Ok(None);
+    }
     // Two imports of the same revision can point at the same object.
     // Use one link so an exclusion never hides the selected copy.
     let link = |r: &Installed| dir.join(format!("{}-{}", r.name, r.revision));
     let known = rows.iter().map(|r| (link(r), object(state, r))).collect::<BTreeMap<_, _>>();
-    let links = skills.as_ref().map(|skills| fs::read_dir(by_fd(skills))).transpose().map_err(|_| unreadable())?;
+    let links = skills.as_ref().map(|skills| skill_entries(&by_fd(skills))).transpose().map_err(|_| unreadable())?;
     for entry in links.into_iter().flatten() {
         let entry = entry.map_err(|_| unreadable())?;
         let path = entry.path();
@@ -390,6 +403,7 @@ fn codex(home: &Path, found: io::Result<InHome>, made: &mut u64, cwd: &Path, sta
     let mut disabled = vec![];
     for (path, dest) in known {
         if selected.iter().any(|r| link(r) == path) {
+            let path = by_fd(skills.as_ref().ok_or_else(unreadable)?).join(path.file_name().ok_or_else(unreadable)?);
             if !path.exists() {
                 symlink(dest, path).map_err(|_| unreadable())?;
             }
@@ -397,7 +411,7 @@ fn codex(home: &Path, found: io::Result<InHome>, made: &mut u64, cwd: &Path, sta
             disabled.push(path.join("SKILL.md").to_string_lossy().into_owned());
         }
     }
-    Ok(disabled)
+    Ok((registry.lock().unwrap().revision == revision).then_some(disabled))
 }
 
 /// Tells Codex not to use the skills at `disabled`.
@@ -446,28 +460,8 @@ impl ArmadaEngine {
         AT_A_RENAME.set(Some((when.to_owned(), Box::new(then))));
     }
 
-    /// `codex_home` as the daemon has it, and as the run is given it.
-    pub(in crate::engine) fn managed_skills(&self, agent: &StoredAgent, cwd: &Held, codex_home: [&Path; 2], rules: Option<&Path>, run: &Path, argv: &mut Vec<String>) -> Result<()> {
+    fn skills_to_launch(&self, agent: &StoredAgent) -> Result<(Vec<Installed>, Vec<Installed>)> {
         let m = &agent.manifest;
-        if m.cli == CliKind::Command {
-            return Ok(());
-        }
-        // (Codex's home is looked in from the agent's folder, as its run finds it, and before the
-        // lock is taken: on a mount that doesn't answer, it would hold up every other start.)
-        // (Another start can have made a folder for its links there by the time this one has the
-        // lock, and a skill have changed since. It then looks again.)
-        let [codex_home, in_run] = codex_home;
-        let mut before = *self.integrations.files.lock().unwrap();
-        let (found, mut made) = loop {
-            let found = if m.cli == CliKind::Codex { in_home(cwd, in_run) } else { Ok(InHome::default()) };
-            cwd.lost().map_err(|_| unreadable())?;
-            let made = self.integrations.files.lock().unwrap();
-            if *made == before {
-                break (found, made);
-            }
-            before = *made;
-        };
-        let mut hidden = vec![];
         let all = self.db.all_skills().map_err(db)?;
         let rows: Vec<_> = all
             .into_iter()
@@ -489,8 +483,38 @@ impl ArmadaEngine {
         for row in selected.iter().filter(|_| m.cli != CliKind::Antigravity) {
             check(row, &object(state, row))?;
         }
+        Ok((rows, selected))
+    }
+
+    /// `codex_home` as the daemon has it, and as the run is given it.
+    pub(in crate::engine) fn managed_skills(&self, agent: &StoredAgent, cwd: &Held, codex_home: [&Path; 2], rules: Option<&Path>, run: &Path, argv: &mut Vec<String>) -> Result<()> {
+        let m = &agent.manifest;
+        if m.cli == CliKind::Command {
+            return Ok(());
+        }
+        if m.cli == CliKind::Codex {
+            let [home, in_run] = codex_home;
+            loop {
+                let before = self.integrations.files.lock().unwrap().folders;
+                let found = in_home(cwd, in_run);
+                cwd.lost().map_err(|_| unreadable())?;
+                let registry = self.integrations.files.lock().unwrap();
+                if registry.folders != before {
+                    continue;
+                }
+                let revision = registry.revision;
+                let (rows, selected) = self.skills_to_launch(agent)?;
+                drop(registry);
+                if let Some(hidden) = codex(self, home, found, revision, cwd.path(), &rows, &selected)? {
+                    return if hidden.is_empty() { Ok(()) } else { hide(in_run, cwd, hidden, argv) };
+                }
+            }
+        }
+        cwd.lost().map_err(|_| unreadable())?;
+        let _registry = self.integrations.files.lock().unwrap();
+        let (_, selected) = self.skills_to_launch(agent)?;
+        let state = &self.state_dir;
         match m.cli {
-            CliKind::Codex => hidden = codex(codex_home, found, &mut made, cwd.path(), state, &rows, &selected)?,
             CliKind::Pi => {
                 for row in &selected {
                     add(argv, "--skill", object(state, row).to_string_lossy().into_owned());
@@ -523,9 +547,8 @@ impl ArmadaEngine {
                     add(argv, "--plugin-dir", bundle.to_string_lossy().into_owned());
                 }
             }
-            CliKind::Command => {}
+            CliKind::Codex | CliKind::Command => unreachable!(),
         }
-        drop(made);
-        if hidden.is_empty() { Ok(()) } else { hide(in_run, cwd, hidden, argv) }
+        Ok(())
     }
 }

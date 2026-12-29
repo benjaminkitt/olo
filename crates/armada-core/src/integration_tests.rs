@@ -1,3 +1,9 @@
+type BeforeSkillList = Box<dyn Fn(&std::path::Path)>;
+
+thread_local! {
+    pub(super) static BEFORE_SKILL_LIST: std::cell::RefCell<Option<BeforeSkillList>> = const { std::cell::RefCell::new(None) };
+}
+
 mod managed_integration_tests {
     use super::*;
     use crate::engine::integrations::Launch;
@@ -829,6 +835,70 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
             }
         }
         assert!(left.is_empty(), "the link of a skill since {left:?} was left");
+    }
+
+    #[test]
+    fn stalled_skill_reads_leave_other_codex_homes_free_to_start() {
+        use crate::folder_brings::Held;
+        let mut blocked = vec![];
+        for during in ["link", "import", "update"] {
+            let (eng, dir) = two_projects();
+            let mut agent = another_projects_skill(&eng, &dir);
+            agent.manifest.tree_id = "shop".into();
+            let work = dir.join("shop");
+            let home = dir.join("account");
+            let other = dir.join("other");
+            let links = home.join("skills/olo-armada-managed");
+            fs::create_dir_all(&links).unwrap();
+            let source = work.join("source");
+            fs::write(source.join("SKILL.md"), "Read the final").unwrap();
+            let pause = fs::canonicalize(if during == "link" { &links } else { &source }).unwrap();
+            let request = |change| Request::Skill { tree_id: "shop".into(), scope: Scope::Project, change };
+            let start = |account: &Path| eng.managed_skills(&agent, &Held::open(&work).unwrap(), [account, account], None, Path::new(""), &mut vec!["codex".into()]).is_ok();
+            let send = |change| ask(&eng, &CallerContext::operator(), request(change)).ok;
+            let (asked, paused) = mpsc::channel();
+            let (release, wait) = mpsc::channel::<()>();
+            let (done, completed) = mpsc::channel();
+            std::thread::scope(|scope| {
+                let stalled = scope.spawn(move || {
+                    BEFORE_SKILL_LIST.set(Some(Box::new(move |path| {
+                        if fs::canonicalize(path).is_ok_and(|p| p == pause) {
+                            let _ = asked.send(());
+                            assert_ne!(wait.recv_timeout(Duration::from_secs(30)), Err(mpsc::RecvTimeoutError::Timeout), "skill read was never released");
+                        }
+                    })));
+                    match during {
+                        "link" => start(&home),
+                        "import" => send(Skill::Import { name: "drafts".into(), source: "source".into(), harnesses: vec![CliKind::Codex], preview: false }),
+                        _ => send(Skill::Update { name: "notes".into(), preview: false }),
+                    }
+                });
+                paused.recv_timeout(Duration::from_secs(5)).expect("no directory read to hold");
+                let second = scope.spawn(move || {
+                    assert!(start(&other));
+                    assert!(fs::read_dir(other.join("skills/olo-armada-managed")).unwrap().flatten().any(|item| item.path().join("SKILL.md").is_file()));
+                    // A delayed link or update must not bring a removed skill back.
+                    if during != "import" {
+                        assert!(send(Skill::Remove { name: "notes".into() }));
+                    }
+                    done.send(()).unwrap();
+                });
+                let ran = completed.recv_timeout(Duration::from_secs(5)).is_ok();
+                assert!(!stalled.is_finished());
+                drop(release);
+                let accepted = stalled.join().unwrap();
+                second.join().unwrap();
+                if ran {
+                    assert_eq!(accepted, during != "update");
+                    if during == "link" {
+                        assert_eq!(fs::read_dir(&links).unwrap().count(), 0);
+                    }
+                } else {
+                    blocked.push(during);
+                }
+            });
+        }
+        assert!(blocked.is_empty(), "another home waited for {blocked:?}");
     }
 
     /// A Codex start whose folder doesn't answer (a mount that stalled) keeps no other agent

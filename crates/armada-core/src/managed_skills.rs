@@ -23,13 +23,23 @@ fn conflict() -> super::Error {
     error("The saved skill has changed. Import it again.")
 }
 
+fn skill_entries(path: &Path) -> io::Result<fs::ReadDir> {
+    #[cfg(test)]
+    crate::engine::tests::BEFORE_SKILL_LIST.with_borrow(|hook| {
+        if let Some(hook) = hook {
+            hook(path);
+        }
+    });
+    fs::read_dir(path)
+}
+
 fn read(root: &Path) -> Result<Files> {
     fn walk(root: &Path, sub: &Path, files: &mut Files, left: &mut usize) -> Result<()> {
         let here = root.join(sub);
         if sub.components().count() > 12 || !fs::symlink_metadata(&here).is_ok_and(|m| m.is_dir()) {
             return Err(unreadable());
         }
-        for item in fs::read_dir(here).map_err(|_| unreadable())? {
+        for item in skill_entries(&here).map_err(|_| unreadable())? {
             let item = item.map_err(|_| unreadable())?;
             let path = sub.join(item.file_name());
             if item.file_name() == ".git" || files.len() >= 256 {
@@ -240,7 +250,7 @@ impl ArmadaEngine {
         if scope == Scope::Project && tree.trim().is_empty() {
             return Err(error("Give the project name."));
         }
-        let _guard = self.integrations.files.lock().unwrap();
+        let mut registry = self.integrations.files.lock().unwrap();
         let owner = project(tree, scope);
         let agent = self.resolve_caller_agent(caller)?.is_some();
         let mut rows = self.db.integrations::<Installed>(owner, "skill").map_err(db)?;
@@ -270,24 +280,14 @@ impl ArmadaEngine {
         }
         let mut row = match (&change, previous) {
             (Skill::Import { source, .. }, None) => {
-                let base = if owner.is_empty() { self.home_dir.clone() } else { self.db.get_tree(owner).map_err(db)?.root_cwd.into() };
-                let path = fs::canonicalize(base.join(source)).map_err(|_| unreadable())?;
-                Installed {
-                    id: new_id(),
-                    name: name.clone(),
-                    scope,
-                    projects: vec![],
-                    origin: Origin::Imported { source: path.to_str().ok_or_else(unreadable)?.into() },
-                    revision: String::new(),
-                    files: vec![],
-                    copies: vec![],
-                }
+                Installed { id: new_id(), name: name.clone(), scope, projects: vec![], origin: Origin::Imported { source: source.clone() }, revision: String::new(), files: vec![], copies: vec![] }
             }
             (Skill::Import { .. }, _) => return Err(error("That name is already in use in this scope.")),
             (_, Some(row)) => row,
             _ => return Err(error("Only imported skills can be changed here.")),
         };
         let remove = matches!(change, Skill::Remove { .. });
+        let importing = matches!(change, Skill::Import { .. });
         let mut preview = false;
         let mut text = None;
         if matches!(change, Skill::Import { .. } | Skill::Assign { .. }) {
@@ -329,12 +329,32 @@ impl ArmadaEngine {
             }
             Skill::Remove { .. } => {}
             Skill::Update { preview: p, .. } | Skill::Import { preview: p, .. } => {
-                let Origin::Imported { source } = &row.origin else { return Err(conflict()) };
-                let from = Path::new(source);
+                let before = registry.revision;
+                drop(registry);
+                let Origin::Imported { source } = &mut row.origin else { return Err(conflict()) };
+                if importing {
+                    let base = if owner.is_empty() { self.home_dir.clone() } else { self.db.get_tree(owner).map_err(db)?.root_cwd.into() };
+                    let path = fs::canonicalize(base.join(&*source)).map_err(|_| unreadable())?;
+                    *source = path.to_str().ok_or_else(unreadable)?.into();
+                }
+                let from = Path::new(&*source);
                 if from.canonicalize().as_deref().ok() != Some(from) || agent && !self.project_folders(tree)?.iter().any(|r| from.starts_with(r)) {
                     return Err(unreadable());
                 }
                 let files = read(from)?;
+                registry = self.integrations.files.lock().unwrap();
+                if registry.revision != before {
+                    // A slow read must not undo a removal, a reassignment or
+                    // another update that finished while the source was busy.
+                    let current = self.db.integrations::<Installed>(owner, "skill").map_err(db)?.into_iter().find(|r| r.name == name);
+                    let unchanged = match current {
+                        None => importing,
+                        Some(r) => !importing && r.id == row.id && r.revision == row.revision && r.scope == row.scope && r.projects == row.projects && readers(&r) == programs,
+                    };
+                    if !unchanged {
+                        return Err(conflict());
+                    }
+                }
                 row.revision = digest(&files);
                 row.files = files.keys().cloned().collect();
                 preview = p;
@@ -352,6 +372,7 @@ impl ArmadaEngine {
         row.copies = vec![location(&self.state_dir, &row, programs)];
         if !preview {
             self.db.save_integration(&row.id, &row.projects, "skill", &name, (!remove).then_some(&row)).map_err(db)?;
+            registry.revision += 1;
             let _ = self.db.record_audit(caller.user.as_ref(), "skill", &row.id, serde_json::json!({"tree":tree,"removed":remove}));
         }
         if remove { Ok(ResponseData::Ok) } else { view(vec![row], vec![], text) }
