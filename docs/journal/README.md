@@ -6,6 +6,38 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Activity reports a refused stop in its own window
+
+*14:36*
+
+The host has no record of this tab. The message wraps below the list in a 300-point Activity window and leaves the choice of Force Close with the person.
+
+![Activity reports a refused stop in its own window](2026-12-29/143637-activity-reports-a-refused-stop-in-its-own-windo.png)
+
+### Quick Look returns to the requested size
+
+*14:36*
+
+After the scale changed to 1.25×, Quick Look accepted the same size again. The matching 45 and the first visible line both fit.
+
+![Quick Look returns to the requested size](2026-12-29/143637-quick-look-returns-to-the-requested-size.png)
+
+### File Actions below a KWrite window
+
+*14:36*
+
+On an Agent Screen, choosing File Actions by name opened the submenu below a 400-point window. The same menu used to lose its bottom rows.
+
+![File Actions below a KWrite window](2026-12-29/143635-file-actions-below-a-kwrite-window.png)
+
+### DeskCalc remembers the sum on this screen
+
+*14:36*
+
+Atlas reopened with 17 + 6 and the basic keypad. Briar kept 24 + 3 with the keypad hidden. Neither screen replaced the desktop’s calculation.
+
+![DeskCalc remembers the sum on this screen](2026-12-29/143630-deskcalc-remembers-the-sum-on-this-screen.png)
+
 ### Error text on AmigaOS panels and menus
 
 *13:51*
