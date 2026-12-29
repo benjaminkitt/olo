@@ -98,6 +98,37 @@ def build(scratch, experimental=False, cargo_profile=False):
     raise SystemExit(f"The build did not report an executable for {expected}.")
 
 
+def save_frame(session, path, *, box=None, as_shown=False):
+    """Save one compositor frame. A cropped picture also feeds the layout checks."""
+    from mmap import ACCESS_READ, mmap
+    from struct import unpack_from
+    from PIL import Image
+
+    # Avoid a full desktop PNG encode, decode and second encode. Keep
+    # raw pixels in the private session only until the file is open.
+    with tempfile.TemporaryDirectory(dir=session.scratch) as directory:
+        raw = Path(directory) / "frame.rgba"
+        session.ipc("screenshot", path=str(raw), format="rgba", as_shown=as_shown)
+        with raw.open("rb") as source:
+            raw.unlink()
+            if os.fstat(source.fileno()).st_size < 8:
+                raise ValueError("Missing screenshot dimensions.")
+            with mmap(source.fileno(), 0, access=ACCESS_READ) as buf:
+                size = unpack_from("<II", buf)
+                if not all(size) or len(buf) != 8 + 4 * size[0] * size[1]:
+                    raise ValueError("The screenshot dimensions do not match the pixels.")
+                image = Image.frombuffer("RGBA", size, memoryview(buf)[8:], "raw", "RGBA", 0, 1)
+                try:
+                    if box is None:
+                        image.save(path, compress_level=3)
+                        return
+                    crop = image.crop(box)
+                finally:
+                    image.close()
+    crop.save(path)
+    return crop
+
+
 class Session:
     def __init__(self, scratch, out, program=PROGRAM):
         self.name = "pilot"
@@ -265,7 +296,7 @@ class Session:
         (self.out / f"{name}.review.json").write_text(json.dumps(review, indent=2))
         (self.out / f"{name}.json").write_text(json.dumps(nodes, ensure_ascii=False, indent=2))
         (self.out / f"{name}.txt").write_text(report)
-        self.kit("shot", self.out / f"{name}.png")
+        save_frame(self, self.out / f"{name}.png")
         if " findings" not in report or re.search(r"\b[1-9][0-9]* findings", report):
             self.failures.append(name)
 

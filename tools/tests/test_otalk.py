@@ -1366,6 +1366,9 @@ else:
         ])
 
     def test_picture_waits_for_the_requested_surface_scale_and_look(self):
+        from PIL import Image
+        from struct import pack
+
         with tempfile.TemporaryDirectory() as tmp:
             session = script("otalk")["Session"](Path(tmp), Path(tmp))
             session.failures = []
@@ -1389,10 +1392,21 @@ else:
                     return next(reports)
                 events.append(op)
 
-            session.kit, session.menu = kit, menu
+            pixels = bytes(range(24))
+
+            def ipc(op, *, path, format, as_shown):
+                self.assertEqual((op, format, as_shown), ("screenshot", "rgba", False))
+                events.append(op)
+                Path(path).write_bytes(pack("<II", 3, 2) + pixels)
+
+            session.kit, session.menu, session.ipc = kit, menu, ipc
             with patch("time.sleep"):
                 session.capture("dark-1.5", window, [], 1.5, True)
-            self.assertEqual(events, ["review"] * 6 + ["picture", "picture", "shot"])
+            self.assertEqual(events, ["review"] * 6 + ["picture", "picture", "screenshot"])
+            with Image.open(Path(tmp) / "dark-1.5.png") as image:
+                self.assertEqual(image.size, (3, 2))
+                self.assertEqual(image.tobytes(), pixels)
+            self.assertFalse(list(Path(tmp).rglob("*.rgba")))
             self.assertEqual(json.loads((Path(tmp) / "dark-1.5.review.json").read_text()), review)
 
     def test_refresh_requires_the_output_to_report_120_hz(self):

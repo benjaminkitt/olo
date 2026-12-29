@@ -2398,30 +2398,8 @@ class Layouts(otalk["Session"]):
             wait_value("Result", "16.093 km", "Group")
 
     def frame_picture(self, name, window, mode, scale):
-        # The compositor already has RGBA pixels. Compress only the
-        # window crop, once. Keep the display adjustment in night mode.
-        from mmap import ACCESS_READ, mmap
-        from struct import unpack_from
-        from PIL import Image
-
-        raw = self.scratch / "frame.rgba"
-        self.ipc("screenshot", path=str(raw), format="rgba", as_shown=mode == "night")
-        with raw.open("rb") as source:
-            raw.unlink()
-            with mmap(source.fileno(), 0, access=ACCESS_READ) as buf:
-                if len(buf) < 8:
-                    raise ValueError("Missing screenshot dimensions.")
-                size = unpack_from("<II", buf)
-                if not all(size) or len(buf) != 8 + 4 * size[0] * size[1]:
-                    raise ValueError("The screenshot dimensions do not match the pixels.")
-                x, y, w, h = (round(window["frame"][k] * scale) for k in ("x", "y", "width", "height"))
-                image = Image.frombuffer("RGBA", size, memoryview(buf)[8:], "raw", "RGBA", 0, 1)
-                try:
-                    crop = image.crop((x, y, x + w, y + h))
-                finally:
-                    image.close()
-        crop.save(self.out / f"{name}.png")
-        return crop
+        x, y, w, h = (round(window["frame"][k] * scale) for k in ("x", "y", "width", "height"))
+        return otalk["save_frame"](self, self.out / f"{name}.png", box=(x, y, x + w, y + h), as_shown=mode == "night")
 
     def record(self, app, layout, mode, scale, picture):
         name = f"{mode}-{scale:g}-{layout}"

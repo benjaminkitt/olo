@@ -492,7 +492,7 @@ class Desktop(DEV["Session"]):
                 self.capture(name, window, nodes, scale, mode != "light")
                 if mode == "night":
                     # A normal screenshot omits the display's night adjustment.
-                    self.ipc("screenshot", path=str(OUT / f"{name}-display.png"), as_shown=True)
+                    DEV["save_frame"](self, OUT / f"{name}-display.png", as_shown=True)
         print("Checked", label, flush=True)
 
     def gone(self, title):
