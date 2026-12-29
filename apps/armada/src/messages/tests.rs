@@ -790,6 +790,10 @@ fn files_that_stay_of_a_message_not_sent_are_named() {
             }
             assert_eq!(desk.bar(bar), ("The fees are here.".to_owned(), 1 + usize::from(partly)));
             assert_eq!(desk.nodes().iter().any(|n| n.name.as_deref() == Some(stays.as_str())), stay, "replies: {replies}, removal refused with {refuses:?}, one of two: {partly}");
+            if partly && refuses == Some("io") {
+                desk.another(false);
+                assert!(!desk.nodes().iter().any(|n| n.name.as_deref() == Some(stays.as_str())), "the replacement was told to remove the old agent's files");
+            }
             // (Typed on: said no longer.)
             ask(&desk.window, move |app, cx| {
                 app.toast = None;
@@ -1062,6 +1066,22 @@ fn text_pasted_goes_to_whom_it_was_pasted_for_or_nowhere() {
     assert_eq!(desk.bar(agents).0, "", "b-api's text is in the lead's bar");
     show("b-api");
     assert_eq!(desk.bar(agents).0, "The fees: 2.4\n3.1");
+
+    for edited in [false, true] {
+        desk.write(agents, "Frais : à vérifier ici.");
+        ask(&desk.window, move |app, cx| {
+            app.message_row(agents).field.update(cx, |field, cx| field.set_selection("Frais : ".len().."Frais : à vérifier".len(), cx));
+        });
+        let text = desk.pasting(agents);
+        if edited {
+            desk.write(agents, "Revised fees ");
+        }
+        show("lead");
+        text(Some("2.4\r\n3.1"));
+        assert_eq!(desk.bar(agents).0, "");
+        show("b-api");
+        assert_eq!(desk.bar(agents).0, if edited { "Revised fees 2.4\n3.1" } else { "Frais : 2.4\n3.1 ici." });
+    }
 
     desk.on_status();
     let text = desk.pasting(status);

@@ -146,6 +146,8 @@ pub enum MessageMsg {
 pub struct Pasting {
     key: String,
     to: DraftTo,
+    // If the field switches drafts, the parked text has no caret.
+    replace: Option<(String, std::ops::Range<usize>)>,
 }
 
 /// Whom a draft's words go to.
@@ -219,6 +221,11 @@ enum Outcome {
     NoAnswer(String),
 }
 
+enum FileWarning {
+    Drop(String),
+    Left { agent_id: String, why: String },
+}
+
 /// A bar's own: its field, each agent's draft, whose draft the field holds now, and what
 /// the status line says of its last message (to take away when the person types again).
 /// Files go with it ([`crate::attachments`]): what is attached is part of the draft, put by
@@ -253,7 +260,7 @@ pub struct MessageRow {
     /// back may still be in its agent's folder, by the draft it is of ([`MessageTo::key`]): said
     /// in its line while that draft is in the field, until the person types, sends, attaches or
     /// drags something else over it there.
-    refused: HashMap<String, String>,
+    refused: HashMap<String, FileWarning>,
     /// Past messages sent by this person from this bar, oldest first, keyed by
     /// [`MessageTo::key`]. Source of truth is the daemon's `inbox` (`Request::MessageHistory`),
     /// with accepted sends appended here at once for zero-latency stepping.
@@ -495,7 +502,7 @@ impl ArmadaApp {
         if let Some(draft) = draft {
             self.message_row(from).field.update(cx, move |f, cx| {
                 // The field moves between agents. Its undo history and
-                // any pending paste belong to the draft we just parked.
+                // any pending paste belong to the previous draft.
                 f.clear_secret(cx);
                 f.set_text(draft, cx);
                 f.caret_to_end(cx);
@@ -758,17 +765,20 @@ impl ArmadaApp {
             None if from == MessageFrom::Agent => DraftTo::Agent(self.agents.iter().find(|a| self.message_key(&a.tree_id, &a.handle) == key).map(|a| a.agent_id.clone())),
             None => DraftTo::Agent(self.bar_addressed(from).to.map(|to| to.agent_id)),
         };
+        let field = self.message_row(from).field.read(cx);
+        let range = field.selection();
+        let replace = (range.start < field.text().len()).then(|| (field.text().to_owned(), range));
         self.coming(from, &key);
         cx.invalidate();
         let me = cx.messenger();
         Some(move |item: Option<olo_kit::ClipboardItem>| {
-            me.send(Msg::Message(MessageMsg::Pasted(from, Pasting { key, to }, item.and_then(|item| item.text()))));
+            me.send(Msg::Message(MessageMsg::Pasted(from, Pasting { key, to, replace }, item.and_then(|item| item.text()))));
         })
     }
 
     /// The clipboard's answer to a paste: put in its draft, in the field or kept, where that
     /// goes to whom it went to as Paste was chosen, and nowhere else.
-    fn text_pasted(&mut self, from: MessageFrom, Pasting { key, to }: Pasting, text: Option<String>, cx: &mut Cx<Self>) {
+    fn text_pasted(&mut self, from: MessageFrom, Pasting { key, to, replace }: Pasting, text: Option<String>, cx: &mut Cx<Self>) {
         let still = match (&to, self.answers(from, &key)) {
             (DraftTo::Answer { id, agent_id }, Some(now)) => (id, agent_id) == (&now.id, &now.agent_id),
             (DraftTo::Agent(Some(agent_id)), None) => self.draft_goes_to(from, &key, agent_id),
@@ -780,7 +790,14 @@ impl ArmadaApp {
                 self.message_row(from).field.update(cx, |f, cx| f.insert(&text, cx));
             } else {
                 let text = text.replace("\r\n", "\n").replace('\r', "\n");
-                self.message_row_mut(from).drafts.entry(key.clone()).or_default().push_str(&text);
+                let draft = self.message_row_mut(from).drafts.entry(key.clone()).or_default();
+                if let Some((before, range)) = replace
+                    && before == *draft
+                {
+                    draft.replace_range(range, &text);
+                } else {
+                    draft.push_str(&text);
+                }
             }
         }
         self.came(from, &key, cx);
@@ -968,7 +985,8 @@ impl ArmadaApp {
         // (What is dragged over it that it won't take, what was dropped on it and wasn't
         // attached, or files that may still be on the host: over the rest, while it is so.)
         let over = match (&row.dragged, row.refused.get(&key)) {
-            (Some(Err(why)), _) | (_, Some(why)) => Some(why.clone()),
+            (Some(Err(why)), _) | (_, Some(FileWarning::Drop(why))) => Some(why.clone()),
+            (_, Some(FileWarning::Left { agent_id, why })) if to.as_ref().is_some_and(|to| &to.agent_id == agent_id) => Some(why.clone()),
             _ => over,
         };
         let taking = matches!(row.dragged, Some(Ok(())));
@@ -1123,7 +1141,7 @@ impl ArmadaApp {
         row.dragged = None;
         row.nothing_refused();
         if let (Some(key), Some(why)) = (row.holds.clone(), why) {
-            row.refused.insert(key, why);
+            row.refused.insert(key, FileWarning::Drop(why));
         }
     }
 
@@ -1178,9 +1196,10 @@ impl ArmadaApp {
                     Ok(sent) => self.record_sent_history(from, sent),
                     Err(unsent) if self.goes_back(from, &unsent.message, cx) => {
                         let key = unsent.message.key.clone();
+                        let warning = unsent.left.map(|why| FileWarning::Left { agent_id: unsent.message.agent_id.clone(), why });
                         self.give_back(from, unsent.message, cx);
-                        if let Some(left) = unsent.left {
-                            self.message_row_mut(from).refused.insert(key, left);
+                        if let Some(warning) = warning {
+                            self.message_row_mut(from).refused.insert(key, warning);
                         }
                     }
                     // (Its row says it, on its agent's page. One that isn't listed has none; what
