@@ -477,6 +477,17 @@ impl<V: View> LocalWindow<V> {
         self.with(cx, |window| window.close_window());
     }
 
+    /// Pass a key already queued for the opener to its new dialog while
+    /// the keyboard changes hands. The two windows share one event queue.
+    pub fn take_key(&self, cx: &mut WindowCx, event: impl crate::KeyEvent) -> bool {
+        let input = WindowEvent::Input(event.to_platform_input(), 0, crate::platform::right_control_held(), cx.core.input_key.map(crate::platform::InputDetail::Key));
+        if self.with(cx, |window| window.handle(input)).is_none() {
+            return false;
+        }
+        cx.stop_propagation();
+        true
+    }
+
     /// Whether it's still open.
     pub fn is_open(&self, cx: &WindowCx) -> bool {
         cx.looper.state::<Windows>().is_some_and(|w| w.map.contains_key(&self.id))
@@ -1104,17 +1115,20 @@ impl WindowCore {
             }
         }
         if self.nodes[id].scroll.is_some() {
-            // (What it holds is under it, wherever it's scrolled to.)
-            reach = bounds;
             self.measure_scroll(id);
         }
-        self.nodes[id].reach = reach;
-        reach
+        // The parent can only show what passes through this node's clip.
+        // An invisible page still takes up its space in layout.
+        let node = &mut self.nodes[id];
+        if node.scroll.is_some() || node.style.overflow.x != crate::Overflow::Visible || node.style.overflow.y != crate::Overflow::Visible {
+            reach = bounds;
+        }
+        node.reach = reach;
+        if node.style.visibility == crate::Visibility::Hidden { Bounds::default() } else { reach }
     }
 
-    /// How far a scroller goes, from what it holds as just laid out
-    /// (GPUI's sum: its children's extent and its padding, less its own
-    /// size); kept within that if it shrank.
+    /// Count visible content that extends past its row or column, while
+    /// keeping the row's own bounds for scrolling to an item.
     fn measure_scroll(&mut self, id: NodeId) {
         let node = &self.nodes[id];
         let Some(handle) = node.scroll.clone() else { return };
@@ -1124,12 +1138,14 @@ impl WindowCore {
         let (mut low, mut high) = (point(Pixels::MAX, Pixels::MAX), Point::default());
         for child in &node.children {
             let Some(child) = self.nodes.get(*child) else { continue };
-            low = low.min(&child.bounds.origin);
-            high = high.max(&child.bounds.bottom_right());
+            if child.style.visibility == crate::Visibility::Visible {
+                low = low.min(&child.bounds.origin);
+                high = high.max(&child.reach.bottom_right());
+            }
             children.push(Bounds { origin: child.bounds.origin - bounds.origin, size: child.bounds.size });
         }
         drop(children);
-        let content: Size<Pixels> = if node.children.is_empty() { bounds.size } else { size(high.x - low.x, high.y - low.y) };
+        let content: Size<Pixels> = if low.x == Pixels::MAX { bounds.size } else { size(high.x - low.x, high.y - low.y) };
         let padding = node.style.padding.to_pixels(bounds.size.into(), self.gfx.rem_size);
         let round = |v: Pixels| px((v.0 * 100.0).round() / 100.0).max(px(0.));
         let mut max = size(round(content.width + padding.left + padding.right - bounds.size.width), round(content.height + padding.top + padding.bottom - bounds.size.height));
@@ -1222,7 +1238,7 @@ impl WindowCore {
             self.motion = Arc::new(motion);
         }
         let nodes = &self.nodes;
-        self.all_motion = self.window_listeners.iter().any(|id| nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.all_motion));
+        self.all_motion = self.window_listeners.iter().any(|id| nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.all_motion) && self.is_shown(*id));
         self.items_stale = false;
     }
 
@@ -1387,6 +1403,7 @@ impl WindowCore {
                 role: agent.role,
                 name: agent.name.clone(),
                 value: agent.value.clone(),
+                detail: None,
                 bounds: inset_across(shown(node.bounds), agent.inset),
                 enabled: !inter.disabled,
                 clickable: !inter.disabled && agent.clickable.unwrap_or(!inter.click.is_empty() || !inter.mouse_down.is_empty()),
@@ -1418,8 +1435,15 @@ impl WindowCore {
             Some(handle) => shift + handle.drawn_offset(self.gfx.scale_factor),
             None => shift,
         };
+        let first = out.len();
         for child in &node.children {
             self.agent_nodes(scope, *child, inner, shift, out);
+        }
+        if let Some(label) = node.inter.as_ref().and_then(|i| i.field_label.as_ref())
+            && let Some(field) = out[first..].iter_mut().find(|n| matches!(n.role, "TextInput" | "PasswordInput" | "MultilineTextInput"))
+            && field.name.as_ref().is_none_or(|name| name.trim().is_empty())
+        {
+            field.name = Some(label.clone());
         }
     }
 
@@ -1583,16 +1607,31 @@ impl<'a> WindowCx<'a> {
                 if matches!(input, I::MouseMove(_) | I::PointerArrived(_) | I::MouseDown(_) | I::MouseUp(_) | I::MouseExited(_) | I::ScrollWheel(_) | I::Pinch(_) | I::FileDrop(_)) {
                     self.core.mouse_from = number;
                 }
-                crate::platform::taking_input(command);
-                use crate::platform::InputDetail;
-                match detail {
-                    Some(InputDetail::Key(key)) => self.core.input_key = Some(key),
-                    Some(InputDetail::Pen(pressure)) => self.core.tablet_pressure = pressure,
-                    None => {}
+                // A popup or a field opened by the previous click can
+                // have the keyboard before its first draw installs the
+                // listeners. Keep presses and releases in order without
+                // drawing again for a field that stays disabled.
+                let waiting = (self.core.pending_focus.is_some() || self.core.pending_focus_handle.is_some()) && (self.core.needs_commit || !self.core.dirty_views.is_empty());
+                let before_draw = (self.core.commits == 0 || waiting) && matches!(input, I::KeyDown(_) | I::KeyUp(_) | I::ModifiersChanged(_) | I::CancelPendingKey);
+                let dispatch = move |cx: &mut WindowCx| {
+                    if !cx.core.closed {
+                        crate::platform::taking_input(command);
+                        use crate::platform::InputDetail;
+                        match detail {
+                            Some(InputDetail::Key(key)) => cx.core.input_key = Some(key),
+                            Some(InputDetail::Pen(pressure)) => cx.core.tablet_pressure = pressure,
+                            None => {}
+                        }
+                        cx.dispatch_input(input);
+                        cx.core.input_key = None;
+                        cx.core.tablet_pressure = None;
+                    }
+                };
+                if before_draw {
+                    self.flush_then(dispatch);
+                } else {
+                    dispatch(self);
                 }
-                self.dispatch_input(input);
-                self.core.input_key = None;
-                self.core.tablet_pressure = None;
             }
             WindowEvent::Ime(ime) => self.dispatch_ime(ime),
             WindowEvent::Drawn(drawn) => self.offscreen_drawn(drawn),
@@ -2191,6 +2230,9 @@ impl<'a> WindowCx<'a> {
         // or the wait is over.
         if let Some(until) = core.commit_held {
             if Instant::now() < until {
+                // Recording cleared the paint queue. When the hold ends,
+                // rebuild the list from those recordings.
+                core.items_stale |= !recorded.is_empty();
                 core.nothing_for_the_stage();
                 return;
             }
@@ -2534,6 +2576,12 @@ impl<'a> WindowCx<'a> {
         if let Some(cancel) = self.core.key_cancel.take() {
             cancel(self);
         }
+    }
+
+    /// Tell the input method the focused field ended its composition.
+    /// The field keeps the keyboard for the next character.
+    pub fn stop_ime(&mut self) {
+        self.on_display(|window| window.stop_ime());
     }
 
     /// Tells the input method where the text being typed is (its caret,
@@ -3037,16 +3085,23 @@ impl<'a> WindowCx<'a> {
         });
     }
 
-    /// A click at `at` handed to a window with no display, as if the
-    /// person made it (the lint clicks each tab).
+    /// Clicks at `at` on a headless display. The window's looper replies
+    /// after the release. A subsequent query then follows any messages
+    /// the click handlers sent to the window.
     #[doc(hidden)]
-    pub fn headless_click(&self, at: Point<Pixels>) {
+    pub fn headless_click(&self, at: Point<Pixels>) -> std::sync::mpsc::Receiver<()> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let looper = self.looper.handle();
         self.on_display(move |window| {
             let (button, modifiers) = (crate::MouseButton::Left, crate::Modifiers::default());
             window.headless_input(crate::PlatformInput::MouseMove(crate::MouseMoveEvent { position: at, pressed_button: None, modifiers }));
             window.headless_input(crate::PlatformInput::MouseDown(crate::MouseDownEvent { button, position: at, modifiers, click_count: 1, first_mouse: false }));
             window.headless_input(crate::PlatformInput::MouseUp(crate::MouseUpEvent { button, position: at, modifiers, click_count: 1 }));
+            looper.post(move |_| {
+                let _ = tx.send(());
+            });
         });
+        rx
     }
 
     /// The pointer moved to `at` (with `button` and `modifiers` held) over a window with

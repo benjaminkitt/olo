@@ -29,7 +29,7 @@ use olo_armada_proto::{DaemonStatus, Request, ResponseData};
 use olo_kit::menu::Menu;
 use olo_kit::search::{Facet, FilterBar, SearchEvent, SearchField, search_field};
 use olo_kit::widgets::{Button, Cell, Column, ColumnListView, ListModel, StringView};
-use olo_kit::{Cx, Element, FontWeight, IntoElement as _, Painter, ParentElement as _, SharedString, Styled as _, View as _, div, metrics as m, px, style, theme};
+use olo_kit::{Cx, Element, FontWeight, InteractiveElement as _, IntoElement as _, Painter, ParentElement as _, SharedString, Styled as _, View as _, div, metrics as m, px, style, theme};
 
 use crate::activity_marks::{self, Marks};
 use crate::arrivals::Arrival;
@@ -126,6 +126,15 @@ impl Filter {
     }
 }
 
+/// An event number belongs to one visit to one host and project.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct PendingItem {
+    pub(super) seq: u64,
+    since: u64,
+    /// A conversation link can ask for more pages to find a message.
+    seek: bool,
+}
+
 /// The Activity tab's own state, kept by the window.
 pub struct ActivityPane {
     /// The tree and host these items are of (the host as the app keys it).
@@ -174,6 +183,8 @@ pub struct ActivityPane {
     pub who_names: BTreeSet<(String, bool)>,
     /// Items unseen when the tab was last shown in front: drawn new until it is left.
     pub fresh: Looked,
+    /// The page needs a first look when it comes out from behind the sidebar.
+    look_on_reveal: bool,
     /// Marks the person put on items by a command, on their way to their hosts; and what is
     /// said as each is answered, by the host and project it is of, in the order they were
     /// made.
@@ -184,12 +195,11 @@ pub struct ActivityPane {
     /// The files being opened by Open File, whose items are read once they are.
     opening: Vec<Weak<Opening>>,
     /// An item to select once it is listed (a note pressed).
-    pub want: Option<u64>,
-    /// The next list goes on till the item wanted is in it, however far down it is.
-    seek: bool,
+    pub(super) want: Option<PendingItem>,
     /// Remove File… asked of these files (their ids), waiting for the person's word.
     pub confirm: Option<Vec<String>>,
-    pub saving: Option<Saving>,
+    /// A transfer can outlive the visit that started it. Each host has its own.
+    pub saving: Vec<Saving>,
     save_check: Option<SaveCheck>,
     presence_pending: BTreeMap<(SavedKey, u64), bool>,
     pub saved: Saved,
@@ -264,17 +274,17 @@ impl ActivityPane {
             list: ListModel::new(true),
             selected: BTreeSet::new(),
             fresh: Looked::default(),
+            look_on_reveal: false,
             marking: Marks::default(),
             marks: BTreeMap::new(),
             marked: 0,
             opening: Vec::new(),
             want: None,
-            seek: false,
             confirm: None,
-            saving: None,
+            saving: Vec::new(),
             save_check: None,
             presence_pending: BTreeMap::new(),
-            saved: Saved::load_at(saved_at),
+            saved: Saved::opening(saved_at, cx),
             checked: None,
             asking: false,
             asks: 0,
@@ -451,6 +461,7 @@ pub(crate) enum ItemPlace {
 
 /// Items being saved: how far, and the way to stop.
 pub struct Saving {
+    pub(crate) host: String,
     pub(crate) picture: Option<olo_kit::Messenger<crate::picture_window::PictureMsg>>,
     pub stop: Arc<AtomicBool>,
     pub progress: Progress,
@@ -509,6 +520,12 @@ pub(crate) enum SavingEnd {
     Failed(String),
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PinsSeen {
+    Activity,
+    AgentPins(u64),
+}
+
 #[derive(Clone, Debug)]
 pub enum ActivityMsg {
     /// The list asked for again now (its gathering's moment up).
@@ -540,20 +557,22 @@ pub enum ActivityMsg {
     PathsChecked(Vec<(SavedProbe, bool)>),
     FilesChecked(FileVisit, Option<u64>, FileAction, Vec<CheckedFile>),
     /// The files opened, by their ids, and why one couldn't be.
-    FilesOpened(FileVisit, FileAction, Vec<String>, Result<(), String>),
+    FilesOpened(FileVisit, Vec<String>, Result<(), String>),
     Archive(bool),
     RemoveFiles,
     ConfirmRemove,
     CancelRemove,
-    Progress(Progress),
-    Stop,
+    Progress(Arc<AtomicBool>, Progress),
+    Stop(Arc<AtomicBool>),
+    /// The index read on a worker while the window opened.
+    PathsLoaded(SavedWriter, SavedPaths),
     /// One file saved and recorded, as the rest go on.
     Saved(SavedReceipt),
     /// Saving ended, with the actual folder used or why it stopped short.
-    SavingEnded(SavingEnd),
+    SavingEnded(Arc<AtomicBool>, SavingEnd),
     /// The host's answer to a removal or to marks put on as the person looks, what to say of
     /// it, and which telling of pins seen it answers ([`ArmadaApp::pins_told`]).
-    Done(u64, Result<(), String>, String, Option<u64>),
+    Done(u64, Result<(), String>, String, Option<PinsSeen>),
     /// A host's answer to the first of a project's marks on their way.
     Marked((String, String), Result<(), String>),
     /// The preview split divider was dragged or double-clicked.
@@ -612,15 +631,57 @@ pub(crate) struct SavedReceipt {
     revision: u64,
 }
 
+/// Keep the original JSON strings for UTF-8 paths. A Downloads folder can also have
+/// a name that only round-trips as Unix bytes.
+#[derive(Clone, Debug)]
+struct SavedPath(PathBuf);
+
+impl serde::Serialize for SavedPath {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use std::os::unix::ffi::OsStrExt as _;
+        match self.0.to_str() {
+            Some(text) => serializer.serialize_str(text),
+            None => serializer.serialize_bytes(self.0.as_os_str().as_bytes()),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for SavedPath {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use std::os::unix::ffi::OsStringExt as _;
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Name {
+            Text(String),
+            Bytes(Vec<u8>),
+        }
+        Ok(Self(match Name::deserialize(deserializer)? {
+            Name::Text(text) => text.into(),
+            Name::Bytes(bytes) => std::ffi::OsString::from_vec(bytes).into(),
+        }))
+    }
+}
+
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-struct SavedPaths {
+pub(crate) struct SavedPaths {
     #[serde(default)]
-    hosts: BTreeMap<String, BTreeMap<String, BTreeMap<String, PathBuf>>>,
+    hosts: BTreeMap<String, BTreeMap<String, BTreeMap<String, SavedPath>>>,
 }
 
 impl SavedPaths {
+    fn read(path: &Path) -> std::io::Result<Self> {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        #[cfg(test)]
+        crate::picture_window::saved_io_test::reach(path);
+        let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        serde_json::from_reader(std::io::BufReader::new(file)).map_err(std::io::Error::other)
+    }
+
     fn put(&mut self, key: &SavedKey, path: PathBuf) {
-        self.hosts.entry(key.host.clone()).or_default().entry(key.tree.clone()).or_default().insert(key.item.clone(), path);
+        self.hosts.entry(key.host.clone()).or_default().entry(key.tree.clone()).or_default().insert(key.item.clone(), SavedPath(path));
     }
 }
 
@@ -646,9 +707,38 @@ impl Saved {
         state.join("armada").join("saved.json")
     }
 
-    fn load_at(path: PathBuf) -> Saved {
-        let saved = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Saved { path, ..saved }
+    fn opening(path: PathBuf, cx: &mut Cx<ArmadaApp>) -> Self {
+        let saved = Self { path, ..Self::default() };
+        let writer = saved.writer();
+        cx.work(
+            move || {
+                let paths = writer.file().paths.clone();
+                (writer, paths)
+            },
+            |(writer, paths)| Msg::Activity(ActivityMsg::PathsLoaded(writer, paths)),
+        );
+        saved
+    }
+
+    #[cfg(test)]
+    fn load_at(path: PathBuf) -> Self {
+        let mut saved = Self { path, ..Self::default() };
+        saved.paths = saved.writer().file().paths.clone();
+        saved
+    }
+
+    fn loaded(&mut self, writer: SavedWriter, mut paths: SavedPaths) -> bool {
+        if paths.hosts.is_empty() || self.writer.get().is_none_or(|current| !Arc::ptr_eq(&current.0, &writer.0)) {
+            return false;
+        }
+        // A receipt can reach the window before the startup read does.
+        for key in self.revisions.keys() {
+            if let Some(path) = self.get(&key.host, &key.tree, &key.item) {
+                paths.put(key, path.clone());
+            }
+        }
+        self.paths = paths;
+        true
     }
 
     /// The save workers share a writer. The looper uses its own copy of the paths.
@@ -658,11 +748,12 @@ impl Saved {
 
     /// Where item `item` of project `tree` on host `host` (as the app keys it) was saved.
     pub(crate) fn get(&self, host: &str, tree: &str, item: &str) -> Option<&PathBuf> {
-        self.paths.hosts.get(host)?.get(tree)?.get(item)
+        Some(&self.paths.hosts.get(host)?.get(tree)?.get(item)?.0)
     }
 
     pub(crate) fn revision(&self, key: &SavedKey) -> u64 {
-        self.revisions.get(key).copied().unwrap_or_default()
+        // A preview made before the index arrived has revision zero.
+        self.revisions.get(key).copied().unwrap_or_else(|| u64::from(self.get(&key.host, &key.tree, &key.item).is_some()))
     }
 
     pub(crate) fn missing(&self, key: &SavedKey) -> bool {
@@ -721,11 +812,30 @@ impl Saved {
 pub(crate) struct SavedWriter(Arc<Mutex<SavedFile>>);
 
 impl SavedWriter {
+    /// The startup read and the first save use the same lock. Whichever
+    /// worker gets there first loads the earlier paths before any write.
+    fn file(&self) -> std::sync::MutexGuard<'_, SavedFile> {
+        let mut file = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if file.revision == 0 {
+            if !file.path.as_os_str().is_empty() {
+                match SavedPaths::read(&file.path) {
+                    Ok(paths) => file.paths = paths,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    // Keep new paths in this window without overwriting a
+                    // saved.json we couldn't read.
+                    Err(_) => file.path.clear(),
+                }
+            }
+            file.revision = 1;
+        }
+        file
+    }
+
     /// Called on a save worker. The lock covers the new entry and its replacement of saved.json.
     pub(crate) fn record(&self, key: SavedKey, path: PathBuf) -> SavedReceipt {
         #[cfg(test)]
         crate::picture_window::saved_io_test::reach(&path);
-        let mut file = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut file = self.file();
         file.paths.put(&key, path.clone());
         file.revision += 1;
         file.keep();
@@ -748,14 +858,8 @@ impl SavedFile {
         }
         #[cfg(test)]
         crate::picture_window::saved_io_test::reach(path);
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
         if let Ok(json) = serde_json::to_vec(&self.paths) {
-            let part = path.with_extension("json.part");
-            if std::fs::write(&part, json).is_ok() {
-                let _ = std::fs::rename(&part, path);
-            }
+            let _ = olo_kit_base::store::write_private(path, &json);
         }
     }
 }
@@ -1207,8 +1311,19 @@ impl ArmadaApp {
         visit.project == self.project_generation && visit.host == self.activity.host && visit.host == self.host_key() && !self.leaving_host()
     }
 
+    fn saving_here(&self) -> Option<&Saving> {
+        if self.leaving_host() {
+            return None;
+        }
+        self.activity.saving.iter().find(|s| s.host == self.activity.host)
+    }
+
+    pub(crate) fn activity_save_busy_on(&self, host: &str) -> bool {
+        self.activity.saving.iter().any(|s| s.host == host) || (host == self.activity.host && self.activity.save_check.is_some())
+    }
+
     pub(crate) fn activity_save_busy(&self) -> bool {
-        self.activity.saving.is_some() || self.activity.save_check.is_some()
+        self.activity_save_busy_on(&self.activity.host)
     }
 
     pub(crate) fn checking_activity_picture(&self, key: &SavedKey) -> bool {
@@ -1298,7 +1413,8 @@ impl ArmadaApp {
     pub(crate) fn activity_item_menu(&self, menu: Menu, place: ItemPlace) -> Menu {
         let a = &self.activity;
         let ready = a.confirm.is_none() && self.conn.is_some();
-        let idle = a.saving.is_none() && ready;
+        let saving = self.saving_here().is_some();
+        let idle = !saving && ready;
         let can_save = !self.activity_save_busy() && ready;
         let mut files = 0;
         let mut saved = 0;
@@ -1337,8 +1453,8 @@ impl ArmadaApp {
             .enabled(idle && saved > 0)
             .item("Show File in Folder", "activity.show")
             .enabled(idle && saved > 0);
-        if place == ItemPlace::Bar || a.saving.is_some() {
-            menu = menu.item("Stop Saving", "activity.stop").enabled(a.saving.is_some());
+        if place == ItemPlace::Bar || saving {
+            menu = menu.item("Stop Saving", "activity.stop").enabled(saving);
         }
         menu = menu.separator().item(if new { "Mark as Read" } else { "Mark as Unread" }, "activity.read").enabled(marks && ready && !a.older && (new || unreadable));
         if !marks && self.status.is_some() {
@@ -1395,7 +1511,10 @@ impl ArmadaApp {
             "activity.save_all" => ActivityMsg::SaveAll,
             "activity.open" => ActivityMsg::Open,
             "activity.show" => ActivityMsg::ShowInFolder,
-            "activity.stop" => ActivityMsg::Stop,
+            "activity.stop" => {
+                let Some(saving) = self.saving_here() else { return false };
+                ActivityMsg::Stop(saving.stop.clone())
+            }
             "activity.archive" => ActivityMsg::Archive(self.activity_to_archive()),
             "activity.remove" => ActivityMsg::RemoveFiles,
             "activity.read" => {
@@ -1428,6 +1547,8 @@ impl ArmadaApp {
         self.activity.again = false;
         self.activity.wanted += 1;
         self.activity.since = self.activity.wanted;
+        self.activity.want = None;
+        self.activity.resort = None;
         self.activity.tree_id = self.active_tree.clone();
         self.activity.host = host;
         self.activity.items.clear();
@@ -1574,7 +1695,7 @@ impl ArmadaApp {
         };
         // (A sort just chosen: the list asked on till the row it follows is in it.)
         // (And one wanted from further down, a message of a conversation: asked on till it is.)
-        let reach = self.activity.resort.flatten().or(self.activity.want.filter(|_| self.activity.seek)).filter(|_| !past);
+        let reach = self.activity.resort.flatten().or(self.activity.want.filter(|item| item.seek).map(|item| item.seq)).filter(|_| !past);
         let older = !self.status.as_ref().is_some_and(|s| s.activity);
         // (The whole list's counts, for the filters and the heading, with a first page, from
         // a host that has them.)
@@ -1633,8 +1754,9 @@ impl ArmadaApp {
         } else {
             match page {
                 Ok(page) => self.activity_took(page, past, cx),
-                // (Said where the list is; the last list stays.)
-                Err(why) => self.toast = Some((olo_kit::tr!("Activity couldn’t be read: {}", why), true)),
+                // A background refresh must leave the result of a command visible.
+                Err(why) if self.toast.is_none() => self.say(olo_kit::tr!("Activity couldn’t be read: {}", why), true, cx),
+                Err(_) => {}
             }
         }
         let again = std::mem::take(&mut self.activity.again);
@@ -1704,6 +1826,7 @@ impl ArmadaApp {
         }
         pane.older = !self.status.as_ref().is_some_and(|s| s.activity);
         pane.total = page.total;
+        pane.unseen = page.unseen;
         if let Some(counts) = page.counts.take() {
             pane.counts = Some(counts);
         }
@@ -1725,7 +1848,6 @@ impl ArmadaApp {
             return;
         }
         pane.more = page.more;
-        pane.unseen = page.unseen;
         let was_listed = std::mem::replace(&mut pane.listed, true);
         if page.newest > pane.newest {
             // (A conversation may have grown: read again, the one in the preview shown till then.)
@@ -1737,14 +1859,12 @@ impl ArmadaApp {
         // not a burst of notes.)
         let fresh: Vec<ActivityItem> = if was_listed { page.news } else { Vec::new() };
         pane.items = page.items;
-        if let Some(seq) = pane.want
-            && pane.items.iter().any(|i| i.seq == seq)
-        {
-            pane.want = None;
-            self.activity_select(seq, cx);
-        }
-        if std::mem::take(&mut self.activity.seek) && self.activity.want.take().is_some() {
-            self.toast = Some((olo_kit::tr!("That message is archived, or the host no longer has it.").to_owned(), true));
+        if let Some(item) = pane.want.take().filter(|item| item.since == pane.since) {
+            if pane.items.iter().any(|i| i.seq == item.seq || i.seqs.contains(&item.seq)) {
+                self.activity_select(item.seq, cx);
+            } else if item.seek {
+                self.say(olo_kit::tr!("That message is archived, or the host no longer has it.").to_owned(), true, cx);
+            }
         }
         let (host, tree) = (self.activity.host.clone(), self.activity.tree_id.clone().unwrap_or_default());
         let project = self.trees.iter().find(|t| t.tree_id == tree).map_or_else(|| tree.clone(), |t| crate::projects::name(t).to_owned());
@@ -1829,7 +1949,7 @@ impl ArmadaApp {
             }
             return;
         }
-        (self.activity.want, self.activity.seek) = (seq, seq.is_some());
+        self.activity.want = seq.map(|seq| PendingItem { seq, since: self.activity.since, seek: true });
         if self.activity.query != query {
             self.activity_search_for(query, cx);
         } else {
@@ -1866,6 +1986,10 @@ impl ArmadaApp {
         if self.helm.active || self.tab != MainTab::Activity || !cx.is_window_active() || self.activity.older {
             return;
         }
+        self.activity.look_on_reveal = self.activity_covered();
+        if self.activity.look_on_reveal {
+            return;
+        }
         // (Not what the person keeps unread: that stays new till they read it.)
         let looked = |i: &ActivityItem| !i.seen && !i.archived && !i.kept_unread;
         // (Those drawn new still are looked at again, whatever else is listed.)
@@ -1879,10 +2003,11 @@ impl ArmadaApp {
         {
             let seqs: Vec<u64> = unseen.iter().flat_map(|i| i.seqs.iter().copied()).collect();
             let to = counted_in(unseen.iter().copied());
+            let pins = unseen.iter().any(|item| item.kind == ActivityKind::Pin).then_some(PinsSeen::Activity);
             let n = unseen.iter().filter(|i| counted(i)).count() as u32;
             self.activity.items.iter_mut().filter(|i| looked(i)).for_each(|i| i.seen = true);
             self.activity.unseen = self.activity.unseen.saturating_sub(n);
-            self.activity_mark_seen(seqs, to, None, under_way, cx);
+            self.activity_mark_seen(seqs, to, pins, under_way, cx);
         }
         self.arrivals_seen(MainTab::Activity, cx);
     }
@@ -1906,13 +2031,14 @@ impl ArmadaApp {
     /// The tab left: its items are no longer drawn new.
     pub(crate) fn activity_left(&mut self) {
         self.activity.fresh.clear();
+        self.activity.look_on_reveal = false;
     }
 
     /// Events `seqs` marked seen on a worker, as the person looks at them: at once, whatever
     /// else is on its way, as the host leaves what they keep unread as it is. They are of the
     /// pins' counted changes as far as `counted_to`: those the person was shown, in the items
     /// listed or in the pins drawn (`told`: which telling of pins seen, [`Self::pins_told`]).
-    pub(crate) fn activity_mark_seen(&mut self, seqs: Vec<u64>, counted_to: Vec<PinCounted>, told: Option<u64>, under_way: activity_marks::UnderWay, cx: &mut Cx<Self>) {
+    pub(crate) fn activity_mark_seen(&mut self, seqs: Vec<u64>, counted_to: Vec<PinCounted>, told: Option<PinsSeen>, under_way: activity_marks::UnderWay, cx: &mut Cx<Self>) {
         let (Some(conn), Some(tree)) = (self.conn.clone(), self.activity.tree_id.clone()) else { return };
         let project = self.project_generation;
         cx.work(move || activity_marks::looked(conn, &tree, seqs, counted_to, under_way), move |answer| Msg::Activity(ActivityMsg::Done(project, answer, String::new(), told)));
@@ -1973,9 +2099,9 @@ impl ArmadaApp {
         }
         if let Err(why) = answer {
             self.activity.again = true;
-            self.toast = Some((why, true));
+            self.say(why, true, cx);
         } else if !said.is_empty() {
-            self.toast = Some((said, false));
+            self.say(said, false, cx);
         }
         if !self.activity.marks.contains_key(&of) && std::mem::take(&mut self.activity.again) {
             self.activity_ask(false, cx);
@@ -1998,9 +2124,10 @@ impl ArmadaApp {
     /// The item of event `seq` selected, alone (a note pressed).
     pub(crate) fn activity_select(&mut self, seq: u64, cx: &mut Cx<Self>) {
         let Some(row) = self.activity.items.iter().position(|i| i.seq == seq || i.seqs.contains(&seq)) else {
-            self.activity.want = Some(seq);
+            self.activity.want = Some(PendingItem { seq, since: self.activity.since, seek: false });
             return;
         };
+        self.activity.want = None;
         self.activity.selected = BTreeSet::from([self.activity.items[row].seq]);
         self.activity_sync_rows();
         self.activity.list.reveal(cx, row);
@@ -2053,6 +2180,7 @@ impl ArmadaApp {
     /// Edit ▸ Select None: nothing selected in the list (Escape leaves what is).
     pub(crate) fn activity_select_none(&mut self, cx: &mut Cx<Self>) {
         self.navigation.cancel_visit();
+        self.activity.want = None;
         self.activity.selected.clear();
         self.activity_sync_rows();
         cx.invalidate();
@@ -2061,6 +2189,7 @@ impl ArmadaApp {
     /// Edit ▸ Select All, over the list.
     pub(crate) fn activity_select_all(&mut self, cx: &mut Cx<Self>) {
         self.navigation.cancel_visit();
+        self.activity.want = None;
         self.activity.selected = self.activity.items.iter().map(|i| i.seq).collect();
         self.activity_sync_rows();
         cx.invalidate();
@@ -2090,10 +2219,14 @@ impl ArmadaApp {
         self.check_saved_paths(keys, all, cx);
     }
 
+    fn activity_covered(&self) -> bool {
+        self.side_pane.alone() && self.side_pane.showing()
+    }
+
     /// The files Activity's rows are of, as its record keys them; none where Activity is
     /// not in front.
     fn activity_file_keys(&self) -> BTreeSet<SavedKey> {
-        if self.tab != MainTab::Activity || self.helm.active {
+        if self.tab != MainTab::Activity || self.helm.active || self.activity_covered() {
             return BTreeSet::new();
         }
         let Some(tree) = self.activity.tree_id.as_deref() else { return BTreeSet::new() };
@@ -2256,8 +2389,7 @@ impl ArmadaApp {
         match action {
             FileAction::Save => {}
             FileAction::OpenRow if present.is_empty() && missing.is_empty() => {
-                self.toast = Some((olo_kit::tr!("That file has been removed from the host.").to_owned(), false));
-                cx.invalidate();
+                self.say(olo_kit::tr!("That file has been removed from the host.").to_owned(), false, cx);
             }
             FileAction::Open | FileAction::OpenRow | FileAction::Show if !present.is_empty() => cx.work(
                 move || {
@@ -2268,7 +2400,7 @@ impl ArmadaApp {
                     let result = present.into_iter().try_for_each(|(item, path, name)| saving::open_saved(&path, &name).map(|()| opened.push(item)));
                     (opened, result)
                 },
-                move |(opened, result)| Msg::Activity(ActivityMsg::FilesOpened(visit, action, opened, result)),
+                move |(opened, result)| Msg::Activity(ActivityMsg::FilesOpened(visit, opened, result)),
             ),
             _ => {}
         }
@@ -2352,7 +2484,8 @@ impl ArmadaApp {
             ActivityTarget::Approval { handle, .. } | ActivityTarget::Question { handle, .. } | ActivityTarget::Agent { handle } => show_agent(self, handle, cx),
             ActivityTarget::Decision { entry_id } => {
                 self.board_pane.view = crate::board::BoardView::List;
-                self.selected_board_entries = vec![entry_id];
+                let current = self.board.iter().any(|entry| entry.id == entry_id);
+                self.select_board_entries(if current { vec![entry_id] } else { Vec::new() });
                 self.message(Msg::SelectTab(MainTab::Board.index()), cx);
             }
             ActivityTarget::Job { job_id } => {
@@ -2429,6 +2562,8 @@ impl ArmadaApp {
             cx.invalidate();
             return;
         }
+        // Only a conversation link follows its target into the Messages filter.
+        self.activity.want = self.activity.want.filter(|item| item.seek && self.activity.query == query_of(Filter::Messages));
         self.activity.confirm = None;
         self.activity.restart = true;
         self.activity.wanted += 1;
@@ -2439,10 +2574,6 @@ impl ArmadaApp {
     }
 
     pub(crate) fn activity_message(&mut self, msg: ActivityMsg, cx: &mut Cx<Self>) {
-        let say = |this: &mut Self, said: String, error: bool, cx: &mut Cx<Self>| {
-            this.toast = Some((said, error));
-            cx.invalidate();
-        };
         match msg {
             ActivityMsg::Ask => {
                 self.activity.due = false;
@@ -2485,6 +2616,7 @@ impl ArmadaApp {
             ActivityMsg::SelectNone => self.activity_select_none(cx),
             ActivityMsg::Context(row, at) => self.activity_context(row, at, cx),
             ActivityMsg::Picked => {
+                self.activity.want = None;
                 let rows: Vec<u64> = self.activity.items.iter().map(|i| i.seq).collect();
                 let state = self.activity.list.state();
                 self.activity.selected = state.selected.iter().filter_map(|r| rows.get(*r).copied()).collect();
@@ -2559,7 +2691,7 @@ impl ArmadaApp {
                 }
             }
             ActivityMsg::FilesChecked(visit, reserved, action, files) => self.checked_activity_files(visit, reserved, action, files, cx),
-            ActivityMsg::FilesOpened(visit, action, opened, result) => {
+            ActivityMsg::FilesOpened(visit, opened, result) => {
                 // (A row opened was read as it was: marked unread since, it stays so.)
                 if let Some(opening) = &visit.opening {
                     self.activity_files_opened(opening, &opened, cx);
@@ -2568,12 +2700,7 @@ impl ArmadaApp {
                     return;
                 }
                 if let Err(why) = result {
-                    if action == FileAction::OpenRow {
-                        self.toast = Some((why, true));
-                        cx.invalidate();
-                    } else {
-                        say(self, why, true, cx);
-                    }
+                    self.say(why, true, cx);
                 }
             }
             ActivityMsg::Archive(archived) => {
@@ -2623,23 +2750,38 @@ impl ArmadaApp {
                 let said = olo_kit::words::count(ids.len() as u64, "1 file removed from the host.", "{n} files removed from the host.");
                 let tree_id = self.activity.tree_id.clone().unwrap_or_default();
                 let project = self.project_generation;
+                let watch = self.call_watch();
                 cx.work(
-                    move || match conn.call(Request::DeliveryRemove { tree_id, item_ids: ids }) {
-                        Ok(_) => Ok(()),
-                        Err(e) => Err(olo_kit_base::words::of_said(&e).to_string()),
+                    move || {
+                        let _watch = watch;
+                        match conn.call(Request::DeliveryRemove { tree_id, item_ids: ids }) {
+                            Ok(_) => Ok(()),
+                            Err(e) => Err(olo_kit_base::words::of_said(&e).to_string()),
+                        }
                     },
                     move |answer| Msg::Activity(ActivityMsg::Done(project, answer, said, None)),
                 );
                 cx.invalidate();
             }
-            ActivityMsg::Stop => {
-                if let Some(saving) = &self.activity.saving {
-                    saving.stop.store(true, Ordering::Relaxed);
+            ActivityMsg::Stop(token) => {
+                if self.saving_here().is_some_and(|saving| Arc::ptr_eq(&saving.stop, &token) && saving.host == self.host_key()) {
+                    token.store(true, Ordering::Relaxed);
                 }
             }
-            ActivityMsg::Progress(progress) => {
-                if let Some(saving) = &mut self.activity.saving {
+            ActivityMsg::Progress(token, progress) => {
+                if let Some(saving) = self.activity.saving.iter_mut().find(|saving| Arc::ptr_eq(&saving.stop, &token)) {
                     saving.progress = progress;
+                    if saving.host == self.activity.host {
+                        cx.invalidate();
+                    }
+                }
+            }
+            ActivityMsg::PathsLoaded(writer, paths) => {
+                if self.activity.saved.loaded(writer, paths) {
+                    let mut keys = self.activity_file_keys();
+                    keys.extend(self.pin_file_keys_shown());
+                    self.check_saved_paths(keys, false, cx);
+                    self.update_picture_windows();
                     cx.invalidate();
                 }
             }
@@ -2648,32 +2790,35 @@ impl ArmadaApp {
                 self.update_picture_windows();
                 cx.invalidate();
             }
-            ActivityMsg::SavingEnded(ended) => {
-                let picture = self.activity.saving.take().and_then(|s| s.picture);
+            ActivityMsg::SavingEnded(token, ended) => {
+                let Some(index) = self.activity.saving.iter().position(|saving| Arc::ptr_eq(&saving.stop, &token)) else { return };
+                let saving = self.activity.saving.swap_remove(index);
                 self.update_picture_windows();
-                match ended {
-                    SavingEnd::Failed(why) => {
-                        if let Some(window) = picture {
-                            window.send(crate::picture_window::PictureMsg::Failed(why));
-                            cx.invalidate();
-                        } else {
-                            say(self, why, true, cx);
-                        }
+                match (ended, saving.picture) {
+                    (SavingEnd::Failed(why), Some(window)) => {
+                        self.picture_save_failed(&saving.host, window, why, cx);
+                        cx.invalidate();
                     }
-                    SavingEnd::Stopped => say(self, olo_kit::tr!("Saving stopped: what was saved before is kept.").to_owned(), false, cx),
-                    SavingEnd::Saved(folder) => say(self, olo_kit::tr!("Saved in {}.", folder.display()), false, cx),
+                    _ if self.leaving_host() || saving.host != self.activity.host || saving.host != self.host_key() => {}
+                    (SavingEnd::Failed(why), None) => self.say(why, true, cx),
+                    (SavingEnd::Stopped, _) => self.say(olo_kit::tr!("Saving stopped: what was saved before is kept.").to_owned(), false, cx),
+                    (SavingEnd::Saved(folder), _) => self.say(olo_kit::tr!("Saved in {}.", folder.display()), false, cx),
                 }
             }
             ActivityMsg::Marked(of, answer) => self.activity_marked(of, answer, cx),
             ActivityMsg::Done(project, answer, said, told) => {
-                if let Some(nth) = told {
+                if let Some(PinsSeen::AgentPins(nth)) = told {
                     self.pins_told(nth, answer.is_ok(), cx);
                 }
                 match answer {
                     _ if project != self.project_generation => {}
+                    // The pin may already have changed again. Ask for its current
+                    // dot and count instead of clearing the one we drew earlier.
+                    Ok(()) if matches!(told, Some(PinsSeen::Activity)) => self.activity_ask(false, cx),
                     Ok(()) if said.is_empty() => {}
-                    Ok(()) => say(self, said, false, cx),
-                    Err(why) => say(self, why, true, cx),
+                    Ok(()) => self.say(said, false, cx),
+                    Err(why) if !said.is_empty() || self.toast.is_none() => self.say(why, true, cx),
+                    Err(_) => {}
                 }
             }
             ActivityMsg::SplitMoved => cx.invalidate(),
@@ -2750,9 +2895,9 @@ impl ArmadaApp {
         self.say(olo_kit::words::count(n, "Copied a reference to 1 item.", "Copied references to {n} items."), false, cx);
     }
 
-    /// `files` saved from the host, one after another, on a thread of their own.
+    /// Save the selected files in order on one worker for this host.
     pub(crate) fn activity_save(&mut self, files: Vec<Delivery>, cx: &mut Cx<Self>) {
-        if self.activity_save_busy() {
+        if self.activity_save_busy() || self.leaving_host() || self.activity.host != self.host_key() {
             return;
         }
         let files: Vec<Delivery> = files.into_iter().filter(|f| f.kind == DeliveryKind::File).collect();
@@ -2764,40 +2909,55 @@ impl ArmadaApp {
         let first = files[0].name.clone();
         let host = self.activity.host.clone();
         let writer = self.activity.saved.writer();
-        self.activity.saving = Some(Saving { picture: None, stop: stop.clone(), progress: Progress { name: first, index: 1, count: files.len(), done: 0, total: files.iter().map(|f| f.size).sum() } });
+        self.activity.saving.push(Saving {
+            host: host.clone(),
+            picture: None,
+            stop: stop.clone(),
+            progress: Progress { name: first, index: 1, count: files.len(), done: 0, total: files.iter().map(|f| f.size).sum() },
+        });
         let label = self.saves_under();
         let to = cx.messenger();
         self.update_picture_windows();
-        let worker = std::thread::Builder::new().name("armada-save".into()).spawn(move || {
-            let folder = save_folder(&label);
-            let (told, saved_to) = (to.clone(), to.clone());
-            let failed = save_items(
-                &conn,
-                &files,
-                &folder,
-                &stop,
-                &mut |file, path| {
-                    let key = SavedKey { host: host.clone(), tree: file.tree_id.clone(), item: file.item_id.clone() };
-                    saved_to.send(Msg::Activity(ActivityMsg::Saved(writer.record(key, path))));
-                },
-                &mut |p| {
-                    told.send(Msg::Activity(ActivityMsg::Progress(p)));
-                },
-            );
-            let ended = match failed {
-                Some(why) => SavingEnd::Failed(why),
-                None if stop.load(Ordering::Relaxed) => SavingEnd::Stopped,
-                None => SavingEnd::Saved(folder),
-            };
-            to.send(Msg::Activity(ActivityMsg::SavingEnded(ended)));
-        });
-        if let Err(e) = worker {
-            cx.send(Msg::Activity(ActivityMsg::SavingEnded(SavingEnd::Failed(e.to_string()))));
-        }
+        let token = stop.clone();
+        cx.work(
+            move || {
+                if stop.load(Ordering::Relaxed) {
+                    return SavingEnd::Stopped;
+                }
+                let folder = save_folder(&label);
+                if stop.load(Ordering::Relaxed) {
+                    return SavingEnd::Stopped;
+                }
+                let (told, saved_to) = (to.clone(), to.clone());
+                let failed = save_items(
+                    &conn,
+                    &files,
+                    &folder,
+                    &stop,
+                    &mut |file, path| {
+                        let key = SavedKey { host: host.clone(), tree: file.tree_id.clone(), item: file.item_id.clone() };
+                        saved_to.send(Msg::Activity(ActivityMsg::Saved(writer.record(key, path))));
+                    },
+                    &mut |p| {
+                        told.send(Msg::Activity(ActivityMsg::Progress(stop.clone(), p)));
+                    },
+                );
+                match failed {
+                    Some(why) => SavingEnd::Failed(why),
+                    None if stop.load(Ordering::Relaxed) => SavingEnd::Stopped,
+                    None => SavingEnd::Saved(folder),
+                }
+            },
+            move |ended| Msg::Activity(ActivityMsg::SavingEnded(token, ended)),
+        );
         cx.invalidate();
     }
 
     pub(crate) fn build_activity_tab(&mut self, cx: &mut Cx<Self>, avail_w: f32, avail_h: f32) -> Element {
+        if self.activity.look_on_reveal && !self.activity_covered() && cx.is_window_active() {
+            self.activity.look_on_reveal = false;
+            self.activity_looked(cx);
+        }
         let p = theme::palette();
         let rows = self.activity.items.len();
         let shown = self.activity_shown();
@@ -2974,7 +3134,7 @@ impl ArmadaApp {
             + bar_h
             + if requests.is_some() { m::CONTROL_HEIGHT + self.signing_gap(cx) } else { 0. }
             + if self.activity.older { 2.0 * m::LABEL_ROW + m::STACK } else { 0.0 }
-            + if self.activity.saving.is_some() { m::CONTROL_HEIGHT + 16.0 + m::STACK } else { 0.0 }
+            + if self.saving_here().is_some() { m::CONTROL_HEIGHT + 16.0 + m::STACK } else { 0.0 }
             + if self.activity.confirm.is_some() { 116.0 + m::STACK } else { 0.0 };
         let middle_h = (avail_h - chrome_h).max(0.0);
         let rest = olo_kit::widgets::list_height(3, m::LIST_ROW, true);
@@ -3002,11 +3162,6 @@ impl ArmadaApp {
         } else {
             table.into_element()
         };
-        // (Older ones asked for as the list's end comes into view.)
-        if rows > 0 && self.activity.more && !self.activity.asking && self.activity.list.at_end() {
-            self.activity_ask(true, cx);
-        }
-
         let chosen: Vec<ActivityItem> = self.activity_chosen().into_iter().cloned().collect();
         let middle = if show_split {
             let split = self.activity.split.clone();
@@ -3019,6 +3174,18 @@ impl ArmadaApp {
         let heading = div().flex().flex_col().w_full().flex_shrink_0().gap(px(m::TIGHT)).child(head).children(bar);
         let mut page =
             div().size_full().flex().flex_col().gap(px(m::STACK)).child(div().flex().flex_col().w_full().flex_shrink_0().gap(px(self.signing_gap(cx))).child(heading).children(requests)).child(middle);
+        // Only layout knows whether the last row is visible. Before the first
+        // layout the scroll range is zero, even for a full page of items.
+        if rows > 0 && self.activity.more && !behind_sidebar {
+            page = page.on_scroll_of(
+                &self.activity.list.scroll(),
+                cx.listener(|app, _: &olo_kit::Point<olo_kit::Pixels>, cx| {
+                    if app.activity.more && !app.activity.asking && app.activity.list.rows_bounds().size.height > px(0.) && app.activity.list.at_end() {
+                        app.activity_ask(true, cx);
+                    }
+                }),
+            );
+        }
         if let Some(agent) = self.agents.iter().find(|agent| self.selected_agent.as_ref() == Some(&agent.handle) && agent.codex_wait_menu_dismissals != 0) {
             page = page.child(StringView::new(olo_kit::tr!("{} · Faster-model menus dismissed · {}", agent.handle, agent.codex_wait_menu_dismissals)).small(true).dim(true).wrap(true));
         }
@@ -3033,12 +3200,12 @@ impl ArmadaApp {
                 .wrap(true),
             );
         }
-        if let Some(saving) = &self.activity.saving {
+        if let Some(saving) = self.saving_here() {
             let pr = &saving.progress;
             let label = if pr.count > 1 { olo_kit::tr!("Saving {} of {}: {}…", pr.index, pr.count, pr.name) } else { olo_kit::tr!("Saving {}…", pr.name) };
             let fraction = if pr.total > 0 { pr.done as f32 / pr.total as f32 } else { 0.0 };
             let bar = olo_kit::widgets::StatusBar::new(fraction).label(label).trailing(olo_kit::tr!("{} of {}", size_said(pr.done), size_said(pr.total))).color(style::neutral_bar(&p)).bar_height(8.0);
-            let stop = Button::new("Stop").small().tip("Stop saving: what was saved is kept, the file being saved isn’t.").on_click(cx.msg(Msg::Activity(ActivityMsg::Stop)));
+            let stop = Button::new("Stop").small().tip("Stop saving: what was saved is kept, the file being saved isn’t.").on_click(cx.msg(Msg::Activity(ActivityMsg::Stop(saving.stop.clone()))));
             page = page.child(div().flex().flex_row().items_end().gap(px(m::SPACING)).w_full().flex_shrink_0().child(div().flex_1().min_w_0().child(bar)).child(div().flex_shrink_0().child(stop)));
         }
         if let Some(ids) = &self.activity.confirm {
@@ -3932,10 +4099,10 @@ pub(crate) mod tests {
         let on = |app: &ArmadaApp| said(&app.activity_show_menu()).iter().all(|(_, _, on)| *on);
         let saving = ask(&window, move |app, cx| {
             let progress = Progress { name: "a.txt".into(), index: 1, count: 2, done: 0, total: 2 };
-            app.activity.saving = Some(Saving { picture: None, stop: Arc::default(), progress });
+            app.activity.saving.push(Saving { host: app.activity.host.clone(), picture: None, stop: Arc::default(), progress });
             let on = on(app);
             app.command("activity.files", cx);
-            (on, app.activity.query.clone(), app.activity.saving.take().is_some())
+            (on, app.activity.query.clone(), app.activity.saving.pop().is_some())
         });
         assert_eq!(saving, (true, "deploy by:b-1 kind:files".to_owned(), true), "while files are saved");
         let asking = ask(&window, move |app, cx| {
@@ -4053,6 +4220,35 @@ pub(crate) mod tests {
     /// Whether `request` asks for the list, or a search of it.
     fn asks_list(request: &Request) -> bool {
         matches!(request, Request::ActivityList { .. } | Request::ActivitySearch { .. })
+    }
+
+    #[test]
+    fn activity_pages_follow_the_scroll_and_update_the_unseen_badge() {
+        use crate::projects::test_host::{WAIT, ask};
+        let _lint = olo_kit::lint::Lint::new();
+        let items = Mutex::new((1..=u64::from(PAGE) * 2 + 1).rev().map(|seq| ActivityItem { seen: true, ..stopped(seq) }).collect::<Vec<_>>());
+        let (window, asked, _dir) = window_on_host("activity-scroll", move |request| {
+            let mut items = items.lock().unwrap();
+            // Another window marked an item on the second page as unread.
+            if matches!(request, Request::ActivityList { before_seq: Some(_), .. } | Request::ActivitySearch { before_seq: Some(_), .. }) {
+                items[PAGE as usize].seen = false;
+                items[PAGE as usize].kept_unread = true;
+            }
+            Ok(activity_answer(request, &mut items).unwrap_or(ResponseData::Ok))
+        });
+        let before = asked.try_iter().filter(asks_list).count();
+        ask(&window, |app, cx| {
+            let at = app.activity.list.rows_bounds().center();
+            cx.headless_wheel(at, olo_kit::point(px(0.), px(6000.)))
+        })
+        .recv_timeout(WAIT)
+        .expect("the wheel reached the list");
+        olo_kit::lint::until_drawn(&window, "the end of the first page", |app, _| app.activity.list.at_end() || app.activity.items.len() > PAGE as usize);
+        no_list_asked(&window, "the page after scrolling to the end");
+        let after = asked.try_iter().filter(asks_list).count();
+        let unseen = ask(&window, |app, _| app.activity_unseen());
+        window.close();
+        assert_eq!((before, after, unseen), (1, 1, 1), "first draw, one scroll, unseen items");
     }
 
     /// A search given another space, or its case changed, asks for the same: the answer on its
@@ -4572,6 +4768,38 @@ pub(crate) mod tests {
         assert_eq!(next_mark(&asked), (vec![2], Some(true), Some(false)));
         ask(&window, |_, _| ());
         assert_eq!(ask(&window, |app, _| app.activity.items.iter().filter(|i| i.kept_unread).map(|i| i.seq).collect::<Vec<_>>()), [1]);
+        window.close();
+    }
+
+    #[test]
+    fn an_answered_activity_decision_can_only_dismiss_a_current_board_item() {
+        use crate::projects::test_host::ask;
+        let _lint = olo_kit::lint::Lint::new();
+        let decision = ActivityItem { kind: ActivityKind::WantsYou, target: ActivityTarget::Decision { entry_id: "choice".into() }, state: ActivityState::Answered, seen: true, ..item(1) };
+        let (window, _asked, _dir) = marking_window("activity-decision", vec![decision.clone()]);
+        for present in [true, false] {
+            let row = decision.clone();
+            let dismiss = ask(&window, move |app, cx| {
+                app.tab = MainTab::Activity;
+                app.board.clear();
+                if present {
+                    app.board.push(olo_armada_proto::BoardEntry {
+                        id: "choice".into(),
+                        tree_id: "t".into(),
+                        section: olo_armada_proto::BoardSection::Next,
+                        text: "Ship on Tuesday".into(),
+                        owner: None,
+                        updated_by: "sam".into(),
+                        updated_at: 1,
+                        updated_by_person: Some(true),
+                        updated_by_known: None,
+                    });
+                }
+                app.activity_show_item(row, cx);
+                app.menus(cx).iter().find_map(|menu| menu.find_action("board.dismiss")).map(|item| item.enabled)
+            });
+            assert_eq!(dismiss, Some(present), "Dismiss Item after opening the answered decision");
+        }
         window.close();
     }
 
@@ -5324,6 +5552,76 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn activity_saves_show_progress_and_accept_stop_only_on_their_own_host() {
+        use crate::projects::test_host::{WAIT, ask};
+        let Some(home) = crate::pins::pin_files::tests::in_a_home_of_its_own("activity_tab::tests::activity_saves_show_progress_and_accept_stop_only_on_their_own_host") else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        let host = |name: &str| {
+            let socket = home.join(format!("{name}.sock"));
+            let (go, wait) = std::sync::mpsc::channel();
+            let wait = Mutex::new(wait);
+            let gets = serve_activity_host_checking_gets(
+                &socket,
+                |_| Ok(ResponseData::Ok),
+                [("report".into(), name.as_bytes().to_vec())].into_iter().collect(),
+                Default::default(),
+                move |_| wait.lock().unwrap().recv_timeout(WAIT).is_ok(),
+            );
+            (file_control_conn(socket), gets, go)
+        };
+        let (alpha, started, finish) = host("Alpha");
+        let (beta, second, resume) = host("Beta");
+        let app = file_control_window(Vec::new(), alpha.clone(), &Saved::default().writer(), &[]);
+        let switch = |name: &'static str, conn| {
+            let socket = home.join(format!("{name}.sock"));
+            ask(&app, move |app, cx| {
+                let host: crate::config::HostEntry = serde_json::from_value(serde_json::json!({"id":name,"label":name,"address":"local","socket_path":socket})).unwrap();
+                app.config.hosts = vec![host.clone()];
+                app.config.active_host_id = Some(host.id.clone());
+                app.connected_host_id = Some(host.id.clone());
+                app.connected_host = Some(host);
+                app.conn = Some(conn);
+                app.tab = MainTab::Activity;
+                app.activity.host = app.host_key();
+                app.activity.items = vec![file_control_row(1, "report", &format!("{name}.txt"), name.as_bytes())];
+                app.activity_sync_rows();
+                cx.invalidate();
+                app.activity.host.clone()
+            })
+        };
+        let begin = |app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>| app.activity_save(vec![app.activity.items[0].file.clone().unwrap()], cx);
+        let first = switch("Alpha", alpha);
+        ask(&app, begin);
+        assert_eq!(started.recv_timeout(WAIT).unwrap(), "report");
+        switch("Beta", beta);
+        let state = ask(&app, |app, _| {
+            let stop = app.activity_item_menu(Menu::new("Item"), ItemPlace::Bar).find_action("activity.stop").unwrap().enabled;
+            (app.activity_save_busy(), stop)
+        });
+        assert_eq!(state, (false, false), "Beta inherited Alpha's transfer");
+        assert!(!olo_kit::lint::nodes(&app).iter().any(|n| n.name.as_deref().is_some_and(|s| s.contains("Alpha.txt"))));
+        ask(&app, begin);
+        assert_eq!(second.recv_timeout(WAIT).unwrap(), "report");
+        finish.send(()).unwrap();
+        let origin = first.clone();
+        olo_kit::lint::until_drawn(&app, "Alpha's receipt", move |app, _| app.activity.saved.get(&origin, "t", "report").is_some() && !app.activity_save_busy_on(&origin));
+        let saved = ask(&app, move |app, cx| {
+            assert!(app.activity_save_busy(), "Alpha's completion ended Beta's transfer");
+            assert!(app.activity_saved_path("report").is_none());
+            assert!(app.toast.is_none(), "Alpha's folder appeared on Beta");
+            assert!(app.activity_command("activity.stop", cx));
+            app.activity.saved.get(&first, "t", "report").unwrap().clone()
+        });
+        assert!(saved.starts_with(&home));
+        assert!(saved.ends_with("Olo Agent Armada/Alpha/Alpha.txt"));
+        assert_eq!(std::fs::read(saved).unwrap(), b"Alpha");
+        let _ = resume.send(());
+        olo_kit::lint::until_drawn(&app, "Beta to stop", |app, _| !app.activity_save_busy());
+        assert!(ask(&app, |app, _| app.activity_saved_path("report").is_none()));
+        app.close();
+    }
+
+    #[test]
     fn activity_cannot_remove_files_while_save_all_checks_for_existing_copies() {
         use crate::{
             picture_window::saved_io_test,
@@ -5473,6 +5771,112 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn activity_retries_unanswered_file_previews_after_reconnecting() {
+        use crate::projects::test_host::{WAIT, ask, drawn_until};
+
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("activity-reconnect");
+        let (old, new) = (dir.join("old.sock"), dir.join("new.sock"));
+        let (release, waiting) = std::sync::mpsc::channel();
+        let waiting = Mutex::new(waiting);
+        let first = serve_activity_host_checking_gets(
+            &old,
+            |_| Ok(ResponseData::Ok),
+            Default::default(),
+            Default::default(),
+            move |_| {
+                let _ = waiting.lock().unwrap().recv_timeout(WAIT);
+                false
+            },
+        );
+        let png = make_test_png(4, 4);
+        let text = b"the file after reconnecting";
+        let rows = vec![file_control_row(1, "image", "picture.png", &png), file_control_row(2, "text", "work.txt", text)];
+        let second = serve_activity_host(&new, |_| Ok(ResponseData::Ok), [("image".into(), png), ("text".into(), text.to_vec())].into_iter().collect(), Default::default());
+        let app = file_control_window(rows, file_control_conn(old), &Saved::default().writer(), &[]);
+        for (seq, id) in [(1, "image"), (2, "text")] {
+            ask(&app, move |app, cx| {
+                app.tab = MainTab::Activity;
+                app.activity_select(seq, cx);
+            });
+            assert_eq!(first.recv_timeout(WAIT).unwrap(), id);
+        }
+        ask(&app, move |app, cx| {
+            app.conn = Some(file_control_conn(new));
+            app.activity.preview.retry_link_failures();
+            cx.invalidate();
+        });
+        release.send(()).unwrap();
+        release.send(()).unwrap();
+        assert_eq!(second.recv_timeout(WAIT).expect("the text stayed at Reading file"), "text");
+        drawn_until(&app, |nodes| nodes.iter().any(|n| n.value.as_deref().is_some_and(|s| s.contains("the file after reconnecting"))).then_some(())).unwrap();
+        ask(&app, |app, cx| app.activity_select(1, cx));
+        assert_eq!(second.recv_timeout(WAIT).expect("the picture stayed at Loading"), "image");
+        assert_eq!(drawn_until(&app, |nodes| preview_picture_state(nodes, "picture.png")), Some(true));
+        app.close();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn activity_checks_the_saved_picture_size_before_reading_a_replacement() {
+        use crate::projects::test_host::{WAIT, ask, drawn_until};
+        use std::io::Read as _;
+        use std::os::fd::FromRawFd as _;
+
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("activity-replaced");
+        let sock = dir.join("files.sock");
+        let path = dir.join("saved.png");
+        let png = make_test_png(4, 4);
+        let row = file_control_row(1, "picture", "picture.png", &png);
+        let gets = serve_activity_host(&sock, |_| Ok(ResponseData::Ok), [("picture".into(), png)].into_iter().collect(), Default::default());
+        // Check for a read with a small replacement instead of exhausting memory.
+        std::fs::File::create(&path).unwrap().set_len(64 * 1024).unwrap();
+        let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: inotify_init1 accepts these flags and returns a new descriptor.
+        let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+        assert!(fd >= 0);
+        // SAFETY: watch owns the descriptor and keeps it open for the NUL-terminated path.
+        let mut watch = unsafe { std::fs::File::from_raw_fd(fd) };
+        assert!(unsafe { libc::inotify_add_watch(fd, name.as_ptr(), libc::IN_ACCESS) } >= 0);
+        let app = file_control_window(vec![row], file_control_conn(sock), &Saved::default().writer(), &[("picture", &path)]);
+        ask(&app, |app, cx| {
+            app.tab = MainTab::Activity;
+            app.activity_select(1, cx);
+        });
+        assert_eq!(gets.recv_timeout(WAIT).unwrap(), "picture");
+        assert_eq!(drawn_until(&app, |nodes| preview_picture_state(nodes, "picture.png")), Some(true));
+        app.close();
+        assert!(matches!(watch.read(&mut [0; 512]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock), "read a replacement larger than the sent picture");
+    }
+
+    #[test]
+    fn activity_shows_the_new_save_in_place_of_locally_edited_text() {
+        use crate::projects::test_host::{ask, drawn_until};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("activity-new-text");
+        let path = dir.join("work.txt");
+        let original = b"first version from the host";
+        std::fs::write(&path, b"local draft").unwrap();
+        let writer = Saved::default().writer();
+        let row = file_control_row(1, "text", "work.txt", original);
+        let app = file_control_window(vec![row], file_control_conn(dir.join("unused.sock")), &writer, &[("text", &path)]);
+        ask(&app, |app, cx| {
+            app.tab = MainTab::Activity;
+            app.activity_select(1, cx);
+        });
+        let shown = |nodes: &[olo_kit_base::commands::UiNode], words: &str| nodes.iter().any(|n| n.role == "Document" && n.value.as_deref().is_some_and(|s| s.contains(words)));
+        drawn_until(&app, move |nodes| shown(nodes, "local draft").then_some(())).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, original).unwrap();
+        let receipt = writer.record(SavedKey { host: String::new(), tree: "t".into(), item: "text".into() }, path);
+        ask(&app, move |app, cx| app.activity_message(ActivityMsg::Saved(receipt), cx));
+        assert!(!shown(&olo_kit::lint::nodes(&app), "local draft"), "the removed file's text stayed in the preview");
+        drawn_until(&app, move |nodes| shown(nodes, "first version from the host").then_some(())).unwrap();
+        app.close();
+    }
+
+    #[test]
     fn an_offline_picture_failure_does_not_replace_a_reconnected_preview() {
         use crate::{
             picture_window::saved_io_test,
@@ -5563,6 +5967,42 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn activating_a_narrow_sidebar_leaves_covered_activity_files_alone() {
+        use crate::{picture_window::saved_io_test, projects::test_host::ask};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("activity-hidden");
+        let path = dir.join("file.txt");
+        std::fs::write(&path, b"saved").unwrap();
+        let socket = dir.join("host.sock");
+        let _gets = serve_activity_host(&socket, |_| Ok(ResponseData::Ok), Default::default(), Default::default());
+        let app = file_control_window(vec![file_control_row(1, "file", "file.txt", b"saved")], file_control_conn(socket), &Saved::default().writer(), &[("file", &path)]);
+        ask(&app, |app, cx| {
+            app.tab = MainTab::Activity;
+            cx.resize_window(olo_kit::size(olo_kit::px(407.), olo_kit::px(680.)));
+        });
+        olo_kit::lint::until_drawn(&app, "the narrow Activity page", |app, _| app.side_pane.alone());
+        ask(&app, |app, cx| app.message(Msg::ShowSidebar, cx));
+        olo_kit::lint::until_drawn(&app, "the sidebar covering Activity", |app, _| app.side_pane.showing() && app.activity.presence_pending.is_empty());
+        let checks = saved_io_test::watch(path.clone());
+        ask(&app, |app, cx| {
+            app.activity.items[0].seen = false;
+            app.activity.unseen = 1;
+            cx.headless_active(true);
+        });
+        olo_kit::lint::until_drawn(&app, "activation checks to end", |app, cx| cx.is_window_active() && app.activity.presence_pending.is_empty());
+        let unseen = ask(&app, |app, _| app.activity_unseen());
+        let hidden = checks.try_iter().count();
+        ask(&app, |app, cx| {
+            app.command("sidebar", cx);
+        });
+        olo_kit::lint::until_drawn(&app, "a visible file is marked seen", |app, _| app.activity_unseen() == 0);
+        checks.recv_timeout(crate::projects::test_host::WAIT).expect("the revealed file was never checked");
+        saved_io_test::unwatch(&path);
+        app.close();
+        assert_eq!((hidden, unseen), (0, 1), "activation checked or marked a file hidden behind the sidebar");
+    }
+
+    #[test]
     fn activity_rechecks_a_path_once_if_activated_during_a_refresh() {
         use crate::{
             picture_window::saved_io_test,
@@ -5643,6 +6083,103 @@ pub(crate) mod tests {
         let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
         // SAFETY: name points to a NUL-terminated pathname in this test's private folder.
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    }
+
+    #[test]
+    fn opening_activity_keeps_earlier_saves_and_accepts_a_save_while_reading_them() {
+        use crate::{
+            config::{AppFiles, Settings},
+            picture_window::saved_io_test,
+            projects::test_host::{WAIT, ask},
+        };
+        use std::{sync::mpsc, thread};
+
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("activity-startup");
+        let index = dir.join("saved.json");
+        let mut files = AppFiles::of_a_test();
+        files.activity_saved = index.clone();
+        let prior = dir.join("first.png");
+        std::fs::write(&index, serde_json::to_vec(&serde_json::json!({"hosts":{"h":{"t":{"one":prior, "two":prior}}}})).unwrap()).unwrap();
+        let (reading, release) = saved_io_test::hold(index.clone());
+        let (started, ready) = mpsc::channel();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Armada", 1060., 680.), move |cx| {
+            started.send(thread::current().id()).unwrap();
+            ArmadaApp::with_files(None, Settings { config: Default::default(), unread: None }, files, cx)
+        });
+        let looper = ready.recv_timeout(WAIT).unwrap();
+        let reader = reading.recv_timeout(WAIT).unwrap();
+        if reader == looper {
+            release.send(()).unwrap();
+            window.close();
+            panic!("the Armada window read saved.json on its own looper");
+        }
+
+        let second = dir.join("second.png");
+        let path = second.clone();
+        let saving = saved_io_test::watch(path.clone());
+        ask(&window, move |app, cx| {
+            let writer = app.activity.saved.writer();
+            cx.work(move || writer.record(SavedKey { host: "h".into(), tree: "t".into(), item: "two".into() }, path), |receipt| Msg::Activity(ActivityMsg::Saved(receipt)));
+        });
+        saving.recv_timeout(WAIT).unwrap();
+        saved_io_test::unwatch(&second);
+        release.send(()).unwrap();
+        olo_kit::lint::until_drawn(&window, "both saved paths in Activity", move |app, _| {
+            app.activity.saved.get("h", "t", "one").is_some() && app.activity.saved.get("h", "t", "two") == Some(&second)
+        });
+        let disk = Saved::load_at(index);
+        assert_eq!(disk.get("h", "t", "one"), Some(&prior));
+        assert_eq!(disk.get("h", "t", "two"), Some(&dir.join("second.png")));
+        window.close();
+    }
+
+    #[test]
+    fn a_save_keeps_an_unreadable_index_for_recovery() {
+        let dir = crate::test_dir::TestDir::new("saved-unreadable");
+        let index = dir.join("saved.json");
+        let incomplete = br#"{"hosts":{"h":{"t":{"old":"/saved/first""#;
+        std::fs::write(&index, incomplete).unwrap();
+        let mut saved = Saved::load_at(index.clone());
+        let path = dir.join("new.png");
+        let receipt = saved.writer().record(SavedKey { host: "h".into(), tree: "t".into(), item: "new".into() }, path.clone());
+        saved.recorded(receipt);
+        assert_eq!(saved.get("h", "t", "new"), Some(&path));
+        assert_eq!(std::fs::read(index).unwrap(), incomplete);
+    }
+
+    #[test]
+    fn saved_files_keep_non_utf8_paths_across_restarts() {
+        use std::os::unix::ffi::OsStringExt as _;
+        let dir = crate::test_dir::TestDir::new("saved-byte-path");
+        let file = dir.join("saved.json");
+        std::fs::write(&file, br#"{"hosts":{"h":{"t":{"first":"/saved/first"}}}}"#).unwrap();
+        let writer = Saved::load_at(file.clone()).writer();
+        let name = dir.join(std::ffi::OsString::from_vec(b"downloads-\xff".to_vec())).join("photo.png");
+        for (item, path) in [("second", name.clone()), ("third", dir.join("third"))] {
+            writer.record(SavedKey { host: "h".into(), tree: "t".into(), item: item.into() }, path);
+        }
+        let saved = Saved::load_at(file);
+        assert_eq!(saved.get("h", "t", "first"), Some(&PathBuf::from("/saved/first")));
+        assert_eq!(saved.get("h", "t", "second"), Some(&name));
+        assert_eq!(saved.get("h", "t", "third"), Some(&dir.join("third")));
+    }
+
+    #[test]
+    fn saving_a_file_leaves_a_fifo_beside_the_index_untouched() {
+        use std::os::unix::fs::{FileTypeExt as _, OpenOptionsExt as _, PermissionsExt as _};
+        let dir = crate::test_dir::TestDir::new("saved-fifo");
+        let file = dir.join("saved.json");
+        let fifo = dir.join("saved.json.part");
+        preview_fifo(&fifo);
+        // A reader keeps a broken writer from hanging the test.
+        let _reader = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&fifo).unwrap();
+        let writer = Saved::load_at(file.clone()).writer();
+        let name = dir.join("photo.png");
+        writer.record(SavedKey { host: "h".into(), tree: "t".into(), item: "photo".into() }, name.clone());
+        assert!(std::fs::symlink_metadata(&fifo).is_ok_and(|m| m.file_type().is_fifo()));
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(Saved::load_at(file).get("h", "t", "photo"), Some(&name));
     }
 
     #[test]

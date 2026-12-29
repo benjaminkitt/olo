@@ -11,6 +11,9 @@ mod direct;
 mod init;
 mod pipeline;
 mod resource;
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub use resource::ResourceRefusal;
 mod surface;
 
 const QUERY_POOL_SIZE: usize = crate::limits::PASS_COUNT + 1;
@@ -80,8 +83,8 @@ struct MemoryManager {
     allocator: gpu_alloc::GpuAllocator<vk::DeviceMemory>,
     slab: slab::Slab<gpu_alloc::MemoryBlock<vk::DeviceMemory>>,
     valid_ash_memory_types: u32,
-    /// Olo: `Context::refuse_memory`.
-    refuse: bool,
+    /// Olo: `Context::refuse_memory_after`.
+    refuse_after: Option<u32>,
 }
 
 struct Queue {
@@ -440,8 +443,14 @@ impl Context {
     /// allocator is asked for more than any GPU has, and refuses it.
     #[doc(hidden)]
     pub fn refuse_memory(&self, refuse: bool) {
+        self.refuse_memory_after(refuse.then_some(0));
+    }
+
+    /// Olo: test a failure partway through drawing a frame.
+    #[doc(hidden)]
+    pub fn refuse_memory_after(&self, allocations: Option<u32>) {
         let mut manager = self.memory.lock().unwrap_or_else(|e| e.into_inner());
-        manager.refuse = refuse;
+        manager.refuse_after = allocations;
     }
 }
 

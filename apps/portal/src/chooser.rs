@@ -25,7 +25,7 @@ use crate::{
 };
 
 /// An app offered, as Olo shows it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Offer {
     /// Its desktop entry's id (what the portal answers with).
     pub id: String,

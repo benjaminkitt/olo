@@ -18,3 +18,6 @@ libc = "0.2"
 # alsa-lib, loaded as it runs (no headers to build against): the card's
 # use-case manager (UCM) and its PCMs.
 libloading = "0.8"
+
+[dev-dependencies]
+tempfile = "3"

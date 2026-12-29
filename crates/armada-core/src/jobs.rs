@@ -216,7 +216,7 @@ impl Drop for JobRunner {
 /// as it is), with its agent's environment ([`crate::engine::ArmadaEngine::job_env`]).
 pub struct AgentsJob {
     pub init: Option<PathBuf>,
-    pub env: std::collections::BTreeMap<String, String>,
+    pub env: std::collections::BTreeMap<String, OsString>,
 }
 
 /// The meta key the locks held are kept under (`{name: holder}`), for a daemon started
@@ -743,7 +743,7 @@ impl JobRunner {
                     return Ok(rec);
                 }
                 let log = match rec.output_path.as_deref() {
-                    Some(_) if rec.tty => format!(" (its log: oa job log {job_id})"),
+                    _ if rec.output_path_bytes.is_some() || rec.tty && rec.output_path.is_some() => format!(" (its log: oa job log {job_id})"),
                     Some(p) => format!(" (its log: {p})"),
                     None => String::new(),
                 };
@@ -842,6 +842,10 @@ impl JobRunner {
         }
         let job_id = new_id();
         let log_path = self.safe_log_path(&job_id, output_path.as_deref(), log_dir.as_deref())?;
+        let (output_path, output_path_bytes) = match log_path.to_str() {
+            Some(name) => (Some(name.to_owned()), None),
+            None => (None, Some(log_path.as_os_str().as_encoded_bytes().to_vec())),
+        };
         let rec = JobRecord {
             job_id: job_id.clone(),
             tree_id: tree_id.clone(),
@@ -853,7 +857,8 @@ impl JobRunner {
             slot_name,
             status: JobStatus::Queued,
             exit_code: None,
-            output_path: Some(log_path.to_string_lossy().to_string()),
+            output_path,
+            output_path_bytes,
             summary: None,
             retry_on_capacity,
             retries: 0,
@@ -920,7 +925,7 @@ impl JobRunner {
             self.watch_asking();
         }
         std::thread::Builder::new().name(format!("job-{}", &job.job_id[..8.min(job.job_id.len())])).spawn(move || {
-            let log_path = PathBuf::from(job.output_path.clone().unwrap_or_default());
+            let log_path = log_file_of(&job).map(Path::to_owned).unwrap_or_default();
             // Acquire optional exclusive lock & counted resource slot in deterministic order.
             if let Some(ref lk) = job.lock_name
                 && !acquire_lock(&coord, &db, lk, &job.job_id)
@@ -1000,11 +1005,15 @@ impl JobRunner {
                                 break (-1, false);
                             }
                         };
-                        let mut cmd = job_command(&job.command, &job.cwd, agents.as_ref());
-                        cmd.stdout(Stdio::from(log_file)).stderr(Stdio::from(err_file));
-                        let (spawned, made) = Gate::start(cmd, forker.as_deref(), save);
-                        // (Waited for by its number, below: the `Child` waits for nothing.)
-                        (spawned.map(|child| Started::Child(child.id() as libc::pid_t)).map_err(PtyError::Io), made)
+                        match job_command(&job.command, &job.cwd, agents.as_ref()) {
+                            Err(error) => (Err(error), None),
+                            Ok(mut cmd) => {
+                                cmd.stdout(Stdio::from(log_file)).stderr(Stdio::from(err_file));
+                                let (spawned, made) = Gate::start(cmd, forker.as_deref(), save);
+                                // The runner waits for the child by PID below.
+                                (spawned.map(|child| Started::Child(child.id() as libc::pid_t)).map_err(PtyError::Io), made)
+                            }
+                        }
                     }
                 };
                 match spawned {
@@ -1263,7 +1272,7 @@ impl JobRunner {
         for entry in entries {
             let pid = entry.entry.pid as i32;
             let job = self.db.get_job(&entry.job_id).ok().flatten().filter(|j| j.status == JobStatus::Running && j.tty && j.pid == Some(pid));
-            let log = job.as_ref().and_then(|j| open_log(Path::new(j.output_path.as_deref().unwrap_or_default()), false).ok());
+            let log = job.as_ref().and_then(log_file_of).and_then(|path| open_log(path, false).ok());
             let (Some(job), Some(log)) = (job, log) else {
                 // SAFETY: inherited from the build before, no one's here.
                 unsafe { libc::close(entry.entry.master_fd) };
@@ -1279,7 +1288,7 @@ impl JobRunner {
             // SAFETY: as this function's caller vouches.
             match unsafe { self.ptys.adopt_job(&entry, term, events.clone()) } {
                 Ok(sess) => {
-                    let log = PathBuf::from(job.output_path.unwrap_or_default());
+                    let log = log_file_of(&job).map(Path::to_owned).unwrap_or_default();
                     self.asking.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(entry.job_id.clone(), Watched { sess, log, spell: None, asking: false, answered: None });
                     taken += 1;
                 }
@@ -1320,7 +1329,7 @@ impl JobRunner {
             let mut logs = 0;
             for job in &jobs {
                 // (Its log alone, where it is still a file: never what a link there names.)
-                if let Some(path) = job.output_path.as_deref().map(Path::new)
+                if let Some(path) = log_file_of(job)
                     && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
                     && std::fs::remove_file(path).is_ok()
                 {
@@ -1652,7 +1661,7 @@ impl JobRunner {
             for k in &theirs {
                 st.reserved.remove(k);
             }
-            let log_path = PathBuf::from(job.output_path.clone().unwrap_or_default());
+            let log_path = log_file_of(&job).map(Path::to_owned).unwrap_or_default();
             // (On a terminal handed over by the build before ([`Self::adopt_terminals`]), an
             // agent's as a person's: waited for by its terminal as one started here, its
             // output kept on, and typed at as before; its end read, then saved as a step, then
@@ -1919,7 +1928,7 @@ fn on_a_terminal<T>(
         }
     });
     let kept = Arc::new(JobTerm::new(&job.job_id, log, most, hold, wake));
-    let mut env: BTreeMap<OsString, OsString> = agents.into_iter().flat_map(|a| &a.env).map(|(k, v)| (k.into(), v.into())).collect();
+    let mut env: BTreeMap<OsString, OsString> = agents.into_iter().flat_map(|a| &a.env).map(|(k, v)| (k.into(), v.clone())).collect();
     for pager in ["PAGER", "GIT_PAGER", "SYSTEMD_PAGER"] {
         env.insert(pager.into(), "cat".into());
     }
@@ -1962,7 +1971,7 @@ fn on_a_terminal<T>(
         let _ = wait_pid(pid);
         return (Err(std::io::Error::from_raw_os_error(libc::ECANCELED).into()), Some((pid, saved)));
     }
-    let log = PathBuf::from(job.output_path.as_deref().unwrap_or_default());
+    let log = log_file_of(job).map(Path::to_owned).unwrap_or_default();
     asking.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(job.job_id.clone(), Watched { sess: sess.clone(), log, spell: None, asking: false, answered: None });
     asking.woken.notify_all();
     (Ok(Started::Terminal(sess)), Some((pid, saved)))
@@ -2381,7 +2390,7 @@ impl UpdateHold {
                 st.cancelled.contains(&job_id)
             };
             let Ok(Some(mut job)) = self.db.get_job(&job_id) else { continue };
-            let log_path = PathBuf::from(job.output_path.clone().unwrap_or_default());
+            let log_path = log_file_of(&job).map(Path::to_owned).unwrap_or_default();
             let cancelled = cancelled || job.cancel_asked;
             drop(finish(&self.coord, &self.db, &self.push_tx, &mut job, &log_path, Some(code), signal, cancelled));
             let _ = wait_pid(pid);
@@ -2756,6 +2765,11 @@ fn given(kept: Option<Give>) {
     }
 }
 
+pub(crate) fn log_file_of(job: &JobRecord) -> Option<&Path> {
+    use std::os::unix::ffi::OsStrExt as _;
+    job.output_path.as_deref().map(Path::new).or_else(|| job.output_path_bytes.as_deref().map(|bytes| Path::new(std::ffi::OsStr::from_bytes(bytes))))
+}
+
 /// `job` as one who may (`may_read`) or may not read its command, its folder and its log
 /// sees it: for one who may not, those left out, and its last lines.
 pub fn job_as_seen(mut job: JobRecord, may_read: bool) -> JobRecord {
@@ -2763,6 +2777,7 @@ pub fn job_as_seen(mut job: JobRecord, may_read: bool) -> JobRecord {
         job.command = Vec::new();
         job.cwd = String::new();
         job.output_path = None;
+        job.output_path_bytes = None;
         job.summary = None;
         // (Why it couldn't start names its folder or its program.)
         if job.start_error.is_some() {
@@ -2782,7 +2797,7 @@ pub fn end_words(job: &JobRecord) -> String {
     };
     let mut out = format!("Job `{}` ({}) {}{took}.", job.name, job.job_id, how_it_ended(job));
     let log = job.output_path.as_deref().unwrap_or_default();
-    let tail = olo_armada_proto::job_log::plain_text(&read_file_tail_bytes(Path::new(log), 4096));
+    let tail = olo_armada_proto::job_log::plain_text(&read_file_tail_bytes(log_file_of(job).unwrap_or(Path::new("")), 4096));
     let last: Vec<&str> = tail.lines().filter(|l| !l.trim().is_empty()).collect();
     let last = &last[last.len().saturating_sub(8)..];
     if !last.is_empty() {
@@ -2794,7 +2809,9 @@ pub fn end_words(job: &JobRecord) -> String {
     }
     // (Its file, on a terminal, holds what a person's pane shows: its terminal's bytes, each
     // line ending CR LF, colours and lines drawn again in it. `oa job log` gives its words.)
-    if !log.is_empty() && job.tty {
+    if job.output_path_bytes.is_some() {
+        out.push_str(&format!("\nRead the whole log with `oa job log {}`.", job.job_id));
+    } else if !log.is_empty() && job.tty {
         out.push_str(&format!("\nIts whole log: `oa job log {0}` (its file, {log}, holds its terminal's bytes as a person's pane shows them; `oa job show {0}` for the rest).", job.job_id));
     } else if !log.is_empty() {
         out.push_str(&format!("\nIts whole log: {log} (`oa job log {0}`; `oa job show {0}` for the rest).", job.job_id));
@@ -2844,7 +2861,7 @@ pub fn plain(text: &str) -> String {
 /// Whether a job could start: its folder there, and its program (found on `path` where its
 /// name has no `/`, else from its folder). Said in words where it couldn't; `whose_path`
 /// says whose `path` is ("its agent's", "the daemon's").
-pub fn start_check(cwd: &str, command: &[String], path: Option<&str>, whose_path: &str) -> Result<(), String> {
+pub fn start_check(cwd: &str, command: &[String], path: Option<&std::ffi::OsStr>, whose_path: &str) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt as _;
     let folder = Path::new(cwd);
     if !folder.is_dir() {
@@ -2856,7 +2873,7 @@ pub fn start_check(cwd: &str, command: &[String], path: Option<&str>, whose_path
         if !runnable(&folder.join(program)) {
             return Err(format!("its program `{program}` isn't there, or can't be run (from its folder `{cwd}`)"));
         }
-    } else if !path.unwrap_or_default().split(':').filter(|d| d.starts_with('/')).any(|d| runnable(&Path::new(d).join(program))) {
+    } else if !std::env::split_paths(path.unwrap_or(std::ffi::OsStr::new(""))).filter(|d| d.is_absolute()).any(|d| runnable(&d.join(program))) {
         return Err(format!("its program `{program}` isn't on {whose_path} PATH"));
     }
     Ok(())
@@ -2869,7 +2886,10 @@ pub fn start_check(cwd: &str, command: &[String], path: Option<&str>, whose_path
 /// with its agent's environment alone, and ends, all of it, if the thread that starts it
 /// does (its init's parent-death signal). The daemon's main thread starts jobs
 /// so they survive exec. A pin's source stays tied to its worker.
-pub(crate) fn job_command(command: &[String], cwd: &str, agents: Option<&AgentsJob>) -> Command {
+pub(crate) fn job_command(command: &[String], cwd: &str, agents: Option<&AgentsJob>) -> Result<Command, PtyError> {
+    // A slow mount must only delay this job. Open the folder on the worker
+    // before the daemon's shared fork thread receives the command.
+    let folder = olo_armada_pty::open_folder(Path::new(cwd))?;
     let init = agents.and_then(|a| a.init.as_ref());
     let mut cmd = match init {
         Some(init) => {
@@ -2883,7 +2903,6 @@ pub(crate) fn job_command(command: &[String], cwd: &str, agents: Option<&AgentsJ
             cmd
         }
     };
-    cmd.current_dir(cwd);
     if let Some(agents) = agents {
         cmd.env_clear().envs(&agents.env);
     }
@@ -2891,9 +2910,12 @@ pub(crate) fn job_command(command: &[String], cwd: &str, agents: Option<&AgentsJ
     let under_init = init.is_some();
     // SAFETY: getpid has no preconditions.
     let parent = unsafe { libc::getpid() };
-    // SAFETY: between fork and exec only async-signal-safe calls: setpgid, prctl and getppid.
+    // SAFETY: the closure owns the open folder. The child only makes system calls.
     unsafe {
         cmd.pre_exec(move || {
+            if libc::fchdir(folder.as_raw_fd()) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
             libc::setpgid(0, 0);
             if under_init {
                 libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM, 0, 0, 0);
@@ -2904,13 +2926,10 @@ pub(crate) fn job_command(command: &[String], cwd: &str, agents: Option<&AgentsJ
             Ok(())
         });
     }
-    cmd
+    Ok(cmd)
 }
 
-/// Why a job's process couldn't be started, in words: its folder or its program not there,
-/// or not to be run. (A terminal's start says when it is the folder, whatever is there by now:
-/// one made again since had its program called missing. A start with no terminal doesn't say
-/// which, so the folder is looked at.)
+/// Use the folder error from the start, even if the folder has since changed.
 fn start_failed(job: &JobRecord, e: &PtyError) -> String {
     let program = job.command.first().map(String::as_str).unwrap_or_default();
     let missing = || format!("its folder `{}` isn't there", job.cwd);
@@ -2921,7 +2940,6 @@ fn start_failed(job: &JobRecord, e: &PtyError) -> String {
         other => return format!("`{program}` couldn't be started: {other}"),
     };
     match e.kind() {
-        std::io::ErrorKind::NotFound if !Path::new(&job.cwd).is_dir() => missing(),
         std::io::ErrorKind::NotFound => format!("its program `{program}` isn't there (not found on its PATH)"),
         std::io::ErrorKind::PermissionDenied => format!("its program `{program}`, or its folder `{}`, may not be run or entered", job.cwd),
         _ => format!("`{program}` couldn't be started: {e}"),
@@ -3276,6 +3294,7 @@ mod tests {
             status,
             exit_code: None,
             output_path: None,
+            output_path_bytes: None,
             summary: None,
             retry_on_capacity: false,
             retries: 0,
@@ -3519,10 +3538,8 @@ mod tests {
         assert_ne!(fd.revents & libc::POLLHUP, 0);
     }
 
-    /// A job whose folder has gone by the time its turn comes runs nowhere, and says so in the
-    /// same words on a terminal and off it. (On one it ran in the daemon's own folder.) On a
-    /// terminal it says so of a folder made again before its failure is told, too, and says
-    /// when what is there is no folder. (Both blamed its program.)
+    /// Both kinds of job report the original folder error, even if another
+    /// folder takes its place before the runner records the failure.
     #[test]
     fn a_job_whose_folder_has_gone_runs_nowhere_and_says_so() {
         const HANG_GUARD_SECS: u64 = 75;
@@ -3532,23 +3549,55 @@ mod tests {
         std::fs::write(&file, "").unwrap();
         let missing = format!("its folder `{}` isn't there", gone.display());
         let no_folder = format!("its folder `{}` can't be entered: Not a directory (os error 20)", file.display());
-        for (name, tty, folder, said) in [("plain", false, &gone, &missing), ("on a terminal", true, &gone, &missing), ("a file", true, &file, &no_folder), ("made again", true, &gone, &missing)] {
-            if name == "made again" {
+        for (name, tty, folder, said) in [
+            ("plain", false, &gone, &missing),
+            ("on a terminal", true, &gone, &missing),
+            ("a file", true, &file, &no_folder),
+            ("a file off terminal", false, &file, &no_folder),
+            ("made again", true, &gone, &missing),
+            ("made again off terminal", false, &gone, &missing),
+        ] {
+            if name.starts_with("made again") {
                 runner.hold_at(name, Point::NotStarted);
             }
             let command = vec!["/usr/bin/touch".into(), ran.display().to_string()];
             let term = tty.then_some(OnTerminal { init: None });
             let job = runner.submit("t1".into(), Some("@olo-test".into()), name.into(), command, folder.display().to_string(), None, None, None, false, None, None, false, term).unwrap();
-            if name == "made again" {
+            if name.starts_with("made again") {
                 assert!(runner.reached(name, Point::NotStarted, HANG_GUARD_SECS), "it started with its folder gone");
                 std::fs::create_dir(&gone).unwrap();
                 assert!(Path::new(&job.cwd).is_dir(), "another folder was made");
                 runner.let_go(name, Point::NotStarted);
             }
             let ended = runner.wait_job(&job.job_id, HANG_GUARD_SECS).unwrap();
+            if name.starts_with("made again") {
+                std::fs::remove_dir(&gone).unwrap();
+            }
             assert!(!ran.exists(), "{name}: it ran in another folder");
             assert_eq!(ended.start_error.as_ref(), Some(said), "{name}");
         }
+    }
+
+    #[test]
+    fn a_job_log_uses_the_original_state_folder_bytes_even_after_a_reload() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let dir = crate::engine::tests::short_test_dir("log-bytes");
+        let db = Arc::new(Db::open(dir.join("armada.db")).unwrap());
+        let state = dir.join(std::ffi::OsStr::from_bytes(b"state-\xff"));
+        let other = dir.join("state-\u{fffd}/jobs");
+        std::fs::create_dir_all(&other).unwrap();
+        let runner = runner_on(&db, &state);
+        for job in [ask(&runner, "pipe", "@olo-test", "echo output", false, None), ask_tty(&runner, "terminal", "echo output")] {
+            let finished = runner.wait_job(&job.job_id, 30).unwrap();
+            assert_eq!(finished.exit_code, Some(0), "{:?}", finished.start_error);
+            let path = state.join("jobs").join(format!("{}.log", job.job_id));
+            assert!(std::fs::read_to_string(&path).is_ok_and(|s| s.contains("output")), "the job missed its own log");
+            let saved = db.get_job(&job.job_id).unwrap().unwrap();
+            assert!(end_words(&saved).contains("output"));
+            let shown = serde_json::to_value(job_as_seen(saved, false)).unwrap();
+            assert!(shown["output_path"].is_null() && shown.get("output_path_bytes").is_none());
+        }
+        assert_eq!(std::fs::read_dir(&other).unwrap().count(), 0);
     }
 
     /// A runner of the daemon's jobs on `db`, as a build of it has.
@@ -3584,7 +3633,7 @@ mod tests {
 
     /// An agent's job's init and environment, as a test has them (no init).
     fn agents_job() -> AgentsJob {
-        AgentsJob { init: None, env: [("PATH".to_owned(), "/usr/bin:/bin".to_owned())].into() }
+        AgentsJob { init: None, env: [("PATH".to_owned(), "/usr/bin:/bin".into())].into() }
     }
 
     /// How many lines file `path` has: how many times a job ran, where each run writes one.

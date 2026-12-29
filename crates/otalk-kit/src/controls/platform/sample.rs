@@ -833,8 +833,13 @@ impl Scene {
             Self::Usage => grid(g, b, p, &[&[tr("Folders"), tr("Size")], &[tr("Pictures"), "42 GB"], &[tr("Music"), "30 GB"], &[tr("Documents"), "18 GB"], &[tr("Other"), "10 GB"]], false),
             Self::Difference => grid(g, b, p, &[&["A.txt", "B.txt"], &["1   128", "1   128"], &["2   − 256", "2   + 512"], &["3   512", "3   512"]], false),
             Self::Console => {
-                for (i, s) in ["$ printf 'Olo'", "Olo", "$ ▌"].iter().take(room).enumerate() {
-                    text(g, line(i), s, left, false, ink)
+                let height = f32::from(b.size.height);
+                let inset = (height - row).clamp(0., m::TEXT_INSET);
+                let rows = ((height - inset) / row) as usize;
+                let font = style::mono_font(FontWeight::NORMAL);
+                for (i, s) in ["$ printf 'Olo'", "Olo", "$ ▌"].iter().take(rows).enumerate() {
+                    let band = slice(b, false, inset + i as f32 * row, row);
+                    style::label_fit(g, band.left() + px(4.), band.center().y, left, *s, style::SMALL_SIZE, font.clone(), ink, band.size.width - px(8.));
                 }
             }
             Self::Wave(ruler, markers, stereo) => {

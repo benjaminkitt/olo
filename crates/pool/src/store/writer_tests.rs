@@ -328,6 +328,15 @@ fn a_private_check_leaves_the_next_writer_the_last_complete_save() {
     let retry = recover();
     repair(&retry, "auth");
     end(retry);
+    fs::rename(&copy, root.join(file)).unwrap();
+    // A second edit in place must leave the same original available
+    // even after the owner moved the first repair back.
+    fs::write(root.join(file), b"second independent edit").unwrap();
+    let retry = recover();
+    repair(&retry, "auth");
+    end(retry);
+    assert_eq!(fs::read(root.join(file)).unwrap(), b"second independent edit");
+    assert!(fs::read(&copy).unwrap() == original);
     fs::rename(copy, root.join(file)).unwrap();
     fs::write(root.join(".revision"), "independent edit").unwrap();
     let retry = recover();

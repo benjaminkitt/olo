@@ -34,6 +34,8 @@
 
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
 
 use olo_kit::{
     Child, Cx, Element, ParentElement as _, Styled as _, View, WindowOptions, div,
@@ -1570,7 +1572,7 @@ fn ui_lint_a_tab_views_pages_keep_one_height_and_show_one() {
     assert!(heights[0] > 120.0, "as tall as the tall page: {heights:?}");
 }
 
-/// A text field with the keyboard and a segmented control beside it.
+/// A text field with the keyboard and three ways to change the view.
 struct Segments {
     field: Child<TextField>,
     chosen: usize,
@@ -1589,7 +1591,12 @@ impl View for Segments {
         let segments = olo_kit::widgets::SegmentedControl::new("views", ["Sessions", "Activity"], self.chosen).on_choose(move |i, _| {
             chosen.send(*i);
         });
-        div().size_full().p(px(m::WINDOW_INSET)).flex().flex_col().gap(px(m::SPACING)).child(segments).child(TextControl::new(cx, &self.field).label("Name:").divider(60.0))
+        let buttons = div()
+            .flex()
+            .gap(px(m::SPACING))
+            .child(Button::new("Reset").on_click(cx.msg(0)))
+            .child(CheckBox::new("Show Activity", self.chosen == 1).on_toggle(cx.msg_with(|on: &bool| usize::from(*on))));
+        div().size_full().p(px(m::WINDOW_INSET)).flex().flex_col().gap(px(m::SPACING)).child(segments).child(TextControl::new(cx, &self.field).label("Name:").divider(60.0)).child(buttons)
     }
 }
 
@@ -1602,20 +1609,22 @@ fn ui_lint_a_segment_clicked_leaves_the_keyboard_where_it_was() {
     let window = olo_kit::open_window(WindowOptions::new("Segments", 360.0, 160.0), |cx| Segments { field: text_field(cx, |f| f), chosen: 0 });
     ask(&window, |v, cx| v.field.focus(cx));
     assert!(ask(&window, |v, cx| v.field.is_focused(cx)), "the field has the keyboard to begin with");
-    // (The second segment: right of the control's middle.)
-    let at = ask(&window, |_, cx| {
-        let c = cx
-            .agent_nodes()
-            .into_iter()
-            .find(|n| n.role == "Segment" && n.name.as_ref().is_some_and(|s| s.as_ref() == olo_kit::words::tr("Activity")))
-            .map(|n| n.bounds)
-            .expect("the Activity segment");
-        olo_kit::point(c.origin.x + c.size.width / 2.0, c.origin.y + c.size.height / 2.0)
-    });
-    ask(&window, move |_, cx| cx.headless_click(at));
-    std::thread::sleep(std::time::Duration::from_millis(100));
-    assert_eq!(ask(&window, |v, _| v.chosen), 1, "the segment is chosen");
-    assert!(ask(&window, |v, cx| v.field.is_focused(cx)), "and the field keeps the keyboard");
+    for (role, label, chosen) in [("Segment", "Activity", 1), ("Button", "Reset", 0), ("CheckBox", "Show Activity", 1)] {
+        let at = ask(&window, move |_, cx| {
+            cx.agent_nodes()
+                .into_iter()
+                .find(|n| n.role == role && n.name.as_ref().is_some_and(|s| s.as_ref() == olo_kit::words::tr(label)))
+                .unwrap_or_else(|| panic!("missing {role} {label}"))
+                .bounds
+                .center()
+        });
+        ask(&window, move |_, cx| cx.headless_click(at)).recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("the display didn't queue the click");
+        assert_eq!(ask(&window, |v, _| v.chosen), chosen, "{role} click");
+        assert!(ask(&window, |v, cx| v.field.is_focused(cx)), "{role} took the keyboard");
+    }
+    // Include both the key name and the character a real press types.
+    ask(&window, |_, cx| cx.headless_key("space-> ")).recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("the display didn't queue Space");
+    assert_eq!(ask(&window, |v, cx| v.field.read(cx).text().to_owned()), " ");
     window.close();
 }
 
@@ -2100,10 +2109,12 @@ fn settings_asked_for_by_command_are_the_asking_windows_own() {
     assert!(taken, "F6, bound to Settings, opens them");
 }
 
-/// A tab view turned off, three tabs, the second showing.
-struct TabsOff;
+/// Choosing either of the other tabs closes the test window.
+struct ClosingTabs {
+    enabled: bool,
+}
 
-impl View for TabsOff {
+impl View for ClosingTabs {
     type Message = ();
 
     fn body(&mut self, _: &mut Cx<Self>) -> Element {
@@ -2113,8 +2124,9 @@ impl View for TabsOff {
         };
         let tabs: std::rc::Rc<[olo_kit::SharedString]> = std::rc::Rc::from(vec!["General".into(), "Files".into(), "Updates".into()]);
         div().size_full().p(px(m::WINDOW_INSET)).child(
-            TabView::new("off", tabs, 1)
-                .enabled(false)
+            TabView::new("closing", tabs, 1)
+                .enabled(self.enabled)
+                .on_select(|_, cx| cx.close_window())
                 .pages([StringView::new("In general").into_element(), StringView::new("The files").into_element(), StringView::new("The updates").into_element()])
                 .grows(),
         )
@@ -2127,12 +2139,20 @@ impl View for TabsOff {
 #[test]
 fn a_tab_view_turned_off_is_looked_at_as_it_shows() {
     let mut lint = Lint::new();
-    let trees = lint.trees(&WindowOptions::new("Tabs off", 320.0, 160.0), |_| TabsOff);
+    let trees = lint.trees(&WindowOptions::new("Tabs off", 320.0, 160.0), |_| ClosingTabs { enabled: false });
     let pages: Vec<Option<String>> = trees.iter().map(|(tab, _)| tab.clone()).collect();
     assert_eq!(pages, [Some(olo_kit::words::tr("Files").to_owned())], "only the page it shows");
     // (Not one of its tabs clicked, and so none waited for: counted, not
     // timed, which a busy machine failed: Astra's review, 2026-11-29.)
     assert_eq!(lint.tabs_clicked(), 0, "no tab that can't be chosen is clicked");
+}
+
+#[test]
+fn a_closed_window_ends_the_tab_walk() {
+    let mut lint = Lint::new();
+    let trees = lint.trees(&WindowOptions::new("Closing", 320.0, 160.0), |_| ClosingTabs { enabled: true });
+    assert_eq!(trees.len(), 1, "only the first page was shown");
+    assert_eq!(lint.tabs_clicked(), 1, "the lint tried to click another tab after the window closed");
 }
 
 /// Actions as text buttons and a row of glyph buttons, under a box, in a
@@ -2223,14 +2243,8 @@ fn ui_lint_a_wrapped_check_box_keeps_to_its_column_and_takes_a_click_on_its_word
     assert_clean("a wrapped check box", &lint.window(&options, |_| Wrapped { on: false }));
     let window = olo_kit::open_window(options, |_| Wrapped { on: false });
     let read = |window: &olo_kit::WindowHandle<Wrapped>| {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        loop {
-            let found = olo_kit::lint::nodes(window).into_iter().find(|n| n.role == "CheckBox" && n.name.as_deref() == Some(SENTENCE));
-            if found.is_some() || std::time::Instant::now() > until {
-                break found.expect("the wrapped box is in the window's tree, named by its words");
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        olo_kit::lint::drawn(window, |_| ());
+        olo_kit::lint::nodes(window).into_iter().find(|n| n.role == "CheckBox" && n.name.as_deref() == Some(SENTENCE)).expect("the wrapped box is in the window's tree, named by its words")
     };
     let mark = read(&window);
     assert!(mark.width <= 150.5, "it ran out of its column: {} wide", mark.width);
@@ -2238,12 +2252,8 @@ fn ui_lint_a_wrapped_check_box_keeps_to_its_column_and_takes_a_click_on_its_word
     assert_eq!(mark.checked, Some(false));
     // (Its last line's first word, well clear of its mark.)
     let at = point(px(mark.x + m::MARK_SIZE + m::MARK_GAP + 6.0), px(mark.y + mark.height - m::CONTROL_HEIGHT / 2.0));
-    window.update(move |_, cx| cx.headless_click(at));
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while read(&window).checked != Some(true) {
-        assert!(std::time::Instant::now() < until, "a click on its words didn't check it");
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    ask(&window, move |_, cx| cx.headless_click(at)).recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("the display didn't queue the click on the check box");
+    assert_eq!(read(&window).checked, Some(true), "a click on its words didn't check it");
     window.close();
 }
 
@@ -2826,19 +2836,13 @@ impl View for TakesFiles {
 /// own: that folder, there, where the test goes on; none here, once that run has passed (the
 /// folder removed).
 fn in_a_home_of_its_own(name: &str) -> Option<std::path::PathBuf> {
-    const CHILD_HOME: &str = "OLO_KIT_TEST_HOME";
-    if let Some(home) = std::env::var_os(CHILD_HOME) {
-        return Some(home.into());
+    let invocation = test_invocation::Invocation { marker: "OLO_KIT_TEST_HOME", test: name, args: &[name, "--exact", "--nocapture", "--test-threads", "1"] };
+    if invocation.is_child() {
+        return Some(std::env::var_os("HOME").unwrap().into());
     }
     let scratch = test_dir::new("kit-");
     let home = scratch.path();
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([name, "--exact", "--nocapture", "--test-threads", "1"])
-        .env(CHILD_HOME, home)
-        .env("HOME", home)
-        .env("XDG_CACHE_HOME", home.join("cache"))
-        .output()
-        .unwrap();
+    let out = invocation.prepare(&mut std::process::Command::new(std::env::current_exe().unwrap())).env("HOME", home).env("XDG_CACHE_HOME", home.join("cache")).output().unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success() && said.contains("1 passed"), "{name}, in a home of its own:\n{said}");
     None

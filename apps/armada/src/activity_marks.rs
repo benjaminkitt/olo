@@ -143,11 +143,13 @@ struct Sending {
     awaited: usize,
     /// How many waits for it have given up.
     given_up: u64,
+    /// Only an upgrade can close admission. A move can ask whether the app is busy.
+    upgrade_due: bool,
     /// The app is about to be replaced by its new version: no mark is taken.
     closed: bool,
 }
 
-static SENDING: Mutex<Sending> = Mutex::new(Sending { under_way: 0, ended: 0, awaited: 0, given_up: 0, closed: false });
+static SENDING: Mutex<Sending> = Mutex::new(Sending { under_way: 0, ended: 0, awaited: 0, given_up: 0, upgrade_due: false, closed: false });
 static SENT: Condvar = Condvar::new();
 
 fn sending() -> MutexGuard<'static, Sending> {
@@ -237,12 +239,19 @@ impl Wait {
     }
 }
 
+pub(crate) fn upgrade_due() {
+    sending().upgrade_due = true;
+}
+
 /// Whether an upgrade of the app is to wait for the marks on their way
 /// (`olo_kit::upgrade_waits_while`): till they are answered, or for [`MOST`]. It is told at
 /// once of either. Where it needn't, it goes on to save the windows and replace the app, and
 /// no mark is taken from then on, unless that fails ([`upgrade_failed`]).
 pub(crate) fn hold_upgrade() -> bool {
     let mut now = sending();
+    if !now.upgrade_due {
+        return now.under_way != 0;
+    }
     now.closed |= now.under_way == 0;
     if now.closed {
         return false;
@@ -264,7 +273,9 @@ pub(crate) fn hold_upgrade() -> bool {
 /// The app wasn't replaced by its new version (`olo_kit::on_upgrade_failed`): marks are taken
 /// again.
 pub(crate) fn upgrade_failed() {
-    sending().closed = false;
+    let mut now = sending();
+    now.upgrade_due = false;
+    now.closed = false;
 }
 
 #[cfg(test)]
@@ -314,18 +325,27 @@ pub(crate) mod tests {
         });
         hold(&held, true);
         let (conn, marks) = (file_control_conn(sock), Marks::default());
-        for seq in [1, 2] {
-            marks.put(of(), mark(&conn, seq), |_| ());
-        }
+        // A move can fail after its idle check, or be refused while the
+        // first mark is out. Either way the next mark must reach the host.
+        assert!(!crate::upgrade_busy(), "nothing is on its way yet");
+        marks.put(of(), mark(&conn, 1), |_| ());
         assert_eq!(comes.recv_timeout(WAIT).unwrap(), [1]);
-        assert!(hold_upgrade(), "an upgrade went on over marks not sent");
+        let refused_move = crate::upgrade_busy();
+        marks.put(of(), mark(&conn, 2), |_| ());
+        upgrade_due();
+        let waits = crate::upgrade_busy();
         std::thread::scope(|s| {
             let ends = s.spawn(|| finish(WAIT));
             hold(&held, false);
             assert!(ends.join().unwrap(), "the end of the app gave up on its marks");
         });
         assert_eq!(comes.try_iter().collect::<Vec<_>>(), [[2]], "not on the host as the app ended");
-        assert!(!hold_upgrade(), "nothing is on its way");
+        assert!(refused_move, "a move would lose the first mark");
+        assert!(waits, "an upgrade went on over marks not sent");
+        assert!(!crate::upgrade_busy(), "nothing is on its way");
+        assert!(UnderWay::begin().is_none(), "a new mark could be lost during replacement");
+        upgrade_failed();
+        assert!(UnderWay::begin().is_some(), "a failed replacement kept marks closed");
     }
 
     /// Once a host that doesn't answer is found so as the app ends, nothing more is asked of
@@ -370,6 +390,7 @@ pub(crate) mod tests {
     /// An upgrade that went on once its marks were answered, and failed. The thread that
     /// waited for them hasn't looked again yet: its wait.
     fn failed_upgrade() -> Wait {
+        upgrade_due();
         let first = UnderWay::begin().expect("marks are taken");
         let wait = Wait::begin(&mut sending(), true);
         drop(first);
@@ -452,6 +473,7 @@ pub(crate) mod tests {
         put(1);
         put(2);
         assert_eq!(comes.recv_timeout(WAIT).unwrap(), [1]);
+        upgrade_due();
         let wait = Wait::begin(&mut sending(), true);
         assert!(!wait.till(Duration::ZERO), "1 isn't answered");
         assert!(!hold_upgrade(), "the upgrade waits on");

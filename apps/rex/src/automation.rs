@@ -251,7 +251,9 @@ fn inventory_for(target: &WorkspaceSelection, include_args: bool) -> Result<Inve
     let mut creator = None;
     let active;
     {
-        let state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+        // A background launch has no workspace to refresh the generated name.
+        let mut state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.set_local_host_label(olo_kit::words::tr("This computer"));
         active = state.hosts.get(&target.host).and_then(|host| host.control.clone());
         let mut rows: Vec<_> = state.hosts.values().collect();
         rows.sort_by_key(|h| (!h.is_local, &h.label, &h.key));

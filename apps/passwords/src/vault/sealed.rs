@@ -4,7 +4,7 @@
 //! for attachments.
 
 use super::*;
-use std::{fs::File, io};
+use std::io;
 
 pub(super) const PREFIX: &[u8; 5] = b"TABV\x02";
 pub(super) const HEADER: usize = 5 + 16 + 16 + 32 + 24 + 48;
@@ -13,7 +13,7 @@ pub(super) type Blob = [u8; 49];
 
 pub(super) struct Store {
     pub header: Header,
-    pub _lock: File,
+    pub lock: std::sync::Arc<migrate::Lock>,
 }
 
 #[derive(PartialEq, Eq)]

@@ -47,12 +47,12 @@ fn clicks_land_inside_the_named_control_or_send_no_press() {
             let first = find::pick(find::matches(std::slice::from_ref(&t), &q), q.index);
             let result = resolve(&screen(), &q, first, true, |_| Ok(vec![page(t.nodes.clone())]));
             let events = match result {
-                Ok(f) => screens::click(f.center.0.into(), f.center.1.into(), screens::LEFT, 1),
+                Ok(f) => click_target(&f, screens::LEFT, 1),
                 Err(_) => vec![],
             };
             let point = match events.as_slice() {
                 [] => None,
-                [SyntheticEvent::Move { x, y }, SyntheticEvent::Button { pressed: true, .. }, SyntheticEvent::Button { pressed: false, .. }] => Some((*x as f32, *y as f32)),
+                [SyntheticEvent::Move { x, y }, SyntheticEvent::ButtonOn { window: 7, pressed: true, .. }, SyntheticEvent::ButtonOn { window: 7, pressed: false, .. }] => Some((*x as f32, *y as f32)),
                 _ => panic!("unexpected click"),
             };
             let hit = point.and_then(|(x, y)| t.nodes.iter().find(|n| !n.offscreen && x >= n.x && x < n.x + n.width && y >= n.y && y < n.y + n.height)).and_then(|n| n.name.as_deref());

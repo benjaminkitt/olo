@@ -13,6 +13,7 @@
 #[path = "../../rex/tests/scratch/mod.rs"]
 mod scratch;
 
+use std::io::Write as _;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
@@ -100,26 +101,26 @@ async fn what_the_helper_says_of_a_real_terminal_is_what_the_server_says_asked()
     let _ = ctrl.send_raw("session.close_window", Some(serde_json::json!({ "session_id": sid, "window_id": "win:none" })))?.await;
     assert_eq!(ctrl.last_typed(), typed_before_close, "a window close must not count as typing");
 
-    // Letters: nothing said (the shell reads as it did).
-    for letter in ["s", "l"] {
+    // Keep the command in the foreground until the helper has reported it.
+    // The shell runs in the scratch server's private home. Holding both
+    // ends of this FIFO also lets us send the byte before head opens it.
+    let fifo = server.dir.join("home/finish");
+    rustix::fs::mkfifoat(rustix::fs::CWD, &fifo, rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR)?;
+    let mut finish = std::fs::OpenOptions::new().read(true).write(true).open(fifo)?;
+    for letter in ["h", "e"] {
         ctrl.send_terminal_write(&sid, &bid, letter)?.await?;
     }
     assert!(word(&mut events, &bid, Duration::from_millis(400)).await.is_none(), "letters say nothing");
 
-    // A command that takes its time: said not to read while it runs
-    // (once), and to read again when it is over, of after the same line:
-    // from the helper's own looks, or from the server's word that the
-    // foreground changed, whichever comes first.
-    ctrl.send_terminal_write(&sid, &bid, "eep 2\r")?.await?;
-    let begun = Instant::now();
-    let (runs, _) = word(&mut events, &bid, Duration::from_secs(2)).await.expect("a word while the command runs");
+    // Both changes belong to the same line. Nothing else is typed.
+    ctrl.send_terminal_write(&sid, &bid, "ad -c 1 finish\r")?.await?;
+    let (runs, _) = word(&mut events, &bid, Duration::from_secs(75)).await.expect("a word while the command runs");
     assert!(!said(&runs).2, "another program is in the foreground: {runs}");
-    let (over, _) = word(&mut events, &bid, Duration::from_secs(5)).await.expect("a word when the command is over");
-    let after = begun.elapsed();
+    assert_eq!(runs["after"], ctrl.last_typed().to_string());
+    finish.write_all(b"\n")?;
+    let (over, _) = word(&mut events, &bid, Duration::from_secs(75)).await.expect("a word when the command is over");
     assert_eq!(said(&over), (false, false, true), "{over}");
     assert_eq!(over["after"], ctrl.last_typed().to_string());
-    assert!(after >= Duration::from_millis(1900) && after < Duration::from_millis(3500), "said {after:?} after a command of two seconds began");
-    eprintln!("a command of 2 s: the shell said to read again {} ms after its line was taken", after.as_millis());
 
     // A secret read by the shell with the terminal's own line editing:
     // said as the server says it, which the app shows as a secret asked for.

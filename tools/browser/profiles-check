@@ -390,7 +390,7 @@ def check(desk, server, data, phase, scratch):
     # The menu's command opens Downloads in that window, wherever the pointer and the keyboard are.
     until(lambda: any(e["command"] == "downloads" for e in desk.ask(menus_in=blank["surface"])["entries"]), HANG_GUARD)
     assert desk.ask(invoke_in={"surface": blank["surface"], "command": "downloads"})["ok"]
-    until(lambda: "No downloads yet." in shown(), HANG_GUARD)
+    until(lambda: "No downloads to show." in shown(), HANG_GUARD)
     assert not {"cedar.dat", "aster.dat"} & shown()
     assert all(count == 0 for count, _ in badge.shown[badge.read:]), badge.shown[badge.read:]
     print("A blank window opened after the profile's last one closed listed no download.")

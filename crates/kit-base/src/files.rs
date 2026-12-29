@@ -10,6 +10,20 @@ pub fn display_basename(name: &OsStr) -> String {
     if shown.contains(['\r', '\n']) { shown.replace("\r\n", " ").replace(['\r', '\n'], " ") } else { shown.into_owned() }
 }
 
+/// Drop the system number at the end of an error before putting the
+/// reason into a translated sentence. The same words in a file name
+/// inside the message stay as they are.
+pub fn system_reason(message: &str) -> &str {
+    if let Some((words, number)) = message.strip_suffix(')').and_then(|s| s.rsplit_once(" (os error "))
+        && !words.is_empty()
+        && number.parse::<i32>().is_ok()
+    {
+        words
+    } else {
+        message
+    }
+}
+
 /// Where a save puts a file: a draft written beside its name, then put
 /// under it by one of the roads the module describes.
 pub mod entry;

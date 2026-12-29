@@ -24,7 +24,7 @@ use super::touch_input_tests::Window;
 use crate::{
     computer_layout::TAKEN_IN,
     desktop::{commands_path, config_path, load_commands},
-    test_panels::{HANG_GUARD, Rig, isolated, isolated_with_env, settled, test_dir},
+    test_panels::{HANG_GUARD, Rig, hold_settings_read, isolated, isolated_with_env, settled, test_dir},
 };
 
 const COMMAND: u32 = 125;
@@ -187,6 +187,53 @@ fn the_persons_keymap_comes_back_whatever_became_of_either() {
             screens.destroy();
             app.take_keys(&mut rig);
             assert!(typed(&mut rig) == on_german, "it brought {since:?} before it went");
+        }
+        // The program can also exit without destroying its keyboard.
+        let screens = app.virtual_keyboard(&mut rig, &french);
+        screens.key(0, Y, 1);
+        app.take_keys(&mut rig);
+        assert!(typed(&mut rig) == on_french);
+        drop(screens);
+        drop(app);
+        rig.until("the virtual keyboard's window did not close", |rig| rig.state.all_windows().is_empty());
+        assert!(typed(&mut rig) == on_german, "the disconnected keyboard kept its layout");
+    });
+}
+
+/// A keyboard using the seat's own layout can hold Shift by sending a
+/// modifier mask alone. Its Shift must go with it, even if it sent no key.
+#[test]
+fn a_virtual_keyboard_releases_its_own_shift() {
+    isolated("input_handler::keyboard_layout_tests::a_virtual_keyboard_releases_its_own_shift", || {
+        let mut rig = Rig::start();
+        let mut app = Window::framed(&mut rig, 0);
+        let window = rig.state.all_windows().pop().unwrap();
+        rig.state.focus_window(&window);
+        let keyboard = rig.state.seat.get_keyboard().unwrap();
+        let keymap = keyboard.with_xkb_state(&mut rig.state, |context| {
+            let xkb = context.xkb().lock().unwrap();
+            // SAFETY: the state keeps the keymap alive while we copy it.
+            unsafe { xkb.keymap() }.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1)
+        });
+        for no_keymap in [false, true] {
+            for local in [false, true] {
+                let screens = app.virtual_keyboard(&mut rig, &keymap);
+                if no_keymap {
+                    app.bring_keymap(&mut rig, &screens, None);
+                }
+                if local {
+                    rig.state.synthetic_input(olo_protocol::SyntheticEvent::Key { key: 42, pressed: true });
+                }
+                screens.modifiers(1, 0, 0, 0);
+                assert_eq!(app.take_modifiers(&mut rig).last(), Some(&1));
+                screens.destroy();
+                app.take_keys(&mut rig);
+                assert_eq!(keyboard.modifier_state().shift, local, "no keymap {no_keymap}, physical Shift held {local}");
+                if local {
+                    rig.state.synthetic_input(olo_protocol::SyntheticEvent::Key { key: 42, pressed: false });
+                    assert!(!keyboard.modifier_state().shift);
+                }
+            }
         }
     });
 }
@@ -593,6 +640,24 @@ fn a_layout_that_does_not_load_leaves_the_keyboard_it_was() {
     });
 }
 
+#[test]
+fn a_layout_added_in_a_new_xkb_folder_loads_without_restarting() {
+    isolated("input_handler::keyboard_layout_tests::a_layout_added_in_a_new_xkb_folder_loads_without_restarting", || {
+        let mut rig = Rig::start();
+        let mut settings = rig.state.told_settings();
+        settings.keyboard.layout = "mine".into();
+        settings.keyboard.layout_from_computer = Some(false);
+        rig.state.set_settings(settings);
+        assert_eq!(typed(&mut rig), [Letters::default()]);
+
+        // The user creates the whole xkb folder after login. The
+        // original context only knew directories that existed then.
+        std::fs::write(symbols_folder().join("mine"), "xkb_symbols \"basic\" { include \"de(basic)\" };\n").unwrap();
+        rig.state.load_layout();
+        assert_eq!(typed(&mut rig), crate::letters::layouts(&xkb_keymap("de", "")));
+    });
+}
+
 /// The keys someone recorded on a German keyboard before shortcuts went by
 /// the layout keep doing what they did, once: read again at the next start
 /// they would move to other keys.
@@ -637,15 +702,13 @@ fn command_keys(rig: &Rig) -> Vec<String> {
     rig.state.commands.iter().map(|c| c.keys.join(", ")).collect()
 }
 
-/// A release from before command shortcuts had a file of their own, on a
-/// German keyboard: this one is on ß there.
+/// Builds before PR #70 merged could write commands here. Hand-edited
+/// settings can contain them too. This key is ß on a German keyboard.
 const OLD_COMMANDS: &str = r#"{"keyboard":{"layout":"de","commands":[{"name":"Read","command":"/bin/true","keys":["Cmd+Minus"]}]}}"#;
 
-/// Someone who skipped the releases that moved their command shortcuts out
-/// of the settings file keeps them, on their keys, though they can't be
-/// written to their own file and the keyboard gets another layout meanwhile.
-/// No change of a setting writes that file: a slider would wait for the disk
-/// at each step.
+/// Inline commands keep their keys across a layout change even if
+/// app_server cannot create the separate file. Changing a setting must
+/// not write the file on every step of a slider.
 #[test]
 fn commands_in_an_old_releases_settings_survive_the_upgrade() {
     isolated("input_handler::keyboard_layout_tests::commands_in_an_old_releases_settings_survive_the_upgrade", || {
@@ -661,6 +724,7 @@ fn commands_in_an_old_releases_settings_survive_the_upgrade() {
                 assert_eq!(command_keys(&rig), ["Cmd+Key4108"], "before {layout}, writable: {writable}");
                 let settings = sent(&rig.state.told_settings(), &[("layout", layout.into())]);
                 rig.state.set_settings(settings);
+                settled();
                 let kept = &written(config_path())["keyboard"];
                 assert_eq!((kept["layout"].as_str(), kept["commands"][0]["keys"][0].as_str()), (Some(layout), (!writable).then_some("Cmd+Minus")));
             }
@@ -669,11 +733,13 @@ fn commands_in_an_old_releases_settings_survive_the_upgrade() {
                 std::fs::remove_dir(commands_path()).unwrap();
                 let settings = sent(&rig.state.told_settings(), &[("repeat_rate_hz", 40.into())]);
                 rig.state.set_settings(settings);
+                settled();
                 assert!(!commands_path().exists() && written(config_path())["keyboard"]["commands"].is_array(), "the slider wrote the commands");
                 let mut rig = Rig::start();
                 assert_eq!(command_keys(&rig), ["Cmd+Key4108"]);
                 let settings = sent(&rig.state.told_settings(), &[("repeat_rate_hz", 50.into())]);
                 rig.state.set_settings(settings);
+                settled();
                 assert!(written(config_path())["keyboard"].get("commands").is_none());
             }
             assert_eq!(written(commands_path())[0]["keys"][0], "Cmd+Key4108");
@@ -719,9 +785,11 @@ fn commands_that_cannot_be_read_are_not_lost() {
                 drop(last.take());
                 let mut rig = Rig::start();
                 assert_eq!(command_keys(&rig), [""; 0], "{unread}");
-                assert!(matches!(rig.replace_commands(vec![write()]), Reply::Error { .. }), "{unread}: saved over what is there");
+                let reply = rig.replace_commands(vec![write()]);
+                assert!(matches!(reply, Reply::Error { message } if message.contains(path.to_str().unwrap())), "{unread}: the refusal must name the unreadable file");
                 let settings = sent(&rig.state.told_settings(), &[("layout", layout.into())]);
                 rig.state.set_settings(settings);
+                settled();
                 assert_eq!(written(config_path())["keyboard"]["commands"][0]["keys"][0], "Cmd+Minus", "{unread}: the settings' copy");
                 last = Some(rig);
             }
@@ -772,6 +840,33 @@ fn commands_that_cannot_be_read_are_not_lost() {
 
 /// Settings that nobody wrote again.
 const AS_IT_WAS: &str = r#"{"as":"it was"}"#;
+
+#[test]
+fn restoring_commands_keeps_the_last_working_shortcuts_on_a_read_error() {
+    isolated("input_handler::keyboard_layout_tests::restoring_commands_keeps_the_last_working_shortcuts_on_a_read_error", || {
+        let mut rig = Rig::start();
+        let reload = |rig: &mut Rig| {
+            let (conn, peer) = crate::ipc::Conn::test_pair();
+            rig.state.handle_ipc(Request::ReloadCommands, &conn).unwrap_or_else(|| read_reply(rig, &peer))
+        };
+        let restored = r#"[{"name":"Read","command":"/bin/true","keys":["Cmd+F7"],"recorded_on":[],"category":"book"}]"#;
+        std::fs::create_dir_all(commands_path().parent().unwrap()).unwrap();
+        std::fs::write(commands_path(), restored).unwrap();
+        assert_eq!(reload(&mut rig), Reply::Ok);
+        assert_eq!(std::fs::read_to_string(commands_path()).unwrap(), restored);
+        assert_eq!(rig.state.told_settings().keyboard.command_keys, ["Cmd+F7"]);
+        std::fs::write(commands_path(), "[").unwrap();
+        assert!(matches!(reload(&mut rig), Reply::Error { .. }));
+        assert_eq!(std::fs::read_to_string(commands_path()).unwrap(), "[");
+        assert_eq!(rig.state.told_settings().keyboard.command_keys, ["Cmd+F7"]);
+        std::fs::remove_file(commands_path()).unwrap();
+        assert!(matches!(reload(&mut rig), Reply::Error { .. }));
+        assert_eq!(rig.state.told_settings().keyboard.command_keys, ["Cmd+F7"]);
+        std::fs::write(commands_path(), "[]").unwrap();
+        assert_eq!(reload(&mut rig), Reply::Ok);
+        assert!(rig.state.told_settings().keyboard.command_keys.is_empty());
+    });
+}
 
 /// Another program puts other commands in their file while Olo is up, as a
 /// restored backup does, or takes the file away. A change that a client makes
@@ -1132,6 +1227,94 @@ fn commands_stay_in_the_settings_no_longer_than_they_must() {
     });
 }
 
+#[test]
+fn future_keyboard_choices_leave_the_lock_settings_and_file_intact() {
+    isolated("input_handler::keyboard_layout_tests::future_keyboard_choices_leave_the_lock_settings_and_file_intact", || {
+        let path = config_path();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = r#"{
+            "workspace_count": 7,
+            "security": {"never_lock_by_itself": true, "passwords": {"lock_minutes": 3}},
+            "keyboard": {
+                "profile": {"name": "Personal", "platform": "future", "hyper": {"key": "future"}},
+                "profiles": [{"name": "Office", "command_key": "future", "hyper": {"tap": "future"}}]
+            }
+        }"#;
+        std::fs::write(&path, text).unwrap();
+        let mut rig = Rig::start();
+        let mut settings = rig.state.told_settings();
+        assert_eq!(settings.workspace_count, 7);
+        assert_eq!(settings.security.never_lock_by_itself, Some(true));
+        assert_eq!(settings.security.passwords.lock_minutes, 3);
+        assert_eq!(settings.keyboard.profile.name, "Personal");
+        assert_eq!(settings.keyboard.profiles[0].name, "Office");
+        settings.workspace_count = 6;
+        rig.state.set_settings(settings);
+        drop(rig);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+    });
+}
+
+/// A damaged settings file must survive an ordinary change and an explicit
+/// save. In particular the defaults used to start Olo can't replace it.
+#[test]
+fn settings_that_could_not_be_loaded_survive_a_change() {
+    use std::os::unix::fs::PermissionsExt;
+    isolated("input_handler::keyboard_layout_tests::settings_that_could_not_be_loaded_survive_a_change", || {
+        let path = config_path();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let older = OLD_COMMANDS.replacen('{', r#"{"workspace_count":"unknown","#, 1);
+        for (text, mode) in [("{", 0o600), (older.as_str(), 0o600), (r#"{"workspace_count":8}"#, 0o000)] {
+            if mode == 0 && rustix::process::geteuid().is_root() {
+                continue;
+            }
+            std::fs::write(&path, text).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            let mut rig = Rig::start();
+            let mut settings = rig.state.told_settings();
+            settings.workspace_count = 7;
+            rig.state.set_settings(settings);
+            let (conn, peer) = crate::ipc::Conn::test_pair();
+            let reply = rig.state.handle_ipc(Request::SetChromeChoice { use_installed: true }, &conn).unwrap_or_else(|| read_reply(&mut rig, &peer));
+            drop(rig);
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+            assert!(matches!(reply, Reply::Error { .. }));
+        }
+    });
+}
+
+/// An explicit save waits for the file. Other settings can change meanwhile,
+/// and the last change must reach the linked file before a reload.
+#[test]
+fn a_slow_settings_save_leaves_room_for_the_next_change() {
+    isolated("input_handler::keyboard_layout_tests::a_slow_settings_save_leaves_room_for_the_next_change", || {
+        let path = config_path();
+        let target = path.with_file_name("linked.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&target, "{}").unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        let mut rig = Rig::start();
+        let first = hold_settings_read();
+        let (conn, peer) = crate::ipc::Conn::test_pair();
+        assert_eq!(rig.state.handle_ipc(Request::SetChromeChoice { use_installed: true }, &conn), None);
+        let release = first();
+        for workspace_count in [7, 8] {
+            let mut settings = rig.state.told_settings();
+            settings.workspace_count = workspace_count;
+            rig.state.set_settings(settings);
+        }
+        assert_eq!(rig.state.told_settings().workspace_count, 8);
+        release.send(()).unwrap();
+        assert_eq!(read_reply(&mut rig, &peer), Reply::Ok);
+        drop(rig);
+        assert!(path.is_symlink());
+        let disk = written(target);
+        assert_eq!(disk["workspace_count"], 8);
+        assert_eq!(disk["chrome"]["use_installed"], true);
+    });
+}
+
 /// The disk with the settings takes its time as the commands go out of them.
 /// Nobody waits for it: a client that saved commands had no answer before that,
 /// and other changes were refused meanwhile. No window got a frame or a key
@@ -1141,12 +1324,8 @@ fn commands_stay_in_the_settings_no_longer_than_they_must() {
 /// time.
 #[test]
 fn a_slow_disk_with_the_settings_holds_nobody_up() {
-    use smithay::reexports::rustix::fs::{CWD, FileType, mknodat};
-    use std::io::Write;
     isolated("input_handler::keyboard_layout_tests::a_slow_disk_with_the_settings_holds_nobody_up", || {
-        let (path, disk) = (config_path(), config_path().with_file_name("disk"));
-        let asked = || asked(&disk);
-        let draft = path.with_extension("json.tmp");
+        let path = config_path();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let save = |rig: &mut Rig, name: &str| {
             let (conn, peer) = crate::ipc::Conn::test_pair();
@@ -1165,25 +1344,10 @@ fn a_slow_disk_with_the_settings_holds_nobody_up() {
             std::fs::write(commands_path(), "{").unwrap();
             let mut rig = Rig::start();
             std::fs::write(commands_path(), "[]").unwrap();
-            let before = std::fs::read_to_string(&path).unwrap();
-            std::fs::remove_file(&path).unwrap();
-            // (It is known when the loop writes them, too.)
-            for pipe in [&disk, &draft] {
-                mknodat(CWD, pipe, FileType::Fifo, 0o600.into(), 0).unwrap();
-            }
-            std::fs::hard_link(&disk, &path).unwrap();
-            let (writes, wrote) = mpsc::channel();
-            std::thread::spawn({
-                let draft = draft.clone();
-                move || writes.send(std::fs::read(draft).is_ok())
-            });
+            let asked = hold_settings_read();
             assert_eq!(save(&mut rig, "One"), Reply::Ok, "{then}");
-            // (A thread reads them, from here on. What takes their place later
-            // isn't what it reads.)
-            let mut says = asked();
+            let says = asked();
             assert_eq!(save(&mut rig, "Two"), Reply::Ok, "{then}");
-            assert_eq!(wrote.try_recv(), Err(mpsc::TryRecvError::Empty), "the loop writes the settings");
-            std::fs::remove_file(&draft).unwrap();
             match then {
                 "a setting" => set(&mut rig),
                 "a backup" => {
@@ -1193,16 +1357,16 @@ fn a_slow_disk_with_the_settings_holds_nobody_up() {
                 }
                 _ => {}
             }
-            says.write_all(before.as_bytes()).unwrap();
-            drop(says);
-            if then == "a setting at the last moment" {
+            let last = (then == "a setting at the last moment").then(hold_settings_read);
+            says.send(()).unwrap();
+            if let Some(asked) = last {
                 wait_for_a_draft();
-                let mut says = asked();
+                let says = asked();
                 assert_eq!(save(&mut rig, "Three"), Reply::Ok);
                 let (went_on, goes_on) = mpsc::channel();
                 let says = std::thread::spawn(move || {
                     let waits = goes_on.recv_timeout(HANG_GUARD).is_err();
-                    says.write_all(before.as_bytes()).unwrap();
+                    says.send(()).unwrap();
                     waits
                 });
                 set(&mut rig);
@@ -1210,23 +1374,8 @@ fn a_slow_disk_with_the_settings_holds_nobody_up() {
                 assert!(!says.join().unwrap(), "the loop waits for the disk");
             }
             assert_eq!((in_settings(), written(path.clone())["workspace_count"].as_u64()), (false, Some(7)), "{then}");
-            std::fs::remove_file(&disk).unwrap();
         }
     });
-}
-
-/// Whoever reads `disk`, a pipe, waits for what it says. (It opens once
-/// somebody reads, and then for one that waits until all it writes was read.)
-fn asked(disk: &Path) -> std::fs::File {
-    use std::fs::OpenOptions;
-    let since = std::time::Instant::now();
-    loop {
-        if let Ok(_reads) = OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(disk) {
-            break OpenOptions::new().write(true).open(disk).unwrap();
-        }
-        assert!(since.elapsed() < HANG_GUARD, "nobody reads the settings");
-        std::thread::yield_now();
-    }
 }
 
 /// How many files are ready to be put in place of the settings or the
@@ -1655,6 +1804,13 @@ fn a_command_changed_all_over_keeps_its_number_or_is_refused() {
         // The first has all this Olo doesn't know as the second has it.
         assert!(change(&|commands| commands[0].others = commands[1].others.clone()));
         assert_eq!(numbers(), are(&[("Read 1", '1'), ("Read 2", '2'), ("Read 3", '3')]));
+        // A client edits one field on a key still waiting for its layout.
+        assert!(change(&|commands| {
+            let key = &mut commands[2].recorded_on.as_mut().unwrap()[0];
+            key.others.insert("kind".into(), "chapter".into());
+        }));
+        assert_eq!(numbers(), are(&[("Read 1", '1'), ("Read 2", '2'), ("Read 3", '3')]));
+        assert_eq!(written(commands_path())[2]["recorded_on"][0]["kind"], "chapter");
         assert!(change(&|commands| (1..).zip(&mut commands[1..]).for_each(|(n, c)| renamed(c, n))));
         assert_eq!(numbers(), are(&[("Read 1", '1'), ("Other 1", '2'), ("Other 2", '3')]));
 
@@ -1706,10 +1862,15 @@ fn no_command_gets_the_number_of_another() {
         let twins = [("A", "Cmd+F7", one.as_str()), ("A", "Cmd+F8", two.as_str())];
         let parts = [since(1, "").replace("\"since\":", r#""later":{"b":1,"n":"#) + "}", since(2, "").replace("\"since\":", r#""later":{"b":1,"n":"#) + "}"];
         let parts = [("A", "Cmd+F7", parts[0].as_str()), ("B", "Cmd+F8", parts[1].as_str())];
+        let copied = [("A", "Cmd+F7", r#","later":{"copied":1,"own":184467440737095516161}"#), ("B", "Cmd+F8", r#","later":{"copied":184467440737095516162,"own":184467440737095516162}"#)];
+        let copy_one_field = |commands: &mut Vec<CommandShortcut>| {
+            let value = commands[1].others["later"]["copied"].clone();
+            commands[0].others.get_mut("later").unwrap()["copied"] = value;
+        };
         // What changes, the commands before, the change, and the numbers' last
         // digits after it (None: it is refused).
         type Case<'a> = (&'a str, [(&'a str, &'a str, &'a str); 2], &'a dyn Fn(&mut Vec<CommandShortcut>), Option<&'a str>);
-        let table: [Case<'_>; 12] = [
+        let table: [Case<'_>; 14] = [
             ("the name and the program of one that has no number", [("A", "Cmd+F7", ""), two_numbers[1]], &becomes("A", "A", "Cmd+F8"), Some("2")),
             ("of one that has a number", two_numbers, &becomes("A", "A", "Cmd+F8"), None),
             ("the name of one of its kind", of_a_kind, &becomes("A", "C", "Cmd+F9"), None),
@@ -1721,6 +1882,16 @@ fn no_command_gets_the_number_of_another() {
             ("the keys of both", twins, &|c| (0..2).for_each(|n| c[n].keys = vec![["Cmd+F9", "Cmd+F10"][n].into()]), None),
             ("one of two that look the same goes", [twins[0], ("A", "Cmd+F7", two.as_str())], &|c| drop(c.remove(0)), None),
             ("a part of what this Olo doesn't know", parts, &|c| c[1].others.get_mut("later").unwrap()["b"] = 2.into(), Some("12")),
+            ("copy one field and keep the other", copied, &copy_one_field, Some("2122")),
+            (
+                "copy a field and rename the command",
+                copied,
+                &|rows| {
+                    copy_one_field(rows);
+                    rows[0].name = "Renamed".into();
+                },
+                Some("2122"),
+            ),
             ("everything, and only spaces differ", [("A", "Cmd+F7", r#","later":{"a":1}"#), ("B", "Cmd+F8", r#","later":{ "a": 1 }"#)], &|c| be(&mut c[1], "C", "C", "Cmd+F9"), Some("--")),
         ];
         std::fs::create_dir_all(config_path().parent().unwrap()).unwrap();
@@ -1748,6 +1919,16 @@ fn no_command_gets_the_number_of_another() {
                 Some(expected) => assert_eq!(digits(&file()), expected, "{case}"),
                 None => assert_eq!(file(), had, "{case}"),
             }
+            if case == "a part of what this Olo doesn't know" {
+                // Reverting the edit makes the two rounded values equal.
+                // The original digits still belong to different commands.
+                let mut back = rig.state.commands.clone();
+                back[1].others.get_mut("later").unwrap()["b"] = 1.into();
+                back.reverse();
+                assert_eq!(rig.replace_commands(back), Reply::Ok);
+                assert_eq!(digits(&file()), "21");
+                assert_eq!(written(commands_path())[0]["later"]["b"], 1);
+            }
         }
         // Their keys get other names as they are brought up to date.
         drop(rig);
@@ -1770,11 +1951,9 @@ fn no_command_gets_the_number_of_another() {
 /// is another by then, the settings in it are the ones brought up to date.
 #[test]
 fn a_folder_in_the_place_of_the_locked_one_is_not_locked_yet() {
-    use smithay::reexports::rustix::fs::{CWD, FileType, mknodat};
-    use std::io::Write;
     isolated("input_handler::keyboard_layout_tests::a_folder_in_the_place_of_the_locked_one_is_not_locked_yet", || {
         const RESTORED: &str = r#"[{"name":"Restored","command":"/bin/true","keys":["Cmd+F8"],"recorded_on":[]}]"#;
-        let (path, disk) = (config_path(), config_path().with_file_name("disk"));
+        let path = config_path();
         let folder = path.parent().unwrap();
         let aside = folder.with_file_name("aside");
         std::fs::create_dir_all(folder).unwrap();
@@ -1782,16 +1961,16 @@ fn a_folder_in_the_place_of_the_locked_one_is_not_locked_yet() {
         std::fs::write(commands_path(), "{").unwrap();
         let mut rig = Rig::start();
         std::fs::write(commands_path(), "[]").unwrap();
-        std::fs::remove_file(&path).unwrap();
-        mknodat(CWD, &disk, FileType::Fifo, 0o600.into(), 0).unwrap();
-        std::fs::hard_link(&disk, &path).unwrap();
+        let first = hold_settings_read();
         assert_eq!(rig.replace_commands(new_command()), Reply::Ok);
         let ours = std::fs::read_to_string(commands_path()).unwrap();
         // (It reads them once to know what they say, and again with the folder
         // locked.)
-        asked(&disk).write_all(OLD_COMMANDS.as_bytes()).unwrap();
+        let release = first();
+        let second = hold_settings_read();
+        release.send(()).unwrap();
         wait_for_a_draft();
-        let mut says = asked(&disk);
+        let release = second();
 
         std::fs::rename(folder, &aside).unwrap();
         std::fs::create_dir(folder).unwrap();
@@ -1811,8 +1990,7 @@ fn a_folder_in_the_place_of_the_locked_one_is_not_locked_yet() {
         assert!(matches!(read_reply(&mut rig, &peer), Reply::Error { .. }));
         assert_eq!((command_keys(&rig), std::fs::read_to_string(commands_path()).unwrap().as_str()), (vec!["Cmd+F8".to_owned()], RESTORED));
 
-        says.write_all(OLD_COMMANDS.as_bytes()).unwrap();
-        drop(says);
+        release.send(()).unwrap();
         assert!(!in_settings(), "the settings that are there now");
         assert_eq!((drafts(), drafts_in(&aside)), (0, 0));
         drop(rig);
@@ -1938,24 +2116,22 @@ fn an_earlier_preferences_leaves_a_command_what_it_does_not_know() {
 /// The settings and the command shortcuts that an older release left in them
 /// come of one reading as Olo starts. The settings were written over once they
 /// had been read, and a second reading that failed lost the commands. (A
-/// thread that takes them out later reads for itself. Nothing answers it
-/// here.)
+/// thread that takes them out later reads for itself.)
 #[test]
 fn commands_come_with_the_settings_that_were_read() {
     isolated("input_handler::keyboard_layout_tests::commands_come_with_the_settings_that_were_read", || {
         let path = config_path();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        smithay::reexports::rustix::fs::mknodat(smithay::reexports::rustix::fs::CWD, &path, smithay::reexports::rustix::fs::FileType::Fifo, 0o600.into(), 0).unwrap();
+        std::fs::write(&path, OLD_COMMANDS).unwrap();
         // Whoever opens it first reads the settings, and the next nothing.
-        std::thread::spawn({
-            let path = path.clone();
-            move || {
-                for text in [OLD_COMMANDS, ""] {
-                    std::fs::write(&path, text).unwrap();
-                }
-            }
+        let first = hold_settings_read();
+        let change = std::thread::spawn(move || {
+            let release = first();
+            std::fs::write(path, "").unwrap();
+            release.send(()).unwrap();
         });
         let rig = Rig::start_at_once();
+        change.join().unwrap();
         assert_eq!(command_keys(&rig), ["Cmd+Key4108"]);
         assert_eq!(written(commands_path())[0]["keys"][0], "Cmd+Key4108");
     });
@@ -2347,7 +2523,6 @@ fn a_command_is_refused_only_for_what_it_changes() {
         let program = config_path().with_file_name("program");
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         std::fs::write(&program, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
         let mut settings = rig.state.told_settings();
         settings.keyboard.record("lock", "Cmd+Slash".parse().ok());
         rig.state.set_settings(settings);
@@ -2355,6 +2530,12 @@ fn a_command_is_refused_only_for_what_it_changes() {
         let gone = |name: &str| row(name, program.to_str().unwrap(), "Cmd+F7");
         let seven = |name: &str| row(name, "/bin/true", "Shift+Cmd+7");
         let write = |keys: &str| row("Write", "/bin/true", keys);
+        if !rustix::process::geteuid().is_root() {
+            // Others may run the command, but its owner can't.
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o601)).unwrap();
+            assert!(matches!(rig.replace_commands(vec![gone("Gone")]), Reply::Error { .. }));
+        }
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(rig.replace_commands(vec![gone("Gone"), seven("Seven"), write("Cmd+F8")]), Reply::Ok);
         assert_eq!(rig.state.told_settings().keyboard.command_keys, ["Cmd+F7", "Shift+Cmd+7", "Cmd+F8"]);
 
@@ -2434,6 +2615,7 @@ fn programs_are_told_which_keys_the_persons_commands_have() {
             rig.state.set_settings(settings);
             assert!(rig.state.told_settings() == told, "a client changed them");
         }
+        settled();
         assert!(!std::fs::read_to_string(config_path()).unwrap().contains("command_keys"));
         // Begun by the same keys, and ended by one that no key types on a
         // BÉPO keyboard: nothing there starts it, so ⌘G is free.
@@ -2625,15 +2807,25 @@ fn the_login_screen_types_as_the_computer_does() {
 struct Controlling {
     context: ei::Context,
     keymaps: Vec<String>,
+    hold: Option<u32>,
+    mask: u64,
+    interfaces: std::collections::HashMap<ei::Device, smithay::reexports::reis::Object>,
 }
 
 impl Controlling {
     fn start(rig: &mut Rig) -> Controlling {
-        rig.state.remote_grant(std::process::id() as i32, "test".into(), olo_protocol::remote::KEYBOARD);
+        Self::connect(rig, "test", None)
+    }
+
+    /// With a key to press, hold it and the primary pointer button until
+    /// the connection closes.
+    fn connect(rig: &mut Rig, session: &str, hold: Option<u32>) -> Controlling {
+        use olo_protocol::remote::{KEYBOARD, POINTER};
+        rig.state.remote_grant(std::process::id() as i32, session.into(), if hold.is_some() { KEYBOARD | POINTER } else { KEYBOARD });
         let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap());
         let display = rig.state.socket_name.clone().unwrap_or_else(olo_xdg::display_name);
         let context = ei::Context::new(UnixStream::connect(olo_protocol::eis_socket(&runtime, &display)).unwrap()).unwrap();
-        Controlling { context, keymaps: Vec::new() }
+        Controlling { context, keymaps: Vec::new(), hold, mask: 0, interfaces: Default::default() }
     }
 
     /// Wait for `n` keymaps in all.
@@ -2657,18 +2849,76 @@ impl Controlling {
                 ei::Event::Handshake(handshake, ei::handshake::Event::HandshakeVersion { .. }) => {
                     handshake.handshake_version(1);
                     handshake.context_type(ei::handshake::ContextType::Sender);
-                    for interface in ["ei_callback", "ei_connection", "ei_seat", "ei_device", "ei_pingpong", "ei_keyboard"] {
+                    for interface in ["ei_callback", "ei_connection", "ei_seat", "ei_device", "ei_pingpong", "ei_keyboard", "ei_pointer", "ei_button"] {
                         handshake.interface_version(interface, 1);
                     }
                     handshake.finish();
                 }
                 ei::Event::Connection(_, ei::connection::Event::Ping { ping }) => ping.done(0),
-                ei::Event::Seat(seat, ei::seat::Event::Capability { mask, interface }) if interface == "ei_keyboard" => seat.bind(mask),
+                ei::Event::Seat(_, ei::seat::Event::Capability { mask, interface })
+                    if interface == "ei_keyboard" || self.hold.is_some() && matches!(interface.as_str(), "ei_pointer" | "ei_button") =>
+                {
+                    self.mask |= mask;
+                }
+                ei::Event::Seat(seat, ei::seat::Event::Done) => seat.bind(self.mask),
+                ei::Event::Device(device, ei::device::Event::Interface { object }) if self.hold.is_some() && matches!(object.interface(), "ei_keyboard" | "ei_button") => {
+                    self.interfaces.insert(device, object);
+                }
+                ei::Event::Device(device, ei::device::Event::Resumed { serial }) => {
+                    let Some(interface) = self.interfaces.remove(&device) else { continue };
+                    device.start_emulating(serial, serial);
+                    if let Some(keyboard) = interface.clone().downcast::<ei::Keyboard>() {
+                        keyboard.key(self.hold.unwrap(), ei::keyboard::KeyState::Press);
+                    } else {
+                        interface.downcast::<ei::Button>().unwrap().button(0x110, ei::button::ButtonState::Press);
+                    }
+                    device.frame(serial, 1);
+                }
                 ei::Event::Keyboard(_, ei::keyboard::Event::Keymap { size, keymap, .. }) => self.keymaps.push(text(keymap, size)),
                 _ => {}
             }
         }
     }
+}
+
+/// Ending one remote control session must end its drag and release its
+/// keys without lifting keys on the desk or in another session.
+#[test]
+fn a_remote_controllers_keys_and_buttons_go_with_its_connection() {
+    use olo_protocol::SyntheticEvent as S;
+    isolated("input_handler::keyboard_layout_tests::a_remote_controllers_keys_and_buttons_go_with_its_connection", || {
+        let mut rig = Rig::start();
+        let mut app = Window::framed(&mut rig, 0);
+        let window = rig.state.all_windows().pop().unwrap();
+        rig.state.focus_window(&window);
+        assert!(rig.state.synthetic_input(S::MoveOn { window: window.id(), x: 40.0, y: 40.0 }));
+        rig.state.synthetic_input(S::Key { key: F, pressed: true });
+        assert_eq!(app.take_strokes(&mut rig), [(F, true)]);
+        for stop in [true, false] {
+            let mut control = Controlling::connect(&mut rig, "drag", Some(Y));
+            rig.until("no remote drag or key", |rig| {
+                control.step(rig);
+                rig.state.pointer.is_grabbed() && rig.state.keymap.is_held(&[Y])
+            });
+            assert_eq!(app.take_strokes(&mut rig), [(Y, true)]);
+            assert_eq!(app.take_buttons(&mut rig).len(), 1);
+            if stop {
+                rig.state.remote_end("drag");
+            }
+            drop(control);
+            rig.until("no key release after the controller left", |rig| !rig.state.keymap.is_held(&[Y]));
+            assert_eq!((app.take_strokes(&mut rig), app.take_buttons(&mut rig).len(), rig.state.pointer.is_grabbed()), (vec![(Y, false)], 1, false));
+        }
+        let mut control = Controlling::connect(&mut rig, "same", Some(F));
+        rig.until("no second controller", |rig| {
+            control.step(rig);
+            rig.state.pointer.is_grabbed() && !control.keymaps.is_empty()
+        });
+        rig.state.remote_end("same");
+        assert!(app.take_strokes(&mut rig).is_empty(), "the person still holds F");
+        rig.state.synthetic_input(S::Key { key: F, pressed: false });
+        assert_eq!(app.take_strokes(&mut rig), [(F, false)]);
+    });
 }
 
 fn text(keymap: OwnedFd, size: u32) -> String {

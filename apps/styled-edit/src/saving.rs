@@ -41,9 +41,9 @@ pub enum Road {
     /// A name given without the panel: the file there, looked at here,
     /// is replaced (road b), or the name is new (road a).
     Given,
-    /// A name that holds this file: the one the panel asked about
-    /// replacing, or the window's own Rich Text file as it read or last
-    /// wrote it (road b). None: not known, which is never the file there.
+    /// The Rich Text file this window read or wrote, at its original entry.
+    Current(Option<(Identity, PathBuf)>),
+    /// The file the panel asked about replacing (road b).
     Replace(Option<Identity>),
     /// The window's own name, for a document its file can't hold (road c):
     /// the file the window read (None: not known), the entry the panel's
@@ -126,6 +126,7 @@ pub enum Outcome {
     /// was kept in, when it isn't the folder the panel showed.
     Saved {
         written: doc::Written,
+        stamp: crate::Stamp,
         kept: entry::Saved,
         text: Option<String>,
         elsewhere: Option<PathBuf>,
@@ -162,13 +163,16 @@ pub enum Outcome {
     /// free name beside it when the window's own file was kept (road c);
     /// with what the worker found then.
     Refused(Refused, Option<OsString>, Found),
-    Failed(io::Error),
+    Failed(String),
 }
 
 /// What a refused save's worker found, for the window, which acts on it
 /// without looking at the disk itself.
 #[derive(Debug, Default)]
 pub struct Found {
+    /// A save failure can name a disk or a leftover draft. Look those
+    /// up on the worker before handing the explanation to the window.
+    pub reason: Option<String>,
     /// The file at the name right after a refusal as changed (road b):
     /// the one the panel asks about next.
     pub there: Option<Identity>,
@@ -207,12 +211,64 @@ fn plain(text: &str, runs: &[Run]) -> String {
     out
 }
 
+/// A changed draft stays on disk. Only give its path if the same file
+/// is still there. Permission changes can also cause EAGAIN.
+pub fn failure(path: &Path, error: &io::Error, sealed: Option<(PathBuf, Identity)>) -> String {
+    if error.raw_os_error() == Some(libc::EAGAIN) {
+        if let Some((draft, before)) = sealed
+            && let Ok(Some(now)) = Identity::at(&draft)
+            && before != now
+            && (before.dev, before.ino) == (now.dev, now.ino)
+        {
+            return olo_kit::tr!("The temporary file changed during the save. Check “{}” before saving again.", olo_kit::go_to::shown(&draft));
+        }
+        return olo_kit::words::tr("The selected file changed.").to_owned();
+    }
+    if error.raw_os_error() == Some(libc::EIO) {
+        return olo_kit::words::tr("The computer couldn’t read or write the file.").to_owned();
+    }
+    olo_kit::widgets::FailureWords::file_error(path, path, error)
+}
+
+/// Save the window's text at its own name. If another file appeared,
+/// the Save panel can ask about that file and check it again on Replace.
+pub fn save_text(path: &Path, known: Option<&(Identity, PathBuf)>, text: &str, wrap: bool, page: Option<&doc::Page>, calls: &dyn Calls) -> Outcome {
+    let entry = match Entry::open(path) {
+        Ok(Some(entry)) => entry,
+        Ok(None) => return Outcome::Dangling,
+        Err(e) => return Outcome::Failed(failure(path, &e, None)),
+    };
+    let mut sealed = None;
+    match doc::save_text(&entry, known, text, wrap, page, calls, &mut sealed) {
+        Ok(written) => Outcome::Saved { stamp: crate::installed_stamp(path, written.identity), written, kept: entry::Saved::Done, text: None, elsewhere: None },
+        Err(Refused::Changed { .. } | Refused::Taken) => {
+            let there = olo_kit::file_panel::replacing(path);
+            Outcome::Refused(Refused::Changed { kept: None }, None, Found { there, ..Found::default() })
+        }
+        Err(r) => {
+            let mut found = Found::default();
+            match &r {
+                Refused::Failed { error, put, .. } => {
+                    found.reason = Some(failure(path, error, sealed));
+                    if let Some((written, id)) = put {
+                        found.own_put = Some(crate::installed_stamp(written, *id));
+                    }
+                }
+                Refused::Unfinished { .. } => found.elsewhere = elsewhere(&entry, path.parent().unwrap_or(path)),
+                _ => {}
+            }
+            Outcome::Refused(r, None, found)
+        }
+    }
+}
+
 /// Save `d` as `job` says. On a worker.
 pub fn run(d: &Document, job: &Job, calls: &dyn Calls) -> Outcome {
+    let failed = |e| Outcome::Failed(failure(&job.path, &e, None));
     let entry = match Entry::open(&job.path) {
         Ok(Some(entry)) => entry,
         Ok(None) => return Outcome::Dangling,
-        Err(e) => return Outcome::Failed(e),
+        Err(e) => return failed(e),
     };
     // The question about keeping the original was about one entry: the
     // name leading to another now (a link moved) writes nothing.
@@ -238,10 +294,17 @@ pub fn run(d: &Document, job: &Job, calls: &dyn Calls) -> Outcome {
     if job.unread && !matches!(job.road, Road::New) && job.mine.as_ref().and_then(|m| m.file.entry()).is_some_and(|own| own == entry.path()) {
         return Outcome::Unread;
     }
+    if let Road::Current(known) = &job.road {
+        match doc::replacing(&entry, known.as_ref()) {
+            Ok(Some(_)) => {}
+            Ok(None) => return refused(&entry, job, Refused::Changed { kept: None }, None),
+            Err(r) => return refused(&entry, job, r, None),
+        }
+    }
     // A file not known is never the one the window read or the panel
     // asked about: nothing is written.
     if matches!(job.road, Road::Replace(None) | Road::Keep { read: None, .. }) {
-        return refused(&entry, job, Refused::Changed { kept: None });
+        return refused(&entry, job, Refused::Changed { kept: None }, None);
     }
     // The window's own file, replaced only with the original kept beside
     // it, however the name came to lead there.
@@ -274,15 +337,14 @@ pub fn run(d: &Document, job: &Job, calls: &dyn Calls) -> Outcome {
         Saved::Rich => match convert::to_rich_whole(&d.text, &d.runs, &d.paras, d.align) {
             Ok(rich) => match olo_richtext::write_rtf(&convert::with_page(rich, d.page.as_ref())) {
                 Ok(bytes) => (bytes, None, None),
-                Err(e) => return Outcome::Failed(io::Error::other(e)),
+                Err(e) => return Outcome::Failed(e),
             },
             Err(unread) => return Outcome::Unreadable(unread),
         },
         Saved::Markdown => {
-            let folder = crate::pictures::folder_for(&entry.path());
-            let links = match crate::pictures::into_folder(&folder, &d.text, &d.runs) {
+            let links = match crate::pictures::into_folder(&entry.path(), &d.text, &d.runs) {
                 Ok(links) => links,
-                Err(e) => return Outcome::Failed(e),
+                Err(e) => return failed(e),
             };
             // (A picture that couldn't be read when it was to go in the
             // folder, though it could be when the note was worked out: the
@@ -310,24 +372,25 @@ pub fn run(d: &Document, job: &Job, calls: &dyn Calls) -> Outcome {
     };
     let mode = match entry.mode() {
         Ok(mode) => mode,
-        Err(e) => return Outcome::Failed(e),
+        Err(e) => return failed(e),
     };
     let mut draft = match entry.draft(if mode.is_some() { 0o600 } else { 0o666 }) {
         Ok(draft) => draft,
-        Err(e) => return Outcome::Failed(e),
+        Err(e) => return failed(e),
     };
     let (page_kept, identity) = match doc::write_draft(&mut draft, &bytes, d.wrap, page, mode) {
         Ok(written) => written,
-        Err(e) => return Outcome::Failed(e),
+        Err(e) => return failed(e),
     };
     // (One too long for any folder the note named already: `keeps`.)
     if page_kept == doc::PageKept::NotHere && !job.page_may_go {
         return Outcome::PageNotKept { here: entry.folder().to_path_buf(), shown: job.dir.clone() };
     }
+    let sealed = (draft.path(), identity);
     let done = match &job.road {
         Road::New | Road::Given => entry.put_new(draft, calls),
-        Road::Replace(Some(asked)) => entry.replace(draft, asked, calls),
-        Road::Replace(None) | Road::Keep { read: None, .. } => return refused(&entry, job, Refused::Changed { kept: None }),
+        Road::Current(Some((asked, _))) | Road::Replace(Some(asked)) => entry.replace(draft, asked, calls),
+        Road::Current(None) | Road::Replace(None) | Road::Keep { read: None, .. } => return refused(&entry, job, Refused::Changed { kept: None }, None),
         Road::Keep { read: Some(read), second, .. } => {
             let mut next = entry::second_names_after(entry.name(), second);
             entry.replace_keeping(draft, read, second, &mut next, calls)
@@ -336,14 +399,15 @@ pub fn run(d: &Document, job: &Job, calls: &dyn Calls) -> Outcome {
     match done {
         Ok(kept) => {
             let elsewhere = matches!(job.road, Road::Keep { .. }).then(|| elsewhere(&entry, &job.dir)).flatten();
-            Outcome::Saved { written: doc::Written { page: page_kept, identity, entry: entry.path() }, kept, text, elsewhere }
+            let stamp = crate::installed_stamp(&job.path, identity);
+            Outcome::Saved { written: doc::Written { page: page_kept, identity, entry: entry.path() }, stamp, kept, text, elsewhere }
         }
-        Err(r) => refused(&entry, job, r),
+        Err(r) => refused(&entry, job, r, Some(sealed)),
     }
 }
 
 /// `r`, with the name the panel proposes next and what the worker found.
-fn refused(entry: &Entry, job: &Job, r: Refused) -> Outcome {
+fn refused(entry: &Entry, job: &Job, r: Refused, sealed: Option<(PathBuf, Identity)>) -> Outcome {
     let road = &job.road;
     let next = match (&r, road) {
         (Refused::SecondTaken, _) => entry.first_free(entry::second_names(entry.name())),
@@ -351,18 +415,19 @@ fn refused(entry: &Entry, job: &Job, r: Refused) -> Outcome {
         _ => None,
     };
     let there = match (&r, road) {
-        (Refused::Changed { .. }, Road::Replace(_)) => match entry.look() {
+        (Refused::Changed { .. }, Road::Current(_) | Road::Replace(_)) => match entry.look() {
             Ok(entry::Held::File(id)) => Some(id),
             _ => None,
         },
         _ => None,
     };
     let own_put = match &r {
-        Refused::Failed { put: Some((written, _)), .. } if job.mine.as_ref().and_then(|m| m.file.entry()).is_some_and(|own| own == *written) => Some(crate::stamp(written)),
+        Refused::Failed { put: Some((written, id)), .. } if job.mine.as_ref().and_then(|m| m.file.entry()).is_some_and(|own| own == *written) => Some(crate::installed_stamp(written, *id)),
         _ => None,
     };
     let elsewhere = (matches!(road, Road::Keep { .. }) || matches!(r, Refused::Unfinished { .. })).then(|| elsewhere(entry, &job.dir)).flatten();
-    Outcome::Refused(r, next, Found { there, own_put, elsewhere })
+    let reason = if let Refused::Failed { error, .. } = &r { Some(failure(&job.path, error, sealed)) } else { None };
+    Outcome::Refused(r, next, Found { there, own_put, elsewhere, reason })
 }
 
 /// Where one row of Save All writes its document.
@@ -469,10 +534,10 @@ fn row_path(job: &RowJob) -> PathBuf {
     }
 }
 
-/// Why pictures kept a row from being saved: their files can't be read.
-fn pictures_unread(unread: &[String]) -> String {
+/// Why StyledEdit couldn't export the document or save its row in Save All.
+pub fn pictures_unread(unread: &[String]) -> String {
     match unread {
-        [one] => olo_kit::tr!("The picture “{}” can’t be read.", one),
+        [one] if !one.is_empty() => olo_kit::tr!("The picture “{}” can’t be read.", one),
         many => olo_kit::words::count(many.len() as u64, "1 picture in this document can’t be read.", "{n} pictures in this document can’t be read."),
     }
 }
@@ -498,7 +563,9 @@ fn row_refused(r: Refused, entry: &Entry, at: &Path) -> RowOutcome {
             let shown = at.parent().unwrap_or(at);
             failed(RowWhy::Said(crate::unfinished_said(&crate::file_name(at), &displaced.to_string_lossy(), back, elsewhere(entry, shown).as_deref())))
         }
-        Refused::Failed { error, put, .. } => RowOutcome::Failed { why: RowWhy::Io(at.to_path_buf(), error), put: put.map(|(written, id)| (written.clone(), id, crate::stamp(&written))) },
+        Refused::Failed { error, put, .. } => {
+            RowOutcome::Failed { why: RowWhy::Io(at.to_path_buf(), error), put: put.map(|(written, id)| (written.clone(), id, crate::installed_stamp(&written, id))) }
+        }
         Refused::CantKeep | Refused::SecondTaken => failed(RowWhy::Io(at.to_path_buf(), io::Error::other("refused"))),
     }
 }
@@ -509,25 +576,17 @@ fn row_refused(r: Refused, entry: &Entry, at: &Path) -> RowOutcome {
 /// Anything else is not written over: “changed outside”, or, where the
 /// window knows no file, that it can't tell.
 fn in_place(body: &Body<'_>, path: &Path, known: Option<&(Identity, PathBuf)>, calls: &dyn Calls, stopped: &dyn Fn() -> bool) -> RowOutcome {
-    use olo_kit::widgets::Reason;
     let name = crate::file_name(path);
     let entry = match Entry::open(path) {
         Ok(Some(entry)) => entry,
         Ok(None) => return failed(RowWhy::Said(olo_kit::tr!("“{}” is a link to a file that isn’t there.", name))),
         Err(e) => return failed(RowWhy::Io(path.to_path_buf(), e)),
     };
-    let replacing = match (entry.look(), known) {
-        (Ok(entry::Held::Nothing), _) => None,
-        (Ok(entry::Held::File(there)), Some((read, at))) if there == *read && entry.path() == *at => Some(there),
-        (Ok(_), Some(_)) => return failed(RowWhy::Reason(Reason::ChangedOutside)),
-        (Ok(_), None) => return failed(RowWhy::Said(olo_kit::tr!("StyledEdit can’t tell whether “{}” changed outside this window.", name))),
-        (Err(e), _) => return failed(RowWhy::Io(path.to_path_buf(), e)),
+    let replacing = match doc::replacing(&entry, known) {
+        Ok(replacing) => replacing,
+        Err(Refused::Changed { .. }) if known.is_none() => return failed(RowWhy::Said(olo_kit::tr!("StyledEdit can’t tell whether “{}” changed outside this window.", name))),
+        Err(r) => return row_refused(r, &entry, path),
     };
-    // (The system's answer, not the mode bits: a file the person may not
-    // change is never replaced by an exchange the folder allows.)
-    if replacing.is_some() && !entry.writable() {
-        return failed(RowWhy::Io(path.to_path_buf(), io::Error::from(io::ErrorKind::PermissionDenied)));
-    }
     let (draft, page, identity) = match drafted(&entry, body, path, stopped) {
         Ok(drafted) => drafted,
         Err(outcome) => return *outcome,
@@ -537,7 +596,7 @@ fn in_place(body: &Body<'_>, path: &Path, known: Option<&(Identity, PathBuf)>, c
         Some(there) => entry.replace(draft, there, calls),
     };
     match done {
-        Ok(_) => RowOutcome::Saved { at: path.to_path_buf(), written: doc::Written { page, identity, entry: entry.path() }, stamp: crate::stamp(path) },
+        Ok(_) => RowOutcome::Saved { at: path.to_path_buf(), written: doc::Written { page, identity, entry: entry.path() }, stamp: crate::installed_stamp(path, identity) },
         Err(r) => row_refused(r, &entry, path),
     }
 }
@@ -581,13 +640,15 @@ fn new_file(body: &Body<'_>, to: &Path, next: &NextName, promised: &[(PathBuf, S
         }
         // (An untitled number taken under another ending meanwhile, or
         // promised to another row of another type: the next.)
-        let number_taken = |n: usize| {
-            let NextName::Untitled { words, .. } = next else { return false };
+        let number_taken = || -> io::Result<bool> {
+            let (Some(n), NextName::Untitled { words, .. }) = (number, next) else { return Ok(false) };
             let stem = words.name(n).to_lowercase();
-            words.taken(folder).contains(&n) || promised.iter().any(|(f, p)| f == entry.folder() && Path::new(p).file_stem().is_some_and(|s| s.to_string_lossy() == stem))
+            Ok(words.taken(folder)?.contains(&n) || promised.iter().any(|(f, p)| f == entry.folder() && Path::new(p).file_stem().is_some_and(|s| s.to_string_lossy() == stem)))
         };
-        if number.is_some_and(number_taken) {
-            continue;
+        match number_taken() {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(e) => return failed(RowWhy::Said(olo_kit::save_folder::name_error(folder, &e))),
         }
         let at = folder.join(&name);
         let (draft, page, identity) = match drafted(&entry, body, &at, stopped) {
@@ -599,15 +660,17 @@ fn new_file(body: &Body<'_>, to: &Path, next: &NextName, promised: &[(PathBuf, S
         if number.is_some() {
             calls.before(Step::Look);
         }
-        if number.is_some_and(number_taken) {
-            continue;
+        match number_taken() {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(e) => return failed(RowWhy::Said(olo_kit::save_folder::name_error(folder, &e))),
         }
         // (Stop pressed while the folder was looked at: the draft goes.)
         if stopped() {
             return RowOutcome::Stopped;
         }
         match entry.put_new(draft, calls) {
-            Ok(_) => return RowOutcome::Saved { at: at.clone(), written: doc::Written { page, identity, entry: entry.path() }, stamp: crate::stamp(&at) },
+            Ok(_) => return RowOutcome::Saved { at: at.clone(), written: doc::Written { page, identity, entry: entry.path() }, stamp: crate::installed_stamp(&at, identity) },
             Err(Refused::Taken) => continue,
             Err(Refused::Failed { error, .. }) => return failed(RowWhy::Io(at, error)),
             Err(r) => return row_refused(r, &entry, &at),
@@ -638,7 +701,7 @@ mod tests {
     const PRINTER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/richtext/testdata/printer.png");
 
     fn picture(path: &Path, alt: &str) -> Run {
-        let picture = Picture { path: path.to_string_lossy().into_owned(), width: 48.0, height: 48.0, alt: alt.into() };
+        let picture = Picture { path: path.to_path_buf(), width: 48.0, height: 48.0, alt: alt.into() };
         Run { len: '\u{FFFC}'.len_utf8(), style: Style { picture: Some(picture), ..Style::default() } }
     }
 
@@ -785,7 +848,7 @@ mod tests {
             let mut runs = runs.to_vec();
             for r in &mut runs {
                 if let Some(p) = &mut r.style.picture {
-                    p.path = format!("{:?}", std::fs::read(&p.path).unwrap());
+                    p.path = format!("{:?}", std::fs::read(&p.path).unwrap()).into();
                 }
             }
             runs
@@ -881,6 +944,25 @@ mod tests {
         // Saved again, nothing more is added.
         let Outcome::Saved { .. } = run(&d, &Job { road: Road::Replace(Identity::at(&path).unwrap()), ..job(&path, Saved::Markdown, &d, false) }, &entry::System) else { panic!("not saved again") };
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 7);
+    }
+
+    #[test]
+    fn a_saved_markdown_link_finds_its_picture_after_a_language_change() {
+        if crate::pictures::tests::own_cache("saving::tests::a_saved_markdown_link_finds_its_picture_after_a_language_change").is_some() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Reiseplan.md");
+        let png = std::fs::read(PRINTER).unwrap();
+        let held = crate::pictures::hold(&png).unwrap();
+        let d = document(vec![picture(&held, "Zug")], None);
+        olo_kit::words::set("de");
+        let Outcome::Saved { text: Some(md), .. } = run(&d, &job(&path, Saved::Markdown, &d, false), &entry::System) else { panic!("not saved") };
+        let expected = dir.path().join("Bilder zu Reiseplan/Bild 1.png");
+        assert_eq!(std::fs::read(&expected).unwrap(), png);
+        olo_kit::words::set("en");
+        let (_, runs, _) = convert::from_markdown_in(&md, Some(dir.path()));
+        assert_eq!(runs[0].style.picture.as_ref().unwrap().path, expected);
     }
 
     /// A Markdown save puts in its folder only the pictures its note

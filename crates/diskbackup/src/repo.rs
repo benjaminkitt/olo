@@ -36,6 +36,14 @@ const CHECKPOINT: Duration = Duration::from_secs(5 * 60);
 /// The repository format.
 const VERSION: u32 = 1;
 
+/// Version 1 has a 32-byte id and a few integers. A file called
+/// `config` in a newly chosen folder can be anything.
+pub(crate) const MAX_CONFIG: u64 = 64 * 1024;
+
+pub(crate) fn invalid_config() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, "DiskBackup can’t use the “config” file here. Choose another folder.")
+}
+
 /// What a blob is, and how it's kept.
 pub(crate) const TREE: u8 = 1;
 const COMPRESSED: u8 = 2;
@@ -178,8 +186,10 @@ fn write_file(path: &Path, data: &[u8]) {
 impl Repo {
     /// A new repository in `store` (empty), sealed with `key`.
     pub fn init(store: Arc<dyn Store>, key: Key, cache: Option<PathBuf>) -> Result<Repo> {
-        if store.get("config").is_ok() {
-            return Err(Error::Exists);
+        match store.get("config") {
+            Ok(_) => return Err(Error::Exists),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
         }
         let mut raw = [0u8; 32];
         getrandom::fill(&mut raw).expect("the system's random source failed");
@@ -196,6 +206,11 @@ impl Repo {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Error::NoRepository),
             Err(e) => return Err(e.into()),
         };
+        // Even the id alone needs room for the nonce and tag. Don't
+        // ask Passwords for keys to an unrelated file.
+        if sealed.len() < 24 + 32 + 16 || sealed.len() as u64 > MAX_CONFIG {
+            return Err(invalid_config().into());
+        }
         let config: Config = decode(&key.open(&sealed).ok_or(Error::WrongKey)?)?;
         if config.version > VERSION {
             return Err(Error::Damaged(format!("made by a newer DiskBackup (format {})", config.version)));
@@ -819,6 +834,34 @@ pub(crate) fn decode<T: serde::de::DeserializeOwned>(data: &[u8]) -> Result<T> {
 mod tests {
     use super::*;
     use crate::LocalStore;
+
+    #[test]
+    fn an_unrelated_config_file_does_not_ask_for_a_backup_key() {
+        let scratch = crate::test_dir::new("unrelated-");
+        let store = Arc::new(LocalStore::new(scratch.path()));
+        let config = scratch.path().join("config");
+        std::fs::write(&config, b"[settings]\n").unwrap();
+        assert!(matches!(Repo::open(store, Key::generate(), None), Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::InvalidData));
+        assert_eq!(std::fs::read(&config).unwrap(), b"[settings]\n");
+    }
+
+    #[test]
+    fn setting_up_never_replaces_a_config_or_an_unfinished_file() {
+        let scratch = crate::test_dir::new("first-config-");
+        let store = Arc::new(LocalStore::new(scratch.path()));
+        let config = scratch.path().join("config");
+        let tmp = scratch.path().join(".config.part");
+        std::fs::write(&tmp, b"other data").unwrap();
+        std::os::unix::fs::symlink("missing", &config).unwrap();
+        assert!(Repo::init(store.clone(), Key::generate(), None).is_err());
+        assert_eq!(std::fs::read_link(&config).unwrap(), Path::new("missing"));
+        std::fs::remove_file(&config).unwrap();
+        Repo::init(store.clone(), Key::generate(), None).unwrap();
+        let original = std::fs::read(&config).unwrap();
+        assert_eq!(std::fs::read(&tmp).unwrap(), b"other data");
+        assert_eq!(store.put("config", b"other setup").unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&config).unwrap(), original);
+    }
 
     /// Blobs kept once, read back as they were, across opening again; a
     /// wrong key, or no repository, said so.

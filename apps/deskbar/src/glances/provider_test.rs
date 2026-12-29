@@ -9,9 +9,10 @@ const CHILD: &str = "OLO_TEST_GLANCE";
 #[ignore = "live: Weather and Rex providers on a private display"]
 fn providers_follow_deskbar_across_exec_and_exit_with_it() {
     let name = thread::current().name().unwrap().to_owned();
-    let mut child = Command::new(std::env::current_exe().unwrap());
-    child.args(["--exact", &name, "--ignored", "--nocapture"]);
-    if let Ok(app) = std::env::var(CHILD) {
+    let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_GLANCE_PARENT", test: &name, args: &["--exact", &name, "--ignored", "--nocapture"] };
+    let exe = std::env::current_exe().unwrap();
+    if invocation.is_child() {
+        let app = std::env::var(CHILD).unwrap();
         thread::spawn(|| {
             thread::sleep(HANG_GUARD);
             eprintln!("provider hang guard expired");
@@ -57,7 +58,8 @@ fn providers_follow_deskbar_across_exec_and_exit_with_it() {
                 fs::copy(&installed, dir.join("update")).unwrap();
                 fs::rename(dir.join("update"), installed).unwrap();
             }
-            panic!("{}", child.env("OLD_PROVIDER", pid.to_string()).exec());
+            // The exec keeps this process's parent and original marker.
+            panic!("{}", Command::new(&exe).args(invocation.args).env("OLD_PROVIDER", pid.to_string()).exec());
         }
         return;
     }
@@ -73,8 +75,9 @@ fn providers_follow_deskbar_across_exec_and_exit_with_it() {
         let scratch = crate::test_dir::new("glance");
         let dir = scratch.path();
         std::os::unix::fs::symlink(installed, dir.join(program)).unwrap();
-        child
-            .env_clear()
+        let mut child = Command::new(&exe);
+        invocation
+            .prepare(child.env_clear())
             .env(CHILD, app)
             .env("PATH", dir)
             .env(g::DIR_ENV, dir)

@@ -170,7 +170,7 @@ const STALE_STAGE_AGE: Duration = Duration::from_secs(3600);
 
 fn connect_with_read_timeout(read_timeout: Duration) -> Result<UnixStream, String> {
     let sock = olo_kit_base::tracker::rex_files_socket();
-    let stream = UnixStream::connect(&sock).map_err(|_| "Rex isn’t running. Open Rex to browse files on remote hosts.".to_owned())?;
+    let stream = UnixStream::connect(&sock).map_err(|_| olo_kit_base::words::tr("Rex isn’t running. Open Rex to browse files on remote hosts.").to_owned())?;
     let _ = stream.set_read_timeout(Some(read_timeout));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
     Ok(stream)
@@ -433,7 +433,7 @@ fn call_on_stream_cancellable_mode(mut stream: UnixStream, req: Value, total_dea
                             return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
                         }
                     }
-                    PollOutcome::TimedOut => return Err(io::Error::new(io::ErrorKind::TimedOut, "Timed out waiting for Rex.")),
+                    PollOutcome::TimedOut => return Err(io::Error::new(io::ErrorKind::TimedOut, olo_kit_base::words::tr("Timed out waiting for Rex."))),
                 }
             }
             Err(e) => {
@@ -450,6 +450,38 @@ fn call_with_timeout(req: Value, read_timeout: Duration) -> Result<Value, String
 
 fn call(req: Value) -> Result<Value, String> {
     call_with_timeout(req, DEFAULT_READ_TIMEOUT)
+}
+
+/// A new address or Quick Look selection can cancel even while Rex's
+/// accept queue is full. On Linux a full Unix listener returns EAGAIN
+/// without a pending connection, so wait on Stop and retry the connect.
+fn browse(req: Value, timeout: Duration, cancel: &AtomicBool, wake: Option<&CancelWake>) -> Result<Value, String> {
+    let socket = olo_kit_base::tracker::rex_files_socket();
+    let start = Instant::now();
+    let deadline = start + timeout;
+    let connect_by = (start + Duration::from_secs(30)).min(deadline);
+    let mut retry = Duration::from_millis(2);
+    let stream = loop {
+        if cancel.load(Ordering::Acquire) {
+            return Err("cancelled".into());
+        }
+        if Instant::now() >= connect_by {
+            return Err(olo_kit_base::words::tr("Timed out waiting for Rex.").into());
+        }
+        match olo_protocol::services::connect_now(&socket) {
+            Ok(stream) => break stream,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                let until = (Instant::now() + retry).min(connect_by);
+                if poll_socket_or_cancel(-1, 0, CancelWatch::Active(cancel, wake), until).map_err(|e| e.to_string())? == PollOutcome::Cancelled {
+                    return Err("cancelled".into());
+                }
+                retry = (retry * 2).min(Duration::from_millis(100));
+            }
+            Err(_) => return Err(olo_kit_base::words::tr("Rex isn’t running. Open Rex to browse files on remote hosts.").into()),
+        }
+    };
+    call_on_stream_cancellable_mode(stream, req, deadline.saturating_duration_since(Instant::now()), cancel, wake, true).map_err(|e| e.to_string())
 }
 
 fn entry_from_json(host: &str, parent_dir: &str, v: &Value) -> Option<Entry> {
@@ -567,10 +599,7 @@ pub fn list_cancellable(rex: &RexPath, hidden: bool, cancel: &AtomicBool, cancel
     if demo_mode() {
         return demo_list(rex, hidden);
     }
-    let sock = olo_kit_base::tracker::rex_files_socket();
-    let stream = UnixStream::connect(&sock).map_err(|_| "Rex isn’t running. Open Rex to browse files on remote hosts.".to_owned())?;
-    let val = call_on_stream_cancellable_mode(stream, json!({ "op": "list", "host": rex.host, "path": rex.path, "hidden": hidden }), DEFAULT_READ_TIMEOUT, cancel, cancel_wake, true)
-        .map_err(|e| e.to_string())?;
+    let val = browse(json!({ "op": "list", "host": rex.host, "path": rex.path, "hidden": hidden }), DEFAULT_READ_TIMEOUT, cancel, cancel_wake)?;
     parse_list_result(&val, rex)
 }
 
@@ -603,9 +632,7 @@ pub fn stat_cancellable(rex: &RexPath, cancel: &AtomicBool, cancel_wake: Option<
     if demo_mode() {
         return demo_stat(rex);
     }
-    let sock = olo_kit_base::tracker::rex_files_socket();
-    let stream = UnixStream::connect(&sock).map_err(|_| "Rex isn’t running. Open Rex to browse files on remote hosts.".to_owned())?;
-    let val = call_on_stream_cancellable_mode(stream, json!({ "op": "stat", "host": rex.host, "path": rex.path }), DEFAULT_READ_TIMEOUT, cancel, cancel_wake, true).map_err(|e| e.to_string())?;
+    let val = browse(json!({ "op": "stat", "host": rex.host, "path": rex.path }), DEFAULT_READ_TIMEOUT, cancel, cancel_wake)?;
     Ok(parse_stat_result(&val, rex))
 }
 
@@ -740,7 +767,7 @@ pub fn copy_remote(from: &RexPath, to: &RexPath, cancel: &AtomicBool, cancel_wak
         return Err(io::Error::other("Can’t copy directly across different hosts."));
     }
     let sock = olo_kit_base::tracker::rex_files_socket();
-    let stream = UnixStream::connect(&sock).map_err(|_| io::Error::other("Rex isn’t running. Open Rex to browse files on remote hosts."))?;
+    let stream = UnixStream::connect(&sock).map_err(|_| io::Error::other(olo_kit_base::words::tr("Rex isn’t running. Open Rex to browse files on remote hosts.")))?;
     let val = call_on_stream_cancellable(stream, json!({ "op": "copy_remote", "host": from.host, "from": from.path, "to": to.path }), COPY_REMOTE_READ_TIMEOUT, cancel, cancel_wake)?;
     let host = val.get("host").and_then(Value::as_str).unwrap_or(&from.host).to_owned();
     let path = val.get("path").and_then(Value::as_str).unwrap_or(&to.path).to_owned();
@@ -824,12 +851,7 @@ fn demo_read_to_cache(rex: &RexPath) -> Result<PathBuf, String> {
 }
 
 pub fn read_to_cache(rex: &RexPath) -> Result<PathBuf, String> {
-    if demo_mode() {
-        return demo_read_to_cache(rex);
-    }
-    let val = call_with_timeout(json!({ "op": "read_to_cache", "host": rex.host, "path": rex.path }), READ_CACHE_TIMEOUT)?;
-    let local = val.get("local").and_then(Value::as_str).ok_or_else(|| "Rex didn’t return a cached file path.".to_owned())?;
-    Ok(PathBuf::from(local))
+    read_to_cache_cancellable(rex, &AtomicBool::new(false), None)
 }
 
 pub fn read_to_cache_cancellable(rex: &RexPath, cancel: &AtomicBool, cancel_wake: Option<&CancelWake>) -> Result<PathBuf, String> {
@@ -839,10 +861,7 @@ pub fn read_to_cache_cancellable(rex: &RexPath, cancel: &AtomicBool, cancel_wake
     if demo_mode() {
         return demo_read_to_cache(rex);
     }
-    let sock = olo_kit_base::tracker::rex_files_socket();
-    let stream = UnixStream::connect(&sock).map_err(|_| "Rex isn’t running. Open Rex to browse files on remote hosts.".to_owned())?;
-    let val =
-        call_on_stream_cancellable_mode(stream, json!({ "op": "read_to_cache", "host": rex.host, "path": rex.path }), READ_CACHE_TIMEOUT, cancel, cancel_wake, true).map_err(|e| e.to_string())?;
+    let val = browse(json!({ "op": "read_to_cache", "host": rex.host, "path": rex.path }), READ_CACHE_TIMEOUT, cancel, cancel_wake)?;
     let local = val.get("local").and_then(Value::as_str).ok_or_else(|| "Rex didn’t return a cached file path.".to_owned())?;
     Ok(PathBuf::from(local))
 }
@@ -1056,7 +1075,7 @@ fn write_file_to_socket_with_progress(
     }
     // 15 s slack over Rex's server upload deadline (120 s + 1 s per 20 KiB).
     let deadline = Duration::from_secs(135 + bytes.len() as u64 / 20_000);
-    let stream = UnixStream::connect(sock).map_err(|_| io::Error::other("Rex isn’t running. Open Rex to browse files on remote hosts."))?;
+    let stream = UnixStream::connect(sock).map_err(|_| io::Error::other(olo_kit_base::words::tr("Rex isn’t running. Open Rex to browse files on remote hosts.")))?;
     let val = call_on_stream_cancellable(
         stream,
         json!({
@@ -1250,6 +1269,62 @@ fn encode_base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelling_a_folder_or_preview_waits_for_no_free_rex_connection() {
+        use std::{os::unix::net::UnixListener, sync::mpsc};
+
+        let mut scratch = None;
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let home = scratch.insert(crate::test_dir::with_limit("rex-full-", 100)).path();
+            child.env_clear().env("HOME", home).env("OLO_REX_FILES_SOCKET", home.join("files")).current_dir(home);
+        })
+        .is_some()
+        {
+            return;
+        }
+        let socket = std::env::current_dir().unwrap().join("files");
+        assert_eq!(olo_kit_base::tracker::rex_files_socket(), socket);
+        let listener = UnixListener::bind(&socket).unwrap();
+        // SAFETY: listener is a live Unix stream listener.
+        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 1) }, 0);
+        let mut queued = Vec::new();
+        loop {
+            match olo_protocol::services::connect_to_service(&socket, std::process::id() as i32) {
+                Ok(peer) => queued.push(peer),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) => panic!("filling the test socket: {e}"),
+            }
+            assert!(queued.len() < 10, "the listen queue never filled");
+        }
+        let cancel = AtomicBool::new(false);
+        let wake = CancelWake::new();
+        let (sent, done) = mpsc::channel();
+        std::thread::scope(|scope| {
+            for op in ["stat", "list", "preview"] {
+                let (cancel, wake, sent) = (&cancel, &wake, sent.clone());
+                scope.spawn(move || {
+                    let path = RexPath::new("dev", "/Photos");
+                    let result = match op {
+                        "stat" => stat_cancellable(&path, cancel, Some(wake)).map(|_| ()),
+                        "list" => list_cancellable(&path, false, cancel, Some(wake)).map(|_| ()),
+                        _ => read_to_cache_cancellable(&path, cancel, Some(wake)).map(|_| ()),
+                    };
+                    let _ = sent.send((op, result));
+                });
+            }
+            // A busy listener must neither look absent nor prevent Stop.
+            let pending = done.recv_timeout(Duration::from_millis(50));
+            cancel.store(true, Ordering::Release);
+            wake.wake();
+            let answers = (0..3).map(|_| done.recv_timeout(Duration::from_secs(2))).collect::<Result<Vec<_>, _>>();
+            drop(listener);
+            assert_eq!(pending, Err(mpsc::RecvTimeoutError::Timeout));
+            for (op, answer) in answers.expect("Stop was stuck waiting for a connection") {
+                assert_eq!(answer, Err("cancelled".into()), "{op}");
+            }
+        });
+    }
 
     #[test]
     fn base64_encodes_rfc4648_vectors() {

@@ -632,7 +632,7 @@ pub fn list(u: &Udf) -> io::Result<Vec<Entry>> {
 
 pub fn extract(u: &Udf, sink: &mut Sink, ctl: &Control) -> Result<()> {
     let nodes = u.walk()?;
-    ctl.total(nodes.iter().filter(|(_, n)| n.kind == Kind::File).map(|(_, n)| n.size).sum());
+    ctl.total(nodes.iter().filter(|(_, n)| n.kind == Kind::File).map(|(_, n)| n.size).fold(0, u64::saturating_add));
     for (name, n) in nodes {
         let Some(rel) = safe_path(&name).and_then(|r| sink.map(r)) else { continue };
         ctl.item(&name)?;
@@ -646,7 +646,7 @@ pub fn extract(u: &Udf, sink: &mut Sink, ctl: &Control) -> Result<()> {
             Kind::Dir => sink.dir(&rel, mode, n.mtime)?,
             _ => {
                 let mut data = ctl.counted(u.reader(&n)?);
-                sink.file(&rel, &mut data, mode, n.mtime).map_err(|e| stopped_or(e, ctl))?;
+                sink.sized(&rel, &mut data, n.size, mode, n.mtime).map_err(|e| stopped_or(e, ctl))?;
             }
         }
     }

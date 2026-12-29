@@ -69,7 +69,7 @@ impl Operation {
         }
     }
 
-    fn panel(self, name: String, dir: Option<PathBuf>) -> FilePanel {
+    fn panel(self, mut filename: PathBuf, dir: Option<PathBuf>) -> FilePanel {
         let dir = dir.unwrap_or_else(save_folder::documents);
         let (ext, label) = match self {
             Self::Open => return FilePanel::open(dir).types(&["olodraw", "svg"]),
@@ -80,10 +80,9 @@ impl Operation {
             Self::Pdf => ("pdf", "PDF (.pdf)"),
             _ => ("svg", "SVG (.svg)"),
         };
-        let mut filename = PathBuf::from(name);
         filename.set_extension(ext);
         let format = Choice { id: "format".into(), label: words::tr("Format:").into(), options: vec![(ext.into(), label.into())], value: ext.into() };
-        FilePanel::save(dir, filename.to_string_lossy()).format(format, vec![Extensions { option: ext.into(), extensions: vec![ext.into()], added: true }])
+        FilePanel::save(dir, filename).format(format, vec![Extensions { option: ext.into(), extensions: vec![ext.into()], added: true }])
     }
 }
 
@@ -243,7 +242,7 @@ impl Workspace {
 
     pub(super) fn choose(&mut self, op: Operation, after: After, cx: &mut Cx<Self>) {
         let dir = self.location.as_ref().and_then(|(path, _)| path.parent()).map(Path::to_owned);
-        let name = self.name();
+        let name = self.location.as_ref().and_then(|(path, _)| path.file_name()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(words::tr("Untitled")));
         self.pending = Pending::Work(op, after, Arc::default());
         cx.work(move || op.panel(name, dir), |panel| Message(Reply::Panel(panel)));
         cx.invalidate();

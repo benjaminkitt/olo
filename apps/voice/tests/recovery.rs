@@ -1481,6 +1481,36 @@ fn keeps_the_gain_of_an_app_that_began_recording_while_the_default_was_set() {
     assert_eq!(sandbox.volume(&source), Some(0.40), "the recording app keeps its gain");
 }
 
+/// A native reader can come and go while the service waits for Pulse
+/// to make the processed microphone the default.
+#[test]
+#[ignore = "live: holds a default change on a private Pulse server through a whole recording"]
+fn resets_the_gain_of_a_recording_that_ended_while_the_default_was_set() {
+    let sandbox = Sandbox::new("calls");
+    let _server = sandbox.server();
+    let _voice = sandbox.voice();
+    let graph = Graph::connect(&sandbox);
+    let _player = graph.tone(Rc::new(Cell::new(0.12)));
+    let (calls, write, number) = graph.default_taken(&sandbox);
+    let peak = Rc::new(Cell::new(0.0f32));
+    let reader = graph.listener(peak.clone());
+    graph.wait("the recording to hear the tone", || peak.get() > 0.05);
+    let source = graph.node(NODE).unwrap().to_string();
+    assert!(sandbox.wpctl(&["set-volume", &source, "0.40"]).status.success());
+    wait_for("the reader's gain", || sandbox.volume(&source) == Some(0.40));
+    drop(reader);
+    graph.wait("the recording's end", || graph.links(NODE, "test-reader").is_empty());
+    graph.round_trip("the reader to leave the graph");
+    drop(calls);
+    write.done(number);
+
+    // Wait for a later service pass, after the engine's notifications.
+    wait_for("the processed microphone to become the default", || sandbox.default_source().as_deref() == Some(NODE));
+    sandbox.boost("mic", 3.0);
+    wait_for("the service to read the boost", || sandbox.status().boost_db == 3.0);
+    assert_eq!(sandbox.volume(&source), Some(1.0), "the next reader inherited the last recording's gain");
+}
+
 /// The reset asked whether anything recorded before it reached the sound
 /// server, which takes two requests and their answers. An app that began to
 /// record meanwhile and set its gain had it put to 100%.

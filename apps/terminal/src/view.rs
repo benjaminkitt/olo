@@ -1626,6 +1626,18 @@ impl Mouse {
         self.link_press = None;
     }
 
+    /// A hidden pane won't receive the window's next mouse-up. Release
+    /// each button at the last cell its program heard about.
+    pub(crate) fn leave(&mut self, session: &Session) {
+        self.cancel_link_press();
+        for (button, point, offset) in self.reporting.drain(..) {
+            report(session, button, point, offset, false, Mods::default());
+        }
+        if std::mem::take(&mut self.selecting) {
+            session.finish_selection();
+        }
+    }
+
     fn link_point(
         s: &Session,
         term: &alacritty_terminal::Term<crate::session::Listener>,
@@ -1864,6 +1876,7 @@ impl Mouse {
                     }
                     t.selection = Some(sel);
                 }
+                s.selection_changed(&t);
                 self.selecting = true;
             }
             _ => {}
@@ -1907,6 +1920,7 @@ impl Mouse {
         }
         if let Some(sel) = term.selection.as_mut() {
             sel.update(point, side);
+            s.selection_changed(&term);
         }
         // Past the top or bottom: a line scrolled.
         let past = if pos.y < rect.top() {
@@ -2140,6 +2154,128 @@ mod tests {
     }
 
     #[test]
+    fn terminal_selection_snapshot_returns_during_locked_reflow() {
+        let (mut session, _link, drawn) = mouse_link_session();
+        let (early, selected) = during_locked_reflow(&mut session, &drawn, |s| (s.has_selection(), s.selected_text()));
+        assert!(early, "reading the selection for Ask waited for the grid");
+        assert_eq!(selected, (false, None));
+    }
+
+    #[test]
+    fn terminal_queued_selection_commands_observe_input_order_during_reflow() {
+        let (wake, drawn) = mpsc::channel();
+        let (copied, clipboard) = mpsc::channel();
+        let proxy = olo_kit_base::Proxy::new(move |message| {
+            let Ok(message) = message.downcast::<Message>() else { return };
+            match message.1 {
+                TermEvent::Wakeup => wake.send(()).unwrap(),
+                TermEvent::Clipboard(text) => copied.send(text).unwrap(),
+                _ => {}
+            }
+        });
+        let link = Link::test_offline();
+        let mut session = Session::start(proxy, &link, Size { cols: 80, rows: 4 }, (8, 16), Scheme::light(), Start::Spawn { command: None, cwd: None });
+        print_link_row(&session, &link, &drawn, "one\r\ntwo");
+        let (early, enabled) = during_locked_reflow(&mut session, &drawn, |s| {
+            s.select_all();
+            let copy_enabled = s.has_selection();
+            s.copy();
+            s.find(&crate::find::Search { text: "two".into(), ..Default::default() }, false);
+            s.copy();
+            s.typed();
+            s.copy();
+            (copy_enabled, s.has_selection())
+        });
+        assert!(early, "a selection command waited for the grid");
+        assert_eq!(enabled, (true, false), "Copy must follow Select All and then typing");
+        let text = clipboard.try_iter().collect::<Vec<_>>();
+        assert_eq!(text.len(), 2, "{text:?}");
+        assert!(text[0].contains("one\ntwo"), "{text:?}");
+        assert_eq!(text[1], "two");
+        assert!(!session.has_selection());
+    }
+
+    #[test]
+    fn terminal_reflow_keeps_the_latest_pixel_size() {
+        let (link, input) = Link::test_recording();
+        let (mut session, drawn) = mouse_link_session_on(&link);
+        let grid = session.term.clone();
+        let held = grid.lock();
+        let size = Size { cols: 72, rows: 3 };
+        session.resize(size, (8, 16));
+        session.resize(size, (10, 20));
+        drop(held);
+        drawn.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(input.last_resize(), Some(crate::wire::Grid { cols: 72, rows: 3, cell_w: 10, cell_h: 20 }));
+    }
+
+    #[test]
+    fn terminal_tells_supervisor_which_tab_has_the_keyboard() {
+        use olo_protocol::{performance::TerminalTab, program::started};
+        use std::{
+            os::unix::fs::PermissionsExt as _,
+            process::{Command, Stdio},
+        };
+        let dir = tempfile::tempdir_in("/var/tmp").unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        if olo_kit::lint::own_program_with("view::tests::terminal_tells_supervisor_which_tab_has_the_keyboard", |child| {
+            child.env("XDG_RUNTIME_DIR", dir.path()).env("WAYLAND_DISPLAY", "test-terminal");
+        })
+        .is_some()
+        {
+            return;
+        }
+        let runtime = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap());
+        crate::session::report_selection();
+        let (changed, heard) = mpsc::channel();
+        let _watch = olo_kit::watch::watch([runtime], move |_| {
+            let _ = changed.send(());
+        })
+        .unwrap();
+        let me = std::process::id() as i32;
+        let start = started(me).unwrap().unwrap();
+        let mut shell = Command::new("/usr/bin/cat").stdin(Stdio::piped()).spawn().unwrap();
+        let other = shell.id() as i32;
+        let link = Link::test_offline();
+        let tabs = [me, other].map(|pid| {
+            let (session, _) = mouse_link_session_on(&link);
+            session.shared.pid.store(pid, Ordering::Relaxed);
+            Tab::new(session)
+        });
+        let mut window = TermWin::new(tabs.into(), 0, None, Vec::new());
+        let visible = |wanted| {
+            let end = std::time::Instant::now() + Duration::from_secs(3);
+            while TerminalTab::shell_for(me, start).map(|(pid, _)| pid) != wanted {
+                heard.recv_timeout(end.saturating_duration_since(std::time::Instant::now())).expect("waiting for Terminal's selected tab");
+            }
+        };
+        window.set_focused(true);
+        visible(Some(me));
+        window.select(1);
+        visible(Some(other));
+        window.set_focused(false);
+        visible(None);
+        drop(shell.stdin.take());
+        assert!(shell.wait().unwrap().success());
+    }
+
+    #[test]
+    fn terminal_switching_tabs_releases_the_pressed_button_in_the_original_shell() {
+        let (link, input) = Link::test_recording();
+        let (a, drawn) = mouse_link_session_on(&link);
+        let (b, _) = mouse_link_session_on(&link);
+        print_link_row(&a, &link, &drawn, "\x1b[?1002h\x1b[?1006h");
+        let mut window = TermWin::new(vec![Tab::new(a), Tab::new(b)], 0, None, Vec::new());
+        let (metrics, bounds, position) = mouse_link_point();
+        let mut out = Output { paste: false, context_menu: None, open: None };
+        let tab = window.tab_mut();
+        tab.mouse.down(&tab.session, (&metrics, bounds, (position, PaintedRows::default())), olo_kit::MouseButton::Left, 1, Mods::default(), &mut out);
+        window.select(1);
+        assert_eq!(input.drain(), b"\x1b[<0;2;1M\x1b[<0;2;1m");
+        assert!(!window.tabs[0].mouse.held());
+    }
+
+    #[test]
     fn terminal_fix1_local_wheel_during_reflow_keeps_fraction_and_order() {
         let controls = [false, true].map(|keyboard_scroll| {
             let (mut session, link, drawn) = mouse_link_session();
@@ -2314,6 +2450,40 @@ mod tests {
         print_link_row(&session, &link, &drawn, "plain text");
         let generation = session.shared.link_generation.load(Ordering::Relaxed);
         assert!(mouse.hover.as_ref().unwrap().visible_cells(generation, 0).is_none(), "plain text left a current underline and hand cursor");
+    }
+
+    #[test]
+    fn terminal_relative_link_follows_the_shells_reported_directory() {
+        let root = crate::test_dir::new("terminal-brush-");
+        let file = root.path().join("src/example.rs");
+        std::fs::create_dir(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "").unwrap();
+        let (wake, drawn) = mpsc::channel();
+        let (answer, resolved) = mpsc::channel();
+        let proxy = olo_kit_base::Proxy::new(move |message| {
+            let Ok(message) = message.downcast::<Message>() else { return };
+            match message.1 {
+                TermEvent::Wakeup => wake.send(()).unwrap(),
+                TermEvent::LinkResolved(path) => answer.send(path).unwrap(),
+                _ => {}
+            }
+        });
+        let link = Link::test_offline();
+        let attach = Start::Attach { id: 1, pid: Some(std::process::id() as i32), cwd: None };
+        let session = Session::start(proxy, &link, Size { cols: 80, rows: 4 }, (8, 16), Scheme::light(), attach);
+        print_link_row(&session, &link, &drawn, "src/example.rs");
+        let uri = format!("file://{}", root.path().display());
+        let now = session.shared.shell_cwd();
+        let here = crate::said::Here { user: "test".into(), host: "fixture".into(), home: root.path().to_owned() };
+        session.shared.said.lock().unwrap().osc7(uri.as_bytes(), true, &here, now.as_deref());
+        let (metrics, bounds, position) = mouse_link_point();
+        let mut mouse = Mouse::default();
+        mouse.hover_at(&session, &metrics, bounds, (position, PaintedRows::default()), true);
+        let lookup = mouse.next_link_lookup(&session).unwrap();
+        // Stand in for the PTY and the executable of an external brush shell.
+        session.resolve_link_with(lookup, crate::io::Shared::shell, |_| Some("/usr/bin/brush".into()));
+        let result = resolved.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(result.hover.target, Some(links::Target::Path(file, None)));
     }
 
     #[test]
@@ -2504,10 +2674,63 @@ mod tests {
         }
     }
 
+    #[test]
+    fn terminal_only_agrees_to_end_the_session_for_the_shells_it_asked_about() {
+        use olo_kit::{
+            SessionEnd,
+            SessionEndAnswer::{self, Agreed, Asking, Refused, Withdrew},
+            SessionEndEvent::{Cancelled, Ending},
+            SessionEnding,
+        };
+
+        #[derive(Default)]
+        struct Desktop {
+            next: u64,
+            closed: Vec<WindowId>,
+            replies: Vec<(u32, SessionEndAnswer)>,
+        }
+        impl crate::ending::Prompt for Desktop {
+            fn ask(&mut self) -> WindowId {
+                self.next += 1;
+                WindowId(self.next)
+            }
+            fn dismiss(&mut self, id: WindowId) {
+                self.closed.push(id);
+            }
+            fn answer(&mut self, ending: SessionEnding, answer: SessionEndAnswer) {
+                self.replies.push((ending.serial(), answer));
+            }
+        }
+        let mut desktop = Desktop::default();
+        let link = Link::test_offline();
+        let mut terminal = terminal_for_undo(link.clone());
+        let log_out = Ending { serial: 1, why: SessionEnd::LogOut };
+        terminal.session_event(&mut desktop, log_out);
+        terminal.shell_started(&mut desktop);
+        let (session, _) = mouse_link_session_on(&link);
+        let shell = session.id;
+        terminal.windows.insert(WindowId(100), Win::Term(Box::new(TermWin::new(vec![Tab::new(session)], 0, None, Vec::new()))));
+        terminal.session_event(&mut desktop, log_out);
+        terminal.answer_session(&mut desktop, WindowId(1), true);
+        terminal.session_event(&mut desktop, log_out);
+        assert_eq!(desktop.replies, [(1, Agreed), (1, Withdrew), (1, Asking), (1, Agreed), (1, Agreed)]);
+        terminal.session_event(&mut desktop, Cancelled { serial: 1 });
+        terminal.session_event(&mut desktop, Ending { serial: 2, why: SessionEnd::Restart });
+        terminal.session_event(&mut desktop, Cancelled { serial: 2 });
+        terminal.answer_session(&mut desktop, WindowId(2), true);
+        terminal.session_event(&mut desktop, Ending { serial: 3, why: SessionEnd::ShutDown });
+        terminal.session_event(&mut desktop, Cancelled { serial: 2 });
+        terminal.answer_session(&mut desktop, WindowId(3), false);
+        assert_eq!(desktop.closed, [WindowId(1), WindowId(2), WindowId(3)]);
+        assert_eq!(&desktop.replies[5..], [(2, Asking), (3, Asking), (3, Refused)]);
+        assert_eq!(terminal.find_shell(shell), Some((WindowId(100), 0)));
+    }
+
     fn terminal_for_undo(link: Link) -> Terminal {
         Terminal {
             link,
             windows: Default::default(),
+            session_agreed: None,
             link_press_shell: None,
             history: Default::default(),
             closing_as: Default::default(),

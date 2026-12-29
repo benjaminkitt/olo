@@ -466,6 +466,9 @@ A Vault is a project’s: launch a lead agent to make this host’s first projec
 A Vault item can have up to 100 attachments.
 तिजोरी के एक आइटम में 100 तक अटैचमेंट हो सकते हैं।
 
+The item list exceeds 64 MB. Nothing was imported.
+आइटम की सूची 64 MB से बड़ी है। कोई आइटम आयात नहीं हुआ।
+
 A Vault item’s attachments can hold up to 64 MB in all.
 तिजोरी के एक आइटम के अटैचमेंट कुल मिलाकर 64 MB तक हो सकते हैं।
 
@@ -1978,6 +1981,9 @@ Archive All
 Archive All Ended
 सभी समाप्त जॉब संग्रहित करें
 
+Archive Screen
+स्क्रीन संग्रहित करें
+
 Archive {} Chats
 {} चैट संग्रहित करें
 
@@ -1998,6 +2004,9 @@ Armada अपनी सेटिंग नहीं पढ़ पा रहा
 
 Armada Couldn’t Save Its Settings
 Armada अपनी सेटिंग नहीं सहेज सका
+
+Armada can’t find your SSH host keys because HOME doesn’t name an absolute path.
+HOME में पूरा पथ नहीं है, इसलिए Armada को आपकी SSH होस्ट कुंजियाँ नहीं मिल रही हैं।
 
 Armada Started Fresh
 Armada ने नए सिरे से शुरू किया
@@ -2148,6 +2157,9 @@ Ask about your calendars here: the assistant is given the events of the ones you
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 किसी एजेंट से स्टैंडअप, बर्न-डाउन या कुछ भी ऐसा माँगें जिसे वह अद्यतन रख सके, और वह उसे यहाँ पिन कर देगा (oa pin set)। पिन पर आप जो दबाते हैं, वह उसे बनाने वाले एजेंट को बताया जाता है।
+
+Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project.
+किसी एजेंट से कोई पेज या ऐप खोलने को कहें. उसकी स्क्रीन यहाँ दिखेगी. आप उसे देख सकते हैं या उसका नियंत्रण ले सकते हैं. नीचे शुरू की गई स्क्रीन आपके खाते की होती है और प्रोजेक्ट से अलग रहती है.
 
 Ask anything about the forecast here: the assistant has all of it, hour by hour.
 यहाँ पूर्वानुमान के बारे में पूछें। सहायक के पास घंटेवार पूरा पूर्वानुमान है।
@@ -2639,6 +2651,35 @@ Backspace
 
 Backup
 बैकअप
+
+Saved “{}”, sealed.
+“{}” को एन्क्रिप्ट करके सहेजा गया।
+
+Export Settings
+सेटिंग निर्यात करें
+
+Import Settings
+सेटिंग आयात करें
+
+{} KB
+{} KB
+
+, on another computer
+, दूसरे कंप्यूटर पर
+
+Olo skipped the backup’s copy of {} because the login keyring entry changed during the import.
+आयात के दौरान लॉगिन कीरिंग की प्रविष्टि बदल गई, इसलिए Olo ने बैकअप में मौजूद {} की प्रति छोड़ दी।
+
+Import it to restore {}.
+{} को वापस पाने के लिए यह बैकअप आयात करें।
+
+{n} passwords and sign-ins
+one: {n} पासवर्ड या साइन-इन
+other: {n} पासवर्ड और साइन-इन
+
+{n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
+one: सेटिंग सहेजने के बाद {n} फ़ाइल बनी। पहले के बैकअप से उस फ़ाइल की पिछली सामग्री वापस नहीं मिल सकती।
+other: सेटिंग सहेजने के बाद {n} फ़ाइलें बनीं। पहले के बैकअप से उन फ़ाइलों की पिछली सामग्री वापस नहीं मिल सकती।
 
 Backup didn’t finish
 बैकअप पूरा नहीं हुआ
@@ -4505,7 +4546,7 @@ Couldn't be cached
 Couldn't check for a newer release.
 नए संस्करण की जाँच नहीं हो सकी।
 
-Couldn't create a folder: {}
+Couldn’t create a folder: {}
 फ़ोल्डर नहीं बना सके: {}
 
 Couldn't create a link: {}
@@ -5328,7 +5369,7 @@ Deskbar बंद हो गया। Olo ने इसे पाँच बा�
 Deskbar:
 Deskbar:
 
-Deskbar: a {} widget measured “{}”, which this computer hasn't; it measures {} instead.
+Deskbar: a {} widget measured “{}”, which this computer hasn’t; it measures {} instead.
 Deskbar: {} विजेट “{}” मापता था, जो इस कंप्यूटर पर उपलब्ध नहीं है। अब यह {} मापता है।
 
 Desktop
@@ -5391,11 +5432,114 @@ Dim the built-in display when idle
 Dim the display while you look away
 नज़र हटाने पर डिस्प्ले मंद करें
 
+Signed in to {} on {}.
+{1} पर {0} में लॉगिन हो गया।
+
+The previous sign-in file is still on the host. Check its permissions before removing it.
+पिछले लॉगिन की फ़ाइल अब भी होस्ट पर है। हटाने से पहले उसकी अनुमतियाँ जाँचें।
+
+The host couldn’t finish saving the new sign-in. If it loses power, you may need to sign in again.
+होस्ट नए लॉगिन की पूरी जानकारी नहीं सहेज सका। बिजली जाने पर आपको फिर से लॉगिन करना पड़ सकता है।
+
+Check the new account in Providers.
+प्रदाता में नया खाता जाँचें।
+
+No agents are scheduled to restart.
+किसी एजेंट को फिर से शुरू करना तय नहीं है।
+
+{n} agents are scheduled to restart.
+one: {n} एजेंट को फिर से शुरू करना तय है।
+other: {n} एजेंटों को फिर से शुरू करना तय है।
+
+The host couldn’t confirm how sign-in ended. Check the connection and try again.
+होस्ट लॉगिन के नतीजे की पुष्टि नहीं कर सका। कनेक्शन जाँचें और फिर कोशिश करें।
+
+Starting {} sign-in…
+{} में लॉगिन शुरू हो रहा है…
+
+Selecting Google OAuth and waiting for sign-in URL…
+Google OAuth चुना जा रहा है। लॉगिन URL का इंतज़ार है…
+
+Open the URL in your browser, sign in, and paste the authorization code below.
+ब्राउज़र में URL खोलें, लॉगिन करें और नीचे अनुमति कोड चिपकाएँ।
+
+Open the URL in your browser and enter the one-time code shown above. Sign-in finishes automatically.
+ब्राउज़र में URL खोलें और ऊपर दिखाया गया एक बार इस्तेमाल होने वाला कोड डालें। लॉगिन अपने आप पूरा हो जाएगा।
+
+Exchanging authorization code with {}…
+{} के साथ अनुमति कोड का आदान-प्रदान हो रहा है…
+
+Existing {} account was left untouched.
+{} का मौजूदा खाता नहीं बदला।
+
+Sign-in cancelled. Existing {} account unchanged.
+लॉगिन रद्द हो गया। {} का मौजूदा खाता नहीं बदला।
+
+{} sign-in timed out after 10 minutes.
+{} में लॉगिन करने की 10 मिनट की समय सीमा खत्म हो गई।
+
+{} sign-in exited before completing (exit {}).
+{} में लॉगिन पूरा होने से पहले ही प्रोग्राम बंद हो गया (निकास कोड {})।
+
+Provider rejected that authorization code. Try signing in again or paste a fresh code.
+प्रदाता ने अनुमति कोड अस्वीकार कर दिया। फिर से लॉगिन करें या नया कोड चिपकाएँ।
+
+Google did not accept that authorization code. It may have expired or been used already. Start a new sign-in and try again.
+Google ने अनुमति कोड अस्वीकार कर दिया। शायद कोड की समय सीमा खत्म हो गई है या इसका पहले ही इस्तेमाल हो चुका है। फिर से लॉगिन करें।
+
+Antigravity could not reach Google to finish signing in. Check this host’s network connection, then start a new sign-in.
+Antigravity का Google से संपर्क नहीं हो सका। इस होस्ट का नेटवर्क कनेक्शन जाँचें और फिर से लॉगिन करें।
+
+Antigravity could not finish signing in. Start a new sign-in, or run “agy login” in a terminal on this host to see Antigravity’s own error.
+Antigravity लॉगिन पूरा नहीं कर सका। फिर से लॉगिन करें या Antigravity की त्रुटि देखने के लिए इस होस्ट के टर्मिनल में “agy login” चलाएँ।
+
+Antigravity asks which plan to use for this Google account, and this sign-in cannot ask you yet. Run “agy login” in a terminal on this host to sign in and choose a plan.
+Antigravity पूछ रहा है कि इस Google खाते के लिए कौन सा प्लान इस्तेमाल करना है। यहाँ अभी प्लान नहीं चुन सकते। लॉगिन करने और प्लान चुनने के लिए इस होस्ट के टर्मिनल में “agy login” चलाएँ।
+
+The host couldn’t start sign-in. Try again in a moment.
+होस्ट लॉगिन शुरू नहीं कर सका। थोड़ी देर बाद फिर कोशिश करें।
+
+This sign-in is no longer available. Start a new sign-in.
+यह लॉगिन अब उपलब्ध नहीं है। फिर से लॉगिन करें।
+
+The host couldn’t send the code to the sign-in program. Start a new sign-in.
+होस्ट लॉगिन प्रोग्राम को कोड नहीं भेज सका। फिर से लॉगिन करें।
+
+The host couldn’t create a private sign-in folder. Check the folder’s permissions and free space.
+होस्ट लॉगिन के लिए निजी फ़ोल्डर नहीं बना सका। फ़ोल्डर की अनुमतियाँ और खाली जगह जाँचें।
+
+The host couldn’t start {}. Check that the program is installed and can run.
+होस्ट {} शुरू नहीं कर सका। जाँचें कि प्रोग्राम इंस्टॉल है और चल सकता है।
+
+The host couldn’t save the {} sign-in folder to disk. Check the disk and try again.
+होस्ट {} का लॉगिन फ़ोल्डर डिस्क पर नहीं सहेज सका। डिस्क जाँचें और फिर कोशिश करें।
+
+The host couldn’t remove ~/{}. Check the folder’s permissions and try again.
+होस्ट ~/{} नहीं हटा सका। फ़ोल्डर की अनुमतियाँ जाँचें और फिर कोशिश करें।
+
+The host couldn’t save ~/{}. Check the folder’s permissions and free space.
+होस्ट ~/{} नहीं सहेज सका। फ़ोल्डर की अनुमतियाँ और खाली जगह जाँचें।
+
+The authorization code is too long. Copy only the code from the browser.
+अनुमति कोड बहुत लंबा है। ब्राउज़र से सिर्फ़ कोड कॉपी करें।
+
+Authorization code cannot be empty.
+अनुमति कोड डालें।
+
+Authorization code must be a single line without control characters.
+अनुमति कोड एक ही पंक्ति में होना चाहिए और उसमें कोई नियंत्रण वर्ण नहीं होना चाहिए।
+
+{} sign-in has ended. Start a new sign-in.
+{} में लॉगिन का सत्र समाप्त हो गया। फिर से लॉगिन करें।
+
+The host couldn’t verify the sign-in file from {}. Start a new sign-in.
+होस्ट {} की लॉगिन फ़ाइल की पुष्टि नहीं कर सका। फिर से लॉगिन करें।
+
+Direct sign-in
+सीधा लॉगिन
+
 Direct host sign-in ({})
 होस्ट पर सीधा लॉगिन ({})
-
-Direct · auto-resumes agents
-सीधा · एजेंटों को अपने आप फिर शुरू करता है
 
 Disable Copy-on-Write on index.db
 index.db पर कॉपी-ऑन-राइट बंद करें
@@ -5462,6 +5606,18 @@ Disk:
 
 DiskBackup
 DiskBackup
+
+DiskBackup can’t use the “config” file here. Choose another folder.
+DiskBackup यहाँ “config” फ़ाइल इस्तेमाल नहीं कर सकता। कोई दूसरा फ़ोल्डर चुनें।
+
+DiskBackup couldn’t open “config” in {}. Passwords couldn’t provide a key ({}).
+DiskBackup, {} में “config” नहीं खोल सका। Passwords से कुंजी नहीं मिल सकी ({})।
+
+None of the keys in Passwords could open “config” in {}.
+Passwords की किसी भी कुंजी से {} में “config” नहीं खुली।
+
+DiskBackup is already setting up a backup. Try again when it finishes.
+DiskBackup पहले से एक बैकअप सेट कर रहा है। पूरा होने पर फिर कोशिश करें।
 
 DiskBackup backs up to a Google account’s Drive through that account’s own app, which Olo makes once for each account you connect (Mail and Calendar sign in through it too). Connect yours in Preferences ▸ Integrations ▸ Google: it shows here as soon as it’s connected.
 DiskBackup हर Google खाते के अपने ऐप के ज़रिए उसके Drive पर बैकअप लेता है। Olo जुड़े हुए हर खाते के लिए एक बार यह ऐप बनाता है। Mail और कैलेंडर भी इसी से लॉगिन करते हैं। वरीयताएँ ▸ एकीकरण ▸ Google में खाता जोड़ें। जुड़ते ही यहाँ दिखेगा।
@@ -5581,9 +5737,6 @@ other: परेशान न करें ({n} मिनट और)
 
 Do Not Disturb is on
 परेशान न करें चालू है
-
-Do Not Disturb is on — {} unread
-परेशान न करें चालू है — {} अपठित
 
 Do the result's other action
 नतीजे की दूसरी कार्रवाई करें
@@ -5953,6 +6106,12 @@ EDGE
 
 Edge to edge
 किनारे से किनारे तक
+
+“{}” couldn’t be saved.
+“{}” सहेजा नहीं जा सका।
+
+Edited
+संपादित
 
 Edit
 संपादित करें
@@ -7346,7 +7505,7 @@ GPU
 GPU:
 GPU:
 
-GPUs are tuned only in the person's own session (polkit asks there).
+GPUs are tuned only in the person’s own session (polkit asks there).
 GPU का समायोजन केवल उपयोगकर्ता के अपने सत्र में होता है। polkit वहीं अनुमति माँगता है।
 
 Game controller
@@ -7862,6 +8021,12 @@ High
 High dynamic range (HDR)
 हाई डायनैमिक रेंज (HDR)
 
+{} now
+अभी {}
+
+{} {} to {}
+{} {} से {} तक
+
 High {}, low {}
 अधिकतम {}, न्यूनतम {}
 
@@ -8176,8 +8341,8 @@ Imported items stay in your password store.
 Imported the key.
 कुंजी आयात की गई।
 
-Imported {}{}{}. Apps that are open take some settings when they next start.{}
-{}{}{} आयात हुआ। खुले ऐप की कुछ सेटिंग अगली शुरुआत पर लागू होंगी।{}
+Imported {}. Apps that are open take some settings when they next start.{}
+{} आयात हुआ। खुले ऐप की कुछ सेटिंग अगली शुरुआत पर लागू होंगी।{}
 
 Imported “{}” into the Vault.
 “{}” तिजोरी में आयात किया गया।
@@ -9590,7 +9755,7 @@ oa के लिए इसकी id: {}
 Its key is damaged.
 इसकी कुंजी क्षतिग्रस्त है।
 
-Its key isn't in this login keyring: it opens only on the computer that made it.
+Its key isn’t in this login keyring: it opens only on the computer that made it.
 इस लॉगिन कीरिंग में कुंजी नहीं है। यह सिर्फ़ उस कंप्यूटर पर खुलेगा जहाँ इसे बनाया गया था।
 
 Its lead was told too: it may do this itself where it judges that right, or ask you.
@@ -9778,6 +9943,12 @@ Job {} passed
 Job {} started
 जॉब {} शुरू हुआ
 
+The selected jobs had already ended.
+चुने गए जॉब पहले ही समाप्त हो चुके थे।
+
+The job had already ended.
+जॉब पहले ही समाप्त हो चुका था।
+
 Job {} was cancelled
 जॉब {} रद्द हुआ
 
@@ -9913,6 +10084,9 @@ Keep the Desktop Responsive
 Keep the desktop responsive
 डेस्कटॉप को फुर्तीला रखें
 
+Keep the new refresh rate of {}?
+{} की नई रिफ़्रेश दर रखें?
+
 Keep the new resolution of {}?
 {} का नया रिज़ॉल्यूशन रखें?
 
@@ -10044,6 +10218,9 @@ Keyboard Hints
 
 Keyboard Profile
 कीबोर्ड प्रोफ़ाइल
+
+Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.
+Olo “{}” को नहीं पढ़ सका। फ़ाइल और उसकी अनुमतियाँ जाँचें। आपके शॉर्टकट नहीं बदले हैं।
 
 Keyboard Shortcuts
 कीबोर्ड शॉर्टकट
@@ -10620,6 +10797,20 @@ Limits:
 
 Line
 पंक्ति
+
+Line {}, Column {}
+पंक्ति {}, स्तंभ {}
+
+{n} words
+one: {n} शब्द
+other: {n} शब्द
+
+{} of {n} words
+one: {n} शब्द में से {}
+other: {n} शब्दों में से {}
+
+Latin-1 (saved as UTF-8)
+Latin-1 (UTF-8 में सहेजा जाएगा)
 
 Line Numbers
 पंक्ति क्रमांक
@@ -11566,6 +11757,9 @@ Move To
 Move Up
 ऊपर ले जाएँ
 
+A window from {} hasn’t opened at the destination yet.
+गंतव्य पर {} की एक विंडो अभी तक नहीं खुली है।
+
 Move Window
 विंडो ले जाएँ
 
@@ -11703,6 +11897,9 @@ Music Quality (AAC)
 
 Mute
 म्यूट करें
+
+Muted
+आवाज़ बंद है
 
 Mute All
 सभी म्यूट करें
@@ -12670,7 +12867,7 @@ Not applied yet.
 Not applied.
 लागू नहीं हुआ।
 
-Not applied: an administrator's password is needed.
+Not applied: an administrator’s password is needed.
 लागू नहीं हुआ: प्रशासक का पासवर्ड चाहिए।
 
 Not asked yet
@@ -12891,6 +13088,9 @@ Nothing Here
 
 Nothing Is Pinned
 कुछ भी पिन नहीं है
+
+Nothing typed: {}’s terminal was still connecting. Type it again.
+कुछ भी दर्ज नहीं हुआ। {} का टर्मिनल अभी कनेक्ट हो रहा था। फिर से टाइप करें।
 
 Nothing Written
 कुछ नहीं लिखा
@@ -13323,6 +13523,12 @@ Olo Rex Client वरीयताएँ…
 
 Olo Rex Client Settings…
 Olo Rex Client सेटिंग…
+
+Only accounts in {} can sign in. Rex keeps any existing default account.
+सिर्फ़ {} में दर्ज खाते लॉगिन कर सकते हैं। अगर कोई डिफ़ॉल्ट खाता है, तो Rex उसे बनाए रखता है।
+
+Sessions run as {}, with that account’s files and permissions. Rex keeps any existing default account.
+सत्र {} के नाम से चलते हैं और उसी खाते की फ़ाइलें और अनुमतियाँ इस्तेमाल करते हैं। अगर कोई डिफ़ॉल्ट खाता है, तो Rex उसे बनाए रखता है।
 
 Olo Rex Client adds these entries to {} as {}:
 Olo Rex Client {1} के रूप में {0} में ये प्रविष्टियाँ जोड़ता है:
@@ -14083,6 +14289,9 @@ Other Updates
 Other releases:
 अन्य संस्करण:
 
+Other secrets
+अन्य गोपनीय जानकारी
+
 Other workspaces’ applications start collapsed
 दूसरे कार्यक्षेत्रों की ऐप सूची शुरू में बंद रखें
 
@@ -14443,6 +14652,72 @@ Passwords का कनेक्शन टूट गया। Olo अब फि�
 Passwords on this screen has no SSH keys shared with it.
 इस स्क्रीन के Passwords में इसके साथ साझा की गई कोई SSH कुंजी नहीं है।
 
+Synced {}
+{} सिंक किया गया
+
+some items left out
+कुछ आइटम छोड़ दिए गए
+
+Redoing…
+बदलाव फिर से किया जा रहा है…
+
+Deleted “{}”.
+“{}” मिटा दिया गया।
+
+Passwords was reset
+Passwords रीसेट हो गया
+
+Opening {}
+{} खुल रहा है
+
+Keyring
+कीरिंग
+
+Unlock Keyring
+कीरिंग का लॉक खोलें
+
+Authentication required
+प्रमाणीकरण ज़रूरी है
+
+Unlock programs’ secrets
+प्रोग्राम की गोपनीय जानकारी का लॉक खोलें
+
+Unlock at login
+लॉगिन करते समय लॉक खोलें
+
+Your login password changed. Type your previous password to unlock the secrets programs keep.
+आपका लॉगिन पासवर्ड बदल गया है। प्रोग्राम की गोपनीय जानकारी का लॉक खोलने के लिए अपना पिछला पासवर्ड लिखें।
+
+Type your login password to unlock saved sign-ins, keys and Wi-Fi passwords.
+सहेजे गए लॉगिन, कुंजियों और वाई-फ़ाई पासवर्ड का लॉक खोलने के लिए अपना लॉगिन पासवर्ड लिखें।
+
+Type your login password once. Olo will unlock saved sign-ins, keys and Wi-Fi passwords when you log in.
+अपना लॉगिन पासवर्ड एक बार लिखें। इसके बाद हर बार लॉगिन करने पर Olo सहेजे गए लॉगिन, कुंजियों और वाई-फ़ाई पासवर्ड का लॉक खोल देगा।
+
+Type your login password to move saved sign-ins, keys and Wi-Fi passwords from GNOME Keyring. Olo will unlock them when you log in.
+GNOME Keyring से सहेजे गए लॉगिन, कुंजियाँ और वाई-फ़ाई पासवर्ड लाने के लिए अपना लॉगिन पासवर्ड लिखें। लॉगिन करने पर Olo इनका लॉक खोल देगा।
+
+A program needs the secrets in “{}”. Type your password to unlock the keyring.
+एक प्रोग्राम को “{}” में रखी गोपनीय जानकारी चाहिए। कीरिंग का लॉक खोलने के लिए अपना पासवर्ड लिखें।
+
+Only {} can sign in while a device is connected.
+डिवाइस कनेक्ट होने पर सिर्फ़ {} लॉगिन कर सकते हैं।
+
+Only an Olo session can start while a device is connected.
+डिवाइस कनेक्ट होने पर सिर्फ़ Olo का सत्र शुरू हो सकता है।
+
+No one has signed in yet.
+अभी तक किसी ने लॉगिन नहीं किया है।
+
+There’s no session named “{}”.
+“{}” नाम का कोई सत्र नहीं है।
+
+There’s no account for “{}”.
+“{}” के लिए कोई खाता नहीं है।
+
+{} ended ({})
+{} बंद हो गया ({})
+
 Passwords unlocked without asking
 Passwords बिना पूछे अनलॉक हुआ
 
@@ -14760,13 +15035,13 @@ Power limit
 Power-saving profile
 ऊर्जा बचत प्रोफ़ाइल
 
-Power: the GPUs' tuning is as it was here. {} Preferences ▸ Power sets it.
+Power: the GPUs’ tuning is as it was here. {} Preferences ▸ Power sets it.
 पावर: GPU की सेटिंग पहले जैसी है। {} वरीयताएँ ▸ पावर में इसे बदल सकते हैं।
 
-Power: the backup's GPU tuning couldn't be read, so it's as it was here.
+Power: the backup’s GPU tuning couldn’t be read, so it’s as it was here.
 पावर: बैकअप से GPU की सेटिंग नहीं पढ़ सके। इस कंप्यूटर की सेटिंग रखी गई है।
 
-Power: what each power mode puts the processors and GPUs on came along; each GPU's own clocks are this computer's.
+Power: what each power mode puts the processors and GPUs on came along; each GPU’s own clocks are this computer’s.
 पावर: हर मोड की प्रोसेसर और GPU सेटिंग आयात हुई। हर GPU की क्लॉक गति इसी कंप्यूटर की है।
 
 PowerShell
@@ -14982,6 +15257,18 @@ Programs on “{}” may use this computer through Olo Rex Client, as its permis
 Programs’ Secrets
 प्रोग्राम की गोपनीय जानकारी
 
+Programs’ secrets are locked
+प्रोग्राम की गोपनीय जानकारी लॉक है
+
+Programs can’t read their sign-ins, keys and Wi-Fi passwords until you unlock them with your login password.
+जब तक आप अपने लॉगिन पासवर्ड से लॉक नहीं खोलते, प्रोग्राम अपने लॉगिन विवरण, कुंजियाँ और वाई-फ़ाई पासवर्ड नहीं पढ़ सकते।
+
+Olo can’t ask for your login password because Authentication isn’t running. Start it in Preferences ▸ Services.
+प्रमाणीकरण सेवा नहीं चल रही है, इसलिए Olo आपका लॉगिन पासवर्ड नहीं माँग सकता। इसे वरीयताएँ ▸ सेवाएँ में शुरू करें।
+
+Olo couldn’t open the keyring. See Preferences ▸ Security ▸ Codes & Secrets for details.
+Olo कीरिंग नहीं खोल सका। विवरण के लिए वरीयताएँ ▸ सुरक्षा ▸ कोड और गोपनीय जानकारी देखें।
+
 Programs’ secrets are locked: {}.
 प्रोग्राम की गोपनीय जानकारी लॉक है: {}।
 
@@ -15174,6 +15461,9 @@ other: {n} जॉब फिर से चलाए गए।
 
 Range
 दायरा
+
+Rate
+डेटा दर
 
 Rate limited
 बहुत ज़्यादा अनुरोध
@@ -16503,7 +16793,7 @@ Saved {} from this computer’s Vault.
 Saved “{}”.
 “{}” सहेजा गया।
 
-Saved, but it can't be reopened: {}
+Saved, but it can’t be reopened: {}
 सहेज लिया, लेकिन फिर नहीं खोल सके: {}
 
 Saved: given to {} again at its next compaction.
@@ -16697,6 +16987,21 @@ Search: words, kind:, result:, since:
 
 Search: words, program:, level:, since:
 खोजें: शब्द, program:, level:, since:
+
+All Columns
+सभी कॉलम
+
+No rows.
+कोई पंक्ति नहीं है।
+
+No rows match.
+कोई पंक्ति मेल नहीं खाती।
+
+{} table, {}
+{} तालिका, {}
+
+Only the first {} of {} are shown and searched.
+{1} में से सिर्फ़ पहली {0} पंक्तियाँ दिखाई जाती हैं और खोजी जाती हैं।
 
 Searching…
 खोजा जा रहा है…
@@ -17737,6 +18042,9 @@ Slowest compiles
 Small
 छोटा
 
+Small Month
+छोटा कैलेंडर
+
 Small: one line. Medium and Large: all it shows, Large's sky bigger.
 छोटे आकार में एक पंक्ति। मध्यम और बड़े में पूरी जानकारी; बड़े में आसमान की तस्वीर भी बड़ी है।
 
@@ -18202,6 +18510,9 @@ Stop {} before updating Agent Screens.
 Stop {} of {} Screens
 {} स्क्रीन रोकें ({} में से)
 
+{} wasn’t started. Choose its conversation first.
+{} शुरू नहीं हुआ। पहले इसकी बातचीत चुनें।
+
 Stop {} to choose its conversation.
 इसकी बातचीत चुनने के लिए {} को रोकें।
 
@@ -18644,6 +18955,9 @@ Tap
 Tap and drag
 टैप करके खींचें
 
+Tap Option (the Super key) on its own for the command palette
+कमांड पैलेट के लिए सिर्फ़ Option (Super कुंजी) दबाएँ
+
 Tap the Windows key on its own for the command palette
 कमांड पैलेट के लिए सिर्फ़ Windows कुंजी दबाएँ
 
@@ -18727,6 +19041,9 @@ Temperature ({})
 
 Terminal
 Terminal
+
+Ending the session will stop the shells in your Terminal tabs and the programs running in them. You may lose unsaved work.
+सत्र समाप्त करने पर Terminal के टैब में खुले शेल और उनमें चल रहे प्रोग्राम बंद हो जाएँगे। आपका बिना सहेजा काम खो सकता है।
 
 Terminal Daemon…
 Terminal की पृष्ठभूमि सेवा…
@@ -18818,7 +19135,7 @@ That isn't a value.
 That isn't one of the repository's worktrees.
 यह इस रिपॉज़िटरी की वर्कट्री नहीं है।
 
-That isn't the backup's password.
+That isn’t the backup’s password.
 यह बैकअप का पासवर्ड नहीं है।
 
 That isn’t a Copr project’s name.
@@ -19041,7 +19358,7 @@ The backup is damaged.
 The backup {} didn’t finish: {}
 बैकअप {} पूरा नहीं हुआ: {}
 
-The backup's password is needed to open it.
+The backup’s password is needed to open it.
 बैकअप खोलने के लिए उसका पासवर्ड चाहिए।
 
 The backups can’t be listed: {}.
@@ -19939,13 +20256,13 @@ This Olo was built from source: it upgrades from its build, not from releases.
 This Olo was built without Token Manager for hosts, so none can be installed.
 यह Olo होस्ट के लिए Token Manager के बिना बना है, इसलिए इसे इंस्टॉल नहीं किया जा सकता।
 
-This PDF can't be edited, so it can't be saved.
+This PDF can’t be edited, so it can’t be saved.
 यह PDF संपादित नहीं हो सकता, इसलिए इसे सहेजा नहीं जा सकता।
 
-This PDF can't be edited.
+This PDF can’t be edited.
 यह PDF संपादित नहीं हो सकता।
 
-This PDF can't be read.
+This PDF can’t be read.
 यह PDF नहीं पढ़ा जा सकता।
 
 This PDF has no pages.
@@ -20211,7 +20528,7 @@ This is the recommended profile for this touchpad.
 This is your own account: systemd writes one link in it, {}/.config/systemd/user/sockets.target.wants/podman.socket.
 यह आपका अपना खाता है: systemd इसमें एक लिंक लिखता है, {}/.config/systemd/user/sockets.target.wants/podman.socket
 
-This isn't an Olo backup.
+This isn’t an Olo backup.
 यह Olo का बैकअप नहीं है।
 
 This isn't the session at the computer, so the computer isn't restarted.
@@ -20470,6 +20787,9 @@ To use it again, quit Armada and rename it back to {}.
 To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 इसे इस्तेमाल करने के लिए वरीयताएँ ▸ Olo Rex Client में Olo का टाइपिंग सहायक चालू करें।
 
+To watch a project’s agent, open Agent Screens in Olo Agent Armada.
+प्रोजेक्ट के किसी एजेंट को देखने के लिए Olo Agent Armada में एजेंट स्क्रीन खोलें.
+
 To {}
 {} को
 
@@ -20538,6 +20858,9 @@ Token Manager आपके क्लाइंट की सेटिंग क�
 
 Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
 अनुरोध चलते समय Token Manager हस्तांतरित नहीं हो सका और चलता रहा. अनुरोध पूरे होने पर अपडेट दबाएँ.
+
+Token Manager couldn’t save {} ({}). It will try again in 30 seconds.
+Token Manager {} को सहेज नहीं सका ({})। यह 30 सेकंड में फिर कोशिश करेगा।
 
 Token Manager couldn’t be opened: {}
 Token Manager नहीं खुल सका: {}
@@ -21916,6 +22239,9 @@ Voltage
 Volume
 आवाज़
 
+Volume {}%
+आवाज़ {}%
+
 Volume:
 वॉल्यूम:
 
@@ -22086,6 +22412,9 @@ Watch Agent Screens
 
 Watch for stuck processes, leaks and memory hogs
 अटकी प्रक्रियाएँ, मेमोरी रिसाव और अत्यधिक उपयोग देखें
+
+Watch this project’s agents here. Name a screen below to start your own.
+इस प्रोजेक्ट के एजेंटों को यहाँ देखें. अपनी स्क्रीन शुरू करने के लिए नीचे नाम लिखें.
 
 Watchdog
 प्रहरी
@@ -22426,16 +22755,16 @@ Wi-Fi चालू या बंद नहीं हो सका।
 Wi-Fi networks
 Wi-Fi नेटवर्क
 
-Wi-Fi: there's no NetworkManager here to save the networks in.
+Wi-Fi: there’s no NetworkManager here to save the networks in.
 Wi-Fi: यहाँ नेटवर्क सहेजने के लिए NetworkManager नहीं है।
 
-Wi-Fi: {} didn't come along ({}, set up with the other computer's certificates): join {} again here.
+Wi-Fi: {} didn’t come along ({}, set up with the other computer’s certificates): join {} again here.
 Wi-Fi: {0} आयात नहीं हुआ ({1}, दूसरे कंप्यूटर के प्रमाणपत्र इस्तेमाल हुए थे)। यहाँ {2} से फिर जुड़ें।
 
 Wi-Fi: {} saved here, {}.
 Wi-Fi: यहाँ {} सहेजा गया, {}।
 
-Wi-Fi: “{}” couldn't be saved here ({}).
+Wi-Fi: “{}” couldn’t be saved here ({}).
 Wi-Fi: “{}” यहाँ सहेज नहीं सके ({})।
 
 Wide
@@ -23914,6 +24243,31 @@ olo-complete didn't answer while learning.
 olo-complete didn’t start: Deskbar’s Upgrade installs it.
 olo-complete शुरू नहीं हुआ। Deskbar का अपग्रेड इसे इंस्टॉल करेगा।
 
+Terminal Daemon
+Terminal की पृष्ठभूमि सेवा
+
+{n} shells
+one: {n} शेल
+other: {n} शेल
+
+Here in Terminal
+यहाँ
+
+Elsewhere
+दूसरी जगह
+
+Not shown
+नहीं दिखाया गया
+
+olo-termd isn’t running.
+olo-termd नहीं चल रहा है।
+
+olo-termd isn’t responding.
+olo-termd जवाब नहीं दे रहा है।
+
+Couldn’t start olo-termd. {}
+olo-termd शुरू नहीं हो सका। {}
+
 olo-termd is running (process {}, up {}).
 olo-termd चल रहा है (प्रक्रिया {}, अवधि {})।
 
@@ -24064,6 +24418,9 @@ plugged in, charge limit {}%
 
 plugged in, held at the {}% limit
 बिजली जुड़ी है, {}% की सीमा पर
+
+plugged in
+बिजली से जुड़ा है
 
 plugged in, not charging
 बिजली जुड़ी है, चार्ज नहीं हो रहा
@@ -24767,6 +25124,7 @@ one: {n} खाता अपडेट हुआ।
 other: {n} खाते अपडेट हुए।
 
 {n} actions
+one: {n} कार्रवाई
 other: {n} कार्रवाइयाँ
 
 {n} agent screens are running. Click to watch them.
@@ -24810,6 +25168,7 @@ one: {n} बैकअप चुना गया।
 other: {n} बैकअप चुने गए।
 
 {n} banked resets
+one: {n} संचित रीसेट
 other: {n} संचित रीसेट
 
 {n} blocked
@@ -25005,6 +25364,7 @@ one: {n} मिनट पहले
 other: {n} मिनट पहले
 
 {n} more
+one: {n} और
 other: {n} और
 
 {n} more lines aren’t shown: it isn’t offered to copy.
@@ -25026,6 +25386,28 @@ other: गतिविधि में {n} नए आइटम
 {n} new items on Agent Pins
 one: एजेंट पिन में {n} नया आइटम
 other: एजेंट पिन में {n} नए आइटम
+
+{n} notifications
+one: {n} सूचना
+other: {n} सूचनाएँ
+
+{n} snoozed
+one: {n} बाद के लिए
+other: {n} बाद के लिए
+
+Quiet by schedule
+तय समय पर मौन
+
+{n} recordings
+one: {n} रिकॉर्डिंग
+other: {n} रिकॉर्डिंग
+
+{} of {n} recordings
+one: {n} रिकॉर्डिंग में से {}
+other: {n} रिकॉर्डिंग में से {}
+
+{} × {} pixels
+{} × {} पिक्सेल
 
 {n} new notifications
 one: {n} नई सूचना
@@ -25060,6 +25442,7 @@ one: {n} अन्य प्रोजेक्ट को आपकी ज़र�
 other: {n} अन्य प्रोजेक्ट को आपकी ज़रूरत है
 
 {n} other screens
+one: {n} अन्य स्क्रीन
 other: {n} अन्य स्क्रीन
 
 {n} overdue
@@ -25163,6 +25546,7 @@ one: किसी दूसरे प्रोजेक्ट में {n} स�
 other: दूसरे प्रोजेक्टों में {n} स्क्रीन
 
 {n} screens reloaded.
+one: {n} स्क्रीन फिर से लोड हुई।
 other: {n} स्क्रीन फिर से लोड हुईं।
 
 {n} screens shown on TVs. Click to pause or stop them.
@@ -25214,6 +25598,7 @@ one: {n} रुका, छिपा।
 other: {n} रुके, छिपे।
 
 {n} suggestions
+one: {n} सुझाव
 other: {n} सुझाव
 
 {n} sync changes to review
@@ -25785,9 +26170,6 @@ Armada के पढ़ने के बाद {} बदल गई है। इ
 
 {} hasn’t answered for {} seconds
 {} ने {} सेकंड से जवाब नहीं दिया
-
-{} host account updated ({}) — live agents restarting with verified resume.
-होस्ट का {} खाता बदला गया ({}) — चल रहे एजेंट फिर शुरू होकर जाँचे हुए तरीक़े से आगे बढ़ेंगे।
 
 {} hosts are not supported yet
 {} होस्ट अभी समर्थित नहीं हैं
@@ -27177,10 +27559,10 @@ other: इस विंडो में “{}” और {n} अन्य प्�
 “{}” can use the requested item.
 “{}” माँगे गए आइटम का इस्तेमाल कर सकता है।
 
-“{}” can't be found.
+“{}” can’t be found.
 “{}” नहीं मिला।
 
-“{}” can't be imported. {}
+“{}” can’t be imported. {}
 “{}” आयात नहीं कर सकते। {}
 
 “{}” can't go inside itself.
@@ -27339,13 +27721,13 @@ other: इस विंडो में “{}” और {n} अन्य प्�
 “{}” isn't an IP address.
 “{}” IP पता नहीं है।
 
-“{}” isn't in the Trash any more
+“{}” isn’t in the Trash any more
 “{}” अब रद्दी में नहीं है
 
 “{}” isn't known
 “{}” की पहचान नहीं हुई
 
-“{}” isn't there any more
+“{}” isn’t there any more
 “{}” अब वहाँ नहीं है
 
 “{}” isn't understood
@@ -27450,10 +27832,13 @@ other: इस विंडो में “{}” और {n} अन्य प्�
 “{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
 “{}” हटाया नहीं गया, हालाँकि इसे वहाँ वापस नहीं रखा जा सका: {}। यह {} पर रखा गया है।
 
+“{}” wasn’t deleted. It’s now named “{}” in the backups folder.
+“{}” हटाया नहीं गया। बैकअप फ़ोल्डर में अब इसका नाम “{}” है।
+
 “{}” wasn’t deleted; it is now named “{}” in the same folder.
 “{}” हटाया नहीं गया; अब उसी फ़ोल्डर में इसका नाम “{}” है।
 
-“{}”, made {}{}. What's checked comes back:
+“{}”, made {}{}. What’s checked comes back:
 “{}”, बना {}{}। चुने हुए आइटम बहाल होंगे:
 
 “{}”’s folder is now {}. Agents already running stay where they are.
@@ -27798,6 +28183,12 @@ A made-up place
 
 Prepare the Upgrade to Fedora {}…
 Fedora {} का अपग्रेड तैयार करें…
+
+New Screen on This Computer…
+इस कंप्यूटर पर नई स्क्रीन…
+
+New Screen on {}…
+{} पर नई स्क्रीन…
 
 New Screen…
 नई स्क्रीन…
@@ -28505,6 +28896,12 @@ Nothing to change.
 
 Setup kept your login screen because it can only restore GDM or SDDM.
 सेटअप ने आपकी लॉगिन स्क्रीन रखी है क्योंकि वह केवल GDM या SDDM को बहाल कर सकता है।
+
+Setup paused to protect running screens ({}). Check the Agent Screens app, too. Try again when the screens have stopped.
+चल रही स्क्रीन ({}) को सुरक्षित रखने के लिए सेटअप रुका है. एजेंट स्क्रीन ऐप भी देखें. स्क्रीन बंद होने पर फिर कोशिश करें.
+
+Setup paused to protect running screens on this host ({}). Try again when the screens have stopped.
+इस होस्ट पर चल रही स्क्रीन ({}) को सुरक्षित रखने के लिए सेटअप रुका है. स्क्रीन बंद होने पर फिर कोशिश करें.
 
 Olo couldn’t add the plymouth hook. Add plymouth after systemd or udev in the active mkinitcpio HOOKS list, then try again.
 Olo, plymouth हुक नहीं जोड़ सका। mkinitcpio की सक्रिय HOOKS सूची में systemd या udev के बाद plymouth जोड़ें और फिर कोशिश करें।
@@ -31902,6 +32299,123 @@ It needs a newer kernel (and linux-firmware with this computer's speaker tuning)
 A kernel update may restore sound.
 कर्नेल अपडेट से आवाज़ वापस आ सकती है।
 
+Guard the keys against a flood of controller events
+कंट्रोलर के बहुत ज़्यादा इवेंट से कुंजियों को बचाएँ
+
+Guard the Keys
+कुंजियों को बचाएँ
+
+Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
+लैपटॉप का एम्बेडेड कंट्रोलर एक ही इवेंट बार-बार भेजे, तो चमक की कुंजियों की प्रतिक्रिया, चार्ज की जानकारी और USB-C की पहचान में देर हो सकती है। एक ThinkPad P1 ने एक सेकंड में 23 बार चार्जर की सूचना दी। Olo इस कर्नेल के लिए olo_ec_storm बनाता है और हर बार शुरू होने पर इसे लोड करता है। पहले इवेंट पर काम करते समय यह मॉड्यूल दोहराए गए इवेंट सिर्फ़ गिनता है, ताकि दूसरे इवेंट आगे बढ़ सकें।
+
+TCP could send with BBRv3
+TCP से डेटा भेजने के लिए BBRv3 का इस्तेमाल कर सकते हैं
+
+Use BBRv3
+BBRv3 का इस्तेमाल करें
+
+New TCP connections use {0}. BBRv3 estimates the available bandwidth and round-trip time to pace outgoing data. On a 50 Mbit/s link with a 40 ms round trip, BBRv3 sent 45.8 Mbit/s with a 43 ms round trip. CUBIC sent 47.1 Mbit/s with a 69 ms round trip. The sender controls the speed of incoming data. {1}
+नए TCP कनेक्शन {0} का इस्तेमाल करते हैं। BBRv3 उपलब्ध बैंडविड्थ और आने-जाने में लगने वाले समय का अनुमान लगाकर डेटा भेजने की रफ़्तार तय करता है। 50 Mbit/s के लिंक पर, जहाँ आने-जाने का समय 40 मिलीसेकंड था, BBRv3 ने 45.8 Mbit/s पर डेटा भेजा और यह समय 43 मिलीसेकंड रहा। CUBIC के साथ रफ़्तार 47.1 Mbit/s और समय 69 मिलीसेकंड था। आने वाले डेटा की रफ़्तार भेजने वाला तय करता है। {1}
+
+CUBIC is the Linux default. During an upload, it fills the queue on the slowest link until a packet drops. Other traffic waits behind it.
+Linux डिफ़ॉल्ट रूप से CUBIC का इस्तेमाल करता है। अपलोड के दौरान यह सबसे धीमे लिंक की कतार तब तक भरता है जब तक कोई पैकेट गिर न जाए। बाकी ट्रैफ़िक को इंतज़ार करना पड़ता है।
+
+In the same test, BBRv1 retransmitted 0.6% of its data and BBRv3 retransmitted 0.03%. Alongside a CUBIC connection, BBRv1 took 40 of the 50 Mbit/s. BBRv3 took 25 Mbit/s.
+इसी जाँच में BBRv1 ने 0.6% डेटा दोबारा भेजा और BBRv3 ने 0.03%। CUBIC कनेक्शन के साथ लिंक साझा करने पर BBRv1 ने 50 में से 40 Mbit/s का इस्तेमाल किया। BBRv3 ने 25 Mbit/s का इस्तेमाल किया।
+
+This kernel supplies BBRv3 as {}. Olo selects it now and at every start.
+इस कर्नेल में BBRv3 का नाम {} है। Olo इसे अभी और हर बार शुरू होने पर चुनता है।
+
+Olo builds tcp_bbr3 in a few seconds the first time each new kernel starts. It loads the module at every start and uses it for new connections.
+हर नया कर्नेल पहली बार शुरू होने पर Olo कुछ ही सेकंड में tcp_bbr3 बनाता है। हर बार शुरू होने पर Olo मॉड्यूल लोड करता है और नए कनेक्शन के लिए इसका इस्तेमाल करता है।
+
+Olo first installs the kernel headers, compiler and make.
+Olo पहले कर्नेल के हेडर, कंपाइलर और make इंस्टॉल करता है।
+
+The last attempt failed. {}
+पिछली कोशिश विफल रही। {}
+
+Restart to use the updated BBRv3 module
+अपडेट किए गए BBRv3 मॉड्यूल का इस्तेमाल करने के लिए रीस्टार्ट करें
+
+The running kernel still uses an older tcp_bbr3 module. Restart to load the installed version.
+चल रहा कर्नेल अभी भी पुराने tcp_bbr3 मॉड्यूल का इस्तेमाल कर रहा है। इंस्टॉल किया गया वर्शन लोड करने के लिए रीस्टार्ट करें।
+
+Update the BBRv3 service
+BBRv3 सेवा अपडेट करें
+
+This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
+इस कंप्यूटर पर अभी भी olo-bbr3 का पुराना वर्शन चल रहा है। पुराने वर्शन में हर आउटगोइंग TCP कनेक्शन पर 256 बाइट मेमोरी लीक होती थी। सेवा अपडेट करें, फिर नया मॉड्यूल लोड करने के लिए कंप्यूटर रीस्टार्ट करें।
+
+Post-Quantum Transition
+पोस्ट-क्वांटम क्रिप्टोग्राफ़ी अपनाएँ
+
+Post-Quantum Transition…
+पोस्ट-क्वांटम क्रिप्टोग्राफ़ी अपनाएँ…
+
+Post-Quantum Cryptography Transition
+पोस्ट-क्वांटम क्रिप्टोग्राफ़ी अपनाएँ
+
+1. OS Upgrades
+1. सिस्टम के अपडेट
+
+2. Keys & Tunnels
+2. कुंजियाँ और टनल
+
+3. Verification
+3. सत्यापन
+
+Review Summary
+सारांश देखें
+
+Remaining Items
+बाकी काम
+
+Protected Layers
+सुरक्षित परतें
+
+Protocols Set by Other Providers
+दूसरे प्रदाताओं के तय किए प्रोटोकॉल
+
+RSA {}-bit
+RSA {} बिट
+
+DSA (1024-bit)
+DSA (1024 बिट)
+
+• {} ({}). Retire this key once its replacement is in use.
+• {} ({}). नई कुंजी का इस्तेमाल शुरू होने पर यह कुंजी हटा दें।
+
+• WireGuard {}. Add PresharedKey at both ends of the tunnel.
+• WireGuard {}. टनल के दोनों सिरों पर PresharedKey जोड़ें।
+
+• LUKS {} ({}). Back up the volume before encrypting it again offline.
+• LUKS {} ({}). वॉल्यूम को ऑफ़लाइन फिर से एन्क्रिप्ट करने से पहले उसका बैकअप लें।
+
+• {} ({}). {}
+• {} ({}). {}
+
+SSH Key Rotation
+SSH कुंजियाँ बदलें
+
+Recommended OS-Level Upgrades
+सिस्टम के सुझाए गए अपडेट
+
+Apply Selected Upgrades
+चुने हुए अपडेट लागू करें
+
+Auditing system cryptography…
+सिस्टम की क्रिप्टोग्राफ़ी की जाँच हो रही है…
+
+OS-Level Hardening
+सिस्टम की सुरक्षा
+
+All automatic OS-level post-quantum upgrades are already in place.
+सिस्टम में पोस्ट-क्वांटम क्रिप्टोग्राफ़ी के सभी स्वचालित अपडेट पहले ही लागू हो चुके हैं।
+
+Olo’s Post-Quantum Encryption
+Olo का पोस्ट-क्वांटम एन्क्रिप्शन
+
 A firmware update may restore sound.
 फ़र्मवेयर अपडेट से आवाज़ वापस आ सकती है।
 
@@ -32278,8 +32792,8 @@ Browser और Ladybird एक साथ अपडेट होते हैं�
 Browser and services
 Browser और सेवाएँ
 
-Browser asks where to save each file. The file panel starts in your Downloads folder.
-Browser पूछता है कि हर फ़ाइल कहाँ सहेजनी है। फ़ाइल पैनल आपके डाउनलोड फ़ोल्डर में खुलता है।
+Browser saves downloads in your Downloads folder.
+Browser डाउनलोड की गई फ़ाइलें आपके डाउनलोड फ़ोल्डर में सहेजता है।
 
 Browser can be moved once its private windows and the windows of its other profiles are closed.
 Browser को ले जाने के लिए उसकी निजी विंडो और दूसरी प्रोफ़ाइलों की विंडो बंद करें।
@@ -32310,6 +32824,9 @@ Browser पेज का बिटमैप नहीं दिखा सका�
 
 Browser could not open the page.
 Browser पेज नहीं खोल सका।
+
+“{}” could not be found
+“{}” फ़ाइल नहीं मिली
 
 Browser couldn’t clear all site data.
 Browser साइट का पूरा डेटा नहीं मिटा सका।
@@ -32448,6 +32965,12 @@ Close another tab to free memory, then reload this page.
 
 Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
 “{}” बंद करें? जो काम आपने सहेजा नहीं है वह खो सकता है। इसी प्रक्रिया के दूसरे टैब खुले रहेंगे।
+
+Another copy of Browser is using this profile. Close that copy, then reload the page.
+Browser की दूसरी प्रति इस प्रोफ़ाइल का उपयोग कर रही है। उसे बंद करके पेज फिर से लोड करें।
+
+Closing this window will stop this profile’s unfinished downloads.
+यह विंडो बंद करने पर इस प्रोफ़ाइल के अधूरे डाउनलोड रुक जाएँगे।
 
 Closing Browser now will stop unfinished downloads.
 अभी Browser बंद करने पर अधूरे डाउनलोड रुक जाएँगे।
@@ -32707,8 +33230,8 @@ New Private Window
 No bookmarks yet.
 अभी कोई बुकमार्क नहीं।
 
-No downloads yet.
-अभी तक कोई डाउनलोड नहीं।
+No downloads to show.
+दिखाने के लिए कोई डाउनलोड नहीं है।
 
 No matching passkey was found.
 कोई मेल खाती पासकी नहीं मिली।
@@ -33615,6 +34138,15 @@ No accounts yet
 No account ready
 कोई खाता तैयार नहीं है
 
+No account screens on this computer.
+इस कंप्यूटर पर आपके खाते की कोई स्क्रीन नहीं है.
+
+No account screens on {}.
+{} पर आपके खाते की कोई स्क्रीन नहीं है.
+
+No account screens yet.
+आपके खाते की अभी कोई स्क्रीन नहीं है.
+
 Couldn’t save sign-in
 साइन इन की जानकारी नहीं सहेज सके
 
@@ -34315,6 +34847,9 @@ Review Requests
 
 Run {}
 रन {}
+
+Run {} or use the button below.
+{} चलाएँ या नीचे दिए बटन का इस्तेमाल करें.
 
 Runs
 रन
@@ -35128,6 +35663,9 @@ Trust local project files
 Try Again…
 फिर प्रयास करें…
 
+The saved Claude plugin has changed. Check the skills/bundles folder on the host.
+सहेजा गया Claude प्लगइन बदल गया है। होस्ट पर skills/bundles फ़ोल्डर जाँचें।
+
 Updating Olo’s skills…
 Olo कौशल अपडेट हो रहे हैं…
 
@@ -35263,6 +35801,63 @@ No {} accounts
 
 Add an account to choose what Olo can use.
 खाता जोड़ें और चुनें कि Olo क्या इस्तेमाल कर सकता है।
+
+Olo uses a separate Google Cloud project for each account.
+Olo हर खाते के लिए अलग Google Cloud प्रोजेक्ट का इस्तेमाल करता है।
+
+Set Up with an Agent…
+एजेंट के साथ सेट अप करें…
+
+The setup agent needs Olo Passwords. With 1Password selected, set up the account by hand.
+सेटअप एजेंट को Olo Passwords की ज़रूरत है। अगर 1Password चुना है, तो खाता खुद सेट अप करें।
+
+Claude Code sets up Google Cloud on its own screen. Olo Passwords fills in the login you choose without showing the agent your password.
+Claude Code अपनी स्क्रीन पर Google Cloud सेट अप करता है। Olo Passwords आपका चुना हुआ लॉगिन भरता है और एजेंट को आपका पासवर्ड नहीं दिखाता।
+
+Reading logins from Olo Passwords…
+Olo Passwords से लॉगिन पढ़ रहे हैं…
+
+Olo Passwords couldn’t list your logins. {}
+Olo Passwords आपके लॉगिन की सूची नहीं दिखा सका। {}
+
+Olo Passwords has no logins. Add a Google login there or set up the account by hand.
+Olo Passwords में कोई लॉगिन नहीं है। वहाँ Google लॉगिन जोड़ें या खाता खुद सेट अप करें।
+
+Enter the client ID and secret from the Google Cloud project for {}.
+{} के Google Cloud प्रोजेक्ट का क्लाइंट ID और क्लाइंट सीक्रेट दर्ज करें।
+
+Sign in as {} to use this Google Cloud project.
+इस Google Cloud प्रोजेक्ट का इस्तेमाल करने के लिए {} के तौर पर लॉगिन करें।
+
+Use DiskBackup’s Google Cloud project for {}. Keep the same client so DiskBackup can still see its backups.
+{} के लिए DiskBackup का Google Cloud प्रोजेक्ट इस्तेमाल करें। वही क्लाइंट रखें ताकि DiskBackup को उसके बैकअप दिखते रहें।
+
+Enable the Gmail and CalDAV APIs. In Data Access, keep the Drive scope and add these two scopes.
+Gmail और CalDAV के API चालू करें। “डेटा का ऐक्सेस” में Drive का स्कोप रखें और ये दो स्कोप जोड़ें।
+
+Olo couldn’t load DiskBackup’s Google Drive client. Cancel and check the account again.
+Olo, DiskBackup का Google Drive क्लाइंट लोड नहीं कर सका। रद्द करें और खाते की दोबारा जाँच करें।
+
+Claude Code is working on the “{}” agent screen. You can follow along in Terminal. The account will appear here when setup finishes.
+Claude Code एजेंट की “{}” स्क्रीन पर काम कर रहा है। आप टर्मिनल में उसका काम देख सकते हैं। सेटअप पूरा होने पर खाता यहाँ दिखेगा।
+
+Make a project
+प्रोजेक्ट बनाएँ
+
+Turn on its APIs
+इसके API चालू करें
+
+Set up its sign-in
+लॉगिन सेट अप करें
+
+Say what it may ask for
+चुनें कि ऐप कौन-सी अनुमतियाँ माँग सकता है
+
+Publish it (External only)
+ऐप प्रकाशित करें (सिर्फ़ बाहरी उपयोगकर्ताओं के लिए)
+
+Make its desktop client
+डेस्कटॉप क्लाइंट बनाएँ
 
 An agent sets up one Google Cloud project per account.
 एजेंट हर खाते के लिए एक Google Cloud प्रोजेक्ट बनाता है।
@@ -37199,6 +37794,9 @@ Another import is already running. Wait for it to finish, then try again.
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager: बैकअप यहाँ इसकी कम से कम एक स्थानीय फ़ाइल के बिना इस कंप्यूटर की कुंजी बदलने को पहले जैसा नहीं कर सकता। कुछ भी नहीं बदला गया। पहले स्थानीय फ़ाइलें पुनर्स्थापित करें, या Token Manager को अचयनित छोड़ दें।
 
+Backup couldn’t confirm that the Passwords key in the login keyring was still the same.
+बैकअप पुष्टि नहीं कर सका कि लॉगिन कीरिंग में Passwords की कुंजी अब भी वही थी।
+
 Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
 Passwords: बैकअप यहाँ “passwords.vault” के बिना इस कंप्यूटर की कुंजी बदलने को पहले जैसा नहीं कर सकता। कुछ भी नहीं बदला गया। फ़ाइल वापस रखें, या नया वॉल्ट शुरू करने के लिए Passwords खोलें, फिर दोबारा आयात करें। या Passwords को अचयनित छोड़ दें।
 
@@ -37243,6 +37841,63 @@ The document’s file couldn’t be read, so the copy wasn’t saved.
 
 The document’s file couldn’t be read, so nothing was exported.
 दस्तावेज़ की फ़ाइल पढ़ी नहीं जा सकी, इसलिए कुछ भी निर्यात नहीं हुआ।
+
+Use a name ending in “.{}” for this export.
+इस निर्यात के लिए ऐसा नाम चुनें जिसके अंत में “.{}” हो।
+
+{} pictures
+{} की तस्वीरें
+
+Picture {}
+तस्वीर {}
+
+“{}” couldn’t be read again.
+“{}” को फिर से नहीं पढ़ सके।
+
+This isn’t an RTF document.
+यह RTF दस्तावेज़ नहीं है।
+
+You don’t have permission to read this file.
+आपको यह फ़ाइल पढ़ने की अनुमति नहीं है।
+
+This is a folder.
+यह एक फ़ोल्डर है।
+
+StyledEdit can only open regular files.
+StyledEdit केवल सामान्य फ़ाइलें खोल सकता है।
+
+The computer couldn’t read or write the file.
+कंप्यूटर फ़ाइल को पढ़ या लिख नहीं सका।
+
+The temporary file changed during the save. Check “{}” before saving again.
+सहेजते समय अस्थायी फ़ाइल बदल गई। फिर से सहेजने से पहले “{}” जाँचें।
+
+StyledEdit is still checking this file. Wait for the check to finish, then try again.
+StyledEdit अभी इस फ़ाइल की जाँच कर रहा है। जाँच पूरी होने के बाद फिर से कोशिश करें।
+
+StyledEdit is about to restart. Save again after it restarts.
+StyledEdit फिर से शुरू होने वाला है। इसके शुरू होने के बाद फिर से सहेजें।
+
+{} is busy. Try moving its windows again later.
+{} व्यस्त है। इसकी विंडो को बाद में फिर से खिसकाने की कोशिश करें।
+
+StyledEdit couldn’t read the picture on the clipboard.
+StyledEdit क्लिपबोर्ड की तस्वीर नहीं पढ़ सका।
+
+“{}” couldn’t be opened.
+“{}” खोल नहीं सके।
+
+“{}” couldn’t be imported.
+“{}” आयात नहीं कर सके।
+
+“{}” couldn’t be written.
+“{}” नहीं लिख सके।
+
+“{}” couldn’t be shown in Tracker.
+“{}” को Tracker में नहीं दिखा सके।
+
+“{}” isn’t a picture StyledEdit can read.
+“{}” ऐसी तस्वीर नहीं है जिसे StyledEdit पढ़ सके।
 
 StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
 StyledEdit अपग्रेड के लिए रीस्टार्ट होने वाला है, इसलिए कुछ भी निर्यात नहीं हुआ। रीस्टार्ट होने के बाद फिर से निर्यात करें।
@@ -37372,6 +38027,9 @@ Token Manager अगली बार खोलने पर अपने खा�
 
 Token Manager will pause its saved Antigravity accounts when it next opens them.
 Token Manager अगली बार खोलने पर अपने सहेजे गए Antigravity खाते रोक देगा।
+
+Olo saved the command shortcuts from the backup’s settings in “commands.json”.
+Olo ने बैकअप की सेटिंग से कमांड के शॉर्टकट “commands.json” में सहेजे।
 
 1 of the backup’s files was already written here.
 बैकअप की 1 फ़ाइल यहाँ पहले ही लिखी जा चुकी थी।
@@ -37536,6 +38194,66 @@ This disk can’t keep them with “{}”. The text was saved, and the header an
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 इसके चित्र रखे नहीं जा सके। अपने होम फ़ोल्डर में जगह खाली करें, फिर इसे दोबारा खोलें।
 
+Header & Footer
+शीर्षलेख और पादलेख
+
+Page Header
+शीर्षलेख
+
+Page Footer
+पादलेख
+
+Left:
+बाएँ:
+
+Center:
+बीच में:
+
+Right:
+दाएँ:
+
+Header Left
+शीर्षलेख का बायाँ भाग
+
+Header Center
+शीर्षलेख का बीच का भाग
+
+Header Right
+शीर्षलेख का दायाँ भाग
+
+Footer Left
+पादलेख का बायाँ भाग
+
+Footer Center
+पादलेख का बीच का भाग
+
+Footer Right
+पादलेख का दायाँ भाग
+
+{page} shows the page number. {pages} shows the total.
+{page} से पेज नंबर और {pages} से पेजों की कुल संख्या दिखती है।
+
+“{}” couldn’t be printed.
+“{}” प्रिंट नहीं कर सके।
+
+StyledEdit is still reading this document. Wait for it to finish, then print again.
+StyledEdit अभी यह दस्तावेज़ पढ़ रहा है। पढ़ने के बाद फिर से प्रिंट करें।
+
+The document changed while the Print panel was open. Check the document and print again.
+प्रिंट पैनल खुले रहने के दौरान दस्तावेज़ बदल गया। दस्तावेज़ जाँचें और फिर से प्रिंट करें।
+
+The document closed before it could be printed.
+प्रिंट होने से पहले दस्तावेज़ बंद हो गया।
+
+The picture couldn’t be pasted.
+चित्र पेस्ट नहीं किया जा सका।
+
+StyledEdit couldn’t store the picture. Free some space in your home folder, then paste again.
+StyledEdit चित्र सहेज नहीं सका। अपने होम फ़ोल्डर में जगह खाली करें, फिर चित्र दोबारा पेस्ट करें।
+
+StyledEdit couldn’t store the picture. {}.
+StyledEdit चित्र सहेज नहीं सका। {}।
+
 Its pictures couldn’t be stored. {}
 इसके चित्र रखे नहीं जा सके। {}
 
@@ -37550,6 +38268,36 @@ Save changes to “{}” before reverting?
 
 Save changes to “{}” before moving on?
 आगे बढ़ने से पहले “{}” में किए बदलाव सहेजें?
+
+Olo couldn’t load the restored command shortcuts. The previous shortcuts are still active.
+Olo बहाल किए गए कमांड शॉर्टकट लोड नहीं कर सका। पहले के शॉर्टकट अभी भी काम कर रहे हैं।
+
+Bluetooth isn’t available on this screen.
+इस स्क्रीन पर ब्लूटूथ उपलब्ध नहीं है।
+
+Some folder names can’t be shown.
+कुछ फ़ोल्डरों के नाम नहीं दिखाए जा सकते।
+
+The folder path isn’t valid UTF-8.
+फ़ोल्डर का पाथ मान्य UTF-8 में नहीं है।
+
+The host couldn’t start reading it.
+होस्ट इसे पढ़ना शुरू नहीं कर सका।
+
+Download the latest Olo Agent Armada AppImage from GitHub Releases.
+GitHub Releases से Olo Agent Armada की सबसे नई AppImage डाउनलोड करें।
+
+Stop recording and save the video before logging out?
+लॉगआउट करने से पहले रिकॉर्डिंग रोककर वीडियो सहेजें?
+
+Stop recording and save the video before restarting?
+फिर से चालू करने से पहले रिकॉर्डिंग रोककर वीडियो सहेजें?
+
+Stop recording and save the video before shutting down?
+कंप्यूटर बंद करने से पहले रिकॉर्डिंग रोककर वीडियो सहेजें?
+
+Screenshot can’t find the original file. It may have moved or changed.
+स्क्रीनशॉट को मूल फ़ाइल नहीं मिली। हो सकता है कि इसे कहीं और ले जाया गया हो या इसमें बदलाव हुआ हो।
 
 Save changes to “{}” before logging out?
 लॉगआउट करने से पहले “{}” में किए बदलाव सहेजें?
@@ -38797,11 +39545,14 @@ Experimental
 Enable OTalk
 OTalk चालू करें
 
+OTalk Apps
+OTalk ऐप
+
 New App…
 नया ऐप…
 
-With the OTalk pilot installed, you can run its apps and choose New App… from the Deskbar menu.
-OTalk का पायलट संस्करण इंस्टॉल होने पर आप इसके ऐप चला सकते हैं और Deskbar मेनू से “नया ऐप…” चुन सकते हैं।
+Choose OTalk Apps from the O menu in Deskbar. To make your own app, choose New App…
+Deskbar के O मेनू से “OTalk ऐप” चुनें। अपना ऐप बनाने के लिए “नया ऐप…” चुनें।
 
 Close all OTalk windows before turning off OTalk.
 OTalk बंद करने से पहले उसकी सभी विंडो बंद करें।
@@ -40780,6 +41531,12 @@ Review the skill below. Setup grants no access and starts no agent.
 Rex couldn’t add the skill under a new name.
 Rex नए नाम से कौशल नहीं जोड़ सका।
 
+Timed out waiting for Rex.
+Rex ने समय पर जवाब नहीं दिया।
+
+Rex isn’t running. Open Rex to browse files on remote hosts.
+Rex नहीं चल रहा है। रिमोट होस्ट की फ़ाइलें देखने के लिए Rex खोलें।
+
 Rex couldn’t find your home folder.
 Rex को आपका होम फ़ोल्डर नहीं मिला।
 
@@ -42234,6 +42991,102 @@ Wait for the last change to finish, then try again.
 
 This reply is too large. Shorten it and try again.
 यह जवाब बहुत लंबा है। इसे छोटा करके फिर कोशिश करें।
+
+Open the Link in a New Window?
+लिंक नई विंडो में खोलें?
+
+Which Window Should Open the Link?
+लिंक किस विंडो में खोलें?
+
+Chrome has no open windows. “{}” will open in a new one.
+Chrome की कोई विंडो खुली नहीं है। “{}” नई विंडो में खुलेगा।
+
+Chrome has one window left. To open “{}” there, press A or click the preview.
+Chrome की एक ही विंडो खुली है। उसमें “{}” खोलने के लिए A दबाएँ या प्रीव्यू पर क्लिक करें।
+
+Chrome has {} windows. To open “{}”, click a preview or press its letter.
+Chrome की {} विंडो खुली हैं। “{}” खोलने के लिए किसी प्रीव्यू पर क्लिक करें या उस पर दिख रहा अक्षर दबाएँ।
+
+Members
+सदस्य
+
+Login server
+लॉगिन सर्वर
+
+Shared server
+साझा सर्वर
+
+Not in use
+इस्तेमाल में नहीं
+
+Person:
+व्यक्ति:
+
+Since it last started
+पिछली बार शुरू होने के बाद से
+
+The last 500 lines
+आखिरी 500 पंक्तियाँ
+
+To restart:
+फिर से शुरू करने के लिए:
+
+What went wrong:
+समस्या का विवरण:
+
+Put Back…
+बहाल करें…
+
+Reading {}’s settings…
+{} की सेटिंग पढ़ी जा रही हैं…
+
+Rex sets this as {}:
+Rex, {} के रूप में यह मान सेट करेगा:
+
+Olo Rex Client sets these {} settings as {}:
+Olo Rex Client, {1} के रूप में ये {0} सेटिंग बदलेगा:
+
+Rex sets this back as {}:
+Rex, {} के रूप में यह मान बहाल करेगा:
+
+Olo Rex Client sets these {} settings back as {}:
+Olo Rex Client, {1} के रूप में ये {0} सेटिंग बहाल करेगा:
+
+Olo Rex Client sets these back as {}:
+Olo Rex Client, {} के रूप में ये मान बहाल करेगा:
+
+Olo Rex Client removes this as {}:
+Olo Rex Client, {} के रूप में यह प्रविष्टि हटाएगा:
+
+New accounts
+नए खाते
+
+Accounts here
+इस होस्ट पर खाते
+
+Rex service file
+Rex की सेवा फ़ाइल
+
+out of date
+पुरानी
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+{} की सेटिंग बदलने के लिए root के अधिकार चाहिए। {} वहाँ पासवर्ड के बिना sudo नहीं चला सकता। Olo Passwords अनलॉक करें या ऐसी कुंजी जोड़ें जिसे {} पर root स्वीकार करे।
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+{} की सेटिंग बदलने के लिए root के अधिकार चाहिए। {} वहाँ पासवर्ड के बिना sudo नहीं चला सकता। ऐसी कुंजी चुनें जिसे {} पर root स्वीकार करे। अगर कोई भी कुंजी काम न करे, तो उस कंप्यूटर पर /root/.ssh/authorized_keys में अपनी सार्वजनिक कुंजी जोड़ें और फिर कोशिश करें।
+
+Start…
+शुरू करें…
+
+Stop…
+रोकें…
+
+Allow…
+अनुमति दें…
+
+Olo Passwords has no SSH keys to offer
+Olo Passwords के पास देने के लिए कोई SSH कुंजी नहीं है
 
 Computer:
 कंप्यूटर:
@@ -47726,9 +48579,6 @@ Removed items
 Reordered
 क्रम बदला गया
 
-Not shown
-नहीं दिखाया गया
-
 The example shows the same text.
 उदाहरण में वही टेक्स्ट दिखता है।
 
@@ -48035,9 +48885,6 @@ root के बजाय अपने खाते से कनेक्ट क
 Stop Server and Set Up
 सर्वर रोकें और सेट अप करें
 
-Olo Passwords has no SSH keys to offer
-Olo Passwords में कोई SSH कुंजी उपलब्ध नहीं है
-
 Every session open on the shared server ends.
 साझा सर्वर पर खुले सभी सत्र समाप्त हो जाएँगे।
 
@@ -48145,42 +48992,6 @@ It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on 
 
 The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
 लॉगिन सर्वर के लिए systemd चाहिए, जो उस कंप्यूटर पर नहीं चल रहा है। OpenRC से सेटअप करने के लिए Rex के दस्तावेज़ देखें।
-
-Login server
-लॉगिन सर्वर
-
-Shared server
-साझा सर्वर
-
-Members
-सदस्य
-
-Person:
-व्यक्ति:
-
-Allow…
-अनुमति दें…
-
-Start…
-शुरू करें…
-
-Stop…
-रोकें…
-
-Not in use
-इस्तेमाल में नहीं
-
-What went wrong:
-समस्या का विवरण:
-
-Reading {}’s settings…
-{} की सेटिंग पढ़ी जा रही हैं…
-
-Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
-{} की सेटिंग बदलने के लिए root की अनुमति चाहिए। वहाँ {} बिना पासवर्ड के sudo नहीं चला सकता। Olo Passwords अनलॉक करें या उसमें ऐसी कुंजी जोड़ें जिसे {} पर root स्वीकार करता हो।
-
-Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
-{} की सेटिंग बदलने के लिए root की अनुमति चाहिए। वहाँ {} बिना पासवर्ड के sudo नहीं चला सकता। ऐसी कुंजी चुनें जिसे {} पर root स्वीकार करता हो। कोई भी कुंजी स्वीकार न हो तो उस कंप्यूटर पर /root/.ssh/authorized_keys में अपनी सार्वजनिक कुंजी जोड़ें और फिर कोशिश करें।
 
 Set Up Account Items {}
 {} सेट अप करें

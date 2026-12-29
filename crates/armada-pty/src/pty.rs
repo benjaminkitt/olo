@@ -410,6 +410,9 @@ impl SpawnedPty {
         if cfg.argv.is_empty() {
             return Err(PtyError::EmptyArgv);
         }
+        if cfg.env.keys().any(|key| key.as_bytes().contains(&b'=')) {
+            return Err(PtyError::Io(io::Error::new(io::ErrorKind::InvalidInput, "an environment variable name cannot contain '='")));
+        }
         if held.is_some() && (cfg.init.is_some() || cfg.gate.is_some() || cfg.supervise.is_some()) {
             return Err(PtyError::Io(io::Error::new(io::ErrorKind::InvalidInput, "a held program runs with no init, no gate and no supervisor's channel")));
         }
@@ -739,6 +742,56 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn a_terminal_stays_attached_when_no_more_descriptors_are_available() {
+        use crate::{PtyEvent, PtyManager};
+        if !alone("pty::tests::a_terminal_stays_attached_when_no_more_descriptors_are_available", &[]) {
+            return;
+        }
+        let mut cfg = run_of(&["/bin/sh", "-c", "printf R; read line"]);
+        cfg.run = 1;
+        let folder = open_folder(&cfg.cwd).unwrap();
+        let manager = PtyManager::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: this test runs alone in a subprocess. Only its soft limit changes.
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, 0);
+        let session = manager
+            .spawn_recorded("site".into(), "lead".into(), &cfg, folder, Some(tx), |_| {
+                // Standard input and the two output streams occupy all three slots.
+                // A limit of zero would also make poll reject a single descriptor.
+                let full = libc::rlimit { rlim_cur: 3, ..limit };
+                assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &full) }, 0);
+                |_| {}
+            })
+            .unwrap();
+        let first = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) }, 0);
+        let read = matches!(&first, PtyEvent::Output { bytes, .. } if bytes == b"R");
+        session.terminate(Duration::from_millis(300));
+        let end = if read { rx.recv_timeout(Duration::from_secs(10)).unwrap() } else { first };
+        assert!(matches!(end, PtyEvent::Exited { .. }), "{end:?}");
+        assert_reaped(session.pid);
+        assert!(read, "the terminal never delivered its first byte");
+        assert_eq!(session.wait_exit(), 128 + libc::SIGTERM);
+    }
+
+    /// A PTY reader must reap its own child before announcing the exit.
+    pub(crate) fn assert_reaped(pid: u32) {
+        let pid = pid as libc::pid_t;
+        // SAFETY: wait only for a test child whose reader has announced an exit.
+        let waited = unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
+        if waited == 0 {
+            // SAFETY: this child is still ours. Clean it up before failing the test.
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+                libc::waitpid(pid, std::ptr::null_mut(), 0);
+            }
+        }
+        assert_eq!(waited, -1, "the reader announced an exit without reaping the child");
+        assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::ECHILD));
+    }
+
     /// A daemon whose standard input, output and error are closed starts its runs all the same,
     /// each with its terminal on all three. (The folder's descriptor had one of those numbers,
     /// and the terminal was put there before the folder was entered. The terminal's own was 2,
@@ -799,6 +852,16 @@ pub(crate) mod tests {
 
         cfg.env.insert("HOLDS_A_NUL".into(), "a\0b".into());
         assert!(matches!(SpawnedPty::spawn(&cfg), Err(PtyError::InvalidString)));
+    }
+
+    #[test]
+    fn a_variable_name_cannot_override_another_key_with_an_equals_sign() {
+        let mut cfg = run_of(&["/bin/true"]);
+        cfg.env.insert("TERM=wrong".into(), "ignored".into());
+        if let Ok(child) = SpawnedPty::spawn(&cfg) {
+            let _ = ended(&child);
+            panic!("spawn accepted TERM=wrong as a variable name");
+        }
     }
 
     /// A held program keeps nothing of the daemon's but its own file, and runs in the

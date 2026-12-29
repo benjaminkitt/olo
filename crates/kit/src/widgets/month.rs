@@ -322,7 +322,7 @@ impl MonthGrid {
     /// `year`'s `month` (1 to 12), with `today` marked.
     pub fn new(name: impl Into<SharedString>, year: i32, month: u8, today: Day) -> MonthGrid {
         MonthGrid {
-            name: name.into(),
+            name: words::of_name(name),
             year,
             month: month.clamp(1, 12),
             today,
@@ -516,10 +516,16 @@ impl IntoElement for MonthGrid {
                 let line = px(s.round().max(1.0) / s);
                 // Its box: a point in from the cell's sides and top.
                 let mark = style::snap(g, Bounds { origin: point(cell.left() + px(BOX_IN), cell.top() + px(marks.top)), size: size(cell.size.width - px(2.0 * BOX_IN), px(marks.box_h)) });
+                let hovered = hover == Some(Part::Day(day)) && pickable && enabled;
                 if picked {
                     style::fill_rect(g, mark, chosen_ground);
-                } else if hover == Some(Part::Day(day)) && pickable && enabled {
+                } else if hovered {
                     style::fill_rect(g, mark, style::shade(&p, p.list_background, 0.93));
+                }
+                if reserve_dots && (picked || hovered) {
+                    // The number is centred above the space for the event dot.
+                    let number = size(mark.size.width, mark.size.height - px(marks.under + DOT));
+                    crate::review::band(g, Bounds { origin: mark.origin, size: number });
                 }
                 if is_today {
                     // Today: its box outlined in the look's highlight;
@@ -639,6 +645,33 @@ impl IntoElement for MonthGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_selected_day_sits_level_with_its_neighbours_above_the_event_dots() {
+        use crate::{Cx, View, WindowOptions, lint, open_window, review};
+        struct November;
+        impl View for November {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let today = Day::new(2026, 11, 18);
+                MonthGrid::new("Month", 2026, 11, today).week_start(0).chosen(today, today).marked(vec![today]).on_pick(|_, _| {}).into_element()
+            }
+        }
+        let _lint = lint::Lint::new();
+        let window = open_window(WindowOptions::new("Month", WIDTH, HEIGHT), |_| November);
+        let (baselines, day, findings) = lint::drawn(&window, |cx| {
+            let mut parts = review::drawn_parts(cx);
+            let baselines = ["17", "18", "19"].map(|day| parts.texts.iter().find(|t| t.label == day).unwrap().baseline);
+            let day = cx.agent_nodes().into_iter().find(|n| n.selected == Some(true)).unwrap();
+            let (review, _) = review::review_parts(cx, false, &mut parts);
+            (baselines, day, review.findings)
+        });
+        window.close();
+        assert_eq!(baselines, [baselines[0]; 3]);
+        assert!(day.clickable && day.bounds.size == size(px(COLUMN), px(ROW)));
+        assert!(findings.iter().all(|f| f.kind != "off-centre"), "{findings:?}");
+    }
 
     #[test]
     fn date_picker_reserves_room_only_for_dots_in_the_six_visible_weeks() {

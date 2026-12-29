@@ -18,19 +18,10 @@ fn private_test_process_with(test: &str, prefix: &str, setup: impl FnOnce(&mut s
     use std::{ffi::OsStr, path::PathBuf};
 
     let test = test.strip_prefix(concat!(env!("CARGO_CRATE_NAME"), "::")).unwrap_or(test);
-    if std::env::var_os("OLO_LINT_OWN_PROGRAM").is_some() {
-        let root = std::env::var_os("OLO_SCREEN_TEST_DIR").map(PathBuf::from).expect("missing private screen test directory");
-        assert_eq!(std::env::var_os("OLO_SCREEN_TEST_NAME").as_deref(), Some(OsStr::new(test)));
-        assert!(root.is_absolute());
-        assert_eq!(std::env::current_dir().unwrap(), root);
-        assert_eq!(std::env::var_os("TMPDIR").as_deref(), Some(root.as_os_str()));
-        assert_eq!(std::env::var_os("XDG_CONFIG_HOME").as_deref(), Some(root.join("config").as_os_str()));
-        assert_eq!(std::env::var_os("XDG_STATE_HOME").as_deref(), Some(root.join("state").as_os_str()));
-        return false;
-    }
-    let scratch = test_dir::new(prefix);
-    olo_kit::lint::own_program_with(test, |cmd| {
-        let path = scratch.path();
+    assert_eq!(std::thread::current().name(), Some(test), "a different test requested this fixture");
+    let mut folder = None;
+    if olo_kit::lint::own_program_with(test, |cmd| {
+        let path = folder.insert(test_dir::new(prefix)).path();
         cmd.current_dir(path)
             .env("OLO_SCREEN_TEST_NAME", test)
             .env("OLO_SCREEN_TEST_DIR", path)
@@ -45,8 +36,18 @@ fn private_test_process_with(test: &str, prefix: &str, setup: impl FnOnce(&mut s
             .env_remove("DBUS_SESSION_BUS_ADDRESS");
         setup(cmd);
     })
-    .expect("screen fixture subprocess");
-    true
+    .is_some()
+    {
+        return true;
+    }
+    let root = std::env::var_os("OLO_SCREEN_TEST_DIR").map(PathBuf::from).expect("missing private screen test directory");
+    assert_eq!(std::env::var_os("OLO_SCREEN_TEST_NAME").as_deref(), Some(OsStr::new(test)));
+    assert!(root.is_absolute());
+    assert_eq!(std::env::current_dir().unwrap(), root);
+    assert_eq!(std::env::var_os("TMPDIR").as_deref(), Some(root.as_os_str()));
+    assert_eq!(std::env::var_os("XDG_CONFIG_HOME").as_deref(), Some(root.join("config").as_os_str()));
+    assert_eq!(std::env::var_os("XDG_STATE_HOME").as_deref(), Some(root.join("state").as_os_str()));
+    false
 }
 
 #[cfg(test)]

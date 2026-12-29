@@ -19,7 +19,9 @@ pub fn files(paths: &[std::path::PathBuf], cut: bool) -> Clip {
     let uris: Vec<String> = paths.iter().map(|p| crate::files::file_uri(p)).collect();
     let gnome = format!("{}\n{}", if cut { "cut" } else { "copy" }, uris.join("\n"));
     let list: String = uris.iter().map(|u| format!("{u}\r\n")).collect();
-    let text = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>().join("\n");
+    // A text field needs one UTF-8 line per path. Use the file URI for
+    // names whose bytes or line breaks would otherwise change the list.
+    let text = paths.iter().zip(&uris).map(|(p, uri)| p.to_str().filter(|s| !s.contains(['\r', '\n'])).unwrap_or(uri)).collect::<Vec<_>>().join("\n");
     let mut clip: Clip = vec![(FILES[0].into(), gnome.into_bytes().into()), (FILES[1].into(), list.into_bytes().into())];
     if cut {
         clip.push(("application/x-kde-cutselection".into(), Arc::from(&b"1"[..])));
@@ -60,4 +62,22 @@ pub fn copied_files(mime: &str, data: &[u8]) -> Option<(Vec<std::path::PathBuf>,
     let (uris, cut) = copied_uris(mime, data)?;
     let paths: Vec<_> = uris.into_iter().flat_map(crate::files::uri_list_paths).collect();
     (!paths.is_empty()).then_some((paths, cut))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cut_files_keep_each_path_on_its_own_line() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _, path::PathBuf};
+        let paths = [PathBuf::from("/A link"), PathBuf::from(OsStr::from_bytes(b"/a-\xff")), PathBuf::from("/two\nlines"), PathBuf::from("/a+b")];
+        let clip = files(&paths, true);
+        let data = |mime: &str| clip.iter().find(|(kind, _)| kind == mime).unwrap().1.as_ref();
+        let (pasted, cut) = copied_files(FILES[0], data(FILES[0])).unwrap();
+        assert!(cut);
+        assert_eq!(pasted, paths);
+        assert_eq!(data("text/plain"), b"/A link\nfile:///a-%FF\nfile:///two%0Alines\n/a+b");
+        assert_eq!(data("UTF8_STRING"), data("text/plain"));
+    }
 }

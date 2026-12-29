@@ -260,47 +260,24 @@ mod tests {
         // Gone: said too.
         h.done("Rename", Change::Moved(vec![(d.join("a"), d.join("gone"))]));
         let o = turn(&mut h, false);
-        assert!(o.error.as_deref().is_some_and(|e| e.contains("isn't there any more")), "{o:?}");
+        assert!(o.error.as_deref().is_some_and(|e| e.contains("isn’t there any more")), "{o:?}");
     }
 
     // Run each case in its own process so no other worker shares its Trash.
     fn private_trash(test: impl FnOnce(&Path)) {
-        if let Some(home) = std::env::var_os("TRACKER_UNDO_HOME") {
-            let root = Path::new(&home);
-            assert_eq!(crate::fs::trash_dir(), root.join("data/Trash"));
-            sfs::create_dir(root.join("data")).unwrap();
-            return test(root);
+        let mut folder = None;
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let root = folder.insert(crate::test_dir::new("undo-trash-")).path();
+            child.env_clear().current_dir(root).env("HOME", root).env("TMPDIR", root).env("XDG_RUNTIME_DIR", root).env("XDG_DATA_HOME", root.join("data")).env("OLO_LANGUAGE", "en");
+        })
+        .is_some()
+        {
+            return;
         }
-        let home = crate::test_dir::new("undo-trash-");
-        let thread = std::thread::current();
-        let name = thread.name().unwrap();
-        let log = home.path().join("test.log");
-        let output = sfs::File::create(&log).unwrap();
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", name])
-            .env("HOME", home.path())
-            .env("TRACKER_UNDO_HOME", home.path())
-            .env("XDG_DATA_HOME", home.path().join("data"))
-            .env("OLO_LANGUAGE", "en")
-            .stdout(output.try_clone().unwrap())
-            .stderr(output)
-            .spawn()
-            .unwrap();
-        const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
-        let started = std::time::Instant::now();
-        let status = loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                break status;
-            }
-            if started.elapsed() >= HANG_GUARD {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("{name} did not finish within {HANG_GUARD:?}");
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        };
-        let report = sfs::read_to_string(log).unwrap();
-        assert!(status.success() && report.contains("test result: ok. 1 passed;") && home.path().join("data").is_dir(), "{name} ({status})\n{report}");
+        let root = std::env::current_dir().unwrap();
+        assert_eq!(crate::fs::trash_dir(), root.join("data/Trash"));
+        sfs::create_dir(root.join("data")).unwrap();
+        test(&root);
     }
 
     fn trash_notes(root: &Path, replace: impl FnOnce(&Path, &Path, &Path)) {
@@ -315,7 +292,7 @@ mod tests {
         replace(&original, slot, &record);
         let before = (sfs::read(slot).unwrap(), sfs::read(&record).unwrap());
         let o = turn(&mut history, false);
-        assert!(o.error.as_deref().is_some_and(|e| e.contains("isn't in the Trash any more")), "Undo took a replacement: {o:?}");
+        assert!(o.error.as_deref().is_some_and(|e| e.contains("isn’t in the Trash any more")), "Undo took a replacement: {o:?}");
         assert!(!original.exists() && !history.can_redo() && !history.can_undo());
         assert_eq!((sfs::read(slot).unwrap(), sfs::read(record).unwrap()), before);
     }

@@ -34,10 +34,7 @@ use smithay::{
         },
         wayland_server::{Client, DataInit, DisplayHandle, New, Resource, Weak, protocol::wl_surface::WlSurface},
     },
-    wayland::{
-        Dispatch2, GlobalData, GlobalDispatch2,
-        compositor::{add_pre_commit_hook, with_states},
-    },
+    wayland::{Dispatch2, GlobalData, GlobalDispatch2, compositor::with_states},
 };
 
 use crate::state::{AnvilState, Backend};
@@ -195,16 +192,9 @@ pub struct Params {
 /// The ICC creator's (never offered: refused).
 pub struct CmIcc;
 
-/// What a surface's program says of its colours. The renderer's copy
-/// (`SurfaceColor`) follows at the surface's own commit. Smithay takes a
-/// synchronized subsurface's pending state again when its parent commits,
-/// and by then it must hold only what the program has committed.
+/// A surface can have only one colour management object at a time.
 #[derive(Default)]
-struct Said {
-    /// The surface has its colour object (one each).
-    object: AtomicBool,
-    color: Mutex<Option<ColorSource>>,
-}
+struct HasColorObject(AtomicBool);
 
 impl<B: Backend + 'static> GlobalDispatch2<WpColorManagerV1, AnvilState<B>> for GlobalData {
     fn bind(&self, _state: &mut AnvilState<B>, _handle: &DisplayHandle, _client: &Client, resource: New<WpColorManagerV1>, data_init: &mut DataInit<'_, AnvilState<B>>) {
@@ -245,16 +235,7 @@ impl<B: Backend + 'static> Dispatch2<WpColorManagerV1, AnvilState<B>> for Global
                 OUTPUTS.with(|v| v.borrow_mut().push(o));
             }
             Request::GetSurface { id, surface } => {
-                if with_states(&surface, |s| s.data_map.insert_if_missing_threadsafe(Said::default)) {
-                    add_pre_commit_hook::<AnvilState<B>, _>(&surface, |_, _, surface| {
-                        with_states(surface, |s| {
-                            if let Some(said) = s.data_map.get::<Said>() {
-                                s.cached_state.get::<SurfaceColor>().pending().0 = *said.color.lock().unwrap_or_else(|e| e.into_inner());
-                            }
-                        });
-                    });
-                }
-                let exists = with_states(&surface, |s| s.data_map.get::<Said>().is_some_and(|said| said.object.swap(true, Ordering::SeqCst)));
+                let exists = with_states(&surface, |s| s.data_map.get_or_insert_threadsafe(HasColorObject::default).0.swap(true, Ordering::SeqCst));
                 data_init.init(id, CmSurface(surface.downgrade()));
                 if exists {
                     resource.post_error(wp_color_manager_v1::Error::SurfaceExists, "the surface has a colour management object already");
@@ -311,16 +292,12 @@ impl<B: Backend + 'static> Dispatch2<WpColorManagementSurfaceV1, AnvilState<B>> 
     ) {
         use wp_color_management_surface_v1::Request;
         let Ok(surface) = self.0.upgrade() else {
-            resource.post_error(wp_color_management_surface_v1::Error::Inert, "the surface is gone");
+            if !matches!(request, Request::Destroy) {
+                resource.post_error(wp_color_management_surface_v1::Error::Inert, "the surface is gone");
+            }
             return;
         };
-        let says = |source: Option<ColorSource>| {
-            with_states(&surface, |s| {
-                if let Some(said) = s.data_map.get::<Said>() {
-                    *said.color.lock().unwrap_or_else(|e| e.into_inner()) = source;
-                }
-            });
-        };
+        let says = |source| with_states(&surface, |s| s.cached_state.get::<SurfaceColor>().pending().0 = source);
         match request {
             Request::SetImageDescription { image_description, render_intent } => {
                 let intent_ok = matches!(render_intent.into_result(), Ok(RenderIntent::Perceptual | RenderIntent::Relative));
@@ -344,8 +321,8 @@ impl<B: Backend + 'static> Dispatch2<WpColorManagementSurfaceV1, AnvilState<B>> 
     fn destroyed(&self, _state: &mut AnvilState<B>, _client: smithay::reexports::wayland_server::backend::ClientId, _resource: &WpColorManagementSurfaceV1) {
         if let Ok(surface) = self.0.upgrade() {
             with_states(&surface, |s| {
-                if let Some(said) = s.data_map.get::<Said>() {
-                    said.object.store(false, Ordering::SeqCst);
+                if let Some(object) = s.data_map.get::<HasColorObject>() {
+                    object.0.store(false, Ordering::SeqCst);
                 }
             });
         }

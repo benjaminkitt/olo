@@ -263,8 +263,9 @@ impl Workspace {
                     if ext(path) == project::EXT {
                         Verdict::Go
                     } else {
-                        let file = path.file_name().unwrap_or_default().to_string_lossy();
-                        Verdict::RefuseAs(tr!("Use .olorec for a Sound Recorder project.").into(), format!("{file}.olorec"))
+                        let mut file = path.file_name().unwrap_or_default().to_owned();
+                        file.push(".olorec");
+                        Verdict::RefuseAs(tr!("Use .olorec for a Sound Recorder project.").into(), file)
                     }
                 }),
             ),

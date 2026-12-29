@@ -526,10 +526,12 @@ fn opacity(ui: &mut Ui, app: Option<String>) {
                 range,
                 |s| s.step(1.0).label(label).value_text(format!("{now}%")),
                 move |s, v| {
-                    if !visible(&app, experimental::otalk_enabled()) {
+                    if s.tiling.app_opacity.is_none() || !visible(&app, experimental::otalk_enabled()) {
                         return;
                     }
-                    let (mut focused, mut unfocused) = s.tiling.app_opacity(&app);
+                    // The percentages shown are clamped. Keep exactly what
+                    // was saved for the slider that didn't move.
+                    let (mut focused, mut unfocused) = s.tiling.app_opacities().iter().find(|row| row.app_id == app).map_or((100, 100), |row| (row.focused, row.unfocused));
                     *(if key == "focused" { &mut focused } else { &mut unfocused }) = v.round() as u8;
                     s.tiling.set_app_opacity(&app, Some((focused, unfocused)));
                 },
@@ -695,6 +697,33 @@ mod tests {
             assert!(sliders.iter().all(|n| n.enabled == (supported && selected)), "supported={supported}, selected={selected}");
             assert!(nodes.iter().any(|n| n.role == "Group" && n.name.as_deref() == Some(olo_kit::words::tr("Opacity"))));
         }
+    }
+
+    #[test]
+    #[ignore = "live: rendering, headless windows"]
+    fn ui_lint_window_opacity_changes_only_the_slider_that_moved() {
+        let mut lint = olo_kit::lint::Lint::new();
+        let mut s = Settings::default();
+        s.tiling.set_app_opacity("org.example.Mail", Some((95, 172)));
+        crate::set_for_tests(crate::Prefs { settings: Some(s.clone()), ..crate::lint::fresh_prefs() });
+        let panel = crate::Panel::Windows;
+        let (w, h) = panel.design();
+        let options = olo_kit::WindowOptions::new(panel.window_title(), w, h).fits_content();
+        lint.tree_after(
+            &options,
+            move |cx| {
+                cx.window_state::<Windows>().tab = 2;
+                PanelView::new(panel, s.clone(), cx)
+            },
+            |_, cx| {
+                let slider = cx.agent_nodes().into_iter().find(|n| n.role == "Slider" && n.name.as_ref().is_some_and(|n| n.as_ref() == olo_kit::words::tr("When active"))).unwrap();
+                cx.click_at(point(slider.bounds.center().x, slider.bounds.bottom() - px(8.0)));
+            },
+        );
+        let prefs = crate::prefs();
+        let rule = &prefs.settings.as_ref().unwrap().tiling.app_opacities()[0];
+        assert_ne!(rule.focused, 95);
+        assert_eq!(rule.unfocused, 172);
     }
 
     #[test]

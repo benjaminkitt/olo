@@ -37,6 +37,32 @@ fn live_rows() -> crate::WindowHandle<LiveRows> {
 }
 
 #[test]
+fn a_sort_between_clicks_opens_only_a_row_that_stayed_put() {
+    let _lint = Lint::new();
+    let window = live_rows();
+    let at = drawn(&window, |cx| cx.update_main_view(|v: &mut LiveRows, _| v.list.row_bounds(0).center()).unwrap());
+    let click = |count| {
+        for down in [true, false] {
+            drawn(&window, move |cx| cx.headless_clicks(at, MouseButton::Left, down, Default::default(), count)).recv_timeout(DRAWN_GUARD).unwrap();
+        }
+    };
+    // First Sam replaces Kim at the top. Then Kim and Zoe trade places
+    // below Sam while both clicks still land on Sam.
+    for (other, expected) in [(1, vec![]), (2, vec![0])] {
+        click(1);
+        window.update(move |v, cx| {
+            v.ranks.swap(0, other);
+            cx.invalidate();
+        });
+        assert_eq!(drawn(&window, |cx| cx.update_main_view(|v: &mut LiveRows, _| v.list.app_row(0)).unwrap()), 1);
+        click(2);
+        let opened = drawn(&window, |cx| std::mem::take(cx.window_state::<Vec<usize>>()));
+        assert_eq!(opened, expected);
+    }
+    window.close();
+}
+
+#[test]
 fn a_held_press_never_selects_or_opens_the_replacement_row() {
     let _lint = Lint::new();
     let window = live_rows();
@@ -83,6 +109,59 @@ fn a_held_press_never_selects_or_opens_the_replacement_row() {
     assert_eq!(press(1, true, Some((1, 2))), (Some(0), vec![1]));
     assert_eq!(press(1, true, None), (Some(0), vec![]));
     window.close();
+}
+
+#[test]
+fn shrinking_a_list_leaves_no_removed_row_to_open_or_select_again() {
+    struct Results {
+        list: ListModel,
+        rows: usize,
+    }
+    impl View for Results {
+        type Message = ();
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            let list = ColumnListView::new(cx, "results", &self.list, [Column::new("Name", 180.0)], self.rows, |_: &Self, cell, g| {
+                cell.text(g, ["Kim", "Sam", "Zoe"][cell.row]);
+            })
+            .on_open(|row, cx| cx.window_state::<Vec<usize>>().push(*row));
+            div().size_full().child(list)
+        }
+    }
+    let _lint = Lint::new();
+    let window = crate::open_window(crate::WindowOptions::new("Results", 320.0, 160.0), |_| Results { list: ListModel::new(true), rows: 3 });
+    let choose_last = || {
+        window.update(|v, cx| {
+            v.rows = 3;
+            v.list.state_mut().select(2);
+            v.list.focus(cx);
+            cx.invalidate();
+        })
+    };
+    let filter = || {
+        window.update(|v, cx| {
+            v.rows = 1;
+            v.list.state_mut().selected.clear();
+            cx.invalidate();
+        })
+    };
+    let enter = || drawn(&window, |cx| cx.headless_key("enter")).recv_timeout(DRAWN_GUARD).unwrap();
+    choose_last();
+    enter();
+    filter();
+    enter();
+    let opened = drawn(&window, |cx| cx.window_state::<Vec<usize>>().clone());
+
+    choose_last();
+    let at = drawn(&window, |cx| cx.update_main_view(|v: &mut Results, _| v.list.row_bounds(0).center()).unwrap());
+    let shift = crate::Modifiers { shift: true, ..Default::default() };
+    drawn(&window, move |cx| cx.headless_button_with(at, MouseButton::Left, true, shift)).recv_timeout(DRAWN_GUARD).unwrap();
+    filter();
+    let moved = point(at.x + px(15.0), at.y);
+    drawn(&window, move |cx| cx.headless_move(moved, Some(MouseButton::Left), shift)).recv_timeout(DRAWN_GUARD).unwrap();
+    drawn(&window, move |cx| cx.headless_button(moved, MouseButton::Left, false)).recv_timeout(DRAWN_GUARD).unwrap();
+    let selected = drawn(&window, |cx| cx.update_main_view(|v: &mut Results, _| v.list.selected_rows()).unwrap());
+    window.close();
+    assert_eq!((opened, selected), (vec![2], vec![]));
 }
 
 #[test]

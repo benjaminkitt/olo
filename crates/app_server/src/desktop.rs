@@ -9,6 +9,7 @@ use std::{
 };
 
 pub(crate) mod pager;
+pub(crate) mod settings_writer;
 
 use olo_protocol::shortcuts::{COMMANDS_ON, CommandShortcut, KeysOn, cannot_lock, commands_on, name_as, name_commands, read_commands};
 use olo_protocol::{Event, KeyboardSettings, NightLightMode, OutputConfig, OutputInfo, Settings, ThemePreference, WindowInfo};
@@ -96,6 +97,23 @@ impl Centred {
     }
 }
 
+/// Which windows and keyboard focus go along on a workspace switch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WorkspaceSwitch {
+    FocusFront,
+    RestoreWindow,
+    EnterRescue,
+}
+
+/// The keyboard a new window can take back as it first draws.
+#[derive(Clone, Copy)]
+pub(crate) enum FocusWhenDrawn {
+    /// Its dialog closed or was minimized before the window appeared.
+    Vacant,
+    /// A window coming back took its keyboard.
+    From(u64),
+}
+
 /// Per-window bookkeeping that isn't decoration.
 pub struct WindowMeta {
     pub id: u64,
@@ -128,11 +146,7 @@ pub struct WindowMeta {
     /// It was the focused window before an in-place restart, put back at
     /// this time.
     pub restored_focus: Cell<Option<std::time::Instant>>,
-    /// A new window not drawn yet that a window coming back took the
-    /// keyboard from (`restore_placement`): the id of the window that
-    /// took it, which gives it back as this one draws, if it still has
-    /// it (`give_when_drawn`).
-    pub focus_when_drawn: Cell<Option<u64>>,
+    pub(crate) focus_when_drawn: Cell<Option<FocusWhenDrawn>>,
     /// A window placed behind as one of an act a newer one superseded:
     /// an alert naming no parent (`layout::place_in_display_middle`), or
     /// a window opened directly over its parent without the keyboard
@@ -535,8 +549,13 @@ pub fn config_path() -> PathBuf {
     if let Some(path) = std::env::var_os("OLO_APP_SERVER_SETTINGS") {
         return PathBuf::from(path);
     }
-    let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config"))).unwrap_or_else(|| PathBuf::from("/tmp"));
-    base.join("olo").join("app_server.json")
+    olo_xdg::config_dir().join("app_server.json")
+}
+
+/// Settings can be links. Check the file they lead to before opening it
+/// for reading so a pipe cannot hold up the desktop at startup.
+fn read_config(path: &std::path::Path) -> std::io::Result<String> {
+    std::io::read_to_string(olo_xdg::file::open_regular(path)?)
 }
 
 /// Where the person's command shortcuts are kept, read and written by
@@ -582,7 +601,7 @@ pub fn load_commands(keyboard: &KeyboardSettings, raw: &str, letters: impl Fn(&K
     let on = serde_json::from_str(raw).ok().and_then(|raw| commands_on(&raw)).unwrap_or_else(|| (keyboard.layout.clone(), keyboard.variant.clone()));
     let mut file = COMMANDS_FILE.lock().unwrap_or_else(|e| e.into_inner());
     let has = InSettings::of(raw);
-    let found = find_commands(EarlierCommands { on, in_settings: has.commands.clone(), unread: false }, letters, &mut file, false);
+    let found = find_commands(EarlierCommands { on, in_settings: has.commands.clone(), unread: None }, letters, &mut file, ReadCommands::AtStart);
     *EARLIER_COMMANDS.lock().unwrap() = found.earlier;
     hold_settings_file().has = has;
     found.commands
@@ -607,10 +626,10 @@ fn commands_text() -> Result<Option<String>, String> {
 /// What the file at `path` says. None: there is no such file. (A folder in its
 /// place says nothing either. A link does, on a disk that isn't there.)
 fn text_in(path: &std::path::Path) -> std::io::Result<Option<String>> {
-    use std::io::ErrorKind::{IsADirectory, NotFound};
-    match std::fs::read_to_string(path) {
+    use std::io::ErrorKind::{InvalidInput, NotFound};
+    match read_config(path) {
         Ok(text) => Ok(Some(text)),
-        Err(e) if matches!(e.kind(), NotFound | IsADirectory) && !path.is_symlink() => Ok(None),
+        Err(e) if (e.kind() == NotFound || e.kind() == InvalidInput && path.is_dir()) && !path.is_symlink() => Ok(None),
         Err(e) => Err(e),
     }
 }
@@ -626,9 +645,21 @@ struct FoundCommands {
     earlier: Option<EarlierCommands>,
 }
 
+enum ReadCommands {
+    AtStart,
+    BeforeEdit,
+    /// A complete list should be on disk. Take it as it is.
+    Restored,
+}
+
+pub(crate) enum CommandUpdate {
+    Edit { commands: Vec<CommandShortcut>, was: Option<Vec<CommandShortcut>>, recorded: Vec<String> },
+    Restore,
+}
+
 /// [`load_commands`], with what the settings file has of an `earlier`
 /// version. Reads files, and may write one and compile a layout. `file` is
-/// what [`COMMANDS_FILE`] holds, and `wait` is for [`save_commands`].
+/// what [`COMMANDS_FILE`] holds. A restore never writes the file.
 ///
 /// Commands in `commands.json` that don't say their layout are on the one that
 /// the settings file has with them ([`recorded_by_the_settings`]), or on the
@@ -636,28 +667,34 @@ struct FoundCommands {
 /// there, and again before the list is written with it. Where it can't be read
 /// the list isn't either, and stays as it is. `file` is then what it was before,
 /// also if the list could be read once: a save must look at it again.
-fn find_commands(mut earlier: EarlierCommands, letters: impl Fn(&KeyboardSettings) -> Option<olo_protocol::letters::Letters>, file: &mut Option<String>, wait: bool) -> FoundCommands {
+fn find_commands(mut earlier: EarlierCommands, letters: impl Fn(&KeyboardSettings) -> Option<olo_protocol::letters::Letters>, file: &mut Option<String>, read_for: ReadCommands) -> FoundCommands {
     let path = commands_path();
     let (on, had) = (earlier.on.clone(), file.clone());
     loop {
-        let in_settings = || earlier.in_settings.as_deref().map_or(Ok(Vec::new()), commands_in).map_err(|e| format!("in the settings: {e}"));
         let text = commands_text();
         let no_file = matches!(text, Ok(None));
         let read = || {
-            let saved = text.clone()?.map_or_else(in_settings, |text| commands_in(&text))?;
+            if no_file && matches!(read_for, ReadCommands::Restored) {
+                return Err((path.clone(), "the restored command list is missing".to_owned()));
+            }
+            let saved = match &text {
+                Ok(Some(text)) => commands_in(text).map_err(|why| (path.clone(), why))?,
+                Ok(None) => earlier.in_settings.as_deref().map_or(Ok(Vec::new()), commands_in).map_err(|why| (config_path(), why))?,
+                Err(why) => return Err((path.clone(), why.clone())),
+            };
             let undated = !no_file && need_layout(&saved);
-            let said = if undated { recorded_by_the_settings().map_err(|e| format!("the settings may say which layout they were recorded on: {e}"))? } else { None };
-            Ok::<_, String>((saved, undated, said))
+            let said = if undated { recorded_by_the_settings().map_err(|e| (config_path(), format!("could not read the recorded layout: {e}")))? } else { None };
+            Ok((saved, undated, said))
         };
         let (saved, undated, said) = match read() {
             Ok(read) => read,
-            Err(why) => {
+            Err((path, why)) => {
                 warn!(path = %path.display(), "could not read command shortcuts: {why}");
                 *file = had;
-                return FoundCommands { commands: Vec::new(), earlier: Some(EarlierCommands { on, unread: true, ..earlier }) };
+                return FoundCommands { commands: Vec::new(), earlier: Some(EarlierCommands { on, unread: Some(path), ..earlier }) };
             }
         };
-        (earlier.unread, *file) = (false, text.unwrap_or_default());
+        (earlier.unread, *file) = (None, text.unwrap_or_default());
         // (The file may be gone when it is read again. The settings' copy
         // doesn't come back for that.)
         if !no_file {
@@ -670,11 +707,11 @@ fn find_commands(mut earlier: EarlierCommands, letters: impl Fn(&KeyboardSetting
             command.recorded_on(&earlier.on);
         }
         name_commands(&mut commands, |layout, variant| letters(&KeyboardSettings { layout: layout.into(), variant: variant.into(), ..Default::default() }));
-        if commands == saved && (commands.is_empty() || !no_file) {
+        if matches!(read_for, ReadCommands::Restored) || commands == saved && (commands.is_empty() || !no_file) {
             return FoundCommands { commands, earlier: None };
         }
         let same = || !undated || recorded_by_the_settings().is_ok_and(|now| now == said);
-        match save_commands(&commands, None, from.as_deref(), file, wait, same) {
+        match save_commands(&commands, None, from.as_deref(), file, matches!(read_for, ReadCommands::BeforeEdit), same) {
             Ok(()) => return FoundCommands { commands, earlier: None },
             // (There are others by now: those are read.)
             Err(NotSaved::Changed) => {}
@@ -695,13 +732,11 @@ const COMMANDS_IN_SETTINGS: &str = "commands";
 /// Command shortcuts of an earlier version that couldn't be read, or written
 /// to `commands.json` with the layout they were recorded on. Set as they are
 /// loaded, and by the thread that has [`COMMANDS_FILE`] as soon as it knows
-/// more. (Held to look at it and never while a file is written: the loop
-/// saves the settings with it.)
+/// more. The settings writer copies this before it writes a file.
 static EARLIER_COMMANDS: std::sync::Mutex<Option<EarlierCommands>> = std::sync::Mutex::new(None);
 
-/// The settings file, as far as app_server knows it. Held while app_server
-/// puts that file in place, and by a thread for the rename and no longer: the
-/// loop waits for it to save the settings.
+/// The settings writer and the upgrade thread share this lock. The loop
+/// only takes it at startup, before the writer starts.
 static SETTINGS_FILE: std::sync::Mutex<SettingsFile> = std::sync::Mutex::new(SettingsFile { has: InSettings { commands: None, on: None, said: None }, older: false, saved: 0 });
 
 struct SettingsFile {
@@ -713,7 +748,7 @@ struct SettingsFile {
     /// It is from before shortcuts went by the letter
     /// ([`KeyboardSettings::from_before_letters`]).
     older: bool,
-    /// How many times the loop has saved it.
+    /// How many times the settings writer has saved it.
     saved: u64,
 }
 
@@ -776,8 +811,10 @@ impl SettingsThere {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && !name.is_symlink() => return Ok(None),
             path => path?,
         };
-        let (mut file, mut text) = (std::fs::File::open(&path)?, String::new());
+        let (mut file, mut text) = (olo_xdg::file::open_regular(&path)?, String::new());
         file.read_to_string(&mut text)?;
+        #[cfg(all(test, feature = "udev"))]
+        crate::test_panels::settings_read();
         Ok(Some(SettingsThere { mode: file.metadata()?.permissions().mode(), path, text }))
     }
 }
@@ -799,7 +836,7 @@ fn hold_tidying() -> std::sync::MutexGuard<'static, Tidying> {
 #[cfg(test)]
 pub(crate) fn settings_are_tidy() -> bool {
     let tidying = hold_tidying();
-    !tidying.asked && !tidying.under_way
+    !tidying.asked && !tidying.under_way && settings_writer::SAVING.load(Ordering::Acquire) == 0
 }
 
 /// [`tidy_settings`] by a thread, as Olo starts. `older`: the settings are
@@ -825,8 +862,8 @@ pub(crate) fn tidy_settings_soon(older: bool) {
 ///
 /// This reads and writes files, so the loop never does it, and no client waits
 /// for it. One thread at a time does it, for whoever asked meanwhile too.
-/// Where it fails it is tried again with the next save of the commands, or the
-/// loop saves the settings as they are here before that.
+/// The next save of the commands tries again if this fails. An ordinary
+/// settings save may already have brought the file up to date by then.
 fn tidy_settings() {
     if std::mem::replace(&mut hold_tidying().under_way, true) {
         return;
@@ -841,7 +878,7 @@ fn tidy_settings() {
         loop {
             match tidy_once() {
                 Ok(()) => break,
-                // (Another program or the loop wrote it meanwhile. It is read again.)
+                // Another program or the settings writer replaced the file.
                 Err(NotSaved::Changed) => {}
                 Err(NotSaved::Failed(e)) => {
                     warn!(path = %config_path().display(), "could not bring the settings of an earlier version up to date: {e}");
@@ -863,8 +900,7 @@ fn tidy_once() -> Result<(), NotSaved> {
     let undated = commands_need_layout();
     let Some((text, has)) = tidied(&there.text, &had, older, undated)? else { return Ok(()) };
     let same = || if SettingsThere::read()?.as_ref() == Some(&there) && commands_need_layout() == undated { Ok(()) } else { Err(NotSaved::Changed) };
-    // (Whatever waits for a disk comes before this is held: the loop can still
-    // save them until then. If it did, that is known.)
+    // An ordinary save may have finished while this thread waited for disk.
     let hold = || {
         let file = hold_settings_file();
         if file.saved == saved { Ok(file) } else { Err(NotSaved::Changed) }
@@ -895,7 +931,7 @@ fn recorded_by_the_settings() -> std::io::Result<Option<(String, String)>> {
     let Some(there) = SettingsThere::read()? else { return Ok(None) };
     let Some(keyboard) = fields(&there.text)?.remove("keyboard") else { return Ok(None) };
     let mut keyboard: serde_json::Value = serde_json::from_str(keyboard.get())?;
-    let read = EARLIER_COMMANDS.lock().unwrap().clone().filter(|earlier| !earlier.unread);
+    let read = EARLIER_COMMANDS.lock().unwrap().clone().filter(|earlier| earlier.unread.is_none());
     if read.is_some_and(|earlier| commands_on(&keyboard) == Some(earlier.on))
         && let Some(keyboard) = keyboard.as_object_mut()
     {
@@ -912,6 +948,8 @@ fn recorded_by_the_settings() -> std::io::Result<Option<(String, String)>> {
 /// hadn't, or that commands in their own file are `undated` without.
 fn tidied(text: &str, had: &InSettings, older: bool, undated: bool) -> std::io::Result<Option<(String, InSettings)>> {
     use serde_json::value::to_raw_value;
+    // Even if the old shortcuts are readable, leave a damaged file intact.
+    let mut now = serde_json::from_str::<Settings>(text)?;
     let mut settings = fields(text)?;
     let mut keyboard = settings.get("keyboard").map_or(Ok(Fields::new()), |keyboard| fields(keyboard.get()))?;
     let there = settings.get("keyboard").map(|keyboard| InSettings::of(keyboard.get())).unwrap_or_default();
@@ -932,7 +970,7 @@ fn tidied(text: &str, had: &InSettings, older: bool, undated: bool) -> std::io::
         }
     }
     let mut renamed = false;
-    if older && let Ok(mut now) = serde_json::from_str::<Settings>(text) {
+    if older {
         let before = serde_json::to_value(&now.keyboard)?;
         normalize_loaded_settings(&mut now);
         renamed = now.keyboard.from_before_letters(crate::computer_layout::letters);
@@ -941,7 +979,7 @@ fn tidied(text: &str, had: &InSettings, older: bool, undated: bool) -> std::io::
             // `Settings::migrate`.)
             settings.remove("shortcuts");
             keyboard.retain(|field, _| !["command_key", "caps_lock_control", "find_on_command_tap"].contains(&field.as_str()));
-            keyboard = fields(patched(Some(&to_raw_value(&keyboard)?), &before, &serde_json::to_value(&now.keyboard)?)?.get())?;
+            keyboard = fields(patched(Some(&to_raw_value(&keyboard)?), &before, &serde_json::to_value(&now.keyboard)?, None)?.get())?;
         }
     }
     if !gone && !named && !renamed {
@@ -953,23 +991,31 @@ fn tidied(text: &str, had: &InSettings, older: bool, undated: bool) -> std::io::
     Ok(Some((with_keyboard(settings, &keyboard)?, InSettings { said, ..left })))
 }
 
-/// `there` with whatever is another in `after` than it is in `before`. All
-/// else stays as it is written there, also what this Olo doesn't know.
-fn patched(there: Option<&serde_json::value::RawValue>, before: &serde_json::Value, after: &serde_json::Value) -> serde_json::Result<Box<serde_json::value::RawValue>> {
+/// Keep unchanged fields as written in `there`. For a change copied
+/// from another row, `copied` has the original digits of its new values.
+fn patched(
+    there: Option<&serde_json::value::RawValue>,
+    before: &serde_json::Value,
+    after: &serde_json::Value,
+    copied: Option<&serde_json::value::RawValue>,
+) -> serde_json::Result<Box<serde_json::value::RawValue>> {
     use serde_json::{
         Value,
         value::{RawValue, to_raw_value},
     };
-    let Some(there) = there else { return to_raw_value(after) };
+    let changed = || copied.map_or_else(|| to_raw_value(after), |text| Ok(text.to_owned()));
+    let Some(there) = there else { return changed() };
     if before == after {
         return Ok(there.to_owned());
     }
     match (before, after) {
         (Value::Object(had), Value::Object(has)) => {
             if let Ok(mut all) = fields(there.get()) {
+                let source = copied.map(|text| fields(text.get())).transpose()?;
                 all.retain(|field, _| has.contains_key(field) || !had.contains_key(field));
                 for (field, value) in has.iter().filter(|(field, value)| had.get(*field) != Some(*value)) {
-                    let one = patched(all.get(field).map(|one| &**one), had.get(field).unwrap_or(&Value::Null), value)?;
+                    let copy = source.as_ref().and_then(|fields| fields.get(field)).map(Box::as_ref);
+                    let one = patched(all.get(field).map(Box::as_ref), had.get(field).unwrap_or(&Value::Null), value, copy)?;
                     all.insert(field.clone(), one);
                 }
                 return to_raw_value(&all);
@@ -979,13 +1025,20 @@ fn patched(there: Option<&serde_json::value::RawValue>, before: &serde_json::Val
             if let Ok(all) = serde_json::from_str::<Vec<Box<RawValue>>>(there.get())
                 && all.len() == had.len()
             {
-                let one = |(has, was): (&Value, Option<usize>)| was.map_or_else(|| to_raw_value(has), |at| patched(Some(&all[at]), &had[at], has));
-                return to_raw_value(&has.iter().zip(entries_before(had, has)).map(one).collect::<Result<Vec<_>, _>>()?);
+                let source = copied.map(|text| serde_json::from_str::<Vec<Box<RawValue>>>(text.get())).transpose()?;
+                let one = |(n, (has, was)): (usize, (&Value, Option<usize>))| {
+                    let copy = source.as_ref().and_then(|entries| entries.get(n)).map(Box::as_ref);
+                    match was {
+                        Some(at) => patched(Some(&all[at]), &had[at], has, copy),
+                        None => patched(None, &Value::Null, has, copy),
+                    }
+                };
+                return to_raw_value(&has.iter().zip(entries_before(had, has)).enumerate().map(one).collect::<Result<Vec<_>, _>>()?);
             }
         }
         _ => {}
     }
-    to_raw_value(after)
+    changed()
 }
 
 /// Which entry of the list `had` each of `has` was: the same one, or a profile
@@ -1011,9 +1064,8 @@ struct EarlierCommands {
     /// As that version's settings have them, where they do: maybe their
     /// only copy.
     in_settings: Option<String>,
-    /// What there is couldn't be read. It may be all there is, so it is
-    /// never written over ([`AnvilState::set_commands`]).
-    unread: bool,
+    /// The file Olo couldn't read. It may be the only copy.
+    unread: Option<PathBuf>,
 }
 
 /// Which of `now` each of `commands` was, before a client changed them. That is
@@ -1089,16 +1141,26 @@ fn commands_written(commands: &[CommandShortcut], now: Option<&[CommandShortcut]
         Known(&'a CommandShortcut),
         AsWritten(Fields),
     }
+    let known = |c: &CommandShortcut| c.others.is_empty() && c.recorded_on.iter().flatten().all(|r| r.others.is_empty());
+    if commands.iter().all(known) {
+        return serde_json::to_string_pretty(commands);
+    }
     let texts: Vec<Fields> = from.and_then(|from| serde_json::from_str(from).ok()).unwrap_or_default();
     let had = from.and_then(|from| commands_in(from).ok()).unwrap_or_default();
     let list = || texts.iter().zip(&had).enumerate();
     // (The keys that wait in each row, and how that is written.)
     let texts_of = |row: &Fields| -> Vec<Box<RawValue>> { row.get("recorded_on").and_then(|all| serde_json::from_str(all.get()).ok()).unwrap_or_default() };
     let waiting: Vec<Vec<_>> = list().map(|(_, (text, had))| had.recorded_on.iter().flatten().zip(texts_of(text)).collect()).collect();
-    let rows = Rows::of(commands, now);
+    let rows = std::cell::LazyCell::new(|| Rows::of(commands, now));
+    let choose = |n, mut texts: Vec<(usize, Box<RawValue>)>| {
+        if texts.windows(2).all(|pair| pair[0].1.get() == pair[1].1.get()) {
+            return Ok(texts.pop().map(|(_, text)| text));
+        }
+        rows.written(n, texts)
+    };
     let mut written = Vec::new();
     for (n, c) in commands.iter().enumerate() {
-        if c.others.is_empty() && c.recorded_on.iter().flatten().all(|r| r.others.is_empty()) {
+        if known(c) {
             written.push(Row::Known(c));
             continue;
         }
@@ -1106,11 +1168,15 @@ fn commands_written(commands: &[CommandShortcut], now: Option<&[CommandShortcut]
         for (field, value) in &c.others {
             let there = || list().filter_map(|(at, (text, had))| Some((at, text.get(field)?, had.others.get(field)?)));
             let mut texts: Vec<_> = there().filter(|(.., had)| *had == value).map(|(at, text, _)| (at, text.clone())).collect();
-            // (A client that knows it has changed it, maybe not all of it.)
-            if texts.is_empty() {
-                texts = there().map(|(at, text, had)| Ok((at, patched(Some(text), had, value)?))).collect::<serde_json::Result<_>>()?;
+            // Reverting one field can make the whole object look equal
+            // to another command's. Its text supplies only the changed
+            // fields. Match the rest to their row, even after a rename.
+            let partial = (value.is_object() || value.is_array()) && there().any(|(_, _, had)| had != value);
+            if texts.is_empty() || partial {
+                let copied = choose(n, texts)?;
+                texts = there().map(|(at, text, had)| Ok((at, patched(Some(text), had, value, copied.as_deref())?))).collect::<serde_json::Result<_>>()?;
             }
-            if let Some(text) = rows.written(n, texts)? {
+            if let Some(text) = choose(n, texts)? {
                 row.insert(field.clone(), text);
             }
         }
@@ -1123,11 +1189,16 @@ fn commands_written(commands: &[CommandShortcut], now: Option<&[CommandShortcut]
                 let same = |all: &[KeysOn]| all.iter().filter(|other| *other == keys).count();
                 let mut texts = Vec::new();
                 for (at, row) in waiting.iter().enumerate() {
-                    let had: Vec<_> = row.iter().filter(|(had, _)| *had == keys).map(|(_, text)| (at, text.clone())).collect();
+                    let mut had: Vec<_> = row.iter().filter(|(had, _)| *had == keys).map(|(_, text)| (at, text.clone())).collect();
+                    if had.is_empty() {
+                        for (old, text) in row.iter().filter(|(old, _)| old.which() == keys.which()) {
+                            had.push((at, patched(Some(text), &serde_json::to_value(old)?, &serde_json::to_value(keys)?, None)?));
+                        }
+                    }
                     let which = if had.len() == same(all) { same(&all[..nth])..same(&all[..nth]) + 1 } else { 0..had.len() };
                     texts.extend_from_slice(&had[which]);
                 }
-                rows.written(n, texts)?.map_or_else(|| to_raw_value(keys), Ok)
+                choose(n, texts)?.map_or_else(|| to_raw_value(keys), Ok)
             };
             row.insert("recorded_on".into(), to_raw_value(&all.iter().enumerate().map(one).collect::<serde_json::Result<Vec<_>>>()?)?);
         }
@@ -1398,8 +1469,8 @@ pub(crate) fn command_problem(command: &CommandShortcut) -> Option<String> {
     #[cfg(test)]
     drop(SLOW_PROGRAMS.1.wait_while(SLOW_PROGRAMS.0.lock().unwrap(), |slow| slow.contains(program)).unwrap());
     let runnable = |p: &std::path::Path| {
-        use std::os::unix::fs::PermissionsExt;
-        p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        use rustix::fs::{Access, AtFlags, CWD, accessat};
+        p.is_file() && accessat(CWD, p, Access::EXEC_OK, AtFlags::EACCESS).is_ok()
     };
     let found =
         if program.contains('/') { runnable(std::path::Path::new(program)) } else { std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| runnable(&dir.join(program)))) };
@@ -1486,8 +1557,8 @@ fn read_pagers() -> Option<olo_protocol::deskbar::Pagers> {
     if std::env::var_os("OLO_SCREEN").is_some_and(|s| !s.is_empty()) || greeter_session() {
         return None;
     }
-    match std::fs::read(pager_path()) {
-        Ok(bytes) => match serde_json::from_slice(&bytes) {
+    match read_config(&pager_path()) {
+        Ok(text) => match serde_json::from_str(&text) {
             Ok(layout) => Some(layout),
             Err(error) => {
                 warn!(%error, "leaving an unreadable Deskbar widget file alone");
@@ -1504,9 +1575,9 @@ fn read_pagers() -> Option<olo_protocol::deskbar::Pagers> {
 
 fn write_pagers(next: &olo_protocol::deskbar::Pagers) -> std::io::Result<()> {
     let path = pager_path();
-    let mut saved = match std::fs::read(&path) {
-        Ok(bytes) => {
-            let saved: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let mut saved = match read_config(&path) {
+        Ok(text) => {
+            let saved: serde_json::Value = serde_json::from_str(&text)?;
             if saved["version"] != 1 {
                 return Err(std::io::ErrorKind::InvalidData.into());
             }
@@ -1523,29 +1594,84 @@ pub fn load_settings() -> Settings {
     read_settings().0
 }
 
+/// A newer keyboard profile can name keys this version doesn't know.
+/// Use the defaults for those choices alone. The file stays read-only
+/// so changing a workspace can't overwrite a newer profile.
+fn settings_with_older_keyboard(text: &str) -> Option<Settings> {
+    use olo_protocol::shortcuts::{CommandKey, HyperKey, HyperTap, Platform};
+    use serde_json::Value;
+
+    fn omit_unknown<T: serde::de::DeserializeOwned>(object: &mut Value, name: &str) -> bool {
+        let Some(fields) = object.as_object_mut() else { return false };
+        if fields.get(name).is_some_and(|v| v.is_string() && serde_json::from_value::<T>(v.clone()).is_err()) {
+            fields.remove(name);
+            return true;
+        }
+        false
+    }
+
+    fn profile(p: &mut Value) -> bool {
+        let mut changed = omit_unknown::<Platform>(p, "platform");
+        changed |= omit_unknown::<CommandKey>(p, "command_key");
+        if let Some(hyper) = p.get_mut("hyper") {
+            changed |= omit_unknown::<HyperKey>(hyper, "key");
+            changed |= omit_unknown::<HyperTap>(hyper, "tap");
+        }
+        changed
+    }
+
+    let mut settings = serde_json::from_str::<Value>(text).ok()?;
+    let keyboard = settings.get_mut("keyboard")?;
+    let mut changed = keyboard.get_mut("profile").is_some_and(profile);
+    if let Some(profiles) = keyboard.get_mut("profiles").and_then(Value::as_array_mut) {
+        for p in profiles {
+            changed |= profile(p);
+        }
+    }
+    if !changed {
+        return None;
+    }
+    serde_json::from_value(settings).ok()
+}
+
 /// [`load_settings`], and the file's own `keyboard` as it is written there,
 /// which may have command shortcuts of an earlier version ([`load_commands`]).
 /// Of one reading: a second could fail where the first didn't, and those would
 /// be lost.
-pub(crate) fn read_settings() -> (Settings, String) {
+/// The last value says whether a save can start from what we read.
+pub(crate) fn read_settings() -> (Settings, String, bool) {
     // With nothing chosen yet, the keyboard is the computer's.
     let first = || {
         let mut s = Settings::default();
         s.keyboard.layout_from_computer = Some(true);
         s
     };
-    let text = std::fs::read_to_string(config_path());
+    let text = read_config(&config_path());
+    #[cfg(all(test, feature = "udev"))]
+    crate::test_panels::settings_read();
     let raw = text.as_ref().ok().and_then(|text| fields(text).ok()).and_then(|mut all| all.remove("keyboard"));
-    let mut settings = match text {
-        Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
-            warn!(?e, "ignoring malformed settings");
-            first()
-        }),
-        Err(_) => first(),
+    let (mut settings, writable) = match text {
+        Ok(text) => match serde_json::from_str(&text) {
+            Ok(settings) => (settings, true),
+            Err(e) => {
+                if let Some(settings) = settings_with_older_keyboard(&text) {
+                    warn!(?e, "using defaults for unknown keyboard choices and leaving the settings file alone");
+                    (settings, false)
+                } else {
+                    warn!(?e, "leaving malformed settings alone");
+                    (first(), false)
+                }
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !config_path().is_symlink() => (first(), true),
+        Err(e) => {
+            warn!(?e, "leaving unreadable settings alone");
+            (first(), false)
+        }
     };
     settings.deskbar.put_pagers(read_pagers());
     normalize_loaded_settings(&mut settings);
-    (settings, raw.map(|keyboard| keyboard.get().to_owned()).unwrap_or_default())
+    (settings, raw.map(|keyboard| keyboard.get().to_owned()).unwrap_or_default(), writable)
 }
 
 fn pointer_theme_id(id: &str) -> &str {
@@ -1627,24 +1753,20 @@ fn adopt_old_app_ids(settings: &mut Settings) {
     *apps = seen;
 }
 
-pub(crate) fn save_settings(settings: &Settings) {
-    let path = config_path();
-    if let Err(e) = write_settings(&path, settings) {
-        warn!(path = %path.display(), "could not save settings: {e}");
-    }
-}
-
-fn write_settings(path: &std::path::Path, settings: &Settings) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("json.tmp");
+fn write_settings(mut disk: Settings) -> std::io::Result<()> {
     // Old readers must see only measures they can decode.
-    let mut disk = settings.clone();
     disk.deskbar.pagers_omitted.0 = true;
     disk.keyboard.command_keys.clear();
     let mut disk = serde_json::to_vec_pretty(&disk)?;
     let mut file = hold_settings_file();
+    let there = SettingsThere::read()?;
+    let (path, mode) = match &there {
+        Some(old) => {
+            serde_json::from_str::<Settings>(&old.text)?;
+            (old.path.clone(), old.mode)
+        }
+        None => (config_path(), 0o600),
+    };
     let mut has = InSettings::default();
     let earlier = EARLIER_COMMANDS.lock().unwrap().clone();
     if let Some(earlier) = earlier {
@@ -1657,8 +1779,7 @@ fn write_settings(path: &std::path::Path, settings: &Settings) -> std::io::Resul
         has = InSettings::of(&serde_json::to_string(&keyboard)?);
         disk = with_keyboard(settings, &keyboard)?.into_bytes();
     }
-    std::fs::write(&tmp, disk)?;
-    std::fs::rename(&tmp, path)?;
+    replace_file(&path, mode, &disk, |into| if is_at(into, folder_of(&path))? && SettingsThere::read()? == there { Ok(()) } else { Err(std::io::Error::other("settings changed during save")) })?;
     *file = SettingsFile { has, older: false, saved: file.saved + 1 };
     Ok(())
 }
@@ -2376,6 +2497,9 @@ impl<B: Backend + 'static> AnvilState<B> {
             // way to its first frame, not a window shrunk to nothing.)
             info.settling = self.gliding(w)
                 || self.round_moving(w)
+                // The client can acknowledge the group size yet draw
+                // its old size. A click still reaches the previous tab.
+                || (w.decorated() && w.decoration().fronting.is_some())
                 || match w.0.underlying_surface() {
                     smithay::desktop::WindowSurface::Wayland(t) => {
                         crate::shell::settling(t) || !smithay::backend::renderer::utils::with_renderer_surface_state(t.wl_surface(), |s| s.buffer().is_some()).unwrap_or(false)
@@ -2823,8 +2947,14 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
     }
 
+    /// A program opened in Rescue can bring its own windows forward.
+    /// Windows from the regular desktop stay on their workspaces.
+    pub(crate) fn can_restore(&self, window: &WindowElement) -> bool {
+        self.rescue.as_ref().is_none_or(|rescue| self.workspace_of(window) == rescue.workspace)
+    }
+
     pub fn restore(&mut self, window: &WindowElement) {
-        if self.twitch.is_none() {
+        if self.twitch.is_none() && self.can_restore(window) {
             self.expose_bundle_window(window);
         }
         self.restore_visible_tab(window);
@@ -2833,10 +2963,19 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// Overview and Deskbar pick the visible frame. If it shows a bundle,
     /// leave the keyboard on its panel and the client behind it.
     pub(crate) fn restore_visible_tab(&mut self, window: &WindowElement) {
+        if self.restore_without_focus(window) {
+            self.focus_window(window);
+        }
+    }
+
+    /// Show Desktop restores the whole stack before returning the keyboard.
+    pub(crate) fn restore_without_focus(&mut self, window: &WindowElement) -> bool {
+        if !self.can_restore(window) {
+            return false;
+        }
         self.overview_interrupted();
-        // On another of its display's workspaces: the display goes there,
-        // the keyboard straight to it (below), not first to the front
-        // window there.
+        // Switching displays or workspaces here must leave the keyboard
+        // free for the caller's choice of window.
         if !self.shows(window)
             && let Some(o) = self.display_of(window)
         {
@@ -2844,8 +2983,12 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         if self.parked.0.borrow().contains(window) {
             self.unpark(window);
+            // The group may have moved while this tab was minimized.
+            if self.groupable(window) && self.group_key(window).is_some() {
+                self.sync_groups();
+            }
         }
-        self.focus_window(window);
+        true
     }
 
     /// An app's windows brought forward together (Deskbar's row, as BeOS's
@@ -2866,8 +3009,11 @@ impl<B: Backend + 'static> AnvilState<B> {
     pub fn activate_app(&mut self, windows: &[WindowElement]) -> bool {
         // (Ranked before anything moves: the last is the one chosen.)
         let stack: Vec<u64> = self.space.elements().map(|w| w.id()).collect();
-        let mut ranked: Vec<_> =
-            windows.iter().map(|w| ((!w.meta().pip.get(), !w.decoration().behind, std::cmp::Reverse(self.recency(w.id())), stack.iter().position(|id| *id == w.id())), w.clone())).collect();
+        let mut ranked: Vec<_> = windows
+            .iter()
+            .filter(|w| self.can_restore(w))
+            .map(|w| ((!w.meta().pip.get(), !w.decoration().behind, std::cmp::Reverse(self.recency(w.id())), stack.iter().position(|id| *id == w.id())), w.clone()))
+            .collect();
         ranked.sort_by(|a, b| a.0.cmp(&b.0));
         // Parking can change which tab was last visible. When the app
         // comes back as a whole, give its selected document the keyboard.
@@ -2882,7 +3028,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         if !self.shows(&front)
             && let Some(o) = self.display_of(&front)
         {
-            self.switch_workspace_on(&o, self.workspace_of(&front));
+            self.switch_workspace_quietly(&o, self.workspace_of(&front));
         }
         // Each display shows a workspace of its own. On the chosen one's
         // display the rest are those on its workspace, just gone to; on
@@ -2901,18 +3047,19 @@ impl<B: Backend + 'static> AnvilState<B> {
         // In a mixed group this app can be inside the bundle while
         // another app has an exposed tab in front. Open the panel before
         // giving it the keyboard. A hidden group must first rejoin.
-        if let Some(bundle) = self.bundles.of(front.id())
-            && bundle.contains(front.id())
-            && matches!(bundle.target(), crate::shell::bundles::Target::Window(_))
-        {
+        if self.bundles.of(front.id()).is_some_and(|bundle| bundle.contains(front.id())) {
             self.overview_interrupted();
             if self.parked.0.borrow().contains(&front) {
                 self.unpark(&front);
             }
+            // Hide Group can follow ActivateAll before the next turn.
+            // Restore the stack even when its panel was already selected.
             if !self.groups.has(&front) {
                 self.sync_groups();
             }
-            return self.open_bundle(&front).is_ok();
+            if self.bundles.of(front.id()).is_some_and(|bundle| matches!(bundle.target(), crate::shell::bundles::Target::Window(_))) {
+                return self.open_bundle(&front).is_ok();
+            }
         }
         self.restore_visible_tab(&front);
         true
@@ -2922,10 +3069,17 @@ impl<B: Backend + 'static> AnvilState<B> {
         // (Not picture in picture, over everything but never handed the
         // keyboard, nor a window of an act not raised yet or of one
         // superseded, not placed yet: `passed_over`.)
-        let front = self.space.elements().rev().find(|w| crate::shell::live(w) && !w.meta().pip.get() && !self.passed_over(w)).cloned();
+        let front = self.space.elements().rev().find(|w| self.can_return_keyboard_to(w)).cloned();
         match front {
             Some(front) => self.focus_window(&front),
             None => {
+                // A dialog can close before its new window has a first
+                // buffer. Wait for the window to draw before typing in it.
+                if let Some(w) = self.space.elements().rev().find(|w| {
+                    !w.meta().placed.get() && !w.meta().taken_off.get() && !w.meta().pip.get() && crate::shell::live(w) && !self.passed_over(w)
+                }) {
+                    w.meta().focus_when_drawn.set(Some(FocusWhenDrawn::Vacant));
+                }
                 let serial = smithay::utils::SERIAL_COUNTER.next_serial();
                 if let Some(keyboard) = self.seat.get_keyboard() {
                     keyboard.set_focus(self, None, serial);
@@ -2940,7 +3094,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// for the keyboard (`passed_over`: a window of an act not raised
     /// yet, or a superseded one's not placed yet).
     pub fn focus_parent_or_topmost(&mut self, parent: Option<&crate::focus::WlSurface>) {
-        let owner = parent.and_then(|parent| self.space.elements().find(|w| crate::shell::live(w) && !w.meta().pip.get() && !self.passed_over(w) && w.wl_surface().as_deref() == Some(parent)).cloned());
+        let owner = parent.and_then(|parent| self.space.elements().find(|w| w.wl_surface().as_deref() == Some(parent) && self.can_return_keyboard_to(w)).cloned());
         if let Some(owner) = owner {
             self.focus_window(&owner);
             return;
@@ -3345,6 +3499,9 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// ⌘ released: the chosen window stays in front, the rest where they
     /// were (`twitch_step` put each back as it passed it).
     pub fn twitch_done(&mut self) {
+        if self.twitch.is_some() {
+            self.chose_window_or_workspace();
+        }
         if let Some(t) = self.twitch.take()
             && let Some(&id) = t.rows.get(t.row).and_then(|(_, ids)| ids.get(t.index))
             && self.bundles.of(id).is_some()
@@ -3638,7 +3795,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// program has put there since, or what couldn't be read as app_server
     /// started and can be now: where that has other commands, they are the
     /// ones there are from here on, and `commands` isn't saved.
-    pub fn set_commands(&mut self, mut commands: Vec<CommandShortcut>, was: Option<Vec<CommandShortcut>>, recorded: Vec<String>, conn: std::rc::Rc<crate::ipc::Conn>) -> Result<(), String> {
+    pub(crate) fn update_commands(&mut self, update: CommandUpdate, conn: std::rc::Rc<crate::ipc::Conn>) -> Result<(), String> {
         use olo_protocol::Reply;
         use smithay::reexports::calloop::channel;
         use std::{collections::HashSet, sync::atomic::Ordering::SeqCst};
@@ -3666,7 +3823,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         // (Commands that don't say so were recorded on the layout the
         // settings have, as at a start.)
         let own = &self.rescue.as_ref().map_or(&self.settings, |r| &r.real).keyboard;
-        let others = EarlierCommands { on: (own.layout.clone(), own.variant.clone()), in_settings: None, unread: false };
+        let others = EarlierCommands { on: (own.layout.clone(), own.variant.clone()), in_settings: None, unread: None };
         let (tx, rx) = channel::channel::<Outcome>();
         // A successful worker sends a result and then closes. Only the
         // first event can finish this save or release the next writer.
@@ -3717,7 +3874,24 @@ impl<B: Backend + 'static> AnvilState<B> {
         if std::thread::Builder::new()
             .name("save-commands".into())
             .spawn(move || {
+                let restoring = matches!(&update, CommandUpdate::Restore);
                 let save = || {
+                    let CommandUpdate::Edit { mut commands, was, recorded } = update else {
+                        // Backup already wrote the list. Keep future fields
+                        // intact and publish only after reading every row.
+                        let commands = {
+                            let mut file = COMMANDS_FILE.lock().unwrap_or_else(|e| e.into_inner());
+                            let found = find_commands(others, crate::computer_layout::letters, &mut file, ReadCommands::Restored);
+                            if found.earlier.is_some_and(|earlier| earlier.unread.is_some()) {
+                                return Outcome::Failed("The restored command shortcuts could not be read.".into());
+                            }
+                            COMMANDS_LIST.fetch_add(1, SeqCst);
+                            *EARLIER_COMMANDS.lock().unwrap() = None;
+                            found.commands
+                        };
+                        let runnable = commands.iter().map(|c| command_problem(c).is_none()).collect();
+                        return Outcome::Saved(commands, runnable, Vec::new());
+                    };
                     // Without those of keys that no longer wait in what the
                     // client made of them: recorded again, or gone. Keys may
                     // have their name already when they are recorded again. The
@@ -3751,18 +3925,18 @@ impl<B: Backend + 'static> AnvilState<B> {
                     loop {
                         // (What there is of an earlier version's, as far as the
                         // file has been read by now.)
-                        let unread = EARLIER_COMMANDS.lock().unwrap().clone().filter(|e| e.unread);
+                        let unread = EARLIER_COMMANDS.lock().unwrap().clone().filter(|e| e.unread.is_some());
                         if unread.is_some() || !commands_text().is_ok_and(|there| there == *file) {
-                            let found = find_commands(unread.as_ref().unwrap_or(&others).clone(), crate::computer_layout::letters, &mut file, true);
-                            let read = found.earlier.as_ref().is_none_or(|e| !e.unread);
+                            let found = find_commands(unread.as_ref().unwrap_or(&others).clone(), crate::computer_layout::letters, &mut file, ReadCommands::BeforeEdit);
+                            let failed_at = found.earlier.as_ref().and_then(|e| e.unread.as_deref()).map(|p| format!("{}{}", olo_protocol::shortcuts::UNREADABLE_COMMANDS, p.display()));
                             // (Also where this comes to nothing: once the file
                             // was read, the settings' copy is never used
                             // again, though the file may go away then.)
-                            if read || unread.is_some() {
+                            if failed_at.is_none() || unread.is_some() {
                                 *EARLIER_COMMANDS.lock().unwrap() = found.earlier;
                             }
-                            if !read {
-                                return Outcome::Failed(failed());
+                            if let Some(message) = failed_at {
+                                return Outcome::Failed(message);
                             }
                             if found.commands != now {
                                 COMMANDS_LIST.fetch_add(1, SeqCst);
@@ -3786,6 +3960,12 @@ impl<B: Backend + 'static> AnvilState<B> {
                     }
                 };
                 let outcome = save();
+                // ReloadCommands only reads the list. A commands-only
+                // restore must leave the desktop settings file alone.
+                if restoring {
+                    let _ = tx.send(outcome);
+                    return;
+                }
                 hold_tidying().asked = true;
                 let _ = tx.send(outcome);
                 // (Nobody waits for this.)
@@ -3845,16 +4025,16 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// Show workspace `index` on `output`: its windows there go, that
     /// workspace's come; the other displays stay as they are.
     pub fn switch_workspace_on(&mut self, output: &Output, index: u32) {
-        self.switch_workspace_then(output, index, true);
+        self.switch_workspace_then(output, index, WorkspaceSwitch::FocusFront);
     }
 
     /// As `switch_workspace_on`, for a window there about to take the
     /// keyboard: it isn't handed to the front window there on the way.
-    fn switch_workspace_quietly(&mut self, output: &Output, index: u32) {
-        self.switch_workspace_then(output, index, false);
+    pub(crate) fn switch_workspace_quietly(&mut self, output: &Output, index: u32) {
+        self.switch_workspace_then(output, index, WorkspaceSwitch::RestoreWindow);
     }
 
-    fn switch_workspace_then(&mut self, output: &Output, index: u32, focus_front: bool) {
+    pub(crate) fn switch_workspace_then(&mut self, output: &Output, index: u32, change: WorkspaceSwitch) {
         // Rescue keeps to its own (rescue.rs).
         if self.rescue.is_some() {
             info!(workspace = index, "not in Olo Rescue");
@@ -3872,11 +4052,22 @@ impl<B: Backend + 'static> AnvilState<B> {
         // workspace switched to. A swipe that switches starts it again.)
         crate::swipe::end_slide(&output.name());
         self.overview_interrupted();
-        // Park everything on it, bottom-most first to keep stacking order
-        // (not picture in picture: it is on each workspace).
-        // (Nor a window on all workspaces: it stays, on the one coming.)
-        let leaving: Vec<WindowElement> = self.space.elements().filter(|w| self.window_output(w).as_ref() == Some(output) && !w.meta().pip.get() && !w.meta().all_workspaces.get()).cloned().collect();
-        let had_focus = self.focused_window().is_none_or(|f| leaving.contains(&f));
+        // Picture in picture and pinned windows follow an ordinary
+        // workspace switch. Rescue puts both away with the other windows.
+        let rescue = change == WorkspaceSwitch::EnterRescue;
+        let leaving: Vec<WindowElement> =
+            self.space.elements().filter(|w| self.window_output(w).as_ref() == Some(output) && (rescue || !w.meta().pip.get() && !w.meta().all_workspaces.get())).cloned().collect();
+        let had_focus = match self.seat.get_keyboard().and_then(|k| k.current_focus()) {
+            Some(KeyboardFocusTarget::Popup(popup)) => {
+                let goes = find_popup_root_surface(&popup).is_ok_and(|root| leaving.iter().any(|w| w.wl_surface().as_deref() == Some(&root)));
+                if goes {
+                    self.put_away_menus_for(None);
+                }
+                goes
+            }
+            Some(focus) => leaving.iter().any(|w| focus.is_of(w)),
+            None => true,
+        };
         // (Each was on the screen, though a turn may not have seen it yet:
         // back, it is what was there, for its app's group.)
         let away: Vec<WindowElement> = leaving.iter().filter(|w| self.groupable(w)).cloned().collect();
@@ -3890,17 +4081,24 @@ impl<B: Backend + 'static> AnvilState<B> {
         // On every workspace: on this one now, minimized ones too, so
         // shown again it is shown here (a reveal from here doesn't take
         // the display back to where it was minimized).
-        for w in self.all_windows().iter().filter(|w| w.meta().all_workspaces.get() && self.display_of(w).as_ref() == Some(output)) {
-            w.meta().workspace.set(Some(index));
+        if !rescue {
+            for w in self.all_windows().iter().filter(|w| w.meta().all_workspaces.get() && self.display_of(w).as_ref() == Some(output)) {
+                w.meta().workspace.set(Some(index));
+            }
         }
         let coming: Vec<WindowElement> =
             self.parked.0.borrow().iter().filter(|w| w.meta().workspace.get() == Some(index) && !w.meta().minimized.get() && self.display_of(w).as_ref() == Some(output)).cloned().collect();
         for w in &coming {
             self.unpark(w);
         }
+        // The next paint can precede the next upkeep turn. Put the
+        // strip back together before exposing the workspace.
+        if coming.iter().any(|w| self.groupable(w)) {
+            self.sync_groups();
+        }
         // The keyboard goes to the front window there (none if it has
         // none), not to another display's.
-        if had_focus && focus_front {
+        if had_focus && change != WorkspaceSwitch::RestoreWindow {
             self.focus_topmost_on(output);
         }
         self.tell_workspaces();
@@ -3930,7 +4128,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     }
 
     pub(crate) fn focus_topmost_on(&mut self, output: &Output) {
-        let front = self.space.elements().rev().find(|w| crate::shell::live(w) && !w.meta().pip.get() && !self.passed_over(w) && self.window_output(w).as_ref() == Some(output)).cloned();
+        let front = self.space.elements().rev().find(|w| self.can_return_keyboard_to(w) && self.window_output(w).as_ref() == Some(output)).cloned();
         match front {
             Some(front) => self.focus_window(&front),
             None => {
@@ -4248,9 +4446,7 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// A future display with this name can belong to another connection.
     pub(crate) fn end_display_captures(&mut self, output: &Output) {
-        let name = output.name();
-        self.ipc.refuse_shots_for(&name);
-        self.ipc.recording.take_if(|r| r.output.as_ref() == Some(&name));
+        self.ipc.end_display_captures(&output.name());
         self.captures.stop_cursors_on(output);
     }
 
@@ -4411,7 +4607,8 @@ impl<B: Backend + 'static> AnvilState<B> {
                 let source = crate::render::mirror_source(o);
                 let _mirror = source.is_some();
                 let placed = source.as_ref().unwrap_or(o);
-                let loc = self.space.output_geometry(placed).map(|g| g.loc).unwrap_or_default();
+                let bounds = self.space.output_geometry(placed);
+                let loc = bounds.map(|g| g.loc).unwrap_or_default();
                 OutputInfo {
                     name: o.name(),
                     key,
@@ -4423,6 +4620,8 @@ impl<B: Backend + 'static> AnvilState<B> {
                     scale: o.current_scale().fractional_scale(),
                     position: (loc.x, loc.y),
                     rotation,
+                    effective_rotation: Some(o.current_transform().invert().degrees() as u16),
+                    logical_bounds: bounds.map(|g| olo_protocol::Frame { x: g.loc.x, y: g.loc.y, width: g.size.w, height: g.size.h }),
                     main: main.as_ref() == Some(o),
                     mirror_of: source.map(|s| s.name()),
                     off: self.displays_off.contains(o),
@@ -4608,7 +4807,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         if !self.settings.display.fits_new {
             self.keeps_displays = true;
             self.settings.display.fits_new = true;
-            save_settings(&self.settings);
+            self.settings_writer.save(&self.settings);
         }
     }
 
@@ -4636,6 +4835,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         // Changing scale in place leaves the same displays connected.
         if previous != scale {
             self.check_window_names();
+            self.refresh_tab_tip(output);
         }
     }
 
@@ -4755,7 +4955,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             }
             crate::render::set_mirror_source(o, source.clone());
             if is_off {
-                self.ipc.refuse_shots_for(&o.name());
+                self.ipc.end_display_captures(&o.name());
             }
             if source.is_some() || is_off {
                 // Its windows go as an unplugged display's do, and come
@@ -4877,7 +5077,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         if told_to_clients(config) {
             self.settings_changed();
         } else {
-            save_settings(self.rescue.as_ref().map_or(&self.settings, |r| &r.real));
+            self.settings_writer.save(self.rescue.as_ref().map_or(&self.settings, |r| &r.real));
         }
     }
 
@@ -5062,6 +5262,10 @@ impl<B: Backend + 'static> AnvilState<B> {
     pub fn apply_color(&mut self, output: &Output) -> Result<(), String> {
         let key = display_key(output);
         let config = self.settings.display.config(&key, &output.name()).unwrap_or_default();
+        self.apply_display_color(output, &config)
+    }
+
+    pub(crate) fn apply_display_color(&mut self, output: &Output, config: &OutputConfig) -> Result<(), String> {
         // SDR's white, unless set: a built-in panel's as bright as its SDR
         // was (its full-screen light at the brightness it's at, as macOS
         // keeps it), else BT.2408's 203 cd/m². At 203 the ThinkPad's OLED,
@@ -5125,14 +5329,30 @@ impl<B: Backend + 'static> AnvilState<B> {
             return Some(Reply::Ok);
         };
         let (tx, rx) = channel::channel();
-        let mut pending = Some((settings, conn.clone()));
+        let mut pending = Some((self.told_settings(), settings, conn.clone()));
         let Ok(listener) = self.handle.insert_source(rx, move |event, _, state| {
-            let Some((settings, conn)) = pending.take() else { return };
+            let Some((before, settings, conn)) = pending.take() else { return };
             state.ipc.saving_pagers = false;
             state.ipc.disabling_otalk = false;
             if let channel::Event::Msg(Ok(())) = event {
-                state.set_settings(settings);
-                conn.send(&Reply::Ok);
+                // The output scale, among other settings, can change
+                // while the companion file is being written.
+                let mut current = state.told_settings();
+                match current.with_edit(&before, &settings) {
+                    Ok(next) => {
+                        if let Some(next) = next {
+                            state.set_settings(next);
+                        }
+                        conn.send(&Reply::Ok);
+                    }
+                    Err(reason) => {
+                        // The pager file is already on disk. Keep its
+                        // contents and leave the conflicting edit alone.
+                        current.deskbar.put_pagers(settings.deskbar.pagers());
+                        state.set_settings(current);
+                        conn.send(&Reply::Error { message: reason.into() });
+                    }
+                }
             } else {
                 conn.send(&failed());
             }
@@ -5154,14 +5374,33 @@ impl<B: Backend + 'static> AnvilState<B> {
         None
     }
 
-    pub(crate) fn set_chrome_choice(&mut self, use_installed: bool) -> std::io::Result<()> {
-        let settings = self.rescue.as_mut().map_or(&mut self.settings, |r| &mut r.real);
-        let mut updated = settings.clone();
-        updated.chrome = olo_protocol::ChromeSettings { use_installed, ..Default::default() };
-        write_settings(&config_path(), &updated)?;
-        settings.chrome = updated.chrome;
-        self.ipc.broadcast(Event::SettingsChanged { settings: self.told_settings() });
-        Ok(())
+    pub(crate) fn set_chrome_choice(&mut self, use_installed: bool, conn: &std::rc::Rc<crate::ipc::Conn>) -> Option<olo_protocol::Reply> {
+        use olo_protocol::Reply;
+        use smithay::reexports::calloop::channel;
+        let failed = || Reply::Error { message: "Could not save the Chrome choice.".into() };
+        let (tx, rx) = channel::channel();
+        let mut waiting = Some(conn.clone());
+        let Ok(listener) = self.handle.insert_source(rx, move |event, _, state| {
+            let Some(conn) = waiting.take() else { return };
+            state.settings_writer.choice_done();
+            if let channel::Event::Msg(true) = event {
+                let settings = state.rescue.as_mut().map_or(&mut state.settings, |r| &mut r.real);
+                settings.chrome = olo_protocol::ChromeSettings { use_installed, ..Default::default() };
+                state.ipc.broadcast(Event::SettingsChanged { settings: state.told_settings() });
+                conn.send(&Reply::Ok);
+            } else {
+                conn.send(&failed());
+            }
+        }) else {
+            return Some(failed());
+        };
+        let settings = self.rescue.as_ref().map_or(&self.settings, |r| &r.real);
+        if let Err(e) = self.settings_writer.choose_chrome(settings, use_installed, tx) {
+            self.handle.remove(listener);
+            warn!("could not save Chrome choice: {e}");
+            return Some(failed());
+        }
+        None
     }
 
     /// A client's settings (Preferences'): applied and saved; in Olo
@@ -5206,20 +5445,22 @@ impl<B: Backend + 'static> AnvilState<B> {
         let windows = self.apps_windows(&changed);
         self.apply_settings(settings);
         self.let_go(windows);
-        save_settings(&self.settings);
+        self.settings_writer.save(&self.settings);
         self.check_offer();
     }
 
     /// `settings` live (all but their brightness, which is kept as it's
     /// set), from what's live now: only what changed is done again.
-    pub fn apply_settings(&mut self, settings: Settings) {
+    pub fn apply_settings(&mut self, mut settings: Settings) {
+        keep_brightness(&mut settings, &self.settings);
         self.apply_settings_with_modes(settings, false);
     }
 
     /// On leaving Rescue, apply Battery Saver to the restored display
-    /// modes even if the power settings stayed the same.
+    /// modes even if the power settings stayed the same. Rescue keeps
+    /// backlight changes in the saved settings alongside the SDR white
+    /// level chosen for when HDR returns.
     pub(crate) fn apply_settings_with_modes(&mut self, mut settings: Settings, modes_restored: bool) {
-        keep_brightness(&mut settings, &self.settings);
         // (Said by `rebind_keys`, never by who sent these.)
         settings.keyboard.command_keys = self.settings.keyboard.command_keys.clone();
         let mode_choices_changed = settings.power.modes != self.settings.power.modes;
@@ -5846,9 +6087,58 @@ mod settings_tests {
         let request: Request = serde_json::from_value(serde_json::json!({"type": "set_settings", "settings": settings})).unwrap();
         assert_eq!(rig.state.handle_ipc(request, &conn), Some(Reply::Ok));
         let k = rig.state.told_settings().keyboard;
+        crate::test_panels::settled();
         let disk = load_settings().keyboard;
         assert_eq!((&disk.profile, &disk.profiles), (&k.profile, &k.profiles));
         k
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn a_guarded_edit_keeps_newer_settings_through_a_pager_save() {
+        use crate::test_panels::{Rig, isolated, ready};
+        use olo_protocol::{Reply, Request, deskbar::{Measure, Widget}, shortcuts::{KeyboardProfile, Platform}};
+        use std::{io::BufRead, os::fd::AsRawFd};
+
+        isolated("desktop::settings_tests::a_guarded_edit_keeps_newer_settings_through_a_pager_save", || {
+            let mut rig = Rig::start();
+            let (conn, peer) = crate::ipc::Conn::test_pair();
+            let edit = |before: Settings, next: Settings| {
+                let request = Request::EditSettings { before: Box::new(before), settings: Box::new(next) };
+                serde_json::from_slice(&serde_json::to_vec(&request).unwrap()).unwrap()
+            };
+            let before = rig.state.told_settings();
+            let mut next = before.clone();
+            next.tip_delay_ms = 458;
+            let mut elsewhere = before.clone();
+            elsewhere.display.scale = 1.5;
+            elsewhere.keyboard.profile = KeyboardProfile::builtin(Platform::Beos);
+            rig.state.set_settings(elsewhere);
+            assert_eq!(rig.state.handle_ipc(edit(before.clone(), next), &conn), Some(Reply::Ok));
+            let now = rig.state.told_settings();
+            assert_eq!((now.display.scale, now.keyboard.profile.platform, now.tip_delay_ms), (1.5, Platform::Beos, 458));
+
+            let mut stale = before.clone();
+            stale.tip_delay_ms = 599;
+            stale.clock.twenty_four_hour = !before.clock.twenty_four_hour;
+            assert!(matches!(rig.state.handle_ipc(edit(before, stale), &conn), Some(Reply::Error { .. })));
+            assert_eq!(rig.state.told_settings(), now);
+
+            let mut pager = now.clone();
+            pager.deskbar.widgets.push(Widget::new(738, Measure::WorkspacePager));
+            assert_eq!(rig.state.handle_ipc(edit(now.clone(), pager), &conn), None);
+            // The worker can finish, but the loop has not applied its reply yet.
+            let mut moved = now;
+            moved.display.scale = 2.0;
+            rig.state.set_settings(moved);
+            rig.until("the pager edit did not finish", |_| ready(peer.as_raw_fd(), 0));
+            let mut answer = String::new();
+            std::io::BufReader::new(peer).read_line(&mut answer).unwrap();
+            assert_eq!(serde_json::from_str::<Reply>(&answer).unwrap(), Reply::Ok);
+            let latest = rig.state.told_settings();
+            assert_eq!(latest.display.scale, 2.0);
+            assert!(latest.deskbar.widgets.iter().any(|w| w.id == 738 && w.is_pager()));
+        });
     }
 
     #[cfg(feature = "udev")]
@@ -6266,6 +6556,7 @@ mod settings_tests {
                 {
                     state.set_settings(serde_json::from_str(wire).unwrap());
                     assert_eq!(state.told_settings().security.never_lock_by_itself, Some(expected));
+                    crate::test_panels::settled();
                     assert_eq!(load_settings().security.never_lock_by_itself, Some(expected));
                 }
             }
@@ -6343,10 +6634,12 @@ mod settings_tests {
             rig.state.settle_scale(new, "DP-1", Some(1.0));
             assert_eq!(rig.state.settings.display.scale_for(used, "eDP-1"), 2.0, "still kept on the next run");
             assert_eq!(rig.state.settings.display.scale_for(new, "DP-1"), 1.0, "a new display is fitted");
+            crate::test_panels::settled();
             assert_eq!(load_settings().display.scale_for(new, "DP-1"), 1.0, "and keeps that scale");
             rig.state.enter_rescue();
             rig.state.settle_scale(later, "DP-2", Some(1.5));
             assert_eq!(rig.state.rescue.as_ref().unwrap().real.display.scale_for(later, "DP-2"), 1.5);
+            crate::test_panels::settled();
             assert_eq!(load_settings().display.scale_for(later, "DP-2"), 1.5, "saved in the person's settings");
             assert_eq!(rig.state.settings.display.scale_for(later, "DP-2"), 1.5, "and Rescue shows the display at it");
             rig.state.leave_rescue();
@@ -6413,6 +6706,7 @@ mod settings_tests {
             assert!(!olo_xdg::experimental::otalk_enabled());
             assert!(matches!(reserve(&mut rig), Some(Reply::Error { .. })));
             assert!(matches!(toggle(&mut rig, true), Some(Reply::Ok)));
+            crate::test_panels::settled();
             assert!(olo_xdg::experimental::otalk_enabled() && load_settings().otalk_enabled());
             rig.state.ipc.disabling_otalk = true;
             assert!(matches!(reserve(&mut rig), Some(Reply::Error { .. })));
@@ -6434,6 +6728,7 @@ mod settings_tests {
             assert!(!window.alive());
             let _ordinary = Window::framed(&mut rig, 1);
             assert!(matches!(toggle(&mut rig, false), Some(Reply::Ok)));
+            crate::test_panels::settled();
             assert!(!olo_xdg::experimental::otalk_enabled() && !load_settings().otalk_enabled());
         });
     }

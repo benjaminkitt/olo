@@ -541,7 +541,7 @@ impl Desktop {
     }
 
     pub fn run(self) {
-        let args: Vec<_> = self.files.iter().filter_map(|path| path.to_str().map(str::to_owned)).collect();
+        let args: Vec<_> = self.files.iter().map(|path| instance::file_argument(path)).collect();
         if !self.options.preview && instance::forward(&self.options.app_id, &args) {
             return;
         }
@@ -550,7 +550,13 @@ impl Desktop {
 
     /// The host has already tried forwarding this launch and holds the
     /// app's exclusive registration for live changes.
-    pub fn run_local(mut self) {
+    pub fn run_local(self) {
+        self.run_local_with_ready(|| {});
+    }
+
+    /// Release the caller's launch lock once another request can reach
+    /// this process, including during a simultaneous first launch.
+    pub fn run_local_with_ready(mut self, ready: impl FnOnce()) {
         let preview = self.options.preview;
         if preview {
             self.isolate_preview();
@@ -687,7 +693,7 @@ impl Desktop {
                         activity.get_or_insert_with(olo_activity::HostedActivity::new);
                     }
                 } else if let Some(launch) = message.downcast_ref::<instance::Launch>() {
-                    let files = launch.args.iter().map(PathBuf::from).filter(|path| path.is_absolute()).collect();
+                    let files = launch.args.iter().filter_map(|arg| instance::argument_path(arg)).collect();
                     if terminal && launch.args.as_slice() == ["--quick-terminal"] {
                         olo_rex::toggle_quick_terminal();
                     } else if terminal
@@ -730,6 +736,7 @@ impl Desktop {
             if !preview {
                 instance::listen(&id, olo_kit::proxy());
             }
+            ready();
         });
         if terminal {
             olo_rex::HostedRex::shutdown();

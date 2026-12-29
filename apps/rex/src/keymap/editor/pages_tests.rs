@@ -53,6 +53,26 @@ fn each_page_lists_only_real_commands_in_the_requested_order() {
 }
 
 #[test]
+fn a_command_named_in_full_beats_a_page_keyword_but_keeps_the_page_accessible() {
+    let mut config = browser();
+    config.pages[0].keywords.extend(["switch".into(), "sessions".into()]);
+    let mut rows = [row("session.switch", "Switch Sessions…")];
+    let matches = matches(&config, None, &rows, &KeymapLayer::default(), "switch sessions");
+    assert_eq!(matches.links, [0]);
+    assert_eq!(matches.actions, [0]);
+    let select = |rows: &[Row], pages: &[CommandPage], query, live| matches.named_command(pages, rows, query, live);
+    assert_eq!(select(&rows, &config.pages, "switch sessions", 0), Some(1));
+    assert_eq!(select(&rows, &config.pages, "switch sessions…", 0), Some(1));
+    assert_eq!(select(&rows, &config.pages, "switch", 0), None);
+    assert_eq!(select(&rows, &config.pages, "switch sessions", 1), None);
+    rows[0].server = true;
+    assert_eq!(select(&rows, &config.pages, "switch sessions", 0), None);
+    rows[0].server = false;
+    config.pages[0].title = "Switch Sessions".into();
+    assert_eq!(select(&rows, &config.pages, "switch sessions", 0), None);
+}
+
+#[test]
 fn exact_ids_win_over_keyword_matches_and_titles_can_be_localized() {
     let mut config = browser();
     config.pages[1].keywords.push("client.sidebar.toggle".into());

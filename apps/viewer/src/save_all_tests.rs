@@ -57,6 +57,85 @@ fn opened(path: &Path) -> WindowHandle<Doc> {
     showing(path)
 }
 
+#[test]
+fn screenshot_edit_checks_the_movie_it_opens_after_the_lookup() {
+    if !own_program("screenshot_edit_checks_the_movie_it_opens_after_the_lookup") {
+        return;
+    }
+    let ended = viewer();
+    let scratch = crate::test_dir::new("viewer-receipt-");
+    let dir = scratch.path().canonicalize().unwrap();
+    let launch = |path: &Path| {
+        let id = olo_protocol::notifications::FileId::of(path).unwrap();
+        let args = vec!["--edit".to_owned(), format!("--saved-recording={id}"), path.to_str().unwrap().to_owned()];
+        hub(move |h| {
+            h.handle_args(&args, None);
+            h.docs.last().unwrap().window.clone()
+        })
+    };
+    let first = dir.join("First.mp4");
+    video_fixture(&first);
+    let original = launch(&first);
+    olo_kit::lint::until_drawn(&original, "the saved recording in its editor", |d, _| d.video_edit.is_some());
+
+    let movie = dir.join("Second.mp4");
+    std::fs::copy(&first, &movie).unwrap();
+    let replacement = dir.join("Replacement.mp4");
+    std::fs::copy(&first, &replacement).unwrap();
+    let (asked, answer) = crate::key_tests::stall(&movie);
+    let second = launch(&movie);
+    asked();
+    std::fs::rename(&replacement, &movie).unwrap();
+    drop(answer);
+    // Read the result in the same frame. The folder watch can start
+    // another load as soon as this one finishes.
+    let (send, received) = mpsc::channel();
+    olo_kit::lint::until_drawn(&second, "the answer to Edit", move |d, cx| {
+        let refused = match &d.content {
+            Content::Failed(_) => true,
+            Content::Other(p) if p.read(cx).failed() => true,
+            Content::Other(p) if p.read(cx).is_video() => false,
+            _ => return false,
+        };
+        send.send(refused).unwrap();
+        true
+    });
+    assert!(received.recv_timeout(HANG_GUARD).unwrap(), "the replacement recording reached Viewer");
+    // If Viewer already has the replacement open, Edit goes straight
+    // to its editor without asking the preview to load it again.
+    let existing = dir.join("Existing.mp4");
+    std::fs::copy(&first, &existing).unwrap();
+    let earlier = olo_protocol::notifications::FileId::of(&existing).unwrap();
+    std::fs::copy(&first, &replacement).unwrap();
+    std::fs::rename(&replacement, &existing).unwrap();
+    let current = opened(&existing);
+    hub(move |h| h.handle_args(&["--edit".to_owned(), format!("--saved-recording={earlier}"), existing.to_str().unwrap().to_owned()], None));
+    olo_kit::lint::until_drawn(&current, "the editor to check the open movie", |d, _| !d.opening_video);
+    assert_eq!(answer_alert("“Existing.mp4” changed outside this window.", "OK"), 1);
+    current.close();
+    original.close();
+    second.close();
+    ended.recv_timeout(HANG_GUARD).unwrap();
+}
+
+#[test]
+fn a_slow_watch_does_not_prevent_quitting_viewer() {
+    if !own_program("a_slow_watch_does_not_prevent_quitting_viewer") {
+        return;
+    }
+    let ended = viewer();
+    let dir = crate::test_dir::new("viewer-watch-");
+    let picture = dir.path().join("Photo.png");
+    picture_fixture(&picture);
+    let (asked, answer) = key_tests::stall(dir.path());
+    to_hub(ToHub::Open(picture));
+    asked();
+    to_hub(ToHub::Quit);
+    let quit = ended.recv_timeout(std::time::Duration::from_secs(5));
+    drop(answer);
+    assert_eq!(quit, Ok(()), "Viewer waited for the disk before handling Quit");
+}
+
 /// The window that shows `path`, once it shows it.
 fn showing(path: &Path) -> WindowHandle<Doc> {
     let wanted = path.to_owned();
@@ -88,7 +167,7 @@ fn answer(message: &'static str, button: &'static str) {
 }
 
 /// Whether an open window says `message`.
-fn alert_up(message: &'static str) -> bool {
+pub(super) fn alert_up(message: &'static str) -> bool {
     olo_kit::ask_windows_with(HANG_GUARD, move |cx, reply| {
         cx.flush_then(move |cx| {
             let said = olo_kit::agent::tree(cx).nodes.iter().any(|n| n.name.as_deref().is_some_and(|name| name.contains(message)));
@@ -315,6 +394,41 @@ fn a_picture_another_program_replaced_is_not_saved_over() {
     assert_eq!(shown_document(&windows[0]), ("Harbour.png".into(), true), "the failed window lost its edit");
     assert_eq!(shown_document(&windows[1]), ("Lighthouse.png".into(), false));
     for window in &windows {
+        window.close();
+    }
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end with its last window");
+}
+
+#[test]
+fn save_all_does_not_offer_a_copy_in_an_unavailable_folder() {
+    if !own_program("save_all_does_not_offer_a_copy_in_an_unavailable_folder") {
+        return;
+    }
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let ended = viewer();
+    let dir = crate::test_dir::new("viewer-copy-folder-");
+    let folder = dir.path().join("Badges");
+    std::fs::create_dir(&folder).unwrap();
+    let ico = folder.join("Badge.ico");
+    let png = dir.path().join("Harbour.png");
+    ico_fixture(&ico);
+    picture_fixture(&png);
+    let windows = [edited(&ico), edited(&png)];
+    let away = dir.path().join("Moved");
+    std::fs::rename(&folder, &away).unwrap();
+    std::fs::write(&folder, "not a folder").unwrap();
+    to_hub(ToHub::Quit);
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    assert!(!shows(&question, "Badge copy.png"), "{:?}", shown(&question));
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::rename(&away, &folder).unwrap();
+    press(&question, "Save All");
+    until_shown(&question, "OK");
+    assert_eq!(names_in(&folder), ["Badge.ico"]);
+    assert_eq!(image::image_dimensions(&png).unwrap(), (10, 30));
+    assert_eq!(shown_document(&windows[0]), ("Badge.ico".into(), true));
+    press(&question, "OK");
+    for window in windows {
         window.close();
     }
     ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end with its last window");
@@ -1118,6 +1232,89 @@ fn a_reveal_tracker_never_answers_lets_viewer_end_in_time() {
     std::mem::forget(reveal);
 }
 
+#[test]
+fn next_file_closes_the_previous_pdfs_save_as_and_export_panels() {
+    if !own_program("next_file_closes_the_previous_pdfs_save_as_and_export_panels") {
+        return;
+    }
+    let ended = viewer();
+    let dir = crate::test_dir::new("viewer-step-panels-");
+    let path = dir.path().join("Form.pdf");
+    std::fs::write(&path, pdfdoc::tests::sample_form()).unwrap();
+    picture_fixture(&dir.path().join("Photo.png"));
+    to_hub(ToHub::Open(path));
+    let window = hub(|h| h.docs[0].window.clone());
+    olo_kit::lint::until_drawn(&window, "the PDF and its neighbour", |d, cx| d.siblings.len() == 2 && matches!(&d.content, Content::Pdf(v) if v.read(cx).loaded()));
+    window.update(|d, cx| {
+        d.run("save-as", cx);
+        d.run("export", cx);
+        d.run("new-signature", cx);
+    });
+    after(&window);
+    let panels = || {
+        olo_kit::ask_windows_with(HANG_GUARD, |cx, reply| {
+            let title = cx.window_title().to_string();
+            if matches!(title.as_str(), "Save As" | "Export Flattened PDF" | "New Signature" | "Adjust Size") {
+                let _ = reply.send(title);
+            }
+        })
+    };
+    assert_eq!(panels().len(), 3);
+    window.update(|d, cx| d.run("next-file", cx));
+    loaded(&window, "Photo.png");
+    assert_eq!(shown_document(&window), ("Photo.png".into(), false));
+    assert!(panels().is_empty(), "a panel for Form.pdf remained open");
+    window.update(|d, cx| d.run("resize", cx));
+    after(&window);
+    assert_eq!(panels(), ["Adjust Size"]);
+    window.update(|d, cx| d.run("prev-file", cx));
+    olo_kit::lint::until_drawn(&window, "Form.pdf again", |d, cx| matches!(&d.content, Content::Pdf(v) if v.read(cx).loaded()));
+    assert!(panels().is_empty(), "Adjust Size stayed open on Form.pdf");
+    window.close();
+    ended.recv_timeout(HANG_GUARD).expect("Viewer still has an open panel");
+}
+
+#[test]
+fn a_late_picture_copy_leaves_a_text_fields_newer_copy_alone() {
+    if !own_program("a_late_picture_copy_leaves_a_text_fields_newer_copy_alone") {
+        return;
+    }
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("Harbour.png");
+    picture_fixture(&path);
+    picture_fixture(&scratch.path().join("Pier.png"));
+    let window = opened(&path);
+    // Hold the previous reply so Copy Picture waits in the queue.
+    let (release, wait) = mpsc::channel();
+    let first = Editor::new(path, (30, 10), |_| {});
+    hub(|h| h.shared.copies.clone()).copy(&first, move |_, _| wait.recv_timeout(HANG_GUARD).expect("the first copy was never released"));
+    window.update(|d, cx| {
+        d.run("copy", cx);
+        // A field's context menu copies directly, bypassing the window's Edit menu.
+        let find = text_field(cx, |f| f.hint("Find"));
+        find.update(cx, |f, cx| {
+            f.set_text("Harbour", cx);
+            f.select_all_text(cx);
+            f.copy_to_clipboard();
+        });
+        // Close waits for the copy. Stepping on cancels that request
+        // for Harbour, so the reply can't close Pier.
+        d.run("close", cx);
+        d.run("next-file", cx);
+    });
+    loaded(&window, "Pier.png");
+    olo_kit::lint::until_drawn(&window, "Copy Picture waiting", |d, _| d.copying.is_some());
+    release.send(()).unwrap();
+    olo_kit::lint::until_drawn(&window, "Copy Picture finished", |d, _| d.copying.is_none());
+    assert_eq!(shown_document(&window), ("Pier.png".into(), false));
+    let (tx, rx) = mpsc::channel();
+    olo_kit::clipboard::paste_item(move |item| tx.send(item.and_then(|i| i.text())).unwrap());
+    assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap().as_deref(), Some("Harbour"));
+    window.close();
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn't end with its last window");
+}
+
 /// The picture shown is what its edits are made on. Replaced by another
 /// program as the first edit is made, before the editor has read it,
 /// the editor says the picture changed outside its window, and Quit's
@@ -1250,6 +1447,41 @@ fn export_held(video: &WindowHandle<Doc>) -> mpsc::Sender<()> {
     go
 }
 
+#[test]
+fn an_upgrade_waits_for_the_closed_editors_export_to_remove_its_draft() {
+    if !own_program("an_upgrade_waits_for_the_closed_editors_export_to_remove_its_draft") {
+        return;
+    }
+    let ended = viewer();
+    let dir = crate::test_dir::new("viewer-export-cleanup-");
+    let clip = dir.path().join("Clip.mp4");
+    video_fixture(&clip);
+    let video = cut_video(&clip);
+    let (sealed, go) = video_edit::export_hold::at_seal();
+    video.update(|d, cx| d.run("edit-export", cx));
+    answer("Frame rate", "Export");
+    sealed.recv_timeout(HANG_GUARD).expect("the export never wrote its draft");
+    let (tx, rx) = mpsc::channel();
+    video.update(move |d, _| {
+        let cancel = d.video_edit.as_ref().unwrap().exporting.as_ref().unwrap().cancel.clone();
+        tx.send((d.shared.clone(), d.busy_said.clone(), cancel)).unwrap();
+    });
+    let (shared, busy, cancel) = rx.recv_timeout(HANG_GUARD).unwrap();
+    video.close();
+    let deadline = std::time::Instant::now() + HANG_GUARD;
+    while busy.load(Ordering::Relaxed) || !cancel.load(Ordering::Relaxed) {
+        assert!(std::time::Instant::now() < deadline, "close didn't cancel the export");
+        std::thread::park_timeout(std::time::Duration::from_millis(5));
+    }
+    let waiting = shared.upgrade_waits();
+    go.send(()).unwrap();
+    ended.recv_timeout(HANG_GUARD).expect("Viewer stayed open after the draft was removed");
+    assert!(waiting, "an upgrade could interrupt cleanup");
+    assert!(!shared.upgrade_waits());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    assert!(clip.exists());
+}
+
 /// Stop Editing pressed in the video editor's “Stop editing without
 /// exporting?”, once the window has put its editor away: the press is
 /// only queued when the alert is answered.
@@ -1364,7 +1596,7 @@ fn the_acts_save_and_question_stay_the_acts_when_closed() {
     window.update(|d, cx| d.leave(After::Close, cx));
     let why = SaveWhy::Unmade("the disk is full".into());
     deliver(EditEvent::SaveFailed { id, from: first.clone(), to: first.clone(), reason: why.to_string(), why });
-    answer("“Harbour.png” couldn't be saved.", "OK");
+    answer("“Harbour.png” couldn’t be saved.", "OK");
     assert!(window.is_open(), "the window closed when its save failed");
     to_hub(ToHub::Quit);
     answer("Save changes to “Harbour.png” before quitting?", "Cancel");
@@ -1410,7 +1642,7 @@ fn a_late_export_of_a_retired_editor_closes_nothing() {
     video_fixture(&clip);
     picture_fixture(&png);
     let video = cut_video(&clip);
-    let _first_go = export_held(&video);
+    let first_go = export_held(&video);
     let (first, first_edits) = editor_of(&video);
     video.update(|d, cx| d.run("edit-done", cx));
     stop_editing(&video);
@@ -1432,6 +1664,7 @@ fn a_late_export_of_a_retired_editor_closes_nothing() {
     after(&video);
     hub(|_| ());
     assert!(still_open(&picture), "the other window closed while the video still exported");
+    first_go.send(()).unwrap();
     second_go.send(()).unwrap();
     ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t quit once the export was done");
 }

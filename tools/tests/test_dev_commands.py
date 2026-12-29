@@ -1,6 +1,7 @@
 """Test Cargo command selection without building a project or starting a desktop."""
 
 from itertools import product
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,20 @@ class TestRunners(unittest.TestCase):
         self.tools = Path(__file__).resolve().parents[1] / "dev"
         (self.root / "Cargo.toml").write_text('[package]\nname = "demo"\n')
         (self.root / "target").mkdir()
+
+    def budget(self, tool, args, env):
+        # Keep the driver's normally shared log parent in the test folder.
+        fixture = """
+import runpy, sys, tempfile
+save = tempfile.NamedTemporaryFile
+def private(*args, **opts):
+    if opts.get("dir") == "/var/tmp":
+        opts["dir"] = "."
+    return save(*args, **opts)
+tempfile.NamedTemporaryFile = private
+runpy.run_path(sys.argv[1], run_name="__main__")
+"""
+        return subprocess.run([sys.executable, "-IB", "-c", fixture, tool, *args], cwd=self.root, env=env, timeout=10, capture_output=True, text=True)
 
     def test_test_exports_distinguish_crate_kinds_and_stay_within_the_export(self):
         exported = runpy.run_path(str(self.tools / "dev-artifacts"))["exported_tests"]
@@ -77,7 +92,7 @@ class TestRunners(unittest.TestCase):
                         export(["jato", "dev", "build"], folder, [one.name], cwd=self.root)
                     run.assert_called_once()
 
-    def commands(self, tool, args, jato, phases=((),)):
+    def commands(self, tool, args, jato, phases=((),), *, expected_error=None):
         # Only the stand-ins are on PATH. A release run records the test
         # program on disk, so let the driver stand in for that file too.
         log = self.root / "commands"
@@ -101,12 +116,12 @@ from pathlib import Path
 import sys, tomllib
 live = "--no-fail-fast" in sys.argv
 suffix = ".out" if live else ".build"
-log, = Path("/var/tmp").glob(f"olo-test-budget-{sys.argv[1]}-*{suffix}")
+log, = Path.cwd().glob(f"olo-test-budget-{sys.argv[1]}-*{suffix}")
 assert log.stat().st_mode & 0o777 == 0o600
 if live:
     config = tomllib.loads(sys.argv[sys.argv.index("--config") + 1])
     runner = config["target"]["cfg(unix)"]["runner"]
-    for setting in runner[-2:]:
+    for setting in runner[-3:]:
         folder = Path(setting.split("=", 1)[1])
         assert folder.is_dir() and folder.stat().st_mode & 0o777 == 0o700
 PY
@@ -118,6 +133,11 @@ PY
 esac
 case "$*" in
     *--no-run) echo "Executable unittests lib.rs ($0)" ;;
+    *--report-time*--exact*)
+        echo "Running unittests lib.rs ($0)"
+        echo "test checks::one ... ok"
+        echo "test result: ok. 1 passed"
+        ;;
     *--test-threads=1*) echo "running 2 tests"; echo "test change ... ok"; echo "test save ... ok" ;;
     *) echo "test demo ... ok" ;;
 esac
@@ -136,7 +156,14 @@ esac
                            XDG_CACHE_HOME=str(self.root / "cache"), JATO_DISABLE="1", JATO_OBSERVE="compilers",
                            JATO_CACHE_DIR=str(self.root / "cache"), OLO_RELEASE_TAG="test-tag")
             for phase in phases:
-                run = subprocess.run([sys.executable, tool, *args, *phase], cwd=self.root, env=env, capture_output=True, text=True)
+                if tool.name == "test-budget":
+                    run = self.budget(tool, [*args, *phase], env)
+                else:
+                    run = subprocess.run([sys.executable, tool, *args, *phase], cwd=self.root, env=env, capture_output=True, text=True)
+                if expected_error is not None:
+                    self.assertNotEqual(run.returncode, 0)
+                    self.assertIn(expected_error, run.stdout + run.stderr)
+                    continue
                 self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             return log.read_text().splitlines()
         finally:
@@ -232,6 +259,47 @@ exit "${STATUS:-0}"
                 f"{runner} -p demo --no-fail-fast -- --ignored --nocapture --test-threads=1 change save"
             ])
 
+    def test_armada_lint_keeps_a_stale_daemon_and_cli_out_of_the_selected_profile(self):
+        # Only run the selection and scratch-folder setup. No program in
+        # the simulated builds can be run and no service is started.
+        script = (self.tools / "armada-lint").read_text()
+        selection = script[script.index('host="$bin"'):script.index('export OLO_ARMADA_STATE_DIR=')]
+        prepare = script[script.index('mkdir -m 700 "$runtime"'):script.index("# (A stand-in for each harness")]
+        cpu = os.uname().machine
+        triple = f"{cpu}-unknown-linux-musl"
+        for profile, folder in (("debug", "armadad-dev"), ("jato-dev", "armadad-dev"), ("dev-opt", "dev-opt-target/armadad"), ("release", "armadad")):
+            target = self.root / profile
+            local = target / profile
+            carried = target / folder / triple / triple / "release"
+            for path in (local, carried):
+                path.mkdir(parents=True)
+                for name in ("olo-armadad", "oa"):
+                    (path / name).write_bytes(b"unrelated")
+                    (path / name).chmod(0o700)
+            payload = b"the current daemon"
+            (local / "olo-armada").write_bytes(b"client" + payload + b"data")
+            if profile != "jato-dev":
+                included = local / f"build/olo-armadad-carried/abc/out/olo-armadad-{cpu}"
+                included.parent.mkdir(parents=True)
+                included.write_bytes(payload)
+                (local / "olo-armada.d").write_text(f"olo-armada: {included}\n")
+            for fresh in (False, True):
+                with self.subTest(profile=profile, fresh=fresh):
+                    if fresh:
+                        (carried / "olo-armadad").write_bytes(payload)
+                    home = target / str(fresh)
+                    home.mkdir()
+                    probe = ('bin="$ARMADA_BIN"\nruntime="$HOME/run"\nOLO_ARMADA_SOCK="$HOME/test.sock"\n' +
+                             selection + 'mkdir -p "$state"\n' + prepare + 'echo "$host"\n')
+                    selected = subprocess.check_output(["/bin/sh", "-eu", "-c", probe], cwd=home, text=True, timeout=5,
+                                                        env=dict(PATH="/usr/bin:/bin", HOME=str(home), ARMADA_BIN=str(local)))
+                    host = Path(selected.strip())
+                    if fresh:
+                        self.assertEqual((host / "olo-armadad").read_bytes(), payload)
+                        self.assertEqual((host / "oa").read_bytes(), payload)
+                    else:
+                        self.assertEqual(host, local)
+
     def test_release_suite_builds_then_runs_live_in_the_same_profile(self):
         git = self.root / "git"
         git.write_text("#!/bin/sh\nexit 0\n")
@@ -247,12 +315,126 @@ exit "${STATUS:-0}"
                 self.assertEqual(options, "-Z unstable-options --report-time")
                 launch = tomllib.loads(setting)["target"]["cfg(unix)"]["runner"]
                 home = Path(launch[-2].removeprefix("HOME="))
+                scratch = Path(launch[-3].removeprefix("TMPDIR="))
                 self.assertEqual(home.parent, Path("/var/tmp"))
                 self.assertFalse(home.exists())
+                self.assertEqual(scratch.parent, self.root)
+                self.assertFalse(scratch.exists())
                 self.assertEqual(launch, [
                     "/usr/bin/env", "-u", "XDG_CONFIG_HOME", "-u", "XDG_STATE_HOME", "-u", "XDG_CACHE_HOME",
-                    "-u", "XDG_DATA_HOME", f"HOME={home}", f"XDG_RUNTIME_DIR={home}/run",
+                    "-u", "XDG_DATA_HOME", f"TMPDIR={scratch}", f"HOME={home}", f"XDG_RUNTIME_DIR={home}/run",
                 ])
+
+    def test_the_release_log_keeps_the_profile_and_the_verdict_of_each_program(self):
+        # These are the only programs on PATH. Cargo announces programs on
+        # stderr and libtest reports results on stdout. A test's own stderr
+        # can include a failure line from a child that it expected to fail.
+        git = self.root / "git"
+        git.write_text("""#!/bin/sh
+case "$1" in
+    ls-files) printf 'Cargo.toml\\0' ;;
+    rev-parse) echo head ;;
+esac
+""")
+        driver = self.root / "jato"
+        driver.write_text("""#!/bin/sh
+case "$*" in
+    *--no-run*)
+        echo "Executable unittests one ($PWD/jato)" >&2
+        echo "Executable unittests two ($PWD/git)" >&2
+        if [ "$CASE" = edits ]; then echo '# edited' >> Cargo.toml; fi ;;
+    *)
+        echo "Running unittests one ($PWD/jato)" >&2
+        echo "test nested ... FAILED" >&2
+        echo "Running unittests two ($PWD/git)" >&2
+        for n in one two; do
+            echo "running 1 test"
+            if [ "$CASE-$n" = nested-one ]; then
+                echo "test checks::same ... FAILED"
+                echo "running 1 test"
+                echo "test checks::child ... FAILED"
+                echo "test result: FAILED. 1 failed"
+                echo "test result: FAILED. 1 failed"
+                continue
+            fi
+            echo "test checks::same ... ok"
+            echo "test result: ok. 1 passed"
+        done
+        if [ "$CASE" != ok ]; then exit 13; fi ;;
+esac
+""")
+        for tool in (driver, git):
+            tool.chmod(0o700)
+        tool = self.tools / "test-budget"
+        env = dict(PATH=str(self.root), TMPDIR=str(self.root), HOME=str(self.root))
+        for case in ("ok", "failed", "nested", "edits"):
+            with self.subTest(case=case):
+                previous = set(self.root.glob("*.out"))
+                result = self.budget(tool, ["--release", "--repo", self.root, "--keep"], dict(env, CASE=case))
+                self.assertEqual(result.returncode == 0, case == "ok", result.stdout + result.stderr)
+                if case == "edits":
+                    self.assertFalse((self.root / "target/test-budget-built.json").exists())
+                    continue
+                output, = set(self.root.glob("*.out")) - previous
+
+                def replay():
+                    return subprocess.run([sys.executable, "-IB", tool, "--read", output], env=env, timeout=5, capture_output=True, text=True)
+
+                read = replay()
+                self.assertEqual(read.returncode, result.returncode, read.stdout + read.stderr)
+                self.assertIn("2 tests in", read.stdout)
+                if case == "nested":
+                    self.assertIn("checks::same, in jato (unittests one)", read.stdout)
+                    self.assertNotIn("in git (unittests two)", read.stdout)
+                self.assertIn("release", output.read_text().splitlines()[0])
+                output.write_text("\n".join(output.read_text().splitlines()[:-1]) + "\n")
+                self.assertNotEqual(replay().returncode, 0, "a partial run was accepted")
+                output.unlink()
+
+    def test_release_retry_requires_a_complete_run_and_a_pass_in_the_original_program(self):
+        git = self.root / "git"
+        git.write_text('#!/bin/sh\ncase "$1" in rev-parse|merge-base) echo old ;; esac\n')
+        git.chmod(0o700)
+        previous = self.root / "target/test-budget-built.json"
+        log = self.root / "previous.out"
+        binary = self.root / "jato"
+        full = (f"Running unittests lib.rs ({binary})\n"
+                "test checks::one ... FAILED\ntest checks::two ... ok\n"
+                "test result: FAILED. 1 passed\nerror: test failed, to rerun pass `-p demo --lib`\n"
+                "Doc-tests demo\ntest result: ok. 0 passed\nerror: 1 target failed:\n    `-p demo --lib`\n")
+
+        def retry(text, expected_error=None, *, archived=False):
+            clean = hashlib.sha256(b"\0").hexdigest()
+            if not archived:
+                previous.write_text(json.dumps(dict(head="old", profile=[], changes=clean, programs={str(binary): []})))
+                log.write_text(text)
+                if expected_error is None:
+                    os.link(previous, log.with_suffix(".build.json"))
+            return self.commands(self.tools / "test-budget", ["--repo", self.root, "--retry-failed", log], True, expected_error=expected_error)
+
+        for text, message in [(full.split("Doc-tests")[0], "completed workspace run"),
+                              (full.replace(str(binary), "other"), "does not cover"),
+                              (full.replace("checks::one", "checks::gone"), "did not pass")]:
+            with self.subTest(message=message):
+                retry(text, message)
+        build, live = retry(full)
+        self.assertEqual(build, "jato cargo test --workspace --no-run")
+        self.assertTrue(live.endswith("--report-time --exact checks::one"), live)
+        self.assertEqual(retry(full, archived=True)[0], build)
+
+        # The same failure in a current log. Keep the old build record
+        # across retries and require a complete run in its own profile.
+        separated = (f"test-budget: output v1 profile=debug\nRunning unittests lib.rs ({binary})\n"
+                     "Doc-tests demo\nerror: 1 target failed:\n    `-p demo --lib`\n"
+                     "\ntest-budget: standard output\nrunning 2 tests\n"
+                     "test checks::one ... FAILED\ntest checks::two ... ok\ntest result: FAILED. 1 passed\n"
+                     "running 0 tests\ntest result: ok. 0 passed\n")
+        complete = separated + "test-budget: run failed\n"
+        for rejected in (separated, complete.replace("profile=debug", "profile=release")):
+            log.write_text(rejected)
+            retry(rejected, "completed failure log in the same profile", archived=True)
+        log.write_text(complete)
+        self.assertEqual(retry(complete, archived=True)[0], build)
 
     def test_carried_check_runs_the_executable_reported_by_the_build(self):
         def intercept(args, **kwargs):

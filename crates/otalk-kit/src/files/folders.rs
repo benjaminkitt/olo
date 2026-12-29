@@ -116,7 +116,7 @@ impl Place {
     }
 
     fn name(&self) -> String {
-        self.path.file_name().map_or_else(|| "File System".to_owned(), |name| name.to_string_lossy().into_owned())
+        self.path.file_name().map_or_else(|| "File System".to_owned(), olo_kit::files::display_basename)
     }
 
     // Keeping each handle open rules out inode reuse. A directory may gain
@@ -427,7 +427,7 @@ fn act(choices: &Choices, item: &str, command: &str) -> Checked<Option<Outcome>>
                 return Err("Choose a file no larger than 64 MiB to copy.");
             }
             let answer = choices
-                .choose("Save As", FilePanel::save(PathBuf::new(), file.name()).message(format!("The otalk app “{}” will copy “{}” here.", choices.app, file.name())))
+                .choose("Save As", FilePanel::save(PathBuf::new(), file.path.file_name().ok_or(STALE)?).message(format!("The otalk app “{}” will copy “{}” here.", choices.app, file.name())))
                 .map_err(|_| SAVE_ERROR)?;
             let PanelResult::Chosen(path) = answer.result else { return Ok(None) };
             if !Arc::ptr_eq(&current(choices, false)?, &listing) || choices.cancel.stop.load(Ordering::Relaxed) {

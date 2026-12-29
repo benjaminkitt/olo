@@ -29,6 +29,8 @@ pub(super) struct Programs {
     checking: std::sync::atomic::AtomicBool,
     checked: Mutex<HashMap<CliKind, Sample>>,
     failed: Mutex<HashSet<PathBuf>>,
+    // Cache the saved choice, including no folder, across the agent's live updates.
+    pi_folder: Mutex<Option<Option<PathBuf>>>,
 }
 
 fn key(cli: CliKind) -> String {
@@ -113,6 +115,18 @@ fn validate(cli: CliKind, s: &Settings) -> Result<(), Error> {
 impl ArmadaEngine {
     pub(crate) fn program_settings(&self, cli: CliKind) -> Result<Settings, Error> {
         self.db.get_meta(&key(cli)).map_err(unavailable)?.map(|text| serde_json::from_str(&text).map_err(unavailable)).unwrap_or_else(|| Ok(Settings::default()))
+    }
+
+    pub(super) fn uses_default_pi_folder(&self, manifest: &olo_armada_proto::AgentManifest) -> bool {
+        let Some(path) = manifest.env.get("PI_CODING_AGENT_DIR") else { return false };
+        if manifest.env_strip.iter().any(|k| k == "PI_CODING_AGENT_DIR") || manifest.flags.iter().take_while(|s| *s != "--").any(|s| s == "--agent-dir") {
+            return false;
+        }
+        let mut folder = self.programs.pi_folder.lock().unwrap();
+        if folder.is_none() {
+            *folder = self.program_settings(CliKind::Pi).ok().map(|s| s.pi_folder);
+        }
+        folder.as_ref().and_then(|f| f.as_deref()) == Some(Path::new(path))
     }
 
     pub(crate) fn program_command(&self, cli: CliKind) -> Option<(PathBuf, Vec<String>)> {
@@ -266,10 +280,27 @@ impl ArmadaEngine {
                     if lock.is_some() || settings != self.program_settings(cli)? {
                         return Err(error("The program changed. Refresh and review it again."));
                     }
+                    let previous = settings.pi_folder;
                     settings = draft;
                     settings.revision += 1;
                     self.db.set_meta(&key(cli), Some(&serde_json::to_string(&settings).map_err(unavailable)?)).map_err(unavailable)?;
+                    let folder_changed = cli == CliKind::Pi && previous != settings.pi_folder;
+                    if folder_changed {
+                        *self.programs.pi_folder.lock().unwrap() = Some(settings.pi_folder.clone());
+                    }
                     drop(lock);
+                    // Existing agents keep their own folders. Tell open windows which
+                    // ones now use the host's choice and which no longer do.
+                    if folder_changed && let Ok(agents) = self.db.list_stored_agents(None) {
+                        for agent in agents {
+                            if agent.manifest.cli == CliKind::Pi
+                                && let Some(path) = agent.manifest.env.get("PI_CODING_AGENT_DIR")
+                                && [previous.as_deref(), settings.pi_folder.as_deref()].contains(&Some(Path::new(path)))
+                            {
+                                self.told(&agent);
+                            }
+                        }
+                    }
                     if cli == CliKind::Antigravity && settings.disable_quota {
                         self.quota_ownership_lost(cli);
                     }
@@ -332,10 +363,18 @@ impl ArmadaEngine {
     }
 
     fn version(&self, path: &Path, args: &[String]) -> Option<String> {
+        use std::os::unix::fs::DirBuilderExt as _;
+        // Some programs write settings even for --version. Keep the
+        // account's search path, but give each check an empty home.
+        let root = self.state_dir.join(format!("version-{}", new_id()));
+        fs::DirBuilder::new().mode(0o700).create(&root).ok()?;
         let mut text = [0; 4096];
         let cmd = &mut self.command(path);
+        cmd.current_dir(&root).env("HOME", &root).env("TMPDIR", &root);
         cmd.args(args).arg("--version");
-        let (status, n) = crate::probe::run(cmd, &mut text, Duration::from_secs(5), &Instant::now).ok()??;
+        let result = crate::probe::run(cmd, &mut text, Duration::from_secs(5), &Instant::now);
+        let _ = fs::remove_dir_all(root);
+        let (status, n) = result.ok()??;
         if !status.success() || n == text.len() {
             return None;
         }
@@ -640,11 +679,14 @@ mod tests {
         let (engine, _dir) = test_engine();
         let pi = engine.home_dir.join(".local/bin/pi");
         engine.agy_auth.override_cli(CliKind::Pi, pi.clone());
-        script(&pi, "#!/bin/sh\necho 1.0.0\n");
+        script(&pi, "#!/bin/sh\nset -e\n: > \"$HOME/version-home\"\n: > version-cwd\necho 1.0.0\n");
         let mut status = engine.program_status_info(CliKind::Pi).unwrap();
         assert_eq!(status.version, None);
         engine.verify_program(&mut status);
         assert_eq!(engine.program_status_info(CliKind::Pi).unwrap().version.as_deref(), Some("1.0.0"));
+        for name in ["version-home", "version-cwd"] {
+            assert!(!engine.home_dir.join(name).exists(), "--version wrote {name} into the account");
+        }
         let broken = pi.with_file_name("pi.new");
         script(&broken, "#!/bin/sh\nexit 1\n");
         fs::rename(&broken, &pi).unwrap();
@@ -852,22 +894,36 @@ END
         }
         assert!(save(Action::Validate(settings.clone())).is_ok());
         assert!(!home.join("received").exists(), "typing ran the program");
-        let add = |handle: &str| {
-            let manifest = olo_armada_proto::AgentManifest::minimal("t", handle, cli, home.to_string_lossy());
+        let add = |handle: &str, folder: Option<&str>| {
+            let mut manifest = olo_armada_proto::AgentManifest::minimal("t", handle, cli, home.to_string_lossy());
+            if let Some(folder) = folder {
+                manifest.env.insert("PI_CODING_AGENT_DIR".into(), folder.into());
+            }
             let reply = super::super::tests::ask(&engine, &person("ana"), olo_armada_proto::Request::AgentUpsert { manifest, start_now: false });
-            assert!(reply.ok, "{:?}", reply.error);
+            let Some(ResponseData::Agent(agent)) = reply.data else { panic!("{:?}", reply.error) };
+            agent
         };
-        add("before");
-        save(Action::Save(settings)).unwrap();
+        add("before", None);
+        save(Action::Save(settings.clone())).unwrap();
         assert!(save(Action::Save(Settings::default())).is_err());
         assert_eq!(engine.program_command(cli).unwrap().0, launcher);
-        add("after");
+        let seeded = add("after", None);
+        assert!(seeded.pi_default_folder);
+        assert!(seeded.env_names.iter().any(|name| name == "PI_CODING_AGENT_DIR"));
+        let private = add("private", Some("/private-pi-folder"));
+        assert!(!private.pi_default_folder);
+        assert!(!serde_json::to_string(&private).unwrap().contains("/private-pi-folder"));
         let before = engine.db.get_agent("t", "before").unwrap().manifest;
         assert!(!before.policy.trust_project && before.model.is_none());
         let after = engine.db.get_agent("t", "after").unwrap().manifest;
         assert!(after.policy.trust_project && !after.policy.full_permissions);
         assert_eq!(after.model.as_deref(), Some("private-model"));
         assert_eq!(Path::new(&after.env["PI_CODING_AGENT_DIR"]), home);
+        let pushes = engine.subscribe_push();
+        let target = engine.program_status_info(cli).unwrap().target;
+        let reset = Settings { revision: target.revision, pi_folder: None, ..settings };
+        engine.agent_program(&person("ana"), Request { target, action: Action::Save(reset) }).unwrap();
+        assert!(pushes.try_iter().any(|p| matches!(p, ServerPush::AgentUpdated(v) if v.handle == "after" && !v.pi_default_folder)));
         fs::remove_file(prefix).unwrap();
         assert!(engine.program_command(cli).is_none());
     }

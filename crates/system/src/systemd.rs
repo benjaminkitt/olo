@@ -199,21 +199,98 @@ impl UserUnit {
 /// User unit `name` as it stands (one that isn't there comes back
 /// `loaded: false`); Err only when the user manager can't be asked.
 pub fn user_unit(name: &str) -> Result<UserUnit> {
-    let conn = bus::session()?;
+    user_unit_on(bus::session()?, name).map(|(unit, _)| unit)
+}
+
+fn user_unit_on(conn: &zbus::blocking::Connection, name: &str) -> Result<(UserUnit, zvariant::OwnedObjectPath)> {
     let path: zvariant::OwnedObjectPath = bus::call(conn, SYSTEMD, MANAGER, MANAGER_IFACE, "LoadUnit", &(name,))?;
     let text = |p: &str| bus::property::<String>(conn, SYSTEMD, path.as_str(), UNIT_IFACE, p);
     if text("LoadState")? == "not-found" {
-        return Ok(UserUnit::default());
+        return Ok((UserUnit::default(), path));
     }
     const SERVICE: &str = "org.freedesktop.systemd1.Service";
-    Ok(UserUnit {
+    let unit = UserUnit {
         loaded: true,
         active: text("ActiveState")?,
         sub: text("SubState").unwrap_or_default(),
         since_us: bus::property::<u64>(conn, SYSTEMD, path.as_str(), UNIT_IFACE, "ActiveEnterTimestamp").unwrap_or(0),
         pid: bus::property::<u32>(conn, SYSTEMD, path.as_str(), SERVICE, "MainPID").unwrap_or(0),
         memory: bus::property::<u64>(conn, SYSTEMD, path.as_str(), SERVICE, "MemoryCurrent").ok().filter(|m| *m != u64::MAX),
-    })
+    };
+    Ok((unit, path))
+}
+
+/// The service's process, zero while a job is pending without a
+/// process, or None when it has stopped and no job is queued.
+pub fn user_service_pid(name: &str) -> Result<Option<u32>> {
+    user_service_pid_on(bus::session()?, name)
+}
+
+fn user_service_pid_on(conn: &zbus::blocking::Connection, name: &str) -> Result<Option<u32>> {
+    let (unit, path) = user_unit_on(conn, name)?;
+    if !unit.loaded {
+        return Ok(None);
+    }
+    if matches!(unit.active.as_str(), "inactive" | "failed") {
+        let (job, _): (u32, zvariant::OwnedObjectPath) = bus::property(conn, SYSTEMD, path.as_str(), UNIT_IFACE, "Job")?;
+        return Ok((job != 0).then_some(0));
+    }
+    Ok(Some(unit.pid))
+}
+
+#[cfg(test)]
+mod user_service_tests {
+    use super::*;
+    use zbus::blocking::connection::Builder;
+    use zvariant::OwnedObjectPath;
+
+    #[test]
+    fn an_inactive_user_service_can_still_have_a_start_job() {
+        struct Manager;
+        #[zbus::interface(name = "org.freedesktop.systemd1.Manager")]
+        impl Manager {
+            fn load_unit(&self, name: &str) -> OwnedObjectPath {
+                OwnedObjectPath::try_from(if name == "queued.service" { "/queued" } else { "/stopped" }).unwrap()
+            }
+        }
+
+        struct Unit(u32);
+        #[zbus::interface(name = "org.freedesktop.systemd1.Unit")]
+        impl Unit {
+            #[zbus(property)]
+            fn load_state(&self) -> &'static str {
+                "loaded"
+            }
+            #[zbus(property)]
+            fn active_state(&self) -> &'static str {
+                "inactive"
+            }
+            #[zbus(property)]
+            fn job(&self) -> (u32, OwnedObjectPath) {
+                (self.0, OwnedObjectPath::try_from(if self.0 == 0 { "/" } else { "/job/1" }).unwrap())
+            }
+        }
+
+        let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+        let server = std::thread::spawn(move || {
+            Builder::async_io_unix_stream(a)
+                .server(zbus::Guid::generate())
+                .unwrap()
+                .p2p()
+                .serve_at(MANAGER, Manager)
+                .unwrap()
+                .serve_at("/queued", Unit(1))
+                .unwrap()
+                .serve_at("/stopped", Unit(0))
+                .unwrap()
+                .build()
+                .unwrap()
+        });
+        let client = Builder::async_io_unix_stream(b).p2p().method_timeout(Duration::from_secs(5)).build().unwrap();
+        let _server = server.join().unwrap();
+        assert_eq!(user_service_pid_on(&client, "queued.service").unwrap(), Some(0));
+        assert_eq!(user_service_pid_on(&client, "stopped.service").unwrap(), None);
+    }
 }
 
 /// Restart user unit `name` (`"RestartUnit"`), or start or stop it, and

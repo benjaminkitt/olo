@@ -34,13 +34,12 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Read as _};
-use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
-use std::os::unix::net::UnixStream;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use olo_armada_proto::release::{SCREENS_MISSING, SCREENS_NEWER, build_release_repo, build_release_tag, build_release_version, format_release_name, release_matches, release_matches_from, release_ordering, release_spec};
 use olo_armada_proto::{CliKind, EventKind, HostPieceInfo, HostPiecesStatus, HostScreensUpdate, HostScreensUpdatePhase, PendingPieceUpdate, PieceSyncState, ServerPush, SkillsStand};
@@ -99,8 +98,23 @@ struct HelperProto {
     installs_from_repo: bool,
 }
 
-type FileStamp = (u64, SystemTime);
-type PoolSocketStamp = (u64, u64, i64, i64);
+/// An installation can preserve the old program's size and modification time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FileStamp {
+    device: u64,
+    inode: u64,
+    len: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl FileStamp {
+    pub(crate) fn read(path: &Path) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some(Self { device: meta.dev(), inode: meta.ino(), len: meta.len(), modified: (meta.mtime(), meta.mtime_nsec()), changed: (meta.ctime(), meta.ctime_nsec()) })
+    }
+}
+
 type ScreenReloads = Arc<Mutex<Vec<crate::screens::ScreenReload>>>;
 
 /// One look at the host's pieces ([`HostSync::inspect_release`]).
@@ -153,11 +167,10 @@ struct SyncState {
     active_child_pid: Option<u32>,
     /// Deduplication keys of Activity notices already emitted during this daemon run.
     emitted_notices: Vec<String>,
-    /// Cached `<helper> screen --protocol` probes keyed by `(path, len, modified)`.
+    /// Only a successful probe can answer a later inspection.
     helper_cache: HashMap<PathBuf, (FileStamp, HelperProto)>,
-    /// Cached `olo-pool-host --release` probe keyed by `(len, modified)`.
-    pool_release_cache: Option<(FileStamp, Option<String>)>,
-    live_pool: Option<(PoolSocketStamp, HostPieceInfo)>,
+    pool_release_cache: Option<(FileStamp, String)>,
+    live_pool: Option<(crate::pool::SocketStamp, HostPieceInfo)>,
 }
 
 /// Manages host-piece inspection and background catch-up for a daemon.
@@ -1048,8 +1061,7 @@ impl HostSync {
     }
 
     fn probe_helper_protocol(&self, home: &Path, helper: &Path) -> HelperProto {
-        let Ok(meta) = std::fs::metadata(helper) else { return HelperProto::default() };
-        let stamp = (meta.len(), meta.modified().unwrap_or(UNIX_EPOCH));
+        let Some(stamp) = FileStamp::read(helper) else { return HelperProto::default() };
         {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if let Some((cached_stamp, proto)) = st.helper_cache.get(helper)
@@ -1058,18 +1070,20 @@ impl HostSync {
                 return proto.clone();
             }
         }
-        let proto = run_command_bounded(
-            olo_armada_proto::fds::command(helper).args(["screen", "--protocol"]).env("HOME", home).stdin(Stdio::null()),
-            Duration::from_secs(5),
-        )
-        .and_then(|out| serde_json::from_slice::<serde_json::Value>(&out).ok())
-        .map(|v| HelperProto {
-            release: v["release"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned),
-            release_version: v["release_version"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned),
-            installs_from_repo: v["capabilities"].as_array().is_some_and(|caps| caps.iter().any(|c| c == "install-repo")),
-        })
-        .unwrap_or_default();
-
+        let Some(proto) = run_command_bounded(olo_armada_proto::fds::command(helper).args(["screen", "--protocol"]).env("HOME", home).stdin(Stdio::null()), Duration::from_secs(5), 128 * 1024)
+            .and_then(|out| serde_json::from_slice::<serde_json::Value>(&out).ok())
+            .filter(serde_json::Value::is_object)
+            .map(|v| HelperProto {
+                release: v["release"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned),
+                release_version: v["release_version"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned),
+                installs_from_repo: v["capabilities"].as_array().is_some_and(|caps| caps.iter().any(|c| c == "install-repo")),
+            })
+        else {
+            return HelperProto::default();
+        };
+        if FileStamp::read(helper) != Some(stamp) {
+            return HelperProto::default();
+        }
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.helper_cache.insert(helper.to_path_buf(), (stamp, proto.clone()));
         proto
@@ -1091,11 +1105,11 @@ impl HostSync {
         let link = std::fs::read_link(&pool_bin).ok().map(|p| p.to_string_lossy().into_owned());
         // A desktop pool can answer while the installed host service is
         // stopped. Its release says nothing about the host binary.
-        let stamp = |path: &Path| std::fs::metadata(path).ok().filter(|meta| meta.file_type().is_socket()).map(|meta| (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()));
+        use crate::pool::socket_stamp;
         let socket = engine.pool.host();
-        let (identity, live) = if let Some((path, before)) = socket.as_deref().and_then(|path| Some((path, stamp(path)?))) {
-            let answer = UnixStream::connect(path).and_then(|stream| crate::pool::PoolAt::ask_on(stream, &serde_json::json!({ "do": "status" })));
-            let same = stamp(path) == Some(before);
+        let (identity, live) = if let Some((path, before)) = socket.as_deref().and_then(|path| Some((path, socket_stamp(path)?))) {
+            let answer = crate::pool::connect_to(path).and_then(|stream| crate::pool::PoolAt::ask_on(stream, &serde_json::json!({ "do": "status" })));
+            let same = socket_stamp(path) == Some(before);
             let transient = answer.as_ref().is_err_and(|error| matches!(error.kind(), std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut));
             if same
                 && transient
@@ -1127,27 +1141,26 @@ impl HostSync {
     }
 
     fn probe_pool_release(&self, home: &Path, pool_bin: &Path) -> Option<String> {
-        let Ok(meta) = std::fs::metadata(pool_bin) else { return None };
-        let stamp = (meta.len(), meta.modified().unwrap_or(UNIX_EPOCH));
+        let stamp = FileStamp::read(pool_bin)?;
         {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if let Some((cached_stamp, rel)) = &st.pool_release_cache
                 && *cached_stamp == stamp
             {
-                return rel.clone();
+                return Some(rel.clone());
             }
         }
-        let rel = run_command_bounded(
-            olo_armada_proto::fds::command(pool_bin).arg("--release").env("HOME", home).stdin(Stdio::null()),
-            Duration::from_secs(5),
-        )
-        .and_then(|out| String::from_utf8(out).ok())
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty());
+        let rel = run_command_bounded(olo_armada_proto::fds::command(pool_bin).arg("--release").env("HOME", home).stdin(Stdio::null()), Duration::from_secs(5), 128 * 1024)
+            .and_then(|out| String::from_utf8(out).ok())
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())?;
 
+        if FileStamp::read(pool_bin) != Some(stamp) {
+            return None;
+        }
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.pool_release_cache = Some((stamp, rel.clone()));
-        rel
+        Some(rel)
     }
 
     /// Run `<helper> screen install --tag <spec> [--repo <repo>] --no-chrome --wait-for-network`
@@ -1444,35 +1457,88 @@ fn rebuild_pending(status: &mut HostPiecesStatus, release: &DaemonRelease, stale
     status.pending_updates = pending;
 }
 
-/// Run a short probe command with a deadline guard so a hung helper never blocks the worker.
-fn run_command_bounded(cmd: &mut std::process::Command, limit: Duration) -> Option<Vec<u8>> {
-    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+/// The probe and its output share a deadline. A helper can exit while a descendant
+/// still has its output pipe open. Keep the group leader until the pipe closes.
+pub(crate) fn run_command_bounded(cmd: &mut std::process::Command, limit: Duration, max: usize) -> Option<Vec<u8>> {
+    use std::os::fd::AsRawFd as _;
+    use std::os::unix::process::CommandExt as _;
+    let deadline = Instant::now() + limit;
+    let mut child = cmd.process_group(0).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut bytes = Vec::new();
+    let mut buf = [0; 8192];
     let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = (&mut stdout).take(128 * 1024).read_to_end(&mut buf);
-        buf
-    });
-    let deadline = std::time::Instant::now() + limit;
-    let ok = loop {
-        match child.try_wait() {
-            Ok(Some(st)) => break st.success(),
-            Ok(None) if std::time::Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break false;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-            Err(_) => break false,
+    let mut pipe = libc::pollfd { fd: stdout.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        let ms = left.as_millis().clamp(1, i32::MAX as u128) as i32;
+        // SAFETY: poll has one entry and we own the pipe's only reader.
+        match unsafe { libc::poll(&mut pipe, 1, ms) } {
+            -1 if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => continue,
+            n if n <= 0 => break,
+            _ => {}
         }
-    };
-    let buf = reader.join().ok()?;
-    ok.then_some(buf)
+        match stdout.read(&mut buf) {
+            Ok(0) => {
+                loop {
+                    match child.try_wait() {
+                        Ok(Some(status)) => return status.success().then_some(bytes),
+                        Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(1)),
+                        _ => break,
+                    }
+                }
+                break;
+            }
+            Ok(n) if n <= max - bytes.len() => bytes.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            _ => break,
+        }
+    }
+    // SAFETY: this probe leads its own group and has not been reaped.
+    unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+    let _ = child.wait();
+    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_probes_retry_after_failure_and_recognize_replaced_binaries() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let engine = ArmadaEngine::open_in(dir.path().join("state"), dir.path().join("armada.sock"), dir.path().join("home"), "dana".into(), dir.path().join("run")).unwrap();
+        let sync = HostSync::new(&engine.home_dir, &engine.state_dir);
+        let helper = engine.home_dir.join(format!(".local/share/olo/rex-link/olo-rex-link-test-{}", std::env::consts::ARCH));
+        let pool = engine.home_dir.join(".local/share/olo/pool/olo-pool-host");
+        let install = |version: &str| {
+            for (file, answer) in [(&helper, format!(r#"{{"release":"{version}"}}"#)), (&pool, version.to_owned())] {
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                let next = file.with_extension("next");
+                std::fs::write(&next, format!("#!/bin/sh\n[ -f \"$HOME/ready\" ] || exit 1\necho '{answer}'\n")).unwrap();
+                std::fs::set_permissions(&next, std::fs::Permissions::from_mode(0o700)).unwrap();
+                std::fs::File::open(&next).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+                std::fs::rename(next, file).unwrap();
+            }
+        };
+        let seen = || {
+            let status = sync.inspect_release(&engine, &sync.release(), None).status;
+            (status.helper.release, status.pool.release)
+        };
+        install("v2026.01.01");
+        assert_eq!(seen(), (None, None));
+        std::fs::write(engine.home_dir.join("ready"), "").unwrap();
+        assert_eq!(seen(), (Some("v2026.01.01".into()), Some("v2026.01.01".into())));
+        install("v2026.01.02");
+        assert_eq!(seen(), (Some("v2026.01.02".into()), Some("v2026.01.02".into())));
+    }
+
+    #[test]
+    fn host_probes_stop_when_a_descendant_keeps_stdout_open() {
+        let mut command = olo_armada_proto::fds::command("/bin/sh");
+        command.args(["-c", "sleep 2 & echo v2026.01.01"]);
+        let result = run_command_bounded(&mut command, Duration::from_millis(200), 128 * 1024);
+        assert!(result.is_none(), "the helper never closed its output before the deadline");
+    }
 
     #[test]
     fn issue209_worker_spawn_failure_drops_the_confirmation() {

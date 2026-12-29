@@ -21,11 +21,26 @@ This setting starts off and applies to all your OTalk profiles.
 Upgrades keep your choice. A standalone pilot and the desktop both
 need versions that support this preference.
 
-Deskbar shows your registered apps and adds **New App…** at the bottom
-of the **O** menu when it finds the host. Right-click an app’s title
+Open **O ▸ OTalk Apps** in Deskbar. Choose an app to start it. Try
+**Sam and the O Rings**, **Quiz** or **Olo Rex Client**. The existing
+desktop apps and shortcuts stay in place. Choose **New App…** at the
+bottom of the **O** menu to make your own. Right-click an app’s title
 tab or its Deskbar button for **Change App** or **Change Game**.
 In DeskCalc and Screenshot you can also right-click inside the window
 or press Shift+F10. Choose **Change App** at the bottom of the menu.
+
+OTalk prepares each app the first time you choose it. Later launches
+keep your data and personal changes. The standalone apps use the
+desktop profile in `$XDG_DATA_HOME/olo/otalk` (usually
+`~/.local/share/olo/otalk`). If an app is absent there, Deskbar can
+reopen its earlier `otalk-demo-APP` profile or Sam’s `otalk-sam-11`
+profile beside it. **Hours**, **Billing** and **Research Notebook**
+share the separate `otalk-demo` profile with sample records.
+
+You can also launch a menu item from a terminal on the same desktop
+with `olo-otalk bundled quiz`. To drive Deskbar, invoke
+`otalk-app:quiz` on its window. Substitute another bundled package ID
+for `quiz`. Both routes require the experimental setting.
 
 To turn OTalk off, close its windows and clear the checkbox. You can
 turn it back on without reinstalling your apps. The desktop keeps
@@ -67,7 +82,8 @@ separately with `otalk provider-demo planner` and
 
 Run `otalk --profile "$profile" open hours --new-window` to open a second
 window. Both windows take part in changes. Use the same display for both.
-To opt into a Deskbar entry, run `otalk --profile "$profile" register hours`.
+To add a separate launcher for this particular profile, run
+`otalk --profile "$profile" register hours`.
 `unregister hours` removes that profile's entry. Neither command changes
 the default file handler. Keep the binary in place while registered.
 
@@ -484,8 +500,9 @@ preset selects a 49 px airbrush.
 
 ## Try Olo Rex Client in OTalk
 
-Enable OTalk in Preferences first. Choose an unused profile. For the
-standalone pilot, replace the first line with `host=bin/otalk`.
+Enable OTalk in Preferences and choose **O ▸ OTalk Apps ▸ Olo Rex Client**.
+To try a separate copy from a terminal, choose an unused profile. For
+the standalone pilot, replace the first line with `host=bin/otalk`.
 
 ```sh
 host=olo-otalk
@@ -521,6 +538,18 @@ separate Rex client can stay closed.
 **Get Started** walks through appearance, agent integration, importing
 settings and pairing. Close saves your place. Next never grants access,
 edits a file or starts an agent.
+
+On **Choose your coding agents**, open **Set Up Coding Agents…**.
+Check the folder and read the instructions before choosing **Install
+Skill**. Agents listed together share that file. **Ask agents to name
+new sessions** starts off. Turn it on to include instructions for naming
+an unnamed session when an agent starts a task.
+
+To change that choice later, reopen **Set Up Coding Agents…**, select
+the same group and change the checkbox. Review the end of the preview,
+then choose **Update Skill**. Cancel leaves the file unchanged. Rex
+leaves personal edits and linked files alone. **Undo Setup** can remove
+only a skill installed from the current window.
 
 On **Bring your settings**, choose **Import Settings…** to review
 colors and fonts from a file. You can choose which changes to keep.

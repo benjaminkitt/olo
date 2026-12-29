@@ -41,6 +41,36 @@ pub struct List {
     pub level: u8,
 }
 
+/// Word and RTF reserve list 1 for bullets. Each run of numbered
+/// paragraphs gets a new list so numbering can restart in each cell.
+#[derive(Default)]
+struct Numbering {
+    count: u32,
+    active: bool,
+    counts: [u32; 9],
+}
+
+impl Numbering {
+    fn item(&mut self, list: Option<List>) -> Option<(u32, usize)> {
+        let Some(list) = list else {
+            self.active = false;
+            return None;
+        };
+        let level = list.level.min(8) as usize;
+        if !list.numbered {
+            return Some((1, level));
+        }
+        if !self.active {
+            self.active = true;
+            self.count += 1;
+            self.counts = [0; 9];
+        }
+        self.counts[level] += 1;
+        self.counts[level + 1..].fill(0);
+        Some((self.count + 1, level))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Paragraph {
     pub kind: Kind,
@@ -49,6 +79,9 @@ pub struct Paragraph {
     pub indent: u8,
     pub align: Align,
     pub spans: Vec<Span>,
+    /// Character formatting set on the paragraph break itself in RTF.
+    /// A cell's final paragraph uses [`Table::ends`] instead.
+    pub end: Option<Box<Span>>,
     /// A table here, in the flow of paragraphs, instead of text (its
     /// spans are empty).
     pub table: Option<Table>,
@@ -171,8 +204,8 @@ pub enum TabAlign {
 }
 
 /// A table: rows of cells, each cell paragraphs of its own (a table in
-/// a cell comes in as its paragraphs). Every row has a cell for each
-/// column, and every cell a paragraph at least (`Document::tidy`).
+/// a cell comes in as its paragraphs). Rows can have different lengths.
+/// Each cell has at least one paragraph (`Document::tidy`).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Table {
     pub rows: Vec<Vec<Vec<Paragraph>>>,
@@ -181,14 +214,13 @@ pub struct Table {
     /// Each column's width, relative to the others (any unit); none:
     /// as wide as each other.
     pub widths: Vec<f32>,
-    /// Each cell's end, by row and column: its character formatting, as
-    /// a span with no text (and no link: that is the text's). A program
+    /// Each cell's end, by row and column, as a span with no text.
+    /// RTF also keeps a link on the cell end itself. A program
     /// that keeps a row as one line gives it to the tab between two
     /// cells. RTF writes it in a group around the cell's `\cell` that
     /// starts again from `\plain`, Word as the cell's last paragraph
-    /// mark; OpenDocument has no place for it. A monospaced family's name
-    /// reads back as `monospace`, as in text ([`Span::font`]). Empty when
-    /// every end is plain (`Document::tidy`).
+    /// mark. OpenDocument has no place for it. Empty when every end is
+    /// plain (`Document::tidy`).
     pub ends: Vec<Vec<Span>>,
 }
 
@@ -241,16 +273,17 @@ impl Table {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Span {
     pub text: String,
+    /// This text specifies its full style. A heading may turn bold off,
+    /// for example, or a link may turn off its underline.
+    pub exact: bool,
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
     pub strike: bool,
     pub size: Option<f32>,
     pub color: Option<[u8; 3]>,
-    /// A font family of its own. The readers take a family whose name
-    /// holds "mono", "courier", "consolas", "menlo", "code" or "fixed"
-    /// (Consolas, Fira Code) as `monospace` with no family, in text and
-    /// in cells' ends alike. The writers write a family as named.
+    /// The font family, including named monospaced faces. Each format's
+    /// default monospaced face reads back as `monospace` alone.
     pub font: Option<String>,
     /// Monospaced, in the writer's own monospaced family when `font` is
     /// none.
@@ -265,8 +298,8 @@ impl Span {
     /// Text in the same style and link (a picture span's picture is not
     /// copied).
     pub fn with_text(&self, text: impl Into<String>) -> Span {
-        let Span { bold, italic, underline, strike, size, color, ref font, monospace, ref link, .. } = *self;
-        Span { text: text.into(), bold, italic, underline, strike, size, color, font: font.clone(), monospace, link: link.clone(), picture: None }
+        let Span { exact, bold, italic, underline, strike, size, color, ref font, monospace, ref link, .. } = *self;
+        Span { text: text.into(), exact, bold, italic, underline, strike, size, color, font: font.clone(), monospace, link: link.clone(), picture: None }
     }
 
     /// Whether two spans have the same character formatting (their
@@ -281,7 +314,7 @@ impl Span {
     /// Whether two spans of text look the same and link to the same
     /// place. A picture span is like no other.
     fn same_style(&self, o: &Span) -> bool {
-        self.picture.is_none() && o.picture.is_none() && self.same_format(o) && self.link == o.link
+        self.picture.is_none() && o.picture.is_none() && self.exact == o.exact && self.same_format(o) && self.link == o.link
     }
 
     /// Whether it has no character formatting of its own.
@@ -345,26 +378,30 @@ pub(crate) fn bits(part: &str) -> Vec<Bit<'_>> {
 /// `{page}` and `{pages}`) made its three parts: one part alone goes where
 /// its paragraph's alignment puts it.
 pub(crate) fn parts(text: &str, align: Align) -> [String; 3] {
-    let text = text.trim_matches(['\n', ' ']);
-    let mut v: Vec<String> = text.split('\t').map(|s| s.trim().to_owned()).collect();
-    if v.len() == 1 {
-        let one = v.remove(0);
-        return match align {
-            Align::Center => [String::new(), one, String::new()],
-            Align::Right => [String::new(), String::new(), one],
-            _ => [one, String::new(), String::new()],
-        };
+    let mut fields = text.split('\t');
+    let first = fields.next().unwrap_or_default().to_owned();
+    if let Some(center) = fields.next() {
+        // Our page has three positions. Keep any extra text on the right.
+        let right = fields.filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+        return [first, center.to_owned(), right];
     }
-    v.resize(3, String::new());
-    // (More than three: the rest goes on the right.)
-    let right = v[2..].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" ");
-    [v[0].clone(), v[1].clone(), right]
+    match align {
+        Align::Center => [String::new(), first, String::new()],
+        Align::Right => [String::new(), String::new(), first],
+        _ => [first, String::new(), String::new()],
+    }
 }
 
 impl Document {
+    /// Write both parts when the user explicitly cleared the header and
+    /// footer. Omitting both would restore the default page number.
+    fn writes_page_part(&self, parts: &[String; 3]) -> bool {
+        parts.iter().any(|s| !s.is_empty()) || (self.page_set && self.header.iter().chain(&self.footer).all(String::is_empty))
+    }
+
     /// Neighbouring spans of the same style run together, empty ones go,
     /// and a paragraph holding a line break becomes two; tables' cells
-    /// likewise, every row as wide as the widest, every cell with a
+    /// likewise, each row keeping its cells, every cell with a
     /// paragraph, column widths shares of the width (or none), cell ends
     /// one a cell (or none when all are plain), and a table with no rows
     /// gone. A picture span keeps its place and is never run together
@@ -384,14 +421,15 @@ fn tidy(paragraphs: Vec<Paragraph>) -> Vec<Paragraph> {
             if picture.data.is_empty() {
                 continue;
             }
-            out.push(Paragraph { picture: Some(picture), align: p.align, ..Paragraph::default() });
+            out.push(Paragraph { picture: Some(picture), align: p.align, end: p.end, ..Paragraph::default() });
             continue;
         }
         if let Some(mut t) = p.table.take() {
             // Empty rows go, and their ends with them. (A table whose
             // ends are all plain has none to keep: nothing is made for it.)
             let mut ends = std::mem::take(&mut t.ends);
-            if ends.iter().flatten().all(Span::plain) {
+            let plain = |end: &Span| end.plain() && end.link.is_none();
+            if ends.iter().flatten().all(plain) {
                 ends.clear();
                 t.rows.retain(|r| !r.is_empty());
             } else {
@@ -406,19 +444,17 @@ fn tidy(paragraphs: Vec<Paragraph>) -> Vec<Paragraph> {
                 t.widths.clear();
             }
             t.widths = if t.widths.is_empty() { Vec::new() } else { t.shares() };
-            // One end a cell, its formatting alone, while an end of a
-            // cell kept has some.
-            if ends.iter().any(|row| row.iter().take(columns).any(|e| !e.plain())) {
-                for row in &mut ends {
-                    row.resize_with(columns, Span::default);
+            // Keep the style and link of each remaining cell end.
+            if ends.iter().zip(&t.rows).any(|(row, cells)| row.iter().take(cells.len()).any(|e| !plain(e))) {
+                for (row, cells) in ends.iter_mut().zip(&t.rows) {
+                    row.resize_with(cells.len(), Span::default);
                     for end in row.iter_mut() {
-                        (end.text, end.picture, end.link) = (String::new(), None, None);
+                        (end.text, end.picture) = (String::new(), None);
                     }
                 }
                 t.ends = ends;
             }
             for row in &mut t.rows {
-                row.resize_with(columns, Vec::new);
                 for cell in row.iter_mut() {
                     *cell = tidy(std::mem::take(cell));
                     if cell.is_empty() {
@@ -430,6 +466,7 @@ fn tidy(paragraphs: Vec<Paragraph>) -> Vec<Paragraph> {
             continue;
         }
         let spans = std::mem::take(&mut p.spans);
+        let end = p.end.take();
         let mut cur = p.clone();
         for s in spans {
             // A picture: where it is, never run together with another.
@@ -452,6 +489,7 @@ fn tidy(paragraphs: Vec<Paragraph>) -> Vec<Paragraph> {
                 }
             }
         }
+        cur.end = end;
         out.push(lone_picture(cur));
     }
     out
@@ -460,7 +498,7 @@ fn tidy(paragraphs: Vec<Paragraph>) -> Vec<Paragraph> {
 /// A paragraph that is one plain picture span and nothing else, set only
 /// by its alignment, as the picture paragraph it is written as.
 fn lone_picture(mut p: Paragraph) -> Paragraph {
-    let Paragraph { kind, list, indent, align, spans, table, left, first, right, tabs, picture } = &p;
+    let Paragraph { kind, list, indent, align, spans, table, left, first, right, tabs, picture, .. } = &p;
     let set_by_alignment_alone = *kind == Kind::Body && list.is_none() && *indent == 0 && table.is_none() && *left == 0.0 && *first == 0.0 && *right == 0.0 && tabs.is_empty() && picture.is_none();
     let plain_picture = |s: &Span| s.picture.is_some() && s.text.is_empty() && s.link.is_none() && s.plain();
     if set_by_alignment_alone
@@ -469,7 +507,7 @@ fn lone_picture(mut p: Paragraph) -> Paragraph {
     {
         let align = *align;
         let picture = p.spans.pop().and_then(|s| s.picture);
-        return Paragraph { picture, align, ..Paragraph::default() };
+        return Paragraph { picture, align, end: p.end, ..Paragraph::default() };
     }
     p
 }
@@ -693,12 +731,32 @@ mod tests {
     }
 
     #[test]
+    fn adjacent_tables_keep_their_widths_short_rows_and_numbered_cells() {
+        let p = |text: &str| Paragraph { spans: vec![Span::default().with_text(text)], ..Paragraph::default() };
+        let numbered = |text| Paragraph { list: Some(List { numbered: true, level: 0 }), ..p(text) };
+        let table = |header, widths, rows| Paragraph { table: Some(Table { header, widths, rows, ..Table::default() }), ..Paragraph::default() };
+        let doc = Document {
+            paragraphs: vec![
+                table(true, vec![0.25, 0.75], vec![vec![vec![p("Header")]], vec![vec![numbered("one"), numbered("two")], vec![p("second cell")]]]),
+                table(false, vec![0.5, 0.5], vec![vec![vec![p("left")], vec![numbered("one again")]], vec![vec![p("last")]]]),
+            ],
+            ..Document::default()
+        };
+        for (bytes, name) in [write_rtf(&doc), write_docx(&doc), write_odt(&doc)].into_iter().zip(["tables.rtf", "tables.docx", "tables.odt"]) {
+            assert_eq!(read_bytes(Path::new(name), &bytes.unwrap()).unwrap().paragraphs, doc.paragraphs, "{name}");
+        }
+    }
+
+    #[test]
     fn odt_round_trip() {
         let mut doc = sample();
         // (OpenDocument has no place for a cell's end.)
         for p in &mut doc.paragraphs {
             if let Some(t) = &mut p.table {
                 t.ends.clear();
+            }
+            for pic in p.picture.iter_mut().chain(p.spans.iter_mut().filter_map(|s| s.picture.as_mut())) {
+                pic.alt = "  A & B <printer>  ".into();
             }
         }
         let back = read_odt(&write_odt(&doc).unwrap()).unwrap();
@@ -745,6 +803,20 @@ mod tests {
         to.finish().unwrap().into_inner()
     }
 
+    #[test]
+    fn page_fields_keep_spaces_extra_text_and_an_explicitly_blank_page_number() {
+        let mut doc = Document { page_set: true, header: [" A ".into(), " B ".into(), "C\tD".into()], footer: ["  ".into(), " {page} of {pages} ".into(), " Right  ".into()], ..Document::default() };
+        for (bytes, name) in [write_rtf(&doc), write_docx(&doc), write_odt(&doc)].into_iter().zip(["page.rtf", "page.docx", "page.odt"]) {
+            let back = read_bytes(Path::new(name), &bytes.unwrap()).unwrap();
+            assert_eq!(back.header, [" A ", " B ", "C D"], "{name}");
+            assert_eq!(back.footer, doc.footer, "{name}");
+        }
+        doc.header = Default::default();
+        doc.footer = Default::default();
+        assert!(read_docx(&write_docx(&doc).unwrap()).unwrap().page_set);
+        assert!(read_odt(&write_odt(&doc).unwrap()).unwrap().page_set);
+    }
+
     /// An OpenDocument header and footer with nothing in them, not even
     /// a paragraph, are set still: their pages print no number.
     #[test]
@@ -778,6 +850,24 @@ mod tests {
         assert_eq!(read_odt(&odt).unwrap().paragraphs, doc.paragraphs);
     }
 
+    #[test]
+    fn word_text_boxes_keep_the_text_and_formatting_around_their_anchor() {
+        let docx = rezipped(&write_docx(&Document::default()).unwrap(), "word/document.xml", |_| {
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+            <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Before </w:t>
+            <w:drawing><w:txbxContent>
+              <w:p><w:r><w:t>Inside</w:t></w:r></w:p>
+              <w:p><w:r><w:t>Second line</w:t></w:r></w:p>
+            </w:txbxContent></w:drawing><w:t>after</w:t></w:r></w:p>
+            <w:p><w:r><w:t>Next</w:t></w:r></w:p>
+            </w:body></w:document>"#
+                .into()
+        });
+        let paragraph = |text| Paragraph { spans: vec![Span::default().with_text(text)], ..Paragraph::default() };
+        let outside = Paragraph { align: Align::Right, spans: vec![Span { bold: true, ..Span::default().with_text("Before after") }], ..Paragraph::default() };
+        assert_eq!(read_docx(&docx).unwrap().paragraphs, [outside, paragraph("Inside"), paragraph("Second line"), paragraph("Next")]);
+    }
+
     /// Word's record of what a run's, a paragraph mark's or a
     /// paragraph's formatting was before a tracked change
     /// (`w:rPrChange`, `w:pPrChange`) is history: the text, a cell's end
@@ -792,5 +882,9 @@ mod tests {
                 .replace("</w:pPr>", &format!("<w:pPrChange {change}><w:pPr><w:pStyle w:val=\"Heading1\"/><w:jc w:val=\"right\"/></w:pPr></w:pPrChange></w:pPr>"))
         });
         assert_eq!(read_docx(&docx).unwrap(), doc);
+
+        let docx =
+            rezipped(&docx, "word/header1.xml", |_| r#"<w:hdr><w:p><w:pPr><w:pPrChange><w:pPr><w:jc w:val="right"/></w:pPr></w:pPrChange></w:pPr><w:r><w:t>Left</w:t></w:r></w:p></w:hdr>"#.into());
+        assert_eq!(read_docx(&docx).unwrap().header, ["Left", "", ""]);
     }
 }

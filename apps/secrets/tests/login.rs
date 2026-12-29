@@ -6,12 +6,15 @@
 //! whose password differs (changed since) can't without asking, and
 //! there's no one here to ask, so it says so and leaves the seal as it was.
 
+#[path = "support/private_bus.rs"]
+mod private_bus;
+#[allow(dead_code)]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
 
 use std::{
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
@@ -36,16 +39,20 @@ fn run(dir: &Path, bus: &str, login: &[u8; 32]) -> serde_json::Value {
     join_new_session_keyring();
     give_login_key(login);
     let _ = std::fs::remove_file(dir.join("run/olo-secrets.json"));
-    let mut child: Child = Command::new(env!("CARGO_BIN_EXE_olo-secrets"))
-        .env("DBUS_SESSION_BUS_ADDRESS", bus)
-        .env("XDG_RUNTIME_DIR", dir.join("run"))
-        .env("XDG_DATA_HOME", dir.join("data"))
-        .env("OLO_SECRETS_SERVE", "1")
-        .env("OLO_SECRETS_STORE", dir.join("secrets.store"))
-        .env_remove("OLO_SECRETS_KEYFILE")
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let _service = private_bus::Running(
+        Command::new(env!("CARGO_BIN_EXE_olo-secrets"))
+            .env("DBUS_SESSION_BUS_ADDRESS", bus)
+            .env("XDG_RUNTIME_DIR", dir.join("run"))
+            .env("XDG_DATA_HOME", dir.join("data"))
+            .env("OLO_SECRETS_SERVE", "1")
+            .env("OLO_SECRETS_STORE", dir.join("secrets.store"))
+            .env_remove("OLO_SECRETS_KEYFILE")
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("OLO_SOCKET")
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
     let start = Instant::now();
     let mut v = serde_json::Value::Null;
     while start.elapsed() < Duration::from_secs(10) {
@@ -55,35 +62,15 @@ fn run(dir: &Path, bus: &str, login: &[u8; 32]) -> serde_json::Value {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    let _ = child.kill();
-    let _ = child.wait();
     v
 }
 
-#[ignore = "live: secrets, a private bus daemon"]
+#[ignore = "live: Secrets on a private Olo bus"]
 #[test]
 fn the_login_password_opens_the_store() {
-    let folder = test_dir::new("bus-");
-    let dir = folder.path().to_owned();
+    let Some((dir, bus, _broker)) = private_bus::private_keyring("the_login_password_opens_the_store") else { return };
     std::fs::create_dir_all(dir.join("run")).unwrap();
     std::fs::create_dir_all(dir.join("data")).unwrap();
-    std::fs::write(
-        dir.join("bus.conf"),
-        format!(
-            "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\" \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n<busconfig><type>session</type><listen>unix:path={}/bus</listen><policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/><allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>\n",
-            dir.display()
-        ),
-    )
-    .unwrap();
-    let Ok(mut daemon) = Command::new("dbus-daemon").arg(format!("--config-file={}", dir.join("bus.conf").display())).arg("--nofork").stdout(Stdio::null()).stderr(Stdio::null()).spawn() else {
-        eprintln!("no dbus-daemon here");
-        return;
-    };
-    let start = Instant::now();
-    while !dir.join("bus").exists() && start.elapsed() < Duration::from_secs(5) {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let bus = format!("unix:path={}/bus", dir.display());
     let (password, changed) = ([5u8; 32], [6u8; 32]);
     // The first login: a new store, its key sealed by the password.
     let first = run(&dir, &bus, &password);
@@ -100,6 +87,4 @@ fn the_login_password_opens_the_store() {
     assert_ne!(other["serving"], true, "{other}");
     assert!(other["error"].as_str().is_some_and(|e| e.contains("password")), "{other}");
     assert_eq!(std::fs::read(dir.join("secrets.login")).unwrap(), sealed);
-    let _ = daemon.kill();
-    let _ = daemon.wait();
 }

@@ -266,7 +266,7 @@ pub struct Rescue {
     /// The workspace each display showed, by its key.
     pub(crate) before: HashMap<String, u32>,
     /// The saved modes before Rescue, in case the driver rejects a change.
-    modes: HashMap<String, olo_protocol::Mode>,
+    pub(crate) modes: HashMap<String, olo_protocol::Mode>,
     pub since: Instant,
     /// olo-rescue was wanted while the one before was still there, and
     /// starts once that has ended.
@@ -346,7 +346,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         let outputs: Vec<Output> = self.space.outputs().cloned().collect();
         for o in &outputs {
             // Every window put away: a workspace of nothing.
-            self.switch_workspace_on(o, workspace);
+            self.switch_workspace_then(o, workspace, crate::desktop::WorkspaceSwitch::EnterRescue);
             self.set_safe_color(o);
         }
         ACTIVE.store(true, Ordering::Relaxed);
@@ -391,21 +391,23 @@ impl<B: Backend + 'static> AnvilState<B> {
         let mut reselect_panel = self.power.capped_panel().is_none();
         for o in &outputs {
             let (key, name) = (display_key(o), o.name());
-            let saved = r.real.display.config(&key, &name).and_then(|c| c.mode);
+            let saved = r.real.display.config(&key, &name).unwrap_or_default();
             let previous = r.modes.get(&key).or_else(|| r.modes.get(&name));
-            if !self.set_rescue_mode(o, saved.as_ref()) && saved.as_ref() != previous {
+            if !self.set_rescue_mode(o, saved.mode.as_ref()) && saved.mode.as_ref() != previous {
                 // A new choice gets its first real test here. Keep the old
                 // preference even if memory is too tight to apply it now.
                 self.set_rescue_mode(o, previous);
                 r.real.display.config_mut(&key, &name).mode = previous.cloned();
             }
+            // The first OutputsChanged can come from Battery Saver
+            // while the settings are applied. Include the restored white.
+            if let Err(e) = self.apply_display_color(o, &saved) {
+                warn!(output = o.name(), "colours: {e}");
+            }
             reselect_panel |= self.power.capped_panel() == Some(name.as_str());
         }
         self.apply_settings_with_modes(r.real, reselect_panel);
         for o in &outputs {
-            if let Err(e) = self.apply_color(o) {
-                warn!(output = o.name(), "colours: {e}");
-            }
             if self.settings.display.config(&display_key(o), &o.name()).and_then(|c| c.vrr) == Some(true)
                 && let Err(e) = self.backend_data.set_vrr(o, true)
             {
@@ -413,7 +415,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             }
         }
         // (With the brightness Rescue left.)
-        crate::desktop::save_settings(&self.settings);
+        self.settings_writer.save(&self.settings);
         self.tell_workspaces();
         self.power_changed();
         self.ipc.broadcast(olo_protocol::Event::SettingsChanged { settings: self.told_settings() });
@@ -569,7 +571,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// The person's settings saved (in Rescue, their own, not Rescue's)
     /// and told.
     pub fn settings_changed(&mut self) {
-        crate::desktop::save_settings(self.rescue.as_ref().map_or(&self.settings, |r| &r.real));
+        self.settings_writer.save(self.rescue.as_ref().map_or(&self.settings, |r| &r.real));
         self.ipc.broadcast(olo_protocol::Event::SettingsChanged { settings: self.told_settings() });
     }
 }
@@ -686,6 +688,7 @@ mod tests {
             let mut rig = Rig::start();
             let modes = Modes { active: PowerMode::PowerSaver, available: PowerMode::ALL.to_vec(), degraded: None, drivers: vec![] };
             rig.state.apply_power_policy(State { modes: Some(modes), ..Default::default() });
+            crate::color::init(&rig.panels[0], Default::default(), false);
             let _locker = rig.locker();
             rig.state.lock_screen();
             rig.state.rescue_chord();
@@ -694,7 +697,7 @@ mod tests {
             rig.panels[0].add_mode(fast);
             rig.panels[0].add_mode(smithay::output::Mode { refresh: 60_000, ..fast });
             let mode = Mode { width: 1744, height: 972, refresh: 120_000 };
-            let config = OutputConfig { mode: Some(mode.clone()), scale: Some(1.5), rotation: Some(90), ..Default::default() };
+            let config = OutputConfig { mode: Some(mode.clone()), scale: Some(1.5), rotation: Some(90), sdr_nits: Some(272.), ..Default::default() };
             rig.state.configure_output("DSI-1", config).unwrap();
 
             let (watcher, peer) = crate::ipc::Conn::test_pair();
@@ -709,6 +712,9 @@ mod tests {
             let panel = outputs.iter().find(|o| o.name == "DSI-1").unwrap();
             let expected = if limit_refresh { Mode { refresh: 60_000, ..mode } } else { mode };
             assert_eq!((panel.current_mode.as_ref(), panel.scale, panel.rotation), (Some(&expected), 1.5, 90));
+            assert_eq!(panel.sdr_nits, 272.);
+            let saved = rig.state.told_settings().display.config(&display_key(&rig.panels[0]), "DSI-1").unwrap();
+            assert_eq!(saved.sdr_nits, Some(272.));
             rig.state.apply_power_policy(State::default());
             assert_eq!(rig.panels[0].current_mode(), Some(fast));
         });

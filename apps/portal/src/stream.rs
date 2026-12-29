@@ -70,6 +70,12 @@ pub enum Cursor {
 /// `cursor` says. `lost` is called if the share ends by itself, not
 /// stopped (app_server never came back).
 pub fn run(source: Source, cursor: Cursor, lost: impl FnOnce() + Send + 'static) -> Result<Share, String> {
+    run_when_ready(source, cursor, Arc::new(AtomicBool::new(true)), lost)
+}
+
+/// Publish the PipeWire node immediately, but keep its first buffer
+/// private until Notifications has acknowledged the share.
+pub fn run_when_ready(source: Source, cursor: Cursor, ready: Arc<AtomicBool>, lost: impl FnOnce() + Send + 'static) -> Result<Share, String> {
     let stop = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel::<Result<(u32, (u32, u32)), String>>();
     {
@@ -77,7 +83,7 @@ pub fn run(source: Source, cursor: Cursor, lost: impl FnOnce() + Send + 'static)
         std::thread::Builder::new()
             .name("portal-stream".into())
             .spawn(move || {
-                let ended = stream(source, cursor, stop.clone(), &tx);
+                let ended = stream(source, cursor, stop.clone(), ready, &tx);
                 if let Err(e) = &ended {
                     tracing::warn!("portal: the share ended: {e}");
                     let _ = tx.send(Err(e.clone()));
@@ -518,7 +524,7 @@ fn fill_buffer(sh: &mut Shared, b: *mut pw::sys::pw_buffer) -> Result<(), String
     Ok(())
 }
 
-fn stream(source: Source, cursor: Cursor, stop: Arc<AtomicBool>, tx: &mpsc::Sender<Result<(u32, (u32, u32)), String>>) -> Result<(), String> {
+fn stream(source: Source, cursor: Cursor, stop: Arc<AtomicBool>, ready: Arc<AtomicBool>, tx: &mpsc::Sender<Result<(u32, (u32, u32)), String>>) -> Result<(), String> {
     let mut capture = open(&source, cursor)?;
     let cursor_meta = capture.cursor().is_some();
     let size = capture.size().ok_or("app_server gave no size")?;
@@ -775,6 +781,9 @@ fn stream(source: Source, cursor: Cursor, stop: Arc<AtomicBool>, tx: &mpsc::Send
                 if let Some(l) = weak.upgrade() {
                     l.quit();
                 }
+                return;
+            }
+            if !sh.begun && !ready.load(Ordering::Acquire) {
                 return;
             }
             // The pointer moved (or changed) with nothing else: a buffer

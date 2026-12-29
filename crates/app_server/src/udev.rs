@@ -4,6 +4,7 @@ use std::{
     collections::hash_map::HashMap,
     ops::Not,
     path::Path,
+    process::ExitCode,
     sync::{Once, atomic::Ordering},
     time::{Duration, Instant},
 };
@@ -77,7 +78,7 @@ use smithay::{
     },
     utils::{DeviceFd, IsAlive, Logical, Monotonic, Point, Scale, Time},
     wayland::{
-        dmabuf::{DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
+        dmabuf::{DmabufFeedback, DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         drm_lease::{DrmLease, DrmLeaseBuilder, DrmLeaseHandler, DrmLeaseRequest, DrmLeaseState, LeaseRejected},
         drm_syncobj::{DrmSyncobjHandler, DrmSyncobjState, supports_syncobj_eventfd},
         presentation::Refresh,
@@ -105,6 +106,22 @@ const SUPPORTED_FORMATS_8BIT_ONLY: &[Fourcc] = &[Fourcc::Abgr8888, Fourcc::Argb8
 
 type UdevRenderer<'a> = MultiRenderer<'a, 'a, GbmGlesBackend<GlesRenderer, DrmDeviceFd>, GbmGlesBackend<GlesRenderer, DrmDeviceFd>>;
 
+type FallbackFrames<'a> = DrmOutputRenderElements<UdevRenderer<'a>, OutputRenderElements<UdevRenderer<'a>, WindowRenderElement<UdevRenderer<'a>>>>;
+
+// If a mode needs more bandwidth, Smithay can retry on every output
+// on this card. A commit on a cleared output would turn it back on.
+fn fallback_frames<'a, 'o>(sleeping: bool, off: &std::collections::HashSet<String>, screens: impl IntoIterator<Item = (crtc::Handle, &'o Output)>) -> FallbackFrames<'a> {
+    let mut frames = FallbackFrames::default();
+    if sleeping || !off.is_empty() {
+        for (crtc, output) in screens {
+            if sleeping || off.contains(&output.name()) {
+                frames.skip_output(crtc);
+            }
+        }
+    }
+    frames
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct UdevOutputId {
     device_id: DrmNode,
@@ -114,7 +131,7 @@ struct UdevOutputId {
 pub struct UdevData {
     pub session: LibSeatSession,
     dh: DisplayHandle,
-    dmabuf_state: Option<(DmabufState, DmabufGlobal)>,
+    dmabuf_state: (DmabufState, Option<DmabufGlobal>),
     /// Clients' new buffers, checked off the loop (`dmabuf_check`).
     dmabuf_checks: Option<crate::dmabuf_check::Checks>,
     syncobj_state: Option<DrmSyncobjState>,
@@ -146,6 +163,8 @@ pub struct UdevData {
     touch_filter: Option<String>,
     /// The touchpad's reports' latencies (Activity's Touchpad card).
     touch: crate::touch_health::Track,
+    /// Which palm model applies to the current set of pointing devices.
+    palm_kind: Option<olo_palm::Kind>,
     /// Bumped by each change to the filter, so only the newest restart runs.
     filter_restart: u64,
     /// Where libinput's way to the devices says which pads it opened
@@ -233,7 +252,7 @@ impl UdevData {
 
 impl DmabufHandler for AnvilState<UdevData> {
     fn dmabuf_state(&mut self) -> &mut DmabufState {
-        &mut self.backend_data.dmabuf_state.as_mut().unwrap().0
+        &mut self.backend_data.dmabuf_state.0
     }
 
     fn dmabuf_imported(&mut self, _global: &DmabufGlobal, dmabuf: Dmabuf, notifier: ImportNotifier) {
@@ -253,7 +272,11 @@ impl AnvilState<UdevData> {
     /// Import a checked buffer, tell the client whether it is good, and let
     /// its commits waiting for that through.
     fn dmabuf_checked(&mut self, dmabuf: Dmabuf, notifier: ImportNotifier, ok: bool, gate: Option<crate::dmabuf_check::Gate>) {
-        let imported = ok && self.backend_data.gpus.single_renderer(&self.backend_data.primary_gpu).and_then(|mut renderer| renderer.import_dmabuf(&dmabuf, None)).is_ok();
+        // The worker checks the primary GPU alone. Smithay's MultiRenderer
+        // can import another GPU's layout on that GPU and copy from it.
+        let gpus = &mut self.backend_data.gpus;
+        let can_import = ok || gpus.devices().is_ok_and(|mut devices| devices.nth(1).is_some());
+        let imported = can_import && gpus.single_renderer(&self.backend_data.primary_gpu).and_then(|mut renderer| renderer.import_dmabuf(&dmabuf, None)).is_ok();
         if let Some(checks) = &self.backend_data.dmabuf_checks {
             checks.bound();
         }
@@ -287,6 +310,7 @@ impl UdevData {
         if !threaded && let Some(thread) = self.input_thread.take() {
             self.thread_keyboards.clear();
             self.thread_pointers.clear();
+            self.palm_kind = None;
             if thread.send(crate::input_thread::Command::Quit) {
                 self.input_thread_stopping = true;
                 info!("libinput back to the loop, once the input thread has let go of the devices");
@@ -299,6 +323,7 @@ impl UdevData {
                 self.loop_handle.remove(token);
                 self.keyboards.clear();
                 self.pointers.clear();
+                self.palm_kind = None;
             }
             let touchpad = self.input_settings.as_ref().map(|s| s.touchpad.clone()).unwrap_or_default();
             self.touch_filter = crate::touch_filter::install(&touchpad);
@@ -324,6 +349,7 @@ impl UdevData {
             // They went with the old context, and come back as added.
             self.keyboards.clear();
             self.pointers.clear();
+            self.palm_kind = None;
         }
         let context = Libinput::new_with_udev(crate::contacts::Interface::new(self.session.clone(), self.pads_opened.clone()));
         let touchpad = self.input_settings.as_ref().map(|s| s.touchpad.clone()).unwrap_or_default();
@@ -392,6 +418,14 @@ fn watch_pad(state: &mut AnvilState<UdevData>, pad: crate::contacts::Pad) {
     }
 }
 
+/// Preferences needs the full device details. Reuse that snapshot for
+/// Activity's frame reports so they never open sysfs or udev files.
+fn input_devices_changed(data: &mut AnvilState<UdevData>) {
+    let devices = data.backend_data.input_devices();
+    data.backend_data.palm_kind = crate::touch_filter::kind_among(&devices);
+    data.ipc.broadcast(olo_protocol::Event::InputDevicesChanged { devices });
+}
+
 /// An event from libinput: keep track of the devices, then handle it.
 fn on_input_event(data: &mut AnvilState<UdevData>, mut event: InputEvent<LibinputInputBackend>) {
     let dh = data.backend_data.dh.clone();
@@ -403,7 +437,7 @@ fn on_input_event(data: &mut AnvilState<UdevData>, mut event: InputEvent<Libinpu
             data.backend_data.keyboards.push(device.clone());
             // (Preferences ▸ Keyboard follows the keyboards too.)
             if !device.has_capability(DeviceCapability::Pointer) {
-                data.ipc.broadcast(olo_protocol::Event::InputDevicesChanged { devices: data.backend_data.input_devices() });
+                input_devices_changed(data);
             }
         }
         if device.has_capability(DeviceCapability::Pointer) {
@@ -411,18 +445,18 @@ fn on_input_event(data: &mut AnvilState<UdevData>, mut event: InputEvent<Libinpu
                 configure_pointer(device, settings);
             }
             data.backend_data.pointers.push(device.clone());
-            data.ipc.broadcast(olo_protocol::Event::InputDevicesChanged { devices: data.backend_data.input_devices() });
+            input_devices_changed(data);
         }
     } else if let InputEvent::DeviceRemoved { ref device } = event {
         let keyboards = data.backend_data.keyboards.len();
         data.backend_data.keyboards.retain(|item| item != device);
         if data.backend_data.keyboards.len() != keyboards && !device.has_capability(DeviceCapability::Pointer) {
-            data.ipc.broadcast(olo_protocol::Event::InputDevicesChanged { devices: data.backend_data.input_devices() });
+            input_devices_changed(data);
         }
         let pointers = data.backend_data.pointers.len();
         data.backend_data.pointers.retain(|item| item != device);
         if data.backend_data.pointers.len() != pointers {
-            data.ipc.broadcast(olo_protocol::Event::InputDevicesChanged { devices: data.backend_data.input_devices() });
+            input_devices_changed(data);
         }
     }
     note_touch(&mut data.backend_data.touch, &event);
@@ -441,6 +475,7 @@ fn on_thread_input(data: &mut AnvilState<UdevData>, items: Vec<crate::input_thre
             Item::Restarted => {
                 data.backend_data.thread_keyboards.clear();
                 data.backend_data.thread_pointers.clear();
+                data.backend_data.palm_kind = None;
                 data.touch_input_restarted();
                 continue;
             }
@@ -468,7 +503,7 @@ fn on_thread_input(data: &mut AnvilState<UdevData>, items: Vec<crate::input_thre
         }
         // (Preferences ▸ Keyboard and ▸ Touchpad & Mouse follow them.)
         if data.backend_data.thread_keyboards.len() + data.backend_data.thread_pointers.len() != devices {
-            data.ipc.broadcast(olo_protocol::Event::InputDevicesChanged { devices: data.backend_data.input_devices() });
+            input_devices_changed(data);
         }
         note_thread_touch(&mut data.backend_data.touch, &event);
         data.process_input_event(&dh, event);
@@ -873,6 +908,10 @@ impl Backend for UdevData {
         self.pointers.iter().map(|d| device_info(&crate::input_thread::DevInfo::of(d, 0))).collect()
     }
 
+    fn palm_kind(&self) -> Option<olo_palm::Kind> {
+        self.palm_kind
+    }
+
     fn render_node(&self) -> Option<std::path::PathBuf> {
         self.primary_gpu.dev_path_with_type(NodeType::Render).or_else(|| self.primary_gpu.dev_path())
     }
@@ -972,14 +1011,12 @@ impl Backend for UdevData {
         let primary = self.primary_gpu;
         let device = self.backends.get_mut(&id.device_id).ok_or("its GPU is gone")?;
         let render_node = device.render_node.unwrap_or(primary);
+        let frames = fallback_frames(self.displays_off, &self.outputs_off, device.surfaces.iter().map(|(&id, surface)| (id, &surface.output)));
         let surface = device.surfaces.get_mut(&id.crtc).ok_or("its CRTC is gone")?;
-        let drm_mode = *surface.drm_modes.iter().find(|m| WlMode::from(**m) == mode).ok_or("the display doesn't offer that mode")?;
+        let drm_mode = surface.drm_modes.find(mode).ok_or("the display doesn't offer that mode")?;
         let mut renderer = self.gpus.single_renderer(&render_node).map_err(|e| e.to_string())?;
-        surface
-            .drm_output
-            .use_mode::<_, OutputRenderElements<UdevRenderer<'_>, WindowRenderElement<UdevRenderer<'_>>>>(drm_mode, &mut renderer, &DrmOutputRenderElements::default())
-            .map_err(|e| e.to_string())?;
-        output.change_current_state(Some(mode), None, None, None);
+        surface.drm_output.use_mode(drm_mode, &mut renderer, &frames).map_err(|e| e.to_string())?;
+        surface.drm_modes.committed(output, mode);
         info!(output = output.name(), ?mode, "mode changed");
         Ok(())
     }
@@ -1579,7 +1616,7 @@ impl CaptureFences {
     }
 }
 
-pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitCode {
     // Where each frame's time goes inside Smithay's compositor, for the
     // timings and the record of dropped frames (frames.rs).
     let _ = smithay::backend::renderer::PHASE_HOOK.set(crate::render::add_part);
@@ -1594,7 +1631,7 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         Ok(ret) => ret,
         Err(err) => {
             error!("Could not initialize a session: {}", err);
-            return;
+            return ExitCode::FAILURE;
         }
     };
 
@@ -1635,7 +1672,7 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
             let (thread_senders, thread_receivers) = (Some((events, requests)), Some((events_in, requests_in)));
             let data = UdevData {
                 dh: display_handle.clone(),
-                dmabuf_state: None,
+                dmabuf_state: (DmabufState::new(), None),
                 dmabuf_checks: None,
                 syncobj_state: None,
                 session,
@@ -1656,6 +1693,7 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
                 libinput: None,
                 touch_filter: None,
                 touch: Default::default(),
+                palm_kind: None,
                 filter_restart: 0,
                 pads_opened,
                 pad_watches: HashMap::new(),
@@ -1858,48 +1896,49 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
             // Screen captures draw into dmabufs of what the primary GPU renders.
             state.captures.dma = crate::capture::dma_constraints(primary_gpu, AsRef::<GlesRenderer>::as_ref(&renderer).egl_context().dmabuf_render_formats());
 
-            // init dmabuf support with format list from our primary gpu
-            let dmabuf_formats = renderer.dmabuf_formats();
-            let default_feedback = DmabufFeedbackBuilder::new(primary_gpu.dev_id(), dmabuf_formats).build().unwrap();
-            let mut dmabuf_state = DmabufState::new();
-            let global = dmabuf_state.create_global_with_default_feedback::<AnvilState<UdevData>>(&drm_display_handle, &default_feedback);
-            state.backend_data.dmabuf_state = Some((dmabuf_state, global));
-            let egl_display = AsRef::<GlesRenderer>::as_ref(&renderer).egl_context().display().clone();
-            let (checked, answers) = smithay::reexports::calloop::channel::channel();
-            let node = primary_gpu.dev_path_with_type(smithay::backend::drm::NodeType::Render).or_else(|| primary_gpu.dev_path());
-            state.backend_data.dmabuf_checks = Some(crate::dmabuf_check::Checks::new(egl_display, node, checked));
-            let _ = state.handle.insert_source(answers, |event, _, state: &mut AnvilState<UdevData>| {
-                use crate::dmabuf_check::Answer;
-                match event {
-                    smithay::reexports::calloop::channel::Event::Msg(Answer::Checked { id, ok }) => {
-                        if let Some((dmabuf, notifier, gate)) = state.backend_data.dmabuf_checks.as_mut().and_then(|c| c.finish(id)) {
-                            state.dmabuf_checked(dmabuf, notifier, ok, Some(gate));
+            if let Some(default_feedback) = primary_feedback(primary_gpu.dev_id(), renderer.dmabuf_formats()).and_then(build_feedback) {
+                let (dmabuf_state, global) = &mut state.backend_data.dmabuf_state;
+                *global = Some(dmabuf_state.create_global_with_default_feedback::<AnvilState<UdevData>>(&drm_display_handle, &default_feedback));
+                let egl_display = AsRef::<GlesRenderer>::as_ref(&renderer).egl_context().display().clone();
+                let (checked, answers) = smithay::reexports::calloop::channel::channel();
+                let node = primary_gpu.dev_path_with_type(smithay::backend::drm::NodeType::Render).or_else(|| primary_gpu.dev_path());
+                let registered = state.handle.insert_source(answers, |event, _, state: &mut AnvilState<UdevData>| {
+                    use crate::dmabuf_check::Answer;
+                    match event {
+                        smithay::reexports::calloop::channel::Event::Msg(Answer::Checked { id, ok }) => {
+                            if let Some((dmabuf, notifier, gate)) = state.backend_data.dmabuf_checks.as_mut().and_then(|c| c.finish(id)) {
+                                state.dmabuf_checked(dmabuf, notifier, ok, Some(gate));
+                            }
                         }
-                    }
-                    smithay::reexports::calloop::channel::Event::Msg(Answer::Bind) => {
-                        let data = &mut state.backend_data;
-                        if let Some(checks) = &data.dmabuf_checks {
-                            let (gpus, primary) = (&mut data.gpus, data.primary_gpu);
-                            checks.bind_renderer(|| {
-                                if let Ok(mut renderer) = gpus.single_renderer(&primary) {
-                                    let _ = smithay::backend::renderer::Renderer::cleanup_texture_cache(&mut renderer);
-                                    let _ = AsMut::<GlesRenderer>::as_mut(&mut renderer).with_context(|gl| unsafe { gl.Finish() });
-                                }
-                            });
+                        smithay::reexports::calloop::channel::Event::Msg(Answer::Bind) => {
+                            let data = &mut state.backend_data;
+                            if let Some(checks) = &data.dmabuf_checks {
+                                let (gpus, primary) = (&mut data.gpus, data.primary_gpu);
+                                checks.bind_renderer(|| {
+                                    if let Ok(mut renderer) = gpus.single_renderer(&primary) {
+                                        let _ = smithay::backend::renderer::Renderer::cleanup_texture_cache(&mut renderer);
+                                        let _ = AsMut::<GlesRenderer>::as_mut(&mut renderer).with_context(|gl| unsafe { gl.Finish() });
+                                    }
+                                });
+                            }
                         }
+                        smithay::reexports::calloop::channel::Event::Closed => {}
                     }
-                    smithay::reexports::calloop::channel::Event::Closed => {}
+                });
+                match registered {
+                    Ok(_) => state.backend_data.dmabuf_checks = Some(crate::dmabuf_check::Checks::new(egl_display, node, checked)),
+                    Err(err) => warn!("Couldn't register the dma-buf check worker: {err}"),
                 }
-            });
+            }
 
             let gpus = &mut state.backend_data.gpus;
-            state.backend_data.backends.iter_mut().for_each(|(node, backend_data)| {
+            state.backend_data.backends.values_mut().for_each(|backend_data| {
                 // Update the per drm surface dmabuf feedback
                 backend_data.surfaces.values_mut().for_each(|surface_data| {
                     surface_data.dmabuf_feedback = surface_data
                         .dmabuf_feedback
                         .take()
-                        .or_else(|| surface_data.drm_output.with_compositor(|compositor| get_surface_dmabuf_feedback(primary_gpu, surface_data.render_node, *node, gpus, compositor.surface())));
+                        .or_else(|| surface_data.drm_output.with_compositor(|compositor| get_surface_dmabuf_feedback(primary_gpu, surface_data.render_node, gpus, compositor.surface())));
                 });
             });
 
@@ -1954,13 +1993,13 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         Ok(state) => state,
         Err(SeatStartError::Activation(SeatActivationError::TimedOut)) => {
             error!("the login session wasn't activated within 10 seconds; not opening DRM devices");
-            return;
+            return ExitCode::FAILURE;
         }
         Err(SeatStartError::Activation(SeatActivationError::Loop(err))) => {
             error!("couldn't wait for login session activation: {err}");
-            return;
+            return ExitCode::FAILURE;
         }
-        Err(SeatStartError::Init(())) => return,
+        Err(SeatStartError::Init(())) => return ExitCode::FAILURE,
     };
 
     /*
@@ -1968,12 +2007,16 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
      */
 
     let mut fences = CaptureFences::default();
+    let mut status = ExitCode::SUCCESS;
     while state.running.load(Ordering::SeqCst) {
         // A capture shortens the usual timeout only while the GPU has
         // work outstanding without a pollable fence.
         let result = event_loop.dispatch(Some(fences.timeout(state.loop_timeout())), &mut state);
-        if result.is_err() {
-            state.running.store(false, Ordering::SeqCst);
+        if let Err(err) = result {
+            if state.running.swap(false, Ordering::SeqCst) {
+                error!(%err, "the desktop event loop failed");
+                status = ExitCode::FAILURE;
+            }
         } else {
             let start = Instant::now();
             state.space.refresh();
@@ -2011,6 +2054,7 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
     for backend in state.backend_data.backends.values_mut() {
         backend.drm_output_manager.pause();
     }
+    status
 }
 
 impl DrmLeaseHandler for AnvilState<UdevData> {
@@ -2075,7 +2119,7 @@ struct SurfaceData {
     render_node: Option<DrmNode>,
     output: Output,
     /// The connector's modes, for `Backend::set_mode`.
-    drm_modes: Vec<smithay::reexports::drm::control::Mode>,
+    drm_modes: ConnectorModes,
     drm_output: DrmOutput<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<DrmDeviceFd>, Presented, DrmDeviceFd>,
     disable_direct_scanout: bool,
     #[cfg(feature = "debug")]
@@ -2141,6 +2185,23 @@ fn mirror_mode_change(output: &Output, last: &mut Option<OutputModeSource>, scal
     }
     *last = next.clone();
     Some(next.unwrap_or_else(|| output.into()))
+}
+
+/// A page flip reached the display. Finish timing the input it showed
+/// and use that display's refresh period to schedule its next frame.
+fn frame_arrived(
+    space: &Space<WindowElement>,
+    mirrors: &[Output],
+    hidden: &[Output],
+    felt: &mut crate::felt::Felt<smithay::reexports::wayland_server::backend::ClientId>,
+    flipped: impl Fn(&Output) -> bool,
+) -> Option<(Output, Duration)> {
+    // A mirror has a scanout of its own even though its windows live
+    // on the source. Finish its flip before asking for the next frame.
+    let output = space.outputs().chain(mirrors).chain(hidden).find(|o| flipped(o))?;
+    let mode = output.current_mode()?;
+    crate::state::felt_shown(felt, output);
+    Some((output.clone(), Duration::from_secs_f64(1_000f64 / mode.refresh as f64)))
 }
 
 /// If the driver refuses the queued frame, no flip may be left to wake us.
@@ -2290,6 +2351,38 @@ impl Unidentified {
     }
 }
 
+type MonitorFields = (Option<String>, Option<String>, Option<String>);
+
+// Use the same names at hotplug and when the EDID comes late. A missing
+// serial number doesn't replace the driver's make with the raw PNP id.
+fn monitor_identity(drm: Option<MonitorFields>, sysfs: impl FnOnce() -> Option<olo_system::edid::Edid>) -> Option<(String, String, String)> {
+    if let Some((Some(make), Some(model), Some(serial))) = drm {
+        return Some((make, model, serial));
+    }
+    let edid = sysfs();
+    if drm.is_none() && edid.is_none() {
+        return None;
+    }
+    let (mut make, mut model, mut serial) = drm.unwrap_or_default();
+    if let Some(edid) = edid {
+        make = make.or(Some(edid.maker));
+        model = model.or(edid.model);
+        serial = serial.or(edid.serial);
+    }
+    let unknown = || "Unknown".to_owned();
+    Some((make.unwrap_or_else(unknown), model.unwrap_or_else(unknown), serial.unwrap_or_else(unknown)))
+}
+
+// Several display controllers can use one GPU. Smithay registers that
+// render node once, so the last controller to leave releases it.
+fn release_renderer<N: Eq>(removed: Option<N>, remaining: impl Iterator<Item = Option<N>>, unregister: impl FnOnce(&N)) {
+    if let Some(node) = removed
+        && !remaining.flatten().any(|other| other == node)
+    {
+        unregister(&node);
+    }
+}
+
 struct BackendData {
     pending_outputs: PendingOutputs,
     surfaces: HashMap<crtc::Handle, SurfaceData>,
@@ -2340,6 +2433,10 @@ const LOOKS_AFTER_LEAVING: [Duration; 4] = [Duration::from_millis(1500), Duratio
 const IDENTIFY_WAIT: Duration = Duration::from_secs(3);
 const IDENTIFY_INTERVAL: Duration = Duration::from_millis(100);
 
+fn next_identity_probe(elapsed: Duration) -> Option<Duration> {
+    (elapsed < IDENTIFY_WAIT).then(|| IDENTIFY_INTERVAL.min(IDENTIFY_WAIT - elapsed))
+}
+
 #[derive(Debug, thiserror::Error)]
 enum DeviceAddError {
     #[error("Failed to open device using libseat: {0}")]
@@ -2358,10 +2455,20 @@ enum DeviceAddError {
     PrimaryGpuMissing,
 }
 
+// Wayland requires a nonempty main tranche. Use the same rule for the
+// global and for each output.
+fn primary_feedback(device: libc::dev_t, formats: FormatSet) -> Option<DmabufFeedbackBuilder> {
+    formats.iter().next()?;
+    Some(DmabufFeedbackBuilder::new(device, formats))
+}
+
+fn build_feedback(builder: DmabufFeedbackBuilder) -> Option<DmabufFeedback> {
+    builder.build().inspect_err(|err| warn!("Couldn't create the dma-buf format table: {err}")).ok()
+}
+
 fn get_surface_dmabuf_feedback(
     primary_gpu: DrmNode,
     render_node: Option<DrmNode>,
-    scanout_node: DrmNode,
     gpus: &mut GpuManager<GbmGlesBackend<GlesRenderer, DrmDeviceFd>>,
     surface: &DrmSurface,
 ) -> Option<SurfaceDmabufFeedback> {
@@ -2374,8 +2481,7 @@ fn get_surface_dmabuf_feedback(
         None
     };
     let planes = Planes {
-        device: surface.device_fd().dev_id().unwrap(),
-        node: scanout_node.dev_id(),
+        device: surface.device_fd().dev_id().inspect_err(|err| warn!("Couldn't identify the scanout device: {err}")).ok()?,
         formats: surface.plane_info().formats.iter().copied().chain(surface.planes().overlay.iter().flat_map(|p| p.formats.iter().copied())).collect(),
     };
     surface_dmabuf_feedback(primary_gpu.dev_id(), primary_formats, composer, planes)
@@ -2393,7 +2499,6 @@ struct Composer {
 /// A display's planes, for what its windows are offered.
 struct Planes {
     device: libc::dev_t,
-    node: libc::dev_t,
     formats: FormatSet,
 }
 
@@ -2401,8 +2506,7 @@ struct Planes {
 /// first: while they're composed, and when one could go on a plane. `None`
 /// where the primary GPU takes no buffers: a list has to have its layouts.
 fn surface_dmabuf_feedback(primary_gpu: libc::dev_t, primary_formats: FormatSet, composer: Option<Composer>, planes: Planes) -> Option<SurfaceDmabufFeedback> {
-    primary_formats.iter().next()?;
-    let builder = DmabufFeedbackBuilder::new(primary_gpu, primary_formats.clone());
+    let builder = primary_feedback(primary_gpu, primary_formats.clone())?;
 
     // A display on a GPU apps don't draw with, whose driver reads a
     // linear buffer only where its rows are a length it takes (NVIDIA's):
@@ -2418,12 +2522,20 @@ fn surface_dmabuf_feedback(primary_gpu: libc::dev_t, primary_formats: FormatSet,
         && composer.device != primary_gpu
         && composer.linear_rows > 1
     {
-        let feedback = builder.build().unwrap();
+        let feedback = build_feedback(builder)?;
         return Some(SurfaceDmabufFeedback { render_feedback: feedback.clone(), scanout_feedback: feedback });
     }
 
     let (render_device, render_formats) = composer.map(|c| (c.device, c.formats)).unzip();
-    let render_formats = render_formats.unwrap_or_default();
+    // Smithay rejects a FourCC outside the global's list before it
+    // tries any GPU. Other layouts of those same formats are valid.
+    let render_formats = match render_formats {
+        Some(formats) if render_device != Some(primary_gpu) => {
+            let codes = primary_formats.iter().map(|format| format.code).collect::<std::collections::HashSet<_>>();
+            formats.iter().filter(|format| codes.contains(&format.code)).copied().collect::<FormatSet>()
+        }
+        formats => formats.unwrap_or_default(),
+    };
     let all_render_formats = primary_formats.iter().chain(render_formats.iter()).copied().collect::<FormatSet>();
 
     // We limit the scan-out tranche to formats we can also render from
@@ -2431,24 +2543,21 @@ fn surface_dmabuf_feedback(primary_gpu: libc::dev_t, primary_formats: FormatSet,
     // the supplied buffer can not be scanned out directly
     let planes_formats = planes.formats.intersection(&all_render_formats).copied().collect::<FormatSet>();
 
-    let render_feedback = if let Some(render_device) = render_device {
-        builder.clone().add_preference_tranche(render_device, zwp_linux_dmabuf_feedback_v1::TrancheFlags::Sampling, render_formats.clone(), 3u32..=6).build().unwrap()
-    } else {
-        builder.clone().build().unwrap()
-    };
-
-    let scanout_feedback = builder
-        .add_preference_tranche(planes.device, zwp_linux_dmabuf_feedback_v1::TrancheFlags::Scanout, planes_formats, 4u32..=6)
-        .add_preference_tranche(planes.node, zwp_linux_dmabuf_feedback_v1::TrancheFlags::Sampling, render_formats, 4u32..=6)
-        .build()
-        .unwrap();
+    let mut render = builder.clone();
+    let mut scanout = builder.add_preference_tranche(planes.device, zwp_linux_dmabuf_feedback_v1::TrancheFlags::Scanout, planes_formats, 4u32..=6);
+    if let Some(device) = render_device {
+        render = render.add_preference_tranche(device, zwp_linux_dmabuf_feedback_v1::TrancheFlags::Sampling, render_formats.clone(), 3u32..=6);
+        scanout = scanout.add_preference_tranche(device, zwp_linux_dmabuf_feedback_v1::TrancheFlags::Sampling, render_formats, 4u32..=6);
+    }
+    let render_feedback = build_feedback(render)?;
+    let scanout_feedback = build_feedback(scanout)?;
 
     Some(SurfaceDmabufFeedback { render_feedback, scanout_feedback })
 }
 
 #[derive(Default)]
 struct OutputSetup {
-    /// Desktop connectors whose setup started without publishing an output.
+    /// Connectors waiting for a CRTC or for a mode the driver accepts.
     awaiting_retry: std::collections::HashSet<connector::Handle>,
 }
 
@@ -2469,8 +2578,8 @@ impl OutputSetup {
     // connected. Keep the original deadline, then let a mode change
     // restart setup as it would after a rejected mode.
     fn probe_failed(&mut self, waits: &mut HashMap<connector::Handle, Instant>, handle: connector::Handle, elapsed: Duration) -> TimeoutAction {
-        if elapsed < IDENTIFY_WAIT {
-            return TimeoutAction::ToDuration(IDENTIFY_INTERVAL.min(IDENTIFY_WAIT - elapsed));
+        if let Some(delay) = next_identity_probe(elapsed) {
+            return TimeoutAction::ToDuration(delay);
         }
         waits.remove(&handle);
         self.awaiting_retry.insert(handle);
@@ -2487,6 +2596,10 @@ impl OutputSetup {
 
     fn scan_action(&mut self, change: ConnectorChange, connector: connector::Handle, crtc: Option<crtc::Handle>, modes: &[DrmMode]) -> Option<ConnectorAction> {
         match change {
+            ConnectorChange::Connected if crtc.is_none() => {
+                self.awaiting_retry.insert(connector);
+                None
+            }
             ConnectorChange::Connected => crtc.map(ConnectorAction::Connect),
             ConnectorChange::Disconnected => {
                 self.forget(connector);
@@ -2666,6 +2779,58 @@ fn mode_fits_tile(mode: DrmMode, tile: crate::tiles::Tile) -> bool {
     (u32::from(width), u32::from(height)) == (tile.width, tile.height)
 }
 
+fn preferred_mode(mut modes: impl Iterator<Item = DrmMode> + Clone) -> Option<DrmMode> {
+    modes.clone().find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED)).or_else(|| modes.next())
+}
+
+/// The driver can replace its fallback modes after we've published the
+/// output. Keep the timings used for a switch and the choices shown in
+/// Preferences in step, without changing what the display is showing.
+struct ConnectorModes {
+    handle: connector::Handle,
+    timings: Vec<DrmMode>,
+}
+
+impl ConnectorModes {
+    fn find(&self, mode: WlMode) -> Option<DrmMode> {
+        self.timings.iter().copied().find(|m| WlMode::from(*m) == mode)
+    }
+
+    fn refresh(&mut self, output: &Output, handle: connector::Handle, modes: &[DrmMode]) -> bool {
+        if handle != self.handle || self.timings == modes {
+            return false;
+        }
+        self.timings.clear();
+        self.timings.extend_from_slice(modes);
+        let current = output.current_mode();
+        for old in output.modes() {
+            // Smithay clears the current mode when it is deleted.
+            if Some(old) != current && self.find(old).is_none() {
+                output.delete_mode(old);
+            }
+        }
+        for &mode in modes {
+            output.add_mode(mode.into());
+        }
+        if let Some(preferred) = preferred_mode(modes.iter().copied()) {
+            output.set_preferred(preferred.into());
+        }
+        true
+    }
+
+    fn committed(&self, output: &Output, mode: WlMode) {
+        let previous = output.current_mode();
+        output.change_current_state(Some(mode), None, None, None);
+        // Retire a withdrawn mode only once the driver accepts a switch.
+        if let Some(old) = previous
+            && old != mode
+            && self.find(old).is_none()
+        {
+            output.delete_mode(old);
+        }
+    }
+}
+
 /// Select the saved mode if the monitor still offers it, and keep its
 /// preferred mode for the initial scale.
 fn prepare_output(
@@ -2679,7 +2844,7 @@ fn prepare_output(
 ) -> Option<(Output, DrmMode, WlMode)> {
     setup.awaiting_retry.insert(connector);
     let allowed = || modes.iter().copied().filter(|mode| tile_only.is_none_or(|tile| mode_fits_tile(*mode, tile)));
-    let preferred = allowed().find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED)).or_else(|| allowed().next())?;
+    let preferred = preferred_mode(allowed())?;
     let native = WlMode::from(preferred);
     let selected = config
         .and_then(|c| c.mode.as_ref())
@@ -2704,6 +2869,24 @@ fn prepare_output(
     output.set_preferred(native);
     output.change_current_state(Some(mode), None, None, None);
     Some((output, selected, native))
+}
+
+// The driver may reject a fallback mode before the EDID arrives. Only
+// an accepted mode gets to set the scale for a new monitor.
+fn initialize_at_scale<T, E>(
+    output: &Output,
+    settings: &mut olo_protocol::Settings,
+    rescue: Option<&mut crate::rescue::Rescue>,
+    keep: bool,
+    key: &str,
+    fitted: Option<f64>,
+    initialize: impl FnOnce() -> Result<T, E>,
+) -> Result<(T, bool), E> {
+    let initialized = initialize()?;
+    let changed = crate::desktop::settle_scale(settings, rescue, keep, key, &output.name(), fitted);
+    let scale = settings.display.scale_for(key, &output.name());
+    output.change_current_state(None, None, Some(smithay::output::Scale::Fractional(scale)), None);
+    Ok((initialized, changed))
 }
 
 /// The window layout and Wayland clients can both start using the
@@ -2875,21 +3058,33 @@ impl AnvilState<UdevData> {
         let drm = device.drm_output_manager.device();
         let shown = |name: &str| device.surfaces.values().map(|s| &s.output).find(|o| o.name() == name).cloned();
         let told = device.unidentified.told(shown, |handle, output| {
-            let who = display_info::for_connector(drm, handle)
-                .and_then(|i| Some((i.make()?, i.model()?, i.serial()?)))
-                .or_else(|| output.user_data().get::<crate::power::DrmConnector>()?.edid().map(|e| (e.maker, e.model.unwrap_or_default(), e.serial.unwrap_or_default())))?;
+            let info = display_info::for_connector(drm, handle).map(|i| (i.make(), i.model(), i.serial()));
+            let who = monitor_identity(info, || output.user_data().get::<crate::power::DrmConnector>()?.edid())?;
             // (The modes listed now. Those it was set up with may be the
             // kernel's own, for a monitor without an EDID.)
-            Some((who, drm.get_connector(handle, false).map(|c| c.modes().to_vec()).unwrap_or_default()))
+            Some((who, handle, drm.get_connector(handle, false).ok().map(|c| c.modes().to_vec())))
         });
         let more = !device.unidentified.displays.is_empty();
         if !more {
             device.unidentified.timer = None;
         }
-        for (output, (who, modes)) in told {
-            self.backend_data.seen_monitors.saw(&output.name(), &who, &modes);
+        for (output, (who, handle, modes)) in told {
+            let refreshed = modes.as_deref().is_some_and(|modes| {
+                self.backend_data
+                    .backends
+                    .get_mut(&node)
+                    .and_then(|device| device.surfaces.values_mut().find(|s| s.output == output))
+                    .is_some_and(|surface| surface.drm_modes.refresh(&output, handle, modes))
+            });
+            self.backend_data.seen_monitors.saw(&output.name(), &who, modes.as_deref().unwrap_or_default());
+            // An identity change already announces the display. The EDID
+            // can also confirm the guessed monitor with a different list.
+            let only_modes = refreshed && crate::desktop::display_identity(&output) == who;
             let (make, model, serial) = who;
             self.display_identified(&output, make, model, serial);
+            if only_modes {
+                self.ipc.broadcast(olo_protocol::Event::OutputsChanged { outputs: self.output_infos() });
+            }
         }
         more
     }
@@ -2991,13 +3186,16 @@ impl AnvilState<UdevData> {
         // after the wait but its connector lists that monitor's modes
         // (`seen_monitors`).
         let mut recalled = None;
-        let told = display_info.is_some() || edid.is_some();
+        let identity = monitor_identity(display_info.map(|i| (i.make(), i.model(), i.serial())), || edid);
+        let told = identity.is_some();
         if !told && !internal {
             let since = *device.identifying.entry(connector.handle()).or_insert_with(Instant::now);
-            if since.elapsed() < IDENTIFY_WAIT {
+            if let Some(delay) = next_identity_probe(since.elapsed()) {
                 let handle = connector.handle();
-                let _ = self.handle.insert_source(Timer::from_duration(IDENTIFY_INTERVAL), move |_, _, data| data.identify_again(node, handle, crtc, since));
-                return None;
+                match self.handle.insert_source(Timer::from_duration(delay), move |_, _, data| data.identify_again(node, handle, crtc, since)) {
+                    Ok(_) => return None,
+                    Err(err) => warn!(connector = output_name, "Couldn't schedule another EDID check: {err}"),
+                }
             }
             // Leases use bare connector names, which can also belong to
             // desktop monitors on other cards.
@@ -3017,14 +3215,9 @@ impl AnvilState<UdevData> {
         let drm_device = device.drm_output_manager.device();
         device.identifying.remove(&connector.handle());
 
-        let make = display_info.as_ref().and_then(|info| info.make()).or_else(|| edid.as_ref().map(|e| e.maker.clone())).unwrap_or_else(|| "Unknown".into());
-
-        let model = display_info.as_ref().and_then(|info| info.model()).or_else(|| edid.as_ref().and_then(|e| e.model.clone())).unwrap_or_else(|| "Unknown".into());
-
-        let serial_number = display_info.as_ref().and_then(|info| info.serial()).or_else(|| edid.as_ref().and_then(|e| e.serial.clone())).unwrap_or_else(|| "Unknown".into());
         // (No EDID: the monitor last seen on the connector, if it lists that
         // monitor's modes.)
-        let (make, model, serial_number) = recalled.clone().unwrap_or((make, model, serial_number));
+        let (make, model, serial_number) = recalled.clone().or(identity).unwrap_or_else(|| ("Unknown".into(), "Unknown".into(), "Unknown".into()));
 
         if non_desktop {
             info!("Connector {} is non-desktop, setting up for leasing", output_name);
@@ -3054,17 +3247,9 @@ impl AnvilState<UdevData> {
             let x = self.space.outputs().filter_map(|o| self.space.output_geometry(o)).map(|g| g.loc.x + g.size.w).max().unwrap_or(0);
             let position = (x, 0).into();
 
-            // A display Olo hasn't used before: the scale for its size (a
-            // 14" 1080p panel: 1.25×), kept in its settings
-            // (`AnvilState::settle_scale`). The GPU's device is held here,
-            // so the settings are saved and told once the loop is idle.
             let fitted = olo_protocol::fitted_scale((native.size.w, native.size.h), (phys_w as i32, phys_h as i32));
-            if crate::desktop::settle_scale(&mut self.settings, self.rescue.as_mut(), self.keeps_displays, &key, &output.name(), fitted) {
-                self.handle.insert_idle(|state| state.settings_changed());
-            }
-            let scale = self.settings.display.scale_for(&key, &output.name());
             let transform = crate::desktop::rotation_transform(self.settings.display.rotation_for(&key, &output.name()));
-            output.change_current_state(None, Some(transform), Some(smithay::output::Scale::Fractional(scale)), Some(position));
+            output.change_current_state(None, Some(transform), None, Some(position));
 
             output.user_data().insert_if_missing(|| UdevOutputId { crtc, device_id: node });
             output.user_data().insert_if_missing(|| port);
@@ -3137,19 +3322,14 @@ impl AnvilState<UdevData> {
             }
 
             let render_node = device.render_node.unwrap_or(self.backend_data.primary_gpu);
-            let mut renderer = self.backend_data.gpus.single_renderer(&render_node).unwrap();
+            let mut renderer = self.backend_data.gpus.single_renderer(&render_node).inspect_err(|err| warn!("Couldn't initialize a renderer on {render_node}: {err}")).ok()?;
             let initialized = initialize_and_publish::<UdevData, _, _>(&mut device.output_setup, handle, &self.display_handle, &mut self.space, &output, || {
-                device.drm_output_manager.lock().initialize_output::<_, OutputRenderElements<UdevRenderer<'_>, WindowRenderElement<UdevRenderer<'_>>>>(
-                    crtc,
-                    drm_mode,
-                    &[handle],
-                    &output,
-                    Some(planes),
-                    &mut renderer,
-                    &DrmOutputRenderElements::default(),
-                )
+                let frames = fallback_frames(self.backend_data.displays_off, &self.backend_data.outputs_off, device.surfaces.iter().map(|(&id, surface)| (id, &surface.output)));
+                initialize_at_scale(&output, &mut self.settings, self.rescue.as_mut(), self.keeps_displays, &key, fitted, || {
+                    device.drm_output_manager.lock().initialize_output(crtc, drm_mode, &[handle], &output, Some(planes), &mut renderer, &frames)
+                })
             });
-            let drm_output = match initialized {
+            let (drm_output, scale_changed) = match initialized {
                 Ok(drm_output) => drm_output,
                 Err(err) => {
                     warn!("Failed to initialize drm output: {}", err);
@@ -3157,12 +3337,15 @@ impl AnvilState<UdevData> {
                 }
             };
 
+            if scale_changed {
+                self.handle.insert_idle(|state| state.settings_changed());
+            }
             let disable_direct_scanout = std::env::var("ANVIL_DISABLE_DIRECT_SCANOUT").is_ok();
 
             let dmabuf_feedback = drm_output.with_compositor(|compositor| {
                 compositor.set_debug_flags(self.backend_data.debug_flags);
 
-                get_surface_dmabuf_feedback(self.backend_data.primary_gpu, device.render_node, node, &mut self.backend_data.gpus, compositor.surface())
+                get_surface_dmabuf_feedback(self.backend_data.primary_gpu, device.render_node, &mut self.backend_data.gpus, compositor.surface())
             });
 
             let surface = SurfaceData {
@@ -3170,7 +3353,7 @@ impl AnvilState<UdevData> {
                 device_id: node,
                 render_node: device.render_node,
                 output,
-                drm_modes: connector.modes().to_vec(),
+                drm_modes: ConnectorModes { handle, timings: connector.modes().to_vec() },
                 drm_output,
                 disable_direct_scanout,
                 #[cfg(feature = "debug")]
@@ -3276,10 +3459,8 @@ impl AnvilState<UdevData> {
         let Some(device) = self.backend_data.backends.get_mut(&node) else { return };
         let render_node = device.render_node.unwrap_or(self.backend_data.primary_gpu);
         let mut renderer = self.backend_data.gpus.single_renderer(&render_node).unwrap();
-        let _ = device
-            .drm_output_manager
-            .lock()
-            .try_to_restore_modifiers::<_, OutputRenderElements<UdevRenderer<'_>, WindowRenderElement<UdevRenderer<'_>>>>(&mut renderer, &DrmOutputRenderElements::default());
+        let frames = fallback_frames(self.backend_data.displays_off, &self.backend_data.outputs_off, device.surfaces.iter().map(|(&id, surface)| (id, &surface.output)));
+        let _ = device.drm_output_manager.lock().try_to_restore_modifiers(&mut renderer, &frames);
     }
 
     fn connector_disconnected(&mut self, node: DrmNode, connector: connector::Info, crtc: crtc::Handle) {
@@ -3421,6 +3602,13 @@ impl AnvilState<UdevData> {
                 DrmScanEvent::Changed { connector, crtc } => (ConnectorChange::ModesChanged, connector, crtc),
             };
             let Some(device) = self.backend_data.backends.get_mut(&node) else { break };
+            if matches!(change, ConnectorChange::ModesChanged)
+                && let Some(surface) = crtc.and_then(|crtc| device.surfaces.get_mut(&crtc))
+                && surface.drm_modes.handle == connector.handle()
+            {
+                surface.drm_modes.refresh(&surface.output, connector.handle(), connector.modes());
+                continue;
+            }
             if matches!(change, ConnectorChange::Disconnected) && crtc.is_none() {
                 device.covered.forget(connector.handle());
             }
@@ -3498,9 +3686,8 @@ impl AnvilState<UdevData> {
                 leasing_global.disable_global::<AnvilState<UdevData>>();
             }
 
-            if let Some(render_node) = backend_data.render_node {
-                self.backend_data.gpus.as_mut().remove_node(&render_node);
-            }
+            let UdevData { backends, gpus, .. } = &mut self.backend_data;
+            release_renderer(backend_data.render_node, backends.values().map(|device| device.render_node), |render| gpus.as_mut().remove_node(render));
 
             self.handle.remove(backend_data.registration_token);
             if let Some(timer) = backend_data.unidentified.timer.take() {
@@ -3543,16 +3730,8 @@ impl AnvilState<UdevData> {
 
         // (A display out of the layout for a remote session shows the
         // curtain: its frames are finished too.)
-        let output = if let Some(output) =
-            self.space.outputs().chain(self.remote_desktop.hidden.iter()).find(|o| o.user_data().get::<UdevOutputId>() == Some(&UdevOutputId { device_id: surface.device_id, crtc }))
-        {
-            output.clone()
-        } else {
-            // somehow we got called with an invalid output
-            return;
-        };
-
-        let Some(frame_duration) = output.current_mode().map(|mode| Duration::from_secs_f64(1_000f64 / mode.refresh as f64)) else {
+        let id = UdevOutputId { device_id: surface.device_id, crtc };
+        let Some((output, frame_duration)) = frame_arrived(&self.space, &self.mirrors, &self.remote_desktop.hidden, &mut self.felt, |o| o.user_data().get::<UdevOutputId>() == Some(&id)) else {
             return;
         };
 
@@ -3562,9 +3741,6 @@ impl AnvilState<UdevData> {
         });
 
         let seq = metadata.as_ref().map(|metadata| metadata.sequence).unwrap_or(0);
-
-        // (A key or a click followed to the display: here it is.)
-        crate::state::felt_shown(&mut self.felt, &output);
 
         let (clock, flags) = if let Some(tp) = tp {
             (tp.into(), wp_presentation_feedback::Kind::Vsync | wp_presentation_feedback::Kind::HwClock | wp_presentation_feedback::Kind::HwCompletion)
@@ -4859,6 +5035,34 @@ mod tests {
     }
 
     #[test]
+    fn a_flip_still_completes_after_the_display_becomes_a_mirror() {
+        use crate::input_handler::touch_input_tests::Window;
+        use crate::test_panels::{Rig, isolated};
+
+        isolated("udev::tests::a_flip_still_completes_after_the_display_becomes_a_mirror", || {
+            let mut rig = Rig::start();
+            let _app = Window::framed(&mut rig, 1);
+            let client = rig.state.all_windows()[0].meta().owner.borrow().as_ref().unwrap().1.clone();
+            let state = &mut rig.state;
+            let [source, mirror] = &rig.panels;
+            // Publish the window's new output after the fixture moved it.
+            state.space.refresh();
+            let now = std::time::Instant::now();
+            state.felt.pressed(crate::felt::What::Key, client.clone(), || "test".into(), None, now);
+            state.felt.drew(&client, now);
+            crate::state::felt_framed(&mut state.felt, &state.space, mirror);
+            assert!(state.felt.awaits_show());
+
+            state.space.unmap_output(mirror);
+            state.mirrors.push(mirror.clone());
+            crate::render::set_mirror_source(mirror, Some(source.clone()));
+            let arrived = super::frame_arrived(&state.space, &state.mirrors, &state.remote_desktop.hidden, &mut state.felt, |o| o == mirror);
+            assert_eq!(state.felt.kept().count(), 1, "the key is still waiting for the frame that showed it");
+            assert_eq!(arrived.unwrap().0, *mirror);
+        });
+    }
+
+    #[test]
     fn a_lit_mirror_takes_its_dark_sources_shots_too() {
         use crate::input_handler::touch_input_tests::Window;
         use crate::test_panels::{Rig, isolated};
@@ -4896,6 +5100,15 @@ mod tests {
             assert_eq!(count, 4, "the dark panel cannot draw its own frame");
             sizes.sort_unstable();
             assert_eq!(sizes, [(640, 480), (640, 480), (640, 480), (1280, 800)]);
+            assert!(rig.state.ipc.pending_screenshots.is_empty());
+
+            // With the last mirror dark, no frame can serve either request.
+            assert!(rig.state.set_output_on(mirror, false));
+            for output in [source, mirror] {
+                let mut shot = crate::screenshot::Shot::screen(std::env::temp_dir().join("dark.png"));
+                shot.output = Some(output.name());
+                assert!(rig.state.request_screenshot(shot).is_err());
+            }
             assert!(rig.state.ipc.pending_screenshots.is_empty());
         });
     }
@@ -5035,6 +5248,119 @@ mod tests {
         assert_eq!(selected, modes[0]);
         assert_eq!(output.current_mode(), Some(selected.into()));
         assert_eq!(native, modes[1].into());
+        // A saved mode the monitor has withdrawn cannot be selected.
+        let (output, selected, _) = probe(&modes[1..]).unwrap();
+        assert_eq!(selected, modes[1]);
+        assert_eq!(output.current_mode(), Some(modes[1].into()));
+    }
+
+    #[test]
+    fn a_late_native_mode_is_selectable_without_switching_the_display() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("udev::tests::a_late_native_mode_is_selectable_without_switching_the_display", || {
+            let mut rig = Rig::start();
+            rig.state.backend_data.allow_resolution_change = true;
+            let output = rig.attach_sized("DP-2", 1280, 720);
+            let [active, fallback] = test_modes();
+            let native = test_mode((3840, 2560, 4000, 2600, 624_000, super::ModeTypeFlags::PREFERRED.bits()));
+            let handle = smithay::reexports::drm::control::from_u32(1).unwrap();
+            let mut modes = super::ConnectorModes { handle, timings: vec![active, fallback] };
+            output.add_mode(fallback.into());
+            output.set_preferred(fallback.into());
+            let info = |rig: &Rig| rig.state.output_infos().into_iter().find(|o| o.name == "DP-2").unwrap();
+            let before = info(&rig);
+
+            modes.refresh(&output, handle, &[active, native]);
+            let now = info(&rig);
+            assert_eq!((now.current_mode, now.position, now.scale), (before.current_mode, before.position, before.scale));
+            assert_eq!(output.preferred_mode(), Some(native.into()));
+            assert!(now.modes.contains(&configured_mode(native.into()).mode.unwrap()));
+            assert!(rig.state.configure_output("DP-2", configured_mode(fallback.into())).is_err());
+            assert_eq!(modes.find(native.into()), Some(native));
+            rig.state.configure_output("DP-2", configured_mode(native.into())).unwrap();
+            assert_eq!(output.current_mode(), Some(native.into()));
+
+            // A second rescan drops even the mode on screen. Keep the
+            // picture until the person chooses one still offered.
+            modes.refresh(&output, handle, &[active]);
+            assert_eq!(output.current_mode(), Some(native.into()));
+            assert!(info(&rig).modes.contains(&configured_mode(native.into()).mode.unwrap()));
+            modes.committed(&output, active.into());
+            assert!(rig.state.configure_output("DP-2", configured_mode(native.into())).is_err());
+        });
+    }
+
+    #[test]
+    fn a_bandwidth_retry_leaves_switched_off_displays_dark() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("udev::tests::a_bandwidth_retry_leaves_switched_off_displays_dark", || {
+            let mut rig = Rig::start();
+            let hdmi = rig.attach_sized("HDMI-A-1", 1920, 1080);
+            let [panel, monitor] = [1, 2].map(|id| smithay::reexports::drm::control::from_u32(id).unwrap());
+            let screens = [(panel, &rig.panels[0]), (monitor, &hdmi)];
+            let off = std::collections::HashSet::from([hdmi.name()]);
+            let retry = super::fallback_frames(false, &off, screens);
+            assert!(retry.frame_for(panel).is_some());
+            assert!(retry.frame_for(monitor).is_none(), "an empty black frame turns a powered-off display back on");
+            let asleep = super::fallback_frames(true, &off, screens);
+            assert!(asleep.frame_for(panel).is_none() && asleep.frame_for(monitor).is_none());
+            let awake = super::fallback_frames(false, &Default::default(), screens);
+            assert!(awake.frame_for(panel).is_some() && awake.frame_for(monitor).is_some());
+        });
+    }
+
+    #[test]
+    fn a_monitor_without_a_serial_has_the_same_name_after_a_late_edid() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("udev::tests::a_monitor_without_a_serial_has_the_same_name_after_a_late_edid", || {
+            let mut rig = Rig::start();
+            let output = rig.attach_sized("DP-1", 1920, 1080);
+            let drm = (Some("PNP(AOC)".into()), Some("Panel".into()), None);
+            let sysfs = || Some(olo_system::edid::Edid { maker: "AOC".into(), model: Some("Panel".into()), serial: None });
+            let (make, model, serial) = super::monitor_identity(Some(drm), sysfs).unwrap();
+            rig.state.display_identified(&output, make, model, serial);
+            assert_eq!(crate::desktop::display_identity(&output), ("PNP(AOC)".into(), "Panel".into(), "Unknown".into()));
+            assert_eq!(crate::desktop::display_key(&output), "DP-1");
+        });
+    }
+
+    #[test]
+    fn a_display_waiting_for_a_crtc_can_use_the_one_its_sibling_frees() {
+        let connector = smithay::reexports::drm::control::from_u32(1).unwrap();
+        let crtc = smithay::reexports::drm::control::from_u32(2).unwrap();
+        let mut setup = super::OutputSetup::default();
+        let modes = test_modes();
+        assert_eq!(setup.scan_action(ConnectorChange::Connected, connector, None, &modes), None);
+        assert_eq!(setup.scan_action(ConnectorChange::ModesChanged, connector, Some(crtc), &modes), Some(ConnectorAction::Connect(crtc)));
+    }
+
+    #[test]
+    fn a_rejected_fallback_mode_cannot_set_a_new_monitors_scale() {
+        use crate::test_panels::{Rig, TestBackend, isolated};
+        isolated("udev::tests::a_rejected_fallback_mode_cannot_set_a_new_monitors_scale", || {
+            let mut rig = Rig::start();
+            let mut settings = olo_protocol::Settings::default();
+            let mut setup = super::OutputSetup::default();
+            let connector = smithay::reexports::drm::control::from_u32(1).unwrap();
+            let [fallback, native] = test_modes();
+            let name = "HDMI-A-1";
+            let mut physical = rig.panels[0].physical_properties();
+            physical.size = (309, 174).into();
+            for (mode, outcome) in [(fallback, Err("mode rejected")), (native, Ok(()))] {
+                let (output, _, preferred) = super::prepare_output(&mut setup, connector, name.into(), physical.clone(), &[mode], None, None).unwrap();
+                let fitted = olo_protocol::fitted_scale(preferred.size.into(), physical.size.into());
+                let result = super::initialize_and_publish::<TestBackend, _, _>(&mut setup, connector, &rig.state.display_handle, &mut rig.state.space, &output, || {
+                    super::initialize_at_scale(&output, &mut settings, None, false, name, fitted, || outcome)
+                });
+                assert_eq!(result.map(|(ready, _)| ready), outcome);
+                if outcome.is_err() {
+                    assert!(settings.display.config(name, name).is_none());
+                } else {
+                    assert_eq!(settings.display.scale_for(name, name), 1.25);
+                    assert_eq!(output.current_scale().fractional_scale(), 1.25);
+                }
+            }
+        });
     }
 
     #[test]
@@ -5869,18 +6195,35 @@ mod tests {
         formats(&[(Fourcc::Argb8888, &own), (Fourcc::Xrgb8888, &own), (Fourcc::Abgr2101010, &own), (Fourcc::Rgb565, &own)])
     }
 
+    #[test]
+    fn unplugging_a_card_keeps_its_siblings_render_node_available() {
+        use super::{FormatSet, HashMap, Planes};
+        let dock = libc::makedev(226, 2);
+        let mut cards = HashMap::from([(dock, NVIDIA), (NVIDIA_CARD, NVIDIA)]);
+        let mut registered = HashMap::from([(INTEL, intel_formats()), (NVIDIA, nvidia_formats())]);
+        for card in [dock, NVIDIA_CARD] {
+            let removed = cards.remove(&card);
+            super::release_renderer(removed, cards.values().copied().map(Some), |render| {
+                registered.remove(render);
+            });
+            if let Some(&render) = cards.get(&NVIDIA_CARD) {
+                let layouts = registered.get(&render).expect("the remaining controller needs this GPU for its next frame");
+                let composer = super::Composer { device: render, formats: layouts.clone(), linear_rows: 1 };
+                let planes = Planes { device: NVIDIA_CARD, formats: FormatSet::default() };
+                let feedback = super::surface_dmabuf_feedback(INTEL, registered[&INTEL].clone(), Some(composer), planes).unwrap();
+                assert_eq!(heard(&feedback.render_feedback, 6).tranches[0].device, NVIDIA);
+            }
+        }
+        assert!(!registered.contains_key(&NVIDIA));
+        assert!(registered.contains_key(&INTEL));
+    }
+
     /// What the windows on a display of NVIDIA's are offered, its planes
     /// taking only NVIDIA's own layouts.
     fn on_nvidias_display(linear_rows: u32) -> super::SurfaceDmabufFeedback {
         use super::{Composer, Fourcc, Modifier, Planes};
         let planes = formats(&[(Fourcc::Argb8888, &[Modifier::Nvidia_16bx2_block_four_gob]), (Fourcc::Xrgb8888, &[Modifier::Nvidia_16bx2_block_four_gob])]);
-        super::surface_dmabuf_feedback(
-            INTEL,
-            intel_formats(),
-            Some(Composer { device: NVIDIA, formats: nvidia_formats(), linear_rows }),
-            Planes { device: NVIDIA_CARD, node: NVIDIA_CARD, formats: planes },
-        )
-        .unwrap()
+        super::surface_dmabuf_feedback(INTEL, intel_formats(), Some(Composer { device: NVIDIA, formats: nvidia_formats(), linear_rows }), Planes { device: NVIDIA_CARD, formats: planes }).unwrap()
     }
 
     /// Apps draw with Intel's GPU and the display is on NVIDIA's: they're
@@ -5929,7 +6272,20 @@ mod tests {
         let tranche = |device, flags: TrancheFlags, of: super::FormatSet| (device, flags.bits(), of.iter().filter(|f| f.code == Fourcc::Argb8888).copied().collect::<Vec<_>>());
         let intel = tranche(INTEL, TrancheFlags::Sampling, intel_formats());
         assert_eq!(offered(&render_feedback), [tranche(NVIDIA, TrancheFlags::Sampling, nvidia_formats()), intel.clone()]);
-        assert_eq!(offered(&scanout_feedback), [tranche(NVIDIA_CARD, TrancheFlags::Scanout, tiled), tranche(NVIDIA_CARD, TrancheFlags::Sampling, nvidia_formats()), intel]);
+        assert_eq!(offered(&scanout_feedback), [tranche(NVIDIA_CARD, TrancheFlags::Scanout, tiled), tranche(NVIDIA, TrancheFlags::Sampling, nvidia_formats()), intel]);
+    }
+
+    #[test]
+    fn a_secondary_gpu_only_offers_fourccs_the_global_accepts() {
+        let feedback = on_nvidias_display(1);
+        let global = intel_formats();
+        for list in [&feedback.render_feedback, &feedback.scanout_feedback] {
+            for tranche in heard(list, 6).tranches {
+                for format in tranche.formats {
+                    assert!(global.iter().any(|f| f.code == format.code), "advertised {format:?} would disconnect its client");
+                }
+            }
+        }
     }
 
     /// Nor does the primary GPU's own display change, however long its
@@ -5937,7 +6293,7 @@ mod tests {
     #[test]
     fn the_primary_gpus_own_display_offers_its_planes_first() {
         use super::{Composer, Fourcc, Modifier, Planes};
-        let planes = Planes { device: NVIDIA_CARD, node: NVIDIA_CARD, formats: formats(&[(Fourcc::Xrgb8888, &[Modifier::Nvidia_16bx2_block_four_gob, Modifier::Linear])]) };
+        let planes = Planes { device: NVIDIA_CARD, formats: formats(&[(Fourcc::Xrgb8888, &[Modifier::Nvidia_16bx2_block_four_gob, Modifier::Linear])]) };
         let composer = Composer { device: NVIDIA, formats: nvidia_formats(), linear_rows: 32 };
         let feedback = super::surface_dmabuf_feedback(NVIDIA, nvidia_formats(), Some(composer), planes).unwrap();
         let scanout = heard(&feedback.scanout_feedback, 6).tranches;
@@ -5952,7 +6308,7 @@ mod tests {
         use super::{Composer, FormatSet, Planes};
         for linear_rows in [1, 32] {
             let composer = Composer { device: NVIDIA, formats: nvidia_formats(), linear_rows };
-            let planes = Planes { device: NVIDIA_CARD, node: NVIDIA_CARD, formats: nvidia_formats() };
+            let planes = Planes { device: NVIDIA_CARD, formats: nvidia_formats() };
             assert!(super::surface_dmabuf_feedback(INTEL, FormatSet::default(), Some(composer), planes).is_none(), "rows of {linear_rows}");
         }
     }
@@ -6027,7 +6383,7 @@ mod tests {
             },
             |_, &mut (), _| {},
             |state| {
-                let feedback = super::DmabufFeedbackBuilder::new(0, vec![]).build().unwrap();
+                let feedback = super::primary_feedback(INTEL, intel_formats()).and_then(super::build_feedback).unwrap();
                 let mut dmabuf_state = super::DmabufState::new();
                 let global = dmabuf_state.create_global_with_default_feedback::<DmabufTestServer>(&state.display_handle, &feedback);
                 state.dmabuf_state = Some((dmabuf_state, global));

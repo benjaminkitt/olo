@@ -1,3 +1,5 @@
+use std::process::ExitCode;
+
 static POSSIBLE_BACKENDS: &[&str] = &[
     #[cfg(feature = "winit")]
     "--winit : Run nested inside another Wayland session (development).",
@@ -17,7 +19,7 @@ static GLOBAL: profiling::tracy_client::ProfiledAllocator<std::alloc::System> = 
 
 // Allow in this function because of existing usage
 #[allow(clippy::uninlined_format_args)]
-fn main() {
+fn main() -> ExitCode {
     olo_crash::install();
     olo_system::caps::passwords::dispatch();
     // SAFETY: take the launcher's socket immediately, before threads can
@@ -142,12 +144,12 @@ fn main() {
         #[cfg(feature = "winit")]
         Some("--winit") => {
             tracing::info!("Starting app_server with winit backend");
-            app_server::winit::run_winit(running);
+            return app_server::winit::run_winit(running);
         }
         #[cfg(feature = "udev")]
         Some("--tty-udev") => {
             tracing::info!("Starting app_server on a tty using udev");
-            app_server::udev::run_udev(running);
+            return app_server::udev::run_udev(running);
         }
         #[cfg(feature = "udev")]
         Some("--probe-gpus") => app_server::udev::probe_gpus(),
@@ -155,10 +157,11 @@ fn main() {
         Some("--probe-shared") => app_server::udev::probe_shared(args.get(2).map(String::as_str), args.get(3).map(String::as_str)),
         #[cfg(feature = "udev")]
         Some("--headless") => {
-            app_server::headless::run_headless(args.get(2).map(String::as_str), running);
+            return app_server::headless::run_headless(args.get(2).map(String::as_str), running);
         }
         Some(other) => {
             tracing::error!("Unknown backend: {}", other);
+            return ExitCode::FAILURE;
         }
         None => {
             #[allow(clippy::disallowed_macros)]
@@ -172,4 +175,5 @@ fn main() {
             }
         }
     }
+    ExitCode::SUCCESS
 }

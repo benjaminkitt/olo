@@ -74,9 +74,17 @@ impl ArmadaEngine {
     }
 
     /// [`Request::ProjectEdit`].
-    pub(crate) fn project_edit(&self, caller: &CallerContext, tree_id: &str, name: Option<&str>, root_cwd: Option<&str>, make_folder: bool, accent: Option<&str>) -> Result<ResponseData, Refusal> {
-        if let Some(me) = self.resolve_caller_agent(caller)? {
-            self.require_project_owner(&me, tree_id)?;
+    pub(crate) fn project_edit(
+        &self,
+        caller: &CallerContext,
+        tree_id: &str,
+        name: Option<&str>,
+        accent: Option<&str>,
+        resolve_folder: impl FnOnce() -> Result<Option<(String, bool)>, Refusal>,
+    ) -> Result<ResponseData, Refusal> {
+        let agent = self.resolve_caller_agent(caller)?;
+        if let Some(me) = &agent {
+            self.require_project_owner(me, tree_id)?;
         }
         let by = self.acting(caller)?;
         if matches!(self.db.get_tree(tree_id), Err(DbError::NotFound(_))) {
@@ -91,14 +99,14 @@ impl ArmadaEngine {
         {
             return Err(name_taken(&other));
         }
-        let folder = root_cwd.map(|f| self.project_folder(f, make_folder)).transpose()?;
+        let folder = resolve_folder()?;
         let folder_made = folder.as_ref().is_some_and(|(_, made)| *made);
         let (new_name, new_folder) = (name.clone(), folder.as_ref().map(|(f, _)| f.clone()));
         // (What it was, read under the lock it is changed under: what the person changed.)
         let mut was = None;
         let now = self
             .db
-            .update_tree(tree_id, |tree| {
+            .update_tree_as(tree_id, agent.as_ref(), |tree| {
                 was = Some((tree.name.clone(), tree.root_cwd.clone(), tree.accent.clone()));
                 if let Some(name) = new_name {
                     tree.name = name;
@@ -113,6 +121,7 @@ impl ArmadaEngine {
             })
             .map_err(|e| match e {
                 DbError::Exists(other) => name_taken(&other),
+                DbError::ProjectChanged => ("forbidden".into(), format!("The lead of `{tree_id}` changed before the edit could be saved.")),
                 e => dbe(e),
             })?;
         let (old_name, old_folder, old_accent) = was.unwrap_or_default();
@@ -205,7 +214,9 @@ impl ArmadaEngine {
             Err(e) => return Err(("folder_unreadable".into(), format!("{said} can’t be read: {e}"))),
         };
         let whole = std::fs::canonicalize(&path).map_err(|e| ("folder_unreadable".to_owned(), format!("{said} can’t be read: {e}")))?;
-        Ok((whole.to_string_lossy().into_owned(), made))
+        // A link can resolve to a name the project manifest can't store.
+        let whole = whole.into_os_string().into_string().map_err(|_| ("folder_unreadable".to_owned(), /* words */ "The folder path isn’t valid UTF-8.".to_owned()))?;
+        Ok((whole, made))
     }
 
     /// `path` as a person reads it: `~/…` within the account's home.

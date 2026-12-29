@@ -76,11 +76,11 @@ class TerminalProbe:
 
 
 class Bridge(socketserver.BaseRequestHandler):
-    """Only the second test server is reachable from this port."""
+    """Each port reaches one private Rex server."""
 
     def handle(self):
         with socket.socket(socket.AF_UNIX) as server:
-            server.connect(str(SOCKET))
+            server.connect(str(self.server.rex_socket))
             peers = {server: self.request, self.request: server}
             probe = getattr(self.server, "terminal_probe", None)
             header = b""
@@ -123,33 +123,37 @@ class Bridge(socketserver.BaseRequestHandler):
 
 
 @contextmanager
-def remote_server(check, wait_for):
-    ROOT.mkdir(mode=0o700)
-    endpoint = "unix://" + str(SOCKET)
-    env = dict(os.environ, HOME=str(ROOT), REX_SERVER_SOCKET=endpoint)
+def remote_server(check, wait_for, *, extra=False):
+    root = Path("/work/extra") if extra else ROOT
+    path = root / "server.sock"
+    log_path = Path("/out/host-extra.log" if extra else "/out/host-server.log")
+    root.mkdir(mode=0o700)
+    endpoint = "unix://" + str(path)
+    env = dict(os.environ, HOME=str(root), REX_SERVER_SOCKET=endpoint)
     for key in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"):
-        directory = ROOT / key
+        directory = root / key
         directory.mkdir(mode=0o700)
         env[key] = str(directory)
     rex = ["/usr/bin/rex", "--server=" + endpoint, "--autostart=false"]
 
     def query(method, **args):
-        check(server.poll() is None, "The second private server stopped.")
+        check(server.poll() is None, "The private server stopped.")
         return json.loads(subprocess.check_output([*rex, "api", "call", method, json.dumps(args)],
-                                                  cwd=ROOT, env=env, stdin=subprocess.DEVNULL, timeout=10))
+                                                  cwd=root, env=env, stdin=subprocess.DEVNULL, timeout=10))
 
     # Saved addresses require a network transport. Keep the listener inside
     # Bubblewrap and leave the accept queue untouched until the positive case.
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Bridge) as listener, \
-            Path("/out/host-server.log").open("xb") as log, \
-            subprocess.Popen([*rex, "server", "run", "--listen", endpoint, "--restore=false", "--state-dir", ROOT / "state"],
-                             env=env, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=log) as server:
+            log_path.open("xb") as log, \
+            subprocess.Popen([*rex, "server", "run", "--listen", endpoint, "--restore=false", "--state-dir", root / "state"],
+                             env=env, cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=log) as server:
+        listener.rex_socket = path
         thread = threading.Thread(target=listener.serve_forever, args=(.05,), daemon=True)
         try:
-            wait_for("the second Rex socket", SOCKET.is_socket, 10)
-            check(not query("session.list").get("sessions"), "The second server already has sessions.")
+            wait_for("the private Rex socket", path.is_socket, 10)
+            check(not query("session.list").get("sessions"), "The test server already has sessions.")
             status = query("server.status")
-            check(status["pid"] == server.pid and status["instance_id"], "The second server has an unexpected PID.")
+            check(status["pid"] == server.pid and status["instance_id"], "The test server has an unexpected PID.")
             yield query, listener, thread
         finally:
             if thread.is_alive():
@@ -379,7 +383,7 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
         check(panel["pid"] != owner["pid"] and Path(f"/proc/{panel['pid']}/exe").samefile("/target/debug/olo-preferences"),
               "Permissions must open in desktop Preferences.")
         session.pid = panel["pid"]
-        matches, _ = session.find(lambda n: n.get("name") == "Permissions" and n.get("selected"), caption, role="ListItem")
+        matches, _ = session.find(lambda n: n.get("name") == "Permissions" and n.get("selected"), caption, role="Tab")
         check(same(matches, panel), "Permissions changed the host inspector.")
         local_host = host == "local"
         session.find("Sessions on this computer may:" if local_host else f"Sessions on {name} may:", caption, role="Label")

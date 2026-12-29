@@ -32,6 +32,7 @@ use hyper::{
     client::conn::{TrySendError, http1, http2},
 };
 use rustls::pki_types::ServerName;
+#[cfg(test)]
 use tokio::net::TcpStream;
 
 /// What the client's TLS handshake offered the proxy (its ALPN list), on
@@ -461,7 +462,7 @@ async fn open(base: &str, alpn: &[&str]) -> Result<Box<dyn Io>, SendError> {
         Some((h, p)) => (h.to_owned(), p.parse::<u16>().map_err(|_| SendError::Connect(format!("not a port: {p}")))?),
         None => (authority.to_owned(), if tls { 443 } else { 80 }),
     };
-    let tcp = TcpStream::connect((host.as_str(), port)).await.map_err(|e| SendError::Connect(format!("{host}: {e}")))?;
+    let tcp = crate::connect::connect(&host, port).await.map_err(|e| SendError::Connect(format!("{host}: {e}")))?;
     let _ = tcp.set_nodelay(true);
     if !tls {
         return Ok(Box::new(tcp));
@@ -525,7 +526,7 @@ async fn connect_now(base: &str, alpn: &[&str]) -> Result<Sender, SendError> {
         Some((h, p)) => (h.to_owned(), p.parse::<u16>().map_err(|_| SendError::Connect(format!("not a port: {p}")))?),
         None => (authority.to_owned(), if tls { 443 } else { 80 }),
     };
-    let tcp = TcpStream::connect((host.as_str(), port)).await.map_err(|e| SendError::Connect(format!("{host}: {e}")))?;
+    let tcp = crate::connect::connect(&host, port).await.map_err(|e| SendError::Connect(format!("{host}: {e}")))?;
     let _ = tcp.set_nodelay(true);
     let h1 = || {
         let mut b = http1::Builder::new();

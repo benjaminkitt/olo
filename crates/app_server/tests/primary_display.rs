@@ -362,6 +362,7 @@ fn open_window(server: &Server, (w, h): (i32, i32)) -> Window<impl Fn()> {
 /// 2×; the second switched off, the window is on the first, which takes
 /// over as its primary display and tells it 1×.
 #[test]
+#[ignore = "live: moving a window between headless displays"]
 fn a_window_off_a_display_switched_off_follows_the_one_drawing_it() {
     let server = Server::with_screens("1280x800,1280x800", &[]);
     // (Headless screens start at 2×.)

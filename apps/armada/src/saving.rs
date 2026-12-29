@@ -189,10 +189,14 @@ fn write_with_mode(
         drop(file);
         // (Stop or abort set during the last read, the check or the sync: nothing is put
         // in the folder, as where it is set between reads.)
-        if cancel.is_cancelled() {
-            return Err(String::new());
-        }
-        olo_xdg::trash::move_into_free(folder, &name, &part, |from, to| publish(from, to).map_err(olo_xdg::trash::Moved::Nowhere)).map_err(|e| e.to_string())
+        olo_xdg::trash::move_into_free(folder, &name, &part, |from, to| {
+            // A name collision can make this a long sequence of renames.
+            if cancel.is_cancelled() {
+                return Err(olo_xdg::trash::Moved::Nowhere(std::io::ErrorKind::Interrupted.into()));
+            }
+            publish(from, to).map_err(olo_xdg::trash::Moved::Nowhere)
+        })
+        .map_err(|e| if cancel.is_cancelled() { String::new() } else { e.to_string() })
     })();
     if kept.is_err()
         && let Err(why) = std::fs::remove_file(&part)
@@ -220,7 +224,11 @@ fn save_one(conn: &ArmadaConn, item: &Delivery, folder: &Path, cancel: crate::tr
     if cancel.is_cancelled() {
         return Ok(None);
     }
-    let (stream, quic_cancel) = conn.open_files_cancellable(FileAsk::Get { tree_id: item.tree_id.clone(), item_id: item.item_id.clone() })?;
+    let ask = FileAsk::Get { tree_id: item.tree_id.clone(), item_id: item.item_id.clone() };
+    let (stream, quic_cancel) = match conn.open_files_until(ask, Some(cancel)) {
+        Err(_) if cancel.is_cancelled() => return Ok(None),
+        other => other?,
+    };
     // (The host's answer waited for a quarter second at a time, Stop looked at between:
     // in one read of all the silence a host is allowed, Stop waited that long too.)
     let _ = stream.set_read_timeout(Some(crate::transfers::STOP_HEARD));
@@ -583,6 +591,75 @@ mod tests {
         let kept = write_checked(&it.name, it.size, &it.sha256, &mut StopsAtItsEnd(&sent, &stop), &dir, &stop, &mut |_| {});
         let left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         assert_eq!((kept.ok(), left), (None, Vec::new()), "a stopped save was published, or left something");
+    }
+
+    #[test]
+    fn stop_during_a_name_collision_does_not_publish_the_next_copy() {
+        static STOP: AtomicBool = AtomicBool::new(false);
+        let dir = crate::test_dir::TestDir::new("stop-at-collision");
+        let bytes = b"new report";
+        let it = item(bytes);
+        let first = dir.join("report");
+        std::fs::write(&first, b"earlier report").unwrap();
+        let saved = write_with_mode(
+            "report",
+            it.size,
+            &it.sha256,
+            &mut &bytes[..],
+            &dir,
+            crate::transfers::Cancel::user(&STOP),
+            &mut |_| {},
+            (0o644, |from, to| {
+                let result = olo_xdg::file::rename_new(from, to);
+                if result.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists) {
+                    STOP.store(true, Ordering::Relaxed);
+                }
+                result
+            }),
+        );
+        assert!(STOP.load(Ordering::Relaxed));
+        assert!(saved.is_err(), "Stop left a second report at {saved:?}");
+        assert_eq!(std::fs::read(&first).unwrap(), b"earlier report");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn stop_while_the_host_cannot_accept_the_save_ends_the_get() {
+        use std::{
+            os::{
+                fd::AsRawFd,
+                unix::net::{UnixListener, UnixStream},
+            },
+            sync::{Arc, mpsc},
+        };
+        let dir = crate::test_dir::TestDir::new("stop-before-get");
+        let socket = dir.join("busy.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        // SAFETY: this is the listening socket opened above.
+        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+        let _filler = UnixStream::connect(&socket).unwrap();
+        let user = olo_armada_proto::UserIdentity { handle: "sam".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        let conn = ArmadaConn::LocalUnix { sock_path: socket, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT };
+        let (began, waiting) = mpsc::channel();
+        let (done, finished) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = stop.clone();
+        let folder = dir.join("saved");
+        let into = folder.clone();
+        let worker = std::thread::spawn(move || {
+            crate::transport::BACKLOG.set(Some(began));
+            let mut saved = 0;
+            let failure = save_items(&conn, &[item(b"report")], &into, &stopping, &mut |_, _| saved += 1, &mut |_| {});
+            done.send((failure, saved)).unwrap();
+        });
+        let wait = Duration::from_secs(3);
+        waiting.recv_timeout(wait).expect("the save did not reach the full listener");
+        stop.store(true, Ordering::Relaxed);
+        let result = finished.recv_timeout(wait);
+        drop(listener);
+        worker.join().unwrap();
+        assert_eq!(result, Ok((None, 0)), "Stop waited for the host to accept the save");
+        assert!(!folder.exists());
     }
 
     /// Stop is heard while the host has taken a Get and not answered it: the save ends

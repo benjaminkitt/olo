@@ -1689,14 +1689,10 @@ impl Window {
                         native.insert(1, edit);
                     }
                 }
-                if let Some(commands) = self.picture.as_ref().and_then(|p| p.view.command_menu()) {
-                    let extra = Menu::new(gestures::caption(commands).to_owned());
-                    if let Some(index) = native.iter().position(|m| m.title == extra.title) {
-                        let menu = std::mem::take(&mut native[index]);
-                        native[index] = keypad::append_commands(menu, commands);
-                    } else {
-                        native.push(keypad::append_commands(extra, commands));
-                    }
+                if let Some(picture) = &self.picture
+                    && let Some(commands) = picture.view.command_menu()
+                {
+                    keypad::extend_menus(&mut native, commands, picture.command_title.as_deref());
                 }
                 return native;
             }

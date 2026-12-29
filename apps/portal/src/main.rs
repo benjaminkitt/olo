@@ -38,6 +38,7 @@ mod background;
 use olo_capture as capture;
 mod chooser;
 mod client;
+mod dialog;
 mod email;
 mod files;
 mod inhibit;
@@ -130,18 +131,19 @@ pub fn screens() -> Vec<ScreenInfo> {
     use olo_protocol::{Client, Reply, Request};
     let Ok(Reply::Outputs { mut outputs }) = Client::connect().and_then(|mut c| c.request(&Request::Outputs)) else { return Vec::new() };
     outputs.retain(|o| o.in_desktop());
-    outputs.sort_by_key(|o| o.position);
+    outputs.sort_by_key(|o| {
+        let frame = o.desktop_frame();
+        (frame.x, frame.y)
+    });
     let names: Vec<String> = outputs.iter().map(|o| o.display_name()).collect();
     outputs
         .iter()
         .zip(&names)
         .map(|(o, name)| {
-            let (w, h) = o.current_mode.as_ref().map(|m| (m.width.max(0) as u32, m.height.max(0) as u32)).unwrap_or_default();
-            let size = if o.rotation % 180 == 90 { (h, w) } else { (w, h) };
-            let scale = if o.scale > 0.0 { o.scale } else { 1.0 };
+            let frame = o.desktop_frame();
             // Two of the same monitor: told apart by their connectors.
             let label = if names.iter().filter(|n| *n == name).count() > 1 { format!("{name} ({})", o.name) } else { name.clone() };
-            ScreenInfo { output: o.name.clone(), label, size, position: o.position, logical: ((size.0 as f64 / scale).round() as i32, (size.1 as f64 / scale).round() as i32) }
+            ScreenInfo { output: o.name.clone(), label, size: o.pixel_size(), position: (frame.x, frame.y), logical: (frame.width, frame.height) }
         })
         .collect()
 }
@@ -235,6 +237,7 @@ impl ToApp {
 }
 
 /// What the portal keeps, on the app's looper.
+#[derive(Default)]
 struct Portal {
     open: Open,
     /// Open With choosers, to give the apps offered as they change.
@@ -311,6 +314,31 @@ impl Portal {
         self.open.lock().unwrap().retain(|(_, w)| w.is_open());
         self.choosers.retain(|(_, c)| c.is_open());
         match *m {
+            portal::ToUi::Ended => {}
+            portal::ToUi::Lost(session, lifetime) => self.end(session, Some(lifetime)),
+            portal::ToUi::Cancel(request) => {
+                let mut open = self.open.lock().unwrap();
+                for (_, w) in open.iter().filter(|(r, _)| *r == request) {
+                    w.close();
+                }
+                open.retain(|(r, _)| *r != request);
+            }
+            portal::ToUi::Offers(request, offers) => {
+                if let Some((_, ui::Shown::AfterReload(dialog))) = self.open.lock().unwrap().iter().find(|(r, _)| *r == request) {
+                    dialog.offers(offers);
+                } else if let Some((_, c)) = self.choosers.iter().find(|(r, _)| *r == request) {
+                    c.messenger().send(chooser::Offers(offers));
+                }
+            }
+            ask if olo_kit::compositor_lost() => {
+                let mut open = self.open.lock().unwrap();
+                if open.len() < dialog::MAX_OPEN {
+                    match dialog::open(ask) {
+                        Ok((request, window)) => open.push((request, ui::Shown::AfterReload(window))),
+                        Err(e) => tracing::warn!("portal: couldn't open a dialog after reload: {e}"),
+                    }
+                }
+            }
             portal::ToUi::Pick(ask) => {
                 let (mut screens, mut windows) = (Vec::new(), Vec::new());
                 for s in shareables() {
@@ -321,8 +349,6 @@ impl Portal {
                 let win = picker::open(ask, screens, windows);
                 self.opened(&request, win);
             }
-            portal::ToUi::Ended => {}
-            portal::ToUi::Lost(session, lifetime) => self.end(session, Some(lifetime)),
             portal::ToUi::Files(ask) => self.open_panel(ask),
             portal::ToUi::Shortcuts(ask) => {
                 let request = ask.request.clone();
@@ -340,11 +366,6 @@ impl Portal {
                 self.choosers.push((request.clone(), win.clone()));
                 self.opened(&request, win);
             }
-            portal::ToUi::Offers(request, offers) => {
-                if let Some((_, c)) = self.choosers.iter().find(|(r, _)| *r == request) {
-                    c.messenger().send(chooser::Offers(offers));
-                }
-            }
             portal::ToUi::Access(ask) => {
                 let request = ask.request.clone();
                 let win = access::open(ask);
@@ -357,14 +378,6 @@ impl Portal {
                 let mut answer = ui::Answer::new(ask.reply, None);
                 let win = olo_print::panel::kit::show(options, None, move |choice| answer.give(choice));
                 self.opened(&request, win);
-            }
-            portal::ToUi::Cancel(request) => {
-                // Closed, each answers no as it goes.
-                let mut open = self.open.lock().unwrap();
-                for (_, w) in open.iter().filter(|(r, _)| *r == request) {
-                    w.close();
-                }
-                open.retain(|(r, _)| *r != request);
             }
         }
     }
@@ -393,6 +406,7 @@ fn main() -> std::process::ExitCode {
         logs();
     }
     let address = match args.first().map(String::as_str) {
+        Some(dialog::ARG) => return dialog::run().map_or_else(|e| fail(e.to_string()), |()| std::process::ExitCode::SUCCESS),
         Some("capture-test") => return capture_test(args.get(1).map(String::as_str), args.get(2).map(String::as_str)).map_or_else(fail, |()| std::process::ExitCode::SUCCESS),
         Some("stream-test") => {
             let secs: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(5);
@@ -520,10 +534,21 @@ fn main() -> std::process::ExitCode {
         let mut portal = Portal { open: open.clone(), choosers: Vec::new(), bus };
         olo_kit::message_handler(app, move |message, _| portal.message(message));
         to_app.lock().unwrap().up(proxy);
-        // Sharing (or asking to): an upgrade would cut it off, so it waits.
-        // A share finds app_server again when that restarts, but a dialog
-        // is gone for good and nobody can answer it.
-        olo_kit::upgrade_waits_while(move || stream::live() > 0 || (!olo_kit::compositor_lost() && open.lock().unwrap().iter().any(|(_, w)| w.is_open())));
+        // The old windows cannot take input after reload. Close them so
+        // their callers get Cancel. New questions have a display of their own.
+        olo_kit::upgrade_waits_while(move || {
+            let mut open = open.lock().unwrap();
+            if olo_kit::compositor_lost() {
+                open.retain(|(_, w)| match w {
+                    ui::Shown::Here { .. } => {
+                        w.close();
+                        false
+                    }
+                    ui::Shown::AfterReload(_) => w.is_open(),
+                });
+            }
+            stream::live() > 0 || open.iter().any(|(_, w)| w.is_open())
+        });
     });
     std::process::ExitCode::SUCCESS
 }

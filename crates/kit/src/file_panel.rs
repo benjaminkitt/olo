@@ -41,7 +41,6 @@ use olo_interface::{
 };
 use olo_kit_base::{
     files::{self, Kind},
-    list::matching_rows,
     metrics as m, places,
 };
 
@@ -86,7 +85,8 @@ fn kind_width() -> f32 {
     {
         return width;
     }
-    let widest = Kind::ALL.into_iter().map(|kind| f32::from(style::text_width(kind.display_name(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)))).fold(0.0, f32::max);
+    let labels = Kind::ALL.into_iter().map(Kind::display_name).chain(KindLabel::ALL.map(KindLabel::name));
+    let widest = labels.map(|label| f32::from(style::text_width(label, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)))).fold(0.0, f32::max);
     let width = (widest.ceil() + 2.0 * m::CELL_INSET).clamp(96.0, 132.0);
     SAVED.set(Some((language, width)));
     width
@@ -240,7 +240,7 @@ pub enum Verdict {
     Refuse(SharedString),
     /// As [`Verdict::Refuse`], and this name put in the field in place of
     /// the one typed, its stem selected to type over, as the panel opens.
-    RefuseAs(SharedString, String),
+    RefuseAs(SharedString, OsString),
 }
 
 /// How a Save panel opened again asks about its name: the question about
@@ -261,7 +261,7 @@ type OnChange = Arc<dyn Fn(&Path, &[Choice]) + Send + Sync>;
 pub struct FilePanel {
     mode: Mode,
     dir: PathBuf,
-    name: String,
+    name: OsString,
     /// Lowercase extensions to offer ("pdf"); empty means everything.
     types: Vec<String>,
     filters: Arc<Vec<Filter>>,
@@ -279,9 +279,6 @@ pub struct FilePanel {
     /// for the notes of the folder it shows).
     notes: Vec<(String, Note)>,
     notes_dir: Option<PathBuf>,
-    /// The folder the app asked for (the panel shows the home folder
-    /// when that one isn't there).
-    asked_dir: PathBuf,
     reason: Option<Reason>,
     check: Option<Check>,
     on_change: Option<OnChange>,
@@ -300,28 +297,26 @@ const COLUMNS: [&str; 4] = ["Name", "Kind", "Size", "Modified"];
 
 impl FilePanel {
     pub fn open(dir: impl Into<PathBuf>) -> Self {
-        Self::new(Mode::Open, dir.into(), String::new())
+        Self::new(Mode::Open, dir.into(), OsString::new())
     }
 
     /// A Save panel in `dir`, proposing `name`.
-    /// Save keeps spaces in typed names and uses the exact basename of
-    /// a selected file until the field is edited. The format can add an
-    /// extension as described in [`Extensions`].
-    pub fn save(dir: impl Into<PathBuf>, name: impl Into<String>) -> Self {
+    /// Save keeps the exact basename of a proposed or selected file until
+    /// the field is edited. The format can add an extension as described
+    /// in [`Extensions`].
+    pub fn save(dir: impl Into<PathBuf>, name: impl Into<OsString>) -> Self {
         Self::new(Mode::Save, dir.into(), name.into())
     }
 
     /// A panel that picks a folder, starting in `dir`.
     pub fn folder(dir: impl Into<PathBuf>) -> Self {
-        Self::new(Mode::Folder, dir.into(), String::new())
+        Self::new(Mode::Folder, dir.into(), OsString::new())
     }
 
-    fn new(mode: Mode, asked_dir: PathBuf, name: String) -> Self {
-        let dir = if asked_dir.is_dir() { asked_dir.clone() } else { home() };
+    fn new(mode: Mode, dir: PathBuf, name: OsString) -> Self {
         FilePanel {
             mode,
             dir,
-            asked_dir,
             name,
             types: Vec::new(),
             filters: Arc::default(),
@@ -431,7 +426,7 @@ impl FilePanel {
     /// isn't there, or one it went to since.
     pub fn notes(mut self, notes: Vec<(String, Note)>) -> Self {
         self.notes = notes;
-        self.notes_dir = Some(self.asked_dir.clone());
+        self.notes_dir = Some(self.dir.clone());
         self
     }
 
@@ -606,6 +601,39 @@ pub fn show_here(cx: &mut olo_interface::WindowCx, title: impl Into<SharedString
     })
 }
 
+/// Extra descriptions for the Kind column. The panel still opens the
+/// file by its own name and never offers a launcher's command.
+#[derive(Debug, Clone, Copy, Hash)]
+enum KindLabel {
+    Launcher,
+    BrokenLauncher,
+    Downloading,
+}
+
+impl KindLabel {
+    const ALL: [Self; 3] = [Self::Launcher, Self::BrokenLauncher, Self::Downloading];
+
+    fn read(path: &Path) -> Option<Self> {
+        let name = path.file_name()?.as_encoded_bytes();
+        if name.ends_with(files::DOWNLOADING.as_bytes()) {
+            return Some(Self::Downloading);
+        }
+        if !name.ends_with(b".desktop") {
+            return None;
+        }
+        let entry = olo_xdg::launcher::read(path)?;
+        Some(if olo_xdg::launcher::missing_program(&entry).is_some() { Self::BrokenLauncher } else { Self::Launcher })
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Launcher => crate::tr!("Launcher"),
+            Self::BrokenLauncher => crate::tr!("Broken Launcher"),
+            Self::Downloading => crate::words::tr_keyed("File Downloading", "Downloading"),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Item {
     raw_name: OsString,
@@ -615,6 +643,7 @@ pub struct Item {
     size: u64,
     modified: Option<SystemTime>,
     kind: Kind,
+    label: Option<KindLabel>,
     /// Which filters it matches, a bit each (worked out with the listing,
     /// off the looper, so choosing another filter is instant).
     fits: u64,
@@ -779,7 +808,7 @@ pub enum Checked {
     /// looked at), saying why.
     Refused(SharedString),
     /// The app refuses the name, saying why, and proposes this one.
-    RefusedAs(SharedString, String),
+    RefusedAs(SharedString, OsString),
 }
 
 /// What is at `path` for a Save panel's check, its links followed: the
@@ -798,7 +827,11 @@ fn at_name(path: &Path) -> Checked {
             Err(_) => return unknown(),
         },
         Ok(meta) => meta,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Checked::Free,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // The folder can disappear before the listing or a watch
+            // tells the panel. A missing parent leaves no place to save.
+            return if path.parent().is_some_and(Path::is_dir) { Checked::Free } else { Checked::Refused(crate::words::tr("The folder no longer exists.").into()) };
+        }
         Err(_) => return unknown(),
     };
     if meta.is_file() {
@@ -816,7 +849,6 @@ struct RowMenu {
 }
 
 enum PlaceAction {
-    Ancestor(PathBuf),
     Folder(PathBuf),
     Favorite(PathBuf, bool),
 }
@@ -851,7 +883,8 @@ pub struct PanelView {
     new_folder: Option<(MadeFolder, bool)>,
     /// Whether the folder shown takes new folders (written to).
     writable: bool,
-    /// The selected basename, kept until the field is edited.
+    /// The exact basename of a selected or suggested file, kept until
+    /// the field is edited. Its single-line label can differ.
     row_name: Option<OsString>,
     /// Asking whether to replace this existing file (which one it is,
     /// its links followed, when it's a plain one), and whether it is the
@@ -860,6 +893,8 @@ pub struct PanelView {
     /// The app's question up, about this path, and whether it is the one
     /// the panel opened again with.
     card: Option<(Card, PathBuf, bool)>,
+    card_scroll: Option<olo_interface::ScrollHandle>,
+    card_focus: olo_interface::FocusHandle,
     /// Why the name last checked can't be saved at: shown in place of
     /// the reason the panel opened with, until the name, the folder, the
     /// choices or the row chosen change, or a question is asked.
@@ -878,7 +913,13 @@ pub struct PanelView {
     /// What the menu that's up is for: the kind and the files.
     menu_for: Option<Rc<RowMenu>>,
     /// Go to File or Folder, while it's up.
-    go_to: Option<olo_interface::WindowHandle<crate::go_to::GoTo<crate::go_to::Plain>>>,
+    go_to: Option<olo_interface::LocalWindow<crate::go_to::GoTo<crate::go_to::Plain>>>,
+    /// A path can arrive in one burst, before Go To has the keyboard.
+    sending_to_go_to: bool,
+    /// The Go To request being checked and whether Save followed it.
+    going_to: Option<(u64, bool)>,
+    /// Distinguishes successive requests, even for the same path.
+    location_request: u64,
     on_done: Option<OnDone>,
     /// The check of a name: each new one, and each change it could be
     /// answering about, counts one on.
@@ -941,21 +982,30 @@ fn natural(a: &str, b: &str) -> std::cmp::Ordering {
 impl PanelView {
     fn new(panel: FilePanel, on_done: OnDone, cx: &mut Cx<Self>) -> PanelView {
         let list = ListModel::new(panel.multiple);
-        // Sorted as the app's panels were last (a small file read, as
-        // the folder pop-up's). (It opened by name every time: Ben,
-        // 2026-11-17, "it should remember the last location and sort
-        // column/order etc that was used for the file picker in that
-        // app ... i have to ... change the sort order every time".)
-        if let Some((title, up)) = places::sorted_for(&panel.app)
-            && let Some(column) = COLUMNS.iter().position(|c| *c == title)
-        {
-            list.state_mut().sort = Some((column, up));
-        }
+        // The app's last sort can arrive after the first listing. A
+        // header clicked in the meantime takes precedence.
+        let app = panel.app.clone();
+        let view = cx.view_handle();
+        olo_app::pool::run(move || {
+            if let Some((title, up)) = places::sorted_for(&app)
+                && let Some(column) = COLUMNS.iter().position(|c| *c == title)
+            {
+                view.update(move |v, cx| {
+                    if v.list.state().sort.is_none() {
+                        v.list.state_mut().sort = Some((column, up));
+                        v.refilter(cx);
+                    }
+                });
+            }
+        })
+        .detach();
+        let shown = files::display_basename(&panel.name);
+        let row_name = (OsStr::new(&shown) != panel.name.as_os_str()).then(|| panel.name.clone());
         let name = (panel.mode == Mode::Save).then(|| {
-            let field = text_field(cx, |f| f.name("Save as").trim_pasted_line_endings().with_text(panel.name.clone()));
             // The name without its extension selected, to type over: a
             // new name keeps the extension that says how it is written.
-            let stem = extension_at(&panel.name).unwrap_or(panel.name.len());
+            let stem = extension_at(&shown).unwrap_or(shown.len());
+            let field = text_field(cx, |f| f.name("Save as").trim_pasted_line_endings().with_text(shown));
             field.update(cx, |f, cx| f.set_selection(0..stem, cx));
             // Return saves.
             cx.subscribe(&field, |_: &mut PanelView, e: &TextFieldEvent, cx| match e {
@@ -971,8 +1021,6 @@ impl PanelView {
             None => list.focus(cx),
         }
         let dir = panel.dir.clone();
-        // (A panel opened again for the same save, its question asked.)
-        let again = panel.again.map(|a| (panel.dir.join(&panel.name), a));
         let exported = cx.messenger();
         cx.export_handle(move |handle| {
             exported.send(PanelMsg::Exported(handle));
@@ -995,9 +1043,11 @@ impl PanelView {
             pressed: false,
             new_folder: None,
             writable: false,
-            row_name: None,
+            row_name,
             confirm: None,
             card: None,
+            card_scroll: None,
+            card_focus: olo_interface::FocusHandle::new(),
             refused: None,
             reopening: None,
             watch: None,
@@ -1005,6 +1055,9 @@ impl PanelView {
             over: None,
             menu_for: None,
             go_to: None,
+            sending_to_go_to: false,
+            going_to: None,
+            location_request: 0,
             on_done: Some(on_done),
             checks: 0,
             checking_name: None,
@@ -1015,24 +1068,21 @@ impl PanelView {
             at_rest: Vec::new(),
         };
         v.go(dir, false, cx);
-        // (Opened in the home folder in place of one that isn't there:
-        // the app is told, for its notes, and the question about a file
-        // in that folder isn't asked of another there, as when the folder
-        // is changed.)
-        if v.panel.dir != v.panel.asked_dir {
-            v.changed();
+        // A restored question must pass the same name check as Save.
+        // Otherwise Return could replace a file outside this folder.
+        if let Some(again) = v.panel.again
+            && let Some(field) = &v.name
+            && v.valid_save_name(field.read(cx).text())
+        {
+            v.reopening = Some((v.panel.dir.join(&v.panel.name), again));
         }
-        // (Looked at on a worker once the notes are in: the question
-        // shows when it is known.)
-        v.reopening = again.filter(|_| v.panel.dir == v.panel.asked_dir);
-        v.reopen(cx);
         v
     }
 
     /// The question of a panel opened again, asked once the notes of its
     /// folder are in (a card says what the note says).
     fn reopen(&mut self, cx: &mut Cx<Self>) {
-        if self.reopening.is_none() || self.checking() {
+        if self.reopening.is_none() || self.loading || self.checking() {
             return;
         }
         let Some((path, again)) = self.reopening.take() else { return };
@@ -1058,7 +1108,7 @@ impl PanelView {
     /// (A worker still out with a check that no longer answers counts:
     /// its answer is about to come.)
     fn resting(&self) -> bool {
-        self.checking_name.is_none() && self.worker.is_none() && self.reopening.is_none() && !self.loading && !self.listing
+        self.checking_name.is_none() && self.worker.is_none() && self.reopening.is_none() && self.going_to.is_none() && !self.loading && !self.listing
     }
 
     /// A check under way no longer answers: the name, folder, choices or
@@ -1159,7 +1209,10 @@ impl PanelView {
             }
             Checked::Asked(card) => {
                 self.refused = None;
+                self.card_scroll = None;
                 self.card = Some((card, path, again));
+                // The name field leaves the window while the question is up.
+                self.card_focus.focus(cx);
             }
             Checked::Exists(replacing) => {
                 self.refused = None;
@@ -1180,25 +1233,28 @@ impl PanelView {
 
     fn matches(&self, it: &Item) -> bool {
         let p = &self.panel;
-        let typed = p.types.is_empty() || Path::new(&it.raw_name).extension().is_some_and(|e| p.types.contains(&e.to_string_lossy().to_lowercase()));
+        // Older automatic backups used the full stop from the Japanese,
+        // Chinese or Hindi catalog. Keep that spelling in the result.
+        let typed = p.types.is_empty()
+            || Path::new(&it.raw_name).extension().is_some_and(|e| p.types.contains(&e.to_string_lossy().to_lowercase()))
+            || (p.mode == Mode::Open && p.types.iter().any(|e| e == "olo-backup") && it.name.rsplit_once(['。', '।']).is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("olo-backup")));
         let filtered = p.filters.is_empty() || it.fits & (1 << p.filter) != 0;
         it.is_dir || (p.mode != Mode::Folder && typed && filtered)
     }
 
     /// Shows the items that match, sorted, the selection kept by name.
     fn refilter(&mut self, cx: &mut Cx<Self>) {
-        let (chosen, sort): (Vec<&OsStr>, _) = {
-            let state = self.list.state();
-            (state.selected.iter().filter_map(|&i| self.items.get(i)).map(|it| it.raw_name.as_os_str()).collect(), state.sort)
-        };
+        let sort = self.list.state().sort;
         let mut items: Vec<Item> = self.all.iter().filter(|i| self.matches(i)).cloned().collect();
         // Folders first, then by the column chosen (by name until one
         // is): Name, Kind, Size, Modified.
         let (col, asc) = sort.unwrap_or((0, true));
-        let mut kind_name = files::kind_names();
+        let mut ordinary = files::kind_names();
+        let labels = KindLabel::ALL.map(KindLabel::name);
+        let mut kind_name = |item: &Item| item.label.map_or_else(|| ordinary(item.kind), |label| labels[label as usize]);
         items.sort_by(|a, b| {
             let by = match col {
-                1 => kind_name(a.kind).cmp(kind_name(b.kind)),
+                1 => kind_name(a).cmp(kind_name(b)),
                 2 => a.size.cmp(&b.size),
                 3 => a.modified.cmp(&b.modified),
                 _ => std::cmp::Ordering::Equal,
@@ -1209,15 +1265,19 @@ impl PanelView {
         });
         {
             let mut state = self.list.state_mut();
-            let (multiple, sort) = (state.multiple, state.sort);
-            *state = olo_kit_base::list::ListState { multiple, sort, ..Default::default() };
-            for i in matching_rows(chosen, items.iter().map(|it| it.raw_name.as_os_str())) {
-                if state.selected.is_empty() {
-                    state.select(i);
-                } else {
-                    state.selected.insert(i);
-                }
+            // A Shift range can run in either direction. A roving cursor
+            // can also be on a file outside the selection.
+            if state.selected.len() <= 3 {
+                state.remap_rows(|old| {
+                    let name = &self.items.get(old)?.raw_name;
+                    items.iter().position(|it| it.raw_name == *name)
+                });
+            } else {
+                let rows: std::collections::HashMap<_, _> = items.iter().enumerate().map(|(i, it)| (&it.raw_name, i)).collect();
+                state.remap_rows(|old| rows.get(&self.items.get(old)?.raw_name).copied());
             }
+            state.anchor = state.anchor.or_else(|| state.single());
+            state.cursor = state.cursor.or(state.anchor);
         }
         self.list.rows_replaced();
         self.items = Rc::new(items);
@@ -1249,6 +1309,7 @@ impl PanelView {
     }
 
     fn go(&mut self, dir: PathBuf, remember: bool, cx: &mut Cx<Self>) {
+        self.going_to = None;
         // (Remembered as a recent folder off the looper.)
         if remember {
             let d = dir.clone();
@@ -1288,15 +1349,6 @@ impl PanelView {
         if moved {
             self.changed();
         }
-        match &self.watch {
-            Some(w) => w.set([dir.clone()]),
-            None => {
-                let changed = cx.messenger();
-                self.watch = olo_kit_base::watch::watch([dir.clone()], move |_| {
-                    changed.send(PanelMsg::Changed);
-                });
-            }
-        }
         self.list_again(cx);
         cx.invalidate();
     }
@@ -1305,27 +1357,59 @@ impl PanelView {
     /// `~` typed in the list): the one up brought forward, else opened
     /// over the panel, for paths from the folder shown.
     fn open_go_to(&mut self, typed: &str, cx: &mut Cx<Self>) {
-        if crate::raise(self.go_to.as_ref()) {
+        self.sending_to_go_to = true;
+        if self.go_to.is_some_and(|w| w.with(cx, |cx| cx.activate_window()).is_some()) {
             return;
         }
         let went = cx.messenger();
-        self.go_to = Some(crate::go_to::open::<crate::go_to::Plain>(self.panel.dir.clone(), typed, move |path| {
+        let on_go = Box::new(move |path| {
             went.send(PanelMsg::GoTo(path));
-        }));
+        });
+        let (base, text) = (self.panel.dir.clone(), typed.to_owned());
+        self.go_to = crate::open_window_here(cx, crate::go_to::window_options(), move |cx| crate::go_to::GoTo::new(base, text, on_go, cx));
     }
 
     /// Where Go to File or Folder went: a folder shown; a file's folder
     /// shown with the file selected (if this panel lists it), or, to
     /// save, its name taken.
-    fn went_to(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
-        // (As the person sees it: a link to a folder is a folder.)
-        if path.is_dir() {
+    fn go_to_path(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
+        self.sending_to_go_to = false;
+        self.location_request += 1;
+        let request = self.location_request;
+        self.going_to = Some((request, false));
+        self.panel.initial_files.clear();
+        self.clear_row_selection();
+        self.card = None;
+        self.confirm = None;
+        self.reopening = None;
+        self.stale();
+        cx.invalidate();
+        let view = cx.view_handle();
+        olo_app::pool::run(move || {
+            // Follow links to folders as a double click does.
+            let is_dir = path.is_dir();
+            view.update(move |v, cx| {
+                let Some((_, save)) = v.going_to.take_if(|(id, _)| *id == request) else { return };
+                v.went_to(path, is_dir, save, cx);
+                v.rested();
+            });
+        })
+        .detach();
+    }
+
+    fn went_to(&mut self, path: PathBuf, is_dir: bool, save: bool, cx: &mut Cx<Self>) {
+        if is_dir {
             return self.go(path, true, cx);
         }
         let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return };
         self.go(dir.to_owned(), true, cx);
         match self.panel.mode {
-            Mode::Save if self.name.is_some() => self.name_set(name.to_owned(), cx),
+            Mode::Save if self.name.is_some() => {
+                self.name_set(name.to_owned(), cx);
+                if save {
+                    self.save(cx);
+                }
+            }
             _ => self.panel.initial_files = BTreeSet::from([name.to_owned()]),
         }
     }
@@ -1361,19 +1445,44 @@ impl PanelView {
         let visit = self.visit;
         let dir = self.panel.dir.clone();
         let filters = self.panel.filters.clone();
-        let writable = cx.messenger();
-        cx.work(
-            move || {
-                let listed = read(&dir, &filters);
-                // (Whether New Folder can make one here, asked with the listing.)
-                let can = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(dir.as_os_str()))
-                    // SAFETY: a path held through the call.
-                    .is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::W_OK | libc::X_OK) } == 0);
-                writable.send(PanelMsg::Writable(dir.clone(), can));
-                (dir, listed)
-            },
-            move |(dir, listed)| PanelMsg::Listed(visit, dir, listed),
-        );
+        let install = self.loading.then(|| (self.watch.take(), cx.view_handle()));
+        let send = cx.messenger();
+        olo_app::pool::run(move || {
+            if let Some((watch, view)) = install {
+                if visit == 1 && dir != home() && !dir.is_dir() {
+                    view.update(move |v, cx| {
+                        if v.visit == visit {
+                            v.go(home(), false, cx);
+                        }
+                    });
+                    return;
+                }
+                // A move of an ancestor leaves the folder itself intact.
+                // Follow the path too, and refresh only for this folder.
+                let dirs = dir.ancestors().take_while(|p| *p == dir.as_path() || p.parent().is_some()).map(Path::to_owned);
+                let shown = dir.clone();
+                let changed = send.clone();
+                let next = olo_kit_base::watch::watch(dirs, move |paths| {
+                    if paths.contains(&shown) {
+                        changed.send(PanelMsg::Changed);
+                    }
+                });
+                drop(watch);
+                view.update(move |v, _| {
+                    if v.visit == visit {
+                        v.watch = next;
+                    }
+                });
+            }
+            let listed = read(&dir, &filters);
+            // (Whether New Folder can make one here, asked with the listing.)
+            let can = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(dir.as_os_str()))
+                // SAFETY: a path held through the call.
+                .is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::W_OK | libc::X_OK) } == 0);
+            send.send(PanelMsg::Writable(dir.clone(), can));
+            send.send(PanelMsg::Listed(visit, dir, listed));
+        })
+        .detach();
     }
 
     /// Whether New Folder is offered here (Save and Folder panels), and on.
@@ -1629,10 +1738,11 @@ impl PanelView {
         // Over the panel (else it opens wherever a new window would); its arrows' asks
         // are each a step through the panel's list.
         let steps = cx.messenger();
-        self.look = crate::look::Look::open(&path, self.over.as_deref(), move |said| {
-            if let crate::look::Said::Step(by) = said {
+        self.look = crate::look::Look::open_from_panel(&path, self.over.as_deref(), move |said| match said {
+            crate::look::Said::Step(by) => {
                 steps.send(PanelMsg::LookStep(by));
             }
+            crate::look::Said::NotStarted => tracing::warn!("file panel: couldn't start Viewer"),
         });
         if self.look.is_none() {
             tracing::warn!("file panel: no olo-viewer to look with");
@@ -1681,21 +1791,43 @@ impl PanelView {
     /// Quick Look, Open With ▸ (`open_with`), Show in Tracker.
     fn context_menu(&mut self, at: Point<Pixels>, cx: &mut Cx<Self>) {
         let chosen: Vec<Item> = self.list.state().selected.iter().filter_map(|&i| self.items.get(i)).cloned().collect();
-        let Some(first) = chosen.first() else { return };
+        if chosen.is_empty() {
+            return;
+        }
+        self.location_request += 1;
+        self.menu_for = None;
+        let (visit, request) = (self.visit, self.location_request);
         let entries = chosen.iter().map(|it| (self.panel.dir.join(&it.raw_name), it.is_dir)).collect::<Vec<_>>();
+        let view = cx.view_handle();
+        // Even a cached list of handlers checks the associations on disk.
+        olo_app::pool::run(move || {
+            let kind = open_with::kind_of(chosen.iter().map(|it| (it.name.as_str(), it.is_dir)));
+            let submenu = kind.as_deref().and_then(open_with::menu);
+            view.update(move |v, cx| {
+                if v.visit == visit && v.location_request == request && v.on_done.is_some() {
+                    v.show_context_menu(at, RowMenu { kind, entries }, submenu, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn show_context_menu(&mut self, at: Point<Pixels>, target: RowMenu, submenu: Option<Menu>, cx: &mut Cx<Self>) {
+        if !self.menu_items_present(&target) {
+            return;
+        }
         let mut m = Menu::new("");
-        let one_utf8 = entries.len() == 1 && entries[0].0.to_str().is_some();
-        if one_utf8 && !first.is_dir {
+        let one_utf8 = target.entries.len() == 1 && target.entries[0].0.to_str().is_some();
+        if one_utf8 && !target.entries[0].1 {
             m = m.item("Quick Look", "quick-look");
         }
-        let kind = open_with::kind_of(chosen.iter().map(|it| (it.name.as_str(), it.is_dir)));
-        if let Some(sub) = kind.as_deref().and_then(open_with::menu) {
+        if let Some(sub) = submenu {
             m = m.submenu(sub);
         }
         if one_utf8 {
             m = m.separator().item("Show in Tracker", olo_kit_base::tracker::COMMAND);
         }
-        let target = Rc::new(RowMenu { kind, entries });
+        let target = Rc::new(target);
         self.menu_for = Some(target.clone());
         let visit = self.visit;
         let chose = cx.listener(move |v, command: &str, cx| {
@@ -1706,16 +1838,20 @@ impl PanelView {
         menu::context_menu(cx, m, at, chose);
     }
 
-    fn menu_chose(&mut self, command: &str, cx: &mut Cx<Self>) {
-        let Some(target) = self.menu_for.take() else { return };
+    fn menu_items_present(&self, target: &RowMenu) -> bool {
         let mut missing: HashSet<_> = target.entries.iter().filter_map(|(path, is_dir)| path.file_name().map(|name| (name, *is_dir))).collect();
         for it in self.items.iter() {
             missing.remove(&(it.raw_name.as_os_str(), it.is_dir));
             if missing.is_empty() {
-                break;
+                return true;
             }
         }
-        if !missing.is_empty() {
+        false
+    }
+
+    fn menu_chose(&mut self, command: &str, cx: &mut Cx<Self>) {
+        let Some(target) = self.menu_for.take() else { return };
+        if !self.menu_items_present(&target) {
             return;
         }
         match command {
@@ -1723,9 +1859,14 @@ impl PanelView {
             olo_kit_base::tracker::COMMAND => {
                 if let Some((p, _)) = target.entries.first()
                     && p.to_str().is_some()
-                    && let Err(e) = olo_kit_base::tracker::open(p)
                 {
-                    tracing::warn!("file panel: show in Tracker: {e}");
+                    let path = p.clone();
+                    olo_app::pool::run(move || {
+                        if let Err(e) = olo_kit_base::tracker::open(&path) {
+                            tracing::warn!("file panel: show in Tracker: {e}");
+                        }
+                    })
+                    .detach();
                 }
             }
             c if open_with::is_command(c) => {
@@ -1762,6 +1903,10 @@ impl PanelView {
     /// Save: the path, or ask first if it exists (or the app's question).
     /// While a question is up, its answer (Return answers it).
     fn save(&mut self, cx: &mut Cx<Self>) {
+        if let Some((_, save)) = &mut self.going_to {
+            *save = true;
+            return;
+        }
         if self.card.is_some() || self.confirm.is_some() {
             return self.replace(true, cx);
         }
@@ -1825,6 +1970,9 @@ impl PanelView {
     /// Whether Save waits for the note of the format chosen: it is being
     /// worked out, or the notes the panel has are another folder's.
     fn checking(&self) -> bool {
+        if self.going_to.is_some() {
+            return true;
+        }
         if self.panel.notes.is_empty() {
             return false;
         }
@@ -1920,14 +2068,15 @@ impl PanelView {
     /// typed or opened from the list (`Verdict::RefuseAs`), its stem
     /// selected to type over. The refusal stays until the name changes
     /// again.
-    fn propose(&mut self, name: String, cx: &mut Cx<Self>) {
+    fn propose(&mut self, name: OsString, cx: &mut Cx<Self>) {
         let Some(field) = &self.name else { return };
-        let stem = extension_at(&name).unwrap_or(name.len());
+        let shown = files::display_basename(&name);
+        let stem = extension_at(&shown).unwrap_or(shown.len());
         // (The name it is now: taken as it, the refusal isn't cleared.)
-        self.row_name = None;
-        self.last_name = Some(name.clone().into());
+        self.row_name = (OsStr::new(&shown) != name.as_os_str()).then(|| name.clone());
+        self.last_name = Some(name);
         field.update(cx, |f, cx| {
-            f.set_text(name, cx);
+            f.set_text(shown, cx);
             f.set_selection(0..stem, cx);
         });
         // (The keyboard goes to the name, from the list too, so Return
@@ -1964,9 +2113,6 @@ impl PanelView {
     fn answer(&mut self, result: PanelResult, replacing: Option<files::Identity>, card: Option<String>, again: bool, cx: &mut Cx<Self>) {
         let Some(f) = self.on_done.take() else { return };
         self.put_look_away();
-        if let Some(w) = self.go_to.take() {
-            w.close();
-        }
         let size = cx.viewport_size();
         let note = self.note_shown();
         f(Answer {
@@ -2022,6 +2168,9 @@ impl PanelView {
     }
 
     fn ok(&mut self, cx: &mut Cx<Self>) {
+        if self.going_to.is_some() && self.panel.mode != Mode::Save {
+            return;
+        }
         // (A new folder's name being edited is taken first: the folder is then chosen as
         // named. One being given its name is chosen by that, once it has it; one made and not
         // in the list yet has the name it was made with.)
@@ -2042,6 +2191,8 @@ impl PanelView {
         }
         match self.panel.mode {
             Mode::Save => self.save(cx),
+            Mode::Folder if self.loading => self.pressed = true,
+            Mode::Folder if self.error.is_some() => {}
             Mode::Folder => self.finish(PanelResult::Chosen(chosen), cx),
             Mode::Open => {
                 let files = self.selected_files();
@@ -2063,9 +2214,8 @@ impl PanelView {
     /// The folder pop-up: the folders it is in, the standard ones,
     /// favourites (this one added or taken away) and the ones gone to
     /// lately.
-    fn places_menu(&self) -> (Menu, Vec<PlaceAction>) {
+    fn places_menu(&self, standard: Vec<(String, PathBuf)>, saved: places::Places) -> (Menu, Vec<PlaceAction>) {
         let dir = &self.panel.dir;
-        let saved = places::load();
         let mut menu = Menu::new("");
         let mut targets = Vec::new();
         let mut command = |target| {
@@ -2074,15 +2224,15 @@ impl PanelView {
             command
         };
         for a in dir.ancestors().skip(1) {
-            menu = menu.item(places::label(a), command(PlaceAction::Ancestor(a.to_owned()))).icon("folder");
+            menu = menu.item(places::label(a), command(PlaceAction::Folder(a.to_owned()))).icon("folder");
         }
         menu = menu.separator();
-        for (label, d) in places::standard() {
+        for (label, d) in standard {
             let icon = if d == home() { "home" } else { "folder" };
             menu = menu.item(label, command(PlaceAction::Folder(d))).icon(icon);
         }
         let mut favorites = Menu::new("Favorites");
-        for f in saved.favorites.iter().filter(|f| f.is_dir()) {
+        for f in &saved.favorites {
             favorites = favorites.item(places::label(f), command(PlaceAction::Folder(f.clone()))).icon("folder");
         }
         let favorite = saved.favorites.contains(dir);
@@ -2093,7 +2243,7 @@ impl PanelView {
         let change = command(PlaceAction::Favorite(dir.clone(), !favorite));
         favorites = if favorite { favorites.item(format!("Remove “{here}” from Favorites"), change) } else { favorites.item(format!("Add “{here}” to Favorites"), change) };
         menu = menu.separator().submenu(favorites);
-        let recent: Vec<&PathBuf> = saved.recent.iter().filter(|r| *r != dir && r.is_dir()).collect();
+        let recent: Vec<&PathBuf> = saved.recent.iter().filter(|r| *r != dir).collect();
         if !recent.is_empty() {
             let mut sub = Menu::new("Recent Folders");
             for r in recent {
@@ -2106,13 +2256,11 @@ impl PanelView {
 
     fn chose_place(&mut self, action: &PlaceAction, cx: &mut Cx<Self>) {
         match action {
-            PlaceAction::Ancestor(dir) => self.go(dir.clone(), true, cx),
-            PlaceAction::Folder(dir) if dir.is_dir() => self.go(dir.clone(), true, cx),
+            PlaceAction::Folder(dir) => self.go(dir.clone(), true, cx),
             PlaceAction::Favorite(dir, on) => {
                 let (dir, on) = (dir.clone(), *on);
                 std::thread::spawn(move || places::set_favorite(&dir, on));
             }
-            PlaceAction::Folder(_) => {}
         }
     }
 }
@@ -2128,6 +2276,7 @@ impl View for PanelView {
                     return;
                 }
                 self.listing = false;
+                let select = self.panel.mode == Mode::Folder && self.loading && std::mem::take(&mut self.pressed);
                 self.loading = false;
                 match listed {
                     Ok(items) => {
@@ -2136,6 +2285,9 @@ impl View for PanelView {
                         self.refilter(cx);
                         self.select_gone_to(cx);
                         self.select_new_folder(cx);
+                        if select {
+                            self.ok(cx);
+                        }
                     }
                     Err(e) => {
                         self.clear_rows();
@@ -2144,13 +2296,14 @@ impl View for PanelView {
                         self.new_folder = None;
                     }
                 }
+                self.reopen(cx);
                 if std::mem::take(&mut self.relist) {
                     self.list_again(cx);
                 }
                 cx.invalidate();
                 self.rested();
             }
-            PanelMsg::GoTo(path) => self.went_to(path, cx),
+            PanelMsg::GoTo(path) => self.go_to_path(path, cx),
             PanelMsg::NewFolder => self.new_folder(cx),
             // (Gone to another folder since, and back or not: it is there, and no more.)
             PanelMsg::FolderMade(visit, _) if visit != self.visit => {}
@@ -2193,6 +2346,8 @@ impl View for PanelView {
                 self.refilter(cx)
             }
             PanelMsg::Selected => {
+                self.location_request += 1;
+                self.going_to = None;
                 // (A name being edited is taken when another row is chosen, as Tracker's.)
                 if self.naming.as_ref().is_some_and(|n| self.selected_row().is_none_or(|it| it.raw_name != n.folder.raw)) {
                     self.name_done(true, false, cx);
@@ -2218,22 +2373,38 @@ impl View for PanelView {
                         None => {}
                     }
                 }
+                self.rested();
                 cx.invalidate();
             }
             PanelMsg::Open(row) => self.open_row(row, cx),
             PanelMsg::Context(at) => self.context_menu(at, cx),
             PanelMsg::Menu(command) => self.menu_chose(&command, cx),
             PanelMsg::PathMenu(at) => {
-                let (menu, targets) = self.places_menu();
+                self.location_request += 1;
+                let request = self.location_request;
                 let visit = self.visit;
-                let chose = cx.listener(move |v, choice: &str, cx| {
-                    if v.visit == visit
-                        && let Some(action) = choice.parse::<usize>().ok().and_then(|i| targets.get(i))
-                    {
-                        v.chose_place(action, cx);
-                    }
-                });
-                menu::popup(cx, menu, at, Corner::BottomLeft, chose);
+                let view = cx.view_handle();
+                olo_app::pool::run(move || {
+                    let mut saved = places::load();
+                    saved.favorites.retain(|p| p.is_dir());
+                    saved.recent.retain(|p| p.is_dir());
+                    let standard = places::standard();
+                    view.update(move |v, cx| {
+                        if v.visit != visit || v.location_request != request {
+                            return;
+                        }
+                        let (menu, targets) = v.places_menu(standard, saved);
+                        let chose = cx.listener(move |v, choice: &str, cx| {
+                            if v.visit == visit
+                                && let Some(action) = choice.parse::<usize>().ok().and_then(|i| targets.get(i))
+                            {
+                                v.chose_place(action, cx);
+                            }
+                        });
+                        menu::popup(cx, menu, at, Corner::BottomLeft, chose);
+                    });
+                })
+                .detach();
             }
             PanelMsg::Home => self.go(home(), true, cx),
             PanelMsg::Choice(i, value) => {
@@ -2253,8 +2424,11 @@ impl View for PanelView {
                 cx.invalidate();
             }
             PanelMsg::Named => {
+                self.location_request += 1;
+                self.going_to = None;
                 self.row_name = None;
                 self.named(cx);
+                self.rested();
             }
             PanelMsg::Reason(reason) => {
                 self.panel.reason = Some(reason);
@@ -2296,12 +2470,16 @@ impl View for PanelView {
         }
     }
 
+    fn window_activated(&mut self, active: bool, _: &mut Cx<Self>) {
+        if !active {
+            self.location_request += 1;
+            self.sending_to_go_to = false;
+        }
+    }
+
     /// Answered Cancelled if the window goes before an answer.
     fn window_closing(&mut self, _: &mut Cx<Self>) {
         self.put_look_away();
-        if let Some(w) = self.go_to.take() {
-            w.close();
-        }
         if let Some(f) = self.on_done.take() {
             f(Answer {
                 result: PanelResult::Cancelled,
@@ -2422,16 +2600,16 @@ impl View for PanelView {
                     );
                     cell.say(text);
                 }
-                1 => cell.text(g, it.kind.display_name()),
+                1 => cell.text(g, it.label.map_or_else(|| it.kind.display_name(), KindLabel::name)),
                 2 if !it.is_dir => cell.text(g, files::format_size(it.size)),
                 2 => cell.text(g, "—"),
                 _ => cell.text(g, files::format_time(it.modified)),
             }
         })
         .row_key(|v: &PanelView, row| {
-            v.items
-                .get(row)
-                .map_or(0, |it| style::key((&it.raw_name, it.difference.key(), it.is_dir, it.size, it.modified, files::time_format(), v.naming.as_ref().is_some_and(|n| n.folder.raw == it.raw_name))))
+            v.items.get(row).map_or(0, |it| {
+                style::key((&it.raw_name, it.difference.key(), it.is_dir, it.size, it.modified, it.label, files::time_format(), v.naming.as_ref().is_some_and(|n| n.folder.raw == it.raw_name)))
+            })
         })
         .type_select(|v: &PanelView, row| v.items.get(row).map(|it| SharedString::from(it.name.clone())).unwrap_or_default())
         .empty_text(message)
@@ -2453,13 +2631,17 @@ impl View for PanelView {
             let actions = crate::widgets::button_row()
                 .child(Button::new("Cancel").on_click(cx.msg::<ClickEvent>(PanelMsg::Replace(false))))
                 .child(Button::new(card.action.clone()).default(true).enabled(!self.checking()).on_click(cx.msg::<ClickEvent>(PanelMsg::Replace(true))));
-            panel = panel.child(crate::widgets::alert_card(tone, card.title.clone(), card.detail.clone(), actions));
-            return self.keys(panel, cx);
+            // Keep the folder menu and at least two file rows above the question.
+            let above = 2.0 * (m::WINDOW_INSET + m::SPACING) + m::CONTROL_HEIGHT + crate::widgets::list_height(2, m::LIST_ROW, true);
+            let room = (width, f32::from(cx.viewport_size().height) - above);
+            panel = panel.child(crate::widgets::banner::panel_card(tone, card.title.clone(), card.detail.clone(), actions, room, &mut self.card_scroll));
+            return self.keys(panel.track_focus(&self.card_focus), cx);
         }
 
         // Bottom: why it opened, the name (Save), the format and its note,
         // the app's choices and the buttons (with the Show pop-up).
-        let refused = self.refused.clone().map(Reason::Refused);
+        let slash = self.name.as_ref().is_some_and(|f| self.save_name(f.read(cx).text()).as_encoded_bytes().contains(&b'/'));
+        let refused = if slash { Some(Reason::Refused(crate::words::tr("A name can’t contain “/”.").into())) } else { self.refused.clone().map(Reason::Refused) };
         match refused.as_ref().or(self.panel.reason.as_ref()) {
             Some(Reason::Says(why)) => panel = panel.child(StringView::new(why.clone()).wrap(true)),
             Some(Reason::Refused(why)) => panel = panel.child(crate::widgets::inline_error(why.clone())),
@@ -2482,12 +2664,15 @@ impl View for PanelView {
             .chain((formats && self.name.is_some()).then(|| crate::words::of("Save as:")))
             .collect();
         let divider = labels.iter().map(|l| f32::from(style::text_width(l.clone(), style::PLAIN_SIZE, font.clone())).ceil()).fold(0.0, f32::max) + m::LABEL_GAP;
+        // Narrow panels give up the space beside the name before they
+        // shorten the field. Keep the format note aligned with its edge.
+        let name_width = (0.7 * width.max(PANEL_SIZE.0 - 2.0 * m::WINDOW_INSET)).min(width);
         if let Some(field) = &self.name {
-            let mut control = TextControl::new(cx, field).label("Save as:").width(width * 0.7);
+            let mut control = TextControl::new(cx, field).label("Save as:").width(name_width);
             if formats {
                 control = control.divider(divider);
             }
-            panel = panel.child(div().w(px(width * 0.7)).child(control));
+            panel = panel.child(div().w(px(name_width)).child(control));
         }
         if let Some(message) = &self.panel.message {
             panel = panel.child(StringView::new(message.clone()).wrap(true));
@@ -2518,26 +2703,30 @@ impl View for PanelView {
                     Note::Checking(text) | Note::Keeps(text) => quiet(text),
                     Note::Loses(text) => crate::widgets::inline_warning(text.clone()),
                 };
-                panel = panel.child(div().w(px(width * 0.7)).pl(px(divider)).mt(px(m::TIGHT - m::SPACING)).child(note));
+                panel = panel.child(div().w(px(name_width)).pl(px(divider)).mt(px(m::TIGHT - m::SPACING)).child(note));
             }
         }
-        let mut row = div().flex().items_center().gap(px(m::SPACING + 2.0)).h(px(m::CONTROL_HEIGHT));
+        let gap = m::SPACING + 2.0;
+        let mut row = div().flex().items_center().gap(px(gap)).h(px(m::CONTROL_HEIGHT));
         if let Some((existing, _, _)) = &self.confirm {
-            let msg = olo_kit_base::tr!("“{}” already exists. Replace it?", files::display_basename(existing.file_name().unwrap_or_default()));
-            let look = style::key(&msg);
-            let said = msg.clone();
-            let ask = canvas(move |g, b| {
-                let p = theme::palette();
-                style::label_fit(g, b.left(), b.center().y, style::Align::Left, msg.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD), style::c(p.panel_text), b.size.width);
-            })
-            .paint_key(look)
-            .flex_1()
-            .h_full()
-            .agent("Alert", said);
-            row = row
-                .child(ask)
-                .child(Button::new("Cancel").on_click(cx.msg::<ClickEvent>(PanelMsg::Replace(false))))
-                .child(Button::new("Replace").default(true).enabled(!self.checking()).on_click(cx.msg::<ClickEvent>(PanelMsg::Replace(true))));
+            let cancel = Button::new("Cancel").on_click(cx.msg::<ClickEvent>(PanelMsg::Replace(false)));
+            let replace = Button::new("Replace").default(true).enabled(!self.checking()).on_click(cx.msg::<ClickEvent>(PanelMsg::Replace(true)));
+            let room = width - cancel.natural_width() - replace.natural_width() - 2.0 * gap;
+            let name = files::display_basename(existing.file_name().unwrap_or_default());
+            let question = |name: &str| olo_kit_base::tr!("“{}” already exists. Replace it?", name);
+            let msg = question(&name);
+            let ask = div().min_w_0().agent("Alert", msg.clone());
+            let font = style::ui_font(FontWeight::BOLD);
+            if style::text_width(msg.clone(), style::PLAIN_SIZE, font.clone()) <= px(room) {
+                row = row.child(ask.flex_1().child(StringView::new(msg).bold(true).unlabelled()));
+            } else {
+                // Allow the question its own row. Only the file name
+                // may need shortening, and agents keep the full name.
+                let (name, _) = style::fit_name_width(&name, style::PLAIN_SIZE, font, width - 2.0 * m::SPACING);
+                panel = panel.child(ask.child(StringView::new(question(&name)).bold(true).wrap(true).unlabelled()));
+                row = row.justify_end();
+            }
+            row = row.child(cancel).child(replace);
         } else {
             let mut left = div().flex_1().flex().items_center().gap(px(m::SPACING + 2.0));
             // New Folder, at the row's left end (Save and Folder): dimmed where the folder
@@ -2570,7 +2759,7 @@ impl View for PanelView {
                         single
                     }
                 }
-                Mode::Folder => true,
+                Mode::Folder => !self.loading && self.going_to.is_none() && self.error.is_none(),
             };
             row = row
                 .child(left)
@@ -2594,7 +2783,26 @@ impl PanelView {
             // the middle of a name typed to select it; in Save's field a
             // `/`, which no name has).
             .capture_key_down(cx.listener(|v: &mut Self, e: &KeyDownEvent, cx| {
-                if v.confirm.is_some() || v.card.is_some() {
+                if v.sending_to_go_to && v.go_to.is_some_and(|w| w.take_key(cx, e.clone())) {
+                    return;
+                }
+                if v.card.is_some()
+                    && let Some(scroll) = &v.card_scroll
+                    && !e.keystroke.modifiers.modified()
+                {
+                    let page = scroll.bounds().size.height - px(style::line_row(style::PLAIN_SIZE));
+                    let y = match e.keystroke.key.as_str() {
+                        "pageup" => scroll.offset().y + page,
+                        "pagedown" => scroll.offset().y - page,
+                        "home" => px(0.0),
+                        "end" => -scroll.max_offset().height,
+                        _ => return,
+                    };
+                    scroll.set_offset(cx, point(px(0.0), y));
+                    cx.capture_press(e);
+                    return;
+                }
+                if v.confirm.is_some() || v.card.is_some() || v.naming.as_ref().is_some_and(|n| n.field.is_focused(cx)) {
                     return;
                 }
                 let k = &e.keystroke;
@@ -2607,7 +2815,14 @@ impl PanelView {
                 };
                 if let Some(typed) = begun {
                     v.open_go_to(typed, cx);
-                    cx.stop_propagation();
+                    cx.capture_press(e);
+                }
+            }))
+            .on_key_up(cx.listener(|v: &mut Self, e: &olo_interface::KeyUpEvent, cx| {
+                if v.sending_to_go_to
+                    && let Some(w) = v.go_to
+                {
+                    w.take_key(cx, e.clone());
                 }
             }))
             .on_key_down(cx.listener(|v: &mut Self, e: &KeyDownEvent, cx| match e.keystroke.key.as_str() {
@@ -2621,8 +2836,8 @@ impl PanelView {
                     cx.stop_propagation();
                 }
                 "escape" if !e.keystroke.modifiers.modified() => {
-                    if v.card.take().is_some() || v.confirm.take().is_some() {
-                        cx.invalidate();
+                    if v.card.is_some() || v.confirm.is_some() {
+                        v.replace(false, cx);
                     } else {
                         v.finish(PanelResult::Cancelled, cx);
                     }
@@ -2652,43 +2867,45 @@ pub fn replacing(path: &Path) -> Option<files::Identity> {
 
 fn read(dir: &Path, filters: &[Filter]) -> Result<Vec<Item>, String> {
     use std::os::unix::fs::PermissionsExt;
-    let rd = std::fs::read_dir(dir).map_err(|e| match e.kind() {
-        std::io::ErrorKind::PermissionDenied => "You don't have permission to see this folder.".to_string(),
-        _ => e.to_string(),
-    })?;
-    let mut items: Vec<Item> = rd
-        .flatten()
-        .filter_map(|e| {
-            let raw_name = e.file_name();
-            if raw_name.as_encoded_bytes().starts_with(b".") {
-                return None;
-            }
-            let meta = std::fs::metadata(e.path()).ok()?;
-            let is_dir = meta.is_dir();
-            let mut fits = 0;
-            if !is_dir && !filters.is_empty() {
-                let name = raw_name.to_string_lossy();
-                // (Its type only when a filter asks by type.)
-                let mime = if filters.iter().any(|f| !f.types.is_empty()) { olo_xdg::mime::from_name(&name).unwrap_or_else(|| "application/octet-stream".into()) } else { String::new() };
-                for (i, f) in filters.iter().enumerate() {
-                    if f.matches(&name, &mime) {
-                        fits |= 1 << i;
-                    }
+    let unreadable = |e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::PermissionDenied => crate::words::tr("You don’t have permission to read that folder.").to_owned(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => crate::words::tr("The folder no longer exists.").to_owned(),
+        _ => olo_kit_base::tr!("{} can’t be read.", files::display_basename(dir.file_name().unwrap_or(dir.as_os_str()))),
+    };
+    let mut items = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(unreadable)? {
+        let e = entry.map_err(unreadable)?;
+        let raw_name = e.file_name();
+        if raw_name.as_encoded_bytes().starts_with(b".") {
+            continue;
+        }
+        let path = e.path();
+        let Ok(meta) = std::fs::metadata(&path) else { continue };
+        let is_dir = meta.is_dir();
+        let mut fits = 0;
+        if !is_dir && !filters.is_empty() {
+            let name = raw_name.to_string_lossy();
+            // (Its type only when a filter asks by type.)
+            let mime = if filters.iter().any(|f| !f.types.is_empty()) { olo_xdg::mime::from_name(&name).unwrap_or_else(|| "application/octet-stream".into()) } else { String::new() };
+            for (i, f) in filters.iter().enumerate() {
+                if f.matches(&name, &mime) {
+                    fits |= 1 << i;
                 }
             }
-            let name = files::display_basename(&raw_name);
-            Some(Item {
-                difference: Default::default(),
-                fits,
-                kind: files::kind_for(&e.path(), is_dir, meta.permissions().mode()),
-                raw_name,
-                name,
-                is_dir,
-                size: meta.len(),
-                modified: meta.modified().ok(),
-            })
-        })
-        .collect();
+        }
+        let name = files::display_basename(&raw_name);
+        items.push(Item {
+            difference: Default::default(),
+            fits,
+            kind: files::kind_for(&path, is_dir, meta.permissions().mode()),
+            label: if meta.is_file() { KindLabel::read(&path) } else { None },
+            raw_name,
+            name,
+            is_dir,
+            size: meta.len(),
+            modified: meta.modified().ok(),
+        });
+    }
     // Compare once on the folder worker, before a header or filter reorders the rows.
     let hints = olo_kit_base::names::differences(items.iter().map(|it| it.name.as_str()));
     for (it, hint) in items.iter_mut().zip(hints) {

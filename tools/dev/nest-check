@@ -13,7 +13,7 @@ under the agent in the activity. figure out a way to always reliably know
 without the agent having to tell us so that it always gets nested".
 
 The whole way, as a person has it, with no mock anywhere: a Rex server and a
-headless desktop of this check's own (scratch under /var/tmp, removed
+headless desktop of this check's own (private scratch, removed
 after), Olo Rex Client in it, and the helper Rex carries serving the agents
 service for that server alone (`OLO_REX_AGENTS_DIR`, `REX_SERVER_SOCKET`:
 never this host's). Then, reading Activity's rows as an agent reads them
@@ -35,15 +35,12 @@ never this host's). Then, reading Activity's rows as an agent reads them
 1×, 1.5× and 2×. Exits 1 when a step shows otherwise.
 """
 import runpy
-import importlib.machinery
-import importlib.util
 import json
 import os
 from pathlib import Path
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 
 repo = Path(__file__).resolve().parent.parent.parent
@@ -61,10 +58,6 @@ name = f"nest-{os.getpid()}"
 tsession = repo / "tools/dev/tsession"
 shell = "com.superlogical.terminal.shell"
 
-loader = importlib.machinery.SourceFileLoader("scratch_tsession", str(tsession))
-ts_api = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-loader.exec_module(ts_api)
-
 
 def until(what, read, period=0.05, seconds=20):
     deadline = time.monotonic() + seconds
@@ -77,8 +70,9 @@ def until(what, read, period=0.05, seconds=20):
 
 
 def run(root):
+    load_env = runpy.run_path(tsession)["load_env"]
     runtime = root / "run"
-    runtime.mkdir(mode=0o700)
+    runtime.mkdir(mode=0o700, parents=True)
     sock = root / "rex.sock"
     endpoint = f"unix://{sock}"
     rex_args = ["/usr/bin/rex", f"--server={endpoint}", "--autostart=false"]
@@ -120,7 +114,7 @@ def run(root):
 
     def fast_ipc(data):
         try:
-            line = ipc_line(ts_api.load_env(name)["OLO_SOCKET"], data)
+            line = ipc_line(load_env(name)["OLO_SOCKET"], data)
             return json.loads(line) if line else None
         except (OSError, ValueError, TimeoutError):
             return None
@@ -160,13 +154,12 @@ def run(root):
         lead = rex("session.new_window", session_id=session, window_label="Lead", layout={"block": {"flavor": shell, "options": {"command": ["/bin/sleep", "600"]}}})
         started = True
         print(ts("start", "1500x900", "--scale", "1", "--light").strip(), flush=True)
-        metadata = json.loads((Path("/var/tmp/olo-dev") / name / "env.json").read_text())
+        metadata = load_env(name)
         config = Path(metadata["XDG_CONFIG_HOME"]) / "olo"
         config.mkdir(parents=True, exist_ok=True)
         (config / "rex.json").write_text(json.dumps({"sidebar_mode": "Activity", "activity_include_idle": True}))
         display = metadata["WAYLAND_DISPLAY"]
         (runtime / display).symlink_to(Path(metadata["XDG_RUNTIME_DIR"]) / display)
-        ts_api.RUNTIME = str(runtime)
         launch = {key: value for key, value in env.items() if key not in ("PATH", "XDG_CONFIG_HOME")}
         # (The helper Rex carries, and nothing of the shell this is run from.)
         launch.update({"OLO_REX_LINK_LOCAL": "", "REX_BLOCK": "", "REX_SESSION": "", "REX_PANE": ""})
@@ -257,13 +250,12 @@ def run(root):
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="olo-nest-check-", dir="/var/tmp") as scratch:
-        with tempfile.TemporaryDirectory(prefix="gui-", dir=scratch) as folder:
-            try:
-                run(Path(folder))
-            except AssertionError as failed:
-                print(f"FAILED: {failed}")
-                sys.exit(1)
+    with runpy.run_path(repo / "tools/dev/tsession-paths")["check_folders"](name) as folders:
+        try:
+            run(Path(folders.work))
+        except AssertionError as failed:
+            print(f"FAILED: {failed}")
+            sys.exit(1)
 
 
 if __name__ == "__main__":

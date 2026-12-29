@@ -94,6 +94,8 @@ enum Done {
     Chosen,
     Loaded,
     BuiltAndLoaded,
+    /// Connections still use an earlier build. Leave it loaded until restart.
+    Restart,
     /// The kernel's own "bbr" is BBRv3: chosen, no module.
     Kernels,
     /// The kernel comes with a "bbr3" of its own: chosen, no module
@@ -141,6 +143,9 @@ fn ensure(places: &Places, release: &str, kernel: &mut dyn Kernel, kernels: Opti
     let chosen = default(places).as_deref() == Some(NAME);
     choose(places, NAME)?;
     olo_kmod::tidy(places, &MODULE, release);
+    if loaded && places.source_changed(MODULE.name, release).unwrap_or_else(|| !had || read(&places.said(&MODULE)).is_some_and(|s| s.trim() == "bbr3: restart")) {
+        return Ok(Done::Restart);
+    }
     Ok(match (loaded, had, chosen) {
         (true, _, true) => Done::Already,
         (true, _, false) => Done::Chosen,
@@ -158,6 +163,7 @@ fn say(places: &Places, went: &Result<Done, String>) {
         &MODULE,
         &match went {
             Ok(Done::Kernels) => KERNELS.to_owned(),
+            Ok(Done::Restart) => "bbr3: restart".to_owned(),
             Ok(_) => NAME.to_owned(),
             Err(e) => format!("failed: {e}"),
         },
@@ -205,6 +211,7 @@ fn main() -> ExitCode {
                 Ok(Done::Chosen) => "the module was loaded; chosen".to_owned(),
                 Ok(Done::Loaded) => format!("the module loaded for {release}"),
                 Ok(Done::BuiltAndLoaded) => format!("the module built for {release} and loaded"),
+                Ok(Done::Restart) => "restart the computer to load the updated module".to_owned(),
                 Ok(Done::Kernels) => "this kernel's own bbr is BBRv3; chosen".to_owned(),
                 Ok(Done::KernelsModule) => format!("{release} comes with its own bbr3 module; chosen"),
                 Err(e) => {
@@ -433,7 +440,10 @@ mod tests {
         // The old one in the kernel, a newer source here: built for the
         // next start, the old one left to the connections that run it.
         std::fs::write(places.work(&MODULE, K).join("bbr3_olo.h"), "an older header").unwrap();
-        assert_eq!(ensure(places, K, &mut kernel, None), Ok(Done::Already));
+        let updated = ensure(places, K, &mut kernel, None);
+        say(places, &updated);
+        assert!(updated.is_ok());
+        assert!(read(&places.said(&MODULE)).unwrap().contains("restart"));
         assert_eq!((kernel.built, kernel.loaded), (2, 1));
         // Refused once though built from this source: built again, taken.
         std::fs::remove_dir_all(places.loaded(&MODULE)).unwrap();

@@ -31,15 +31,23 @@ fn sleep_in_the_olo_menu() {
 /// Runs the test that calls it again in a sandbox whose only buses are
 /// its own: true in there, and false out here once it has passed.
 pub fn in_sandbox(name: &str, vars: &[(&str, &str)]) -> bool {
+    private_bus(name, vars, "/case")
+}
+
+fn private_bus(name: &str, vars: &[(&str, &str)], program: &str) -> bool {
     let exe = std::env::current_exe().unwrap();
-    if exe == Path::new("/case") {
+    if exe == Path::new(program) {
+        assert_eq!(std::env::var("DBUS_SYSTEM_BUS_ADDRESS").unwrap(), SYSTEM);
+        assert_eq!(std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap(), SESSION);
+        assert!(!Path::new("/run/dbus/system_bus_socket").try_exists().unwrap());
         return true;
     }
     let deadline = Instant::now() + HANG_GUARD;
     let dir = crate::test_dir::new(name);
     let target = crate::test_live::desktop_target();
     // The PID namespace takes both brokers down even if the guard fires.
-    let mut child = Command::new("bwrap")
+    let mut sandbox = Command::new("bwrap");
+    sandbox
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", "/fixture")
@@ -55,12 +63,11 @@ pub fn in_sandbox(name: &str, vars: &[(&str, &str)]) -> bool {
         .arg("/fixture")
         .arg("--ro-bind")
         .arg(target.join("debug/olo-bus"))
-        .arg("/broker")
-        .arg("--ro-bind")
-        .arg(exe)
-        .args(["/case", "--chdir", "/fixture", "--", "/case", "--ignored", "--exact", std::thread::current().name().unwrap()])
-        .spawn()
-        .unwrap();
+        .arg("/broker");
+    if program == "/olo-polkit-agent" {
+        sandbox.arg("--ro-bind").arg(&exe).arg("/olo-deskbar");
+    }
+    let mut child = sandbox.arg("--ro-bind").arg(exe).args([program, "--chdir", "/fixture", "--", program, "--ignored", "--exact", std::thread::current().name().unwrap()]).spawn().unwrap();
     assert!(test_child::wait(&mut child, deadline).success());
     false
 }
@@ -108,6 +115,135 @@ enum Refusal {
 
 const BLOCKED: &str = "Operation denied due to active block inhibitor";
 type Lock = (String, String, String, String, u32, u32);
+
+mod prompts {
+    use super::*;
+    use olo_system::polkit::{Agent, Event, Subject};
+    use std::{collections::HashMap, sync::OnceLock};
+    use zbus::{Connection, message::Header, zvariant::OwnedValue};
+
+    type Identity = (String, HashMap<String, OwnedValue>);
+    type Target = Arc<OnceLock<(String, String)>>;
+
+    struct Authority(Target);
+
+    #[zbus::interface(name = "org.freedesktop.PolicyKit1.Authority")]
+    impl Authority {
+        fn register_authentication_agent(&self, _subject: Identity, _locale: &str, path: &str, #[zbus(header)] header: Header<'_>) {
+            self.0.set((header.sender().unwrap().to_string(), path.to_owned())).unwrap();
+        }
+    }
+
+    // The login service reports the same denial whether or not the
+    // person pressed Cancel. Only the agent saw the button.
+    const CASES: &[(Power, &str, &str)] = &[
+        (Power::Sleep, "suspend-ignore-inhibit", "cancel"),
+        (Power::Restart, "reboot-multiple-sessions", "cancel"),
+        (Power::ShutDown, "power-off", "cancel"),
+        (Power::Sleep, "suspend", "drop"),
+        (Power::Sleep, "reboot", "other action"),
+        (Power::Sleep, "suspend", "no subject"),
+        (Power::Sleep, "suspend", "other subject"),
+        (Power::Sleep, "suspend", "another caller"),
+        (Power::Sleep, "suspend", "wait"),
+        (Power::Sleep, "suspend", "previous prompt"),
+    ];
+
+    struct Login {
+        target: Target,
+        step: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Login {
+        async fn deny(&self, conn: &Connection, header: Header<'_>) -> Result<(), Refusal> {
+            let i = self.step.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let (_, action, cookie) = CASES[i];
+            let action = format!("org.freedesktop.login1.{action}");
+            let caller = std::process::id() + u32::from(cookie == "another caller");
+            let mut details = HashMap::from([("polkit.caller-pid", caller.to_string())]);
+            if cookie != "no subject" {
+                let sender = header.sender().unwrap().as_str();
+                let pid: u32 =
+                    conn.call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "GetConnectionUnixProcessID", &(sender,)).await?.body().deserialize()?;
+                details.insert("polkit.subject-pid", (pid + u32::from(cookie == "other subject")).to_string());
+            }
+            let body = (action, "Test power prompt", "", details, cookie, Vec::<Identity>::new());
+            let (target, path) = self.target.get().unwrap();
+            let reply = conn.call_method(Some(target.as_str()), path.as_str(), Some("org.freedesktop.PolicyKit1.AuthenticationAgent"), "BeginAuthentication", &body).await;
+            assert!(matches!(reply, Err(zbus::Error::MethodError(name, ..)) if name.as_str() == "org.freedesktop.PolicyKit1.Error.Cancelled"));
+            Err(Refusal::Denied("Access denied".into()))
+        }
+    }
+
+    #[zbus::interface(name = "org.freedesktop.login1.Manager")]
+    impl Login {
+        async fn suspend(&self, _interactive: bool, #[zbus(connection)] conn: &Connection, #[zbus(header)] header: Header<'_>) -> Result<(), Refusal> {
+            self.deny(conn, header).await
+        }
+        async fn reboot(&self, _interactive: bool, #[zbus(connection)] conn: &Connection, #[zbus(header)] header: Header<'_>) -> Result<(), Refusal> {
+            self.deny(conn, header).await
+        }
+        async fn power_off(&self, _interactive: bool, #[zbus(connection)] conn: &Connection, #[zbus(header)] header: Header<'_>) -> Result<(), Refusal> {
+            self.deny(conn, header).await
+        }
+    }
+
+    #[test]
+    #[ignore = "live: private PolicyKit agent and login service with olo-bus and bubblewrap"]
+    fn only_dismissing_this_power_prompt_skips_the_refusal_alert() {
+        let test = "power_test::prompts::only_dismissing_this_power_prompt_skips_the_refusal_alert";
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_POWER_ASKER", test, args: &["--ignored", "--exact", test] };
+        if invocation.is_child() {
+            assert_eq!(std::env::current_exe().unwrap(), Path::new("/olo-deskbar"));
+            assert_eq!(std::env::var("DBUS_SYSTEM_BUS_ADDRESS").unwrap(), SYSTEM);
+            assert!(!Path::new("/run/dbus/system_bus_socket").try_exists().unwrap());
+            let mut results = Vec::new();
+            for &(action, _, cookie) in CASES {
+                let timeout = Duration::from_secs(if cookie == "wait" { 1 } else { 5 });
+                results.push(action.request(timeout));
+            }
+            for ((_, _, cookie), result) in CASES.iter().zip(results) {
+                let expected = match *cookie {
+                    "cancel" => None,
+                    "wait" => Some(olo_kit::tr!("the login service didn’t answer in time").to_owned()),
+                    _ => Some(olo_kit::tr!("you don’t have permission").to_owned()),
+                };
+                assert_eq!(result, expected, "{cookie}");
+            }
+            return;
+        }
+        if !private_bus("power-prompt", &[], "/olo-polkit-agent") {
+            return;
+        }
+        let (_session, _system) = (Broker::start(SESSION), Broker::start(SYSTEM));
+        let target = Target::default();
+        let _login = zbus::blocking::connection::Builder::address(SYSTEM)
+            .unwrap()
+            .name(NAME)
+            .unwrap()
+            .name("org.freedesktop.PolicyKit1")
+            .unwrap()
+            .serve_at(PATH, Login { target: target.clone(), step: Default::default() })
+            .unwrap()
+            .serve_at("/org/freedesktop/PolicyKit1/Authority", Authority(target))
+            .unwrap()
+            .build()
+            .unwrap();
+        let waiting = Mutex::new(None::<olo_system::polkit::Request>);
+        let _agent = Agent::register(Subject::Session("private".into()), move |event| {
+            let Event::Begin(request) = event else { return };
+            match request.cookie.as_str() {
+                "drop" => {}
+                "wait" => *waiting.lock().unwrap() = Some(request),
+                "previous prompt" => waiting.lock().unwrap().take().unwrap().finish(false),
+                _ => request.finish(false),
+            }
+        })
+        .unwrap();
+        let mut child = invocation.prepare(&mut Command::new("/olo-deskbar")).spawn().unwrap();
+        assert!(test_child::wait(&mut child, Instant::now() + Duration::from_secs(60)).success());
+    }
+}
 
 struct Login(Arc<Mutex<State>>);
 

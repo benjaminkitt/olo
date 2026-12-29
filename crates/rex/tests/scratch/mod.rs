@@ -26,18 +26,26 @@ mod test_dir;
 pub type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub type Events = mpsc::UnboundedReceiver<ControlEventEnvelope>;
 
-/// This account's login shell (passwd's), if it says one.
+/// Parallel server fixtures need separate buffers for the account's login shell.
 fn login_shell() -> Option<PathBuf> {
     use std::os::unix::ffi::OsStrExt as _;
-    // SAFETY: getpwuid's entry is read at once, on this thread, before any
-    // other call that could change it.
-    unsafe {
-        let pw = libc::getpwuid(libc::geteuid());
-        if pw.is_null() || (*pw).pw_shell.is_null() {
-            return None;
+    let mut buf = vec![0u8; 1024];
+    loop {
+        // SAFETY: A zeroed passwd is a valid empty record.
+        let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut found = std::ptr::null_mut();
+        // SAFETY: getpwuid_r writes into this call's record, buffer and result pointer.
+        let rc = unsafe { libc::getpwuid_r(libc::geteuid(), &mut entry, buf.as_mut_ptr().cast(), buf.len(), &mut found) };
+        match rc {
+            0 if !found.is_null() && !entry.pw_shell.is_null() => {
+                // SAFETY: The NUL-terminated shell path lives in buf until we copy it.
+                let shell = unsafe { std::ffi::CStr::from_ptr(entry.pw_shell) };
+                return Some(PathBuf::from(std::ffi::OsStr::from_bytes(shell.to_bytes())));
+            }
+            libc::EINTR => continue,
+            libc::ERANGE if buf.len() < 1 << 20 => buf.resize(buf.len() * 2, 0),
+            _ => return None,
         }
-        let shell = std::ffi::CStr::from_ptr((*pw).pw_shell);
-        Some(PathBuf::from(std::ffi::OsStr::from_bytes(shell.to_bytes())))
     }
 }
 

@@ -33,10 +33,10 @@ const NOTES: f32 = 84.0;
 pub enum Target {
     /// A new one.
     New,
-    /// One there: its calendar (its place in the book), its address,
+    /// One there: its address,
     /// which occurrence (of a repeating one), and that occurrence's start
     /// on the event's own clock before anything was changed.
-    Existing { cal: usize, href: String, id: Option<When>, from: DateTime, repeats: bool },
+    Existing { href: String, id: Option<When>, from: DateTime, repeats: bool },
 }
 
 /// One of an event's guests (or who asked them, where that's not one of
@@ -135,8 +135,8 @@ pub fn guest_rows(guests: Vec<Guest>) -> Element {
 pub struct Saving {
     pub target: Target,
     pub draft: Draft,
-    /// The calendar chosen (its place in the book): a new event's.
-    pub cal: usize,
+    /// The calendar chosen when the window opened or the person changed it.
+    pub cal: std::sync::Arc<crate::model::CalendarId>,
 }
 
 /// An invitation tied to the calendar account and the occurrence opened.
@@ -155,9 +155,9 @@ pub struct Invitation {
 pub struct Opening {
     pub target: Target,
     pub draft: Draft,
-    /// The calendars it can be put in: place in the book, name. And which
+    /// The calendars it can be put in: identity, name. And which
     /// is chosen (among these).
-    pub calendars: Vec<(usize, String)>,
+    pub calendars: Vec<(std::sync::Arc<crate::model::CalendarId>, String)>,
     pub calendar: usize,
     pub today: Date,
     pub h24: bool,
@@ -179,7 +179,7 @@ pub struct Opening {
 
 pub struct Editor {
     target: Target,
-    calendars: Vec<(usize, String)>,
+    calendars: Vec<(std::sync::Arc<crate::model::CalendarId>, String)>,
     calendar: usize,
     title: Child<TextField>,
     location: Child<TextField>,
@@ -459,8 +459,8 @@ impl View for Editor {
             }
             Edit::Save => match self.draft(cx) {
                 Ok(draft) => {
-                    let cal = self.calendars.get(self.calendar).map_or(0, |c| c.0);
-                    self.to_main.send(Msg::Save(Box::new(Saving { target: self.target.clone(), draft, cal })));
+                    let Some((cal, _)) = self.calendars.get(self.calendar) else { return };
+                    self.to_main.send(Msg::Save(Box::new(Saving { target: self.target.clone(), draft, cal: cal.clone() })));
                     cx.close_window();
                     return;
                 }

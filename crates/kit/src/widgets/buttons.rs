@@ -57,6 +57,12 @@ type Handler = Rc<dyn Fn(&ClickEvent, &mut WindowCx)>;
 /// room for (`alert`'s).
 pub const DEFAULT_RING: f32 = 3.0;
 
+/// Round the width once. At 1.5× rounding the two outer edges separately
+/// can give the button four pixels on one side and five on the other.
+fn default_ring(scale: f32) -> Pixels {
+    px((DEFAULT_RING * scale).round() / scale)
+}
+
 #[derive(Clone, Hash, PartialEq)]
 enum ButtonMark {
     Check,
@@ -446,7 +452,7 @@ impl IntoElement for Button {
             None => c.into_element(),
         };
         // (The default one by its ring: `DEFAULT_RING`.)
-        if face.default { element.mx(px(DEFAULT_RING)) } else { element }
+        if face.default { element.mx(default_ring(olo_interface::scale_factor())) } else { element }
     }
 }
 
@@ -1170,7 +1176,7 @@ fn paint_button(
         // (highlight) role in dark, so it is the highest-contrast edge in
         // the button row in both looks": Opus 5.5, 2026-11-24; Gemini 4
         // Neon on the Move window's, 2026-11-25).
-        let ring = px(DEFAULT_RING);
+        let ring = default_ring(g.scale_factor());
         let outer = style::snap(g, Bounds::from_corners(point(r.left() - ring, r.top() - ring), point(r.right() + ring, r.bottom() + ring)));
         crate::review::frame(g, outer);
         style::fill_rect(g, outer, fade(style::shade(&p, bg, 1.06)));
@@ -1283,7 +1289,7 @@ fn paint_button(
 /// label centred over it, in the control's text colour, and over what's
 /// filled in white or black, whichever reads better over all of the fill
 /// (its top and its darker bottom).
-fn paint_working(g: &mut Painter, r: Bounds<Pixels>, label: &str, done: Option<f32>, font_size: f32) {
+fn paint_working(g: &mut Painter, r: Bounds<Pixels>, label: &SharedString, done: Option<f32>, font_size: f32) {
     let p = theme::palette();
     let filled = match done {
         Some(f) => super::status::level_bar(g, r, f, None, &p),
@@ -1310,15 +1316,27 @@ fn paint_working(g: &mut Painter, r: Bounds<Pixels>, label: &str, done: Option<f
     let on_fill = ink_over_fill(p.status_bar);
     let c = r.center();
     let font = style::ui_font(FontWeight::NORMAL);
-    let rest = [Bounds::from_corners(r.origin, point(filled.left(), r.bottom())), Bounds::from_corners(point(filled.right(), r.top()), r.bottom_right())];
-    for part in rest.into_iter().filter(|b| b.size.width > px(0.0)) {
-        g.with_content_mask(Some(olo_interface::ContentMask { bounds: part }), |g| {
-            style::label(g, c.x, c.y, style::Align::Center, label.to_string(), font_size, font.clone(), style::c(p.control_text));
+    let left = Bounds::from_corners(r.origin, point(filled.left(), r.bottom()));
+    let right = Bounds::from_corners(point(filled.right(), r.top()), r.bottom_right());
+    // The progress boundary changes the ink halfway through one label.
+    // Check the whole label against the button and its parent's clip.
+    let mut caption = None;
+    crate::review::unrecorded(g, |g| {
+        g.without_cut_notes(|g| {
+            for (part, color) in [(left, p.control_text), (right, p.control_text), (filled, on_fill)] {
+                if part.size.width > px(0.) {
+                    caption = Some(g.with_content_mask(Some(olo_interface::ContentMask { bounds: part }), |g| {
+                        style::label(g, c.x, c.y, style::Align::Center, label.clone(), font_size, font.clone(), style::c(color))
+                    }));
+                }
+            }
         });
-    }
-    if filled.size.width > px(0.0) {
-        g.with_content_mask(Some(olo_interface::ContentMask { bounds: filled }), |g| {
-            style::label(g, c.x, c.y, style::Align::Center, label.to_string(), font_size, font.clone(), style::c(on_fill));
+    });
+    if let Some(bounds) = caption {
+        g.with_content_mask(Some(olo_interface::ContentMask { bounds: r }), |g| {
+            let baseline = style::baseline_at(g, c.y, font_size);
+            crate::review::text(g, bounds, baseline, label, font_size);
+            style::note_if_clipped(g, label.clone(), bounds);
         });
     }
 }
@@ -1947,6 +1965,75 @@ impl IntoElement for RadioButton {
             c = c.on_click(move |_, cx| f(&(), cx));
         }
         c.into_element()
+    }
+}
+
+#[cfg(test)]
+mod ring_tests {
+    use super::Button;
+    use crate::{Cx, Element, ParentElement as _, Styled as _, View, WindowOptions, div, lint, px};
+
+    #[test]
+    fn a_working_button_reports_its_whole_label_unless_the_row_clips_it() {
+        struct Rows;
+        impl View for Rows {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let row = |width, name| div().flex().w(px(width)).overflow_hidden().child(Button::new(name).working(Some(0.42)));
+                div().size_full().flex().flex_col().child(row(180., "Export Video…")).child(row(50., "Export Audio…"))
+            }
+        }
+
+        let _lint = lint::Lint::new();
+        let window = crate::open_window(WindowOptions::new("Export", 200., 80.), |_| Rows);
+        let parts = lint::drawn(&window, crate::review::drawn_parts);
+        window.close();
+        let captions: Vec<_> = parts.texts.iter().map(|text| text.label.as_str()).collect();
+        assert_eq!(captions, ["Export Video…"]);
+        let clipped: Vec<_> = parts.cut_texts.iter().map(|text| text.label.as_str()).collect();
+        assert_eq!(clipped, ["Export Audio…"]);
+    }
+
+    #[test]
+    fn a_default_button_keeps_its_whole_ring_at_the_edge_of_a_row() {
+        struct Rows;
+        impl View for Rows {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let row = |width| div().flex().items_center().justify_end().w(px(width)).h(px(56.)).child(Button::new("Show Display").default(true));
+                div().size_full().pl(px(8.)).flex().flex_col().children([160., 251., 300.].into_iter().flat_map(|w| [row(w), row(w).overflow_hidden()]))
+            }
+        }
+
+        let _lint = lint::Lint::new();
+        let window = crate::open_window(WindowOptions::new("Default buttons", 320., 340.), |_| Rows);
+        let mut failures = Vec::new();
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+            lint::until_drawn(&window, "the new button scale", move |_, cx| cx.scale_factor() == scale);
+            let rings = lint::on(&window, move |cx| {
+                let mut frames = crate::review::drawn_parts(cx).frames;
+                frames.sort_by(|a, b| a.top().total_cmp(&b.top()));
+                let faces = cx.agent_nodes().into_iter().filter(|n| n.role == "Button");
+                faces
+                    .zip(frames)
+                    .map(|(node, ring)| {
+                        let face = node.bounds;
+                        [f32::from(face.left()) - ring.left(), ring.right() - f32::from(face.right()), f32::from(face.top()) - ring.top(), ring.bottom() - f32::from(face.bottom())]
+                            .map(|width| (width * scale).round() as i32)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+            assert_eq!(rings.len(), 6);
+            if rings[0][0] <= 0 || !rings.iter().flatten().all(|&n| n == rings[0][0]) {
+                failures.push((scale, rings));
+            }
+        }
+        window.close();
+        assert!(failures.is_empty(), "ring widths [left, right, top, bottom] in pixels before and after clipping the row: {failures:?}");
     }
 }
 

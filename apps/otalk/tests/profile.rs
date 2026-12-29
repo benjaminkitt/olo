@@ -228,8 +228,21 @@ fn deskbar_registration_is_explicit_per_profile_and_never_takes_the_default() {
         let registration = pilot.ok(id, &["register", id]);
         olo_xdg::experimental::set_otalk_enabled(true);
         let entry = olo_xdg::desktop_entry::parse_file(Path::new(registration["path"].as_str().unwrap())).unwrap();
-        olo_xdg::experimental::set_otalk_enabled(false);
         assert!(entry.takes_files());
+        // Tracker expands the registered launcher before the app passes
+        // the same path to an already open window.
+        use std::os::unix::ffi::OsStrExt;
+        for bytes in [b"100% #1\n\xff".as_slice(), b"literal%20space "] {
+            let path = root.join(std::ffi::OsStr::from_bytes(bytes));
+            let launch = olo_xdg::open::command_line(&entry, &olo_xdg::open::Target::Path(path.clone())).unwrap();
+            let argument = launch.last().unwrap().to_str().expect("the launcher takes text arguments");
+            let first = olo_kit::instance::argument_path(argument).unwrap();
+            assert_eq!(first, path, "{id}");
+            let next = olo_kit::instance::file_argument(&first);
+            assert_eq!(olo_kit::instance::argument_path(&next).unwrap(), path, "{id}");
+        }
+        olo_xdg::experimental::set_otalk_enabled(false);
+        assert!(olo_xdg::open::command_line(&entry, &olo_xdg::open::Target::Path(root.join(names[0]))).is_none());
         for name in names {
             assert!(entry.mime_types.contains(&olo_xdg::mime::from_name(name).unwrap()), "{name}");
         }

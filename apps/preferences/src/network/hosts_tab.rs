@@ -136,7 +136,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, extra: &Extra, busy: bool) {
     ui.add(TextControl::new(ui.cx, &e.comment).label("Comment:").divider(divider));
     let invalid = hosts.iter().find_map(|h| h.check().err());
     if let Some(why) = &invalid {
-        ui.label(format!("{why}."));
+        ui.problem_note(format!("{why}."));
     }
     let changed = hosts != applied;
     let add = ui.on_click_view(move |v, cx| {

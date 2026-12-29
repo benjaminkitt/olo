@@ -28,3 +28,4 @@ libc = "0.2"
 olo-protocol.workspace = true
 # (Waits for a file the daemon or a session writes, as the kernel says.)
 olo-watch.workspace = true
+tempfile = "3"

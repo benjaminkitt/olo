@@ -112,11 +112,14 @@ impl Picture {
 pub(super) fn take(surface: u32, settings: Settings, closed: &AtomicBool, remembered: &RememberedAccess, epoch: u64) -> Result<Arc<Picture>> {
     let check = || if remembered.epoch(PREVIEW) == epoch { running(closed) } else { Err("Cancelled") };
     check()?;
-    saved::put_away();
     let dir = tempfile::Builder::new().prefix("otalk-shot-").permissions(Permissions::from_mode(0o700)).tempdir_in(olo_protocol::runtime_dir()).map_err(|_| CAPTURE)?;
     let path = dir.path().join("picture.png");
     aside(surface, closed, |client, list| {
         let window = if settings.window { Some(active(list)?) } else { None };
+        check()?;
+        // Hiding notifications can wait for a reply. The user may close
+        // this window or revoke preview access while the service answers.
+        let _hold = saved::put_away();
         check()?;
         capture::request_image(client, &settings, window, &path).map_err(|_| CAPTURE)
     })?;
@@ -285,7 +288,7 @@ impl Recorder {
         let pid = i32::try_from(shown.pid).map_err(|_| ())?;
         let exe = std::fs::read_link(format!("/proc/{pid}/exe")).map_err(|_| ())?;
         if !matches!(exe.file_name().and_then(|s| s.to_str()), Some("olo-screenshot" | "olo-screenshot (deleted)"))
-            || !recording::has_lock_open(pid)
+            || !recording::has_lock_open(pid).map_err(|_| ())?
             || !same_recording(&shown, olo_protocol::recording::going().as_ref())
             || !process.has_its_number().unwrap_or(false)
         {
@@ -429,6 +432,97 @@ mod tests {
             // The original process exited after the status check. There is
             // no second lookup or attempt on its successor.
             assert!(send_control(command, &old, Some(&old), |_| Ok(false)).is_err());
+        }
+    }
+
+    #[test]
+    fn revoking_preview_while_notifications_wait_stops_the_capture_request() {
+        use std::{
+            io::{BufRead, BufReader},
+            os::unix::net::{UnixListener, UnixStream},
+        };
+
+        let mut scratch = None;
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let home = scratch.insert(crate::test_dir::with_limit("capture-", 107 - "/desktop".len())).path();
+            child
+                .env_clear()
+                .env("HOME", home)
+                .env("TMPDIR", home)
+                .env("XDG_RUNTIME_DIR", home)
+                .env("OLO_SOCKET", home.join("desktop"))
+                .env("OLO_POOL_PORT", "0")
+                .env("OLO_POOL_PROXY_PORT", "0")
+                .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}", home.join("bus").display()));
+        })
+        .is_some()
+        {
+            return;
+        }
+
+        fn accept(listener: &UnixListener) -> UnixStream {
+            let until = Instant::now() + Duration::from_secs(10);
+            listener.set_nonblocking(true).unwrap();
+            loop {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                        return stream;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < until, "no connection to {:?}", listener.local_addr());
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                    Err(e) => panic!("{e}"),
+                }
+            }
+        }
+
+        let home = olo_protocol::runtime_dir();
+        let desktop = UnixListener::bind(home.join("desktop")).unwrap();
+        let notifications = UnixListener::bind(home.join("bus")).unwrap();
+        let access = RememberedAccess::open(&home, "test", "capture", "example");
+        access.remember(PREVIEW, PREVIEW_LABEL).unwrap();
+        let picture = sample(&home);
+
+        for revoke in [false, true] {
+            let current = access.clone();
+            let epoch = current.epoch(PREVIEW);
+            let worker = std::thread::spawn(move || take(36, Settings::default(), &AtomicBool::new(false), &current, epoch).map(|p| p.image.dimensions()));
+            let mut client = BufReader::new(accept(&desktop));
+            let mut line = String::new();
+            client.read_line(&mut line).unwrap();
+            assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), Request::ListWindows);
+            let owner = serde_json::json!({
+                "id": 9, "surface": 36, "app_id": "test", "title": "Capture", "pid": std::process::id(),
+                "workspace": 0, "minimized": false, "focused": false
+            });
+            let reply = Reply::Windows { windows: vec![serde_json::from_value(owner).unwrap()] };
+            writeln!(client.get_mut(), "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+
+            // Hold the bus handshake until the permission changes. A missing
+            // notification service alone should still let the user take a picture.
+            let mut bus = accept(&notifications);
+            let mut greeting = [0; 5];
+            bus.read_exact(&mut greeting).unwrap();
+            assert_eq!(&greeting, b"\0AUTH");
+            if revoke {
+                access.revoke(PREVIEW).unwrap();
+            }
+            drop(bus);
+
+            line.clear();
+            client.read_line(&mut line).unwrap();
+            if revoke {
+                assert!(line.is_empty(), "app_server got a request after revocation: {line}");
+                assert_eq!(worker.join().unwrap(), Err("Cancelled"));
+            } else {
+                let Request::Screenshot { path, .. } = serde_json::from_str(&line).unwrap() else { panic!("expected a screenshot request") };
+                assert!(Path::new(&path).starts_with(&home));
+                fs::write(path, &picture.png).unwrap();
+                writeln!(client.get_mut(), "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+                assert_eq!(worker.join().unwrap(), Ok(picture.image.dimensions()));
+            }
         }
     }
 

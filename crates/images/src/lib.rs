@@ -1275,11 +1275,10 @@ mod tests {
     #[test]
     fn p3_photos_open_in_srgb() {
         use image::{ImageEncoder, codecs::png::PngEncoder};
-        let dir = std::env::temp_dir().join(format!("olo-images-p3-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::new("olo-images-p3-");
         let p3 = [200u8, 100, 50, 255];
         let write = |name: &str, icc: Option<Vec<u8>>| {
-            let path = dir.join(name);
+            let path = dir.path().join(name);
             let mut bytes = Vec::new();
             let mut e = PngEncoder::new(&mut bytes);
             if let Some(icc) = icc {
@@ -1303,7 +1302,7 @@ mod tests {
             assert!((i32::from(got[c]) - want[c]).abs() <= 2, "got {got:?}, want {want:?}");
         }
         // Kept wide: P3's numbers as they were, said to be P3.
-        let path = dir.join("p3.png");
+        let path = dir.path().join("p3.png");
         let (wide, kind, p3_kept) = open_wide(&path).unwrap();
         assert!(p3_kept);
         let file = std::fs::File::open(&path).unwrap();
@@ -1313,7 +1312,6 @@ mod tests {
         assert_eq!((file_kind, file_p3), (kind, p3_kept));
         let got = wide.get_pixel(0, 0).0;
         assert!(got.iter().zip(p3.iter()).all(|(a, b)| a.abs_diff(*b) <= 1), "{got:?}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// What converting a 12-megapixel photo costs

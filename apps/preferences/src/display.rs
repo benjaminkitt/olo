@@ -70,8 +70,8 @@ struct Confirm {
 /// How a change waiting to be kept is undone.
 #[derive(Clone)]
 enum Undo {
-    /// Back to the mode that worked.
-    Mode(Mode),
+    /// The mode that worked and the size under review.
+    Mode(Mode, (i32, i32)),
     /// HDR off again (a display that went dark, or wrong, as it came on).
     Hdr,
 }
@@ -540,7 +540,7 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
             if chosen == current {
                 return;
             }
-            let preview = ask_to_keep(v, cx, &name, &shown, Undo::Mode(current.clone()), &server);
+            let preview = ask_to_keep(v, cx, &name, &shown, Undo::Mode(current.clone(), (chosen.width, chosen.height)), &server);
             server.preview_output(&name, OutputConfig { mode: Some(chosen), ..Default::default() }, preview);
         }
     };
@@ -934,22 +934,30 @@ fn rearrange(outputs: &[OutputInfo], name: &str, delta: (f32, f32), k: f32, serv
 fn ask_to_keep(v: &mut PanelView, cx: &mut Cx<PanelView>, name: &str, shown: &str, undo: Undo, server: &Server) -> Arc<()> {
     let Some(st) = state_of(v) else { return Arc::new(()) };
     let until = Instant::now() + Duration::from_secs(KEEP_SECS);
+    // A second choice can change the resolution while the first question
+    // is open. Revert still goes back to the mode before either change.
+    let question = |first: &Undo| match (first, &undo) {
+        (Undo::Mode(previous, _), Undo::Mode(_, size)) if (previous.width, previous.height) == *size => olo_kit::tr!("Keep the new refresh rate of {}?", shown),
+        (_, Undo::Mode(..)) => olo_kit::tr!("Keep the new resolution of {}?", shown),
+        (_, Undo::Hdr) => olo_kit::tr!("Keep HDR on for {}?", shown),
+    };
     if let Some(c) = &mut st.confirm
         && c.name == name
-        && matches!((&c.undo, &undo), (Undo::Mode(_), Undo::Mode(_)) | (Undo::Hdr, Undo::Hdr))
+        && matches!((&c.undo, &undo), (Undo::Mode(..), Undo::Mode(..)) | (Undo::Hdr, Undo::Hdr))
     {
         c.until.set(until);
         c.changes += 1;
+        if let Some(alert) = &c.alert {
+            let text = question(&c.undo);
+            alert.update(cx, |a, cx| a.set_message(text, cx));
+        }
         return c.preview.clone();
     }
     if let Some(alert) = st.confirm.take().and_then(|c| c.alert) {
         alert.close(cx);
     }
     let until = Rc::new(Cell::new(until));
-    let question = match undo {
-        Undo::Mode(_) => olo_kit::tr!("Keep the new resolution of {}?", shown),
-        Undo::Hdr => olo_kit::tr!("Keep HDR on for {}?", shown),
-    };
+    let question = question(&undo);
     let says = Rc::new(|left: u64| if left == 1 { olo_kit::words::tr("Reverting in 1 second.").to_owned() } else { olo_kit::tr!("Reverting in {} seconds.", left) });
     let view = cx.view_ref();
     let answered = {
@@ -959,7 +967,7 @@ fn ask_to_keep(v: &mut PanelView, cx: &mut Cx<PanelView>, name: &str, shown: &st
             // or the time up undo it.
             if *choice != Some(1) {
                 match &undo {
-                    Undo::Mode(previous) => server.configure_output(&name, OutputConfig { mode: Some(previous.clone()), ..Default::default() }),
+                    Undo::Mode(previous, _) => server.configure_output(&name, OutputConfig { mode: Some(previous.clone()), ..Default::default() }),
                     Undo::Hdr => server.configure_output(&name, OutputConfig { hdr: Some(false), ..Default::default() }),
                 }
             }
@@ -1088,6 +1096,30 @@ mod tests {
         assert_eq!(nearest(i32::MAX - 1), i32::MAX);
         assert_eq!(nearest(i32::MIN + 1), i32::MIN);
         assert_eq!(nearest(59_970), 60_000);
+    }
+
+    #[test]
+    fn display_confirmation_names_the_setting_that_changed() {
+        use olo_kit::{WindowOptions, lint, menu};
+
+        let _lint = lint::Lint::new();
+        for (field, prompt) in [("Resolution", "Keep the new resolution of "), ("Refresh rate", "Keep the new refresh rate of ")] {
+            let mut prefs = crate::lint::fresh_prefs();
+            let display = &mut prefs.outputs[0];
+            display.modes.push(Mode { refresh: 60_000, ..display.current_mode.clone().unwrap() });
+            crate::set_for_tests(prefs);
+            let panel = panel::Panel::Display;
+            let (w, h) = panel.design();
+            let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, olo_protocol::Settings::default(), cx));
+            crate::lint::click(&window, "ComboBox", field);
+            assert!(lint::drawn(&window, |cx| menu::choose_shown(cx, "1")), "{field}");
+            let alert =
+                lint::drawn(&window, |cx| cx.update_main_view(|v: &mut PanelView, cx| Some(state_of(v)?.confirm.as_ref()?.alert.as_ref()?.handle(cx))).flatten()).expect("the confirmation window");
+            let shown = lint::drawn(&alert, |cx| olo_kit::agent::tree(cx).nodes);
+            alert.close();
+            window.close();
+            assert!(shown.iter().any(|n| n.name.as_deref().is_some_and(|s| s.starts_with(prompt))), "{field}: {shown:?}");
+        }
     }
 
     #[ignore = "live: rendering, headless windows"]

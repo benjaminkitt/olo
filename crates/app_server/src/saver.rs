@@ -50,15 +50,25 @@ pub enum Start {
 }
 
 /// What the password lock's delay counts from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LockFrom {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum LockFrom<T = Instant> {
     /// The saver's start, or the end of what held the lock off.
-    Moment(Instant),
+    Moment(T),
     /// When the saver would have started by itself (Test): `run_minutes`
     /// after the last input, wherever that is by then.
     IdleStart,
     /// Something holds the lock off. The delay starts over as it ends.
     Held,
+}
+
+/// Ages when the previous app_server saved this login. The monotonic
+/// clock counts the time spent restarting even if the wall clock changes.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Saved {
+    session: String,
+    at: Duration,
+    idle: Duration,
+    from: LockFrom<Duration>,
 }
 
 #[derive(Debug, Default)]
@@ -69,6 +79,8 @@ pub struct Saver {
     /// module that kept ending would keep the screen from locking. Input
     /// clears it.
     lock_from: Option<LockFrom>,
+    /// Keep the deadline even if the module fails to start again.
+    resuming: bool,
     /// Looks when the delay is over, and the moment it is set for: a tick
     /// is as long as the shortest delay.
     lock_timer: Option<(Instant, RegistrationToken)>,
@@ -147,6 +159,50 @@ pub fn shown_cursor(saver: &Saver, status: &CursorImageStatus) -> CursorImageSta
 }
 
 impl<B: Backend + 'static> AnvilState<B> {
+    pub(crate) fn saver_handover(&self) -> Option<Saved> {
+        if !self.saver.running() && !self.saver.resuming {
+            return None;
+        }
+        let session = crate::lock::session_id();
+        if session.is_empty() {
+            return None;
+        }
+        let at = self.clock.now().into();
+        let now = Instant::now();
+        let from = match self.saver.lock_from? {
+            LockFrom::Moment(start) => LockFrom::Moment(now.duration_since(start)),
+            LockFrom::IdleStart => LockFrom::IdleStart,
+            LockFrom::Held => LockFrom::Held,
+        };
+        Some(Saved { session, at, idle: now.duration_since(self.power.last_input()), from })
+    }
+
+    pub(crate) fn resume_saver(&mut self, saved: Saved) {
+        if saved.session.is_empty() || saved.session != crate::lock::session_id() {
+            return;
+        }
+        let now = Instant::now();
+        let Some(gap) = Duration::from(self.clock.now()).checked_sub(saved.at) else { return };
+        let before = |age: Duration| now.checked_sub(age.saturating_add(gap));
+        let Some(input) = before(saved.idle) else { return };
+        let from = match saved.from {
+            LockFrom::Moment(age) => {
+                let Some(start) = before(age) else { return };
+                LockFrom::Moment(start)
+            }
+            LockFrom::IdleStart => LockFrom::IdleStart,
+            LockFrom::Held => LockFrom::Held,
+        };
+        self.power.restore_last_input(input);
+        self.saver.lock_from = Some(from);
+        self.saver.resuming = true;
+        // Cover an overdue desktop before drawing or accepting input.
+        if self.time_saver_lock() {
+            self.lock_screen();
+        }
+        self.start_screen_saver(Start::Idle);
+    }
+
     pub fn start_screen_saver(&mut self, start: Start) {
         if self.saver.running() || self.power.display_asleep() {
             return;
@@ -176,6 +232,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 }
                 self.lock.over = Some(id.clone());
                 self.saver.client = Some((id, gone));
+                self.saver.resuming = false;
                 // The key that ends the saver goes on to whatever takes
                 // keys. The guide its shortcut put up would take it and
                 // place a window.
@@ -235,7 +292,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         };
         self.saver.lock_from = Some(from);
         let ss = &self.settings.screen_saver;
-        if held || !self.saver.running() || !ss.lock || !self.settings.security.automatic_locking() || self.lock.locked() {
+        if held || (!self.saver.running() && !self.saver.resuming) || !ss.lock || !self.settings.security.automatic_locking() || self.lock.locked() {
             return None;
         }
         let from = match from {
@@ -272,6 +329,7 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     pub fn stop_screen_saver(&mut self) {
         self.saver.lock_from = None;
+        self.saver.resuming = false;
         self.time_saver_lock();
         let Some((id, _)) = self.saver.client.take() else { return };
         info!("screen saver stopped");
@@ -448,6 +506,57 @@ mod tests {
     /// last for the whole test, however slow the computer.
     fn stay_in_first_moments(rig: &mut Rig) {
         rig.state.saver.grace_until = Some(Instant::now() + 60 * MINUTE);
+    }
+
+    #[test]
+    fn a_reload_keeps_the_running_savers_lock_deadline() {
+        crate::test_panels::isolated_with_env("saver::tests::a_reload_keeps_the_running_savers_lock_deadline", &[("WAYLAND_DISPLAY", "wayland-saver"), ("OLO_SESSION_PID", "sample")], || {
+            let (mut rig, _locker) = locks_after(120);
+            // The saver has run for the first minute of a two-minute delay.
+            rig.state.power.test_idle_for(5 * MINUTE);
+            rig.state.start_screen_saver(Start::Idle);
+            rig.state.saver.started_earlier(MINUTE);
+            rig.state.save_handover();
+            rig.state.stop_screen_saver();
+            rig.state.power.test_idle_for(Duration::ZERO);
+            rig.state.restore_handover();
+            rig.step();
+            assert!(rig.state.saver.running(), "the saver disappeared across reload");
+            assert!(rig.state.power.last_input().elapsed() >= 5 * MINUTE);
+            assert!(!rig.state.lock.locked(), "the remaining minute was lost");
+            rig.state.saver.started_earlier(MINUTE);
+            rig.state.power.test_later(MINUTE);
+            rig.state.power_tick();
+            assert!(rig.state.lock.locked(), "the lock started a fresh wait at reload");
+        });
+    }
+
+    #[test]
+    fn an_overdue_saver_locks_only_its_own_login_at_reload() {
+        crate::test_panels::isolated_with_env("saver::tests::an_overdue_saver_locks_only_its_own_login_at_reload", &[("WAYLAND_DISPLAY", "wayland-saver"), ("OLO_SESSION_PID", "sample")], || {
+            let (mut rig, _locker) = locks_after(5);
+            let file = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join("olo-handover-wayland-saver.json");
+            // An older server handed over caffeine without any saver state.
+            std::fs::write(&file, r#"{"caffeinated":true,"caffeinated_until":null,"caffeinated_lid":false}"#).unwrap();
+            rig.state.restore_handover();
+            assert!(rig.state.power.kept_awake() && !rig.state.saver.running());
+            rig.state.set_caffeinated(false, None, false);
+
+            rig.state.start_screen_saver(Start::Corner);
+            rig.state.saver.started_earlier(MINUTE);
+            rig.state.save_handover();
+            rig.state.stop_screen_saver();
+            let original = std::fs::read(&file).unwrap();
+            let mut other: serde_json::Value = serde_json::from_slice(&original).unwrap();
+            other["saver"]["session"] = "other".into();
+            std::fs::write(&file, other.to_string()).unwrap();
+            rig.state.restore_handover();
+            assert!(!rig.state.saver.running() && !rig.state.lock.locked());
+
+            std::fs::write(&file, original).unwrap();
+            rig.state.restore_handover();
+            assert!(rig.state.lock.locked(), "the desktop was accessible until the first tick");
+        });
     }
 
     /// Preferences' Test locks when the saver would have started by itself,

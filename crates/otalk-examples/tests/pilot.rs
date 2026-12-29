@@ -3,9 +3,10 @@
 
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use anyhow::{Context, Result, ensure};
+use otalk_check::{Runner, Status};
 use otalk_examples::{CLOCK_MS, Profile, SEED, ZONE, embedded, hours_release, layers, seed, seed_large};
 use otalk_package::{Choice, Effective, Layer, Package, Proof, Registry};
 use otalk_runtime::{Cause, Edit, Host, Node, Query, Runtime, Thing, View};
@@ -210,15 +211,15 @@ fn thursday_note_survives_a_preview_live_activation_and_restart() -> Result<()> 
 }
 
 fn check(effective: &Effective) -> Result<Proof> {
+    // Parallel tests activate the same Fieldbook revisions. Queue one job per
+    // activation so the first result reaches the cache before the next starts.
+    static CHECKS: LazyLock<Runner> = LazyLock::new(|| Runner::new(1));
     let program = Arc::new(effective.compile(&[])?);
-    // Parallel profile tests share the desktop's bounded check queue.
-    // Submit one suite at a time here. Its cases still run in parallel.
-    static CHECK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let report = {
-        let _turn = CHECK.lock().unwrap();
-        otalk_check::run(program.clone())
-    };
-    ensure!(report.passed(), "{} {:?} {:?}", program.name, report.issue, report.evidence);
+    let report = CHECKS.run(program.clone(), &Default::default());
+    if !report.passed() {
+        let failures = report.evidence.iter().filter(|e| e.status != Status::Passed).collect::<Vec<_>>();
+        anyhow::bail!("{} {:?} {failures:#?}", program.name, report.issue);
+    }
     Ok(Proof::new(&program))
 }
 

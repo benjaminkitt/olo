@@ -47,6 +47,14 @@ pub enum FillComplete {
 
 pub type ActionStamp = (u64, u64, u64, i64, i64);
 
+/// Return whether an incremental reader needs the whole log again. An
+/// in-place rewrite can leave both the inode and the byte count unchanged.
+pub fn action_log_replaced(previous: Option<&std::fs::Metadata>, current: &std::fs::Metadata) -> bool {
+    let Some(old) = previous else { return true };
+    let times = |m: &std::fs::Metadata| (m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec());
+    old.dev() != current.dev() || old.ino() != current.ino() || current.len() < old.len() || (old.len() == current.len() && times(old) != times(current))
+}
+
 #[derive(Debug)]
 pub enum ClearError {
     NewerActivity,
@@ -145,6 +153,12 @@ pub fn action_object_text(line: &[u8]) -> io::Result<Option<&str>> {
     }
 }
 
+/// Older logs can contain a real action at zero. Confirmation requests
+/// reserve zero for an empty log, and current writers start at one.
+pub fn action_last_used(at: u64, ms: u64) -> u64 {
+    at.saturating_add(ms).max(1)
+}
+
 /// Recognize complete action objects and the timestamp fallback used by
 /// history readers. Reject malformed JSON before using its timestamp.
 pub fn action_timestamp_end(line: &[u8]) -> ActionTimestamp {
@@ -170,7 +184,7 @@ pub fn action_timestamp_end(line: &[u8]) -> ActionTimestamp {
     }
     if let Ok(action) = serde_json::from_str::<Action>(line) {
         let placeholder = action.kind == "oversized" && action.at == 0 && action.ms == 0 && action.args.is_empty() && action.result.is_none() && action.error.is_none();
-        return if placeholder { ActionTimestamp::Placeholder } else { ActionTimestamp::ActionEnd(action.at.saturating_add(action.ms)) };
+        return if placeholder { ActionTimestamp::Placeholder } else { ActionTimestamp::ActionEnd(action_last_used(action.at, action.ms)) };
     }
     #[derive(Deserialize)]
     struct Head {
@@ -181,7 +195,7 @@ pub fn action_timestamp_end(line: &[u8]) -> ActionTimestamp {
     }
     match serde_json::from_str::<Head>(line) {
         Ok(head) if head.kind == "oversized" => ActionTimestamp::Invalid,
-        Ok(head) => ActionTimestamp::HeaderEnd(head.at.saturating_add(head.ms)),
+        Ok(head) => ActionTimestamp::HeaderEnd(action_last_used(head.at, head.ms)),
         Err(_) => ActionTimestamp::Invalid,
     }
 }
@@ -901,6 +915,9 @@ mod tests {
             let file = File::open(&path).unwrap();
             assert_eq!(last_action_end_checked(&file, file.metadata().unwrap().len()).unwrap(), Some(150));
         }
+        std::fs::write(&path, br#"{"at":0,"kind":"click"}"#).unwrap();
+        let file = File::open(&path).unwrap();
+        assert_eq!(last_action_end_checked(&file, file.metadata().unwrap().len()).unwrap(), Some(1));
         std::fs::write(&path, format!("{valid}\n\x0c")).unwrap();
         let file = File::open(&path).unwrap();
         let len = file.metadata().unwrap().len();
@@ -1194,11 +1211,15 @@ mod tests {
         for name in ["frames-9.olof", "frames-0000000000000100.olof", "actions.jsonl"] {
             std::fs::write(path.join(name), b"erase").unwrap();
         }
+        let leftover = path.join(".clear-stage-123-4");
+        std::fs::create_dir(&leftover).unwrap();
+        std::fs::write(leftover.join("actions.jsonl"), b"an interrupted erase").unwrap();
         let directory = File::open(path).unwrap();
         let expected = action_stamp(directory.as_fd()).unwrap();
         clear(directory.as_fd(), expected, || {}, || Ok(())).unwrap();
         let preserved = kept.map(|name| std::fs::read(path.join(name)).ok());
         assert_eq!(preserved, kept.map(|_| Some(b"keep".to_vec())));
+        assert!(!leftover.exists());
         for name in ["frames-9.olof", "frames-0000000000000100.olof", "actions.jsonl"] {
             assert!(!path.join(name).exists());
         }

@@ -2342,7 +2342,7 @@ mod worker_seen_tests {
         let dir = crate::engine::tests::short_test_dir("ap");
         let sockets = dir.join("run");
         std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&sockets).unwrap();
-        let engine = ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), dir.join("home"), "ben".into(), sockets.clone()).unwrap();
+        let engine = ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), dir.join("home"), "kim".into(), sockets.clone()).unwrap();
 
         let tid = engine.db.create_project("studio", "/", None).unwrap();
         let mut manifest = olo_armada_proto::AgentManifest::minimal(&tid, "kim", CliKind::Codex, "/");

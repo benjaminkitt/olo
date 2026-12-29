@@ -450,6 +450,8 @@ pub enum FrameMessage {
     ContentHeight(Option<f32>),
     /// A new message at the top of the content needs attention.
     ContentTop,
+    /// A new page replaces the one the user scrolled.
+    ResetScroll,
     /// A control here is lit for a moment (`spotlight::show`).
     Light(Bounds<Pixels>),
     /// The lit control's moment is over.
@@ -771,19 +773,33 @@ impl Frame {
             // laid out at it, or at what the compositor gave instead; or
             // it never comes, and the window is shown as it is after
             // `RESIZE_WAIT`.)
-            if fit.resizing.is_some_and(|(then, at)| then != now || at.elapsed() > RESIZE_WAIT) {
+            let timed_out = fit.resizing.is_some_and(|(then, at)| then == now && at.elapsed() > RESIZE_WAIT);
+            if timed_out || fit.resizing.is_some_and(|(then, _)| then != now) {
                 fit.resizing = None;
             }
             if off && fit.asked != Some((w, h)) {
-                fit.asked = Some((w, h));
+                // The view may already have asked for a size that fits
+                // the new display. A height cap based on the old viewport
+                // would undo its new width. Give that request the same
+                // bounded wait as one made here.
+                let waiting_for_view = !fit.fixed && fit.asked.is_none() && cx.resize_pending() && !timed_out;
+                if waiting_for_view && fit.resizing.is_some() {
+                    return;
+                }
+                if !waiting_for_view {
+                    fit.asked = Some((w, h));
+                    cx.resize_window(size(px(w), px(h)));
+                }
                 fit.resizing = Some((now, Instant::now()));
-                cx.resize_window(size(px(w), px(h)));
                 cx.hold_commit(RESIZE_WAIT);
                 // (Followed again once the wait is up: a resize refused, the
                 // size never changing, sent nothing else to follow, and its
                 // bars stayed as for the size asked for, what it shows out
                 // of reach: review, 2026-11-28.)
                 cx.after(RESIZE_WAIT + Duration::from_millis(2), FrameMessage::HoldLetGo);
+                if waiting_for_view {
+                    return;
+                }
             } else if off && fit.resizing.is_none() {
                 // Given another size than asked, and that's that (fitted
                 // beside Deskbar, onto a smaller display): scrolled as it
@@ -876,6 +892,7 @@ impl View for Frame {
                 offset.y = px(0.);
                 self.scroll.set_offset(cx, offset);
             }
+            FrameMessage::ResetScroll => self.scroll.set_offset(cx, olo_interface::point(px(0.), px(0.))),
             FrameMessage::Light(bounds) => {
                 self.lit = Some((bounds, Instant::now()));
                 cx.after(crate::spotlight::LIT, FrameMessage::Unlit);
@@ -1107,6 +1124,12 @@ pub fn set_content_height(cx: &mut WindowCx, height: Option<f32>) {
 /// the individual editors and lists inside the window.
 pub fn reveal_content_top(cx: &mut WindowCx) {
     cx.send_root::<Frame>(FrameMessage::ContentTop);
+}
+
+/// Show the top left of a new page in a fitted window. Scroll views
+/// inside the page keep their own positions.
+pub fn reset_frame_scroll(cx: &mut WindowCx) {
+    cx.send_root::<Frame>(FrameMessage::ResetScroll);
 }
 
 /// Moves the window with the pointer, as if dragged by its tab, while the

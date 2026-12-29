@@ -48,9 +48,13 @@ def tunnels(remote, sid):
 
 
 def round_trip(listener, uri, remote, sid, client, check, *, expected=None):
+    port = int(CALLBACK.fullmatch(uri).group(1))
+    return forward_round_trip(listener, port, remote, sid, client, check, expected=expected)
+
+
+def forward_round_trip(listener, port, remote, sid, client, check, *, expected=None):
     # Match both socket addresses and the owner before writing any bytes.
     [tunnel] = tunnels(remote, sid)
-    port = int(CALLBACK.fullmatch(uri).group(1))
     target = "127.0.0.1:" + str(listener.getsockname()[1])
     info = remote("com.superlogical.tunnel.info", session_id=sid, block_id=tunnel["block_id"])
     check(private() and 0 < port < 65536 and port != listener.getsockname()[1]

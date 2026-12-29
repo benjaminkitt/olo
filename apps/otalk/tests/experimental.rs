@@ -39,6 +39,8 @@ fn window_commands_require_an_enabled_desktop_before_opening_a_profile() {
         &["open", "hours", "--safe", "--private", "--new-window"],
         &["_requested", "hours"],
         &["demo", "rex"],
+        &["bundled", "rex"],
+        &["bundled", "billing"],
         &["open", "rex", "--quick-terminal"],
         &["rex", "inventory"],
         &["rex", "perform"],
@@ -59,7 +61,13 @@ fn window_commands_require_an_enabled_desktop_before_opening_a_profile() {
         let error = refusal(command(root.path(), args).output().unwrap());
         assert!(error.contains("Preferences ▸ Experimental"), "{args:?}: {error}");
         assert!(!root.path().join("profile").exists(), "{args:?}");
+        assert!(!root.path().join(".local/share/olo").exists(), "{args:?}");
     }
+    use std::os::unix::ffi::OsStrExt;
+    let raw = root.path().join(std::ffi::OsStr::from_bytes(b"sketch\xff.svg"));
+    let error = refusal(command(root.path(), &["open", "draw", "--file"]).arg(raw).output().unwrap());
+    assert!(error.contains("Preferences ▸ Experimental"), "{error}");
+    assert!(!root.path().join("profile").exists());
 }
 
 #[test]

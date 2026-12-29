@@ -443,6 +443,8 @@ struct Resume {
     backend: Vec<String>,
     server: Child,
     shell: Vec<Child>,
+    #[serde(default)]
+    ending_services: Vec<i32>,
     /// Re-executed in the middle of a reload, which the new self finishes.
     #[serde(default)]
     reloading: bool,
@@ -562,6 +564,9 @@ struct Session {
     /// Proxies that gave the socket to a newer one and serve the programs
     /// they had until those close (those this version started then exit).
     retired: Vec<i32>,
+    /// Services an upgrade removed. They still belong to this session
+    /// until waitpid collects them, even across another upgrade.
+    ending_services: Vec<i32>,
     /// The proxy kept crashing: app_server takes the socket itself.
     no_proxy: bool,
     /// The session is starting: its first app_server shows Olo's
@@ -703,6 +708,7 @@ impl Session {
             proxy: None,
             proxy_binary: None,
             retired: Vec::new(),
+            ending_services: Vec::new(),
             no_proxy: std::env::var_os("OLO_NO_WAYLAND_PROXY").is_some(),
             // (A real session's start; a test's when asked.)
             starting: (real_start && !greeter) || std::env::var_os("OLO_STARTUP_VEIL").is_some(),
@@ -791,6 +797,7 @@ impl Session {
             if c.pid > 0 {
                 // SAFETY: a signal to our own child; nothing else.
                 unsafe { libc::kill(c.pid, libc::SIGTERM) };
+                self.ending_services.push(c.pid);
             }
         }
     }
@@ -862,6 +869,7 @@ impl Session {
             proxy,
             proxy_binary,
             retired,
+            ending_services: r.ending_services,
             no_proxy: std::env::var_os("OLO_NO_WAYLAND_PROXY").is_some(),
             starting: false,
             greeter,
@@ -1461,7 +1469,7 @@ impl Session {
     /// the build tree (tests, development) never follows a build.
     fn follow_install(&mut self) {
         let Some(w) = self.upgrades.as_ref().filter(|_| !self.real) else { return };
-        let server = self.server.pid > 0 && std::fs::read_link(format!("/proc/{}/exe", self.server.pid)).is_ok_and(|exe| w.replaced_here(&exe));
+        let server = self.server.pid > 0 && w.replaced_here(self.server.pid).is_some();
         let me = own_binary().is_some() && own_binary() != self.binary;
         let proxy = self.proxy.as_ref().is_some_and(|p| p.2.pid > 0) && proxy_binary().is_some() && proxy_binary() != self.proxy_binary;
         if !server && !me && !proxy {
@@ -1493,9 +1501,13 @@ impl Session {
     /// upgrade: asked to end (SIGTERM) at the first look, killed at the
     /// second if they're still there.
     fn sweep_leftovers(&mut self, stage: u8, skip: &[i32]) {
+        let runtime = runtime_dir();
         if stage == 0 {
             self.leftovers.clear();
-            for (pid, started, why) in upgrade::leftovers(&runtime_dir(), skip) {
+            for (pid, started, why) in upgrade::leftovers(&runtime, skip) {
+                if upgrade::leftover(&runtime, pid).is_none_or(|(now, _)| now != started) {
+                    continue;
+                }
                 log(format!("left from a session that has gone: {why}; asking it to end"));
                 // SAFETY: SIGTERM to our own program.
                 unsafe { libc::kill(pid, libc::SIGTERM) };
@@ -1503,7 +1515,7 @@ impl Session {
             }
         } else {
             for (pid, started) in std::mem::take(&mut self.leftovers) {
-                if upgrade::start_time(pid) == Some(started) {
+                if !skip.contains(&pid) && upgrade::leftover(&runtime, pid).is_some_and(|(now, _)| now == started) {
                     log(format!("pid {pid}, left from a session that has gone, didn't end; killing it"));
                     // SAFETY: SIGKILL to our own program, the same process.
                     unsafe { libc::kill(pid, libc::SIGKILL) };
@@ -1533,6 +1545,7 @@ impl Session {
         let mut skip: Vec<i32> = vec![std::process::id() as i32, self.server.pid];
         skip.extend(self.proxy.as_ref().map(|p| p.2.pid));
         skip.extend(self.retired.iter().copied());
+        skip.extend(self.ending_services.iter().copied());
         // (The person's session sweeps them; a screen following its
         // upgrade would only do it again.)
         if self.real {
@@ -1552,7 +1565,7 @@ impl Session {
             }
         }
         let Some(w) = &self.upgrades else { return };
-        let mut stale = w.stale(&skip, &self.display);
+        let mut stale = w.stale(&skip, &self.wayland_path());
         // An agent screen's own bus stays as it is until the screen
         // restarts: it can't become the new version in place, and a new one
         // cuts off every program on the screen (Chrome and every GTK
@@ -1580,7 +1593,7 @@ impl Session {
             if stage == 0 {
                 log("every program is the new version");
             }
-            self.stale_check = None;
+            self.stale_check = (stage == 0 && !self.leftovers.is_empty()).then_some((since, 1));
             return;
         }
         for (pid, name) in stale {
@@ -1802,6 +1815,7 @@ impl Session {
             backend: self.backend.clone(),
             server: self.server.clone(),
             shell: self.shell.clone(),
+            ending_services: self.ending_services.clone(),
             stale: self.stale_check.map(|(at, stage)| (now_secs().saturating_sub(at.elapsed().as_secs()), stage)),
             nudge_in_ms: self.nudge_at.map(|t| t.saturating_duration_since(Instant::now()).as_millis() as u64),
             reloading,
@@ -1899,6 +1913,8 @@ impl Session {
                 }
                 self.start_server();
                 self.repair_passwords();
+            } else if let Some(i) = self.ending_services.iter().position(|&p| p == pid) {
+                self.ending_services.swap_remove(i);
             } else if let Some(i) = self.retired.iter().position(|&p| p == pid) {
                 self.retired.remove(i);
                 log(format!("the old olo-wlproxy (pid {pid}) is done: its programs have all closed"));
@@ -2067,15 +2083,19 @@ impl Session {
         }
     }
 
+    fn end_programs(&self, grace: Duration, killed_wait: Duration) -> Vec<i32> {
+        let proxy = self.proxy.as_ref().map_or(0, |p| p.2.pid);
+        let pids: Vec<i32> = self.shell.iter().map(|c| c.pid).chain([self.server.pid, proxy]).chain(self.retired.iter().copied()).chain(self.ending_services.iter().copied()).collect();
+        end_children(&pids, grace, killed_wait)
+    }
+
     fn shutdown(&mut self, code: i32) -> ! {
         self.stopping = true;
         log("ending the session");
         if let Some(control) = self.control.take() {
             control.remove();
         }
-        let proxy = self.proxy.as_ref().map_or(0, |p| p.2.pid);
-        let pids: Vec<i32> = self.shell.iter().map(|c| c.pid).chain([self.server.pid, proxy]).chain(self.retired.iter().copied()).collect();
-        for pid in end_children(&pids, Duration::from_secs(3), KILLED_WAIT) {
+        for pid in self.end_programs(Duration::from_secs(3), KILLED_WAIT) {
             log(format!("pid {pid} was killed but hasn't ended yet"));
         }
         if let Some(w) = &self.upgrades {
@@ -2466,7 +2486,9 @@ fn export_environment() {
         // The portals and the environment are there: the person's login
         // items now (once: a session resumed after an upgrade doesn't
         // come this way).
-        autostart::start();
+        if !graphical::ending() {
+            autostart::start();
+        }
     });
 }
 
@@ -2696,9 +2718,9 @@ mod shutdown_tests {
     #[test]
     fn a_child_that_ignores_sigterm_is_killed_as_the_session_ends() {
         crate::children_tests::in_children(
-            &["ignores SIGTERM"],
+            &["ignores SIGTERM", "removed on upgrade"],
             |_, _| Vec::new(),
-            |_, _| {
+            |case, _| {
                 use std::os::unix::process::CommandExt as _;
                 let mut command = std::process::Command::new("/bin/sh");
                 // (It reads a line that never comes: the pipe is held open.)
@@ -2712,7 +2734,12 @@ mod shutdown_tests {
                 };
                 let mut child = command.spawn().unwrap();
                 let pid = child.id() as i32;
-                let left = super::end_children(&[pid], std::time::Duration::ZERO, crate::children_tests::HANG_GUARD);
+                let service = super::Child::started(vec!["xdg-desktop-portal-gtk".into()], pid);
+                let mut session = super::service_restart_tests::with_service(std::path::Path::new("."), service);
+                if case == "removed on upgrade" {
+                    session.retire_dropped();
+                }
+                let left = session.end_programs(std::time::Duration::ZERO, crate::children_tests::HANG_GUARD);
                 let running = super::unreaped(pid);
                 if running {
                     // (Not reaped yet: its id is still its own.)
@@ -2762,6 +2789,7 @@ mod service_restart_tests {
             proxy: None,
             proxy_binary: None,
             retired: Vec::new(),
+            ending_services: Vec::new(),
             no_proxy: true,
             starting: false,
             greeter: false,

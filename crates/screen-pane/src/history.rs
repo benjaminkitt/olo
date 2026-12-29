@@ -158,7 +158,11 @@ pub fn has(name: &str) -> bool {
 
 /// [`has`], under `root`.
 pub(crate) fn is_listed_in(root: &Path, name: &str) -> bool {
-    open_screen_dir_fd(root, name).is_ok_and(|dfd| is_regular_at(&dfd, "actions.jsonl") || is_regular_at(&dfd, "screen.json"))
+    open_screen_dir_fd(root, name).is_ok_and(|dfd| is_listed_directory(&dfd))
+}
+
+fn is_listed_directory(dfd: &OwnedFd) -> bool {
+    is_regular_at(dfd, "actions.jsonl") || is_regular_at(dfd, "screen.json")
 }
 
 /// Open the configured screens `root` as a directory fd (`O_DIRECTORY | O_CLOEXEC`).
@@ -427,17 +431,24 @@ pub fn set_archived(name: &str, on: bool) -> Result<(), String> {
 }
 
 pub(crate) fn set_archived_in(root: &Path, name: &str, on: bool) -> Result<(), String> {
+    let dir = if on {
+        ensure_screen_dir_fd(root, name)?
+    } else if let Ok(dir) = open_screen_dir_fd(root, name) {
+        dir
+    } else {
+        // Re-run name/symlink check so invalid names or symlinks still error.
+        let _ = screen_dir_in(root, name)?;
+        return Ok(());
+    };
+    set_archived_at(&dir, name, on)
+}
+
+pub(crate) fn set_archived_at(dfd: &OwnedFd, name: &str, on: bool) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("couldn't {} {name}: {e}", if on { "archive" } else { "unarchive" });
     if on {
-        let dfd = ensure_screen_dir_fd(root, name)?;
-        let _ = openat_regular(&dfd, "archived", libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC, 0o644).map_err(failed)?;
+        let _ = openat_regular(dfd, "archived", libc::O_WRONLY | libc::O_CREAT, 0o644).map_err(failed)?;
         Ok(())
     } else {
-        let Ok(dfd) = open_screen_dir_fd(root, name) else {
-            // Re-run name/symlink check so invalid names or symlinks still error.
-            let _ = screen_dir_in(root, name)?;
-            return Ok(());
-        };
         let cname = CString::new("archived").unwrap();
         // SAFETY: `dfd` and `cname` are valid; `unlinkat` removes only inside the verified directory fd.
         if unsafe { libc::unlinkat(dfd.as_raw_fd(), cname.as_ptr(), 0) } != 0 {
@@ -478,35 +489,28 @@ pub(crate) fn title_in(root: &Path, name: &str) -> Option<String> {
 /// Give screen `name` the name `title` to show by (None or blank: its
 /// own again).
 pub fn set_title(name: &str, title: Option<&str>) -> Result<(), String> {
-    set_title_in(&root_dir(), name, title)
+    set_title_in(&root_dir(), &crate::screens::dir(), name, title)
 }
 
-pub(crate) fn set_title_in(root: &Path, name: &str, title: Option<&str>) -> Result<(), String> {
+pub(crate) fn set_title_in(root: &Path, runtime: &Path, name: &str, title: Option<&str>) -> Result<(), String> {
+    // Keep Delete out between checking the listing and publishing the title.
+    // A running screen can still be waiting for its first saved file.
+    let _life = crate::screens::try_lock_lifecycle_in(runtime, name)?;
+    let listed = checked_history_dir(root, name)?;
+    if !listed.as_ref().is_some_and(is_listed_directory) {
+        crate::screens::get_in(runtime, name)?;
+    }
     let failed = |e: std::io::Error| format!("couldn't rename {name}: {e}");
     match title.map(str::trim).filter(|t| !t.is_empty()) {
         Some(t) => {
-            let dfd = ensure_screen_dir_fd(root, name)?;
-            let tmp_name = format!(".title.{}.tmp", std::process::id());
-            let mut f = openat_regular(&dfd, &tmp_name, libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC, 0o644).map_err(failed)?;
-            f.write_all(t.as_bytes()).and_then(|()| f.flush()).map_err(failed)?;
-            drop(f);
-            let ctmp = CString::new(tmp_name).unwrap();
-            let cdst = CString::new("title").unwrap();
-            // SAFETY: both descriptors are our verified `dfd`.
-            if unsafe { libc::renameat(dfd.as_raw_fd(), ctmp.as_ptr(), dfd.as_raw_fd(), cdst.as_ptr()) } != 0 {
-                let e = std::io::Error::last_os_error();
-                unsafe {
-                    libc::unlinkat(dfd.as_raw_fd(), ctmp.as_ptr(), 0);
-                }
-                return Err(failed(e));
-            }
-            Ok(())
+            let directory = match listed {
+                Some(dir) => dir,
+                None => ensure_screen_dir_fd(root, name)?,
+            };
+            replace_text_at(&directory, ".title", c"title", t).map_err(failed)
         }
         None => {
-            let Ok(dfd) = open_screen_dir_fd(root, name) else {
-                let _ = screen_dir_in(root, name)?;
-                return Ok(());
-            };
+            let Some(dfd) = listed else { return Ok(()) };
             let cname = CString::new("title").unwrap();
             if unsafe { libc::unlinkat(dfd.as_raw_fd(), cname.as_ptr(), 0) } != 0 {
                 let e = std::io::Error::last_os_error();
@@ -642,12 +646,16 @@ fn read_actions_for_retention(dfd: &OwnedFd) -> io::Result<Vec<Action>> {
 
 /// Replace the log with complete records while holding its stable action lock.
 fn replace_actions<'a>(dfd: &OwnedFd, prefix: &str, actions: impl IntoIterator<Item = &'a Action>) -> io::Result<()> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     let mut text = String::new();
     for action in actions {
         text.push_str(&retained_action_line(action).map_err(io::Error::other)?);
         text.push('\n');
     }
+    replace_text_at(dfd, prefix, c"actions.jsonl", &text)
+}
+
+fn replace_text_at(dfd: &OwnedFd, prefix: &str, destination: &std::ffi::CStr, text: &str) -> io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let (tmp_name, mut file) = loop {
         let name = format!("{prefix}.{}{:020}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         match openat_regular(dfd, &name, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL, 0o644) {
@@ -660,7 +668,7 @@ fn replace_actions<'a>(dfd: &OwnedFd, prefix: &str, actions: impl IntoIterator<I
     drop(file);
     let result = written.and_then(|()| {
         // SAFETY: both filenames are valid and the verified directory fd is held.
-        if unsafe { libc::renameat(dfd.as_raw_fd(), tmp_name.as_ptr(), dfd.as_raw_fd(), c"actions.jsonl".as_ptr()) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+        if unsafe { libc::renameat(dfd.as_raw_fd(), tmp_name.as_ptr(), dfd.as_raw_fd(), destination.as_ptr()) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
     });
     if result.is_err() {
         // SAFETY: unlink only the temporary filename created above.
@@ -692,6 +700,33 @@ pub(crate) fn last_used_fast_in(root: &Path, name: &str) -> Option<u64> {
     last_used_fast_checked_in(root, name).ok().flatten()
 }
 
+/// A saved screen as the local list saw it. Capture the directory and
+/// its activity together without keeping one open file per row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ListedHistory {
+    device: u64,
+    inode: u64,
+    created: Option<SystemTime>,
+    pub last_used: Option<u64>,
+}
+
+impl ListedHistory {
+    pub fn read(root: &Path, name: &str) -> Result<Option<Self>, String> {
+        checked_history_dir(root, name)?.map(|dir| Self::at(&dir, name)).transpose()
+    }
+
+    pub fn at(dir: &OwnedFd, name: &str) -> Result<Self, String> {
+        let meta = dir.try_clone().and_then(|fd| File::from(fd).metadata()).map_err(|e| format!("couldn't inspect screen {name:?}: {e}"))?;
+        Ok(Self { device: meta.dev(), inode: meta.ino(), created: meta.created().ok(), last_used: last_used_at(dir, name)? })
+    }
+}
+
+fn checked_history_dir(root: &Path, name: &str) -> Result<Option<OwnedFd>, String> {
+    crate::screens::require_valid_name(name)?;
+    let Some(root_fd) = open_history_root_if_present(root).map_err(|e| format!("couldn't inspect screens folder: {e}"))? else { return Ok(None) };
+    open_screen_child(&root_fd, name)
+}
+
 /// Checked tail-only lookup of a screen's latest recorded action timestamp
 /// (`at + ms`, milliseconds since epoch) for guarded Delete / Clear / Stop
 /// (Astra #2–#3, #23; Agy-review R1 #6):
@@ -704,22 +739,12 @@ pub(crate) fn last_used_fast_in(root: &Path, name: &str) -> Option<u64> {
 /// - Scans backwards in disjoint 64 KiB chunks (up to 4 MiB), validating
 ///   complete JSON objects and skipping valid oversized placeholders.
 pub fn last_used_fast_checked_in(root: &Path, name: &str) -> Result<Option<u64>, String> {
-    crate::screens::require_valid_name(name)?;
-    let Some(root_fd) = open_history_root_if_present(root).map_err(|e| format!("couldn't inspect screens folder: {e}"))? else { return Ok(None) };
-    let cname = CString::new(name).map_err(|_| format!("{name:?} can't name a screen"))?;
-    // SAFETY: valid root dir fd and NUL-terminated single-component name.
-    let raw_dfd = unsafe { libc::openat(root_fd.as_raw_fd(), cname.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
-    let dfd = if raw_dfd < 0 {
-        let e = std::io::Error::last_os_error();
-        if e.kind() == std::io::ErrorKind::NotFound {
-            return Ok(None);
-        }
-        return Err(format!("couldn't inspect screen {name:?}'s history folder: {e}"));
-    } else {
-        // SAFETY: `raw_dfd >= 0` is a freshly opened directory descriptor.
-        unsafe { OwnedFd::from_raw_fd(raw_dfd) }
-    };
-    let mut f = match openat_regular(&dfd, "actions.jsonl", libc::O_RDONLY, 0) {
+    let Some(dir) = checked_history_dir(root, name)? else { return Ok(None) };
+    last_used_at(&dir, name)
+}
+
+fn last_used_at(dfd: &OwnedFd, name: &str) -> Result<Option<u64>, String> {
+    let mut f = match openat_regular(dfd, "actions.jsonl", libc::O_RDONLY, 0) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("couldn't read {name:?}'s action log: {e}")),
@@ -759,9 +784,8 @@ pub(crate) fn has_screen_marker_in(root: &Path, name: &str) -> Result<bool, Stri
 /// dropped, pruned, cleared) or replaced.
 #[derive(Debug, Default)]
 pub struct Reader {
-    /// The file (its `(dev, ino)`) and how far into it was read: up to the end
-    /// of its last whole line.
-    inode: Option<(u64, u64)>,
+    /// The last file snapshot and the offset of its last complete line.
+    previous: Option<std::fs::Metadata>,
     offset: u64,
 }
 
@@ -779,116 +803,83 @@ impl Reader {
         self.more_checked_in(&root_dir(), name)
     }
 
+    fn reset(&mut self) -> (Vec<Action>, bool) {
+        self.offset = 0;
+        (Vec::new(), self.previous.take().is_some())
+    }
+
     pub(crate) fn more_in(&mut self, root: &Path, name: &str) -> (Vec<Action>, bool) {
-        let Ok(dfd) = open_screen_dir_fd(root, name) else {
-            let reset = self.inode.take().is_some();
-            self.offset = 0;
-            return (Vec::new(), reset);
-        };
-        let Ok(mut f) = openat_regular(&dfd, "actions.jsonl", libc::O_RDONLY, 0) else {
-            let reset = self.inode.take().is_some();
-            self.offset = 0;
-            return (Vec::new(), reset);
-        };
-        self.more_file(&mut f)
+        let Ok(dfd) = open_screen_dir_fd(root, name) else { return self.reset() };
+        let Ok(mut f) = openat_regular(&dfd, "actions.jsonl", libc::O_RDONLY, 0) else { return self.reset() };
+        self.more_file(&mut f, false).unwrap_or_else(|_| self.reset())
     }
 
     pub(crate) fn more_checked_in(&mut self, root: &Path, name: &str) -> Result<(Vec<Action>, bool), String> {
         let dfd = match open_screen_dir_fd(root, name) {
             Ok(fd) => fd,
-            Err(e) if e.contains("No such file") => {
-                let reset = self.inode.take().is_some();
-                self.offset = 0;
-                return Ok((Vec::new(), reset));
-            }
+            Err(e) if e.contains("No such file") => return Ok(self.reset()),
             Err(_) => {
-                self.inode = None;
-                self.offset = 0;
+                self.reset();
                 return Err("Couldn’t read this screen’s history.".to_owned());
             }
         };
         let mut f = match openat_regular(&dfd, "actions.jsonl", libc::O_RDONLY, 0) {
             Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let reset = self.inode.take().is_some();
-                self.offset = 0;
-                return Ok((Vec::new(), reset));
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(self.reset()),
             Err(_) => {
-                self.inode = None;
-                self.offset = 0;
+                self.reset();
                 return Err("Couldn’t read this screen’s history.".to_owned());
             }
         };
-        self.more_file_checked(&mut f)
+        // Recovery replaces the visible history, so it needs every earlier
+        // row even when a repair removed only a corrupt append.
+        self.more_file(&mut f, true).inspect_err(|_| {
+            self.reset();
+        })
     }
 
-    fn more_file_checked(&mut self, f: &mut File) -> Result<(Vec<Action>, bool), String> {
-        let meta = f.metadata().map_err(|_| "Couldn’t read this screen’s history.".to_owned())?;
-        if !meta.file_type().is_file() {
+    fn more_file(&mut self, f: &mut File, checked: bool) -> Result<(Vec<Action>, bool), String> {
+        let problem = |_| "Couldn’t read this screen’s history.".to_owned();
+        let meta = f.metadata().map_err(problem)?;
+        if !meta.is_file() || meta.len() > MAX_BYTES * 2 {
             return Err("Couldn’t read this screen’s history.".to_owned());
         }
-        let id = (meta.dev(), meta.ino());
-        let reset = self.inode != Some(id) || meta.len() < self.offset;
-        if reset {
-            self.inode = Some(id);
-            self.offset = 0;
-        }
+        let reset = olo_screen_codec::history_files::action_log_replaced(self.previous.as_ref(), &meta);
+        let offset = if reset { 0 } else { self.offset };
         let mut text = Vec::new();
-        let max_read = (MAX_BYTES * 2).saturating_sub(self.offset);
-        if meta.len() > self.offset && max_read > 0 {
-            f.seek(SeekFrom::Start(self.offset)).map_err(|_| "Couldn’t read this screen’s history.".to_owned())?;
-            f.take(max_read).read_to_end(&mut text).map_err(|_| "Couldn’t read this screen’s history.".to_owned())?;
+        if meta.len() > offset {
+            f.seek(SeekFrom::Start(offset)).map_err(problem)?;
+            (&mut *f).take(meta.len() - offset).read_to_end(&mut text).map_err(problem)?;
+            if f.metadata().map_err(problem)?.len() > MAX_BYTES * 2 {
+                return Err("Couldn’t read this screen’s history.".to_owned());
+            }
         }
+        // A line still being written waits for the next read.
         let whole = text.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
         let corrupt = |_| "This screen’s history log is corrupt and couldn’t be read.".to_owned();
         let mut actions = Vec::new();
         for line in text[..whole].split(|&b| b == b'\n') {
-            if let Some(action) = action_from_line(line).map_err(corrupt)? {
-                actions.push(action);
+            match action_from_line(line) {
+                Ok(Some(action)) => actions.push(action),
+                Err(e) if checked => return Err(corrupt(e)),
+                _ => {}
             }
         }
-        // Validate a first row without its trailing newline before waiting for more.
-        if whole == 0 && self.offset == 0 {
+        if checked && whole == 0 && offset == 0 {
             action_from_line(&text).map_err(corrupt)?;
         }
-        self.offset += whole as u64;
+        self.previous = Some(meta);
+        self.offset = offset + whole as u64;
         Ok((actions, reset))
-    }
-
-    /// What is new in an already-verified regular `actions.jsonl` file.
-    fn more_file(&mut self, f: &mut File) -> (Vec<Action>, bool) {
-        let Ok(meta) = f.metadata() else { return (Vec::new(), false) };
-        if !meta.file_type().is_file() {
-            return (Vec::new(), false);
-        }
-        let id = (meta.dev(), meta.ino());
-        let reset = self.inode != Some(id) || meta.len() < self.offset;
-        if reset {
-            self.inode = Some(id);
-            self.offset = 0;
-        }
-        let mut text = Vec::new();
-        let max_read = (MAX_BYTES * 2).saturating_sub(self.offset);
-        if meta.len() > self.offset && max_read > 0 && f.seek(SeekFrom::Start(self.offset)).is_ok() {
-            let _ = f.take(max_read).read_to_end(&mut text);
-        }
-        // Only whole lines: one being written is read the next time.
-        let whole = text.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
-        self.offset += whole as u64;
-        let actions = text[..whole].split(|&b| b == b'\n').filter_map(|line| action_from_line(line).ok().flatten()).collect();
-        (actions, reset)
     }
 
     #[cfg(test)]
     fn more_from(&mut self, path: &Path) -> (Vec<Action>, bool) {
         use std::os::unix::fs::OpenOptionsExt as _;
         let Ok(mut f) = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path) else {
-            let reset = self.inode.take().is_some();
-            self.offset = 0;
-            return (Vec::new(), reset);
+            return self.reset();
         };
-        self.more_file(&mut f)
+        self.more_file(&mut f, false).unwrap_or_else(|_| self.reset())
     }
 }
 
@@ -977,7 +968,7 @@ pub fn prune(max_age: Option<u64>, held_name: &str, recording: Option<&olo_scree
         let Ok(_actions) = olo_screen_codec::history_files::lock_actions(dfd.as_fd(), false) else { continue };
         let Ok(sdir) = screen_dir_in(&root, &name) else { continue };
         let Ok(all) = read_actions_for_retention(&dfd) else { continue };
-        let keep: Vec<&Action> = all.iter().filter(|a| a.at >= cutoff).collect();
+        let keep: Vec<&Action> = all.iter().filter(|a| a.at.saturating_add(a.ms) >= cutoff).collect();
         if keep.len() != all.len() && replace_actions(&dfd, ".actions-prune", keep.iter().copied()).is_err() {
             continue;
         }
@@ -1062,7 +1053,8 @@ pub fn run_program(args: &[String]) -> Option<&str> {
 pub fn stats(name: &str, history: &[Action], running: bool, now: u64) -> Stats {
     let mut s = Stats { name: name.to_owned(), ..Default::default() };
     let mut since: Option<u64> = None;
-    let mut last_end: Option<u64> = None;
+    let mut last_start = 0;
+    let mut ordered = true;
     for a in history {
         // (A new String only for a kind not seen yet: this runs over long
         // histories, in the window as they grow.)
@@ -1099,17 +1091,40 @@ pub fn stats(name: &str, history: &[Action], running: bool, now: u64) -> Stats {
         if a.is_oversized() {
             continue;
         }
-        // In use: an action's own time, and the gap before it when short.
         let end = a.at.saturating_add(a.ms);
-        let gap = last_end.map(|e| a.at.saturating_sub(e)).filter(|g| *g < IDLE_MS).unwrap_or(0);
-        s.active_ms = s.active_ms.saturating_add(a.ms.saturating_add(gap));
-        last_end = Some(last_end.map_or(end, |e| e.max(end)));
+        ordered &= a.at >= last_start;
+        last_start = a.at;
         s.last_used = Some(s.last_used.map_or(end, |l| l.max(end)));
     }
+    // Concurrent actions can finish in a different order from their starts.
+    let intervals = history.iter().filter(|a| !a.is_oversized()).map(|a| (a.at, a.ms));
+    s.active_ms = if ordered {
+        active_time(intervals)
+    } else {
+        let mut intervals: Vec<_> = intervals.collect();
+        intervals.sort_unstable();
+        active_time(intervals)
+    };
     if running && let Some(from) = since {
         s.ran_ms = s.ran_ms.saturating_add(now.saturating_sub(from));
     }
     s
+}
+
+/// Count each active interval once, including pauses shorter than IDLE_MS.
+fn active_time(intervals: impl IntoIterator<Item = (u64, u64)>) -> u64 {
+    let mut end = None::<u64>;
+    let mut total = 0u64;
+    for (at, ms) in intervals {
+        let previous = end.unwrap_or(at);
+        let gap = at.saturating_sub(previous);
+        if gap < IDLE_MS {
+            total = total.saturating_add(gap);
+        }
+        total = total.saturating_add(ms.saturating_sub(previous.saturating_sub(at)));
+        end = Some(previous.max(at.saturating_add(ms)));
+    }
+    total
 }
 
 /// The local midnight that began the day of `ms` (since the epoch).
@@ -1177,7 +1192,12 @@ mod tests {
         let missing = seed("missing");
         let empty = seed("empty");
         std::fs::write(&empty, []).unwrap();
+        let crossing = seed("crossing");
+        let crossing_line = action_line(&act(now - 86_430_000, 90_000, "run", &[], None)).unwrap();
+        std::fs::write(&crossing, format!("{expired}\n{crossing_line}\n")).unwrap();
         prune(Some(86_400_000), "caller", None);
+        assert_eq!(last_used_fast("crossing"), Some(now - 86_340_000));
+        assert_eq!(read("crossing").len(), 1);
         let retained = |path: &Path| olo_screen_codec::olof::index_dir(path.parent().unwrap()).len() == 1;
         let cases = [
             (std::fs::symlink_metadata(&fifo).is_ok(), retained(&fifo)),
@@ -1238,6 +1258,26 @@ mod tests {
             assert_eq!(read_in(root, name), expected);
             assert_eq!(std::fs::read_to_string(path).unwrap(), format!("{tail}\n{}\n", action_line(&new).unwrap()));
         }
+    }
+
+    #[test]
+    fn archive_preserves_a_linked_file_and_rejects_a_symlink_marker() {
+        let folder = crate::test_dir::new("history-archive-links-");
+        let root = folder.path();
+        let saved = root.join("retained");
+        std::fs::write(&saved, "keep").unwrap();
+        let marker = root.join("qa/archived");
+        std::fs::create_dir(root.join("qa")).unwrap();
+        std::fs::write(root.join("qa/screen.json"), "{}").unwrap();
+        std::fs::hard_link(&saved, &marker).unwrap();
+        set_archived_in(root, "qa", true).unwrap();
+        assert!(archived_in(root, "qa"));
+        set_archived_in(root, "qa", false).unwrap();
+        assert_eq!(std::fs::read_to_string(&saved).unwrap(), "keep");
+
+        std::os::unix::fs::symlink(&saved, &marker).unwrap();
+        assert!(set_archived_in(root, "qa", true).is_err());
+        assert_eq!(std::fs::read_to_string(&saved).unwrap(), "keep");
     }
 
     #[test]
@@ -1637,7 +1677,7 @@ mod tests {
 
         for bad in ["../escape", "a/b", "", ".", ".."] {
             assert!(screen_dir_in(&root, bad).is_err(), "screen_dir_in must reject {bad:?}");
-            assert!(set_title_in(&root, bad, Some("oops")).is_err(), "set_title_in must reject {bad:?}");
+            assert!(set_title_in(&root, &root.join("runtime"), bad, Some("oops")).is_err(), "set_title_in must reject {bad:?}");
             assert!(set_archived_in(&root, bad, true).is_err(), "set_archived_in must reject {bad:?}");
             assert!(clear_in(&root, bad).is_err(), "clear_in must reject {bad:?}");
             assert!(trash_in(&root, bad).is_err(), "trash_in must reject {bad:?}");
@@ -1676,12 +1716,29 @@ mod tests {
         assert!(names_in(&root).contains(&"victim".to_owned()));
         assert!(read_in(&root, "alias").is_empty(), "read_in must refuse symlink screen dir");
         assert!(clear_in(&root, "alias").is_err(), "clear_in must refuse symlink screen dir");
-        assert!(set_title_in(&root, "alias", Some("Hijacked")).is_err(), "set_title_in must refuse symlink screen dir");
+        assert!(set_title_in(&root, &root.join("runtime"), "alias", Some("Hijacked")).is_err(), "set_title_in must refuse symlink screen dir");
         assert!(set_archived_in(&root, "alias", true).is_err(), "set_archived_in must refuse symlink screen dir");
 
         // Victim's actions and recordings MUST remain completely intact!
         assert_eq!(read_in(&root, "victim").len(), 1);
         assert!(victim_olof.is_file(), "victim's .olof must not be deleted through symlink alias");
+    }
+
+    #[test]
+    fn active_time_counts_overlapping_actions_once_in_either_order() {
+        let mut h = [
+            act(1_000, 500, "run", &["editor"], None),
+            act(1_100, 50, "click", &[], None),
+            act(1_300, 500, "type", &[], None),
+            act(2_000, 100, "click", &[], None),
+            act(90_000, 200, "click", &[], None),
+        ];
+        for _ in 0..2 {
+            let s = stats("qa", &h, false, 100_000);
+            assert_eq!(s.active_ms, 1_100 + 200);
+            assert_eq!(s.last_used, Some(90_200));
+            h.reverse();
+        }
     }
 
     #[test]
@@ -1829,6 +1886,24 @@ mod tests {
     }
 
     #[test]
+    fn a_rewrite_of_the_same_length_replaces_the_previous_actions() {
+        let folder = crate::test_dir::new("history-rewritten-");
+        let root = folder.path();
+        std::fs::create_dir(root.join("qa")).unwrap();
+        let path = root.join("qa/actions.jsonl");
+        let mut checked = Reader::default();
+        let mut plain = Reader::default();
+        for (at, kind) in [(10, "move"), (11, "type")] {
+            let row = act(at, 1, kind, &[], None);
+            std::fs::write(&path, format!("{}\n", action_line(&row).unwrap())).unwrap();
+            File::open(&path).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at)).unwrap();
+            assert_eq!(checked.more_checked_in(root, "qa").unwrap(), (vec![row.clone()], true));
+            assert_eq!(plain.more_in(root, "qa"), (vec![row], true));
+            assert_eq!(checked.more_checked_in(root, "qa").unwrap(), (Vec::new(), false));
+        }
+    }
+
+    #[test]
     fn action_log_host_export_rejects_the_whole_file_over_the_limit() {
         let folder = crate::test_dir::new("history-total-limit-");
         std::fs::create_dir(folder.path().join("qa")).unwrap();
@@ -1840,6 +1915,8 @@ mod tests {
         for contents in [format!("{giant}\n{click}\n{scroll}\n"), format!("{nine}\n{nine}\n{click}\n")] {
             std::fs::write(&path, contents).unwrap();
             assert!(read_in(folder.path(), "qa").is_empty());
+            assert!(Reader::default().more_checked_in(folder.path(), "qa").is_err());
+            assert!(Reader::default().more_in(folder.path(), "qa").0.is_empty());
         }
         std::fs::write(&path, format!("{click}\n{scroll}\n")).unwrap();
         let all = read_in(folder.path(), "qa");
@@ -1959,5 +2036,13 @@ mod tests {
         assert!(reset, "recovery after unreadability/corruption must emit reset = true");
         assert_eq!(recovered.len(), 1);
         assert_eq!(recovered[0].kind, "click");
+
+        // A repair that removes only a corrupt append must restore the earlier rows too.
+        let mut file = std::fs::OpenOptions::new().append(true).open(&log_path).unwrap();
+        let len = file.metadata().unwrap().len();
+        file.write_all(b"{broken\n").unwrap();
+        assert!(reader.more_checked_in(scratch, "qa").is_err());
+        file.set_len(len).unwrap();
+        assert_eq!(reader.more_checked_in(scratch, "qa").unwrap(), (recovered, true));
     }
 }

@@ -54,7 +54,7 @@ impl ShapedLine {
     pub fn with_len(mut self, len: usize) -> Self {
         let layout = self.layout.as_ref();
         self.layout =
-            Arc::new(LineLayout { font_size: layout.font_size, width: layout.width, ascent: layout.ascent, descent: layout.descent, runs: layout.runs.clone(), len, painted: Default::default() });
+            Arc::new(LineLayout { font_size: layout.font_size, width: layout.width, ascent: layout.ascent, descent: layout.descent, runs: layout.runs.clone(), bidi: layout.bidi.clone(), len, painted: Default::default() });
         self
     }
 
@@ -64,20 +64,24 @@ impl ShapedLine {
     pub fn tracked(&self, spacing: Pixels) -> Self {
         let l = self.layout.as_ref();
         let mut n = 0.0;
-        let runs: Vec<_> = l
+        let mut runs: Vec<_> = l
             .runs
             .iter()
             .map(|run| {
                 let mut run = run.clone();
                 for glyph in &mut run.glyphs {
-                    glyph.position.x += spacing * n;
+                    if l.bidi.is_none() {
+                        glyph.position.x += spacing * n;
+                    }
                     n += 1.0;
                 }
                 run
             })
             .collect();
+        let n = l.bidi.as_ref().map_or(n, |b| b.len() as f32);
         let width = l.width + spacing * (n - 1.0f32).max(0.0);
-        let layout = Arc::new(LineLayout { font_size: l.font_size, width, ascent: l.ascent, descent: l.descent, runs, len: l.len, painted: Default::default() });
+        let bidi = l.bidi.as_ref().map(|b| b.tracked(&mut runs, spacing, width));
+        let layout = Arc::new(LineLayout { font_size: l.font_size, width, ascent: l.ascent, descent: l.descent, runs, len: l.len, bidi, painted: Default::default() });
         Self { layout, text: self.text.clone(), decoration_runs: self.decoration_runs.clone() }
     }
 
@@ -223,7 +227,7 @@ impl WrappedLine {
     pub fn keep_lone_letters_down(&mut self, reflow: bool) {
         let layout = &self.layout;
         let Some(room) = layout.wrap_width else { return };
-        if layout.is_clipped() || layout.wrap_boundaries.is_empty() {
+        if layout.is_clipped() || layout.unwrapped_layout.bidi.is_some() || layout.wrap_boundaries.is_empty() {
             return;
         }
         // (Nothing more where no line ends on one letter, as nearly none
@@ -272,7 +276,7 @@ impl WrappedLine {
     /// for text cut to so many lines: the kit's `Para` asks for it.
     pub fn keep_last_words_together(&mut self) {
         let layout = &self.layout;
-        if layout.is_clipped() {
+        if layout.is_clipped() || layout.unwrapped_layout.bidi.is_some() {
             return;
         }
         let (Some(room), Some(&last)) = (layout.wrap_width, layout.wrap_boundaries.last()) else { return };
@@ -312,7 +316,7 @@ impl WrappedLine {
     /// they're on (the line's top-left at `origin`), placed as `paint`
     /// places its rows: a link's, for the pointer and agents.
     pub fn range_rects(&self, origin: Point<Pixels>, line_height: Pixels, align: TextAlign, align_width: Option<Pixels>, range: std::ops::Range<usize>) -> SmallVec<[Bounds<Pixels>; 2]> {
-        if self.is_clipped() {
+        if self.is_clipped() && self.unwrapped_layout.bidi.is_none() {
             return self.clipped_range_rects(origin, line_height, align, align_width, range);
         }
         let layout = &self.layout.unwrapped_layout;
@@ -328,14 +332,15 @@ impl WrappedLine {
             let (a, b) = (range.start.max(row_start), range.end.min(row_end));
             if a < b {
                 let x = aligned_origin_x(origin, align_width.unwrap_or(layout.width), row_x, &align, layout, next.as_ref(), &self.text);
-                let (x0, x1) = (layout.x_for_index(a) - row_x, layout.x_for_index(b) - row_x);
-                rects.push(Bounds::new(point(x + x0, origin.y + line_height * row as f32), size(x1 - x0, line_height)));
+                for span in layout.x_ranges(a..b) {
+                    rects.push(Bounds::new(point(x + span.start - row_x, origin.y + line_height * row as f32), size(span.end - span.start, line_height)));
+                }
             }
             if row_end >= range.end {
                 break;
             }
             if let Some(b) = next {
-                (row_start, row_x) = (glyph_at(b).index, glyph_at(b).position.x);
+                (row_start, row_x) = (glyph_at(b).index, layout.wrap_x(*b));
             }
         }
         rects
@@ -396,6 +401,54 @@ impl WrappedLine {
     }
 }
 
+/// Decoration changes follow the original bytes. A link or an input
+/// method's underline can cover separate stretches of the same row.
+#[allow(clippy::too_many_arguments)]
+fn paint_bidi_marks(
+    origin: Point<Pixels>, layout: &LineLayout, text: &str, line_height: Pixels, align: TextAlign, align_width: Option<Pixels>,
+    runs: &[DecorationRun], wraps: &[WrapBoundary], background: bool, p: &mut Painter,
+) {
+    let baseline = (line_height - layout.ascent - layout.descent) / 2.0 + layout.ascent;
+    let mut row_x = px(0.0);
+    let (mut byte, mut style, mut style_end) = (0, 0, runs.first().map_or(0, |r| r.len as usize));
+    for (row, next) in wraps.iter().map(Some).chain([None]).enumerate() {
+        let end = next.map_or(layout.len, |&at| layout.glyph(at).index);
+        let x = aligned_origin_x(origin, align_width.unwrap_or(layout.width), row_x, &align, layout, next.as_ref(), text) - row_x;
+        let y = origin.y + line_height * row as f32;
+        while byte < end {
+            while byte >= style_end {
+                style += 1;
+                let Some(run) = runs.get(style) else { return };
+                style_end += run.len as usize;
+            }
+            let run = &runs[style];
+            let stop = style_end.min(end);
+            for span in layout.x_ranges(byte..stop) {
+                let left = x + span.start;
+                let width = span.end - span.start;
+                if background {
+                    if let Some(color) = run.background_color {
+                        p.paint_quad(fill(Bounds::new(point(left, y), size(width, line_height)), color));
+                    }
+                } else {
+                    if let Some(mut underline) = run.underline {
+                        underline.color.get_or_insert(run.color);
+                        p.paint_underline(point(left, y + baseline + layout.descent * 0.618), width, &underline);
+                    }
+                    if let Some(mut strike) = run.strikethrough {
+                        strike.color.get_or_insert(run.color);
+                        p.paint_strikethrough(point(left, y + (layout.ascent * 0.5 + baseline) * 0.5), width, &strike);
+                    }
+                }
+            }
+            byte = stop;
+        }
+        if let Some(at) = next {
+            row_x = layout.wrap_x(*at);
+        }
+    }
+}
+
 fn paint_line(
     origin: Point<Pixels>,
     layout: &LineLayout,
@@ -413,7 +466,13 @@ fn paint_line(
     // (`LineLayout::painted`): a window of text redrawn for a hover was
     // an atlas lookup and a scene insert a glyph, 1.6 µs each (a full
     // screen of Notifications' history 15–25 ms a frame).
-    let plain = decoration_runs.iter().all(|r| r.underline.is_none() && r.strikethrough.is_none()) && layout.runs.iter().all(|r| r.glyphs.iter().all(|g| !g.is_emoji));
+    let no_marks = decoration_runs.iter().all(|r| r.underline.is_none() && r.strikethrough.is_none());
+    if !no_marks && layout.bidi.is_some() {
+        paint_bidi_marks(origin, layout, text, line_height, align, align_width, decoration_runs, wrap_boundaries, false, p);
+        let ink: DecorationRuns = decoration_runs.iter().map(|r| DecorationRun { underline: None, strikethrough: None, ..r.clone() }).collect();
+        return paint_line(origin, layout, text, line_height, align, align_width, &ink, wrap_boundaries, p);
+    }
+    let plain = no_marks && layout.runs.iter().all(|r| r.glyphs.iter().all(|g| !g.is_emoji));
     if plain {
         let stamp = line_stamp(line_height, align, align_width, decoration_runs, wrap_boundaries);
         let mut painted = layout.painted.0.lock();
@@ -464,7 +523,8 @@ fn paint_line(
                         strikethrough_origin.y += line_height;
                     }
 
-                    glyph_origin.x = aligned_origin_x(origin, align_width.unwrap_or(layout.width), glyph.position.x, &align, layout, wraps.peek(), text);
+                    let row_x = layout.wrap_x(WrapBoundary { run_ix, glyph_ix });
+                    glyph_origin.x = aligned_origin_x(origin, align_width.unwrap_or(layout.width), row_x, &align, layout, wraps.peek(), text) + (glyph.position.x - row_x);
                     glyph_origin.y += line_height;
                 }
                 prev_glyph_position = glyph.position;
@@ -585,6 +645,10 @@ fn paint_line_background(
     // glyph, as every line painted did, a list's rows on each step of a
     // live resize among them.)
     if decoration_runs.iter().all(|run| run.background_color.is_none()) {
+        return Ok(());
+    }
+    if layout.bidi.is_some() {
+        paint_bidi_marks(origin, layout, text, line_height, align, align_width, decoration_runs, wrap_boundaries, true, p);
         return Ok(());
     }
     let line_bounds = Bounds::new(origin, size(layout.width, line_height * (wrap_boundaries.len() as f32 + 1.)));
@@ -722,7 +786,8 @@ fn plain_glyphs(
             glyph_origin.x += glyph.position.x - prev_glyph_position.x;
             if wraps.peek() == Some(&&WrapBoundary { run_ix, glyph_ix }) {
                 wraps.next();
-                glyph_origin.x = aligned_origin_x(origin, align_width.unwrap_or(layout.width), glyph.position.x, &align, layout, wraps.peek(), text);
+                let row_x = layout.wrap_x(WrapBoundary { run_ix, glyph_ix });
+                glyph_origin.x = aligned_origin_x(origin, align_width.unwrap_or(layout.width), row_x, &align, layout, wraps.peek(), text) + (glyph.position.x - row_x);
                 glyph_origin.y += line_height;
             }
             prev_glyph_position = glyph.position;
@@ -770,7 +835,7 @@ fn aligned_origin_x(origin: Point<Pixels>, align_width: Pixels, last_glyph_x: Pi
 /// spaces before it, which hang past the edge (a centred or right-aligned
 /// row is placed by its words, not its spaces; upstream counted them).
 fn row_end(layout: &LineLayout, text: &str, boundary: &WrapBoundary) -> Pixels {
-    let mut end = layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].position.x;
+    let mut end = layout.wrap_x(*boundary);
     let (mut run, mut glyph) = (boundary.run_ix, boundary.glyph_ix);
     loop {
         if glyph == 0 {
@@ -786,7 +851,7 @@ fn row_end(layout: &LineLayout, text: &str, boundary: &WrapBoundary) -> Pixels {
         if !text.get(g.index..).and_then(|t| t.chars().next()).is_some_and(char::is_whitespace) {
             break;
         }
-        end = g.position.x;
+        end = layout.wrap_x(WrapBoundary { run_ix: run, glyph_ix: glyph });
     }
     end
 }

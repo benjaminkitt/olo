@@ -82,6 +82,10 @@ pub enum TouchPhase {
     Ended,
 }
 
+/// Olo counts consecutive Wayland presses this far apart as separate
+/// clicks. Keep a double-click target in place for this long.
+pub const DOUBLE_CLICK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(400);
+
 /// A mouse down event from the platform
 #[derive(Clone, Debug, Default)]
 pub struct MouseDownEvent {
@@ -575,6 +579,8 @@ pub enum PlatformInput {
     KeyUp(KeyUpEvent),
     /// The keyboard modifiers were changed.
     ModifiersChanged(ModifiersChangedEvent),
+    /// The desktop took a shortcut while this window awaited its second key.
+    CancelPendingKey,
     /// The mouse was pressed.
     MouseDown(MouseDownEvent),
     /// The mouse was released.

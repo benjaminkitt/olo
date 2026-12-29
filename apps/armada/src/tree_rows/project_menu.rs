@@ -3,6 +3,59 @@ use crate::projects::test_host::project;
 use std::time::Instant;
 
 #[test]
+fn the_keyboard_names_match_armadas_message_and_terminal_menus() {
+    let _lint = olo_kit::lint::Lint::new();
+    let window = open_window(WindowOptions::new("Olo Agent Armada", 1060., 680.), |cx| ArmadaApp::with_config(None, ClientConfig::default(), cx));
+    let menus = ask(&window, |app, cx| app.menus(cx));
+    for command in ["message.earlier", "message.later", "term.bigger", "term.smaller", "term.default-size"] {
+        let item = menus.iter().find_map(|m| m.find_action(command)).unwrap();
+        let shortcut = olo_protocol::app_keys::app_key(APP_ID, command).unwrap();
+        assert_eq!(item.english.as_str(), shortcut.title, "{command}");
+    }
+    window.close();
+}
+
+#[test]
+fn the_host_commands_and_manage_hosts_share_one_setup_window() {
+    use crate::host_dialog::ManageHostsMsg;
+    if !crate::projects::test_host::alone_in("en", "tree_rows::project_menu::the_host_commands_and_manage_hosts_share_one_setup_window") {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), |cx| ArmadaApp::with_config(None, ClientConfig::default(), cx));
+    let dialog = ask(&window, |app, cx| {
+        app.command("host.manage", cx);
+        app.hosts_dialog.clone().expect("Manage Hosts opened")
+    });
+    let setup = "Set Up Olo Agent Armada Host";
+    let ids = |title: &'static str| olo_kit::ask_windows(WAIT, move |cx| (cx.window_title() == title).then(|| cx.window_id()));
+    let from_dialog = || ask(&dialog, |manager, cx| manager.message(ManageHostsMsg::OpenSetupWizard, cx));
+    let from_menu = || ask(&window, |app, cx| app.command("host.setup", cx));
+    from_menu();
+    let first = ids(setup);
+    assert_eq!(first.len(), 1);
+    from_dialog();
+    from_menu();
+    ask(&window, |app, cx| app.command("host.manage", cx));
+    assert_eq!((ids("Manage Hosts"), ids(setup)), (vec![dialog.id()], first.clone()));
+
+    olo_kit::ask_windows(WAIT, move |cx| (cx.window_title() == setup).then(|| cx.close_window()));
+    let until = Instant::now() + WAIT;
+    while !ids(setup).is_empty() {
+        assert!(Instant::now() < until, "the setup window stayed open");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    from_dialog();
+    from_menu();
+    let fresh = ids(setup);
+    assert_eq!(fresh.len(), 1);
+    assert_ne!(fresh, first, "reopening setup kept the closed window");
+    olo_kit::ask_windows(WAIT, move |cx| (cx.window_title() == setup).then(|| cx.close_window()));
+    dialog.close();
+    window.close();
+}
+
+#[test]
 fn only_this_projects_agents_can_enable_start_and_resume() {
     let _lint = olo_kit::lint::Lint::new();
     let (window, _asked, _dir) = app_on_a_host(1060.0, 680.0);

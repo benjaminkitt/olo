@@ -87,6 +87,14 @@ fn recognized_release(id: &str, base: &otalk_package::Package) -> Result<bool> {
 }
 
 pub fn open(profile: Profile, id: &str, flags: &[&str]) -> Result<()> {
+    open_checked(profile, id, flags, false)
+}
+
+pub fn open_bundled(profile: Profile, id: &str, flags: &[&str]) -> Result<()> {
+    open_checked(profile, id, flags, true)
+}
+
+fn open_checked(profile: Profile, id: &str, flags: &[&str], bundled: bool) -> Result<()> {
     let link = flags.iter().copied().find(|s| s.starts_with("rex://"));
     if let Some(url) = link {
         anyhow::ensure!(id == "rex" && flags.len() == 1 && otalk_kit::accepts_terminal_link(url).map_err(anyhow::Error::msg)?, "Choose a Rex link or open the file path in Tracker.");
@@ -100,30 +108,35 @@ pub fn open(profile: Profile, id: &str, flags: &[&str]) -> Result<()> {
     let restoring_document = document(id).is_some() && crate::restarting();
     let mut args = flags.iter();
     while let Some(&flag) = args.next() {
-        let file = match flag {
-            "--file" => *args.next().ok_or_else(|| anyhow::anyhow!("Supply a file after --file."))?,
-            file if file.starts_with('/') => file,
-            _ => continue,
+        let path = if flag == "--file" {
+            let file = args.next().ok_or_else(|| anyhow::anyhow!("Supply a file after --file."))?;
+            olo_kit::instance::argument_path(file).ok_or_else(|| anyhow::anyhow!("Choose an absolute path or a local file URI."))?
+        } else if let Some(path) = olo_kit::instance::argument_path(flag) {
+            path
+        } else {
+            continue;
         };
         if restoring_document {
             continue;
         }
-        let path = std::path::Path::new(file);
         anyhow::ensure!(files.len() < 32, "Open at most 32 items together.");
         if terminal {
-            anyhow::ensure!(path.is_absolute() && path.is_dir(), "Choose an existing local folder by its absolute path.");
+            anyhow::ensure!(path.is_dir(), "Choose an existing local folder by its absolute path.");
             files.push(path.canonicalize()?);
         } else if id == "compare" {
-            anyhow::ensure!(path.is_absolute() && (path.is_file() || path.is_dir()), "Choose an existing file or folder by its absolute path.");
-            files.push(path.to_owned());
+            anyhow::ensure!(path.is_file() || path.is_dir(), "Choose an existing file or folder by its absolute path.");
+            files.push(path);
         } else {
-            anyhow::ensure!(path.is_absolute() && path.is_file(), "Choose an existing file by its absolute path.");
-            files.push(path.to_owned());
+            anyhow::ensure!(path.is_file(), "Choose an existing file by its absolute path.");
+            files.push(path);
         }
     }
     let safe = flags.contains(&"--safe");
     let private = flags.contains(&"--private");
     let launching = crate::activation::launch_lock(&profile, id)?;
+    if bundled {
+        crate::bundled::check_origin(&profile, id)?;
+    }
     // The previous app_server may have exited while a source change
     // held this lock. Check before forwarding files or recording a start.
     crate::reserve_launch()?;
@@ -144,7 +157,7 @@ pub fn open(profile: Profile, id: &str, flags: &[&str]) -> Result<()> {
     } else {
         None
     };
-    let mut args = files.iter().map(|p| p.to_str().map(str::to_owned).ok_or_else(|| anyhow::anyhow!("Choose a path that can be passed as text."))).collect::<Result<Vec<_>>>()?;
+    let mut args = files.iter().map(|p| olo_kit::instance::file_argument(p)).collect::<Vec<_>>();
     if quick {
         args.push("--quick-terminal".into());
     }
@@ -289,11 +302,10 @@ pub fn open(profile: Profile, id: &str, flags: &[&str]) -> Result<()> {
         }
         return Err(error);
     }
-    drop(launching);
     acknowledge(flags)?;
     olo_kit::on_looper_exit(move || drop(lease));
     drop(owner);
-    desktop.run_local();
+    desktop.run_local_with_ready(move || drop(launching));
     Ok(())
 }
 
@@ -353,6 +365,7 @@ mod tests {
             ("activity", Foundation::Activity),
             ("calculator", Foundation::Calculator),
             ("diskusage", Foundation::Storage),
+            ("rdp", Foundation::RemoteDisplay),
             ("rex", Foundation::Rex),
             ("screenshot", Foundation::Capture),
             ("tracker", Foundation::Files),
@@ -367,8 +380,10 @@ mod tests {
             let current = otalk_examples::demo(id)?;
             for version in 1..=current.manifest.version {
                 let mut base = if version == current.manifest.version { current.clone() } else { otalk_package::Package::open(history.join(format!("{id}-v{version}")))? };
+                assert!(otalk_examples::matches_bundled_base(id, &base)?);
                 assert!(foundation(id, &base)? == expected);
                 base.files.get_mut("catalogs/en.json").unwrap().push(b' ');
+                assert!(!otalk_examples::matches_bundled_base(id, &base)?);
                 assert!(foundation(id, &base)? == Foundation::None);
             }
         }

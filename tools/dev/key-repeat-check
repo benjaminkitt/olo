@@ -27,13 +27,13 @@ it typed read from its expression field:
               "it actually even repeated a letter eg "sunbursst"").
 
 Exit status 1 if anything isn't so. Release builds (jato dev build --release
--p app_server -p olo-deskcalc). Nothing of the person's session is
-touched; --keep leaves the session's folder (/var/tmp/olo-dev/key-repeat)
-with its logs."""
+-p app_server -p olo-deskcalc). With --keep, the check leaves its
+desktop running and prints the folder that holds its logs."""
 
 import json
 import os
 import re
+import runpy
 import socket
 import subprocess
 import sys
@@ -42,13 +42,8 @@ import time
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 NAME = "key-repeat"
-DIR = f"/var/tmp/olo-dev/{NAME}"
 TS = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/tsession")]
 HOLD = int(sys.argv[sys.argv.index("--hold") + 1]) if "--hold" in sys.argv else 600
-# (A session this tool starts ends with it unless it is to be kept:
-# `tsession start`.)
-if "--keep" in sys.argv:
-    os.environ["TSESSION_OWNER"] = "none"
 KEY_1, KEY_2 = 2, 3  # evdev codes
 
 
@@ -112,8 +107,15 @@ def lines(log):
 def run(version):
     """Each case with a DeskCalc whose seat is `version`: {case: facts}."""
     env = dict(os.environ, TSESSION_PROFILE="release", OLO_TEST_SEAT="1", OLO_REALTIME="0")
-    ts("stop", NAME, env=env)
     ts("start", NAME, "1280x800", env=env)
+    try:
+        return measure(version, env)
+    finally:
+        if "--keep" not in sys.argv or version != 10:
+            ts("stop", NAME, env=env)
+
+
+def measure(version, env):
     log = f"{DIR}/olo-deskcalc.log"
     ts("run", NAME, "WAYLAND_DEBUG=1", f"OLO_WL_SEAT={version}", "olo-deskcalc", env=env)
     s = connect()
@@ -200,8 +202,6 @@ def run(version):
     out["late"] = {"repeats_sent": sum(1 for _, _, st in w if st == 2), "typed": len(typed(pid)) - before}
     s.close()
     other.close()
-    if "--keep" not in sys.argv or version != 10:
-        ts("stop", NAME, env=env)
     return out
 
 
@@ -246,4 +246,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["check_folders"](NAME, keep="--keep" in sys.argv[1:]) as folders:
+        DIR = os.path.join(folders.desks, NAME)
+        main()

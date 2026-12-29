@@ -10,7 +10,6 @@ use std::{
 };
 
 use crate::util::ResultExt;
-use ashpd::url::Url;
 use calloop::{
     EventLoop, Interest, LoopHandle, Mode, PostAction,
     generic::Generic,
@@ -62,7 +61,7 @@ use super::{
     window::{ImeInput, WaylandWindowStatePtr},
 };
 
-use crate::platform::{PlatformWindow, blade::BladeContext};
+use crate::platform::{PlatformWindow, blade::BladeContext, local_uri_paths};
 use crate::{
     Bounds, Capslock, CursorStyle, DOUBLE_CLICK_INTERVAL, DevicePixels, DisplayId, FileDropEvent, ForegroundExecutor, KeyDownEvent, KeyUpEvent, Keystroke, LinuxCommon, LinuxKeyboardLayout, Modifiers,
     ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, PlatformDisplay, PlatformInput, PlatformKeyboardLayout, Point,
@@ -146,6 +145,7 @@ pub struct Globals {
     /// Olo: windows raised as one act (olo-raise-group-v1,
     /// `crate::RaiseGroup`); only app_server's direct socket has it.
     pub raise_group: Option<super::raise_group::OloRaiseGroupManagerV1>,
+    _key_cancel: Option<key_cancel::OloKeyCancelV1>,
     /// Olo: asked before the session ends (olo-session-end-v1,
     /// `on_session_ending`). Bound, it tells app_server this program
     /// answers; only app_server's direct socket has it.
@@ -185,6 +185,7 @@ impl Globals {
             window_style: globals.bind(&qh, 1..=1, ()).ok(),
             close_group: globals.bind(&qh, 1..=1, ()).ok(),
             raise_group: globals.bind(&qh, 1..=1, ()).ok(),
+            _key_cancel: globals.bind(&qh, 1..=1, ()).ok(),
             session_end: globals.bind(&qh, 1..=1, ()).ok(),
             registry: Rc::new(globals),
             executor,
@@ -480,6 +481,7 @@ pub(crate) struct WaylandClientState {
     /// (`Window::export_handle`), by its surface.
     export_requests: FxHashMap<ObjectId, Vec<Box<dyn FnOnce(Option<String>)>>>,
     event_loop: Option<EventLoop<'static, WaylandClientStatePtr>>,
+    command_source: Option<calloop::RegistrationToken>,
     common: LinuxCommon,
     /// Olo: quit while holding the clipboard: running on, windowless,
     /// until something else is copied (or ours is taken off).
@@ -493,8 +495,10 @@ pub(crate) struct WaylandClientState {
     /// Olo: the program let go of the session's end, and app_server
     /// hasn't said yet that it has read that (`session_end_let_go`).
     session_end_unread: bool,
-    /// Olo: the loop ends once app_server has (`stop_once_read`).
-    stops_once_read: bool,
+    /// Clipboard writes accepted before the source was cancelled.
+    pastes: usize,
+    /// Quit waits for app_server's reply and those writes to finish.
+    stop_timeout: Option<calloop::RegistrationToken>,
     /// Olo: the loop wakes to send the rest of what was asked of
     /// app_server, which a full socket didn't take (`send_all`).
     sending_rest: bool,
@@ -690,9 +694,7 @@ impl WaylandClientState {
         if sent.is_err() {
             // (No answer comes from a connection that has gone.)
             self.session_end_unread = false;
-            if self.stops_once_read {
-                self.common.signal.stop();
-            }
+            self.stop_if_ready();
         }
         false
     }
@@ -702,21 +704,28 @@ impl WaylandClientState {
     /// session's end. libwayland's server reads nothing more from a
     /// program that has hung up, so one gone before that would look as if
     /// it had crashed while it was being asked, and app_server would
-    /// cancel the log out. The wait has the limit of every step of
-    /// quitting (`quit_limit`).
+    /// cancel the log out. A paste may also have been accepted in the
+    /// same turn that ended our selection. Both waits share one deadline
+    /// so a reader that stops draining its pipe cannot hold up Quit.
     fn stop_once_read(&mut self) {
-        if self.stops_once_read {
+        if self.stop_timeout.is_some() {
             return;
         }
-        self.stops_once_read = self.session_end_unread
-            && self
-                .loop_handle
+        if self.session_end_unread || self.pastes != 0 {
+            self.stop_timeout = self.loop_handle
                 .insert_source(Timer::from_duration(crate::app::quit_limit()), |_, _, this| {
                     this.get_client().borrow().common.signal.stop();
                     TimeoutAction::Drop
                 })
-                .is_ok();
-        if !self.stops_once_read {
+                .ok();
+        }
+        if self.stop_timeout.is_none() {
+            self.common.signal.stop();
+        }
+    }
+
+    fn stop_if_ready(&self) {
+        if self.stop_timeout.is_some() && !self.session_end_unread && self.pastes == 0 {
             self.common.signal.stop();
         }
     }
@@ -1059,6 +1068,27 @@ impl WaylandClientStatePtr {
         state.keyboard_focused_window.as_ref().is_some_and(|w| w.ptr_eq(window)) && state.ime_surface.as_ref() == Some(&window.surface().id())
     }
 
+    /// A shortcut can interrupt either a local dead key or the
+    /// compositor's preedit. Ignore a request from a window that
+    /// lost the keyboard while this was on its way to the display.
+    pub(super) fn stop_ime(&self, window: &WaylandWindowStatePtr) {
+        let client = self.get_client();
+        let mut state = client.borrow_mut();
+        if !state.keyboard_focused_window.as_ref().is_some_and(|w| w.ptr_eq(window)) {
+            return;
+        }
+        if let Some(compose) = state.compose_state.as_mut() {
+            compose.reset();
+        }
+        state.pre_edit_text = None;
+        if state.ime_on.is_some() && state.ime_surface.as_ref() == Some(&window.surface().id()) {
+            drop(state);
+            // text-input-v3 resets the composition on a new enable.
+            self.disable_ime();
+            self.enable_ime();
+        }
+    }
+
     pub fn disable_ime(&self) {
         let client = self.get_client();
         let mut state = client.borrow_mut();
@@ -1397,11 +1427,13 @@ impl WaylandClient {
             next_token_request: 0,
             export_requests: FxHashMap::default(),
             event_loop: Some(event_loop),
+            command_source: None,
             lingering: false,
             session_end_asked: None,
             session_end_quit: false,
             session_end_unread: false,
-            stops_once_read: false,
+            pastes: 0,
+            stop_timeout: None,
             sending_rest: false,
             lost: false,
         }));
@@ -1481,7 +1513,7 @@ impl WaylandClient {
     /// (`crate::display`).
     pub(crate) fn take_commands<T: 'static>(&self, commands: calloop::channel::Channel<T>, mut run: impl FnMut(T) + 'static) {
         let handle = self.0.borrow().loop_handle.clone();
-        handle
+        self.0.borrow_mut().command_source = handle
             .insert_source(commands, move |event, _, _: &mut WaylandClientStatePtr| {
                 if let calloop::channel::Event::Msg(command) = event {
                     run(command);
@@ -1542,7 +1574,12 @@ impl LinuxClient for WaylandClient {
         }
         let mut state = self.0.borrow_mut();
         // Olo: a window again (launched while lingering): it runs on.
-        state.lingering = false;
+        if state.lingering {
+            state.lingering = false;
+            if let Some(timeout) = state.stop_timeout.take() {
+                state.loop_handle.remove(timeout);
+            }
+        }
 
         // Olo: the window it was opened from, where that is a window that
         // can be a parent, else the one with the keyboard (`parent_window`).
@@ -1676,7 +1713,7 @@ impl LinuxClient for WaylandClient {
     fn run(&self) {
         let mut event_loop = self.0.borrow_mut().event_loop.take().expect("App is already running");
 
-        let ended = event_loop.run(None, &mut WaylandClientStatePtr(Rc::downgrade(&self.0)), |ptr| {
+        let ended = run_display_loop(&mut event_loop, &mut WaylandClientStatePtr(Rc::downgrade(&self.0)), |ptr| {
             // Olo: the compositor gone (restarted in place, or
             // the connection in error) ends nothing by itself:
             // calloop drops the failing source and the loop
@@ -1689,6 +1726,12 @@ impl LinuxClient for WaylandClient {
             let Some(state) = ptr.0.upgrade() else { return };
             compositor_lost_check(&state, false);
         });
+        // Windows can hold loop handles after dispatch ends. Disconnect
+        // the queue now so callers waiting for replies wake up at Log Out.
+        let commands = self.0.borrow_mut().command_source.take();
+        if let Some(token) = commands {
+            event_loop.handle().remove(token);
+        }
         // (The loop may end on the error itself, before a turn's check.
         // An error from a connection that has gone is that going, said
         // once below, not an error of its own: every upgrade wrote
@@ -1770,7 +1813,11 @@ impl LinuxClient for WaylandClient {
 
     fn linger_for_clipboard(&self) -> bool {
         let mut state = self.0.borrow_mut();
-        state.lingering = state.clipboard.has_source();
+        let source = state.clipboard.has_source();
+        state.lingering = source || state.pastes != 0;
+        if state.lingering && !source {
+            state.stop_once_read();
+        }
         state.lingering
     }
 
@@ -2029,21 +2076,6 @@ delegate_noop!(WaylandClientStatePtr: ignore wl_subcompositor::WlSubcompositor);
 delegate_noop!(WaylandClientStatePtr: ignore wl_subsurface::WlSubsurface);
 delegate_noop!(WaylandClientStatePtr: ignore zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1);
 
-/// Olo: an external picture's buffer (`Window::set_external_buffer`):
-/// its id, told to its owner when the compositor lets it go.
-pub(crate) struct ExternalRelease {
-    pub id: u64,
-    pub released: std::sync::Arc<dyn Fn(u64) + Send + Sync>,
-}
-
-impl Dispatch<wl_buffer::WlBuffer, ExternalRelease> for WaylandClientStatePtr {
-    fn event(_: &mut Self, _: &wl_buffer::WlBuffer, event: wl_buffer::Event, data: &ExternalRelease, _: &Connection, _: &QueueHandle<Self>) {
-        if let wl_buffer::Event::Release = event {
-            (data.released)(data.id);
-        }
-    }
-}
-
 impl Dispatch<WlCallback, ()> for WaylandClientStatePtr {
     fn event(_: &mut WaylandClientStatePtr, _: &wl_callback::WlCallback, _: wl_callback::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
@@ -2076,11 +2108,9 @@ impl Dispatch<WlCallback, CopyAsked> for WaylandClientStatePtr {
             let over = state.clipboard.wait_over();
             let taken = answered.as_ref().is_some_and(|(_, taken)| *taken);
             // (It is ours that is there, which its offer didn't say.)
-            let changed = if taken { state.common.callbacks.clipboard_changed.take() } else { None };
             drop(state);
-            if let Some(mut changed) = changed {
-                changed();
-                client.borrow_mut().common.callbacks.clipboard_changed = Some(changed);
+            if taken {
+                clipboard_changed(&client);
             }
             if let Some((then, taken)) = answered {
                 then(taken);
@@ -2355,9 +2385,7 @@ impl Dispatch<WlCallback, LetGoRead> for WaylandClientStatePtr {
             let client = this.get_client();
             let mut state = client.borrow_mut();
             state.session_end_unread = false;
-            if state.stops_once_read {
-                state.common.signal.stop();
-            }
+            state.stop_if_ready();
         }
     }
 }
@@ -2490,6 +2518,28 @@ impl Dispatch<wl_seat::WlSeat, ()> for WaylandClientStatePtr {
 
                 state.wl_pointer = Some(pointer);
             }
+        }
+    }
+}
+
+#[allow(non_upper_case_globals, non_camel_case_types, unused_imports, dead_code, missing_docs, clippy::all)]
+mod key_cancel {
+    use wayland_client::{self, protocol::*};
+    pub mod __interfaces {
+        use wayland_client::{backend as wayland_backend, protocol::__interfaces::*};
+        wayland_scanner::generate_interfaces!("protocols/olo-key-cancel-v1.xml");
+    }
+    use self::__interfaces::*;
+    wayland_scanner::generate_client_code!("protocols/olo-key-cancel-v1.xml");
+    pub(super) use olo_key_cancel_v1::{Event, OloKeyCancelV1};
+}
+
+impl Dispatch<key_cancel::OloKeyCancelV1, ()> for WaylandClientStatePtr {
+    fn event(this: &mut Self, _: &key_cancel::OloKeyCancelV1, event: key_cancel::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        let key_cancel::Event::Cancelled { surface } = event;
+        let window = this.get_client().borrow().keyboard_focused_window.clone();
+        if let Some(window) = window.filter(|w| w.surface() == surface) {
+            window.handle_input(crate::PlatformInput::CancelPendingKey);
         }
     }
 }
@@ -3091,6 +3141,14 @@ impl Dispatch<zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1, ObjectId> f
     }
 }
 
+fn clipboard_changed(client: &RefCell<WaylandClientState>) {
+    let callback = client.borrow_mut().common.callbacks.clipboard_changed.take();
+    if let Some(mut callback) = callback {
+        callback();
+        client.borrow_mut().common.callbacks.clipboard_changed = Some(callback);
+    }
+}
+
 impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
     fn event(this: &mut Self, _: &wl_data_device::WlDataDevice, event: wl_data_device::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         let client = this.get_client();
@@ -3114,11 +3172,8 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                     state.clipboard.set_offer(None);
                 }
                 // Olo: what Paste would take changed (menus enable it).
-                if let Some(mut callback) = state.common.callbacks.clipboard_changed.take() {
-                    drop(state);
-                    callback();
-                    client.borrow_mut().common.callbacks.clipboard_changed = Some(callback);
-                }
+                drop(state);
+                clipboard_changed(&client);
             }
 
             // Drag and drop
@@ -3168,7 +3223,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                         data_offer.set_actions(DndAction::empty(), DndAction::empty());
                     }
                     if let Some(out) = &state.drag_out {
-                        offer.paths = out.types.iter().find(|(t, _)| t == FILE_LIST_MIME_TYPE).map(|(_, d)| uri_paths(d)).unwrap_or_default();
+                        offer.paths = out.types.iter().find(|(t, _)| t == FILE_LIST_MIME_TYPE).and_then(|(_, data)| local_uri_paths(data).ok()).map(Iterator::collect).unwrap_or_default();
                     }
                     drop(state);
                     drag_window.handle_input(PlatformInput::FileDrop(FileDropEvent::Offered { offer, position }));
@@ -3213,8 +3268,8 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
 
                 let read_task = state.common.background_executor.spawn(async {
                     let buffer = unsafe { read_fd(fd)? };
-                    let text = String::from_utf8(buffer)?;
-                    anyhow::Ok(text)
+                    let paths: SmallVec<[_; 2]> = local_uri_paths(&buffer)?.collect();
+                    anyhow::Ok(paths)
                 });
 
                 let this = this.clone();
@@ -3222,15 +3277,13 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                     .common
                     .foreground_executor
                     .spawn(async move {
-                        let file_list = match read_task.await {
-                            Ok(list) => list,
+                        let paths = match read_task.await {
+                            Ok(paths) => paths,
                             Err(err) => {
                                 log::error!("error reading drag and drop pipe: {err:?}");
                                 return;
                             }
                         };
-
-                        let paths: SmallVec<[_; 2]> = file_list.lines().filter_map(|path| Url::parse(path).log_err()).filter_map(|url| url.to_file_path().log_err()).collect();
 
                         // (Gone meanwhile, or another drag now.)
                         let position = {
@@ -3472,7 +3525,15 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for WaylandClientStatePtr {
         }
         match event {
             wl_data_source::Event::Send { mime_type, fd } => {
-                state.clipboard.send(data_source, mime_type, fd);
+                let done = |this: &mut WaylandClientStatePtr| {
+                    let client = this.get_client();
+                    let mut state = client.borrow_mut();
+                    state.pastes -= 1;
+                    state.stop_if_ready();
+                };
+                if state.clipboard.send(data_source, mime_type, fd, done) {
+                    state.pastes += 1;
+                }
             }
             wl_data_source::Event::Cancelled => {
                 // Olo: something else was copied, or this copy was refused.
@@ -3482,6 +3543,9 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for WaylandClientStatePtr {
                     state.stop_once_read();
                 }
                 drop(state);
+                if ended.changed {
+                    clipboard_changed(&client);
+                }
                 if let Some(then) = ended.refused {
                     then(false);
                 }
@@ -3570,6 +3634,14 @@ fn connect() -> Result<Connection, wayland_client::ConnectError> {
     Connection::connect_to_env()
 }
 
+fn run_display_loop(event_loop: &mut EventLoop<'static, WaylandClientStatePtr>, state: &mut WaylandClientStatePtr, after_turn: impl FnMut(&mut WaylandClientStatePtr)) -> calloop::Result<()> {
+    // A GPU worker can lose the device while the display is asleep
+    // in poll. Give the normal end-of-turn check a chance to run.
+    let signal = event_loop.get_signal();
+    let _wake = blade_graphics::wake_on_device_loss(move || signal.wakeup());
+    event_loop.run(None, state, after_turn)
+}
+
 /// Whether the event loop's error is its connection hanging up (the
 /// compositor gone: a broken pipe, a reset) and nothing of its own.
 fn loop_hung_up(e: &calloop::Error) -> bool {
@@ -3653,11 +3725,6 @@ fn compositor_lost_check(state: &Rc<RefCell<WaylandClientState>>, ended: bool) {
     state.borrow().common.signal.stop();
 }
 
-/// Olo: the paths in a `text/uri-list`.
-fn uri_paths(data: &[u8]) -> Vec<std::path::PathBuf> {
-    String::from_utf8_lossy(data).lines().filter(|l| !l.starts_with('#')).filter_map(|l| crate::file_uri_path(l.trim())).collect()
-}
-
 #[cfg(test)]
 mod swipe_tests {
     use super::{NavigationDirection, swiped_to};
@@ -3680,9 +3747,64 @@ mod swipe_tests {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../../../../tools/dev/test_child.rs"]
+mod test_child;
+
 #[cfg(test)]
 mod hung_up_tests {
     use super::loop_hung_up;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn losing_the_gpu_on_a_worker_wakes_an_idle_display() {
+        use super::{Duration, EventLoop, Instant, TimeoutAction, Timer, WaylandClientStatePtr, run_display_loop};
+        use std::{cell::Cell, rc::Rc};
+
+        // Device loss lasts for the life of the process.
+        let thread = std::thread::current();
+        let test = thread.name().unwrap();
+        let invocation = super::test_invocation::Invocation { marker: "OLO_TEST_IDLE_GPU_LOSS", test, args: &["--exact", test] };
+        if !invocation.is_child() {
+            let mut child = invocation.prepare(std::process::Command::new(std::env::current_exe().unwrap()).env_clear()).spawn().unwrap();
+            assert!(super::test_child::wait(&mut child, Instant::now() + Duration::from_secs(10)).success());
+            return;
+        }
+
+        for already_lost in [false, true] {
+            let mut event_loop = EventLoop::try_new().unwrap();
+            let signal = event_loop.get_signal();
+            let expired = Rc::new(Cell::new(false));
+            let guard = expired.clone();
+            event_loop
+                .handle()
+                .insert_source(Timer::from_duration(Duration::from_secs(2)), move |_, _, _| {
+                    guard.set(true);
+                    TimeoutAction::Drop
+                })
+                .unwrap();
+            let mut worker = None;
+            if !already_lost {
+                signal.wakeup();
+            }
+            run_display_loop(&mut event_loop, &mut WaylandClientStatePtr::detached(), |_| {
+                if expired.get() || crate::gpu_device_lost() {
+                    signal.stop();
+                } else if worker.is_none() {
+                    worker = Some(std::thread::spawn(crate::lose_gpu_device));
+                }
+            })
+            .unwrap();
+            if let Some(worker) = worker {
+                worker.join().unwrap();
+            }
+            assert!(!expired.get(), "the display waited for another event after the GPU reset");
+        }
+    }
 
     /// The loop's error for a compositor that went is its source's broken
     /// pipe, wrapped as the loop wraps it (as the log printed it:

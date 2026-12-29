@@ -381,6 +381,15 @@ impl PreviewView {
         v
     }
 
+    /// A saved recording. The worker checks the file it opens before
+    /// sharing that same descriptor with the poster and the player.
+    pub fn recording(item: Item, generation: u64, check: impl FnOnce(&std::fs::Metadata) -> Result<(), String> + Send + 'static, cx: &mut Cx<Self>) -> PreviewView {
+        let v = Self::new_pending(item, generation, true, cx);
+        let (path, cancel) = (v.item.path.clone(), v.cancel.clone());
+        cx.work(move || media::recording(&path, &cancel, check).unwrap_or_else(Update::Failed), move |u| Msg::Loaded(generation, u));
+        v
+    }
+
     /// Quick Look starts with the smaller preview and requests more
     /// pixels on the first zoom that needs them.
     pub fn quick_look(&mut self, cx: &mut Cx<Self>) {
@@ -444,16 +453,17 @@ impl PreviewView {
     fn spawn(&mut self, cx: &mut Cx<Self>) {
         let (item, cancel, generation, want) = (self.item.clone(), self.cancel.clone(), self.generation, self.want);
         let to = cx.messenger();
-        std::thread::Builder::new()
-            .name("quicklook".into())
-            .spawn(move || {
-                load::load(&item, want, &cancel, &mut |u| {
-                    to.send(Msg::Loaded(generation, u));
-                })
+        let worker = std::thread::Builder::new().name("quicklook".into()).spawn(move || {
+            load::load(&item, want, &cancel, &mut |u| {
+                to.send(Msg::Loaded(generation, u));
             })
-            .ok();
-        // "Loading" shows only if it takes a while.
-        cx.after(SLOW, Msg::Slow(generation));
+        });
+        match worker {
+            Ok(_) => {
+                cx.after(SLOW, Msg::Slow(generation));
+            }
+            Err(e) => cx.send(Msg::Loaded(generation, Update::Failed(e.to_string()))),
+        }
     }
 
     fn reset_for(&mut self, item: Item, generation: u64, clear_body: bool, cx: &mut Cx<Self>) {
@@ -679,6 +689,7 @@ impl PreviewView {
     /// laid out.
     fn start_afresh(&mut self, cx: &mut Cx<Self>) {
         self.text_scroll.set_offset(cx, point(px(0.0), px(0.0)));
+        self.table.update(cx, |t, cx| t.start_afresh(cx));
         for list in [self.list.clone(), self.table.read(cx).list().clone()] {
             list.let_go();
             {
@@ -1188,8 +1199,12 @@ impl PreviewView {
             (_, Some(_)) => (420.0, if self.reveal { revealed_height().ceil() } else { 220.0 }),
             (None, None) => (420.0, 260.0),
             (Some(b), _) => match b {
-                // One picture pixel a point, as a 72 dpi picture on a Mac.
-                Body::Image { full, .. } => fit(full[0], full[1]),
+                // ImageView leaves the same margin on all four sides.
+                Body::Image { full: [w, h], .. } => {
+                    let margin = 2.0 * m::SPACING;
+                    let k = ((max_w - margin) / w).min((max_h - margin) / h).clamp(0.0, 1.0);
+                    ((w * k + margin).round().max(320.0), (h * k + margin).round().max(200.0))
+                }
                 // Every page shown: one page fills the window (the
                 // next a scroll away), with the room round it and the
                 // scroll bar beside.
@@ -1217,9 +1232,9 @@ impl PreviewView {
                 }
                 Body::Rich { .. } => (744.0f32.min(max_w), max_h),
                 Body::Table { sheets, .. } => {
-                    let rows = sheets.first().map_or(0, |s| s.1.len());
+                    let rows = sheets.first().map_or(0, |(_, rows)| rows.len() - usize::from(crate::table::looks_like_header(rows)));
                     let tabs = if sheets.len() > 1 { 26.0 } else { 0.0 };
-                    (880.0f32.min(max_w), (rows as f32 * m::LIST_ROW + olo_kit::widgets::HEADER_HEIGHT + tabs).clamp(200.0, max_h))
+                    (880.0f32.min(max_w), (rows as f32 * m::LIST_ROW + olo_kit::widgets::HEADER_HEIGHT + table::BAR + tabs).clamp(200.0, max_h))
                 }
                 Body::Listing { .. } => (560.0, (self.items.as_ref().map_or(0, |i| i.len()) as f32 * m::LIST_ROW + olo_kit::widgets::HEADER_HEIGHT).clamp(200.0, max_h)),
                 Body::Media(md) => match (&md.picture, md.video) {
@@ -1802,7 +1817,7 @@ impl PreviewView {
             f.focus(cx);
             return;
         }
-        let field = text_field(cx, |f| f.hint("Find"));
+        let field = text_field(cx, |f| f.name("Find in document").hint("Find"));
         cx.subscribe(&field, |v: &mut PreviewView, e: &TextFieldEvent, cx| match e {
             TextFieldEvent::Changed => {
                 let Some(q) = v.find.as_ref().map(|f| f.read(cx).text().to_lowercase()) else { return };
@@ -1903,7 +1918,7 @@ impl PreviewView {
             Some(Body::Text(_)) => (self.text_matches.len(), self.text_current, false),
             _ => return None,
         };
-        let said = olo_kit::widgets::find_said(&self.query, n, current, more.then(|| "laying it out".to_owned()));
+        let said = if more && n == 0 && !self.query.is_empty() { olo_kit::words::tr("Searching…").to_owned() } else { olo_kit::widgets::find_said(&self.query, n, current, more.then(String::new)) };
         let step = cx.listener(|v: &mut PreviewView, back: &bool, cx| v.find_step(*back, cx));
         let close = cx.listener(|v: &mut PreviewView, _: &(), cx| v.close_find(cx));
         Some(olo_kit::widgets::find_bar(cx, field, said, n > 0, step, close))
@@ -2006,7 +2021,9 @@ impl PreviewView {
                 for (_, &(i, a, z)) in found.iter().enumerate().skip(from).take_while(|(_, m)| m.0 < last).filter(|&(k, _)| Some(k) != current) {
                     let shaped = Self::shape_text_line(&lines.0[i], font_size);
                     let top = b.top() + px(i as f32 * row_height);
-                    style::fill_rect(g, Bounds::from_corners(point(left + shaped.x_for_index(a), top), point(left + shaped.x_for_index(z), top + px(row_height))), ink);
+                    for span in shaped.x_ranges(a..z) {
+                        style::fill_rect(g, Bounds::from_corners(point(left + span.start, top), point(left + span.end, top + px(row_height))), ink);
+                    }
                 }
             }
             // The selection in view, behind its text (past a line's
@@ -2018,11 +2035,13 @@ impl PreviewView {
                     let shaped = Self::shape_text_line(line, font_size);
                     let from = if i == a.0 { a.1.min(line.len()) } else { 0 };
                     let to = if i == z.0 { z.1.min(line.len()) } else { line.len() };
-                    let x0 = left + shaped.x_for_index(from);
-                    let x1 = left + shaped.x_for_index(to) + if i < z.0 { px(char_w) } else { px(0.0) };
-                    if x1 > x0 {
-                        let top = b.top() + px(i as f32 * row_height);
-                        style::fill_rect(g, Bounds::from_corners(point(x0, top), point(x1, top + px(row_height))), ink);
+                    let top = b.top() + px(i as f32 * row_height);
+                    for span in shaped.x_ranges(from..to) {
+                        style::fill_rect(g, Bounds::from_corners(point(left + span.start, top), point(left + span.end, top + px(row_height))), ink);
+                    }
+                    if i < z.0 {
+                        let end = left + shaped.x_for_index(to);
+                        style::fill_rect(g, Bounds::from_corners(point(end, top), point(end + px(char_w), top + px(row_height))), ink);
                     }
                 }
             }
@@ -2060,7 +2079,9 @@ impl PreviewView {
 
     fn listing(&mut self, cx: &mut Cx<Self>) -> Element {
         let Some(items) = self.items.clone() else { return div().into_any_element() };
-        let cols = vec![Column::new("Name", 360.0), Column::new("Size", 90.0).right()];
+        let mut size = Column::new("Size", 90.0).right().fits_title();
+        size.min_width = size.width;
+        let cols = vec![Column::new("Name", 360.0), size];
         let n = items.len();
         ColumnListView::new(cx, format!("ql-list-{}", self.generation), &self.list, cols, n, move |_: &PreviewView, cell: &mut Cell, g| {
             let it = &items[cell.row];
@@ -2078,6 +2099,7 @@ impl PreviewView {
                 _ => cell.text(g, if it.is_dir { "—".to_owned() } else { files::format_size(it.size) }),
             }
         })
+        .fit_columns()
         // (Edge to edge under the window's title, and the keyboard the
         // window's: its arrows go through the files.)
         .border(false)
@@ -2593,11 +2615,12 @@ impl PreviewView {
                 // A handle dragged: that end of what's kept, the picture
                 // there shown.
                 if let (Some(end), Some((from, to)), Some(vid)) = (v.trim_drag, v.trim, &v.video) {
-                    let dur = Transport::duration(vid).max(0.001);
+                    let dur = v.duration().unwrap_or_default().max(0.0);
                     let f = (f32::from(e.position.x - t.bar.left()) / f32::from(t.bar.size.width).max(1.0)).clamp(0.0, 1.0) as f64;
                     let s = f * dur;
-                    v.trim = Some(if end { (from, s.max(from + 0.1)) } else { (s.min(to - 0.1).max(0.0), to) });
-                    Transport::seek(vid, if end { s.max(from + 0.1) } else { s.min(to - 0.1).max(0.0) });
+                    let at = if end { s.max(from + 0.1).min(dur) } else { s.min(to - 0.1).max(0.0) };
+                    v.trim = Some(if end { (from, at) } else { (at, to) });
+                    Transport::seek(vid, at);
                     cx.invalidate();
                     return;
                 }
@@ -3103,6 +3126,21 @@ mod tests {
         assert_eq!(overflow, (false, true), "120 lines in a window 320 tall");
         assert_eq!(moved, wanted, "a text: Page Down, Down, End then Down, Up, Home");
 
+        // Read the first drawing after each jump. A later redraw could
+        // hide a frame of old lines at the new scroll position.
+        for (end, shown, hidden) in [(true, "line 120", "line 1"), (false, "line 1", "line 120")] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            window.update(move |v, cx| {
+                v.scroll_end(end, cx);
+                cx.after_flush(move |cx| {
+                    let lines = olo_kit::agent::tree(cx).nodes.into_iter().filter(|n| !n.offscreen && n.role == "Label").filter_map(|n| n.name).collect::<Vec<_>>();
+                    let _ = tx.send(lines);
+                });
+            });
+            let lines = rx.recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("the first drawing after Home or End");
+            assert!(lines.iter().any(|s| s == shown) && !lines.iter().any(|s| s == hidden), "expected {shown} in {lines:?}");
+        }
+
         // A text that fits: nothing to scroll, and the keys leave it.
         ask(&window, |v, cx| {
             v.begin_pending(made_up("short.txt"), 2, cx);
@@ -3131,6 +3169,60 @@ mod tests {
     /// top to foot moves on none of the four, wider than its view or not.
     /// (End moved it by the height it was last drawn at: from fitted, it
     /// stopped short of its foot.)
+    #[test]
+    fn a_narrow_find_bar_names_the_field_and_shows_the_german_result() {
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env("OLO_LANGUAGE", "de");
+        })
+        .is_some()
+        {
+            return;
+        }
+        olo_kit::words::set("de");
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 573.0, 320.0), |cx| {
+            let mut v = PreviewView::new_pending(made_up("Brief.txt"), 1, false, cx);
+            v.show_body(1, text(std::iter::once("Sommer".to_owned())), cx);
+            v
+        });
+        window.update(|v, cx| {
+            v.open_find(cx);
+            v.find.as_ref().unwrap().update(cx, |f, cx| f.replace_all("Winter", cx));
+        });
+        olo_kit::lint::until_drawn(&window, "Find to search for Winter", |v, _| v.query == "winter");
+        let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+        let nodes = olo_kit::lint::nodes(&window);
+        window.close();
+        assert!(lines.iter().any(|(line, ..)| line == "Nicht gefunden"), "{lines:?}");
+        assert!(nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Im Dokument suchen")));
+    }
+
+    fn open_at_ideal_size(window: &olo_kit::WindowHandle<PreviewView>) {
+        let target = ask(window, |v, cx| {
+            let (w, h) = v.ideal_size(Some((1280, 800)), 0.0, None);
+            let target = size(px(w as f32), px(h as f32));
+            cx.resize_window(target);
+            target
+        });
+        olo_kit::lint::until_drawn(window, "the preview's opening size", move |_, cx| cx.viewport_size() == target);
+    }
+
+    #[test]
+    fn a_picture_that_fits_opens_at_full_size_inside_its_margin() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480.0, 320.0), |cx| {
+            let mut v = PreviewView::new_pending(made_up("lake.png"), 1, true, cx);
+            let image = Arc::new(Bitmap { size: [600, 400], rgba: vec![128; 600 * 400 * 4], p3: false });
+            v.show_body(1, Body::Image { image, full: [600.0, 400.0], note: String::new() }, cx);
+            v
+        });
+        open_at_ideal_size(&window);
+        let (picture, view) = ask(&window, |v, cx| v.image.read(cx).picture_bounds().unwrap());
+        window.close();
+        assert_eq!(picture.size, size(px(600.0), px(400.0)));
+        assert_eq!((picture.left() - view.left(), picture.top() - view.top()), (px(m::SPACING), px(m::SPACING)));
+    }
+
     #[test]
     fn the_page_keys_move_a_picture_taller_than_its_view() {
         let _lint = olo_kit::lint::Lint::new();
@@ -3193,7 +3285,8 @@ mod tests {
     #[test]
     fn a_table_shows_its_own_rows_after_another_of_as_many() {
         let _lint = olo_kit::lint::Lint::new();
-        let table = |lines: &[&str]| Body::Table { sheets: vec![(String::new(), Arc::new(lines.iter().map(|l| l.split(',').map(str::to_owned).collect()).collect()))], note: String::new() };
+        let table =
+            |lines: &[&str]| Body::Table { sheets: vec![(String::new(), Arc::new(lines.iter().map(|l| l.split(',').map(str::to_owned).collect()).collect()))], limited: false, note: String::new() };
         let first = table(&["Crop,Weight", "beans,4", "kale,2", "peas,3"]);
         let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480.0, 320.0), move |cx| {
             let mut v = PreviewView::new_pending(made_up("crops.csv"), 1, false, cx);
@@ -3215,6 +3308,21 @@ mod tests {
         assert!(shown.len() == 4 && shown[0].starts_with("north"), "beds.csv, every line a row: {shown:?}");
     }
 
+    #[test]
+    fn a_short_table_opens_with_its_last_row_below_the_search_bar() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480.0, 320.0), |cx| {
+            let mut v = PreviewView::new_pending(made_up("totals.csv"), 1, false, cx);
+            let rows = Arc::new((1..=15).map(|n| vec![n.to_string()]).collect());
+            v.show_body(1, Body::Table { sheets: vec![(String::new(), rows)], limited: false, note: String::new() }, cx);
+            v
+        });
+        open_at_ideal_size(&window);
+        let (_, scrolls) = ask(&window, |v, cx| v.overflow(cx));
+        window.close();
+        assert!(!scrolls, "the last row needs scrolling");
+    }
+
     /// A sheet whose name has a line break in it (a workbook can name one
     /// so) has its tab drawn on one line, a space for the break, and
     /// agents read it so. The tabs panicked drawing it.
@@ -3222,7 +3330,7 @@ mod tests {
     fn a_sheet_named_across_lines_has_its_tab_on_one_line() {
         let _lint = olo_kit::lint::Lint::new();
         let sheet = |name: &str| (name.to_owned(), Arc::new(vec![vec!["a".to_owned()]]));
-        let book = Body::Table { sheets: vec![sheet("Q1\nsales"), sheet("Q2")], note: String::new() };
+        let book = Body::Table { sheets: vec![sheet("Q1\nsales"), sheet("Q2")], limited: false, note: String::new() };
         let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480.0, 320.0), move |cx| {
             let mut v = PreviewView::new_pending(made_up("book.xlsx"), 1, false, cx);
             v.show_body(1, book, cx);
@@ -3290,13 +3398,15 @@ mod tests {
     fn a_listed_name_across_lines_is_on_one_line() {
         let _lint = olo_kit::lint::Lint::new();
         let items = vec![crate::archive::Item { name: "a\nb".into(), is_dir: false, size: 1, mode: 0o644 }];
-        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480.0, 320.0), move |cx| {
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 400.0, 320.0), move |cx| {
             let mut v = PreviewView::new_pending(made_up("notes.tar"), 1, false, cx);
             v.show_body(1, Body::Listing { items, note: String::new() }, cx);
             v
         });
         let rows = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes).into_iter().filter(|n| n.role == "Row").filter_map(|n| n.name).collect::<Vec<_>>();
+        let (scrolls, _) = ask(&window, |v, cx| v.overflow(cx));
         window.close();
+        assert!(!scrolls, "the Size column needs sideways scrolling in a vertical third");
         assert!(rows.len() == 1 && rows[0].starts_with("a b"), "{rows:?}");
     }
 

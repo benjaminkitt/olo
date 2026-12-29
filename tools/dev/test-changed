@@ -86,6 +86,7 @@ live_helpers = {
     "apps/deskbar/tests/main_display.rs": [("app_server", "olo-app-server"), ("olo-bus", "olo-bus"), ("olo-deskcalc", "olo-deskcalc")],
     "apps/deskbar/tests/tray_place.rs": [("app_server", "olo-app-server"), ("olo-bus", "olo-bus")],
     "apps/greeter/tests/main_display.rs": [("app_server", "olo-app-server")],
+    "apps/palette/src/chord.rs": [("app_server", "olo-app-server"), ("olo-bus", "olo-bus"), ("olo-kache", "olo-kache"), ("olo-palette", "olo-palette"), ("olo-weather", "olo-weather")],
     "apps/passwords/src/access_test.rs": [("olo-bus", "olo-bus")],
     "apps/passwords/tests/resident.rs": [("app_server", "olo-app-server"), ("olo-bus", "olo-bus")],
     "apps/phone/tests/service.rs": [("olo-system", "phone-standin")],
@@ -455,6 +456,19 @@ if __name__ == "__main__":
         build = (f"{build_prefix} -p app_server -p olo-palette -p olo-rescue -p olo-session -p olo-wlproxy"
                  " --bin olo-app-server --bin olo-palette --bin olo-rescue --bin olo-session --bin olo-wlproxy")
         check([tests, build, tests + live + "capture"])
+        palette = root / "apps/palette/src/chord.rs"
+        palette.parent.mkdir(parents=True)
+        (palette.parents[1] / "Cargo.toml").write_text('[package]\nname = "olo-palette"\n')
+        palette.write_text('#[ignore = "live: desktop"]\nfn the_palette_follows_the_waiting_chord() {}\n')
+        server = root / "crates/app_server/src/chord.rs"
+        server.parent.mkdir(exist_ok=True)
+        server.touch()
+        build = (f"{build_prefix} -p app_server -p olo-bus -p olo-kache -p olo-palette -p olo-weather"
+                 " --bin olo-app-server --bin olo-bus --bin olo-kache --bin olo-palette --bin olo-weather")
+        for module in (server, palette):
+            changed[:] = [str(module.relative_to(root))]
+            tests = fast + (" -p app_server" if module == server else "") + " -p olo-crash -p olo-palette"
+            check([tests, build, tests + live + "the_palette_follows_the_waiting_chord"])
         for name in ("passwords", "preferences"):
             changed[:] = [f"apps/{name}/lib.rs"]
             crate = (root / changed[0]).parent
@@ -670,7 +684,12 @@ workspaces: dict[Path, dict[str, list[str]]] = {}
 check_only: dict[Path, set[str]] = {}
 live_tests: dict[Path, list[tuple[str, str, str, str]]] = {}   # package, test, why, path
 skipped: list[str] = []
-for rel in changed:
+modules = set(changed)
+# The palette displays the chord that app_server is waiting for.
+if not populated and {"crates/app_server/src/chord.rs", "tools/dev/chord-check"} & modules:
+    modules.discard("tools/dev/chord-check")
+    modules.add("apps/palette/src/chord.rs")
+for rel in sorted(modules):
     # The example crate embeds the source, checks, catalogs and fixtures.
     # Changes to the APIs they use also need the host's integration tests.
     if rel.startswith(("data/otalk/", "crates/otalk-", ".claude/skills/otalk/")) and not otalk_test_source(rel):

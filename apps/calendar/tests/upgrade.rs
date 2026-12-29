@@ -80,6 +80,15 @@ fn an_idle_service_becomes_each_new_version() {
     for next in ["Lunch", "Tea"] {
         service.upgrade();
         assert_eq!(service.becomes_new(), Vec::<PathBuf>::new(), "files left open for the new version");
+        if next == "Tea" {
+            // Older releases recorded the event URL, its start and its alarm offset.
+            let seconds = |when: &olo_calendar::event::When| when.moment(&jiff::tz::TimeZone::UTC).timestamp().as_second();
+            let mut shown = std::collections::BTreeMap::new();
+            for item in Kept::load_all(&service.at("cache/olo/calendar"))[0].events() {
+                shown.insert(format!("{}|{}|7200", item.href, seconds(&item.event.start)), seconds(&item.event.end));
+            }
+            service.write("state/olo/calendar/reminded.json", &serde_json::to_string(&shown).unwrap());
+        }
         server.put("work", &format!("{next}.ics"), &soon(next, 40));
         service.goes_on();
         assert_eq!(service.shows(), next);

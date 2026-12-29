@@ -55,7 +55,7 @@ pub struct Pty {
 
 impl Pty {
     /// Start the user's shell (or `command`) in a new PTY, with `env`.
-    pub fn spawn(command: Option<&[String]>, cwd: Option<&Path>, size: WindowSize, env: &[(String, String)]) -> io::Result<Pty> {
+    pub fn spawn(command: Option<&[String]>, cwd: Option<&Path>, directory: Option<&OwnedFd>, size: WindowSize, env: &[(String, String)]) -> io::Result<Pty> {
         // (Both ends close-on-exec from the moment they exist: a program another of
         // olo-termd's threads starts meanwhile is never given them, `olo_pty::open`.)
         let (master, slave) = olo_pty::open(&winsize(size))?;
@@ -120,7 +120,14 @@ impl Pty {
                     libc::close(s);
                 }
                 libc::close(m);
-                if let Some(d) = &c_cwd {
+                // Only this child touches the mount. A folder whose name literally
+                // ends in " (deleted)" still has links. An unlinked cwd has none.
+                let changed = directory.is_some_and(|dir| {
+                    let fd = dir.as_raw_fd();
+                    let mut st = std::mem::zeroed();
+                    libc::fstat(fd, &mut st) == 0 && st.st_mode & libc::S_IFMT == libc::S_IFDIR && st.st_nlink != 0 && libc::fchdir(fd) == 0
+                });
+                if !changed && let Some(d) = &c_cwd {
                     libc::chdir(d.as_ptr());
                 }
                 for sig in [libc::SIGCHLD, libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGALRM, libc::SIGPIPE] {

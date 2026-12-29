@@ -100,9 +100,8 @@ def limits(memory=None):
 def probe_limit_mib():
     if PROFILE == "release":
         return 384
-    # RLIMIT_AS includes the debug host's code and read-only assets. Count
-    # the same ELF64 segments as otalk_sandbox::restrict::address_limit.
-    # Leave at most 96 MiB above a large image. The worker allows 128 MiB.
+    # Linux counts the executable's mapped code and read-only assets
+    # toward RLIMIT_AS. A large debug host needs room to start the probe.
     with PROGRAM.open("rb") as binary:
         header = binary.read(64)
         assert header[:6] == b"\x7fELF\x02\x01", "Expected a little-endian ELF64 host."
@@ -114,7 +113,9 @@ def probe_limit_mib():
             kind, flags, _, _, _, length = struct.unpack_from("<IIQQQQ", binary.read(size))
             if kind == 1 and not flags & 2:  # PT_LOAD without PF_W
                 image += length
-    return max(384, (image >> 20) + 96)
+    ceiling = max(384, (image >> 20) + 96)
+    assert ceiling < 2048, "The limited probe must run below the worker’s 2 GiB ceiling."
+    return ceiling
 
 
 def wait_until(test, seconds=12):
@@ -339,7 +340,7 @@ class Run:
 
     def memory(self):
         before = self.stable()
-        # The inherited ceiling must be stricter than the worker's own.
+        # The worker must respect a limit below its usual 2 GiB.
         limited = subprocess.run(
             [PYTHON, HERE, "--limited-probe"],
             cwd=ROOT,

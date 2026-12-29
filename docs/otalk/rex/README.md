@@ -73,6 +73,34 @@ its own permission. Opening a tool leaves pairing, running commands
 and changing host permissions up to you. The script cannot set the
 destination or inspect your account details.
 
+## Move Activity
+
+Choose **View ▸ Activity Window** and drag the window by its title tab.
+It follows the workspace that opened it, even when you work in another
+Rex window. To give Activity more room in the sidebar, drag the sidebar’s
+right edge. The small preview that appears when you hover over a row
+stays beside that row.
+
+## Open the profile settings
+
+Choose **View ▸ Command Palette**, type **Olo Rex Client Preferences**
+and press Return. On the Mac keyboard profile, Shift+Command+P opens
+the palette. Command+comma opens the desktop’s shared Rex preferences.
+
+On first launch, the OTalk client copies the native client’s settings
+into its own profile. You can change the text size or move the tabs in
+OTalk without changing the native client’s file. Both clients still
+use the desktop’s host list and permissions.
+
+## Return to a session with the keyboard
+
+On the Mac keyboard profile, Shift+Command+W closes the workspace
+window. The shell keeps running. Open Rex again and press Shift+Command+P.
+Type **Switch Sessions** and press Return. Enter the session’s full name,
+check the highlighted row and press Return again. If two hosts have a
+session with that name, include the host name in the search or use the
+arrow keys to choose a row.
+
 ## Sidebar text size
 
 Session and tab titles in the sidebar follow **Preferences ▸ Appearance ▸
@@ -96,8 +124,14 @@ to read the new settings.
 
 The desktop shortcut starts `olo-otalk open rex --quick-terminal`.
 It uses the default profile (`$XDG_DATA_HOME/olo/otalk`, normally
-`~/.local/share/olo/otalk`). To add Rex there, first export the examples
-to a new folder. Run `install` only if that profile has no Rex yet.
+`~/.local/share/olo/otalk`). On a fresh installation, enable OTalk and
+choose **O ▸ OTalk Apps ▸ Olo Rex Client**. This installs Rex in the
+default profile and opens it.
+
+If you previously tried the `otalk-demo-rex` profile, the menu reopens
+that copy until you install Rex in the default profile. To do that,
+export the examples to a new folder. Run `install` only if the default
+profile has no Rex yet.
 
 ```sh
 olo-otalk samples "$HOME/otalk-examples"
@@ -145,6 +179,13 @@ the two import choices. The OTalk guide shows the selected light and
 dark palettes and the effective shortcuts. A shared setup pane follows
 the server's step and generation. An ordinary workspace can also show
 the guide above its terminal.
+
+`TerminalTool("agents")` opens a local review window. Rex recognizes
+both shipped versions of `olo-rex/SKILL.md`, with or without the
+session naming instructions. It checks the selected file again before
+saving. If the file changed, use **Scan Again** to see its current
+state. The choice applies to the agents listed for that folder. Each
+agent decides how to follow the instructions when it reads the skill.
 
 `TerminalTool("migration")` opens the appearance preview.
 `TerminalTool("migration-agent")` opens a separate prompt editor. A
@@ -295,7 +336,7 @@ Undo history and runs on its own.
 | `peers` | Two clients change focus and resize a shared tab. Check the visible grids and the minimized panes. |
 | `server-restart` | Cancel a local restart, retry and open a new shell in the same window after Rex reconnects. |
 | `server-restart-host` | Keep a second Studio tab selected on a saved host inside the test desktop. Restart only the managed local server. |
-| `pinned-restart` | Keep a detached tab and Quick Terminal open while the private server restarts. Check that both wait for their original sessions and tabs. |
+| `pinned-restart` | Restore a detached tab and Quick Terminal after a server restart. Reject a link from the previous server, follow new links from both shells and reopen the detached tab in another workspace. |
 | `providers` | Assign and remove a Control shortcut. Check the OTalk launcher, command palette and the standalone session index. Requires `olo-palette`. |
 | `paths` | Follow filenames next to Chinese and Japanese punctuation. Copy the selected file from Tracker into another terminal. Requires `olo-tracker`. |
 | `hosts` | Reject a stale link, rename the saved host, cancel a connection, switch hosts, disconnect and reconnect |
@@ -309,6 +350,7 @@ Undo history and runs on its own.
 | `quick` | Launch from the keyboard, change layouts, check a shortcut conflict, remove a virtual display and open a link to a panel over a different workspace. |
 | `quick-remote` | Pin a running job on a second server. Refuse a connection, reconnect and remove the saved host. |
 | `quick-reload` | Dismiss settings, check focus, reload both windows and compare the frames and original shells. |
+| `reload-hosts` | Leave one host disconnected through three desktop reloads. Check that one forward keeps its port, moves to the remaining session when its first session ends and stays closed after removal. |
 | `workspace` | Quick Terminal placement, visibility and size while the attached shell keeps running |
 | `activity` | A waiting child, a separate window, returning to the sidebar, the exact pane selected and Deskbar state |
 | `notifications` | Compare the banner, activation target and private speaker samples. Change Do Not Disturb, sound levels and desktop permissions. |
@@ -329,11 +371,13 @@ Undo history and runs on its own.
 | `windows` | Check full screen and a second workspace. Hide both workspaces with Preferences, Shortcuts and Diagnostics open. Keep focus on a pending Close Tab question. |
 | `program-panels` | Run the bridge in two private terminals. Exercise the four examples, a rejected update, decisions, a sibling pane and program exit. This case needs Preferences and runs at one scale. |
 | `share-window` | Start a private ScreenCast portal. Cancel the picker, share only the Studio test window without control, then cancel a second time. Run this case alone at one scale. |
-| `startup` | Background launch with no workspace, followed by an explicit window in the same process |
+| `startup` | Launch without a workspace, switch the language twice, check the host inventory and open a window in the same process. |
 | `terminal` | Copy Mode, prompt jumps, scroll distances and retained selection when Find shortens the grid |
 | `commands` | The keymap recorder, mode and prefix handling, raw terminal bytes and picker destinations |
+| `menu-languages` | Switch one running window through every desktop language. Check that Activity Window, Tabs and Status share the View menu, toggle Status twice and compare the local computer’s name in the sidebar and agent inventory. |
 | `key-owners` | Palette ownership in two workspaces, modes in separate clients and competing shortcut edits |
 | `settings` | All 88 reference settings and the local Undo Close limit, reset and revert, a new client process and changes to the rendered terminal |
+| `profile-upgrade` | Open native settings and OTalk versions 1, 2 and 3. Use the keyboard to inspect Preferences, enlarge text, close the window and find the same shell by name in a new process. Check that an unknown version stays untouched. |
 | `appearance` | Exercise font keys, temporary controls, full screen, gestures and themes across two windows. |
 | `appearance-restart` | Check both grids at the maximum font size, eight corner clicks, the sidebar, a saved palette and tinted bars across four launches. |
 | `effects` | Measure cursor periods, motion, selection, scrolling, Find and application mouse reports in an isolated terminal. |
@@ -344,7 +388,7 @@ Undo history and runs on its own.
 | `rendering-srgb` | Start the software desktop without Wayland color management. Request Display P3 and compare the sRGB fallback with the expected colors. |
 | `terminal-marks` | Load a test font for U+3000 and 界, check the last column and drag a selection to the bottom of a full-screen terminal. |
 | `terminal-coding` | Resize a review list and its draft prompt. Check both borders, the selected file, the cursor, wide letters and combining marks. Return to the original width and compare the pixels. |
-| `agents` | Preview a skill, cancel, install, compare the file with the preview and undo in a disposable home. |
+| `agents` | Install a shared skill in a disposable home. Test Cancel and Undo, change session naming in both directions across a client restart and keep an edit made after review. |
 | `setup` | Check all six setup pages. When run alone, follow the shared page in a server pane and resize it. |
 | `migration` | Review a conflicting size, cancel, import, then undo. Check that the input file, grants and tabs are unchanged. |
 | `migration-agent`, `migration-copy` | Compare every input byte in a private split. Choose a stand-in with `--migration-agent claude`, `codex` or `pi`. The copy case uses OpenCode. |
@@ -354,9 +398,17 @@ Undo history and runs on its own.
 
 The driver lists the cases that need a fresh desktop in `STANDALONE`.
 Run each of those by itself. Include `olo-tracker` for drag and remote-drag,
-`olo-preferences` for hosts, quick, setup or restart and `olo-session` for sessions,
-tab-return, quick-reload or reload. The remote-files case needs `olo-pbcopy`. The notifications
+`olo-preferences` for hosts, quick, setup, profile-upgrade or restart and `olo-session` for sessions,
+tab-return, quick-reload, reload-hosts or reload. The remote-files case needs `olo-pbcopy`. The notifications
 case needs `olo-notifications` and `olo-fakesound`.
+
+For `agents`, add `--codex-bin /absolute/path/to/codex` to check
+discovery with a trusted standalone Linux executable. The driver starts
+a fresh Codex app server on standard input and output in the offline
+test desktop. It requests `skills/list` after Install, Undo, restart and
+Update. The report in `codex-discovery.json` counts the matches for
+`olo-rex`. This check sends no prompt and uses no account.
+
 The SSH case uses the OpenSSH test tools in an isolated network
 with its own account, socket, home and keys.
 
@@ -661,6 +713,7 @@ until you finish. Run the same case with each helper build.
 tools/dev/otalk-rex-replay --test-bin "$test_bin" --server-bin "$server"
 tools/dev/otalk-rex-replay --test-bin "$test_bin" --server-bin "$server" --helper "$helper"
 tools/dev/otalk-rex-replay --test-bin "$test_bin" --server-bin "$server" --existing input_during_disconnect
+tools/dev/otalk-rex-replay --test-bin "$test_bin" --server-bin "$server" --existing forward_restoration
 ```
 
 Each invocation creates a private home under `/var/tmp` and isolates

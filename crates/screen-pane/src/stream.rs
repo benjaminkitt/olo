@@ -63,7 +63,7 @@ use std::{
 
 use olo_protocol::SyntheticEvent;
 use olo_rex_link::screen_wire::{
-    ClientMsg, ExportMeta, ExportMsg, HistoryRequest, MAX_DIM, MAX_EXPORT_PART_RANGES, MAX_EXPORT_PART_SPEC_LEN, MAX_HISTORY_ACTION_LINES, MAX_HISTORY_INDEX_FRAMES, MSG_CONTROL_STATE,
+    ArchiveTarget, ClientMsg, ExportMeta, ExportMsg, HistoryRequest, MAX_DIM, MAX_EXPORT_PART_RANGES, MAX_EXPORT_PART_SPEC_LEN, MAX_HISTORY_ACTION_LINES, MAX_HISTORY_INDEX_FRAMES, MSG_CONTROL_STATE,
     MSG_EXPORT_CHUNK, MSG_EXPORT_DONE, MSG_EXPORT_ERROR, MSG_EXPORT_META, MSG_EXPORT_PROGRESS, MSG_FRAME, MSG_HISTORY_ACTIONS, MSG_HISTORY_ERROR, MSG_HISTORY_FRAME, MSG_HISTORY_FRAME_ERROR,
     MSG_HISTORY_INDEX, MSG_HISTORY_MISS, MSG_HISTORY_SNAPSHOT_DONE, MSG_SCREEN_GONE, MSG_STATUS, MSG_WARNING, max_export_payload_for, max_history_payload_for, max_server_payload_for,
     write_client_msg, write_history_request,
@@ -648,6 +648,8 @@ pub struct HostCapabilities {
     /// `"delete-expected"`: atomic locked `screen delete NAME --expected-started <u64>
     /// --expected-last-used <u64>` under `NAME.lifecycle.lock` (Agy-review R1 #11).
     pub delete_expected: bool,
+    /// The host compares the stopped folder and last activity before Archive.
+    pub archive_expected: bool,
     /// `"history-purge"`: clear and delete erase retained screen pictures.
     pub history_purge: bool,
     /// `"control-lock"`: the host's agents honour a person's Take Control (an older
@@ -691,6 +693,7 @@ impl HostCapabilities {
             stop_expected_started: has(&["stop-expected-started", "stop_expected_started"]),
             stop_expected: has(&["stop-expected", "stop_expected"]),
             clear_expected: has(&["clear-expected", "clear_expected"]),
+            archive_expected: has(&["archive-expected"]),
             delete_expected: has(&["delete-expected", "delete_expected"]),
             history_purge: has(&["history-purge"]),
             control_lock: has(&["control-lock", "control_lock"]),
@@ -726,6 +729,7 @@ impl HostCapabilities {
             stop_expected: caps.stop_expected,
             clear_expected: caps.clear_expected,
             delete_expected: caps.delete_expected,
+            archive_expected: false,
             history_purge: caps.history_purge,
             control_lock: caps.can_control,
             screens_state: false,
@@ -1086,6 +1090,17 @@ impl StreamScreenSource {
             *self.expected_started.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
         *self.info.lock().unwrap_or_else(|e| e.into_inner()) = info;
+    }
+
+    /// The listed directory belongs to this particular Archive request.
+    pub fn archive_listed(&self, on: bool, expected: ArchiveTarget) -> Result<(), String> {
+        let caps = self.capabilities_for(|c| c.archive_expected);
+        if caps.proto < 1 || !caps.archive_expected {
+            return Err("Update Olo on the host to archive or unarchive a screen from here.".into());
+        }
+        self.run_checked(&expected.command(&self.id.name, on))?;
+        self.info.lock().unwrap_or_else(|e| e.into_inner()).state = if on { ScreenState::Archived } else { ScreenState::Stopped };
+        Ok(())
     }
 
     fn run_checked(&self, args: &[String]) -> Result<CommandOutput, String> {
@@ -2491,6 +2506,10 @@ fn run_history_session(
     }
     let mut probed_snapshot_done: Option<bool> = None;
     let mut loaded_once = false;
+    let mut log_len = 0usize;
+    let publish_retained = |actions: &[Action], total: usize, index: &Arc<FrameIndex>| {
+        on_event(HistoryEvent::loaded_from(actions.to_vec(), total.saturating_sub(actions.len()), true, false, index.clone()));
+    };
     let mut delivered_actions: Vec<Action> = Vec::new();
     let mut delivered_bytes: Vec<usize> = Vec::new();
     let mut total_action_bytes: usize = 0;
@@ -2610,7 +2629,9 @@ fn run_history_session(
         let mut buf_reader = BufReader::with_capacity(64 << 10, reader);
         let mut canvas = Frame { width: 0, height: 0, rgba: Vec::new() };
         let mut in_snapshot = use_snapshot_done;
-        let mut actions_sync = if loaded_once { ActionsSync::Matching { matched: 0, tail: Vec::new(), tail_bytes: Vec::new(), tail_total_bytes: 0 } } else { ActionsSync::Idle };
+        // A retained suffix cannot be matched against the start of a new snapshot.
+        let mut actions_sync =
+            if loaded_once && delivered_actions.len() == log_len { ActionsSync::Matching { matched: 0, tail: Vec::new(), tail_bytes: Vec::new(), tail_total_bytes: 0 } } else { ActionsSync::Idle };
         let mut staged_index: Option<FrameIndex> = None;
         let mut saw_initial_actions = false;
         let mut saw_initial_index = false;
@@ -2626,6 +2647,10 @@ fn run_history_session(
             }
             match read_history_msg_into_canvas(&mut buf_reader, &mut decoder, &mut canvas) {
                 Ok(Some(DecodedHistoryMsg::Actions { reset, actions: parsed, raw_bytes })) => {
+                    if reset || !saw_initial_actions {
+                        log_len = 0;
+                    }
+                    log_len = log_len.saturating_add(parsed.len());
                     saw_initial_actions = true;
                     if !use_snapshot_done && saw_initial_actions && saw_initial_index {
                         attempt = 0;
@@ -2734,7 +2759,7 @@ fn run_history_session(
                             delivered_actions.extend(parsed.iter().cloned());
                             if trim_retained_actions(&mut delivered_actions, &mut delivered_bytes, &mut total_action_bytes, &limits) {
                                 emitted_this_conn = true;
-                                on_event(HistoryEvent::loaded_with_index(delivered_actions.clone(), true, false, current_index.clone()));
+                                publish_retained(&delivered_actions, log_len, &current_index);
                             } else {
                                 emitted_this_conn = true;
                                 on_event(HistoryEvent::loaded_with_index(parsed, false, false, current_index.clone()));
@@ -2748,7 +2773,7 @@ fn run_history_session(
                         total_action_bytes = delivered_bytes.iter().sum();
                         trim_retained_actions(&mut delivered_actions, &mut delivered_bytes, &mut total_action_bytes, &limits);
                         emitted_this_conn = true;
-                        on_event(HistoryEvent::loaded_with_index(delivered_actions.clone(), true, false, current_index.clone()));
+                        publish_retained(&delivered_actions, log_len, &current_index);
                     } else if reset && matches!(actions_sync, ActionsSync::Matching { .. }) {
                         // Legacy helper without `SnapshotDone`: compare incrementally starting at 0.
                         let prefix_len = delivered_actions.len();
@@ -2763,7 +2788,7 @@ fn run_history_session(
                                 delivered_actions.extend(tail.iter().cloned());
                                 if trim_retained_actions(&mut delivered_actions, &mut delivered_bytes, &mut total_action_bytes, &limits) {
                                     emitted_this_conn = true;
-                                    on_event(HistoryEvent::loaded_with_index(delivered_actions.clone(), true, false, current_index.clone()));
+                                    publish_retained(&delivered_actions, log_len, &current_index);
                                 } else {
                                     emitted_this_conn = true;
                                     on_event(HistoryEvent::loaded_with_index(tail, false, false, current_index.clone()));
@@ -2776,7 +2801,7 @@ fn run_history_session(
                             total_action_bytes = delivered_bytes.iter().sum();
                             trim_retained_actions(&mut delivered_actions, &mut delivered_bytes, &mut total_action_bytes, &limits);
                             emitted_this_conn = true;
-                            on_event(HistoryEvent::loaded_with_index(delivered_actions.clone(), true, false, current_index.clone()));
+                            publish_retained(&delivered_actions, log_len, &current_index);
                         }
                     } else if !reset && let ActionsSync::Matching { matched, .. } = actions_sync {
                         let rem = delivered_actions.len().saturating_sub(matched);
@@ -2791,7 +2816,7 @@ fn run_history_session(
                                 delivered_actions.extend(tail.iter().cloned());
                                 if trim_retained_actions(&mut delivered_actions, &mut delivered_bytes, &mut total_action_bytes, &limits) {
                                     emitted_this_conn = true;
-                                    on_event(HistoryEvent::loaded_with_index(delivered_actions.clone(), true, false, current_index.clone()));
+                                    publish_retained(&delivered_actions, log_len, &current_index);
                                 } else {
                                     emitted_this_conn = true;
                                     on_event(HistoryEvent::loaded_with_index(tail, false, false, current_index.clone()));
@@ -2806,7 +2831,7 @@ fn run_history_session(
                             total_action_bytes = delivered_bytes.iter().sum();
                             trim_retained_actions(&mut delivered_actions, &mut delivered_bytes, &mut total_action_bytes, &limits);
                             emitted_this_conn = true;
-                            on_event(HistoryEvent::loaded_with_index(delivered_actions.clone(), true, false, current_index.clone()));
+                            publish_retained(&delivered_actions, log_len, &current_index);
                         }
                     } else if reset {
                         actions_sync = ActionsSync::Idle;
@@ -2815,7 +2840,7 @@ fn run_history_session(
                         total_action_bytes = delivered_bytes.iter().sum();
                         trim_retained_actions(&mut delivered_actions, &mut delivered_bytes, &mut total_action_bytes, &limits);
                         emitted_this_conn = true;
-                        on_event(HistoryEvent::loaded_with_index(delivered_actions.clone(), true, false, current_index.clone()));
+                        publish_retained(&delivered_actions, log_len, &current_index);
                     } else {
                         actions_sync = ActionsSync::Idle;
                         if !parsed.is_empty() {
@@ -2824,7 +2849,7 @@ fn run_history_session(
                             delivered_actions.extend(parsed.iter().cloned());
                             if trim_retained_actions(&mut delivered_actions, &mut delivered_bytes, &mut total_action_bytes, &limits) {
                                 emitted_this_conn = true;
-                                on_event(HistoryEvent::loaded_with_index(delivered_actions.clone(), true, false, current_index.clone()));
+                                publish_retained(&delivered_actions, log_len, &current_index);
                             } else {
                                 emitted_this_conn = true;
                                 on_event(HistoryEvent::loaded_with_index(parsed, false, false, current_index.clone()));
@@ -2876,7 +2901,7 @@ fn run_history_session(
                                 next.last_size = last_size;
                                 current_index = Arc::new(next);
                                 emitted_this_conn = true;
-                                on_event(HistoryEvent::Loaded { actions: Vec::new(), texts: Vec::new(), reset: false, index_reset: false, frames: current_index.clone() });
+                                on_event(HistoryEvent::Loaded { actions: Vec::new(), first_action: 0, texts: Vec::new(), reset: false, index_reset: false, frames: current_index.clone() });
                             }
                         }
                     } else {
@@ -2888,7 +2913,7 @@ fn run_history_session(
                                 delivered_bytes.truncate(matched);
                                 total_action_bytes = delivered_bytes.iter().sum();
                                 emitted_this_conn = true;
-                                on_event(HistoryEvent::loaded_with_index(delivered_actions.clone(), true, false, current_index.clone()));
+                                publish_retained(&delivered_actions, log_len, &current_index);
                             }
                         }
                         if saw_initial_actions && saw_initial_index {
@@ -2906,7 +2931,7 @@ fn run_history_session(
                                 let mut f = ctrl.frame.lock().unwrap_or_else(|e| e.into_inner());
                                 f.ready = None;
                             }
-                            on_event(HistoryEvent::Loaded { actions: Vec::new(), texts: Vec::new(), reset: false, index_reset: true, frames: current_index.clone() });
+                            on_event(HistoryEvent::Loaded { actions: Vec::new(), first_action: 0, texts: Vec::new(), reset: false, index_reset: true, frames: current_index.clone() });
                         } else {
                             if let (Some(prev_last), Some(first_new)) = (current_index.frames.last(), new_marks.first())
                                 && first_new.at < prev_last.at
@@ -2925,11 +2950,11 @@ fn run_history_session(
                                 next.last_size = last_size;
                                 current_index = Arc::new(next);
                                 emitted_this_conn = true;
-                                on_event(HistoryEvent::Loaded { actions: Vec::new(), texts: Vec::new(), reset: false, index_reset: false, frames: current_index.clone() });
+                                on_event(HistoryEvent::Loaded { actions: Vec::new(), first_action: 0, texts: Vec::new(), reset: false, index_reset: false, frames: current_index.clone() });
                             }
                         }
                         if saw_initial_actions && saw_initial_index && ctrl.need_reactivation_emit.swap(false, Ordering::AcqRel) && !emitted_this_conn {
-                            on_event(HistoryEvent::Loaded { actions: Vec::new(), texts: Vec::new(), reset: false, index_reset: false, frames: current_index.clone() });
+                            on_event(HistoryEvent::Loaded { actions: Vec::new(), first_action: 0, texts: Vec::new(), reset: false, index_reset: false, frames: current_index.clone() });
                         }
                     }
                 }
@@ -2990,7 +3015,14 @@ fn run_history_session(
                             (delivered_actions.clone(), true)
                         }
                         ActionsSync::Matching { matched, tail, tail_bytes, tail_total_bytes } => {
-                            if matched < delivered_actions.len() {
+                            if log_len > matched.saturating_add(tail.len()) {
+                                // The staged tail itself was trimmed. Keeping the old
+                                // prefix would leave a gap in the export row numbers.
+                                delivered_actions = tail;
+                                delivered_bytes = tail_bytes;
+                                total_action_bytes = tail_total_bytes;
+                                (delivered_actions.clone(), true)
+                            } else if matched < delivered_actions.len() {
                                 delivered_actions.truncate(matched);
                                 delivered_bytes.truncate(matched);
                                 total_action_bytes = delivered_bytes.iter().sum();
@@ -3010,7 +3042,8 @@ fn run_history_session(
                     let need_react = ctrl.need_reactivation_emit.swap(false, Ordering::AcqRel);
                     if actions_reset || index_reset || !emit_actions.is_empty() || (need_react && !emitted_this_conn) {
                         emitted_this_conn = true;
-                        on_event(HistoryEvent::loaded_with_index(emit_actions, actions_reset, index_reset, current_index.clone()));
+                        let first_action = log_len.saturating_sub(emit_actions.len());
+                        on_event(HistoryEvent::loaded_from(emit_actions, first_action, actions_reset, index_reset, current_index.clone()));
                     }
                 }
                 Ok(Some(DecodedHistoryMsg::Error { message })) => {
@@ -3157,7 +3190,9 @@ impl StreamScreenSource {
                 return Ok(());
             }
             if wq.control_state != ControlState::Releasing {
-                if !final_events.is_empty() && wq.control_state == ControlState::Held {
+                // Helpers that acknowledge control release their own input.
+                // Our list can be stale by the time control ends.
+                if !ctrl.explicit_control_ack.load(Ordering::Acquire) && !final_events.is_empty() && wq.control_state == ControlState::Held {
                     wq.push_input_bounded(final_events);
                 }
                 let seq = wq.alloc_control_seq();
@@ -3308,7 +3343,7 @@ impl ScreenSource for StreamScreenSource {
         let mut wq = ctrl.write_q.lock().unwrap_or_else(|e| e.into_inner());
         let had = matches!(wq.control_state, ControlState::Requested | ControlState::Held);
         if had && wq.connected && !wq.terminal {
-            if !final_events.is_empty() && wq.control_state == ControlState::Held {
+            if !ctrl.explicit_control_ack.load(Ordering::Acquire) && !final_events.is_empty() && wq.control_state == ControlState::Held {
                 wq.push_input_bounded(final_events);
             }
             let seq = wq.alloc_control_seq();
@@ -3747,11 +3782,11 @@ impl ScreenSource for StreamScreenSource {
         Ok(())
     }
 
-    fn archive(&self, on: bool) -> Result<(), String> {
-        let sub = if on { "archive" } else { "unarchive" };
-        self.run_checked(&[sub.to_owned(), self.id.name.clone()])?;
-        self.info.lock().unwrap_or_else(|e| e.into_inner()).state = if on { ScreenState::Archived } else { ScreenState::Stopped };
-        Ok(())
+    fn archive(&self, _on: bool) -> Result<(), String> {
+        if self.info().state == ScreenState::Running {
+            return Err("The screen is still running. Stop it before archiving.".into());
+        }
+        Err("Choose the saved screen again in Agent Screens to verify it before archiving.".into())
     }
 
     fn delete(&self) -> Result<(), String> {
@@ -4925,7 +4960,8 @@ mod tests {
 
         let mut info = remote_info("qa");
         info.state = ScreenState::Stopped;
-        let caps = HostCapabilities::parse_protocol_json(AFTER_SET_UP).unwrap();
+        let mut caps = HostCapabilities::parse_protocol_json(AFTER_SET_UP).unwrap();
+        caps.archive_expected = true;
         let src = StreamScreenSource::with_host_cache(info, opener.clone(), Arc::new(HostProtocolCache::fixed(caps)));
 
         // Refused start surfaces the helper's exact words.
@@ -4947,9 +4983,13 @@ mod tests {
         src.rename(None).unwrap();
         assert_eq!(src.info().title, None);
         src.clear_history().unwrap();
-        src.archive(true).unwrap();
+        assert!(src.archive(true).is_err(), "a name alone cannot identify a saved screen");
+        let directory = olo_rex_link::screen_wire::ArchiveDirectory { device: 7, inode: 93, changed: 11, changed_ns: 2 };
+        let first = ArchiveTarget { directory, last_used: None };
+        src.archive_listed(true, first).unwrap();
         assert_eq!(src.info().state, ScreenState::Archived);
-        src.archive(false).unwrap();
+        let archived = ArchiveTarget { directory: olo_rex_link::screen_wire::ArchiveDirectory { changed: 12, ..directory }, ..first };
+        src.archive_listed(false, archived).unwrap();
         assert_eq!(src.info().state, ScreenState::Stopped);
         assert_eq!(src.delete().unwrap_err(), "screen qa is running: stop it first");
 
@@ -4957,6 +4997,8 @@ mod tests {
         assert!(matches!(src.info().capabilities.passwords, PasswordsMode::Unavailable(_)));
 
         let calls = opener.cmd_calls.lock().unwrap().clone();
+        let first_arg = serde_json::to_string(&first).unwrap();
+        let archived_arg = serde_json::to_string(&archived).unwrap();
         assert_eq!(
             calls,
             vec![
@@ -4966,8 +5008,8 @@ mod tests {
                 vec!["rename", "qa", "QA Box"],
                 vec!["rename", "qa"],
                 vec!["history", "qa", "--clear"],
-                vec!["archive", "qa"],
-                vec!["unarchive", "qa"],
+                vec!["archive", "--expected-archive", &first_arg, "qa"],
+                vec!["unarchive", "--expected-archive", &archived_arg, "qa"],
                 vec!["delete", "qa"],
             ]
         );
@@ -5144,39 +5186,47 @@ mod tests {
     }
 
     #[test]
+    fn exporting_filtered_history_uses_the_original_row_numbers_after_trimming() {
+        use crate::replay::Replay;
+        let _lint = olo_kit::lint::Lint::new();
+        let (opener, mut hosts) = MockOpener::with_history_hosts(1);
+        let mut host = hosts.remove(0);
+        let mut source = StreamScreenSource::new(remote_info("qa"), opener);
+        source.max_retained_actions = 4;
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("History selection", 1000.0, 800.0), move |cx| Replay::new(Arc::new(source), cx));
+        let mut lines: Vec<_> = (1..=7).map(|i| action_line(i * 100, 10, "click", &[])).collect();
+        lines.push(action_line(800, 10, "type", &["needle"]));
+        write_history_msg(&mut host, &HistoryMsg::Actions { reset: true, lines }).unwrap();
+        write_history_msg(&mut host, &HistoryMsg::SnapshotDone { actions_gen: 1, index_gen: 1 }).unwrap();
+        olo_kit::lint::until_drawn(&window, "trimmed history snapshot", |replay, _| replay.actions().last().is_some_and(|a| a.at == 800));
+        window.update(|replay, cx| replay.choose_search_for_test("needle", cx));
+        let part = || olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|replay: &mut Replay, _| replay.export_part()).unwrap());
+        olo_kit::lint::until_drawn(&window, "filtered history", |replay, _| replay.export_part().is_some_and(|rows| rows.len() == 1));
+        assert_eq!(part(), Some(vec![7]));
+
+        write_history_msg(&mut host, &HistoryMsg::Actions { reset: false, lines: vec![action_line(900, 10, "type", &["needle"])] }).unwrap();
+        olo_kit::lint::until_drawn(&window, "filtered history after another trim", |replay, _| replay.export_part().is_some_and(|rows| rows.len() == 2));
+        assert_eq!(part(), Some(vec![7, 8]));
+    }
+
+    #[test]
     fn review2_f16_drop_returns_immediately_and_cancels_blocked_writer() {
-        struct StalledWriterOpener(Arc<AtomicBool>);
+        use crate::test_wait::{HANG_GUARD, guarded};
+        struct BlockedWriter(std::sync::mpsc::Sender<()>, Receiver<()>);
+        impl Write for BlockedWriter {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                self.0.send(()).unwrap();
+                self.1.recv_timeout(HANG_GUARD).expect("release the stalled writer");
+                Err(io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        struct StalledWriterOpener(Mutex<Option<LiveStream>>);
         impl StreamOpener for StalledWriterOpener {
-            fn open_live(&self, _name: &str, _cancelled: Arc<AtomicBool>) -> Result<LiveStream, String> {
-                struct BlockedReader(Arc<(Mutex<bool>, Condvar)>);
-                impl Read for BlockedReader {
-                    fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
-                        let mut g = self.0.0.lock().unwrap();
-                        while !*g {
-                            g = self.0.1.wait(g).unwrap();
-                        }
-                        Ok(0)
-                    }
-                }
-                struct SlowWriter;
-                impl Write for SlowWriter {
-                    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-                        Ok(buf.len())
-                    }
-                    fn flush(&mut self) -> io::Result<()> {
-                        Ok(())
-                    }
-                }
-                let gate = Arc::new((Mutex::new(false), Condvar::new()));
-                let g2 = gate.clone();
-                let flag = self.0.clone();
-                Ok(LiveStream::with_cancel(BlockedReader(gate), SlowWriter, move || {
-                    flag.store(true, Ordering::SeqCst);
-                    // Simulate slow cancel teardown that must NEVER block UI drop!
-                    std::thread::sleep(Duration::from_millis(180));
-                    *g2.0.lock().unwrap() = true;
-                    g2.1.notify_all();
-                }))
+            fn open_live(&self, _: &str, _: Arc<AtomicBool>) -> Result<LiveStream, String> {
+                self.0.lock().unwrap().take().ok_or_else(|| "already opened".into())
             }
             fn open_history(&self, _: &str, _: Arc<AtomicBool>) -> Result<LiveStream, String> {
                 Err("unused".into())
@@ -5188,16 +5238,22 @@ mod tests {
                 Err("unused".into())
             }
         }
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let src = StreamScreenSource::new(remote_info("qa"), Arc::new(StalledWriterOpener(cancelled.clone())));
-        let handle = src.watch_live(Vec::new(), Box::new(|_| {}));
-        std::thread::sleep(Duration::from_millis(20));
+        let (mut stream, mut host, reading) = stream_with_prefix(Vec::new());
+        host.set_read_timeout(Some(HANG_GUARD)).unwrap();
+        let (writing, blocked) = channel();
+        let (resume, wait) = channel();
+        stream.writer = Box::new(BlockedWriter(writing, wait));
+        let src = StreamScreenSource::new(remote_info("qa"), Arc::new(StalledWriterOpener(Mutex::new(Some(stream)))));
+        let mut handle = src.watch_live(Vec::new(), Box::new(|_| {}));
+        reading.recv_timeout(HANG_GUARD).expect("live reader");
         let ctrl = src.active.lock().unwrap().clone().unwrap();
-        // Cancel hook itself blocks 180 ms in our mock; verify UI drop finishes
-        // without waiting on `session_join` after cancel completes, and all threads exit.
-        drop(handle);
-        assert!(cancelled.load(Ordering::Acquire));
-        wait_threads_zero(&ctrl.live_threads, Duration::from_secs(2));
+        handle.set_paused(true);
+        blocked.recv_timeout(HANG_GUARD).expect("writer sending Pause");
+        // Closing the pane must disconnect the host before the writer can finish.
+        guarded(move || drop(handle));
+        assert_eq!(host.read(&mut [0]).unwrap(), 0);
+        resume.send(()).unwrap();
+        wait_threads_zero(&ctrl.live_threads, HANG_GUARD);
     }
 
     #[test]
@@ -5367,6 +5423,8 @@ mod tests {
         write_server_msg(&mut host, &ServerMsg::Control { held: true, seq: seq2, reason: None }).unwrap();
         assert!(matches!(recv_within(&ev_rx, "grant 2"), LiveEvent::Control { held: true, .. }));
 
+        src.send_input(vec![SyntheticEvent::Key { key: 30, pressed: true }]);
+        assert!(matches!(read_client_msg(&mut host).unwrap(), Some(ClientMsg::Input { .. })));
         let src_w = src.clone();
         let rel_done = Arc::new(AtomicBool::new(false));
         let rel_done_w = rel_done.clone();
@@ -5374,7 +5432,6 @@ mod tests {
             src_w.release_control_and_wait(vec![SyntheticEvent::Key { key: 30, pressed: false }]).unwrap();
             rel_done_w.store(true, Ordering::SeqCst);
         });
-        assert!(matches!(read_client_msg(&mut host).unwrap(), Some(ClientMsg::Input { .. })));
         let rel_seq = match read_client_msg(&mut host).unwrap() {
             Some(ClientMsg::ControlSeq { on: false, seq }) => seq,
             other => panic!("expected ControlSeq(false), got {other:?}"),
@@ -5519,7 +5576,9 @@ mod tests {
         write_server_msg(&mut host, &ServerMsg::Control { held: true, seq: seq1, reason: None }).unwrap();
         assert!(matches!(recv_within(&ev_rx, "grant #1"), LiveEvent::Control { held: true, .. }));
 
-        src.set_controlled(false).unwrap();
+        src.send_input(vec![SyntheticEvent::Button { button: 272, pressed: true }]);
+        assert!(matches!(read_client_msg(&mut host).unwrap(), Some(ClientMsg::Input { .. })));
+        src.release_control(vec![SyntheticEvent::Button { button: 272, pressed: false }]).unwrap();
         let seq2 = match read_client_msg(&mut host).unwrap() {
             Some(ClientMsg::ControlSeq { on: false, seq }) => seq,
             other => panic!("expected release #2, got {other:?}"),
@@ -5561,7 +5620,7 @@ mod tests {
         assert_staged(waiting, &rx);
         write_history_msg(&mut host, &HistoryMsg::SnapshotDone { actions_gen: 1, index_gen: 1 }).unwrap();
         match recv_within(&rx, "multi-chunk initial snapshot") {
-            HistoryEvent::Loaded { actions, texts, reset, index_reset, frames } => {
+            HistoryEvent::Loaded { actions, texts, reset, index_reset, frames, .. } => {
                 assert!(reset);
                 assert!(index_reset);
                 assert_eq!(actions.len(), 3);
@@ -5686,10 +5745,12 @@ mod tests {
         legacy_src.set_controlled(true).unwrap();
         assert_eq!(read_client_msg(&mut live_host).unwrap(), Some(ClientMsg::Control { on: true }));
         assert!(matches!(recv_within(&lev_rx, "legacy local grant"), LiveEvent::Control { held: true, .. }));
-        legacy_src.send_input(vec![SyntheticEvent::Wheel { dx: 0, dy: 1 }]);
+        legacy_src.send_input(vec![SyntheticEvent::Key { key: 30, pressed: true }]);
         assert!(matches!(read_client_msg(&mut live_host).unwrap(), Some(ClientMsg::Input { .. })));
         let lrel = legacy_src.clone();
-        let rel_t = std::thread::spawn(move || lrel.release_control_and_wait(Vec::new()).unwrap());
+        let rel_t = std::thread::spawn(move || lrel.release_control_and_wait(vec![SyntheticEvent::Key { key: 30, pressed: false }]).unwrap());
+        let Some(ClientMsg::Input { json_events }) = read_client_msg(&mut live_host).unwrap() else { panic!("no release for a legacy helper") };
+        assert_eq!(serde_json::from_str::<Vec<SyntheticEvent>>(&json_events).unwrap(), [SyntheticEvent::Key { key: 30, pressed: false }]);
         assert_eq!(read_client_msg(&mut live_host).unwrap(), Some(ClientMsg::Control { on: false }));
         rel_t.join().unwrap();
         drop(lhandle);

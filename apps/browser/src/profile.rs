@@ -387,6 +387,40 @@ impl Drop for Receiver {
     }
 }
 
+// Hub leaves a PID file while it owns the profile. It can survive a crash,
+// so verify the profile argument and the live chain back to a different
+// Browser. Taking Hub's own lock here could interrupt a handoff.
+fn other_browser(profile: &std::path::Path) -> Option<i32> {
+    use olo_protocol::program::born;
+    use rustix::fs::{Mode, OFlags, open};
+    use std::io::Read;
+
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NOCTTY;
+    let file = File::from(open(profile.join("runtime/Ladybird.pid"), flags, Mode::empty()).ok()?);
+    let mut text = String::new();
+    if !file.metadata().ok()?.is_file() || file.take(17).read_to_string(&mut text).ok()? > 16 {
+        return None;
+    }
+    let hub = text.trim().parse::<i32>().ok().filter(|&pid| pid > 1)?;
+    let hub_id @ (worker, _) = born(hub).ok()??;
+    let worker_id @ (browser, _) = born(worker).ok()??;
+    if browser <= 1 || browser == std::process::id() as i32 {
+        return None;
+    }
+    for (pid, name) in [(hub, "ladybird-hub"), (worker, "olo-browser-engine"), (browser, "olo-browser")] {
+        if std::fs::read_link(format!("/proc/{pid}/exe")).ok()?.file_name()?.to_str()?.trim_end_matches(" (deleted)") != name {
+            return None;
+        }
+    }
+    let mut args = Vec::new();
+    File::open(format!("/proc/{hub}/cmdline")).ok()?.take(128 * 1024).read_to_end(&mut args).ok()?;
+    let path = profile.as_os_str().as_encoded_bytes();
+    if !args.ends_with(&[0]) || !args.split(|&b| b == 0).any(|arg| arg.strip_prefix(b"--profile-path=") == Some(path)) {
+        return None;
+    }
+    (born(worker).ok()?? == worker_id && born(hub).ok()?? == hub_id).then_some(browser)
+}
+
 impl Receiver {
     fn video(&self, event: crate::media::Event) -> bool {
         crate::app(crate::AppEvent::Video(self.owner.clone(), self.generation, event));
@@ -400,14 +434,19 @@ impl Receiver {
             if running.as_ref().is_none_or(|r| r.generation != self.generation) {
                 return false;
             }
-            if let Change::Lost(error) = event.change {
+            if let Change::Lost(mut error) = event.change {
                 // The run ends under the lock that begins the next one, and its downloads
                 // go with it.
                 let ended = running.take();
                 owner.transfers.end();
-                owner.hub.store(0, Ordering::Release);
+                let starting = owner.hub.swap(0, Ordering::AcqRel) == 0;
                 drop(running);
                 drop(ended);
+                // The adapter reports a failed initialization as exit 1.
+                // Preserve any more specific error, and any failure after Ready.
+                if starting && !owner.private && error == "Ladybird stopped (exit status: 1)" && other_browser(&owner.directory).is_some() {
+                    error = olo_kit::words::tr("Another copy of Browser is using this profile. Close that copy, then reload the page.").to_owned();
+                }
                 owner.broadcast(|| Msg::DownloadsChanged(true));
                 owner.broadcast(|| Msg::Lost(self.generation, error.clone()));
                 return false;

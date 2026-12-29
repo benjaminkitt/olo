@@ -589,14 +589,7 @@ fn menu(v: &mut Mail, e: &MouseDownEvent, cx: &mut Cx<Mail>) {
         .item("Archive", "archive")
         .enabled(v.book.in_role(&t, olo_mail::Role::Inbox))
         .item(if in_trash { "Delete for Good…" } else { "Move to Trash" }, "trash");
-    let view = cx.view_ref();
-    olo_kit::menu::context_menu(cx, menu, e.position, move |cmd, cx| {
-        let cmd = cmd.to_owned();
-        view.update(cx, move |v: &mut Mail, cx| {
-            use olo_kit::View as _;
-            v.command(&cmd, cx);
-        });
-    });
+    context(v, menu, e.position, cx);
 }
 
 /// The menu of a secondary click on one of several conversations chosen:
@@ -619,12 +612,69 @@ fn many_menu(v: &mut Mail, e: &MouseDownEvent, cx: &mut Cx<Mail>) {
         .item("Archive", "archive")
         .enabled(in_inbox)
         .item(if in_trash { "Delete for Good…" } else { "Move to Trash" }, "trash");
+    context(v, menu, e.position, cx);
+}
+
+/// The selection can move while the menu is open. Keep the conversations
+/// it named and check that they still belong to the same accounts.
+pub fn context(v: &Mail, menu: olo_kit::Menu, at: olo_kit::Point<Pixels>, cx: &mut Cx<Mail>) {
+    use crate::{Action, composer::How};
+    let threads = v.chosen_threads();
+    let delete = v.trash_shown() && threads.iter().any(|t| v.book.in_role(t, olo_mail::Role::Trash));
+    let letter = (threads.len() == 1).then(|| v.reply_letter(threads[0]));
+    let targets: Vec<_> = threads
+        .iter()
+        .map(|t| {
+            let a = &v.book.accounts[t.account];
+            (t.key.clone(), a.account.id(), a.reach.clone())
+        })
+        .collect();
     let view = cx.view_ref();
-    olo_kit::menu::context_menu(cx, menu, e.position, move |cmd, cx| {
+    olo_kit::menu::context_menu(cx, menu, at, move |cmd, cx| {
         let cmd = cmd.to_owned();
+        let targets = targets.clone();
+        let letter = letter.clone();
         view.update(cx, move |v: &mut Mail, cx| {
-            use olo_kit::View as _;
-            v.command(&cmd, cx);
+            let mut keys = Vec::with_capacity(targets.len());
+            for (key, account, reach) in targets {
+                if !v.thread_index(&key).is_some_and(|i| {
+                    let a = &v.book.accounts[v.book.threads[i].account];
+                    a.account.is(&account) && a.reach == reach
+                }) {
+                    v.say(olo_kit::words::tr("That conversation isn’t here any more."), cx);
+                    return;
+                }
+                keys.push(key);
+            }
+            let action = match cmd.as_str() {
+                "reply" | "reply-all" | "forward-message" => {
+                    if let Some(letter) = letter
+                        && !v.leaving
+                        && v.quitting.is_none()
+                        && !crate::resident::quit_pending()
+                    {
+                        let how = match cmd.as_str() {
+                            "reply" => How::Reply,
+                            "reply-all" => How::ReplyAll,
+                            _ => How::Forward,
+                        };
+                        v.reply_to(&letter, how, cx);
+                    }
+                    return;
+                }
+                "archive" => Action::Archive,
+                "trash" if delete && !v.trash_shown() => return,
+                "trash" if delete => Action::Delete,
+                "trash" => Action::Trash,
+                c if c.starts_with("read:") => Action::Read(c.split(':').nth(1) == Some("true")),
+                c if c.starts_with("star:") => Action::Star(c.split(':').nth(1) == Some("true")),
+                c if c.starts_with("snooze:") => {
+                    let Ok(at) = c[7..].parse() else { return };
+                    Action::Snooze(at)
+                }
+                _ => return,
+            };
+            let _ = v.act(&keys, action, cx);
         });
     });
 }

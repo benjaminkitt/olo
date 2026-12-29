@@ -7,7 +7,7 @@ use jiff::{Zoned, civil::DateTime, tz::TimeZone};
 
 use crate::{
     event::{self, Event, Status},
-    store::{Kept, Stored},
+    store::{Choices, Kept, Stored},
 };
 
 /// A calendar read to find in: its name, its address and its events
@@ -16,13 +16,14 @@ use crate::{
 #[derive(Debug, Clone)]
 pub struct Read {
     pub name: String,
+    pub account: String,
     pub href: String,
     pub events: Vec<Stored>,
 }
 
 impl Read {
     pub fn of(kept: &Kept) -> Read {
-        Read { name: kept.name.clone(), href: kept.href.clone(), events: kept.events() }
+        Read { name: kept.name.clone(), account: kept.account.clone(), href: kept.href.clone(), events: kept.events() }
     }
 }
 
@@ -36,6 +37,8 @@ pub const BACK_DAYS: i64 = 366;
 pub struct Found {
     /// Its calendar's name, and its own address.
     pub calendar: String,
+    /// Disambiguate the Show action when two accounts share the collection.
+    pub account: Option<String>,
     pub href: String,
     pub title: String,
     pub location: String,
@@ -63,6 +66,16 @@ fn has(event: &Event, words: &[String]) -> bool {
 /// most. An occurrence changed by itself is found by its own words, and
 /// shown with them.
 pub fn find(cals: &[Read], hidden: &dyn Fn(&str) -> bool, words: &[String], now: &Zoned, most: usize) -> Vec<Found> {
+    matching(cals, |c| !hidden(&c.href), words, now, most)
+}
+
+/// Search the calendars visible in Calendar, including each account's
+/// choice for shared collections.
+pub fn find_visible(cals: &[Read], choices: &Choices, words: &[String], now: &Zoned, most: usize) -> Vec<Found> {
+    matching(cals, |c| choices.shows_collection(&c.account, &c.href), words, now, most)
+}
+
+fn matching(cals: &[Read], visible: impl Fn(&Read) -> bool, words: &[String], now: &Zoned, most: usize) -> Vec<Found> {
     if words.is_empty() {
         return Vec::new();
     }
@@ -70,7 +83,8 @@ pub fn find(cals: &[Read], hidden: &dyn Fn(&str) -> bool, words: &[String], now:
     let days = |n: i64| now.checked_add(jiff::Span::new().days(n)).unwrap_or_else(|_| now.clone());
     let (soon, far, back) = (days(35), days(AHEAD_DAYS), days(-BACK_DAYS));
     let mut found = Vec::new();
-    for cal in cals.iter().filter(|k| !hidden(&k.href)) {
+    for cal in cals.iter().filter(|c| visible(c)) {
+        let shared = cals.iter().any(|other| other.href == cal.href && other.account != cal.account);
         for stored in &cal.events {
             if stored.event.status == Status::Cancelled || !(has(&stored.event, words) || stored.overrides.iter().any(|o| has(o, words))) {
                 continue;
@@ -93,6 +107,7 @@ pub fn find(cals: &[Read], hidden: &dyn Fn(&str) -> bool, words: &[String], now:
             let e = of(&at);
             found.push(Found {
                 calendar: cal.name.clone(),
+                account: shared.then(|| cal.account.clone()),
                 href: stored.href.clone(),
                 title: if e.summary.trim().is_empty() { "(No title)".to_owned() } else { e.summary.trim().to_owned() },
                 location: e.location.trim().to_owned(),

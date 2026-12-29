@@ -196,13 +196,13 @@ fn decode(path: &Path) -> Result<DynamicImage, String> {
     olo_images::open(path).map(|(img, _)| img)
 }
 
-/// Read `path` the right way up and scale it to cover `size`, cropping the
+/// Scale the decoded picture to cover the display, cropping the
 /// overhang evenly (a centred "fill", as most desktops default to). One
 /// copy of the picture at a time: cropped as it is scaled, in 8 bits
 /// (an 8K picture would otherwise pass through several full-size copies
 /// and a float one, hundreds of megabytes, for each display at once).
-fn load(path: &Path, (w, h): (u32, u32)) -> Result<RgbaImage, String> {
-    let img = decode(path)?.into_rgba8();
+fn cover(img: DynamicImage, (w, h): (u32, u32)) -> Result<RgbaImage, String> {
+    let img = img.into_rgba8();
     let (sw, sh) = (img.width().max(1), img.height().max(1));
     let scale = (w as f64 / sw as f64).max(h as f64 / sh as f64);
     let (cw, ch) = (((w as f64 / scale).round() as u32).clamp(1, sw), ((h as f64 / scale).round() as u32).clamp(1, sh));
@@ -228,13 +228,14 @@ fn load(path: &Path, (w, h): (u32, u32)) -> Result<RgbaImage, String> {
 /// says (once, filtered) and repeated across `size` from its top left, as
 /// a desktop pattern is. Not made square: a tile needn't be (Windows 3.1's
 /// Honey is 28 × 46, CDE's skies 8 × 1024, Mac OS 9's strips 16 × 256),
-/// and `load` crops to cover what it's asked, so a strip kept only its
+/// and `cover` crops to the requested size, so a strip kept only its
 /// middle (CDE's SkyLight, a gradient, came out one flat colour).
 fn load_tile(path: &Path, side: u32, (w, h): (u32, u32)) -> Result<RgbaImage, String> {
-    let (pw, ph) = reader(path)?.into_dimensions().map_err(|e| e.to_string())?;
+    let img = decode(path)?;
+    let (pw, ph) = (img.width(), img.height());
     let wide = side.max(1);
     let tall = (wide as f64 * ph as f64 / pw.max(1) as f64).round().max(1.0) as u32;
-    let tile = load(path, (wide, tall))?;
+    let tile = cover(img, (wide, tall))?;
     let (tw, th) = (tile.width() as usize, tile.height() as usize);
     let mut out = RgbaImage::new(w, h);
     let (row_bytes, tile_bytes) = (w as usize * 4, tw * 4);
@@ -256,9 +257,10 @@ fn load_picture(key: &Key) -> Result<Picture, String> {
     if let Some(side) = key.tile {
         return load_tile(&key.path, side, key.size).map(Picture::Sdr);
     }
-    let img = load(&key.path, key.size)?;
+    let img = decode(&key.path)?;
+    let source = (img.width(), img.height());
+    let img = cover(img, key.size)?;
     let Some(gain) = &key.gain else { return Ok(Picture::Sdr(img)) };
-    let source = reader(&key.path)?.into_dimensions().map_err(|e| e.to_string())?;
     match load_gain(gain, source, key.size) {
         Ok(map) => Ok(Picture::Hdr { w: img.width() as usize, h: img.height() as usize, pixels: olo_images::gain::apply(img.as_raw(), map.as_raw()) }),
         Err(e) => {
@@ -268,20 +270,15 @@ fn load_picture(key: &Key) -> Result<Picture, String> {
     }
 }
 
-/// `path` to read as `image::ImageReader::open` reads it (its format by
-/// its extension), only if it is a regular file, since a FIFO named as a
-/// pattern or a gain map held the worker for good.
-fn reader(path: &Path) -> Result<image::ImageReader<std::io::BufReader<std::fs::File>>, String> {
+/// Gain map `path` for a picture `source` pixels big, scaled and cropped
+/// to `size` as `cover` does the picture.
+fn load_gain(path: &Path, (sw, sh): (u32, u32), (w, h): (u32, u32)) -> Result<image::GrayImage, String> {
     let file = olo_images::open_regular(path).map_err(|e| e.to_string())?;
     let mut reader = image::ImageReader::new(std::io::BufReader::new(file));
-    reader.set_format(image::ImageFormat::from_path(path).map_err(|e| e.to_string())?);
-    Ok(reader)
-}
-
-/// Gain map `path` for a picture `source` pixels big, scaled and cropped
-/// to `size` as `load` does the picture.
-fn load_gain(path: &Path, (sw, sh): (u32, u32), (w, h): (u32, u32)) -> Result<image::GrayImage, String> {
-    let map = reader(path)?.decode().map_err(|e| e.to_string())?.into_luma8();
+    if let Ok(format) = image::ImageFormat::from_path(path) {
+        reader.set_format(format);
+    }
+    let map = reader.with_guessed_format().map_err(|e| e.to_string())?.decode().map_err(|e| e.to_string())?.into_luma8();
     let (gw, gh) = (map.width().max(1), map.height().max(1));
     let (sw, sh) = (sw.max(1), sh.max(1));
     let scale = (w as f64 / sw as f64).max(h as f64 / sh as f64);
@@ -481,12 +478,12 @@ mod tests {
         let path = dir.path().join("wide.png");
         img.save(&path).unwrap();
         // Into a square: the middle 100×100 survives, scaled to 50×50.
-        let out = load(&path, (50, 50)).unwrap();
+        let out = cover(decode(&path).unwrap(), (50, 50)).unwrap();
         assert_eq!(out.dimensions(), (50, 50));
         assert_eq!(out.get_pixel(25, 25)[1], 255);
         assert!(out.get_pixel(0, 25)[0] > 200);
         assert!(out.get_pixel(49, 25)[2] > 200);
-        assert!(load(&dir.path().join("missing.png"), (10, 10)).is_err());
+        assert!(decode(&dir.path().join("missing.png")).is_err());
     }
 
     /// A tile that isn't square repeats at its own height: CDE's skies
@@ -497,14 +494,24 @@ mod tests {
         let dir = test_dir::new("wallpaper-tile-");
         // 4 × 32: its top half white, its bottom half black.
         let img = RgbaImage::from_fn(4, 32, |_, y| if y < 16 { image::Rgba([255, 255, 255, 255]) } else { image::Rgba([0, 0, 0, 255]) });
-        let path = dir.path().join("tall.png");
-        img.save(&path).unwrap();
+        let path = dir.path().join("tall.pattern");
+        img.save_with_format(&path, image::ImageFormat::Png).unwrap();
         // 2 device pixels wide, so 16 tall: white rows 0–7, black 8–15, again from 16.
         let out = load_tile(&path, 2, (6, 40)).unwrap();
         assert_eq!(out.dimensions(), (6, 40));
         for (y, white) in [(2, true), (12, false), (18, true), (28, false), (34, true)] {
             assert_eq!(out.get_pixel(5, y)[0] > 128, white, "row {y}");
         }
+    }
+
+    #[test]
+    fn a_wallpaper_and_its_gain_map_can_be_named_without_extensions() {
+        let dir = test_dir::new("wallpaper-hdr-");
+        let (path, gain) = (dir.path().join("wallpaper"), dir.path().join("gain"));
+        RgbaImage::from_pixel(8, 4, image::Rgba([90, 110, 102, 255])).save_with_format(&path, image::ImageFormat::Png).unwrap();
+        image::GrayImage::from_pixel(4, 2, image::Luma([160])).save_with_format(&gain, image::ImageFormat::Png).unwrap();
+        let key = Key { path, size: (6, 5), gain: Some(gain), tile: None };
+        assert!(matches!(load_picture(&key).unwrap(), Picture::Hdr { w: 6, h: 5, .. }));
     }
 
     /// A FIFO holds the worker up no more. Named as a tile it is no
@@ -591,7 +598,7 @@ mod tests {
         let Some(path) = std::fs::read_dir("/usr/share/backgrounds/gnome").into_iter().flatten().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "jxl")) else {
             return;
         };
-        let out = load(&path, (64, 40)).unwrap();
+        let out = cover(decode(&path).unwrap(), (64, 40)).unwrap();
         assert_eq!(out.dimensions(), (64, 40));
     }
 }

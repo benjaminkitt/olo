@@ -77,7 +77,7 @@ impl Workspace {
             _ => 0,
         };
         let start = self.paths[side].parent().or_else(|| self.paths[1 - side].parent()).unwrap_or(Path::new("")).to_owned();
-        let name = self.paths[side].file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let name = self.paths[side].file_name().unwrap_or_default().to_owned();
         let mode = self.mode;
         self.cancel(cx);
         let task = self.task;
@@ -88,7 +88,16 @@ impl Workspace {
                 let panel = match purpose {
                     Purpose::Side(_) if mode == Mode::Folders => FilePanel::folder(start),
                     Purpose::Side(_) if mode == Mode::Images => FilePanel::open(start).types(&["png", "jpg", "jpeg", "gif", "bmp", "webp", "tiff", "tif"]),
-                    Purpose::Save(2) => FilePanel::save(start, if name.is_empty() { "merged.txt".to_owned() } else { format!("merged-{name}") }),
+                    Purpose::Save(2) => {
+                        let mut suggested = std::ffi::OsString::from("merged");
+                        if name.is_empty() {
+                            suggested.push(".txt");
+                        } else {
+                            suggested.push("-");
+                            suggested.push(name);
+                        }
+                        FilePanel::save(start, suggested)
+                    }
                     Purpose::Save(_) => FilePanel::save(start, name),
                     Purpose::Export => FilePanel::save(start, "changes.patch"),
                     Purpose::SessionSave => FilePanel::save(start, "comparison.olocompare"),

@@ -33,7 +33,7 @@ fn keys_channel(sock_path: &std::path::Path, writer: &str) -> Result<(), String>
     }
     let mut daemon = std::os::unix::net::UnixStream::connect(sock_path).map_err(|e| format!("cannot reach the daemon at {}: {e}", sock_path.display()))?;
     daemon.write_all(format!("{} {writer}\n", olo_armada_proto::keys::KEYS_HEADER).as_bytes()).map_err(|e| e.to_string())?;
-    relay(daemon)
+    relay(daemon, false)
 }
 
 /// `olo-armadad screen-relay [--once] RUN HELPER-ID ARGS...`: a command of Olo's helper on
@@ -68,7 +68,7 @@ pub fn screen_relay(sock_path: &std::path::Path, run: &str, helper: &str, args: 
         // (A stream as long as its screen is followed: no time on it.)
         let _ = daemon.set_read_timeout(None);
         let _ = daemon.set_write_timeout(None);
-        return relay(daemon).map(|()| 0);
+        return relay(daemon, false).map(|()| 0);
     }
     // (One line, how it went: the supervisor keeps 4 MiB of each of what it says, so it is
     // no longer than that, escaped; and within the two minutes the command is given, with
@@ -97,9 +97,8 @@ pub fn screen_relay(sock_path: &std::path::Path, run: &str, helper: &str, args: 
     Ok(if (0..=255).contains(&ended.code) { ended.code } else { 1 })
 }
 
-/// This program's input to `daemon`, and what it says to this program's output, till
-/// either ends.
-fn relay(mut daemon: std::os::unix::net::UnixStream) -> Result<(), String> {
+/// A forwarded TCP port can finish its output while it still reads the request.
+fn relay(mut daemon: std::os::unix::net::UnixStream, port: bool) -> Result<(), String> {
     use std::io::Read as _;
     let mut to_daemon = daemon.try_clone().map_err(|e| e.to_string())?;
     let answers = std::thread::spawn(move || {
@@ -117,6 +116,21 @@ fn relay(mut daemon: std::os::unix::net::UnixStream) -> Result<(), String> {
     let mut out = io::stdout().lock();
     let mut buf = vec![0u8; 64 * 1024];
     while let Ok(n) = daemon.read(&mut buf) {
+        if n == 0 && port {
+            use std::os::fd::AsRawFd as _;
+            // SSH sends EOF once both output pipes close. Dropping the stdout
+            // lock alone leaves the pipe open until this process exits.
+            let sink = std::fs::File::options().write(true).open("/dev/null").map_err(|e| e.to_string())?;
+            for fd in [libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+                // SAFETY: this process serves only this port. Replace each
+                // descriptor atomically so the standard handles stay valid.
+                if unsafe { libc::dup2(sink.as_raw_fd(), fd) } < 0 {
+                    return Err(io::Error::last_os_error().to_string());
+                }
+            }
+            let _ = answers.join();
+            return Ok(());
+        }
         if n == 0 || out.write_all(&buf[..n]).is_err() || out.flush().is_err() {
             break;
         }
@@ -201,7 +215,7 @@ fn stream_to_daemon(sock_path: &std::path::Path, word: &str, header: &impl serde
     let mut daemon = std::os::unix::net::UnixStream::connect(sock_path).map_err(|e| format!("{}: {e}", sock_path.display()))?;
     let json = serde_json::to_string(header).map_err(|e| e.to_string())?;
     daemon.write_all(format!("{word} {json}\n").as_bytes()).map_err(|e| e.to_string())?;
-    relay(daemon)
+    relay(daemon, word == olo_armada_proto::ports::HEADER)
 }
 
 /// A file's bytes (`--mode files`, [`olo_armada_proto::files`]): the header this program
@@ -254,7 +268,7 @@ fn present_channel(sock_path: &std::path::Path, identity: UserIdentity) -> Resul
     let json = serde_json::to_string(&header).map_err(|e| e.to_string())?;
     let mut daemon = std::os::unix::net::UnixStream::connect(sock_path).map_err(|e| format!("cannot reach the daemon at {}: {e}", sock_path.display()))?;
     daemon.write_all(format!("{PRESENT_HEADER} {json}\n").as_bytes()).map_err(|e| e.to_string())?;
-    relay(daemon)
+    relay(daemon, false)
 }
 
 /// Checks whether an idle persistent Unix socket is still open and free of unexpected
@@ -365,7 +379,7 @@ enum BridgeCall {
 /// Connect to a Unix domain stream socket before `deadline`. Handles both `EINPROGRESS`
 /// (via `poll(POLLOUT)` + `SO_ERROR`) and Linux `AF_UNIX` full-backlog `EAGAIN` (with a
 /// 5 ms capped sleep between retries so we neither wedge indefinitely nor hot-spin CPU).
-fn connect_unix_by_deadline(path: &std::path::Path, deadline: std::time::Instant) -> io::Result<std::os::unix::net::UnixStream> {
+pub(crate) fn connect_unix_by_deadline(path: &std::path::Path, deadline: std::time::Instant) -> io::Result<std::os::unix::net::UnixStream> {
     use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
     use std::os::unix::ffi::OsStrExt as _;
     use std::os::unix::net::UnixStream;
@@ -779,6 +793,25 @@ mod tests {
     }
 
     #[test]
+    fn legacy_rpc_stops_writing_when_the_daemon_never_reads() {
+        use std::os::fd::AsRawFd as _;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = std::fs::File::open(dir.path()).unwrap();
+        let sock = PathBuf::from(format!("/proc/self/fd/{}/legacy.sock", folder.as_raw_fd()));
+        let listener = UnixListener::bind(&sock).unwrap();
+        let (sent, received) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let request = olo_armada_proto::Request::JobShow { job_id: "x".repeat(2 << 20) };
+            let env = RpcEnvelope { id: 1, caller: Default::default(), request };
+            let _ = sent.send(crate::server::unix_rpc_tracked(&sock, &env, 0, Duration::from_millis(300)));
+        });
+        let result = received.recv_timeout(Duration::from_secs(3));
+        drop(listener);
+        worker.join().unwrap();
+        assert!(matches!(result, Ok(Err(crate::server::RpcFailure::BeforeRequest(why))) if why.contains("timed out")), "the legacy write exceeded its deadline or counted as submitted");
+    }
+
+    #[test]
     fn bridge_rpc_connect_respects_handshake_deadline_on_full_backlog() {
         use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
         use std::os::unix::ffi::OsStrExt as _;
@@ -829,13 +862,16 @@ mod tests {
             let mut persistent = None;
             let mut supported = None;
             let res = bridge_rpc_call(&sock_for_worker, ident, r#"{"id":99}"#, &mut persistent, &mut supported, Duration::from_millis(120), Duration::from_millis(120));
-            let _ = tx.send((res, supported, persistent.is_none()));
+            let env = RpcEnvelope { id: 100, caller: Default::default(), request: olo_armada_proto::Request::TreeList };
+            let legacy = crate::server::unix_rpc_tracked(&sock_for_worker, &env, 0, Duration::from_millis(120));
+            let _ = tx.send((res, supported, persistent.is_none(), legacy));
         });
         let outcome = rx.recv_timeout(Duration::from_secs(3));
         drop(held_clients);
         drop(lfd);
         let _ = worker.join();
-        let (res, supported, persistent_none) = outcome.expect("bridge_rpc_call blocked past connect deadline on full Unix backlog");
+        let (res, supported, persistent_none, legacy) = outcome.expect("an RPC blocked past its connect deadline on a full Unix backlog");
+        assert!(matches!(legacy, Err(crate::server::RpcFailure::BeforeRequest(why)) if why.contains("timed out")));
         assert!(matches!(res, BridgeCall::Unreachable(ref msg) if msg.contains("daemon connect timed out")), "full backlog connect must report daemon connect timed out, got {res:?}");
         assert_eq!(supported, None, "connect timeout must not permanently disable BRIDGE_RPC");
         assert!(persistent_none);

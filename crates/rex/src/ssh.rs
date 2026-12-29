@@ -1351,7 +1351,7 @@ impl SshSessionPool {
             return Err(RexError::Ssh(format!("the agent forwarded to {} was revoked or replaced before completing", target.display())));
         }
         if slot.expected.as_ref().is_some_and(|exp| verified != Some(exp)) {
-            return Err(RexError::SshHostUnknown(format!("{} identity changed before agent forwarding completed", target.display())));
+            return Err(RexError::SshAgentIdentityChanged(target.display()));
         }
         if self.network_of(target) != expected_net {
             return Err(RexError::Ssh(format!("the agent forwarded to {} on a network since left was let go of", target.display())));
@@ -2184,7 +2184,7 @@ impl SshSessionPool {
         if let Some(exp) = &expected_verified
             && pooled.verified.as_ref() != Some(exp)
         {
-            return Err(RexError::SshHostUnknown(format!("{}’s SSH host or account changed while connected", target.display())));
+            return Err(RexError::SshAgentIdentityChanged(target.display()));
         }
         let kept = async {
             channel.agent_forward(false).await.map_err(|e| RexError::Ssh(format!("asking {} to forward the agent failed: {e}", target.display())))?;
@@ -4530,6 +4530,55 @@ pub fn screen_command(helper: Option<&str>, args: &[String]) -> String {
 mod dial_tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn ssh_key_files_follow_regular_links_and_refuse_pipes() {
+        use russh::keys::{
+            self, PrivateKey,
+            ssh_key::{self, LineEnding, certificate, private::Ed25519Keypair},
+        };
+        use std::io::ErrorKind;
+        use std::os::unix::{ffi::OsStrExt as _, fs::OpenOptionsExt as _};
+
+        let dir = crate::test_dir::new("rex-key-files-");
+        let path = dir.path().join("fixture");
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink("fixture", &link).unwrap();
+        let signer = PrivateKey::from(Ed25519Keypair::from_seed(&[1; 32]));
+        let key = PrivateKey::from(Ed25519Keypair::from_seed(&[2; 32]));
+        let mut builder = certificate::Builder::new(vec![3; 32], key.public_key(), 0, u64::MAX).unwrap();
+        builder.valid_principal("fixture").unwrap();
+        let certificate = builder.sign(&signer).unwrap();
+        std::fs::write(&path, key.to_openssh(LineEnding::LF).unwrap().as_bytes()).unwrap();
+        assert_eq!(keys::load_secret_key(&link, None).unwrap().public_key(), key.public_key());
+        std::fs::write(&path, key.public_key().to_openssh().unwrap()).unwrap();
+        assert_eq!(&keys::load_public_key(&link).unwrap(), key.public_key());
+        std::fs::write(&path, certificate.to_openssh().unwrap()).unwrap();
+        assert_eq!(keys::load_openssh_certificate(&link).unwrap(), certificate);
+
+        // Replace the linked file with a FIFO. Keep a writer open so a
+        // blocking reader would wait for input even after opening it.
+        std::fs::remove_file(&path).unwrap();
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: name is a terminated path inside this test's private folder.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let writer = std::fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_NONBLOCK).open(&path).unwrap();
+        let (send, recv) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let refused = [
+                matches!(keys::load_secret_key(&link, None), Err(keys::Error::IO(e)) if e.kind() == ErrorKind::InvalidInput),
+                matches!(keys::load_public_key(&link), Err(keys::Error::IO(e)) if e.kind() == ErrorKind::InvalidInput),
+                matches!(keys::load_openssh_certificate(&link), Err(ssh_key::Error::Io(ErrorKind::InvalidInput))),
+            ];
+            let _ = send.send(refused);
+        });
+        let refused = recv.recv_timeout(Duration::from_secs(3));
+        std::fs::remove_file(path).unwrap();
+        drop(writer);
+        reader.join().unwrap();
+        assert_eq!(refused, Ok([true; 3]), "an SSH file loader waited for data or parsed the pipe");
+    }
+
     #[tokio::test]
     async fn known_hosts_policy_applies_before_the_primary_key_pin() {
         use russh::keys::{
@@ -5353,7 +5402,8 @@ mod dial_tests {
         assert!(pool.install_kept_agent(&target, new_net, relay_gen, pooled.verified.as_ref(), mk(1, new_net)).is_err(), "older ID must not overwrite newer");
         // A mismatched verified identity (e.g. ~/.ssh/config pointed to another account) is refused.
         let other = Verified { hostname: "other.example".into(), port: 22, user: "other".into(), key: "ssh-ed25519 AAAA".into() };
-        assert!(matches!(pool.install_kept_agent(&target, new_net, relay_gen, Some(&other), mk(4, new_net)), Err(RexError::SshHostUnknown(_))));
+        let changed = pool.install_kept_agent(&target, new_net, relay_gen, Some(&other), mk(4, new_net)).err().expect("the grant belongs to another identity");
+        assert!(matches!(changed, RexError::SshAgentIdentityChanged(ref host) if *host == target.display()), "{changed}");
         assert_eq!(pool.agent_channels.lock().unwrap().get(&target).map(|k| k.id), Some(2));
         srv.abort();
     }
@@ -6280,6 +6330,11 @@ mod round3_mock_server_tests {
         let target = SshTarget::parse("ssh://tester@127.0.0.1:22").unwrap();
         let stats = Arc::new(MockStats::default());
         let (_pooled, srv) = attach_mock_primary(&pool, &target, stats.clone(), 65536).await;
+        let other = Verified { hostname: "other.example".into(), port: 22, user: "other".into(), key: "ssh-ed25519 AAAA".into() };
+        pool.set_agent_pinned(&target, Some(Arc::new(|_| Some(Vec::new()))), Some(other));
+        let changed = pool.forward_agent_watched_opts(&target, None, false).await.unwrap_err();
+        assert!(matches!(changed, RexError::SshAgentIdentityChanged(ref host) if *host == target.display()), "{changed}");
+        assert_eq!(stats.agent_forward_count.load(Ordering::SeqCst), 0);
         pool.set_agent(&target, Some(Arc::new(|_| Some(Vec::new()))));
 
         // 1. Peer closes AGENT_KEPT channel while SSH session stays alive -> ChannelClosed fires immediately,
@@ -7578,7 +7633,7 @@ mod round3_mock_server_tests {
         assert!(!closed3.load(std::sync::atomic::Ordering::SeqCst));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn put_stream_drain_renews_pre_exit_only_and_fixes_post_exit_deadline() {
         use russh::ChannelMsg;
         // 1. Pre-exit drain receives 5 progress lines 60 ms apart (300 ms total) with a 180 ms

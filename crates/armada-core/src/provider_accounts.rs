@@ -364,7 +364,8 @@ fn unavailable() -> (String, String) {
 
 /// Why an operator's command was refused: a state of the pool's, or a
 /// program that can't change hands.
-enum Refused {
+#[derive(Debug)]
+pub(super) enum Refused {
     State(State),
     Program(ModeCause),
 }

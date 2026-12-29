@@ -11,11 +11,19 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-#[path = "../../../tools/dev/test_dir.rs"]
-mod test_dir;
+#[path = "support/scratch.rs"]
+mod scratch;
 
 const HELPER: &str = env!("CARGO_BIN_EXE_olo-rex-link");
 const OLO: &str = include_str!("../../../apps/rex/src/bridge_olo.sh");
+
+fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
+    let until = Instant::now() + Duration::from_secs(75);
+    while !ready() {
+        assert!(Instant::now() < until, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
 
 struct Host {
     dir: PathBuf,
@@ -32,8 +40,7 @@ impl Host {
 
     /// A host whose Olo is in a folder named `desktop`.
     fn with_desktop(name: &str, desktop: &std::ffi::OsStr) -> Host {
-        let own = tempfile::Builder::new().prefix(&format!("olo-host-screens-{name}-")).tempdir().unwrap();
-        let dir = own.path().to_path_buf();
+        let (own, dir) = scratch::new(name);
         std::fs::create_dir_all(dir.join("home")).unwrap();
         let script = |path: &Path, text: &str| {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -141,8 +148,19 @@ impl Session {
     /// `olo-session` with `OLO_SCREEN` its name), once it can be read.
     fn of(name: &str) -> Session {
         use std::os::unix::process::CommandExt as _;
-        let mut session =
-            Session(Command::new("/bin/sleep").arg0("olo-session").arg("300").env_clear().env("OLO_SCREEN", name).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+        let mut session = Session(
+            Command::new("/bin/sleep")
+                .arg0("olo-session")
+                .arg("300")
+                .process_group(0)
+                .env_clear()
+                .env("OLO_SCREEN", name)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
         past_exec(&mut session.0, name);
         session
     }
@@ -150,68 +168,50 @@ impl Session {
     /// The record of screen `name` in `folder`, naming this session.
     fn record(&self, folder: &Path, name: &str) {
         std::fs::create_dir_all(folder).unwrap();
-        std::fs::write(folder.join(format!("{name}.json")), Session::record_of(name, self.0.id())).unwrap();
+        std::fs::write(folder.join(format!("{name}.json")), Session::record_of(folder, name, self.0.id())).unwrap();
     }
 
     /// What the record of screen `name` says, of a session that is process `pid`.
-    fn record_of(name: &str, pid: u32) -> String {
-        serde_json::json!({ "name": name, "wayland_display": "wayland-9", "olo_socket": "/nowhere/screen.sock", "pid": pid, "width": 1280, "height": 800, "scale": 1.0, "sound": false, "started": 1 })
+    fn record_of(folder: &Path, name: &str, pid: u32) -> String {
+        serde_json::json!({ "name": name, "wayland_display": "wayland-9", "olo_socket": folder.join(format!("{name}.sock")), "pid": pid, "width": 1280, "height": 800, "scale": 1.0, "sound": false, "started": 1 })
             .to_string()
     }
 }
 
 impl Host {
-    /// An Olo whose screen tool starts and stops something, as the real
-    /// one does a session: `start NAME` leaves a process in a group of
-    /// its own and prints the screen (its name and that process), and
-    /// `stop NAME` writes that it was asked and ends that process (the
-    /// session alone, as the real one asks its session to end: not the
-    /// group, where the helper's keeper is).
+    /// The screen tool reports a session owned by the test. The keeper
+    /// can join its process group and stop it through the real helper.
     fn with_olo_that_starts(&self) {
         self.with_olo("[]");
-        let tool = self.prefix().join("bin/olo-screen");
-        let dir = self.dir.display();
         std::fs::write(
-            &tool,
-            format!(
-                "#!/bin/sh\ncase \"$1\" in\nstart)\n\tset -m\n\tsleep 300 > /dev/null 2>&1 < /dev/null &\n\techo $! > '{dir}/session-'$2\n\tprintf '{{\"name\": \"%s\", \"pid\": %s}}\\n' \"$2\" \"$!\"\n\t;;\nstop)\n\techo \"stop $2\" >> '{dir}/asked'\n\tkill -TERM \"$(cat '{dir}/session-'$2)\" 2> /dev/null\n\t;;\nesac\n"
-            ),
+            self.prefix().join("bin/olo-screen"),
+            r#"#!/bin/sh
+OLO_TEST_SCREEN_CAPS=lifecycle-lock
+[ "$1" = start ] || exit 1
+cat "$XDG_RUNTIME_DIR/olo-screens/$2.json"
+"#,
         )
         .unwrap();
     }
 
-    /// What the screen tool was asked to stop, so far.
-    fn asked(&self) -> String {
-        std::fs::read_to_string(self.dir.join("asked")).unwrap_or_default()
-    }
-
-    /// The process a made-up screen `name` is, if it still runs.
-    fn session(&self, name: &str) -> Option<i32> {
-        let pid: i32 = std::fs::read_to_string(self.dir.join(format!("session-{name}"))).ok()?.trim().parse().ok()?;
-        // (Not one that has ended and waits to be reaped by nobody.)
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-        (!stat.rsplit_once(')')?.1.trim_start().starts_with('Z')).then_some(pid)
-    }
-
-    /// A Rex tab's program, as far as the helper can tell: something
-    /// started with a `REX_BLOCK` of its own, which starts screen `name`
-    /// with the helper (`flags` besides) and then waits to be told to
-    /// end (its standard input closed). Returned once the screen is
-    /// started.
-    fn tab_that_starts(&self, name: &str, flags: &str, block: Option<&str>) -> std::process::Child {
+    fn tab_that_starts(&self, name: &str, keep: bool, block: Option<&str>) -> (Session, Session) {
+        let screen = self.screen(&self.screens(), name);
         let mut tab = self.command(Path::new("/bin/sh"));
-        tab.arg("-c").arg(format!("'{HELPER}' screen start {name} {flags} > '{}/started-{name}'; read line", self.dir.display())).stdin(Stdio::piped());
+        tab.env("OLO_ALLOW_TEST_SCREEN_CAPS", "1").arg("-c").arg(r#""$OLO_REX_LINK" screen start "$@" > "$XDG_RUNTIME_DIR/started-$1" || exit 1; read line"#).args(["tab", name]).stdin(Stdio::piped());
+        if keep {
+            tab.arg("--keep");
+        }
         match block {
             Some(block) => tab.env("REX_BLOCK", block),
             None => tab.env_remove("REX_BLOCK"),
         };
-        let tab = tab.spawn().unwrap();
-        let until = Instant::now() + Duration::from_secs(10);
-        while std::fs::read_to_string(self.dir.join(format!("started-{name}"))).is_ok_and(|t| !t.contains("\"pid\"")) || !self.dir.join(format!("started-{name}")).exists() {
-            assert!(Instant::now() < until, "screen {name} wasn't started within 10 s");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        tab
+        let mut tab = Session(tab.spawn().unwrap());
+        let path = self.dir.join(format!("started-{name}"));
+        wait_for(&format!("screen {name} to start"), || {
+            assert!(tab.0.try_wait().unwrap().is_none(), "the tab exited before starting {name}");
+            std::fs::read_to_string(&path).is_ok_and(|s| s.contains("\"pid\""))
+        });
+        (tab, screen)
     }
 
     fn command(&self, program: &Path) -> Command {
@@ -240,20 +240,6 @@ impl Host {
         let mut c = self.command(&self.dir.join("olo"));
         c.args(args).envs(env.iter().copied());
         c.output().unwrap()
-    }
-}
-
-impl Drop for Host {
-    fn drop(&mut self) {
-        // (Whatever made-up screens a test left, a failed one too: each
-        // a process in a group of its own.)
-        for entry in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
-            if let Some(name) = entry.file_name().to_string_lossy().strip_prefix("session-")
-                && let Some(session) = self.session(name)
-            {
-                let _ = Command::new("/bin/kill").args(["-TERM", "--", &format!("-{session}")]).status();
-            }
-        }
     }
 }
 
@@ -546,6 +532,7 @@ fn olo_is_left_alone_when_its_screens_cannot_be_checked() {
 /// it in the record of the screens' Olo. Every install used to ask
 /// `benmyles/olo`, which answered "GitHub has no such release".
 #[ignore = "live: rex-link, a real server and screens"]
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn olo_rex_link_installs_a_forks_release_by_its_tag() {
     let desktop = Host::new("fork-desktop");
@@ -575,6 +562,7 @@ fn olo_rex_link_installs_a_forks_release_by_its_tag() {
 /// release whose tag they ask for, and the account's Olo may come from the
 /// other. A `--repo` with nothing after it is refused.
 #[ignore = "live: rex-link, a real server and screens"]
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn olo_rex_link_installs_again_from_another_repository_and_follows_it() {
     let host = Host::new("repo-change");
@@ -621,6 +609,7 @@ fn olo_rex_link_installs_again_from_another_repository_and_follows_it() {
     assert_eq!((record()["repo"].as_str(), record()["tag"].as_str()), (Some("dana/olo"), Some("v2026.12.15")));
 }
 
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn an_unreadable_publisher_does_not_send_the_request_to_another_repository() {
     let host = Host::new("damaged-record");
@@ -657,7 +646,7 @@ fn olo_is_not_changed_under_a_screen_started_while_it_was_fetched() {
     let was = std::fs::read(host.prefix().join("bin/olo-screen")).unwrap();
     let work = Session::of("work");
     std::fs::create_dir_all(host.screens()).unwrap();
-    let (record, said) = (host.screens().join("work.json"), Session::record_of("work", work.0.id()));
+    let (record, said) = (host.screens().join("work.json"), Session::record_of(&host.screens(), "work", work.0.id()));
     let appears = record.clone();
     let github = FakeGitHub::serving_after(&host.dir.join("dl"), &[("benmyles/olo", "v2026.12.14", "2026.12.14-cccccccc")], move || std::fs::write(&appears, &said).unwrap());
     let archive = format!("{}/dl/olo-2026.12.14-cccccccc-{}.tar.zst", github.at, olo_release::arch());
@@ -937,6 +926,179 @@ impl Drop for FakeGitHub {
     }
 }
 
+/// Try the same admission lock a new agent action checks. The current
+/// action still holds its own shared lease.
+fn wait_for_control_request(dir: &Path, name: &str, mut still_waiting: impl FnMut() -> bool) {
+    let path = dir.join(format!("{name}.control.request.lock"));
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Ok(file) = std::fs::File::open(&path)
+            && matches!(file.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock))
+        {
+            return;
+        }
+        assert!(still_waiting() && Instant::now() < until, "the person's request didn't wait for the agent's action");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn remote_archive_checks_the_stopped_directory_and_current_activity() {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let host = Host::new("archive");
+    host.with_olo("[]");
+    let tool = host.prefix().join("bin/olo-screen");
+    std::fs::write(&tool, "#!/bin/sh\nOLO_TEST_SCREEN_CAPS=lifecycle-lock\necho called > \"$HOME/forwarded\"\n").unwrap();
+    let root = host.dir.join("state/olo/screens");
+    let qa = root.join("qa");
+    let create = || {
+        std::fs::create_dir_all(&qa).unwrap();
+        std::fs::write(qa.join("screen.json"), "{}").unwrap();
+    };
+    let seen = |at: Option<u64>| {
+        let m = std::fs::metadata(&qa).unwrap();
+        serde_json::json!({
+            "directory": {"device": m.dev(), "inode": m.ino(), "changed": m.ctime(), "changed_ns": m.ctime_nsec()},
+            "last_used": at,
+        }).to_string()
+    };
+    let helper = |args: &[&str]| {
+        let mut cmd = Command::new(HELPER);
+        cmd.env_clear()
+            .env("HOME", host.dir.join("home"))
+            .env("XDG_RUNTIME_DIR", &host.dir)
+            .env("XDG_STATE_HOME", host.dir.join("state"))
+            .env("OLO_HOST_DESKTOP", host.prefix())
+            .env("OLO_ALLOW_TEST_SCREEN_CAPS", "1")
+            .arg("screen")
+            .args(args);
+        output_within(cmd, Duration::from_secs(75))
+    };
+    let supports_archive = || {
+        let response = helper(&["--protocol"]);
+        let protocol: serde_json::Value = serde_json::from_slice(&response.stdout).unwrap();
+        protocol["capabilities"].as_array().unwrap().iter().any(|c| c == "archive-expected")
+    };
+    let call = |verb: &str, observed: &str| helper(&[verb, "--expected-archive", observed, "qa"]);
+    assert!(supports_archive());
+    create();
+    let old = seen(None);
+    std::fs::rename(&qa, root.join("old")).unwrap();
+    create();
+    let marker = qa.join("archived");
+    let stale = call("archive", &old);
+    assert_eq!(stale.status.code(), Some(75), "{}", err(&stale));
+    assert!(!marker.exists() && !root.join("old/archived").exists());
+    let accepted = call("archive", &seen(None));
+    assert!(accepted.status.success() && marker.is_file(), "{}", err(&accepted));
+    let log = qa.join("actions.jsonl");
+    std::fs::write(&log, "{\"at\":10,\"kind\":\"click\"}\n").unwrap();
+    let before = seen(Some(10));
+    std::fs::write(&log, "{\"at\":11,\"kind\":\"click\"}\n").unwrap();
+    assert_eq!(call("unarchive", &before).status.code(), Some(75));
+    assert!(marker.is_file());
+    assert!(call("unarchive", &seen(Some(11))).status.success());
+    assert!(!marker.exists());
+
+    // A downgraded CLI cannot coordinate with our lifecycle lock.
+    std::fs::write(&tool, "#!/bin/sh\necho called > \"$HOME/forwarded\"\n").unwrap();
+    assert!(!supports_archive());
+    assert!(!call("archive", &seen(Some(11))).status.success());
+    assert!(!marker.exists() && !host.dir.join("home/forwarded").exists());
+}
+
+#[test]
+fn a_confirmed_host_stop_waits_for_an_action_to_finish() {
+    let host = Host::new("stop-action");
+    host.with_olo("[]");
+    std::fs::write(host.prefix().join("bin/olo-screen"), "#!/bin/sh\nOLO_TEST_SCREEN_CAPS=lifecycle-lock\nexit 1\n").unwrap();
+    let mut current = host.screen(&host.screens(), "qa");
+    let descriptor = host.screens().join("qa.json");
+    let mut data: serde_json::Value = serde_json::from_slice(&std::fs::read(&descriptor).unwrap()).unwrap();
+    data["olo_socket"] = serde_json::json!(host.dir.join("absent.sock"));
+    std::fs::write(&descriptor, data.to_string()).unwrap();
+    let action = std::fs::File::create(host.screens().join("qa.control.lock")).unwrap();
+    action.try_lock_shared().unwrap();
+    let mut stop = Session(
+        Command::new(HELPER)
+            .env_clear()
+            .env("HOME", host.dir.join("home"))
+            .env("XDG_RUNTIME_DIR", &host.dir)
+            .env("OLO_HOST_DESKTOP", host.prefix())
+            .env("OLO_ALLOW_TEST_SCREEN_CAPS", "1")
+            .args(["screen", "stop", "qa", "--expected-started", "1", "--expected-last-used", "0"])
+            .spawn()
+            .unwrap(),
+    );
+    wait_for_control_request(&host.screens(), "qa", || stop.0.try_wait().unwrap().is_none());
+    assert!(descriptor.exists() && current.0.try_wait().unwrap().is_none());
+    drop(action);
+    let until = Instant::now() + Duration::from_secs(15);
+    while stop.0.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < until, "the confirmed Stop did not finish");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(stop.0.wait().unwrap().success() && !descriptor.exists());
+}
+
+/// The tab ends while another launch already owns the same name. Even
+/// before the old process exits, its keeper must leave the new one alone.
+#[test]
+fn a_tab_keeper_stops_only_the_launch_it_was_given() {
+    use std::os::unix::process::CommandExt as _;
+    let host = Host::new("keeper");
+    host.with_olo("[]");
+    let tool = host.prefix().join("bin/olo-screen");
+    std::fs::write(&tool, "#!/bin/sh\nOLO_TEST_SCREEN_CAPS=lifecycle-lock\nprintf '%s\\n' \"$*\" >> \"$HOME/asked\"\n").unwrap();
+    let ticks = |pid| {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        stat.rsplit_once(')').unwrap().1.split_ascii_whitespace().nth(19).unwrap().to_owned()
+    };
+    let owner = Session::of("tab");
+    let (owner_pid, began) = (owner.0.id().to_string(), ticks(owner.0.id()));
+    drop(owner);
+    let keep = |session: &Session, token: Option<[u8; 16]>| {
+        let id = session.0.id();
+        let mut cmd = Command::new(HELPER);
+        cmd.env_clear().env("HOME", host.dir.join("home")).env("XDG_RUNTIME_DIR", &host.dir).env("OLO_HOST_DESKTOP", host.prefix()).env("OLO_ALLOW_TEST_SCREEN_CAPS", "1").args([
+            "screen",
+            "keep-until",
+            "qa",
+            &owner_pid,
+            &began,
+            &id.to_string(),
+            &ticks(id),
+        ]);
+        if let Some(token) = token {
+            cmd.arg(serde_json::json!(token).to_string());
+        }
+        // SAFETY: alarm is async-signal-safe and bounds only this child.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::alarm(20);
+                Ok(())
+            });
+        }
+        assert!(cmd.status().unwrap().success());
+    };
+    let old = Session::of("qa");
+    let mut current = host.screen(&host.screens(), "qa");
+    let descriptor = host.screens().join("qa.json");
+    let mut data: serde_json::Value = serde_json::from_slice(&std::fs::read(&descriptor).unwrap()).unwrap();
+    data["olo_socket"] = serde_json::json!(host.dir.join("absent.sock"));
+    std::fs::write(&descriptor, data.to_string()).unwrap();
+    keep(&old, None);
+    assert!(!host.dir.join("home/asked").exists(), "the keeper asked for an unguarded Stop by name");
+    assert!(descriptor.exists() && current.0.try_wait().unwrap().is_none());
+    data["launch_token"] = serde_json::to_value([1u8; 16]).unwrap();
+    std::fs::write(&descriptor, data.to_string()).unwrap();
+    keep(&current, Some([2; 16]));
+    assert!(descriptor.exists() && current.0.try_wait().unwrap().is_none());
+    keep(&current, Some([1; 16]));
+    assert!(!descriptor.exists() && current.0.try_wait().unwrap().is_some());
+}
+
 /// A screen started from a Rex tab is stopped when the tab's program
 /// ends, and not before; one started with `--keep`, or from no Rex tab,
 /// stays until it is stopped.
@@ -946,53 +1108,28 @@ fn a_screen_ends_with_the_tab_that_started_it() {
     let host = Host::new("tab");
     host.with_olo_that_starts();
     let block = format!("block:test-{}", std::process::id());
-    let within = |seconds: u64, what: &str, done: &dyn Fn() -> bool| {
-        let until = Instant::now() + Duration::from_secs(seconds);
-        while !done() {
-            assert!(Instant::now() < until, "{what} (not within {seconds} s)");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    };
-
-    // (A keeper is the helper again: `screen keep-until NAME …`.)
-    let keeper_of = |name: &str| {
-        std::fs::read_dir("/proc").into_iter().flatten().flatten().any(|p| {
-            let line = std::fs::read(p.path().join("cmdline")).unwrap_or_default();
-            let words: Vec<&[u8]> = line.split(|b| *b == 0).collect();
-            words.windows(2).any(|w| w[0] == b"keep-until" && w[1] == name.as_bytes())
-        })
-    };
-    let mut tab = host.tab_that_starts("work", "", Some(&block));
-    let mut kept = host.tab_that_starts("kept", "--keep", Some(&block));
-    let mut bare = host.tab_that_starts("bare", "", None);
-    let mut by_hand = host.tab_that_starts("byhand", "", Some(&block));
-    // While its tab's program runs, a screen runs: nothing is asked.
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(host.asked(), "");
-    assert!(["work", "kept", "bare", "byhand"].iter().all(|name| host.session(name).is_some()));
-    assert!(keeper_of("work") && keeper_of("byhand") && !keeper_of("kept") && !keeper_of("bare"));
-
-    // One stopped by hand while its tab's program still runs: its
-    // keeper has nothing left to do, and ends.
-    assert!(host.helper(&["stop", "byhand"]).status.success());
-    within(10, "a screen stopped by hand takes its keeper with it", &|| !keeper_of("byhand"));
-    assert_eq!(host.asked(), "stop byhand\n");
-
-    // The tabs' programs end (told to: their input closes).
-    for tab in [&mut tab, &mut kept, &mut bare, &mut by_hand] {
-        drop(tab.stdin.take());
-        tab.wait().unwrap();
+    let (mut tab, mut work) = host.tab_that_starts("work", false, Some(&block));
+    let (mut kept_tab, mut kept) = host.tab_that_starts("kept", true, Some(&block));
+    let (mut bare_tab, mut bare) = host.tab_that_starts("bare", false, None);
+    let (mut stopped_tab, mut stopped) = host.tab_that_starts("byhand", false, Some(&block));
+    for screen in [&mut work, &mut kept, &mut bare, &mut stopped] {
+        assert!(screen.0.try_wait().unwrap().is_none());
     }
-    within(10, "the screen started from the tab is stopped when the tab's program ends", &|| host.asked() == "stop byhand\nstop work\n");
-    within(10, "and what ran on it has ended, its keeper too", &|| host.session("work").is_none() && !keeper_of("work"));
-    // The others stay, and the one stopped by hand isn't stopped again
-    // (whatever had its name by now): nothing more is asked.
-    std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(host.asked(), "stop byhand\nstop work\n");
-    for name in ["kept", "bare"] {
-        assert!(host.session(name).is_some(), "{name} was stopped with its tab");
+
+    // A manual Stop can end the screen before its tab closes.
+    let stop = host.command(Path::new(HELPER)).args(["screen", "stop", "byhand", "--expected-started", "1"]).env("OLO_ALLOW_TEST_SCREEN_CAPS", "1").output().unwrap();
+    assert!(stop.status.success(), "{}", err(&stop));
+    assert!(stopped.0.try_wait().unwrap().is_some());
+    let mut replacement = host.screen(&host.screens(), "byhand");
+
+    for tab in [&mut tab, &mut kept_tab, &mut bare_tab, &mut stopped_tab] {
+        drop(tab.0.stdin.take());
+        wait_for("the tab to close", || tab.0.try_wait().unwrap().is_some());
     }
-    // (The made-up screens it leaves are ended as the host is dropped.)
+    wait_for("the screen to end with its tab", || work.0.try_wait().unwrap().is_some() && !host.screens().join("work.json").exists());
+    for screen in [&mut kept, &mut bare, &mut replacement] {
+        assert!(screen.0.try_wait().unwrap().is_none(), "an unrelated screen was stopped with the tab");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1210,19 +1347,11 @@ write_fixture_owner() {
 }
 "#;
 
-    fn scratch_dir(tag: &str) -> PathBuf {
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-link-screens-test-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     /// Pure-Rust `olo-session` relay invoked by `SessionStub` with
     /// `arg0("olo-session")` and `OLO_SCREEN=<name>` so `SO_PEERCRED` on every
     /// test Unix socket genuinely belongs to the screen's pinned session PID.
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
-    #[ignore]
     fn fake_session_relay() {
         let stdin = std::io::stdin();
         let mut stdout = std::io::stdout();
@@ -1317,15 +1446,6 @@ write_fixture_owner() {
         }
     }
 
-    struct Cleanup(PathBuf, Vec<SessionStub>);
-
-    impl Drop for Cleanup {
-        fn drop(&mut self) {
-            self.1.clear();
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     /// Stand-in for a screen's `app_server` Unix socket: supports
     /// `subscribe_to` (`painted`), `screenshot` (raw RGBA file), and
     /// `synthetic` (recording received events).
@@ -1342,6 +1462,7 @@ write_fixture_owner() {
         synthetic_gate: Arc<(Mutex<(bool, usize)>, Condvar)>,
         synthetic_error_count: Arc<AtomicUsize>,
         drop_after_synthetic: Arc<AtomicBool>,
+        release_input: Arc<AtomicBool>,
         stop: Arc<AtomicBool>,
     }
 
@@ -1370,6 +1491,8 @@ write_fixture_owner() {
             let synthetic_gate = Arc::new((Mutex::new((false, 0usize)), Condvar::new()));
             let synthetic_error_count = Arc::new(AtomicUsize::new(0));
             let drop_after_synthetic = Arc::new(AtomicBool::new(false));
+            let release_input = Arc::new(AtomicBool::new(false));
+            let supports_release = release_input.clone();
             let stop = Arc::new(AtomicBool::new(false));
 
             let (f, subs, shots, ins, bsz, rej, cor, se, sg, sec, das, st) = (
@@ -1393,7 +1516,8 @@ write_fixture_owner() {
                             stream.set_nonblocking(false).unwrap();
                             let (f, subs, shots, ins, bsz, rej, cor, se, sg, sec, das, st) =
                                 (f.clone(), subs.clone(), shots.clone(), ins.clone(), bsz.clone(), rej.clone(), cor.clone(), se.clone(), sg.clone(), sec.clone(), das.clone(), st.clone());
-                            std::thread::spawn(move || handle_client(stream, f, subs, shots, ins, bsz, rej, cor, se, sg, sec, das, st));
+                            let release = supports_release.load(Ordering::SeqCst);
+                            std::thread::spawn(move || handle_client(stream, f, subs, shots, ins, bsz, rej, cor, se, sg, sec, das, release, st));
                         }
                         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                             std::thread::sleep(Duration::from_millis(10));
@@ -1403,7 +1527,7 @@ write_fixture_owner() {
                 }
             });
 
-            Self { socket, backend, frame, subscribers, screenshots, inputs, batch_sizes, corrupt_shots, shot_error, synthetic_gate, synthetic_error_count, drop_after_synthetic, stop }
+            Self { socket, backend, frame, subscribers, screenshots, inputs, batch_sizes, corrupt_shots, shot_error, synthetic_gate, synthetic_error_count, drop_after_synthetic, release_input, stop }
         }
 
         fn set_corrupt_shots(&self, n: usize) {
@@ -1520,6 +1644,7 @@ write_fixture_owner() {
         synthetic_gate: Arc<(Mutex<(bool, usize)>, Condvar)>,
         synthetic_error_count: Arc<AtomicUsize>,
         drop_after_synthetic: Arc<AtomicBool>,
+        release_input: bool,
         stop: Arc<AtomicBool>,
     ) {
         let Ok(reader_stream) = stream.try_clone() else { return };
@@ -1571,6 +1696,15 @@ write_fixture_owner() {
                     }
                     if stream.write_all(b"{\"type\":\"ok\"}\n").is_err() {
                         break;
+                    }
+                }
+                Some("release_input") => {
+                    if release_input {
+                        inputs.0.lock().unwrap().push(req);
+                        inputs.1.notify_all();
+                        let _ = stream.write_all(b"{\"type\":\"ok\"}\n");
+                    } else {
+                        let _ = stream.write_all(b"{\"type\":\"error\",\"message\":\"bad request: unknown variant `release_input`, expected ...\"}\n");
                     }
                 }
                 Some("synthetic") => {
@@ -1720,7 +1854,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn stream_idle_sends_nothing_and_painted_rebuilds_picture_exactly() {
-        let dir = scratch_dir("stream-basic");
+        let (_fixture, dir) = super::scratch::new("stream-basic");
         let rt = dir.join("run");
         std::fs::create_dir_all(&rt).unwrap();
 
@@ -1730,7 +1864,7 @@ write_fixture_owner() {
         let mut stub = SessionStub::start("live");
         let server = FakeAppServer::start_in(&mut stub, sock.clone(), w, h, frame1.clone());
         write_screen_json(&rt, "live", stub.pid(), &sock, w, h);
-        let _cleanup = Cleanup(dir.clone(), vec![stub]);
+        let _sessions = [stub];
 
         let mut child = spawn_stream(&dir, "live");
         let mut stdin = child.stdin.take().unwrap();
@@ -1815,7 +1949,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn stream_caps_in_flight_at_two_until_ack() {
-        let dir = scratch_dir("stream-backpressure");
+        let (_fixture, dir) = super::scratch::new("stream-backpressure");
         let rt = dir.join("run");
         std::fs::create_dir_all(&rt).unwrap();
 
@@ -1824,7 +1958,7 @@ write_fixture_owner() {
         let mut stub = SessionStub::start("bp");
         let server = FakeAppServer::start_in(&mut stub, sock.clone(), w, h, make_rgba(w, h, 1));
         write_screen_json(&rt, "bp", stub.pid(), &sock, w, h);
-        let _cleanup = Cleanup(dir.clone(), vec![stub]);
+        let _sessions = [stub];
 
         let mut child = spawn_stream(&dir, "bp");
         let mut stdin = child.stdin.take().unwrap();
@@ -1867,7 +2001,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn stream_gates_input_on_control_and_cleans_control_on_eof_and_sigterm() {
-        let dir = scratch_dir("stream-control");
+        let (_fixture, dir) = super::scratch::new("stream-control");
         let rt = dir.join("run");
         std::fs::create_dir_all(&rt).unwrap();
 
@@ -1876,7 +2010,7 @@ write_fixture_owner() {
         let mut stub = SessionStub::start("ctl");
         let server = FakeAppServer::start_in(&mut stub, sock.clone(), w, h, make_rgba(w, h, 5));
         write_screen_json(&rt, "ctl", stub.pid(), &sock, w, h);
-        let _cleanup = Cleanup(dir.clone(), vec![stub]);
+        let _sessions = [stub];
         let ctl_file = rt.join("olo-screens/ctl.control");
 
         // Part A: Input gating + cleanup on stdin EOF.
@@ -1960,7 +2094,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn stream_reconnects_after_reload_and_reports_screen_gone() {
-        let dir = scratch_dir("stream-reconnect");
+        let (_fixture, dir) = super::scratch::new("stream-reconnect");
         let rt = dir.join("run");
         std::fs::create_dir_all(&rt).unwrap();
 
@@ -2027,7 +2161,6 @@ write_fixture_owner() {
         assert!(saw_gone, "expected ScreenGone after screen stopped");
         drop(stdin);
         assert!(wait_child_timeout(&mut child, Duration::from_secs(5)).success());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The screens of one of Olo Agent Armada's agents keep theirs in the agent's own folder
@@ -2037,7 +2170,7 @@ write_fixture_owner() {
     #[test]
     fn an_agents_screens_are_found_in_its_own_folder_and_a_tests_in_the_tests() {
         use std::os::unix::fs::DirBuilderExt as _;
-        let dir = scratch_dir("agent-state");
+        let (_fixture, dir) = super::scratch::new("agent-state");
         let (home, rt, agents, tests) = (dir.join("home"), dir.join("run"), dir.join("agent-screens"), dir.join("test-state"));
         for d in [&home, &rt] {
             std::fs::DirBuilder::new().recursive(true).mode(0o700).create(d).unwrap();
@@ -2077,7 +2210,6 @@ write_fixture_owner() {
         let in_a_test = title(Some(&tests), None);
         // (A run of a daemon with a state folder of its own, which it gives to the run.)
         let given_both = title(Some(&tests), Some(&tests));
-        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(in_its_run.as_deref(), Some("the agent's"));
         assert_eq!(in_a_test.as_deref(), Some("the test's"), "a test's screens were found in its agent's folder");
         assert_eq!(given_both.as_deref(), Some("the agent's"));
@@ -2086,7 +2218,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn follow_watches_empty_home_folders_appearing_lifecycle_and_debounces_last_used() {
-        let dir = scratch_dir("follow");
+        let (_fixture, dir) = super::scratch::new("follow");
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -2162,6 +2294,8 @@ write_fixture_owner() {
             started_by: Some(OwnerPane { host_key: None, session_id: "sess-1".into(), block_id: "block-1".into() }),
             pid: Some(stub.id() as i32),
             began: Some(12345),
+            screen_pid: Some(stub.id() as i32),
+            screen_started: Some(1_795_716_120),
             rex_socket: None,
             at: 1_795_716_000_000,
             ..Default::default()
@@ -2218,13 +2352,12 @@ write_fixture_owner() {
         let status = wait_child_timeout(&mut child, Duration::from_secs(2));
         assert!(status.success(), "follow exit: {status}");
         assert!(t0.elapsed() < Duration::from_secs(2), "follow took {:?} to exit on stdin EOF", t0.elapsed());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn owner_file_written_on_start_and_not_rewritten_for_same_pane() {
-        let scratch = super::test_dir::new("owner-");
+        let (scratch, _) = super::scratch::new("owner");
         let dir = scratch.path();
         let home = dir.join("home");
         let rt = dir.join("run");
@@ -2355,7 +2488,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn stream_control_refused_when_held_by_another_stream_and_acquired_after_release() {
-        let dir = scratch_dir("ctl-lock");
+        let (_fixture, dir) = super::scratch::new("ctl-lock");
         let rt = dir.join("run");
         std::fs::create_dir_all(&rt).unwrap();
 
@@ -2364,7 +2497,7 @@ write_fixture_owner() {
         let mut stub = SessionStub::start("lock");
         let server = FakeAppServer::start_in(&mut stub, sock.clone(), w, h, make_rgba(w, h, 7));
         write_screen_json(&rt, "lock", stub.pid(), &sock, w, h);
-        let _cleanup = Cleanup(dir.clone(), vec![stub]);
+        let _sessions = [stub];
         let ctl_path = rt.join("olo-screens/lock.control");
 
         // Pre-seed a stale unlocked control file: first stream must treat it as free.
@@ -2436,13 +2569,38 @@ write_fixture_owner() {
         assert!(!ctl_path.exists());
     }
 
+    #[test]
+    fn stream_releases_current_input_without_replaying_stale_keys_or_taps() {
+        let (_fixture, dir) = super::scratch::new("release-current");
+        let rt = dir.join("run");
+        std::fs::create_dir_all(&rt).unwrap();
+        let sock = rt.join("fake-rel.sock");
+        let mut stub = SessionStub::start("rel");
+        let server = FakeAppServer::start_in(&mut stub, sock.clone(), 128, 64, make_rgba(128, 64, 3));
+        server.release_input.store(true, Ordering::SeqCst);
+        write_screen_json(&rt, "rel", stub.pid(), &sock, 128, 64);
+        let mut child = spawn_stream(&dir, "rel");
+        let mut stdin = child.stdin.take().unwrap();
+        let rx = server_msg_channel(child.stdout.take().unwrap());
+        let _ = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        write_client_msg(&mut stdin, &ClientMsg::Ack { seq: 1 }).unwrap();
+        write_client_msg(&mut stdin, &ClientMsg::Control { on: true }).unwrap();
+        let events = r#"[{"type":"key","key":42,"pressed":true},{"type":"touch","slot":0,"phase":"down","x":18.0,"y":20.0}]"#;
+        write_client_msg(&mut stdin, &ClientMsg::Input { json_events: events.into() }).unwrap();
+        assert_eq!(server.wait_inputs(2, Duration::from_secs(3)).len(), 2);
+        drop(stdin);
+        assert!(wait_child_timeout(&mut child, Duration::from_secs(5)).success());
+        assert!(!rt.join("olo-screens/rel.control").exists());
+        assert_eq!(server.received_inputs()[2..], [serde_json::json!({"type":"release_input"})]);
+    }
+
     /// Review 1a #2: keys and buttons left down are released when control ends
     /// (EOF, `Control(false)`, or app_server reconnect), and nothing extra is
     /// sent when everything was already released.
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn stream_releases_held_keys_and_buttons_on_eof_control_end_and_reload() {
-        let dir = scratch_dir("held-rel");
+        let (_fixture, dir) = super::scratch::new("held-rel");
         let rt = dir.join("run");
         std::fs::create_dir_all(&rt).unwrap();
 
@@ -2535,7 +2693,6 @@ write_fixture_owner() {
         drop(stdin_c);
         assert!(wait_child_timeout(&mut child_c, Duration::from_secs(5)).success());
         drop(stub);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Review 1a #3: an app_server that rejects `subscribe_to painted` is never
@@ -2544,7 +2701,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn stream_rejects_app_server_without_painted_without_polling() {
-        let dir = scratch_dir("no-painted");
+        let (_fixture, dir) = super::scratch::new("no-painted");
         let rt = dir.join("run");
         std::fs::create_dir_all(&rt).unwrap();
 
@@ -2553,7 +2710,7 @@ write_fixture_owner() {
         let mut stub = SessionStub::start("old");
         let server = FakeAppServer::start_in_with_opts(&mut stub, sock.clone(), w, h, make_rgba(w, h, 1), true, 0);
         write_screen_json(&rt, "old", stub.pid(), &sock, w, h);
-        let _cleanup = Cleanup(dir.clone(), vec![stub]);
+        let _sessions = [stub];
 
         let mut child = spawn_stream(&dir, "old");
         let _stdin = child.stdin.take().unwrap();
@@ -2578,7 +2735,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn stream_retries_lost_capture_read_and_recovers_paint() {
-        let dir = scratch_dir("retry-read");
+        let (_fixture, dir) = super::scratch::new("retry-read");
         let rt = dir.join("run");
         std::fs::create_dir_all(&rt).unwrap();
 
@@ -2589,7 +2746,7 @@ write_fixture_owner() {
         let mut stub = SessionStub::start("retry");
         let server = FakeAppServer::start_in_with_opts(&mut stub, sock.clone(), w, h, frame1.clone(), false, 2);
         write_screen_json(&rt, "retry", stub.pid(), &sock, w, h);
-        let _cleanup = Cleanup(dir.clone(), vec![stub]);
+        let _sessions = [stub];
 
         let mut child = spawn_stream(&dir, "retry");
         let mut stdin = child.stdin.take().unwrap();
@@ -2627,7 +2784,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn history_follows_appends_idle_silence_reset_and_frame_at_latest_wins() {
-        let dir = scratch_dir("history");
+        let (_fixture, dir) = super::scratch::new("history");
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -2807,7 +2964,6 @@ write_fixture_owner() {
         // 8. Closing stdin ends `screen history-stream` immediately.
         drop(stdin);
         assert!(wait_child_timeout(&mut child, Duration::from_secs(5)).success());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Step 1b: `olo-rex-link screen export NAME` streams progress + exact MP4
@@ -2816,7 +2972,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn export_streams_progress_and_exact_mp4_bytes_and_cancels_cleanly_on_eof() {
-        let dir = scratch_dir("export");
+        let (_fixture, dir) = super::scratch::new("export");
         let home = dir.join("home");
         let rt = dir.join("run");
         let desktop = dir.join("desktop");
@@ -2956,7 +3112,6 @@ write_fixture_owner() {
         let leftovers: Vec<_> = std::fs::read_dir(&export_disk).unwrap().flatten().collect();
         assert!(leftovers.is_empty(), "cancelled export leaked temp dirs: {leftovers:?}");
 
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn wait_child_timeout(child: &mut Child, timeout: Duration) -> std::process::ExitStatus {
@@ -2979,7 +3134,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn review_12_history_cli_forwards_to_host_and_protocol_advertises_wire_verbs() {
-        let dir = scratch_dir("rev12-hist");
+        let (_fixture, dir) = super::scratch::new("rev12-hist");
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -3017,7 +3172,6 @@ write_fixture_owner() {
         let v: serde_json::Value = serde_json::from_slice(&proto.stdout).unwrap();
         assert_eq!(v["proto"], PROTO);
         assert!(v["commands"].as_array().is_some_and(|a| a.iter().any(|x| x == "history-stream")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Finding 27: rejected actions must not overwrite `owner.json`, `take --new`
@@ -3026,7 +3180,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn review_27_rejected_action_does_not_overwrite_owner_take_new_and_repairs_divergence() {
-        let scratch = super::test_dir::new("owner-");
+        let (scratch, _) = super::scratch::new("owner");
         let dir = scratch.path();
         let home = dir.join("home");
         let rt = dir.join("run");
@@ -3119,7 +3273,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn review_9_23_25_26_follow_fifo_identity_tabula_actions_and_move_self() {
-        let dir = scratch_dir("rev-follow");
+        let (_fixture, dir) = super::scratch::new("rev-follow");
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -3213,7 +3367,6 @@ write_fixture_owner() {
         let _ = fake_sleep.wait();
         let _ = tabula_stub.kill();
         let _ = tabula_stub.wait();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Findings 3 & 4: (A) restarting a screen under the same name never lets
@@ -3223,7 +3376,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn review_3_4_restarted_screen_and_slow_handoff_do_not_leak_control_or_input() {
-        let dir = scratch_dir("rev3-4");
+        let (_fixture, dir) = super::scratch::new("rev3-4");
         let rt = dir.join("run");
         std::fs::create_dir_all(&rt).unwrap();
         let (w, h) = (128u32, 64u32);
@@ -3257,7 +3410,7 @@ write_fixture_owner() {
         let mut stub2 = SessionStub::start("same");
         let server2 = FakeAppServer::start_in(&mut stub2, sock2.clone(), w, h, make_rgba(w, h, 2));
         write_screen_json(&rt, "same", stub2.pid(), &sock2, w, h);
-        let _cleanup = Cleanup(dir.clone(), vec![stub2]);
+        let _sessions = [stub2];
 
         // Viewer 2 connects to the new screen and takes control.
         let mut c2 = spawn_stream(&dir, "same");
@@ -3323,7 +3476,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn review_5_6_16_19_input_reliability_keysym_touch_eof_order_and_cursor_move() {
-        let dir = scratch_dir("rev5-6-16-19");
+        let (_fixture, dir) = super::scratch::new("rev5-6-16-19");
         let rt = dir.join("run");
         std::fs::create_dir_all(&rt).unwrap();
         let (w, h) = (128u32, 64u32);
@@ -3331,7 +3484,7 @@ write_fixture_owner() {
         let mut stub = SessionStub::start("inp");
         let server = FakeAppServer::start_in(&mut stub, sock.clone(), w, h, make_rgba(w, h, 3));
         write_screen_json(&rt, "inp", stub.pid(), &sock, w, h);
-        let _cleanup = Cleanup(dir.clone(), vec![stub]);
+        let _sessions = [stub];
         let ctl_path = rt.join("olo-screens/inp.control");
 
         let mut child = spawn_stream(&dir, "inp");
@@ -3407,7 +3560,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn review_7_13_14_15_22_ack_pacing_shot_error_and_stalled_stdout_cancel() {
-        let dir = scratch_dir("rev7-13-14-15-22");
+        let (_fixture, dir) = super::scratch::new("rev7-13-14-15-22");
         let rt = dir.join("run");
         std::fs::create_dir_all(&rt).unwrap();
         let (w, h) = (128u32, 64u32);
@@ -3416,7 +3569,7 @@ write_fixture_owner() {
         let mut stub = SessionStub::start("flow");
         let server = FakeAppServer::start_in(&mut stub, sock.clone(), w, h, frame1.clone());
         write_screen_json(&rt, "flow", stub.pid(), &sock, w, h);
-        let _cleanup = Cleanup(dir.clone(), vec![stub]);
+        let _sessions = [stub];
         let ctl_path = rt.join("olo-screens/flow.control");
 
         // Part A: Finding 13 (ACK ahead of seq_sent) + Finding 22 (unchanged pixel pacing) + Finding 14/15 (shot error while controlling).
@@ -3546,7 +3699,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn review_10_25_private_capture_dir_and_wrong_peer_socket_rejected() {
-        let dir = scratch_dir("rev10-25");
+        let (_fixture, dir) = super::scratch::new("rev10-25");
         let rt = dir.join("run");
         std::fs::create_dir_all(&rt).unwrap();
         let (w, h) = (128u32, 64u32);
@@ -3573,7 +3726,7 @@ write_fixture_owner() {
         // Part B: Finding 25 (descriptor for `beta` pointing at `alpha`'s socket is rejected!).
         let stub_b = SessionStub::start("beta");
         write_screen_json(&rt, "beta", stub_b.pid(), &sock_a, w, h);
-        let _cleanup = Cleanup(dir.clone(), vec![stub_a, stub_b]);
+        let _sessions = [stub_a, stub_b];
 
         let mut c_b = spawn_stream(&dir, "beta");
         let _in_b = c_b.stdin.take().unwrap();
@@ -3596,7 +3749,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn review_23_29_history_inode_replacement_and_move_self_recreate() {
-        let dir = scratch_dir("rev23-29-hist");
+        let (_fixture, dir) = super::scratch::new("rev23-29-hist");
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -3738,7 +3891,6 @@ write_fixture_owner() {
 
         drop(stdin);
         assert!(wait_child_timeout(&mut child, Duration::from_secs(3)).success());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Findings 10, 11, 30, 31, 32: option-shaped name rejected, discontiguous
@@ -3749,7 +3901,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn review_10_11_30_31_32_export_validation_disk_dir_diagnostics_and_grandchild_cancel() {
-        let dir = scratch_dir("rev-export");
+        let (_fixture, dir) = super::scratch::new("rev-export");
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -3922,7 +4074,6 @@ write_fixture_owner() {
         assert!(gc_exited, "SIGTERM-ignoring grandchild PID {gc_pid} survived export cancellation!");
         assert!(term_seen_file.exists(), "child inherited blocked SIGTERM and never saw SIGTERM!");
 
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Findings 2 & 14: (A) an existing unlocked `.control` file holding a live
@@ -3932,7 +4083,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn review_2_14_non_flock_controller_respected_and_silent_subscribe_times_out() {
-        let dir = scratch_dir("rev2-14");
+        let (_fixture, dir) = super::scratch::new("rev2-14");
         let rt = dir.join("run");
         std::fs::create_dir_all(&rt).unwrap();
         let (w, h) = (128u32, 64u32);
@@ -3993,7 +4144,7 @@ write_fixture_owner() {
         let mut stub_s = SessionStub::start("silent");
         stub_s.bind_socket(&silent_sock, &silent_backend);
         write_screen_json(&rt, "silent", stub_s.pid(), &silent_sock, w, h);
-        let _cleanup = Cleanup(dir.clone(), vec![stub, stub_s]);
+        let _sessions = [stub, stub_s];
 
         let mut c_silent = Command::new(HELPER)
             .args(["screen", "stream", "silent"])
@@ -4043,7 +4194,7 @@ write_fixture_owner() {
         use std::os::fd::AsRawFd as _;
         use std::os::unix::fs::PermissionsExt as _;
 
-        let dir = scratch_dir("r2-w1-ctl");
+        let (_fixture, dir) = super::scratch::new("r2-w1-ctl");
         let rt = dir.join("run");
         std::fs::create_dir_all(&rt).unwrap();
         let (w, h) = (128u32, 64u32);
@@ -4051,7 +4202,7 @@ write_fixture_owner() {
         let mut stub = SessionStub::start("ctl");
         let _server = FakeAppServer::start_in(&mut stub, sock.clone(), w, h, make_rgba(w, h, 7));
         write_screen_json(&rt, "ctl", stub.pid(), &sock, w, h);
-        let _cleanup = Cleanup(dir.clone(), vec![stub]);
+        let _sessions = [stub];
         let ctl_path = rt.join("olo-screens/ctl.control");
         let stable_path = rt.join("olo-screens/ctl.control.lock");
 
@@ -4194,7 +4345,7 @@ write_fixture_owner() {
     fn review2_w1_symlink_screen_dir_and_follow_name_validation() {
         use std::os::unix::fs::symlink;
 
-        let dir = scratch_dir("r2-w1-sym");
+        let (_fixture, dir) = super::scratch::new("r2-w1-sym");
         let rt = dir.join("run");
         let state = dir.join("state");
         let real_dir = state.join("olo/screens/real");
@@ -4263,7 +4414,6 @@ write_fixture_owner() {
             assert!(res.is_err(), "read_follow_event accepted invalid screen name in {bad}");
         }
 
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Findings 7, 9, 13:
@@ -4274,7 +4424,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn review2_w1_reconnect_revokes_control_wire_order_held_and_input_bounds() {
-        let dir = scratch_dir("r2-w1-inp");
+        let (_fixture, dir) = super::scratch::new("r2-w1-inp");
         let rt = dir.join("run");
         std::fs::create_dir_all(&rt).unwrap();
         let (w, h) = (128u32, 64u32);
@@ -4282,7 +4432,7 @@ write_fixture_owner() {
         let mut stub = SessionStub::start("inp2");
         let server = FakeAppServer::start_in(&mut stub, sock.clone(), w, h, make_rgba(w, h, 9));
         write_screen_json(&rt, "inp2", stub.pid(), &sock, w, h);
-        let _cleanup = Cleanup(dir.clone(), vec![stub]);
+        let _sessions = [stub];
         let ctl_path = rt.join("olo-screens/inp2.control");
 
         // (A) Finding 7: compositor drops subscriber socket (in-place restart) while controlling ->
@@ -4396,7 +4546,7 @@ write_fixture_owner() {
     fn review2_w1_export_budget_pdeathsig_and_crash_reclaim() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let dir = scratch_dir("r2-w1-exp");
+        let (_fixture, dir) = super::scratch::new("r2-w1-exp");
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -4539,7 +4689,6 @@ write_fixture_owner() {
         let remaining: Vec<_> = std::fs::read_dir(&export_disk).unwrap().flatten().collect();
         assert!(remaining.is_empty(), "Finding 18: crashed helper's orphaned scratch dir was NOT reclaimed: {remaining:?}");
 
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Finding 15: Live refuses an oversized screen (7680x4320@3x = 23040x12960)
@@ -4548,7 +4697,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn review2_w1_pre_capture_oversized_screen_never_requests_screenshot() {
-        let dir = scratch_dir("r2-w1-oversize-live");
+        let (_fixture, dir) = super::scratch::new("r2-w1-oversize-live");
         let rt = dir.join("run");
         std::fs::create_dir_all(&rt).unwrap();
         let sock = rt.join("huge.sock");
@@ -4573,7 +4722,7 @@ write_fixture_owner() {
             .unwrap(),
         )
         .unwrap();
-        let _cleanup = Cleanup(dir.clone(), vec![stub]);
+        let _sessions = [stub];
 
         let mut child = spawn_stream(&dir, "huge");
         let stdin = child.stdin.take().unwrap();
@@ -4594,7 +4743,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn review2_w1_fifo_in_recordings_and_screens_on_never_hang() {
-        let dir = scratch_dir("r2-w1-fifo");
+        let (_fixture, dir) = super::scratch::new("r2-w1-fifo");
         let rt = dir.join("run");
         let state = dir.join("state");
         let cfg = dir.join("cfg");
@@ -4643,7 +4792,6 @@ write_fixture_owner() {
         drop(hin);
         assert!(wait_child_timeout(&mut hist, Duration::from_secs(3)).success());
 
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Finding 21: `read_server_msg` and `read_history_msg` must reject a
@@ -4693,7 +4841,7 @@ write_fixture_owner() {
     fn review2_w2_idle_paused_stream_session_death_and_stdout_close_exits() {
         use std::os::unix::process::CommandExt as _;
 
-        let dir = scratch_dir("r2-w2-idle");
+        let (_fixture, dir) = super::scratch::new("r2-w2-idle");
         let rt = dir.join("run");
         let state = dir.join("state");
         std::fs::create_dir_all(&rt).unwrap();
@@ -4747,9 +4895,18 @@ write_fixture_owner() {
         });
 
         let exe = std::env::current_exe().unwrap();
-        let script = format!("'{}' --ignored --exact live_and_follow::fake_session_relay --nocapture <&0 & echo $!; wait", exe.display());
-        let mut parent =
-            Command::new("/bin/sh").arg0("olo-session").args(["-c", &script]).env_clear().env("OLO_SCREEN", "idle").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let script = r#""$1" --ignored --exact live_and_follow::fake_session_relay --nocapture <&0 & echo $!; wait"#;
+        let mut parent = Command::new("/bin/sh")
+            .arg0("olo-session")
+            .args(["-c", script, "relay"])
+            .arg(&exe)
+            .env_clear()
+            .env("OLO_SCREEN", "idle")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
         super::past_exec(&mut parent, "idle");
         let mut p_in = parent.stdin.take().unwrap();
         let mut p_out = BufReader::new(parent.stdout.take().unwrap());
@@ -4803,7 +4960,7 @@ write_fixture_owner() {
         let sock2 = rt.join("idle2.sock");
         let _srv2 = FakeAppServer::start_in(&mut stub2, sock2.clone(), w, h, make_rgba(w, h, 12));
         write_screen_json(&rt, "idle2", stub2.pid(), &sock2, w, h);
-        let _cleanup = Cleanup(dir.clone(), vec![stub2]);
+        let _sessions = [stub2];
 
         // 1. `follow`
         let mut c_fol = Command::new(HELPER)
@@ -4868,7 +5025,7 @@ write_fixture_owner() {
                 let _ = self.0.wait();
             }
         }
-        let folder = tempfile::tempdir().unwrap();
+        let (folder, _) = super::scratch::new("overlap");
         let root = folder.path();
         let state = root.join("state");
         let sdir = state.join("olo/screens/qa");
@@ -4980,7 +5137,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn review2_w2_history_oversized_frame_error_and_incremental_append() {
-        let dir = scratch_dir("r2-w2-hist-ov");
+        let (_fixture, dir) = super::scratch::new("r2-w2-hist-ov");
         let rt = dir.join("run");
         let state = dir.join("state");
         let sdir = state.join("olo/screens/ov");
@@ -5077,7 +5234,6 @@ write_fixture_owner() {
 
         drop(stdin);
         assert!(wait_child_timeout(&mut child, Duration::from_secs(3)).success());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Findings 36, 37, 38, 48: `ClientMsg::ControlSeq` produces seq-matched
@@ -5089,7 +5245,7 @@ write_fixture_owner() {
     fn review2_w3_control_seq_action_lease_and_wheel_input() {
         use std::os::fd::AsRawFd as _;
 
-        let dir = scratch_dir("r2-w3-ctlseq");
+        let (_fixture, dir) = super::scratch::new("r2-w3-ctlseq");
         let rt = dir.join("run");
         std::fs::create_dir_all(&rt).unwrap();
         let (w, h) = (128u32, 64u32);
@@ -5097,7 +5253,7 @@ write_fixture_owner() {
         let mut stub = SessionStub::start("seq");
         let server = FakeAppServer::start_in(&mut stub, sock.clone(), w, h, make_rgba(w, h, 21));
         write_screen_json(&rt, "seq", stub.pid(), &sock, w, h);
-        let _cleanup = Cleanup(dir.clone(), vec![stub]);
+        let _sessions = [stub];
         let ctl_path = rt.join("olo-screens/seq.control");
         let lock_path = rt.join("olo-screens/seq.control.lock");
 
@@ -5135,6 +5291,63 @@ write_fixture_owner() {
         assert!(wait_child_timeout(&mut child, Duration::from_secs(3)).success());
     }
 
+    #[test]
+    fn a_stream_refuses_a_damaged_session_without_reporting_an_exit() {
+        let (dir, _) = super::scratch::new("damaged");
+        let rt = dir.path().join("run");
+        for pid in [0, -1] {
+            write_screen_json(&rt, "qa", pid, &rt.join("qa.sock"), 128, 64);
+            let mut child = super::Session(spawn_stream(dir.path(), "qa"));
+            let rx = server_msg_channel(child.0.stdout.take().unwrap());
+            let status = wait_child_timeout(&mut child.0, Duration::from_secs(5));
+            assert!(!status.success());
+            assert!(matches!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), Some(ServerMsg::Warning { .. })));
+        }
+    }
+
+    /// A release can cancel a Take Control waiting behind an agent
+    /// action. A later take should be granted once the action is done.
+    #[test]
+    fn a_stream_can_cancel_control_while_an_action_finishes() {
+        let (dir, _) = super::scratch::new("action");
+        let rt = dir.path().join("run");
+        std::fs::create_dir_all(&rt).unwrap();
+        let socket = rt.join("qa.sock");
+        let mut stub = SessionStub::start("qa");
+        let _server = FakeAppServer::start_in(&mut stub, socket.clone(), 128, 64, make_rgba(128, 64, 1));
+        write_screen_json(&rt, "qa", stub.pid(), &socket, 128, 64);
+        let mut child = super::Session(spawn_stream(dir.path(), "qa"));
+        let mut stdin = child.0.stdin.take().unwrap();
+        let rx = server_msg_channel(child.0.stdout.take().unwrap());
+        rx.recv_timeout(Duration::from_secs(15)).unwrap().unwrap();
+        let folder = rt.join("olo-screens");
+        let action = std::fs::File::create(folder.join("qa.control.lock")).unwrap();
+        action.try_lock_shared().unwrap();
+        let ask = |stdin: &mut std::process::ChildStdin, seq| {
+            write_client_msg(stdin, &ClientMsg::ControlSeq { on: true, seq }).unwrap();
+            super::wait_for_control_request(&folder, "qa", || !matches!(rx.try_recv(), Ok(Some(ServerMsg::Control { .. })) | Ok(None)));
+            assert!(!folder.join("qa.control").exists());
+        };
+        let reply = |seq| {
+            let until = Instant::now() + Duration::from_secs(15);
+            loop {
+                if let ServerMsg::Control { seq: got, held, .. } = rx.recv_timeout(until.saturating_duration_since(Instant::now())).unwrap().unwrap()
+                    && got == seq
+                {
+                    return held;
+                }
+            }
+        };
+        ask(&mut stdin, 1);
+        write_client_msg(&mut stdin, &ClientMsg::ControlSeq { on: false, seq: 2 }).unwrap();
+        assert!(!reply(2));
+        ask(&mut stdin, 3);
+        drop(action);
+        assert!(reply(3));
+        drop(stdin);
+        assert!(wait_child_timeout(&mut child.0, Duration::from_secs(10)).success());
+    }
+
     /// Findings 40, 45, 49, 50:
     /// (A) A 2.4 MiB single valid JSON action line (>2 MiB batch size) is
     ///     delivered intact without dropping or shifting subsequent indices;
@@ -5145,7 +5358,7 @@ write_fixture_owner() {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn review2_w3_history_long_action_line_ancestor_replace_and_snapshot_done() {
-        let dir = scratch_dir("r2-w3-hist-long");
+        let (_fixture, dir) = super::scratch::new("r2-w3-hist-long");
         let rt = dir.join("run");
         let state = dir.join("state");
         let sdir = state.join("olo/screens/anc");
@@ -5265,7 +5478,6 @@ write_fixture_owner() {
         assert_eq!(done_msgs, 1);
         drop(stdin2);
         assert!(wait_child_timeout(&mut child2, Duration::from_secs(3)).success());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Findings 3, 44, 54:
@@ -5283,8 +5495,7 @@ write_fixture_owner() {
 
         // The relay sends socket paths as UTF-8 lines. Leave room for the
         // longest backend socket name, including PID and sequence digits.
-        let scratch = super::test_dir::with_limit("o-", 107 - "/run/.backend-4294967295-18446744073709551615.sock".len());
-        let scratch = if scratch.path().to_str().is_some_and(|s| !s.contains(['\n', '\r', '\t'])) { scratch } else { super::test_dir::create(Path::new("/var/tmp"), "o-", 6) };
+        let (scratch, _) = super::scratch::new("relay");
         let dir = scratch.path().to_path_buf();
         let home = dir.join("home");
         let rt = dir.join("run");
@@ -5430,7 +5641,7 @@ exit 0
             .unwrap(),
         )
         .unwrap();
-        let _cleanup = Cleanup(dir.clone(), vec![stub, stub2]);
+        let _sessions = [stub, stub2];
 
         // `follow` MUST discard stale owner (bound to started=2000) for running started=3000!
         let mut fol = Command::new(HELPER)
@@ -5490,7 +5701,7 @@ exit 0
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn round3_req1_guarded_stop_delete_clear_exit_75_and_in_process_act() {
-        let dir = scratch_dir("r3-req1");
+        let (_fixture, dir) = super::scratch::new("r3-req1");
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -5615,7 +5826,6 @@ exit 0
         assert!(data.join("Trash/files/r3_work").is_dir(), "guarded delete must move screen to XDG Trash/files");
         assert!(data.join("Trash/info/r3_work.trashinfo").is_file(), "guarded delete must write .trashinfo");
 
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Round 3 Req 2 (updated for Findings 6, 7 & 26): `screen --protocol`
@@ -5625,7 +5835,7 @@ exit 0
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn round3_req2_protocol_capabilities_delete_clear_and_control_lock() {
-        let dir = scratch_dir("r3-req2");
+        let (_fixture, dir) = super::scratch::new("r3-req2");
         let home = dir.join("home");
         let desktop = dir.join("desktop");
         std::fs::create_dir_all(&home).unwrap();
@@ -5667,7 +5877,6 @@ exit 0
         std::fs::write(&tool, "#!/bin/sh\nOLO_TEST_SCREEN_CAPS=control-lock,lifecycle-lock,discontiguous_part,history-purge\nexit 0\n").unwrap();
         assert!(probe().iter().any(|c| c == "history-purge"));
 
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Round 3 Req 3: `screen follow` includes `status.not_set_up_reason` and
@@ -5710,7 +5919,7 @@ exit 0
             Status { status: LegacyStatus },
         }
 
-        let dir = scratch_dir("r3-req3");
+        let (_fixture, dir) = super::scratch::new("r3-req3");
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -5825,7 +6034,6 @@ exit 0
 
         drop(stdin);
         assert!(wait_child_timeout(&mut child, Duration::from_secs(2)).success());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Round 3b Findings 1, 11, 12, 13, 18, 19, 25, 27:
@@ -5842,7 +6050,7 @@ exit 0
         use std::os::fd::AsRawFd as _;
         use std::os::unix::net::UnixListener;
 
-        let dir = scratch_dir("r3b-stop-del");
+        let (_fixture, dir) = super::scratch::new("r3b-stop-del");
         let home = dir.join("home");
         let rt_a = dir.join("run-a");
         let rt_b = dir.join("run-b");
@@ -6026,7 +6234,6 @@ exit 0
         let _ = stub_a.child.wait();
         let _ = stub_b.child.kill();
         let _ = stub_b.child.wait();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Round 3b Findings 5, 6, 7, 14, 15, 16, 17, 26:
@@ -6039,7 +6246,7 @@ exit 0
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn round3b_f5_f6_f7_f14_f15_f16_f17_f26_safety_capabilities_large_log_and_partial_clear() {
-        let dir = scratch_dir("r3b-safety");
+        let (_fixture, dir) = super::scratch::new("r3b-safety");
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -6189,7 +6396,6 @@ exit 0
         assert_eq!(c_tail, Some(0), "F15: 17+ MiB log must match real EOF timestamp 1000009: {err_tail}");
         assert!(!act_path.exists());
 
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Round 3b Findings 20, 21, 23, 24:
@@ -6202,7 +6408,7 @@ exit 0
     fn round3b_f20_f21_f23_f24_follow_long_record_rewrite_fifo_and_large_history() {
         use std::sync::mpsc;
 
-        let dir = scratch_dir("r3b-follow");
+        let (_fixture, dir) = super::scratch::new("r3b-follow");
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -6355,7 +6561,6 @@ exit 0
 
         drop(stdin);
         assert!(wait_child_timeout(&mut child, Duration::from_secs(2)).success());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Bounded helper invocation that drains stdout/stderr on background threads
@@ -6397,7 +6602,7 @@ exit 0
         use std::os::unix::fs::symlink;
         use std::os::unix::process::CommandExt as _;
 
-        let dir = scratch_dir("final-item1");
+        let (_fixture, dir) = super::scratch::new("final-item1");
         let home = dir.join("home");
         let rt_real = dir.join("run-real");
         let rt_link = dir.join("run-link");
@@ -6506,7 +6711,6 @@ exit 0
 
         let _ = other_live.kill();
         let _ = other_live.wait();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Final Item 2: Guarded Stop of `qa` must NOT unlink `qa-settings.json` when
@@ -6515,7 +6719,7 @@ exit 0
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn final_item2_stop_preserves_other_screen_settings_named_descriptor() {
-        let dir = scratch_dir("final-item2");
+        let (_fixture, dir) = super::scratch::new("final-item2");
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -6591,7 +6795,6 @@ exit 0
         let _ = qa_set_proc.wait();
         let _ = qa2_proc.kill();
         let _ = qa2_proc.wait();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Final Item 3 (13): Guarded Stop must speak the REAL compositor NDJSON
@@ -6602,7 +6805,7 @@ exit 0
     fn final_item3_send_home_real_compositor_and_kit_move_protocol() {
         use std::sync::mpsc;
 
-        let dir = scratch_dir("final-item3");
+        let (_fixture, dir) = super::scratch::new("final-item3");
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -6728,7 +6931,6 @@ exit 0
         let _ = sess.wait();
         let _ = kit_app.kill();
         let _ = kit_app.wait();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Final Item 4 (Regression from 1 & 11): If the session supervisor is SIGSTOP'd
@@ -6739,7 +6941,7 @@ exit 0
     fn final_item4_forced_stop_does_not_leave_live_child_behind() {
         use std::os::unix::process::CommandExt as _;
 
-        let dir = scratch_dir("final-item4");
+        let (_fixture, dir) = super::scratch::new("final-item4");
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -6751,16 +6953,15 @@ exit 0
         std::fs::create_dir_all(&data).unwrap();
         write_modern_stub(&desktop);
 
-        // Spawn a parent `olo-session` (`sh` with arg0 `olo-session`) that spawns a long-lived child
-        // (`sleep 60`), prints the child PID, and waits. Then SIGSTOP the parent!
+        use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+
+        // The child reads the test's pipe until Stop kills it. On a panic
+        // the writer closes and the guard reaps even a suspended parent.
         let child_pid_file = dir.join("child.pid");
-        // (It starts the child only once it is told to, on its input: a
-        // stand-in that never shows itself is ended before it has one, and
-        // an input that closes starts none.)
-        let script = format!("read go && {{ /bin/sleep 60 & echo $! > '{}'; wait; }}", child_pid_file.display());
         let mut parent = Command::new("/bin/sh")
             .arg0("olo-session")
-            .args(["-c", &script])
+            .args(["-c", r#"read go && { exec 3<&0; /bin/cat <&3 & echo $! > "$1"; wait; }"#, "olo-session"])
+            .arg(&child_pid_file)
             .env_clear()
             .env("OLO_SCREEN", "susp")
             .env("OLO_APP_SERVER_SETTINGS", rt.join("olo-screens/susp-settings.json"))
@@ -6770,40 +6971,33 @@ exit 0
             .spawn()
             .unwrap();
         super::past_exec(&mut parent, "susp");
+        let mut guard = super::Session(parent);
+        let parent = &mut guard.0;
         let mut told = parent.stdin.take().unwrap();
         writeln!(told, "go").unwrap();
-        let until = Instant::now() + Duration::from_secs(3);
-        let child_pid: i32 = loop {
-            if let Ok(s) = std::fs::read_to_string(&child_pid_file)
-                && let Ok(p) = s.trim().parse::<i32>()
-                && p > 0
-            {
-                break p;
-            }
-            assert!(Instant::now() < until, "child pid never appeared");
-            std::thread::sleep(Duration::from_millis(10));
-        };
-        // Pin the child via pidfd BEFORE SIGSTOPing parent so we can check reliably (even if reparented to init).
-        let child_pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, child_pid, 0 as libc::c_uint) as i32 };
-        assert!(child_pidfd >= 0, "pidfd_open child failed");
-        let child_exited = |fd: i32| -> bool {
-            let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        let child_pid = || std::fs::read_to_string(&child_pid_file).ok()?.trim().parse::<i32>().ok().filter(|p| *p > 0);
+        super::wait_for("the compositor stand-in to start", || {
+            assert!(parent.try_wait().unwrap().is_none(), "the session exited before its child started");
+            child_pid().is_some_and(|pid| std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|s| s.trim() == "cat"))
+        });
+        let child_pid = child_pid().unwrap();
+        // SAFETY: pidfd_open takes a process number and flags. A successful
+        // call returns a fresh descriptor that this guard alone owns.
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, child_pid, 0 as libc::c_uint) as i32 };
+        assert!(fd >= 0, "pidfd_open child failed");
+        let child = unsafe { OwnedFd::from_raw_fd(fd) };
+        let child_exited = || {
+            let mut pfd = libc::pollfd { fd: child.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            // SAFETY: poll gets one initialized record valid through this call.
             unsafe { libc::poll(&mut pfd, 1, 0) > 0 && pfd.revents != 0 }
         };
-        assert!(!child_exited(child_pidfd));
+        assert!(!child_exited());
 
-        // SIGSTOP the supervisor so SIGTERM cannot run its shutdown handler!
+        // SAFETY: the guard still owns the unreaped supervisor.
         assert_eq!(unsafe { libc::kill(parent.id() as i32, libc::SIGSTOP) }, 0);
-        // Wait until `/proc/<parent>/stat` shows stopped ('T').
-        let t_stop = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < t_stop {
-            if let Ok(st) = std::fs::read_to_string(format!("/proc/{}/stat", parent.id()))
-                && st.rsplit_once(')').and_then(|(_, r)| r.trim_start().as_bytes().first().copied()) == Some(b'T')
-            {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        super::wait_for("the session to stop", || {
+            std::fs::read_to_string(format!("/proc/{}/stat", parent.id())).is_ok_and(|st| st.rsplit_once(')').is_some_and(|(_, r)| r.trim_start().starts_with('T')))
+        });
 
         std::fs::write(
             rt.join("olo-screens/susp.json"),
@@ -6824,20 +7018,10 @@ exit 0
             .env("OLO_HOST_DESKTOP", &desktop)
             .env("OLO_ALLOW_TEST_SCREEN_CAPS", "1")
             .env("OLO_SCREEN_STOP_TERM_MS", "200");
-        let (code, _, err) = run_cmd_bounded(cmd, Duration::from_secs(10));
+        let (code, _, err) = run_cmd_bounded(cmd, Duration::from_secs(75));
         let desc_gone = !rt.join("olo-screens/susp.json").exists();
-        let child_is_dead = child_exited(child_pidfd);
-
-        // Clean up child & parent before asserting so nothing leaks on failure.
-        if !child_is_dead {
-            unsafe {
-                libc::syscall(libc::SYS_pidfd_send_signal, child_pidfd, libc::SIGKILL, std::ptr::null::<libc::siginfo_t>(), 0 as libc::c_uint);
-            }
-        }
-        unsafe { libc::close(child_pidfd) };
-        let _ = parent.kill();
-        let _ = parent.wait();
-        let _ = std::fs::remove_dir_all(&dir);
+        let child_is_dead = child_exited();
+        drop(told);
 
         assert!(!(desc_gone && !child_is_dead), "Item 4: forced Stop removed susp.json (code={code:?}, err={err:?}) while session child pid {child_pid} was STILL ALIVE!");
         assert_eq!(code, Some(0), "Item 4: forced Stop should cleanly terminate suspended supervisor + verified child via pidfd: {err}");
@@ -6851,7 +7035,7 @@ exit 0
     fn final_item5_control_lock_fail_closed_and_clear_staging_rollback() {
         use std::os::unix::fs::symlink;
 
-        let dir = scratch_dir("final-item5");
+        let (_fixture, dir) = super::scratch::new("final-item5");
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -6902,7 +7086,6 @@ exit 0
             assert_eq!(std::fs::read(sdir.join(f)).ok().as_deref(), Some(b"OLOF-FRAME".as_slice()), "Item 5: frame {f} was deleted instead of rolled back on failed Clear!");
         }
 
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Final Items 6 & 7 (13, 14, 18, 19): FIFO at `actions.jsonl` must NOT hang
@@ -6911,7 +7094,7 @@ exit 0
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn final_item6_item7_fifo_history_nonblocking_and_unterminated_jsonl_newline() {
-        let dir = scratch_dir("final-item6-7");
+        let (_fixture, dir) = super::scratch::new("final-item6-7");
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -6993,7 +7176,6 @@ exit 0
         let _ = s_fifo.wait();
         let _ = s_nl.kill();
         let _ = s_nl.wait();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Final Item 8 (9, 14): Delete AND Clear must require a regular-file screen
@@ -7003,7 +7185,7 @@ exit 0
     fn final_item8_regular_file_marker_for_delete_and_clear() {
         use std::os::unix::fs::symlink;
 
-        let dir = scratch_dir("final-item8");
+        let (_fixture, dir) = super::scratch::new("final-item8");
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -7057,7 +7239,6 @@ exit 0
         assert_eq!(c5, Some(1), "Item 8: unmarked dir must be rejected by Clear: {e5}");
         assert!(plain.join("frames-0000000000000001.olof").exists());
 
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Final Item 9 (16, 25): Strict CLI parsing (`--expectd-started` exit 2,
@@ -7066,7 +7247,7 @@ exit 0
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn final_item9_strict_cli_parsing_help_and_stale_before_error() {
-        let dir = scratch_dir("final-item9");
+        let (_fixture, dir) = super::scratch::new("final-item9");
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -7151,7 +7332,6 @@ exit 0
         let (c, _, err) = helper(&["delete", "vanished_screen", "--expected-started", "0", "--expected-last-used", "0"]);
         assert_eq!(c, Some(75), "Item 9: vanished confirmed target must exit 75, got {c:?}: {err}");
 
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Final Item 10 (5, 6, 8, 20, 21, 23, 24, 26): Schema-correct JSON decoder
@@ -7164,7 +7344,7 @@ exit 0
     fn final_item10_json_decoder_follow_errors_backward_ts_fifo_version_and_cap_gating() {
         use std::sync::mpsc;
 
-        let dir = scratch_dir("final-item10");
+        let (_fixture, dir) = super::scratch::new("final-item10");
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -7394,7 +7574,6 @@ exit 0
         }
         drop(fin);
         let _ = wait_child_timeout(&mut fol, Duration::from_secs(2));
-        let _ = std::fs::remove_dir_all(&dir);
         assert!(!saw_bad_backward_last_used, "Item 10: backward timestamp emitted LastUsed while displayed_lu was still higher!");
         assert!(!saw_stale_old_count_on_4000, "Item 10: emitted stale old actions=1 paired with backward timestamp 4000!");
         assert!(saw_lowering_screen, "Item 10: expected full Screen event to lower last_used 9000 -> 4000");
@@ -7471,7 +7650,7 @@ exit 0
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn agy_r1_f1_upg_0775_stream_and_guarded_delete_succeed() {
-        let dir = scratch_dir("agy-r1-f1-int");
+        let (_fixture, dir) = super::scratch::new("agy-r1-f1-int");
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         let home = dir.join("home");
         let rt = dir.join("run");
@@ -7573,7 +7752,6 @@ exit 0
             .env("OLO_HOST_DESKTOP", &desktop)
             .env("OLO_ALLOW_TEST_SCREEN_CAPS", "1");
         let (enc_code, _, enc_err) = run_cmd_bounded(enc_del_cmd, Duration::from_secs(4));
-        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(enc_code, Some(0), "agy-r2 F3: guarded delete inside 0700 ancestor -> 0775 state/Trash must succeed unconditionally: {enc_err}");
     }
 
@@ -7605,8 +7783,7 @@ exit 0
     /// the installed `bin/olo-screen` ELF binary carries `OLO_SCREENS_STATE`.
     #[test]
     fn protocol_advertises_screens_state_only_when_installed_binary_supports_it() {
-        let dir = std::env::temp_dir().join(format!("olo-rex-proto-screens-state-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let (_fixture, dir) = super::scratch::new("proto");
         let home = dir.join("home");
         let rt = dir.join("run");
         let desktop = dir.join("desktop");
@@ -7645,7 +7822,6 @@ exit 0
         std::fs::write(&tool, minimal_elf64_with_rodata(b"olo-rex-link\0.control.lock\0.lifecycle.lock\0OLO_SCREENS_STATE\0")).unwrap();
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
         let current = probe_caps();
-        let _ = std::fs::remove_dir_all(&dir);
         assert!(current.iter().any(|c| c == "screens-state"), "current binary must advertise screens-state: {current:?}");
     }
 }

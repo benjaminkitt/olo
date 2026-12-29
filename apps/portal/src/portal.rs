@@ -120,7 +120,7 @@ pub(crate) enum Shown {
 pub(crate) type Sessions = Arc<Mutex<HashMap<OwnedObjectPath, Session>>>;
 
 /// Tell Deskbar what is shared now.
-pub(crate) fn publish(sessions: &HashMap<OwnedObjectPath, Session>) {
+pub(crate) fn publish(sessions: &HashMap<OwnedObjectPath, Session>) -> bool {
     let mut shares: Vec<olo_protocol::sharing::Share> = sessions
         .iter()
         .filter(|(_, s)| !s.shares.is_empty() || s.controls != 0)
@@ -139,10 +139,12 @@ pub(crate) fn publish(sessions: &HashMap<OwnedObjectPath, Session>) {
     windows.sort_unstable();
     windows.dedup();
     let state = olo_protocol::SharingState { pid: std::process::id(), shares };
-    if let Err(e) = state.save() {
+    let saved = state.save();
+    if let Err(e) = &saved {
         tracing::warn!("portal: can't say what is shared: {e}");
     }
     tell_shared_windows(windows);
+    saved.is_ok()
 }
 
 /// Tell app_server which windows are shared (the last told, kept: a
@@ -261,12 +263,14 @@ impl Shared {
         };
         let sources: Vec<olo_capture::Source> = picked.iter().map(|s| s.source.clone()).collect();
         let (to_ui, path, running) = (self.to_ui.clone(), session_handle.to_string(), lifetime.clone());
+        let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let start = ready.clone();
         let started = blocking::unblock(move || {
             sources
                 .into_iter()
                 .map(|source| {
                     let (to_ui, path, running) = (to_ui.clone(), path.clone(), running.clone());
-                    stream::run(source, cursor, move || to_ui(ToUi::Lost(path, running)))
+                    stream::run_when_ready(source, cursor, start.clone(), move || to_ui(ToUi::Lost(path, running)))
                 })
                 .collect::<Result<Vec<_>, String>>()
         })
@@ -296,6 +300,39 @@ impl Shared {
                 (share.node, props)
             })
             .collect();
+        // Publish first, without letting a reader take the first frame.
+        // Close can still cancel the session while the desktop answers.
+        let first = shares.first().ok_or(FAILED)?.stop.clone();
+        let saved = {
+            let mut sessions = self.sessions.lock().unwrap();
+            let Some(s) = sessions.get_mut(&session_handle).filter(|s| s.lifetime.same(&lifetime)) else { return Err(CANCELLED) };
+            s.nodes = shares.iter().zip(&picked).map(|(share, p)| (share.node, shown(p))).collect();
+            s.shares = shares;
+            s.app_name = crate::app_name(&s.app);
+            s.labels = picked.iter().map(|p| p.label.clone()).collect();
+            s.windows = picked.iter().filter(|p| p.window).filter_map(|p| p.key.strip_prefix("window:")?.parse().ok()).collect();
+            s.since = now();
+            s.controls = control;
+            publish(&sessions)
+        };
+        let quiet = if saved { blocking::unblock(olo_kit_base::notify::before_sharing).await } else { Err("sharing status was not saved".into()) };
+        {
+            let mut sessions = self.sessions.lock().unwrap();
+            let Some(s) = sessions.get_mut(&session_handle).filter(|s| s.lifetime.same(&lifetime) && s.shares.first().is_some_and(|share| Arc::ptr_eq(&share.stop, &first))) else {
+                return Err(CANCELLED);
+            };
+            if let Err(error) = quiet {
+                tracing::warn!("portal: can't start sharing: {error}");
+                s.shares.clear();
+                s.nodes.clear();
+                s.windows.clear();
+                s.labels.clear();
+                s.controls = 0;
+                publish(&sessions);
+                return Err(FAILED);
+            }
+            ready.store(true, std::sync::atomic::Ordering::Release);
+        }
         let mut results = HashMap::from([("streams".to_owned(), value(streams))]);
         if remember {
             *self.last.lock().unwrap() = Some((app, Instant::now(), chosen.clone()));
@@ -304,21 +341,6 @@ impl Shared {
                 results.insert("restore_data".into(), restore_data(output));
             }
         }
-        let mut sessions = self.sessions.lock().unwrap();
-        match sessions.get_mut(&session_handle).filter(|s| s.lifetime.same(&lifetime)) {
-            Some(s) => {
-                s.nodes = shares.iter().zip(&picked).map(|(share, p)| (share.node, shown(p))).collect();
-                s.shares = shares;
-                s.app_name = crate::app_name(&s.app);
-                s.labels = picked.iter().map(|p| p.label.clone()).collect();
-                s.windows = picked.iter().filter(|p| p.window).filter_map(|p| p.key.strip_prefix("window:")?.parse().ok()).collect();
-                s.since = now();
-                s.controls = control;
-            }
-            // Closed while the picker was up: the shares stop as they drop.
-            None => return Err(CANCELLED),
-        }
-        publish(&sessions);
         Ok(results)
     }
 
@@ -359,6 +381,7 @@ fn control_question(name: &str, devices: u32, request: String, parent: String, r
         body: tr("To stop it, click the sharing icon in Deskbar and choose Stop Remote Control.").into(),
         deny: tr("Don’t Allow").into(),
         grant: tr("Allow").into(),
+        remote_control: true,
         icon: String::new(),
         choices: Vec::new(),
         reply,
@@ -485,8 +508,7 @@ pub fn serve(address: Option<&str>, to_ui: impl Fn(ToUi) + Send + Sync + 'static
     };
     let registry = Registry::default();
     let shared = Shared { registry: registry.clone(), sessions: Arc::default(), to_ui: Arc::new(to_ui), last: Arc::default() };
-    // Nothing is shared yet (a file a crashed portal left goes).
-    publish(&HashMap::new());
+    let sessions = shared.sessions.clone();
     let to_ui = shared.to_ui.clone();
     let access = crate::access::Access { to_ui: to_ui.clone() };
     let account = crate::account::Account { to_ui: to_ui.clone() };
@@ -525,13 +547,16 @@ pub fn serve(address: Option<&str>, to_ui: impl Fn(ToUi) + Send + Sync + 'static
     let keys = crate::shortcuts::GlobalShortcuts::new(to_ui, registry, shortcuts);
     let restored = zbus::block_on(keys.restore(conn.inner()));
     conn.object_server().at(PATH, keys.clone())?;
-    crate::settings::follow(conn.clone(), settings);
-    crate::notification::follow(conn.clone(), notification);
     let flags = zbus::fdo::RequestNameFlags::DoNotQueue.into();
     match conn.request_name_with_flags(NAME, flags)? {
         zbus::fdo::RequestNameReply::PrimaryOwner | zbus::fdo::RequestNameReply::AlreadyOwner => {}
         _ => return Err(zbus::Error::NameTaken),
     }
+    // Only the owner can clear a crashed portal's file. A session
+    // may have started while the bus was returning the name reply.
+    publish(&sessions.lock().unwrap());
+    crate::settings::follow(conn.clone(), settings);
+    crate::notification::follow(conn.clone(), notification);
     // Wake locks the older way, unless something else has it.
     if let Err(e) = crate::inhibit::serve_screensaver(&conn, saver) {
         tracing::info!("portal: not serving org.freedesktop.ScreenSaver: {e}");

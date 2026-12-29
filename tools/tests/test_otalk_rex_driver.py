@@ -31,6 +31,9 @@ class PrivateDesktop(unittest.TestCase):
         self.assertEqual(selected("activity"), {"activity"})
         self.assertEqual(selected("tab-edges"), {"tab-edges", "split-input"})
         self.assertEqual(selected("host-states"), {"hosts", "host-states"})
+        self.assertEqual(selected("reload-hosts"), {"hosts", "open-url", "reload-hosts"})
+        self.assertEqual(selected("profile-upgrade"), {"profile-upgrade"})
+        self.assertEqual(selected("agents"), {"agents"})
         self.assertEqual(selected("browser-keys"), {"browser-keys"})
         self.assertEqual(selected("tree-drag"), {"drag"})
         self.assertEqual(selected("tree-stop"), {"drag"})
@@ -60,6 +63,8 @@ class PrivateDesktop(unittest.TestCase):
             ["--client", "--client-case", "setup", "--client-case", "quick"],
             ["--client", "--client-case", "migration-copy", "--migration-agent", "pi"],
             ["--client", "--client-case", "migration-agent", "--migration-agent", "/usr/bin/true"],
+            ["--client", "--client-case", "commands", "--codex-bin", "/usr/bin/true"],
+            ["--client", "--client-case", "agents", "--codex-bin", "codex"],
             ["--client", "--fractional"],
         ]:
             with self.subTest(args=args), mock.patch.object(sys, "argv", ["otalk-rex", *args]), contextlib.redirect_stderr(io.StringIO()):

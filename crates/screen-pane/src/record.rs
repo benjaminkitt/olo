@@ -329,7 +329,7 @@ pub(crate) fn private_picture(views: &Path, prefix: &str) -> std::io::Result<(te
 
 fn picture(screen: &screens::Screen, views: &Path) -> Result<Frame, String> {
     let (_folder, path) = private_picture(views, &format!("record-{}.", screen.name)).map_err(|error| error.to_string())?;
-    let request = Request::Screenshot { path: path.display().to_string(), output: None, window: None, border: true, pointer: true, format: ImageFormat::Rgba, as_shown: false };
+    let request = screens::picture_request(&path, None, true, ImageFormat::Rgba);
     match screen.request_timeout(&request, PICTURE_TIMEOUT)? {
         Reply::Ok => read_rgba_frame_bounded(&path),
         _ => Err(format!("unexpected picture reply for screen {}", screen.name)),

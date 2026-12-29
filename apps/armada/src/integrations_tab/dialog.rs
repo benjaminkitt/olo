@@ -625,7 +625,7 @@ impl View for Editor {
             Event::Field(i) => {
                 let Some(b) = self.binding() else { return };
                 let item = self.for_project(b, &self.vault_tree).item_id;
-                let Some(field) = self.target.items.iter().find(|v| v.tree_id == self.vault_tree && v.item_id == item).and_then(|v| v.field_keys.get(i)) else { return };
+                let Some(field) = self.target.items.iter().find(|v| v.tree_id == self.vault_tree && v.item_id == item).and_then(|v| crate::distinct_vault_fields(v).nth(i)) else { return };
                 self.set_binding(item, field.clone());
             }
             Event::Vault => {
@@ -885,8 +885,8 @@ impl Editor {
                 if i.share.allows(chrono::Utc::now().timestamp_millis()) { title.into() } else { format!("{title} · {}", tr("Off")).into() }
             })
             .collect();
-        let keys = selected.map(|i| items[i].field_keys.as_slice()).unwrap_or_default();
-        let key = keys.iter().position(|key| key == &binding.field);
+        let keys = selected.map(|i| crate::distinct_vault_fields(items[i]).collect::<Vec<_>>()).unwrap_or_default();
+        let key = keys.iter().position(|&key| key == &binding.field);
         let missing = field_available(&self.target.items, &self.vault_tree, &binding).is_none();
         form = form
             .child(
@@ -898,7 +898,7 @@ impl Editor {
                     .on_change(cx.msg_with(|i: &usize| Event::Item(*i))),
             )
             .child(
-                MenuField::new("vault-field", keys.iter().cloned().map(Into::into).collect(), key.unwrap_or(usize::MAX))
+                MenuField::new("vault-field", keys.iter().copied().cloned().map(Into::into).collect(), key.unwrap_or(usize::MAX))
                     .label("Field")
                     .empty("Choose…")
                     .divider(divider)
@@ -996,7 +996,7 @@ mod tests {
         let asked = serve(&sock, |_| Ok(ResponseData::Ok));
         let mut target = target(sock, false);
         let mut item: VaultItemSummary = serde_json::from_value(serde_json::json!({
-            "tree_id":"t", "item_id":"issue-id", "title":"Issues", "category":"login", "field_keys":["key"],
+            "tree_id":"t", "item_id":"issue-id", "title":"Issues", "category":"login", "field_keys":["totp","totp","key"],
             "created_by":"dana","created_at":1,"updated_at":1
         }))
         .unwrap();
@@ -1008,6 +1008,11 @@ mod tests {
             editor.url.update(cx, |f, cx| f.set_text("https://issues.example/mcp", cx));
             editor.message(Event::Auth(2), cx);
             editor.message(Event::Item(0), cx);
+        });
+        let menu = crate::projects::test_host::open_field(&window, tr("Field")).expect("the Vault field menu");
+        assert_eq!(crate::projects::test_host::read_menu(&menu), ["✓ totp", "key"]);
+        assert!(crate::projects::test_host::choose(&window, "1"));
+        ask(&window, move |editor, cx| {
             item.share = VaultShare::Off;
             editor.message(Event::Items("t".into(), vec![item]), cx);
             editor.message(Event::Apply, cx);

@@ -8677,15 +8677,14 @@ mod box_tests {
     const NO_PAYLOAD_ACK: &str = "\u{0}no-payload";
 
     struct MockRex {
-        dir: PathBuf,
         service: Arc<Service>,
         _task: tokio::task::JoinHandle<()>,
+        _scratch: tempfile::TempDir,
     }
 
     impl Drop for MockRex {
         fn drop(&mut self) {
             self._task.abort();
-            let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
 
@@ -8741,9 +8740,7 @@ mod box_tests {
     }
 
     async fn spawn_mock_service(tag: &str, handler: MockHandler) -> MockRex {
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let dir = PathBuf::from(format!("/var/tmp/olo-mock-svc-{}-{}-{tag}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-        let _ = std::fs::remove_dir_all(&dir);
+        let (scratch, dir) = crate::scratch::new(tag);
         std::fs::create_dir_all(dir.join("agents")).unwrap();
         let sock = dir.join("rex.sock");
         let listener = UnixListener::bind(&sock).unwrap();
@@ -8874,7 +8871,7 @@ mod box_tests {
             retire_waiters: Mutex::new(Vec::new()),
             clear_serving_build: std::sync::atomic::AtomicBool::new(false),
         });
-        MockRex { dir, service, _task: task }
+        MockRex { service, _task: task, _scratch: scratch }
     }
 
     /// Test Finding 1 (hardened in Round 3): Hold a REAL minder `status` RPC
@@ -9237,6 +9234,51 @@ mod box_tests {
         assert!(mock.service.lock().reg.entries.is_empty());
         assert_eq!(closed_windows.lock().unwrap().as_slice(), [entry.window_id.as_str()]);
         assert!(follower_rx.try_recv().is_err(), "rolled-back child must NEVER broadcast Frame::Agent to followers");
+    }
+
+    #[tokio::test]
+    async fn a_window_stop_cannot_pick_an_agent_named_after_the_tab() {
+        let closed = Arc::new(Mutex::new(Vec::new()));
+        let seen = closed.clone();
+        let mock = spawn_mock_service(
+            "stop-window",
+            Arc::new(move |_, method, payload| {
+                if method == "session.close_window" {
+                    seen.lock().unwrap().push(payload.clone());
+                }
+                Box::pin(async { Ok(json!({})) })
+            }),
+        )
+        .await;
+        let svc = &mock.service;
+        let mut tab = test_entry("build", "Build");
+        tab.tab = true;
+        let mut agent = test_entry("helper", &tab.window_id);
+        agent.cli_session_id = Some("fixture".into());
+        agent.transcript_path = Some(mock.service.paths.dir.join("transcript").display().to_string());
+        svc.lock().reg.register(agent.clone());
+        let mut caller = crate::agentd::ops::Caller { session: Some(tab.session_id.clone()), window: None, window_from_block: false, block: None, child: None };
+        let stop = |window: &str| Request { op: "stop".into(), session: tab.session_id.clone(), obj: Some(json!({ "exact_window": window, "force": true, "json": true })), ..Default::default() };
+        let request = stop(&tab.window_id);
+        // The tab is gone, but its ID still resolves to the other agent by name.
+        assert!(!svc.agent_op(&request, &caller).await.ok);
+        svc.lock().reg.tabs.push(tab.clone());
+        caller.session = Some("another".into());
+        assert!(!svc.agent_op(&request, &caller).await.ok);
+        caller.session = Some(tab.session_id.clone());
+        caller.child = Some(agent.clone());
+        assert!(!svc.agent_op(&request, &caller).await.ok);
+        caller.child = None;
+        assert!(closed.lock().unwrap().is_empty());
+
+        let reply = svc.agent_op(&request, &caller).await;
+        assert!(reply.ok, "code {}: {}", reply.code, reply.stderr);
+        assert_eq!(reply.data["id"], tab.id);
+        assert_eq!(*closed.lock().unwrap(), [json!({ "session_id": tab.session_id, "window_id": tab.window_id })]);
+        let reply = svc.agent_op(&stop(&agent.window_id), &caller).await;
+        assert!(reply.ok, "{}", reply.stderr);
+        assert_eq!(reply.data["id"], agent.id);
+        assert_eq!(closed.lock().unwrap()[1]["window_id"], agent.window_id);
     }
 
     #[tokio::test]
@@ -10524,9 +10566,7 @@ mod box_tests {
         // agent's, or a closed pane's. Asked here by a stand-in for that
         // server, a program called `codex` run as `codex app-server`.)
         writes.lock().unwrap().clear();
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-tell-shared-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let (_fixture, dir) = crate::scratch::new("tell-shared");
         std::fs::write(dir.join("codex"), "#!/bin/sh\nread _\n").unwrap();
         std::fs::set_permissions(dir.join("codex"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         struct Ended(std::process::Child);
@@ -10545,7 +10585,6 @@ mod box_tests {
         let through = Request { peer: Some(server.0.id() as i32), ..tell(&[reference, "From a Codex window."]) };
         let told = mock.service.agent_op(&through, &other).await;
         drop(server);
-        let _ = std::fs::remove_dir_all(&dir);
         assert!(told.ok, "{told:?}");
         let typed = writes.lock().unwrap().clone();
         assert!(typed[0].contains("[Message from a Codex agent on this host") && !typed[0].contains("blk-other") && typed[0].ends_with("From a Codex window.\x1b[201~"), "{:?}", typed[0]);

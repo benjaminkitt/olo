@@ -248,6 +248,8 @@ pub struct PaneVisualState {
     /// under it while that key is held: underlined, the pointer a hand.
     pub pointer: StdCell<Option<Point<Pixels>>>,
     pub hover: RefCell<Option<Hover>>,
+    /// The frame in which the link under the pointer was found.
+    pub(crate) hover_hit: StdCell<Option<(u64, u64)>>,
     /// Last hovered cell that yielded no link, stamped with `(frame.owner, frame.revision)`.
     pub(crate) hover_miss: StdCell<Option<(u16, u16, u64, u64)>>,
     /// `(frame.owner, frame.revision)` of the last painted frame.
@@ -314,8 +316,9 @@ impl PaneVisualState {
         preference && !self.find_open.get()
     }
 
-    /// Drop any cached non-link hover result (e.g. after a host path lookup finishes).
+    /// Check the link again on the next lookup, even in the same frame.
     pub fn clear_hover_cache(&self) {
+        self.hover_hit.set(None);
         self.hover_miss.set(None);
     }
 

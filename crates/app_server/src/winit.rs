@@ -1,5 +1,5 @@
 use olo_sync::Mutex;
-use std::{sync::atomic::Ordering, time::Duration};
+use std::{process::ExitCode, sync::atomic::Ordering, time::Duration};
 
 #[cfg(feature = "egl")]
 use smithay::backend::renderer::ImportEgl;
@@ -83,7 +83,7 @@ impl Backend for WinitData {
     fn update_led_state(&mut self, _led_state: LedState) {}
 }
 
-pub fn run_winit(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+pub fn run_winit(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitCode {
     let mut event_loop = EventLoop::try_new().unwrap();
     let display = Display::new().unwrap();
     let mut display_handle = display.handle();
@@ -93,7 +93,7 @@ pub fn run_winit(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         Ok(ret) => ret,
         Err(err) => {
             error!("Failed to initialize Winit backend: {}", err);
-            return;
+            return ExitCode::FAILURE;
         }
     };
     let size = backend.window_size();
@@ -166,7 +166,7 @@ pub fn run_winit(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         Ok(state) => state,
         Err(why) => {
             error!("{why}");
-            return;
+            return ExitCode::FAILURE;
         }
     };
     state.shm_state.update_formats(state.backend_data.backend.renderer().shm_formats());
@@ -177,6 +177,7 @@ pub fn run_winit(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
     info!("Initialization completed, starting the main loop.");
 
     let mut pointer_element = PointerElement::default();
+    let mut outcome = ExitCode::SUCCESS;
 
     while state.running.load(Ordering::SeqCst) {
         let status = winit.dispatch_new_events(|event| match event {
@@ -194,7 +195,10 @@ pub fn run_winit(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
             _ => (),
         });
 
-        if let PumpStatus::Exit(_) = status {
+        if let PumpStatus::Exit(code) = status {
+            if code != 0 {
+                outcome = ExitCode::FAILURE;
+            }
             state.running.store(false, Ordering::SeqCst);
             break;
         }
@@ -343,6 +347,7 @@ pub fn run_winit(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
                     }
 
                     error!("Critical Rendering Error: {}", err);
+                    outcome = ExitCode::FAILURE;
                     state.running.store(false, Ordering::SeqCst);
                 }
                 Err(err) => warn!("Rendering error: {}", err),
@@ -350,8 +355,11 @@ pub fn run_winit(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         }
 
         let result = event_loop.dispatch(Some(Duration::from_millis(1)), &mut state);
-        if result.is_err() {
-            state.running.store(false, Ordering::SeqCst);
+        if let Err(err) = result {
+            if state.running.swap(false, Ordering::SeqCst) {
+                error!(%err, "the nested desktop event loop failed");
+                outcome = ExitCode::FAILURE;
+            }
         } else {
             state.space.refresh();
             state.popups.cleanup();
@@ -405,4 +413,5 @@ pub fn run_winit(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
     }
     state.save_layout();
     state.save_handover();
+    outcome
 }

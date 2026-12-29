@@ -849,7 +849,7 @@ pub fn roots() -> Arc<rustls::RootCertStore> {
 /// and pass its answer back to `out` as it comes.
 async fn forward<W: AsyncWrite + Unpin>(crypto: &Arc<rustls::crypto::CryptoProvider>, host: &str, head: &str, body: &[u8], out: &mut W) -> Result<(), String> {
     let _work = crate::ownership::destination(&host.to_ascii_lowercase()).map(crate::ownership::admit).transpose()?;
-    let tcp = tokio::time::timeout(Duration::from_secs(20), TcpStream::connect((host, 443))).await.map_err(|_| format!("{host}: no connection"))?.map_err(|e| e.to_string())?;
+    let tcp = tokio::time::timeout(Duration::from_secs(20), crate::connect::connect(host, 443)).await.map_err(|_| format!("{host}: no connection"))?.map_err(|e| e.to_string())?;
     let mut config =
         rustls::ClientConfig::builder_with_provider(crypto.clone()).with_safe_default_protocol_versions().map_err(|e| e.to_string())?.with_root_certificates(roots()).with_no_client_auth();
     config.alpn_protocols = vec![b"http/1.1".to_vec()];

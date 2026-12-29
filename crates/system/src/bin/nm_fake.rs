@@ -242,6 +242,8 @@ struct Model {
     saved: Vec<Saved>,
     next: usize,
     devices: Vec<Dev>,
+    /// One connected device whose driver rejects Reapply.
+    refuse_reapply: Option<usize>,
     aps: Vec<Ap>,
     wireless: bool,
     dump: Option<PathBuf>,
@@ -824,6 +826,9 @@ impl DeviceObj {
     async fn reapply(&self, connection: Settings, _version_id: u64, _flags: u32, #[zbus(connection)] conn: &zbus::Connection) -> zbus::fdo::Result<()> {
         let before = {
             let mut m = self.model.lock().unwrap();
+            if m.refuse_reapply == Some(self.i) {
+                return Err(fail("the device refused Reapply"));
+            }
             let Some(n) = m.devices[self.i].active else { return Err(fail("not active")) };
             let settings = if connection.is_empty() { m.saved(n).map(|s| s.settings.clone()).unwrap_or_default() } else { connection };
             let before = m.seen();
@@ -1225,6 +1230,11 @@ impl Control {
             let before = m.seen();
             let kind = |w: &str| if w == "wired" { TYPE_ETHERNET } else { TYPE_WIFI };
             match words.as_slice() {
+                [link @ ("wired" | "wifi"), mode @ ("external" | "refuse-reapply")] => {
+                    let i = m.devices.iter().position(|d| d.kind == kind(link)).ok_or_else(|| fail("no such link"))?;
+                    m.devices[i].external = *mode == "external";
+                    m.refuse_reapply = (*mode == "refuse-reapply").then_some(i);
+                }
                 [link @ ("wired" | "wifi"), "down"] => {
                     let i = m.devices.iter().position(|d| d.kind == kind(link)).ok_or_else(|| fail("no such link"))?;
                     let (state, reason) = if *link == "wired" { (UNAVAILABLE, CARRIER) } else { (DISCONNECTED, USER_REQUESTED) };
@@ -1324,6 +1334,7 @@ fn main() {
     olo_crash::install();
     let mut address = std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap_or_default();
     let mut model = Model {
+        refuse_reapply: None,
         saved: Vec::new(),
         next: 0,
         devices: Vec::new(),

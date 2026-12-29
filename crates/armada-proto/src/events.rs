@@ -1400,6 +1400,10 @@ pub struct JobRecord {
     pub exit_code: Option<i32>,
     #[serde(default)]
     pub output_path: Option<String>,
+    /// A Unix log path that cannot be represented by `output_path`.
+    /// A client can still ask for the log by job ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_path_bytes: Option<Vec<u8>>,
     #[serde(default)]
     pub summary: Option<String>,
     #[serde(default)]
@@ -1766,6 +1770,10 @@ pub struct AgyLoginSession {
     /// sends none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+    /// Live agents scheduled to restart, including those waiting for a
+    /// turn to finish. Older hosts don't report a count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restarting_agents: Option<usize>,
 }
 
 /// Only a reason and numeric version may leave the quota worker.

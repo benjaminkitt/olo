@@ -76,6 +76,8 @@ struct Plan {
     codex_turns: OpenTurns,
     #[serde(default, skip_serializing_if = "OpenTurns::is_empty")]
     agy_turns: OpenTurns,
+    #[serde(default, skip_serializing_if = "OpenTurns::is_empty")]
+    pi_turns: OpenTurns,
     #[serde(default, skip_serializing_if = "CodexSubmissions::is_empty")]
     codex_submissions: CodexSubmissions,
 }
@@ -141,7 +143,7 @@ pub fn write(state_dir: &Path, engine: &ArmadaEngine, terminals: &Path, people: 
     let token = token();
     let terminals_file = Some(file_id(terminals).ok_or_else(|| std::io::Error::other("the terminals file isn't there"))?);
     let jobs_file = jobs.map(|jobs| file_id(jobs).ok_or_else(|| std::io::Error::other("the jobs' terminals file isn't there"))).transpose()?;
-    let (codex_turns, agy_turns) = engine.open_turns();
+    let (codex_turns, agy_turns, pi_turns) = engine.open_turns();
     let plan = Plan {
         account_runs,
         version: 2,
@@ -154,6 +156,7 @@ pub fn write(state_dir: &Path, engine: &ArmadaEngine, terminals: &Path, people: 
         agent_children: engine.jobs.agent_children(),
         codex_turns,
         agy_turns,
+        pi_turns,
         codex_submissions: engine.codex_submissions(),
     };
     let path = state_dir.join(PLAN_FILE);
@@ -197,6 +200,7 @@ pub struct TakenUp {
     pub agent_children: AgentChildren,
     pub codex_turns: OpenTurns,
     pub agy_turns: OpenTurns,
+    pub pi_turns: OpenTurns,
     pub codex_submissions: CodexSubmissions,
     pub endpoints: Vec<EndpointHandoff>,
     pub ours: bool,
@@ -399,6 +403,7 @@ pub fn take(state_dir: &Path, terminals: Vec<HandoffEntry>, terminals_file: Opti
                 agent_children: plan.agent_children,
                 codex_turns: plan.codex_turns,
                 agy_turns: plan.agy_turns,
+                pi_turns: plan.pi_turns,
                 codex_submissions: plan.codex_submissions,
                 endpoints: plan.endpoints,
                 account_runs: plan.account_runs,
@@ -417,6 +422,7 @@ pub fn take(state_dir: &Path, terminals: Vec<HandoffEntry>, terminals_file: Opti
             agent_children: AgentChildren::new(),
             codex_turns: OpenTurns::new(),
             agy_turns: OpenTurns::new(),
+            pi_turns: OpenTurns::new(),
             codex_submissions: CodexSubmissions::new(),
             endpoints: Vec::new(),
             account_runs: None,
@@ -657,6 +663,7 @@ mod tests {
                 agent_children: AgentChildren::new(),
                 codex_turns: OpenTurns::new(),
                 agy_turns: OpenTurns::new(),
+                pi_turns: OpenTurns::new(),
                 codex_submissions: CodexSubmissions::new(),
             };
             std::fs::write(dir.join(PLAN_FILE), serde_json::to_vec(&plan).unwrap()).unwrap();
@@ -736,6 +743,7 @@ mod tests {
             agent_children: AgentChildren::new(),
             codex_turns: OpenTurns::new(),
             agy_turns: OpenTurns::new(),
+            pi_turns: OpenTurns::new(),
             codex_submissions: CodexSubmissions::new(),
         };
         std::fs::write(dir.join(PLAN_FILE), serde_json::to_vec(&plan).unwrap()).unwrap();
@@ -814,10 +822,19 @@ mod tests {
             jobs_file: None, agent_children: AgentChildren::new(), codex_turns: serde_json::from_value(turns.clone()).unwrap(),
             codex_submissions: CodexSubmissions::new(),
             agy_turns: serde_json::from_value(serde_json::json!({"agy": {"path": "transcript.jsonl", "turn": "1", "read_to": 72, "passing": false}})).unwrap(),
+            pi_turns: serde_json::from_value(serde_json::json!({"pi": {"path": "session.jsonl", "turn": "32", "read_to": 120, "passing": false}})).unwrap(),
         };
         let wire = serde_json::to_vec(&plan).unwrap();
         assert!(serde_json::from_slice::<serde_json::Value>(&wire).unwrap().get("account_runs").is_none());
         let mut read: Plan = serde_json::from_slice(&wire).unwrap();
+        assert_eq!(read.pi_turns.len(), 1);
+        read.pi_turns.clear();
+        let previous = serde_json::to_value(&read).unwrap();
+        assert!(previous.get("pi_turns").is_none());
+        std::fs::write(dir.join(PLAN_FILE), serde_json::to_vec(&previous).unwrap()).unwrap();
+        let back = take(&dir, Vec::new(), file, Some("once".into()));
+        assert!(back.ours && back.pi_turns.is_empty() && back.agy_turns.len() == 1);
+        assert_eq!(serde_json::to_value(back.codex_turns).unwrap(), turns);
         assert_eq!(read.agy_turns.len(), 1);
         read.agy_turns.clear();
         assert!(serde_json::to_value(read).unwrap().get("agy_turns").is_none());
@@ -825,14 +842,14 @@ mod tests {
         assert_eq!(serde_json::to_value(&codex.codex_turns).unwrap(), turns);
         std::fs::write(dir.join(PLAN_FILE), serde_json::to_vec(&codex).unwrap()).unwrap();
         let back = take(&dir, Vec::new(), file, Some("once".into()));
-        assert!(back.ours && back.agy_turns.is_empty() && back.account_runs.is_none());
+        assert!(back.ours && back.pi_turns.is_empty() && back.agy_turns.is_empty() && back.account_runs.is_none());
         assert_eq!(serde_json::to_value(back.codex_turns).unwrap(), turns);
 
         let older: BeforeTurns = serde_json::from_slice(&wire).unwrap();
         assert_eq!((older.version, older.token.as_str(), older.people_fd, older.terminals_file), (2, "once", Some(7), file));
         std::fs::write(dir.join(PLAN_FILE), serde_json::to_vec(&older).unwrap()).unwrap();
         let back = take(&dir, Vec::new(), file, Some("once".into()));
-        assert!(back.ours && back.codex_turns.is_empty() && back.codex_submissions.is_empty());
+        assert!(back.ours && back.codex_turns.is_empty() && back.codex_submissions.is_empty() && back.pi_turns.is_empty());
     }
 
     /// A plan is taken up only with the terminals file written with it and the token it
@@ -864,6 +881,7 @@ mod tests {
                     agent_children: AgentChildren::new(),
                     codex_turns: OpenTurns::new(),
                     agy_turns: OpenTurns::new(),
+                    pi_turns: OpenTurns::new(),
                     codex_submissions: CodexSubmissions::new(),
                 })
                 .unwrap(),
@@ -987,8 +1005,8 @@ mod tests {
     fn the_old_keys_link_and_its_include_go_and_the_rest_stays() {
         use std::os::unix::process::CommandExt as _;
         const TEST: &str = "handoff::tests::the_old_keys_link_and_its_include_go_and_the_rest_stays";
-        const CHILD: &str = "OLO_TEST_KEYS_MIGRATION";
-        if std::env::var(CHILD).as_deref() == Ok(TEST) {
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_KEYS_MIGRATION", test: TEST, args: &["--exact", TEST] };
+        if invocation.is_child() {
             for mode in [0o644, 0o600] {
                 migrate_config(mode);
             }
@@ -997,7 +1015,7 @@ mod tests {
         // The mask belongs to the process. Leave parallel tests' files alone.
         for mask in [0o022, 0o077] {
             let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-            child.args(["--exact", TEST]).env(CHILD, TEST);
+            invocation.prepare(&mut child);
             // SAFETY: umask is async-signal-safe and runs only in the child.
             unsafe {
                 child.pre_exec(move || {

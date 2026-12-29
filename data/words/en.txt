@@ -152,6 +152,7 @@ A Token Manager of the host’s own: agents there use its accounts, with this co
 A Vault is a project’s. Launch a lead agent to make this host’s first project.
 A Vault is a project’s: launch a lead agent to make this host’s first project.
 A Vault item can have up to 100 attachments.
+The item list exceeds 64 MB. Nothing was imported.
 A Vault item’s attachments can hold up to 64 MB in all.
 A WireGuard file (from the server, or wg-quick's) is kept with its keys; its DNS servers are asked alone while it's connected.
 A backup reads one file at a time, and leaves what it read out of memory: it never takes much of either.
@@ -654,6 +655,7 @@ Apr
 Archive
 Archive All
 Archive All Ended
+Archive Screen
 Archive {} Chats
 Archived
 Archived Chats
@@ -661,6 +663,7 @@ Archived Conversations
 Armada
 Armada Can’t Read Its Settings
 Armada Couldn’t Save Its Settings
+Armada can’t find your SSH host keys because HOME doesn’t name an absolute path.
 Armada Started Fresh
 Armada can’t save its settings: this host is kept until it quits, or for good once you start fresh.
 Armada couldn’t confirm which conversation {} is in.
@@ -711,6 +714,7 @@ Ask about the weather…
 Ask about your calendars
 Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
+Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project.
 Ask anything about the forecast here: the assistant has all of it, hour by hour.
 Ask for Changes
 Ask for Full Access at Start
@@ -873,6 +877,15 @@ Backlight
 Backs up this computer’s disk when one is due.
 Backspace
 Backup
+Saved “{}”, sealed.
+Export Settings
+Import Settings
+{} KB
+, on another computer
+Olo skipped the backup’s copy of {} because the login keyring entry changed during the import.
+Import it to restore {}.
+{n} passwords and sign-ins
+{n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
 Backup didn’t finish
 Backup stopped
 Backups
@@ -1490,7 +1503,7 @@ Could not read local olo-armadad binary.
 Could not start background SSH runtime.
 Couldn't be cached
 Couldn't check for a newer release.
-Couldn't create a folder: {}
+Couldn’t create a folder: {}
 Couldn't create a link: {}
 Couldn't look for a newer release: {}
 Couldn't paste: {}
@@ -1763,7 +1776,7 @@ Deskbar folds only at the top right, where it covers no window.
 Deskbar shows: {}
 Deskbar stopped. Olo tried five times to restart it. In Services, select Deskbar to see its log or start it again.
 Deskbar:
-Deskbar: a {} widget measured “{}”, which this computer hasn't; it measures {} instead.
+Deskbar: a {} widget measured “{}”, which this computer hasn’t; it measures {} instead.
 Desktop
 Desktop (Preferences)
 Desktop Background
@@ -1784,8 +1797,42 @@ Diff
 Differs from this computer
 Dim the built-in display when idle
 Dim the display while you look away
+Signed in to {} on {}.
+The previous sign-in file is still on the host. Check its permissions before removing it.
+The host couldn’t finish saving the new sign-in. If it loses power, you may need to sign in again.
+Check the new account in Providers.
+No agents are scheduled to restart.
+{n} agents are scheduled to restart.
+The host couldn’t confirm how sign-in ended. Check the connection and try again.
+Starting {} sign-in…
+Selecting Google OAuth and waiting for sign-in URL…
+Open the URL in your browser, sign in, and paste the authorization code below.
+Open the URL in your browser and enter the one-time code shown above. Sign-in finishes automatically.
+Exchanging authorization code with {}…
+Existing {} account was left untouched.
+Sign-in cancelled. Existing {} account unchanged.
+{} sign-in timed out after 10 minutes.
+{} sign-in exited before completing (exit {}).
+Provider rejected that authorization code. Try signing in again or paste a fresh code.
+Google did not accept that authorization code. It may have expired or been used already. Start a new sign-in and try again.
+Antigravity could not reach Google to finish signing in. Check this host’s network connection, then start a new sign-in.
+Antigravity could not finish signing in. Start a new sign-in, or run “agy login” in a terminal on this host to see Antigravity’s own error.
+Antigravity asks which plan to use for this Google account, and this sign-in cannot ask you yet. Run “agy login” in a terminal on this host to sign in and choose a plan.
+The host couldn’t start sign-in. Try again in a moment.
+This sign-in is no longer available. Start a new sign-in.
+The host couldn’t send the code to the sign-in program. Start a new sign-in.
+The host couldn’t create a private sign-in folder. Check the folder’s permissions and free space.
+The host couldn’t start {}. Check that the program is installed and can run.
+The host couldn’t save the {} sign-in folder to disk. Check the disk and try again.
+The host couldn’t remove ~/{}. Check the folder’s permissions and try again.
+The host couldn’t save ~/{}. Check the folder’s permissions and free space.
+The authorization code is too long. Copy only the code from the browser.
+Authorization code cannot be empty.
+Authorization code must be a single line without control characters.
+{} sign-in has ended. Start a new sign-in.
+The host couldn’t verify the sign-in file from {}. Start a new sign-in.
+Direct sign-in
 Direct host sign-in ({})
-Direct · auto-resumes agents
 Disable Copy-on-Write on index.db
 Disable copy-on-write
 Disagree
@@ -1808,6 +1855,10 @@ Disk Space
 Disk Usage
 Disk:
 DiskBackup
+DiskBackup can’t use the “config” file here. Choose another folder.
+DiskBackup couldn’t open “config” in {}. Passwords couldn’t provide a key ({}).
+None of the keys in Passwords could open “config” in {}.
+DiskBackup is already setting up a backup. Try again when it finishes.
 DiskBackup backs up to a Google account’s Drive through that account’s own app, which Olo makes once for each account you connect (Mail and Calendar sign in through it too). Connect yours in Preferences ▸ Integrations ▸ Google: it shows here as soon as it’s connected.
 DiskBackup backs up to its Drive and couldn’t stop: {}
 DiskBackup copies your files, encrypted, every hour, and keeps older copies too, so any file can be brought back as it was. Where should the backups go?
@@ -1846,7 +1897,6 @@ Do I need sunscreen today?
 Do Not Disturb
 Do Not Disturb (for {n} more minutes)
 Do Not Disturb is on
-Do Not Disturb is on — {} unread
 Do the result's other action
 Dockerfile
 Doctor
@@ -1970,6 +2020,8 @@ Earlier Message
 Earlier message
 Edge
 Edge to edge
+“{}” couldn’t be saved.
+Edited
 Edit
 Edit Account…
 Edit Comment
@@ -2431,7 +2483,7 @@ Full permissions updated; restarting agent seamlessly with verified resume.
 Full speed
 GPU
 GPU:
-GPUs are tuned only in the person's own session (polkit asks there).
+GPUs are tuned only in the person’s own session (polkit asks there).
 Game controller
 Game saves
 Gaps
@@ -2603,6 +2655,8 @@ Hide the application
 Hide window
 High
 High dynamic range (HDR)
+{} now
+{} {} to {}
 High {}, low {}
 Highest clock
 History
@@ -2707,7 +2761,7 @@ Import into the Vault
 Import {n} Items
 Imported items stay in your password store.
 Imported the key.
-Imported {}{}{}. Apps that are open take some settings when they next start.{}
+Imported {}. Apps that are open take some settings when they next start.{}
 Imported “{}” into the Vault.
 Imported “{}” into the Vault: every agent of this project can use it.
 Imported “{}” into the Vault: only this project’s lead can use it until this host is set up again.
@@ -3171,7 +3225,7 @@ Its id, for oa, is made from its name.
 Its id, for oa, stays {}.
 Its id, for oa: {}
 Its key is damaged.
-Its key isn't in this login keyring: it opens only on the computer that made it.
+Its key isn’t in this login keyring: it opens only on the computer that made it.
 Its lead was told too: it may do this itself where it judges that right, or ask you.
 Its menu needs you: out of quota
 Its menu needs you: out of quota till {}
@@ -3233,6 +3287,8 @@ Job {} failed (no exit code)
 Job {} may be waiting for an answer in its terminal
 Job {} passed
 Job {} started
+The selected jobs had already ended.
+The job had already ended.
 Job {} was cancelled
 Jobs
 Jobs List
@@ -3278,6 +3334,7 @@ Keep proportions
 Keep scrolling after a flick
 Keep the Desktop Responsive
 Keep the desktop responsive
+Keep the new refresh rate of {}?
 Keep the new resolution of {}?
 Keep typing…
 Keep until tapped
@@ -3322,6 +3379,7 @@ Key:
 Keyboard
 Keyboard Hints
 Keyboard Profile
+Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.
 Keyboard Shortcuts
 Keyboard shortcuts
 Keyboard: the Mac profile came along, ⌘ on the Super key (the Windows key on most PC keyboards). Preferences ▸ Keyboard picks another for this keyboard.
@@ -3513,6 +3571,10 @@ Limit what waits to be written to them
 Limits a Linux machine comes with, raised for long builds and many sessions.
 Limits:
 Line
+Line {}, Column {}
+{n} words
+{} of {n} words
+Latin-1 (saved as UTF-8)
 Line Numbers
 Line:
 Lingering was disabled before Olo Agent Armada was set up; turning it back off restores the original state.
@@ -3828,6 +3890,7 @@ Move Tab to New Window
 Move Tab to Window
 Move To
 Move Up
+A window from {} hasn’t opened at the destination yet.
 Move Window
 Move Window To
 Move Windows To
@@ -3874,6 +3937,7 @@ Multiplex local & remote SSH/Tailscale workspaces with Ghostty VT, splits, float
 Music
 Music Quality (AAC)
 Mute
+Muted
 Mute All
 My keys
 N
@@ -4196,7 +4260,7 @@ Not all of it applied: {}.
 Not answered
 Not applied yet.
 Not applied.
-Not applied: an administrator's password is needed.
+Not applied: an administrator’s password is needed.
 Not asked yet
 Not at their prompts in time, so the move’s message isn’t typed in: {}.
 Not authorized
@@ -4270,6 +4334,7 @@ Nothing Archived
 Nothing Found
 Nothing Here
 Nothing Is Pinned
+Nothing typed: {}’s terminal was still connecting. Type it again.
 Nothing Written
 Nothing Yet
 Nothing backed up yet.
@@ -4414,6 +4479,8 @@ Olo Programs
 Olo Rex Client
 Olo Rex Client Preferences…
 Olo Rex Client Settings…
+Only accounts in {} can sign in. Rex keeps any existing default account.
+Sessions run as {}, with that account’s files and permissions. Rex keeps any existing default account.
 Olo Rex Client adds these entries to {} as {}:
 Olo Rex Client and Its Server
 Olo Rex Client and Preferences are of different releases. Quit both and open them again.
@@ -4667,6 +4734,7 @@ Other Mice
 Other Programs
 Other Updates
 Other releases:
+Other secrets
 Other workspaces’ applications start collapsed
 Otherwise Pi asks as it always does: it has no auto mode.
 Otherwise it starts in Codex’s auto mode, with no sandbox: its commands and edits run unasked, as the host’s account. Codex’s reviewer, a second model at the same provider, is asked only about what Codex sends it, such as a forced rm. What it refuses isn’t run and isn’t put to you: the agent stops and asks, and your message saying to run it is its permission.
@@ -4787,6 +4855,28 @@ Passwords keeps your items on this computer, encrypted, and can keep them in ste
 Passwords keeps your items on this computer, encrypted, and can keep them in step with your 1Password accounts both ways. To sync, turn on Settings ▸ Developer ▸ Integrate with other apps in 1Password, then name the accounts.
 Passwords lost its connection. Olo will ask for approval again.
 Passwords on this screen has no SSH keys shared with it.
+Synced {}
+some items left out
+Redoing…
+Deleted “{}”.
+Passwords was reset
+Opening {}
+Keyring
+Unlock Keyring
+Authentication required
+Unlock programs’ secrets
+Unlock at login
+Your login password changed. Type your previous password to unlock the secrets programs keep.
+Type your login password to unlock saved sign-ins, keys and Wi-Fi passwords.
+Type your login password once. Olo will unlock saved sign-ins, keys and Wi-Fi passwords when you log in.
+Type your login password to move saved sign-ins, keys and Wi-Fi passwords from GNOME Keyring. Olo will unlock them when you log in.
+A program needs the secrets in “{}”. Type your password to unlock the keyring.
+Only {} can sign in while a device is connected.
+Only an Olo session can start while a device is connected.
+No one has signed in yet.
+There’s no session named “{}”.
+There’s no account for “{}”.
+{} ended ({})
 Passwords unlocked without asking
 Passwords: Clipboard
 Passwords: Command line
@@ -4892,9 +4982,9 @@ Power Saver
 Power down NVIDIA graphics when idle
 Power limit
 Power-saving profile
-Power: the GPUs' tuning is as it was here. {} Preferences ▸ Power sets it.
-Power: the backup's GPU tuning couldn't be read, so it's as it was here.
-Power: what each power mode puts the processors and GPUs on came along; each GPU's own clocks are this computer's.
+Power: the GPUs’ tuning is as it was here. {} Preferences ▸ Power sets it.
+Power: the backup’s GPU tuning couldn’t be read, so it’s as it was here.
+Power: what each power mode puts the processors and GPUs on came along; each GPU’s own clocks are this computer’s.
 PowerShell
 Powered on
 Precipitation
@@ -4966,6 +5056,10 @@ Programs on that host can then use them, until Passwords locks or for 10 minutes
 Programs on that host, its agents included, can then use your keys until Passwords locks, or for 10 minutes after their last use. The keys themselves stay on this computer.
 Programs on “{}” may use this computer through Olo Rex Client, as its permissions say (Preferences ▸ Olo Rex Client).
 Programs’ Secrets
+Programs’ secrets are locked
+Programs can’t read their sign-ins, keys and Wi-Fi passwords until you unlock them with your login password.
+Olo can’t ask for your login password because Authentication isn’t running. Start it in Preferences ▸ Services.
+Olo couldn’t open the keyring. See Preferences ▸ Security ▸ Codes & Secrets for details.
 Programs’ secrets are locked: {}.
 Project
 Project Folder…
@@ -5030,6 +5124,7 @@ Raise the limits on open files and file watches
 Ran for
 Ran {n} jobs again.
 Range
+Rate
 Rate limited
 Re-enable PostQuantumKeyAgreementEnabled in Chrome/Chromium managed policies.
 Reach its local servers
@@ -5471,7 +5566,7 @@ Saved to /etc/hosts.
 Saved {} from the Vault on {}.
 Saved {} from this computer’s Vault.
 Saved “{}”.
-Saved, but it can't be reopened: {}
+Saved, but it can’t be reopened: {}
 Saved: given to {} again at its next compaction.
 Saved: {} is nudged with the default words.
 Saved: {} is nudged with these words.
@@ -5536,6 +5631,11 @@ Search: names, CVEs, kind:, severity:, repo:
 Search: words, kind:, by:
 Search: words, kind:, result:, since:
 Search: words, program:, level:, since:
+All Columns
+No rows.
+No rows match.
+{} table, {}
+Only the first {} of {} are shown and searched.
 Searching…
 Second
 Second folder
@@ -5882,6 +5982,7 @@ Slower, cooler and quieter: the processors favour saving energy and the firmware
 Slowest
 Slowest compiles
 Small
+Small Month
 Small: one line. Medium and Large: all it shows, Large's sky bigger.
 Smaller
 Smaller Text
@@ -6036,6 +6137,7 @@ Stop the upload: what came of it is taken away on the host.
 Stop {n} Screens
 Stop {} before updating Agent Screens.
 Stop {} of {} Screens
+{} wasn’t started. Choose its conversation first.
 Stop {} to choose its conversation.
 Stop {} to update Agent Screens without interrupting running sessions.
 Stop “{}” updating itself?
@@ -6183,6 +6285,7 @@ Taking Control…
 Taking a photo. Press Escape to cancel.
 Tap
 Tap and drag
+Tap Option (the Super key) on its own for the command palette
 Tap the Windows key on its own for the command palette
 Tap to click
 Tap ⌘ (the Super key) on its own for the command palette
@@ -6211,6 +6314,7 @@ Tells of problems it finds, at login and as they happen.
 Temperature
 Temperature ({})
 Terminal
+Ending the session will stop the shells in your Terminal tabs and the programs running in them. You may lose unsaved work.
 Terminal Daemon…
 Terminal Preferences…
 Terminal Unlocked
@@ -6241,7 +6345,7 @@ That is the official Olo repository.
 That isn't a telephone number or an address.
 That isn't a value.
 That isn't one of the repository's worktrees.
-That isn't the backup's password.
+That isn’t the backup’s password.
 That isn’t a Copr project’s name.
 That job is another project’s.
 That job is another project’s: “{}”.
@@ -6314,7 +6418,7 @@ The backup can’t be opened: {}.
 The backup goes on by itself once it’s back, from where it got to.
 The backup is damaged.
 The backup {} didn’t finish: {}
-The backup's password is needed to open it.
+The backup’s password is needed to open it.
 The backups can’t be listed: {}.
 The backups have no version of it.
 The backups have only the version there now.
@@ -6613,9 +6717,9 @@ This Host’s Vault Is Its Lead’s
 This Olo upgrades from the build it came from, not from releases.
 This Olo was built from source: it upgrades from its build, not from releases.
 This Olo was built without Token Manager for hosts, so none can be installed.
-This PDF can't be edited, so it can't be saved.
-This PDF can't be edited.
-This PDF can't be read.
+This PDF can’t be edited, so it can’t be saved.
+This PDF can’t be edited.
+This PDF can’t be read.
 This PDF has no pages.
 This PDF is protected by a password.
 This SSH key can’t be authorized on olo-agent-armada
@@ -6700,7 +6804,7 @@ This host’s olo-armadad is older, and can’t say what removing {} takes away:
 This host’s olo-armadad is older, and takes no files: update it (Hosts…, Update…) to paste files.
 This is the recommended profile for this touchpad.
 This is your own account: systemd writes one link in it, {}/.config/systemd/user/sockets.target.wants/podman.socket.
-This isn't an Olo backup.
+This isn’t an Olo backup.
 This isn't the session at the computer, so the computer isn't restarted.
 This isn’t a repository’s address (git@host:owner/name.git, or https://…).
 This kernel can’t hold a disk to a limit of its own (Linux 6.2 and later can).
@@ -6786,6 +6890,7 @@ To the next display
 To the previous display
 To use it again, quit Armada and rename it back to {}.
 To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
+To watch a project’s agent, open Agent Screens in Olo Agent Armada.
 To {}
 To {}.
 To-Do
@@ -6809,6 +6914,7 @@ Token Manager answered something else.
 Token Manager asks {} to wait until one resets.
 Token Manager can’t read its record of your clients’ settings
 Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
+Token Manager couldn’t save {} ({}). It will try again in 30 seconds.
 Token Manager couldn’t be opened: {}
 Token Manager couldn’t start again just now; it is still running.
 Token Manager gave nothing to sync.
@@ -7268,6 +7374,7 @@ Voice Processing
 Voice message {}.ogg
 Voltage
 Volume
+Volume {}%
 Volume:
 Volumes
 W
@@ -7325,6 +7432,7 @@ Warnings and Errors
 Was due {} · {}
 Watch Agent Screens
 Watch for stuck processes, leaks and memory hogs
+Watch this project’s agents here. Name a screen below to start your own.
 Watchdog
 Weak Password
 Weather
@@ -7438,10 +7546,10 @@ Why misses missed
 Wi-Fi
 Wi-Fi couldn't be turned on or off.
 Wi-Fi networks
-Wi-Fi: there's no NetworkManager here to save the networks in.
-Wi-Fi: {} didn't come along ({}, set up with the other computer's certificates): join {} again here.
+Wi-Fi: there’s no NetworkManager here to save the networks in.
+Wi-Fi: {} didn’t come along ({}, set up with the other computer’s certificates): join {} again here.
 Wi-Fi: {} saved here, {}.
-Wi-Fi: “{}” couldn't be saved here ({}).
+Wi-Fi: “{}” couldn’t be saved here ({}).
 Wide
 Widget
 Widget name
@@ -7930,6 +8038,14 @@ olo-armadad running
 olo-armadad v{} active
 olo-complete didn't answer while learning.
 olo-complete didn’t start: Deskbar’s Upgrade installs it.
+Terminal Daemon
+{n} shells
+Here in Terminal
+Elsewhere
+Not shown
+olo-termd isn’t running.
+olo-termd isn’t responding.
+Couldn’t start olo-termd. {}
 olo-termd is running (process {}, up {}).
 on
 on Olo’s fan curve
@@ -7979,6 +8095,7 @@ paused
 pausing
 plugged in, charge limit {}%
 plugged in, held at the {}% limit
+plugged in
 plugged in, not charging
 process {}
 pull request #{} {}{}
@@ -8271,6 +8388,12 @@ your own picture
 {n} need you
 {n} new items in Activity
 {n} new items on Agent Pins
+{n} notifications
+{n} snoozed
+Quiet by schedule
+{n} recordings
+{} of {n} recordings
+{} × {} pixels
 {n} new notifications
 {n} not installed
 {n} notifications cleared
@@ -8505,7 +8628,6 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} hasn’t answered for over a minute
 {} hasn’t answered for over {} minutes
 {} hasn’t answered for {} seconds
-{} host account updated ({}) — live agents restarting with verified resume.
 {} hosts are not supported yet
 {} hosts cannot be deprovisioned automatically
 {} hours ago
@@ -8967,8 +9089,8 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 “{}” and {n} other programs are still running in this window. Close it anyway?
 “{}” can sign in with your SSH keys.
 “{}” can use the requested item.
-“{}” can't be found.
-“{}” can't be imported. {}
+“{}” can’t be found.
+“{}” can’t be imported. {}
 “{}” can't go inside itself.
 “{}” can’t be deleted: 1Password keeps it for every account.
 “{}” can’t be opened.
@@ -9021,9 +9143,9 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 “{}” isn't a number
 “{}” isn't a picture StyledEdit can read.
 “{}” isn't an IP address.
-“{}” isn't in the Trash any more
+“{}” isn’t in the Trash any more
 “{}” isn't known
-“{}” isn't there any more
+“{}” isn’t there any more
 “{}” isn't understood
 “{}” isn’t a day I can read for when it ends: try Nov 20, 2026-11-20 or Friday.
 “{}” isn’t a day I can read for when it starts: try Nov 20, 2026-11-20 or Friday.
@@ -9058,8 +9180,9 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 “{}” wasn’t closed: the list changed since you opened the menu. Try again.
 “{}” wasn’t closed: {}.
 “{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
+“{}” wasn’t deleted. It’s now named “{}” in the backups folder.
 “{}” wasn’t deleted; it is now named “{}” in the same folder.
-“{}”, made {}{}. What's checked comes back:
+“{}”, made {}{}. What’s checked comes back:
 “{}”’s folder is now {}. Agents already running stay where they are.
 … ({} earlier lines omitted)
 … and {n} more lines
@@ -9174,6 +9297,8 @@ system randomness failed: {}
 Demo (made up)
 A made-up place
 Prepare the Upgrade to Fedora {}…
+New Screen on This Computer…
+New Screen on {}…
 New Screen…
 Every screen
 This screen
@@ -9404,6 +9529,8 @@ pacman’s settings (/etc/pacman.conf) can’t be read: {}
 Replaced by another
 Nothing to change.
 Setup kept your login screen because it can only restore GDM or SDDM.
+Setup paused to protect running screens ({}). Check the Agent Screens app, too. Try again when the screens have stopped.
+Setup paused to protect running screens on this host ({}). Try again when the screens have stopped.
 Olo couldn’t add the plymouth hook. Add plymouth after systemd or udev in the active mkinitcpio HOOKS list, then try again.
 It can’t be worked out
 It didn’t finish
@@ -10528,6 +10655,45 @@ Linux finds its sound chips ({}; {}) but doesn't know how this computer wires th
 Linux finds its sound chips ({}) but doesn't know how this computer wires them, so it makes no sound card of them: no speakers, microphones or headphone jack.
 It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
 A kernel update may restore sound.
+Guard the keys against a flood of controller events
+Guard the Keys
+Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
+TCP could send with BBRv3
+Use BBRv3
+New TCP connections use {0}. BBRv3 estimates the available bandwidth and round-trip time to pace outgoing data. On a 50 Mbit/s link with a 40 ms round trip, BBRv3 sent 45.8 Mbit/s with a 43 ms round trip. CUBIC sent 47.1 Mbit/s with a 69 ms round trip. The sender controls the speed of incoming data. {1}
+CUBIC is the Linux default. During an upload, it fills the queue on the slowest link until a packet drops. Other traffic waits behind it.
+In the same test, BBRv1 retransmitted 0.6% of its data and BBRv3 retransmitted 0.03%. Alongside a CUBIC connection, BBRv1 took 40 of the 50 Mbit/s. BBRv3 took 25 Mbit/s.
+This kernel supplies BBRv3 as {}. Olo selects it now and at every start.
+Olo builds tcp_bbr3 in a few seconds the first time each new kernel starts. It loads the module at every start and uses it for new connections.
+Olo first installs the kernel headers, compiler and make.
+The last attempt failed. {}
+Restart to use the updated BBRv3 module
+The running kernel still uses an older tcp_bbr3 module. Restart to load the installed version.
+Update the BBRv3 service
+This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
+Post-Quantum Transition
+Post-Quantum Transition…
+Post-Quantum Cryptography Transition
+1. OS Upgrades
+2. Keys & Tunnels
+3. Verification
+Review Summary
+Remaining Items
+Protected Layers
+Protocols Set by Other Providers
+RSA {}-bit
+DSA (1024-bit)
+• {} ({}). Retire this key once its replacement is in use.
+• WireGuard {}. Add PresharedKey at both ends of the tunnel.
+• LUKS {} ({}). Back up the volume before encrypting it again offline.
+• {} ({}). {}
+SSH Key Rotation
+Recommended OS-Level Upgrades
+Apply Selected Upgrades
+Auditing system cryptography…
+OS-Level Hardening
+All automatic OS-level post-quantum upgrades are already in place.
+Olo’s Post-Quantum Encryption
 A firmware update may restore sound.
 Kernel and firmware updates may restore sound.
 Update the whole system in OS Updates to install {}.
@@ -10653,7 +10819,7 @@ Browser (Private)
 Browser Task Manager
 Browser and Ladybird update together.
 Browser and services
-Browser asks where to save each file. The file panel starts in your Downloads folder.
+Browser saves downloads in your Downloads folder.
 Browser can be moved once its private windows and the windows of its other profiles are closed.
 Browser can be moved once its private windows are closed.
 Browser can be moved once the windows of its other profiles are closed.
@@ -10664,6 +10830,7 @@ Browser cleared this site’s data.
 Browser closed unexpectedly
 Browser could not display the page bitmap.
 Browser could not open the page.
+“{}” could not be found
 Browser couldn’t clear all site data.
 Browser couldn’t open the selected files.
 Browser couldn’t prepare a PDF of this page.
@@ -10710,6 +10877,8 @@ Clipboard access
 Close Find
 Close another tab to free memory, then reload this page.
 Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
+Another copy of Browser is using this profile. Close that copy, then reload the page.
+Closing this window will stop this profile’s unfinished downloads.
 Closing Browser now will stop unfinished downloads.
 Complete
 Compositor
@@ -10796,7 +10965,7 @@ More Cards…
 Mute Tab
 New Private Window
 No bookmarks yet.
-No downloads yet.
+No downloads to show.
 No matching passkey was found.
 No recent pages.
 No renderer
@@ -11097,6 +11266,9 @@ Changing account
 Starting fresh sessions
 No accounts yet
 No account ready
+No account screens on this computer.
+No account screens on {}.
+No account screens yet.
 Couldn’t save sign-in
 Transcript needs repair
 Couldn’t verify accounts
@@ -11330,6 +11502,7 @@ Requested
 Requests
 Review Requests
 Run {}
+Run {} or use the button below.
 Runs
 Show all {} runs…
 Show available runs
@@ -11599,6 +11772,7 @@ This host cannot run the installer.
 This host cannot update Agent Screens through Armada.
 Trust local project files
 Try Again…
+The saved Claude plugin has changed. Check the skills/bundles folder on the host.
 Updating Olo’s skills…
 Use literal arguments without shell commands or expansions.
 Use the Vault for secrets. Armada checks each name before saving.
@@ -11644,6 +11818,25 @@ Used by
 No matching accounts
 No {} accounts
 Add an account to choose what Olo can use.
+Olo uses a separate Google Cloud project for each account.
+Set Up with an Agent…
+The setup agent needs Olo Passwords. With 1Password selected, set up the account by hand.
+Claude Code sets up Google Cloud on its own screen. Olo Passwords fills in the login you choose without showing the agent your password.
+Reading logins from Olo Passwords…
+Olo Passwords couldn’t list your logins. {}
+Olo Passwords has no logins. Add a Google login there or set up the account by hand.
+Enter the client ID and secret from the Google Cloud project for {}.
+Sign in as {} to use this Google Cloud project.
+Use DiskBackup’s Google Cloud project for {}. Keep the same client so DiskBackup can still see its backups.
+Enable the Gmail and CalDAV APIs. In Data Access, keep the Drive scope and add these two scopes.
+Olo couldn’t load DiskBackup’s Google Drive client. Cancel and check the account again.
+Claude Code is working on the “{}” agent screen. You can follow along in Terminal. The account will appear here when setup finishes.
+Make a project
+Turn on its APIs
+Set up its sign-in
+Say what it may ask for
+Publish it (External only)
+Make its desktop client
 An agent sets up one Google Cloud project per account.
 Use an app password with mail and calendar access.
 Edits sync back to your CalDAV server.
@@ -12287,6 +12480,7 @@ Login keyring: its own files in this backup weren’t imported, so this computer
 {}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.
 Another import is already running. Wait for it to finish, then try again.
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
+Backup couldn’t confirm that the Passwords key in the login keyring was still the same.
 Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “{}” with only {} checked.
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
@@ -12302,6 +12496,25 @@ StyledEdit was still reading, saving or exporting the document, so the copy wasn
 The document closed before the copy could be saved.
 The document’s file couldn’t be read, so the copy wasn’t saved.
 The document’s file couldn’t be read, so nothing was exported.
+Use a name ending in “.{}” for this export.
+{} pictures
+Picture {}
+“{}” couldn’t be read again.
+This isn’t an RTF document.
+You don’t have permission to read this file.
+This is a folder.
+StyledEdit can only open regular files.
+The computer couldn’t read or write the file.
+The temporary file changed during the save. Check “{}” before saving again.
+StyledEdit is still checking this file. Wait for the check to finish, then try again.
+StyledEdit is about to restart. Save again after it restarts.
+{} is busy. Try moving its windows again later.
+StyledEdit couldn’t read the picture on the clipboard.
+“{}” couldn’t be opened.
+“{}” couldn’t be imported.
+“{}” couldn’t be written.
+“{}” couldn’t be shown in Tracker.
+“{}” isn’t a picture StyledEdit can read.
 StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
 StyledEdit was still reading, saving or exporting the document, so nothing was exported.
 The document closed before it could be exported.
@@ -12345,6 +12558,7 @@ Token Manager can’t open accounts with a key from another set.
 Token Manager’s saved Antigravity accounts came in paused.
 Token Manager will pause its accounts when it next opens them. Turn them on in Token Manager.
 Token Manager will pause its saved Antigravity accounts when it next opens them.
+Olo saved the command shortcuts from the backup’s settings in “commands.json”.
 1 of the backup’s files was already written here.
 {} of the backup’s files were already written here.
 It was new here.
@@ -12399,11 +12613,41 @@ The picture “{}” can’t be read. Put its file back or remove it from the do
 The header and footer weren’t saved
 This disk can’t keep them with “{}”. The text was saved, and the header and footer stay in this window. To keep them, save the document as Rich Text or on another disk.
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
+Header & Footer
+Page Header
+Page Footer
+Left:
+Center:
+Right:
+Header Left
+Header Center
+Header Right
+Footer Left
+Footer Center
+Footer Right
+{page} shows the page number. {pages} shows the total.
+“{}” couldn’t be printed.
+StyledEdit is still reading this document. Wait for it to finish, then print again.
+The document changed while the Print panel was open. Check the document and print again.
+The document closed before it could be printed.
+The picture couldn’t be pasted.
+StyledEdit couldn’t store the picture. Free some space in your home folder, then paste again.
+StyledEdit couldn’t store the picture. {}.
 Its pictures couldn’t be stored. {}
 Save changes to “{}” before closing?
 Save changes to “{}” before quitting?
 Save changes to “{}” before reverting?
 Save changes to “{}” before moving on?
+Olo couldn’t load the restored command shortcuts. The previous shortcuts are still active.
+Bluetooth isn’t available on this screen.
+Some folder names can’t be shown.
+The folder path isn’t valid UTF-8.
+The host couldn’t start reading it.
+Download the latest Olo Agent Armada AppImage from GitHub Releases.
+Stop recording and save the video before logging out?
+Stop recording and save the video before restarting?
+Stop recording and save the video before shutting down?
+Screenshot can’t find the original file. It may have moved or changed.
 Save changes to “{}” before logging out?
 Save changes to “{}” before restarting?
 Save changes to “{}” before shutting down?
@@ -12806,8 +13050,9 @@ From an older save. Add them again or remove them (×).
 it changed since the scan
 Experimental
 Enable OTalk
+OTalk Apps
 New App…
-With the OTalk pilot installed, you can run its apps and choose New App… from the Deskbar menu.
+Choose OTalk Apps from the O menu in Deskbar. To make your own app, choose New App…
 Close all OTalk windows before turning off OTalk.
 Copied to the clipboard
 Couldn’t read recording settings.
@@ -13467,6 +13712,8 @@ Review Prompt
 Review settings from “{}”.
 Review the skill below. Setup grants no access and starts no agent.
 Rex couldn’t add the skill under a new name.
+Timed out waiting for Rex.
+Rex isn’t running. Open Rex to browse files on remote hosts.
 Rex couldn’t find your home folder.
 Rex found no Claude Code, Codex, Antigravity, OpenCode or Pi folder.
 Rex reloaded the selected preferences.
@@ -13952,6 +14199,38 @@ Save a Copy…
 The program panel has no state to share.
 Wait for the last change to finish, then try again.
 This reply is too large. Shorten it and try again.
+Open the Link in a New Window?
+Which Window Should Open the Link?
+Chrome has no open windows. “{}” will open in a new one.
+Chrome has one window left. To open “{}” there, press A or click the preview.
+Chrome has {} windows. To open “{}”, click a preview or press its letter.
+Members
+Login server
+Shared server
+Not in use
+Person:
+Since it last started
+The last 500 lines
+To restart:
+What went wrong:
+Put Back…
+Reading {}’s settings…
+Rex sets this as {}:
+Olo Rex Client sets these {} settings as {}:
+Rex sets this back as {}:
+Olo Rex Client sets these {} settings back as {}:
+Olo Rex Client sets these back as {}:
+Olo Rex Client removes this as {}:
+New accounts
+Accounts here
+Rex service file
+out of date
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+Start…
+Stop…
+Allow…
+Olo Passwords has no SSH keys to offer
 Computer:
 Host name or IP address
 Use the account and Remote Desktop password on the other computer.
@@ -15781,7 +16060,6 @@ Your request
 Added items
 Removed items
 Reordered
-Not shown
 The example shows the same text.
 Proposed
 No new permissions requested.
@@ -15884,7 +16162,6 @@ That isn’t an SSH address: ssh://you@host
 Name the account to connect as: ssh://you@host
 Connect as your own account, not as root.
 Stop Server and Set Up
-Olo Passwords has no SSH keys to offer
 Every session open on the shared server ends.
 Allow {}’s programs to keep running
 Even after {} logs out, which {} couldn’t allow alone here.
@@ -15921,18 +16198,6 @@ That machine has neither curl nor wget to fetch Rex’s installer with. Install 
 The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
 It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
 The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
-Login server
-Shared server
-Members
-Person:
-Allow…
-Start…
-Stop…
-Not in use
-What went wrong:
-Reading {}’s settings…
-Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
-Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
 Set Up Account Items {}
 {n} remembered
 {n} conflicts

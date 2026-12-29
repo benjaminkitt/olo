@@ -156,7 +156,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         );
     }
     if let Err(why) = &edited {
-        ui.label(why.clone());
+        ui.problem_note(why.clone());
     }
     let changed = edited.as_ref().is_ok_and(|s| *s != now);
     let off_iface = iface.clone();

@@ -4,6 +4,7 @@
 
 use std::{
     cell::RefCell,
+    collections::VecDeque,
     io::{ErrorKind, Read, Write},
     os::unix::net::{UnixListener, UnixStream},
     path::PathBuf,
@@ -32,9 +33,15 @@ enum TestPeerTrust {
     Program(&'static str),
 }
 
-/// One client connection. Writes are blocking; replies are small.
+/// Enough for a full settings edit and for another reply of the same size.
+/// An unread client cannot keep the compositor queuing events forever.
+const IPC_LIMIT: usize = 2 * olo_protocol::settings_edit::MAX_BYTES;
+
+/// One client connection. The read and write descriptors share O_NONBLOCK.
 pub struct Conn {
     stream: UnixStream,
+    pending: RefCell<VecDeque<u8>>,
+    watch_write: Option<Box<dyn Fn() -> Option<()>>>,
     dead: RefCell<bool>,
     tabs: RefCell<Option<Box<crate::shell::bundles::Offer>>>,
     launch: RefCell<Option<crate::state::LaunchReceipt>>,
@@ -49,19 +56,26 @@ pub struct Conn {
 }
 
 impl Conn {
-    #[cfg(test)]
-    pub(crate) fn test_pair() -> (Rc<Self>, UnixStream) {
-        let (stream, peer) = UnixStream::pair().unwrap();
-        let conn = Rc::new(Self {
+    fn new(stream: UnixStream) -> Self {
+        Self {
             stream,
+            pending: RefCell::default(),
+            watch_write: None,
             dead: RefCell::new(false),
             tabs: RefCell::default(),
             launch: RefCell::default(),
             keyboard_capture: Default::default(),
+            #[cfg(test)]
             peer: std::cell::Cell::new(None),
+            #[cfg(test)]
             ours: std::cell::Cell::new(None),
-        });
-        (conn, peer)
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_pair() -> (Rc<Self>, UnixStream) {
+        let (stream, peer) = UnixStream::pair().unwrap();
+        (Rc::new(Self::new(stream)), peer)
     }
 
     /// What `peer_pid` and `peer_is_ours` are told in a test.
@@ -92,10 +106,66 @@ impl Conn {
         if *self.dead.borrow() {
             return;
         }
-        let mut s = &self.stream;
-        if let Err(err) = s.write_all(line) {
-            debug!(?err, "ipc client went away");
-            *self.dead.borrow_mut() = true;
+        let first = self.pending.borrow().is_empty();
+        let left = if first {
+            let Some(n) = self.write_some(line) else { return self.disconnect() };
+            &line[n..]
+        } else {
+            line
+        };
+        if left.is_empty() {
+            return;
+        }
+        if left.len() > IPC_LIMIT - self.pending.borrow().len() {
+            return self.disconnect();
+        }
+        self.pending.borrow_mut().extend(left);
+        if first && self.watch_write.as_ref().and_then(|start| start()).is_none() {
+            self.disconnect();
+        }
+    }
+
+    fn write_some(&self, bytes: &[u8]) -> Option<usize> {
+        let mut socket = &self.stream;
+        loop {
+            match socket.write(&bytes[..bytes.len().min(256 * 1024)]) {
+                Ok(0) => return None,
+                Ok(n) => return Some(n),
+                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                Err(err) if err.kind() == ErrorKind::WouldBlock => return Some(0),
+                Err(err) => {
+                    debug!(?err, "ipc client went away");
+                    return None;
+                }
+            }
+        }
+    }
+
+    fn write_ready(&self) -> PostAction {
+        if self.is_dead() {
+            return PostAction::Remove;
+        }
+        let n = self.write_some(self.pending.borrow().as_slices().0);
+        let Some(n) = n else {
+            self.disconnect();
+            return PostAction::Remove;
+        };
+        let mut pending = self.pending.borrow_mut();
+        pending.drain(..n);
+        if pending.is_empty() {
+            *pending = VecDeque::new();
+            PostAction::Remove
+        } else {
+            PostAction::Continue
+        }
+    }
+
+    fn disconnect(&self) {
+        // A broadcast or a deferred reply can fail without another request.
+        // Wake the reader so its one exit path still releases owned input.
+        if !self.dead.replace(true) {
+            self.pending.take();
+            let _ = self.stream.shutdown(std::net::Shutdown::Both);
         }
     }
 
@@ -108,8 +178,14 @@ impl Conn {
     pub(crate) fn still_waiting(&self) -> bool {
         use std::os::fd::AsRawFd;
         let mut fd = libc::pollfd { fd: self.stream.as_raw_fd(), events: libc::POLLRDHUP, revents: 0 };
-        // SAFETY: one initialized pollfd for a live descriptor. Never wait.
-        !self.is_dead() && unsafe { libc::poll(&mut fd, 1, 0) == 0 }
+        while !self.is_dead() {
+            // SAFETY: one initialized pollfd for a live descriptor. Never wait.
+            let ready = unsafe { libc::poll(&mut fd, 1, 0) };
+            if ready >= 0 || std::io::Error::last_os_error().kind() != ErrorKind::Interrupted {
+                return ready == 0;
+            }
+        }
+        false
     }
 
     /// Whether the process at the other end is ours, running Olo's
@@ -203,11 +279,8 @@ impl HeldInput {
             S::Button { button, pressed } | S::ButtonOn { button, pressed, .. } => Some((Self::Button(*button), *pressed)),
             S::SwipeBegin { .. } => Some((Self::Swipe, true)),
             S::SwipeEnd { .. } => Some((Self::Swipe, false)),
-            // (Not a finger on a touch screen: lifting one for a
-            // connection that has gone can press and let go the button
-            // under the pointer, wherever that is by then, and a finger
-            // put down twice is two to the client. Left as it was, down:
-            // TODO.)
+            // The contact itself records who started a touch. On
+            // disconnect a pending tap needs cancellation, not a lift.
             _ => None,
         }
     }
@@ -715,47 +788,59 @@ fn accept<B: Backend + 'static>(state: &mut AnvilState<B>, stream: UnixStream) {
     let Ok(read_half) = stream.try_clone() else {
         return;
     };
-    let _ = read_half.set_nonblocking(true);
-    let conn = Rc::new(Conn {
-        stream,
-        dead: RefCell::new(false),
-        tabs: RefCell::default(),
-        launch: RefCell::default(),
-        keyboard_capture: Default::default(),
-        #[cfg(test)]
-        peer: std::cell::Cell::new(None),
-        #[cfg(test)]
-        ours: std::cell::Cell::new(None),
+    if read_half.set_nonblocking(true).is_err() {
+        return;
+    }
+    let handle = state.handle.downgrade();
+    let conn = Rc::new_cyclic(|weak: &std::rc::Weak<Conn>| {
+        let weak = weak.clone();
+        let mut conn = Conn::new(stream);
+        // A socket usually has room. Watch for writability only when a
+        // reply didn't fit, and stop watching when the queue empties.
+        conn.watch_write = Some(Box::new(move || {
+            let conn = weak.upgrade()?;
+            let writer = Generic::new(conn.stream.try_clone().ok()?, Interest::WRITE, Mode::Level);
+            handle.upgrade()?.insert_source(writer, move |_, _, _| Ok(conn.write_ready())).ok()?;
+            Some(())
+        }));
+        conn
     });
     let mut buf = Vec::<u8>::new();
+    let mut too_large = false;
     let res = state.handle.insert_source(Generic::new(read_half, Interest::READ, Mode::Level), move |_, stream: &mut NoIoDrop<UnixStream>, state| {
+        // The source is level-triggered. Leave the rest of a burst in
+        // the socket so other input gets a turn, even if this client exits.
         let mut chunk = [0u8; 4096];
-        // (Its end, read here: what it wrote whole before that is still
-        // taken, below, in its order. A last line written and the socket
-        // closed at once was dropped unread: a tool's final letting go
-        // of a key, lost. A code review, 2026-11-27.)
-        let mut ended = false;
-        loop {
-            // SAFETY: we only read; the fd stays registered until we return Remove.
-            let s = unsafe { stream.get_mut() };
-            match s.read(&mut chunk) {
-                Ok(0) => {
-                    ended = true;
-                    break;
-                }
-                Ok(n) => buf.extend_from_slice(&chunk[..n]),
-                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
-                Err(_) => {
-                    ended = true;
-                    break;
-                }
+        let n = loop {
+            match (&**stream).read(&mut chunk) {
+                Ok(n) => break n,
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(PostAction::Continue),
+                Err(_) => break 0,
             }
-        }
-        while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
-            let line: Vec<u8> = buf.drain(..=pos).collect();
-            let line = String::from_utf8_lossy(&line);
+        };
+        let ended = n == 0 || !conn.still_waiting();
+        for part in chunk[..n].split_inclusive(|&b| b == b'\n') {
+            let complete = part.strip_suffix(b"\n");
+            let bytes = complete.unwrap_or(part);
+            if too_large || bytes.len() > IPC_LIMIT - buf.len() {
+                // Discard only this line. A release can follow it, even in
+                // the same read, and the sender expects one reply per line.
+                buf.clear();
+                too_large = complete.is_none();
+                if !too_large && !ended {
+                    conn.send(&Reply::Error { message: format!("IPC request too large. Send at most {} MiB per request.", IPC_LIMIT >> 20) });
+                }
+                continue;
+            }
+            buf.extend_from_slice(bytes);
+            if complete.is_none() {
+                break;
+            }
+            let line = String::from_utf8_lossy(&buf);
             let line = line.trim();
             if line.is_empty() {
+                buf.clear();
                 continue;
             }
             match serde_json::from_str::<Request>(line) {
@@ -766,7 +851,10 @@ fn accept<B: Backend + 'static>(state: &mut AnvilState<B>, stream: UnixStream) {
                 // compositor's to carry for nobody. The confirming
                 // review: "The shared IPC reader can accept a
                 // screenshot, save it, and discard its reply.")
-                Ok(req) if ended && !matches!(req, Request::Synthetic { .. }) => {}
+                Ok(req) if (ended || conn.is_dead()) && !matches!(req, Request::Synthetic { .. }) => {}
+                Ok(Request::EditSettings { .. }) if line.len() > olo_protocol::settings_edit::MAX_BYTES => {
+                    conn.send(&Reply::Error { message: "Settings edit too large.".into() });
+                }
                 Ok(req) => {
                     let start = std::time::Instant::now();
                     if let Some(reply) = state.handle_ipc(req, &conn) {
@@ -779,16 +867,15 @@ fn accept<B: Backend + 'static>(state: &mut AnvilState<B>, stream: UnixStream) {
                 Err(_) if ended => {}
                 Err(e) => conn.send(&Reply::Error { message: format!("bad request: {e}") }),
             }
+            buf.clear();
         }
-        // One way out for a connection that has ended, however it was
-        // found to have (its end read; an answer that couldn't be
-        // written): what it kept is let go of (`ipc_closed`: what it
-        // kept awake, the keys it took, the input it owned). A
-        // connection found dead by a failed answer was dropped here
-        // with none of that: a viewer killed before its answer came
-        // left its key down for good. A code review, 2026-11-27.
-        if ended || conn.is_dead() {
-            *conn.dead.borrow_mut() = true;
+        if buf.is_empty() && buf.capacity() > chunk.len() {
+            buf = Vec::new();
+        }
+        // A failed writer can leave complete input requests in the socket.
+        // Read them before releasing the keys, grabs and power holds.
+        if n == 0 || ((ended || conn.is_dead()) && conn.peer_closed()) {
+            conn.disconnect();
             state.ipc_closed(&conn);
             return Ok(PostAction::Remove);
         }
@@ -814,6 +901,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             req,
             Request::Ping
                 | Request::OwnInput
+                | Request::ReleaseInput
                 | Request::ListWindows
                 | Request::BeginOtalkLaunch
                 | Request::Announce { .. }
@@ -889,7 +977,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                     }
                 }
                 if capture {
-                    conn.send(&Reply::Event { event: Event::KeyboardCapture { apps: self.keyboard_capture_apps() } });
+                    self.keyboard_capture_snapshot(conn);
                 }
                 if let Some(event) = ending {
                     conn.send(&Reply::Event { event });
@@ -947,7 +1035,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 Some((token, display)) => Reply::LaunchActivationToken { token, display },
                 None => Reply::Error { message: "This display cannot issue a launch location.".into() },
             },
-            Request::Activate { id } => match self.window_by_id(id) {
+            Request::Activate { id } => match self.window_by_id(id).filter(|w| self.can_restore(w)) {
                 Some(w) => {
                     self.restore_window(&w);
                     Reply::Ok
@@ -965,7 +1053,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 }
                 None => not_found(),
             },
-            Request::Close { id } => match self.window_by_id(id) {
+            Request::Close { id } => match self.window_by_id(id).filter(|w| w.alive()) {
                 Some(w) => {
                     // Apps may ask before closing; this says who wanted it.
                     info!(id, app_id = w.app_id(), by = %conn.peer(), "asked to close a window");
@@ -1175,6 +1263,8 @@ impl<B: Backend + 'static> AnvilState<B> {
             }
             Request::Place { id, frame } => match self.window_by_id(id) {
                 Some(w) if self.space.element_location(&w).is_some() => {
+                    // Place moves the shared frame. Activate selects a tab.
+                    let w = self.front_in_group(&w).unwrap_or(w);
                     w.meta().moved_by_hand();
                     // (No smaller than its app can draw it: its least, with
                     // the tab and border.)
@@ -1361,6 +1451,11 @@ impl<B: Backend + 'static> AnvilState<B> {
                     None => Reply::Error { message: format!("no display {name:?}") },
                 }
             }
+            // The destination can disappear after a client lists workspaces.
+            // Refuse before recording Undo or moving windows to a different workspace.
+            Request::MoveWorkspace { index, .. } | Request::MoveToWorkspace { index, .. } | Request::MoveWorkspace { to_index: Some(index), .. } if index >= self.settings.workspace_count.max(1) => {
+                Reply::Error { message: format!("no workspace at index {index}") }
+            }
             Request::MoveWorkspace { output, index, to, to_index } => {
                 let find = |name: &str| self.space.outputs().find(|o| o.name() == name).cloned();
                 match (find(&output), find(&to)) {
@@ -1524,13 +1619,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 self.set_settings(settings);
                 Reply::Ok
             }
-            Request::SetChromeChoice { use_installed } => match self.set_chrome_choice(use_installed) {
-                Ok(()) => Reply::Ok,
-                Err(e) => {
-                    tracing::warn!("could not save Chrome choice: {e}");
-                    Reply::Error { message: "Could not save the Chrome choice.".into() }
-                }
-            },
+            Request::SetChromeChoice { use_installed } => return self.set_chrome_choice(use_installed, conn),
             Request::SetPowerMode { mode } => match self.select_power_mode(mode) {
                 Ok(()) => Reply::Ok,
                 Err(message) => Reply::Error { message },
@@ -1665,7 +1754,11 @@ impl<B: Backend + 'static> AnvilState<B> {
                 Reply::Ok
             }
             Request::Commands => Reply::Commands { commands: self.commands.clone() },
-            Request::SetCommands { commands, was, recorded } => match self.set_commands(commands, was, recorded, conn.clone()) {
+            Request::SetCommands { commands, was, recorded } => match self.update_commands(crate::desktop::CommandUpdate::Edit { commands, was, recorded }, conn.clone()) {
+                Ok(()) => return None,
+                Err(message) => Reply::Error { message },
+            },
+            Request::ReloadCommands => match self.update_commands(crate::desktop::CommandUpdate::Restore, conn.clone()) {
                 Ok(()) => return None,
                 Err(message) => Reply::Error { message },
             },
@@ -1698,6 +1791,17 @@ impl<B: Backend + 'static> AnvilState<B> {
             }
             Request::Chord { first } => Reply::Chord { chord: self.chord_info(first.as_deref()) },
             Request::SetSettings { settings } => return self.save_pager_edit(settings, conn),
+            Request::EditSettings { before, settings } => {
+                let current = self.told_settings();
+                match current.with_edit(&before, &settings) {
+                    Ok(Some(settings)) => return self.save_pager_edit(settings, conn),
+                    Ok(None) => Reply::Ok,
+                    Err(reason) => {
+                        self.ipc.broadcast(Event::SettingsChanged { settings: current });
+                        Reply::Error { message: reason.into() }
+                    }
+                }
+            }
             Request::Synthetic { events } => {
                 // (What a connection that owns its input has down after
                 // this: `Request::OwnInput`. Nothing is looked up or
@@ -1722,10 +1826,14 @@ impl<B: Backend + 'static> AnvilState<B> {
                     }
                     if !self.ipc.owned_input.is_empty() {
                         let sender = self.ipc.owned_input.iter().position(|(who, _)| Rc::ptr_eq(who, conn));
-                        let seat = &self.seat;
+                        use olo_protocol::SyntheticEvent as S;
                         let seat_down = || match &e {
-                            olo_protocol::SyntheticEvent::Key { key, pressed: true } => {
-                                key.checked_add(8).is_some_and(|code| seat.get_keyboard().is_some_and(|k| k.pressed_keys().iter().any(|c| c.raw() == code)))
+                            // A raw Caps Lock can emit Ctrl, and both keys
+                            // can hold it. Each needs its own release.
+                            S::Key { key, .. } => self.remote.local_key_down(*key, || self.keymap.is_held(&[*key]) || self.hyper.held_key() == Some(*key)),
+                            S::Keysym { keysym, .. } => self.remote.local_keysym_down(*keysym),
+                            S::Button { button, .. } | S::ButtonOn { button, .. } => {
+                                self.corner_buttons.iter().any(|(device, held)| device == crate::input_handler::SYNTHETIC_DEVICE && held == button)
                             }
                             _ => false,
                         };
@@ -1759,6 +1867,13 @@ impl<B: Backend + 'static> AnvilState<B> {
                 }
                 Reply::Ok
             }
+            Request::ReleaseInput => {
+                if self.ipc.owned_input.iter().any(|(who, _)| Rc::ptr_eq(who, conn)) {
+                    self.input_closed(conn);
+                    self.ipc.put_down.closed(conn);
+                }
+                Reply::Ok
+            }
             Request::InsertText { text } => return self.insert_text(text, conn),
             Request::ScreenFillBegin { window } => self.screen_fill_begin(window),
             Request::ScreenFillReady { guard } => self.screen_fill_ready(&guard),
@@ -1771,16 +1886,23 @@ impl<B: Backend + 'static> AnvilState<B> {
             }
             Request::Screenshot { path, output, window, border, pointer, format, as_shown } => {
                 let shot = crate::screenshot::Shot { path: PathBuf::from(path), conn: Some(conn.clone()), output, window, border, pointer, format, as_shown, withdrawn: None };
-                match self.request_screenshot(shot) {
-                    Ok(()) => return None,
-                    Err(message) => Reply::Error { message },
+                return self.request_screenshot(shot).err().map(|message| Reply::Error { message });
+            }
+            Request::ScreenshotBytes { path, output, window, border, pointer, format, as_shown } => {
+                use std::os::unix::ffi::OsStringExt as _;
+                if path.is_empty() || path.contains(&0) {
+                    return Some(Reply::Error { message: "invalid screenshot path".into() });
                 }
+                let path = PathBuf::from(std::ffi::OsString::from_vec(path));
+                let shot = crate::screenshot::Shot { path, conn: Some(conn.clone()), output, window, border, pointer, format, as_shown, withdrawn: None };
+                return self.request_screenshot(shot).err().map(|message| Reply::Error { message });
             }
             Request::Record { path, frames, output } => {
                 // Choose once so unplugging the first display ends its
                 // recording too.
-                let display = self.space.outputs().chain(&self.mirrors).find(|o| output.as_ref().is_none_or(|name| *name == o.name()));
+                let display = self.space.outputs().chain(&self.mirrors).find(|o| output.as_ref().map_or_else(|| self.can_capture_display(o), |name| *name == o.name()));
                 match display {
+                    Some(o) if !self.can_capture_display(o) => Reply::Error { message: format!("{} is switched off", o.name()) },
                     Some(o) => {
                         self.ipc.recording = Some(crate::screenshot::Recording::start(PathBuf::from(path), frames, Some(o.name())));
                         Reply::Ok
@@ -1818,9 +1940,8 @@ impl<B: Backend + 'static> AnvilState<B> {
             Request::Frames => {
                 let mut touch = self.backend_data.touch_health();
                 crate::touch_health::scheduling(&mut touch);
-                let kind = crate::touch_filter::kind_among(&self.backend_data.input_devices());
                 if touch.model {
-                    let model = kind.and_then(|k| crate::touch_filter::model_in_use(&self.settings.touchpad.filter, k));
+                    let model = self.backend_data.palm_kind().and_then(|k| crate::touch_filter::model_in_use(&self.settings.touchpad.filter, k));
                     touch.model = model.is_some();
                     if let Some(m) = model {
                         (touch.trained, touch.contacts, touch.palms_caught, touch.fingers_lost) = (m.trained, m.contacts, m.palms_caught, m.fingers_lost);
@@ -2045,6 +2166,227 @@ mod tests {
     use olo_protocol::WindowInfo;
     use std::io::{BufRead, BufReader};
 
+    fn holding_shift(rig: &mut crate::test_panels::Rig) -> (Rc<Conn>, UnixStream) {
+        use std::os::fd::AsRawFd;
+        let (server, mut peer) = UnixStream::pair().unwrap();
+        // Keep the send buffer smaller than one reply, on any test machine.
+        let size = 4096i32;
+        // SAFETY: the socket and the integer option are live for the call.
+        assert_eq!(unsafe { libc::setsockopt(server.as_raw_fd(), libc::SOL_SOCKET, libc::SO_SNDBUF, (&raw const size).cast(), std::mem::size_of_val(&size) as _) }, 0);
+        accept(&mut rig.state, server);
+        peer.set_nonblocking(true).unwrap();
+        for request in [Request::OwnInput, Request::Synthetic { events: vec![olo_protocol::SyntheticEvent::Key { key: 42, pressed: true }] }] {
+            writeln!(peer, "{}", serde_json::to_string(&request).unwrap()).unwrap();
+        }
+        rig.until("Shift never reached the keyboard", |rig| rig.state.keymap.is_held(&[42]));
+        (rig.state.ipc.owned_input[0].0.clone(), peer)
+    }
+
+    #[test]
+    fn release_input_acknowledges_only_the_keys_that_still_belong_to_the_caller() {
+        use crate::test_panels::{Rig, isolated};
+        use olo_protocol::SyntheticEvent as S;
+        isolated("ipc::tests::release_input_acknowledges_only_the_keys_that_still_belong_to_the_caller", || {
+            let mut rig = Rig::start();
+            let (owner, mut peer) = holding_shift(&mut rig);
+            let (other, _peer) = Conn::test_pair();
+            let key = |key, pressed| S::Key { key, pressed };
+            assert_eq!(rig.state.handle_ipc(Request::Synthetic { events: vec![key(30, true)] }, &owner), Some(Reply::Ok));
+            assert_eq!(rig.state.handle_ipc(Request::Synthetic { events: vec![key(42, false), key(42, true)] }, &other), Some(Reply::Ok));
+            peer.write_all(b"{\"type\":\"release_input\"}\n").unwrap();
+            let mut received = Vec::new();
+            rig.until("the controller never heard that its keys were released", |_| {
+                if let Err(e) = peer.read_to_end(&mut received) {
+                    assert_eq!(e.kind(), ErrorKind::WouldBlock);
+                }
+                received.iter().filter(|&&byte| byte == b'\n').count() >= 3
+            });
+            let last = received.as_slice().lines().last().unwrap().unwrap();
+            assert_eq!(serde_json::from_str::<Reply>(&last).unwrap(), Reply::Ok);
+            assert!(!rig.state.keymap.is_held(&[30]));
+            assert!(rig.state.keymap.is_held(&[42]));
+            // The plain sender can still release its key after a missed click.
+            assert_eq!(rig.state.handle_ipc(Request::ReleaseInput, &other), Some(Reply::Ok));
+            let events = vec![S::ButtonOn { window: u64::MAX, button: 272, pressed: true }, key(42, false)];
+            assert!(matches!(rig.state.handle_ipc(Request::Synthetic { events }, &other), Some(Reply::Error { .. })));
+            assert!(!rig.state.keymap.is_held(&[42]));
+        });
+    }
+
+    #[test]
+    fn a_slow_reader_keeps_its_key_and_receives_complete_replies_in_order() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("ipc::tests::a_slow_reader_keeps_its_key_and_receives_complete_replies_in_order", || {
+            let mut rig = Rig::start();
+            let (conn, mut peer) = holding_shift(&mut rig);
+            let large = Reply::Error { message: "x".repeat(128 * 1024) };
+            conn.send(&large);
+            writeln!(peer, "{}", serde_json::to_string(&Request::Ping).unwrap()).unwrap();
+            rig.step();
+            let mut received = Vec::new();
+            rig.until("the end of the pending reply or the next reply never arrived", |rig| {
+                assert!(rig.state.keymap.is_held(&[42]), "a full socket released Shift");
+                if let Err(e) = peer.read_to_end(&mut received) {
+                    assert_eq!(e.kind(), ErrorKind::WouldBlock);
+                }
+                received.iter().filter(|&&byte| byte == b'\n').count() >= 4
+            });
+            let replies: Vec<Reply> = received.as_slice().lines().map(|line| serde_json::from_str(&line.unwrap()).unwrap()).collect();
+            assert_eq!(replies, [Reply::Ok, Reply::Ok, large, Reply::Pong { version: env!("CARGO_PKG_VERSION").into() }]);
+            // A later, unsolicited event can fail without another read.
+            peer.shutdown(std::net::Shutdown::Read).unwrap();
+            conn.send(&Reply::Ok);
+            rig.until("the lost writer left Shift down", |rig| rig.state.ipc.owned_input.is_empty());
+            assert!(!rig.state.keymap.is_held(&[42]));
+        });
+    }
+
+    #[test]
+    fn an_oversized_request_is_refused_but_the_next_key_release_reaches_the_seat() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("ipc::tests::an_oversized_request_is_refused_but_the_next_key_release_reaches_the_seat", || {
+            let mut rig = Rig::start();
+            let (_, mut peer) = holding_shift(&mut rig);
+            // Pad a valid request beyond the wire limit, with the next
+            // request already behind it. Never allocate the padding here.
+            let spaces = [b' '; 8192];
+            let mut left = IPC_LIMIT + spaces.len();
+            let up = Request::Synthetic { events: vec![olo_protocol::SyntheticEvent::Key { key: 42, pressed: false }] };
+            let lines = format!("{}\n{}\n", serde_json::to_string(&Request::Ping).unwrap(), serde_json::to_string(&up).unwrap());
+            let mut tail = lines.as_bytes();
+            let mut received = Vec::new();
+            rig.until("the large request blocked the following release", |_| {
+                if !tail.is_empty() {
+                    let bytes = if left > 0 { &spaces[..left.min(spaces.len())] } else { tail };
+                    match peer.write(bytes) {
+                        Ok(n) if left > 0 => left -= n,
+                        Ok(n) => tail = &tail[n..],
+                        Err(e) => assert_eq!(e.kind(), ErrorKind::WouldBlock),
+                    }
+                } else if let Err(e) = peer.read_to_end(&mut received) {
+                    assert_eq!(e.kind(), ErrorKind::WouldBlock);
+                }
+                received.iter().filter(|&&byte| byte == b'\n').count() >= 4
+            });
+            let replies: Vec<Reply> = received.as_slice().lines().map(|line| serde_json::from_str(&line.unwrap()).unwrap()).collect();
+            assert!(matches!(replies.as_slice(), [Reply::Ok, Reply::Ok, Reply::Error { message }, Reply::Ok] if message.contains("32 MiB")), "{replies:?}");
+            assert!(!rig.state.keymap.is_held(&[42]));
+        });
+    }
+
+    #[test]
+    fn an_input_burst_yields_and_keeps_the_last_complete_line_before_eof() {
+        use crate::test_panels::{Rig, isolated};
+        use std::net::Shutdown;
+        isolated("ipc::tests::an_input_burst_yields_and_keeps_the_last_complete_line_before_eof", || {
+            let mut rig = Rig::start();
+            for (x, close) in [(131.0, Shutdown::Write), (247.0, Shutdown::Both)] {
+                let (conn, mut peer) = holding_shift(&mut rig);
+                // The connection doesn't own this key, so only its final
+                // message can release it.
+                rig.state.synthetic_input(olo_protocol::SyntheticEvent::Key { key: 30, pressed: true });
+                assert!(rig.state.keymap.is_held(&[30]));
+                if close == Shutdown::Both {
+                    // Closing the reader will make this pending write fail
+                    // while earlier requests still wait in the socket.
+                    conn.send(&Reply::Error { message: "x".repeat(128 * 1024) });
+                }
+                let mut batch = format!("{}\n", serde_json::to_string(&Request::Ping).unwrap()).repeat(1024);
+                let last = Request::Synthetic { events: vec![olo_protocol::SyntheticEvent::Move { x, y: 146.0 }, olo_protocol::SyntheticEvent::Key { key: 30, pressed: false }] };
+                batch.push_str(&serde_json::to_string(&last).unwrap());
+                batch.push_str("\n{");
+                peer.write_all(batch.as_bytes()).unwrap();
+                peer.shutdown(close).unwrap();
+                rig.step();
+                assert!(rig.state.keymap.is_held(&[42]), "one dispatch took the entire burst");
+                rig.until("the last input never arrived", |rig| rig.state.ipc.owned_input.is_empty());
+                assert_eq!(rig.state.pointer.current_location(), (x, 146.0).into());
+                assert!(!rig.state.keymap.is_held(&[30, 42]));
+            }
+        });
+    }
+
+    #[test]
+    fn a_screenshot_preserves_the_requested_filename_bytes() {
+        use crate::test_panels::{Rig, isolated, ready, test_dir};
+        use std::os::{fd::AsRawFd as _, unix::ffi::OsStrExt as _};
+        isolated("ipc::tests::a_screenshot_preserves_the_requested_filename_bytes", || {
+            let mut rig = Rig::start();
+            let dir = test_dir::new("screenshot-path-");
+            let path = dir.path().join(std::ffi::OsStr::from_bytes(b"image-\xff.rgba"));
+            let other = dir.path().join("image-\u{fffd}.rgba");
+            std::fs::write(&other, b"keep").unwrap();
+            let wire = serde_json::json!({"type":"screenshot_bytes","path":path.as_os_str().as_bytes(),"output":"DSI-1","format":"rgba"});
+            let (conn, peer) = Conn::test_pair();
+            assert!(rig.state.handle_ipc(serde_json::from_value(wire).unwrap(), &conn).is_none());
+            let shot = rig.state.ipc.shots_for(&rig.panels[0]).pop().unwrap();
+            let pixels = image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]));
+            crate::screenshot::save_taken(&mut rig.state.ipc, shot, Ok(pixels), 1.0, None, false);
+            rig.until("the screenshot did not finish", |_| ready(peer.as_raw_fd(), 0));
+            let mut line = String::new();
+            BufReader::new(peer).read_line(&mut line).unwrap();
+            assert_eq!(serde_json::from_str::<Reply>(&line).unwrap(), Reply::Ok);
+            assert_eq!(std::fs::read(path).unwrap(), [1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 3, 255]);
+            assert_eq!(std::fs::read(other).unwrap(), b"keep");
+        });
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn frames_report_the_connected_pads_model_without_a_device_query() {
+        use crate::test_panels::{Rig, isolated};
+        use olo_palm::Kind;
+        isolated("ipc::tests::frames_report_the_connected_pads_model_without_a_device_query", || {
+            let mut rig = Rig::start();
+            let (conn, _peer) = Conn::test_pair();
+            let frames = |rig: &mut Rig| {
+                let Some(Reply::Frames { touch, .. }) = rig.state.handle_ipc(Request::Frames, &conn) else { panic!("no frame counters") };
+                touch
+            };
+            let mut model = Kind::MacBookSpi.base_model();
+            model.trained = 123;
+            model.contacts = 500;
+            model.palms_caught = 0.95;
+            model.fingers_lost = 0.02;
+            Kind::MacBookSpi.save_model(&mut rig.state.settings.touchpad.filter, Some(model));
+            rig.state.backend_data.filtered_pad = Some(Kind::MacBookSpi);
+            let h = frames(&mut rig);
+            assert!(h.filter && h.model);
+            assert_eq!((h.trained, h.contacts, h.palms_caught, h.fingers_lost), (123, 500, 0.95, 0.02));
+            // SAFETY: gettid has no preconditions.
+            let tid = unsafe { libc::gettid() } as u32;
+            assert_eq!(h.nice, olo_system::priority::nice_of(tid).unwrap());
+            rig.state.backend_data.filtered_pad = Some(Kind::ThinkPad);
+            let h = frames(&mut rig);
+            let base = Kind::ThinkPad.base_model();
+            assert!(h.model);
+            assert_eq!((h.trained, h.contacts), (base.trained, base.contacts));
+            rig.state.settings.touchpad.filter.use_palm_model = false;
+            assert!(!frames(&mut rig).model);
+            rig.state.backend_data.filtered_pad = None;
+            assert!(!frames(&mut rig).filter);
+        });
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn switching_off_a_display_ends_its_recording_and_refuses_another() {
+        use crate::test_panels::{Rig, isolated};
+
+        isolated("ipc::tests::switching_off_a_display_ends_its_recording_and_refuses_another", || {
+            let mut rig = Rig::start();
+            let panel = rig.panels[0].name();
+            let folder = std::env::temp_dir();
+            let record = |name: &str| Request::Record { path: folder.join(name).to_string_lossy().into_owned(), frames: 120, output: Some(panel.clone()) };
+            assert!(matches!(rig.state.handle_ipc(record("before"), &Conn::test_pair().0), Some(Reply::Ok)));
+            rig.state.configure_output(&panel, olo_protocol::OutputConfig { enabled: Some(false), ..Default::default() }).unwrap();
+            let stopped = rig.state.ipc.recording.is_none();
+            assert!(matches!(rig.state.handle_ipc(record("after"), &Conn::test_pair().0), Some(Reply::Error { .. })));
+            assert!(!folder.join("after").exists());
+            assert!(stopped, "the first recording outlived the display");
+        });
+    }
+
     #[cfg(feature = "udev")]
     #[test]
     fn a_recording_ends_with_its_remote_display() {
@@ -2198,22 +2540,9 @@ mod tests {
         let mut ipc = IpcState::default();
         let mut readers = Vec::new();
         for kinds in [None, Some(vec![EventKind::OwnWindows]), Some(vec![EventKind::Focus]), Some(vec![EventKind::Settings])] {
-            let (ours, theirs) = UnixStream::pair().unwrap();
+            let (conn, theirs) = Conn::test_pair();
             theirs.set_nonblocking(true).unwrap();
-            ipc.subscribe(
-                &Rc::new(Conn {
-                    stream: ours,
-                    dead: RefCell::new(false),
-                    tabs: RefCell::default(),
-                    launch: RefCell::default(),
-                    keyboard_capture: Default::default(),
-                    #[cfg(test)]
-                    peer: std::cell::Cell::new(None),
-                    #[cfg(test)]
-                    ours: std::cell::Cell::new(None),
-                }),
-                kinds,
-            );
+            ipc.subscribe(&conn, kinds);
             readers.push(BufReader::new(theirs));
         }
         let mut sent = |ipc: &mut IpcState, windows: Vec<WindowInfo>| -> Vec<Option<Vec<u64>>> {

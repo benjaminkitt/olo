@@ -188,9 +188,10 @@ impl RexSockClient {
         expect_ok(self.rpc(&req, RPC_TIMEOUT)?)
     }
 
-    /// Archive or unarchive `name` on `host`.
-    pub fn archive(&self, host: &str, name: &str, archived: bool) -> Result<(), String> {
-        let req = RexSockRequest::Archive { host: host.to_owned(), name: name.to_owned(), archived };
+    /// Archive or unarchive the saved screen the list identified.
+    pub fn archive_listed(&self, host: &str, name: &str, archived: bool, expected: Option<rex_sock::ArchiveTarget>) -> Result<(), String> {
+        let expected = expected.ok_or_else(|| "Update Olo on this computer and on the host to archive or unarchive a screen from here.".to_owned())?;
+        let req = RexSockRequest::ArchiveExpected { host: host.to_owned(), name: name.to_owned(), archived, expected };
         expect_ok(self.rpc(&req, RPC_TIMEOUT)?)
     }
 
@@ -424,13 +425,9 @@ impl StreamOpener for RexSockOpener {
                 }
                 to_out(self.client.clear_history(&self.host, name, expected_started, expected_last_used).map(|()| String::new()))
             }
-            "archive" => {
-                let name = args.get(1).ok_or("archive requires screen name")?;
-                to_out(self.client.archive(&self.host, name, true).map(|()| String::new()))
-            }
-            "unarchive" => {
-                let name = args.get(1).ok_or("unarchive requires screen name")?;
-                to_out(self.client.archive(&self.host, name, false).map(|()| String::new()))
+            "archive" | "unarchive" => {
+                let (name, archived, expected) = rex_sock::ArchiveTarget::parse_command(args)?;
+                to_out(self.client.archive_listed(&self.host, name, archived, Some(expected)).map(|()| String::new()))
             }
             "delete" => {
                 let name = args.get(1).ok_or("delete requires screen name")?;
@@ -642,6 +639,8 @@ mod tests {
                     pid: Some(42),
                     started: Some(started),
                     launch_token: None,
+                    local_history: None,
+                    archive_directory: None,
                     last_used: None,
                     actions: Some(0),
                     controlled: false,
@@ -769,6 +768,8 @@ mod tests {
                 pid: Some(42),
                 started,
                 launch_token: None,
+                local_history: None,
+                archive_directory: None,
                 last_used: None,
                 actions: None,
                 controlled: false,
@@ -835,8 +836,22 @@ mod tests {
         };
         let host = std::env::var("OLO_TEST_EXPORT_HOST").expect("OLO_TEST_EXPORT_HOST");
         let name = std::env::var("OLO_TEST_EXPORT_NAME").expect("OLO_TEST_EXPORT_NAME");
-        let out = PathBuf::from(std::env::var("OLO_TEST_EXPORT_OUT").expect("OLO_TEST_EXPORT_OUT"));
-        let client = RexSockClient::new();
+        use std::os::unix::fs::MetadataExt as _;
+        let path = |key: &str| PathBuf::from(std::env::var_os(key).unwrap_or_else(|| panic!("set {key} to a private test path")));
+        let root = path("OLO_TEST_ROOT");
+        assert!(root.starts_with("/var/tmp") && root != std::path::Path::new("/var/tmp"));
+        assert_eq!(root.canonicalize().unwrap(), root);
+        let metadata = root.metadata().unwrap();
+        // SAFETY: geteuid has no preconditions.
+        assert!(metadata.is_dir() && metadata.uid() == unsafe { libc::geteuid() } && metadata.mode() & 0o077 == 0, "OLO_TEST_ROOT needs a private folder");
+        let socket = path("OLO_REX_SCREENS_SOCKET");
+        let out = path("OLO_TEST_EXPORT_OUT");
+        for file in [&socket, &out] {
+            assert!(file.starts_with(&root) && file.parent().unwrap().canonicalize().unwrap().starts_with(&root), "{} must be inside OLO_TEST_ROOT", file.display());
+        }
+        assert_eq!(socket.canonicalize().unwrap(), socket);
+        assert!(out.symlink_metadata().is_err_and(|error| error.kind() == io::ErrorKind::NotFound), "choose a fresh export path");
+        let client = RexSockClient::with_socket(socket);
         let opener = Arc::new(RexSockOpener::new(client, &host));
         let info = ScreenInfo {
             id: ScreenId::host(&host, &host, &name),

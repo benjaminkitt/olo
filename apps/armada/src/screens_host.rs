@@ -181,6 +181,7 @@ pub fn follow(shell: &HostShell, following: &Following, run: Option<&str>, mut t
             }
         }
         HostShell::Ssh(ssh) => {
+            let Ok(line) = crate::transport::carried("Olo's screen helper", &command, crate::transport::LinePath::Account) else { return false };
             shell_runtime().block_on(async {
                 let stop_fut = async {
                     loop {
@@ -197,7 +198,7 @@ pub fn follow(shell: &HostShell, following: &Following, run: Option<&str>, mut t
                     () = async {
                         let Ok(channel) = ssh.channel_open_session().await else { return };
                         let mut channel = crate::transport::Closing::new(channel);
-                        if crate::transport::exec_line(&channel, "Olo's screen helper", &command, crate::transport::LinePath::Account).await.is_err() {
+                        if crate::transport::exec_line(&channel, line).await.is_err() {
                             return;
                         }
                         while !following.stopped.load(Ordering::Acquire) {
@@ -263,6 +264,63 @@ pub struct ArmadaScreens {
     shell: HostShell,
 }
 
+/// The reaper takes ownership of the helper. If the thread can't start,
+/// dropping its closure must also stop and reap the child.
+struct StreamChild(std::process::Child);
+
+impl Drop for StreamChild {
+    fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
+fn local_stream(child: std::process::Child, spawn_reaper: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>) -> Result<LiveStream, String> {
+    let mut child = StreamChild(child);
+    let writer = child.0.stdin.take().ok_or("the helper has no input")?;
+    let reader = child.0.stdout.take().ok_or("the helper has no output")?;
+    // Pin the child via Linux `pidfd_open` before handing `child` to a
+    // blocking `child.wait()` reaper so shutdown kills the exact child
+    // without PID-reuse races or a 500 ms `try_wait()` polling loop.
+    // If `pidfd_open` is unavailable, fall back safely to `Child::kill`.
+    let raw_pid = child.0.id() as libc::pid_t;
+    // SAFETY: `pidfd_open` on a live child PID before `wait()`.
+    let pidfd_raw = unsafe { libc::syscall(libc::SYS_pidfd_open, raw_pid, 0 as libc::c_uint) as libc::c_int };
+    if pidfd_raw >= 0 {
+        // SAFETY: `pidfd_raw` is a freshly opened owned file descriptor.
+        let pidfd = unsafe { OwnedFd::from_raw_fd(pidfd_raw) };
+        spawn_reaper(Box::new(move || {
+            let _ = child.0.wait();
+        }))
+        .map_err(|e| e.to_string())?;
+        Ok(LiveStream::with_cancel(reader, writer, move || {
+            // SAFETY: `pidfd_send_signal` targets only the pinned process;
+            // returns ESRCH harmlessly once reaped.
+            unsafe {
+                libc::syscall(libc::SYS_pidfd_send_signal, pidfd.as_raw_fd(), libc::SIGKILL, std::ptr::null::<libc::siginfo_t>(), 0 as libc::c_uint);
+            }
+        }))
+    } else {
+        let child = Arc::new(std::sync::Mutex::new(child));
+        let reaped = child.clone();
+        spawn_reaper(Box::new(move || {
+            loop {
+                match reaped.lock().unwrap_or_else(|e| e.into_inner()).0.try_wait() {
+                    Ok(None) => {}
+                    _ => break,
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        }))
+        .map_err(|e| e.to_string())?;
+        Ok(LiveStream::with_cancel(reader, writer, move || {
+            let _ = child.lock().unwrap_or_else(|e| e.into_inner()).0.kill();
+        }))
+    }
+}
+
 impl ArmadaScreens {
     pub fn new(shell: HostShell) -> ArmadaScreens {
         ArmadaScreens { shell }
@@ -275,55 +333,20 @@ impl ArmadaScreens {
         let command = screen_command(args, false);
         match &self.shell {
             HostShell::Local => {
-                let mut child = Command::new("/bin/sh").arg("-c").arg(crate::transport::one_argument("Olo's screen helper", command)?).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("sh: {e}"))?;
-                let writer = child.stdin.take().ok_or("the helper has no input")?;
-                let reader = child.stdout.take().ok_or("the helper has no output")?;
-                // Pin the child via Linux `pidfd_open` before handing `child` to a
-                // blocking `child.wait()` reaper so shutdown kills the exact child
-                // without PID-reuse races or a 500 ms `try_wait()` polling loop.
-                // If `pidfd_open` is unavailable, fall back safely to `Child::kill`.
-                let raw_pid = child.id() as libc::pid_t;
-                // SAFETY: `pidfd_open` on a live child PID before `wait()`.
-                let pidfd_raw = unsafe { libc::syscall(libc::SYS_pidfd_open, raw_pid, 0 as libc::c_uint) as libc::c_int };
-                if pidfd_raw >= 0 {
-                    // SAFETY: `pidfd_raw` is a freshly opened owned file descriptor.
-                    let pidfd = unsafe { OwnedFd::from_raw_fd(pidfd_raw) };
-                    std::thread::Builder::new()
-                        .name("armada-screen-stream".into())
-                        .spawn(move || {
-                            let _ = child.wait();
-                        })
-                        .map_err(|e| e.to_string())?;
-                    Ok(LiveStream::with_cancel(reader, writer, move || {
-                        // SAFETY: `pidfd_send_signal` targets only the pinned process;
-                        // returns ESRCH harmlessly once reaped.
-                        unsafe {
-                            libc::syscall(libc::SYS_pidfd_send_signal, pidfd.as_raw_fd(), libc::SIGKILL, std::ptr::null::<libc::siginfo_t>(), 0 as libc::c_uint);
-                        }
-                    }))
-                } else {
-                    let child = Arc::new(std::sync::Mutex::new(child));
-                    let reaped = child.clone();
-                    std::thread::Builder::new()
-                        .name("armada-screen-stream".into())
-                        .spawn(move || {
-                            loop {
-                                match reaped.lock().unwrap_or_else(|e| e.into_inner()).try_wait() {
-                                    Ok(None) => {}
-                                    _ => break,
-                                }
-                                std::thread::sleep(Duration::from_millis(500));
-                            }
-                        })
-                        .map_err(|e| e.to_string())?;
-                    Ok(LiveStream::with_cancel(reader, writer, move || {
-                        let _ = child.lock().unwrap_or_else(|e| e.into_inner()).kill();
-                    }))
-                }
+                let child = Command::new("/bin/sh")
+                    .arg("-c")
+                    .arg(crate::transport::one_argument("Olo's screen helper", command)?)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map_err(|e| format!("sh: {e}"))?;
+                local_stream(child, |reap| std::thread::Builder::new().name("armada-screen-stream".into()).spawn(reap).map(drop))
             }
             #[cfg(test)]
             HostShell::Test(_) => Err("a test's host runs no screen helper".into()),
             HostShell::Ssh(ssh) => {
+                let line = crate::transport::carried("Olo's screen helper", &command, crate::transport::LinePath::Account)?;
                 let rt = shell_runtime();
                 let ssh = ssh.clone();
                 // The channel is opened before this answers: a host that can't run the
@@ -340,7 +363,7 @@ impl ArmadaScreens {
                         () = cancel_poll => Err("cancelled".to_owned()),
                         res = async {
                             let channel = crate::transport::Closing::new(ssh.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?);
-                            crate::transport::exec_line(&channel, "Olo's screen helper", &command, crate::transport::LinePath::Account).await?;
+                            crate::transport::exec_line(&channel, line).await?;
                             Ok::<_, String>(channel)
                         } => res,
                     }
@@ -541,6 +564,29 @@ async fn pump_ssh_stream<C: SshPumpChannel>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_stream_reaper_leaves_no_child_behind() {
+        let child = Command::new("/usr/bin/cat").env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let pid = child.id() as libc::pid_t;
+        let opened = local_stream(child, |_| Err(std::io::ErrorKind::WouldBlock.into()));
+        assert!(opened.is_err());
+        // Poll only this test's child. If startup leaked it, cat sees EOF
+        // and the test reaps it before reporting the failure.
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        let mut status = 0;
+        loop {
+            // SAFETY: the PID belongs to the child above and status is writable.
+            let result = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+            if result < 0 {
+                assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ECHILD));
+                break;
+            }
+            assert_ne!(result, pid, "opening a stream left the helper for someone else to reap");
+            assert!(std::time::Instant::now() < until, "the helper stayed alive after startup failed");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 
     #[test]
     fn ssh_screen_stream_cancel_interrupts_stalled_channel_data_and_eof() {

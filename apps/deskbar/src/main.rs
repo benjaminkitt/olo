@@ -36,6 +36,9 @@
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
 #[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+#[cfg(test)]
 #[path = "../../../tools/dev/test_live.rs"]
 mod test_live;
 
@@ -54,6 +57,7 @@ mod drag_test;
 mod ending;
 mod glances;
 mod home;
+mod otalk_apps;
 mod pager;
 #[cfg(test)]
 mod power_test;
@@ -249,6 +253,7 @@ impl Power {
             Power::ShutDown => Operation::ShutDown,
         };
         let error = match olo_system::power::request(operation, timeout).err()? {
+            Failure::Dismissed => return None,
             Failure::Timeout => return Some(olo_kit::tr!("the login service didn’t answer in time").to_owned()),
             Failure::Denied => return Some(olo_kit::tr!("you don’t have permission").to_owned()),
             Failure::Blocked(holder) => return Some(holder.and_then(Self::blocker).unwrap_or_else(|| olo_kit::tr!("another program is preventing it").to_owned())),
@@ -529,6 +534,8 @@ fn lone_program(entry: &DesktopEntry) -> Option<PathBuf> {
         return None;
     }
     let path = std::path::Path::new(&program);
+    #[cfg(test)]
+    drag_test::before_checking_program(path);
     if path.is_absolute() { path.is_file().then(|| path.to_owned()) } else { olo_xdg::find_program(&program) }
 }
 
@@ -707,6 +714,7 @@ impl Launchers {
         match command.split_once(':') {
             Some(("run", bin)) => self.installed.ours.iter().any(|b| *b == bin),
             Some(("desktop", id)) => self.desktop(id).is_some(),
+            Some(("otalk-app", id)) => otalk_apps::offered(self, id),
             Some(("pref", arg)) => self.installed.preferences && preference_panes().any(|(a, _, _)| *a == arg),
             _ => false,
         }
@@ -1110,8 +1118,9 @@ fn set_folded(on: bool) {
             && (!on || settings.deskbar.spot().can_fold())
             && settings.deskbar.folded != on
         {
+            let before = Box::new(settings.clone());
             settings.deskbar.folded = on;
-            let _ = c.request(&Request::SetSettings { settings });
+            let _ = c.request(&Request::EditSettings { before, settings: Box::new(settings) });
         }
     });
 }
@@ -1243,15 +1252,6 @@ impl Deskbar {
         self.launchers.entry(&app_id).filter(|e| e.exec.is_some()).map(|e| Handler::Entry(Box::new(e)))
     }
 
-    /// The program of the team `key`, to drag out as a link: ours, or an
-    /// installed application whose command is a program alone.
-    fn program(&mut self, key: &str) -> Option<PathBuf> {
-        match self.handler(key)? {
-            Handler::Ours(bin) => olo_xdg::find_program(bin),
-            Handler::Entry(e) => lone_program(&e),
-        }
-    }
-
     /// The display whose applications a bar on `output` shows.
     fn shown_on(&self, output: Option<&str>) -> Option<String> {
         output.map(str::to_owned).or_else(|| self.main_output())
@@ -1266,7 +1266,11 @@ impl Deskbar {
     /// What `display`'s workspace `ws` is called: "Workspace 2", or with
     /// several displays, "D1 Workspace 2".
     fn workspace_name(&self, display: Option<&str>, ws: u32) -> String {
-        olo_protocol::workspace_name(display.and_then(|d| olo_protocol::display_number(&self.outputs, d)), ws)
+        let name = olo_kit::tr!("Workspace {}", ws + 1);
+        match display.and_then(|d| olo_protocol::display_number(&self.outputs, d)) {
+            Some(n) => format!("{} {name}", olo_protocol::display_label(n)),
+            None => name,
+        }
     }
 
     /// The windowing mode of `display`'s workspace `ws`.
@@ -1440,7 +1444,8 @@ impl Deskbar {
     /// and what can be read two ways names nothing. Nor does one that has
     /// quit, though it keeps its place in the order a while.
     fn placing(&self, rest: &str) -> Option<(String, Option<String>)> {
-        let listed = |k: &str| !self.gone.contains_key(k) && self.order.iter().any(|o| o == k);
+        // The saved order arrives before the first list of running apps.
+        let listed = |k: &str| !k.is_empty() && self.app_of(k).is_some();
         let mut ways = rest.match_indices(':').filter_map(|(i, _)| {
             let (app, before) = (&rest[..i], &rest[i + 1..]);
             (listed(app) && (before.is_empty() || listed(before))).then(|| (app.to_owned(), (!before.is_empty()).then(|| before.to_owned())))
@@ -1597,6 +1602,9 @@ impl Deskbar {
         // Under Applications: what's in ~/AppImages, if there's the folder.
         if let Some(m) = self.appimages_menu() {
             menu = menu.submenu(m).icon("archive");
+        }
+        if let Some(apps) = otalk_apps::menu(&self.launchers) {
+            menu = menu.submenu(apps).icon("experimental");
         }
         authoring::olo_footer(menu.submenu(other).icon("other-applications").submenu(prefs).icon("preferences"), create)
     }
@@ -2068,18 +2076,18 @@ impl Deskbar {
         if let Some(n) = &mut self.status.notifications {
             n.quiet = on;
         }
-        std::thread::spawn(move || {
-            let mut s = olo_protocol::NotificationSettings::load();
-            s.dnd = on;
-            s.dnd_until = until;
-            if let Err(e) = s.save() {
-                tracing::warn!("notification settings: {e}");
-            }
-        });
+        olo_kit::notify::settings::edit(
+            move |s| {
+                s.dnd = on;
+                s.dnd_until = until;
+            },
+            |_| {},
+        );
     }
 
     fn run_command(&mut self, cmd: &str) {
         match cmd.split_once(':') {
+            Some(("otalk-app", id)) => otalk_apps::launch(&self.launchers, id),
             // An application's place in the list, asked for by an agent
             // ("APP:BEFORE"): what dragging its row does.
             Some(("place-app", rest)) => {
@@ -2239,7 +2247,7 @@ impl Deskbar {
             Some(("backup", "stop")) => spawn("olo-diskbackup --stop"),
             Some(("backup", what)) if what.starts_with("enabled=") => spawn(&format!("olo-diskbackup --set {what}")),
             Some(("airpods", what)) => {
-                let address = self.status.airpods.as_ref().map(|a| a.address.clone()).unwrap_or_default();
+                let address = self.status.airpods.connected().map(|a| a.address.clone()).unwrap_or_default();
                 spawn(&format!("olo-airpods --address {address} --{what}"));
             }
             Some(("bluetooth", what)) => {
@@ -2386,7 +2394,7 @@ impl Deskbar {
     fn notes_of(&mut self, team: &Team) -> Option<Dot> {
         let app_id = team.app_id().to_owned();
         let entry = self.launchers.entry(&app_id);
-        let badge = self.badge_of(team).filter(|b| b.count.is_some_and(|c| c > 0) || b.urgent).filter(|_| self.unread_dots);
+        let badge = self.badge_of(team).filter(|b| b.unread_count().is_some_and(|c| c > 0) || b.urgent).filter(|_| self.unread_dots);
         let (apps, fade) = self.status.notifications.as_ref().map_or((&[][..], None), |n| (n.apps.as_slice(), n.fade_minutes));
         let mine: Vec<&NoteApp> = apps.iter().filter(|a| same_app(a, &app_id, entry.as_ref(), &team.name)).collect();
         if mine.is_empty() && badge.is_none() {
@@ -2633,7 +2641,7 @@ impl Deskbar {
                 if let Some(note) = self.bluetooth_asks.finish(answer, self.status.bluetooth.as_ref()) {
                     use olo_kit::notify::{NoteEvent, Notifier};
                     let notes = self.bluetooth_notes.get_or_insert_with(|| {
-                        Notifier::with_events("Bluetooth", "olo-preferences", |e| {
+                        Notifier::with_events("Bluetooth", "olo-deskbar", |e| {
                             if matches!(e, NoteEvent::Action { key, .. } if key == "default") {
                                 olo_kit::app_menu::open_settings("bluetooth");
                             }
@@ -2680,7 +2688,7 @@ impl Deskbar {
                     map.cache.get_mut().retain(|id, _| s.widgets.iter().any(|w| w.id == *id && w.is_pager()));
                 }
                 self.glances.set(&s.widgets, &proxy);
-                self.live.set(s.widgets, &proxy);
+                self.live.set(s.widgets, (!self.folded).then_some(self.spot), &proxy);
                 if seconds || bars {
                     return Taken::Settings { seconds: seconds.then_some(self.clock.show_seconds), bars };
                 }
@@ -2758,7 +2766,7 @@ impl Deskbar {
                 let now = Instant::now();
                 for b in &tray.badges {
                     let before = self.badges.iter().find(|o| o.app == b.app);
-                    if b.count.unwrap_or(0) > before.and_then(|o| o.count).unwrap_or(0) || (b.urgent && !before.is_some_and(|o| o.urgent)) {
+                    if b.unread_count().unwrap_or(0) > before.and_then(sni::Badge::unread_count).unwrap_or(0) || (b.urgent && !before.is_some_and(|o| o.urgent)) {
                         self.shaking.insert(badge_key(&b.app), now);
                     }
                 }
@@ -2942,9 +2950,7 @@ fn launch_entry(entry: DesktopEntry, mode: olo_protocol::launch::Mode, access: O
 /// app_server asked, a second at most each.
 fn on_a_screen(what: &Chosen) -> Option<(olo_kit::moving::RunningScreen, String, Vec<u64>)> {
     for s in olo_kit::moving::screens() {
-        let Ok(c) = olo_protocol::Client::connect_to(&s.olo_socket) else { continue };
-        let mut c = c.answers_within(std::time::Duration::from_secs(1));
-        let Ok(olo_protocol::Reply::Windows { windows }) = c.request(&olo_protocol::Request::ListWindows) else { continue };
+        let Some(windows) = screen_windows(&s.olo_socket) else { continue };
         // (Not one whose own connection is here still, its windows on the
         // screen lent one by one: what it opens now opens here.)
         let theirs: Vec<&olo_protocol::WindowInfo> = windows.iter().filter(|w| what.is(&w.app_id)).filter(|w| w.pid.and_then(|p| olo_kit::moving::opens_here(p as u32)) != Some(true)).collect();
@@ -2955,6 +2961,12 @@ fn on_a_screen(what: &Chosen) -> Option<(olo_kit::moving::RunningScreen, String,
         }
     }
     None
+}
+
+fn screen_windows(socket: &std::path::Path) -> Option<Vec<WindowInfo>> {
+    let mut c = Client::connect_to_until(socket, Instant::now() + Duration::from_secs(1)).ok()?;
+    let Reply::Windows { windows } = c.request(&Request::ListWindows).ok()? else { return None };
+    Some(windows)
 }
 
 /// Tracker, which draws the desktop: part of the desktop shell, as
@@ -3185,11 +3197,28 @@ fn backup_menu(clock: &olo_protocol::ClockSettings) -> Menu {
 
 /// What a play is, in a line: "A film.mp4 on Front Room".
 fn play_said(p: &olo_protocol::airplay::Playing) -> String {
-    match p.state.as_str() {
-        "paused" => olo_kit::tr!("{} on {} (paused)", p.title, p.receiver),
-        "loading" => olo_kit::tr!("{} on {} (loading)", p.title, p.receiver),
-        _ => olo_kit::tr!("{} on {}", p.title, p.receiver),
-    }
+    let font = style::ui_font(FontWeight::NORMAL);
+    let fit = |text: &str, width| {
+        // A URL can fill an entire command-line argument. Shape only
+        // the parts near its ends, including the file extension.
+        let ends;
+        let text = if text.len() > 512 {
+            ends = format!("{}…{}", &text[..text.floor_char_boundary(256)], &text[text.ceil_char_boundary(text.len() - 256)..]);
+            &ends
+        } else {
+            text
+        };
+        style::fit_name_width(&olo_protocol::airplay::legible(text), style::PLAIN_SIZE, font.clone(), width).0
+    };
+    let receiver = fit(&p.receiver, 160.);
+    let line = |title: &str| match p.state.as_str() {
+        "paused" => olo_kit::tr!("{} on {} (paused)", title, receiver),
+        "loading" => olo_kit::tr!("{} on {} (loading)", title, receiver),
+        _ => olo_kit::tr!("{} on {}", title, receiver),
+    };
+    // Keep the receiver and the translated playback state visible.
+    let room = 420. - f32::from(style::text_width(line(""), style::PLAIN_SIZE, font.clone())).ceil();
+    line(&fit(&p.title, room))
 }
 
 /// Whether a play is going on (a film playing, a screen showing), and
@@ -3332,12 +3361,26 @@ fn voice_items(m: Menu, v: &olo_protocol::voice::Settings) -> Menu {
     m.submenu(sub)
 }
 
+fn phone_tip(phone: &olo_protocol::phone::PhoneState) -> String {
+    let mut text = olo_kit::tr!("{}: {}", style::one_line(&phone.name), olo_kit::words::tr(phone.link.words()));
+    if phone.link.connected() {
+        if let Some(percent) = phone.battery {
+            text.push_str(&format!(" · {percent}%"));
+        }
+        if phone.unread > 0 {
+            text.push_str(" · ");
+            text.push_str(&olo_kit::words::count(phone.unread as u64, "1 unread", "{n} unread"));
+        }
+    }
+    text
+}
+
 /// The phone's tray menu: how it stands, a one-time code that has just
 /// come (copied), trying it again while it's out of reach, and the way
 /// to its settings.
 fn phone_menu(phone: &olo_protocol::phone::PhoneState) -> Menu {
     // (Its own picture by its name: `olo_protocol::phone::picture`.)
-    let mut m = Menu::new("Phone").item(format!("{}: {}", phone.name, phone.words()), "").icon(phone.picture()).enabled(false).separator().item("Open Phone", "phone:open");
+    let mut m = Menu::new("Phone").item(phone_tip(phone), "").icon(phone.picture()).enabled(false).separator().item("Open Phone", "phone:open");
     if phone.code_at.is_some() {
         m = m.item("Copy the Code That Just Came", "phone:copy-code");
     }
@@ -3382,12 +3425,17 @@ fn airpods_menu(pods: &olo_protocol::airpods::AirPods) -> Menu {
     airpods_items(Menu::new("AirPods"), pods).separator().item("Disconnect", "airpods:disconnect").item("AirPods Preferences…", "pref:airpods").item("Sound Preferences…", "pref:sound")
 }
 
+fn airpods_levels(pods: &olo_protocol::airpods::AirPods) -> String {
+    use olo_kit::words::{tr, tr_keyed};
+    if pods.linked { pods.levels_with(tr_keyed("Left", "L"), tr_keyed("Right", "R"), tr("Case")) } else { String::new() }
+}
+
 /// AirPods' name and levels, noise control and Conversation Awareness,
 /// added to `m` (their own menu, and the speaker's).
 fn airpods_items(mut m: Menu, pods: &olo_protocol::airpods::AirPods) -> Menu {
     use olo_protocol::airpods::ListeningMode;
-    m = m.item(pods.name.clone(), "").enabled(false);
-    let levels = pods.levels();
+    m = m.item(style::one_line(&pods.name).into_owned(), "").enabled(false);
+    let levels = airpods_levels(pods);
     if !levels.is_empty() {
         m = m.item(levels, "").enabled(false);
     }
@@ -3438,7 +3486,7 @@ fn link_hit(h: Element, r: Bounds<Pixels>, kind: olo_system::network::Kind, mode
         MouseButton::Left | MouseButton::Right => {
             let mm = m.clone();
             let key = if kind == olo_system::network::Kind::Wifi { "tray:wifi" } else { "tray:ethernet" };
-            open_menu(cx, &v, key, r, link_menu(kind, &status::links()), move |cmd, cx| run(&mm, cmd, cx));
+            open_menu(cx, &v, key, r, link_menu(kind, &status::links(), olo_system::network::traffic), move |cmd, cx| run(&mm, cmd, cx));
         }
         _ => {}
     })
@@ -3449,7 +3497,8 @@ fn link_hit(h: Element, r: Bounds<Pixels>, kind: olo_system::network::Kind, mode
 /// rate and what has gone through it (the interface's counters, read as
 /// it opens), as a Mac's Option-click on Wi-Fi shows; and Network's
 /// preferences.
-fn link_menu(kind: olo_system::network::Kind, l: &olo_system::network::Links) -> Menu {
+fn link_menu(kind: olo_system::network::Kind, l: &olo_system::network::Links, traffic: impl FnOnce(&str) -> Option<(u64, u64)>) -> Menu {
+    use olo_kit::words::tr;
     use olo_system::network::{self as net, Kind};
     let row = |m: Menu, text: String| m.item(text, "").enabled(false);
     let (name, other, dev) = match kind {
@@ -3464,14 +3513,14 @@ fn link_menu(kind: olo_system::network::Kind, l: &olo_system::network::Links) ->
     m = row(
         m,
         match &joined {
-            Some(j) => format!("{name}: {j}"),
-            None => olo_kit::tr!("{}: Not Connected", name),
+            Some(j) => olo_kit::tr!("{}: {}", tr(name), style::one_line(j)),
+            None => olo_kit::tr!("{}: Not Connected", tr(name)),
         },
     );
     if let Some(d) = dev.filter(|d| d.connected()) {
         match l.primary {
             Some(p) if p == kind => m = row(m, olo_kit::words::tr("In Use for Internet Traffic").into()),
-            Some(_) => m = row(m, olo_kit::tr!("Standing By: {} Is in Use", other)),
+            Some(_) => m = row(m, olo_kit::tr!("Standing By: {} Is in Use", tr(other))),
             None => {}
         }
         // Behind a captive portal: its sign-in page, first.
@@ -3482,28 +3531,30 @@ fn link_menu(kind: olo_system::network::Kind, l: &olo_system::network::Links) ->
         if kind == Kind::Wifi
             && let Some(w) = &l.wifi
         {
-            m = row(m, format!("Signal: {}%", w.strength));
+            m = row(m, olo_kit::tr!("{}: {}", tr("Signal"), format!("{}%", w.strength)));
         }
         if let Some(s) = d.speed {
-            m = row(m, format!("{}: {}", if kind == Kind::Wifi { "Rate" } else { "Speed" }, net::speed_text(s)));
+            m = row(m, olo_kit::tr!("{}: {}", if kind == Kind::Wifi { tr("Rate") } else { tr("Speed") }, net::speed_text(s)));
         }
         let bare: Vec<&str> = d.addresses.iter().map(|a| a.split('/').next().unwrap_or(a)).collect();
         if !bare.is_empty() {
             m = row(m, olo_kit::tr!("IP Address: {}", bare.join(", ")));
         }
         if let Some(g) = &d.gateway {
-            m = row(m, format!("Router: {g}"));
+            m = row(m, format!("{} {g}", tr("Router:")));
         }
         if !d.dns.is_empty() {
-            m = row(m, format!("DNS: {}", d.dns.join(", ")));
+            m = row(m, olo_kit::tr!("{}: {}", tr("DNS"), d.dns.join(", ")));
         }
-        m = row(m, format!("Interface: {}", d.interface));
+        m = row(m, format!("{} {}", tr("Interface:"), d.interface));
         if !d.hw_address.is_empty() {
             m = row(m, olo_kit::tr!("Hardware Address: {}", d.hw_address));
         }
-        if let Some((received, sent)) = net::traffic(&d.interface) {
+        if let Some((received, sent)) = traffic(&d.interface) {
             use olo_kit::files::format_size;
-            m = row(m, format!("Received: {}, Sent: {}", format_size(received), format_size(sent)));
+            let received = olo_kit::tr!("{}: {}", tr("Received"), format_size(received));
+            let sent = olo_kit::tr!("{}: {}", tr("Sent"), format_size(sent));
+            m = row(m, olo_kit::tr!("{}, {}", received, sent));
         }
     }
     // (On the link's own tab.)
@@ -3632,8 +3683,15 @@ struct Press {
     name: String,
     /// Where the pointer is, once it has moved far enough to be a drag.
     now: Option<Point<Pixels>>,
-    /// It was taken out of the bar and has no program to link to.
-    no_link: bool,
+    link: ProgramLink,
+}
+
+#[derive(Clone)]
+enum ProgramLink {
+    Unknown,
+    Checking(Arc<()>),
+    Ready(PathBuf),
+    Unavailable,
 }
 
 /// An application's row or button, as last drawn.
@@ -3783,6 +3841,8 @@ enum BarMsg {
     /// A card's picture file was looked at (`begin_picture_press`): the file,
     /// and whether it is still the one its notification came with.
     PictureFound(String, olo_protocol::notifications::FileId, bool),
+    /// The executable for this drag, if it can be linked.
+    ProgramFound(Arc<()>, Option<PathBuf>),
     /// The picture of note `.0`'s card, dragged out, was dropped as this
     /// (None: nowhere).
     PictureDropped(u32, Option<olo_kit::DragAction>),
@@ -3867,23 +3927,46 @@ impl BarView {
             cx.set_layer_keyboard(LayerKeyboard::Exclusive);
         }
         press.now = Some(e.position);
-        if off && !press.no_link {
-            let program = self.model.read().program(&press.team);
-            match program {
-                Some(program) => {
-                    let mut drag = dnd::as_link(dnd::files(&[program], true, false));
-                    drag.icon = dnd::picture(cx, &press.icon, 32.0, Some(&press.name), point(px(16.0), px(16.0)));
-                    self.end_app_press(cx);
-                    cx.invalidate();
-                    dnd::start(cx, drag, |_| BarMsg::Changed);
-                    return;
+        if off {
+            if matches!(press.link, ProgramLink::Unknown) {
+                // Copy the launcher under the model lock. Looking in PATH
+                // or checking the file can wait for a mounted drive.
+                let handler = self.model.read().handler(&press.team);
+                if let Some(handler) = handler {
+                    let request = Arc::new(());
+                    press.link = ProgramLink::Checking(request.clone());
+                    cx.work(
+                        move || match handler {
+                            Handler::Ours(bin) => olo_xdg::find_program(bin),
+                            Handler::Entry(entry) => lone_program(&entry),
+                        },
+                        move |program| BarMsg::ProgramFound(request, program),
+                    );
+                } else {
+                    press.link = ProgramLink::Unavailable;
                 }
-                None => press.no_link = true,
+            } else {
+                self.drag_program(cx);
             }
         }
         if self.app_drop() != was {
             cx.invalidate();
         }
+    }
+
+    /// The pointer can return to the bar while the worker looks up the
+    /// file. In that case keep it for the next move off the bar.
+    fn drag_program(&mut self, cx: &mut Cx<Self>) {
+        let Some(press) = &self.press else { return };
+        let ProgramLink::Ready(program) = &press.link else { return };
+        if !press.now.is_some_and(|at| self.off_bar(at)) || !self.model.read().windows.iter().any(|w| team_key(w) == press.team) {
+            return;
+        }
+        let mut drag = dnd::as_link(dnd::files(std::slice::from_ref(program), true, false));
+        drag.icon = dnd::picture(cx, &press.icon, 32.0, Some(&press.name), point(px(16.0), px(16.0)));
+        self.end_app_press(cx);
+        cx.invalidate();
+        dnd::start(cx, drag, |_| BarMsg::Changed);
     }
 
     /// The button let go at `at`: a dragged application takes its place.
@@ -4114,6 +4197,8 @@ fn widget_of(key: &str) -> Option<u32> {
 struct Pointer {
     hot: Option<SharedString>,
     open: Option<SharedString>,
+    /// Deskbar takes keyboard focus for Escape during a row drag.
+    drag_focus: Option<u64>,
 }
 
 impl Pointer {
@@ -4515,6 +4600,13 @@ impl View for BarView {
                 cx.invalidate();
             }
             BarMsg::PictureFound(file, id, still) => self.picture_found = Some((file, id, still)),
+            BarMsg::ProgramFound(request, program) => {
+                let Some(press) = &mut self.press else { return };
+                if matches!(&press.link, ProgramLink::Checking(pending) if Arc::ptr_eq(pending, &request)) {
+                    press.link = program.map_or(ProgramLink::Unavailable, ProgramLink::Ready);
+                    self.drag_program(cx);
+                }
+            }
             // Dropped somewhere as its file: it has been used, so it is
             // read, as when dragged out of its banner (its card leaves the
             // Inbox; the notification stays in the history).
@@ -4562,7 +4654,8 @@ impl View for BarView {
         let view = cx.view_ref();
         // (The application being dragged stays lit, not the one it is over.)
         let held = self.press.as_ref().filter(|p| p.now.is_some()).map(|p| p.key.clone().into());
-        let pointer = Pointer { hot: held.or_else(|| self.hot.clone()), open: self.open.clone() };
+        let drag_focus = held.as_ref().and_then(|_| self.model.read().focused_window());
+        let pointer = Pointer { hot: held.or_else(|| self.hot.clone()), open: self.open.clone(), drag_focus };
         let model = self.model.clone();
         // (At the bottom, drawn again at once if what's over the tray
         // changed height: the tray and the tile go under it.)
@@ -4773,7 +4866,7 @@ impl Deskbar {
                 st.remote_desktop.is_some(),
                 !st.sharing.is_empty(),
                 !st.airplay.is_empty(),
-                st.airpods.is_some(),
+                st.airpods.connected().is_some(),
                 st.phone.is_some(),
                 !st.agent_screens.is_empty(),
                 st.supervisor.is_some(),
@@ -4878,11 +4971,16 @@ impl Deskbar {
             })
             .collect();
         let replacements = tray_replacements(&apps, &slots[tray_widgets.len()..], well, cx.viewport_size());
+        if output.is_none() || display == self.main_output() {
+            let bounds = cx.display_bounds();
+            self.tray_host
+                .positions(apps.iter().zip(&slots[tray_widgets.len()..]).map(|(item, &slot)| (item.key.as_str(), bounds.map(|d| tray_point(d, spot, cx.viewport_size(), slot)).unwrap_or_default())));
+        }
         let mut slot = slots.into_iter();
         let plate = if row { ROW_PLATE } else { PLATE };
         // A tray item: its glyph drawn (lit while hot or its menu is
         // open), its tip, and what the pointer does on it.
-        let mut tray_item = |d: &mut Drawing, id: &str, tip_text: String, draw: Box<dyn Fn(&mut Painter, Bounds<Pixels>)>| -> (Bounds<Pixels>, Element) {
+        let mut tray_item = |d: &mut Drawing, id: &str, tip_text: String, draw: Box<dyn Fn(&mut Painter, Bounds<Pixels>, bool)>| -> (Bounds<Pixels>, Element) {
             // (Each item is counted above: one not counted is a bug,
             // said, and drawn nowhere; never the shell going down.)
             let r = slot.next().unwrap_or_else(|| {
@@ -4892,13 +4990,16 @@ impl Deskbar {
             });
             let key = format!("tray:{id}");
             let lit = pointer.open(&key);
+            if pointer.hot(&key) && widget_of(&key).is_none() {
+                d.retext.push((key.clone().into(), tip_text.clone().into()));
+            }
             let said = tip_text.clone();
             d.paint(move |g| {
                 if lit {
                     let p = theme::palette();
                     style::fill_rect(g, expand(r, plate), c(p.menu_selected_background));
                 }
-                draw(g, r);
+                draw(g, r, lit);
                 agent::record(g, agent::Node { role: "Button", name: Some(said.clone().into()), bounds: expand(r, plate), enabled: true, clickable: true, ..Default::default() });
             });
             (r, hit(view, &key, expand(r, plate), Some(tip_text)))
@@ -4911,7 +5012,7 @@ impl Deskbar {
             let is_inbox = glances::is_inbox_widget(&w);
             let inbox_info = is_inbox.then(|| self.inbox_menu_info(w.id)).flatten();
             // (Drawn on the layer over the bar.)
-            let (r, h) = tray_item(&mut d, &key, tip_text, Box::new(|_g, _| {}));
+            let (r, h) = tray_item(&mut d, &key, tip_text, Box::new(|_g, _, _| {}));
             d.placed.push(widgets::Placed { widget: w, spot: widgets::Spot::Tray(r) });
             d.hits.push(self.widget_hit(h, &format!("tray:{key}"), r, false, None, inbox_info, view, &model));
         }
@@ -4927,7 +5028,7 @@ impl Deskbar {
                 &mut d,
                 &it.key,
                 tip_text,
-                Box::new(move |g, r| {
+                Box::new(move |g, r, _| {
                     // Its theme icon if it names one we have, else its picture.
                     if !icon.is_empty() && icons::paint(g, r, &icon) {
                         return;
@@ -4997,7 +5098,7 @@ impl Deskbar {
                 &mut d,
                 "display",
                 olo_kit::tr!("Display {}: {}. Click to go to another display.", olo_protocol::display_number_text(n), name),
-                Box::new(move |g, r| status::draw_display(g, r, &theme::palette(), n)),
+                Box::new(move |g, r, _| status::draw_display(g, r, &theme::palette(), n)),
             );
             let (m, v) = (model.clone(), view.clone());
             d.hits.push(h.on_any_button(move |e, cx| {
@@ -5011,7 +5112,7 @@ impl Deskbar {
         if status::upgrade_shown(&st) {
             let tip_text = upgrade_tip(&st);
             let done = st.upgrade_offer.installing.as_ref().map(|(_, _, f)| *f);
-            let (_, h) = tray_item(&mut d, "upgrade", tip_text, Box::new(move |g, r| status::draw_upgrade(g, r, &theme::palette(), done)));
+            let (_, h) = tray_item(&mut d, "upgrade", tip_text, Box::new(move |g, r, _| status::draw_upgrade(g, r, &theme::palette(), done)));
             d.hits.push(h.on_any_button(move |e, _cx| {
                 if matches!(button(e), MouseButton::Left | MouseButton::Right) {
                     open_upgrade(spawn);
@@ -5033,7 +5134,7 @@ impl Deskbar {
             } else {
                 (olo_kit::tr!("Recording {} since {}. Click to pause or stop.", what, since), olo_kit::tr!("Recording {} since {}", what, since))
             };
-            let (r, h) = tray_item(&mut d, "recording", tip_text, Box::new(move |g, r| status::draw_recording(g, r, &theme::palette(), paused)));
+            let (r, h) = tray_item(&mut d, "recording", tip_text, Box::new(move |g, r, _| status::draw_recording(g, r, &theme::palette(), paused)));
             let (m, v) = (model.clone(), view.clone());
             let menu = Menu::new("").item(said, "").enabled(false);
             let menu = if paused { menu.item("Resume Recording", "record:resume") } else { menu.item("Pause Recording", "record:pause") };
@@ -5066,10 +5167,10 @@ impl Deskbar {
                 &mut d,
                 "backup",
                 tip_text,
-                Box::new(move |g, r| {
+                Box::new(move |g, r, selected| {
                     let p = theme::palette();
                     let dot = trouble.then(|| style::c(if failed { p.failure } else { p.warning }));
-                    status::draw_backup(g, r, &p, busy, off, dot)
+                    status::draw_backup(g, r, &p, busy, off, dot, selected)
                 }),
             );
             let (m, v, clock) = (model.clone(), view.clone(), clock.clone());
@@ -5084,7 +5185,7 @@ impl Deskbar {
         // Disconnect (the mark of a program controlling the computer).
         if let Some(device) = st.remote_desktop.clone() {
             let tip_text = olo_kit::tr!("{} is using this computer. Click to disconnect.", device.name);
-            let (r, h) = tray_item(&mut d, "remote-desktop", tip_text, Box::new(|g, r| status::draw_sharing(g, r, &theme::palette())));
+            let (r, h) = tray_item(&mut d, "remote-desktop", tip_text, Box::new(|g, r, _| status::draw_sharing(g, r, &theme::palette())));
             let (m, v) = (model.clone(), *view);
             d.hits.push(h.on_any_button(move |e, cx| {
                 if matches!(button(e), MouseButton::Left | MouseButton::Right) {
@@ -5102,7 +5203,7 @@ impl Deskbar {
                 }
                 many => olo_kit::words::count(many.len() as u64, "1 screen share. Click to stop it.", "{n} screen shares. Click to stop them."),
             };
-            let (r, h) = tray_item(&mut d, "sharing", tip_text, Box::new(|g, r| status::draw_sharing(g, r, &theme::palette())));
+            let (r, h) = tray_item(&mut d, "sharing", tip_text, Box::new(|g, r, _| status::draw_sharing(g, r, &theme::palette())));
             let (m, v, shares) = (model.clone(), view.clone(), st.sharing.clone());
             d.hits.push(h.on_any_button(move |e, cx| {
                 if matches!(button(e), MouseButton::Left | MouseButton::Right) {
@@ -5126,7 +5227,7 @@ impl Deskbar {
                 many => olo_kit::words::count(many.len() as u64, "1 film playing on a TV. Click to pause or stop it.", "{n} films playing on TVs. Click to pause or stop them."),
             };
             let (paused, count) = (st.airplay.iter().all(|p| p.paused()), st.airplay.len());
-            let (r, h) = tray_item(&mut d, "airplay", tip_text, Box::new(move |g, r| status::draw_airplay(g, r, &theme::palette(), paused, count)));
+            let (r, h) = tray_item(&mut d, "airplay", tip_text, Box::new(move |g, r, _| status::draw_airplay(g, r, &theme::palette(), paused, count)));
             let (m, v, plays) = (model.clone(), view.clone(), st.airplay.clone());
             d.hits.push(h.on_any_button(move |e, cx| {
                 if matches!(button(e), MouseButton::Left | MouseButton::Right) {
@@ -5136,14 +5237,15 @@ impl Deskbar {
             }));
         }
         // AirPods connected: their levels, noise control and settings.
-        if let Some(pods) = st.airpods.clone() {
-            let levels = pods.levels();
-            let mut tip_text = if levels.is_empty() { pods.name.clone() } else { format!("{}: {levels}", pods.name) };
-            if let Some(m) = pods.settings.listening_mode {
-                tip_text.push_str(&format!(". {}", m.label()));
+        if let Some(pods) = st.airpods.connected().cloned() {
+            let levels = airpods_levels(&pods);
+            let name = style::one_line(&pods.name);
+            let mut tip_text = if levels.is_empty() { name.into_owned() } else { olo_kit::tr!("{}: {}", name, levels) };
+            if let Some(m) = pods.settings.listening_mode.filter(|_| pods.linked) {
+                tip_text.push_str(&format!(" · {}", olo_kit::words::tr(m.label())));
             }
-            let lowest = pods.lowest();
-            let (r, h) = tray_item(&mut d, "airpods", tip_text, Box::new(move |g, r| status::draw_airpods(g, r, &theme::palette(), lowest)));
+            let lowest = pods.lowest().filter(|_| pods.linked);
+            let (r, h) = tray_item(&mut d, "airpods", tip_text, Box::new(move |g, r, _| status::draw_airpods(g, r, &theme::palette(), lowest)));
             let (m, v) = (model.clone(), view.clone());
             d.hits.push(h.on_any_button(move |e, cx| {
                 if matches!(button(e), MouseButton::Left | MouseButton::Right) {
@@ -5156,7 +5258,7 @@ impl Deskbar {
         // come): how it stands, Phone, and its settings.
         if let Some(phone) = st.phone.clone() {
             let drawn = phone.clone();
-            let (r, h) = tray_item(&mut d, "phone", format!("{}: {}", phone.name, phone.words()), Box::new(move |g, r| status::draw_phone(g, r, &theme::palette(), &drawn)));
+            let (r, h) = tray_item(&mut d, "phone", phone_tip(&phone), Box::new(move |g, r, selected| status::draw_phone(g, r, &theme::palette(), &drawn, selected)));
             let (m, v) = (model.clone(), view.clone());
             d.hits.push(h.on_any_button(move |e, cx| {
                 if matches!(button(e), MouseButton::Left | MouseButton::Right) {
@@ -5170,7 +5272,7 @@ impl Deskbar {
         if !st.agent_screens.is_empty() {
             let n = st.agent_screens.len();
             let tip_text = olo_kit::words::count(n as u64, "An agent screen is running. Click to watch it.", "{n} agent screens are running. Click to watch them.");
-            let (r, h) = tray_item(&mut d, "agent-screens", tip_text, Box::new(move |g, r| status::draw_screens(g, r, &theme::palette(), n)));
+            let (r, h) = tray_item(&mut d, "agent-screens", tip_text, Box::new(move |g, r, _| status::draw_screens(g, r, &theme::palette(), n)));
             let (m, v, menu) = (model.clone(), view.clone(), screens_menu(&st.agent_screens, &st.airplay_paired));
             d.hits.push(h.on_any_button(move |e, cx| match button(e) {
                 MouseButton::Left => run(&m, "run:olo-screen watch", cx),
@@ -5192,7 +5294,7 @@ impl Deskbar {
                 (true, _, u) => olo_kit::words::count(u as u64, "Performance supervisor: 1 urgent finding", "Performance supervisor: {n} urgent findings"),
             };
             let on = sup.on;
-            let (r, h) = tray_item(&mut d, "supervisor", tip_text, Box::new(move |g, r| status::draw_gauge(g, r, &theme::palette(), on, n, urgent > 0)));
+            let (r, h) = tray_item(&mut d, "supervisor", tip_text, Box::new(move |g, r, selected| status::draw_gauge(g, r, &theme::palette(), on, n, urgent > 0, selected)));
             let (m, v) = (model.clone(), view.clone());
             d.hits.push(h.on_any_button(move |e, cx| match button(e) {
                 MouseButton::Left | MouseButton::Right => {
@@ -5211,7 +5313,7 @@ impl Deskbar {
             let n = st.doctor.issues.len();
             let first = &st.doctor.issues[0];
             let tip_text = if n == 1 { olo_kit::tr!("Olo Doctor: {}. Click to see it.", first) } else { olo_kit::tr!("Olo Doctor found {} things to fix: {}, and more. Click to see them.", n, first) };
-            let (_, h) = tray_item(&mut d, "doctor", tip_text, Box::new(move |g, r| _ = icons::paint(g, r, "doctor")));
+            let (_, h) = tray_item(&mut d, "doctor", tip_text, Box::new(move |g, r, _| _ = icons::paint(g, r, "doctor")));
             let m = model.clone();
             d.hits.push(h.on_any_button(move |e, cx| {
                 if matches!(button(e), MouseButton::Left | MouseButton::Right) {
@@ -5222,14 +5324,16 @@ impl Deskbar {
         // The battery: a click opens its menu (the power mode, Power's
         // preferences).
         if let Some(b) = st.battery {
-            let mode = self.power_policy.modes.as_ref().map(|m| format!(", {}", m.active.label())).unwrap_or_default();
-            let power = match (b.plugged, b.charging) {
-                (true, true) => " — charging",
-                (true, false) => " — plugged in",
-                _ => "",
-            };
-            let tip_text = format!("{}%{power}{mode}", b.percent);
-            let (r, h) = tray_item(&mut d, "battery", tip_text, Box::new(move |g, r| status::draw_battery(g, r, &theme::palette(), b.percent, b.plugged)));
+            let mut tip_text = format!("{}%", b.percent);
+            if b.plugged {
+                tip_text.push_str(" · ");
+                tip_text.push_str(if b.charging { olo_kit::words::tr("charging") } else { olo_kit::words::tr("plugged in") });
+            }
+            if let Some(m) = &self.power_policy.modes {
+                tip_text.push_str(" · ");
+                tip_text.push_str(olo_kit::words::tr(m.active.label()));
+            }
+            let (r, h) = tray_item(&mut d, "battery", tip_text, Box::new(move |g, r, _| status::draw_battery(g, r, &theme::palette(), b.percent, b.plugged)));
             let (m, v) = (model.clone(), view.clone());
             d.hits.push(h.on_any_button(move |e, cx| match button(e) {
                 MouseButton::Left | MouseButton::Right => {
@@ -5244,15 +5348,13 @@ impl Deskbar {
         // beside it once a device is connected. A click opens its menu.
         if let Some(b) = &st.bluetooth {
             let (on, dots) = (b.on(), bluetooth::dots(b, &self.bluetooth_asks));
-            let (r, h) = tray_item(&mut d, "bluetooth", bluetooth::tip(b, &self.bluetooth_asks), Box::new(move |g, r| status::draw_bluetooth(g, r, &theme::palette(), on, dots)));
+            let (r, h) = tray_item(&mut d, "bluetooth", bluetooth::tip(b, &self.bluetooth_asks), Box::new(move |g, r, selected| status::draw_bluetooth(g, r, &theme::palette(), on, dots, selected)));
             let (m, v) = (model.clone(), *view);
             d.hits.push(h.on_any_button(move |e, cx| {
                 if matches!(button(e), MouseButton::Left | MouseButton::Right) {
-                    // (The AirPods' levels, read as it opens: a small file.)
-                    let pods = olo_protocol::airpods::AirPodsState::load();
                     let menu = {
                         let d = m.read();
-                        d.status.bluetooth.as_ref().map(|b| bluetooth::menu(b, &d.bluetooth_asks, &pods))
+                        d.status.bluetooth.as_ref().map(|b| bluetooth::menu(b, &d.bluetooth_asks, &d.status.airpods))
                     };
                     if let Some(menu) = menu {
                         let mm = m.clone();
@@ -5269,7 +5371,7 @@ impl Deskbar {
         // a click opens the page.
         if let Some(p) = st.portal.clone() {
             let tip_text = olo_kit::tr!("“{}” wants you to sign in before it lets anything through. Click to open its sign-in page.", p.network);
-            let (_, h) = tray_item(&mut d, "portal", tip_text, Box::new(move |g, r| _ = icons::paint(g, r, "browser")));
+            let (_, h) = tray_item(&mut d, "portal", tip_text, Box::new(move |g, r, _| _ = icons::paint(g, r, "browser")));
             d.hits.push(h.on_any_button(move |e, _| {
                 if matches!(button(e), MouseButton::Left | MouseButton::Right) {
                     olo_system::network::open_portal(&p);
@@ -5278,12 +5380,16 @@ impl Deskbar {
         }
         use olo_system::network::Kind;
         let standing_by = |kind: Kind| st.wired.is_some() && st.wifi.as_ref().is_some_and(|w| w.ssid.is_some()) && st.primary.is_some_and(|p| p != kind);
-        let faint = |on: bool| if on { Some(0.45) } else { None };
+        let faint = |standby: bool, selected: bool| (standby && !selected).then_some(0.65);
         if let Some(w) = st.wired.clone() {
             let by = standing_by(Kind::Ethernet);
             let speed = w.speed.map(|s| format!(", {}", olo_system::network::speed_text(s))).unwrap_or_default();
-            let tip_text = format!("Ethernet{speed}{}", if by { ", standing by: Wi-Fi is in use" } else { "" });
-            let (r, h) = tray_item(&mut d, "ethernet", tip_text, Box::new(move |g, r| g.with_element_opacity(faint(by), |g| status::draw_ethernet(g, r, &theme::palette()))));
+            let mut tip_text = format!("{}{speed}", olo_kit::words::tr("Ethernet"));
+            if by {
+                tip_text.push_str(" · ");
+                tip_text.push_str(&olo_kit::tr!("Standing By: {} Is in Use", olo_kit::words::tr("Wi-Fi")));
+            }
+            let (r, h) = tray_item(&mut d, "ethernet", tip_text, Box::new(move |g, r, selected| g.with_element_opacity(faint(by, selected), |g| status::draw_ethernet(g, r, &theme::palette()))));
             d.hits.push(link_hit(h, r, Kind::Ethernet, &model, view));
         }
         if let Some(w) = st.wifi.clone() {
@@ -5291,18 +5397,20 @@ impl Deskbar {
             // (How strong, to the point, is in its menu, read as it
             // opens: here it would draw the bar again at every waver.)
             let tip_text = match &w.ssid {
-                Some(s) => format!("{s}{}", if by { ", standing by: Ethernet is in use" } else { "" }),
+                Some(s) if by => format!("{} · {}", style::one_line(s), olo_kit::tr!("Standing By: {} Is in Use", olo_kit::words::tr("Ethernet"))),
+                Some(s) => style::one_line(s).into_owned(),
                 None => olo_kit::words::tr("Not connected").into(),
             };
             let bars = w.ssid.as_ref().map(|_| w.bars);
-            let (r, h) = tray_item(&mut d, "wifi", tip_text, Box::new(move |g, r| g.with_element_opacity(faint(by), |g| status::draw_wifi(g, r, &theme::palette(), bars))));
+            let (r, h) =
+                tray_item(&mut d, "wifi", tip_text, Box::new(move |g, r, selected| g.with_element_opacity(faint(by, selected), |g| status::draw_wifi(g, r, &theme::palette(), bars, selected))));
             d.hits.push(link_hit(h, r, Kind::Wifi, &model, view));
         }
         if let Some(vol) = st.volume {
-            let tip_text = if vol.muted { "Muted".into() } else { format!("Volume {}%", (vol.level * 100.0).round()) };
-            let (r, h) = tray_item(&mut d, "volume", tip_text, Box::new(move |g, r| status::draw_volume(g, r, &theme::palette(), vol.level, vol.muted)));
+            let tip_text = if vol.muted { olo_kit::words::tr("Muted").into() } else { olo_kit::tr!("Volume {}%", (vol.level * 100.0).round()) };
+            let (r, h) = tray_item(&mut d, "volume", tip_text, Box::new(move |g, r, selected| status::draw_volume(g, r, &theme::palette(), vol.level, vol.muted, selected)));
             let (m2, v) = (model.clone(), view.clone());
-            let (m3, v3, menu_of) = (model.clone(), view.clone(), (st.sound.clone(), st.airpods.clone(), vol.muted, st.voice));
+            let (m3, v3, menu_of) = (model.clone(), view.clone(), (st.sound.clone(), st.airpods.connected().cloned(), vol.muted, st.voice));
             d.hits.push(
                 h.on_any_button(move |e, cx| {
                     // Either button: every output and input, Mute, and
@@ -5339,12 +5447,12 @@ impl Deskbar {
         if let Some(n) = st.notifications.clone() {
             let tip_text = match (n.quiet, n.unread) {
                 (true, 0) => olo_kit::words::tr("Do Not Disturb is on").to_string(),
-                (true, u) => olo_kit::tr!("Do Not Disturb is on — {} unread", u),
+                (true, u) => format!("{} · {}", olo_kit::words::tr("Do Not Disturb is on"), olo_kit::words::count(u as u64, "1 unread", "{n} unread")),
                 (false, 0) => olo_kit::words::tr("No new notifications").to_string(),
                 (false, u) => olo_kit::words::count(u as u64, "1 new notification", "{n} new notifications"),
             };
             let (unread, quiet, hue) = (n.unread, n.quiet, n.badge);
-            let (r, h) = tray_item(&mut d, "notifications", tip_text, Box::new(move |g, r| status::draw_bell(g, r, &theme::palette(), unread, quiet, hue)));
+            let (r, h) = tray_item(&mut d, "notifications", tip_text, Box::new(move |g, r, selected| status::draw_bell(g, r, &theme::palette(), unread, quiet, hue, selected)));
             let (m, v) = (model.clone(), view.clone());
             d.hits.push(h.on_any_button(move |e, cx| match button(e) {
                 MouseButton::Left | MouseButton::Right => {
@@ -5364,7 +5472,7 @@ impl Deskbar {
                 (true, None) => olo_kit::words::tr("Caffeinated: staying awake").into(),
                 _ => olo_kit::words::tr("Stay awake (caffeinated)").into(),
             };
-            let (r, h) = tray_item(&mut d, "caffeine", tip_text, Box::new(move |g, r| status::draw_cup(g, r, &theme::palette(), on)));
+            let (r, h) = tray_item(&mut d, "caffeine", tip_text, Box::new(move |g, r, selected| status::draw_cup(g, r, &theme::palette(), on, selected)));
             let (m, v) = (model.clone(), view.clone());
             d.hits.push(h.on_any_button(move |e, cx| match button(e) {
                 MouseButton::Left | MouseButton::Right => {
@@ -5381,7 +5489,7 @@ impl Deskbar {
         {
             let tip_text = self.approval.tip(&self.clock);
             let on = self.approval.until.is_some();
-            let (r, h) = tray_item(&mut d, "approve", tip_text, Box::new(move |g, r| status::draw_key(g, r, &theme::palette(), on)));
+            let (r, h) = tray_item(&mut d, "approve", tip_text, Box::new(move |g, r, selected| status::draw_key(g, r, &theme::palette(), on, selected)));
             let (m, v) = (model.clone(), view.clone());
             d.hits.push(h.on_any_button(move |e, cx| match button(e) {
                 MouseButton::Left | MouseButton::Right => {
@@ -5749,7 +5857,7 @@ impl Deskbar {
         let key = format!("team:{}:{}:{}", display.unwrap_or(""), ws.map_or(String::new(), |w| w.to_string()), team.key);
         let open = pointer.open(&key);
         let hovered = pointer.hot(&key);
-        let focused = team.windows.iter().any(|w| w.focused);
+        let focused = team.windows.iter().any(|w| w.focused || pointer.drag_focus == Some(w.id));
         // (One with no windows isn't hidden: it is running, its name in
         // the panel's ink, as BeOS's Deskbar showed it.)
         let hidden = !team.windows.is_empty() && team.windows.iter().all(|w| w.minimized);
@@ -5757,7 +5865,7 @@ impl Deskbar {
         let chosen = team.windows.iter().any(|w| w.chosen);
         // What agents read of it: its unread count, notifications, progress.
         let said: Vec<String> = [
-            badge.as_ref().and_then(|b| b.count).map(|n| format!("{n} unread")),
+            badge.as_ref().and_then(sni::Badge::unread_count).map(|n| format!("{n} unread")),
             notes.and_then(|d| d.notes).map(|(fresh, count)| match (count, fresh < 1.0) {
                 (0, _) => olo_kit::words::tr("has notifications").to_owned(),
                 (n, false) => olo_kit::tr!("has notifications ({})", n),
@@ -5921,7 +6029,7 @@ impl Deskbar {
             icon: team.icon.clone().unwrap_or_else(|| "application".into()),
             name: team.name.clone(),
             now: None,
-            no_link: false,
+            link: ProgramLink::Unknown,
         };
         let mut row = hit(view, &key, r, (!show_name).then(|| team.name.clone()))
             .on_any_button(move |e, cx| match button(e) {
@@ -6879,10 +6987,12 @@ impl Hub {
         }
     }
 
-    /// Keep Deskbar's single looper inbox timer aligned with the soonest live
-    /// deadline (cancelling it completely when no deadline remains, Astra 12).
+    /// Inbox actions and widget changes between clock ticks share a timer.
     fn sync_inbox_timer(&mut self, app: &mut olo_kit::AppCx) {
-        let next = self.model.read().glances.next_deadline();
+        let next = {
+            let model = self.model.read();
+            model.glances.next_deadline(model.clock.show_seconds)
+        };
         if self.inbox_timer.map(|(t, _)| t) == next {
             return;
         }
@@ -7142,6 +7252,30 @@ fn bar_displays(outputs: &[OutputInfo], main_only: bool) -> Vec<Option<String>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_screen_with_a_full_socket_queue_does_not_hold_up_an_app_launch() {
+        use std::os::{
+            fd::AsRawFd,
+            unix::net::{UnixListener, UnixStream},
+        };
+
+        let dir = test_dir::with_limit("deskbar-screen-", 100);
+        let path = dir.path().join("screen");
+        let listener = UnixListener::bind(&path).unwrap();
+        // SAFETY: the listener stays open. Backlog zero admits one pending
+        // connection on Linux, so the next connect has to wait.
+        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+        let _pending = UnixStream::connect(&path).unwrap();
+        let (done, wait) = std::sync::mpsc::channel();
+        let query = std::thread::spawn(move || {
+            let _ = done.send(screen_windows(&path));
+        });
+        let result = wait.recv_timeout(Duration::from_secs(4));
+        drop(listener);
+        query.join().unwrap();
+        assert!(result.expect("launch waited for a screen to accept a connection").is_none());
+    }
 
     #[test]
     fn a_reconnecting_bar_waits_for_both_snapshots_and_follows_the_main_display() {
@@ -7817,6 +7951,29 @@ mod tests {
         });
     }
 
+    #[test]
+    fn long_titles_leave_room_for_the_airplay_controls() {
+        test_language::in_language("en", || {
+            let title = format!("https://example.invalid/{}/movie.mp4", "W".repeat(3000));
+            let play: olo_protocol::airplay::Playing = serde_json::from_value(serde_json::json!({
+                "pid": 41, "receiver": "Studio", "title": title, "state": "paused", "started": 0
+            }))
+            .unwrap();
+            let cast = olo_protocol::airplay::Playing { pid: 42, speaks: olo_protocol::airplay::Speaks::Cast, receiver: "部屋".repeat(300), state: "playing".into(), ..play.clone() };
+            let items = commands(&airplay_menu(&[play, cast]));
+            let headings: Vec<_> = items.iter().filter(|(_, cmd)| cmd.is_empty()).map(|(text, _)| text).collect();
+            assert_eq!(headings.len(), 2);
+            for text in &headings {
+                assert!(style::text_width((*text).clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)) <= px(420.));
+                assert!(text.contains('…'));
+            }
+            assert!(headings[0].ends_with("movie.mp4 on Studio (paused)"));
+            for command in ["airplay:resume:41", "airplay:stop:41", "airplay:pause:42", "airplay:stop:42", "airplay:stop:all", "pref:airplay"] {
+                assert!(items.iter().any(|(_, cmd)| cmd == command), "{command}");
+            }
+        });
+    }
+
     /// A program's control of the computer is ended by the command its
     /// permission dialog names, a share by its own.
     #[test]
@@ -7867,6 +8024,66 @@ mod tests {
             let time = menu.iter().find_map(|(line, _)| line.strip_prefix(before)?.strip_suffix(after)).unwrap_or_else(|| panic!("{language}: {menu:?}"));
             assert!(!time.contains(particle), "{language}: {menu:?}");
         }
+    }
+
+    #[test]
+    fn german_tray_menus_keep_the_network_and_airpods_names() {
+        use olo_system::network::{Device, Kind, Links, Wifi};
+        test_language::in_language("de", || {
+            let adapter = Device {
+                path: "/test/wifi".into(),
+                interface: "wlan7".into(),
+                kind: Kind::Wifi,
+                state: 100,
+                reason: 0,
+                hw_address: String::new(),
+                connection: Some("Studio".into()),
+                addresses: Vec::new(),
+                gateway: None,
+                dns: Vec::new(),
+                speed: Some(600),
+            };
+            let links = Links { wifi: Some(Wifi { ssid: Some("Studio".into()), strength: 80 }), wifi_device: Some(adapter), ..Default::default() };
+            let menu = commands(&link_menu(Kind::Wifi, &links, |_| Some((1024, 2048))));
+            for label in ["WLAN: Studio", "Schnittstelle: wlan7", "Datenrate: 600 Mb/s", "Empfangen", "Gesendet"] {
+                assert!(menu.iter().any(|(s, _)| s.contains(label)), "Missing {label} in {menu:?}");
+            }
+            let pods = olo_protocol::airpods::AirPods {
+                name: "Studio".into(),
+                connected: true,
+                linked: true,
+                case: Some(olo_protocol::airpods::Charge { percent: 41, charging: false }),
+                ..Default::default()
+            };
+            let items = commands(&airpods_menu(&pods));
+            assert!(items.iter().any(|(s, _)| s.contains("Etui 41%")), "{items:?}");
+        });
+    }
+
+    #[test]
+    fn workspace_choices_use_the_desktop_language() {
+        test_language::in_language("de", || {
+            let d = Deskbar::new(Vec::new(), Spot::TopRight, glances::Glances::default(), home::Home::default(), sni::Host::none());
+            let menu = d.workspaces_menu(None);
+            assert_eq!(menu.find_action("workspace:0").unwrap().label.to_string(), "Arbeitsfläche 1");
+        });
+    }
+
+    #[test]
+    fn browser_downloads_show_progress_without_an_unread_dot() {
+        let mut d = Deskbar::new(Vec::new(), Spot::TopRight, glances::Glances::default(), home::Home::default(), sni::Host::none());
+        d.unread_dots = true;
+        let team = |key: &str| Team { key: key.into(), name: key.into(), icon: None, windows: vec![] };
+        let browser = team("olo.browser");
+        d.badges.push(serde_json::from_value(serde_json::json!({"app":"olo-browser","count":2,"progress":0.5})).unwrap());
+        let badge = d.badge_of(&browser).unwrap();
+        assert_eq!((badge.count, badge.progress), (Some(2), Some(0.5)));
+        assert!(d.notes_of(&browser).is_none());
+        d.badges[0].urgent = true;
+        assert!(d.notes_of(&browser).unwrap().unread);
+        d.badges[0].urgent = false;
+        d.badges[0].app = "mail".into();
+        assert!(d.notes_of(&team("mail")).unwrap().unread);
     }
 
     #[test]
@@ -8009,7 +8226,7 @@ mod tests {
         };
         let charge = |percent| Some(olo_protocol::airpods::Charge { percent, charging: false });
         let pods = olo_protocol::airpods::AirPodsState {
-            devices: vec![olo_protocol::airpods::AirPods { address: "BUDS'S".into(), left: charge(82), right: charge(79), case: charge(5), ..Default::default() }],
+            devices: vec![olo_protocol::airpods::AirPods { address: "BUDS'S".into(), connected: true, linked: true, left: charge(82), right: charge(79), case: charge(5), ..Default::default() }],
             ..Default::default()
         };
         let rows = |b: &status::Bluetooth, asks: &Asks| -> Vec<String> {
@@ -8052,6 +8269,18 @@ mod tests {
         b = status::Bluetooth { powered: true, not_answering: false, devices: vec![device(&"m".repeat(60), false, None)], ..b };
         let asks = ask(&b, &[&format!("connect /{}", "m".repeat(60))]);
         assert_eq!((bluetooth::tip(&b, &asks), bluetooth::dots(&b, &asks)), (olo_kit::tr!("Connecting to {}…", "m".repeat(47)), Some(false)));
+        b.devices[0].name = format!("Studio\r\n{}", "h".repeat(47));
+        assert_eq!(bluetooth::tip(&b, &asks), olo_kit::tr!("Connecting to {}…", format!("Studio {}", "h".repeat(40))));
+        let menu = bluetooth::menu(&b, &asks, &pods);
+        let device = menu
+            .items
+            .iter()
+            .find_map(|i| match i {
+                MenuItem::Action(a) if a.command.starts_with("bluetooth:connect") => Some(a),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(device.label.to_string(), format!("Studio {}…", "h".repeat(40)));
         b.devices.clear();
         assert_eq!(bluetooth::menu(&b, &Asks::default(), &pods).items.len(), 5, "Bluetooth, No Paired Devices and the preferences, with a line between each");
     }

@@ -730,10 +730,9 @@ pub fn hide(cx: &mut WindowCx) {
     }
 }
 
-/// A drag began in the window: its tip goes, one waiting to show is
-/// forgotten, and what the pointer is on shows none until the pointer
-/// comes to it again. ([`hide`] keeps the one waiting, which is for the
-/// thing the pointer went on to.)
+/// A drag starts or a menu opens. Hide the tip and cancel any pending
+/// one until the pointer returns to the widget. [`hide`] keeps a pending
+/// tip for the next widget.
 pub fn cancel(cx: &mut WindowCx) {
     let window = cx.window_id();
     let tips = tips(cx);
@@ -926,7 +925,7 @@ mod tests {
         const HANG_GUARD: Duration = Duration::from_secs(75);
         let _lint = crate::lint::Lint::new();
         const LONGER: &str = "The reading has changed";
-        for action in ["show", "leave", "press", "replace", "other owner", "retext", "suspend", "immediate"] {
+        for action in ["show", "leave", "press", "replace", "other owner", "retext", "suspend", "immediate", "menu while waiting", "menu over tip"] {
             let host = olo_interface::open_window(WindowSpec::new("Shelf", 200., 100.), |_| TipView { body: Body::text("Shelf".into()) });
             let (tx, rx) = mpsc::channel();
             host.with(move |cx| {
@@ -960,6 +959,14 @@ mod tests {
                                 show_now(cx, "now", "Now", at);
                                 assert_eq!(shown(cx).unwrap().as_str(), "now");
                             }
+                            "menu while waiting" | "menu over tip" => {
+                                if action == "menu over tip" {
+                                    show_now(cx, "location", "Project Folder", at);
+                                    assert_eq!(shown(cx).unwrap().as_str(), "location");
+                                }
+                                let projects = crate::menu::Menu::new("Projects").item("Billing", "billing");
+                                crate::menu::popup(cx, projects, at, olo_interface::Corner::BottomLeft, |_, _| ()).expect("the menu opens without a pointer press");
+                            }
                             _ => {}
                         }
                         tx.send(early).unwrap();
@@ -976,6 +983,9 @@ mod tests {
             }
             let (tx, rx) = mpsc::channel();
             host.with(move |cx| {
+                if matches!(action, "menu while waiting" | "menu over tip") {
+                    assert_eq!(crate::menu::open_menus(cx).len(), 1);
+                }
                 let here = shown(cx).is_some();
                 let visible = tips(cx).shown.as_ref().map(|s| s.tip).and_then(|tip| {
                     tip.update(cx, |v, cx| {

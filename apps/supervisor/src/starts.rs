@@ -161,6 +161,11 @@ impl Starts {
         }
     }
 
+    /// A listener can still be finishing a move after it stops taking new requests.
+    pub fn finishing(&self) -> bool {
+        !self.last.is_empty()
+    }
+
     /// Whether the kernel says when a program starts.
     #[cfg(test)]
     pub fn heard(&self) -> bool {
@@ -201,6 +206,13 @@ impl Starts {
         self.met.0.send(started).unwrap();
     }
 
+    /// A kernel exec event for a process in a test's private tree.
+    #[cfg(test)]
+    pub fn exec(&self, pid: i32, rules: Rules) {
+        let shared = Arc::new((Mutex::new(Now { rules: Some(Arc::new(rules)), giving: false }), Condvar::new()));
+        meet(pid, &shared, &self.around, &self.met.0).expect("a listed program started");
+    }
+
     /// As where the kernel won't say.
     #[cfg(test)]
     pub fn refuse(&mut self) {
@@ -234,6 +246,10 @@ fn meet_by(pid: i32, shared: &Shared, around: &Around, met: &mpsc::Sender<Starte
     let on = |rules: &Arc<Rules>| program.on(&rules.list);
     shared.0.lock().unwrap().rules.as_ref().filter(|rules| on(rules))?;
     let nice = priority::nice_of(pid)?;
+    // Read the tab before taking responsibility for a change. Switching
+    // Supervisor off must never wait for a read of a process or file.
+    let window = around.windows.lock().unwrap().front.clone();
+    let in_tab = window.as_ref().and_then(crate::sample::TerminalJob::of).is_some_and(|tab| tab.started(pid, start, &above));
     if began(pid).ok()? != Some(start) {
         return None;
     }
@@ -253,7 +269,7 @@ fn meet_by(pid: i32, shared: &Shared, around: &Around, met: &mpsc::Sender<Starte
         // in place.)
         return None;
     }
-    let by_front = front.is_some_and(|front| above.contains(&(front.pid, front.start)));
+    let by_front = (in_tab && front == window) || front.is_some_and(|front| above.contains(&(front.pid, front.start)));
     let since = crate::ticks();
     let mut limited = Held::default();
     if let Some(limit) = &rules.limit {
@@ -496,7 +512,7 @@ mod tests {
             (false, Some(rules("my-build", true)), true, true),
         ] {
             let build = WaitingChild::start(&program);
-            let pid = build.id() as i32;
+            let pid = priority::tests::prepare_lowering(&build);
             let before = priority::scheduling(pid).unwrap();
             let (putter, was_put) = Putter::to_a_test();
             let windows = Arc::new(Mutex::new(Windows::default()));
@@ -515,7 +531,9 @@ mod tests {
             if reading {
                 last.set(Some(change));
             } else {
-                priority::tests::just_before(pid, "class", change);
+                // A child in the idle class can only lower its I/O priority.
+                let setting = if before.policy == libc::SCHED_IDLE { "io" } else { "class" };
+                priority::tests::just_before(pid, setting, change);
             }
             let asked = AtomicU32::new(0);
             let began = |pid| {

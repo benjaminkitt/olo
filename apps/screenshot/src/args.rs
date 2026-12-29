@@ -141,7 +141,6 @@ pub fn command(args: &[String]) -> Result<Option<&'static str>, String> {
             (Takes::Needs(what), None | Some("")) => return Err(format!("{} needs {what}", g.name)),
             (Takes::Number, None) => return Err(format!("{} takes a number", g.name)),
             (Takes::Number, Some(n)) if n.parse::<u32>().is_err() => return Err(format!("{} takes a number", g.name)),
-            (Takes::Nothing, _) => {}
             // (Only the first would be read, and nothing said of the other.)
             _ if find(args, g.name).is_some_and(|first| first.at != g.at) => return Err(format!("{} can be given only once", g.name)),
             _ => {}

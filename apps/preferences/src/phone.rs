@@ -480,7 +480,7 @@ fn connect(ui: &mut Ui, st: &mut State, state: &PhoneState, error: Option<String
     let inside = div().flex().flex_col().gap(px(m::SPACING)).py(px(m::SPACING * 0.5)).children(items);
     ui.add(BBox::new(["Find Your Phone", "Confirm the Code", "Allow It on the Phone"][at]).child(inside));
     if let Some(e) = bt_error.or(error) {
-        ui.label(e);
+        ui.problem_note(e);
     }
     if !state.trouble.is_empty() && !matches!(state.link, PhoneLink::Taken | PhoneLink::Away) {
         ui.note(state.trouble.clone());
@@ -488,6 +488,9 @@ fn connect(ui: &mut Ui, st: &mut State, state: &PhoneState, error: Option<String
 }
 
 pub fn ui(ui: &mut Ui, st: &mut State) {
+    if st.bluetooth.shared.lock().unwrap().unavailable {
+        return ui.add(EmptyState::new("Bluetooth isn’t available on this screen.").icon("phone"));
+    }
     let link = st.link;
     let (state, settings, known, error) = {
         let s = link.shared.lock().unwrap();
@@ -591,7 +594,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
         );
     });
     if let Some(e) = error {
-        ui.label(e);
+        ui.problem_note(e);
     }
 }
 

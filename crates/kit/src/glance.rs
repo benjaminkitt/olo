@@ -1254,8 +1254,17 @@ fn paint_head(g: &mut Painter, left: f32, right: f32, top: f32, gl: &Glance, siz
         said(g, &gl.title, b);
     }
     if !gl.detail.is_empty() {
-        let b = style::label_fit(g, px(x), px(second), Align::Left, gl.detail.clone(), style::SMALL_SIZE, plain, dim, px((right - x).max(0.0)));
-        said(g, &gl.detail, b);
+        let room = px((right - x).max(0.0));
+        // Weather's daily range takes priority over the condition. The tip keeps both.
+        let mut detail = SharedString::from(gl.detail.clone());
+        if matches!(gl.body, Some(Body::Spans { .. }))
+            && let Some((_, range)) = gl.detail.split_once(" · ")
+            && style::text_width(detail.clone(), style::SMALL_SIZE, plain.clone()) > room
+        {
+            detail = SharedString::from(range.to_owned());
+        }
+        let b = style::label_fit(g, px(x), px(second), Align::Left, detail.clone(), style::SMALL_SIZE, plain, dim, room);
+        said(g, &detail, b);
     }
 }
 
@@ -1636,10 +1645,12 @@ mod tests {
         use olo_protocol::glance as g;
 
         const CHILD: &str = "OLO_TEST_GLANCE_CLOCK";
-        if std::env::var_os(CHILD).is_none() {
+        const TEST: &str = "glance::tests::a_provider_changes_clocks_with_deskbar";
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_GLANCE_PARENT", test: TEST, args: &["--exact", TEST, "--nocapture"] };
+        if !invocation.is_child() {
             let root = crate::test_dir::new("clk");
-            let result = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "glance::tests::a_provider_changes_clocks_with_deskbar", "--nocapture"])
+            let result = invocation
+                .prepare(&mut std::process::Command::new(std::env::current_exe().unwrap()))
                 .env(CHILD, root.path())
                 .env("OLO_SOCKET", root.path().join("s"))
                 .env_remove("OLO_LANGUAGE")
@@ -1650,6 +1661,7 @@ mod tests {
             return;
         }
 
+        crate::theme::enable_test_server();
         let root = std::path::PathBuf::from(std::env::var_os(CHILD).unwrap());
         let server = UnixListener::bind(root.join("s")).unwrap();
         std::thread::spawn(move || {
@@ -1929,6 +1941,30 @@ mod tests {
         let some_one = lookup(&ru, "Clear {n} Notifications").unwrap();
         assert_ne!(all_one, some_one, "Russian `one` form (used for 21) must distinguish all vs partial: {all_one:?}");
         assert!(all_one.contains("все"), "Russian all `one` form should say все: {all_one:?}");
+    }
+
+    #[test]
+    fn daily_temperatures_stay_whole_in_a_narrow_deskbar() {
+        use crate::{Cx, Element, Styled as _, View, WindowOptions, canvas, lint, metrics, open_window};
+        const FULL: &str = "Leichter Regen · Max. 12°, min. 6°";
+        struct Days;
+        impl View for Days {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let body = Body::Spans { spans: vec![Span { label: "Heute".into(), low: 6., high: 12., low_text: "6°".into(), high_text: "12°".into(), ..Span::default() }], min: 6., max: 12. };
+                let gl = Glance { icon: Some("weather".into()), detail: FULL.into(), body: Some(body), ..Glance::default() };
+                canvas(move |g, r| paint(g, r, &gl, Size::Medium, 9., Inbox::default())).size_full()
+            }
+        }
+        let _lint = lint::Lint::new();
+        for (width, expected) in [(metrics::DESKBAR_WIDTH, "Max. 12°, min. 6°"), (300., FULL)] {
+            let window = open_window(WindowOptions::new("Days", width, 100.), |_| Days);
+            let (labels, cut) = lint::drawn(&window, |cx| (cx.agent_nodes(), cx.cut_texts()));
+            window.close();
+            assert!(labels.iter().any(|n| n.name.as_ref().is_some_and(|s| s.as_str() == expected)), "{width} pt: {labels:?}");
+            assert!(cut.is_empty(), "{width} pt: {cut:?}");
+        }
     }
 
     #[test]

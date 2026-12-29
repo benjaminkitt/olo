@@ -2,9 +2,10 @@
 //! Each case starts a private copy of the test program so a window can claim
 //! its saved state at startup, as it would after an upgrade.
 
+use super::resident::{child_case, child_program};
 use super::*;
 use olo_kit::{Modifiers, MouseButton, commands::UiNode};
-use std::{process::Command, sync::mpsc, time::Instant};
+use std::{sync::mpsc, time::Instant};
 
 const HANG_GUARD: Duration = Duration::from_secs(75);
 
@@ -41,20 +42,56 @@ fn selected(window: &WindowHandle<Mail>) -> Vec<usize> {
 }
 
 #[test]
-fn conversation_selection() {
-    const CASE: &str = "OLO_MAIL_SELECTION_TEST";
-    let Ok(case) = std::env::var(CASE) else {
-        let dir = crate::test_dir::new("mail-rows-");
-        let mut failed = Vec::new();
-        for name in ["clicks", "move", "escape", "focus", "save", "restore", "joined", "close", "close-failed", "quit-failed", "quit-close", "quit-race"] {
-            let mut cmd = Command::new(std::env::current_exe().unwrap());
-            cmd.args(["--exact", "tests::selection::conversation_selection", "--nocapture"])
-                .env_clear()
-                .env("HOME", dir.path())
+fn the_unread_count_and_its_heading_share_a_baseline() {
+    const CASE: &str = "OLO_MAIL_UNREAD_TEST";
+    if child_case(CASE).is_none() {
+        let dir = crate::test_dir::new("mail-unread-");
+        for language in ["en", "de"] {
+            let mut cmd = child_program();
+            cmd.env("HOME", dir.path())
                 .env("TMPDIR", dir.path())
                 .env("XDG_RUNTIME_DIR", dir.path())
                 .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
-                .env(CASE, name);
+                .env("OLO_LANGUAGE", language)
+                .env(CASE, language);
+            let out = crate::tests::resident::run_bounded(&mut cmd);
+            assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{language}: {}", String::from_utf8_lossy(&out.stderr));
+        }
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::new("mail-unread-store-");
+    let store = Store::at(dir.path());
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), move |cx| {
+        let mut mail = Mail::with_store(cx, store, Settings::default(), true);
+        mail.book = Arc::new(demo_book());
+        mail.accounts = olo_mail::demo::accounts();
+        mail.loading = false;
+        mail.refresh(cx);
+        mail
+    });
+    let unread = olo_kit::words::count(5, "1 unread", "{n} unread");
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+        olo_kit::lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+        olo_kit::lint::until_drawn(&window, "Mail to take the display scale", move |_, cx| cx.scale_factor() == scale);
+        let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+        let baseline = |label: &str| lines.iter().filter(|(s, ..)| s == label).map(|(_, y, _)| (y * scale).round() as i32).min().unwrap_or_else(|| panic!("missing {label}: {lines:?}"));
+        assert_eq!(baseline("5"), baseline(&unread), "at {scale}×");
+    }
+    window.close();
+}
+
+#[test]
+fn conversation_selection() {
+    const CASE: &str = "OLO_MAIL_SELECTION_TEST";
+    let Some(case) = child_case(CASE) else {
+        let dir = crate::test_dir::new("mail-rows-");
+        let mut failed = Vec::new();
+        for name in
+            ["clicks", "menu", "menu-many", "partial", "gmail-labels", "move", "escape", "focus", "save", "restore", "joined", "close", "close-failed", "quit-failed", "quit-close", "quit-race"]
+        {
+            let mut cmd = child_program();
+            cmd.env("HOME", dir.path()).env("TMPDIR", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null").env(CASE, name);
             if matches!(name, "quit-failed" | "quit-close" | "quit-race") {
                 let store = dir.path().join(format!("{name}-store"));
                 std::fs::create_dir_all(&store).unwrap();
@@ -397,6 +434,59 @@ fn conversation_selection() {
     let items = rows(w);
     let on = |i: usize, mods| click(w, items[i].x + 48.0, items[i].y + 20.0, mods);
     match case.as_str() {
+        "gmail-labels" => {
+            let review = || {
+                ["INBOX", "[Gmail]/Sent Mail", "[Gmail]/All Mail"].map(|folder| {
+                    let mail = DEMO.get().unwrap().imap.messages_of(olo_mail::demo::GMAIL, folder);
+                    let mut ids: Vec<_> = mail.iter().map(|m| olo_mail::mime::read(m.raw.as_bytes()).id).filter(|id| id.starts_with("review-")).collect();
+                    ids.sort();
+                    ids
+                })
+            };
+            let before = review();
+            assert_eq!(before.each_ref().map(Vec::len), [2, 1, 3]);
+            ask(w, |v, cx| {
+                let thread = v.book.threads.iter().find(|t| t.subject == "Design review on Thursday").unwrap();
+                v.act(&[thread.key.clone()], Action::Trash, cx).unwrap();
+            });
+            olo_kit::lint::until_drawn(w, "the review to reach Trash", |v, _| v.pending.is_empty());
+            assert!(review().iter().all(Vec::is_empty));
+            ask(w, |v, cx| v.undo(false, cx));
+            olo_kit::lint::until_drawn(w, "Mail to put the review back", |v, _| v.pending.is_empty());
+            assert_eq!(review(), before, "each message should regain its own labels");
+        }
+        "partial" => {
+            let (status, failed) = ask(w, |v, cx| {
+                let id = v.accounts[0].id();
+                let reach = v.reaches[&id].clone();
+                v.notice = None;
+                v.standing.clear();
+                let synced = olo_mail::sync::Synced { partial: vec![("Travel".into(), "access denied".into())], ..Default::default() };
+                v.message(Msg::Told(id, reach, Told::Synced(synced)), cx);
+                v.status()
+            });
+            assert!(failed && status.contains("Travel") && status.contains("access denied"), "Mail hid a mailbox error behind {status}");
+        }
+        "menu" | "menu-many" => {
+            let many = case == "menu-many";
+            on(0, Modifiers::default());
+            if many {
+                on(1, Modifiers { shift: true, ..Default::default() });
+            }
+            let before = ask(w, |v, _| v.chosen().unwrap());
+            let at = olo_kit::point(olo_kit::px(items[0].x + 48.0), olo_kit::px(items[0].y + 20.0));
+            for down in [true, false] {
+                ask(w, move |_, cx| cx.headless_button(at, MouseButton::Right, down)).recv_timeout(HANG_GUARD).unwrap();
+            }
+            let next = ask(w, |v, cx| {
+                let key = v.book.threads[v.rows[3]].key.clone();
+                v.look(Some(key.clone()), cx);
+                key
+            });
+            assert!(olo_kit::lint::drawn(w, |cx| olo_kit::menu::choose_shown(cx, "archive")), "no Archive in the conversation menu");
+            let visible = ask(w, |v, _| v.rows.iter().map(|&i| v.book.threads[i].key.clone()).collect::<Vec<_>>());
+            assert!(visible.contains(&next) && before.iter().all(|key| !visible.contains(key)), "Archive followed the changed selection");
+        }
         "clicks" => {
             on(0, Modifiers::default());
             on(2, Modifiers { shift: true, ..Default::default() });
@@ -524,14 +614,12 @@ fn conversation_selection() {
 #[test]
 fn a_launch_accepted_across_windowed_quit_result_is_not_lost() {
     const CASE: &str = "OLO_MAIL_WINDOWED_QUIT_RACE_TEST";
-    let Ok(runtime) = std::env::var(CASE) else {
+    let Some(runtime) = child_case(CASE) else {
         let dir = crate::test_dir::with_limit("mail-windowed-race-", 70);
         let store = dir.path().join("store");
         std::fs::create_dir_all(&store).unwrap();
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "tests::selection::a_launch_accepted_across_windowed_quit_result_is_not_lost", "--nocapture"])
-            .env_clear()
-            .env("HOME", dir.path())
+        let mut cmd = child_program();
+        cmd.env("HOME", dir.path())
             .env("TMPDIR", dir.path())
             .env("XDG_RUNTIME_DIR", dir.path())
             .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")

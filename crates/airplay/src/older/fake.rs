@@ -38,7 +38,8 @@ pub struct Tv {
     pub refuse: Option<&'static str>,
     /// Close the control connection instead of sending this reply.
     pub lose_reply: Option<&'static str>,
-    /// Hand the connection to the test to answer the next playback poll.
+    /// Hand the connection to the test on the next poll of a playing
+    /// film. The same request checks the connection before /play.
     pub poll: Option<std::sync::mpsc::Sender<TcpStream>>,
     /// The code it shows.
     pub code: String,
@@ -151,10 +152,12 @@ pub fn serve(tv: Arc<Mutex<Tv>>) -> SocketAddr {
 
 /// Did the sender ask to stop the film or close the connection?
 pub fn asked_to_stop(stream: &mut TcpStream) -> bool {
-    stream.set_read_timeout(Some(HANG)).unwrap();
+    let deadline = Instant::now() + stream.read_timeout().unwrap().unwrap_or(HANG).min(HANG);
     let mut bytes = Vec::new();
     let mut buf = [0; 1024];
     loop {
+        let left = deadline.checked_duration_since(Instant::now()).expect("waiting for /stop");
+        stream.set_read_timeout(Some(left)).unwrap();
         let n = stream.read(&mut buf).unwrap();
         if n == 0 {
             assert!(bytes.is_empty());
@@ -214,6 +217,7 @@ fn connection(mut stream: TcpStream, tv: &Arc<Mutex<Tv>>) {
             } else {
                 tv.asked.push(format!("{method} {path}"));
                 if path == "/playback-info"
+                    && tv.film_at.is_some()
                     && let Some(test) = tv.poll.take()
                 {
                     let _ = test.send(stream);

@@ -186,6 +186,23 @@ pub enum Error {
     Pageant(#[from] pageant::Error),
 }
 
+// Olo: a key path can point through a symlink. Open without waiting for a
+// FIFO writer, then check the file we actually opened before reading it.
+fn open_key_file(path: &Path) -> std::io::Result<File> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "SSH keys and certificates must be regular files"));
+    }
+    Ok(file)
+}
+
 /// Load a public key from a file. Ed25519, EC-DSA and RSA keys are supported.
 ///
 /// ```
@@ -193,7 +210,7 @@ pub enum Error {
 /// ```
 pub fn load_public_key<P: AsRef<Path>>(path: P) -> Result<ssh_key::PublicKey, Error> {
     let mut pubkey = String::new();
-    let mut file = File::open(path.as_ref())?;
+    let mut file = open_key_file(path.as_ref())?;
     file.read_to_string(&mut pubkey)?;
 
     // First non-blank, non-`#` line: `<algorithm> <base64> [comment]` or a
@@ -255,7 +272,7 @@ pub fn load_secret_key<P: AsRef<Path>>(
     secret_: P,
     password: Option<&str>,
 ) -> Result<PrivateKey, Error> {
-    let mut secret_file = std::fs::File::open(secret_)?;
+    let mut secret_file = open_key_file(secret_.as_ref())?;
     let mut secret = String::new();
     secret_file.read_to_string(&mut secret)?;
     decode_secret_key(&secret, password)
@@ -265,7 +282,7 @@ pub fn load_secret_key<P: AsRef<Path>>(
 pub fn load_openssh_certificate<P: AsRef<Path>>(cert_: P) -> Result<Certificate, ssh_key::Error> {
     use ssh_encoding::{Base64Reader, Reader as _};
 
-    let mut cert_file = std::fs::File::open(cert_)?;
+    let mut cert_file = open_key_file(cert_.as_ref())?;
     let mut cert = String::new();
     cert_file.read_to_string(&mut cert)?;
 

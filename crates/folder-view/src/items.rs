@@ -863,6 +863,8 @@ impl Spring {
 pub struct Rename {
     pub path: PathBuf,
     pub field: Child<TextField>,
+    /// An unchanged single-line field must preserve the file's line breaks.
+    original: Option<String>,
     link: bool,
     launcher_generation: Option<u64>,
 }
@@ -876,7 +878,11 @@ impl Rename {
         let shown = entry.and_then(Entry::active_launcher).and_then(|l| l.application_name());
         let may_switch = crate::launchers::may_be(&path) && entry.and_then(|e| e.launcher.as_ref()).is_none_or(|l| l.entry.is_otalk());
         let launcher_generation = may_switch.then(olo_xdg::experimental::generation);
-        let name = shown.map_or_else(|| fs::leaf_name(&path), str::to_owned);
+        let original = shown.map_or_else(|| fs::leaf_name(&path), str::to_owned);
+        let (name, original) = match style::one_line(&original) {
+            std::borrow::Cow::Borrowed(_) => (original, None),
+            std::borrow::Cow::Owned(name) => (name, Some(original)),
+        };
         let stem = match name.rfind('.') {
             Some(i) if i > 0 && shown.is_none() => i,
             _ => name.len(),
@@ -887,7 +893,7 @@ impl Rename {
             f.set_selection(0..stem, cx);
         });
         field.focus(cx);
-        Rename { path, field, link, launcher_generation }
+        Rename { path, field, original, link, launcher_generation }
     }
 
     /// Changing OTalk can switch Edit Name between the file and the app.
@@ -896,7 +902,14 @@ impl Rename {
     }
 
     pub fn text(&self, cx: &WindowCx) -> String {
-        self.field.read(cx).text().to_owned()
+        let field = self.field.read(cx);
+        let text = field.text();
+        if let Some(original) = &self.original
+            && style::one_line(original) == text
+        {
+            return original.clone();
+        }
+        text.to_owned()
     }
 
     /// The field, over `l`'s label, its text on the label's baseline:

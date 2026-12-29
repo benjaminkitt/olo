@@ -9,9 +9,15 @@ description: See and operate graphical apps on the Olo desktop through a screen 
 Olo gives agents screens of their own: each is a whole headless Olo
 desktop (its own Deskbar, windows, pointer and keyboard focus) running the
 person's programs and files. Nothing you do there moves the person's
-pointer or takes their focus, and they can watch it live in the Agent
-Screens app and take control if they need to. **Never** drive the person's
-own screen; always work on a screen you started.
+pointer or takes their focus. **Never** drive the person's own screen.
+Always work on a screen you started.
+
+In Olo Agent Armada, use `oa screen start NAME` in your run. Tell the
+person to open the project's **Agent Screens** tab, select your screen
+and choose **Live**. They can take control there. The standalone **Agent
+Screens** app shows the account's screens on this computer and connected
+Rex hosts. A screen there can have the same name as yours. Keep it running
+and leave its files alone.
 
 All of it is the `olo-screen` command (`olo-screen --help`).
 Coordinates are the screen's logical pixels from its top left. Cmd is ⌘
@@ -117,6 +123,12 @@ The browser is **Olo's Chrome, `olo-chrome`**, started on your screen:
 ```sh
 olo-screen run agent olo-chrome https://example.com
 ```
+
+Check `olo-screen tree agent` for the page's title and content before
+reporting success. On first use the screen may show a download offer.
+With permission to download Chrome, accept the offer on your own screen
+and wait for the page. A download error alone doesn't tell you whether
+the whole screen is offline.
 
 Never start any other Chrome or Chromium on the machine (`google-chrome`,
 `google-chrome-stable`, `/opt/google/chrome/chrome`, `chromium`,

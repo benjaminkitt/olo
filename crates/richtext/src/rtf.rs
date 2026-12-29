@@ -14,7 +14,7 @@ use std::{collections::HashMap, fmt::Write as _};
 
 use sha2::{Digest as _, Sha256};
 
-use crate::{Align, Document, Kind, List, Paragraph, Picture, Span, Tab, TabAlign, Table, xml::is_mono};
+use crate::{Align, Document, Kind, List, Numbering, Paragraph, Picture, Span, Tab, TabAlign, Table, xml::is_mono};
 
 /// Twips (twentieths of a point) in half an inch: an indent level.
 const LEVEL: i32 = 720;
@@ -178,27 +178,12 @@ impl Tables {
 
 pub fn write(doc: &Document) -> Result<Vec<u8>, String> {
     let mut t = Tables { fonts: vec![doc.font.clone().unwrap_or_else(|| "Times New Roman".into()), MONO.into()], colors: vec![LINK_BLUE] };
-    // Each numbered list counts from 1: a list of its own.
-    let mut numbered_lists = 0u32;
-    let mut in_numbered = false;
-    // Where each level of the current numbered list is (for readers
-    // that show `\listtext` rather than number lists themselves).
-    let mut counts = [0u32; 9];
+    let mut numbering = Numbering::default();
     let mut body = String::new();
     for p in &doc.paragraphs {
-        let numbered = p.list.is_some_and(|l| l.numbered);
-        if numbered && !in_numbered {
-            numbered_lists += 1;
-            counts = [0; 9];
-        }
-        if p.list.is_none() {
-            in_numbered = false;
-        } else if numbered {
-            in_numbered = true;
-        }
         match &p.table {
-            Some(table) => write_table(&mut body, table, numbered_lists, &mut counts, &mut t),
-            None => paragraph(&mut body, p, numbered_lists, &mut counts, &mut t, Place::Flow),
+            Some(table) => write_table(&mut body, table, &mut numbering, &mut t),
+            None => paragraph(&mut body, p, &mut numbering, &mut t, Place::Flow),
         }
     }
     // The mark's digest is filled in last, over everything else.
@@ -219,11 +204,11 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, String> {
     }
     out.push_str("}\n{\\*\\listtable");
     out.push_str(&list_def(1, true));
-    for k in 1..=numbered_lists {
+    for k in 1..=numbering.count {
         out.push_str(&list_def(k + 1, false));
     }
     out.push_str("}\n{\\*\\listoverridetable");
-    for id in 1..=numbered_lists + 1 {
+    for id in 1..=numbering.count + 1 {
         let _ = write!(out, "{{\\listoverride\\listid{id}\\listoverridecount0\\ls{id}}}");
     }
     out.push_str("}\n\\margl1440\\margr1440\\margt1440\\margb1440\\viewkind4\n");
@@ -232,9 +217,8 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, String> {
     // PAGE and NUMPAGES fields. Set on purpose with nothing in them,
     // they are written empty, so a reader knows the pages have no
     // number.
-    let empty = |parts: &[String; 3]| parts.iter().all(String::is_empty);
     for (word, parts) in [("header", &doc.header), ("footer", &doc.footer)] {
-        if empty(parts) && !(doc.page_set && empty(&doc.header) && empty(&doc.footer)) {
+        if !doc.writes_page_part(parts) {
             continue;
         }
         let _ = write!(out, "{{\\{word}\\pard\\plain\\tqc\\tx{}\\tqr\\tx{TEXT_WIDTH} ", TEXT_WIDTH / 2);
@@ -291,34 +275,35 @@ fn twips(points: f32) -> i32 {
 /// A table, ruled: each row's cells defined (their right edges), then
 /// their paragraphs, in the table (`\intbl`), each cell's last ended by
 /// `\cell`, and the row by `\row`.
-fn write_table(out: &mut String, table: &Table, numbered_list: u32, counts: &mut [u32; 9], t: &mut Tables) {
+fn write_table(out: &mut String, table: &Table, numbering: &mut Numbering, t: &mut Tables) {
     let edges = table.edges(TEXT_WIDTH as u32);
     for (r, row) in table.rows.iter().enumerate() {
         out.push_str("\\trowd\\trgaph108\\trleft0");
         if r == 0 && table.header {
             out.push_str("\\trhdr");
         }
-        for edge in &edges {
+        if r + 1 == table.rows.len() {
+            out.push_str("\\lastrow");
+        }
+        for edge in edges.iter().take(row.len()) {
             let _ = write!(out, "\\clbrdrt\\brdrs\\brdrw10\\clbrdrl\\brdrs\\brdrw10\\clbrdrb\\brdrs\\brdrw10\\clbrdrr\\brdrs\\brdrw10\\cellx{edge}");
         }
         out.push('\n');
         let plain = Span::default();
-        for c in 0..edges.len() {
+        for (c, cell) in row.iter().enumerate() {
+            numbering.active = false;
             let end = table.ends.get(r).and_then(|ends| ends.get(c)).unwrap_or(&plain);
-            match row.get(c).filter(|cell| !cell.is_empty()) {
-                Some(cell) => {
-                    for (k, p) in cell.iter().enumerate() {
-                        paragraph(out, p, numbered_list, counts, t, if k + 1 == cell.len() { Place::EndsCell(end) } else { Place::InCell });
-                    }
-                }
-                None => {
-                    out.push_str("\\pard\\plain\\intbl");
-                    cell_end(out, end, Kind::Body, t);
-                }
+            if cell.is_empty() {
+                out.push_str("\\pard\\plain\\intbl");
+                cell_end(out, end, Kind::Body, t);
+            }
+            for (k, p) in cell.iter().enumerate() {
+                paragraph(out, p, numbering, t, if k + 1 == cell.len() { Place::EndsCell(end) } else { Place::InCell });
             }
         }
         out.push_str("\\row\n");
     }
+    numbering.active = false;
 }
 
 /// Where a paragraph is: in the flow, in a table's cell, or the last of
@@ -332,22 +317,14 @@ enum Place<'a> {
 
 /// A paragraph, ended by `\par`; the last of a cell's ends the cell
 /// instead.
-fn paragraph(out: &mut String, p: &Paragraph, numbered_list: u32, counts: &mut [u32; 9], t: &mut Tables, place: Place) {
+fn paragraph(out: &mut String, p: &Paragraph, numbering: &mut Numbering, t: &mut Tables, place: Place) {
     let style = KINDS.iter().position(|(k, _)| *k == p.kind).unwrap_or(0);
     let _ = write!(out, "\\pard\\plain{}\\s{style}{}", if matches!(place, Place::Flow) { "" } else { "\\intbl" }, para_look(p.kind));
     let mut marker = None;
-    match p.list {
-        Some(l) => {
-            let level = l.level.min(8) as usize;
-            let ls = if l.numbered { numbered_list + 1 } else { 1 };
+    match numbering.item(p.list) {
+        Some((ls, level)) => {
             let _ = write!(out, "\\ls{ls}\\ilvl{level}\\li{}\\fi-360", LEVEL * (level as i32 + 1));
-            marker = Some(if l.numbered {
-                counts[level] += 1;
-                counts[level + 1..].iter_mut().for_each(|c| *c = 0);
-                format!("{}.", counts[level])
-            } else {
-                ["\u{2022}", "\u{25E6}", "\u{25AA}"][level % 3].to_owned()
-            });
+            marker = Some(if ls != 1 { format!("{}.", numbering.counts[level]) } else { ["\u{2022}", "\u{25E6}", "\u{25AA}"][level % 3].to_owned() });
         }
         None => {
             let quote = p.kind == Kind::Quote;
@@ -390,8 +367,7 @@ fn paragraph(out: &mut String, p: &Paragraph, numbered_list: u32, counts: &mut [
     while i < p.spans.len() {
         match &p.spans[i].link {
             Some(url) => {
-                // (A quotation mark would end the field's argument.)
-                let _ = write!(out, "{{\\field{{\\*\\fldinst{{HYPERLINK \"{}\"}}}}{{\\fldrslt", text(&url.replace('"', "%22")));
+                open_link(out, url);
                 while i < p.spans.len() && p.spans[i].link.as_ref() == Some(url) {
                     run(out, &p.spans[i], true, p.kind, t);
                     i += 1;
@@ -406,8 +382,16 @@ fn paragraph(out: &mut String, p: &Paragraph, numbered_list: u32, counts: &mut [
     }
     match place {
         Place::EndsCell(end) => cell_end(out, end, p.kind, t),
-        _ => out.push_str("\\par\n"),
+        _ => match &p.end {
+            Some(end) => styled_end(out, end, "\\par", t),
+            None => out.push_str("\\par\n"),
+        },
     }
+}
+
+fn open_link(out: &mut String, url: &str) {
+    // A quotation mark would end the field's argument.
+    let _ = write!(out, "{{\\field{{\\*\\fldinst{{HYPERLINK \"{}\"}}}}{{\\fldrslt", text(&url.replace('"', "%22")));
 }
 
 /// Whether a cell's end or a picture, in a paragraph of `kind`, is
@@ -420,13 +404,22 @@ fn own_look(s: &Span, kind: Kind) -> bool {
     !s.plain() || look(kind).mono
 }
 
-/// A cell's end, in its last paragraph's kind: `\cell`, in the kind's
-/// look or one of its own ([`own_look`]).
 fn cell_end(out: &mut String, end: &Span, kind: Kind, t: &mut Tables) {
-    if own_look(end, kind) {
-        let _ = writeln!(out, "{{\\plain{} \\cell}}", words(end, false, t));
+    if end.link.is_some() || own_look(end, kind) {
+        styled_end(out, end, "\\cell", t);
     } else {
         out.push_str("\\cell\n");
+    }
+}
+
+/// A paragraph or cell break with its own formatting.
+fn styled_end(out: &mut String, end: &Span, word: &str, t: &mut Tables) {
+    if let Some(url) = &end.link {
+        open_link(out, url);
+    }
+    let _ = writeln!(out, "{{\\plain{} {word}}}", words(end, false, t));
+    if end.link.is_some() {
+        out.push_str("}}");
     }
 }
 
@@ -457,8 +450,8 @@ fn picture(out: &mut String, pic: &Picture) {
 /// picture. A picture's formatting is its own ([`own_look`]), and a link's
 /// look is its text's, not a picture's.
 fn run(out: &mut String, s: &Span, link: bool, kind: Kind, t: &mut Tables) {
-    let own = s.picture.is_some() && own_look(s, kind);
-    let words = words(s, link && s.picture.is_none(), t);
+    let own = s.exact || (s.picture.is_some() && own_look(s, kind));
+    let words = words(s, link && !own && s.picture.is_none(), t);
     out.push('{');
     if own {
         out.push_str("\\plain");
@@ -702,6 +695,7 @@ struct Reader {
     prop: (String, String),
     /// The row being defined repeats at the top of each page.
     row_header: bool,
+    last_row: bool,
     /// Its cells' right edges (twips).
     row_edges: Vec<i32>,
 }
@@ -760,6 +754,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
         own_spans: Vec::new(),
         prop: (String::new(), String::new()),
         row_header: false,
+        last_row: false,
         row_edges: Vec::new(),
     };
     let mut i = 0;
@@ -855,7 +850,9 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
     for (k, text) in r.margins.iter().enumerate() {
         if let Some(text) = text {
             doc.page_set = true;
-            let parts = crate::parts(text, Align::Left);
+            // A final `\par` ends the header. Spaces before it are text.
+            let text = text.strip_suffix('\n').unwrap_or(text).replace('\n', " ");
+            let parts = crate::parts(&text, Align::Left);
             if k == 0 {
                 doc.header = parts;
             } else {
@@ -1114,29 +1111,15 @@ impl Reader {
         let (font, monospace, color, size) = formatting(st, &self.fonts, self.deff, &self.colors);
         if let Some(last) = self.spans.last_mut()
             && last.picture.is_none()
+            && last.exact == st.own
             && (last.bold, last.italic, last.underline, last.strike, last.size, last.color, last.font.as_deref(), last.monospace, last.link.as_ref())
                 == (st.bold, st.italic, st.underline, st.strike, size, color, font, monospace, st.link.as_ref())
         {
             last.text.push(c);
             return;
         }
-        let span = Span { text: c.to_string(), ..self.styled() };
+        let span = Span { text: c.to_string(), exact: st.own, ..self.styled() };
         self.spans.push(span);
-    }
-
-    /// A span's formatting as its own, after a `\plain` in its group: a
-    /// size only as set, and a font only as set (the document's too; a
-    /// monospaced one's name as `monospace`, as text's is).
-    fn own_formatting(&self, mut s: Span) -> Span {
-        if !self.st.size_set {
-            s.size = None;
-        }
-        if self.st.font_set
-            && let Some((name, _)) = self.fonts.get(&self.st.font)
-        {
-            (s.font, s.monospace) = if is_mono(name) { (None, true) } else { (Some(name.clone()), false) };
-        }
-        s
     }
 
     /// The character formatting that holds, as a span with no text.
@@ -1145,6 +1128,7 @@ impl Reader {
         let (font, monospace, color, size) = formatting(st, &self.fonts, self.deff, &self.colors);
         Span {
             text: String::new(),
+            exact: false,
             bold: st.bold,
             italic: st.italic,
             underline: st.underline,
@@ -1215,10 +1199,8 @@ impl Reader {
                 let span = Span { picture: Some(picture), ..self.styled() };
                 if self.st.own {
                     self.own_spans.push(self.spans.len());
-                    self.spans.push(self.own_formatting(span));
-                } else {
-                    self.spans.push(span);
                 }
+                self.spans.push(span);
             }
             _ => {}
         }
@@ -1317,7 +1299,8 @@ impl Reader {
             Dest::Page(k) => {
                 let c = match word {
                     "tab" => Some('\t'),
-                    "par" | "line" => Some(' '),
+                    "par" => Some('\n'),
+                    "line" => Some(' '),
                     "emdash" => Some('\u{2014}'),
                     "endash" => Some('\u{2013}'),
                     "bullet" => Some('\u{2022}'),
@@ -1466,17 +1449,19 @@ impl Reader {
                     self.end_paragraph();
                 }
                 self.row_header = false;
+                self.last_row = false;
                 self.row_edges.clear();
             }
             "cellx" => self.row_edges.push(n),
             "trhdr" => self.row_header = true,
+            "lastrow" => self.last_row = on,
             "cell" => {
                 // Its end: the formatting that holds at `\cell`. One of its
                 // own (`{\plain … \cell}`) is that exactly, a size and a
                 // font only as set; else its last paragraph's look comes
                 // off, as its text's does.
                 let own = self.st.own;
-                let mut end = if own { self.own_formatting(self.styled()) } else { self.styled() };
+                let mut end = self.styled();
                 let p = self.take_paragraph();
                 if !own {
                     unlook(&mut end, &look(p.kind));
@@ -1503,7 +1488,10 @@ impl Reader {
     /// `\par`: the paragraph ends; in a table, in its cell (a table ends
     /// at the first paragraph after it).
     fn end_paragraph(&mut self) {
-        let p = self.take_paragraph();
+        let mut p = self.take_paragraph();
+        if self.st.own {
+            p.end = Some(Box::new(Span { exact: true, ..self.styled() }));
+        }
         if self.st.intbl {
             self.cell.push(p);
         } else {
@@ -1523,12 +1511,17 @@ impl Reader {
         let table = self.table.get_or_insert_with(Table::default);
         if table.rows.is_empty() {
             table.header = self.row_header;
-            // The columns as wide as the first row's cells.
+        }
+        // A short first row only describes the columns it contains.
+        if table.widths.len() < self.row_edges.len() {
             let mut last = 0;
             table.widths = self.row_edges.iter().map(|&e| std::mem::replace(&mut last, e).abs_diff(e) as f32).collect();
         }
         table.rows.push(row);
         table.ends.push(ends);
+        if self.last_row {
+            self.end_table();
+        }
     }
 
     fn end_table(&mut self) {
@@ -1577,11 +1570,11 @@ impl Reader {
         // (The places of spans of their own come in order: one pass.)
         let mut own = std::mem::take(&mut self.own_spans).into_iter().peekable();
         for (k, s) in spans.iter_mut().enumerate() {
-            if own.next_if_eq(&k).is_none() {
+            if own.next_if_eq(&k).is_none() && !s.exact {
                 unlook(s, &lk);
             }
         }
-        Paragraph { kind, list, indent, align: st.align, spans, table: None, left, first, right, tabs, picture: None }
+        Paragraph { kind, list, indent, align: st.align, spans, end: None, table: None, left, first, right, tabs, picture: None }
     }
 }
 
@@ -1608,20 +1601,15 @@ fn unlook(s: &mut Span, lk: &Look) {
     }
 }
 
-/// The character formatting that holds, as a span has it: its font (a
-/// monospaced one as `monospace`), colour and size.
+/// The current font, colour and size. A named monospaced face keeps its
+/// name so StyledEdit can use it again.
 fn formatting<'a>(st: &State, fonts: &'a HashMap<i32, (String, Option<u16>)>, deff: i32, colors: &[Option<[u8; 3]>]) -> (Option<&'a str>, bool, Option<[u8; 3]>, Option<f32>) {
     let (font, monospace) = match fonts.get(&st.font) {
-        Some((name, _)) if st.font != deff => {
-            if is_mono(name) {
-                (None, true)
-            } else {
-                (Some(name.as_str()), false)
-            }
-        }
+        Some((name, _)) if st.font != deff || (st.own && st.font_set) => ((!name.eq_ignore_ascii_case(MONO)).then_some(name.as_str()), is_mono(name)),
         _ => (None, false),
     };
-    (font, monospace, colors.get(st.color).copied().flatten(), Some(st.size as f32 / 2.0))
+    let size = (!st.own || st.size_set).then_some(st.size as f32 / 2.0);
+    (font, monospace, colors.get(st.color).copied().flatten(), size)
 }
 
 #[cfg(test)]
@@ -1745,13 +1733,13 @@ mod tests {
 
     /// A cell's end in `{\plain … \cell}` is its own formatting: a
     /// `\pard` in a group before it ends with that group, and a
-    /// monospaced font's name reads as `monospace`, as text's does.
+    /// named monospaced font keeps its name.
     #[test]
     fn ends_of_their_own() {
         let doc =
             read(br"{\rtf1\deff0{\fonttbl{\f0 Times New Roman;}{\f1 Consolas;}}\trowd\cellx1000\cellx2000\pard\intbl A{\pard\intbl B}{\plain\fs24 \cell}\pard\intbl C{\plain\f1 \cell}\row}").unwrap();
         let t = doc.paragraphs[0].table.as_ref().expect("the table");
-        assert_eq!(t.ends, [[Span { size: Some(12.0), ..Span::default() }, Span { monospace: true, ..Span::default() }]]);
+        assert_eq!(t.ends, [[Span { size: Some(12.0), ..Span::default() }, Span { font: Some("Consolas".into()), monospace: true, ..Span::default() }]]);
     }
 
     /// A file this build wrote (the sample), kept: every later build

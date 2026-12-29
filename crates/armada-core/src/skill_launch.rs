@@ -101,6 +101,32 @@ fn sum(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
+/// Claude loads more than skills from a plugin. Check its whole directory,
+/// including the absence of extra hooks, each time we reuse it.
+fn claude_plugin(bundle: &Path, state: &Path, manifest: &[u8], group: &[&Installed]) -> io::Result<bool> {
+    let root = HeldDir::open(bundle)?;
+    let Some(meta) = folder(&root, ".claude-plugin")? else { return Ok(false) };
+    let Some(skills) = folder(&root, "skills")? else { return Ok(false) };
+    if !root.each(|entry| matches!(entry.to_bytes(), b".claude-plugin" | b"skills")) || !meta.only_plain_files(1) || !is_of(&BTreeSet::from([sum(manifest)]), &meta, "plugin.json")? {
+        return Ok(false);
+    }
+    let mut count = 0;
+    if !skills.each(|_| {
+        count += 1;
+        count <= group.len()
+    }) || count != group.len()
+    {
+        return Ok(false);
+    }
+    let links = by_fd(&skills.0);
+    for row in group {
+        if fs::read_link(links.join(&row.name))?.as_os_str() != object(state, row).as_os_str() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// `name` in `dir` renamed out of use if it is `old`, asked of the name it
 /// has right before and right after. If it no longer is by then, it gets its
 /// name back, but never over a newer one.
@@ -333,50 +359,69 @@ fn in_home(cwd: &Held, home: &Path) -> io::Result<InHome> {
     Ok(InHome { repository, linked, skills: skills.map(|skills| skills.there) })
 }
 
-/// Links `selected` in Codex's `home` for an agent in `cwd`, and gives the skills there it is to
-/// be told not to use. `found` is what the start found in that home. Counts in `made` a folder
-/// made for the links.
-fn codex(home: &Path, found: io::Result<InHome>, made: &mut u64, cwd: &Path, state: &Path, rows: &[Installed], selected: &[Installed]) -> Result<Vec<String>> {
+/// Link the selected skills in this Codex home. Give the start the paths
+/// to hide, or ask it to look again if the selection changed.
+fn codex(engine: &ArmadaEngine, home: &Path, found: io::Result<InHome>, revision: u64, cwd: &Path, rows: &[Installed], selected: &[Installed]) -> Result<Option<Vec<String>>> {
+    let state = &engine.state_dir;
+    let registry = &engine.integrations.files;
     let dir = home.join(CODEX_SKILLS);
-    if rows.is_empty() && found.as_ref().map_err(|_| unreadable())?.skills.is_none() {
-        return Ok(vec![]);
+    let found = found.map_err(|_| unreadable())?;
+    if rows.is_empty() && found.skills.is_none() {
+        return Ok(Some(vec![]));
     }
-    if home.starts_with(cwd) || !home.is_absolute() {
+    if home.starts_with(cwd) || !home.is_absolute() || found.repository.map_err(|_| unreadable())? {
         return Err(conflict());
     }
     // (With none to link, nothing is made, and old links are cleared from the home the start
     // found, by what it found there, whatever has its name by now.)
     let skills = if selected.is_empty() {
-        let found = found.map_err(|_| unreadable())?;
-        if found.repository.map_err(|_| unreadable())? {
-            return Err(conflict());
-        }
         if found.linked {
             return Err(unreadable());
         }
         found.skills
     } else {
-        if home.join(".git").exists() {
-            return Err(conflict());
+        // A new repository could have taken this name since the first
+        // lookup. A link counts even when its target is missing.
+        match fs::symlink_metadata(home.join(".git")) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return Err(unreadable()),
+            Ok(_) => return Err(conflict()),
         }
         fs::create_dir_all(home).map_err(|_| unreadable())?;
         private_folder(&home.join("skills"))?;
-        *made += u64::from(private_folder(&dir)?);
+        if private_folder(&dir)? {
+            registry.lock().unwrap().folders += 1;
+        }
         Some(fs::File::open(&dir).map_err(|_| unreadable())?.into())
     };
+    let gate = if let Some(fd) = &skills {
+        let folder = id(&fs::metadata(by_fd(fd)).map_err(|_| unreadable())?);
+        Some(registry.lock().unwrap().linking(folder))
+    } else {
+        None
+    };
+    let _linking = gate.as_ref().map(|gate| gate.lock().unwrap());
+    if registry.lock().unwrap().revision != revision {
+        return Ok(None);
+    }
     // Two imports of the same revision can point at the same object.
     // Use one link so an exclusion never hides the selected copy.
     let link = |r: &Installed| dir.join(format!("{}-{}", r.name, r.revision));
     let known = rows.iter().map(|r| (link(r), object(state, r))).collect::<BTreeMap<_, _>>();
-    let links = skills.as_ref().map(|skills| fs::read_dir(by_fd(skills))).transpose().map_err(|_| unreadable())?;
+    let links = skills.as_ref().map(|skills| skill_entries(&by_fd(skills))).transpose().map_err(|_| unreadable())?;
     for entry in links.into_iter().flatten() {
         let entry = entry.map_err(|_| unreadable())?;
         let path = entry.path();
         let dest = path.read_link().map_err(|_| conflict())?;
-        if !dest.starts_with(state.join("skills/objects")) {
+        let expected = known.get(&dir.join(entry.file_name()));
+        // Older links named the state folder relative to the daemon's
+        // working folder. Only replace one that names this exact revision.
+        let old =
+            dest.is_relative() && expected.is_some_and(|target| target.ends_with(dest.strip_prefix(".").unwrap_or(&dest)) && target.strip_prefix(state).is_ok_and(|object| dest.ends_with(object)));
+        if !old && !dest.starts_with(state.join("skills/objects")) {
             return Err(conflict());
         }
-        if known.get(&dir.join(entry.file_name())) != Some(&dest) {
+        if expected != Some(&dest) {
             fs::remove_file(&path).map_err(|_| unreadable())?;
         }
     }
@@ -384,6 +429,7 @@ fn codex(home: &Path, found: io::Result<InHome>, made: &mut u64, cwd: &Path, sta
     let mut disabled = vec![];
     for (path, dest) in known {
         if selected.iter().any(|r| link(r) == path) {
+            let path = by_fd(skills.as_ref().ok_or_else(unreadable)?).join(path.file_name().ok_or_else(unreadable)?);
             if !path.exists() {
                 symlink(dest, path).map_err(|_| unreadable())?;
             }
@@ -391,7 +437,7 @@ fn codex(home: &Path, found: io::Result<InHome>, made: &mut u64, cwd: &Path, sta
             disabled.push(path.join("SKILL.md").to_string_lossy().into_owned());
         }
     }
-    Ok(disabled)
+    Ok((registry.lock().unwrap().revision == revision).then_some(disabled))
 }
 
 /// Tells Codex not to use the skills at `disabled`.
@@ -410,7 +456,7 @@ fn hide(home: &Path, cwd: &Held, disabled: Vec<String>, argv: &mut Vec<String>) 
     let mut found = vec![];
     for parent in cwd.path().ancestors() {
         found.push(kept(By::Daemon, &parent.join(".codex"))?);
-        if matches!(cwd.find(By::Daemon, &parent.join(".git")), Ok(Some(_))) {
+        if cwd.find(By::Daemon, &parent.join(".git")).map_err(|_| unreadable())?.is_some() {
             break;
         }
     }
@@ -440,28 +486,8 @@ impl ArmadaEngine {
         AT_A_RENAME.set(Some((when.to_owned(), Box::new(then))));
     }
 
-    /// `codex_home` as the daemon has it, and as the run is given it.
-    pub(in crate::engine) fn managed_skills(&self, agent: &StoredAgent, cwd: &Held, codex_home: [&Path; 2], rules: Option<&Path>, run: &Path, argv: &mut Vec<String>) -> Result<()> {
+    fn skills_to_launch(&self, agent: &StoredAgent) -> Result<(Vec<Installed>, Vec<Installed>)> {
         let m = &agent.manifest;
-        if m.cli == CliKind::Command {
-            return Ok(());
-        }
-        // (Codex's home is looked in from the agent's folder, as its run finds it, and before the
-        // lock is taken: on a mount that doesn't answer, it would hold up every other start.)
-        // (Another start can have made a folder for its links there by the time this one has the
-        // lock, and a skill have changed since. It then looks again.)
-        let [codex_home, in_run] = codex_home;
-        let mut before = *self.integrations.files.lock().unwrap();
-        let (found, mut made) = loop {
-            let found = if m.cli == CliKind::Codex { in_home(cwd, in_run) } else { Ok(InHome::default()) };
-            cwd.lost().map_err(|_| unreadable())?;
-            let made = self.integrations.files.lock().unwrap();
-            if *made == before {
-                break (found, made);
-            }
-            before = *made;
-        };
-        let mut hidden = vec![];
         let all = self.db.all_skills().map_err(db)?;
         let rows: Vec<_> = all
             .into_iter()
@@ -483,8 +509,38 @@ impl ArmadaEngine {
         for row in selected.iter().filter(|_| m.cli != CliKind::Antigravity) {
             check(row, &object(state, row))?;
         }
+        Ok((rows, selected))
+    }
+
+    /// `codex_home` as the daemon has it, and as the run is given it.
+    pub(in crate::engine) fn managed_skills(&self, agent: &StoredAgent, cwd: &Held, codex_home: [&Path; 2], rules: Option<&Path>, run: &Path, argv: &mut Vec<String>) -> Result<()> {
+        let m = &agent.manifest;
+        if m.cli == CliKind::Command {
+            return Ok(());
+        }
+        if m.cli == CliKind::Codex {
+            let [home, in_run] = codex_home;
+            loop {
+                let before = self.integrations.files.lock().unwrap().folders;
+                let found = in_home(cwd, in_run);
+                cwd.lost().map_err(|_| unreadable())?;
+                let registry = self.integrations.files.lock().unwrap();
+                if registry.folders != before {
+                    continue;
+                }
+                let revision = registry.revision;
+                let (rows, selected) = self.skills_to_launch(agent)?;
+                drop(registry);
+                if let Some(hidden) = codex(self, home, found, revision, cwd.path(), &rows, &selected)? {
+                    return if hidden.is_empty() { Ok(()) } else { hide(in_run, cwd, hidden, argv) };
+                }
+            }
+        }
+        cwd.lost().map_err(|_| unreadable())?;
+        let _registry = self.integrations.files.lock().unwrap();
+        let (_, selected) = self.skills_to_launch(agent)?;
+        let state = &self.state_dir;
         match m.cli {
-            CliKind::Codex => hidden = codex(codex_home, found, &mut made, cwd.path(), state, &rows, &selected)?,
             CliKind::Pi => {
                 for row in &selected {
                     add(argv, "--skill", object(state, row).to_string_lossy().into_owned());
@@ -499,25 +555,30 @@ impl ArmadaEngine {
                     }
                     let key = group.iter().map(|r| (&r.name, &r.revision)).collect::<Vec<_>>();
                     let plugin = if scope == Scope::Host { "olo-armada-global" } else { "olo-armada-project" };
-                    let hash = hex(Sha256::digest(serde_json::to_vec(&(plugin, key)).unwrap()));
+                    // The links contain the state path. A bundle made with
+                    // a relative path must never stand in for this one.
+                    let hash = hex(Sha256::new().chain_update(state.as_os_str().as_bytes()).chain_update(serde_json::to_vec(&(plugin, key)).unwrap()).finalize());
                     let bundle = state.join("skills/bundles").join(&hash);
+                    let manifest = format!(r#"{{"name":"{plugin}"}}"#);
                     if !bundle.exists() {
                         publish(&bundle, |stage| {
                             fs::create_dir(stage.join(".claude-plugin"))?;
-                            fs::write(stage.join(".claude-plugin/plugin.json"), format!(r#"{{"name":"{plugin}"}}"#))?;
+                            fs::write(stage.join(".claude-plugin/plugin.json"), &manifest)?;
                             fs::create_dir(stage.join("skills"))?;
-                            for row in group {
+                            for row in &group {
                                 symlink(object(state, row), stage.join("skills").join(&row.name))?;
                             }
                             Ok(())
                         })?;
                     }
+                    if !claude_plugin(&bundle, state, manifest.as_bytes(), &group).unwrap_or(false) {
+                        return Err(error("The saved Claude plugin has changed. Check the skills/bundles folder on the host."));
+                    }
                     add(argv, "--plugin-dir", bundle.to_string_lossy().into_owned());
                 }
             }
-            CliKind::Command => {}
+            CliKind::Codex | CliKind::Command => unreachable!(),
         }
-        drop(made);
-        if hidden.is_empty() { Ok(()) } else { hide(in_run, cwd, hidden, argv) }
+        Ok(())
     }
 }

@@ -52,6 +52,7 @@ const MAX_PENDING_ACTIONS: usize = 50_000;
 struct PendingHistory {
     has_loaded: bool,
     actions: Vec<Action>,
+    first_action: usize,
     texts: Vec<String>,
     reset: bool,
     index_reset: bool,
@@ -60,12 +61,13 @@ struct PendingHistory {
 }
 
 impl PendingHistory {
-    fn push_loaded(&mut self, actions: Vec<Action>, texts: Vec<String>, reset: bool, index_reset: bool, frames: Arc<FrameIndex>) {
+    fn push_loaded(&mut self, actions: Vec<Action>, first_action: usize, texts: Vec<String>, reset: bool, index_reset: bool, frames: Arc<FrameIndex>) {
         self.has_loaded = true;
         self.failed = None;
         self.frames = Some(frames);
         if reset {
             self.actions = actions;
+            self.first_action = first_action;
             self.texts = texts;
             self.reset = true;
             self.index_reset = true;
@@ -78,6 +80,7 @@ impl PendingHistory {
             let drop_n = self.actions.len() - MAX_PENDING_ACTIONS;
             self.actions.drain(..drop_n);
             self.texts.drain(..drop_n);
+            self.first_action = self.first_action.saturating_add(drop_n);
             self.reset = true;
         }
     }
@@ -87,7 +90,9 @@ impl PendingHistory {
     }
 
     fn take(&mut self) -> PendingHistory {
-        std::mem::take(self)
+        let batch = std::mem::take(self);
+        self.first_action = batch.first_action.saturating_add(batch.actions.len());
+        batch
     }
 }
 
@@ -152,6 +157,13 @@ const STEP_W: f32 = 24.0;
 const PLAY_W: f32 = 24.0;
 const SPEED_W: f32 = 58.0;
 const LATEST_W: f32 = 86.0;
+const LIST_MIN: f32 = 200.0;
+
+struct TransportButtons {
+    follow_label: SharedString,
+    follow_w: f32,
+    speed: bool,
+}
 
 /// Pure tracking of the displayed, requested, and terminally missed frame
 /// across scrubs and history resets so late worker replies can never overwrite
@@ -269,12 +281,10 @@ fn effective_action_times(actions: &[Action], frames_lo: Option<u64>) -> Vec<u64
     let mut out = Vec::with_capacity(actions.len());
     let mut last = first_real;
     for a in actions {
-        if a.is_oversized() {
-            out.push(last);
-        } else {
+        if !a.is_oversized() {
             last = last.max(a.at);
-            out.push(a.at);
         }
+        out.push(last);
     }
     out
 }
@@ -298,6 +308,7 @@ pub(crate) struct Replay {
     id_key: String,
     pub(crate) name: String,
     actions: Vec<Action>,
+    first_action: usize,
     /// Monotonic effective timestamps aligned with `actions` so oversized
     /// placeholders (`at == 0`) do not break `partition_point` or scrubbing.
     action_times: Vec<u64>,
@@ -397,7 +408,7 @@ impl HistoryMailbox {
             {
                 let mut slot = pending_cb.lock().unwrap_or_else(|e| e.into_inner());
                 match ev {
-                    HistoryEvent::Loaded { actions, texts, reset, index_reset, frames } => slot.push_loaded(actions, texts, reset, index_reset, frames),
+                    HistoryEvent::Loaded { actions, first_action, texts, reset, index_reset, frames } => slot.push_loaded(actions, first_action, texts, reset, index_reset, frames),
                     HistoryEvent::Failed(message) => slot.push_failed(message),
                 }
             }
@@ -609,6 +620,7 @@ impl Replay {
             id_key,
             name,
             actions: Vec::new(),
+            first_action: 0,
             action_times: Vec::new(),
             selected_oversized: None,
             texts: Vec::new(),
@@ -757,7 +769,7 @@ impl Replay {
                 if !batch.has_loaded {
                     return;
                 }
-                let PendingHistory { actions, texts, reset, index_reset, frames, .. } = batch;
+                let PendingHistory { actions, first_action, texts, reset, index_reset, frames, .. } = batch;
                 let frames = frames.unwrap_or_else(|| self.frames_index.clone());
                 if let Err(err) = validate_loaded_batch(&actions, &texts) {
                     tracing::warn!("screen {} history: {err}", self.id_key);
@@ -770,8 +782,12 @@ impl Replay {
                 let from = if reset { 0 } else { self.actions.len() };
                 if reset {
                     self.actions = actions;
+                    self.first_action = first_action;
                     self.texts = texts;
                     self.selected_oversized = None;
+                    // A replacement can keep the action count while changing
+                    // how many succeeded and which kinds appear in the menus.
+                    self.facets = None;
                     (self.kind_counts, self.failed) = ([0; KINDS.len()], 0);
                 } else {
                     self.actions.extend(actions);
@@ -856,10 +872,11 @@ impl Replay {
     /// when a search or filter leaves some out; else all (None).
     pub(crate) fn export_part(&self) -> Option<Vec<usize>> {
         let rows = &self.list.state().selected;
+        let log_index = |&i: &usize| self.first_action.saturating_add(i);
         if rows.len() > 1 {
-            return Some(rows.iter().filter_map(|&r| self.shown.get(r).copied()).collect());
+            return Some(rows.iter().filter_map(|&r| self.shown.get(r)).map(log_index).collect());
         }
-        (self.shown.len() < self.actions.len()).then(|| self.shown.clone())
+        (self.shown.len() < self.actions.len()).then(|| self.shown.iter().map(log_index).collect())
     }
 
     /// The size of the screen's last picture (what an export is, unzoomed).
@@ -948,8 +965,7 @@ impl Replay {
                 kind = kind.value(*v, tr(label), Some(n));
             }
             let result = Facet::new("result", tr("Result")).value("failed", tr("Failed"), Some(self.failed)).value("ok", tr("Succeeded"), Some(self.actions.len() - self.failed));
-            // ("Time" is English in every language: the catalogs' is a clock's time.)
-            let mut since = Facet::new("since", "Time").any(tr("All Time"));
+            let mut since = Facet::new("since", tr("When")).any(tr("All Time"));
             for (v, label, _) in TIMES {
                 since = since.value(v, tr(label), None);
             }
@@ -992,7 +1008,7 @@ impl Replay {
             }
             i += 1;
         }
-        let action = self.actions.get(i).map(|a| a.at);
+        let action = self.action_times.get(i).copied();
         frame.into_iter().chain(action).min()
     }
 
@@ -1247,7 +1263,7 @@ impl Replay {
 
     /// Stepping, play, speed, the scrubber and Latest; or the export
     /// under way in the scrubber's place.
-    fn transport(&mut self, width: f32, disabled: bool, cx: &mut Cx<Self>) -> Element {
+    fn transport(&mut self, width: f32, disabled: bool, controls: TransportButtons, cx: &mut Cx<Self>) -> Element {
         let (start, end) = self.range();
         let following = !disabled && self.follow && self.playhead >= end;
         let running = self.running;
@@ -1340,18 +1356,14 @@ impl Replay {
         .on_click(on(|r, cx| r.step(1, cx)));
 
         let mut buttons = div().flex().flex_row().items_center().h(px(m::CONTROL_HEIGHT)).gap(px(m::TIGHT)).child(back_btn).child(play_btn).child(next_btn);
-        // The speed where there's room for it.
-        let used = 2.0 * STEP_W + PLAY_W + 2.0 * m::TIGHT;
-        if used + m::TIGHT + SPEED_W + m::SPACING + LATEST_W <= width {
+        let TransportButtons { follow_label, follow_w, speed } = controls;
+        if speed {
             let speeds: Vec<SharedString> = SPEEDS.iter().map(|s| SharedString::from(*s)).collect();
             buttons = buttons.child(div().child(MenuField::new(format!("replay-speed-{}", self.id_key), speeds, self.speed).width(SPEED_W).enabled(!disabled).on_change(cx.listener(
                 |r: &mut Replay, i: &usize, cx| r.set_speed(*i, cx),
             ))));
         }
-        // Opus #5, #6 & #8: "Follow Live", regular-weight label, disabled on 0 matches.
-        let follow_label: SharedString = SharedString::from(if running { tr!("Follow Live") } else { tr!("Latest") });
         let follow_enabled = !disabled && (!following || running);
-        let follow_w = (f32::from(style::text_width(follow_label.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))) + 2.0 * m::CONTROL_PAD).max(LATEST_W).ceil();
         let follow_label_paint = follow_label.clone();
         let latest = control("replay-latest", follow_w, m::CONTROL_HEIGHT, move |g, r, s| {
             button_face(g, r, ControlState { pressed: s.pressed || following, ..s });
@@ -1667,7 +1679,15 @@ impl View for Replay {
             tr!("{} of {}", style::thousands(self.shown.len()), style::thousands(self.actions.len()))
         };
         // The screen as it was, the action under it, and the transport.
-        let list_w = (width * 0.42).clamp(260.0, 440.0).min(width - 240.0).max(200.0);
+        // Give the speed field room beside the translated button before
+        // giving the action list extra width.
+        let follow_label: SharedString = SharedString::from(if self.running { tr!("Follow Live") } else { tr!("Latest") });
+        let follow_w = (f32::from(style::text_width(follow_label.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))) + 2.0 * m::CONTROL_PAD).max(LATEST_W).ceil();
+        let with_speed = 2.0 * STEP_W + PLAY_W + 3.0 * m::TIGHT + SPEED_W + m::SPACING + follow_w;
+        let speed = LIST_MIN + m::SPACING + with_speed <= width;
+        let buttons = TransportButtons { follow_label, follow_w, speed };
+        let reserve = if speed { m::SPACING + with_speed } else { 240.0 };
+        let list_w = (width * 0.42).clamp(260.0, 440.0).min(width - reserve).max(LIST_MIN);
         let right_w = width - list_w - m::SPACING;
         // Opus #5: align SearchField right edge flush with the table's right edge
         // (including scrollbar) and start `Kind: All Actions` flush with the
@@ -1776,7 +1796,7 @@ impl View for Replay {
                 .child(Button::new("Clear Search").id("replay-clear-search").min_width(0.0).on_click(cx.listener(|r: &mut Replay, _, cx| r.clear_search(cx))))
         });
         let detail = self.detail(no_matches);
-        let transport = self.transport(right_w, no_matches, cx);
+        let transport = self.transport(right_w, no_matches, buttons, cx);
         let discontiguous_note = self.export_discontiguous_blocked().then(|| {
             let note = SharedString::from(match self.source.remedy() {
                 crate::source::Remedy::UpdateOlo => tr!("Update Olo on this host to export non-adjacent actions."),
@@ -1976,9 +1996,15 @@ mod tests {
         assert!(search_text(&oversized).contains("Action too large to show"));
         assert!(search_text(&oversized).contains("oversized"));
 
-        let actions = vec![oversized.clone(), act(1_000, 20, "click", &["--name", "Save"], None, None), oversized.clone(), act(3_000, 10, "type", &["hello"], None, None)];
+        let actions = vec![
+            oversized.clone(),
+            act(1_000, 20, "click", &["--name", "Save"], None, None),
+            oversized.clone(),
+            act(3_000, 10, "type", &["hello"], None, None),
+            act(2_000, 2_000, "run", &[], None, None),
+        ];
         let times = effective_action_times(&actions, None);
-        assert_eq!(times, vec![1_000, 1_000, 1_000, 3_000], "times must stay monotonic without dragging bounds to 0");
+        assert_eq!(times, vec![1_000, 1_000, 1_000, 3_000, 3_000], "a late finish must not move the scrubber backwards");
         // Searching for "oversized" matches indices 0 and 2 directly, keeping exact 0-based indices.
         assert_eq!(filter(&actions, "oversized", 5_000), vec![0, 2]);
         assert_eq!(filter(&actions, "hello", 5_000), vec![3]);
@@ -1991,8 +2017,8 @@ mod tests {
         let idx2 = Arc::new(FrameIndex { frames: vec![olo_screen_codec::FrameMark { at: 1_000, key: true }], last_size: Some((640, 480)) });
         let a1 = act(1_000, 10, "click", &[], None, None);
         let a2 = act(2_000, 10, "type", &["hi"], None, None);
-        pending.push_loaded(vec![a1.clone()], vec![search_text(&a1)], false, true, idx1);
-        pending.push_loaded(vec![a2.clone()], vec![search_text(&a2)], false, false, idx2.clone());
+        pending.push_loaded(vec![a1.clone()], 0, vec![search_text(&a1)], false, true, idx1);
+        pending.push_loaded(vec![a2.clone()], 0, vec![search_text(&a2)], false, false, idx2.clone());
         let drained = pending.take();
         assert!(drained.has_loaded);
         assert!(drained.index_reset, "coalesced batch must preserve index_reset from earlier replacement");
@@ -2034,7 +2060,7 @@ mod tests {
         assert!(new_mb.drain_if_current(2).unwrap().failed.is_none(), "active mailbox must stay clean");
         // Active follower on gen 2 delivers normally.
         let a = act(1_000, 10, "click", &[], None, None);
-        new_cb(HistoryEvent::Loaded { actions: vec![a.clone()], texts: vec![search_text(&a)], reset: true, index_reset: false, frames: Arc::new(FrameIndex::default()) });
+        new_cb(HistoryEvent::Loaded { actions: vec![a.clone()], first_action: 0, texts: vec![search_text(&a)], reset: true, index_reset: false, frames: Arc::new(FrameIndex::default()) });
         let msg_gen2 = rx.recv().unwrap();
         assert_eq!(msg_gen2, 2);
         let drained = new_mb.drain_if_current(msg_gen2).expect("active generation drains");

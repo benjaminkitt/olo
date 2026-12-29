@@ -254,15 +254,14 @@ impl Menu {
         // (In the person's language, the app's name as its catalog has
         // it; the English kept for the menus' check.)
         let name = app_name();
-        let about = crate::tr!("About {}", crate::words::of_text(&name)).to_string();
-        let mut m = self.item(about, ABOUT).english(format!("About {name}")).separator();
+        // A name can change the words before it, as in “À propos d’Olo”.
+        let english = format!("About {name}");
+        let about = crate::words::lookup(&english).map(str::to_owned).unwrap_or_else(|| crate::tr!("About {}", crate::words::of_text(&name)));
+        let mut m = self.item(about, ABOUT).english(english).separator();
         if let Some(pane) = pane {
             m = m.item(PREFERENCES, settings_command(pane)).key(",");
         }
-        // (The catalogs have "Keyboard Shortcuts": its words in the
-        // person's language with the ellipsis after them.)
-        let shortcuts = olo_kit_base::words::fill("{}…", &[&crate::words::of_text("Keyboard Shortcuts")]);
-        m = m.item(shortcuts, SHORTCUTS).english("Keyboard Shortcuts…");
+        m = m.item("Keyboard Shortcuts…", SHORTCUTS);
         if let Some(keys) = shortcuts_keys() {
             m = m.keys(keys);
         }
@@ -540,6 +539,26 @@ pub fn review(menus: &[Menu]) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "lint")]
+    #[test]
+    fn armadas_french_about_and_german_shortcuts_match_their_menu_labels() {
+        if crate::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+        })
+        .is_some()
+        {
+            return;
+        }
+        set_app_name("Olo Agent Armada".into());
+        crate::words::set("fr");
+        let menu = Menu::new("Armada").app_items(None);
+        let about = &menu.find_action(ABOUT).unwrap().label;
+        crate::words::set("de");
+        let german = Menu::new("Armada").app_items(None);
+        let shortcuts = &german.find_action(SHORTCUTS).unwrap().label;
+        assert_eq!((about.as_str(), shortcuts.as_str()), ("À propos d’Olo Agent Armada", "Tastenkürzel …"));
+    }
 
     #[test]
     fn losing_the_document_disables_find_even_after_a_match() {

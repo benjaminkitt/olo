@@ -62,6 +62,16 @@ fn quota_explanation(program: &ProviderConfigInfo) -> Option<String> {
 /// The four harnesses, in the order the table shows them.
 pub(crate) const PROGRAMS: [CliKind; 4] = [CliKind::Claude, CliKind::Codex, CliKind::Antigravity, CliKind::Pi];
 
+/// Keep the title and enough of each value to identify its column
+/// when a divider takes space from the columns that follow it.
+pub(super) fn provider_column_limits(columns: &mut [Column]) {
+    for column in columns {
+        let mut title = column.clone();
+        title.width = 0.;
+        column.min_width = title.fits_title().width.max(72.).min(column.width);
+    }
+}
+
 /// The width of the programs' box from which its table is wide (every column but the
 /// skills', and the reasons beside the controls).
 const WIDE: f32 = 620.0;
@@ -70,6 +80,8 @@ const WIDE: f32 = 620.0;
 /// is being done to it.
 #[derive(Default)]
 pub(crate) struct PoolPane {
+    pub(super) program_menu: olo_kit::widgets::menu_field::Opener,
+    pub(super) mode_menu: olo_kit::widgets::menu_field::Opener,
     /// What the probe said (none: not asked yet, or being asked).
     pub stands: Option<Result<PoolStands, String>>,
     /// "Installing…", while it is.
@@ -127,6 +139,10 @@ fn desktop_pool(_host: &HostEntry) -> bool {
 #[cfg(test)]
 fn desktop_pool(host: &HostEntry) -> bool {
     !crate::transport::test_roads::answers_shell(host)
+}
+
+fn open_desktop_pool(mut program: std::process::Command) -> std::io::Result<u32> {
+    program.stdin(std::process::Stdio::null()).spawn().map(olo_xdg::reap_child)
 }
 
 /// What an answer of the pool's program is to: the `n`th asking of it, with a listing of
@@ -343,7 +359,7 @@ impl ArmadaApp {
                     #[cfg(test)]
                     let app = crate::transport::test_roads::program("the Token Manager app");
                     if let Some(app) = app
-                        && let Err(e) = std::process::Command::new(app).stdin(std::process::Stdio::null()).spawn()
+                        && let Err(e) = open_desktop_pool(std::process::Command::new(app))
                     {
                         self.toast = Some((olo_kit::tr!("Token Manager couldn’t be opened: {}", e), true));
                         cx.invalidate();
@@ -468,7 +484,10 @@ impl ArmadaApp {
         let mut row = self.program_row_as_it_stands(cli);
         // (A mode change that didn't start is the row's status where nothing else is
         // wrong with it. Another fault keeps its own mark and word.)
-        if self.mode_unchanged_at(cli, row.2) {
+        if matches!(row.2, StatusMark::Healthy | StatusMark::Off) && self.checking_mode(cli) {
+            row.2 = StatusMark::Busy;
+            row.3 = olo_kit::words::tr("Checking change…").into();
+        } else if self.mode_unchanged_at(cli, row.2) {
             row.2 = StatusMark::Warning;
             row.3 = olo_kit::words::tr("Mode unchanged").into();
         }
@@ -476,7 +495,7 @@ impl ArmadaApp {
     }
 
     fn mode_unchanged_at(&self, cli: CliKind, mark: StatusMark) -> bool {
-        matches!(mark, StatusMark::Healthy | StatusMark::Off) && self.account_program(cli).is_some_and(|p| p.mode_failure.is_some())
+        matches!(mark, StatusMark::Healthy | StatusMark::Off) && self.mode_failure(cli).is_some()
     }
 
     /// Whether `cli`'s row in the table reads “Mode unchanged”: its account page's short
@@ -694,7 +713,7 @@ impl ArmadaApp {
         // wrapped line under that page's heading, or in the heading's row of its short
         // form.)
         let mode_fault = selected.filter(|_| managed.is_none()).and_then(|cli| {
-            let at = provider_accounts::time(self.account_program(cli)?.mode_failure.as_ref()?.at);
+            let at = provider_accounts::time(self.mode_failure(cli)?.at);
             Some((format!("{} {at}", self.mode_unchanged(cli)?), at))
         });
         let account = self.pool_account_list.selected_row().and_then(|row| self.pool.accounts.get(row)).map(|a| a.id.clone());
@@ -796,17 +815,27 @@ impl ArmadaApp {
             .ceil();
         let (sign_w, sign_narrow_w) = (said_w.max(150.0), said_w.max(130.0));
         let action_w = ["Customize…", "Install…", "Try Again…", "Stop"].iter().map(|s| olo_kit::widgets::button_width(s, false) + 8.).fold(96., f32::max);
+        let rows = PROGRAMS.map(|cli| self.program_row(cli));
+        let text_w = |words: &str| f32::from(style::text_width(words.to_owned(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil();
+        let program_w = PROGRAMS.iter().map(|cli| text_w(self.program(*cli).map_or_else(|| cli.display_name(), |p| p.display_name.as_str())) + 2. * m::CELL_INSET).fold(85., f32::max).min(130.);
+        // Allow for the status dot and the gap on either side. Where
+        // the action no longer fits, the row still opens the program.
+        let status_w = rows.iter().map(|row| text_w(&row.3) + m::CELL_INSET + 17.).fold(72., f32::max).min((table_w - program_w).max(72.));
+        let action_column = modern && table_w >= program_w + status_w + action_w;
         let named: Vec<(&'static str, f32)> = if modern {
-            let left = table_w - action_w;
-            let mut cols = if left >= 410. + sign_w {
-                vec![("Program", 140.), ("Signs In With", sign_w), ("Account", left - 320. - sign_w), ("Status", 180.)]
-            } else if left >= 270. + sign_narrow_w {
+            let left = table_w - if action_column { action_w } else { 0. };
+            let status = status_w.max(180.);
+            let mut cols = if left >= 230. + status + sign_w {
+                vec![("Program", 140.), ("Signs In With", sign_w), ("Account", left - 140. - status - sign_w), ("Status", status)]
+            } else if left >= 130. + status_w.max(140.) + sign_narrow_w {
                 vec![("Program", 130.), ("Signs In With", sign_narrow_w), ("Status", left - 130. - sign_narrow_w)]
             } else {
-                let program = (left * 0.48).clamp(85., 130.);
+                let program = (left * 0.48).clamp(program_w, 130.).min((left - status_w).max(program_w));
                 vec![("Program", program), ("Status", (left - program).max(72.))]
             };
-            cols.push(("Action", action_w));
+            if action_column {
+                cols.push(("Action", action_w));
+            }
             cols
         } else if table_w >= 530.0 + sign_w {
             vec![("Program", 140.0), ("Signs In With", sign_w), ("Account", (table_w - 430.0 - sign_w).max(90.0)), ("Skills", 110.0), ("Status", 180.0)]
@@ -819,15 +848,21 @@ impl ArmadaApp {
         };
         let titles: Vec<&'static str> = named.iter().map(|(title, _)| *title).collect();
         // (Account has the rest where it's shown, else Status.)
-        let (rest, least) = titles.iter().position(|t| *t == "Account").map_or((titles.len() - 1 - usize::from(modern), if modern { 72. } else { 120.0 }), |i| (i, 90.0));
-        let cols = crate::fit_titles(named.iter().map(|&(title, width)| Column::new(title, width)).collect(), rest, least);
+        let status_col = titles.len() - 1 - usize::from(action_column);
+        let (rest, least) = titles.iter().position(|t| *t == "Account").map_or((status_col, if modern { 72. } else { 120.0 }), |i| (i, 90.0));
+        let mut cols = crate::fit_titles(named.iter().map(|&(title, width)| Column::new(title, width)).collect(), rest, least);
+        provider_column_limits(&mut cols);
         let n_cols = cols.len();
+        cols[status_col].min_width = cols[status_col].min_width.max(status_w.min(cols[status_col].width));
+        if action_column {
+            cols[n_cols - 1].min_width = cols[n_cols - 1].width;
+        }
         // (Sorted by any of its columns, the person's sort kept: Ben, 2026-12-10, "sorting
         // doesn't work in the providers tab table list either". A status by how much it wants
         // the person, a fault first; skills too.)
         self.sorted(cx, "armada-programs", &self.program_list, &titles, PROGRAMS.len(), |row, title| {
             let cli = PROGRAMS[row];
-            let (with, account, mark, _) = self.program_row(cli);
+            let (with, account, mark, _) = &rows[row];
             match title {
                 "Program" => sort_text(self.program(cli).map_or_else(|| cli.display_name().to_owned(), |p| p.display_name.clone())),
                 "Signs In With" => sort_text(with),
@@ -847,15 +882,16 @@ impl ArmadaApp {
         });
         // Without a header, each row names its columns in the agent tree.
         let programs = ColumnListView::new(cx, "armada-programs", &self.program_list, cols, PROGRAMS.len(), move |this: &Self, cell: &mut Cell, g: &mut Painter| {
-            let Some(&cli) = PROGRAMS.get(this.program_list.app_row(cell.row)) else { return };
+            let row = this.program_list.app_row(cell.row);
+            let Some(&cli) = PROGRAMS.get(row) else { return };
             let p = theme::palette();
-            let (with, account, mark, status) = this.program_row(cli);
+            let (with, account, mark, status) = &rows[row];
+            let mark = *mark;
             if !titled {
                 cell.say(olo_kit::words::tr(named[cell.column].0));
             }
             let quiet = if cell.selected { cell.text_color } else { style::secondary_text(&p) };
-            let status_col = n_cols - 1 - usize::from(modern);
-            if modern && cell.column == n_cols - 1 {
+            if action_column && cell.column == n_cols - 1 {
                 if let Some(s) = this.program(cli).and_then(|p| p.program.as_ref()) {
                     cell.say(olo_kit::tr!("{} · {} · {}", cli.display_name(), this.active_host_label(), olo_kit::words::tr(action_label(s))));
                 }
@@ -886,10 +922,10 @@ impl ArmadaApp {
                         ink,
                         (cell.bounds.right() - left - px(4.0)).max(px(0.0)),
                     );
-                    cell.say(status);
+                    cell.say(status.clone());
                 }
-                1 => cell.text_with(g, with, style::ui_font(FontWeight::NORMAL), cell.text_color),
-                2 => cell.text_with(g, account, style::ui_font(FontWeight::NORMAL), quiet),
+                1 => cell.text_with(g, with.clone(), style::ui_font(FontWeight::NORMAL), cell.text_color),
+                2 => cell.text_with(g, account.clone(), style::ui_font(FontWeight::NORMAL), quiet),
                 // (A program not on the host has no skills to speak of, as it signs in with
                 // nothing: its folder's stand is the others' that read it.)
                 3 => match this.program(cli) {
@@ -908,9 +944,11 @@ impl ArmadaApp {
                     .map_or(Msg::Providers(ProvidersMsg::SelectProgram), |cli| if modern { Msg::Providers(ProvidersMsg::OpenProgram(*cli)) } else { Msg::OpenProviderLoginDialog(*cli) })
             })
         });
-        let mut programs = sorts(programs, cx, "armada-programs", &self.program_list, &titles);
+        let mut programs = sorts(programs, cx, "armada-programs", &self.program_list, &titles).fit_columns();
         if modern {
             programs = programs.row_height(row_height).on_context(cx.msg_with(|(row, at): &(usize, olo_kit::Point<olo_kit::Pixels>)| Msg::Providers(ProvidersMsg::Context(*row, *at))));
+        }
+        if action_column {
             for (index, cli) in PROGRAMS.into_iter().enumerate() {
                 let Some(s) = self.program(cli).and_then(|p| p.program.as_ref()) else { continue };
                 let Some(row) = self.program_list.shown_row(index) else { continue };
@@ -933,12 +971,13 @@ impl ArmadaApp {
 
         // (The selected program's controls: the same two for every program.)
         let chosen = selected.and_then(|cli| self.program(cli).cloned());
-        let pool_serves = self.pool.running && !self.pool.accounts.is_empty();
         let can_choose = chosen.as_ref().is_some_and(|c| c.cli_available && c.supports_pool);
         let can_sign_in = chosen.as_ref().is_some_and(|c| c.cli_available && matches!(c.cli, CliKind::Claude | CliKind::Codex | CliKind::Antigravity));
         let with_idx = usize::from(!chosen.as_ref().is_some_and(|c| c.use_token_pool));
         let with_label = chosen.as_ref().map_or_else(|| olo_kit::words::tr("Signs in with:").to_owned(), |c| olo_kit::tr!("{} signs in with:", c.display_name));
-        let mut with_field = MenuField::new("armada-program-signs-in-with", vec![SharedString::from("Token Manager"), SharedString::from("Its own sign-in")], with_idx).enabled(can_choose);
+        let mut with_field = MenuField::new("armada-program-signs-in-with", vec![SharedString::from("Token Manager"), SharedString::from("Its own sign-in")], with_idx)
+            .opener(&self.pool_pane.mode_menu)
+            .enabled(can_choose);
         // (Its words before it where there is room for them and its longest choice whole:
         // "Its own sign…" in a third of the screen's width. Named for agents either way.)
         with_field = if programs_w >= 400.0 { with_field.label(with_label) } else { with_field.name(with_label) };
@@ -946,13 +985,16 @@ impl ArmadaApp {
             with_field = with_field.on_change(cx.msg_with(move |i: &usize| Msg::SetProviderPool(cli, *i == 0)));
         }
         let modes = selected.filter(|cli| *cli != CliKind::Pi && self.account_capable());
-        if let Some(cli) = modes { with_field = self.account_mode_field(cli, programs_w, cx); }
+        if let Some(cli) = modes {
+            with_field = self.account_mode_field(cli, programs_w, cx);
+        }
         let why_not: Option<&str> = match &chosen {
             None => Some("Select a program."),
             Some(c) if !c.cli_available => Some("Install the program on the host first."),
             Some(c) if c.cli == CliKind::Pi => c.pi_help().or(Some("Pi uses the endpoints its own settings name.")),
             Some(c) if !c.supports_pool && modes.is_none() => Some("Token Manager serves Claude Code and Codex."),
-            Some(c) if !c.use_token_pool && !pool_serves && c.supports_pool => Some("Token Manager has no account to serve it with yet."),
+            Some(c) if c.supports_pool && !c.use_token_pool && !self.pool.running => Some("Token Manager isn’t ready on this host."),
+            Some(c) if c.supports_pool && !c.use_token_pool && self.pool_accounts_for(c.cli) == 0 => Some("Token Manager has no account to serve it with yet."),
             _ => None,
         };
         // (Said once: the fault's sentence says what mends it.)
@@ -1043,6 +1085,7 @@ impl ArmadaApp {
                 let names = PROGRAMS.iter().map(|c| SharedString::from(c.display_name())).collect::<Vec<_>>();
                 let selected = PROGRAMS.iter().position(|&c| c == cli).unwrap_or_default();
                 let menu = MenuField::new("account-program", names, selected)
+                    .opener(&self.pool_pane.program_menu)
                     .on_change(cx.msg_with(|i: &usize| provider_accounts::event(provider_accounts::Event::Program(*i))));
                 let menu = if inner_w >= 460. {
                     let mode = olo_kit::tr!("{} signs in with:", cli.display_name());
@@ -1162,7 +1205,7 @@ impl ArmadaApp {
         let pool_count = olo_kit::words::count(self.pool.accounts.len() as u64, "1 account", "{n} accounts");
         let mut pool_box = div().flex().flex_col().gap(px(m::TIGHT)).w_full().min_w_0().child(Self::table_heading(pool_title, pool_count)).children(pool_said).child(pool_head);
         if !short {
-            let acc_cols: Vec<Column> = if wide {
+            let mut acc_cols: Vec<Column> = if wide {
                 let cols = vec![
                     Column::new("Account", (pool_table_w - 480.0).max(130.0)),
                     Column::new("Provider", 80.0),
@@ -1175,6 +1218,7 @@ impl ArmadaApp {
             } else {
                 crate::fit_titles(vec![Column::new("Account", (pool_table_w - 190.0).max(80.0)), Column::new("Status", 90.0), Column::new("Quota Left", 100.0)], 0, 80.0)
             };
+            provider_column_limits(&mut acc_cols);
             let acc_titles: &[&'static str] = if wide { &["Account", "Provider", "Status", "Quota Left", "Req/hr", "Today"] } else { &["Account", "Status", "Quota Left"] };
             // (Sorted as the programs are: a status by how much it wants the person, quota and
             // counts as numbers, an account with none last.)
@@ -1254,7 +1298,7 @@ impl ArmadaApp {
             } else {
                 "No accounts yet. Choose Open Token Manager… to sign in to one."
             });
-            let accounts = sorts(accounts, cx, "armada-pool-accounts", &self.pool_account_list, acc_titles);
+            let accounts = sorts(accounts, cx, "armada-pool-accounts", &self.pool_account_list, acc_titles).fit_columns();
             // (No accounts: said as the window's empty lists are, not as a grey line in
             // a table of nothing. Its icon, words and title by the well's own height, the
             // boxes one under the other (the pool's table is only there): the room left
@@ -1388,6 +1432,39 @@ mod tests {
     use super::*;
     use olo_armada_proto::{AgentState, AgentView, PoolAccountInfo};
 
+    #[test]
+    fn opening_token_manager_reaps_the_child_when_it_closes() {
+        // A private copy of the test exits in place of Token Manager.
+        let test = "providers::tests::opening_token_manager_reaps_the_child_when_it_closes";
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_ARMADA_TEST_POOL_CHILD", test, args: &["--exact", test] };
+        if invocation.is_child() {
+            return;
+        }
+        let dir = crate::test_dir::TestDir::new("pool-child");
+        let mut program = std::process::Command::new(std::env::current_exe().unwrap());
+        invocation.prepare(program.env_clear()).env("HOME", dir.as_path()).env("TMPDIR", dir.as_path()).stdout(std::process::Stdio::null());
+        let pid = open_desktop_pool(program).unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            // WNOWAIT leaves the child for the launcher's own waiter.
+            let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
+            // SAFETY: wait for this test's child only, with writable storage for its status.
+            if unsafe { libc::waitid(libc::P_PID, pid, info.as_mut_ptr(), libc::WEXITED | libc::WNOWAIT | libc::WNOHANG) } < 0 {
+                assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ECHILD));
+                return;
+            }
+            if std::time::Instant::now() >= until {
+                // SAFETY: reap the test child on failure if the launcher left it behind.
+                let status = unsafe { libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), libc::WNOHANG) };
+                assert_ne!(status, 0, "the test child did not exit");
+                assert_ne!(status, pid as libc::pid_t, "Armada left Token Manager unreaped");
+                assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ECHILD));
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
     /// What the tab is shown with.
     #[derive(Clone)]
     struct Shown {
@@ -1481,10 +1558,15 @@ mod tests {
         private.env_names.push("OPENAI_API_KEY".into());
         let mut folder = agent("other", CliKind::Pi);
         folder.env_names.push("PI_CODING_AGENT_DIR".into());
+        let seeded = AgentView { pi_default_folder: true, ..folder.clone() };
+        let mut with_key = seeded.clone();
+        with_key.env_names.push("OPENAI_API_KEY".into());
         for (signed, detail, agents, status) in [
             (false, None, vec![], "Not signed in"),
             (true, Some("Direct host endpoint configuration"), vec![host.clone()], "Check Pi settings"),
             (false, Some("Check Pi settings"), vec![host.clone()], "Check Pi settings"),
+            (false, None, vec![seeded], "Sign in needed"),
+            (false, None, vec![with_key], "Not signed in"),
             (false, None, vec![private.clone(), folder], "Not signed in"),
             (false, None, vec![private, host.clone()], "Sign in needed"),
             (true, Some("Pi credentials configured"), vec![host], "Ready"),

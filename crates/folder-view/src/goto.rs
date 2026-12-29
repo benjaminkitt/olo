@@ -85,10 +85,8 @@ mod tests {
         assert_eq!(entry.shown().name.as_ref(), "Draft-\u{fffd} page.txt");
     }
 
-    /// Tracker's Copy of a file pastes as its path in a text field, and
-    /// Go to File or Folder opened then goes to that file exactly: a
-    /// trailing space and a byte that isn't UTF-8 kept, beside the names
-    /// the text alone would give.
+    /// Both plain text and Go to File or Folder must identify the original
+    /// file, even beside a name that looks the same with replacement characters.
     #[test]
     fn a_copied_file_pastes_as_text_and_goes_to_that_file() {
         use std::os::unix::ffi::OsStrExt as _;
@@ -105,7 +103,11 @@ mod tests {
             crate::copy_clip(olo_kit_base::clipboard::files(std::slice::from_ref(&file), false));
             let (send, pasted) = std::sync::mpsc::channel();
             olo_kit::clipboard::paste_item(move |item| send.send(item.and_then(|i| i.text())).unwrap());
-            assert_eq!(pasted.recv_timeout(guard).unwrap(), Some(file.to_string_lossy().into_owned()), "pasted as text");
+            let text = pasted.recv_timeout(guard).unwrap().unwrap();
+            if let Some(path) = file.to_str() {
+                assert_eq!(text, path);
+            }
+            assert_eq!(olo_kit_base::files::written_path(&text).unwrap().1, file);
             // (Every form offered, each once.)
             let mut offered = olo_kit::clipboard::types();
             offered.sort();

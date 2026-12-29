@@ -383,9 +383,7 @@ impl Step {
     pub fn shown(&self) -> String {
         match &self.does {
             Does::Run(command) => command.clone(),
-            Does::List { account, principal } => {
-                format!("\"accounts\": {{ {}: {{ \"principals\": [{}] }} }},\n\"defaults\": {{ {}: {} }}", json(account), json(principal), json(principal), json(account))
-            }
+            Does::List { account, principal } => account_entries(account, principal, None),
         }
     }
 
@@ -417,8 +415,14 @@ impl Step {
     }
 }
 
-fn json(s: &str) -> String {
-    serde_json::Value::String(s.to_owned()).to_string()
+/// Add Host may need root to read the file. Server already knows which
+/// callers have a default. Both check again when they write.
+pub(crate) fn account_entries(account: &str, principal: &str, file: Option<&Accounts>) -> String {
+    let keep_default = file.is_some_and(|f| f.defaults().iter().any(|(p, _)| p == principal));
+    let account = serde_json::Value::String(account.to_owned());
+    let principal = serde_json::Value::String(principal.to_owned());
+    let entry = format!("\"accounts\": {{ {account}: {{ \"principals\": [{principal}] }} }}");
+    if keep_default { entry } else { format!("{entry},\n\"defaults\": {{ {principal}: {account} }}") }
 }
 
 fn user(title: &str, what: &str, command: impl Into<String>) -> Step {
@@ -1268,6 +1272,7 @@ mod tests {
     #[test]
     fn the_accounts_step_changes_the_file_in_place_once() {
         let step = Step { root: true, title: String::new(), what: String::new(), does: Does::List { account: "alice".into(), principal: "peer:1001".into() } };
+        let preview = Accounts::parse(&format!("{{{}}}", step.shown())).unwrap();
         // No file yet (the package not there): made as shipped, with the account.
         let mut host = Host::default();
         let mut lines = Vec::new();
@@ -1275,6 +1280,8 @@ mod tests {
         let file = Accounts::parse(host.accounts.as_deref().unwrap()).unwrap();
         assert_eq!(file.accounts().iter().map(|a| (a.name.as_str(), a.principals.clone())).collect::<Vec<_>>(), [("alice", vec!["peer:1001".to_owned()])]);
         assert_eq!(file.defaults(), [("peer:1001".to_owned(), "alice".to_owned())]);
+        assert_eq!(preview.accounts(), file.accounts());
+        assert_eq!(preview.defaults(), file.defaults());
         assert!(host.ran.iter().all(|(root, _)| *root) && host.ran.len() == 2);
         // Done again: read, found as it should be, not written.
         host.ran.clear();

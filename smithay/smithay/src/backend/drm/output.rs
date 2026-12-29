@@ -921,8 +921,9 @@ where
 /// A few methods of the [`DrmOutputManager`] and [`DrmOutput`] might need to do
 /// commits to multiple surfaces to satisfy bandwidth constraints. To not render
 /// a black screen this struct can be populated with screen contents to be used
-/// when such an operation is required. Outputs not provided via
-/// [`DrmOutputRenderElements::add_output`] will fallback to black.
+/// when such an operation is required. Unspecified outputs get a black
+/// frame. Use [`DrmOutputRenderElements::skip_output`] for a powered-off
+/// display that must stay off.
 #[derive(Debug)]
 pub struct DrmOutputRenderElements<R, E>
 where
@@ -931,7 +932,7 @@ where
     R::TextureId: Texture + 'static,
     R::Error: Send + Sync + 'static,
 {
-    render_elements: HashMap<crtc::Handle, (Vec<E>, Color32F)>,
+    render_elements: HashMap<crtc::Handle, Option<(Vec<E>, Color32F)>>,
     _renderer: PhantomData<R>,
 }
 
@@ -980,17 +981,24 @@ where
     R::Error: Send + Sync + 'static,
 {
     /// Adds elements to be used when rendering for a given `crtc`.
-    ///
-    /// Outputs not provided via this will fallback to black when
-    /// this struct is passed to any consuming function.
-    pub fn add_output(
-        &mut self,
-        crtc: &crtc::Handle,
-        clear_color: Color32F,
-        elements: impl IntoIterator<Item = E>,
-    ) {
-        self.render_elements
-            .insert(*crtc, (elements.into_iter().collect(), clear_color));
+    pub fn add_output(&mut self, crtc: &crtc::Handle, clear_color: Color32F, elements: impl IntoIterator<Item = E>) {
+        self.render_elements.insert(*crtc, Some((elements.into_iter().collect(), clear_color)));
+    }
+
+    /// Skip this CRTC during bandwidth retries. Even a black frame would
+    /// turn a display back on after [`DrmCompositor::clear`].
+    pub fn skip_output(&mut self, crtc: crtc::Handle) {
+        self.render_elements.insert(crtc, None);
+    }
+
+    /// The frame to submit on this CRTC during a bandwidth retry.
+    /// `None` leaves the output off and skips the commit.
+    pub fn frame_for(&self, crtc: crtc::Handle) -> Option<(&[E], Color32F)> {
+        match self.render_elements.get(&crtc) {
+            Some(Some((elements, color))) => Some((elements, *color)),
+            Some(None) => None,
+            None => Some((&[], Color32F::BLACK)),
+        }
     }
 
     fn submit_composited_frame<A, F, U, G>(
@@ -1012,14 +1020,10 @@ where
         G: AsFd + std::clone::Clone + 'static,
         U: 'static,
     {
-        let (elements, clear_color) = self
-            .render_elements
-            .get(&compositor.crtc())
-            .map(|(elements, color)| (&**elements, color))
-            .unwrap_or((&[], &Color32F::BLACK));
-        let frame_result = compositor
-            .render_frame(renderer, elements, *clear_color, FrameFlags::empty())
-            .map_err(DrmOutputManagerError::RenderFrame)?;
+        let Some((elements, clear_color)) = self.frame_for(compositor.crtc()) else {
+            return Ok(());
+        };
+        let frame_result = compositor.render_frame(renderer, elements, clear_color, FrameFlags::empty()).map_err(DrmOutputManagerError::RenderFrame)?;
         if frame_result.needs_sync() {
             if let PrimaryPlaneElement::Swapchain(primary_swapchain_element) = frame_result.primary_element {
                 let _ = primary_swapchain_element.sync.wait();

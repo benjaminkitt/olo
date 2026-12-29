@@ -10,6 +10,18 @@ use std::{
 
 use crate::Proxy;
 
+/// Keep an absolute local path intact in a launch message. Older instances
+/// expect ordinary names as written. Other Unix names need a file URI.
+pub fn file_argument(path: &std::path::Path) -> String {
+    path.to_str().map(str::to_owned).unwrap_or_else(|| crate::files::file_uri(path))
+}
+
+/// Accept one absolute path or local file URI. A literal path may contain
+/// percent signs, spaces and line breaks. Only a URI needs decoding.
+pub fn argument_path(arg: &str) -> Option<PathBuf> {
+    if arg.starts_with('/') { Some(PathBuf::from(arg)) } else { olo_xdg::open::file_uri_path(arg) }
+}
+
 /// A launch forwarded from another process.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Launch {

@@ -366,6 +366,7 @@ pub struct Interactivity {
     /// has the keyboard takes Return (a default button).
     pub(crate) default_key: bool,
     pub(crate) agent: Option<AgentSpec>,
+    pub(crate) field_label: Option<SharedString>,
 }
 
 impl Interactivity {
@@ -1177,6 +1178,13 @@ pub trait InteractiveElement: Sized {
         let agent = self.interactivity().agent.get_or_insert_with(Default::default);
         agent.role = role;
         agent.name = Some(name.into());
+        self
+    }
+
+    /// The name for the first text field inside this element if the field
+    /// has no name of its own. A label can change while the field stays.
+    fn agent_field_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.interactivity().field_label = Some(label.into());
         self
     }
 

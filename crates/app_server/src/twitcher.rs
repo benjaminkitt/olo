@@ -636,6 +636,14 @@ fn display_box(pm: &mut Pixmap, p: &Palette, (x, bw): (i32, i32), (top, bottom):
     text::draw(pm, name, (sx + sw + px(SCREEN_GAP)) as f32, ty, (size, s), true, color);
 }
 
+/// Aim the pointer at the cells as drawn, in logical coordinates on the display.
+#[cfg(test)]
+pub(crate) fn cell_centres(shown: &Shown, output_size: (i32, i32)) -> impl ExactSizeIterator<Item = ((usize, usize), (f64, f64))> {
+    let lay = layout(shown);
+    let origin = ((output_size.0 - lay.size.0) as f64 / 2.0, (output_size.1 - lay.size.1) as f64 / 2.0);
+    cell_places(shown, &lay).into_iter().map(move |(cell, (x, y))| (cell, (origin.0 + x as f64 + CELL as f64 / 2.0, origin.1 + y as f64 + CELL as f64 / 2.0)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -669,14 +677,13 @@ mod tests {
         let lay = layout(&shown);
         let out = (1600, 1000);
         let origin = ((out.0 - lay.size.0) as f64 / 2.0, (out.1 - lay.size.1) as f64 / 2.0);
-        // The middle of each cell is that cell; between them and outside, none.
-        for (cell, (x, y)) in cell_places(&shown, &lay) {
-            let mid = (origin.0 + x as f64 + CELL as f64 / 2.0, origin.1 + y as f64 + CELL as f64 / 2.0);
+        let cells = cell_centres(&shown, out);
+        assert_eq!(cells.len(), 3);
+        for (cell, mid) in cells {
             assert_eq!(cell_at(&shown, out, mid), Some(cell));
         }
         assert_eq!(cell_at(&shown, out, (origin.0 + 1.0, origin.1 + 1.0)), None);
         assert_eq!(cell_at(&shown, out, (5.0, 5.0)), None);
-        assert_eq!(cell_places(&shown, &lay).len(), 3);
     }
 
     #[test]

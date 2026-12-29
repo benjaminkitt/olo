@@ -425,7 +425,7 @@ impl Play {
     pub fn begin(at: SocketAddr, credentials: &Credentials, what: &What, options: &Options) -> Result<Play, Error> {
         // What it is, before anything is said to anyone.
         let file = match what {
-            What::File(path) => Some((path.clone(), media::kind_of_file(path, kind_of)?)),
+            What::File(path) => Some(media::open_file(path, kind_of)?),
             What::Address(a) if a.starts_with("http://") || a.starts_with("https://") => None,
             What::Address(a) => return Err(Error::Address(a.clone())),
         };
@@ -494,9 +494,9 @@ impl Play {
         };
 
         // Where the film is, for the receiver.
-        let (address, served) = match (&file, what) {
-            (Some((path, kind)), _) => {
-                let served = Served::start(path, *kind, local.ip(), "").map_err(|e| Error::File(format!("the film couldn't be served: {e}")))?;
+        let (address, served) = match (file, what) {
+            (Some((file, kind)), _) => {
+                let served = Served::start(file, kind, local.ip(), "").map_err(|e| Error::File(format!("the film couldn't be served: {e}")))?;
                 (served.url.clone(), Some(served))
             }
             (None, What::Address(a)) => (a.clone(), None),

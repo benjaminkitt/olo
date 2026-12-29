@@ -16,9 +16,7 @@ mod desk;
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
 
-/// A folder of the test's own, removed as it ends. Its name is UTF-8,
-/// wherever TMPDIR is: olo-airplay can't take another film's path, or
-/// say that it plays.
+/// Most fixtures pass the film's path in an array of UTF-8 strings.
 fn own_dir() -> tempfile::TempDir {
     let dir = test_dir::new("olo-airplay-cli-");
     if dir.path().to_str().is_some() { dir } else { test_dir::create("/var/tmp".as_ref(), "olo-airplay-cli-", 6) }
@@ -1134,6 +1132,32 @@ fn a_lost_film_stop_reply_fails_the_owning_command() {
 }
 
 #[test]
+fn a_non_utf8_film_name_keeps_its_playback_controls() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let dir = test_dir::with_limit("ap-path-", 107 - "/bus".len());
+    let state = dir.path();
+    let (_tv, address, film) = older_film(state);
+    let raw = state.join(std::ffi::OsStr::from_bytes(b"film-\xff.mp4"));
+    std::fs::rename(film, &raw).unwrap();
+    std::fs::write(state.join("film-�.mp4"), b"not the film").unwrap();
+    let (output, last, notified) = film_command(state, &address, &raw, |pid| {
+        let (ok, list) = run(state, &["playing", "--json"]);
+        let stopped = run(state, &["stop", "--pid", &pid.to_string()]);
+        assert!(ok && stopped.0, "{list}");
+        let plays: serde_json::Value = serde_json::from_str(&list).unwrap();
+        assert_eq!(plays[0]["pid"], pid);
+        assert_eq!(plays[0]["title"], "film-�.mp4");
+        assert!(plays[0]["path"].is_null());
+    });
+    assert!(output.status.success() && !notified);
+    assert_eq!(last["state"], "stopped");
+    for option in ["--on", "--at", "--id"] {
+        let output = command(state, "").args(["play", option]).arg(&raw).arg("film.mp4").output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{option}");
+    }
+}
+
+#[test]
 fn a_confirmed_film_stop_is_quiet() {
     stop_film(None, None);
 }
@@ -1230,14 +1254,16 @@ fn older_film(state: &std::path::Path) -> (Arc<Mutex<olo_airplay::older::fake::T
     (tv, address, film)
 }
 
-fn film_command(state: &std::path::Path, address: &str, film: &str, on_playing: impl FnOnce(u32)) -> (std::process::Output, serde_json::Value, bool) {
+fn film_command(state: &std::path::Path, address: &str, film: impl AsRef<std::ffi::OsStr>, on_playing: impl FnOnce(u32)) -> (std::process::Output, serde_json::Value, bool) {
     // Only the test's socket can hear a notification attempt.
     let socket = state.join("bus");
     let bus = std::os::unix::net::UnixListener::bind(&socket).unwrap();
     bus.set_nonblocking(true).unwrap();
     let mut child = command(state, "")
         .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}", socket.display()))
-        .args(["play", "Den", film, "--at", address, "--json", "--notify"])
+        .args(["play", "Den"])
+        .arg(film)
+        .args(["--at", address, "--json", "--notify"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

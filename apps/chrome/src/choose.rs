@@ -243,9 +243,11 @@ fn match_window_emails(windows: &[WindowInfo], profiles: &[crate::host::ProfileW
     let mut window_matches = vec![(0, None); windows.len()];
     let mut profile_matches = vec![(0, None); entries.len()];
     for (wi, window) in windows.iter().enumerate() {
+        // Only app_server's window title has the browser suffix. The
+        // extension sends the page title exactly as the tab supplied it.
         let title = short_title(&window.title);
         for (pi, &(_, reported)) in entries.iter().enumerate() {
-            if title.is_empty() || title != short_title(&reported.title) {
+            if title.is_empty() || title != reported.title {
                 continue;
             }
             let same_size = window.content.as_ref().is_some_and(|c| c.width == reported.width && c.height == reported.height);
@@ -286,11 +288,12 @@ fn grid_width(k: usize) -> f32 {
 }
 
 fn picker_width(count: usize) -> f32 {
+    let (_, buttons) = olo_kit::words::tr_together(["Cancel", "New Window", "Open"]);
     if count == 0 {
-        return olo_kit::widgets::alert_width(&["Cancel", "New Window"]);
+        return olo_kit::widgets::alert_width(&buttons[..2]);
     }
     let grid = olo_kit::widgets::alert::ALERT_TEXT_X + grid_width(count.clamp(1, COLUMNS)) + m::WINDOW_INSET;
-    grid.max(olo_kit::widgets::alert_width(&["Cancel", "New Window", "Open"])).ceil()
+    grid.max(olo_kit::widgets::alert_width(&buttons)).ceil()
 }
 
 /// Messages arriving asynchronously for [`Chooser`].
@@ -384,9 +387,9 @@ impl Chooser {
             shown.push('…');
         }
         match self.windows.len() {
-            0 => format!("Chrome has no windows left. “{shown}” will open in a new one."),
-            1 => format!("Chrome has one window left. To open “{shown}” in it, press A or click it."),
-            count => format!("Chrome has {count} windows. Choose the one to open “{shown}” in: press its letter, or click it."),
+            0 => olo_kit::tr!("Chrome has no open windows. “{}” will open in a new one.", shown),
+            1 => olo_kit::tr!("Chrome has one window left. To open “{}” there, press A or click the preview.", shown),
+            count => olo_kit::tr!("Chrome has {} windows. To open “{}”, click a preview or press its letter.", count, shown),
         }
     }
 }
@@ -443,7 +446,7 @@ impl View for Chooser {
         let empty = self.windows.is_empty();
         let cancel = Button::new("Cancel").enabled(!self.opening).on_click(cx.listener(|c: &mut Chooser, _: &ClickEvent, cx| c.finish(Choice::Cancel, cx)));
         let new_window = Button::new("New Window").default(empty).enabled(!self.opening).on_click(cx.listener(|c: &mut Chooser, _: &ClickEvent, cx| c.finish(Choice::NewWindow, cx)));
-        let heading = if empty { "Open the Link in a New Window?" } else { "Open the Link in Which Window?" };
+        let heading = if empty { olo_kit::tr!("Open the Link in a New Window?") } else { olo_kit::tr!("Which Window Should Open the Link?") };
         let frame = AlertFrame::new("google-chrome").child(alert_title(heading)).child(div().mt(px(m::TIGHT)).child(paragraph(self.said())));
         let root = div().size_full().on_window_key_down(cx.listener(|c: &mut Chooser, e: &KeyDownEvent, cx| {
             let k = &e.keystroke;
@@ -462,7 +465,7 @@ impl View for Chooser {
         }));
         let buttons = button_row().child(cancel).child(new_window);
         if empty {
-            return root.child(frame.child(div().h(px(m::SPACING))).child(buttons));
+            return root.child(frame.child(div().h(px(m::WINDOW_INSET)).flex_shrink_0()).child(buttons));
         }
         let items: Vec<Thumbnail> = self
             .windows
@@ -519,6 +522,44 @@ mod tests {
 
     fn window(id: u64, app_id: &str, title: &str, pid: i32, stack: Option<u32>) -> WindowInfo {
         serde_json::from_value(serde_json::json!({"id": id, "app_id": app_id, "title": title, "pid": pid, "workspace": 0, "minimized": false, "focused": false, "stack": stack})).unwrap()
+    }
+
+    #[test]
+    fn open_link_keeps_the_prompt_in_german_as_windows_close() {
+        use olo_kit::lint::{Lint, nodes, own_program_with, settle};
+        let mut scratch = None;
+        if own_program_with(std::thread::current().name().unwrap(), |child| {
+            let home = scratch.insert(crate::test_dir::new("chrome-picker-")).path();
+            child.env_clear().env("HOME", home).env("TMPDIR", home).env("XDG_RUNTIME_DIR", home).env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data")).env("OLO_LANGUAGE", "de");
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = Lint::new();
+        olo_kit::words::start("de");
+        for count in [2, 1, 0] {
+            let options = WindowOptions::alert("Open Link", picker_width(count), m::LABEL_ROW);
+            let picker = olo_kit::open_window(options, move |cx| {
+                // Supply the tiles without starting captures or contacting Chrome.
+                let mut c = Chooser::new(700, "https://example.org/".into(), Vec::new(), Arc::new(Mutex::new(Choice::Cancel)), 0, cx);
+                c.windows = (0..count).map(|i| window(i as u64, "google-chrome", "Docs - Google Chrome", 700, None)).collect();
+                c
+            });
+            settle(&picker);
+            let ui = nodes(&picker);
+            let text = ui.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>().join(" ");
+            assert!(text.contains("Fenster") && text.contains("https://example.org/") && !text.contains("Chrome has"), "{count}: {text}");
+            let cancel = ui.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Abbrechen")).unwrap();
+            if count == 1 {
+                let tile = ui.iter().find(|n| n.role == "RadioButton").unwrap();
+                assert!((tile.x - cancel.x).abs() <= 0.5, "{ui:#?}");
+            } else if count == 0 {
+                let last = ui.iter().filter(|n| n.role == "Label").map(|n| n.y + n.height).fold(0.0f32, f32::max);
+                assert!(cancel.y - last >= m::WINDOW_INSET - 1.0, "{ui:#?}");
+            }
+            picker.close();
+        }
     }
 
     /// Each profile's host is asked in turn until one opens the link.
@@ -648,7 +689,16 @@ mod tests {
         let mut profile = crate::host::ProfileWindows { email: "profile@example.org".into(), name: "Regular".into(), windows: vec![roster("Inbox")] };
 
         let tied = match_window_emails(&[private.clone(), regular.clone()], std::slice::from_ref(&profile));
+        // The extension sends the tab's own title. Here the last word
+        // belongs to the page, even though it names a browser too.
+        private.title = "Docs - Google Chrome".into();
+        regular.title = "Docs - Chromium - Google Chrome".into();
+        profile.windows[0] = roster("Docs - Chromium");
+        let paired = match_window_emails(&[private.clone(), regular.clone()], std::slice::from_ref(&profile));
+        assert_eq!(paired, HashMap::from([(2, "profile@example.org".into())]));
         private.title = "Private - Google Chrome".into();
+        regular.title = "Inbox - Google Chrome".into();
+        profile.windows[0] = roster("Inbox");
         profile.windows.push(roster("An unmatched regular title"));
         let unpaired = match_window_emails(&[private, regular], &[profile]);
         assert_eq!((tied, unpaired), (HashMap::new(), HashMap::from([(2, "profile@example.org".into())])));

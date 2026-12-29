@@ -108,7 +108,7 @@ impl ControlGuard {
     /// Take control ONLY if host `olo-screen` honors helper control leases and
     /// `NAME.control.lock` + `NAME.control` are free (unlocked and not held by
     /// a live legacy non-flock viewer).
-    fn take(&mut self) -> Result<(), String> {
+    fn take(&mut self, shared: &Shared, sequenced: bool) -> Result<(), String> {
         if self.held.is_some() {
             return Ok(());
         }
@@ -128,6 +128,23 @@ impl ControlGuard {
         let my_ticks = proc_start_ticks(my_pid);
 
         let mut stable = open_stable_control_lock(&self.stable_path).map_err(|e| format!("couldn't open control lock: {e}"))?;
+        let _turn = if sequenced {
+            let wanted = || {
+                let q = shared.input_q.lock().unwrap_or_else(|e| e.into_inner());
+                !shared.is_stopped() && !q.closed && !q.cmds.iter().any(|cmd| matches!(cmd, InputCmd::ReleaseControl { .. } | InputCmd::RevokeControl { .. }))
+            };
+            let request = open_stable_control_lock(&parent.join(olo_rex_link::ScreenControlRequest::file_name(&shared.screen_name))).map_err(|e| e.to_string())?;
+            let turn = olo_rex_link::ScreenControlRequest::wait(request, &stable, Instant::now() + Duration::from_secs(2), &wanted)?;
+            if !wanted()
+                || read_runtime_screen(&parent.join(format!("{}.json", shared.screen_name)))
+                    .is_none_or(|now| now.pid != shared.session_pid || now.launch_token != shared.launch_token || now.name != shared.screen_name)
+            {
+                return Err("Take Control was cancelled.".into());
+            }
+            Some(turn)
+        } else {
+            None
+        };
         // SAFETY: `stable` is a valid owned file descriptor.
         if unsafe { libc::flock(stable.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             return Err("Someone else is controlling or acting on this screen.".into());
@@ -354,6 +371,7 @@ struct Shared {
     input_q: Mutex<InputQueue>,
     input_cvar: Condvar,
     session_pid: i32,
+    launch_token: Option<[u8; 16]>,
     screen_name: String,
     stats_on: bool,
     t0: Instant,
@@ -973,7 +991,7 @@ enum SyntheticSendOutcome {
 
 /// Send one synthetic event batch, distinguishing confirmed acceptance,
 /// explicit rejection, pre-delivery write error, and ambiguous lost reply.
-fn send_synthetic_batch(conn: &mut Option<(PathBuf, IpcConn)>, shared: &Shared, batch: &[Value], timeout: Duration, retry_after_reply_err: bool) -> SyntheticSendOutcome {
+fn send_synthetic_batch(conn: &mut Option<(PathBuf, IpcConn)>, shared: &Shared, batch: &[Value], timeout: Duration) -> SyntheticSendOutcome {
     if batch.is_empty() {
         return SyntheticSendOutcome::Accepted;
     }
@@ -984,10 +1002,7 @@ fn send_synthetic_batch(conn: &mut Option<(PathBuf, IpcConn)>, shared: &Shared, 
     for attempt in 0..2 {
         let had_existing = conn.as_ref().is_some_and(|(p, _)| *p == target);
         if !had_existing {
-            // During shutdown unwind (`retry_after_reply_err == true`), pass `None`
-            // so final held-input release batches still get their bounded timeout even
-            // after `stop_rd` fired.
-            let cancel_fd = (!retry_after_reply_err).then_some(shared.stop_rd.raw());
+            let cancel_fd = Some(shared.stop_rd.raw());
             *conn = IpcConn::connect_verified_cancellable(&target, shared.session_pid, &shared.screen_name, timeout, cancel_fd).ok().map(|c| (target.clone(), c));
             // What this connection presses is its own: the screen's
             // compositor lets go of whatever is still down when the
@@ -1030,9 +1045,6 @@ fn send_synthetic_batch(conn: &mut Option<(PathBuf, IpcConn)>, shared: &Shared, 
             }
             Err(RequestErr::ReplyFailed) => {
                 *conn = None;
-                if attempt == 0 && retry_after_reply_err {
-                    continue;
-                }
                 return SyntheticSendOutcome::ReplyLost;
             }
         }
@@ -1040,31 +1052,52 @@ fn send_synthetic_batch(conn: &mut Option<(PathBuf, IpcConn)>, shared: &Shared, 
     SyntheticSendOutcome::WriteFailed
 }
 
-/// Send release events for all held inputs in bounded chunks, returning `true`
-/// if every held input was explicitly confirmed released.
+/// Let the compositor release what this connection still owns. A newer
+/// controller or a keyboard may have taken over a key in the meantime.
 fn release_held_inputs(conn: &mut Option<(PathBuf, IpcConn)>, shared: &Shared, held: &mut HeldInputs, timeout: Duration) -> bool {
-    if held.is_empty() {
-        return true;
+    let deadline = Instant::now() + timeout;
+    let held = std::mem::take(held);
+    if conn.is_none() {
+        if held.is_empty() {
+            return true;
+        }
+        // A lost input reply may have closed the socket. An older
+        // compositor may still need the releases on a fresh connection.
+        let path = shared.socket_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        *conn = IpcConn::connect_verified_cancellable(&path, shared.session_pid, &shared.screen_name, timeout, None).ok().map(|c| (path, c));
     }
-    let releases = held.build_releases();
+    let Some((_, c)) = conn.as_mut() else { return false };
+    let mut send = |payload: &[u8]| {
+        let remaining = deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?;
+        c.set_timeout(remaining);
+        c.request(payload).ok()
+    };
+    match send(br#"{"type":"release_input"}"#) {
+        Some(v) if v["type"] == "error" && v["message"].as_str().is_some_and(|m| m == "unknown request" || m.starts_with("bad request: unknown variant `release_input`")) => {}
+        other => return other.is_some_and(|v| v["type"] == "ok"),
+    }
+    // Only this socket rejected the new request. An ambiguous release
+    // must never be sent again, especially on a different connection.
+    let mut legacy = |events: &[Value]| {
+        let request = serde_json::to_vec(&json!({ "type": "synthetic", "events": events })).ok()?;
+        match send(&request)?["type"].as_str()? {
+            "ok" => Some(true),
+            "error" => Some(false),
+            _ => None,
+        }
+    };
     let mut all_ok = true;
-    for chunk in releases.chunks(MAX_IPC_BATCH_EVENTS) {
-        if send_synthetic_batch(conn, shared, chunk, timeout, true) == SyntheticSendOutcome::Accepted {
-            held.apply_batch_in_order(chunk);
-        } else {
-            for ev in chunk {
-                if send_synthetic_batch(conn, shared, std::slice::from_ref(ev), timeout, false) == SyntheticSendOutcome::Accepted {
-                    held.apply_batch_in_order(std::slice::from_ref(ev));
-                } else {
-                    all_ok = false;
+    for chunk in held.build_releases().chunks(MAX_IPC_BATCH_EVENTS) {
+        match legacy(chunk) {
+            Some(true) => continue,
+            None => return false,
+            Some(false) => {
+                for ev in chunk {
+                    let Some(ok) = legacy(std::slice::from_ref(ev)) else { return false };
+                    all_ok &= ok;
                 }
             }
         }
-    }
-    // Never carry stale entries across independent control acquisitions (Finding 9).
-    if !held.is_empty() {
-        held.clear();
-        all_ok = false;
     }
     all_ok
 }
@@ -1147,7 +1180,7 @@ fn spawn_input_writer(shared: Arc<Shared>, mut control: ControlGuard) -> std::th
                             let _ = shared.send_server(&ServerMsg::Control { held: true, seq, reason: None });
                         } else {
                             held.clear();
-                            match control.take() {
+                            match control.take(&shared, seq != 0) {
                                 Ok(()) => {
                                     controlling = true;
                                     {
@@ -1218,7 +1251,7 @@ fn spawn_input_writer(shared: Arc<Shared>, mut control: ControlGuard) -> std::th
                             continue;
                         }
                         let moved_pointer = has_pointer_motion(&batch);
-                        match send_synthetic_batch(&mut conn, &shared, &batch, Duration::from_secs(5), false) {
+                        match send_synthetic_batch(&mut conn, &shared, &batch, Duration::from_secs(5)) {
                             SyntheticSendOutcome::Accepted => {
                                 held.apply_batch_in_order(&batch);
                                 if moved_pointer {
@@ -1571,7 +1604,7 @@ fn stream_loop(name: &str) -> i32 {
             return 0;
         }
         Err(e) => {
-            let _ = olo_rex_link::screen_wire::write_server_msg(&mut io::stdout().lock(), &ServerMsg::ScreenGone { reason: format!("unsafe runtime directory: {e}") });
+            let _ = olo_rex_link::screen_wire::write_server_msg(&mut io::stdout().lock(), &ServerMsg::Warning { message: format!("couldn't verify screen {name}: {e}") });
             return 1;
         }
     };
@@ -1621,6 +1654,7 @@ fn stream_loop(name: &str) -> i32 {
         input_q: Mutex::new(InputQueue::new()),
         input_cvar: Condvar::new(),
         session_pid: initial.pid,
+        launch_token: initial.launch_token,
         screen_name: name.to_owned(),
         stats_on,
         t0: Instant::now(),
@@ -1641,9 +1675,13 @@ fn stream_loop(name: &str) -> i32 {
     let mut shot_conn: Option<IpcConn> = IpcConn::connect_verified_cancellable(&initial.olo_socket, initial.pid, name, hs_timeout, Some(shared.stop_rd.raw())).ok();
     let mut screen_dims = (initial.width, initial.height, initial.scale);
     let mut oversize_warned = false;
+    let (kind, path) = match capture_path.to_str() {
+        Some(text) => ("screenshot", json!(text)),
+        None => ("screenshot_bytes", json!(capture_path.as_os_str().as_encoded_bytes())),
+    };
     let shot_req = serde_json::to_vec(&json!({
-        "type": "screenshot",
-        "path": capture_path.display().to_string(),
+        "type": kind,
+        "path": path,
         "border": true,
         "pointer": true,
         "format": "rgba",
@@ -2116,9 +2154,7 @@ mod tests {
         use std::os::unix::ffi::OsStrExt as _;
         use std::sync::mpsc;
 
-        let dir = PathBuf::from(format!("/var/tmp/olo-r2-w2-conn-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let (_fixture, dir) = crate::scratch::new("r2-w2-conn");
         let sock_path = dir.join("full.sock");
 
         // Bind AF_UNIX listener with backlog=1 and NEVER call accept().
@@ -2171,7 +2207,6 @@ mod tests {
         drop(lguard);
         drop(fillers);
         let _ = t.join();
-        let _ = std::fs::remove_dir_all(&dir);
 
         let (err_kind, elapsed) = outcome.expect("Finding 25: connect_verified_socket blocked past 600 ms on full AF_UNIX backlog!");
         assert!(err_kind.is_some(), "expected connect failure on full backlog");

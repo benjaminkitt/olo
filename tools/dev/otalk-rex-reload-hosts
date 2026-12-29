@@ -1,0 +1,158 @@
+"""Reload the private desktop with a live forward and a host left disconnected."""
+
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import runpy
+import select
+import socket
+import threading
+
+
+def exercise(session, title, intent, invoke, *, check, wait_for, save_report, rpc, reload_desktop):
+    desk = session.desktop()
+    here = Path(__file__)
+    check(session.args.client_case == ["reload-hosts"] and session.args.client and os.getuid() != 0
+          and here == Path("/src/tools/dev/otalk-rex-reload-hosts") and Path.cwd() == Path("/work")
+          and desk.get("OLO_TEST_DESKTOP") == session.name and desk.get("OLO_TEST_DESKTOP_ID")
+          and desk.get("OLO_SESSION") == "1" and not desk.get("OLO_REAL_SESSION")
+          and session.profile.resolve(strict=True) == Path("/work/desk/profile")
+          and session.private_socket().is_socket() and session.env.get("OLO_NO_WAYLAND_PROXY") == "1"
+          and os.environ["REX_SERVER_SOCKET"] == session.env["REX_SERVER_SOCKET"] == "unix:///work/rex.sock"
+          and Path("/work/rex.sock").is_socket() and {name for _, name in socket.if_nameindex()} == {"lo"},
+          "Use the isolated OTalk desktop and its private loopback.")
+    pid = session.front(title)["pid"]
+    settings = session.ipc("get_settings")["settings"]
+    initial = settings["rex"]
+    check(not initial["hosts"] and not initial["kept_forwards"] and not initial["kept"]
+          and Path(f"/proc/{pid}/exe").samefile(session.client_binary), "Expected a fresh Rex profile.")
+    server = runpy.run_path(str(here.with_name("otalk-rex-hosts")))["remote_server"]
+    ports = runpy.run_path(str(here.with_name("otalk-rex-open-url")))
+    first, second = "host:meridian", "host:cove"
+
+    def clients(call):
+        return [c for c in call("client.list")["clients"] if c.get("connection_state") == "connected"
+                and (c.get("info") or {}).get("kind") == "app"]
+
+    def states():
+        return {h["id"]: h["connected"] for h in invoke("inventory")["hosts"]}
+
+    def host(key, label, bridge):
+        ip, port = bridge.server_address
+        check(ip == "127.0.0.1", "Expected a private listener.")
+        return dict(id=key, label=label, endpoint=f"http://{ip}:{port}", connect_at_start=True)
+
+    with server(check, wait_for) as (remote, bridge, serving), \
+            server(check, wait_for, extra=True) as (quiet, other, watching), socket.socket() as target:
+        instances = [call("server.status")["instance_id"] for call in (rpc, remote, quiet)]
+        check(len(set(instances)) == 3 and all(instances) and ports["private"](), "Expected three private Rex servers.")
+        layout = dict(block=dict(flavor="com.superlogical.terminal.shell", options=dict(cwd="/work/remote")))
+        sid = remote("session.create", label="Books", initial_windows=[dict(layout=layout)])["session_id"]
+        target.bind(("127.0.0.1", 0))
+        target.listen()
+        target.settimeout(5)
+        forward = dict(host=first, local_port=0, remote_host="127.0.0.1", remote_port=target.getsockname()[1], made="person")
+        hosts = [host(first, "Meridian", bridge), host(second, "Cove", other)]
+        serving.start()
+        watching.start()
+        session.ipc("set_settings", settings=dict(settings, rex=dict(initial, hosts=hosts, kept_forwards=[forward])))
+        saved = session.ipc("get_settings")["settings"]["rex"]
+        check(saved["kept_forwards"] == [forward] and len(saved["hosts"]) == 2
+              and all(row["connect_at_start"] and not any(row["grants"].values()) for row in saved["hosts"]),
+              "Both hosts should connect at startup without grants.")
+        wait_for("both private servers to connect", lambda: states() == {"local": True, first: True, second: True}
+                 and len(clients(remote)) == len(clients(quiet)) == 1, 15)
+        reply = intent("RunRexActionIntent", action=dict(id="client.host.disconnect", args=dict(host=second)))
+        check(reply["results"] == [{"disconnected": second}], "Disconnect chose the wrong host.")
+        expected = {"local": True, first: True, second: False}
+        wait_for("Cove to disconnect", lambda: states() == expected and not clients(quiet), 10)
+        # Leave this listener open without accepting. Even a short-lived
+        # reconnect would leave a connection in its queue.
+        other.shutdown()
+        watching.join()
+
+        def restored():
+            if states() != expected:
+                return
+            peers = clients(remote)
+            tunnels = ports["tunnels"](remote, sid)
+            check(len(tunnels) <= 1, f"Expected one forward. Found {len(tunnels)} tunnels.")
+            if len(peers) == len(tunnels) == 1 and tunnels[0].get("owner") == peers[0]["client_id"]:
+                check(peers[0]["principal"]["pid"] == os.getpid() and Path(f"/proc/{pid}/exe").samefile(session.client_binary),
+                      "Expected the private bridge and the original OTalk process.")
+                return peers[0]["client_id"], tunnels[0]["block_id"]
+
+        def verify():
+            check(not select.select([other], [], [], 0)[0] and not clients(quiet) and states() == expected,
+                  "Rex tried to reconnect to Cove after Disconnect.")
+            check([call("server.status")["instance_id"] for call in (rpc, remote, quiet)] == instances
+                  and session.ipc("get_settings")["settings"]["rex"] == saved, "Reload changed a server or its settings.")
+
+        client, block = wait_for("the first forward", restored, 12)
+        info = remote("com.superlogical.tunnel.info", session_id=sid, block_id=block)
+        port = int(info["client_address"].rsplit(":", 1)[1])
+        trip = ports["forward_round_trip"]
+        trip(target, port, remote, sid, client, check, expected=block)
+        verify()
+        print("Checked the live forward and disconnected Cove.", flush=True)
+        reload_desktop()
+        resumed, active = wait_for("the forward after reload", restored, 15)
+        check(active == block and resumed != client, "Rex did not transfer the existing forward to the new client.")
+        trip(target, port, remote, sid, resumed, check, expected=block)
+        verify()
+        check(restored() == (resumed, block), "The restored port changed after passing traffic.")
+        print("Checked both directions on the original port and no reconnect to Cove.", flush=True)
+
+        def reload_offline():
+            before = session.server_pid()
+            session.reload(lambda nodes: any(n["role"] == "Terminal" and n.get("focused") for n in nodes))
+            after = session.server_pid()
+            check(before and after and after != before, "Reload did not replace app_server.")
+            wait_for("the previous client to leave the private server", lambda: not clients(remote), 10)
+
+        @contextmanager
+        def resume():
+            again = threading.Thread(target=bridge.serve_forever, args=(.05,), daemon=True)
+            again.start()
+            try:
+                yield
+            finally:
+                bridge.shutdown()
+                again.join()
+
+        # Keep the server running but pause new connections. End only the
+        # test session while the desktop is between client connections.
+        replacement = remote("session.create", label="Maps", initial_windows=[dict(layout=layout)])["session_id"]
+        check(replacement != sid and not ports["tunnels"](remote, replacement), "Expected a separate empty session.")
+        bridge.shutdown()
+        serving.join()
+        reload_offline()
+        check(remote("server.status")["instance_id"] == instances[1]
+              and {r["session_id"] for r in remote("session.list")["sessions"]} == {sid, replacement},
+              "The private sessions changed before the second restore.")
+        remote("session.destroy", session_id=sid, undoable_for_secs=0)
+        sid = replacement
+        check([s["session_id"] for s in remote("session.list")["sessions"]] == [sid], "Books is still running.")
+        with resume():
+            final, fresh = wait_for("the kept forward on Maps", restored, 15)
+            check(fresh != block and final != resumed, "Expected a new tunnel on Maps.")
+            trip(target, port, remote, sid, final, check, expected=fresh)
+            verify()
+            check(restored() == (final, fresh), "A duplicate forward appeared after the original session closed.")
+        print("Checked the original port on the remaining session after a second reload.", flush=True)
+
+        # Removing the request before the next connection must cancel the
+        # pending restore and let Rex clean up its old block on the server.
+        reload_offline()
+        now = session.ipc("get_settings")["settings"]
+        check(now["rex"] == saved, "The kept forward disappeared before removal.")
+        saved = dict(saved, kept_forwards=[])
+        session.ipc("set_settings", settings=dict(now, rex=saved))
+        with resume():
+            wait_for("Meridian without the removed forward", lambda: states() == expected and len(clients(remote)) == 1
+                     and not ports["tunnels"](remote, sid), 15)
+            verify()
+            check(not ports["tunnels"](remote, sid), "The removed request reopened a port.")
+        save_report("reload-hosts", dict(same_servers=True, new_client=True, original_tunnel_reused=True, same_port=True,
+                                        round_trips=3, reconnect_attempts=0, replacement_session=True, removal_honored=True))
+        print("Checked removal while Meridian was offline.", flush=True)

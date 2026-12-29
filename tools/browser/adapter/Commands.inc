@@ -40,6 +40,8 @@ void Connection::state_changed(u64 view, Hub::ViewState const& state)
     data.set("forward"sv, state.can_navigate_forward);
     data.set("crashed"sv, state.crash_overlay_active);
     data.set("error_document"sv, state.error_document);
+    if (state.missing_local_file)
+        data.set("missing_local_file"sv, true);
     if (state.certificate_origin.has_value() && state.certificate_reason.has_value()) {
         JsonObject certificate;
         certificate.set("origin"sv, *state.certificate_origin);

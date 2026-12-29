@@ -58,7 +58,7 @@ impl ProcTable {
                     let Some(pid) = name.to_str().and_then(|s| s.parse::<u32>().ok()) else {
                         continue;
                     };
-                    let Ok(stat) = fs::read_to_string(entry.path().join("stat")) else {
+                    let Ok(stat) = fs::read(entry.path().join("stat")) else {
                         continue;
                     };
                     if let Some((comm, ppid, ticks, rss_pages)) = parse_proc_stat(&stat, with_comm) {
@@ -167,14 +167,9 @@ impl ProcTable {
 
 /// Parse `/proc/<pid>/stat` safely even when `comm` contains spaces or parentheses, without
 /// allocating a `Vec` of tokens.
-fn parse_proc_stat(stat: &str, with_comm: bool) -> Option<(Option<String>, u32, u64, u64)> {
-    let open = stat.find('(')?;
-    let close = stat.rfind(')')?;
-    if close <= open {
-        return None;
-    }
-    let comm = with_comm.then(|| stat[open + 1..close].to_owned());
-    let mut fields = stat.get(close + 2..)?.split_ascii_whitespace();
+fn parse_proc_stat(stat: &[u8], with_comm: bool) -> Option<(Option<String>, u32, u64, u64)> {
+    let (name, mut fields) = crate::tree::stat_fields(stat)?;
+    let comm = with_comm.then(|| String::from_utf8_lossy(name).into_owned());
     // After ')': index 0 = state, 1 = ppid, 11 = utime, 12 = stime, 21 = rss
     let _state = fields.next()?;
     let ppid = fields.next()?.parse::<u32>().ok()?;

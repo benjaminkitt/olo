@@ -75,7 +75,12 @@ def follow(desk, title="Trail"):
 
 
 def refused(desk, url, name=None):
-    desk.wait_title("Can’t reach " + (name or url))
+    title = "Can’t reach " + name if name else "Browser could not open the page."
+    desk.wait_title(title)
+    until(lambda: any(n["role"] == "Label" and n.get("name") == title for n in desk.nodes()))
+    if not name:
+        assert not desk.control("Reload") and not desk.control("Open File…"), url
+        assert not any(n["role"] == "Document" for n in desk.nodes()), url
     assert address(desk) == url
     print("Refused", url)
 
@@ -122,7 +127,7 @@ def exercise(desk, base):
     file.write_text(link(RESOURCE))
     desk.launch(str(file))
     follow(desk)
-    refused(desk, RESOURCE, "ladybird")
+    refused(desk, RESOURCE)
     cache["close"](desk)
 
     library = desk.directory / "home/.local/share/olo/Browser/Library.sqlite"

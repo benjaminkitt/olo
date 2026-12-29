@@ -219,6 +219,9 @@ pub const APP_KEYS: &[AppKey] = &[
     // ⌘], Explorer's Alt+← and Alt+→), as Tracker's and Logs' have been.
     k("app.back", None, "back", "Back", &["Cmd+BracketLeft"], &["Alt+Left"], &["Alt+BracketLeft"]),
     k("app.forward", None, "forward", "Forward", &["Cmd+BracketRight"], &["Alt+Right"], &["Alt+BracketRight"]),
+    // The Controls example uses a profile shortcut without adding a
+    // demonstration app to Preferences' list.
+    k("controls.count", Some("olo.controls"), "count", "Count", &["Cmd+K"], &["Ctrl+K"], &["Alt+K"]),
     // Tracker: Finder's on a Mac, Explorer's on Windows, Tracker's on BeOS.
     // (A new window: ⌘N as Finder's, Ctrl+N as Explorer's; BeOS's Tracker
     // had none, Alt+N its New Folder.)
@@ -504,7 +507,7 @@ pub const APP_KEYS: &[AppKey] = &[
     k("camera.take-photo", CAMERA, "take-photo", "Take Photo", &["Cmd+T"], &["Ctrl+T"], &["Alt+T"]),
     k("camera.record", CAMERA, "record", "Start or Stop Recording", &["Shift+Cmd+R"], &["Ctrl+Shift+R"], &["Alt+Shift+R"]),
     k("camera.next-camera", CAMERA, "next-camera", "Next Camera", &["Shift+Cmd+BracketRight"], &["Ctrl+Shift+BracketRight"], &["Alt+BracketRight"]),
-    k("styled-edit.code", STYLED_EDIT, "md:code", "Code", &["Cmd+E"], &["Ctrl+E"], &["Alt+E"]),
+    k("styled-edit.code", STYLED_EDIT, "md:code", "Code", &["Cmd+Shift+E"], &["Ctrl+Shift+E"], &["Alt+Shift+E"]),
     k("styled-edit.link", STYLED_EDIT, "md:link", "Link", &["Cmd+K"], &["Ctrl+K"], &["Alt+K"]),
     k("styled-edit.source", STYLED_EDIT, "source", "Show or hide the source", &["Cmd+Slash"], &["Ctrl+Slash"], &["Alt+Slash"]),
     k("passwords.open-website", PASSWORDS, "open-website", "Open the website", &["Cmd+O"], &["Ctrl+O"], &["Alt+O"]),
@@ -625,15 +628,15 @@ pub const APP_KEYS: &[AppKey] = &[
     // (The message bar's history: Option+Up/Down on Mac, Ctrl+Alt+Up/Down on Windows where
     // Alt+Up is Open Parent and bare Ctrl is the terminal's, Cmd+Up/Down on BeOS where Alt
     // is the command key.)
-    k("armada.message-earlier", Some("olo.armada"), "message.earlier", "Earlier message", &["Alt+Up"], &["Ctrl+Alt+Up"], &["Cmd+Up"]),
-    k("armada.message-later", Some("olo.armada"), "message.later", "Later message", &["Alt+Down"], &["Ctrl+Alt+Down"], &["Cmd+Down"]),
+    k("armada.message-earlier", Some("olo.armada"), "message.earlier", "Earlier Message", &["Alt+Up"], &["Ctrl+Alt+Up"], &["Cmd+Up"]),
+    k("armada.message-later", Some("olo.armada"), "message.later", "Later Message", &["Alt+Down"], &["Ctrl+Alt+Down"], &["Cmd+Down"]),
     // (Agent ▸ Interrupt: a turn stopped with the terminal locked.)
     k("armada.interrupt", Some("olo.armada"), "agent.interrupt", "Interrupt", &["Cmd+Period"], &["Ctrl+Shift+Period"], &["Alt+Period"]),
     // (Its terminals' text, as Terminal's and Rex's: Ctrl with Shift under the Windows
     // keys, where Ctrl alone is the program's in the terminal.)
-    k("armada.bigger", Some("olo.armada"), "term.bigger", "Bigger text", &["Cmd+Equal"], &["Ctrl+Shift+Equal"], &["Alt+Equal"]),
-    k("armada.smaller", Some("olo.armada"), "term.smaller", "Smaller text", &["Cmd+Minus"], &["Ctrl+Shift+Minus"], &["Alt+Minus"]),
-    k("armada.default-size", Some("olo.armada"), "term.default-size", "Text at its own size", &["Cmd+0"], &["Ctrl+Shift+0"], &["Alt+0"]),
+    k("armada.bigger", Some("olo.armada"), "term.bigger", "Bigger Text", &["Cmd+Equal"], &["Ctrl+Shift+Equal"], &["Alt+Equal"]),
+    k("armada.smaller", Some("olo.armada"), "term.smaller", "Smaller Text", &["Cmd+Minus"], &["Ctrl+Shift+Minus"], &["Alt+Minus"]),
+    k("armada.default-size", Some("olo.armada"), "term.default-size", "Default Text Size", &["Cmd+0"], &["Ctrl+Shift+0"], &["Alt+0"]),
     k("armada.host-choose", Some("olo.armada"), "host.choose", "Choose Host", &["Cmd+D H"], &["Ctrl+Shift+D H"], &["Alt+D H"]),
     k("armada.presence-show", Some("olo.armada"), "presence.show", "Who’s Here", &["Cmd+D W"], &["Ctrl+Shift+D W"], &["Alt+D W"]),
     k("armada.lead-show", Some("olo.armada"), "lead.show", "Show Lead", &["Cmd+D L"], &["Ctrl+Shift+D L"], &["Alt+D L"]),

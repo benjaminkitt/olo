@@ -71,6 +71,105 @@ impl View for Counter {
 }
 
 #[test]
+fn a_field_shown_by_a_click_takes_the_very_next_key() {
+    use crate::{Child, InteractiveElement as _, MouseButton, point, px};
+    struct Field(mpsc::Sender<String>);
+    impl View for Field {
+        type Message = ();
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            let (press, release) = (self.0.clone(), self.0.clone());
+            div().size_full().focusable().on_key_down(move |e, _| press.send(format!("+{}", e.keystroke.key)).unwrap()).on_key_up(move |e, _| release.send(format!("-{}", e.keystroke.key)).unwrap())
+        }
+    }
+    struct Name(Option<Child<Field>>, mpsc::Sender<String>);
+    impl View for Name {
+        type Message = ();
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            if let Some(field) = &self.0 {
+                return div().size_full().child(field.element());
+            }
+            div().size_full().on_click(cx.listener(|name: &mut Self, _, cx| {
+                let field = cx.new_view(|_| Field(name.1.clone()));
+                field.focus(cx);
+                name.0 = Some(field);
+                cx.invalidate();
+            }))
+        }
+    }
+
+    crate::clock_tests::program();
+    let (send, events) = mpsc::channel();
+    let window = crate::open_window(WindowSpec::new("Rename", 160., 40.), move |_| Name(None, send));
+    let (sent, queued) = mpsc::channel();
+    window.with(move |cx| {
+        cx.flush_then(move |cx| {
+            let at = point(px(20.), px(20.));
+            for down in [true, false] {
+                cx.headless_button(at, MouseButton::Left, down).recv_timeout(HANG_GUARD).unwrap();
+            }
+            cx.headless_key("a").recv_timeout(HANG_GUARD).unwrap();
+            sent.send(()).unwrap();
+        });
+    });
+    queued.recv_timeout(HANG_GUARD).unwrap();
+    let (sent, drained) = mpsc::channel();
+    window.with(move |cx| cx.flush_then(move |_| sent.send(()).unwrap()));
+    drained.recv_timeout(HANG_GUARD).unwrap();
+    window.close();
+    assert_eq!(events.try_iter().collect::<Vec<_>>(), ["+a", "-a"]);
+}
+
+#[test]
+fn a_popup_takes_queued_presses_and_releases_in_order_until_escape() {
+    use crate::{Corner, InteractiveElement as _, WindowKind};
+
+    struct Keys(mpsc::Sender<String>);
+    impl View for Keys {
+        type Message = ();
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            let (press, release) = (self.0.clone(), self.0.clone());
+            div()
+                .on_key_down(move |e, cx| {
+                    press.send(format!("+{}", e.keystroke.key)).unwrap();
+                    if e.keystroke.key == "escape" {
+                        cx.close_window();
+                    }
+                })
+                .on_key_up(move |e, _| release.send(format!("-{}", e.keystroke.key)).unwrap())
+        }
+    }
+
+    crate::clock_tests::program();
+    let (send, events) = mpsc::channel();
+    let (done, queued) = mpsc::channel();
+    let owner = crate::open_window(WindowSpec::new("owner", 100., 100.), |_| Counter(0));
+    owner.with(move |cx| {
+        let kind = WindowKind::Popup { parent: cx.window_id(), anchor: Default::default(), corner: Corner::TopLeft, offset: Default::default() };
+        let popup = cx.open_window_here(WindowSpec { kind, ..WindowSpec::new("keys", 80., 80.) }, |_| Keys(send)).unwrap();
+        popup
+            .with(cx, |cx| {
+                for key in ["a", "b", "escape", "c"] {
+                    cx.headless_key(key).recv_timeout(HANG_GUARD).unwrap();
+                }
+                // This release keeps even a busy looper from drawing
+                // between the keys. The popup must ignore c after Escape.
+                cx.headless_button(Default::default(), crate::MouseButton::Left, false).recv_timeout(HANG_GUARD).unwrap();
+            })
+            .unwrap();
+        popup.handle(cx).with(|cx| {
+            let _ = cx.flush_now();
+        });
+        done.send(()).unwrap();
+    });
+    queued.recv_timeout(HANG_GUARD).unwrap();
+    let (done, drained) = mpsc::channel();
+    owner.with(move |_| done.send(()).unwrap());
+    drained.recv_timeout(HANG_GUARD).unwrap();
+    owner.close();
+    assert_eq!(events.try_iter().collect::<Vec<_>>(), ["+a", "-a", "+b", "-b", "+escape"]);
+}
+
+#[test]
 fn a_flush_asked_for_from_a_view_s_own_handler_waits_for_the_view() {
     crate::clock_tests::program();
     let window = crate::open_window(WindowSpec::new("flush", 100.0, 100.0), |_| Counter(1));
@@ -91,6 +190,41 @@ fn a_flush_asked_for_from_a_view_s_own_handler_waits_for_the_view() {
     });
     let drawn = drawn.recv_timeout(HANG_GUARD).expect("hit the hang guard waiting for the window to draw");
     assert_eq!((inside, drawn), (false, vec!["2".to_owned()]), "whether it said it drew with its view out, and what it shows once the view is back");
+    window.close();
+}
+
+#[test]
+fn releasing_a_held_window_shows_the_repaint_recorded_during_the_hold() {
+    struct Swatch(u32);
+    impl View for Swatch {
+        type Message = ();
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            div().size_full().bg(crate::rgb(self.0))
+        }
+    }
+    fn shows(cx: &mut crate::WindowCx, color: u32) -> bool {
+        let fill = crate::Hsla::from(crate::rgb(color));
+        cx.core.items.iter().any(|item| item.list.scene.quads.iter().any(|q| q.background.solid == fill))
+    }
+    crate::clock_tests::program();
+    let window = crate::open_window(WindowSpec::new("swatch", 100., 80.), |_| Swatch(0xff0000));
+    let (tx, rx) = mpsc::channel();
+    window.with(move |cx| cx.flush_then(move |cx| tx.send(shows(cx, 0xff0000)).unwrap()));
+    assert!(rx.recv_timeout(HANG_GUARD).unwrap());
+    window.update(|color, cx| {
+        cx.hold_commit(HANG_GUARD);
+        color.0 = 0x00ff00;
+        cx.invalidate();
+    });
+    let (tx, rx) = mpsc::channel();
+    window.with(move |cx| {
+        cx.flush_then(move |cx| {
+            let held = shows(cx, 0xff0000);
+            cx.release_commit();
+            cx.flush_then(move |cx| tx.send((held, shows(cx, 0x00ff00))).unwrap());
+        });
+    });
+    assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), (true, true));
     window.close();
 }
 

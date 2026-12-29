@@ -5,7 +5,7 @@
 # make sure you always run it in the background so you can move on with
 # work instead of waiting for a slow upload").
 #
-#   tools/publish-release.sh NOTES.md [--dry-run] [--from-nothing] [--new-image]
+#   tools/publish-release.sh NOTES.md [--dry-run] [--from-nothing] [--new-image] [--retry-failed=FILE]
 #   tools/publish-release.sh --choose-only
 #
 # NOTES.md: the release's notes, beginning with a concise 1-3 sentence
@@ -131,7 +131,8 @@
 #     automatically for me"). OLO_NO_HOST_UPGRADE=1 leaves the host be.
 #     What it couldn't do is said in the log and doesn't undo the publish.
 set -euo pipefail
-USAGE="usage: tools/publish-release.sh NOTES.md [--dry-run] [--from-nothing] [--new-image] | --choose-only"
+USAGE="usage: tools/publish-release.sh NOTES.md [--dry-run] [--from-nothing] [--new-image] [--retry-failed=FILE] | --choose-only"
+RETRY_ARGS=()
 CHOOSE_ONLY=0
 DRY=0
 FROM_NOTHING=0
@@ -148,6 +149,7 @@ else
             --dry-run) DRY=1 ;;
             --from-nothing) FROM_NOTHING=1 ;;
             --new-image) NEW_IMAGE=1 ;;
+            --retry-failed=?*) RETRY_ARGS=(--retry-failed "$(realpath -e -- "${arg#*=}")") ;;
             *) echo "publish-release: $arg? $USAGE" >&2; exit 2 ;;
         esac
     done
@@ -494,6 +496,12 @@ if [ -n "$MACHINE" ]; then
     JATO_BUDGET=(-e "JATO_MAX_SIZE=${RELEASE_JATO_GB}GiB")
 elif $DOCKER --version 2>/dev/null | grep -qi podman && [ "$(id -u)" != 0 ]; then
     USERNS=(--userns=keep-id)
+    # The Git store and Cargo registry are shared with the host. Leave
+    # their labels alone. Rootless Podman can run these release containers
+    # under the caller's label, as it does for the VM's shared directories.
+    if [ "$($DOCKER info --format '{{.Host.Security.Rootless}} {{.Host.Security.SELinuxEnabled}}' 2>/dev/null)" = "true true" ]; then
+        CONTAINER_OPTS+=(--security-opt label=disable)
+    fi
 fi
 # Podman gives a container the caller's proxy settings (HTTPS_PROXY and
 # the rest) unless told not to. One on this computer's own loopback (an
@@ -692,7 +700,13 @@ cat > "$WORK/machine-prepare.sh" <<'EOF'
 set -eu
 key=$1 uid=$2 gid=$3 files=$4 most=$5 queued=$6 filemax=$7
 shift 7
-sudo dnf -y install podman "$@"
+sudo dnf -y install podman zstd "$@"
+# Installing the build dependencies can update libzstd alone. Check the
+# command before saving an image that later releases will reuse.
+if ! zstd --version; then
+    sudo dnf -y upgrade zstd libzstd
+    zstd --version
+fi
 . ~/olo-prepare/release-image/platform.sh
 id=$(image_build podman --build-arg UID="$uid" --build-arg GID="$gid" -t olo-fedora44-build ~/olo-prepare/release-image)
 # (The image's layers as the release's containers see them, this user's own
@@ -1087,7 +1101,10 @@ fi
 lap "container image"
 # test-budget separates its untimed build from the timed run. Let it
 # finish before starting any release compilers on the same machine.
-SUITE=$(suite 2>> "$LOG") || suite_failed "the release suite failed$CACHE_SAID (see $LOG)" "$SUITE"
+if [ "${#RETRY_ARGS[@]}" -gt 0 ] && [ -n "$MACHINE" ]; then
+    fail "A retry needs the local checkout that ran the full release suite."
+fi
+SUITE=$(suite "${RETRY_ARGS[@]}" 2>> "$LOG") || suite_failed "the release suite failed$CACHE_SAID (see $LOG)" "$SUITE"
 while IFS= read -r line; do
     case $line in "test-budget: "*) say "$line" ;; *) printf '%s\n' "$line" >> "$LOG" ;; esac
 done <<< "$SUITE"
@@ -1148,7 +1165,21 @@ step "3b. the helper Rex carries"
 # didn't build carries an empty one, and Activity then shows nothing of the
 # desktop's agents at all. It must be there for this machine, and answer
 # for agents — `agent --protocol` and `agent` (BUG-29).)
-IN="tools/dev/rex-carried-check target/release" in_image >> "$LOG" 2>&1 || fail "Rex carries no helper that answers for agents (see $LOG)"
+# The VM's build directory goes away before step 10. Keep this build's
+# helpers in the shared work folder beside the image inputs.
+HOST_INPUTS="$IMAGE_DIR/host-upgrade"
+check_helper="tools/dev/rex-carried-check target/release"
+host_mount=()
+if [ "$DRY" = 0 ] && [ "${OLO_NO_HOST_UPGRADE:-}" != 1 ]; then
+    mkdir -m 0700 "$HOST_INPUTS"
+    check_helper+=" --stage-host /release-host"
+    host_mount=(-v "$HOST_INPUTS:/release-host")
+fi
+IN="$check_helper" in_image "${host_mount[@]}" >> "$LOG" 2>&1 || fail "Rex carries no helper that answers for agents (see $LOG)"
+if [ -d "$HOST_INPUTS/target" ]; then
+    ln -s "$ROOT" "$HOST_INPUTS/src"
+    ln -s "$DIST" "$HOST_INPUTS/target/dist"
+fi
 say "$(grep -E '^PASS: ' "$LOG" | tail -1)"
 lap "helper"
 
@@ -1200,6 +1231,10 @@ set -e
 # (What dnf says when it can't is said: thrown away, a mirror it couldn't
 # reach ended the publish with no word of why.)
 dnf -y -q install libinput libseat libdisplay-info libxkbcommon mesa-libgbm mesa-libEGL libdrm pixman freetype harfbuzz fontconfig pipewire-libs pulseaudio-libs elfutils-libelf pam vulkan-loader sqlite-libs openssl-libs kmod-libs zstd tar > /tmp/dnf.log 2>&1 || { echo "couldn't install the libraries to check against: $(tail -2 /tmp/dnf.log | tr '\n' ' ')"; exit 3; }
+if ! zstd --version; then
+    dnf -y -q upgrade zstd libzstd
+    zstd --version
+fi
 mkdir -p /x && cd /x && zstd -dc /dist/$ARCHIVE | tar -xf -
 n=0; for b in olo/bin/*; do out=$(ldd "$b" 2>&1 | grep "not found" || true); if [ -n "$out" ]; then echo "$b: $out"; n=$((n+1)); fi; done
 total=$(ls olo/bin | wc -l)
@@ -1386,12 +1421,15 @@ lap "readme changelog"
 step "10. this host"
 if [ "${OLO_NO_HOST_UPGRADE:-}" = 1 ]; then
     say "left as it is (OLO_NO_HOST_UPGRADE)"
-elif out=$(OLO_RELEASE_WORK="$WORK" "$REPO/tools/dev/host-upgrade" 2>&1); then
+elif out=$(OLO_RELEASE_WORK="$HOST_INPUTS" "$REPO/tools/dev/host-upgrade" 2>&1); then
     echo "$out" >> "$LOG"
     say "$(echo "$out" | tail -1)"
 else
     echo "$out" >> "$LOG"
-    say "this host wasn't upgraded: $(echo "$out" | tail -1) (tools/dev/host-upgrade again)"
+    say "this host wasn't upgraded: $(echo "$out" | tail -1)"
+    if retry=$(mktemp -d "$WORK/retry.XXXXXXXX") && mv -- "$HOST_INPUTS" "$retry/inputs"; then
+        say "to retry this build: tools/dev/host-upgrade --work $(printf '%q' "$retry/inputs")"
+    fi
 fi
 URL=$(gh release view "$TAG" --json url -q .url)
 lap "this host"

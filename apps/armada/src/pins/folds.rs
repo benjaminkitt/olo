@@ -535,7 +535,11 @@ impl ArmadaApp {
         if targets.is_empty() {
             return;
         }
-        let Some(conn) = &self.conn else {
+        let confirmed = self.pins_confirmed();
+        let Some(conn) = self.conn.as_ref().filter(|_| confirmed) else {
+            if !confirmed && !matches!(choice, Choice::Fold { .. }) {
+                return;
+            }
             self.pins_pane.edits.reset(&mut self.pins);
             if matches!(choice, Choice::Fold { .. }) {
                 for pin in self.pins.iter_mut().filter(|p| selected(&p.name)) {

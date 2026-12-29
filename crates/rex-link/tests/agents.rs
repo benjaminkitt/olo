@@ -9,6 +9,9 @@
 //! are typed, so what the service reads and what it types are exact.
 //! (The agents themselves, against a made-up API, are `agents_live.rs`.)
 
+#[path = "support/scratch.rs"]
+mod scratch;
+
 use std::io::Write as _;
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
@@ -104,6 +107,7 @@ struct Rig {
     lead_window: String,
     lead_block: String,
     extra_env: Vec<(String, String)>,
+    scratch: Option<tempfile::TempDir>,
 }
 
 impl Drop for Rig {
@@ -124,8 +128,8 @@ impl Drop for Rig {
         } else {
             std::thread::sleep(Duration::from_millis(100));
         }
-        if std::env::var_os("OLO_AGENTS_TEST_KEEP").is_none() {
-            let _ = std::fs::remove_dir_all(&self.dir);
+        if std::env::var_os("OLO_AGENTS_TEST_KEEP").is_some() && let Some(dir) = self.scratch.take() {
+            let _ = dir.keep();
         }
     }
 }
@@ -142,15 +146,14 @@ impl Rig {
             eprintln!("skipped: {REX} isn't installed");
             return None;
         }
-        static N: AtomicUsize = AtomicUsize::new(0);
-        let dir = PathBuf::from(format!("/var/tmp/olo-agents-test-{}-{}-{tag}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-        let _ = std::fs::remove_dir_all(&dir);
+        let (scratch, dir) = scratch::new(tag);
         for sub in ["home", "run", "st", "agents", "bin", "stage", "work"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
         let sock = dir.join("rex.sock");
         let server = Self::serve(&dir, &sock);
         let mut rig = Self {
+            scratch: Some(scratch),
             dir,
             sock,
             server,
@@ -7319,15 +7322,12 @@ fn repro_case2_trust_presses_down_twice_on_slow_redraw() {
 #[ignore = "live: rex-link, a real server and helper processes"]
 #[test]
 fn a_slow_write_of_the_registry_never_lands_over_a_newer_one() {
-    let barrier_dir = PathBuf::from(format!("/var/tmp/olo-writer-barrier-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&barrier_dir);
-    std::fs::create_dir_all(&barrier_dir).unwrap();
+    let (_barrier, barrier_dir) = scratch::new("writer-barrier");
     let enter = barrier_dir.join("entered");
     let release = barrier_dir.join("release");
     let barrier_env = format!("{}:{}", enter.display(), release.display());
 
     let Some(rig) = Rig::start_with_env("writer-race", &[("OLO_REX_AGENTS_TEST_WRITER_BARRIER", &barrier_env), ("OLO_REX_AGENTS_MINDER_REPORTS_MS", "8000")]) else {
-        let _ = std::fs::remove_dir_all(&barrier_dir);
         return;
     };
     rig.stand_in("claude");
@@ -7377,7 +7377,6 @@ fn a_slow_write_of_the_registry_never_lands_over_a_newer_one() {
     assert_eq!(rig.status("fresh")["running"], json!(true));
     rig.json(&["stop", &minder, "--force", "--json"]);
     rig.json(&["stop", "fresh", "--force", "--json"]);
-    let _ = std::fs::remove_dir_all(&barrier_dir);
 }
 
 /// Update 11 Findings 1 & 8:
@@ -7438,15 +7437,12 @@ fn update11_queued_minder_cannot_spend_future_grant_and_empty_box_exit_2() {
 #[ignore = "live: rex-link, a real server and helper processes"]
 #[test]
 fn update11_startup_trust_foreign_partial_blank_and_slow_save() {
-    let barrier_dir = PathBuf::from(format!("/var/tmp/olo-trust-barrier-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&barrier_dir);
-    std::fs::create_dir_all(&barrier_dir).unwrap();
+    let (_barrier, barrier_dir) = scratch::new("trust-barrier");
     let enter = barrier_dir.join("entered");
     let release = barrier_dir.join("release");
     let barrier_env = format!("{}:{}", enter.display(), release.display());
 
     let Some(rig) = Rig::start_with_env("u11-trust", &[("OLO_REX_AGENTS_TEST_WRITER_BARRIER", &barrier_env)]) else {
-        let _ = std::fs::remove_dir_all(&barrier_dir);
         return;
     };
     rig.stand_in("claude");
@@ -7548,7 +7544,6 @@ fn update11_startup_trust_foreign_partial_blank_and_slow_save() {
     assert_eq!(q["state"], "waiting_question", "{q}");
     assert_eq!(String::from_utf8_lossy(&rig.keys("foreign")[f_before..]), "\x1b[B", "foreign folder after Down must NEVER receive Return!");
     rig.json(&["stop", "foreign", "--force", "--json"]);
-    let _ = std::fs::remove_dir_all(&barrier_dir);
 }
 
 /// Update 11 Findings 4, 6, 7:
@@ -7797,14 +7792,11 @@ fn round3_unread_minded_approval_survives_handover_and_drain_timeout_aborts_clea
 
     // (b) Barrier-held handover drain-timeout abort + non-zero `retire` exit + socket rebind
     //     via `OLO_REX_AGENTS_TEST_DRAIN_MS` + `OLO_REX_AGENTS_TEST_WRITER_BARRIER`!
-    let barrier_dir = PathBuf::from(format!("/var/tmp/olo-drain-barrier-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&barrier_dir);
-    std::fs::create_dir_all(&barrier_dir).unwrap();
+    let (_barrier, barrier_dir) = scratch::new("drain-barrier");
     let enter = barrier_dir.join("entered");
     let release = barrier_dir.join("release");
     let barrier_env = format!("{}:{}", enter.display(), release.display());
     let Some(rig_d) = Rig::start_with_env("r3-drain-abort", &[("OLO_REX_AGENTS_TEST_DRAIN_MS", "300"), ("OLO_REX_AGENTS_TEST_WRITER_BARRIER", &barrier_env)]) else {
-        let _ = std::fs::remove_dir_all(&barrier_dir);
         return;
     };
     rig_d.stand_in("claude");
@@ -7832,7 +7824,6 @@ fn round3_unread_minded_approval_survives_handover_and_drain_timeout_aborts_clea
         std::fs::write(&release, b"go\n").unwrap();
         (start_t.join().unwrap(), out)
     });
-    let _ = std::fs::remove_dir_all(&barrier_dir);
     assert!(!retire_out.status.success(), "Neon #1/Astra #22: aborted retire must return non-zero, got: {retire_out:?}");
     assert_eq!(start_res["ok"], true, "admitted start must complete cleanly despite drain-timeout handover abort: {start_res}");
     // Incumbent MUST still be the running service (same PID & start_ticks) with its socket rebound and responsive!

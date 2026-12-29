@@ -1971,7 +1971,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             *window.meta().confined.borrow_mut() = None;
         }
         self.carry_to_output(window, from, to, home);
-        window.meta().arrived.set(self.space.element_geometry(window));
+        window.meta().arrived.set(self.space.element_geometry(window).filter(|_| window.meta().placed.get()));
         // Full screen, it fills the display it's on now, at its size (off
         // the one it left: the display it left drew it, over its own
         // workspace, while it was in a tile's place on this one; tile-qa).
@@ -2099,6 +2099,12 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let frame = self.space.element_geometry(window)?;
         let along = Self::zoomed_along(window);
         let follows = follows_display(self.is_zoomed(window), Self::tiled(window).is_some(), Self::zoomed_to_part(window));
+        // Before the first buffer the frame holds at most the decoration.
+        // Carrying it would ask the app for 1 × 1. Give the window a
+        // cascade slot and let refit use the size its app draws.
+        if !follows && along.is_none() && window.content_size().is_empty() {
+            return None;
+        }
         Some(Carried {
             frame: (!follows).then_some(frame),
             pre: window.user_data().get::<PreZoom>().and_then(|p| *p.0.borrow()),
@@ -2792,16 +2798,15 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     pub fn show_desktop(&mut self) {
         let hidden: Vec<WindowElement> = std::mem::take(&mut self.desktop_shown);
         let back: Vec<WindowElement> = hidden.into_iter().filter(|w| w.meta().minimized.get() && self.parked.0.borrow().contains(w)).collect();
-        if !back.is_empty() {
-            for w in &back {
-                self.restore(w);
+        if let Some((front, below)) = back.split_last() {
+            for w in below {
+                self.restore_without_focus(w);
             }
+            self.restore(front);
             return;
         }
         let visible: Vec<WindowElement> = self.space.elements().cloned().collect();
-        for w in visible.iter().rev() {
-            self.minimize(w);
-        }
+        self.minimize_mapped(&visible);
         self.desktop_shown = visible;
     }
 

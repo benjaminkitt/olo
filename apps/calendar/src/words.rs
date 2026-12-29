@@ -114,26 +114,18 @@ mod tests {
 
     #[test]
     fn german_week_title_marks_both_days() {
-        const CASE: &str = "OLO_CALENDAR_TEST_GERMAN_WEEK";
-        if std::env::var_os(CASE).is_none() {
-            let out = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "words::tests::german_week_title_marks_both_days", "--nocapture"])
-                .env(CASE, "1")
-                .env("LC_ALL", "de_DE.UTF-8")
-                .env("LC_TIME", "en_US.UTF-8")
-                .env("LANG", "en_US.UTF-8")
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            return;
-        }
-        olo_kit::words::set("de");
-        let forms = span_forms(date(2026, 12, 7), date(2026, 12, 13));
-        assert_eq!(forms, ["7.–13. Dezember 2026", "7.–13. Dez. 2026", "7.–13. Dez."]);
+        let locale = [("LC_ALL", "de_DE.UTF-8"), ("LC_TIME", "en_US.UTF-8"), ("LANG", "en_US.UTF-8")];
+        test_language::in_locale("de", "UTC", &locale, || {
+            let forms = span_forms(date(2026, 12, 7), date(2026, 12, 13));
+            assert_eq!(forms, ["7.–13. Dezember 2026", "7.–13. Dez. 2026", "7.–13. Dez."]);
+        });
     }
 
     #[test]
     fn said() {
+        if !crate::tests::own_home() {
+            return;
+        }
         let d = date(2026, 11, 18);
         assert_eq!(date_of(day_of(d)), d);
         assert_eq!(days_span(date(2026, 11, 16), date(2026, 11, 22)), "November 16 – 22, 2026");

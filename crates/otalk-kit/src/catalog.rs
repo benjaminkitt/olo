@@ -565,8 +565,7 @@ fn bind(text: &str, offset: u32, program: &Program, english: &Words, language: &
 }
 
 #[cfg(test)]
-#[path = "../../../tools/dev/test_language.rs"]
-pub(crate) mod test_language;
+pub(crate) use olo_kit::test_language;
 
 #[cfg(test)]
 mod tests;

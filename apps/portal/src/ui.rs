@@ -4,7 +4,27 @@
 //! the portal ending) answers no as its view is dropped, so a request never
 //! waits on a window that isn't there.
 
-use olo_kit::{View, WindowHandle, WindowOptions};
+use std::time::{Duration, Instant};
+
+use olo_kit::{Cx, View, WindowHandle, WindowOptions};
+
+/// Give the person half a second to see the request before a click
+/// or key can share a screen or grant control. Start when the dialog
+/// first has the keyboard. The picker also checks this on a double click.
+pub fn can_grant<V: View>(cx: &mut Cx<V>) -> bool {
+    const DELAY: Duration = Duration::from_millis(500);
+    #[derive(Default)]
+    struct Activated(Option<Instant>);
+
+    if let Some(at) = cx.window_state::<Activated>().0 {
+        return at.elapsed() >= DELAY;
+    }
+    if cx.is_window_active() {
+        cx.window_state::<Activated>().0 = Some(Instant::now());
+        cx.after_do(DELAY, |_, cx| cx.invalidate());
+    }
+    false
+}
 
 /// An answer to a request, given once: `give`n, or `cancel` when dropped
 /// unanswered.
@@ -41,24 +61,30 @@ pub fn over(options: WindowOptions, parent: &str) -> WindowOptions {
 
 /// A dialog on screen, as the portal keeps it: to close when the app
 /// that asked cancels, and to know it's still up (an upgrade waits).
-pub struct Shown {
-    close: Box<dyn Fn() + Send>,
-    open: Box<dyn Fn() -> bool + Send>,
+pub enum Shown {
+    Here { close: Box<dyn Fn() + Send>, open: Box<dyn Fn() -> bool + Send> },
+    AfterReload(crate::dialog::Open),
 }
 
 impl Shown {
     pub fn of<V: View>(window: WindowHandle<V>) -> Shown {
         let closing = window.clone();
-        Shown { close: Box::new(move || closing.close()), open: Box::new(move || window.is_open()) }
+        Self::Here { close: Box::new(move || closing.close()), open: Box::new(move || window.is_open()) }
     }
 
     /// Closes it (it answers no as it goes).
     pub fn close(&self) {
-        (self.close)()
+        match self {
+            Self::Here { close, .. } => close(),
+            Self::AfterReload(dialog) => dialog.close(),
+        }
     }
 
     pub fn is_open(&self) -> bool {
-        (self.open)()
+        match self {
+            Self::Here { open, .. } => open(),
+            Self::AfterReload(dialog) => dialog.is_open(),
+        }
     }
 }
 

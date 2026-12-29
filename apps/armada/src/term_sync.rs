@@ -160,6 +160,8 @@ pub struct TermSync {
     /// Asks made, and the one waiting for its answer.
     asks: u64,
     asked: Option<u64>,
+    /// The host sent a numbered change after we asked for the pending snapshot.
+    pushed_while_asking: bool,
     /// Asked again while one was waiting: asked when that one is answered.
     again: bool,
     /// The terminal the copy is of and the number of the last change it holds: none till a
@@ -257,6 +259,7 @@ impl TermSync {
         }
         self.asks += 1;
         self.asked = Some(self.asks);
+        self.pushed_while_asking = false;
         Some(self.asks)
     }
 
@@ -417,7 +420,17 @@ impl TermSync {
             // the words stayed over a screen in step, its pushes applied with nothing
             // asked.)
             Answer::Refused | Answer::Failed if self.at.is_some() => self.clear_kept(),
-            Answer::Refused => self.refused = true,
+            Answer::Refused => {
+                // A prompt can arrive just before the refusal and be the last
+                // output the host sends until the person types.
+                again |= !ended && self.pushed_while_asking;
+                self.refused = true;
+            }
+            Answer::Failed if !ended && self.let_go.is_some() && !self.refused => {
+                // Retry a broken gap repair once, then wait for fresh output.
+                self.refused = true;
+                again = true;
+            }
             Answer::Failed => {}
         }
         if !matches!(out.first(), Some(Do::Load { .. })) {
@@ -478,6 +491,7 @@ impl TermSync {
         self.unnumbered = None;
         self.keep(pty_id, seq, change);
         if self.asked.is_some() {
+            self.pushed_while_asking = true;
             return Vec::new();
         }
         self.ask().map(Do::Attach).into_iter().collect()
@@ -513,6 +527,34 @@ mod tests {
 
     fn out(bytes: &[u8]) -> Change {
         Change::Out(bytes.to_vec())
+    }
+
+    #[test]
+    fn a_quiet_terminal_recovers_after_an_early_push_and_a_snapshot_refusal() {
+        let mut s = TermSync::default();
+        s.show(Some(("t".into(), "a".into())));
+        let first = s.ask().unwrap();
+        assert!(s.pushed(Some("p1"), Some(5), out(b"$")).is_empty());
+        let [Do::Attach(retry)] = s.answered(first, Answer::Refused, false)[..] else { panic!("the prompt arrived but the pane stayed blank") };
+        assert_eq!(s.answered(retry, snapshot(4), false), [Do::Load { bytes: b"x".to_vec(), numbered: true }, Do::Apply(out(b"$"))]);
+        assert_eq!(s.input_pty(), Some("p1"));
+    }
+
+    #[test]
+    fn a_failed_gap_recovery_retries_once_and_restores_input_only_on_a_whole_copy() {
+        let mut s = TermSync::default();
+        s.show(Some(("t".into(), "a".into())));
+        let first = s.ask().unwrap();
+        s.answered(first, snapshot(4), false);
+        let [Do::Attach(n)] = s.pushed(Some("p1"), Some(6), out(b"$"))[..] else { panic!("missed change 5") };
+        let [Do::Attach(retry)] = s.answered(n, Answer::Failed, false)[..] else { panic!("the failed refresh left the terminal without input") };
+        assert_eq!(s.input_pty(), None);
+        assert_eq!(s.answered(retry, snapshot(5), false), [Do::Load { bytes: b"x".to_vec(), numbered: true }, Do::Apply(out(b"$"))]);
+        assert_eq!(s.input_pty(), Some("p1"));
+        let [Do::Attach(n)] = s.pushed(Some("p1"), Some(8), out(b"!"))[..] else { panic!("missed change 7") };
+        let [Do::Attach(retry)] = s.answered(n, Answer::Failed, false)[..] else { panic!("no retry for the new gap") };
+        assert!(s.answered(retry, Answer::Failed, false).is_empty(), "a silent peer kept the window asking");
+        assert_eq!(s.input_pty(), None);
     }
 
     /// The same agent shown again while its copy is in step (a press on its row, Show

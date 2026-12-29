@@ -25,7 +25,9 @@ pub fn demo() -> bool {
 }
 
 fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+    // As in olo_xdg, a path under a file cannot hold settings or a
+    // daemon socket when the environment gives us no absolute home.
+    olo_xdg::home_dir().unwrap_or_else(|| PathBuf::from("/dev/null"))
 }
 
 /// kache's settings file.
@@ -1036,9 +1038,41 @@ pub fn made_up(now: u64) -> Snapshot {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn missing_home_never_uses_the_current_directory_as_kaches_store() {
+        let thread = std::thread::current();
+        let test = thread.name().unwrap();
+        let invocation = test_invocation::Invocation { marker: "OLO_KACHE_NO_HOME", test, args: &["--exact", test] };
+        if !invocation.is_child() {
+            for home in [None, Some("relative")] {
+                let dir = crate::test_dir::new("kache-home-");
+                let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+                command.env_clear().current_dir(dir.path());
+                if let Some(home) = home {
+                    command.env("HOME", home);
+                }
+                let mut child = invocation.prepare(&mut command).spawn().unwrap();
+                assert!(test_child::wait(&mut child, std::time::Instant::now() + std::time::Duration::from_secs(30)).success());
+                assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+            }
+            return;
+        }
+        assert!(save_settings(&[]).is_err());
+        assert!(cache_dir().is_absolute());
+        assert!(socket_path().is_absolute());
+    }
 
     #[test]
     fn build_results_use_the_language_of_the_window() {
@@ -1080,7 +1114,8 @@ mod tests {
     /// day's log here were).
     #[test]
     fn passed_through_by_why() {
-        let now = now_ms();
+        // The events one minute ago are in the current hour.
+        let now = 24 * 3_600_000 + 90_000;
         let passed = |why: &str| Event { at_ms: now - 60_000, crate_name: "c".into(), result: "passthrough".into(), passthrough: Some(why.into()), ..Event::default() };
         let events = [
             passed("adaptive seed"),

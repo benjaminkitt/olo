@@ -119,7 +119,7 @@ impl Controls {
                     .items_center()
                     .gap(px(m::SPACING))
                     .child(Button::new("Count").on_click(cx.msg(Msg::Click)))
-                    .child(Button::new("Small").small())
+                    .child(Button::new("Small").small().height(m::CONTROL_HEIGHT).beside(olo_kit::style::PLAIN_SIZE))
                     .child(Button::new("Pushed").pushed(true))
                     .child(Button::new("Disabled").enabled(false))
                     .child(Button::new("OK").default(true).on_click(cx.msg(Msg::Click))),
@@ -159,7 +159,7 @@ fn main() {
                 cx.invalidate();
             });
             // (Longer than its field: not being edited, it ends in "…".)
-            let off = text_field(cx, |f| f.name("Off").with_text("Nothing here can be typed in or changed"));
+            let off = text_field(cx, |f| f.name("Off").with_text("Nothing here can be typed in or changed").may_shorten());
             off.update(cx, |f, cx| f.set_enabled(false, cx));
             Controls {
                 wrap: true,

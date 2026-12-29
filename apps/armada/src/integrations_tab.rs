@@ -267,6 +267,7 @@ pub(super) struct Pane {
     pub(super) list: ListModel,
     pub(super) filter: Child<TextField>,
     pub(super) filter_drawn: bool,
+    scope_menu: olo_kit::widgets::menu_field::Opener,
     at: Option<usize>,
     from: std::sync::Weak<ArmadaConn>,
     ticket: u64,
@@ -293,6 +294,7 @@ impl Pane {
             places,
             filter,
             filter_drawn: false,
+            scope_menu: Default::default(),
             at: None,
             from: Default::default(),
             start_skills: false,
@@ -312,6 +314,10 @@ impl Pane {
 
     pub(super) fn skills(&self) -> bool {
         self.at.is_some_and(|i| self.places[i].skills)
+    }
+
+    pub(super) fn open_scope(&self, cx: &mut Cx<ArmadaApp>) -> bool {
+        self.at.is_some() && self.scope_menu.open(cx)
     }
 
     /// Whether a server or a skill can be added. A server waits for a list of this read to
@@ -792,6 +798,7 @@ impl ArmadaApp {
             head = head.child(ArrowButton::back("Show Agents").on_click(cx.msg(Msg::ShowSidebar)));
         }
         let range = MenuField::new("mcp-scope", ["All", "Projects", "Global"].map(SharedString::from).to_vec(), if project.is_empty() { 2 } else { pane.choice().map_or(0, |c| c.range.min(2)) })
+            .opener(&pane.scope_menu)
             .enabled(!project.is_empty())
             .name("Scope")
             .on_change(cx.msg_with(|i: &usize| Msg::Integrations(Action::Range(*i))));
@@ -1013,8 +1020,9 @@ mod tests {
             app.message(Msg::SelectTab(MainTab::Integrations.index()), cx);
         });
         assert!(comes_to_show(&window, "https://orchard.example/mcp"));
+        assert!(ask(&window, |app, cx| app.command("integrations.scope", cx)));
+        assert!(crate::projects::test_host::choose(&window, "2"), "Scope opens the field where Global is the third choice");
         let editor = ask(&window, |app, cx| {
-            app.message(Msg::Integrations(Action::Range(2)), cx);
             app.message(Msg::Integrations(Action::Open(Task::Test)), cx);
             app.message(Msg::Integrations(Action::Range(1)), cx);
             app.integrations.dialog.clone().unwrap()

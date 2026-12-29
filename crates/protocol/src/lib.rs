@@ -49,6 +49,7 @@ pub mod rescue;
 mod runtime;
 pub mod screen_fill;
 pub mod services;
+pub mod settings_edit;
 pub mod sharing;
 pub mod shortcuts;
 pub mod sound;
@@ -441,6 +442,9 @@ pub enum Request {
     /// (`commands.json`), so their programs and arguments never reach
     /// the apps that read settings.
     Commands,
+    /// Backup restored `commands.json`. Read it again without saving an
+    /// edit. A missing or unreadable list leaves the current shortcuts active.
+    ReloadCommands,
     /// Replace the person's command shortcuts with `commands` (an empty
     /// list clears them) and save them. `SetSettings` never changes them.
     SetCommands {
@@ -509,6 +513,12 @@ pub enum Request {
     SetSettings {
         settings: Settings,
     },
+    /// Apply only the settings this client changed. An intervening
+    /// change to the same field refuses the edit.
+    EditSettings {
+        before: Box<Settings>,
+        settings: Box<Settings>,
+    },
     /// Save a PNG of one screen (`output`, or the one the pointer is on)
     /// or of one window, answering once the file is complete.
     Screenshot {
@@ -529,6 +539,23 @@ pub enum Request {
         /// Headless only: what the screen itself holds, as the display
         /// would be sent it (in its colours: P3's numbers, PQ in HDR),
         /// not the sRGB picture a screenshot is.
+        #[serde(default)]
+        as_shown: bool,
+    },
+    /// Like `Screenshot`, for a Unix path that cannot be sent as UTF-8.
+    /// Use `Screenshot` for text paths so earlier servers can still read them.
+    ScreenshotBytes {
+        path: Vec<u8>,
+        #[serde(default)]
+        output: Option<String>,
+        #[serde(default)]
+        window: Option<WindowId>,
+        #[serde(default = "yes")]
+        border: bool,
+        #[serde(default)]
+        pointer: bool,
+        #[serde(default)]
+        format: ImageFormat,
         #[serde(default)]
         as_shown: bool,
     },
@@ -911,21 +938,18 @@ pub enum Request {
     Synthetic {
         events: Vec<SyntheticEvent>,
     },
-    /// What this connection presses from here on ([`Request::Synthetic`]:
-    /// a key, a keysym, a button; not a finger on a touch screen) is
-    /// its own: when the connection ends, whatever of it is still down
-    /// is let go. No more than 256 at once: one more is refused, not
-    /// pressed. What was down already by a hand that owns nothing is
-    /// not its own; what another owner had and it pressed is. For
-    /// whoever holds input for as long as it lives (a viewer that has
-    /// taken control of a screen, the helper that carries a person's keys
-    /// to a host's screen): killed with a key down, it left the key down
-    /// for good, with nobody to let it go. Not the rule for every
-    /// connection: a tool that presses in one connection and lets go in
-    /// the next (`tsession down … up`, a drag in steps) keeps what it
-    /// holds. An app_server that doesn't know this answers with an
-    /// error, and things are as they were.
+    /// Track the synthetic keys, buttons and gestures this connection
+    /// presses from now on. When the controller disconnects, app_server
+    /// releases what it still owns and cancels pending taps. A second
+    /// controller can take over a key or button. A controller cannot
+    /// take ownership of a key or button already held by hand. The
+    /// connection can hold up to 256 inputs at once. An ordinary tool
+    /// can still press on one connection and release on another.
     OwnInput,
+    /// End this connection's `OwnInput` and acknowledge the releases
+    /// before another controller can take over the screen. Only an
+    /// older server that rejects this request needs explicit releases.
+    ReleaseInput,
     /// A program may control the computer (olo-portal only: its
     /// RemoteDesktop portal, once the person has said yes): the next
     /// libei connection olo-portal makes to app_server's EIS socket
@@ -2207,6 +2231,10 @@ pub struct UsableArea {
     /// column below or above a corner Deskbar. Older servers omit it.
     #[serde(default)]
     pub free: Option<Frame>,
+    /// Where Bottom surfaces take clicks above the desktop, in desktop
+    /// coordinates. Full-display surfaces leave the icon layout alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub desktop_exclusions: Vec<Frame>,
 }
 
 /// Whether auto-tiling is on for a display (its connector).
@@ -2318,9 +2346,15 @@ pub struct OutputInfo {
     pub current_mode: Option<Mode>,
     pub scale: f64,
     pub position: (i32, i32),
-    /// Clockwise rotation in degrees: 0, 90, 180 or 270.
+    /// Rotation chosen in Preferences, in clockwise degrees.
     #[serde(default)]
     pub rotation: u16,
+    /// Rotation on screen now, including a turn from the accelerometer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_rotation: Option<u16>,
+    /// The rectangle app_server gives this display in the desktop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logical_bounds: Option<Frame>,
     /// The main display: the desktop lives here.
     #[serde(default)]
     pub main: bool,
@@ -2438,6 +2472,23 @@ pub fn workspace_name(display: Option<i32>, index: u32) -> String {
 }
 
 impl OutputInfo {
+    /// Size of a captured picture, in pixels, with the display turned.
+    pub fn pixel_size(&self) -> (u32, u32) {
+        let Some(mode) = &self.current_mode else { return (0, 0) };
+        let (w, h) = (mode.width.max(0) as u32, mode.height.max(0) as u32);
+        if self.effective_rotation.unwrap_or(self.rotation) % 180 == 90 { (h, w) } else { (w, h) }
+    }
+
+    /// Where windows fit, in logical pixels. Older servers sent only
+    /// the mode, scale, position and configured rotation.
+    pub fn desktop_frame(&self) -> Frame {
+        self.logical_bounds.unwrap_or_else(|| {
+            let (w, h) = self.pixel_size();
+            let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
+            Frame { x: self.position.0, y: self.position.1, width: (f64::from(w) / scale).ceil() as i32, height: (f64::from(h) / scale).ceil() as i32 }
+        })
+    }
+
     /// Part of the desktop, with windows of its own. Mirrors and displays
     /// switched off have none.
     pub fn in_desktop(&self) -> bool {
@@ -3791,6 +3842,7 @@ pub enum TermFontWeight {
 pub struct TerminalSettings {
     /// Where New Worktree… makes a repository's worktrees:
     /// `<this>/<repository>/<worktree>` (`~` for the home folder).
+    #[serde(deserialize_with = "TerminalSettings::read_worktrees")]
     pub worktrees: String,
     /// Claude Code and Codex in a tab of a group are told the group's
     /// name and the repositories its tabs are in (Terminal's
@@ -3829,6 +3881,13 @@ pub struct TerminalSettings {
 }
 
 impl TerminalSettings {
+    // Older Preferences saved an empty field verbatim while showing
+    // ~/worktrees. Use that folder for saved settings and live updates.
+    fn read_worktrees<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
+        let folder = String::deserialize(input)?;
+        Ok(if folder.is_empty() { Self::default().worktrees } else { folder })
+    }
+
     fn deserialized_omitted() -> Self {
         Self { tint_chosen_tab: None, ..Self::default() }
     }
@@ -5388,8 +5447,15 @@ impl KeyboardSettings {
             }
             self.recorded_on = Some(waiting).filter(|w| !w.is_empty());
         }
-        let mut layouts: Vec<(String, String)> = self.recorded_on.iter().flatten().map(|r| (r.layout.clone(), r.variant.clone())).collect();
-        layouts.dedup();
+        // The first layout named gets first choice of the shortcuts.
+        // Interleaved profiles can name that layout again later.
+        let mut seen = std::collections::BTreeSet::new();
+        let mut layouts = Vec::new();
+        for r in self.recorded_on.iter().flatten() {
+            if seen.insert((&r.layout, &r.variant)) {
+                layouts.push((r.layout.clone(), r.variant.clone()));
+            }
+        }
         let mut named = false;
         for (layout, variant) in layouts {
             if let Some(letters) = letters(&KeyboardSettings { layout: layout.clone(), variant: variant.clone(), ..Default::default() }) {
@@ -5702,19 +5768,18 @@ fn time_left(deadline: Instant) -> io::Result<Duration> {
     if left.is_zero() { Err(io::ErrorKind::TimedOut.into()) } else { Ok(left) }
 }
 
-fn open_until(path: &Path, deadline: Instant) -> io::Result<UnixStream> {
+fn open_until(address: &rustix::net::SocketAddrUnix, deadline: Instant) -> io::Result<UnixStream> {
     use rustix::{
         io::Errno,
-        net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType},
+        net::{self, AddressFamily, SocketFlags, SocketType},
     };
 
-    let address = SocketAddrUnix::new(path)?;
     loop {
         let socket = UnixStream::from(net::socket_with(AddressFamily::UNIX, SocketType::STREAM, SocketFlags::CLOEXEC, None)?);
         // On Linux, the send timeout also limits connect's wait for
         // room in a Unix socket's accept queue.
         socket.set_write_timeout(Some(time_left(deadline)?))?;
-        match net::connect(&socket, &address) {
+        match net::connect(&socket, address) {
             Ok(()) => {
                 time_left(deadline)?;
                 return Ok(socket);
@@ -5728,7 +5793,15 @@ fn open_until(path: &Path, deadline: Instant) -> io::Result<UnixStream> {
 
 impl UnixDeadlineStream {
     pub fn connect_until(path: &Path, deadline: Instant) -> io::Result<Self> {
-        Ok(Self::from_stream_until(open_until(path, deadline)?, deadline))
+        let address = rustix::net::SocketAddrUnix::new(path)?;
+        Ok(Self::from_stream_until(open_until(&address, deadline)?, deadline))
+    }
+
+    /// Connect to a Linux abstract socket. Pass the name without a leading NUL.
+    #[cfg(target_os = "linux")]
+    pub fn connect_abstract_until(name: &[u8], deadline: Instant) -> io::Result<Self> {
+        let address = rustix::net::SocketAddrUnix::new_abstract_name(name)?;
+        Ok(Self::from_stream_until(open_until(&address, deadline)?, deadline))
     }
 
     /// Read and write an already connected blocking socket within one deadline.
@@ -5862,6 +5935,12 @@ impl Client {
             match self.read()? {
                 // Events can interleave with replies on a subscribed connection.
                 Reply::Event { .. } => continue,
+                Reply::Error { message } if message.starts_with("bad request: unknown variant `edit_settings`,") => {
+                    if let Request::EditSettings { before, settings } = req {
+                        return self.edit_older_server(before, settings);
+                    }
+                    return Err(ClientError::Server(message));
+                }
                 Reply::Error { message } => return Err(ClientError::Server(message)),
                 reply => return Ok(reply),
             }
@@ -5871,6 +5950,9 @@ impl Client {
     pub fn send(&mut self, req: &Request) -> Result<(), ClientError> {
         self.reader.get_ref().check_deadline()?;
         let mut line = serde_json::to_vec(req)?;
+        if matches!(req, Request::EditSettings { .. }) && line.len() > settings_edit::MAX_BYTES {
+            return Err(ClientError::Io(io::Error::new(io::ErrorKind::InvalidInput, "Settings edit too large.")));
+        }
         line.push(b'\n');
         self.reader.get_mut().write_all(&line)?;
         self.reader.get_ref().check_deadline()?;
@@ -6160,6 +6242,23 @@ mod tests {
         }
     }
 
+    /// Clearing the field in older Preferences saved an empty string
+    /// while showing ~/worktrees. Terminal then used its working folder.
+    #[test]
+    fn terminal_uses_the_folder_preferences_showed_when_worktrees_was_empty() {
+        for (file, folder) in [
+            (r#"{"terminal":{"worktrees":""}}"#, "~/worktrees"),
+            (r#"{"terminal":{}}"#, "~/worktrees"),
+            (r#"{"terminal":{"worktrees":"~/Projects/Work trees "}}"#, "~/Projects/Work trees "),
+            (r#"{"terminal":{"worktrees":"/"}}"#, "/"),
+        ] {
+            let settings: Settings = serde_json::from_str(file).unwrap();
+            assert_eq!(settings.terminal.worktrees, folder);
+            let wire = serde_json::to_value(&settings).unwrap();
+            assert_eq!(wire["terminal"]["worktrees"], folder);
+        }
+    }
+
     /// Tracker's columns: a settings file from before the width was
     /// saved has the width Tracker comes with; one that says anything
     /// is held to the least and the most where it is used, and kept as
@@ -6280,6 +6379,37 @@ mod tests {
     }
 
     #[test]
+    fn a_shortcut_migration_retries_an_unavailable_layout_on_the_next_load() {
+        let mut keyboard = KeyboardSettings::default();
+        let recorded = |layout: &str, variant: &str, id: &str, keys: &str| Recorded {
+            layout: layout.into(),
+            variant: variant.into(),
+            profile: keyboard.profile.name.clone(),
+            shortcut: id.into(),
+            keys: keys.into(),
+        };
+        let first = recorded("fr", "bepo", "lock", "Cmd+L");
+        let last = recorded("fr", "bepo", "help", "Cmd+H");
+        let tags = vec![first.clone(), recorded("de", "", "read", "Cmd+R"), last.clone(), recorded("fr", "", "edit", "Cmd+E")];
+        for tag in &tags {
+            keyboard.profile.shortcuts.insert(tag.shortcut.clone(), vec![tag.keys.clone()]);
+        }
+        keyboard.recorded_on = Some(tags);
+        // The missing layout becomes available while the other layouts load.
+        // Both shortcuts on it must wait together, in their original order.
+        let available = std::cell::Cell::new(false);
+        assert!(keyboard.from_before_letters(|on| {
+            if on.layout == "de" {
+                available.set(true);
+            }
+            available.get().then(letters::Letters::default)
+        }));
+        assert_eq!(keyboard.recorded_on, Some(vec![first, last]));
+        assert!(keyboard.from_before_letters(|_| Some(letters::Letters::default())));
+        assert!(keyboard.recorded_on.is_none());
+    }
+
+    #[test]
     fn settings_before_profiles_become_one() {
         // As saved before: nothing changed but Caps Lock.
         let old = r#"{"keyboard":{"command_key":true,"caps_lock_control":false,"find_on_command_tap":false,"hints":true},"shortcuts":{}}"#;
@@ -6324,6 +6454,8 @@ mod tests {
             scale: 1.0,
             position: (x, 0),
             rotation: 0,
+            effective_rotation: None,
+            logical_bounds: None,
             main: false,
             mirror_of: mirror.map(Into::into),
             off: false,

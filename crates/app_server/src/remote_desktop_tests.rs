@@ -65,6 +65,30 @@ fn lid(closed: bool) -> InputEvent<Threaded> {
     InputEvent::SwitchToggle { event: Ev { time: 1000, device, data: Toggle { switch: Some(Switch::Lid), on: closed } } }
 }
 
+#[test]
+fn the_panel_regains_its_refresh_when_saver_ends_on_a_remote_display() {
+    use olo_protocol::power_mode::{Mode, Modes, State};
+    isolated("input_handler::touch_input_tests::remote_desktop_tests::the_panel_regains_its_refresh_when_saver_ends_on_a_remote_display", || {
+        let mut rig = Rig::start();
+        let _locker = rig.locker();
+        let _service = service(&mut rig);
+        let panel = rig.panels[0].clone();
+        let slow = panel.current_mode().unwrap();
+        let fast = smithay::output::Mode { refresh: 120_000, ..slow };
+        panel.add_mode(fast);
+        panel.change_current_state(Some(fast), None, None, None);
+        let modes = Modes { active: Mode::PowerSaver, available: Mode::ALL.to_vec(), degraded: None, drivers: vec![] };
+        rig.state.apply_power_policy(State { modes: Some(modes), ..Default::default() });
+        assert_eq!(panel.current_mode(), Some(slow));
+        enter(&mut rig);
+        assert_eq!(displays(&rig), [OUTPUT]);
+        rig.state.apply_power_policy(State::default());
+        rig.state.remote_ask(Ask::Leave);
+        assert!(rig.state.space.outputs().any(|o| o == &panel));
+        assert_eq!(panel.current_mode(), Some(fast));
+    });
+}
+
 // Security invariants 4 and 7 (#152): the session is locked before
 // REMOTE-1 goes, and every window is back where it was, on its own
 // display and workspace. A display plugged in meanwhile stays out.
@@ -418,5 +442,42 @@ fn a_repeated_shifted_keysym_releases_shift() {
         });
         let keyboard = rig.state.seat.get_keyboard().unwrap();
         assert!(keyboard.pressed_keys().is_empty(), "Shift stayed down after releasing repeated 'A'");
+    });
+}
+
+/// A controller can press a second uppercase letter before releasing the
+/// first. The person can press Shift while the controller is typing too.
+#[test]
+fn shifted_keysyms_hold_shift_until_the_last_release() {
+    use olo_protocol::SyntheticEvent::Keysym;
+    use smithay::backend::input::InputTime;
+    isolated("input_handler::touch_input_tests::remote_desktop_tests::shifted_keysyms_hold_shift_until_the_last_release", || {
+        let mut rig = Rig::start();
+        let keyboard = rig.state.seat.get_keyboard().unwrap();
+        let letter = |rig: &mut Rig, c: char, pressed| assert!(rig.state.synthetic_input(Keysym { keysym: c.into(), pressed }));
+        for physical in [false, true] {
+            letter(&mut rig, 'A', true);
+            if physical {
+                let _ = rig.state.physical_key(42, true, InputTime::now());
+            } else {
+                letter(&mut rig, 'B', true);
+            }
+            letter(&mut rig, 'A', false);
+            assert!(keyboard.modifier_state().shift, "Shift went up with the first letter, physical Shift {physical}");
+            if physical {
+                let _ = rig.state.physical_key(42, false, InputTime::now());
+            } else {
+                letter(&mut rig, 'B', false);
+            }
+            assert!(!keyboard.modifier_state().shift && keyboard.pressed_keys().is_empty());
+        }
+        // The right Shift was down first. It can come up before the letter.
+        let _ = rig.state.physical_key(54, true, InputTime::now());
+        letter(&mut rig, 'A', true);
+        assert_eq!(keyboard.pressed_keys().len(), 2);
+        let _ = rig.state.physical_key(54, false, InputTime::now());
+        assert!(keyboard.modifier_state().shift);
+        letter(&mut rig, 'A', false);
+        assert!(keyboard.pressed_keys().is_empty());
     });
 }

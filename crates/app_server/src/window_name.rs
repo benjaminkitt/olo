@@ -40,7 +40,13 @@ fn identity(window: &WindowElement) -> Option<Identity> {
 
 impl WindowElement {
     pub(crate) fn window_label(&self) -> String {
-        self.meta().window_name.borrow().as_ref().and_then(|label| label.name.clone()).unwrap_or_else(|| self.title())
+        let title = self.meta().window_name.borrow().as_ref().and_then(|label| label.name.clone()).unwrap_or_else(|| self.title());
+        // The tab has one line. Keep the client's original title for IPC.
+        if title.contains(['\r', '\n', '\u{2028}', '\u{2029}']) {
+            title.replace("\r\n", " ").replace(['\r', '\n', '\u{2028}', '\u{2029}'], " ")
+        } else {
+            title
+        }
     }
 
     pub(crate) fn spoken_name(&self) -> String {

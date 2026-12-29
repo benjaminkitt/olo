@@ -93,13 +93,48 @@ ON = None
 
 LIB = r"""
 CHECK=/sys/module/tcp_bbr3/parameters/selfcheck
+LOADED=0
+NETS=()
+load_module() {
+  insmod /ko/tcp_bbr3.ko "$@" || exit 1
+  LOADED=1
+}
+drop_nets() {
+  local n
+  for n in "${NETS[@]}"; do ip netns del "$n"; done
+  NETS=()
+}
+finish() {
+  local status=$? child
+  trap - EXIT
+  # A failed link can leave listeners and delayed events in the guest.
+  for child in $(jobs -pr); do
+    kill -KILL "$child" 2>/dev/null || :
+    wait "$child" 2>/dev/null || :
+  done
+  drop_nets
+  if [ "$LOADED" = 1 ]; then
+    sleep 1
+    rmmod tcp_bbr3 && echo "R|unloaded" || echo "R|still in use"
+  fi
+  dmesg | awk '/bbr3-check begins/ { n = 0; next } { said[n++] = $0 } END { for (i = 0; i < n; i++) print said[i] }' | grep -E "WARNING:|BUG:|Oops|Call Trace|general protection|tcp_bbr3:" | grep -v "loading out-of-tree\|module verification" | sed 's/^/K|/'
+  exit "$status"
+}
+trap finish EXIT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+trap 'exit 130' INT
 # (Where the check begins in the kernel's log: a guest that was up already has its boot's
 # there, and an earlier check's.)
 echo "bbr3-check begins" > /dev/kmsg
 # net_up RATE_MBIT RTT_MS QUEUE_PACKETS LOSS_PERCENT SENDER_QDISC
 net_up() {
   local rate=$1 rtt=$2 queue=$3 loss=$4 qdisc=$5
-  for n in c r s; do ip netns add $n; ip -n $n link set lo up; done
+  for n in c r s; do
+    ip netns add "$n" || exit 1
+    NETS+=("$n")
+    ip -n "$n" link set lo up || exit 1
+  done
   ip link add c0 netns c type veth peer name r0 netns r
   ip link add s0 netns s type veth peer name r1 netns r
   ip -n c addr add 10.0.1.2/24 dev c0; ip -n r addr add 10.0.1.1/24 dev r0
@@ -118,7 +153,7 @@ net_up() {
 }
 net_down() {
   kill $SINK 2>/dev/null; wait $SINK 2>/dev/null
-  for n in c r s; do ip netns del $n; done
+  drop_nets
   sleep 0.1
 }
 ended() {
@@ -272,13 +307,6 @@ run "no memory ever" 50 40 170 1 none - --cc bbr3 --secs 6
 echo 0 > /sys/module/tcp_bbr3/parameters/fail_alloc
 """
 
-END = r"""
-dmesg | awk '/bbr3-check begins/ { n = 0; next } { said[n++] = $0 } END { for (i = 0; i < n; i++) print said[i] }' | grep -E "WARNING:|BUG:|Oops|Call Trace|general protection|tcp_bbr3:" | grep -v "loading out-of-tree\|module verification" | sed 's/^/K|/'
-sleep 1
-if [ -e /sys/module/tcp_bbr3 ]; then rmmod tcp_bbr3 && echo "R|unloaded" || echo "R|still in use"; fi
-exit 0
-"""
-
 
 def build(selfcheck):
     """The module built from the repository's source, in a folder of its own."""
@@ -338,7 +366,7 @@ def armada_guest(script, name, timeout=1800):
         sys.exit(f"bbr3-check: the guest made no folder to work in: {folder or made_dir.stderr.strip()}")
     cd = "cd " + shlex.quote(folder) + " && "
     try:
-        with tempfile.TemporaryDirectory(prefix="bbr3-check-") as local:
+        with tempfile.TemporaryDirectory(prefix="bbr3-check-", dir=os.environ.get("TMPDIR") or "/var/tmp") as local:
             path = os.path.join(local, "check.sh")
             with open(path, "w") as f:
                 f.write(script.replace("/ko/tcp_bbr3.ko", "./tcp_bbr3.ko").replace("/bin/tcp-flow", "./tcp-flow"))
@@ -403,9 +431,9 @@ def flow_line(f):
 
 def selfcheck(quick, allocations_only=False, vm=None):
     which = [] if allocations_only else [l for l in LINKS + CHECKED_TOO if not quick or l[0] in QUICK]
-    script = (LIB + ALLOCATION_BALANCE + "insmod /ko/tcp_bbr3.ko || exit 1\n" + ALLOCATIONS
+    script = (LIB + ALLOCATION_BALANCE + "load_module\n" + ALLOCATIONS
               + links(which, "bbr3") + ("" if quick or allocations_only else SPECIAL)
-              + "allocation_balance all 0 || exit 1\n" + END)
+              + "allocation_balance all 0 || exit 1\n")
     if vm:
         out, status, console, warnings = armada_guest(script, vm)
     else:
@@ -481,7 +509,7 @@ def timing():
     try:
         which = [l for l in LINKS if l[0] in ("plain", "loss 1%", "fast", "fq")]
         loop = '/bin/tcp-flow sink 127.0.0.1:5003 & LS=$!; sleep 0.2\necho 0 > $CHECK\necho "S|loopback|as fast as it goes"\n/bin/tcp-flow send 127.0.0.1:5003 --cc bbr3 --secs 3 --label loopback\nkill $LS; wait $LS 2>/dev/null\nended\n'
-        out, status, console = guest(LIB + "insmod /ko/tcp_bbr3.ko timing=1 || exit 1\n" + links(which, "bbr3") + loop + END, ko)
+        out, status, console = guest(LIB + "load_module timing=1\n" + links(which, "bbr3") + loop, ko)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     if status != 0:
@@ -515,7 +543,7 @@ def compare(reference, against, reps):
         for rep in range(reps):
             procs = []
             for label, cc, module, kernel in sets:
-                script = LIB + ("insmod /ko/tcp_bbr3.ko || exit 1\n" if module else "") + links(LINKS, cc) + "exit 0\n"
+                script = LIB + ("load_module\n" if module else "") + links(LINKS, cc) + "exit 0\n"
                 path = os.path.join(out_dir, f"{cc}-{'ref' if kernel else 'stock'}-{rep}.sh")
                 open(path, "w").write(script)
                 cmd = GUEST + ["--quiet", "--timeout", "1800", "--bin", FLOW]

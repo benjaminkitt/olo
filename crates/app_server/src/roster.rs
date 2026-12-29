@@ -120,13 +120,13 @@ impl<B: Backend> AnvilState<B> {
     /// `Request::QuitApp`: the program is told to quit, on its own
     /// connection.
     pub fn quit_app(&mut self, pid: i32) -> Reply {
-        match self.ipc.roster.of(pid) {
-            Some(conn) => {
-                conn.send(&Reply::Event { event: Event::QuitRequested });
-                Reply::Ok
+        if let Some(conn) = self.ipc.roster.of(pid) {
+            conn.send(&Reply::Event { event: Event::QuitRequested });
+            if !conn.is_dead() {
+                return Reply::Ok;
             }
-            None => Reply::Error { message: format!("no announced app has process {pid}") },
         }
+        Reply::Error { message: format!("no announced app has process {pid}") }
     }
 
     /// A connection ended: its program leaves the list.
@@ -237,6 +237,10 @@ mod tests {
             assert_eq!(apps(&mut rig), vec![AppInfo { app_id: "olo.mail".into(), pid: Some(401) }], "the closed connection stayed listed");
             assert_eq!(rig.state.handle_ipc(Request::QuitApp { pid: 401 }, &Conn::test_pair().0), Some(Reply::Ok));
             assert_eq!(peer_line(&mut next_peer), Reply::Event { event: Event::QuitRequested });
+            // A second Quit can arrive after Mail has acted on the first.
+            drop(next_peer);
+            let quit = rig.state.handle_ipc(Request::QuitApp { pid: 401 }, &Conn::test_pair().0);
+            assert!(matches!(quit, Some(Reply::Error { .. })), "Quit reported success after Mail disconnected");
         });
     }
 

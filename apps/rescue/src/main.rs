@@ -234,12 +234,13 @@ impl Screen {
             let result = (|| {
                 let mut c = Client::connect().map_err(|e| e.to_string())?;
                 let Reply::Settings { mut settings } = c.request(&Request::GetSettings).map_err(|e| e.to_string())? else { return Err("app_server didn't say".to_owned()) };
+                let before = Box::new(settings.clone());
                 let brightness: Vec<(String, f32)> = settings.display.outputs.iter().filter_map(|(k, c)| Some((k.clone(), c.brightness?))).collect();
                 settings.display = Default::default();
                 for (k, b) in brightness {
                     settings.display.outputs.entry(k).or_default().brightness = Some(b);
                 }
-                c.request(&Request::SetSettings { settings }).map_err(|e| e.to_string())?;
+                c.request(&Request::EditSettings { before, settings: Box::new(settings) }).map_err(|e| e.to_string())?;
                 Ok(())
             })();
             proxy.send(Done(match result {

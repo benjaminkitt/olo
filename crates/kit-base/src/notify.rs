@@ -23,9 +23,11 @@
 //! `.runs(key, args)`, for a program that doesn't stay (Screenshot's
 //! saved picture: Open, Copy, Delete from the history an hour on).
 
+pub mod settings;
+
 use olo_sync::{Condvar, Mutex};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     num::NonZeroU32,
     sync::{
         Arc,
@@ -302,7 +304,7 @@ pub enum NoteEvent {
 }
 
 enum Ask {
-    Show(NoteId, Box<Note>),
+    Show(NoteId, Box<Note>, bool),
     Cue(String, u8),
     Close(NoteId),
     Seen(NoteId),
@@ -362,8 +364,24 @@ impl Notifier {
 
     /// Show `note`, or update the one `id` names; its id.
     pub fn show(&self, id: Option<NoteId>, note: Note) -> NoteId {
+        self.queue(id, note, false)
+    }
+
+    /// Show a saved capture only on a service that can hide its banner
+    /// from the next picture. A desktop upgrade can replace the service
+    /// between taking the picture and saving it.
+    pub fn show_after_capture(&self, note: Note) -> NoteId {
+        self.queue(None, note, true)
+    }
+
+    fn queue(&self, id: Option<NoteId>, note: Note, needs_hold: bool) -> NoteId {
         let id = id.unwrap_or_else(|| self.new_id());
-        let _ = self.to.send(Ask::Show(id, Box::new(note)));
+        // A close can arrive while the sender is still busy with a
+        // different note. Count the update as soon as we queue it.
+        let mut updates = self.told.updates.lock().unwrap();
+        if self.to.send(Ask::Show(id, Box::new(note), needs_hold)).is_ok() {
+            *updates.entry(id).or_default() += 1;
+        }
         id
     }
 
@@ -467,65 +485,136 @@ pub fn service_comes() -> bool {
 /// picture of one may be what's wanted). On a thread of its own: a
 /// service that doesn't answer holds up nothing past `within`.
 pub fn put_away(desktop_entry: &str, within: Duration) -> bool {
-    put_away_via(session_stream, desktop_entry, within)
+    put_away_via(session_stream, desktop_entry, within, false).is_some()
+}
+
+/// Keep this private bus connection open until the compositor has
+/// delivered every frame requested by this capture.
+#[must_use]
+pub struct CaptureHold {
+    _connection: Connection,
+    socket: std::os::unix::net::UnixStream,
+}
+
+impl Drop for CaptureHold {
+    fn drop(&mut self) {
+        // The service observes this connection leaving the bus. The
+        // caller doesn't wait for another reply after taking its frame.
+        let _ = self.socket.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+/// Take the app's banners off screen. Older services can only hide
+/// them for the short interval allowed by `PutAway`.
+pub fn begin_capture(desktop_entry: &str, within: Duration) -> Option<CaptureHold> {
+    put_away_via(session_stream, desktop_entry, within, true)
+}
+
+/// Call from the sharing worker after publishing its status, before
+/// requesting a frame. An older desktop or one without a notification
+/// service continues as before. A timeout or refusal stops the share.
+pub fn before_sharing() -> Result<(), String> {
+    wait_via(session_stream, Duration::from_millis(1500), Barrier::Sharing).map(drop)
+}
+
+enum Barrier {
+    Banners { entry: String, hold: bool },
+    Sharing,
 }
 
 /// [`put_away`], asked over the socket `connect` opens.
-fn put_away_via(connect: impl FnOnce() -> std::io::Result<std::os::unix::net::UnixStream> + Send + 'static, desktop_entry: &str, within: Duration) -> bool {
+fn put_away_via(connect: impl FnOnce(Instant) -> std::io::Result<std::os::unix::net::UnixStream> + Send + 'static, desktop_entry: &str, within: Duration, hold: bool) -> Option<CaptureHold> {
+    wait_via(connect, within, Barrier::Banners { entry: desktop_entry.to_owned(), hold }).ok().flatten()
+}
+
+fn wait_via(connect: impl FnOnce(Instant) -> std::io::Result<std::os::unix::net::UnixStream> + Send + 'static, within: Duration, barrier: Barrier) -> Result<Option<CaptureHold>, String> {
+    let deadline = Instant::now().checked_add(within).ok_or("invalid notifications deadline")?;
     let (tx, rx) = mpsc::channel();
     // (Whether the caller has given up, and a hold on the socket.)
     let cut: Arc<Mutex<(bool, Option<std::os::unix::net::UnixStream>)>> = Arc::default();
-    let entry = desktop_entry.to_owned();
     let theirs = cut.clone();
-    let spawned = std::thread::Builder::new().name("notify-put-away".into()).spawn(move || {
-        // The bus's socket opened here, and a hold on it left for the
-        // caller: the whole of it (the bus's handshake, which comes
-        // before any call's time runs, as well as the call) is cut off
-        // when the caller gives up, and the thread and its socket go then
-        // too, never waiting on a bus that took the socket and said nothing.
-        let asked = connect().and_then(|s| {
-            let mut cut = theirs.lock().unwrap();
-            if cut.0 {
-                return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "given up on"));
+    std::thread::Builder::new()
+        .name("notify-put-away".into())
+        .spawn(move || {
+            // The bus's socket opened here, and a hold on it left for the
+            // caller: the whole of it (the bus's handshake, which comes
+            // before any call's time runs, as well as the call) is cut off
+            // when the caller gives up, and the thread and its socket go then
+            // too, never waiting on a bus that took the socket and said nothing.
+            let connected = connect(deadline);
+            if let Err(error) = &connected
+                && matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused)
+            {
+                let _ = tx.send(Ok(None));
+                return;
             }
-            cut.1 = Some(s.try_clone()?);
-            Ok(s)
-        });
-        let asked = asked.map_err(zbus::Error::from).and_then(|s| zbus::blocking::connection::Builder::async_io_unix_stream(s).method_timeout(within).build()).and_then(|c| {
-            let r = c.call_method(Some(NAME), olo_protocol::notifications::CONTROL_PATH, Some(olo_protocol::notifications::CONTROL), "PutAway", &(entry.as_str(),)).map(|_| ());
-            let _ = c.close();
-            r
-        });
-        if let Err(e) = &asked {
-            tracing::debug!("notifications: their banners not put away: {e}");
-        }
-        let _ = tx.send(asked.is_ok());
-    });
-    let answered = spawned.is_ok() && rx.recv_timeout(within).unwrap_or(false);
-    // (Answered or given up on, done with: whatever it's still doing ends.)
+            let asked = connected.and_then(|s| {
+                let mut cut = theirs.lock().unwrap();
+                if cut.0 {
+                    return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "given up on"));
+                }
+                cut.1 = Some(s.try_clone()?);
+                Ok(s)
+            });
+            let asked = asked
+                .map_err(zbus::Error::from)
+                .and_then(|s| zbus::blocking::connection::Builder::async_io_unix_stream(s).method_timeout(deadline.saturating_duration_since(Instant::now())).build())
+                .and_then(|c| {
+                    use olo_protocol::notifications::{CONTROL, CONTROL_PATH};
+                    let answer = match barrier {
+                        Barrier::Sharing => match c.call_method(Some(NAME), CONTROL_PATH, Some(CONTROL), "BeforeSharing", &()) {
+                            Err(e) if no_such_peer(&e) => return Ok(None),
+                            Err(zbus::Error::MethodError(name, ..))
+                                if matches!(name.as_str(), "org.freedesktop.DBus.Error.UnknownMethod" | "org.freedesktop.DBus.Error.UnknownInterface" | "org.freedesktop.DBus.Error.UnknownObject") =>
+                            {
+                                return Ok(None);
+                            }
+                            result => result?,
+                        },
+                        Barrier::Banners { entry, hold } => {
+                            let call = |method: &str| c.call_method(Some(NAME), CONTROL_PATH, Some(CONTROL), method, &(entry.as_str(),));
+                            match call(if hold { "BeginCapture" } else { "PutAway" }) {
+                                Err(zbus::Error::MethodError(name, ..)) if hold && name.as_str() == "org.freedesktop.DBus.Error.UnknownMethod" => call("PutAway")?,
+                                result => result?,
+                            }
+                        }
+                    };
+                    answer.body().deserialize::<()>()?;
+                    Ok(Some(c))
+                });
+            let _ = tx.send(asked.map_err(|e| format!("notifications: {e}")));
+        })
+        .map_err(|e| e.to_string())?;
+    let answered = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap_or_else(|_| Err("notifications did not confirm that the banners were hidden".to_owned()));
     let mut cut = cut.lock().unwrap();
     cut.0 = true;
-    if let Some(socket) = cut.1.take() {
-        let _ = socket.shutdown(std::net::Shutdown::Both);
+    match (answered, cut.1.take()) {
+        (Ok(Some(connection)), Some(socket)) => Ok(Some(CaptureHold { _connection: connection, socket })),
+        (result, socket) => {
+            if let Some(socket) = socket {
+                let _ = socket.shutdown(std::net::Shutdown::Both);
+            }
+            result.map(|_| None)
+        }
     }
-    answered
 }
 
 /// The session bus's socket, connected: a path's, or an abstract one's,
 /// as its address says (the only kinds Olo's session has).
-fn session_stream() -> std::io::Result<std::os::unix::net::UnixStream> {
+fn session_stream(deadline: Instant) -> std::io::Result<std::os::unix::net::UnixStream> {
+    use olo_protocol::UnixDeadlineStream;
     use zbus::address::transport::{Transport, UnixSocket};
     let unsupported = || std::io::Error::new(std::io::ErrorKind::Unsupported, "the session bus isn't at a unix socket");
     let address = zbus::Address::session().map_err(|_| unsupported())?;
     let Transport::Unix(unix) = address.transport() else { return Err(unsupported()) };
-    match unix.path() {
-        UnixSocket::File(path) => std::os::unix::net::UnixStream::connect(path),
-        UnixSocket::Abstract(name) => {
-            use std::os::linux::net::SocketAddrExt as _;
-            std::os::unix::net::UnixStream::connect_addr(&std::os::unix::net::SocketAddr::from_abstract_name(name.as_encoded_bytes())?)
-        }
-        _ => Err(unsupported()),
+    let stream = match unix.path() {
+        UnixSocket::File(path) => UnixDeadlineStream::connect_until(path, deadline)?,
+        UnixSocket::Abstract(name) => UnixDeadlineStream::connect_abstract_until(name.as_encoded_bytes(), deadline)?,
+        _ => return Err(unsupported()),
     }
+    .into_stream();
+    stream.set_write_timeout(None)?;
+    Ok(stream)
 }
 
 /// Ours ↔ the service's ids, both ways; and who the service is.
@@ -554,6 +643,7 @@ struct Ids {
 /// for its callback, and those it has returned from.
 #[derive(Default)]
 struct Told {
+    updates: Mutex<HashMap<NoteId, usize>>,
     count: Mutex<Count>,
     changed: Condvar,
     #[cfg(test)]
@@ -609,19 +699,63 @@ impl Told {
 struct Delivery {
     events: Events,
     told: Arc<Told>,
-    to: Mutex<Option<mpsc::Sender<NoteEvent>>>,
+    callbacks: Mutex<Callbacks>,
+}
+
+#[derive(Default)]
+struct Callbacks {
+    to: Option<mpsc::Sender<NoteEvent>>,
+    /// A close waiting on an update and the events that came after it.
+    held: VecDeque<NoteEvent>,
 }
 
 impl Delivery {
     fn new(events: Events) -> Arc<Delivery> {
-        Arc::new(Delivery { events, told: Arc::default(), to: Mutex::new(None) })
+        Arc::new(Delivery { events, told: Arc::default(), callbacks: Mutex::default() })
+    }
+
+    fn waiting(&self, event: &NoteEvent) -> bool {
+        matches!(event, NoteEvent::Closed { id } if self.told.updates.lock().unwrap().contains_key(id))
+    }
+
+    /// An update succeeded or failed. A new card supersedes the close
+    /// of the old one. If every update failed, tell the app it closed.
+    fn shown(&self, id: NoteId, sent: bool) {
+        let mut callbacks = self.callbacks.lock().unwrap();
+        {
+            let mut updates = self.told.updates.lock().unwrap();
+            if let Some(count) = updates.get_mut(&id) {
+                *count -= 1;
+                if *count == 0 {
+                    updates.remove(&id);
+                }
+            }
+        }
+        if sent {
+            callbacks.held.retain(|e| !matches!(e, NoteEvent::Closed { id: closed } if *closed == id));
+        }
+        while let Some(event) = callbacks.held.pop_front() {
+            if self.waiting(&event) {
+                callbacks.held.push_front(event);
+                break;
+            }
+            self.enqueue(&mut callbacks.to, event);
+        }
     }
 
     /// Queues `event` for the app's callback. (Pushed under the ids'
     /// lock, by the listener and the sender alike: the queue's order is
     /// the order they were decided in.)
     fn push(&self, event: NoteEvent) {
-        let mut to = self.to.lock().unwrap();
+        let mut callbacks = self.callbacks.lock().unwrap();
+        if !callbacks.held.is_empty() || self.waiting(&event) {
+            callbacks.held.push_back(event);
+        } else {
+            self.enqueue(&mut callbacks.to, event);
+        }
+    }
+
+    fn enqueue(&self, to: &mut Option<mpsc::Sender<NoteEvent>>, event: NoteEvent) {
         if to.is_none() {
             let (tx, rx) = mpsc::channel::<NoteEvent>();
             let (events, told) = (self.events.clone(), self.told.clone());
@@ -889,6 +1023,9 @@ fn serve(from: mpsc::Receiver<Ask>, delivery: Arc<Delivery>, app: String, entry:
                 .and_then(|conn| Subscription::start(conn, delivery.clone()).inspect_err(|e| tracing::warn!("could not listen for notification actions: {e}")).ok());
         }
         let Some(s) = &subscription else {
+            if let Ask::Show(id, ..) = ask {
+                delivery.shown(id, false);
+            }
             unsent = true;
             continue;
         };
@@ -899,7 +1036,25 @@ fn serve(from: mpsc::Receiver<Ask>, delivery: Arc<Delivery>, app: String, entry:
                 let controls = (olo_protocol::notifications::CONTROL_PATH, olo_protocol::notifications::CONTROL);
                 s.ask(NAME, controls, "PlayCue", &(app.as_str(), name.as_str(), volume)).map(|_| ())
             }
-            Ask::Show(id, note) => {
+            Ask::Show(id, note, needs_hold) => {
+                let capture_peer = if needs_hold {
+                    // Address Notify to the very connection that advertised
+                    // the hold, even if another service takes its name.
+                    let peer = s.ask(NAME, SERVICE, "GetCapabilities", &()).ok().and_then(|r| {
+                        let capabilities = r.body().deserialize::<Vec<String>>().ok()?;
+                        if !capabilities.iter().any(|c| c == olo_protocol::notifications::CAPTURE_HOLD) {
+                            return None;
+                        }
+                        r.header().sender().map(|n| n.to_string())
+                    });
+                    if peer.is_none() {
+                        delivery.shown(id, false);
+                        continue;
+                    }
+                    peer
+                } else {
+                    None
+                };
                 // An update goes to the service that has the note, by its
                 // own connection: one started again since knows nothing of
                 // its number (another app's note may have it now). Gone, the
@@ -928,7 +1083,7 @@ fn serve(from: mpsc::Receiver<Ask>, delivery: Arc<Delivery>, app: String, entry:
                         }
                         other => other,
                     },
-                    _ => notify(NAME, 0),
+                    _ => notify(capture_peer.as_deref().unwrap_or(NAME), 0),
                 };
                 #[cfg(test)]
                 s.delivery.told.seams.at(&tests_seam::Point::Answered);
@@ -936,6 +1091,7 @@ fn serve(from: mpsc::Receiver<Ask>, delivery: Arc<Delivery>, app: String, entry:
                 // (Its number known, or nothing sent: what was kept
                 // meanwhile reaches the app before any read after.)
                 let mut ids = ids.lock().unwrap();
+                s.delivery.shown(id, sent.is_ok());
                 for event in ids.settled(id, sent.as_ref().ok()) {
                     s.delivery.push(event);
                 }

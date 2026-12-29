@@ -427,9 +427,14 @@ pub struct PrKey {
     pub branch: String,
 }
 
-/// Where GitHub's API is (`OLO_GITHUB_API` for tests).
-fn api() -> String {
-    std::env::var("OLO_GITHUB_API").unwrap_or_else(|_| "https://api.github.com".into()).trim_end_matches('/').to_owned()
+/// A development build can ask a test server on this computer.
+fn api_override() -> Option<String> {
+    #[cfg(any(test, debug_assertions))]
+    {
+        std::env::var_os("OLO_GITHUB_API").map(|url| url.to_string_lossy().into_owned())
+    }
+    #[cfg(not(any(test, debug_assertions)))]
+    None
 }
 
 /// A token for GitHub (`olo_system::github`: Olo's, `GH_TOKEN`, the
@@ -459,10 +464,12 @@ pub fn signed_out() -> bool {
     SIGNED_IN.load(std::sync::atomic::Ordering::Relaxed) == 2
 }
 
-fn agent() -> ureq::Agent {
+fn agent(local: bool) -> ureq::Agent {
     olo_pqc::tls::install_default();
     let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
-    ureq::Agent::config_builder().tls_config(tls).user_agent("Olo Terminal").timeout_global(Some(Duration::from_secs(15))).http_status_as_error(false).build().into()
+    let config = ureq::Agent::config_builder().tls_config(tls).user_agent("Olo Terminal").timeout_global(Some(Duration::from_secs(15))).max_redirects(0).http_status_as_error(false);
+    let config = if local { config.proxy(None) } else { config };
+    config.build().into()
 }
 
 fn get_json(agent: &ureq::Agent, url: &str, token: Option<&str>) -> Result<serde_json::Value, String> {
@@ -486,10 +493,25 @@ fn get_json(agent: &ureq::Agent, url: &str, token: Option<&str>) -> Result<serde
 /// The newest pull request from `key.branch` on GitHub (open ones first),
 /// with its checks; None if there is none.
 pub fn pull_request(key: &PrKey) -> Result<Option<Pr>, String> {
-    let agent = agent();
-    let api = api();
-    // A token goes only over https (`OLO_GITHUB_API` could be anywhere).
-    let token = token().filter(|_| api.starts_with("https://"));
+    pull_request_from(key, api_override().as_deref(), token)
+}
+
+fn pull_request_from(key: &PrKey, local: Option<&str>, credential: impl FnOnce() -> Option<String>) -> Result<Option<Pr>, String> {
+    let (api, token) = if let Some(url) = local {
+        let invalid = || "OLO_GITHUB_API needs an HTTP loopback address and port".to_owned();
+        let host = url.trim_end_matches('/').strip_prefix("http://").ok_or_else(invalid)?;
+        // Use the literal address in the request so neither DNS nor a proxy
+        // can move the test request off this computer.
+        let address: std::net::SocketAddr =
+            if let Some(port) = host.strip_prefix("localhost:") { (std::net::Ipv4Addr::LOCALHOST, port.parse::<u16>().map_err(|_| invalid())?).into() } else { host.parse().map_err(|_| invalid())? };
+        if !address.ip().is_loopback() || address.port() == 0 {
+            return Err(invalid());
+        }
+        (format!("http://{address}"), None)
+    } else {
+        ("https://api.github.com".to_owned(), credential())
+    };
+    let agent = agent(local.is_some());
     let base = format!("{api}/repos/{}/{}", encode(&key.owner), encode(&key.repo));
     let head = encode(&format!("{}:{}", key.head, key.branch));
     let list = get_json(&agent, &format!("{base}/pulls?head={head}&state=all&sort=updated&direction=desc&per_page=10"), token.as_deref())?;
@@ -717,7 +739,7 @@ impl Watcher {
             loop {
                 // Asleep until it is told something, or a branch asked
                 // about by the clock is due (`Asking`): at rest, for good.
-                let every = if token().is_some() { PR_EVERY } else { PR_EVERY_ANON };
+                let every = if api_override().is_none() && token().is_some() { PR_EVERY } else { PR_EVERY_ANON };
                 let got = match asking.next(Instant::now(), every) {
                     Some(t) => want_rx.recv_timeout(t.saturating_duration_since(Instant::now())),
                     None => want_rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected),
@@ -864,6 +886,64 @@ impl Watcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_github_override_cannot_request_the_accounts_token() {
+        let key = PrKey { owner: "org".into(), repo: "repo".into(), head: "org".into(), branch: "topic".into() };
+        for url in ["https://127.0.0.1:0", "https://api.github.com@127.0.0.1:0", "http://127.0.0.1:0/elsewhere"] {
+            assert!(pull_request_from(&key, Some(url), || panic!("Terminal requested a token for {url}")).is_err());
+        }
+    }
+
+    #[test]
+    fn the_local_github_api_is_anonymous_and_cannot_redirect_requests() {
+        use std::{
+            io::{BufRead as _, BufReader, Write as _},
+            net::{TcpListener, TcpStream},
+            os::fd::AsRawFd as _,
+        };
+        let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = server.local_addr().unwrap();
+        let sent = std::thread::spawn(move || {
+            let mut paths = Vec::new();
+            for _ in 0..2 {
+                let mut fd = libc::pollfd { fd: server.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+                // SAFETY: the test listener stays open through the poll.
+                assert_eq!(unsafe { libc::poll(&mut fd, 1, 60_000) }, 1, "no response from the client");
+                let (mut stream, _) = server.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+                let mut lines = BufReader::new(&stream).lines();
+                let Some(line) = lines.next() else { break };
+                paths.push(line.unwrap());
+                for line in lines {
+                    let line = line.unwrap();
+                    if line.is_empty() {
+                        break;
+                    }
+                    assert!(!line.to_ascii_lowercase().starts_with("authorization:"));
+                }
+                stream
+                    .write_all(if paths.len() == 1 {
+                        b"HTTP/1.1 302 Found\r\nLocation: /elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    } else {
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]"
+                    })
+                    .unwrap();
+            }
+            paths
+        });
+        let key = PrKey { owner: "org".into(), repo: "repo".into(), head: "org".into(), branch: "topic".into() };
+        let asked = std::cell::Cell::new(false);
+        let reply = pull_request_from(&key, Some(&format!("http://{address}")), || {
+            asked.set(true);
+            Some("fixture".into())
+        });
+        // An empty connection ends the server once the client has finished.
+        drop(TcpStream::connect(address));
+        let paths = sent.join().unwrap();
+        assert!(matches!(&paths[..], [first] if first.starts_with("GET /repos/org/repo/pulls?")), "{paths:?}");
+        assert!(reply.is_err() && !asked.get());
+    }
 
     /// GitHub is asked about a branch when there is a reason to, and
     /// never by the clock at rest: when a tab first shows it; when its own

@@ -8,29 +8,57 @@ fn names_in_reading_order() {
 }
 
 #[test]
+fn open_lists_automatic_backups_with_older_localized_endings() {
+    let mut lint = crate::lint::Lint::new();
+    let dir = crate::test_dir::new("panel-backups-");
+    let backups = ["a.olo-backup", "b.tabula-backup", "c 14.30.12。olo-backup", "d 14.30.12।OLO-BACKUP"].map(|n| dir.path().join(n));
+    let files: Vec<_> = backups.iter().cloned().chain([dir.path().join("other。txt"), dir.path().join("copy.olo-backup.zip")]).collect();
+    for file in &files {
+        std::fs::write(file, "backup").unwrap();
+    }
+    let panel = FilePanel::open(dir.path()).types(&["olo-backup", "tabula-backup", "txt"]).multiple().preselect(files);
+    let rows = read(dir.path(), &[]).unwrap();
+    let (_, answer) = driven(&mut lint, panel, move |v, cx| {
+        v.message(PanelMsg::Listed(v.visit, v.panel.dir.clone(), Ok(rows)), cx);
+        v.message(PanelMsg::Ok, cx);
+        Vec::new()
+    });
+    assert_eq!(answer.unwrap().result, PanelResult::Several(backups.to_vec()));
+}
+
+#[test]
 fn going_to_another_file_in_the_same_folder_clears_the_old_choice() {
     let home = crate::test_dir::new("panel-places-home-");
     in_home(home.path(), || {
-        let mut lint = crate::lint::Lint::new();
+        let _lint = crate::lint::Lint::new();
         let dir = crate::test_dir::new("panel-go-to-");
         for name in ["A.png", "B.txt", "C.png"] {
             std::fs::write(dir.path().join(name), "file").unwrap();
         }
         for target in ["B.txt", "C.png"] {
             let panel = FilePanel::open(dir.path()).types(&["png"]).preselect([dir.path().join("A.png")]);
-            let listing = read(dir.path(), &[]).unwrap();
-            let (seen, answer) = driven(&mut lint, panel, move |v, cx| {
-                let dir = v.panel.dir.clone();
-                v.message(PanelMsg::Listed(v.visit, dir.clone(), Ok(listing.clone())), cx);
-                let started_on_a = v.selected_files() == [dir.join("A.png")];
-                v.message(PanelMsg::GoTo(dir.join(target)), cx);
-                let none_while_listing = v.selected_files().is_empty();
-                v.message(PanelMsg::Listed(v.visit, dir, Ok(listing)), cx);
-                v.message(PanelMsg::Ok, cx);
-                vec![started_on_a, none_while_listing]
+            let (send, choice) = std::sync::mpsc::channel();
+            let window = crate::open_window(window_options("Open"), move |cx| {
+                PanelView::new(
+                    panel,
+                    Box::new(move |a| {
+                        let _ = send.send(a.result);
+                    }),
+                    cx,
+                )
             });
+            crate::lint::until_drawn(&window, "the original selection", |v, _| v.resting());
+            assert_eq!(drawn_panel(&window, |v, _| v.selected_files()), [dir.path().join("A.png")]);
+            let path = dir.path().join(target);
+            assert!(drawn_panel(&window, move |v, cx| {
+                v.message(PanelMsg::GoTo(path), cx);
+                v.selected_files().is_empty()
+            }));
+            crate::lint::until_drawn(&window, "the new selection", |v, _| v.resting());
+            drawn_panel(&window, |v, cx| v.message(PanelMsg::Ok, cx));
             let expected = (target == "C.png").then(|| PanelResult::Chosen(dir.path().join(target)));
-            assert_eq!((seen, answer.map(|a| a.result)), (vec![true, true], expected), "Go To {target}");
+            assert_eq!(choice.try_recv().ok(), expected, "Go To {target}");
+            window.close();
         }
     });
 }
@@ -76,6 +104,99 @@ fn drawn_panel<R: Send + 'static>(window: &WindowHandle<PanelView>, f: impl FnOn
 }
 
 #[test]
+fn a_path_typed_in_one_burst_goes_to_the_folder_and_leaves_the_save_name_alone() {
+    let home = crate::test_dir::new("panel-fast-go-");
+    in_home(home.path(), || {
+        let _lint = crate::lint::Lint::new();
+        let panel = FilePanel::save(super::home(), "Notes.txt");
+        let target = super::home().join("Target");
+        std::fs::create_dir(&target).unwrap();
+        let window = crate::open_window(window_options("Save As"), move |cx| PanelView::new(panel.clone(), Box::new(|_| {}), cx));
+        crate::lint::until_drawn(&window, "the initial folder", |v, _| !v.loading);
+        let path = target.to_str().unwrap().to_owned();
+        drawn_panel(&window, move |_, cx| {
+            for c in path.chars() {
+                let keystroke = olo_interface::Keystroke { key: c.to_string(), key_char: Some(c.to_string()), ..Default::default() };
+                cx.headless_key_event(KeyDownEvent { keystroke, is_held: false }).recv_timeout(crate::lint::DRAWN_GUARD).unwrap();
+            }
+        });
+        assert_eq!(drawn_panel(&window, |v, cx| named(v, cx).0), "Notes.txt");
+        drawn_panel(&window, |_, cx| cx.headless_key("enter")).recv_timeout(crate::lint::DRAWN_GUARD).unwrap();
+        crate::lint::until_drawn(&window, "the typed folder", move |v, _| v.panel.dir == target && !v.loading);
+        window.close();
+    });
+}
+
+#[test]
+fn a_slow_places_file_does_not_hold_up_opening_or_cancelling_the_panel() {
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let home = crate::test_dir::new("panel-slow-places-");
+    in_home(home.path(), || {
+        let _lint = crate::lint::Lint::new();
+        let path = olo_xdg::config_dir().join("places.json");
+        assert!(path.starts_with(super::home()));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let pipe = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: the filename stays alive throughout the call.
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+        let held = std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap();
+        let (send, reply) = std::sync::mpsc::channel();
+        let window = crate::open_window(window_options("Open"), move |cx| {
+            PanelView::new(
+                FilePanel::open(super::home()),
+                Box::new(move |a| {
+                    let _ = send.send(a.result);
+                }),
+                cx,
+            )
+        });
+        window.update(|v, cx| {
+            v.message(PanelMsg::PathMenu(Bounds::default()), cx);
+            v.message(PanelMsg::Cancel, cx);
+        });
+        let answer = reply.recv_timeout(std::time::Duration::from_secs(5));
+        std::fs::remove_file(path).unwrap();
+        drop(held);
+        assert_eq!(answer, Ok(PanelResult::Cancelled));
+    });
+}
+
+#[test]
+fn select_waits_until_the_folder_can_be_listed() {
+    crate::test_language::in_language("de", || {
+        let _lint = crate::lint::Lint::new();
+        let dir = crate::test_dir::new("panel-unavailable-");
+        let disk = dir.path().join("Disk");
+        let away = dir.path().join("Away");
+        std::fs::create_dir(&disk).unwrap();
+        let missing = disk.join("Archive");
+        let panel = FilePanel::folder(dir.path());
+        let (send, chosen) = std::sync::mpsc::channel();
+        let window = crate::open_window(window_options("Select"), move |cx| PanelView::new(panel.clone(), Box::new(move |a| send.send(a.result).unwrap()), cx));
+        crate::lint::until_drawn(&window, "the first folder", |v, _| !v.loading);
+        let to = missing.clone();
+        window.update(move |v, cx| v.go(to, false, cx));
+        crate::lint::until_drawn(&window, "the missing folder", |v, _| !v.loading);
+        let nodes = crate::lint::drawn(&window, |cx| crate::agent::tree(cx).nodes);
+        assert!(nodes.iter().any(|n| n.name.as_deref() == Some(crate::words::tr("The folder no longer exists."))), "{nodes:?}");
+        assert!(nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(crate::words::tr("Select")) && !n.enabled));
+        drawn_panel(&window, |v, cx| v.message(PanelMsg::Ok, cx));
+        assert!(chosen.try_recv().is_err());
+        std::fs::create_dir(&missing).unwrap();
+        crate::lint::until_drawn(&window, "the restored folder", |v, _| v.error.is_none() && !v.listing);
+        std::fs::rename(&disk, &away).unwrap();
+        crate::lint::until_drawn(&window, "the folder's parent to move", |v, _| v.error.is_some() && !v.listing);
+        drawn_panel(&window, |v, cx| v.message(PanelMsg::Ok, cx));
+        assert!(chosen.try_recv().is_err(), "Select returned a path whose parent moved");
+        std::fs::rename(away, disk).unwrap();
+        crate::lint::until_drawn(&window, "the parent to return", |v, _| v.error.is_none() && !v.listing);
+        window.update(|v, cx| v.message(PanelMsg::Ok, cx));
+        assert_eq!(chosen.recv_timeout(crate::lint::DRAWN_GUARD).unwrap(), PanelResult::Chosen(missing));
+    });
+}
+
+#[test]
 fn choosing_home_in_the_location_menu_keeps_its_raw_path() {
     use std::os::unix::ffi::OsStrExt as _;
 
@@ -95,6 +216,7 @@ fn choosing_home_in_the_location_menu_keeps_its_raw_path() {
             let at = Bounds::from_corners(point(px(10.0), px(10.0)), point(px(130.0), px(30.0)));
             v.message(PanelMsg::PathMenu(at), cx);
         });
+        crate::lint::until_drawn(&window, "the location menu", |_, cx| menu::shown(cx).is_some());
         assert!(crate::lint::drawn(&window, |cx| {
             let popup = menu::shown(cx).unwrap();
             let command = popup
@@ -197,6 +319,17 @@ fn a_new_folder_is_named_in_place_and_the_panel_keeps_the_keyboard() {
 
         let (window, answer) = opened(FilePanel::save(dir.path(), "fresh.txt"));
         edited(&window);
+        key(&window, "~->~");
+        key(&window, "/->/");
+        assert_eq!(
+            drawn_panel(&window, |v, cx| {
+                let field = &v.naming.as_ref().unwrap().field;
+                let text = field.read(cx).text().to_owned();
+                field.update(cx, |field, cx| field.select_all_text(cx));
+                (text, v.go_to.is_none())
+            }),
+            ("~/".to_owned(), true)
+        );
         key(&window, "m->m");
         key(&window, "enter");
         let made = dir.path().join("m");
@@ -771,15 +904,64 @@ fn window_says(window: &WindowHandle<PanelView>, why: &'static str) -> bool {
 }
 
 #[test]
+fn a_slow_show_in_tracker_does_not_hold_up_cancel() {
+    use olo_kit_base::{
+        Proxy,
+        instance::{Launch, Listener},
+        tracker::COMMAND,
+    };
+
+    let home = crate::test_dir::with_limit("panel-reveal-", 107 - "/olo.tracker-panel-test.sock".len());
+    in_home_with(
+        home.path(),
+        |cmd| {
+            cmd.env("XDG_RUNTIME_DIR", home.path()).env("TMPDIR", home.path()).env("WAYLAND_DISPLAY", "panel-test").env_remove(olo_xdg::NEW_INSTANCE);
+        },
+        || {
+            let _lint = crate::lint::Lint::new();
+            let (reveal, received) = std::sync::mpsc::channel();
+            Listener::new("olo.tracker").unwrap().listen(Proxy::new(move |m| {
+                let _ = reveal.send(m.downcast::<Launch>().unwrap());
+            }));
+            let files = crate::test_dir::new("panel-reveal-files-");
+            let file = files.path().join("Note.txt");
+            std::fs::write(&file, "A").unwrap();
+            let panel = FilePanel::open(files.path()).preselect([file.clone()]);
+            let (done, result) = std::sync::mpsc::channel();
+            let window = crate::open_window(window_options("Open"), move |cx| {
+                PanelView::new(
+                    panel,
+                    Box::new(move |a| {
+                        let _ = done.send(a.result);
+                    }),
+                    cx,
+                )
+            });
+            crate::lint::until_drawn(&window, "the file to be listed", |v, _| !v.loading);
+            window.update(|v, cx| v.message(PanelMsg::Context(point(px(70.), px(90.))), cx));
+            crate::lint::until_drawn(&window, "the context menu", |_, cx| menu::shown(cx).is_some());
+            window.with(|cx| assert!(menu::choose_shown(cx, COMMAND)));
+            let request = received.recv_timeout(crate::lint::DRAWN_GUARD).unwrap();
+            window.update(|v, cx| v.message(PanelMsg::Cancel, cx));
+            // Acknowledge before the three-second launch deadline, even on failure.
+            let cancelled = result.recv_timeout(std::time::Duration::from_secs(1));
+            assert!(request.take());
+            assert_eq!(request.args, ["--reveal", file.to_str().unwrap()]);
+            assert_eq!(cancelled, Ok(PanelResult::Cancelled), "the panel waited for Tracker's reply");
+        },
+    );
+}
+
+#[test]
 fn a_context_menu_keeps_the_exact_file_through_an_identical_refresh() {
     use olo_interface::MouseButton;
     use olo_kit_base::{instance::Listener, tracker::COMMAND};
 
-    let home = crate::test_dir::new("panel-context-menu-");
+    let home = crate::test_dir::with_limit("panel-context-menu-", 107 - "/olo.tracker-panel-test.sock".len());
     in_home_with(
         home.path(),
         |cmd| {
-            cmd.current_dir(home.path()).env("XDG_RUNTIME_DIR", ".").env("WAYLAND_DISPLAY", "panel-test").env_remove(olo_xdg::NEW_INSTANCE);
+            cmd.env("XDG_RUNTIME_DIR", home.path()).env("WAYLAND_DISPLAY", "panel-test").env_remove(olo_xdg::NEW_INSTANCE);
         },
         || {
             let _lint = crate::lint::Lint::new();
@@ -814,7 +996,7 @@ fn a_context_menu_keeps_the_exact_file_through_an_identical_refresh() {
                     v.list.row_bounds(row).center()
                 });
                 drawn_panel(&window, move |_, cx| cx.headless_button(at, MouseButton::Right, true)).recv_timeout(wait).unwrap();
-                assert!(crate::lint::drawn(&window, |cx| menu::shown(cx).is_some()));
+                crate::lint::until_drawn(&window, "the context menu", |_, cx| menu::shown(cx).is_some());
             };
             open_menu("A.txt");
             window.update(move |v, cx| v.message(PanelMsg::Listed(v.visit, v.panel.dir.clone(), Ok(rows)), cx));
@@ -1160,6 +1342,52 @@ fn save_checks_and_replaces_the_spaced_name_from_the_selected_row() {
 }
 
 #[test]
+fn the_replace_question_fits_beside_or_above_its_buttons_for_a_backup_name() {
+    crate::test_language::in_language("de", || {
+        let _lint = crate::lint::Lint::new();
+        let dir = crate::test_dir::new("panel-backup-replace-");
+        let name = "Olo Settings 2026-12-29 19.45.30.olo-backup";
+        std::fs::write(dir.path().join(name), "backup").unwrap();
+        for width in [440.0, PANEL_SIZE.0] {
+            let panel = FilePanel::save(dir.path(), name);
+            let mut options = window_options("Save As");
+            options.size.0 = width;
+            let window = crate::open_window(options, move |cx| PanelView::new(panel, Box::new(|_| {}), cx));
+            crate::lint::until_drawn(&window, "the save folder", |v, _| !v.loading);
+            window.update(|v, cx| v.message(PanelMsg::Save, cx));
+            let question = olo_kit_base::tr!("“{}” already exists. Replace it?", name);
+            let (asked, cut, room, needed) = crate::lint::drawn(&window, move |cx| {
+                let nodes = cx.agent_nodes();
+                let asked = nodes.iter().any(|n| n.role == "Alert" && n.name.as_ref().is_some_and(|name| name.as_ref() == question.as_str()));
+                let cut = cx.cut_texts().iter().any(|(_, text)| text.as_ref() == question.as_str());
+                let field = nodes.iter().find(|n| n.role == "TextInput" && n.value.as_ref().is_some_and(|v| v.as_ref() == name)).unwrap();
+                let needed = style::text_width(name, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL));
+                (asked, cut, field.bounds.size.width, needed)
+            });
+            window.close();
+            assert_eq!((asked, cut), (true, false), "panel width {width}");
+            assert!(room >= needed, "panel width {width}, backup name needs {needed:?} in a field with {room:?}");
+        }
+    });
+}
+
+#[test]
+fn save_shows_the_suggested_name_on_one_line_and_returns_its_exact_spelling() {
+    crate::test_language::in_language("en", || {
+        let mut lint = crate::lint::Lint::new();
+        let dir = crate::test_dir::new("panel-line-break-");
+        let panel = FilePanel::save(dir.path(), "Trip\r\nnotes.txt");
+        let (seen, answer) = driven(&mut lint, panel, |v, cx| {
+            let shown = named(v, cx);
+            v.message(PanelMsg::Save, cx);
+            vec![shown == ("Trip notes.txt".to_owned(), 0..10)]
+        });
+        assert_eq!(seen, [true]);
+        assert_eq!(answer.unwrap().result, PanelResult::Chosen(dir.path().join("Trip\r\nnotes.txt")));
+    });
+}
+
+#[test]
 fn editing_a_selected_save_name_uses_the_literal_text_in_the_field() {
     use std::os::unix::ffi::OsStrExt as _;
 
@@ -1197,11 +1425,17 @@ fn german_folder_kinds_and_a_relisting_keep_the_open_panels_selection() {
         for file in ["a.bin", "b.png", "c.zip"] {
             std::fs::write(dir.path().join(file), [0; 16]).unwrap();
         }
-        let panel = FilePanel::open(dir.path()).multiple();
-        let listing = read(dir.path(), &[]).unwrap();
-        std::fs::remove_file(dir.path().join("c.zip")).unwrap();
+        let launcher = "[Desktop Entry]\nType=Application\nName=An unrelated label\nExec=/bin/sh\n";
+        std::fs::write(dir.path().join("Reader.desktop"), launcher).unwrap();
+        std::fs::write(dir.path().join("Gone.desktop"), launcher.replace("/bin/sh", "/nonexistent/reader")).unwrap();
+        std::fs::write(dir.path().join("Notes.desktop"), "an ordinary note").unwrap();
+        let filters = vec![Filter::new("All").glob("*"), Filter::new("Without d.zip").glob("*.bin").glob("*.png").glob("c.zip").glob("*.desktop").glob("*.crdownload")];
+        let panel = FilePanel::open(dir.path()).multiple().filters(filters, 0);
+        let listing = read(dir.path(), &panel.filters).unwrap();
+        // Both selected rows move down when the new archive appears.
         std::fs::write(dir.path().join("d.zip"), [0; 16]).unwrap();
-        let refreshed = read(dir.path(), &[]).unwrap();
+        std::fs::write(dir.path().join("Z.zip.crdownload"), [0; 16]).unwrap();
+        let refreshed = read(dir.path(), &panel.filters).unwrap();
         let (restored, selection) = std::sync::mpsc::channel();
         let nodes = lint.tree_after(
             &window_options("Open"),
@@ -1212,7 +1446,7 @@ fn german_folder_kinds_and_a_relisting_keep_the_open_panels_selection() {
                 view.refilter(cx);
                 let row = |name| view.items.iter().position(|item| item.name == name).unwrap();
                 view.list.state_mut().select(row("a.bin"));
-                view.list.state_mut().selected.insert(row("b.png"));
+                view.list.state_mut().move_to(row("b.png"), true);
                 view.list.focus(cx);
                 crate::words::set("de");
                 cx.invalidate();
@@ -1226,19 +1460,30 @@ fn german_folder_kinds_and_a_relisting_keep_the_open_panels_selection() {
                         let translated = read_selection(view, view.list.is_focused(cx));
                         view.message(PanelMsg::Listed(view.visit, view.panel.dir.clone(), Ok(refreshed)), cx);
                         let relisted = read_selection(view, view.list.is_focused(cx));
-                        restored.send([translated, relisted]).unwrap();
+                        view.message(PanelMsg::Filter(1), cx);
+                        let filtered = read_selection(view, view.list.is_focused(cx));
+                        restored.send([translated, relisted, filtered]).unwrap();
                     });
                 });
             },
         );
         let rows = nodes.iter().filter(|node| node.role == "Row").filter_map(|node| node.name.as_deref()).collect::<Vec<_>>();
-        assert_eq!(rows.len(), 3);
-        for (row, kind) in rows.iter().zip(["Archiv", "Bild", "Dokument"]) {
-            assert!(row.contains(kind), "expected {kind} in {row}");
+        let expected = [
+            ("c.zip", "Archiv"),
+            ("b.png", "Bild"),
+            ("Gone.desktop", "Defekter Starter"),
+            ("a.bin", "Dokument"),
+            ("Reader.desktop", "Starter"),
+            ("Notes.desktop", "Text"),
+            ("Z.zip.crdownload", "Wird heruntergeladen"),
+        ];
+        assert_eq!(rows.len(), expected.len());
+        for (row, (name, kind)) in rows.iter().zip(expected) {
+            assert!(row.contains(name) && row.contains(kind), "expected {name} and {kind} in {row}");
         }
         for (paths, anchor, cursor, focused) in selection.try_recv().unwrap() {
             assert_eq!(paths, [dir.path().join("b.png"), dir.path().join("a.bin")]);
-            assert_eq!((anchor.as_deref(), cursor.as_deref()), (Some("b.png"), Some("b.png")));
+            assert_eq!((anchor.as_deref(), cursor.as_deref()), (Some("a.bin"), Some("b.png")));
             assert!(focused);
         }
     });
@@ -1391,37 +1636,39 @@ fn a_save_panel_waits_for_the_notes_of_its_folder() {
         cmd.current_dir(home.path());
     };
     in_home_with(home.path(), configure, || {
-        let mut lint = crate::lint::Lint::new();
+        let _lint = crate::lint::Lint::new();
         let dir = Path::new("/proc/self/cwd");
         let other = dir.join("Other");
         std::fs::create_dir(&other).unwrap();
         std::fs::write(other.join("Minutes.txt"), "there").unwrap();
         let visited = other.clone();
-        let answer = Arc::new(std::sync::Mutex::new(None));
         let (tx, rx) = std::sync::mpsc::channel();
-        let given = answer.clone();
         let notes = |said: &str| ["md", "rtf", "txt"].map(|id| (id.to_owned(), Note::Loses(said.to_owned().into()))).to_vec();
         let (here, there) = (notes("Here."), notes("There."));
         let panel = formats(dir, "Minutes.txt").notes(here);
-        let _ = lint.tree_after(
-            &window_options("Save As"),
-            move |cx| {
-                let given = given.clone();
-                PanelView::new(panel.clone(), Box::new(move |a| *given.lock().unwrap() = Some(a)), cx)
-            },
-            move |v, cx| {
-                v.message(PanelMsg::GoTo(other.join("Minutes.txt")), cx);
-                v.message(PanelMsg::Save, cx);
-                let waited = v.confirm.is_none() && v.on_done.is_some();
-                v.message(PanelMsg::Notes(there, other.clone()), cx);
-                v.message(PanelMsg::Save, cx);
-                let asked = v.confirm.is_some();
-                v.message(PanelMsg::Replace(true), cx);
-                let _ = tx.send((waited, asked));
-            },
-        );
-        assert_eq!(rx.try_recv().expect("the panel wasn't driven"), (true, true), "Save went on under another folder's notes");
-        let answer = answer.lock().unwrap().take().expect("no answer");
+        let window = crate::open_window(window_options("Save As"), move |cx| {
+            PanelView::new(
+                panel,
+                Box::new(move |a| {
+                    let _ = tx.send(a);
+                }),
+                cx,
+            )
+        });
+        let path = other.join("Minutes.txt");
+        window.update(move |v, cx| v.message(PanelMsg::GoTo(path), cx));
+        crate::lint::until_drawn(&window, "the other folder", |v, _| v.resting());
+        let state = drawn_panel(&window, move |v, cx| {
+            v.message(PanelMsg::Save, cx);
+            let waited = v.confirm.is_none() && v.on_done.is_some();
+            v.message(PanelMsg::Notes(there, other), cx);
+            v.message(PanelMsg::Save, cx);
+            let asked = v.confirm.is_some();
+            v.message(PanelMsg::Replace(true), cx);
+            (waited, asked)
+        });
+        assert_eq!(state, (true, true), "Save went on under another folder's notes");
+        let answer = rx.try_recv().expect("no answer");
         assert_eq!(answer.note, Some(Note::Loses("There.".into())));
         let deadline = std::time::Instant::now() + crate::lint::HANG_GUARD;
         while places::load().recent.first() != Some(&visited) {
@@ -1523,7 +1770,7 @@ fn a_name_proposed_for_a_file_opened_from_the_list_takes_the_keyboard() {
         let answered = std::sync::Arc::new(std::sync::Mutex::new(None));
         let answer = answered.clone();
         let panel = FilePanel::save(dir.path(), "Untitled.md").check(|path, _| match path.extension().and_then(|e| e.to_str()) {
-            Some("rtf") => Verdict::RefuseAs("“Notes.rtf” wasn’t saved. Choose another name.".into(), "Notes.md".into()),
+            Some("rtf") => Verdict::RefuseAs("“Notes.rtf” wasn’t saved. Choose another name.".into(), "New\nNotes.md".into()),
             _ => Verdict::Go,
         });
         let (tx, rx) = std::sync::mpsc::channel();
@@ -1546,11 +1793,11 @@ fn a_name_proposed_for_a_file_opened_from_the_list_takes_the_keyboard() {
             },
         );
         let (named, refused, typing) = rx.try_recv().expect("the panel wasn't driven");
-        assert_eq!(named, ("Notes.md".to_owned(), 0..5), "the name proposed, its stem selected");
+        assert_eq!(named, ("New Notes.md".to_owned(), 0..9), "the name proposed, its stem selected");
         assert!(refused, "the refusal wasn't said");
         assert!(typing, "the keyboard stayed in the list");
         let chosen = answered.lock().unwrap().take().map(|a| a.result);
-        assert!(matches!(&chosen, Some(PanelResult::Chosen(path)) if *path == dir.path().join("Notes.md")), "{chosen:?}");
+        assert!(matches!(&chosen, Some(PanelResult::Chosen(path)) if *path == dir.path().join("New\nNotes.md")), "{chosen:?}");
     });
 }
 
@@ -1569,6 +1816,26 @@ fn a_save_panel_refuses_a_name_that_isnt_a_files() {
     crate::test_language::in_language("en", || {
         let mut lint = crate::lint::Lint::new();
         let dir = crate::test_dir::new("panel-not-files-");
+        let panel = FilePanel::save(dir.path(), "Untitled");
+        let invalid = lint.tree_after(
+            &window_options("Save As"),
+            move |cx| PanelView::new(panel.clone(), Box::new(|_| {}), cx),
+            |v, cx| {
+                typed(v, "Trip/notes.txt", cx);
+                v.message(PanelMsg::Save, cx);
+            },
+        );
+        assert!(invalid.iter().any(|n| n.role == "Error" && n.name.as_deref() == Some("A name can’t contain “/”.")));
+        assert!(invalid.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Save") && !n.enabled));
+        let gone = dir.path().join("Archive");
+        std::fs::create_dir(&gone).unwrap();
+        let (refused, answer) = driven(&mut lint, FilePanel::save(&gone, "Notes.txt"), move |v, cx| {
+            std::fs::remove_dir(gone).unwrap();
+            v.message(PanelMsg::Save, cx);
+            vec![v.refused.is_some()]
+        });
+        assert_eq!(refused, [true]);
+        assert!(answer.is_none());
         std::fs::create_dir(dir.path().join("Notes")).unwrap();
         std::os::unix::fs::symlink(dir.path().join("Notes"), dir.path().join("Linked")).unwrap();
         std::fs::write(dir.path().join("A.txt"), "there").unwrap();
@@ -1661,30 +1928,24 @@ fn a_save_panel_refuses_a_name_that_isnt_a_files() {
 
 /// `panel`'s view built and `drive` run on it: what `drive` read, and
 /// the panel's answer, if it gave one before its window closed.
-fn driven(lint: &mut crate::lint::Lint, panel: FilePanel, drive: impl FnOnce(&mut PanelView, &mut Cx<PanelView>) -> Vec<bool> + Send + 'static) -> (Vec<bool>, Option<Answer>) {
-    let answer = Arc::new(std::sync::Mutex::new(None));
-    let given = answer.clone();
-    let (tx, rx) = std::sync::mpsc::channel();
-    lint.tree_after(
-        &window_options("Save As"),
-        move |cx| {
-            let given = given.clone();
-            // (The close `tree_after` makes at the end answers Cancelled,
-            // on the window's looper, before or after the answer is
-            // read here. No case cancels, so that answer is left out.)
-            let given = move |a: Answer| {
-                if a.result != PanelResult::Cancelled {
-                    *given.lock().unwrap() = Some(a);
-                }
-            };
-            PanelView::new(panel.clone(), Box::new(given), cx)
-        },
-        move |v, cx| {
-            let _ = tx.send(drive(v, cx));
-        },
-    );
-    let read = rx.try_recv().expect("the panel wasn't driven");
-    (read, answer.lock().unwrap().take())
+fn driven(_lint: &mut crate::lint::Lint, panel: FilePanel, drive: impl FnOnce(&mut PanelView, &mut Cx<PanelView>) -> Vec<bool> + Send + 'static) -> (Vec<bool>, Option<Answer>) {
+    let (send, replies) = std::sync::mpsc::channel();
+    let window = crate::open_window(window_options("Save As"), move |cx| {
+        PanelView::new(
+            panel,
+            Box::new(move |a| {
+                let _ = send.send(a);
+            }),
+            cx,
+        )
+    });
+    crate::lint::until_drawn(&window, "the initial listing", |v, _| !v.loading);
+    let read = drawn_panel(&window, drive);
+    // A row action may run at the end of the next draw.
+    crate::lint::settle(&window);
+    let answer = replies.try_recv().ok();
+    window.close();
+    (read, answer)
 }
 
 /// Runs `run` in English with a private home and config directory.
@@ -1693,38 +1954,43 @@ fn in_home(home: &Path, run: impl FnOnce()) {
 }
 
 fn in_home_with(home: &Path, configure: impl FnOnce(&mut std::process::Command), run: impl FnOnce()) {
-    const CHILD: &str = "OLO_TEST_HOME_CHILD";
-    if std::env::var_os(CHILD).is_some() {
-        return crate::test_language::in_language("en", run);
-    }
-    let name = std::thread::current().name().unwrap().to_owned();
-    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-    command.args(["--exact", &name, "--nocapture"]).env(CHILD, "1").env("HOME", home).env("XDG_CONFIG_HOME", home.join(".config")).stdout(std::process::Stdio::piped());
-    configure(&mut command);
-    let mut child = command.spawn().unwrap();
-    let mut stdout = child.stdout.take().unwrap();
-    let reader = std::thread::spawn(move || {
-        let mut out = String::new();
-        let _ = std::io::Read::read_to_string(&mut stdout, &mut out);
-        out
-    });
-    const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
-    let started = std::time::Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap()
-            && reader.is_finished()
-        {
-            break status;
-        }
-        if started.elapsed() >= HANG_GUARD {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("{name} did not finish within {HANG_GUARD:?}");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+    let thread = std::thread::current();
+    let setup = |cmd: &mut std::process::Command| {
+        cmd.env("HOME", home).env("XDG_CONFIG_HOME", home.join(".config")).env("OLO_LANGUAGE", "en").env("LC_ALL", "en_US.UTF-8").env("TZ", "UTC");
+        configure(cmd);
     };
-    let report = reader.join().unwrap();
-    assert!(status.success() && report.contains("1 passed"), "{name} ({status})\n{report}");
+    if crate::lint::own_program_with(thread.name().unwrap(), setup).is_none() {
+        crate::words::set("en");
+        run();
+    }
+}
+
+#[test]
+fn reopening_a_save_cannot_confirm_a_path_in_the_name_field() {
+    let home = crate::test_dir::new("panel-reopen-");
+    in_home_with(
+        home.path(),
+        |cmd| {
+            cmd.env("XDG_RUNTIME_DIR", home.path()).env("TMPDIR", home.path());
+        },
+        || {
+            let mut lint = crate::lint::Lint::new();
+            let here = super::home();
+            std::fs::create_dir(here.join("Other")).unwrap();
+            let other = here.join("Other/Notes.txt");
+            std::fs::write(&other, "theirs").unwrap();
+            for name in [Path::new("Other/Notes.txt"), other.as_path()] {
+                let panel = FilePanel::save(&here, name.as_os_str());
+                for panel in [panel.clone().asking_replace(), panel.checking_again()] {
+                    let (_, answer) = driven(&mut lint, panel, |v, cx| {
+                        v.message(PanelMsg::Save, cx);
+                        Vec::new()
+                    });
+                    assert!(answer.is_none(), "Return confirmed a file outside the shown folder: {answer:?}");
+                }
+            }
+        },
+    );
 }
 
 /// A Save panel opened again with a question about a name in a folder
@@ -1737,11 +2003,12 @@ fn a_save_panel_opened_again_in_a_folder_that_has_gone_asks_nothing() {
     let home = crate::test_dir::new("panel-home-");
     std::fs::write(home.path().join("Notes.txt"), "theirs").unwrap();
     in_home(home.path(), || {
-        let mut lint = crate::lint::Lint::new();
+        let _lint = crate::lint::Lint::new();
         let home = PathBuf::from(std::env::var_os("HOME").unwrap());
         let notes = ["md", "rtf", "txt"].map(|id| (id.to_owned(), Note::Loses("Plain Text keeps only the text of this document.".into()))).to_vec();
         let card = Card { title: "Replace “Notes.txt”?".into(), detail: "The original file will be kept.".into(), warning: true, action: "Replace".into(), tag: "keep".into() };
         for check in [false, true] {
+            std::fs::create_dir(home.join("work")).unwrap();
             let panel = formats(&home.join("work"), "Notes.txt").notes(notes.clone());
             let panel = match check {
                 true => panel
@@ -1752,14 +2019,18 @@ fn a_save_panel_opened_again_in_a_folder_that_has_gone_asks_nothing() {
                     .checking_again(),
                 false => panel.asking_replace(),
             };
+            // The folder disappears between the app asking and the panel opening.
+            std::fs::remove_dir(home.join("work")).unwrap();
             let (notes, home) = (notes.clone(), home.clone());
-            let (read, answer) = driven(&mut lint, panel, move |v, cx| {
+            let window = crate::open_window(window_options("Save As"), move |cx| PanelView::new(panel, Box::new(|_| {}), cx));
+            crate::lint::until_drawn(&window, "the replacement folder", |v, _| !v.loading);
+            let read = drawn_panel(&window, move |v, cx| {
                 let there = v.panel.dir.clone();
                 v.message(PanelMsg::Notes(notes, there.clone()), cx);
-                vec![there == home, v.card.is_none() && v.confirm.is_none() && v.checking_name.is_none()]
+                [there == home, v.card.is_none() && v.confirm.is_none() && v.checking_name.is_none() && v.on_done.is_some()]
             });
+            window.close();
             assert_eq!(read, [true, true], "check: {check}: a question was asked about the home folder’s file");
-            assert!(answer.is_none());
         }
         assert_eq!(std::fs::read_to_string(home.join("Notes.txt")).unwrap(), "theirs");
     });

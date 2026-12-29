@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 
 EXISTING = ("private_resize_across_data_and_control_loss", "a_transfer_with_a_lost_reply_keeps_the_running_program",
-            "input_during_disconnect", "a_stream_lost_while_connected", "event_recovery", "sizes_in_a_row_end_at_the_last",
+            "input_during_disconnect", "a_stream_lost_while_connected", "event_recovery", "forward_restoration", "sizes_in_a_row_end_at_the_last",
             "a_claim_answered_after_a_later_owner_change_stands_aside", "a_takeover_cut_on_its_way_is_tried_again",
             "a_claim_is_sent_once_while_a_window_is_dragged", "a_pane_caught_up_waits_for_its_new_screen",
             "programs_are_told_the_panes_colours")

@@ -56,6 +56,8 @@ struct Live {
     ready: Option<olo_armada_proto::quick::Notice>,
     ports: Option<Box<ServerPush>>,
     dirty_trees: bool,
+    /// The window left during a project read or before a failed read was retried.
+    incomplete_project: bool,
     dirty_jobs: bool,
     dirty_slots: bool,
     unread: bool,
@@ -145,6 +147,17 @@ impl ProjectTerminals {
 }
 
 impl Connections {
+    /// A local installation can finish while the daemon is reconnecting.
+    /// Its next accepted connection will ask for a fresh inventory.
+    pub(super) fn refresh_after_local_setup(&mut self, id: &str) {
+        if let Some(host) = self.hosts.get_mut(id)
+            && host.entry.is_local()
+            && matches!(host.state, State::Waiting(..) | State::Queued | State::Dialing | State::Failed(_))
+        {
+            host.retry_host_sync = true;
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn watch_counts(&self, id: &str) -> (usize, usize) {
         let State::Live(live) = &self.hosts[id].state else { panic!("host disconnected") };
@@ -410,6 +423,9 @@ impl Live {
                 self.apply_screen_inventory(ScreenListing { screens, completeness }, revision, cx);
             }
             ServerPush::ScreenInventoryUpdated(inventory) => {
+                if snap.screen_completeness.already_seen(&inventory) {
+                    return;
+                }
                 let revision = screens_tab::next_account_revision();
                 let completeness = ScreenCompleteness::from(&inventory);
                 self.apply_screen_inventory(ScreenListing { screens: inventory.screens, completeness }, revision, cx);
@@ -604,6 +620,11 @@ impl ArmadaApp {
         }
     }
 
+    /// Project remembers a dropped host's ID while Helm can already have a new connection to it.
+    pub(super) fn foreground_host(&self, id: &str) -> bool {
+        self.connected_host_id.as_deref() == Some(id) && self.conn.is_some()
+    }
+
     pub(super) fn sync_previews(&mut self, id: &str, cx: &mut Cx<Self>) {
         use olo_armada_proto::helm_preview::{MAX_TILES, VERSION};
         let Some((_, _, _, _, version)) = self.connections.preview(id) else {
@@ -615,7 +636,7 @@ impl ArmadaApp {
         if version < VERSION {
             return;
         }
-        let front = self.connected_host_id.as_deref() == Some(id);
+        let front = self.foreground_host(id);
         let shown = if front && self.window_visible { self.agent_in_front().and_then(|_| terminal(self.current_agent_ref()?)) } else { None };
         let host = self.connections.hosts.get_mut(id).unwrap();
         let State::Live(live) = &mut host.state else { return };
@@ -752,11 +773,14 @@ impl ArmadaApp {
                         end.send(Msg::HostLost(lost, generation, "the host's stream of news ended".into()));
                     },
                 );
-                // The request and presence lines have no shared inventory sequence.
-                // Recheck screen changes heard during the dial instead of treating
-                // a buffered push as newer than the inventory reply.
+                // Numbered updates can pass through the usual check against the dial
+                // inventory. Only an unnumbered overlap requires another read.
                 let before = heard.len();
-                heard.retain(|push| !matches!(push, ServerPush::ScreensUpdated(_) | ServerPush::ScreenInventoryUpdated(_)));
+                heard.retain(|push| match push {
+                    ServerPush::ScreensUpdated(_) => false,
+                    ServerPush::ScreenInventoryUpdated(view) => view.revision.is_some() && payload.snapshot.screen_completeness.daemon_revision.is_some(),
+                    _ => true,
+                });
                 let screen_recheck = (heard.len() != before).then(|| ScreenRecheck { since: payload.snapshot.screens_inventory_revision.unwrap_or(0), asked: None, timer: None, failures: 0 });
                 if let Some(line) = &payload.navigation_line {
                     let end = cx.messenger();
@@ -801,6 +825,7 @@ impl ArmadaApp {
                     ready: None,
                     ports: None,
                     dirty_trees: false,
+                    incomplete_project: false,
                     dirty_jobs: false,
                     dirty_slots: false,
                     unread: false,
@@ -897,6 +922,7 @@ impl ArmadaApp {
     }
 
     pub(super) fn screen_inventory_rechecked(&mut self, id: &str, generation: u64, asked: u64, result: Result<Box<ScreenListing>, String>, cx: &mut Cx<Self>) {
+        let front = self.foreground_host(id);
         let Some(slot) = self.connections.hosts.get_mut(id).filter(|slot| slot.generation == generation) else { return };
         let State::Live(live) = &mut slot.state else { return };
         #[cfg(test)]
@@ -908,7 +934,7 @@ impl ArmadaApp {
             return;
         }
         pending.asked = None;
-        if self.connected_host_id.as_deref() == Some(id) && self.conn.is_some() {
+        if front {
             if asked >= self.screens_inventory_revision {
                 match result {
                     Ok(listed) => {
@@ -939,6 +965,7 @@ impl ArmadaApp {
     }
 
     pub(super) fn preloaded(&mut self, id: &str, generation: u64, tree: String, snap: Option<Box<FullSnapshot>>, cx: &mut Cx<Self>) {
+        let front = self.foreground_host(id);
         let Some(slot) = self.connections.hosts.get_mut(id).filter(|s| s.generation == generation) else { return };
         let State::Live(live) = &mut slot.state else { return };
         let Some(pending) = live.loading.remove(&tree) else { return };
@@ -946,11 +973,7 @@ impl ArmadaApp {
         for push in pending.into_values() {
             Live::apply(&mut snap, &push, live.payload.status.ordered_views);
         }
-        let (trees, active) = if self.connected_host_id.as_deref() == Some(id) {
-            (&self.trees, &self.active_tree)
-        } else {
-            (&live.payload.snapshot.trees, &live.payload.snapshot.active_tree)
-        };
+        let (trees, active) = if front { (&self.trees, &self.active_tree) } else { (&live.payload.snapshot.trees, &live.payload.snapshot.active_tree) };
         if Some(&tree) != active.as_ref() && trees.iter().any(|t| t.tree_id == tree) {
             live.projects.entry(tree).or_insert(*snap);
             self.import_windows_told();
@@ -961,7 +984,7 @@ impl ArmadaApp {
     pub(super) fn held_project(&self, id: &str, tree: &str) -> Option<FullSnapshot> {
         let slot = self.connections.hosts.get(id)?;
         let State::Live(live) = &slot.state else { return None };
-        let front = self.connected_host_id.as_deref() == Some(id);
+        let front = self.foreground_host(id);
         let listing = &live.payload.snapshot;
         let (trees, active) = if front { (&self.trees, &self.active_tree) } else { (&listing.trees, &listing.active_tree) };
         let info = trees.iter().find(|t| t.tree_id == tree)?;
@@ -987,7 +1010,7 @@ impl ArmadaApp {
     /// The Vault of `host`'s project `tree` as last heard, in front or not, and the host's
     /// connection now (`host` as [`ArmadaApp::host_key`] says it). None while it is away.
     pub(super) fn held_vault(&self, host: &str, tree: &str) -> Option<(Arc<ArmadaConn>, &VaultSnapshot)> {
-        let front = self.host_key() == host;
+        let front = self.conn.is_some() && self.host_key() == host;
         let live = self.connections.hosts.iter().find(|(id, slot)| format!("{id}\n{}", slot.entry.address) == host).and_then(|(_, slot)| match &slot.state {
             State::Live(live) => Some(live),
             _ => None,
@@ -1004,6 +1027,7 @@ impl ArmadaApp {
     }
 
     pub(super) fn host_push(&mut self, id: &str, generation: u64, push: Box<ServerPush>, cx: &mut Cx<Self>) {
+        let front = self.foreground_host(id);
         let Some(slot) = self.connections.hosts.get_mut(id).filter(|s| s.generation == generation) else { return };
         let State::Live(live) = &mut slot.state else { return };
         self.signing.observe(id, &live.payload.conn, &push, cx);
@@ -1012,9 +1036,7 @@ impl ArmadaApp {
         if let ServerPush::PinsUpdated { tree_id, pins, bands } = &*push {
             self.navigation.pins_told(id, tree_id, pins, bands);
             // (The host shown's come to the window, as its other news does, below.)
-            if self.connected_host_id.as_deref() != Some(id)
-                && let Some(left) = self.left_projects.get_mut(&(format!("{id}\n{}", slot.entry.address), tree_id.clone()))
-            {
+            if !front && let Some(left) = self.left_projects.get_mut(&(format!("{id}\n{}", slot.entry.address), tree_id.clone())) {
                 left.told_pins(&live.payload.conn, pins.clone(), bands.clone());
             }
         }
@@ -1031,9 +1053,7 @@ impl ArmadaApp {
             ServerPush::TreesUpdated(_) | ServerPush::Present { .. } => true,
             _ => false,
         };
-        if self.connected_host_id.as_deref() == Some(id)
-            && let Some(conn) = &self.conn
-        {
+        if front && let Some(conn) = &self.conn {
             self.message(Msg::Heard(Arc::downgrade(conn), push), cx);
         } else if let ServerPush::PinDraw { ask, pin } = *push {
             let owner = live.payload.snapshot.agents.iter().find(|a| a.tree_id == pin.tree_id && a.handle == pin.owner).map(|a| (a.cli, a.state.is_live()));
@@ -1066,6 +1086,7 @@ impl ArmadaApp {
         let heard =
             first.unwrap_or_else(|| live.present.map(|conn| ServerPush::Present { conn }).into_iter().chain(live.ready.clone().map(ServerPush::Quick)).chain(live.ports.as_deref().cloned()).collect());
         let dirty_trees = std::mem::take(&mut live.dirty_trees);
+        let incomplete_project = std::mem::take(&mut live.incomplete_project);
         let dirty_jobs = std::mem::take(&mut live.dirty_jobs);
         let dirty_slots = std::mem::take(&mut live.dirty_slots);
         let dirty_unread = std::mem::take(&mut live.unread);
@@ -1095,8 +1116,10 @@ impl ArmadaApp {
             self.probe_pool(crate::providers::Asked::WithListing, cx);
         }
         self.sync_screens_visibility(cx);
-        // (Left before its host could say its pins: asked again.)
-        if returned && self.pins_pane.unsure {
+        // A push can supply the pins while the agents are still missing.
+        if returned && incomplete_project {
+            self.message(Msg::ReadProjectAgain, cx);
+        } else if returned && self.pins_pane.unsure {
             self.refresh_project(cx);
         }
         if dirty_trees {
@@ -1133,6 +1156,7 @@ impl ArmadaApp {
                 // A lost foreground visit can outlast a new connection to the same host.
                 if self.conn.as_ref().is_some_and(|conn| Arc::ptr_eq(conn.calls(), live.payload.conn.calls())) {
                     host.project = self.active_tree.clone();
+                    live.incomplete_project = self.reading_project || self.project_unread.is_some();
                     // Carry deferred or in-flight jobs/slots refreshes onto the parked host so
                     // returning via `SelectHost` flushes them once Board > Jobs/Fleet is open.
                     let pending_reload = self.board_pane.fleet.has_pending_reload();
@@ -1192,6 +1216,7 @@ impl ArmadaApp {
         self.place_said = None;
         self.people = Default::default();
         self.pushed = Default::default();
+        self.refreshed_through = 0;
         self.reading_for = None;
         self.forget_accounts(cx);
         self.ports = Default::default();

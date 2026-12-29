@@ -71,6 +71,9 @@ impl Tls {
 }
 
 struct Shared {
+    /// Only writers hold this while using TLS. A reader never holds TLS
+    /// across a socket read, so closing can safely wait for a reader.
+    writing: Mutex<()>,
     tls: Mutex<Tls>,
     /// Questions not answered yet, by their number.
     asked: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
@@ -140,6 +143,7 @@ impl Channel {
         // (From here on, how long the reader waits before it asks.)
         tcp.set_read_timeout(Some(BEAT)).map_err(io)?;
         let shared = Arc::new(Shared {
+            writing: Mutex::new(()),
             tls: Mutex::new(Tls { conn, tcp: tcp.try_clone().map_err(io)? }),
             asked: Mutex::default(),
             refused: Mutex::default(),
@@ -231,14 +235,15 @@ impl Channel {
 impl Channel {
     /// Goodbye, and the connection over: whoever waits on it is let go.
     pub fn close(&self) {
-        // (Said only if it can be at once: where something is on its way
-        // to a receiver that takes no more, the socket's end is what
-        // lets that go.)
+        // A receiver that no longer reads can leave a writer stuck.
+        // Shut down the socket to release it. Otherwise let the reader
+        // finish processing its packet before sending CLOSE.
         if !self.shared.closed.swap(true, Relaxed)
-            && let Ok(mut tls) = self.shared.tls.try_lock()
+            && let Ok(_writing) = self.shared.writing.try_lock()
+            && self.tcp.set_write_timeout(Some(Duration::from_secs(1))).is_ok()
         {
-            let _ = self.tcp.set_write_timeout(Some(Duration::from_secs(1)));
-            let _ = tls.say(&self.shared.message(RECEIVER, CONNECTION, &json!({ "type": "CLOSE" })));
+            let close = self.shared.message(RECEIVER, CONNECTION, &json!({ "type": "CLOSE" }));
+            let _ = self.shared.tls.lock().unwrap().say(&close);
         }
         let _ = self.tcp.shutdown(Shutdown::Both);
     }
@@ -256,7 +261,14 @@ impl Drop for Channel {
 
 impl Shared {
     fn say(&self, to: &str, namespace: &str, what: &Value) -> Result<(), Error> {
+        if self.closed.load(Relaxed) {
+            return Err(Error::Closed);
+        }
         let message = self.message(to, namespace, what);
+        let _writing = self.writing.lock().unwrap();
+        if self.closed.load(Relaxed) {
+            return Err(Error::Closed);
+        }
         self.tls.lock().unwrap().say(&message).map_err(|e| Error::Unreachable(e.to_string()))
     }
 
@@ -421,6 +433,31 @@ fn brief(said: &Value) -> String {
 mod tests {
     use super::*;
     use crate::cast::fake::{self, HANG};
+
+    #[test]
+    fn the_receiver_gets_close_even_during_a_read() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = listener.local_addr().unwrap();
+        let tv = Arc::new(Mutex::new(fake::Tv::default()));
+        let receiver = {
+            let tv = tv.clone();
+            std::thread::spawn(move || {
+                let (tcp, _) = listener.accept().unwrap();
+                tcp.set_read_timeout(Some(HANG)).unwrap();
+                fake::connection(tcp, &fake::config(), tv).unwrap();
+            })
+        };
+        let channel = Channel::open(at, HANG, None, Box::new(|_| {})).unwrap();
+        // Hold the same lock as the reader while it processes an incoming packet.
+        let shared = channel.shared.clone();
+        let reading = shared.tls.lock().unwrap();
+        let close = std::thread::spawn(move || drop(channel));
+        fake::until("the channel starts closing", || shared.closed.load(Relaxed));
+        drop(reading);
+        close.join().unwrap();
+        receiver.join().unwrap();
+        assert_eq!(tv.lock().unwrap().asked, ["CLOSE"]);
+    }
 
     /// A receiver that says goodbye, and more after it: the connection is
     /// over, and lets go of whoever has it.

@@ -6,10 +6,10 @@
 //! grows; journald only appends and fills arrays in order.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::File,
     io,
-    os::unix::fs::{FileExt, MetadataExt},
+    os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -116,21 +116,36 @@ pub struct Journal {
     pub path: PathBuf,
     file: File,
     compact: bool,
-    /// The entry array being read and the index in it of the next entry.
-    array: u64,
-    index: u64,
-    /// Entries read so far.
-    seen: u64,
+    pub id: (u64, u64, Option<std::time::SystemTime>),
+    pub position: Position,
     /// Data objects already read (most are shared between entries: the
     /// program, its unit, its pid); `None` for fields we don't keep.
     cache: HashMap<u64, Option<(Field, Arc<str>)>>,
 }
 
+/// A file can come back under the active name. Keep where we stopped
+/// without keeping its descriptor and field cache.
+#[derive(Default)]
+pub struct Position {
+    /// The entry array being read and the index in it of the next entry.
+    array: u64,
+    index: u64,
+    /// Entries read so far.
+    seen: u64,
+    /// A damaged link must not take the reader round an array again.
+    arrays: HashSet<u64>,
+}
+
 impl Journal {
     pub fn open(path: &Path) -> io::Result<Journal> {
-        let file = File::open(path)?;
+        let file = File::options().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_NOCTTY).open(path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() {
+            return Err(bad("not a regular journal file"));
+        }
+        let id = (meta.dev(), meta.ino(), meta.created().ok());
         let h = read_header(&file)?;
-        Ok(Journal { path: path.to_owned(), file, compact: h.incompatible & INCOMPAT_COMPACT != 0, array: 0, index: 0, seen: 0, cache: HashMap::new() })
+        Ok(Journal { path: path.to_owned(), file, compact: h.incompatible & INCOMPAT_COMPACT != 0, id, position: Position::default(), cache: HashMap::new() })
     }
 
     /// The first entry's time (to order files).
@@ -140,10 +155,7 @@ impl Journal {
 
     /// Whether the file now at `path` is another one (journald rotated it).
     pub fn replaced(&self) -> bool {
-        match (std::fs::metadata(&self.path), self.file.metadata()) {
-            (Ok(now), Ok(ours)) => now.ino() != ours.ino() || now.dev() != ours.dev(),
-            _ => true,
-        }
+        !std::fs::symlink_metadata(&self.path).is_ok_and(|now| (now.dev(), now.ino()) == (self.id.0, self.id.1))
     }
 
     fn read(&self, at: u64, len: usize) -> io::Result<Vec<u8>> {
@@ -166,34 +178,42 @@ impl Journal {
     /// more (yet).
     pub fn read_new(&mut self, max: usize, out: &mut Vec<Entry>) -> io::Result<()> {
         let h = read_header(&self.file)?;
-        if self.array == 0 {
-            self.array = h.entry_array_offset;
+        if self.position.array == 0 && h.entry_array_offset != 0 {
+            self.position.array = h.entry_array_offset;
+            self.position.arrays.insert(h.entry_array_offset);
         }
         let item = if self.compact { 4 } else { 8 };
         let mut taken = 0;
-        while self.array != 0 && self.seen < h.n_entries && taken < max {
-            let (kind, _, size) = self.object_header(self.array)?;
+        while self.position.array != 0 && self.position.seen < h.n_entries && taken < max {
+            let array = self.position.array;
+            let (kind, _, size) = self.object_header(array)?;
             if kind != OBJECT_ENTRY_ARRAY {
                 return Err(bad("an entry array that isn't one"));
             }
+            if size < 24 + item || !(size - 24).is_multiple_of(item) || array.checked_add(size).is_none() {
+                return Err(bad("invalid journal entry array size"));
+            }
             let count = (size - 24) / item;
-            if self.index >= count {
-                let next = le64(&self.read(self.array + 16, 8)?, 0);
+            if self.position.index >= count {
+                let next = le64(&self.read(array + 16, 8)?, 0);
                 if next == 0 {
                     break;
                 }
-                self.array = next;
-                self.index = 0;
+                if !self.position.arrays.insert(next) {
+                    return Err(bad("a loop in the journal entry arrays"));
+                }
+                self.position.array = next;
+                self.position.index = 0;
                 continue;
             }
-            let raw = self.read(self.array + 24 + self.index * item, item as usize)?;
+            let raw = self.read(array + 24 + self.position.index * item, item as usize)?;
             let offset = if self.compact { le32(&raw, 0) as u64 } else { le64(&raw, 0) };
             if offset == 0 {
                 // Not written yet.
                 break;
             }
-            self.index += 1;
-            self.seen += 1;
+            self.position.index += 1;
+            self.position.seen += 1;
             match self.entry(offset) {
                 Ok(e) => {
                     out.push(e);
@@ -298,33 +318,35 @@ fn decompress_lz4(data: &[u8]) -> io::Result<Vec<u8>> {
 pub fn user_files(uid: u32) -> Vec<PathBuf> {
     let machine = std::fs::read_to_string("/etc/machine-id").unwrap_or_default();
     let machine = machine.trim();
-    let mut files = Vec::new();
     for root in ["/var/log/journal", "/run/log/journal"] {
-        let dir = Path::new(root).join(machine);
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-        let active = format!("user-{uid}.journal");
-        let archived = format!("user-{uid}@");
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if name == active || (name.starts_with(&archived) && (name.ends_with(".journal") || name.ends_with(".journal~"))) {
-                files.push(e.path());
-            }
+        let active = Path::new(root).join(machine).join(format!("user-{uid}.journal"));
+        let mut files = archives(&active);
+        if active.symlink_metadata().is_ok() {
+            files.push(active);
         }
         if !files.is_empty() {
-            break;
+            return files;
         }
     }
-    // Oldest first by the first entry's time; the active file last.
-    let mut keyed: Vec<(u64, bool, PathBuf)> = files
-        .into_iter()
-        .map(|p| {
-            let active = p.file_name().is_some_and(|n| !n.to_string_lossy().contains('@'));
-            let head = Journal::open(&p).map_or(0, |j| j.head_realtime());
-            (head, active, p)
+    Vec::new()
+}
+
+/// The active file can rotate several times between two notifications.
+/// Recover its archives in the order of their first entries.
+pub fn archives(active: &Path) -> Vec<PathBuf> {
+    let (Some(dir), Some(stem)) = (active.parent(), active.file_stem()) else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let prefix = format!("{}@", stem.to_string_lossy());
+    let mut files: Vec<_> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name();
+            let name = name.to_str()?;
+            (name.starts_with(&prefix) && (name.ends_with(".journal") || name.ends_with(".journal~"))).then(|| e.path())
         })
         .collect();
-    keyed.sort_by_key(|(head, active, _)| (*active, *head));
-    keyed.into_iter().map(|(_, _, p)| p).collect()
+    files.sort_by_cached_key(|path| Journal::open(path).map_or(0, |j| j.head_realtime()));
+    files
 }
 
 #[cfg(test)]
@@ -438,7 +460,7 @@ pub mod tests {
     /// Append an entry with one MESSAGE as journald does: the objects at
     /// the end, then the next free slot of the last entry array, then the
     /// header's count.
-    fn append(path: &Path, compact: bool, time: u64, message: &str) {
+    pub(crate) fn append(path: &Path, compact: bool, time: u64, message: &str) {
         let mut b = std::fs::read(path).unwrap();
         let obj = |b: &mut Vec<u8>, kind: u8, body: &[u8]| -> u64 {
             while !b.len().is_multiple_of(8) {
@@ -480,6 +502,25 @@ pub mod tests {
         b[152..160].copy_from_slice(&n.to_le_bytes());
         // In place, as journald writes (the reader keeps the file open).
         std::fs::OpenOptions::new().write(true).open(path).unwrap().write_all_at(&b, 0).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_journal_array_cannot_repeat_an_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bad.journal");
+        write_journal(&path, false, false, &[(10, &[("MESSAGE", "once")])]);
+        let mut bytes = std::fs::read(&path).unwrap();
+        let at = le64(&bytes, 176) as usize;
+        bytes[152..160].copy_from_slice(&2u64.to_le_bytes());
+        bytes[at + 16..at + 24].copy_from_slice(&(at as u64).to_le_bytes());
+        for size in [16u64, 23, 32] {
+            bytes[at + 8..at + 16].copy_from_slice(&size.to_le_bytes());
+            std::fs::write(&path, &bytes).unwrap();
+            let mut journal = Journal::open(&path).unwrap();
+            let mut out = Vec::new();
+            assert_eq!(journal.read_new(2, &mut out).unwrap_err().kind(), io::ErrorKind::InvalidData);
+            assert!(out.len() <= 1);
+        }
     }
 
     #[test]

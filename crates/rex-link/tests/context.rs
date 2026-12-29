@@ -6,7 +6,10 @@
 //! folder and Olo's skill for agents: once from where Rex puts a host's
 //! helper, once from anywhere else.
 
-use std::path::{Path, PathBuf};
+#[path = "support/scratch.rs"]
+mod scratch;
+
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 const HELPER: &str = env!("CARGO_BIN_EXE_olo-rex-link");
@@ -28,8 +31,7 @@ fn run_as_a_link(helper: &Path, home: &Path) {
 
 #[test]
 fn the_hosts_own_helper_keeps_what_agents_are_told_and_no_other_build_does() {
-    let home = PathBuf::from(format!("/var/tmp/olo-rex-link-keep-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
+    let (_fixture, home) = scratch::new("keep");
     let claude = home.join(".claude/CLAUDE.md");
     std::fs::create_dir_all(home.join(".claude/skills/olo-rex-bridge")).unwrap();
     std::fs::write(home.join(".claude/skills/olo-rex-bridge/SKILL.md"), "the skill\n").unwrap();
@@ -68,5 +70,4 @@ fn the_hosts_own_helper_keeps_what_agents_are_told_and_no_other_build_does() {
     std::fs::remove_file(home.join(".config/olo/agent-context.off")).unwrap();
     run_as_a_link(&own, &home);
     assert!(told(), "the file gone, it is kept again");
-    let _ = std::fs::remove_dir_all(&home);
 }

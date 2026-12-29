@@ -463,6 +463,9 @@ A Vault is a project’s: launch a lead agent to make this host’s first projec
 A Vault item can have up to 100 attachments.
 一個保險庫項目最多可有 100 個附件。
 
+The item list exceeds 64 MB. Nothing was imported.
+項目列表超過 64 MB。未匯入任何項目。
+
 A Vault item’s attachments can hold up to 64 MB in all.
 一個保險庫項目的附件總共不能超過 64 MB。
 
@@ -1969,6 +1972,9 @@ Archive All
 Archive All Ended
 封存所有已結束的工作
 
+Archive Screen
+封存螢幕
+
 Archive {} Chats
 封存 {} 個聊天
 
@@ -1989,6 +1995,9 @@ Armada 無法讀取其設定
 
 Armada Couldn’t Save Its Settings
 Armada 無法儲存其設定
+
+Armada can’t find your SSH host keys because HOME doesn’t name an absolute path.
+HOME 未指定絕對路徑，Armada 找不到 SSH 主機金鑰。
 
 Armada Started Fresh
 Armada 已重新開始
@@ -2139,6 +2148,9 @@ Ask about your calendars here: the assistant is given the events of the ones you
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 請代理做一份站會、燃盡圖或其他它能保持更新的內容，它就會釘選在這裡（oa pin set）。您在釘選上按下的內容會告訴製作它的代理。
+
+Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project.
+請代理開啟網頁或應用程式。代理的螢幕會顯示在這裡，供你觀看或接管。在下方啟動的螢幕屬於你的帳號，與專案分開。
 
 Ask anything about the forecast here: the assistant has all of it, hour by hour.
 在這裡詢問天氣。助手可以參考完整的逐小時預報。
@@ -2625,6 +2637,33 @@ Backspace
 
 Backup
 備份
+
+Saved “{}”, sealed.
+已加密儲存「{}」。
+
+Export Settings
+匯出設定
+
+Import Settings
+匯入設定
+
+{} KB
+{} KB
+
+, on another computer
+（在另一部電腦上）
+
+Olo skipped the backup’s copy of {} because the login keyring entry changed during the import.
+匯入期間，登入鑰匙圈中的項目發生變更，因此 Olo 略過了備份中的「{}」。
+
+Import it to restore {}.
+匯入此備份即可還原{}。
+
+{n} passwords and sign-ins
+other: {n} 項密碼與登入資訊
+
+{n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
+other: 儲存設定後又建立了 {n} 個檔案。先前的備份無法還原這些檔案原來的內容。
 
 Backup didn’t finish
 備份未完成
@@ -4477,7 +4516,7 @@ Couldn't be cached
 Couldn't check for a newer release.
 無法檢查是否有新版本。
 
-Couldn't create a folder: {}
+Couldn’t create a folder: {}
 無法建立資料夾：{}
 
 Couldn't create a link: {}
@@ -5296,7 +5335,7 @@ Deskbar 已停止。Olo 已嘗試重新啟動五次。在「服務」中選取 D
 Deskbar:
 Deskbar：
 
-Deskbar: a {} widget measured “{}”, which this computer hasn't; it measures {} instead.
+Deskbar: a {} widget measured “{}”, which this computer hasn’t; it measures {} instead.
 Deskbar：{} 小工具原本測量「{}」，此電腦沒有這一項，已改為測量「{}」。
 
 Desktop
@@ -5359,11 +5398,113 @@ Dim the built-in display when idle
 Dim the display while you look away
 移開視線時調暗顯示器
 
+Signed in to {} on {}.
+已在 {1} 上登入 {0}。
+
+The previous sign-in file is still on the host. Check its permissions before removing it.
+之前的登入檔案仍留在主機上。刪除前請檢查檔案權限。
+
+The host couldn’t finish saving the new sign-in. If it loses power, you may need to sign in again.
+主機未能完整儲存新的登入資訊。若電源中斷，可能需要重新登入。
+
+Check the new account in Providers.
+請在「供應商」中檢查新帳號。
+
+No agents are scheduled to restart.
+未排定重新啟動任何代理。
+
+{n} agents are scheduled to restart.
+other: 已排定重新啟動 {n} 個代理。
+
+The host couldn’t confirm how sign-in ended. Check the connection and try again.
+主機無法確認登入結果。請檢查連線後再試一次。
+
+Starting {} sign-in…
+正在開始登入 {}…
+
+Selecting Google OAuth and waiting for sign-in URL…
+正在選取 Google OAuth 並等候登入網址…
+
+Open the URL in your browser, sign in, and paste the authorization code below.
+請在瀏覽器中開啟網址並登入，然後在下方貼上授權碼。
+
+Open the URL in your browser and enter the one-time code shown above. Sign-in finishes automatically.
+請在瀏覽器中開啟網址並輸入上方的一次性驗證碼。登入會自動完成。
+
+Exchanging authorization code with {}…
+正在與 {} 交換授權碼…
+
+Existing {} account was left untouched.
+原有的 {} 帳號未變更。
+
+Sign-in cancelled. Existing {} account unchanged.
+已取消登入。原有的 {} 帳號未變更。
+
+{} sign-in timed out after 10 minutes.
+登入 {} 已超過 10 分鐘的時限。
+
+{} sign-in exited before completing (exit {}).
+登入 {} 時程式提前結束（結束代碼 {}）。
+
+Provider rejected that authorization code. Try signing in again or paste a fresh code.
+供應商拒絕了此授權碼。請重新登入或貼上新的授權碼。
+
+Google did not accept that authorization code. It may have expired or been used already. Start a new sign-in and try again.
+Google 拒絕了此授權碼。授權碼可能已過期或已使用。請重新登入。
+
+Antigravity could not reach Google to finish signing in. Check this host’s network connection, then start a new sign-in.
+Antigravity 無法連上 Google。請檢查這台主機的網路連線，然後重新登入。
+
+Antigravity could not finish signing in. Start a new sign-in, or run “agy login” in a terminal on this host to see Antigravity’s own error.
+Antigravity 未能完成登入。請重新登入，或在這台主機的終端機執行「agy login」查看 Antigravity 的錯誤訊息。
+
+Antigravity asks which plan to use for this Google account, and this sign-in cannot ask you yet. Run “agy login” in a terminal on this host to sign in and choose a plan.
+Antigravity 要求為這個 Google 帳號選擇方案。目前還無法在這裡選擇。請在這台主機的終端機執行「agy login」來登入並選擇方案。
+
+The host couldn’t start sign-in. Try again in a moment.
+主機無法開始登入。請稍後再試。
+
+This sign-in is no longer available. Start a new sign-in.
+這次登入已失效。請重新登入。
+
+The host couldn’t send the code to the sign-in program. Start a new sign-in.
+主機無法將授權碼傳送給登入程式。請重新登入。
+
+The host couldn’t create a private sign-in folder. Check the folder’s permissions and free space.
+主機無法為登入建立私人檔案夾。請檢查檔案夾權限和可用空間。
+
+The host couldn’t start {}. Check that the program is installed and can run.
+主機無法啟動 {}。請確認程式已安裝且可執行。
+
+The host couldn’t save the {} sign-in folder to disk. Check the disk and try again.
+主機無法將 {} 的登入檔案夾儲存至磁碟。請檢查磁碟後再試一次。
+
+The host couldn’t remove ~/{}. Check the folder’s permissions and try again.
+主機無法移除 ~/{}。請檢查檔案夾權限後再試一次。
+
+The host couldn’t save ~/{}. Check the folder’s permissions and free space.
+主機無法儲存 ~/{}。請檢查檔案夾權限和可用空間。
+
+The authorization code is too long. Copy only the code from the browser.
+授權碼過長。請只從瀏覽器複製授權碼。
+
+Authorization code cannot be empty.
+請輸入授權碼。
+
+Authorization code must be a single line without control characters.
+授權碼必須為單行，且不能包含控制字元。
+
+{} sign-in has ended. Start a new sign-in.
+{} 登入已結束。請重新登入。
+
+The host couldn’t verify the sign-in file from {}. Start a new sign-in.
+主機無法驗證 {} 的登入檔案。請重新登入。
+
+Direct sign-in
+直接登入
+
 Direct host sign-in ({})
 直接登入主機（{}）
-
-Direct · auto-resumes agents
-直接 · 自動恢復代理
 
 Disable Copy-on-Write on index.db
 關閉 index.db 的寫入時複製
@@ -5430,6 +5571,18 @@ Disk:
 
 DiskBackup
 DiskBackup
+
+DiskBackup can’t use the “config” file here. Choose another folder.
+DiskBackup 無法使用這裡的「config」檔案。請選擇其他資料夾。
+
+DiskBackup couldn’t open “config” in {}. Passwords couldn’t provide a key ({}).
+DiskBackup 無法開啟 {} 中的「config」。無法從 Passwords 取得金鑰（{}）。
+
+None of the keys in Passwords could open “config” in {}.
+Passwords 中的金鑰都無法開啟 {} 中的「config」。
+
+DiskBackup is already setting up a backup. Try again when it finishes.
+DiskBackup 正在設定備份。請等設定完成後再試。
 
 DiskBackup backs up to a Google account’s Drive through that account’s own app, which Olo makes once for each account you connect (Mail and Calendar sign in through it too). Connect yours in Preferences ▸ Integrations ▸ Google: it shows here as soon as it’s connected.
 DiskBackup 透過各 Google 帳號專屬的應用程式備份到其 Drive。每連線一個帳號，Olo 只為它建立一次應用程式，Mail 和行事曆也使用它登入。請前往「偏好設定 ▸ 服務整合 ▸ Google」連結帳號，完成後即可在此看到。
@@ -5544,9 +5697,6 @@ other: 勿擾模式（還剩 {n} 分鐘）
 
 Do Not Disturb is on
 勿擾模式已開啟
-
-Do Not Disturb is on — {} unread
-勿擾模式已開啟 — {} 條未讀
 
 Do the result's other action
 執行結果的另一項操作
@@ -5916,6 +6066,12 @@ EDGE
 
 Edge to edge
 鋪滿邊緣
+
+“{}” couldn’t be saved.
+無法儲存「{}」。
+
+Edited
+已編輯
 
 Edit
 編輯
@@ -7300,7 +7456,7 @@ GPU
 GPU:
 GPU:
 
-GPUs are tuned only in the person's own session (polkit asks there).
+GPUs are tuned only in the person’s own session (polkit asks there).
 只能在使用者自己的工作階段中調整 GPU，polkit 會在那裡要求授權。
 
 Game controller
@@ -7816,6 +7972,12 @@ High
 High dynamic range (HDR)
 高動態範圍（HDR）
 
+{} now
+目前{}
+
+{} {} to {}
+{} {} 到 {}
+
 High {}, low {}
 最高 {}，最低 {}
 
@@ -8128,8 +8290,8 @@ Imported items stay in your password store.
 Imported the key.
 已匯入金鑰。
 
-Imported {}{}{}. Apps that are open take some settings when they next start.{}
-已匯入{}{}{}。已開啟的應用程式會在下次啟動時套用部分設定。{}
+Imported {}. Apps that are open take some settings when they next start.{}
+已匯入{}。已開啟的應用程式會在下次啟動時套用部分設定。{}
 
 Imported “{}” into the Vault.
 已將「{}」匯入保險庫。
@@ -9520,7 +9682,7 @@ Its id, for oa: {}
 Its key is damaged.
 金鑰已損壞。
 
-Its key isn't in this login keyring: it opens only on the computer that made it.
+Its key isn’t in this login keyring: it opens only on the computer that made it.
 登入鑰匙圈中沒有此金鑰，只能在建立它的電腦上開啟。
 
 Its lead was told too: it may do this itself where it judges that right, or ask you.
@@ -9706,6 +9868,12 @@ Job {} passed
 Job {} started
 工作 {} 已開始
 
+The selected jobs had already ended.
+所選的工作都已結束。
+
+The job had already ended.
+工作已結束。
+
 Job {} was cancelled
 工作 {} 已取消
 
@@ -9841,6 +10009,9 @@ Keep the Desktop Responsive
 Keep the desktop responsive
 保持桌面流暢
 
+Keep the new refresh rate of {}?
+保留 {} 的新更新頻率嗎？
+
 Keep the new resolution of {}?
 保留 {} 的新解析度嗎？
 
@@ -9972,6 +10143,9 @@ Keyboard Hints
 
 Keyboard Profile
 鍵盤設定檔
+
+Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.
+Olo 無法讀取「{}」。請檢查檔案及其存取權限。快速鍵未變更。
 
 Keyboard Shortcuts
 鍵盤快速鍵
@@ -10545,6 +10719,18 @@ Limits:
 
 Line
 行
+
+Line {}, Column {}
+第 {} 行，第 {} 欄
+
+{n} words
+other: {n} 個詞
+
+{} of {n} words
+other: 已選 {} 個詞，共 {n} 個詞
+
+Latin-1 (saved as UTF-8)
+Latin-1（儲存為 UTF-8）
 
 Line Numbers
 行號
@@ -11491,6 +11677,9 @@ Move To
 Move Up
 上移
 
+A window from {} hasn’t opened at the destination yet.
+{} 的一個視窗尚未在目標位置開啟。
+
 Move Window
 移動視窗
 
@@ -11628,6 +11817,9 @@ Music Quality (AAC)
 
 Mute
 靜音
+
+Muted
+已靜音
 
 Mute All
 全部靜音
@@ -12595,7 +12787,7 @@ Not applied yet.
 Not applied.
 未套用。
 
-Not applied: an administrator's password is needed.
+Not applied: an administrator’s password is needed.
 未套用：需要管理員密碼。
 
 Not asked yet
@@ -12816,6 +13008,9 @@ Nothing Here
 
 Nothing Is Pinned
 沒有釘選內容
+
+Nothing typed: {}’s terminal was still connecting. Type it again.
+{} 的終端機仍在連線，未能輸入任何內容。請重新輸入。
 
 Nothing Written
 沒有輸出
@@ -13248,6 +13443,12 @@ Olo Rex Client 偏好設定…
 
 Olo Rex Client Settings…
 Olo Rex Client 設定…
+
+Only accounts in {} can sign in. Rex keeps any existing default account.
+只有 {} 中的帳號可以登入。Rex 會保留現有的預設帳號。
+
+Sessions run as {}, with that account’s files and permissions. Rex keeps any existing default account.
+工作階段會以 {} 的身分執行，使用該帳號的檔案和權限。Rex 會保留現有的預設帳號。
 
 Olo Rex Client adds these entries to {} as {}:
 Olo Rex Client 會以 {1} 身分將下列項目加入 {0}：
@@ -14008,6 +14209,9 @@ Other Updates
 Other releases:
 其他發行版本：
 
+Other secrets
+其他機密資料
+
 Other workspaces’ applications start collapsed
 預設收合其他工作區的應用程式
 
@@ -14368,6 +14572,72 @@ Passwords 的連線已中斷。Olo 會再次請求你的核准。
 Passwords on this screen has no SSH keys shared with it.
 此螢幕上的 Passwords 沒有與其共享的 SSH 金鑰。
 
+Synced {}
+{}已同步
+
+some items left out
+已略過部分項目
+
+Redoing…
+正在重做…
+
+Deleted “{}”.
+已刪除「{}」。
+
+Passwords was reset
+已重置 Passwords
+
+Opening {}
+正在開啟 {}
+
+Keyring
+鑰匙圈
+
+Unlock Keyring
+解鎖鑰匙圈
+
+Authentication required
+需要驗證身分
+
+Unlock programs’ secrets
+解鎖程式的機密資料
+
+Unlock at login
+登入時解鎖
+
+Your login password changed. Type your previous password to unlock the secrets programs keep.
+您的登入密碼已變更。請輸入舊密碼，解鎖程式儲存的機密資料。
+
+Type your login password to unlock saved sign-ins, keys and Wi-Fi passwords.
+請輸入登入密碼，解鎖已儲存的登入資料、金鑰和 Wi-Fi 密碼。
+
+Type your login password once. Olo will unlock saved sign-ins, keys and Wi-Fi passwords when you log in.
+請輸入一次登入密碼。往後登入時，Olo 會解鎖已儲存的登入資料、金鑰和 Wi-Fi 密碼。
+
+Type your login password to move saved sign-ins, keys and Wi-Fi passwords from GNOME Keyring. Olo will unlock them when you log in.
+請輸入登入密碼，從 GNOME 鑰匙圈移轉已儲存的登入資料、金鑰和 Wi-Fi 密碼。往後登入時，Olo 會將它們解鎖。
+
+A program needs the secrets in “{}”. Type your password to unlock the keyring.
+某個程式需要使用「{}」中的機密資料。請輸入密碼以解鎖鑰匙圈。
+
+Only {} can sign in while a device is connected.
+有裝置連線時，只有 {} 可以登入。
+
+Only an Olo session can start while a device is connected.
+有裝置連線時，只能啟動 Olo 工作階段。
+
+No one has signed in yet.
+還沒有人登入。
+
+There’s no session named “{}”.
+沒有名為「{}」的工作階段。
+
+There’s no account for “{}”.
+沒有「{}」的帳號。
+
+{} ended ({})
+{} 已結束（{}）
+
 Passwords unlocked without asking
 Passwords 已未經詢問解鎖
 
@@ -14683,13 +14953,13 @@ Power limit
 Power-saving profile
 節能設定
 
-Power: the GPUs' tuning is as it was here. {} Preferences ▸ Power sets it.
+Power: the GPUs’ tuning is as it was here. {} Preferences ▸ Power sets it.
 電源：GPU 保留了本機原有的調整設定。{} 可在「偏好設定 ▸ 電源」中更改。
 
-Power: the backup's GPU tuning couldn't be read, so it's as it was here.
+Power: the backup’s GPU tuning couldn’t be read, so it’s as it was here.
 電源：無法讀取備份中的 GPU 設定，已保留本機原有設定。
 
-Power: what each power mode puts the processors and GPUs on came along; each GPU's own clocks are this computer's.
+Power: what each power mode puts the processors and GPUs on came along; each GPU’s own clocks are this computer’s.
 電源：已匯入各電源模式下的 CPU 和 GPU 策略；各 GPU 的具體頻率仍按本機設定。
 
 PowerShell
@@ -14723,7 +14993,7 @@ Presence
 人員感應
 
 Presentation
-示範
+簡報
 
 Press Control twice for keyboard hints
 連按兩下 Control 顯示鍵盤提示
@@ -14904,6 +15174,18 @@ Programs on “{}” may use this computer through Olo Rex Client, as its permis
 
 Programs’ Secrets
 程式的機密資料
+
+Programs’ secrets are locked
+程式的機密資料已鎖定
+
+Programs can’t read their sign-ins, keys and Wi-Fi passwords until you unlock them with your login password.
+使用登入密碼解鎖後，程式才能讀取登入資料、金鑰和 Wi-Fi 密碼。
+
+Olo can’t ask for your login password because Authentication isn’t running. Start it in Preferences ▸ Services.
+身分驗證服務未執行，Olo 無法提示你輸入登入密碼。請在「偏好設定 ▸ 服務」中啟動身分驗證。
+
+Olo couldn’t open the keyring. See Preferences ▸ Security ▸ Codes & Secrets for details.
+Olo 無法開啟鑰匙圈。請前往「偏好設定 ▸ 安全性 ▸ 驗證碼與機密」查看詳細資料。
 
 Programs’ secrets are locked: {}.
 程式的機密資料已鎖定：{}。
@@ -15096,6 +15378,9 @@ other: 已再次執行 {n} 個工作。
 
 Range
 範圍
+
+Rate
+傳輸速率
 
 Rate limited
 請求過於頻繁
@@ -16420,7 +16705,7 @@ Saved {} from this computer’s Vault.
 Saved “{}”.
 已儲存「{}」。
 
-Saved, but it can't be reopened: {}
+Saved, but it can’t be reopened: {}
 已儲存，但無法重新開啟：{}
 
 Saved: given to {} again at its next compaction.
@@ -16614,6 +16899,21 @@ Search: words, kind:, result:, since:
 
 Search: words, program:, level:, since:
 搜尋：文字、program:、level:、since:
+
+All Columns
+所有欄位
+
+No rows.
+沒有資料列。
+
+No rows match.
+沒有相符的列。
+
+{} table, {}
+{} 表格，{}
+
+Only the first {} of {} are shown and searched.
+共 {1}，僅顯示和搜尋前 {0} 列。
 
 Searching…
 正在搜尋…
@@ -17653,6 +17953,9 @@ Slowest compiles
 Small
 小
 
+Small Month
+小月曆
+
 Small: one line. Medium and Large: all it shows, Large's sky bigger.
 小尺寸僅顯示一行。中、大尺寸顯示全部資訊，大尺寸的天空圖更大。
 
@@ -18115,6 +18418,9 @@ Stop {} before updating Agent Screens.
 Stop {} of {} Screens
 停止 {} 個螢幕（共 {} 個）
 
+{} wasn’t started. Choose its conversation first.
+未啟動 {}。請先選擇它的對話。
+
 Stop {} to choose its conversation.
 停止 {} 以選擇它的對話。
 
@@ -18556,6 +18862,9 @@ Tap
 Tap and drag
 輕點並拖曳
 
+Tap Option (the Super key) on its own for the command palette
+單按 Option（Super 鍵）開啟指令面板
+
 Tap the Windows key on its own for the command palette
 單按 Windows 鍵開啟指令面板
 
@@ -18639,6 +18948,9 @@ Temperature ({})
 
 Terminal
 Terminal
+
+Ending the session will stop the shells in your Terminal tabs and the programs running in them. You may lose unsaved work.
+結束工作階段會停止 Terminal 各分頁中的 shell 和在其中執行的程式。未儲存的工作可能會遺失。
 
 Terminal Daemon…
 Terminal 背景服務…
@@ -18730,7 +19042,7 @@ That isn't a value.
 That isn't one of the repository's worktrees.
 這不是此版本庫的工作樹。
 
-That isn't the backup's password.
+That isn’t the backup’s password.
 這不是此備份的密碼。
 
 That isn’t a Copr project’s name.
@@ -18949,7 +19261,7 @@ The backup is damaged.
 The backup {} didn’t finish: {}
 備份 {} 未完成：{}
 
-The backup's password is needed to open it.
+The backup’s password is needed to open it.
 開啟此備份需要其密碼。
 
 The backups can’t be listed: {}.
@@ -19846,13 +20158,13 @@ This Olo was built from source: it upgrades from its build, not from releases.
 This Olo was built without Token Manager for hosts, so none can be installed.
 此 Olo 建置時未包含主機用 Token Manager，因此無法安裝。
 
-This PDF can't be edited, so it can't be saved.
+This PDF can’t be edited, so it can’t be saved.
 此 PDF 無法編輯，因此無法儲存。
 
-This PDF can't be edited.
+This PDF can’t be edited.
 此 PDF 無法編輯。
 
-This PDF can't be read.
+This PDF can’t be read.
 無法讀取此 PDF。
 
 This PDF has no pages.
@@ -20107,7 +20419,7 @@ This is the recommended profile for this touchpad.
 This is your own account: systemd writes one link in it, {}/.config/systemd/user/sockets.target.wants/podman.socket.
 這是您自己的帳號：systemd 會在其中寫入一個連結，{}/.config/systemd/user/sockets.target.wants/podman.socket。
 
-This isn't an Olo backup.
+This isn’t an Olo backup.
 這不是 Olo 備份。
 
 This isn't the session at the computer, so the computer isn't restarted.
@@ -20365,6 +20677,9 @@ To use it again, quit Armada and rename it back to {}.
 To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 若要使用，請在偏好設定 ▸ Olo Rex Client中開啟 Olo 輸入輔助程式。
 
+To watch a project’s agent, open Agent Screens in Olo Agent Armada.
+若要查看專案中的代理，請在 Olo Agent Armada 中開啟「代理螢幕」。
+
 To {}
 到 {}
 
@@ -20433,6 +20748,9 @@ Token Manager 無法讀取它記錄的用戶端設定
 
 Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
 有請求正在處理，Token Manager 無法交接並維持執行。請在請求完成後按下更新。
+
+Token Manager couldn’t save {} ({}). It will try again in 30 seconds.
+Token Manager 無法儲存 {}（{}）。將在 30 秒後重試。
 
 Token Manager couldn’t be opened: {}
 無法開啟 Token Manager：{}
@@ -21811,6 +22129,9 @@ Voltage
 Volume
 音量
 
+Volume {}%
+音量 {}%
+
 Volume:
 磁碟區：
 
@@ -21981,6 +22302,9 @@ Watch Agent Screens
 
 Watch for stuck processes, leaks and memory hogs
 監測卡死的行程、記憶體流失和記憶體佔用過高的程式
+
+Watch this project’s agents here. Name a screen below to start your own.
+在這裡查看此專案的代理。若要啟動自己的螢幕，請在下方輸入名稱。
 
 Watchdog
 看門狗
@@ -22321,16 +22645,16 @@ Wi-Fi couldn't be turned on or off.
 Wi-Fi networks
 Wi-Fi 網路
 
-Wi-Fi: there's no NetworkManager here to save the networks in.
+Wi-Fi: there’s no NetworkManager here to save the networks in.
 Wi-Fi：本機沒有 NetworkManager，無法儲存網路。
 
-Wi-Fi: {} didn't come along ({}, set up with the other computer's certificates): join {} again here.
+Wi-Fi: {} didn’t come along ({}, set up with the other computer’s certificates): join {} again here.
 Wi-Fi：未匯入 {0}（{1}，使用了另一台電腦的憑證）。請在本機重新加入 {2}。
 
 Wi-Fi: {} saved here, {}.
 Wi-Fi：已在此儲存 {}，{}。
 
-Wi-Fi: “{}” couldn't be saved here ({}).
+Wi-Fi: “{}” couldn’t be saved here ({}).
 Wi-Fi：未能在此儲存「{}」（{}）。
 
 Wide
@@ -23797,6 +24121,30 @@ olo-complete didn't answer while learning.
 olo-complete didn’t start: Deskbar’s Upgrade installs it.
 olo-complete 未啟動。可在 Deskbar 中選擇「升級」來安裝。
 
+Terminal Daemon
+Terminal 背景服務
+
+{n} shells
+other: {n} 個 shell
+
+Here in Terminal
+這裡
+
+Elsewhere
+其他位置
+
+Not shown
+未顯示
+
+olo-termd isn’t running.
+olo-termd 未執行。
+
+olo-termd isn’t responding.
+olo-termd 沒有回應。
+
+Couldn’t start olo-termd. {}
+無法啟動 olo-termd。{}
+
 olo-termd is running (process {}, up {}).
 olo-termd 正在執行（行程 {}，已執行 {}）。
 
@@ -23943,6 +24291,9 @@ plugged in, charge limit {}%
 
 plugged in, held at the {}% limit
 已接電，電量保持在 {}% 的上限
+
+plugged in
+已接上電源
 
 plugged in, not charging
 已接電，未充電
@@ -24820,6 +25171,24 @@ other: 「活動」中有 {n} 個新項目
 {n} new items on Agent Pins
 other: 「代理程式釘選」中有 {n} 個新項目
 
+{n} notifications
+other: {n} 則通知
+
+{n} snoozed
+other: 已延後 {n} 則
+
+Quiet by schedule
+排程勿擾
+
+{n} recordings
+other: {n} 個螢幕錄影
+
+{} of {n} recordings
+other: 共 {n} 個螢幕錄影，顯示 {} 個
+
+{} × {} pixels
+{} × {} 像素
+
 {n} new notifications
 other: {n} 則新通知
 
@@ -25521,9 +25890,6 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 
 {} hasn’t answered for {} seconds
 {} 已 {} 秒未回應
-
-{} host account updated ({}) — live agents restarting with verified resume.
-主機的 {} 帳號已更新（{}）— 執行中的代理將重新啟動，並在驗證後恢復。
 
 {} hosts are not supported yet
 尚不支援 {} 主機
@@ -26908,10 +27274,10 @@ other: 「{}」和另外 {n} 個程式仍在此視窗中執行。仍要關閉嗎
 “{}” can use the requested item.
 「{}」可以使用要求的項目。
 
-“{}” can't be found.
+“{}” can’t be found.
 找不到「{}」。
 
-“{}” can't be imported. {}
+“{}” can’t be imported. {}
 無法匯入「{}」。{}
 
 “{}” can't go inside itself.
@@ -27070,13 +27436,13 @@ other: 「{}」和另外 {n} 個程式仍在此視窗中執行。仍要關閉嗎
 “{}” isn't an IP address.
 「{}」不是 IP 位址。
 
-“{}” isn't in the Trash any more
+“{}” isn’t in the Trash any more
 「{}」已不在垃圾桶中
 
 “{}” isn't known
 無法辨識「{}」
 
-“{}” isn't there any more
+“{}” isn’t there any more
 「{}」已不在原處
 
 “{}” isn't understood
@@ -27181,10 +27547,13 @@ other: 「{}」和另外 {n} 個程式仍在此視窗中執行。仍要關閉嗎
 “{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
 「{}」未被刪除，但無法放回原處：{}。它保存在 {}。
 
+“{}” wasn’t deleted. It’s now named “{}” in the backups folder.
+未刪除「{}」。它在備份資料夾中，現在名為「{}」。
+
 “{}” wasn’t deleted; it is now named “{}” in the same folder.
 「{}」未被刪除；它現在在同一資料夾中名為「{}」。
 
-“{}”, made {}{}. What's checked comes back:
+“{}”, made {}{}. What’s checked comes back:
 「{}」，建立於 {}{}。將恢復勾選的內容：
 
 “{}”’s folder is now {}. Agents already running stay where they are.
@@ -27528,6 +27897,12 @@ A made-up place
 
 Prepare the Upgrade to Fedora {}…
 準備升級至 Fedora {}…
+
+New Screen on This Computer…
+在這台電腦上新增螢幕…
+
+New Screen on {}…
+在 {} 上新增螢幕…
 
 New Screen…
 新增螢幕…
@@ -28218,6 +28593,12 @@ Nothing to change.
 
 Setup kept your login screen because it can only restore GDM or SDDM.
 安裝程式只能還原 GDM 或 SDDM，因此保留了目前的登入畫面。
+
+Setup paused to protect running screens ({}). Check the Agent Screens app, too. Try again when the screens have stopped.
+為保護執行中的螢幕（{}），設定已暫停。也請檢查「代理螢幕」應用程式。螢幕停止後，請再試一次。
+
+Setup paused to protect running screens on this host ({}). Try again when the screens have stopped.
+為保護此主機上執行中的螢幕（{}），設定已暫停。螢幕停止後，請再試一次。
 
 Olo couldn’t add the plymouth hook. Add plymouth after systemd or udev in the active mkinitcpio HOOKS list, then try again.
 Olo 無法加入 plymouth 掛鉤。請在 mkinitcpio 使用中的 HOOKS 清單中將 plymouth 加在 systemd 或 udev 之後，然後再試一次。
@@ -31591,6 +31972,123 @@ It needs a newer kernel (and linux-firmware with this computer's speaker tuning)
 A kernel update may restore sound.
 更新核心可能會恢復聲音。
 
+Guard the keys against a flood of controller events
+避免控制器事件過多造成按鍵延遲
+
+Guard the Keys
+保護按鍵
+
+Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
+筆記型電腦的嵌入式控制器重複回報相同事件時，亮度鍵反應、充電狀態更新和 USB-C 偵測都可能延遲。有一台 ThinkPad P1 曾每秒回報充電器狀態 23 次。Olo 會為此核心編譯 olo_ec_storm，並在每次啟動時載入。模組處理第一個事件時只記錄重複次數，讓其他事件能及時得到處理。
+
+TCP could send with BBRv3
+TCP 可以使用 BBRv3 傳送資料
+
+Use BBRv3
+使用 BBRv3
+
+New TCP connections use {0}. BBRv3 estimates the available bandwidth and round-trip time to pace outgoing data. On a 50 Mbit/s link with a 40 ms round trip, BBRv3 sent 45.8 Mbit/s with a 43 ms round trip. CUBIC sent 47.1 Mbit/s with a 69 ms round trip. The sender controls the speed of incoming data. {1}
+新的 TCP 連線使用 {0}。BBRv3 會估算可用頻寬和往返時間，以調整資料傳送速度。在頻寬為 50 Mbit/s、往返時間為 40 毫秒的鏈路上，BBRv3 的傳送速度為 45.8 Mbit/s，往返時間為 43 毫秒。CUBIC 的傳送速度為 47.1 Mbit/s，往返時間為 69 毫秒。接收資料的速度由傳送端控制。{1}
+
+CUBIC is the Linux default. During an upload, it fills the queue on the slowest link until a packet drops. Other traffic waits behind it.
+Linux 預設使用 CUBIC。上傳時，CUBIC 會填滿最慢鏈路的佇列，直到出現封包遺失。其他流量必須等待。
+
+In the same test, BBRv1 retransmitted 0.6% of its data and BBRv3 retransmitted 0.03%. Alongside a CUBIC connection, BBRv1 took 40 of the 50 Mbit/s. BBRv3 took 25 Mbit/s.
+在相同測試中，BBRv1 重送了 0.6% 的資料，BBRv3 重送了 0.03%。與 CUBIC 連線共用 50 Mbit/s 的頻寬時，BBRv1 使用了 40 Mbit/s，BBRv3 使用了 25 Mbit/s。
+
+This kernel supplies BBRv3 as {}. Olo selects it now and at every start.
+此核心提供的 BBRv3 名為 {}。Olo 會立即選用，並在每次啟動時選用。
+
+Olo builds tcp_bbr3 in a few seconds the first time each new kernel starts. It loads the module at every start and uses it for new connections.
+每個新核心首次啟動時，Olo 會花幾秒鐘編譯 tcp_bbr3。Olo 在每次啟動時都會載入這個模組，並用於新連線。
+
+Olo first installs the kernel headers, compiler and make.
+Olo 會先安裝核心標頭檔、編譯器和 make。
+
+The last attempt failed. {}
+上次嘗試失敗。{}
+
+Restart to use the updated BBRv3 module
+重新啟動以使用更新後的 BBRv3 模組
+
+The running kernel still uses an older tcp_bbr3 module. Restart to load the installed version.
+正在執行的核心仍使用舊版 tcp_bbr3 模組。重新啟動後即可載入已安裝的版本。
+
+Update the BBRv3 service
+更新 BBRv3 服務
+
+This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
+這部電腦仍使用舊版 olo-bbr3。早期版本每建立一個對外 TCP 連線就會流失 256 位元組的記憶體。請更新服務，然後重新啟動電腦以載入新模組。
+
+Post-Quantum Transition
+移轉至後量子密碼
+
+Post-Quantum Transition…
+移轉至後量子密碼…
+
+Post-Quantum Cryptography Transition
+移轉至後量子密碼
+
+1. OS Upgrades
+1. 系統升級
+
+2. Keys & Tunnels
+2. 金鑰與通道
+
+3. Verification
+3. 驗證
+
+Review Summary
+檢視摘要
+
+Remaining Items
+待處理項目
+
+Protected Layers
+已受保護的層級
+
+Protocols Set by Other Providers
+其他供應商制定的通訊協定
+
+RSA {}-bit
+RSA {} 位元
+
+DSA (1024-bit)
+DSA（1024 位元）
+
+• {} ({}). Retire this key once its replacement is in use.
+• {}（{}）。啟用新金鑰後，請停用這把金鑰。
+
+• WireGuard {}. Add PresharedKey at both ends of the tunnel.
+• WireGuard {}。請在通道兩端加入 PresharedKey。
+
+• LUKS {} ({}). Back up the volume before encrypting it again offline.
+• LUKS {}（{}）。請先備份該卷宗，再離線重新加密。
+
+• {} ({}). {}
+• {}（{}）。{}
+
+SSH Key Rotation
+輪替 SSH 金鑰
+
+Recommended OS-Level Upgrades
+建議的系統升級
+
+Apply Selected Upgrades
+套用所選升級
+
+Auditing system cryptography…
+正在檢查系統加密設定…
+
+OS-Level Hardening
+系統防護
+
+All automatic OS-level post-quantum upgrades are already in place.
+系統已套用所有後量子密碼自動升級。
+
+Olo’s Post-Quantum Encryption
+Olo 的後量子加密
+
 A firmware update may restore sound.
 更新韌體可能會恢復聲音。
 
@@ -31966,8 +32464,8 @@ Browser 和 Ladybird 會一起更新。
 Browser and services
 Browser 和服務
 
-Browser asks where to save each file. The file panel starts in your Downloads folder.
-Browser 會詢問每個檔案的儲存位置。檔案面板預設會開啟下載項目檔案夾。
+Browser saves downloads in your Downloads folder.
+Browser 會將下載的檔案儲存在「下載項目」檔案夾中。
 
 Browser can be moved once its private windows and the windows of its other profiles are closed.
 關閉私密視窗和其他設定檔的視窗後即可移動 Browser。
@@ -31998,6 +32496,9 @@ Browser 無法顯示網頁點陣圖。
 
 Browser could not open the page.
 Browser 無法開啟網頁。
+
+“{}” could not be found
+找不到「{}」
 
 Browser couldn’t clear all site data.
 Browser 無法清除所有網站資料。
@@ -32136,6 +32637,12 @@ Close another tab to free memory, then reload this page.
 
 Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
 要關閉「{}」嗎？未儲存的變更可能會遺失。共用此程序的其他分頁會保持開啟。
+
+Another copy of Browser is using this profile. Close that copy, then reload the page.
+另一個 Browser 執行個體正在使用此個人檔案。請先關閉該執行個體，再重新載入頁面。
+
+Closing this window will stop this profile’s unfinished downloads.
+關閉此視窗會停止這個個人檔案中尚未完成的下載。
 
 Closing Browser now will stop unfinished downloads.
 現在關閉 Browser 會停止尚未完成的下載。
@@ -32395,8 +32902,8 @@ New Private Window
 No bookmarks yet.
 還沒有書籤。
 
-No downloads yet.
-尚無下載項目。
+No downloads to show.
+沒有可顯示的下載項目。
 
 No matching passkey was found.
 找不到相符的通行密鑰。
@@ -33298,6 +33805,15 @@ No accounts yet
 No account ready
 沒有就緒的帳戶
 
+No account screens on this computer.
+這部電腦上沒有屬於你帳號的螢幕。
+
+No account screens on {}.
+{} 上沒有屬於你帳號的螢幕。
+
+No account screens yet.
+你的帳號還沒有螢幕。
+
 Couldn’t save sign-in
 無法儲存登入資訊
 
@@ -33996,6 +34512,9 @@ Review Requests
 
 Run {}
 執行 {}
+
+Run {} or use the button below.
+執行 {} 或使用下方的按鈕。
 
 Runs
 執行次數
@@ -34804,6 +35323,9 @@ Trust local project files
 Try Again…
 再試一次…
 
+The saved Claude plugin has changed. Check the skills/bundles folder on the host.
+已儲存的 Claude 外掛程式已變更。請檢查主機上的 skills/bundles 檔案夾。
+
 Updating Olo’s skills…
 正在更新 Olo 技能…
 
@@ -34938,6 +35460,63 @@ No {} accounts
 
 Add an account to choose what Olo can use.
 加入帳號並選擇 Olo 可用的內容。
+
+Olo uses a separate Google Cloud project for each account.
+Olo 為每個帳號使用獨立的 Google Cloud 專案。
+
+Set Up with an Agent…
+使用代理程式設定…
+
+The setup agent needs Olo Passwords. With 1Password selected, set up the account by hand.
+設定代理程式需要 Olo Passwords。選用 1Password 時，請手動設定帳號。
+
+Claude Code sets up Google Cloud on its own screen. Olo Passwords fills in the login you choose without showing the agent your password.
+Claude Code 會在自己的螢幕上設定 Google Cloud。Olo Passwords 會填入你選取的登入項目，代理程式看不到密碼。
+
+Reading logins from Olo Passwords…
+正在從 Olo Passwords 讀取登入項目…
+
+Olo Passwords couldn’t list your logins. {}
+Olo Passwords 無法列出你的登入項目。{}
+
+Olo Passwords has no logins. Add a Google login there or set up the account by hand.
+Olo Passwords 中沒有登入項目。請在其中加入 Google 登入項目，或手動設定帳號。
+
+Enter the client ID and secret from the Google Cloud project for {}.
+請輸入 {} 的 Google Cloud 專案中的用戶端 ID 和用戶端金鑰。
+
+Sign in as {} to use this Google Cloud project.
+請以 {} 的身分登入，才能使用這個 Google Cloud 專案。
+
+Use DiskBackup’s Google Cloud project for {}. Keep the same client so DiskBackup can still see its backups.
+請使用 DiskBackup 為 {} 設定的 Google Cloud 專案。請保留原來的用戶端，讓 DiskBackup 仍能查看備份。
+
+Enable the Gmail and CalDAV APIs. In Data Access, keep the Drive scope and add these two scopes.
+啟用 Gmail 和 CalDAV API。在「資料存取權」中，保留雲端硬碟的範圍並加入以下兩個範圍。
+
+Olo couldn’t load DiskBackup’s Google Drive client. Cancel and check the account again.
+Olo 無法載入 DiskBackup 的 Google 雲端硬碟用戶端。請取消操作並重新檢查帳號。
+
+Claude Code is working on the “{}” agent screen. You can follow along in Terminal. The account will appear here when setup finishes.
+Claude Code 正在代理程式螢幕「{}」上工作。你可以在終端機中查看進度。設定完成後，帳號會顯示在這裡。
+
+Make a project
+建立專案
+
+Turn on its APIs
+啟用 API
+
+Set up its sign-in
+設定登入
+
+Say what it may ask for
+選擇應用程式可以要求的權限
+
+Publish it (External only)
+發布應用程式（僅限外部應用程式）
+
+Make its desktop client
+建立電腦版用戶端
 
 An agent sets up one Google Cloud project per account.
 代理程式會為每個帳號設定一個 Google Cloud 專案。
@@ -36868,6 +37447,9 @@ Another import is already running. Wait for it to finish, then try again.
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager：本機缺少至少一個相關檔案時，備份無法復原取代此電腦金鑰的操作。未作任何變更。請先還原本機檔案，或取消勾選 Token Manager。
 
+Backup couldn’t confirm that the Passwords key in the login keyring was still the same.
+備份無法確認登入鑰匙圈中的 Passwords 密鑰是否仍與原來相同。
+
 Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
 Passwords：本機缺少「passwords.vault」時，備份無法復原取代此電腦金鑰的操作。未作任何變更。請放回該檔案，或開啟 Passwords 建立新的保險庫，然後再重新匯入。或取消勾選 Passwords。
 
@@ -36912,6 +37494,63 @@ The document’s file couldn’t be read, so the copy wasn’t saved.
 
 The document’s file couldn’t be read, so nothing was exported.
 未能讀取文件檔案，因此未匯出任何內容。
+
+Use a name ending in “.{}” for this export.
+輸出時請使用以「.{}」結尾的檔名。
+
+{} pictures
+{} 的圖片
+
+Picture {}
+圖片 {}
+
+“{}” couldn’t be read again.
+未能重新讀取「{}」。
+
+This isn’t an RTF document.
+這不是 RTF 文件。
+
+You don’t have permission to read this file.
+你沒有讀取此檔案的權限。
+
+This is a folder.
+這是資料夾。
+
+StyledEdit can only open regular files.
+StyledEdit 只能開啟一般檔案。
+
+The computer couldn’t read or write the file.
+電腦無法讀取或寫入此檔案。
+
+The temporary file changed during the save. Check “{}” before saving again.
+儲存時暫存檔已變更。請先檢查「{}」，再重新儲存。
+
+StyledEdit is still checking this file. Wait for the check to finish, then try again.
+StyledEdit 仍在檢查此檔案。請等檢查結束後再試。
+
+StyledEdit is about to restart. Save again after it restarts.
+StyledEdit 即將重新啟動。請在重新啟動後再次儲存。
+
+{} is busy. Try moving its windows again later.
+{} 正忙。請稍後再試著移動其視窗。
+
+StyledEdit couldn’t read the picture on the clipboard.
+StyledEdit 未能讀取剪貼板中的圖片。
+
+“{}” couldn’t be opened.
+未能開啟「{}」。
+
+“{}” couldn’t be imported.
+未能匯入「{}」。
+
+“{}” couldn’t be written.
+未能寫入「{}」。
+
+“{}” couldn’t be shown in Tracker.
+未能在 Tracker 中顯示「{}」。
+
+“{}” isn’t a picture StyledEdit can read.
+「{}」不是 StyledEdit 可讀取的圖片。
 
 StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
 StyledEdit 即將重新啟動以進行升級，因此未匯出任何內容。請在重新啟動後再次匯出。
@@ -37041,6 +37680,9 @@ Token Manager 下次開啟帳號時會將其暫停。請在 Token Manager 中啟
 
 Token Manager will pause its saved Antigravity accounts when it next opens them.
 Token Manager 下次開啟時會暫停儲存的 Antigravity 帳號。
+
+Olo saved the command shortcuts from the backup’s settings in “commands.json”.
+Olo 已將備份設定中的指令快速鍵儲存到「commands.json」。
 
 1 of the backup’s files was already written here.
 備份中有 1 個檔案已寫入此處。
@@ -37204,6 +37846,66 @@ This disk can’t keep them with “{}”. The text was saved, and the header an
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 無法存放它的圖片。請釋出個人資料夾中的空間，然後重新開啟。
 
+Header & Footer
+頁首與頁尾
+
+Page Header
+頁首
+
+Page Footer
+頁尾
+
+Left:
+左側：
+
+Center:
+置中：
+
+Right:
+右側：
+
+Header Left
+頁首左側
+
+Header Center
+頁首中央
+
+Header Right
+頁首右側
+
+Footer Left
+頁尾左側
+
+Footer Center
+頁尾中央
+
+Footer Right
+頁尾右側
+
+{page} shows the page number. {pages} shows the total.
+{page} 顯示目前頁碼，{pages} 顯示總頁數。
+
+“{}” couldn’t be printed.
+未能列印「{}」。
+
+StyledEdit is still reading this document. Wait for it to finish, then print again.
+StyledEdit 仍在讀取此文件。請等讀取完成後再次列印。
+
+The document changed while the Print panel was open. Check the document and print again.
+列印面板開啟期間，文件已變更。請檢查文件，然後再次列印。
+
+The document closed before it could be printed.
+文件在列印前已關閉。
+
+The picture couldn’t be pasted.
+無法貼上圖片。
+
+StyledEdit couldn’t store the picture. Free some space in your home folder, then paste again.
+StyledEdit 無法儲存圖片。請釋出個人資料夾中的空間，然後重新貼上。
+
+StyledEdit couldn’t store the picture. {}.
+StyledEdit 無法儲存圖片。{}。
+
 Its pictures couldn’t be stored. {}
 無法存放它的圖片。{}
 
@@ -37218,6 +37920,36 @@ Save changes to “{}” before reverting?
 
 Save changes to “{}” before moving on?
 繼續前要儲存對「{}」的變更嗎？
+
+Olo couldn’t load the restored command shortcuts. The previous shortcuts are still active.
+Olo 無法載入還原的指令快速鍵。原有的快速鍵仍然有效。
+
+Bluetooth isn’t available on this screen.
+此螢幕無法使用藍牙。
+
+Some folder names can’t be shown.
+部分檔案夾名稱無法顯示。
+
+The folder path isn’t valid UTF-8.
+檔案夾路徑不是有效的 UTF-8。
+
+The host couldn’t start reading it.
+主機無法開始讀取。
+
+Download the latest Olo Agent Armada AppImage from GitHub Releases.
+請從 GitHub Releases 下載最新的 Olo Agent Armada AppImage。
+
+Stop recording and save the video before logging out?
+登出前要停止錄製並儲存影片嗎？
+
+Stop recording and save the video before restarting?
+重新啟動前要停止錄製並儲存影片嗎？
+
+Stop recording and save the video before shutting down?
+關機前要停止錄製並儲存影片嗎？
+
+Screenshot can’t find the original file. It may have moved or changed.
+螢幕截圖找不到原始檔案。檔案可能已移動或變更。
 
 Save changes to “{}” before logging out?
 登出前要儲存對「{}」的變更嗎？
@@ -38425,11 +39157,14 @@ Experimental
 Enable OTalk
 啟用 OTalk
 
+OTalk Apps
+OTalk 應用程式
+
 New App…
 新增應用程式…
 
-With the OTalk pilot installed, you can run its apps and choose New App… from the Deskbar menu.
-安裝 OTalk 試行版後，您可以執行 OTalk 應用程式，並從 Deskbar 選單中選取「新增應用程式…」。
+Choose OTalk Apps from the O menu in Deskbar. To make your own app, choose New App…
+在 Deskbar 的 O 選單中選取「OTalk 應用程式」。若要建立自己的應用程式，請選取「新增應用程式…」
 
 Close all OTalk windows before turning off OTalk.
 停用 OTalk 前，請先關閉所有 OTalk 視窗。
@@ -40408,6 +41143,12 @@ Review the skill below. Setup grants no access and starts no agent.
 Rex couldn’t add the skill under a new name.
 Rex 無法以新名稱加入技能。
 
+Timed out waiting for Rex.
+等候 Rex 回應逾時。
+
+Rex isn’t running. Open Rex to browse files on remote hosts.
+Rex 未執行。請開啟 Rex 以瀏覽遠端主機上的檔案。
+
 Rex couldn’t find your home folder.
 Rex 找不到您的個人資料夾。
 
@@ -41862,6 +42603,102 @@ Wait for the last change to finish, then try again.
 
 This reply is too large. Shorten it and try again.
 回答太長。請縮短內容後再試一次。
+
+Open the Link in a New Window?
+要在新視窗中開啟連結嗎？
+
+Which Window Should Open the Link?
+要在哪個視窗中開啟連結？
+
+Chrome has no open windows. “{}” will open in a new one.
+Chrome 沒有開啟的視窗。將在新視窗中開啟「{}」。
+
+Chrome has one window left. To open “{}” there, press A or click the preview.
+Chrome 只剩一個視窗。若要在這個視窗中開啟「{}」，請按 A 鍵或按一下預覽。
+
+Chrome has {} windows. To open “{}”, click a preview or press its letter.
+Chrome 開啟了 {} 個視窗。若要開啟「{}」，請按一下預覽或按預覽上標示的字母鍵。
+
+Members
+成員
+
+Login server
+登入伺服器
+
+Shared server
+共用伺服器
+
+Not in use
+未使用
+
+Person:
+使用者：
+
+Since it last started
+自上次啟動以來
+
+The last 500 lines
+最後 500 行
+
+To restart:
+重新啟動指令：
+
+What went wrong:
+錯誤詳情：
+
+Put Back…
+還原…
+
+Reading {}’s settings…
+正在讀取 {} 的設定…
+
+Rex sets this as {}:
+Rex 會以 {} 的身分設定下列值：
+
+Olo Rex Client sets these {} settings as {}:
+Olo Rex Client 會以 {1} 的身分更改下列 {0} 項設定：
+
+Rex sets this back as {}:
+Rex 會以 {} 的身分還原下列值：
+
+Olo Rex Client sets these {} settings back as {}:
+Olo Rex Client 會以 {1} 的身分還原下列 {0} 項設定：
+
+Olo Rex Client sets these back as {}:
+Olo Rex Client 會以 {} 的身分還原下列值：
+
+Olo Rex Client removes this as {}:
+Olo Rex Client 會以 {} 的身分移除下列項目：
+
+New accounts
+新帳號
+
+Accounts here
+此主機上的帳號
+
+Rex service file
+Rex 服務檔案
+
+out of date
+已過時
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+變更 {} 的設定需要 root 權限。{} 無法在該主機上免密碼使用 sudo。請解鎖 Olo Passwords，或在其中加入 {} 上的 root 帳號接受的金鑰。
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+變更 {} 的設定需要 root 權限。{} 無法在該主機上免密碼使用 sudo。請選擇 {} 上的 root 帳號接受的金鑰。如果都不接受，請將您的公開金鑰加入該主機的 /root/.ssh/authorized_keys，再試一次。
+
+Start…
+啟動…
+
+Stop…
+停止…
+
+Allow…
+允許…
+
+Olo Passwords has no SSH keys to offer
+Olo Passwords 中沒有可用的 SSH 金鑰
 
 Computer:
 電腦：
@@ -47350,9 +48187,6 @@ Removed items
 Reordered
 已重新排序
 
-Not shown
-未顯示
-
 The example shows the same text.
 範例顯示的文字相同。
 
@@ -47659,9 +48493,6 @@ Connect as your own account, not as root.
 Stop Server and Set Up
 停止伺服器並設定
 
-Olo Passwords has no SSH keys to offer
-Olo Passwords 沒有可用的 SSH 金鑰
-
 Every session open on the shared server ends.
 共用伺服器上所有已開啟的工作階段都會結束。
 
@@ -47769,42 +48600,6 @@ It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on 
 
 The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
 登入伺服器需要 systemd，但該電腦未執行 systemd。請參閱 Rex 文件，瞭解如何使用 OpenRC 設定伺服器。
-
-Login server
-登入伺服器
-
-Shared server
-共用伺服器
-
-Members
-成員
-
-Person:
-使用者：
-
-Allow…
-允許…
-
-Start…
-啟動…
-
-Stop…
-停止…
-
-Not in use
-未使用
-
-What went wrong:
-錯誤詳情：
-
-Reading {}’s settings…
-正在讀取 {} 的設定…
-
-Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
-變更 {} 的設定需要 root 權限。{} 無法在該主機上免密碼使用 sudo。請解鎖 Olo Passwords，或在其中加入 {} 上的 root 帳號接受的金鑰。
-
-Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
-變更 {} 的設定需要 root 權限。{} 無法在該主機上免密碼使用 sudo。請選擇 {} 上的 root 帳號接受的金鑰。如果都不接受，請將您的公開金鑰加入該主機的 /root/.ssh/authorized_keys，再試一次。
 
 Set Up Account Items {}
 設定 {} 項

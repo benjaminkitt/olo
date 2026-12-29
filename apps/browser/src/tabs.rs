@@ -215,19 +215,51 @@ impl Tab {
     }
 
     pub fn can_reload_live(&self) -> bool {
-        self.requested && self.error.is_none() && self.has_committed_document()
+        self.requested && self.error.is_none() && self.has_committed_document() && (!self.failed_document() || self.committed.starts_with("file:") || self.failed_site().is_some())
     }
 
     pub fn can_reload(&self) -> bool {
         self.reload_command(false).is_some()
     }
 
+    /// The engine identifies its own error document. Page titles and
+    /// response bodies can contain the same words as a failed load.
+    pub fn failed_document(&self) -> bool {
+        self.state.error_document && self.state.certificate_error.is_none() && self.error.is_none() && !self.committed.is_empty() && self.committed == self.state.url
+    }
+
+    pub fn failed_html_file(&self) -> bool {
+        self.failed_document() && crate::session::page_of(&self.committed).is_some()
+    }
+
+    fn failed_site(&self) -> Option<Url> {
+        if !self.committed.starts_with("https://") && !self.committed.starts_with("http://") {
+            return None;
+        }
+        crate::session::address(&self.committed)
+    }
+
+    pub fn failure_heading(&self) -> String {
+        if self.state.missing_local_file
+            && self.failed_html_file()
+            && let Some(name) = crate::ui::filename(self.url())
+        {
+            return olo_kit::tr!("“{}” could not be found", name);
+        }
+        if let Some(site) = self.failed_site() {
+            return olo_kit::tr!("Can’t reach {}", &site[url::Position::BeforeHost..url::Position::AfterPort]);
+        }
+        tr("Browser could not open the page.").into()
+    }
+
+    pub fn shows_failure(&self) -> bool {
+        self.hung || self.error.is_some() || self.failed_document()
+    }
+
     pub fn reload_command(&self, bypass: bool) -> Option<Action> {
         // The engine never reads a local file for its own error page. The
         // file can be there now, so ask for it as the address field does.
-        // With a `#` section the engine would only look for it in the
-        // error page, and the tab would never finish loading.
-        let failed_file = self.state.error_document && self.committed.starts_with("file:") && !self.committed.contains('#');
+        let failed_file = self.state.error_document && self.committed.starts_with("file:");
         if self.can_reload_live() && !failed_file {
             Some(Action::Reload { bypass })
         } else if failed_file || self.error.is_some() || (!self.requested && self.related.is_none() && !self.state.loading) {
@@ -251,6 +283,15 @@ impl Tab {
         }
         if self.start_page() {
             return tr("Start Page").into();
+        }
+        if self.failed_document() && !self.failed_html_file() {
+            return self.failure_heading();
+        }
+        if self.url().starts_with("file:")
+            && (self.record.title.is_empty() || self.record.title == self.url() || self.failed_html_file())
+            && let Some(name) = crate::ui::filename(self.url())
+        {
+            return name;
         }
         if !self.record.title.is_empty() {
             return clean_title(&self.record.title);
@@ -288,9 +329,26 @@ impl Tab {
         profile.send(self.run, Some(self.id), self.view, request, action)
     }
 
+    pub fn activity(&self) -> &'static str {
+        match self.error {
+            Some(PageError::MemoryLimit) => tr("Out of memory"),
+            Some(_) => tr("Stopped"),
+            None => self.life.label(),
+        }
+    }
+
+    pub fn status(&self) -> Option<String> {
+        if self.error.is_some() {
+            return Some(self.activity().to_owned());
+        }
+        self.protect().map(|reason| format!("{} · {reason}", self.activity()))
+    }
+
     pub fn protect(&self) -> Option<&'static str> {
         if self.life == Life::Discarded {
             None
+        } else if self.error.is_some() {
+            Some(self.activity())
         } else if self.hidden.is_none() {
             Some(tr("Visible"))
         } else if self.record.keep_awake {
@@ -315,6 +373,8 @@ impl Tab {
             Some(tr("Unsaved changes"))
         } else if self.state.loading || self.view == 0 {
             Some(tr("Loading…"))
+        } else if self.record.address().is_none() && self.committed.starts_with("file:") {
+            Some(tr("On this computer"))
         } else if self.record.address().is_none() {
             Some(tr("Cannot restore this page"))
         } else {
@@ -536,7 +596,7 @@ mod tests {
         tab.error = None;
         tab.requested = true;
         tab.state.error_document = true;
-        assert!(matches!(tab.reload_command(true), Some(Action::Reload { bypass: true })), "a section would leave the tab loading");
+        assert!(matches!(tab.reload_command(true), Some(Action::Navigate { url }) if url == "file:///srv/notes.html?q=1#south"));
         tab.committed = "file:///srv/notes.html?q=1".into();
         assert!(matches!(tab.reload_command(false), Some(Action::Navigate { url }) if url == "file:///srv/notes.html?q=1"));
         tab.committed = "http://127.0.0.1:12345/light-only".into();

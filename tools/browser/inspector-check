@@ -40,6 +40,13 @@ def exercise(desk, base, dest):
         for key in ("tree", "review"):
             assert all("Web Inspector" != w.get("title") for w in desk.ask(**{key: True}))
 
+    def reload_page(title):
+        panel = desk.drawn(until(lambda: inspector() if (desk.window() or {}).get("title") == "Web Inspector" else None))
+        desk.point(296, 56)
+        rect = desk.acted(panel)["content"]
+        desk.point(rect["width"] - 170, rect["height"] - 43)
+        until(lambda: any(w["id"] == page["id"] and w["title"].startswith(title + " ·") for w in desk.windows()), 25)
+
     page = desk.launch(base + "/field")
     desk.wait_title("Field notes")
     assert not desk.ask(invoke="inspector")["ok"]
@@ -58,10 +65,7 @@ def exercise(desk, base, dest):
     desk.key(28)
     capture("console")
     print("Only a local command could open the Inspector and change the page title")
-    desk.point(296, 56)
-    rect = inspector()["content"]
-    desk.point(rect["width"] - 170, rect["height"] - 43)
-    until(lambda: any(w["id"] == page["id"] and w["title"].startswith("Field notes ·") for w in desk.windows()))
+    reload_page("Field notes")
     capture("network")
     desk.point(405, 56)
     capture("performance")
@@ -70,6 +74,21 @@ def exercise(desk, base, dest):
     desk.navigate(base + "/night")
     desk.wait_title("Night watch")
     print("Reload restored the original title. Closing the Inspector left the page usable.")
+
+    # A file that was missing needs a new read of its address.
+    for name, suffix in [("trail.html", "?q=1"), ("hill.html", "?q=2#south")]:
+        path = desk.directory / "home" / name
+        desk.navigate("~/" + name + suffix)
+        desk.wait_title(name)
+        until(lambda: desk.control("Open File…") and not desk.control("Stop"))
+        with path.open("x") as file:
+            file.write("<!doctype html><script>document.title='Trail'+location.search+location.hash</script>")
+        desk.key(88)
+        reload_page("Trail" + suffix)
+        desk.key(125, 17)
+        until(lambda: not inspector() and desk.window())
+        desk.wait_title("Trail" + suffix)
+    print("Reload Page opened both missing files with their original addresses.")
 
 
 def main():

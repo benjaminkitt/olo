@@ -137,11 +137,13 @@ pub fn parse(text: &str, base: &Path) -> Option<PathBuf> {
         }
         return Some(path);
     }
-    let t = text.trim();
-    if t.is_empty() || t.contains('\n') {
+    // Keep spaces in a relative name, as written_path does for an
+    // absolute one. Only a copied line ending comes off the end.
+    let t = text.trim_start().trim_end_matches(['\r', '\n']);
+    if t.is_empty() || t.contains(['\r', '\n']) {
         return None;
     }
-    let unquoted = ['"', '\''].iter().find_map(|q| t.strip_prefix(*q).and_then(|t| t.strip_suffix(*q))).unwrap_or(t);
+    let unquoted = ['"', '\''].iter().find_map(|q| t.strip_prefix(*q).and_then(|t| t.trim_end().strip_suffix(*q))).unwrap_or(t);
     if let Some(rex) = RexPath::from_path(base) {
         return Some(rex.join(unquoted).to_path_buf());
     }
@@ -200,12 +202,15 @@ fn local_file_uri(path: &Path) -> Option<String> {
 /// The folder `text`'s last name is looked for in, and that name so far
 /// (a path ending in `/` is the folder itself, nothing typed in it yet).
 fn split(text: &str, base: &Path) -> Option<(PathBuf, OsString)> {
-    let t = text.trim();
+    let t = text.trim_start().trim_end_matches(['\r', '\n']);
     if let Some(rest) = t.strip_prefix(olo_kit_base::tracker::REX_SCHEME) {
+        let (_, path) = files::written_path(t)?;
+        let rex = RexPath::from_path(&path);
         if !rest.contains('/') {
-            return Some((PathBuf::from(olo_kit_base::tracker::REX_SCHEME), rest.into()));
+            let prefix = rex.map_or_else(|| rest.to_owned(), |r| r.host);
+            return Some((PathBuf::from(olo_kit_base::tracker::REX_SCHEME), prefix.into()));
         }
-        let rex = RexPath::parse(t)?;
+        let rex = rex?;
         if let Some(local) = rex.local_path() {
             return split_local(local, t.ends_with('/') || rex.path == "~");
         }
@@ -328,6 +333,8 @@ pub struct GoTo<N: Names> {
     reading: HashSet<PathBuf>,
     /// A row chosen with ↑↓, which Return takes.
     chosen: bool,
+    /// Ignore a late answer after another name is typed or chosen.
+    checking: Option<PathBuf>,
     /// The clipboard has been looked at for a path (put in, if any).
     clipboard_read: bool,
     error: Option<String>,
@@ -360,6 +367,7 @@ impl<N: Names> GoTo<N> {
         field.focus(cx);
         cx.subscribe(&field, |g: &mut GoTo<N>, e: &TextFieldEvent, cx| match e {
             TextFieldEvent::Changed => {
+                g.checking = None;
                 g.error = None;
                 g.chosen = false;
                 g.update_matches(cx);
@@ -375,6 +383,7 @@ impl<N: Names> GoTo<N> {
             read: HashMap::new(),
             reading: HashSet::new(),
             chosen: false,
+            checking: None,
             clipboard_read: false,
             error: None,
             on_go,
@@ -427,7 +436,19 @@ impl<N: Names> GoTo<N> {
         let keep = text.rfind('/').map_or("", |i| &text[..=i]);
         let slash = if folder { "/" } else { "" };
         let mut new = format!("{keep}{}{slash}", name.to_string_lossy());
-        if !RexPath::is_rex(&dir) {
+        if dir == Path::new(olo_kit_base::tracker::REX_SCHEME) {
+            let Some(host) = name.to_str() else { return };
+            let uri = RexPath::new(host, "/").to_uri();
+            new = format!("{}{slash}", uri.trim_end_matches('/'));
+        } else if let Some(remote) = RexPath::from_path(&dir) {
+            // A remote name comes from a listing as text. Escape it
+            // once when putting it in the URI, including a literal %.
+            let Some(name) = name.to_str() else { return };
+            let target = remote.join(name);
+            if new.contains(['\r', '\n']) || parse(&new, &self.base) != Some(target.to_path_buf()) {
+                new = format!("{}{slash}", target.to_uri());
+            }
+        } else {
             let target = dir.join(name);
             if text.trim_start().starts_with("file://") || parse(&new, &self.base).as_deref() != Some(&target) {
                 let Some(uri) = local_file_uri(&target) else { return };
@@ -439,6 +460,7 @@ impl<N: Names> GoTo<N> {
             f.caret_to_end(cx);
         });
         // (Set, not typed: no `Changed` from the field.)
+        self.checking = None;
         self.error = None;
         self.chosen = false;
         self.update_matches(cx);
@@ -472,6 +494,7 @@ impl<N: Names> GoTo<N> {
         let at = self.list.state().single().map_or(if by > 0 { 0 } else { last }, |i| (i as isize + by).clamp(0, last)) as usize;
         self.list.state_mut().select(at);
         self.list.reveal(cx, at);
+        self.checking = None;
         self.chosen = true;
         cx.invalidate();
     }
@@ -493,14 +516,32 @@ impl<N: Names> GoTo<N> {
             return;
         }
         let Some(path) = parse(&text, &self.base) else { return };
-        if !RexPath::is_rex(&path) && std::fs::symlink_metadata(&path).is_err() {
-            self.error = Some(format!("There's nothing at {}.", files::display_basename(OsStr::new(&shown(&path)))));
-            cx.invalidate();
+        if RexPath::is_rex(&path) {
+            (self.on_go)(path);
+            return cx.close_window();
+        }
+        if self.checking.as_ref() == Some(&path) {
             return;
         }
-        // Gone where it was asked: the window closes.
-        (self.on_go)(path);
-        cx.close_window();
+        self.checking = Some(path.clone());
+        let view = cx.view_handle();
+        olo_app::pool::run(move || {
+            let exists = std::fs::symlink_metadata(&path).is_ok();
+            view.update(move |v, cx| {
+                if v.checking.as_ref() != Some(&path) || v.text(cx) != text {
+                    return;
+                }
+                v.checking = None;
+                if exists {
+                    (v.on_go)(path);
+                    cx.close_window();
+                } else {
+                    v.error = Some(olo_kit_base::tr!("There’s nothing at {}.", files::display_basename(OsStr::new(&shown(&path)))));
+                    cx.invalidate();
+                }
+            });
+        })
+        .detach();
     }
 }
 
@@ -678,9 +719,14 @@ mod tests {
         std::fs::write(&spaced, "spaced").unwrap();
         let uri = files::file_uri(&plain);
         let guard = crate::lint::DRAWN_GUARD;
-        for (text, expected) in
-            [(uri.clone(), &plain), (plain.display().to_string(), &plain), (format!("{uri} "), &spaced), (spaced.display().to_string(), &spaced), (files::file_uri(&spaced), &spaced)]
-        {
+        for (text, expected) in [
+            (uri.clone(), &plain),
+            (plain.display().to_string(), &plain),
+            (format!("{uri} "), &spaced),
+            (spaced.display().to_string(), &spaced),
+            (files::file_uri(&spaced), &spaced),
+            ("Draft ".to_owned(), &spaced),
+        ] {
             for ending in ["", "\n", "\r\n"] {
                 let (send, replies) = std::sync::mpsc::channel();
                 let window = open::<Plain>(dir.path().to_owned(), "Draft", move |path| send.send(path).unwrap());
@@ -763,6 +809,35 @@ mod tests {
             chosen.push((edit, replies.recv_timeout(guard).unwrap(), expected));
         }
         assert!(chosen.iter().all(|(_, path, expected)| path == expected), "{chosen:#?}");
+    }
+
+    #[test]
+    fn completing_a_rex_path_keeps_literal_percent_escapes_and_line_breaks() {
+        let _lint = crate::lint::Lint::new();
+        let dir = crate::test_dir::new("go-to-rex-names-");
+        let remote = RexPath::new("laptop", "/Work");
+        for name in ["A%20B", "First\nSecond"] {
+            std::fs::write(dir.path().join(name), "file").unwrap();
+        }
+        let entries = Plain::list(dir.path());
+        for (prefix, name) in [("A", "A%20B"), ("First", "First\nSecond")] {
+            let (send, replies) = std::sync::mpsc::channel();
+            let window = open::<Plain>(dir.path().to_owned(), "Draft", move |path| send.send(path).unwrap());
+            // Hand the window a remote directory listing without connecting to a host.
+            window.messenger().send(GoMsg::Read(remote.to_path_buf(), entries.clone()));
+            let typed = remote.join(prefix).to_uri();
+            window.update(move |v, cx| {
+                v.field.update(cx, |f, cx| {
+                    f.select_all_text(cx);
+                    f.insert(&typed, cx);
+                })
+            });
+            crate::lint::until_drawn(&window, "the remote match", |v, _| v.matches.len() == 1);
+            for key in ["tab", "enter"] {
+                crate::lint::drawn(&window, move |cx| cx.headless_key(key)).recv_timeout(crate::lint::DRAWN_GUARD).unwrap();
+            }
+            assert_eq!(replies.recv_timeout(crate::lint::DRAWN_GUARD).unwrap(), remote.join(name).to_path_buf());
+        }
     }
 
     #[test]
@@ -929,8 +1004,10 @@ mod tests {
         let typed = format!("{}/First%0ASecond", files::file_uri(dir.path()));
         let window = open::<Plain>(dir.path().to_owned(), typed, |_| {});
         crate::lint::drawn(&window, |cx| cx.headless_key("enter")).recv_timeout(crate::lint::DRAWN_GUARD).unwrap();
-        let said: Vec<String> = crate::lint::drawn(&window, |cx| cx.agent_nodes().iter().filter_map(|n| n.name.as_ref()).filter(|n| n.contains("nothing at")).map(|n| n.to_string()).collect());
-        assert!(matches!(&said[..], [one] if one.ends_with("/First Second.")), "{said:?}");
+        crate::lint::until_drawn(&window, "the missing path", |v, _| v.error.is_some());
+        let expected = olo_kit_base::tr!("There’s nothing at {}.", shown(&dir.path().join("First Second")));
+        assert!(crate::lint::drawn(&window, move |cx| cx.agent_nodes().iter().any(|n| n.name.as_ref().is_some_and(|name| name.as_ref() == expected.as_str()))));
+        window.close();
     }
 
     /// The names of a folder read for a path typed before, come after the
@@ -953,6 +1030,7 @@ mod tests {
         crate::lint::drawn(&window, |cx| cx.headless_key("enter")).recv_timeout(guard).unwrap();
         let field = crate::lint::drawn(&window, |cx| cx.update_main_view(|v: &mut GoTo<Plain>, cx| v.text(cx)).unwrap());
         assert_eq!(field, "a1");
+        window.close();
     }
 
     /// A double click held on a folder while Tab puts it in opens none of
@@ -977,6 +1055,7 @@ mod tests {
         crate::lint::drawn(&window, move |cx| cx.headless_clicks(at, MouseButton::Left, false, Modifiers::default(), 2)).recv_timeout(guard).unwrap();
         let field = crate::lint::drawn(&window, |cx| cx.update_main_view(|v: &mut GoTo<Plain>, cx| v.text(cx)).unwrap());
         assert_eq!(field, "Sub/");
+        window.close();
     }
 
     #[test]

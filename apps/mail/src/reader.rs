@@ -37,6 +37,7 @@ pub struct Read {
     pub blocks: Vec<Block>,
     pub tail: Option<usize>,
     pub raw: Arc<Vec<u8>>,
+    cost: usize,
 }
 
 impl Read {
@@ -44,16 +45,20 @@ impl Read {
         let mail = mime::read(&raw);
         let blocks = rich::blocks(&mail);
         let tail = rich::quoted_tail(&blocks);
-        Read { mail, blocks, tail, raw: Arc::new(raw) }
-    }
-
-    /// What keeping it costs, about: its bytes, its words read out (text,
-    /// HTML) and its blocks (the bytes alone were counted, and one
-    /// conversation's letters, decoded, held many times the budget:
-    /// Astra's review).
-    pub fn cost(&self) -> usize {
-        let blocks: usize = self.blocks.iter().map(|b| b.runs.iter().map(|r| r.text.len() + 48).sum::<usize>() + 64).sum();
-        self.raw.len() + self.mail.text.len() + self.mail.html.as_ref().map_or(0, String::len) + blocks
+        // Estimate the retained bytes once, on the same worker that
+        // decoded the message. Each run can hold a copy of a long URL.
+        let mut cost = raw.capacity() + mail.text.capacity() + mail.html.as_ref().map_or(0, String::capacity);
+        cost += std::mem::size_of_val(blocks.as_slice()) + std::mem::size_of_val(mail.attachments.as_slice());
+        for block in &blocks {
+            cost += block.mark.capacity() + std::mem::size_of_val(block.runs.as_slice());
+            for run in &block.runs {
+                cost += run.text.capacity() + run.link.as_ref().map_or(0, String::capacity);
+            }
+        }
+        for file in &mail.attachments {
+            cost += file.name.capacity() + file.kind.capacity() + std::mem::size_of_val(file.part.as_slice());
+        }
+        Read { mail, blocks, tail, raw: Arc::new(raw), cost }
     }
 }
 
@@ -96,11 +101,11 @@ impl Reading {
     /// longest ago let go of (not this conversation's). Each kept for
     /// the window's life, a run of big PDFs stayed in memory whole.
     pub fn keep(&mut self, key: String, read: Arc<Read>) {
-        self.bodies.remove(&key);
+        self.laid.get_mut().remove(&key);
         self.order.retain(|k| *k != key);
         self.bodies.insert(key.clone(), read);
         self.order.push(key);
-        let mut held: usize = self.bodies.values().map(|r| r.cost()).sum();
+        let mut held: usize = self.bodies.values().map(|r| r.cost).sum();
         let mut i = 0;
         while held > MOST_HELD && i < self.order.len() {
             let k = self.order[i].clone();
@@ -109,7 +114,8 @@ impl Reading {
                 continue;
             }
             if let Some(r) = self.bodies.remove(&k) {
-                held = held.saturating_sub(r.cost());
+                held = held.saturating_sub(r.cost);
+                self.laid.get_mut().remove(&k);
             }
             self.order.remove(i);
         }
@@ -121,7 +127,8 @@ impl Reading {
             let k = self.order.remove(0);
             self.expanded.remove(&k);
             if let Some(r) = self.bodies.remove(&k) {
-                held = held.saturating_sub(r.cost());
+                held = held.saturating_sub(r.cost);
+                self.laid.get_mut().remove(&k);
             }
         }
     }
@@ -294,20 +301,15 @@ fn header(v: &mut crate::Mail, width: f32, margin: f32, bar: f32, alone: bool, c
     }
     if !hidden.is_empty() {
         let items: Vec<(String, String, bool)> = hidden.iter().map(|(l, c, on)| ((*l).to_owned(), (*c).to_owned(), *on)).collect();
-        let view = cx.view_ref();
-        row = row.child(Button::new("»").min_width(more_width()).id("more-actions").enabled(some).tip(olo_kit::words::tr("More")).on_click(move |e: &ClickEvent, cx| {
-            let mut menu = olo_kit::Menu::new("More");
-            for (label, command, on) in &items {
-                menu = menu.item(label.clone(), command.clone()).enabled(*on);
-            }
-            olo_kit::menu::context_menu(cx, menu, e.position(), move |cmd, cx| {
-                let cmd = cmd.to_owned();
-                view.update(cx, move |v: &mut crate::Mail, cx| {
-                    use olo_kit::View as _;
-                    v.command(&cmd, cx);
-                });
-            });
-        }));
+        row = row.child(Button::new("»").min_width(more_width()).id("more-actions").enabled(some).tip(olo_kit::words::tr("More")).on_click(cx.listener(
+            move |v: &mut crate::Mail, e: &ClickEvent, cx| {
+                let mut menu = olo_kit::Menu::new("More");
+                for (label, command, on) in &items {
+                    menu = menu.item(label.clone(), command.clone()).enabled(*on);
+                }
+                crate::list::context(v, menu, e.position(), cx);
+            },
+        )));
     }
     row.into_element()
 }
@@ -624,7 +626,7 @@ fn attachments(key: &str, files: &[&mime::Attachment], read: &Arc<Read>, width: 
     // name, its size), a click opening it in Quick Look. (Button-faced,
     // the files read as commands; under the signature they ran into it.)
     let sizes: Vec<usize> = files.iter().map(|a| a.size).collect();
-    let all: Vec<(Vec<u16>, String)> = files.iter().map(|a| (a.part.clone(), a.name.clone())).collect();
+    let all: Vec<(Vec<usize>, String)> = files.iter().map(|a| (a.part.clone(), a.name.clone())).collect();
     let raw = read.raw.clone();
     // (The window's one size of button: it was a smaller one: Opus's look.)
     let save = Button::new(if files.len() == 1 { "Save…" } else { "Save All…" }).id(format!("save-{key}")).on_click(cx.listener(move |_: &mut crate::Mail, _: &ClickEvent, cx| {
@@ -686,7 +688,7 @@ fn attachments(key: &str, files: &[&mime::Attachment], read: &Arc<Read>, width: 
 }
 /// Part `part` of `raw` written to `dir` as `name` (another name if one
 /// is there): where it went.
-fn save_to(dir: &std::path::Path, raw: &[u8], part: &[u16], name: &str, private: bool) -> Option<std::path::PathBuf> {
+fn save_to(dir: &std::path::Path, raw: &[u8], part: &[usize], name: &str, private: bool) -> Option<std::path::PathBuf> {
     use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
     let (_, bytes) = mime::part(raw, part)?;
     if private {

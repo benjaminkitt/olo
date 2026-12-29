@@ -453,21 +453,21 @@ pub(crate) enum Fresh {
     NotMoved(std::io::ErrorKind),
 }
 
-/// The settings file `path` that didn't read (`unread`) renamed beside itself, as
-/// `hosts.json.unread-N` (the first `N` free from 1): the same file, its bytes, its mode, its
-/// owner and its times as they were, never a copy, and never over another; and only while it
-/// is still the file that was read.
+/// Move the unreadable settings to the first free `hosts.json.unread-N` name.
+/// Recheck the file after each collision in case another window replaced it.
 pub(crate) fn put_aside(path: &Path, unread: &Unread) -> Fresh {
-    let now = std::fs::metadata(path).ok().map(|meta| Found::of(&meta));
-    if now.is_none() || now != unread.found {
-        return Fresh::Changed;
-    }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     for n in 1..=9999 {
         let aside = path.with_file_name(format!("{name}.unread-{n}"));
-        match rename_new(path, &aside) {
+        let now = std::fs::metadata(path).ok().map(|meta| Found::of(&meta));
+        if now.is_none() || now != unread.found {
+            return Fresh::Changed;
+        }
+        match rename_no_replace(path, &aside) {
             Ok(()) => return Fresh::Aside(aside),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            // Linking then unlinking could remove a new file at either name.
+            Err(e) if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)) => return Fresh::NotMoved(std::io::ErrorKind::Unsupported),
             Err(e) => return Fresh::NotMoved(e.kind()),
         }
     }
@@ -480,29 +480,18 @@ pub(crate) fn aside_name(path: &Path) -> PathBuf {
     (1..=9999).map(|n| path.with_file_name(format!("{name}.unread-{n}"))).find(|aside| std::fs::symlink_metadata(aside).is_err()).unwrap_or_else(|| path.with_file_name(format!("{name}.unread")))
 }
 
-/// `from` renamed `to`, never over what is there (`AlreadyExists` then): `renameat2`'s
-/// `RENAME_NOREPLACE`; where the file system hasn't that, a second name linked to it (which a
-/// name taken refuses) and the first taken away while both are the same file.
-fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
-    use std::os::unix::{ffi::OsStrExt as _, fs::MetadataExt as _};
+fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if let Some(fail) = tests::RENAME_FAILURE.take() {
+        return Err(std::io::Error::from_raw_os_error(fail(from, to)));
+    }
+    use std::os::unix::ffi::OsStrExt as _;
     let (f, t) = (std::ffi::CString::new(from.as_os_str().as_bytes())?, std::ffi::CString::new(to.as_os_str().as_bytes())?);
     // SAFETY: two NUL-ended paths, alive for the call.
     if unsafe { libc::renameat2(libc::AT_FDCWD, f.as_ptr(), libc::AT_FDCWD, t.as_ptr(), libc::RENAME_NOREPLACE) } == 0 {
         return Ok(());
     }
-    let e = std::io::Error::last_os_error();
-    if !matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)) {
-        return Err(e);
-    }
-    std::fs::hard_link(from, to)?;
-    let (a, b) = (std::fs::symlink_metadata(from)?, std::fs::symlink_metadata(to)?);
-    if (a.dev(), a.ino()) == (b.dev(), b.ino()) {
-        std::fs::remove_file(from)
-    } else {
-        // (`from` replaced between the two: the file there is left where it is.)
-        let _ = std::fs::remove_file(to);
-        Err(std::io::Error::other("the file changed as it was moved"))
-    }
+    Err(std::io::Error::last_os_error())
 }
 
 /// `path`, one of the account's own files (its settings, where Activity saved each item, its
@@ -601,6 +590,39 @@ pub fn save_config_at(path: &Path, cfg: &ClientConfig) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        pub(super) static RENAME_FAILURE: std::cell::Cell<Option<fn(&Path, &Path) -> i32>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[test]
+    fn start_fresh_keeps_both_files_when_atomic_rename_is_unavailable() {
+        let dir = crate::test_dir::TestDir::new("config-test");
+        let path = dir.join("hosts.json");
+        std::fs::write(&path, b"{").unwrap();
+        let unread = load_settings_at(&path).unread.unwrap();
+        RENAME_FAILURE.set(Some(|_, to| {
+            std::fs::write(to, b"another window").unwrap();
+            libc::EOPNOTSUPP
+        }));
+        let moved = put_aside(&path, &unread);
+        assert!(matches!(moved, Fresh::NotMoved(std::io::ErrorKind::Unsupported)));
+        assert_eq!(std::fs::read(&path).unwrap(), b"{");
+        assert_eq!(std::fs::read(dir.join("hosts.json.unread-1")).unwrap(), b"another window");
+        assert!(!dir.join("hosts.json.unread-2").exists());
+
+        // A filesystem with atomic rename reports the collision. Another
+        // window may already have replaced the settings before we retry.
+        RENAME_FAILURE.set(Some(|from, _| {
+            std::fs::rename(from, from.with_extension("old")).unwrap();
+            std::fs::write(from, br#"{"hosts":[]}"#).unwrap();
+            libc::EEXIST
+        }));
+        assert!(matches!(put_aside(&path, &unread), Fresh::Changed));
+        assert_eq!(std::fs::read(&path).unwrap(), br#"{"hosts":[]}"#);
+        assert_eq!(std::fs::read(path.with_extension("old")).unwrap(), b"{");
+        assert!(!dir.join("hosts.json.unread-2").exists());
+    }
 
     /// The guard: a test's own file is given back as it is; one of the account's, reached
     /// from a test, panics, saying which. (It had no test: had it stopped asserting, every

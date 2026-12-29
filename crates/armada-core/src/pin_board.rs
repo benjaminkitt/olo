@@ -226,6 +226,11 @@ impl ArmadaEngine {
                 {
                     return Err(forbidden("Only people and the project's own agents comment on its pins."));
                 }
+                if let Some(agent) = &asking
+                    && self.db.agent_id_there(&tree_id, &agent.manifest.handle).map_err(dbe)?.as_ref() != Some(&agent.agent_id)
+                {
+                    return Err(DbError::AgentLeft.refusal());
+                }
                 let by = self.actor_of(caller, asking.as_ref());
                 let role = match &asking {
                     None => "person",
@@ -238,7 +243,7 @@ impl ArmadaEngine {
                     let Some(comment) = comment else {
                         return Err(("no_such_comment".into(), format!("pin `{name}` has no comment {id} (its comments: oa pin comments {tree_id} {name})")));
                     };
-                    if comment.author != me {
+                    if comment.author != me || comment.agent_id != by.agent_id {
                         return Err(forbidden(format!("Comment {id} is {}'s: only its author edits or deletes it.", comment.author.name())));
                     }
                     Ok(comment)
@@ -364,7 +369,8 @@ impl ArmadaEngine {
         };
         let from = self.verified_envelope(caller, &from, Some(olo_armada_proto::PLACE_PINS_TAB))?;
         let mut to: Vec<String> = [pin.owner.clone()].into_iter().chain(self.tree_owner_read(&pin.tree_id).map_err(dbe)?).collect();
-        to.extend(pin.thread.iter().flat_map(|t| &t.comments).filter(|c| c.agent).map(|c| c.by.clone()));
+        // Retired authors keep their original handle with an @ suffix.
+        to.extend(pin.thread.iter().flat_map(|t| &t.comments).filter(|c| c.agent && !c.by.contains('@')).map(|c| c.by.clone()));
         let mut seen = std::collections::HashSet::new();
         to.retain(|h| !matches!(me, Reader::Agent(own) if own == h) && seen.insert(h.clone()));
         let to = to.into_iter().map(|handle| self.db.agent_there(&pin.tree_id, &handle).map(|agent| (handle, agent))).collect::<Result<_, _>>().map_err(dbe)?;
@@ -412,7 +418,7 @@ impl ArmadaEngine {
             // agent it was for has left then, and that is why. Only whose name it is now is
             // asked: another's row that can't be read is no less another's.)
             let left = code == "agent_left" || agent.is_none_or(|agent| self.db.agent_id_there(tree, &handle).is_ok_and(|now| now.as_ref() != Some(&agent.agent_id)));
-            let _ = self.db.pin_comment_kept_from((id, rev), &handle, if left { LEFT } else { &refused });
+            self.comment_refused(tree, &pin.name, (id, rev), &handle, if left { LEFT } else { &refused });
         }
         self.deliver_finish(begun);
     }

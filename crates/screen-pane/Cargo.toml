@@ -6,7 +6,7 @@ license.workspace = true
 
 [dependencies]
 olo-screen-codec.workspace = true
-olo-rex-link.workspace = true
+olo-rex-link = { workspace = true, features = ["screen-process"] }
 olo-sync.workspace = true
 olo-system.workspace = true
 olo-kit.workspace = true

@@ -266,7 +266,7 @@ impl Page {
                 settings.deskbar.running_group = from.deskbar.running_group;
             }
             Page::Network(_) => {}
-            Page::Tracker => settings.tracker = from.tracker.clone(),
+            Page::Tracker => settings.tracker.default_view = from.tracker.default_view,
             Page::Browser(page) => page.reset(settings, from),
             Page::Chrome => settings.chrome = from.chrome.clone(),
             Page::Updates => settings.check_for_system_updates = from.check_for_system_updates,
@@ -839,9 +839,7 @@ impl Panel {
             Panel::Language => (446, 222),
             Panel::Network => (504, 456),
             Panel::Notifications => (550, 260),
-            // (728 for the Disks tab, whose section headings are as tall as
-            // their Reset link: `Ui::settings_section`.)
-            Panel::Performance => (performance::WIDTH as u32, 728),
+            Panel::Performance => (performance::WIDTH as u32, 700),
             Panel::Phone => (500, 398),
             Panel::Power => (532, 200),
             Panel::ScreenSaver => (500, 400),
@@ -1238,7 +1236,7 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
                 (Panel::Display, State::Display(st)) => display::ui(&mut ui, &outputs, power, &server, st),
                 (Panel::Experimental, _) => {
                     ui.check("Enable OTalk", ui.s.otalk_enabled(), |s, on| s.otalk_enabled = Some(on));
-                    ui.note("With the OTalk pilot installed, you can run its apps and choose New App… from the Deskbar menu.");
+                    ui.note("Choose OTalk Apps from the O menu in Deskbar. To make your own app, choose New App…");
                 }
                 (Panel::Keyboard, State::Keyboard(st)) => keyboard::ui(&mut ui, &outputs, power, &server, st),
                 (Panel::Power, State::Power(st)) => power::ui(&mut ui, power, &server, st),
@@ -1404,6 +1402,22 @@ mod tests {
         assert!(!now.deskbar.main_display_only);
         Page::Whole(Panel::Deskbar).reset(&mut now, &edited, false);
         assert_eq!(now.deskbar, edited.deskbar);
+    }
+
+    #[test]
+    fn tracker_defaults_and_revert_leave_the_width_and_navigator_as_tracker_set_them() {
+        let defaults = Settings::default();
+        let mut opened = defaults.clone();
+        opened.tracker.default_view = olo_protocol::FolderView::List;
+        let mut settings = opened.clone();
+        settings.tracker.column_width = 319;
+        settings.tracker.show_navigator = false;
+        for (from, to_defaults) in [(&defaults, true), (&opened, false)] {
+            Page::Tracker.reset(&mut settings, from, to_defaults);
+            assert_eq!(settings.tracker.default_view, from.tracker.default_view);
+            assert_eq!(settings.tracker.column_width, 319);
+            assert!(!settings.tracker.show_navigator);
+        }
     }
 
     #[test]

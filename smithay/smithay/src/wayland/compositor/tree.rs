@@ -269,10 +269,10 @@ impl PrivateSurfaceData {
         }
 
         let current_txid = my_data.current_txid;
-        my_data.public_data.cached_state.commit(Some(current_txid), dh);
-        my_data
-            .pending_transaction
-            .insert_state(surface.clone(), current_txid);
+        // The parent commits wl_subsurface.set_position. The child's
+        // wl_surface state is already cached up to its own last commit.
+        my_data.public_data.cached_state.commit_subsurface_position(current_txid, dh);
+        my_data.pending_transaction.insert_state(surface.clone(), current_txid);
 
         let child_tx = std::mem::take(&mut my_data.pending_transaction);
         child_tx.merge_into(parent_transaction);

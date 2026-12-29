@@ -18,6 +18,9 @@ mod agent;
 #[cfg(feature = "agents")]
 mod agentd;
 mod context;
+#[cfg(test)]
+#[path = "../tests/support/scratch.rs"]
+mod scratch;
 #[cfg(feature = "move")]
 mod fix;
 #[cfg(feature = "sync")]

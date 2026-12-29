@@ -100,6 +100,9 @@ pub(crate) struct PinChanges {
     woken: Condvar,
     /// The writer is there ([`ArmadaEngine::ensure_pin_writer`]).
     writer: std::sync::atomic::AtomicBool,
+    retry_writer: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    fail_writer: std::sync::atomic::AtomicBool,
     /// Between a project's pins' numbers and the pins themselves, as they are read
     /// ([`ArmadaEngine::counted_pins`]), and as those are about to be told (`told`).
     #[cfg(test)]
@@ -163,6 +166,9 @@ struct Waiting {
     /// What changed and no app has been told of: what couldn't be read to tell of it, and the
     /// threads whose comments agents were given, till those are told.
     untold: HashMap<Untold, Debt>,
+    /// These messages have already reached their destination or been
+    /// refused. Retry only the database writes.
+    receipts: Vec<(Instant, Receipt)>,
     /// What is going on now, by the number it began as: something being read to tell of it, or
     /// (none) messages being confirmed given ([`ArmadaEngine::confirmed_given`]).
     under_way: BTreeMap<u64, Option<Untold>>,
@@ -203,6 +209,11 @@ impl Marking {
             None => self.since.get(name).map_or(n, |since| n.min(*since)),
         }
     }
+}
+
+enum Receipt {
+    Given { tree: String, ids: Vec<String> },
+    Refused { tree: String, pin: String, comment: (u64, u64), to: String, why: String },
 }
 
 /// What the apps are told of, each by itself.
@@ -952,10 +963,21 @@ impl PinChanges {
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         pending.marks += 1;
         let n = pending.marks;
-        let unlisted = |p: &Pending| p.on_item().and_then(|counts| counts.made.others_from(counts.listed(), person));
+        let seqs: BTreeSet<u64> = seqs.into_iter().collect();
+        let unlisted = |p: &Pending| {
+            let counts = p.on_item()?;
+            // Retention can move the pending changes to an older row. A
+            // mark on the retired row stops at what was shown there.
+            let listed = if p.last_seq.is_some_and(|on| seqs.contains(&on)) {
+                counts.listed()
+            } else {
+                p.were_on.iter().filter(|on| seqs.contains(on)).map(|on| counts.on.get(on).copied().unwrap_or(0)).max().unwrap_or_else(|| counts.listed())
+            };
+            counts.made.others_from(listed, person)
+        };
         let since = pending.counted.iter().filter(|((t, _), _)| t == tree).filter_map(|((_, name), p)| Some((name.clone(), unlisted(p)?))).collect();
         let counted_to = counted_to.map(|all| all.iter().map(|c| (c.name.clone(), c.to)).collect());
-        pending.marking.insert(n, Marking { tree: tree.to_owned(), person: person.to_owned(), seqs: seqs.into_iter().collect(), counted_to, since, past: HashMap::new() });
+        pending.marking.insert(n, Marking { tree: tree.to_owned(), person: person.to_owned(), seqs, counted_to, since, past: HashMap::new() });
         #[cfg(test)]
         {
             drop(pending);
@@ -1015,7 +1037,7 @@ impl PinChanges {
             }
             let writes = pending.counted.values().filter(|p| p.waits()).map(|p| p.written + PIN_CHANGES_EVERY);
             let pushes = pending.pushed.values().filter(|p| p.held).map(Pushed::due).chain(pending.untold.values().map(|owed| owed.due));
-            let next = writes.chain(pending.updating.values().map(|u| u.until)).chain(pushes).min();
+            let next = writes.chain(pending.updating.values().map(|u| u.until)).chain(pushes).chain(pending.receipts.iter().map(|(due, _)| *due)).min();
             let Some(at) = next.filter(|_| engine.strong_count() > 0) else {
                 // (Said gone under the lock: a pin counted after it starts a writer again.)
                 self.writer.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -1032,6 +1054,7 @@ impl PinChanges {
             let untold: Vec<Untold> = pending.untold.iter().filter(|(_, owed)| owed.due <= now).map(|(what, _)| what.clone()).collect();
             drop(pending);
             if let Some(engine) = engine.upgrade() {
+                engine.retry_receipts(Some(now));
                 // (Each by itself: one that can't be read keeps no other waiting. And before the
                 // rest, which waits for a pin that is being written.)
                 for what in untold {
@@ -1344,31 +1367,35 @@ impl ArmadaEngine {
     /// the account's marks are carried over to it, once ([`crate::db::Db::carry_marks`]).
     /// Only ever of a person's request: an agent's has no user (`handle` drops it).
     pub(crate) fn person_of(&self, caller: &CallerContext) -> String {
-        let Some(user) = caller.user.as_ref().filter(|u| !u.handle.trim().is_empty()) else { return self.user_name.clone() };
+        self.person_with_marks(caller).unwrap_or_else(|e| {
+            tracing::warn!("the account's Activity marks weren't carried over to a person of this computer: {e}");
+            caller.user.as_ref().map_or(&*self.user_name, |user| user.handle.trim()).to_owned()
+        })
+    }
+
+    fn person_with_marks(&self, caller: &CallerContext) -> Result<String, crate::db::DbError> {
+        let Some(user) = caller.user.as_ref().filter(|u| !u.handle.trim().is_empty()) else { return Ok(self.user_name.clone()) };
         let handle = user.handle.trim();
         let carries = matches!(user.auth_level, AuthLevel::LocalPeer { .. }) && handle != self.user_name;
         if carries && !self.marks_carried.lock().unwrap_or_else(|e| e.into_inner()).contains(handle) {
-            self.carry_marks_to(handle);
+            self.carry_marks_to(handle)?;
         }
-        handle.to_owned()
+        Ok(handle.to_owned())
     }
 
     /// The account's marks carried over to `handle` ([`Self::person_of`]), once: on what is
     /// written, and on what is counted.
-    fn carry_marks_to(&self, handle: &str) {
+    fn carry_marks_to(&self, handle: &str) -> Result<(), crate::db::DbError> {
         let turn = self.pin_changes.turn();
         let mut carried = self.marks_carried.lock().unwrap_or_else(|e| e.into_inner());
         if carried.contains(handle) {
-            return;
+            return Ok(());
         }
-        let any = match self.db.carry_marks(&self.user_name, handle) {
-            Ok(any) => any,
-            Err(e) => return tracing::warn!("the account's Activity marks weren't carried over to a person of this computer: {e}"),
-        };
+        let any = self.db.carry_marks(&self.user_name, handle)?;
         carried.insert(handle.to_owned());
         drop(carried);
         if !any {
-            return;
+            return Ok(());
         }
         let mut pending = self.pin_changes.pending.lock().unwrap_or_else(|e| e.into_inner());
         for counts in pending.counted.values_mut().filter_map(Pending::on_item_mut) {
@@ -1381,6 +1408,7 @@ impl ArmadaEngine {
         // (A row the account had archived is archived for them now: the account's own changes
         // counted on it, no news to the account, are to them.)
         pins.iter().for_each(|pin| self.archived_now(&turn, pin));
+        Ok(())
     }
 
     /// How the host knew the person a request of `caller`'s is from ([`Self::person_of`]):
@@ -1419,6 +1447,8 @@ impl ArmadaEngine {
     /// still waits), answered by the person who presses the pin or says Got It (a
     /// `PersonActed` about `pin-ask:ASK_ID`). Each app says it as it says what arrives.
     pub(crate) fn pin_asked(&self, tree: &str, by: &Actor, name: &str, title: &str, ask: &PinAsk) {
+        #[cfg(test)]
+        self.pin_changes.record_hold.here(&(tree.to_owned(), "pin attention".into()));
         let summary = pin_ask_line(&said_by(by), title, &ask.why, ask.waits);
         let mut payload = serde_json::json!({ "name": name, "title": title, "why": ask.why, "ask_id": ask.ask_id });
         if let Some(on) = ask.waits {
@@ -1534,6 +1564,7 @@ impl ArmadaEngine {
     /// itself over to its next build (none is held across). A daemon stopped otherwise
     /// writes none: those changes' count is lost, the pins themselves kept.
     pub fn write_counted_pin_changes(&self) {
+        self.retry_receipts(None);
         let turn = self.pin_changes.turn();
         let pins: Vec<(String, String)> = self.pin_changes.pending.lock().unwrap_or_else(|e| e.into_inner()).counted.keys().cloned().collect();
         for pin in &pins {
@@ -1650,11 +1681,20 @@ impl ArmadaEngine {
     /// among them, whose receipts say delivered from then on. Each is owed as of that moment, so
     /// whatever tells one after it settles it, before this returns too.
     pub(super) fn confirmed_given(&self, tree: &str, ids: &[String]) -> Vec<Untold> {
+        self.confirm_given_now(tree, ids).unwrap_or_else(|error| {
+            tracing::warn!(%error, "the pin writer will retry the delivery confirmation for project {tree}");
+            self.owe_receipt(Receipt::Given { tree: tree.to_owned(), ids: ids.to_vec() }, PINS_PUSHED_EVERY);
+            Vec::new()
+        })
+    }
+
+    fn confirm_given_now(&self, tree: &str, ids: &[String]) -> Result<Vec<Untold>, crate::db::DbError> {
         let began = self.pin_changes.pending.lock().unwrap_or_else(|e| e.into_inner()).begun(&self.db, None);
         #[cfg(test)]
         self.pin_changes.numbers_hold.here(&(tree.to_owned(), "giving".into()));
-        let (as_of, pins) =
-            self.db.confirm_given(ids).inspect_err(|e| tracing::warn!("messages given to an agent of {tree} weren't kept as given: {e}; the next start puts them back")).unwrap_or_default();
+        let (as_of, pins) = self.db.confirm_given(ids).inspect_err(|_| {
+            self.pin_changes.pending.lock().unwrap_or_else(|e| e.into_inner()).ended(began);
+        })?;
         #[cfg(test)]
         if !pins.is_empty() {
             self.pin_changes.numbers_hold.here(&(tree.to_owned(), "given".into()));
@@ -1663,7 +1703,36 @@ impl ArmadaEngine {
         let mut pending = self.pin_changes.pending.lock().unwrap_or_else(|e| e.into_inner());
         threads.iter().for_each(|thread| pending.owe(thread, as_of, Instant::now() + PINS_PUSHED_EVERY));
         pending.ended(began);
-        threads
+        Ok(threads)
+    }
+
+    pub(super) fn comment_refused(&self, tree: &str, pin: &str, comment: (u64, u64), to: &str, why: &str) {
+        if let Err(error) = self.db.pin_comment_kept_from(comment, to, why) {
+            tracing::warn!(%error, "the pin writer will retry the refusal receipt on {tree}/{pin}");
+            self.owe_receipt(Receipt::Refused { tree: tree.into(), pin: pin.into(), comment, to: to.into(), why: why.into() }, PINS_PUSHED_EVERY);
+        }
+    }
+
+    fn owe_receipt(&self, receipt: Receipt, after: Duration) {
+        self.pin_changes.pending.lock().unwrap_or_else(|e| e.into_inner()).receipts.push((Instant::now() + after, receipt));
+        self.ensure_pin_writer();
+    }
+
+    fn retry_receipts(&self, due: Option<Instant>) {
+        let waiting: Vec<_> = self.pin_changes.pending.lock().unwrap_or_else(|e| e.into_inner()).receipts.extract_if(.., |(at, _)| due.is_none_or(|now| *at <= now)).collect();
+        for (_, receipt) in waiting {
+            let written = match &receipt {
+                Receipt::Given { tree, ids } => self.confirm_given_now(tree, ids).map(|threads| self.threads_owed_told(&threads)),
+                Receipt::Refused { tree, pin, comment, to, why } => self.db.pin_comment_kept_from(*comment, to, why).map(|kept| {
+                    if kept {
+                        let _ = self.thread_told(tree, pin);
+                    }
+                }),
+            };
+            if written.is_err() {
+                self.owe_receipt(receipt, PIN_CHANGES_EVERY);
+            }
+        }
     }
 
     /// Those of `threads` still owed ([`Self::confirmed_given`]) told as they are now, each looked
@@ -1832,13 +1901,29 @@ impl ArmadaEngine {
             return;
         }
         let weak = self.self_weak.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let started = std::thread::Builder::new().name("armada-pin-changes".into()).spawn({
-            let changes = std::sync::Arc::clone(&changes);
-            move || changes.write_when_due(&weak)
-        });
-        if started.is_err() {
+        let start = || {
+            #[cfg(test)]
+            if changes.fail_writer.swap(false, Ordering::SeqCst) {
+                return Err(std::io::Error::other("thread unavailable"));
+            }
+            let work = std::sync::Arc::clone(&changes);
+            std::thread::Builder::new().name("armada-pin-changes".into()).spawn(move || work.write_when_due(&weak))
+        };
+        if let Err(error) = start() {
             changes.writer.store(false, Ordering::SeqCst);
+            tracing::warn!(%error, "the monitor will retry starting the pin writer");
+            changes.retry_writer.store(true, Ordering::SeqCst);
+            self.ptys.wake_watchers();
         }
+    }
+
+    /// The monitor retries a failed start even when no more pins change.
+    pub(super) fn retry_pin_writer(&self) -> bool {
+        use std::sync::atomic::Ordering;
+        if self.pin_changes.retry_writer.swap(false, Ordering::SeqCst) {
+            self.ensure_pin_writer();
+        }
+        self.pin_changes.retry_writer.load(Ordering::SeqCst)
     }
 }
 
@@ -1947,7 +2032,9 @@ pub(crate) fn request(engine: &ArmadaEngine, who: &Who, caller: &CallerContext, 
             if seqs.len() > ACTIVITY_REACH {
                 return Err(("too_many".into(), format!("at most {ACTIVITY_REACH} items are marked at once (a list reaches no more): {} were given", seqs.len())));
             }
-            let person = engine.person_of(caller);
+            // A first local mark would make a failed copy look like an
+            // existing set of personal marks on the next attempt.
+            let person = engine.person_with_marks(caller).map_err(dbe)?;
             let turn = engine.pin_changes.marks_turn(&tree_id, &person, seqs, counted_to.as_deref());
             // (A look, which an app sends for whatever it shows, writes nothing: it is kept
             // with what is counted.)
@@ -4380,7 +4467,9 @@ fn event_item(ev: &ArmadaEvent, now: &Now, words: bool) -> Option<ActivityItem> 
         EventKind::DaemonNotice if ev.payload.get("conversation_to_choose").and_then(|v| v.as_bool()) == Some(true) && ev.payload.get("passed_over").is_none() => {
             let handle = ev.handle.clone()?;
             let at_ms = ev.payload.get("at_ms").and_then(|v| v.as_i64());
-            let stands = at_ms.is_some() && now.agents.get(&handle).and_then(|a| a.unsure_at_ms) == at_ms;
+            let reported = ev.payload.get("reported").and_then(|v| v.as_str());
+            let stands = at_ms.is_some()
+                && now.agents.get(&handle).is_some_and(|a| ev.agent_id.as_deref().is_none_or(|id| id == a.agent_id) && a.unsure_at_ms == at_ms && a.unsure_reported.as_deref() == reported);
             let state = if stands { ActivityState::Open } else { ActivityState::Answered };
             let line = format!("{handle}’s conversation may have changed: choose the one it resumes");
             let target = ActivityTarget::Conversation { handle };
@@ -4714,6 +4803,7 @@ mod tests {
             status,
             exit_code: Some(if status == JobStatus::Failed { 101 } else { 0 }),
             output_path: None,
+            output_path_bytes: None,
             summary: None,
             retry_on_capacity: false,
             retries: 0,
@@ -4974,6 +5064,7 @@ mod tests {
                 _ => None,
             },
             output_path: None,
+            output_path_bytes: None,
             summary: None,
             retry_on_capacity: false,
             retries: 0,
@@ -5218,6 +5309,10 @@ mod tests {
     }
 
     fn pin(eng: &Arc<ArmadaEngine>, name: &str) {
+        set_pin(eng, name).unwrap();
+    }
+
+    fn set_pin(eng: &Arc<ArmadaEngine>, name: &str) -> Result<ResponseData, String> {
         let b1 = agent_caller(eng, "site", "b-1");
         ask(
             eng,
@@ -5236,7 +5331,6 @@ mod tests {
                 board: None,
             },
         )
-        .unwrap();
     }
 
     /// A page says the newest `PINS_NEW_MOST` pins new to the person, two events each at
@@ -6102,7 +6196,9 @@ mod tests {
             let pushes = at.eng.subscribe_push();
             match what {
                 "ran" => at.unreadable(|| assert!(at.sources(&b1, SourceAsk::Run).is_err())),
-                "owner removed" => at.unreadable(|| assert_eq!(at.eng.sources_end_owner("site", "b-1"), 1)),
+                "owner removed" => at.unreadable(|| {
+                    ask(&at.eng, &CallerContext::operator(), Request::AgentPrune { tree_id: "site".into(), handle: "b-1".into(), agent_id: None }).unwrap();
+                }),
                 _ => {
                     at.table("pin_bands", "away");
                     at.change(&b1);
@@ -6127,6 +6223,48 @@ mod tests {
             };
             assert_eq!((told, bands.len()), (vec![as_kept], 1), "{what}");
         }
+    }
+
+    #[test]
+    fn a_damaged_pin_cannot_be_replaced_or_dropped_from_the_board() {
+        let at = Late::new();
+        pin(&at.eng, "notes");
+        at.settled();
+        at.eng.db.pin_band_add("site", PinBand { name: "Today".into(), folded: false, folded_by: Default::default() }, 0).unwrap();
+        let mut build = at.eng.db.get_pin("site", "build").unwrap().unwrap();
+        build.band = Some("Today".into());
+        at.eng.db.save_pin(&build).unwrap();
+        let kim = person("kim");
+        let db = rusqlite::Connection::open(at.eng.db.path()).unwrap();
+        let read = || db.query_row("SELECT pin_json FROM pins WHERE tree_id = 'site' AND name = 'build'", [], |row| row.get::<_, String>(0)).unwrap();
+        let put = |data: &str| assert_eq!(db.execute("UPDATE pins SET pin_json = ?1 WHERE tree_id = 'site' AND name = 'build'", [data]).unwrap(), 1);
+        let original = read();
+        let pushes = at.eng.subscribe_push();
+        at.writer_asleep(|| {
+            put("{}");
+            let list = ask(&at.eng, &kim, Request::PinList { tree_id: "site".into() });
+            let told = at.eng.pins_told("site");
+            let rename = ask(&at.eng, &kim, Request::PinBands { tree_id: "site".into(), ask: PinBandAsk::Rename { name: "Today".into(), to: "Yesterday".into() } });
+            let fold = ask(&at.eng, &kim, Request::PinFold { tree_id: "site".into(), names: vec![], fold: Some(true), ids: vec![], mine: false, bands: vec![] });
+            let change = set_pin(&at.eng, "build");
+            assert_eq!(at.eng.db.pin_bands("site").unwrap()[0].name, "Today");
+            assert!(!at.eng.db.get_pin("site", "notes").unwrap().unwrap().is_folded_for(None));
+            assert_eq!(read(), "{}", "PinSet overwrote a pin that the daemon could not read");
+            for answer in [rename, fold, change, list] {
+                assert!(answer.unwrap_err().contains("db_error"));
+            }
+            assert!(told.is_err());
+            put(&original);
+        });
+        at.settled();
+        let mut boards = pushes.try_iter().filter_map(|push| match push {
+            ServerPush::PinsUpdated { pins, .. } => Some(pins),
+            _ => None,
+        });
+        let mut names: Vec<_> = boards.next().expect("the repaired board was never sent").into_iter().map(|pin| pin.name).collect();
+        names.sort();
+        assert_eq!(names, ["build", "notes"]);
+        assert!(boards.next().is_none());
     }
 
     /// What is done of a project's pins is told to its apps, whatever couldn't be read or saved
@@ -6370,6 +6508,125 @@ mod tests {
         at.table("away", "pin_comments");
         at.settled();
         assert_eq!(told().iter().map(|thread| went(thread, 1)).collect::<Vec<_>>(), [[Some((Kept, false)), Some((Delivered, false))]]);
+    }
+
+    #[test]
+    fn pin_history_retries_a_failed_writer_without_waiting_for_another_change() {
+        let at = Late::new();
+        at.kept_for(&["lead"], "build", 1);
+        at.settled();
+        let pushes = at.eng.subscribe_push();
+        at.eng.pin_changes.fail_writer.store(true, std::sync::atomic::Ordering::SeqCst);
+        at.outage(|| assert!(at.eng.thread_told("site", "build").is_err()));
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let push = pushes.recv_timeout(end.saturating_duration_since(Instant::now())).expect("the recovered writer never sent the thread");
+            if let ServerPush::PinCommentsUpdated { thread: Some(thread), .. } = push {
+                assert_eq!(thread.comments.len(), 1);
+                break;
+            }
+        }
+    }
+
+    #[test]
+    fn pin_history_orders_attention_before_removing_the_pin() {
+        let at = Late::new();
+        let owner = agent_caller(&at.eng, "site", "b-1");
+        let hold = &at.eng.pin_changes.record_hold;
+        hold.hold(("site".into(), "pin attention".into()));
+        std::thread::scope(|s| {
+            let _release = LetGo(hold);
+            let attention = Request::PinAttention { tree_id: "site".into(), name: "build".into(), why: Some("Ready to ship?".into()) };
+            let asks = s.spawn(|| ask(&at.eng, &owner, attention).unwrap());
+            assert!(hold.reached(5));
+            let remove = || ask(&at.eng, &owner, Request::PinRemove { tree_id: "site".into(), name: "build".into() }).unwrap();
+            let free = at.eng.pin_writes.try_lock().is_ok();
+            if free {
+                remove();
+            }
+            hold.let_go();
+            asks.join().unwrap();
+            if !free {
+                remove();
+            }
+        });
+        let kinds = [EventKind::PinAsked, EventKind::PinRemoved];
+        let recorded = at.eng.db.list_events_since("site", 0, &kinds, 10).unwrap();
+        assert_eq!(recorded.iter().map(|e| e.kind).collect::<Vec<_>>(), kinds);
+    }
+
+    #[test]
+    fn pin_history_does_not_give_the_next_agent_the_previous_agents_thread() {
+        let at = Late::new();
+        at.agent("scout");
+        let scout = || agent_caller(&at.eng, "site", "scout");
+        let comment = |who: &CallerContext, what| ask(&at.eng, who, Request::PinComment { tree_id: "site".into(), name: "build".into(), ask: what });
+        let add = |who: &CallerContext| comment(who, PinCommentAsk::Add { text: "Any news?".into() }).unwrap();
+        add(&person("kim"));
+        let ResponseData::PinComments(own) = add(&scout()) else { panic!() };
+        let id = own.threads[0].comments.last().unwrap().id;
+        comment(&scout(), PinCommentAsk::Read { to: None }).unwrap();
+        ask(&at.eng, &CallerContext::operator(), Request::AgentPrune { tree_id: "site".into(), handle: "scout".into(), agent_id: None }).unwrap();
+        at.agent("scout");
+        let ResponseData::PinComments(now) = add(&person("kim")) else { panic!() };
+        let thread = &now.threads[0];
+        let me = olo_armada_proto::pin_board::Reader::Agent("scout".into());
+        let new = thread.summary().new_for(&me);
+        let waiting = at.eng.db.list_undelivered_inbox("site", "scout").unwrap();
+        let edit = comment(&scout(), PinCommentAsk::Edit { id, text: "Mine now".into(), rev: None });
+        let remove = comment(&scout(), PinCommentAsk::Remove { id });
+        assert_eq!((new, waiting.len(), edit.is_ok(), remove.is_ok()), (3, 0, false, false));
+    }
+
+    #[test]
+    fn pin_history_retries_receipts_after_a_database_write_failure() {
+        let at = Late::new();
+        at.settled();
+        at.writer_asleep(|| {
+            refused(&at.eng, "INSERT ON pin_comment_receipts WHEN NEW.recipient = 'b-1'", || {
+                let add = PinCommentAsk::Add { text: "Which build?".into() };
+                ask(&at.eng, &person("kim"), Request::PinComment { tree_id: "site".into(), name: "build".into(), ask: add }).unwrap();
+            });
+            let taken = Late::taken(&at.eng, "lead", 1);
+            assert_eq!(taken.len(), 1);
+            refused(&at.eng, "UPDATE OF handing ON inbox WHEN NEW.handing = 0", || Late::gave(&at.eng, "lead", &taken));
+        });
+        at.settled();
+        let read = Request::PinComments { tree_id: "site".into(), name: Some("build".into()), which: Default::default() };
+        let ResponseData::PinComments(now) = ask(&at.eng, &person("kim"), read).unwrap() else { panic!() };
+        let receipts = &now.threads[0].comments[0].receipts;
+        let received = |who: &str| receipts.iter().find(|r| r.to == who).map(|r| r.state);
+        assert_eq!((received("b-1"), received("lead")), (Some(ReceiptState::NotDelivered), Some(ReceiptState::Delivered)));
+        assert!(at.eng.db.put_back_unconfirmed().unwrap().is_empty(), "a restart would deliver the same comment again");
+    }
+
+    #[test]
+    fn pin_history_keeps_an_owner_with_a_source_that_cannot_be_detached() {
+        let at = Late::new();
+        let owner = agent_caller(&at.eng, "site", "b-1");
+        at.source(&owner);
+        let prune = || ask(&at.eng, &CallerContext::operator(), Request::AgentPrune { tree_id: "site".into(), handle: "b-1".into(), agent_id: None });
+        at.table("pins", "missing");
+        let read = prune();
+        at.table("missing", "pins");
+        assert!(read.unwrap_err().contains("db_error"));
+        let write = refused(&at.eng, "UPDATE ON pins", prune);
+        assert!(write.unwrap_err().contains("db_error"));
+        assert!(at.eng.db.get_agent("site", "b-1").is_ok());
+        assert!(at.pin().source.is_some());
+        prune().unwrap();
+        assert!(at.pin().source.is_none());
+    }
+
+    #[test]
+    fn pin_history_distinguishes_an_unreadable_press_owner_from_a_missing_one() {
+        let at = Late::new();
+        at.eng.db.with_conn(|c| c.execute_batch("UPDATE agents SET status_note = X'00' WHERE handle = 'b-1'").unwrap());
+        let cause = at.eng.db.get_agent("site", "b-1").unwrap_err().to_string();
+        let press = Request::PinAction { tree_id: "site".into(), name: "build".into(), action: "go".into(), values: serde_json::json!({}), attached: None, grid: None, ticked: None };
+        assert!(ask(&at.eng, &person("kim"), press).is_err());
+        let pin = at.eng.db.get_pin("site", "build").unwrap().unwrap();
+        assert_eq!(pin.presses.last().unwrap().failed.as_deref(), Some(cause.as_str()));
     }
 
     /// A comment is for the agents that are there as it is written: one that has left before it
@@ -6715,7 +6972,7 @@ mod tests {
     #[test]
     fn a_pin_removed_takes_what_cannot_be_read_of_its_thread() {
         const BYTES: &str = "pin = CAST(pin AS BLOB)";
-        let cases: [(&str, &str, &[&str]); 9] = [
+        let cases: [(&str, &str, &[&str]); 11] = [
             ("pin_comments", BYTES, &["lead"]),
             ("pin_comments", "pin = X'00'", &["lead"]),
             // (For nobody: no receipt says which pin it is on.)
@@ -6723,6 +6980,9 @@ mod tests {
             ("pin_comment_receipts", BYTES, &["lead"]),
             ("pin_comment_receipts", "pin = X'00'", &["lead"]),
             ("pin_comment_receipts", "comment = X'00'", &["lead"]),
+            // A damaged receipt must never claim another pin's comment.
+            ("pin_comment_receipts", "comment = CAST((SELECT id FROM pin_comments WHERE pin = 'build') AS BLOB)", &["lead"]),
+            ("pin_comment_receipts", "comment = (SELECT id FROM pin_comments WHERE pin = 'build'), recipient = 'other'", &["lead"]),
             ("pin_threads", BYTES, &["lead"]),
             ("pin_comment_seen", BYTES, &["lead"]),
             ("pin_person_folds", BYTES, &["lead"]),
@@ -7642,6 +7902,69 @@ mod tests {
     /// Unarchive.
     const BACK: Marked = (Some(true), Some(false), None);
     const READ: Marked = (Some(true), None, Some(false));
+
+    #[test]
+    fn pin_history_a_look_at_a_retired_row_covers_only_the_count_shown_on_it() {
+        let at = Late::new();
+        let (eng, kim) = (&at.eng, person("kim"));
+        change_pin(eng, "build", 1);
+        change_pin(eng, "build", 2);
+        write_minute(eng, "build");
+        newest_aged(eng, "build");
+        change_pin(eng, "build", 3);
+        let old = at.changes().unwrap();
+        change_pin(eng, "build", 4);
+        unwritten(eng, "NEW.act = 'pin_changed'", || swept(eng));
+        let now = at.changes().unwrap();
+        assert_ne!(old.seq, now.seq);
+        mark_as(eng, &kim, &old.seqs, LOOK);
+        assert_eq!(at.row(), (false, 1));
+        eng.write_counted_pin_changes();
+        assert_eq!(at.row(), (false, 1));
+    }
+
+    #[test]
+    fn pin_history_counts_only_the_changes_retention_kept() {
+        let at = Late::new();
+        pin_written(&at.eng, "build", 1);
+        newest_aged(&at.eng, "build");
+        pin_written(&at.eng, "build", 2);
+        swept(&at.eng);
+        let run = at.eng.db.pin_run("site", "kim", "build").unwrap().unwrap();
+        assert_eq!((run.total, run.unseen), (2, 2));
+        assert_eq!(run.unseen_from, Some(run.from));
+    }
+
+    #[test]
+    fn pin_history_read_clears_kept_unread_on_earlier_changes_in_the_same_row() {
+        let at = Late::new();
+        pin_written(&at.eng, "build", 1);
+        let first = at.changes().unwrap().seq;
+        pin_written(&at.eng, "build", 1);
+        let last = at.changes().unwrap().seq;
+        let earlier = || at.eng.db.activity_row("site", "kim", first).unwrap().unwrap().kept_unread;
+        mark_as(&at.eng, &person("kim"), &[last], UNREAD);
+        assert!(earlier());
+        mark_as(&at.eng, &person("kim"), &[last], READ);
+        assert!(!earlier());
+        newest_aged(&at.eng, "build");
+        swept(&at.eng);
+        assert!(at.changes().unwrap().seen);
+    }
+
+    #[test]
+    fn pin_history_never_creates_a_local_mark_when_the_account_marks_failed_to_copy() {
+        let at = Late::new();
+        let first = event(&at.eng, "b-2", EventKind::AgentExited, "exited", serde_json::json!({"code": 1}));
+        let second = event(&at.eng, "c-1", EventKind::AgentExited, "exited", serde_json::json!({"code": 1}));
+        mark_as(&at.eng, &CallerContext::operator(), &[first], LOOK);
+        let set = || ask(&at.eng, &local("jo"), Request::ActivityMark { tree_id: "site".into(), seqs: vec![second], seen: Some(true), archived: None, counted_to: None, unread: None });
+        let failed = refused(&at.eng, "INSERT ON daemon_meta WHEN NEW.key = 'activity_marks_carried:jo'", set);
+        assert!(failed.unwrap_err().contains("db_error"));
+        set().unwrap();
+        let page = list(&at.eng, &local("jo"), &[ActivityKind::Agent], false);
+        assert_eq!(page.items.iter().filter(|i| i.seen).map(|i| i.seq).collect::<Vec<_>>(), [second, first]);
+    }
 
     /// Pin `name`'s row where it is, as [`changes_stand`] says it: with one change by b-1.
     fn changed_once(name: &str) -> Vec<(bool, bool, bool, String)> {
@@ -9715,17 +10038,13 @@ mod tests {
         let made = std::time::Instant::now();
         let agent = eng.db.get_agent("site", "b-2").unwrap();
         let kind = serde_json::to_string(&EventKind::PeerMessage).unwrap();
+        // Keep 5,000 unlisted messages between each pair of files. SQLite
+        // can insert each block in one statement.
+        let messages = r#"WITH RECURSIVE batch(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM batch WHERE n < 5000)
+            INSERT INTO events(ts, tree_id, agent_id, handle, kind, summary, payload_json)
+            SELECT ?1, 'site', ?2, 'b-2', ?3, 'message to lead', '{"to":"lead"}' FROM batch"#;
         for block in 0..200 {
-            eng.db.with_conn(|c| {
-                let tx = c.transaction().unwrap();
-                {
-                    let mut add = tx.prepare("INSERT INTO events(ts, tree_id, agent_id, handle, kind, summary, payload_json) VALUES(?1, 'site', ?2, 'b-2', ?3, 'message to lead', '{\"to\":\"lead\"}')").unwrap();
-                    for _ in 0..5_000 {
-                        add.execute(rusqlite::params![now_ms(), agent.agent_id, kind]).unwrap();
-                    }
-                }
-                tx.commit().unwrap();
-            });
+            assert_eq!(eng.db.with_conn(|c| c.execute(messages, rusqlite::params![now_ms(), agent.agent_id, kind]).unwrap()), 5_000);
             let item = format!("f-{block}");
             eng.db.append_event("site", Some(&agent.agent_id), Some("b-2"), EventKind::FileSent, "sent", serde_json::json!({ "item_id": item, "name": "out.log", "size": 10 }), None).unwrap();
             eng.db.append_event("calm", Some(&calm.agent_id), Some("b-2"), EventKind::FileSent, "sent", serde_json::json!({ "item_id": item, "name": "out.log", "size": 10 }), None).unwrap();
@@ -10433,6 +10752,28 @@ mod tests {
         assert_eq!(colours, [W::RemovedAccent { name: "Storefront".into() }, W::ChangedAccent { name: "Storefront".into(), accent: "teal".into() }]);
         assert_eq!(people("docs"), vec![did("ana", "made the project “Docs”, in ~/web".into(), ActivityTarget::Unknown)]);
         assert_eq!(people(OLD_TERMINALS), Vec::new(), "the daemon's own settle was said as a person's");
+    }
+
+    #[test]
+    fn only_the_current_conversation_report_is_open_when_two_share_a_millisecond() {
+        let (eng, _dir) = test_engine();
+        site(&eng);
+        let report = |id: &str| {
+            eng.db
+                .update_agent("site", "b-1", |agent| {
+                    agent.lineage.unsure = Some(olo_armada_proto::ConversationUnsure { reported: Some(id.into()), at_ms: 42, why: "unverified startup".into(), passed_over: false });
+                })
+                .unwrap();
+            event(&eng, "b-1", EventKind::DaemonNotice, "choose a conversation", serde_json::json!({ "conversation_to_choose": true, "reported": id, "at_ms": 42 }))
+        };
+        let first = report("fork-b");
+        let latest = report("fork-c");
+        // Activity lists only the latest request. A copied reference
+        // can still take someone to an earlier one.
+        let shown = ask(&eng, &person_now("ana"), Request::ActivityShow { tree_id: "site".into(), seqs: vec![first, latest] });
+        let Ok(ResponseData::ActivityShown(page)) = shown else { panic!("{shown:?}") };
+        let state = |seq| page.items.iter().find(|row| row.item.seq == seq).map(|row| row.item.state);
+        assert_eq!((state(first), state(latest)), (Some(ActivityState::Answered), Some(ActivityState::Open)), "{page:?}");
     }
 
     /// A person's choice of an agent's conversation is theirs, an item of People that leads

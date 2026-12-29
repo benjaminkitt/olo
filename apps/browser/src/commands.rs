@@ -48,6 +48,10 @@ impl Browser {
     }
 
     pub fn darkening_item(&self) -> (bool, bool) {
+        if self.tab().requested && self.showing_page() && !self.tab().state.error_document && self.tab().committed.starts_with("file:") {
+            // A local page follows the desktop but has no host to put on the exceptions list.
+            return (crate::preferences::dark_desktop() && crate::preferences::options().auto_dark.unwrap_or(true), false);
+        }
         let Some(host) = self.darkening_host() else { return (false, false) };
         let Some(hosts) = self.profile.light_sites.hosts() else { return (false, false) };
         (hosts.binary_search(&host).is_err(), crate::preferences::dark_desktop())
@@ -119,7 +123,7 @@ impl Browser {
 
     pub(super) fn can_find(&self) -> bool {
         let tab = self.tab();
-        tab.requested && tab.error.is_none() && tab.state.certificate_error.is_none()
+        tab.requested && tab.error.is_none() && tab.state.certificate_error.is_none() && !tab.failed_document()
     }
 
     pub(super) fn can_raise_limit(&self) -> bool {
@@ -191,7 +195,7 @@ impl Browser {
             let n = self.suggestions(cx).len().max(1);
             self.suggestion = (self.suggestion + if k.key == "down" { 1 } else { n - 1 }) % n;
             self.show_panel(Some(Panel::Suggestions), cx);
-        } else if self.panel.is_none() && (self.tab().hung || self.tab().error.is_some()) && !self.address.is_focused(cx) && self.failure_scroll.max_offset().height > px(0.) {
+        } else if self.panel.is_none() && self.tab().shows_failure() && !self.address.is_focused(cx) && self.failure_scroll.max_offset().height > px(0.) {
             Self::scroll_by_key(&self.failure_scroll, &k.key, cx);
             return;
         } else {
@@ -247,7 +251,7 @@ impl Browser {
     }
 
     pub fn sync_address(&self, cx: &mut Cx<Self>) {
-        let url = self.tab().url();
+        let url = crate::ui::editable_address(self.tab().url());
         self.address.update(cx, |field, cx| field.set_text(url, cx));
     }
 
@@ -468,8 +472,8 @@ impl Browser {
             menu = menu.item("Close Tab", "close").key("w");
         }
         menu = menu.item("Close Other Tabs", "others").enabled(self.tabs.len() > 1).item("Reopen Closed Tab", "reopen").shift_key("t").enabled(!self.closed.is_empty());
-        if let Some(reason) = tab.protect() {
-            menu = menu.separator().note(format!("{} · {reason}", tab.life.label()));
+        if let Some(status) = tab.status() {
+            menu = menu.separator().note(status);
         }
         menu
     }
@@ -752,7 +756,7 @@ impl Browser {
             "exit-fullscreen" => return self.exit_fullscreen(None, cx),
             "print" => self.open_print(cx),
             "print-now" | "pdf-save" | "pdf-view" | "print-next" | "print-previous" => self.print_command(command, cx),
-            "window" => app(AppEvent::Open(self.profile.clone(), Open::New(vec![], None))),
+            "window" => app(AppEvent::Open(self.profile.clone(), Open::pages(Vec::new()))),
             "private" => app(AppEvent::Private(self.profile.folder.clone())),
             "quit" => self.quit(cx),
             "close-window" => cx.send(Msg::CloseWindow),
@@ -1117,6 +1121,61 @@ mod tests {
             assert_eq!(rows, [label], "{input}");
         }
         opened.close();
+    }
+
+    #[test]
+    fn an_untitled_local_tab_keeps_its_filename_when_the_address_is_edited() {
+        let Some(opened) = window_test::open("commands::tests::an_untitled_local_tab_keeps_its_filename_when_the_address_is_edited") else { return };
+        for (url, label, text) in [
+            ("file:///srv/S%C3%BCd%20ridge.html?q=1#south", "Süd ridge.html", "/srv/Süd ridge.html?q=1#south"),
+            ("file:///srv/ridge.html%23copy.html", "ridge.html#copy.html", "file:///srv/ridge.html%23copy.html"),
+        ] {
+            opened.commit(url, "");
+            let (title, field, entered) = opened.with(|browser, cx| {
+                let title = cx.window_title().to_string();
+                browser.perform("address", cx);
+                let field = browser.address.read(cx).text().to_owned();
+                browser.enter(cx);
+                (title, field, browser.tab().pending_url.clone())
+            });
+            assert_eq!(title, format!("{label} · Browser"));
+            assert_eq!(field, text);
+            assert_eq!(entered.as_deref(), Some(url));
+        }
+        opened.close();
+    }
+
+    #[test]
+    fn a_local_tab_stays_awake_without_saving_its_name_or_address() {
+        let Some(opened) = window_test::open("commands::tests::a_local_tab_stays_awake_without_saving_its_name_or_address") else { return };
+        opened.commit("file:///srv/Ridge.html", "Ridge");
+        let (sleep, saved) = opened.with(|browser, cx| {
+            browser.perform("new-tab", cx);
+            let sleep = browser.tab_menu(0, true).find_action("sleep-tab").unwrap().enabled;
+            let snapshot = browser.snapshot();
+            (sleep, serde_json::to_string(&snapshot).unwrap())
+        });
+        let names: Vec<_> = lint::drawn(&opened.window, |cx| olo_kit::agent::tree(cx).nodes).into_iter().filter(|n| n.role == "Tab").filter_map(|n| n.name).collect();
+        opened.close();
+        assert!(names.iter().any(|name| name == "Ridge, Active · On this computer"), "{names:?}");
+        assert!(!sleep && !saved.contains("Ridge"), "{saved}");
+    }
+
+    #[test]
+    fn a_stopped_background_tab_no_longer_claims_to_be_loading() {
+        let Some(opened) = window_test::open("commands::tests::a_stopped_background_tab_no_longer_claims_to_be_loading") else { return };
+        opened.commit("https://example.org/", "Ridge");
+        let entry = opened.with(|browser, cx| {
+            browser.perform("new-tab", cx);
+            browser.tabs[0].life = crate::tabs::Life::Throttled;
+            crate::lost::retire(&mut browser.tabs, None, 3, "engine stopped");
+            cx.invalidate();
+            browser.list_menu().find_action(&format!("tab:{}", browser.tabs[0].id.tab)).unwrap().label.to_string()
+        });
+        let names: Vec<_> = lint::drawn(&opened.window, |cx| olo_kit::agent::tree(cx).nodes).into_iter().filter(|n| n.role == "Tab").filter_map(|n| n.name).collect();
+        opened.close();
+        assert!(names.iter().any(|name| name == "Ridge, Stopped"), "{names:?}");
+        assert_eq!(entry, "Ridge · Stopped");
     }
 
     /// The Hub reports no address it can save for a local page, or for one

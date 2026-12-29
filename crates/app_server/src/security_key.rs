@@ -46,8 +46,7 @@ struct SecurityKey {
     /// The touch going on. One that ended with no Enter stays here until
     /// the next key.
     touch: Option<Touch>,
-    /// When its last key came, in microseconds: the latest time seen, so
-    /// one that comes with an earlier time makes no pause.
+    /// The latest timestamp in this run of the device clock, in microseconds.
     last: u64,
     /// The keys down that went through.
     down: Vec<u32>,
@@ -74,6 +73,18 @@ impl Taps {
             self.keys.len() - 1
         });
         let security_key = &mut self.keys[at];
+        // libinput can deliver keys out of order. Ignore small reversals.
+        // A clock that went back farther than a row could last starts a
+        // new row. Keep releases paired with presses that reached the app.
+        if Duration::from_micros(security_key.last.saturating_sub(time.micros())) > ROW {
+            security_key.last = time.micros();
+            if self.row_of == device {
+                self.row = 0;
+            }
+            if security_key.touch != Some(Touch::Dropped) {
+                security_key.touch = None;
+            }
+        }
         let now = time.micros().max(security_key.last);
         let since = Duration::from_micros(now - security_key.last);
         security_key.last = now;

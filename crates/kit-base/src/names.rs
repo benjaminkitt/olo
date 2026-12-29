@@ -147,6 +147,17 @@ impl Difference {
             let focus = if hidden(at) { at } else { earlier };
             let tail = keep.div_ceil(3).max(if focus < at { n - at } else { 0 }).min(keep - head - 1);
             let middle = keep - head - tail;
+            // Keep a letter beside the punctuation in a narrow tab.
+            // At 22 points even the two ellipses can take all the room.
+            if tab_limit.is_some() && middle == 1 && focus == at && name.as_bytes().get(offsets[focus]).is_some_and(u8::is_ascii_punctuation) {
+                if keep == 1 {
+                    let pair = &name[offsets[focus]..offsets[(focus + 2).min(n)]];
+                    let marked = format!("…{pair}");
+                    return if limit >= 3 && fits(&marked) { marked } else { pair.to_owned() };
+                }
+                let start = focus.saturating_sub(keep / 2).min(n - keep);
+                return format!("…{}…", &name[offsets[start]..offsets[start + keep]]);
+            }
             let first = focus.saturating_sub(middle * 2 / 3).clamp(head, n - tail - middle);
             format!("{}…{}…{}", part(0, head), part(first, first + middle), part(n - tail, n))
         };

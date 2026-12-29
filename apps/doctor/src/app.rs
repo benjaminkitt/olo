@@ -433,7 +433,7 @@ impl Doctor {
                     wants_wizard = true;
                     continue;
                 }
-                if !self.history.dispatch(id) {
+                if !self.history.dispatch_with(id, Some(report)) {
                     continue;
                 }
                 self.outcomes.insert(id.clone(), Outcome::Fixing);
@@ -598,6 +598,7 @@ impl Doctor {
     fn finished(&mut self, id: String, ran: helper::Ran, cx: &mut Cx<Self>) {
         let outcome = match ran.results.iter().find_map(|r| r.as_ref().err()) {
             Some(e) => Outcome::Failed(e.clone()),
+            None if ran.results.is_empty() && !crate::demo::on() => Outcome::Failed(olo_kit::en!("the request failed").into()),
             None => Outcome::Fixed,
         };
         if crate::demo::on() {
@@ -605,10 +606,10 @@ impl Doctor {
         }
         // A command-line fix may hold the history lock. Leave the row
         // busy until our update completes, before we scan the list again.
-        let fix = self.report.as_ref().and_then(|r| r.action(&id).map(|fix| (r.find(&id).map(|f| f.title.clone()), fix.clone())));
+        let entry = self.history.take_entry(&id);
         cx.work(
             move || {
-                if let Some(Err(e)) = keep_applied(&id, fix, &ran, outcome == Outcome::Fixed) {
+                if let Some(Err(e)) = keep_applied(&id, entry, &ran, outcome == Outcome::Fixed) {
                     tracing::warn!("doctor: what undoes {id} couldn't be kept: {e}");
                 }
                 (id, outcome)
@@ -1060,7 +1061,6 @@ impl View for Doctor {
                 list = list.child(latch(olo_kit::tr!("Fixed ({})", applied.len() + plain.len()), "fixed", open, |d, open| d.show_fixed = open, cx));
                 if open {
                     let mut lines = card(None).gap(px(m::STACK));
-                    let kept = crate::applied::all();
                     for u in applied {
                         let outcome = self.outcomes.get(&u.id);
                         let id = u.id.clone();
@@ -1070,7 +1070,7 @@ impl View for Doctor {
                             _ => curled(&u.fix.label),
                         };
                         let mut text = div().flex().flex_col().gap(px(2.0)).child(StringView::new(curled(&u.title)).wrap(true).color(ink.text));
-                        if let Some(a) = crate::applied::of(&u.id).and_then(|finding| kept.iter().find(|a| a.id == finding)) {
+                        if let Some(a) = r.applied.get(&u.id) {
                             text = text.child(StringView::new(a.line()).wrap(true).color(ink.dim));
                         }
                         let mut side = div().flex().flex_col().items_end().gap(px(m::TIGHT)).child(
@@ -1192,19 +1192,20 @@ impl View for Doctor {
 }
 
 /// Keep what a fix that ran did (its undo), or forget an undo that's
-/// done: what `finished` and the command line both do. `fix`: the
-/// finding's title (None: it was an undo's button) and the fix that ran.
-fn keep_applied(id: &str, fix: Option<(Option<String>, Fix)>, ran: &helper::Ran, fixed: bool) -> Option<std::io::Result<()>> {
+/// done. Use the entry from the report that supplied the action.
+fn keep_applied(id: &str, entry: Option<crate::applied::Applied>, ran: &helper::Ran, fixed: bool) -> Option<std::io::Result<()>> {
+    let mut entry = entry?;
     // An undo of ours, done: forgotten. (One that failed stays, to try
     // again.)
-    if let Some(finding) = crate::applied::of(id) {
-        return fixed.then(|| crate::applied::remove(finding));
+    if crate::applied::of(id).is_some() {
+        return fixed.then(|| crate::applied::remove(&entry));
     }
     // A finding's fix (not a suggestion's own undo button): kept, with
     // what undoes the steps that ran, all of them or the first of them.
-    let (Some(title), fix) = fix? else { return None };
-    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    Some(crate::applied::add(crate::applied::Applied { id: id.to_owned(), title, label: fix.label, at, root: fix.root, undo: ran.undo.clone(), kept: ran.kept.clone() }))
+    entry.at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    entry.undo.clone_from(&ran.undo);
+    entry.kept.clone_from(&ran.kept);
+    Some(crate::applied::add(entry))
 }
 
 #[cfg(test)]
@@ -1276,6 +1277,7 @@ pub fn run() {
 fn fix_reply(rx: &std::sync::mpsc::Receiver<Option<FromHelper>>, expected: u64, mut progress: impl FnMut(String)) -> Result<helper::Ran, &'static str> {
     loop {
         match rx.recv() {
+            Ok(Some(FromHelper::Done { id, results, .. })) if id == expected && results.is_empty() => return Err("the root helper returned no results"),
             Ok(Some(FromHelper::Done { id, results, undo, kept })) if id == expected => return Ok(helper::Ran { results, undo, kept }),
             Ok(Some(FromHelper::Done { .. })) => return Err("the root helper returned a result for a different fix"),
             Ok(Some(FromHelper::Progress { id, text })) if id == expected => progress(text),
@@ -1389,10 +1391,12 @@ fn fix_from_the_command_line(ids: &[String]) -> i32 {
         // Kept with what undoes it (`olo-doctor --fix applied:ID`), as
         // the window keeps it; an undo done is forgotten.
         if !crate::demo::on() {
-            let done = ran.results.iter().all(Result::is_ok);
-            let finding = report.find(id).map(|f| f.title.clone());
-            if let Some(Err(e)) = keep_applied(id, Some((finding, (*fix).clone())), &ran, done) {
+            let done = !ran.results.is_empty() && ran.results.iter().all(Result::is_ok);
+            if let Some(Err(e)) = keep_applied(id, crate::applied::Applied::selected(&report, id), &ran, done) {
                 eprintln!("{program}: what undoes it couldn't be kept: {e}");
+            }
+            if done && let Some(follow) = checks::after_fix(id) {
+                follow();
             }
             for k in &ran.kept {
                 println!("  (Can't be undone: {k})");
@@ -1455,6 +1459,44 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn completing_an_undo_keeps_a_newer_fix_with_the_same_id() {
+        use crate::applied::{Applied, add, all, with_history};
+        use olo_kit::lint;
+        let home = crate::test_dir::new("doctor-undo-");
+        if lint::own_program_with("app::tests::completing_an_undo_keeps_a_newer_fix_with_the_same_id", |child| {
+            child.env_clear().env("HOME", home.path()).env("TMPDIR", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("OLO_DOCTOR_APPLIED", home.path().join("applied.json"));
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let file = home.path().join("setting");
+        let entry = |text: &str| Applied {
+            id: "setting".into(),
+            title: "Setting".into(),
+            label: "Fix".into(),
+            at: 1,
+            root: false,
+            undo: vec![Step::WriteFile { path: file.clone(), content: text.into(), mode: 0o600 }],
+            kept: Vec::new(),
+        };
+        add(entry("first")).unwrap();
+        let report = with_history(Report::default);
+        let window = olo_kit::open_window(WindowOptions::new(TITLE, 600., 580.), |_| Doctor { report: Some(report), scanning: true, ..Default::default() });
+        let replacement = entry("second");
+        window.update(move |d, cx| {
+            d.fix(&["applied:setting".into()], cx);
+            add(replacement).unwrap();
+            d.report = Some(with_history(Report::default));
+        });
+        lint::until_drawn(&window, "the undo reply", |d, _| d.rescan && !d.busy());
+        window.close();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "first");
+        assert_eq!(all(), [entry("second")]);
+    }
+
+    #[test]
     fn doctor_remains_responsive_while_keeping_an_undo() {
         use olo_kit::lint;
         let Some(lock) = crate::applied::tests::Held::in_child("app::tests::doctor_remains_responsive_while_keeping_an_undo") else { return };
@@ -1467,9 +1509,12 @@ pub(crate) mod tests {
         });
         let looper = lint::drawn(&window, |_| std::thread::current().id());
         window.update(|d, cx| {
-            assert!(d.history.dispatch("test"));
+            assert!(d.history.dispatch_with("test", d.report.as_ref()));
             d.outcomes.insert("test".into(), Outcome::Fixing);
             d.running.insert(1, "test".into());
+            // Check Again can return a new title for the same id while
+            // the helper is still working on the previous fix.
+            d.report.as_mut().unwrap().findings[0].title = "replacement".into();
             d.heard(Some(FromHelper::Done { id: 1, results: vec![Ok(())], undo: vec![], kept: vec!["record".into()] }), cx);
         });
         lock.check(looper, || {
@@ -1481,6 +1526,7 @@ pub(crate) mod tests {
         let saved = crate::applied::all();
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].id, "test");
+        assert_eq!(saved[0].title, "test");
         assert_eq!(saved[0].kept, ["record"]);
     }
 
@@ -1508,7 +1554,7 @@ pub(crate) mod tests {
         let ran = |id: &str| Msg::Ran(id.into(), helper::Ran { results: vec![Ok(())], kept: vec![id.into()], ..Default::default() });
         window.update(move |d, _| {
             for id in ["one", "two"].into_iter().take(if pair { 2 } else { 1 }) {
-                assert!(d.history.dispatch(id));
+                assert!(d.history.dispatch_with(id, d.report.as_ref()));
                 d.outcomes.insert(id.into(), Outcome::Fixing);
             }
         });
@@ -1580,12 +1626,14 @@ pub(crate) mod tests {
         tx.send(Some(FromHelper::Progress { id: 7, text: "earlier".into() })).unwrap();
         tx.send(Some(FromHelper::Progress { id: 8, text: "current".into() })).unwrap();
         tx.send(Some(FromHelper::Done { id: 8, results: vec![Ok(())], undo: vec![], kept: vec!["saved".into()] })).unwrap();
+        tx.send(Some(FromHelper::Done { id: 9, results: vec![], undo: vec![], kept: vec![] })).unwrap();
         drop(tx);
         let mut shown = Vec::new();
         let ran = fix_reply(&rx, 8, |text| shown.push(text)).unwrap();
         assert_eq!(shown, ["current"]);
         assert_eq!(ran.results, [Ok(())]);
         assert_eq!(ran.kept, ["saved"]);
+        assert!(fix_reply(&rx, 9, |_| {}).is_err(), "a reply without results reported success");
     }
 
     #[test]

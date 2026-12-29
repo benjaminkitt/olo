@@ -2,7 +2,8 @@
 //! play`), or a window, a display, a workspace or an agent screen shown
 //! live on one (`olo-airplay show`, [`Shown`]): each is a process, and
 //! says how it goes in a file of its own,
-//! `$XDG_RUNTIME_DIR/olo-airplay/<pid>.json`, there while it plays and
+//! `$XDG_RUNTIME_DIR/olo-state/airplay/<pid>.json` (or `$OLO_AIRPLAY_DIR/<pid>.json`
+//! in a private session), there while it plays and
 //! written again when what it's doing changes: for Deskbar's tray (which
 //! follows the folder), `olo-airplay playing|stop|pause|resume`, and
 //! agents. A play is the session's, not a display's: the receiver is in
@@ -11,6 +12,14 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+/// Which screen's notifications could appear in a live show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LiveSource {
+    Desktop,
+    AgentScreen,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Playing {
@@ -52,9 +61,17 @@ pub struct Playing {
     /// it, nothing to seek.
     #[serde(default)]
     pub live: bool,
+    /// Earlier senders omitted this. A live show without it can include
+    /// the desktop, even if its title happens to name an Agent Screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<LiveSource>,
 }
 
 impl Playing {
+    pub fn shares_desktop(&self) -> bool {
+        self.live && self.source != Some(LiveSource::AgentScreen)
+    }
+
     pub fn paused(&self) -> bool {
         self.state == "paused"
     }
@@ -262,8 +279,9 @@ impl Paired {
     pub fn label(&self, all: &[Paired]) -> String {
         let of_its_name = || all.iter().filter(|p| p.name == self.name);
         let both_ways = of_its_name().any(|p| p.speaks != self.speaks).then(|| if self.speaks.is_airplay() { "AirPlay" } else { "Chromecast" }.to_owned());
-        let twin = of_its_name().filter(|p| p.speaks == self.speaks).count() > 1;
-        let more: Vec<String> = [both_ways, ending(&self.device_id).filter(|_| twin)].into_iter().flatten().collect();
+        let others = of_its_name().filter(|p| p.speaks == self.speaks && p.device_id != self.device_id);
+        let end = distinct_ending(&self.device_id, others.map(|p| p.device_id.as_str())).filter(|id| !id.is_empty());
+        let more: Vec<String> = [both_ways, end].into_iter().flatten().collect();
         if more.is_empty() { self.name.clone() } else { format!("{} ({})", self.name, more.join(" ")) }
     }
 }
@@ -271,8 +289,32 @@ impl Paired {
 /// The end of a receiver's id, which tells two of one name apart: its last
 /// four characters, in capitals and without colons. None: it has no id.
 pub fn ending(device_id: &str) -> Option<String> {
-    let id: Vec<char> = legible(device_id).to_uppercase().chars().filter(|c| *c != ':').collect();
-    (!id.is_empty()).then(|| id[id.len().saturating_sub(4)..].iter().collect())
+    let id = reversed_id(device_id);
+    (!id.is_empty()).then(|| id.iter().take(4).rev().collect())
+}
+
+fn reversed_id(id: &str) -> Vec<char> {
+    legible(id).to_uppercase().chars().rev().filter(|c| *c != ':').collect()
+}
+
+/// The suffix that distinguishes this receiver from others of the same
+/// name and protocol. None means it has no peers. An empty suffix means
+/// it has peers but no ID, so a name alone still can't identify it.
+pub fn distinct_ending<'a>(device_id: &str, others: impl Iterator<Item = &'a str>) -> Option<String> {
+    let mut others = others.peekable();
+    others.peek()?;
+    let id = reversed_id(device_id);
+    let mut keep = 4;
+    for other in others {
+        let other = reversed_id(other);
+        if id == other {
+            // Removing colons or changing case can erase the only difference.
+            return Some(legible(device_id));
+        }
+        let shared = id.iter().zip(&other).take_while(|(a, b)| a == b).count();
+        keep = keep.max(shared + 1);
+    }
+    Some(id.iter().take(keep).rev().collect())
 }
 
 /// What a receiver says of itself or answers, for a person to read,
@@ -462,6 +504,9 @@ mod tests {
         let (one, other) = (of("c4d1e07a9b3f3f2a", "Living Room", Speaks::Cast), of("02:00:00:00:81:C0", "Living Room", Speaks::Cast));
         assert_eq!(labels(&[one.clone(), other.clone(), of("", "Living Room", Speaks::Cast)]), ["Living Room (3F2A)", "Living Room (81C0)", "Living Room"]);
         assert_eq!(labels(&[of("AA:BB", "Living Room", Speaks::AirPlay), one, other]), ["Living Room (AirPlay)", "Living Room (Chromecast 3F2A)", "Living Room (Chromecast 81C0)"]);
+        let cast = |id| of(id, "Den", Speaks::Cast);
+        assert_eq!(labels(&["30:12:34", "a01234", "5678", ""].map(cast)), ["Den (301234)", "Den (A01234)", "Den (5678)", "Den"]);
+        assert_eq!(labels(&["AA:12:34", "AA1234", "ß1234", "SS1234"].map(cast)), ["Den (AA:12:34)", "Den (AA1234)", "Den (ß1234)", "Den (SS1234)"]);
     }
 
     /// What drives a terminal or turns a name round is left out of it. A
@@ -507,6 +552,7 @@ mod tests {
             as_of: now_ms() - 5000,
             started: 0,
             live: false,
+            source: None,
         };
         let at = p.position_now().unwrap();
         assert!((15.0..16.0).contains(&at), "{at}");

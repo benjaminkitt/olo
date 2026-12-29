@@ -1,7 +1,8 @@
-//! Install one reviewed skill. The kit publishes it only under a free name.
+//! Install under a free name. Only an exact copy of a bundled skill can
+//! change its session naming instructions.
 use olo_kit_base::files::{
     Identity,
-    entry::{Entry, Held, System},
+    entry::{Entry, Held, Refused, System},
 };
 use std::{
     fs,
@@ -21,22 +22,30 @@ pub(super) fn instructions(name_sessions: bool) -> String {
 pub(super) struct Target {
     pub name: String,
     pub folder: PathBuf,
-    pub available: bool,
-    pub installed_names: Option<bool>,
+    state: State,
 }
 
-impl Target {
-    pub fn names(&self, draft: bool) -> bool {
-        self.installed_names.unwrap_or(self.available && draft)
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Template {
+    id: Identity,
+    names: bool,
+    writable: bool,
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct Installation {
-    target: Target,
-    id: Identity,
-    name_sessions: bool,
-    made: Vec<(PathBuf, u64, u64)>,
+enum State {
+    Vacant,
+    Occupied,
+    // Only this window's Install creates a receipt for Undo. A scan or
+    // an update of an existing skill never grants permission to remove it.
+    Installed { file: Template, made: Option<Vec<(PathBuf, u64, u64)>> },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Action {
+    Install,
+    Update,
+    Undo,
 }
 
 fn plain_dir(path: &Path) -> bool {
@@ -45,16 +54,23 @@ fn plain_dir(path: &Path) -> bool {
 
 fn target(name: String, root: PathBuf) -> Target {
     let folder = root.join("skills/olo-rex");
-    let available =
-        fs::symlink_metadata(&folder).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) && folder.ancestors().skip(1).find(|p| fs::symlink_metadata(p).is_ok()).is_some_and(plain_dir);
-    let installed_names = if available { None } else { installed_names(&folder) };
-    Target { name, folder, available, installed_names }
+    let state = inspect(&folder);
+    Target { name, folder, state }
 }
 
-// A match describes the existing instructions. Only the window that
-// installed the file gets a receipt for Undo.
-fn installed_names(folder: &Path) -> Option<bool> {
-    let entry = entry(folder).ok()?;
+fn inspect(folder: &Path) -> State {
+    let available =
+        fs::symlink_metadata(folder).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) && folder.ancestors().skip(1).find(|p| fs::symlink_metadata(p).is_ok()).is_some_and(plain_dir);
+    if available {
+        State::Vacant
+    } else if let Some(file) = entry(folder).ok().as_ref().and_then(template) {
+        State::Installed { file, made: None }
+    } else {
+        State::Occupied
+    }
+}
+
+fn template(entry: &Entry) -> Option<Template> {
     let Held::File(id) = entry.look().ok()? else { return None };
     let naming = if id.size == SKILL.len() as u64 {
         false
@@ -69,11 +85,13 @@ fn installed_names(folder: &Path) -> Option<bool> {
         return None;
     }
     let mut bytes = Vec::new();
-    file.take(id.size + 1).read_to_end(&mut bytes).ok()?;
+    (&file).take(id.size + 1).read_to_end(&mut bytes).ok()?;
     if bytes != instructions(naming).as_bytes() || entry.in_its_folder().is_err() || entry.look().ok()? != Held::File(id) {
         return None;
     }
-    Some(naming)
+    // SAFETY: geteuid has no preconditions.
+    let writable = meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o200 != 0 && entry.may_write(&file);
+    Some(Template { id, names: naming, writable })
 }
 
 pub(super) fn detect(home: &Path, claude: Option<PathBuf>, codex: Option<PathBuf>, opencode: Option<PathBuf>) -> Vec<Target> {
@@ -126,10 +144,55 @@ fn entry(folder: &Path) -> Result<Entry, String> {
     Ok(entry)
 }
 
+const CHANGED: &str = "The skill changed after setup. Rex left the file alone.";
+
 impl Target {
-    pub fn install(self, name_sessions: bool) -> Result<Installation, String> {
+    pub fn require_scan(&mut self) {
+        self.state = State::Occupied;
+    }
+
+    pub fn installed_names(&self) -> Option<bool> {
+        match &self.state {
+            State::Installed { file, .. } => Some(file.names),
+            _ => None,
+        }
+    }
+
+    pub fn can_edit(&self) -> bool {
+        match &self.state {
+            State::Installed { file, .. } => file.writable,
+            State::Vacant => true,
+            State::Occupied => false,
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        matches!(self.state, State::Installed { made: Some(_), .. })
+    }
+
+    pub fn action(&self, names: bool) -> Option<Action> {
+        match &self.state {
+            State::Vacant => Some(Action::Install),
+            State::Installed { file, .. } if file.names != names => file.writable.then_some(Action::Update),
+            State::Installed { made: Some(_), .. } => Some(Action::Undo),
+            _ => None,
+        }
+    }
+
+    pub fn apply(self, action: Action, names: bool) -> Result<Self, String> {
+        if self.action(names) != Some(action) {
+            return Err(CHANGED.into());
+        }
+        match action {
+            Action::Install => self.install(names),
+            Action::Update => self.update(names),
+            Action::Undo => self.undo(),
+        }
+    }
+
+    fn install(mut self, name_sessions: bool) -> Result<Self, String> {
         const TAKEN: &str = "The skill folder is already in use. Rex left it alone.";
-        if !self.available {
+        if !matches!(self.state, State::Vacant) {
             return Err(TAKEN.into());
         }
         let mut made = Vec::new();
@@ -164,141 +227,44 @@ impl Target {
                 return Err(e);
             }
         };
-        Ok(Installation { target: self, id, name_sessions, made })
+        self.state = State::Installed { file: Template { id, names: name_sessions, writable: true }, made: Some(made) };
+        Ok(self)
     }
-}
 
-impl Installation {
-    pub fn undo(&self) -> Result<(), String> {
-        const CHANGED: &str = "The skill changed after setup. Rex left the file alone.";
-        let entry = entry(&self.target.folder)?;
-        if entry.look().ok() != Some(Held::File(self.id)) {
+    fn update(mut self, names: bool) -> Result<Self, String> {
+        let State::Installed { file, .. } = &mut self.state else { return Err(CHANGED.into()) };
+        let entry = entry(&self.folder)?;
+        if !file.writable || file.names == names || template(&entry) != Some(*file) {
             return Err(CHANGED.into());
         }
-        let expected = instructions(self.name_sessions);
-        let mut bytes = Vec::new();
-        entry.read_file().map_err(|e| e.to_string())?.take(expected.len() as u64 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-        if bytes != expected.as_bytes() || entry.in_its_folder().is_err() || entry.look().ok() != Some(Held::File(self.id)) {
+        let mut draft = entry.draft(0o600).map_err(|e| e.to_string())?;
+        draft.write(instructions(names).as_bytes()).map_err(|e| e.to_string())?;
+        let id = draft.seal(None).map_err(|e| e.to_string())?;
+        // A writer can change the instructions while the draft syncs.
+        if template(&entry) != Some(*file) {
+            return Err(CHANGED.into());
+        }
+        entry.replace(draft, &file.id, &System).map_err(|problem| match problem {
+            Refused::Failed { error, .. } => error.to_string(),
+            Refused::Unfinished { displaced, .. } => olo_kit::tr!("Couldn’t save “{}”: {}", "SKILL.md", entry.folder().join(displaced).display()),
+            _ => CHANGED.to_owned(),
+        })?;
+        *file = Template { id, names, writable: true };
+        Ok(self)
+    }
+
+    fn undo(mut self) -> Result<Self, String> {
+        let State::Installed { file, made: Some(made) } = &self.state else { return Err(CHANGED.into()) };
+        let entry = entry(&self.folder)?;
+        if template(&entry) != Some(*file) {
             return Err(CHANGED.into());
         }
         fs::remove_file(entry.path()).map_err(|e| e.to_string())?;
-        clean(&self.made);
-        Ok(())
+        clean(made);
+        self.state = inspect(&self.folder);
+        Ok(self)
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::unix::fs::symlink;
-
-    #[test]
-    fn setup_is_opt_in_shared_and_reversible() {
-        let dir = tempfile::tempdir_in("/var/tmp").unwrap();
-        let home = dir.path();
-        for name in [".codex", ".gemini", ".claude"] {
-            fs::create_dir(home.join(name)).unwrap();
-        }
-        fs::write(home.join(".claude/settings.md"), "mine").unwrap();
-        let mut agents = detect(home, None, None, None);
-        assert_eq!(agents.len(), 2);
-        assert!(!home.join(".agents").exists());
-        let shared = agents.pop().unwrap();
-        assert_eq!(shared.name, "Codex, Antigravity");
-        let path = shared.folder.join("SKILL.md");
-        let receipt = shared.clone().install(false).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), SKILL);
-        assert!(shared.install(false).is_err());
-        receipt.undo().unwrap();
-        assert!(!home.join(".agents").exists());
-        assert_eq!(fs::read_to_string(home.join(".claude/settings.md")).unwrap(), "mine");
-    }
-
-    #[test]
-    fn setup_preserves_personal_files_links_and_later_edits() {
-        let dir = tempfile::tempdir_in("/var/tmp").unwrap();
-        let home = dir.path();
-        let base = home.join("private");
-        fs::create_dir(&base).unwrap();
-        let target = detect(home, Some(base.clone()), None, None).pop().unwrap();
-        let path = target.folder.join("SKILL.md");
-        fs::create_dir_all(&target.folder).unwrap();
-        fs::write(&path, "personal").unwrap();
-        assert!(target.clone().install(false).is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), "personal");
-        assert!(!detect(home, Some(base), None, None).pop().unwrap().available);
-        fs::remove_file(&path).unwrap();
-        fs::remove_dir(&target.folder).unwrap();
-        symlink(home, &target.folder).unwrap();
-        assert!(target.clone().install(false).is_err());
-        assert!(!home.join("SKILL.md").exists());
-        fs::remove_file(&target.folder).unwrap();
-        let receipt = target.install(false).unwrap();
-        fs::write(&path, "edited").unwrap();
-        assert!(receipt.undo().is_err());
-        assert_eq!(fs::read_to_string(path).unwrap(), "edited");
-    }
-
-    #[test]
-    fn reopening_a_known_skill_shows_its_naming_choice_without_enabling_install() {
-        let dir = tempfile::tempdir_in("/var/tmp").unwrap();
-        let home = dir.path();
-        fs::create_dir(home.join(".codex")).unwrap();
-        let scan = || detect(home, None, None, None).pop().unwrap();
-        let empty = scan();
-        assert!(empty.available && empty.names(true) && !empty.names(false));
-        let path = empty.folder.join("SKILL.md");
-        fs::create_dir_all(&empty.folder).unwrap();
-        for names in [false, true] {
-            let expected = instructions(names);
-            fs::write(&path, &expected).unwrap();
-            let existing = scan();
-            assert!(!existing.available);
-            assert_eq!(existing.installed_names, Some(names));
-            assert_eq!(existing.names(!names), names);
-            assert!(existing.install(!names).is_err());
-            assert_eq!(fs::read_to_string(&path).unwrap(), expected);
-
-            let mut edited = expected.into_bytes();
-            edited[0] ^= 1;
-            fs::write(&path, &edited).unwrap();
-            assert_eq!(scan().installed_names, None);
-            assert_eq!(fs::read(&path).unwrap(), edited);
-        }
-        let copy = home.join("copy");
-        fs::write(&copy, instructions(true)).unwrap();
-        fs::remove_file(&path).unwrap();
-        fs::hard_link(&copy, &path).unwrap();
-        assert_eq!(scan().installed_names, None);
-        fs::remove_file(&path).unwrap();
-        symlink(&copy, &path).unwrap();
-        let linked = scan();
-        assert!(!linked.available && !linked.names(true) && linked.installed_names.is_none());
-    }
-
-    #[test]
-    fn opencode_and_pi_share_one_reviewed_skill_and_naming_starts_off() {
-        let dir = tempfile::tempdir_in("/var/tmp").unwrap();
-        let home = dir.path();
-        let custom = home.join("configured");
-        fs::create_dir_all(home.join(".config/opencode")).unwrap();
-        assert_eq!(detect(home, None, None, None)[0].name, "OpenCode");
-        assert!(detect(home, None, None, Some(custom.clone())).is_empty());
-        fs::create_dir(&custom).unwrap();
-        fs::create_dir_all(home.join(".pi/agent")).unwrap();
-        let agents = detect(home, None, None, Some(custom));
-        let [agent] = &agents[..] else { panic!("Expected one shared skill") };
-        assert_eq!(agent.name, "OpenCode, Pi");
-        assert!(!instructions(false).contains("session rename"));
-        let path = agent.folder.join("SKILL.md");
-        let receipt = agent.clone().install(true).unwrap();
-        assert!(instructions(true).contains("session rename"));
-        assert_eq!(fs::read_to_string(&path).unwrap(), instructions(true));
-        receipt.undo().unwrap();
-        assert!(!path.exists());
-        let receipt = agent.clone().install(true).unwrap();
-        fs::write(&path, instructions(false)).unwrap();
-        assert!(receipt.undo().is_err());
-        assert_eq!(fs::read_to_string(path).unwrap(), instructions(false));
-    }
-}
+mod tests;

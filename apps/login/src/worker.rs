@@ -148,7 +148,7 @@ pub fn run(setup: Setup) -> i32 {
             return 1;
         }
     };
-    let came = p.authenticate();
+    let came = p.authenticate_with_password_change(|| !talk.unattended.get() && !talk.gave_up.get());
     // (Whatever PAM makes of it. An optional module lets them in all the same,
     // and another takes the answer that didn't come for a wrong one.)
     if talk.gave_up.get() {

@@ -220,6 +220,13 @@ fn make_dir(dir: &OwnedFd, name: &OsStr, mode: libc::mode_t) -> io::Result<()> {
     if e.kind() == io::ErrorKind::AlreadyExists { Ok(()) } else { Err(e) }
 }
 
+/// Before the first item moves, each new folder on the way to its
+/// file and receipt must have a name that survives a power cut.
+fn make_trash_dir(dir: &OwnedFd, name: &OsStr, mode: libc::mode_t) -> io::Result<()> {
+    make_dir(dir, name, mode)?;
+    names_written(dir)
+}
+
 /// Why the Trash can't be opened, from what finding it said.
 fn unopened(why: super::Unfound) -> Refused {
     match why {
@@ -244,7 +251,7 @@ fn own_folder(home: &Home, dir: &OwnedFd, path: &str, make: bool) -> Result<Opti
     let open = || open_at(dir.as_raw_fd(), &name_c, libc::O_PATH | libc::O_DIRECTORY);
     let opened = match open() {
         Err(e) if e.kind() == io::ErrorKind::NotFound && make => {
-            make_dir(dir, OsStr::new(name), 0o700).map_err(|e| unmade(&e))?;
+            make_trash_dir(dir, OsStr::new(name), 0o700).map_err(|e| unmade(&e))?;
             open()
         }
         opened => opened,
@@ -282,7 +289,7 @@ impl Trash {
                 Err(super::Unfound::Missing) if make => {
                     let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
                     let parent = home.find(dir, true).map_err(unopened)?;
-                    make_dir(&parent.fd, OsStr::new(name), 0o755).map_err(|e| unmade(&e))?;
+                    make_trash_dir(&parent.fd, OsStr::new(name), 0o755).map_err(|e| unmade(&e))?;
                 }
                 Err(super::Unfound::Missing) => return Ok(None),
                 Err(why) => return Err(unopened(why)),
@@ -504,12 +511,18 @@ impl Kept {
         }
     }
 
-    /// The item a receipt names moved out again to `name` in folder `dir` (held), an
-    /// upload's own name for what it had replaced: whether it is there. Its record is
-    /// [`Trash::drop_records`]' to remove.
-    pub(crate) fn give_back(&self, receipt: &TrashReceipt, dir: &OwnedFd, name: &CStr) -> bool {
-        let Ok(slot) = c(OsStr::new(&receipt.slot)) else { return false };
-        stat_at(self.files.as_raw_fd(), &slot).is_ok_and(|st| ident_of(&st) == receipt.item) && rename(&self.files, &slot, dir, name).is_ok()
+    /// Roll back a replacement only while both the file and its record
+    /// match what the upload left in the Trash. [`Trash::drop_records`]
+    /// removes the record once the file is out.
+    pub(crate) fn give_back(&self, receipt: &TrashReceipt, expected: Was, dir: &OwnedFd, name: &CStr) -> bool {
+        let raw = OsStr::new(&receipt.slot);
+        let Ok(slot) = c(raw) else { return false };
+        rename_it(
+            (&self.files, &slot),
+            (dir, name),
+            || matches!(self.item(raw), Ok(Some((st, visit))) if was(&st) == expected && ident_of(&st) == receipt.item && Some(visit) == receipt.trashed().visit),
+        )
+        .is_ok()
     }
 }
 
@@ -582,7 +595,16 @@ impl Trash {
     /// The names in the Trash that record `ident` is there for ([`olo_files::trash::slots_of`]),
     /// looked for while `goes_on` says so (`Interrupted`).
     fn slots_of(&self, ident: Ident, goes_on: GoesOn) -> io::Result<Vec<OsString>> {
-        olo_files::trash::slots_of(read_names_while(&self.info, goes_on)?, |name| Ok(there(&self.info, &CString::new(name.as_bytes())?)?.is_some_and(|st| ident_of(&st) == ident)))
+        let mut slots = Vec::new();
+        super::each_name(&self.info, goes_on, |name| {
+            if let Some(slot) = name.as_bytes().strip_suffix(b".trashinfo")
+                && there(&self.info, &CString::new(name.as_bytes())?)?.is_some_and(|st| ident_of(&st) == ident)
+            {
+                slots.push(OsStr::from_bytes(slot).to_owned());
+            }
+            Ok(())
+        })?;
+        Ok(slots)
     }
 
     /// Where each item with a record is, with nothing of the Trash's out of it: none where that
@@ -675,7 +697,10 @@ impl Kept {
         if !is(&self.files, slot).map_err(failed)? {
             return Err(gone());
         }
-        match rename(&self.files, slot, &folder.fd, &to) {
+        // A program can move this folder while we check the receipt.
+        // The descriptor still works even when its path has changed.
+        let still_there = || home.find(dir, true).is_ok_and(|now| ident_of(&now.st) == ident_of(&folder.st) && super::changes::not_in_trash(home, &now).is_ok());
+        match rename_it((&self.files, slot), (&folder.fd, &to), still_there) {
             Ok(()) => {
                 let is_there = || is(&folder.fd, &to);
                 if !is_there().map_err(failed)? {
@@ -755,7 +780,13 @@ impl Trash {
             }
         };
         let not_back = now.give_back_left(linked, stop);
-        if stop.load(Ordering::Relaxed) { Err(Refused::stopped()) } else { Ok((turn, now, not_back)) }
+        if stop.load(Ordering::Relaxed) {
+            Err(Refused::stopped())
+        } else if let Some(error) = not_back.unreadable {
+            Err(io_failed(error))
+        } else {
+            Ok((turn, now, not_back))
+        }
     }
 
     /// The turn, where no other program has it: a lock on the Trash's own folder, let go
@@ -801,6 +832,17 @@ impl Trash {
         made
     }
 
+    /// A live removal has the turn and will finish its own work.
+    /// A failed recovery must not look like an empty Trash.
+    pub(super) fn recover_for_listing(&self, stop: &AtomicBool) -> io::Result<()> {
+        let Some((_turn, now)) = self.turn()? else { return Ok(()) };
+        let left = now.give_back_left(&Rc::default(), stop);
+        if let Some(error) = left.unreadable.or_else(|| left.out.into_values().next()).or_else(|| left.still_open.into_values().next()) {
+            return Err(error);
+        }
+        Ok(())
+    }
+
     /// What a removal cut short (a crash, the power gone) left out of the Trash, put back in
     /// it, Tracker's too: called with the turn held. What couldn't be, and why, and which folders in
     /// the Trash haven't their own modes again. What that did to
@@ -808,12 +850,19 @@ impl Trash {
     /// the others stay for the next to do this.
     fn give_back_left(&self, linked: &Rc<Linked>, stop: &AtomicBool) -> NotBack {
         let mut not_back = NotBack::default();
-        for name in read_names(&self.top).unwrap_or_default() {
+        let mut stages = Vec::new();
+        if let Err(error) = super::each_name(&self.top, &until(stop), |name| {
+            if is_stage(name) {
+                stages.push(name.to_owned());
+            }
+            Ok(())
+        }) {
+            not_back.unreadable = Some(error);
+            return not_back;
+        }
+        for name in stages {
             if stop.load(Ordering::Relaxed) {
                 break;
-            }
-            if !is_stage(&name) {
-                continue;
             }
             let left = (|| {
                 let name = CString::new(name.as_bytes())?;
@@ -824,11 +873,7 @@ impl Trash {
                 Removing::open(self, &name, stage, linked.clone())
             })();
             match left {
-                Ok(left) => {
-                    let (out, still_open) = left.give_all_back(stop);
-                    not_back.out.extend(out.into_iter().map(|(item, error)| ((name.clone(), Some(item)), error)));
-                    not_back.still_open.extend(still_open);
-                }
+                Ok(left) => left.give_all_back(&name, stop, &mut not_back),
                 Err(error) => {
                     tracing::warn!(%error, ?name, "what a removal left can’t be put back in the Trash");
                     not_back.out.insert((name, None), error);
@@ -1387,6 +1432,9 @@ impl Only {
 /// What removals left that couldn't be made as it was, and why.
 #[derive(Default)]
 struct NotBack {
+    /// Without a readable list of stages and their journals, a folder
+    /// in the live Trash could still need its mode back.
+    unreadable: Option<io::Error>,
     /// What is out of the Trash still: by the folder it is in and its name there, or by that folder
     /// alone where none in it could be looked at.
     out: HashMap<(OsString, Option<OsString>), io::Error>,
@@ -2038,44 +2086,51 @@ impl Removing {
     /// All that is here put back in the Trash: what couldn't be, and why, and the folders in the Trash
     /// that haven't their own modes again, by their inodes. Once `stop` is set the item
     /// on its way is the last, and the rest stays as it is.
-    fn give_all_back(&self, stop: &AtomicBool) -> (Vec<(OsString, io::Error)>, HashMap<u64, io::Error>) {
+    fn give_all_back(&self, stage: &OsStr, stop: &AtomicBool, not_back: &mut NotBack) {
         let goes_on = until(stop);
-        let (mut unshut, mut still_open) = (self.give_modes_back(&goes_on), HashMap::new());
-        let mut not_back = Vec::new();
-        for name in read_names_while(&self.files, &goes_on).unwrap_or_default() {
-            if !goes_on() {
-                break;
+        let mut unshut = match self.give_modes_back(&goes_on) {
+            Ok(unshut) => unshut,
+            Err(error) => {
+                self.wanted.set(true);
+                tracing::warn!(%error, ?stage, "couldn’t read the modes of folders in the Trash");
+                not_back.unreadable.get_or_insert(error);
+                return;
             }
+        };
+        let returned = super::each_name(&self.files, &goes_on, |name| {
             // (With a folder that hasn't its own mode again it stays, with what says that.)
-            let stays = match &mut unshut {
-                Ok(unshut) => unshut.extract_if(.., |unshut| unshut.item == name).last().map(|unshut| unshut.why),
-                Err(error) => Some(same_error(error)),
-            };
+            let stays = unshut.extract_if(.., |unshut| unshut.item == name).last().map(|unshut| unshut.why);
             if let Some(error) = &stays {
                 tracing::warn!(%error, ?name, "what a removal left can’t have its folders’ own modes again");
             }
-            not_back.extend(stays.or_else(|| self.give_back_or_say(&name, None, stop)).map(|error| (name, error)));
-        }
-        match unshut {
-            Ok(unshut) if unshut.is_empty() => {}
-            unshut => {
-                self.wanted.set(true);
-                still_open.extend(unshut.into_iter().flatten().filter_map(|unshut| Some((unshut.moved?, unshut.why))));
+            if let Some(error) = stays.or_else(|| self.give_back_or_say(name, None, stop)) {
+                not_back.out.insert((stage.to_owned(), Some(name.to_owned())), error);
             }
+            Ok(())
+        });
+        if let Err(error) = returned {
+            self.wanted.set(true);
+            not_back.out.insert((stage.to_owned(), None), error);
+            return;
         }
-        for name in read_names_while(&self.info, &goes_on).unwrap_or_default() {
-            if !goes_on() {
-                break;
-            }
-            let Some(item) = name.as_bytes().strip_suffix(b".trashinfo").map(OsStr::from_bytes) else { continue };
-            if let (Ok(slot), Ok(record)) = (c(item), c(&name))
+        if !unshut.is_empty() {
+            self.wanted.set(true);
+            not_back.still_open.extend(unshut.into_iter().filter_map(|unshut| Some((unshut.moved?, unshut.why))));
+        }
+        let settled = super::each_name(&self.info, &goes_on, |name| {
+            let Some(item) = name.as_bytes().strip_suffix(b".trashinfo").map(OsStr::from_bytes) else { return Ok(()) };
+            if let (Ok(slot), Ok(record)) = (c(item), c(name))
                 && matches!(there(&self.files, &slot), Ok(None))
                 && let Err(error) = self.settle(item, &record)
             {
                 tracing::warn!(%error, ?name, "a record with no item is left out of the Trash");
             }
+            Ok(())
+        });
+        if let Err(error) = settled {
+            self.wanted.set(true);
+            not_back.out.insert((stage.to_owned(), None), error);
         }
-        (not_back, still_open)
     }
 
     /// Record `record` here, that of an item named `item` with none of that name here: that went before

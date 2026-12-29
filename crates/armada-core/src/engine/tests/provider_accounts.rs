@@ -220,6 +220,13 @@ fn antigravity_changes_mode_on_its_own_word_and_says_why_it_did_not() {
     };
     say("1.6.1\n");
     eng.agy_auth.override_cli(cli, agy.clone());
+    let action = |params: Value| ask(&eng, &person("ana"), serde_json::from_value(json!({"method":"provider_accounts","params":params})).unwrap());
+    let preview = || action(json!({"action":"mode","revision":1,"cli":cli,"target":"account_pool"}));
+    if case == "refused" {
+        // The private Token Manager socket has no listener yet.
+        let reply = preview();
+        assert_eq!(reply.error_code.as_deref(), Some(r#"mode_refused {"reason":"token_manager"}"#));
+    }
     let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
     let (steps, received) = std::sync::mpsc::channel();
     let accounts = root.join("pool.accounts");
@@ -282,8 +289,6 @@ fn antigravity_changes_mode_on_its_own_word_and_says_why_it_did_not() {
             .unwrap();
         }
     });
-    let action = |params: Value| ask(&eng, &person("ana"), serde_json::from_value(json!({"method":"provider_accounts","params":params})).unwrap());
-    let preview = || action(json!({"action":"mode","revision":1,"cli":cli,"target":"account_pool"}));
     let confirm = |operation: &str| action(json!({"action":"confirm","revision":1,"cli":cli,"operation":operation,"consent":true}));
     let row = || {
         let reply = action(json!({"action":"list","revision":1}));

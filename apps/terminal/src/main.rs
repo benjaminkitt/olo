@@ -20,12 +20,16 @@ mod agent_title;
 mod client;
 mod colors;
 mod daemon;
+mod ending;
 mod find;
 mod git;
 mod graphics;
 mod groups;
 mod io;
 mod links;
+#[cfg(test)]
+#[allow(dead_code)]
+mod pty;
 mod repos;
 mod said;
 mod session;
@@ -46,7 +50,6 @@ use std::{
     time::Instant,
 };
 
-use alacritty_terminal::grid::Dimensions;
 use olo_kit::{FontWeight, Menu, menu, style, widgets};
 use olo_kit_base::{
     instance::{self, Launch},
@@ -574,6 +577,8 @@ pub(crate) struct TermWin {
     titled: Option<Instant>,
     title_due: bool,
     focused: bool,
+    /// A new window assumes focus until the kit first tells us.
+    focus_known: bool,
     /// Its tabs' groups (`Tab::group`): each one's tabs side by side,
     /// in the order they first come (`tidy`).
     groups: Vec<Group>,
@@ -609,6 +614,7 @@ impl TermWin {
             titled: None,
             title_due: false,
             focused: true,
+            focus_known: false,
             groups,
             tiled: false,
             tile_groups: Vec::new(),
@@ -786,16 +792,18 @@ impl TermWin {
     }
 
     fn leave_active_tab(&mut self) {
-        self.tab_mut().mouse.cancel_link_press();
+        let tab = self.tab_mut();
+        tab.mouse.leave(&tab.session);
         if self.focused {
             self.tab().report_focus(false);
         }
     }
 
     fn set_focused(&mut self, focused: bool) {
-        if focused == self.focused {
+        if self.focus_known && focused == self.focused {
             return;
         }
+        self.focus_known = true;
         if focused {
             self.tab().report_focus(true);
         } else {
@@ -830,7 +838,7 @@ impl TermWin {
     fn take(&mut self, i: usize) -> Tab {
         let was_active = i == self.active;
         let mut tab = self.tabs.remove(i);
-        tab.mouse.cancel_link_press();
+        tab.mouse.leave(&tab.session);
         if self.active > i {
             self.active -= 1;
         }
@@ -848,6 +856,7 @@ impl TermWin {
 
 pub(crate) enum Win {
     Term(Box<TermWin>),
+    EndSession(olo_kit::SessionEnding),
     /// "Close this tab (or window)?" for one still running something.
     ConfirmClose {
         target: WindowId,
@@ -910,6 +919,7 @@ pub(crate) enum Win {
 pub(crate) struct Terminal {
     link: client::Link,
     windows: HashMap<WindowId, Win>,
+    session_agreed: Option<olo_kit::SessionEnding>,
     /// The shell that received the last pane press.
     link_press_shell: Option<u64>,
     /// Edit ▸ Undo and Redo (undo.rs): tabs moved and closed, settings.
@@ -1310,9 +1320,13 @@ impl Terminal {
     }
 
     fn open(&mut self, cx: &mut Cx, cwd: Option<PathBuf>, command: Option<Vec<String>>) {
+        self.open_start(cx, Start::Spawn { command, cwd });
+    }
+
+    fn open_start(&mut self, cx: &mut Cx, start: Start) {
         let (cols, rows) = (self.settings.cols, self.settings.rows);
         let options = self.window_options(cols, rows);
-        self.add(cx, options, Size { cols, rows }, Some((cols, rows)), vec![Start::Spawn { command, cwd }], 0, Default::default(), None);
+        self.add(cx, options, Size { cols, rows }, Some((cols, rows)), vec![start], 0, Default::default(), None);
     }
 
     /// A window on shells olo-termd already has (sized as it was, if
@@ -1333,7 +1347,8 @@ impl Terminal {
         self.add(cx, options, Size { cols, rows }, snap, starts, active, groups, key)
     }
 
-    fn start(&self, cx: &Cx, size: Size, metrics: Option<view::Metrics>, start: Start) -> Tab {
+    fn start(&mut self, cx: &mut Cx, size: Size, metrics: Option<view::Metrics>, start: Start) -> Tab {
+        self.shell_started(cx);
         let cell = metrics.map_or((15, 36), |m| m.device_cell());
         let session = Session::start(cx.proxy(), &self.link, size, cell, self.scheme(), start);
         self.agents.watch(session.id, &session.term, &session.shared);
@@ -1688,6 +1703,9 @@ impl Terminal {
                 return;
             }
             // Nothing to come back to.
+            if let Some((id, _)) = self.session_question() {
+                self.answer_session(cx, id, true);
+            }
             self.remember(true);
             self.link.bye();
             cx.quit();
@@ -1771,6 +1789,7 @@ impl Terminal {
                 };
                 self.confirm_close(cx, window, None, message, why);
             }
+            Some(Win::EndSession(_)) => self.answer_session(cx, window, false),
             Some(
                 Win::ConfirmClose { .. }
                 | Win::Find { .. }
@@ -1855,7 +1874,8 @@ impl Terminal {
         let tabs = if t.tabs.iter().all(|x| x.group == Some(g)) {
             // Its window goes, its shells with the tabs.
             let Some(Win::Term(mut t)) = self.windows.remove(&win) else { return };
-            t.tab_mut().mouse.cancel_link_press();
+            let tab = t.tab_mut();
+            tab.mouse.leave(&tab.session);
             cx.close_window(win);
             t.tabs
         } else {
@@ -1923,7 +1943,8 @@ impl Terminal {
             return;
         }
         let Some(Win::Term(mut from)) = self.windows.remove(&window) else { return };
-        from.tab_mut().mouse.cancel_link_press();
+        let tab = from.tab_mut();
+        tab.mouse.leave(&tab.session);
         cx.close_window(window);
         let TermWin { tabs, groups, active, .. } = *from;
         let shown = tabs.get(active).map(|x| x.session.id);
@@ -1976,6 +1997,9 @@ impl Terminal {
         t.leave_active_tab();
         t.tabs.push(tab);
         t.active = t.tabs.len() - 1;
+        if t.focused {
+            t.tab().report_focus(true);
+        }
         self.auto_group(cx, to);
         cx.redraw(to);
         cx.activate(to);
@@ -2007,8 +2031,8 @@ impl Terminal {
             }
             "group-new-tab" => {
                 let Some(g) = g else { return true };
-                let cwd = t.members(g).last().and_then(|&i| t.tabs[i].session.foreground_cwd());
-                self.add_tab_at(cx, win, Start::Spawn { command: None, cwd }, Some(g));
+                let start = t.members(g).last().map(|&i| t.tabs[i].session.new_shell_here()).unwrap_or(Start::Spawn { command: None, cwd: None });
+                self.add_tab_at(cx, win, start, Some(g));
             }
             "save-group" | "group-save" => {
                 let Some(g) = g else { return true };
@@ -2184,23 +2208,10 @@ impl Terminal {
 
     /// Search `win`'s scrollback (its tab showing); the visual bell says
     /// there's no match.
-    fn find_in(&mut self, cx: &mut Cx, win: WindowId) {
-        let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return };
-        let found = {
-            let session = &t.tab().session;
-            let mut term = session.term.lock();
-            session.drain_grid_edits(&mut term);
-            let offset = term.grid().display_offset();
-            let found = find::find(&mut term, &self.search);
-            if offset != term.grid().display_offset() {
-                session.shared.link_generation.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
-            found
-        };
-        if !found {
-            t.tab_mut().bell = Some(Instant::now());
+    fn find_in(&self, win: WindowId) {
+        if let Some(Win::Term(t)) = self.windows.get(&win) {
+            t.tab().session.find(&self.search, false);
         }
-        cx.redraw(win);
     }
 }
 
@@ -2928,6 +2939,7 @@ impl Terminal {
     /// Button `choice` of alert window `window` (Return, Escape, a click).
     pub(crate) fn alert_chosen(&mut self, cx: &mut Cx, window: WindowId, choice: usize) {
         match self.windows.get(&window) {
+            Some(Win::EndSession(_)) => self.answer_session(cx, window, choice == 1),
             Some(&Win::ConfirmClose { target, shell, .. }) => {
                 self.windows.remove(&window);
                 cx.close_window(window);
@@ -3213,12 +3225,12 @@ impl Terminal {
         let Some(Win::Term(t)) = self.windows.get_mut(&window) else { return };
         match command {
             "new" => {
-                let cwd = t.tab().session.foreground_cwd();
-                self.open(cx, cwd, None);
+                let start = t.tab().session.new_shell_here();
+                self.open_start(cx, start);
             }
             "new-tab" => {
-                let cwd = t.tab().session.foreground_cwd();
-                self.add_tab(cx, window, Start::Spawn { command: None, cwd });
+                let start = t.tab().session.new_shell_here();
+                self.add_tab(cx, window, start);
             }
             "close" => {
                 let shell = t.tab().session.id;
@@ -3264,26 +3276,10 @@ impl Terminal {
                 self.windows.clear();
                 cx.quit();
             }
-            "copy" => {
-                let text = t.tab().session.selected_text();
-                if let Some(text) = text {
-                    cx.copy(text);
-                }
-            }
+            "copy" => t.tab().session.copy(),
             "paste" => self.paste(cx, window),
             "select-all" => {
-                use alacritty_terminal::{
-                    index::{Column, Line, Point, Side},
-                    selection::{Selection, SelectionType},
-                };
-                let mut term = t.tab().session.term.lock();
-                t.tab().session.drain_grid_edits(&mut term);
-                let top = Point::new(Line(-(term.history_size() as i32)), Column(0));
-                let bottom = Point::new(Line(term.screen_lines() as i32 - 1), term.last_column());
-                let mut sel = Selection::new(SelectionType::Simple, top, Side::Left);
-                sel.update(bottom, Side::Right);
-                term.selection = Some(sel);
-                drop(term);
+                t.tab().session.select_all();
                 cx.redraw(window);
             }
             "find" => self.open_find(cx, window),
@@ -3295,21 +3291,14 @@ impl Terminal {
                     self.windows.insert(id, Win::Daemon(Box::new(d)));
                 }
             }
-            "find-again" => self.find_in(cx, window),
+            "find-again" => self.find_in(window),
             // The other way from Find's "Search backwards".
             "find-previous" => {
                 self.search.backwards ^= true;
-                self.find_in(cx, window);
+                self.find_in(window);
                 self.search.backwards ^= true;
             }
-            "find-selection" => {
-                let text = t.tab().session.selected_text();
-                if let Some(text) = text {
-                    // One line: a match never crosses one.
-                    self.search.text = text.lines().next().unwrap_or_default().to_owned();
-                    self.find_in(cx, window);
-                }
-            }
+            "find-selection" => t.tab().session.find(&self.search, true),
             "clear" => {
                 t.tab().session.clear_history();
                 cx.redraw(window);
@@ -3531,6 +3520,19 @@ impl Terminal {
                 cx.redraw(win);
             }
             TermEvent::Clipboard(text) => cx.copy(text),
+            TermEvent::Searched { found, selection } => {
+                if let Some((previous, text)) = selection
+                    && self.search.text == previous
+                {
+                    self.search.text = text;
+                }
+                if !found {
+                    tab.bell = Some(Instant::now());
+                }
+                if showing {
+                    cx.redraw(win);
+                }
+            }
             TermEvent::LinkResolved(resolved) => {
                 if !showing {
                     tab.mouse.clear_hover();
@@ -4006,6 +4008,7 @@ fn main() {
         // started a Terminal of its own, and agents' titles never arrived
         // ("Terminal isn't answering").
         instance::listen(APP_ID, olo_kit::proxy());
+        session::report_selection();
         sudo::listen(olo_kit::proxy());
         let proxy = olo_kit::proxy();
         let look = olo_kit::theme::palette();
@@ -4014,6 +4017,7 @@ fn main() {
         let mut t = Terminal {
             link,
             windows: HashMap::new(),
+            session_agreed: None,
             link_press_shell: None,
             history: Default::default(),
             closing_as: HashMap::new(),
@@ -4073,6 +4077,7 @@ fn main() {
             Ok(later) => ui::set_timer(app, *later),
             Err(message) => terminal().message(&mut Cx, message),
         });
+        olo_kit::on_session_ending(app, |_, event| terminal().session_event(&mut Cx, event));
         olo_kit::on_upgrade(|_| terminal().save_state());
         olo_kit::on_move_window(|surface| terminal().move_window(surface));
         // Started on an agent screen, its shells are that screen's

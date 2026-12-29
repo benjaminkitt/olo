@@ -304,7 +304,7 @@ pub fn capture_stop_expectations_strict(
         (a, b) => a.or(b),
     };
     let expected_last_used = match observed {
-        Some(ts) => Some(ts),
+        Some(ts) => Some(ts.max(1)),
         None if verified_empty && actions.is_none_or(|n| n == 0) => Some(0),
         None => {
             return Err(olo_kit::words::tr(STOP_HISTORY_UNREADABLE).into());
@@ -314,7 +314,7 @@ pub fn capture_stop_expectations_strict(
 }
 
 fn capture_clear_last_used(checked: Option<u64>) -> Option<u64> {
-    Some(checked.unwrap_or(0))
+    Some(checked.map_or(0, |at| at.max(1)))
 }
 
 /// The field a screen's name is changed in.
@@ -506,7 +506,7 @@ pub enum ScreenPaneEvent {
 }
 
 fn replay_last_used(actions: &[history::Action]) -> Option<u64> {
-    actions.iter().rev().find(|a| !a.is_oversized()).map(|a| a.at.saturating_add(a.ms))
+    actions.iter().rev().find(|a| !a.is_oversized()).map(|a| olo_screen_codec::history_files::action_last_used(a.at, a.ms))
 }
 
 fn replay_activity_event(id: &ScreenId, loaded: bool, actions: &[history::Action]) -> Option<ScreenPaneEvent> {
@@ -627,7 +627,8 @@ struct PaneState {
     joined_clipboard: Option<Box<dyn Send>>,
     /// Modifiers held down on the screen while controlling, and keys.
     held: [bool; 3],
-    down: Vec<(String, u32)>,
+    /// Physical key here and the key its press sent to the screen.
+    down: Vec<(Option<u32>, u32)>,
     /// A button held on the screen (a drag goes on outside the picture).
     pressed: HashSet<u32>,
     /// Current pixel size of the live picture (updated on every live frame so
@@ -1077,21 +1078,35 @@ impl PaneState {
         }
     }
 
-    fn handle_key(&mut self, k: &Keystroke, pressed: bool, held: bool) -> bool {
+    fn handle_key(&mut self, k: &Keystroke, pressed: bool, held: bool, physical: Option<u32>) -> bool {
         if !self.controlling {
             return false;
         }
+        if !pressed {
+            // The same key can come up with a different name. Punctuation
+            // also omits Shift, which has its own release event.
+            let sent = evdev(&k.key);
+            if let Some(i) = self.down.iter().position(|&(place, code)| place == physical && (place.is_some() || sent == Some(code))) {
+                let (_, key) = self.down.remove(i);
+                self.send_input(vec![SyntheticEvent::Key { key, pressed: false }]);
+            }
+            return true;
+        }
         // (Where a screen takes no text, the key is pressed by its place.)
-        let text = only_as_text(k).filter(|_| pressed).zip(self.source.clone().filter(|s| s.takes_text()));
+        let text = only_as_text(k).zip(self.source.clone().filter(|s| s.takes_text()));
         // The screen repeats a key held itself. The first key of a character
         // that two make (^ and e) types nothing.
         if k.composing || (held && text.is_none()) {
             return true;
         }
         let mut out = Vec::new();
+        let mut modifiers = k.modifiers;
+        if physical.is_some() && self.held[1] && only_char(&k.key).is_some_and(|ch| ch.to_lowercase().eq(ch.to_uppercase())) {
+            modifiers.shift = true;
+        }
         // (A repeat has the modifiers of its press. They may be others now.)
         if !held {
-            self.sync_modifiers(&k.modifiers, &mut out);
+            self.sync_modifiers(&modifiers, &mut out);
         }
         if let Some((ch, source)) = text {
             self.send_input(out);
@@ -1102,23 +1117,16 @@ impl PaneState {
         // keyboard come without it (typed by an input method, a virtual
         // keyboard), and one that two keys make here (^ and Space).
         let at_once = match only_char(&k.key) {
-            Some(ch) => screens::key_for(ch).filter(|(_, shift)| *shift && !k.modifiers.shift),
+            Some(ch) => screens::key_for(ch).filter(|(_, shift)| *shift && !modifiers.shift),
             None => k.key_char.as_deref().and_then(only_char).filter(|_| evdev(&k.key).is_none()).and_then(screens::key_for),
         };
         if let Some((code, shift)) = at_once {
-            if pressed {
-                let other = shift != k.modifiers.shift;
-                let keys = [(42, shift, other), (code, true, true), (code, false, true), (42, !shift, other)];
-                out.extend(keys.into_iter().filter(|(.., needed)| *needed).map(|(key, pressed, _)| SyntheticEvent::Key { key, pressed }));
-            }
-        } else if pressed {
-            if let Some(code) = evdev(&k.key) {
-                self.down.push((k.key.clone(), code));
-                out.push(SyntheticEvent::Key { key: code, pressed: true });
-            }
-        } else if let Some(i) = self.down.iter().position(|(name, _)| *name == k.key).or_else(|| evdev(&k.key).and_then(|code| self.down.iter().position(|(_, c)| *c == code))) {
-            let (_, code) = self.down.remove(i);
-            out.push(SyntheticEvent::Key { key: code, pressed: false });
+            let other = shift != modifiers.shift;
+            let keys = [(42, shift, other), (code, true, true), (code, false, true), (42, !shift, other)];
+            out.extend(keys.into_iter().filter(|(.., needed)| *needed).map(|(key, pressed, _)| SyntheticEvent::Key { key, pressed }));
+        } else if let Some(code) = evdev(&k.key) {
+            self.down.push((physical, code));
+            out.push(SyntheticEvent::Key { key: code, pressed: true });
         }
         self.send_input(out);
         true
@@ -2508,7 +2516,7 @@ impl ScreenPane {
             Some(r) => {
                 let r = r.read(cx);
                 let unreadable = r.unavailable().is_some();
-                let lu = r.actions().iter().rev().find(|a| !a.is_oversized()).map(|a| a.at.saturating_add(a.ms));
+                let lu = replay_last_used(r.actions());
                 let acts = (r.loaded() && !unreadable).then(|| r.actions().len());
                 let empty = r.loaded() && !unreadable && r.actions().is_empty();
                 (lu, acts, empty, unreadable)
@@ -3211,7 +3219,7 @@ impl ScreenPane {
         let (actions, last, started) = match &self.replay {
             Some(r) => {
                 let r = r.read(cx);
-                (r.actions().len(), r.actions().iter().rev().find(|a| !a.is_oversized()).map(|a| a.at.saturating_add(a.ms)), r.started())
+                (r.actions().len(), replay_last_used(r.actions()), r.started())
             }
             None => (0, None, None),
         };
@@ -3670,6 +3678,9 @@ impl ScreenPane {
             status_text.clear();
         }
         let color = if primary_ink && !disconnected { c(p.panel_text) } else { style::secondary_text(&p) };
+        // Stop Controlling already says who has control. Preserve warnings
+        // even when the rest of the caption has to be shortened.
+        let control_notice = controlling && !matches!(&self.state.live_status, LiveStatus::Warning(msg) if !msg.is_empty());
         let pane_w_for_caption = self.width.unwrap_or(800.0);
         let status = canvas(move |g, b| {
             if let Some((cmd, suffix)) = &latest_runs {
@@ -3715,7 +3726,7 @@ impl ScreenPane {
                 agent::record(g, agent::Node::label(full_with_prefix, t));
                 return;
             }
-            if status_text.is_empty() {
+            if status_text.is_empty() || (control_notice && style::text_width(status_text.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)) > b.size.width) {
                 return;
             }
             let t = style::label_fit(g, b.left(), b.center().y, style::Align::Left, status_text.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), color, b.size.width);
@@ -3772,7 +3783,7 @@ impl ScreenPane {
             return;
         }
         cx.stop_propagation();
-        self.state.handle_key(&k, pressed, held);
+        self.state.handle_key(&k, pressed, held, cx.physical_keycode());
     }
 
     fn told(&mut self, msg: PaneMsg, cx: &mut Cx<Self>) {
@@ -4043,10 +4054,11 @@ impl ScreenPane {
             }
             PaneMsg::Given { id, binding, launch, label, result } => {
                 self.state.giving = false;
+                let icon = if result.is_ok() { "warning" } else { "stop" };
                 if self.matches_binding(&id, binding, launch)
                     && let Some(message) = give_result_alert(label.as_deref(), result)
                 {
-                    self.alert(&message, cx);
+                    open_alert(cx, "Agent Screens", icon, &message, &["OK"], |_, _| {});
                 }
             }
             PaneMsg::Started(orig_id, r) => match *r {
@@ -4932,6 +4944,101 @@ mod tests {
     }
 
     #[test]
+    fn result_filter_counts_follow_a_history_replaced_with_the_same_number_of_actions() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (callbacks, history) = mpsc::channel();
+        let mut source = MockSource::local_running("work");
+        Arc::get_mut(&mut source).unwrap().history_callbacks = Some(callbacks);
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("History", 1050.0, 680.0), move |cx| {
+            let mut pane = ScreenPane::new(Tab::History, cx);
+            pane.set_source(Some(source), cx);
+            pane.set_tab(Tab::History, cx);
+            pane
+        });
+        let history = history.recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
+        for (at, error) in [(100, None), (200, Some("window closed".to_owned()))] {
+            history(HistoryEvent::loaded(vec![history::Action { at, kind: "click".into(), error, ..Default::default() }], true, Arc::default()));
+            olo_kit::lint::until_drawn(&window, "replaced action", move |pane, cx| pane.latest_used(cx).is_some_and(|(_, time)| time == at));
+        }
+        let result = olo_kit::lint::nodes(&window).into_iter().find(|node| node.role == "ComboBox" && node.name.as_deref() == Some(tr!("Result"))).unwrap();
+        let at = point(px(result.x + result.width / 2.0), px(result.y + result.height / 2.0));
+        for down in [true, false] {
+            olo_kit::lint::drawn(&window, move |cx| cx.headless_clicks(at, olo_kit::MouseButton::Left, down, olo_kit::Modifiers::default(), 1)).recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
+        }
+        let menu = olo_kit::lint::drawn(&window, olo_kit::menu::shown).expect("Result menu");
+        let counts = ["v:failed", "v:ok"].map(|cmd| menu.find_action(cmd).unwrap().keys.as_ref().unwrap().to_string());
+        window.close();
+        assert_eq!(counts, ["1", "0"]);
+    }
+
+    #[test]
+    fn german_history_shows_the_time_filter_and_the_selected_speed_beside_the_screen_list() {
+        let test = concat!(module_path!(), "::german_history_shows_the_time_filter_and_the_selected_speed_beside_the_screen_list");
+        if crate::private_test_process_with(test, "pane-replay-", |cmd| {
+            cmd.env("OLO_LANGUAGE", "de").env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+        }) {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let mut missing = Vec::new();
+        // 548 points remain beside both lists in Armada’s 1060-point window.
+        for (width, stopped) in [(1050., false), (548., false), (548., true)] {
+            let (callbacks, history) = mpsc::channel();
+            let mut source = MockSource::local_running("work");
+            if stopped {
+                source.info.lock().unwrap().state = ScreenState::Stopped;
+            }
+            Arc::get_mut(&mut source).unwrap().history_callbacks = Some(callbacks);
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("History", width, 540.), move |cx| {
+                let mut pane = ScreenPane::new(Tab::History, cx);
+                pane.set_source(Some(source), cx);
+                pane.set_tab(Tab::History, cx);
+                pane
+            });
+            let history = history.recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
+            history(HistoryEvent::loaded(vec![history::Action { at: 100, kind: "click".into(), ..Default::default() }], true, Arc::default()));
+            olo_kit::lint::until_drawn(&window, "loaded history", |pane, cx| pane.latest_used(cx).is_some_and(|(_, time)| time == 100));
+            window.update(|pane, cx| pane.set_playback_speed(2, cx));
+            let nodes = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+            let menus: Vec<_> = nodes.iter().filter(|n| n.role == "ComboBox" && !n.offscreen).map(|n| (n.name.clone(), n.value.clone())).collect();
+            if !menus.iter().any(|(_, v)| v.as_deref() == Some("4×")) || width == 1050. && !menus.iter().any(|(k, _)| k.as_deref() == Some("Wann")) {
+                missing.push((width, stopped, menus));
+            }
+            window.close();
+        }
+        assert!(missing.is_empty(), "{missing:?}");
+    }
+
+    #[test]
+    fn the_control_notice_fits_beside_the_german_release_button_or_stays_out() {
+        let test = concat!(module_path!(), "::the_control_notice_fits_beside_the_german_release_button_or_stays_out");
+        if crate::private_test_process_with(test, "pane-control-", |cmd| {
+            cmd.env("OLO_LANGUAGE", "de");
+        }) {
+            return;
+        }
+        let mut lint = olo_kit::lint::Lint::new();
+        assert_eq!(olo_kit::words::current().code, "de");
+        let notice = tr!("You have control of this screen’s pointer and keys.");
+        let release = tr!("Stop Controlling");
+        for width in [800.0, 320.0] {
+            let options = olo_kit::WindowOptions::new("Control", width, 540.0);
+            let tree = lint.tree_after(
+                &options,
+                |cx| ScreenPane::new(Tab::Live, cx),
+                move |pane, cx| {
+                    pane.set_size(width, 540.0, cx);
+                    pane.set_source(Some(MockSource::local_running("work")), cx);
+                    pane.live.update(cx, |live, cx| live.set_shot(Arc::new(Shot { size: [1, 1], rgba: vec![255; 4] }), cx));
+                    pane.take_control(cx);
+                },
+            );
+            assert!(tree.iter().any(|node| node.name.as_deref() == Some(release)), "missing release button at {width}");
+            assert_eq!(tree.iter().any(|node| node.name.as_deref() == Some(notice)), width > 320.0, "control notice at {width}");
+        }
+    }
+
+    #[test]
     fn a_give_reply_from_another_screen_does_not_show_an_alert() {
         let _lint = olo_kit::lint::Lint::new();
         let (queries, asked) = mpsc::channel();
@@ -4952,7 +5059,11 @@ mod tests {
         let alerts = || {
             olo_kit::ask_windows(Duration::from_secs(5), move |cx| {
                 let tree = olo_kit::agent::tree(cx);
-                (tree.title == alert_title).then_some(tree.nodes)
+                if tree.title != alert_title {
+                    return None;
+                }
+                cx.close_window();
+                Some(tree.nodes)
             })
         };
         let stale = alerts();
@@ -4960,16 +5071,15 @@ mod tests {
         asked.recv_timeout(Duration::from_secs(5)).unwrap().send(Err("second screen refused the move".into())).unwrap();
         olo_kit::lint::until_drawn(&window, "the second move reply", |pane, _| !pane.state.giving);
         let current = alerts();
-        olo_kit::ask_windows(Duration::from_secs(5), move |cx| {
-            let tree = olo_kit::agent::tree(cx);
-            if tree.title == alert_title {
-                cx.close_window();
-            }
-            Some(())
-        });
+        change_pane(&window, |pane, cx| pane.give(None, cx));
+        asked.recv_timeout(Duration::from_secs(5)).unwrap().send(Ok(workspace_alert_report(&[], true))).unwrap();
+        olo_kit::lint::until_drawn(&window, "the partial move reply", |pane, _| !pane.state.giving);
+        let partial = alerts();
         window.close();
         assert!(stale.is_empty(), "a move on the previous screen opened an alert");
         assert!(current.iter().flatten().any(|node| node.name.as_deref().is_some_and(|name| name.contains("second screen refused the move"))));
+        assert!(partial.iter().flatten().any(|node| node.name.as_deref() == Some(tr!("Some windows stayed on the agent screen."))));
+        assert_eq!(partial.iter().flatten().filter(|node| node.name.as_deref() == Some("Tracker refused the move")).count(), 1);
     }
 
     #[test]
@@ -5210,7 +5320,7 @@ mod tests {
         assert_eq!(pane.should_watch_live(), Some(ScreenId::local("agent")));
 
         // Input is ignored while not controlling.
-        assert!(!pane.handle_key(&keystroke("a", Modifiers::default()), true, false));
+        assert!(!pane.handle_key(&keystroke("a", Modifiers::default()), true, false, None));
         assert!(!pane.handle_pointer_button(10.0, 20.0, screens::LEFT, true));
         assert!(src.log.lock().unwrap().inputs.is_empty());
 
@@ -5222,14 +5332,14 @@ mod tests {
 
         // Press Ctrl+A and mouse button down, plus a wheel scroll.
         let ctrl = Modifiers { control: true, ..Default::default() };
-        assert!(pane.handle_key(&keystroke("a", ctrl), true, false));
+        assert!(pane.handle_key(&keystroke("a", ctrl), true, false, None));
         // Held repeat is suppressed (screen repeats keys itself).
-        assert!(pane.handle_key(&keystroke("a", ctrl), true, true));
+        assert!(pane.handle_key(&keystroke("a", ctrl), true, true, None));
         assert!(pane.handle_pointer_button(50.0, 60.0, screens::LEFT, true));
         assert!(pane.handle_scroll(50.0, 60.0, ScrollDelta::Lines(Point { x: 0.0, y: -2.0 })));
 
         // Virtual-keyboard shifted character without Shift modifier presses & releases Shift around key.
-        assert!(pane.handle_key(&keystroke("!", Modifiers::default()), true, false));
+        assert!(pane.handle_key(&keystroke("!", Modifiers::default()), true, false, None));
 
         // Switching tab away from Live releases control, drops clipboard, and sends up events for held key/button.
         assert!(pane.set_tab(Tab::History));
@@ -5257,11 +5367,11 @@ mod tests {
             pane.set_source(Some(source.clone()));
             assert_eq!(pane.take_control(), Ok(ControlAcquire::Acquired));
             for (key, held) in [(&a, false), (&umlaut, false), (&umlaut, true), (&a, false), (&russian, false)] {
-                pane.handle_key(key, true, held);
-                pane.handle_key(key, false, false);
+                pane.handle_key(key, true, held, None);
+                pane.handle_key(key, false, false, None);
             }
             // With Ctrl it is a shortcut, by its key.
-            pane.handle_key(&Keystroke { modifiers: Modifiers { control: true, ..Default::default() }, ..umlaut.clone() }, true, false);
+            pane.handle_key(&Keystroke { modifiers: Modifiers { control: true, ..Default::default() }, ..umlaut.clone() }, true, false, None);
         }
         let pressed = |source: &MockSource| {
             source.log.lock().unwrap().inputs.iter().flatten().filter_map(|e| if let SyntheticEvent::Key { key, pressed: true } = e { Some(*key) } else { None }).collect::<Vec<_>>()
@@ -5286,9 +5396,9 @@ mod tests {
         assert_eq!(pane.take_control(), Ok(ControlAcquire::Acquired));
         let mut sent = |last: &Keystroke, key: &str| {
             for (key, held) in [(&began, false), (&began, true), (last, false)] {
-                pane.handle_key(key, true, held);
+                pane.handle_key(key, true, held, None);
             }
-            pane.handle_key(&keystroke(key, last.modifiers), false, false);
+            pane.handle_key(&keystroke(key, last.modifiers), false, false, None);
             pane.handle_modifiers(&shift(false));
             let mut log = source.log.lock().unwrap();
             let keys: Vec<_> = std::mem::take(&mut log.inputs).into_iter().flatten().filter_map(|e| if let SyntheticEvent::Key { key, pressed } = e { Some((key, pressed)) } else { None }).collect();
@@ -5299,6 +5409,25 @@ mod tests {
         assert_eq!(sent(&made("asciicircum", "^", false), "space"), (vec![shift_down, (7, true), (7, false), shift_up], vec![]));
         // (^ is still held as Shift for ` is.)
         assert_eq!(sent(&made("grave", "`", true), "space"), (vec![shift_down, shift_up, (41, true), (41, false), shift_down, shift_up], vec![]));
+    }
+
+    /// A press on 1 can come up as ! after the person presses Shift.
+    /// The kit omits Shift from the punctuation key's modifiers.
+    #[test]
+    fn take_control_releases_a_key_even_when_shift_changed_its_name() {
+        for source in [MockSource::local_running("agent"), MockSource::remote_running("h1", "build-box", "web", true, None)] {
+            let mut pane = PaneState::new(Tab::Live);
+            pane.set_source(Some(source.clone()));
+            assert_eq!(pane.take_control(), Ok(ControlAcquire::Acquired));
+            pane.handle_key(&keystroke("1", Modifiers::default()), true, false, None);
+            // On a British keyboard 2 comes up as a double quote.
+            pane.handle_key(&keystroke("2", Modifiers::default()), true, false, Some(3));
+            pane.handle_modifiers(&Modifiers { shift: true, ..Default::default() });
+            pane.handle_key(&keystroke("!", Modifiers::default()), false, false, None);
+            pane.handle_key(&keystroke("\"", Modifiers::default()), false, false, Some(3));
+            let sent: Vec<_> = source.log.lock().unwrap().inputs.iter().flatten().filter_map(|e| if let SyntheticEvent::Key { key, pressed } = e { Some((*key, *pressed)) } else { None }).collect();
+            assert_eq!(sent, [(2, true), (3, true), (42, true), (2, false), (3, false)]);
+        }
     }
 
     /// The kit repeats a held key with the modifiers of its press. Shift let
@@ -5315,11 +5444,11 @@ mod tests {
                     assert_eq!(pane.take_control(), Ok(ControlAcquire::Acquired));
                     let held = Keystroke { key_char: Some(types.into()), ..keystroke(key, shift(at_press)) };
                     pane.handle_modifiers(&shift(at_press));
-                    pane.handle_key(&held, true, false);
+                    pane.handle_key(&held, true, false, None);
                     for now in [!at_press, at_press] {
                         source.log.lock().unwrap().inputs.clear();
                         pane.handle_modifiers(&shift(now));
-                        pane.handle_key(&held, true, true);
+                        pane.handle_key(&held, true, true, None);
                         let sent: Vec<_> =
                             source.log.lock().unwrap().inputs.iter().flatten().filter_map(|e| if let SyntheticEvent::Key { key, pressed } = e { Some((*key, *pressed)) } else { None }).collect();
                         assert_eq!(sent, [(42, now)], "{types} pressed with Shift {at_press}, and Shift {now} since");
@@ -5735,7 +5864,7 @@ mod tests {
         assert_eq!(pane.take_control(), Ok(ControlAcquire::Pending));
         assert!(!pane.controlling());
         assert_eq!(pane.tab(), Tab::History);
-        assert!(!pane.handle_key(&keystroke("a", Modifiers::default()), true, false));
+        assert!(!pane.handle_key(&keystroke("a", Modifiers::default()), true, false, None));
         assert!(log.lock().unwrap().inputs.is_empty());
 
         // Host grants control -> pane commits Tab::Live & controlling.

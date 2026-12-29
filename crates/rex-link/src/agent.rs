@@ -1532,8 +1532,7 @@ mod tests {
     /// and 26, 2026-11-28).
     #[test]
     fn a_waiting_call_is_told_by_its_own_id_and_its_question() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-call-ids-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
-        std::fs::create_dir(&dir).unwrap();
+        let (_fixture, dir) = crate::scratch::new("call-ids");
         let ask = |id: &str| json!({ "type": "assistant", "timestamp": "2026-11-28T10:00:01.000Z", "message": { "id": format!("m-{id}"), "role": "assistant", "content": [{ "type": "tool_use", "id": id, "name": "AskUserQuestion", "input": { "questions": [{ "question": "Which   port should the dev server use?", "header": "Port", "options": [{ "label": "3000" }, { "label": "8080" }], "multiSelect": false }, { "question": "And its host?", "header": "Host", "options": [] }] } }], "stop_reason": "tool_use" } });
         let user = json!({ "type": "user", "timestamp": "2026-11-28T10:00:00.000Z", "message": { "role": "user", "content": "Set up the dev server." } });
         let claude = dir.join("c.jsonl");
@@ -1565,7 +1564,6 @@ mod tests {
             Some("Proceed with the migration?")
         );
         assert_eq!(olo_rex_link::agents::question_of_tools(&[json!({ "tool": "Bash", "command": "ls" })]), None);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A background shell's command is told whole (it was cut at 240 characters), up to a cap that says so.
@@ -1580,9 +1578,7 @@ mod tests {
         assert_eq!(iso_ms("2026-11-27T13:00:00.250+01:00"), None);
         assert_eq!(iso_ms("2026-11-27T13:00:00"), None);
         // (A folder of this run's own, on disk: never one left by another run, never in /tmp.)
-        let dir =
-            std::path::PathBuf::from(format!("/var/tmp/olo-turn-began-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
-        std::fs::create_dir(&dir).unwrap();
+        let (_fixture, dir) = crate::scratch::new("turn-began");
         // Claude Code: the person's last message; not what a tool gave back, nor what Claude Code writes in
         // their name, though both are later.
         let claude = dir.join("c.jsonl");
@@ -1634,7 +1630,6 @@ mod tests {
         .unwrap();
         let read = inspect_codex_transcript(&codex);
         assert_eq!((read.state, read.last_message), ("done", None));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1702,14 +1697,7 @@ mod tests {
     /// Code's record of the person gone (found-8).
     #[test]
     fn trust_leaves_a_claude_json_it_cant_read_as_it_is() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-trust-unread-test-{}-{}", std::process::id(), SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos())));
-        struct Gone(PathBuf);
-        impl Drop for Gone {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let _gone = Gone(dir.clone());
+        let (_fixture, dir) = crate::scratch::new("trust-unread-test");
         std::fs::create_dir_all(dir.join("repo")).unwrap();
         let repo = dir.join("repo").display().to_string();
         let cases: [(&str, &[u8], &str); 6] = [
@@ -1764,8 +1752,7 @@ mod tests {
 
     #[test]
     fn trust_claude_paths_is_atomic_and_preserves_existing_keys() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-trust-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let (_fixture, dir) = crate::scratch::new("trust-test");
         std::fs::create_dir_all(dir.join("repo")).unwrap();
         let cfg = dir.join(".claude.json");
         std::fs::write(&cfg, r#"{"numStartups":42,"projects":{"/existing":{"hasTrustDialogAccepted":true,"allowedTools":["Read"]}}}"#).unwrap();
@@ -1776,14 +1763,11 @@ mod tests {
         assert_eq!(parsed["numStartups"], 42);
         assert_eq!(parsed["projects"]["/existing"]["allowedTools"][0], "Read");
         assert_eq!(parsed["projects"][&repo]["hasTrustDialogAccepted"], true);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn inspects_claude_and_agy_transcripts_for_full_message_pending_tool_and_api_error() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-inspect-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let (_fixture, dir) = crate::scratch::new("inspect-test");
 
         // 1. Claude multi-chunk end_turn message
         let claude = dir.join("c1.jsonl");
@@ -1829,7 +1813,6 @@ mod tests {
         assert_eq!(r_agy.state, "done");
         assert_eq!(r_agy.last_message.as_deref(), Some("DONE: full untruncated antigravity reply\nwith multiple lines"));
 
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A question asked beside another call still waits once the other's
@@ -1839,9 +1822,7 @@ mod tests {
     /// its message's calls on lines of their own too; and Antigravity's.
     #[test]
     fn a_question_beside_an_answered_call_still_waits() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-inspect-sibling-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let (_fixture, dir) = crate::scratch::new("inspect-sibling");
         let mut wrong = Vec::new();
         let ask = r#"{"type":"tool_use","id":"tu_q","name":"AskUserQuestion","input":{"questions":[{"question":"Ship it?","header":"Ship"}]}}"#;
         let ls = r#"{"type":"tool_use","id":"tu_ls","name":"Bash","input":{"command":"ls"}}"#;
@@ -1921,7 +1902,6 @@ mod tests {
         if agy(&[begun, calls, done, done]).0 != "working" {
             wrong.push(format!("Antigravity, both answered: {:?}", agy(&[begun, calls, done, done])));
         }
-        let _ = std::fs::remove_dir_all(&dir);
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
@@ -1933,9 +1913,7 @@ mod tests {
     #[test]
     fn a_background_shell_spawned_before_transcript_end_is_never_missed() {
         use std::os::unix::fs::PermissionsExt as _;
-        let dir = PathBuf::from(format!("/var/tmp/olo-inspect-bg-race-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let (_fixture, dir) = crate::scratch::new("inspect-bg-race");
         let fake_claude = dir.join("claude");
         let trigger = dir.join("spawn-now");
         let ready = dir.join("bg-pid");
@@ -2004,7 +1982,6 @@ mod tests {
         }
         let _ = child.kill();
         let _ = child.wait();
-        let _ = std::fs::remove_dir_all(&dir);
 
         assert_eq!(results.len(), 1);
         let r = &results[0];

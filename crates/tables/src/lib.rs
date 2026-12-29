@@ -282,7 +282,7 @@ impl Workspace {
     }
 
     fn name(&self) -> String {
-        self.file.as_ref().and_then(|(path, _)| path.file_name()).map_or_else(|| format!("{}.olotables", olo_kit::words::tr("Untitled")), |name| name.to_string_lossy().into_owned())
+        self.file.as_ref().and_then(|(path, _)| path.file_name()).map_or_else(|| format!("{}.olotables", olo_kit::words::tr("Untitled")), olo_kit::files::display_basename)
     }
 
     fn locked(&self) -> bool {

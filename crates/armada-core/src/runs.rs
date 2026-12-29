@@ -117,18 +117,24 @@ impl HeldDir {
     /// Each name in it but `.` and `..`, in turn, till `take` says no more: whether every one
     /// was read and taken.
     pub(crate) fn each(&self, mut take: impl FnMut(&std::ffi::CStr) -> bool) -> bool {
+        self.try_each(|name| Ok(take(name))).unwrap_or(false)
+    }
+
+    /// Keep the reason a directory scan stopped when the caller needs a complete list.
+    pub(crate) fn try_each(&self, mut take: impl FnMut(&std::ffi::CStr) -> std::io::Result<bool>) -> std::io::Result<bool> {
         use std::os::fd::AsRawFd as _;
         // SAFETY: a descriptor we hold; the copy is the stream's, which closes it.
         let copy = unsafe { libc::fcntl(self.0.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
         if copy < 0 {
-            return false;
+            return Err(std::io::Error::last_os_error());
         }
         // SAFETY: a descriptor of ours, of a folder, given to the stream.
         let dir = unsafe { libc::fdopendir(copy) };
         if dir.is_null() {
+            let error = std::io::Error::last_os_error();
             // SAFETY: the copy, which no stream took.
             unsafe { libc::close(copy) };
-            return false;
+            return Err(error);
         }
         // SAFETY: the stream just made, read till its end or till `take` says no more, then
         // closed once. (The copy shares its offset with the descriptor held: read from the
@@ -140,11 +146,14 @@ impl HeldDir {
                 let entry = libc::readdir(dir);
                 if entry.is_null() {
                     // (Its end, or a read that failed part way: not all of it read.)
-                    break *libc::__errno_location() == 0;
+                    break if *libc::__errno_location() == 0 { Ok(true) } else { Err(std::io::Error::last_os_error()) };
                 }
                 let name = std::ffi::CStr::from_ptr((*entry).d_name.as_ptr());
-                if name.to_bytes() != b"." && name.to_bytes() != b".." && !take(name) {
-                    break false;
+                if name.to_bytes() != b"." && name.to_bytes() != b".." {
+                    match take(name) {
+                        Ok(true) => {}
+                        other => break other,
+                    }
                 }
             };
             libc::closedir(dir);
@@ -413,22 +422,13 @@ impl ArmadaEngine {
     /// (`OLO_SCREENS_STATE`, and `OLO_SCREENS_STATE_FOR` when the daemon has
     /// `XDG_STATE_HOME` and the manifest did not strip it); empty when the manifest
     /// overrides `XDG_STATE_HOME` or names the screens' folder itself.
-    pub(crate) fn screens_state_env(&self, agent: &StoredAgent) -> Vec<(String, String)> {
+    pub(crate) fn screens_state_env(&self, agent: &StoredAgent) -> Vec<(String, std::ffi::OsString)> {
         let Some(own) = self.agent_screens_state(agent) else { return Vec::new() };
-        let mut out = vec![(SCREENS_STATE_ENV.into(), own.to_string_lossy().into_owned())];
-        if let Some(home) = std::env::var("XDG_STATE_HOME").ok().filter(|_| !agent.manifest.env_strip.iter().any(|k| k == "XDG_STATE_HOME")) {
+        let mut out = vec![(SCREENS_STATE_ENV.into(), own.into_os_string())];
+        if let Some(home) = std::env::var_os("XDG_STATE_HOME").filter(|_| !agent.manifest.env_strip.iter().any(|k| k == "XDG_STATE_HOME")) {
             out.push((SCREENS_STATE_FOR_ENV.into(), home));
         }
         out
-    }
-
-    /// Agent `agent`'s screens' own folder in what its run or job is given, `env`, with the
-    /// `XDG_STATE_HOME` it is for: the daemon's own, which it is given too, unless its
-    /// manifest takes that out.
-    pub(crate) fn give_screens_state(&self, agent: &StoredAgent, env: &mut std::collections::BTreeMap<String, String>) {
-        for (k, v) in self.screens_state_env(agent) {
-            env.insert(k, v);
-        }
     }
 
     /// Whose process `pid` is ([`Whose`]): the run or the agent's job it is below, known by
@@ -495,7 +495,10 @@ impl ArmadaEngine {
         if self.is_personal_run(ep) {
             return Vec::new();
         }
-        self.db.get_agent_by_id(&ep.agent_id).ok().map_or_else(Vec::new, |agent| self.screens_state_env(&agent))
+        self.db
+            .get_agent_by_id(&ep.agent_id)
+            .ok()
+            .map_or_else(Vec::new, |agent| self.screens_state_env(&agent).into_iter().filter_map(|(key, value)| value.into_string().ok().map(|v| (key, v))).collect())
     }
 
     /// The folder the screens of the run whose sockets are `ep` keep theirs in, as its
@@ -561,8 +564,14 @@ impl ArmadaEngine {
     /// `oa temp clean --days N`: the days kept, and what is unused that long removed now, for
     /// at most a minute (the rest at the next clean); one already under way, at the start or
     /// as an agent ended, is waited for. (Apart from `dispatch`, whose frame is big enough.)
-    pub(crate) fn temp_clean_asked(&self, caller: &olo_armada_proto::CallerContext, days: u32) -> Result<olo_armada_proto::ResponseData, crate::db::DbError> {
-        self.db.set_meta(crate::temp::CLEAN_DAYS_KEY, Some(&days.to_string()))?;
+    pub(crate) fn temp_clean_asked(&self, caller: &olo_armada_proto::CallerContext, days: u32, only_if_unset: bool) -> Result<olo_armada_proto::ResponseData, crate::db::DbError> {
+        if only_if_unset {
+            if !self.db.set_meta_if_absent(crate::temp::CLEAN_DAYS_KEY, &days.to_string())? {
+                return Ok(olo_armada_proto::ResponseData::Temp(self.temp_info(None)));
+            }
+        } else {
+            self.db.set_meta(crate::temp::CLEAN_DAYS_KEY, Some(&days.to_string()))?;
+        }
         let _ = self.db.record_audit(caller.user.as_ref(), "temp_clean", "daemon", serde_json::json!({ "days": days }));
         let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
         let report = loop {
@@ -654,26 +663,27 @@ impl ArmadaEngine {
 
     /// What an agent's job is run with: its agent's own variables, its programs' folders,
     /// its home and state folder, its temporary folder; none of its sockets.
-    pub(crate) fn job_env(&self, agent: &StoredAgent) -> std::collections::BTreeMap<String, String> {
+    pub(crate) fn job_env(&self, agent: &StoredAgent) -> std::collections::BTreeMap<String, std::ffi::OsString> {
         let mut env = agent.manifest.env.clone();
         for k in &agent.manifest.env_strip {
             env.remove(k);
         }
-        env.entry("PATH".into()).or_insert_with(|| {
-            let program = if agent.manifest.cli == olo_armada_proto::CliKind::Command { None } else { self.agy_auth.find_cli_binary(agent.manifest.cli) };
-            crate::account_path::path(&self.home_dir, program.as_deref(), None)
-        });
-        env.insert("HOME".into(), self.home_dir.to_string_lossy().into_owned());
-        // (The daemon's own state folder, as its runs have it, and its screens' own.)
-        if let Some(home) = std::env::var("XDG_STATE_HOME").ok().filter(|_| !agent.manifest.env_strip.iter().any(|k| k == "XDG_STATE_HOME")) {
-            env.entry("XDG_STATE_HOME".into()).or_insert(home);
-        }
-        self.give_screens_state(agent, &mut env);
         self.give_temp(agent, false, &mut env);
         self.give_containers(agent, &mut env);
         env.insert(olo_armada_proto::ENV_TREE.into(), agent.manifest.tree_id.clone());
         env.insert(olo_armada_proto::ENV_AGENT.into(), agent.manifest.handle.clone());
         env.entry("LANG".into()).or_insert_with(|| "C.UTF-8".into());
+        let mut env: std::collections::BTreeMap<String, std::ffi::OsString> = env.into_iter().map(|(key, value)| (key, value.into())).collect();
+        env.entry("PATH".into()).or_insert_with(|| {
+            let program = if agent.manifest.cli == olo_armada_proto::CliKind::Command { None } else { self.agy_auth.find_cli_binary(agent.manifest.cli) };
+            let (text, native) = crate::account_path::launch_path(&self.home_dir, program.as_deref(), None);
+            native.unwrap_or_else(|| text.into())
+        });
+        env.insert("HOME".into(), self.home_dir.as_os_str().to_owned());
+        if let Some(home) = std::env::var_os("XDG_STATE_HOME").filter(|_| !agent.manifest.env_strip.iter().any(|k| k == "XDG_STATE_HOME")) {
+            env.entry("XDG_STATE_HOME".into()).or_insert(home);
+        }
+        env.extend(self.screens_state_env(agent));
         env
     }
 
@@ -703,4 +713,31 @@ impl ArmadaEngine {
 pub(crate) fn walled(manifest: &olo_armada_proto::AgentManifest) -> bool {
     let named = manifest.policy.sandbox.as_deref().map(str::trim).is_some_and(|s| !s.is_empty() && s != "none" && s != crate::harness::CODEX_NO_SANDBOX);
     named || crate::harness::codex_sandbox_of(manifest).is_some()
+}
+
+#[cfg(test)]
+mod temp_setup_tests {
+    use crate::engine::tests::{ask, test_engine};
+    use crate::temp::CLEAN_DAYS_KEY;
+    use olo_armada_proto::{CallerContext, Request, ResponseData};
+
+    #[test]
+    fn a_temp_default_does_not_replace_a_choice_or_an_unreadable_setting() {
+        let (eng, _dir) = test_engine();
+        let caller = CallerContext::operator();
+        let setup = || {
+            let request = serde_json::from_str(r#"{"method":"temp_clean_if_unset","params":{"days":30}}"#).unwrap();
+            ask(&eng, &caller, request)
+        };
+        assert!(matches!(setup().data, Some(ResponseData::Temp(info)) if info.clean_days == Some(30)));
+        for days in [0, 7] {
+            assert!(ask(&eng, &caller, Request::TempClean { days }).ok);
+            assert!(matches!(setup().data, Some(ResponseData::Temp(info)) if info.clean_days == Some(days)));
+        }
+        let db = rusqlite::Connection::open(eng.state_dir.join("armada.db")).unwrap();
+        assert_eq!(db.execute("UPDATE daemon_meta SET value=x'ff' WHERE key=?1", [CLEAN_DAYS_KEY]).unwrap(), 1);
+        assert!(eng.db.get_meta(CLEAN_DAYS_KEY).is_err());
+        let _ = setup();
+        assert!(eng.db.get_meta(CLEAN_DAYS_KEY).is_err(), "an unreadable policy was overwritten");
+    }
 }

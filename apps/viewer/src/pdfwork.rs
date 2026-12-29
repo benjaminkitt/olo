@@ -8,7 +8,7 @@
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, mpsc},
 };
 
@@ -20,7 +20,10 @@ use hayro::{
 };
 use lopdf::Document;
 use olo_kit::{RenderImage, files::Identity};
-use olo_preview::edit::{Put, SaveWhy, Stop};
+use olo_preview::{
+    edit::{Put, SaveWhy, Stop},
+    load::{DocumentBytes, read_document},
+};
 
 use crate::{
     pdfdoc::{self, Model, PageGeom},
@@ -98,26 +101,27 @@ pub enum Event {
 }
 
 struct Doc {
-    bytes: Vec<u8>,
+    bytes: Arc<DocumentBytes>,
     /// None when lopdf can't parse it: viewable, not editable.
     doc: Option<Document>,
     model: Model,
     pdf: Pdf,
 }
 
-fn open(bytes: Vec<u8>) -> Result<Doc, String> {
-    let doc = Document::load_mem(&bytes).ok().filter(|d| !d.is_encrypted() || d.encryption_state.is_some());
+fn open(bytes: DocumentBytes) -> Result<Doc, String> {
+    let doc = Document::load_mem(bytes.as_ref()).ok().filter(|d| !d.is_encrypted() || d.encryption_state.is_some());
     let model = doc.as_ref().map(pdfdoc::read_model).unwrap_or_default();
-    let render = match &doc {
-        Some(d) => pdfdoc::render_bytes(&bytes, d, &model).unwrap_or_else(|e| {
+    let render = doc.as_ref().and_then(|d| {
+        pdfdoc::render_bytes(bytes.as_ref(), d, &model).unwrap_or_else(|e| {
             tracing::warn!("can't hide form widgets: {e}");
-            bytes.clone()
-        }),
-        None => bytes.clone(),
-    };
+            None
+        })
+    });
+    let bytes = Arc::new(bytes);
+    let render = render.map_or_else(|| bytes.clone(), |v| Arc::new(DocumentBytes::Memory(v)));
     let pdf = Pdf::new(render).map_err(|e| match e {
         LoadPdfError::Decryption(_) => olo_kit::words::tr("This PDF is protected by a password.").to_string(),
-        _ => olo_kit::words::tr("This PDF can't be read.").to_string(),
+        _ => olo_kit::words::tr("This PDF can’t be read.").to_string(),
     })?;
     if pdf.pages().is_empty() {
         return Err(olo_kit::words::tr("This PDF has no pages.").into());
@@ -135,41 +139,6 @@ fn geoms(pdf: &Pdf) -> Vec<PageGeom> {
         .collect()
 }
 
-/// Write `data` to `to` atomically: a temporary file beside it, synced,
-/// then renamed over it (keeping the old file's permissions).
-pub fn write_atomic(to: &Path, data: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let dir = to.parent().unwrap_or(Path::new("."));
-    let name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let tmp = dir.join(format!(".{name}.olo-{}", std::process::id()));
-    let result = (|| {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(data)?;
-        f.sync_all()?;
-        if let Ok(meta) = std::fs::metadata(to) {
-            std::fs::set_permissions(&tmp, meta.permissions())?;
-        }
-        std::fs::rename(&tmp, to)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result
-}
-
-/// The file at `path`, and what it was as it was read, through the one
-/// descriptor: `found` is told that first.
-fn read(path: &Path, found: impl FnOnce(std::fs::Metadata)) -> std::io::Result<(Vec<u8>, Identity)> {
-    use std::io::Read as _;
-    let mut file = std::fs::File::open(path)?;
-    let meta = file.metadata()?;
-    let identity = Identity::of(&meta);
-    found(meta);
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
-    Ok((bytes, identity))
-}
-
 /// Start the worker for `path`; events go to `send` until the returned
 /// sender is dropped.
 pub fn start(path: PathBuf, send: impl Fn(Event) + Send + 'static) -> mpsc::Sender<Request> {
@@ -177,9 +146,9 @@ pub fn start(path: PathBuf, send: impl Fn(Event) + Send + 'static) -> mpsc::Send
     std::thread::Builder::new()
         .name("viewer-pdf".into())
         .spawn(move || {
-            let (bytes, mut read_id) = match read(&path, |meta| send(Event::Found(meta))) {
+            let (bytes, mut read_id) = match read_document(&path, |meta| send(Event::Found(meta)), || false) {
                 Ok(read) => read,
-                Err(e) => return send(Event::Failed(e.to_string())),
+                Err(e) => return send(Event::Failed(e)),
             };
             let mut d = match open(bytes) {
                 Ok(d) => d,
@@ -251,7 +220,7 @@ pub fn start(path: PathBuf, send: impl Fn(Event) + Send + 'static) -> mpsc::Send
                     }
                     Request::Save { id, model, to, flatten, adopt, put, stop } => {
                         let Some(doc) = &d.doc else {
-                            let reason: String = olo_kit::words::tr("This PDF can't be edited.").into();
+                            let reason: String = olo_kit::words::tr("This PDF can’t be edited.").into();
                             send(Event::SaveFailed { id, why: Some(SaveWhy::Unmade(reason.clone())), reason });
                             continue;
                         };
@@ -262,7 +231,8 @@ pub fn start(path: PathBuf, send: impl Fn(Event) + Send + 'static) -> mpsc::Send
                             mark.id = mark.key().and_then(|key| mark_ids.get(&key).copied());
                             mark.edit_id = None;
                         }
-                        let out = if flatten { pdfdoc::flatten(&d.bytes, doc, &d.model, &writing).map(|bytes| (bytes, Vec::new())) } else { pdfdoc::save(&d.bytes, doc, &d.model, &writing) };
+                        let bytes = d.bytes.as_ref().as_ref();
+                        let out = if flatten { pdfdoc::flatten(bytes, doc, &d.model, &writing).map(|bytes| (bytes, Vec::new())) } else { pdfdoc::save(bytes, doc, &d.model, &writing) };
                         let (out, written_ids) = match out {
                             Ok(o) => o,
                             Err(e) => {
@@ -277,12 +247,12 @@ pub fn start(path: PathBuf, send: impl Fn(Event) + Send + 'static) -> mpsc::Send
                         let (to, identity) = match olo_preview::edit::publish_bytes(&out, &to, &put, stop.as_deref()) {
                             Ok(written) => written,
                             Err(why) => {
-                                send(Event::SaveFailed { id, reason: why.to_string(), why: Some(why) });
+                                send(Event::SaveFailed { id, reason: super::save_reason(&to, &why), why: Some(why) });
                                 continue;
                             }
                         };
                         let adopted = if adopt && !flatten {
-                            match open(out) {
+                            match open(DocumentBytes::Memory(out)) {
                                 Ok(nd) => {
                                     d = nd;
                                     read_id = identity;
@@ -292,7 +262,7 @@ pub fn start(path: PathBuf, send: impl Fn(Event) + Send + 'static) -> mpsc::Send
                                     Some(model)
                                 }
                                 Err(e) => {
-                                    send(Event::SaveFailed { id, reason: olo_kit::tr!("Saved, but it can't be reopened: {}", e), why: None });
+                                    send(Event::SaveFailed { id, reason: olo_kit::tr!("Saved, but it can’t be reopened: {}", e), why: None });
                                     continue;
                                 }
                             }
@@ -328,4 +298,51 @@ fn tiles(rgba: &[u8], w: u32, h: u32) -> Vec<Tile> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write as _;
+
+    #[test]
+    fn a_large_document_stays_readable_when_its_original_is_truncated() {
+        use std::os::unix::fs::FileExt as _;
+        let dir = crate::test_dir::new("viewer-document-");
+        let test = std::thread::current().name().unwrap().to_owned();
+        if olo_kit::lint::own_program_with(&test, |cmd| {
+            cmd.env("XDG_CACHE_HOME", dir.path());
+        })
+        .is_some()
+        {
+            return;
+        }
+        let path = dir.path().join("Large.pdf");
+        let original = std::fs::File::create(&path).unwrap();
+        let end = 64 << 20;
+        original.write_all_at(b"%%EOF", end).unwrap();
+        let (snapshot, _) = read_document(&path, |_| {}, || false).unwrap();
+        original.set_len(0).unwrap();
+        assert_eq!(&snapshot.as_ref()[end as usize..], b"%%EOF");
+        let scratch = olo_xdg::cache_dir().join("scratch");
+        assert!(std::fs::read_dir(scratch).unwrap().next().is_none());
+
+        // A regular virtual file can report size zero while containing bytes.
+        let path = std::path::Path::new("/proc/self/cmdline");
+        let (command, _) = read_document(path, |_| {}, || false).unwrap();
+        assert_eq!(command.as_ref(), std::fs::read(path).unwrap());
+    }
+
+    #[test]
+    fn a_pdf_that_grows_while_opening_is_not_shown_as_the_original() {
+        let dir = crate::test_dir::new("viewer-pdf-growth-");
+        let path = dir.path().join("Form.pdf");
+        std::fs::write(&path, pdfdoc::tests::sample_form()).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let _worker = start(path.clone(), move |event| match event {
+            Event::Found(_) => std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(b"\n").unwrap(),
+            other => tx.send(other).unwrap(),
+        });
+        assert!(matches!(rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap(), Event::Failed(_)));
+    }
 }

@@ -85,14 +85,15 @@ impl Workspace {
                 Purpose::SavePalette => FilePanel::save(dir, "Palette.gpl").types(&["gpl"]),
                 Purpose::Open => FilePanel::open(dir).types(&["olopaint", "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "bmp"]),
                 Purpose::Save(_) | Purpose::Export => {
-                    let stem = path.as_ref().and_then(|p| p.file_stem()).map(display_basename).unwrap_or_else(|| words::tr("Untitled").to_owned());
+                    let mut name = path.as_ref().and_then(|p| p.file_name()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(words::tr("Untitled")));
                     let formats: &[(&str, &str, &[&str])] = if matches!(purpose, Purpose::Export) { format::FORMATS } else { &[("olopaint", "Paint", &["olopaint"])] };
                     let ext = formats[0].0;
                     let options = formats.iter().map(|&(id, name, _)| (id.into(), name.into())).collect();
                     let choice = Choice { id: "format".into(), label: words::tr("Format:").to_owned(), options, value: ext.into() };
                     let extensions = formats.iter().map(|&(id, _, names)| Extensions { option: id.into(), extensions: names.iter().map(|&s| s.into()).collect(), added: true }).collect();
                     let types = formats.iter().flat_map(|f| f.2).copied().collect::<Vec<_>>();
-                    FilePanel::save(dir, format!("{stem}.{ext}")).types(&types).format(choice, extensions)
+                    name.set_extension(ext);
+                    FilePanel::save(dir, name).types(&types).format(choice, extensions)
                 }
             };
             bitmap::check(stop)?;

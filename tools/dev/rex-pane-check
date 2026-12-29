@@ -174,9 +174,13 @@ def command(app, action, title):
     return check(f"{action} opens {title} in Preferences", wait(lambda: titled(title), 25))
 
 
+def section_names(window):
+    return [n["name"] for n in nodes(window) if n["role"] == "Tab" and n.get("row") is not None]
+
+
 def section(window, name, *labels):
-    click(window, name, "ListItem")
-    check(f"{name} shows the selected host's page", wait(lambda: node(window, "ListItem", name, selected=True)
+    click(window, name, "Tab")
+    check(f"{name} shows the selected host's page", wait(lambda: node(window, "Tab", name, selected=True)
           and set(labels).issubset(names(window)), 15))
 
 
@@ -198,7 +202,7 @@ def open_host(window, name):
     check(f"{name} is selected", wait(lambda: host_row(window, name).get("selected"), 10))
     click(window, "Host Settings…")
     host = check(f"Host Settings opens {name}", wait(lambda: titled(f"{name} · {CLIENT}")))
-    check("Connection opens first", wait(lambda: node(host, "ListItem", "Connection", selected=True)
+    check("Connection opens first", wait(lambda: node(host, "Tab", "Connection", selected=True)
           and node(host, "TextInput", "Name", value=name), 10))
     return host
 
@@ -216,9 +220,9 @@ def exercise():
     app = check("The demo app opens", start_app())
     pane = command(app, "host.manage:dev-box:olo", f"dev-box · {CLIENT}")
     check("Manage Host opens Olo Integration for the connected host", wait(lambda:
-          node(pane, "ListItem", "Olo Integration", selected=True)
+          node(pane, "Tab", "Olo Integration", selected=True)
           and {"Bridge", "Token Manager", "Connected"}.issubset(names(pane))))
-    check("The connected host has all eight sections", names(pane, "ListItem") == SECTIONS)
+    check("The connected host has all eight sections", section_names(pane) == SECTIONS)
     shot(pane, "e2e-1-olo")
 
     section(pane, "Files", "Folders kept in step")
@@ -282,13 +286,13 @@ def exercise():
     shot(hosts, "e2e-6f-hosts")
     staging = open_host(hosts, "staging")
     check("The failed host has a retry and explains what Rex cannot check", wait(lambda:
-          node(staging, "Button", "Try Again", enabled=True) and any("isn’t known until it connects" in s for s in names(staging))))
+          node(staging, "Button", "Try Again", enabled=True) and "What’s installed on staging isn’t known until it’s connected." in names(staging)))
     check("Connection shows the failure reason once", wait(lambda: sum("Permission denied" in s for s in names(staging)) == 1))
     shot(staging, "e2e-7-staging-settings")
     section(staging, "Olo Integration", "Bridge", "Try Again")
     shot(staging, "e2e-8-staging-olo")
     local = open_host(all_hosts(staging, "staging"), "This computer")
-    check("This computer only has Connection and Permissions", names(local, "ListItem") == SECTIONS[:2])
+    check("This computer only has Connection and Permissions", section_names(local) == SECTIONS[:2])
     check("The local address is read-only", node(local, "TextInput", "Address", value="On this computer", enabled=False))
     shot(local, "e2e-9-local")
     section(local, "Permissions", "Sessions on this computer may:")
@@ -301,17 +305,17 @@ def exercise():
     check("The server window closes when Rex exits", wait(lambda: len(prefs()) == 1 and not win("olo.rex")))
     check("Connection reports that Rex stopped and offers to open it", wait(lambda:
           "Olo Rex Client isn’t running" in names(pane) and node(pane, "Button", "Open Olo Rex Client")
-          and node(pane, "ListItem", "Connection", selected=True) and names(pane, "ListItem") == SECTIONS[:2]))
+          and node(pane, "Tab", "Connection", selected=True) and section_names(pane) == SECTIONS[:2]))
     shot(pane, "e2e-10-app-gone")
 
     check("The demo app restarts", start_app())
     check("Preferences repopulates the host sections without a click", wait(lambda:
-          names(pane, "ListItem") == SECTIONS and "Connected" in names(pane), 30))
+          section_names(pane) == SECTIONS and "Connected" in names(pane), 30))
     time.sleep(2)
     check("Rex does not reopen the server window", len(prefs()) == 1 and not titled(SERVER))
     ts("run", NAME, "olo-preferences", "rex", "--tab", "host:dev-box")
     check("Reopening dev-box returns to Connection in the same window", wait(lambda:
-          node(pane, "ListItem", "Connection", selected=True) and node(pane, "Button", "Disconnect") and len(prefs()) == 1))
+          node(pane, "Tab", "Connection", selected=True) and node(pane, "Button", "Disconnect") and len(prefs()) == 1))
     shot(pane, "e2e-11-app-back")
     with open(os.path.join(out, "review.txt"), "w") as report:
         report.write(ts("review", NAME))

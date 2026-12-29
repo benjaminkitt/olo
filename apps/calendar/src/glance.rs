@@ -144,10 +144,11 @@ pub fn timeline(r: &Request, with: &With, now: &Zoned) -> Timeline {
     let entries = times
         .into_iter()
         .filter_map(|t| {
-            // (On a minute, as Deskbar's clock ticks.)
             let from = t.to_zoned(with.zone.clone()).ok()?.timestamp().as_second();
             let glance = if day { the_day(&coming, t, count, with) } else { next(&coming, t, days, with) };
-            Some(Entry { from: from - from.rem_euclid(60), glance })
+            // Keep the current entry stable between refreshes. Future
+            // changes take effect at the event's actual start and end.
+            Some(Entry { from: if t == at { from - from.rem_euclid(60) } else { from }, glance })
         })
         .collect();
     Timeline { entries, made }
@@ -200,7 +201,7 @@ fn next(coming: &[Shown], t: DateTime, days: i32, with: &With) -> Glance {
         .filter(|w| !w.is_empty())
         .collect();
     // (A click: Calendar on it, as a reminder's Show.)
-    let open = vec!["--show".to_owned(), s.href.to_string(), s.start.to_string()];
+    let open = show(with, s);
     Glance { icon: Some("calendar".into()), value, title: s.title.to_string(), detail, note, body: None, tip: olo_kit::tr!("Calendar: {}.", said.join(", ")), plain: true, open }
 }
 
@@ -247,8 +248,13 @@ fn the_day(coming: &[Shown], t: DateTime, count: usize, with: &With) -> Glance {
         tip,
         plain: true,
         // (A click: Calendar on the first of them.)
-        open: left.first().map(|s| vec!["--show".to_owned(), s.href.to_string(), s.start.to_string()]).unwrap_or_default(),
+        open: left.first().map(|s| show(with, s)).unwrap_or_default(),
     }
+}
+
+fn show(with: &With, event: &Shown) -> Vec<String> {
+    let account = with.book.shared(&event.calendar).then_some(event.calendar.account.as_str());
+    olo_protocol::calendar::show_args(&event.href, &event.start.to_string(), account)
 }
 
 #[cfg(test)]
@@ -279,6 +285,24 @@ mod tests {
 
     fn asked(kind: &str, options: &[(&str, &str)]) -> Request {
         Request { widget: 1, kind: kind.into(), options: options.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect::<BTreeMap<_, _>>(), size: Default::default() }
+    }
+
+    #[test]
+    fn a_calendar_widget_switches_at_the_events_second() {
+        let mut kept = Kept { account: "a".into(), href: "https://example.org/work/".into(), ..Default::default() };
+        let ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:call\nDTSTART:20261118T103025Z\nDTEND:20261118T103045Z\nSUMMARY:Call\nEND:VEVENT\nEND:VCALENDAR\n";
+        kept.items.insert("call.ics".into(), Item { etag: "1".into(), ics: ics.into() });
+        let book = Book::new(vec![Arc::new(Cal::read(kept))], &["a".into()]);
+        let zone = TimeZone::UTC;
+        let now = jiff::civil::date(2026, 11, 18).at(10, 30, 0, 0).to_zoned(zone.clone()).unwrap();
+        let with = With { book: &book, choices: &Choices::default(), me: &[], zone: &zone, h24: true, set_up: true };
+        let timeline = timeline(&asked("next", &[]), &with, &now);
+        let at = |second| timeline.at(now.timestamp().as_second() + second).unwrap();
+        assert_eq!(at(24).title, "Call");
+        assert_ne!(at(24).value, olo_kit::words::tr("Now"));
+        assert_eq!(at(25).value, olo_kit::words::tr("Now"));
+        assert_eq!(at(44).title, "Call");
+        assert_ne!(at(45).title, "Call");
     }
 
     /// Next Event: before it, when and where; while it's on, "Now" and
@@ -325,6 +349,9 @@ mod tests {
     /// each ends it goes.
     #[test]
     fn the_day_ahead() {
+        if !crate::tests::own_home() {
+            return;
+        }
         let zone = TimeZone::get("Europe/Amsterdam").unwrap();
         let (book, choices, me) = (book(), Choices::default(), [("a".to_owned(), "me@example.org".to_owned())]);
         let with = With { book: &book, choices: &choices, me: &me, zone: &zone, h24: true, set_up: true };

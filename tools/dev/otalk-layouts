@@ -1394,9 +1394,13 @@ def check_controls(app, nodes, content, text, *, opening=False):
             yield "The workspace has no visible terminal."
     elif app in ("rdp", "rdp-empty"):
         empty = opening or app == "rdp-empty"
-        yield from require("TextInput", *RDP_FIELDS, "Password")
+        yield from require("TextInput", *RDP_FIELDS)
+        yield from require("PasswordInput", "Password")
+        secret = control(nodes, "PasswordInput", text("Password")) or {}
+        if secret.get("value") is not None or secret.get("detail") is not None or RDP_SAMPLE in json.dumps(nodes):
+            yield "The password field must never report its contents or length."
         if empty:
-            for field in (*RDP_FIELDS, "Password"):
+            for field in RDP_FIELDS:
                 if (control(nodes, "TextInput", text(field)) or {}).get("value"):
                     yield f"Remote Desktop opened with “{text(field)}” already filled in."
             if not any(n["role"] == "Button" and n.get("name") == text("Connect")
@@ -1405,8 +1409,6 @@ def check_controls(app, nodes, content, text, *, opening=False):
         else:
             for field, draft in RDP_FIELDS.items():
                 yield from value(text(field), draft, "TextInput")
-            if not shown("TextInput", text("Password"), "•" * 10) or RDP_SAMPLE in json.dumps(nodes):
-                yield "The agent tree should show only the fixed password mask."
             yield from require("Button", "Connect")
         yield from require("ComboBox", "Resolution")
         yield from value(text("Resolution"), text(RDP_RESOLUTIONS[0 if empty else -1]), "ComboBox")
@@ -1649,9 +1651,8 @@ class Layouts(otalk["Session"]):
         if control(nodes, "Button", self.text("Connect")):
             raise RuntimeError("Connect became available without a password.")
 
-        # Use a sample of a different length from the kit's fixed mask.
-        # Leave the draft in the form without submitting it.
-        self.activate("Password", "TextInput")
+        # Connect must react to the sample without exposing it in the tree.
+        self.activate("Password", "PasswordInput")
         self.ipc("insert_text", text=RDP_SAMPLE)
         self.wait_for("Connect to become available", lambda w, n: control(n, "Button", self.text("Connect")))
         self.activate("Actual pixels", "Segment")
@@ -2501,30 +2502,8 @@ class Layouts(otalk["Session"]):
             wait_value("Result", "16.093 km", "Group")
 
     def frame_picture(self, name, window, mode, scale):
-        # The compositor already has RGBA pixels. Compress only the
-        # window crop, once. Keep the display adjustment in night mode.
-        from mmap import ACCESS_READ, mmap
-        from struct import unpack_from
-        from PIL import Image
-
-        raw = self.scratch / "frame.rgba"
-        self.ipc("screenshot", path=str(raw), format="rgba", as_shown=mode == "night")
-        with raw.open("rb") as source:
-            raw.unlink()
-            with mmap(source.fileno(), 0, access=ACCESS_READ) as buf:
-                if len(buf) < 8:
-                    raise ValueError("Missing screenshot dimensions.")
-                size = unpack_from("<II", buf)
-                if not all(size) or len(buf) != 8 + 4 * size[0] * size[1]:
-                    raise ValueError("The screenshot dimensions do not match the pixels.")
-                x, y, w, h = (round(window["frame"][k] * scale) for k in ("x", "y", "width", "height"))
-                image = Image.frombuffer("RGBA", size, memoryview(buf)[8:], "raw", "RGBA", 0, 1)
-                try:
-                    crop = image.crop((x, y, x + w, y + h))
-                finally:
-                    image.close()
-        crop.save(self.out / f"{name}.png")
-        return crop
+        x, y, w, h = (round(window["frame"][k] * scale) for k in ("x", "y", "width", "height"))
+        return otalk["save_frame"](self, self.out / f"{name}.png", box=(x, y, x + w, y + h), as_shown=mode == "night")
 
     def record(self, app, layout, mode, scale, picture):
         name = f"{mode}-{scale:g}-{layout}"

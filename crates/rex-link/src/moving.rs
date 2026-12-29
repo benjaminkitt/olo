@@ -2783,15 +2783,7 @@ mod tests {
     /// lines alone, every key it held gone (found-8).
     #[test]
     fn add_keys_never_takes_keys_it_cant_read_as_none() {
-        struct Gone(PathBuf);
-        impl Drop for Gone {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-        let top = PathBuf::from(format!("/var/tmp/olo-move-add-keys-{}-{nanos}", std::process::id()));
-        let _gone = Gone(top.clone());
+        let (_fixture, top) = crate::scratch::new("add-keys");
         let theirs = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDanasLaptop dana@laptop\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISamsDesk sam@desk\n";
         let hex: String = theirs.bytes().map(|b| format!("{b:02x}")).collect();
         let args = ["m1".to_owned(), hex];
@@ -2917,7 +2909,8 @@ mod tests {
         }
         // (The home itself, by its real path; a folder under it a part of
         // the copy goes to, never one through `..`; `/var/tmp` only when allowed.)
-        let home = PathBuf::from(format!("/var/tmp/olo-rex-link-roots-{}", std::process::id()));
+        let (_fixture, root) = crate::scratch::new("roots");
+        let home = root.join("home");
         std::fs::create_dir_all(home.join("proj")).unwrap();
         let h = home.display().to_string();
         assert_eq!(writable_root(&h, &home, false), Some(Root::Home));
@@ -2932,17 +2925,15 @@ mod tests {
         assert_eq!(writable_root("/var/tmp", &home, false), None);
         assert_eq!(writable_root("/var/tmp/olo-move-test-none-such", &home, true), None);
         assert!(kept(Path::new(".ssh/authorized_keys")) && kept(Path::new(".ssh")) && kept(Path::new(".local/state/olo-rex/move/m1/key")) && !kept(Path::new(".ssh/config")));
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// `forget` takes away what it is given, but never through a link, and
     /// opens a read-only folder a moment (its mode put back).
     #[test]
     fn forgetting_goes_through_no_link() {
-        let home = PathBuf::from(format!("/var/tmp/olo-rex-link-forget-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
+        let (_fixture, root) = crate::scratch::new("forget");
+        let home = root.join("home");
         let outside = home.with_extension("outside");
-        let _ = std::fs::remove_dir_all(&outside);
         std::fs::create_dir_all(home.join("ro/sub")).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(home.join("ro/sub/f"), "x").unwrap();
@@ -2957,8 +2948,6 @@ mod tests {
         assert!(remove_entry(&home.join("gone.txt")) && !home.join("gone.txt").exists());
         assert!(outside.join("victim").exists());
         std::fs::set_permissions(home.join("ro/sub"), std::fs::Permissions::from_mode(0o755)).unwrap();
-        let _ = std::fs::remove_dir_all(&home);
-        let _ = std::fs::remove_dir_all(&outside);
     }
 
     /// A key's kind and body are found after options whose quoted values
@@ -2987,8 +2976,8 @@ mod tests {
     /// session.
     #[test]
     fn the_home_is_split_by_size() {
-        let home = PathBuf::from(format!("/var/tmp/olo-rex-link-split-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
+        let (_fixture, root) = crate::scratch::new("split");
+        let home = root.join("home");
         let file = |rel: &str, mb: usize| {
             let p = home.join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -3007,7 +2996,6 @@ mod tests {
         // two, `mid` whole; `small` the home's; nothing of `.local`.)
         assert_eq!(names, ["big/a", "big/b", "mid"], "{parts:?}");
         assert!(tree.bytes >= 1200 << 20);
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// A folder under the home is a root a part may go to; never one on
@@ -3015,8 +3003,8 @@ mod tests {
     /// link.
     #[test]
     fn a_part_goes_only_where_nothing_kept_is() {
-        let home = PathBuf::from(format!("/var/tmp/olo-rex-link-part-root-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
+        let (_fixture, root) = crate::scratch::new("part-root");
+        let home = root.join("home");
         std::fs::create_dir_all(home.join("src/olo")).unwrap();
         std::fs::create_dir_all(home.with_extension("elsewhere")).unwrap();
         std::os::unix::fs::symlink(home.with_extension("elsewhere"), home.join("link")).unwrap();
@@ -3027,8 +3015,6 @@ mod tests {
         for refused in [".ssh", ".local", ".local/share/olo", ".local/share/olo/rex-link", "link", "link/x"] {
             assert_eq!(writable_root(&format!("{h}/{refused}"), &home, false), None, "{refused}");
         }
-        let _ = std::fs::remove_dir_all(&home);
-        let _ = std::fs::remove_dir_all(home.with_extension("elsewhere"));
     }
 
     /// The streams go up while each step makes the copy faster, hold where
@@ -3071,8 +3057,7 @@ mod tests {
     /// with thousands of entries.
     #[test]
     fn a_later_pass_forgets_only_what_is_gone() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-link-gone-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let (_fixture, dir) = crate::scratch::new("rex-link-gone");
         let root = dir.join("root");
         std::fs::create_dir_all(root.join("a")).unwrap();
         std::fs::write(root.join("a/stay"), "x").unwrap();
@@ -3098,15 +3083,14 @@ mod tests {
         assert!((2..=8).contains(&parts.len()), "expected 2..=8 buckets, got {}", parts.len());
         let listed: usize = parts.iter().map(|p| std::fs::read(p.files_from.as_ref().unwrap()).unwrap().split(|&b| b == 0).filter(|s| !s.is_empty()).count()).sum();
         assert_eq!(listed, 2000);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The key is made once, in the move's folder, private to the account,
     /// and asked again gives the same; its public line is an ed25519 key's.
     #[test]
     fn a_moves_key_is_made_once() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-link-move-key-{}", std::process::id())).join("m1");
-        let _ = std::fs::remove_dir_all(&dir);
+        let (_fixture, root) = crate::scratch::new("move-key");
+        let dir = root.join("m1");
         assert_eq!(key(&[dir.display().to_string()]), 0);
         let public = std::fs::read_to_string(dir.join("key.pub")).unwrap();
         assert!(public.starts_with("ssh-ed25519 AAAA") && public.trim_end().ends_with(" olo-move-m1"), "{public}");
@@ -3118,7 +3102,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("key.pub")).unwrap(), public, "made once");
         let parsed = PrivateKey::from_openssh(&private).unwrap();
         assert_eq!(format!("{}\n", parsed.public_key().to_openssh().unwrap()), public);
-        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
     /// What `send` is told: the destination by account, name and port
@@ -3195,14 +3178,12 @@ mod tests {
         assert_eq!(listening(tcp, 1000), vec![8080], "its own, listening; not root's sshd, not a connection");
         let mi = "22 1 8:1 / / rw - ext4 /dev/sda1 rw\n40 22 0:40 / /home/f/remote rw - fuse.sshfs h: rw\n41 22 0:41 / /home/f/my\\040stuff rw - nfs x rw\n42 22 0:42 / /home/fx rw - tmpfs t rw\n";
         assert_eq!(mounts_under(mi, Path::new("/home/f")), ["/home/f/remote", "/home/f/my stuff"]);
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-link-move-units-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let (_fixture, dir) = crate::scratch::new("rex-link-move-units");
         std::fs::create_dir_all(dir.join("default.target.wants")).unwrap();
         for f in ["backup.service", "backup.timer", "notes.txt"] {
             std::fs::write(dir.join(f), "").unwrap();
         }
         std::os::unix::fs::symlink(dir.join("backup.timer"), dir.join("default.target.wants/backup.timer")).unwrap();
         assert_eq!(own_units(&dir), (vec!["backup.service".into(), "backup.timer".into()], vec!["backup.timer".into()]));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

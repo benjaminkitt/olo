@@ -12,6 +12,7 @@
 //! PAM. A locked collection's secrets aren't given, and nothing is added
 //! to it (`IsLocked`); libsecret unlocks first, as with GNOME Keyring.
 
+use olo_system::keyring_prompt::PromptEnd;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     sync::{
@@ -109,7 +110,7 @@ pub struct State {
     sessions: Mutex<HashMap<String, (String, Crypt)>>,
     /// Prompt path → (its caller, its end): put away when its caller
     /// leaves the bus (Astra's second review, 2026-11-28, #39).
-    prompts: Mutex<HashMap<String, (String, Arc<std::sync::atomic::AtomicBool>)>>,
+    prompts: Mutex<HashMap<String, (String, Arc<PromptEnd>)>>,
     locked: Mutex<BTreeSet<String>>,
     next: AtomicU64,
     /// The account whose password unlocks a locked collection.
@@ -219,7 +220,7 @@ impl State {
         let gone: Vec<String> = prompts.iter().filter(|(_, (owner, _))| owner == name).map(|(p, _)| p.clone()).collect();
         for p in &gone {
             if let Some((_, ended)) = prompts.remove(p) {
-                ended.store(true, Ordering::SeqCst);
+                ended.end();
             }
         }
         gone
@@ -421,7 +422,7 @@ impl Service {
         // (The caller's alone: shown, put away and told of by it, never
         // another holding its path; #39.)
         let owner = header.sender().map(|s| s.to_string()).unwrap_or_default();
-        let ended: Arc<std::sync::atomic::AtomicBool> = Arc::default();
+        let ended = Arc::<PromptEnd>::default();
         self.state.prompts.lock().unwrap_or_else(|e| e.into_inner()).insert(p.to_string(), (owner.clone(), ended.clone()));
         server.at(p.clone(), PromptObj { state: self.state.clone(), unlock: wanted, started: false, ended, owner }).await?;
         Ok((done, p))
@@ -793,7 +794,7 @@ pub struct PromptObj {
     /// a prompt its asker dismissed (it gave up waiting) opens nothing, and
     /// says nothing more (Astra's review, 2026-11-28, #19: it unlocked the
     /// collection and said `Completed` a second time).
-    ended: Arc<std::sync::atomic::AtomicBool>,
+    ended: Arc<PromptEnd>,
     /// The caller that asked for it (its unique name; none, peer to peer):
     /// the one it's shown for, put away by and told of (Astra's second
     /// review, 2026-11-28, #39: any caller holding its path could dismiss
@@ -824,7 +825,7 @@ impl PromptObj {
         self.mine(&header)?;
         // (Dismissed already, or put away as its caller left: never shown
         // after; #11.)
-        if self.ended.load(std::sync::atomic::Ordering::SeqCst) {
+        if self.ended.ended() {
             return Err(fdo::Error::Failed("the prompt is over".into()));
         }
         if std::mem::replace(&mut self.started, true) {
@@ -845,19 +846,20 @@ impl PromptObj {
                     ids.dedup();
                     ids.into_iter().filter_map(|id| store.collection(id).map(|c| c.label.clone())).collect()
                 };
+                use olo_kit_base::en;
                 let props = olo_system::keyring_prompt::Props {
-                    title: "Unlock Keyring".into(),
-                    message: "Authentication required".into(),
-                    description: format!("A program wants the secrets in “{}”, which is locked. Type your password to unlock it.", names.join("”, “")),
-                    continue_label: "Unlock".into(),
-                    cancel_label: "Cancel".into(),
+                    title: en!("Unlock Keyring").into(),
+                    message: en!("Authentication required").into(),
+                    description: en!("A program needs the secrets in “{}”. Type your password to unlock the keyring.", names.join("”, “")),
+                    continue_label: en!("Unlock").into(),
+                    cancel_label: en!("Cancel").into(),
                     ..Default::default()
                 };
                 let user = state.user.clone();
                 // (Tests check against a password of their own, never the
                 // account's.)
                 let test = std::env::var("OLO_SECRETS_TEST_PASSWORD").ok();
-                let wrong = "The password was wrong";
+                let wrong = en!("Incorrect password");
                 let right = |p: &str| match &test {
                     Some(t) if p == t => Ok(()),
                     Some(_) => Err(wrong.to_owned()),
@@ -866,9 +868,9 @@ impl PromptObj {
                         e => e.shown(wrong),
                     }),
                 };
-                let asked = olo_system::keyring_prompt::ask_password(&props, right);
+                let asked = olo_system::keyring_prompt::ask_password_until(&props, &ended, right);
                 // (Dismissed meanwhile: that was its end.)
-                if ended.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                if !ended.end() {
                     return;
                 }
                 let unlocked = matches!(asked, Ok(Some(_)));
@@ -899,7 +901,7 @@ impl PromptObj {
         self.mine(&header)?;
         let Some(me) = header.path().map(|p| p.to_owned()) else { return Ok(()) };
         // (Answered already: its `Completed` said, nothing more.)
-        if self.ended.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        if !self.ended.end() {
             return Ok(());
         }
         self.state.prompts.lock().unwrap_or_else(|e| e.into_inner()).remove(me.as_str());

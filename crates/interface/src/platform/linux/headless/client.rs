@@ -11,6 +11,7 @@ use crate::{CursorStyle, DisplayId, PlatformDisplay, WindowId, WindowParams};
 pub struct HeadlessClientState {
     pub(crate) _loop_handle: LoopHandle<'static, HeadlessClient>,
     pub(crate) event_loop: Option<calloop::EventLoop<'static, HeadlessClient>>,
+    command_source: Option<calloop::RegistrationToken>,
     pub(crate) common: LinuxCommon,
 }
 
@@ -33,7 +34,7 @@ impl HeadlessClient {
             })
             .ok();
 
-        HeadlessClient(Rc::new(RefCell::new(HeadlessClientState { event_loop: Some(event_loop), _loop_handle: handle, common })))
+        HeadlessClient(Rc::new(RefCell::new(HeadlessClientState { event_loop: Some(event_loop), command_source: None, _loop_handle: handle, common })))
     }
 }
 
@@ -42,7 +43,7 @@ impl HeadlessClient {
     /// (`crate::display`).
     pub(crate) fn take_commands<T: 'static>(&self, commands: calloop::channel::Channel<T>, mut run: impl FnMut(T) + 'static) {
         let handle = self.0.borrow()._loop_handle.clone();
-        handle
+        self.0.borrow_mut().command_source = handle
             .insert_source(commands, move |event, _, _: &mut HeadlessClient| {
                 if let calloop::channel::Event::Msg(command) = event {
                     run(command);
@@ -93,5 +94,46 @@ impl LinuxClient for HeadlessClient {
         let mut event_loop = self.0.borrow_mut().event_loop.take().expect("App is already running");
 
         event_loop.run(None, &mut self.clone(), |_| {}).log_err();
+        let commands = self.0.borrow_mut().command_source.take();
+        if let Some(token) = commands {
+            event_loop.handle().remove(token);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{sync::mpsc, time::Duration};
+
+    #[test]
+    fn exiting_the_display_releases_an_unanswered_command() {
+        let (done, finished) = mpsc::channel();
+        let display = std::thread::spawn(move || {
+            let client = HeadlessClient::new();
+            let (post, commands) = calloop::channel::channel::<mpsc::Sender<()>>();
+            client.take_commands(commands, |reply| {
+                let _ = reply.send(());
+            });
+            let (ping, pong) = mpsc::channel();
+            post.send(ping).unwrap();
+            // The command arrives in the last turn, after the loop has
+            // dispatched this source. A window still holds a loop handle.
+            let handle = client.0.borrow()._loop_handle.clone();
+            let (reply, answer) = mpsc::channel();
+            let last = post.clone();
+            handle.insert_idle(move |client| {
+                last.send(reply).unwrap();
+                client.with_common(|common| common.signal.stop());
+            });
+            client.run();
+            assert_eq!(pong.try_recv(), Ok(()));
+            assert_eq!(answer.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+            assert!(post.send(mpsc::channel().0).is_err());
+            let _ = done.send(());
+        });
+        let result = finished.recv_timeout(Duration::from_secs(5));
+        assert_ne!(result, Err(mpsc::RecvTimeoutError::Timeout), "the display did not exit");
+        display.join().unwrap();
     }
 }

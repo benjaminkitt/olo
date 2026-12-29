@@ -466,6 +466,9 @@ Un coffre appartient à un projet : lancez un agent principal pour créer le p
 A Vault item can have up to 100 attachments.
 Un élément du coffre peut avoir jusqu’à 100 pièces jointes.
 
+The item list exceeds 64 MB. Nothing was imported.
+La liste des éléments dépasse 64 Mo. Aucun élément n’a été importé.
+
 A Vault item’s attachments can hold up to 64 MB in all.
 Les pièces jointes d’un élément du coffre peuvent occuper jusqu’à 64 Mo au total.
 
@@ -1978,6 +1981,9 @@ Tout archiver
 Archive All Ended
 Archiver toutes les terminées
 
+Archive Screen
+Archiver l’écran
+
 Archive {} Chats
 Archiver {} discussions
 
@@ -1998,6 +2004,9 @@ Armada ne peut pas lire ses réglages
 
 Armada Couldn’t Save Its Settings
 Armada n’a pas pu enregistrer ses réglages
+
+Armada can’t find your SSH host keys because HOME doesn’t name an absolute path.
+Armada ne trouve pas les clés d’hôte SSH, car HOME n’indique pas de chemin absolu.
 
 Armada Started Fresh
 Armada est reparti de zéro
@@ -2148,6 +2157,9 @@ Posez ici vos questions sur vos calendriers : l’assistant reçoit les évén
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 Demandez à un agent un point d’équipe, un burn-down ou tout ce qu’il peut tenir à jour, et il l’épingle ici (oa pin set). Ce que vous touchez sur une épingle est dit à l’agent qui l’a faite.
+
+Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project.
+Demandez à un agent d’ouvrir une page ou une application. Son écran apparaît ici. Vous pouvez le regarder ou en prendre le contrôle. Un écran démarré ci-dessous appartient à votre compte et reste indépendant du projet.
 
 Ask anything about the forecast here: the assistant has all of it, hour by hour.
 Que voulez-vous savoir sur les prévisions ? L’assistant les connaît en entier, heure par heure.
@@ -2639,6 +2651,35 @@ Retour arrière
 
 Backup
 Sauvegarde
+
+Saved “{}”, sealed.
+« {} » a été enregistré et chiffré.
+
+Export Settings
+Exporter les réglages
+
+Import Settings
+Importer les réglages
+
+{} KB
+{} Ko
+
+, on another computer
+, sur un autre ordinateur
+
+Olo skipped the backup’s copy of {} because the login keyring entry changed during the import.
+Olo a ignoré la copie de {} dans la sauvegarde, car l’entrée du trousseau de connexion a changé pendant l’importation.
+
+Import it to restore {}.
+Importez cette sauvegarde pour restaurer {}.
+
+{n} passwords and sign-ins
+one: {n} mot de passe ou identifiant
+other: {n} mots de passe et identifiants
+
+{n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
+one: {n} fichier a été créé après la sauvegarde des réglages. La sauvegarde ne peut pas restaurer son contenu précédent.
+other: {n} fichiers ont été créés après la sauvegarde des réglages. La sauvegarde ne peut pas restaurer leur contenu précédent.
 
 Backup didn’t finish
 Sauvegarde non terminée
@@ -4505,7 +4546,7 @@ N’a pas pu être mis en cache
 Couldn't check for a newer release.
 Impossible de rechercher une version plus récente.
 
-Couldn't create a folder: {}
+Couldn’t create a folder: {}
 Impossible de créer un dossier : {}
 
 Couldn't create a link: {}
@@ -5328,7 +5369,7 @@ La Deskbar s’est arrêtée. Olo a tenté cinq fois de la relancer. Dans Servic
 Deskbar:
 Deskbar :
 
-Deskbar: a {} widget measured “{}”, which this computer hasn't; it measures {} instead.
+Deskbar: a {} widget measured “{}”, which this computer hasn’t; it measures {} instead.
 Deskbar : un widget {} mesurait « {} », que cet ordinateur n’a pas ; il mesure {} à la place.
 
 Desktop
@@ -5391,11 +5432,114 @@ Atténuer l’écran intégré au repos
 Dim the display while you look away
 Assombrir l’écran quand vous regardez ailleurs
 
+Signed in to {} on {}.
+Connexion à {} sur {} réussie.
+
+The previous sign-in file is still on the host. Check its permissions before removing it.
+Le fichier de connexion précédent est encore sur l’hôte. Vérifiez ses autorisations avant de le supprimer.
+
+The host couldn’t finish saving the new sign-in. If it loses power, you may need to sign in again.
+L’hôte n’a pas pu finir d’enregistrer la nouvelle connexion. En cas de coupure de courant, vous devrez peut-être vous reconnecter.
+
+Check the new account in Providers.
+Vérifiez le nouveau compte dans Fournisseurs.
+
+No agents are scheduled to restart.
+Aucun redémarrage d’agent n’est prévu.
+
+{n} agents are scheduled to restart.
+one: Le redémarrage de {n} agent est prévu.
+other: Le redémarrage de {n} agents est prévu.
+
+The host couldn’t confirm how sign-in ended. Check the connection and try again.
+L’hôte n’a pas pu confirmer le résultat de la connexion. Vérifiez le réseau et réessayez.
+
+Starting {} sign-in…
+Connexion à {} en cours…
+
+Selecting Google OAuth and waiting for sign-in URL…
+Sélection de Google OAuth et attente de l’URL de connexion…
+
+Open the URL in your browser, sign in, and paste the authorization code below.
+Ouvrez l’URL dans votre navigateur, connectez-vous et collez le code d’autorisation ci-dessous.
+
+Open the URL in your browser and enter the one-time code shown above. Sign-in finishes automatically.
+Ouvrez l’URL dans votre navigateur et saisissez le code à usage unique affiché ci-dessus. La connexion se terminera automatiquement.
+
+Exchanging authorization code with {}…
+Échange du code d’autorisation avec {}…
+
+Existing {} account was left untouched.
+Le compte {} actuel n’a pas changé.
+
+Sign-in cancelled. Existing {} account unchanged.
+Connexion annulée. Le compte {} actuel n’a pas changé.
+
+{} sign-in timed out after 10 minutes.
+Le délai de 10 minutes pour se connecter à {} a expiré.
+
+{} sign-in exited before completing (exit {}).
+La connexion à {} s’est interrompue avant la fin (code {}).
+
+Provider rejected that authorization code. Try signing in again or paste a fresh code.
+Le fournisseur a refusé le code. Reconnectez-vous ou collez un nouveau code.
+
+Google did not accept that authorization code. It may have expired or been used already. Start a new sign-in and try again.
+Google a refusé le code. Il a peut-être expiré ou déjà servi. Reconnectez-vous.
+
+Antigravity could not reach Google to finish signing in. Check this host’s network connection, then start a new sign-in.
+Antigravity n’a pas pu joindre Google. Vérifiez la connexion réseau de cet hôte et reconnectez-vous.
+
+Antigravity could not finish signing in. Start a new sign-in, or run “agy login” in a terminal on this host to see Antigravity’s own error.
+Antigravity n’a pas pu terminer la connexion. Reconnectez-vous ou exécutez « agy login » dans un terminal sur cet hôte pour voir l’erreur d’Antigravity.
+
+Antigravity asks which plan to use for this Google account, and this sign-in cannot ask you yet. Run “agy login” in a terminal on this host to sign in and choose a plan.
+Antigravity demande de choisir un forfait pour ce compte Google. Ce choix n’est pas encore possible ici. Exécutez « agy login » dans un terminal sur cet hôte pour vous connecter et choisir un forfait.
+
+The host couldn’t start sign-in. Try again in a moment.
+L’hôte n’a pas pu lancer la connexion. Réessayez dans un instant.
+
+This sign-in is no longer available. Start a new sign-in.
+Cette connexion n’est plus disponible. Reconnectez-vous.
+
+The host couldn’t send the code to the sign-in program. Start a new sign-in.
+L’hôte n’a pas pu envoyer le code au programme de connexion. Reconnectez-vous.
+
+The host couldn’t create a private sign-in folder. Check the folder’s permissions and free space.
+L’hôte n’a pas pu créer de dossier privé pour la connexion. Vérifiez les autorisations et l’espace disponible.
+
+The host couldn’t start {}. Check that the program is installed and can run.
+L’hôte n’a pas pu lancer {}. Vérifiez que le programme est installé et exécutable.
+
+The host couldn’t save the {} sign-in folder to disk. Check the disk and try again.
+L’hôte n’a pas pu enregistrer le dossier de connexion de {} sur le disque. Vérifiez le disque et réessayez.
+
+The host couldn’t remove ~/{}. Check the folder’s permissions and try again.
+L’hôte n’a pas pu supprimer ~/{}. Vérifiez les autorisations du dossier et réessayez.
+
+The host couldn’t save ~/{}. Check the folder’s permissions and free space.
+L’hôte n’a pas pu enregistrer ~/{}. Vérifiez les autorisations du dossier et l’espace disponible.
+
+The authorization code is too long. Copy only the code from the browser.
+Le code d’autorisation est trop long. Copiez uniquement le code du navigateur.
+
+Authorization code cannot be empty.
+Saisissez un code d’autorisation.
+
+Authorization code must be a single line without control characters.
+Le code d’autorisation doit tenir sur une ligne, sans caractère de contrôle.
+
+{} sign-in has ended. Start a new sign-in.
+La connexion à {} est terminée. Reconnectez-vous.
+
+The host couldn’t verify the sign-in file from {}. Start a new sign-in.
+L’hôte n’a pas pu vérifier le fichier de connexion de {}. Reconnectez-vous.
+
+Direct sign-in
+Connexion directe
+
 Direct host sign-in ({})
 Connexion directe à l’hôte ({})
-
-Direct · auto-resumes agents
-Direct · reprend les agents d’office
 
 Disable Copy-on-Write on index.db
 Désactiver la copie sur écriture sur index.db
@@ -5462,6 +5606,18 @@ Disque :
 
 DiskBackup
 DiskBackup
+
+DiskBackup can’t use the “config” file here. Choose another folder.
+DiskBackup ne peut pas utiliser le fichier « config » de ce dossier. Choisissez un autre dossier.
+
+DiskBackup couldn’t open “config” in {}. Passwords couldn’t provide a key ({}).
+DiskBackup n’a pas pu ouvrir « config » dans {}. Passwords n’a pas pu fournir de clé ({}).
+
+None of the keys in Passwords could open “config” in {}.
+Aucune clé de Passwords n’a permis d’ouvrir « config » dans {}.
+
+DiskBackup is already setting up a backup. Try again when it finishes.
+DiskBackup configure déjà une sauvegarde. Réessayez une fois la configuration terminée.
 
 DiskBackup backs up to a Google account’s Drive through that account’s own app, which Olo makes once for each account you connect (Mail and Calendar sign in through it too). Connect yours in Preferences ▸ Integrations ▸ Google: it shows here as soon as it’s connected.
 DiskBackup sauvegarde dans le Drive d’un compte Google via l’app propre à ce compte, qu’Olo crée une fois pour chaque compte que vous connectez (Mail et Calendrier s’y connectent aussi). Connectez le vôtre dans Préférences ▸ Intégrations ▸ Google : il apparaît ici dès qu’il est connecté.
@@ -5581,9 +5737,6 @@ other: Ne pas déranger (encore {n} minutes)
 
 Do Not Disturb is on
 Ne pas déranger est activé
-
-Do Not Disturb is on — {} unread
-Ne pas déranger est activé — {} non lues
 
 Do the result's other action
 Effectuer l’autre action du résultat
@@ -5953,6 +6106,12 @@ Bord
 
 Edge to edge
 Bord à bord
+
+“{}” couldn’t be saved.
+Impossible d’enregistrer « {} ».
+
+Edited
+Modifié
 
 Edit
 Édition
@@ -7346,7 +7505,7 @@ GPU
 GPU:
 GPU :
 
-GPUs are tuned only in the person's own session (polkit asks there).
+GPUs are tuned only in the person’s own session (polkit asks there).
 Les GPU ne se règlent que dans la session propre de la personne (polkit y demande).
 
 Game controller
@@ -7862,6 +8021,12 @@ High
 High dynamic range (HDR)
 Plage dynamique élevée (HDR)
 
+{} now
+{} actuellement
+
+{} {} to {}
+{} de {} à {}
+
 High {}, low {}
 Max. {}, min. {}
 
@@ -8176,8 +8341,8 @@ Les éléments importés restent dans votre gestionnaire de mots de passe.
 Imported the key.
 Clé importée.
 
-Imported {}{}{}. Apps that are open take some settings when they next start.{}
-Importé {}{}{}. Les apps ouvertes prennent certains réglages à leur prochain démarrage.{}
+Imported {}. Apps that are open take some settings when they next start.{}
+Importé {}. Les apps ouvertes prennent certains réglages à leur prochain démarrage.{}
 
 Imported “{}” into the Vault.
 « {} » importé dans le coffre.
@@ -9590,7 +9755,7 @@ Son identifiant pour oa : {}
 Its key is damaged.
 Sa clé est endommagée.
 
-Its key isn't in this login keyring: it opens only on the computer that made it.
+Its key isn’t in this login keyring: it opens only on the computer that made it.
 Sa clé n’est pas dans ce trousseau de session : elle ne s’ouvre que sur l’ordinateur qui l’a faite.
 
 Its lead was told too: it may do this itself where it judges that right, or ask you.
@@ -9778,6 +9943,12 @@ Tâche {} réussie
 Job {} started
 Tâche {} démarrée
 
+The selected jobs had already ended.
+Les tâches sélectionnées étaient déjà terminées.
+
+The job had already ended.
+La tâche était déjà terminée.
+
 Job {} was cancelled
 Tâche {} annulée
 
@@ -9913,6 +10084,9 @@ Garder le bureau réactif
 Keep the desktop responsive
 Garder le bureau réactif
 
+Keep the new refresh rate of {}?
+Garder la nouvelle fréquence de rafraîchissement de {} ?
+
 Keep the new resolution of {}?
 Garder la nouvelle résolution de {} ?
 
@@ -10044,6 +10218,9 @@ Indications clavier
 
 Keyboard Profile
 Profil de clavier
+
+Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.
+Olo n’a pas pu lire « {} ». Vérifiez le fichier et ses droits d’accès. Vos raccourcis n’ont pas changé.
 
 Keyboard Shortcuts
 Raccourcis clavier
@@ -10620,6 +10797,20 @@ Limites :
 
 Line
 Ligne
+
+Line {}, Column {}
+Ligne {}, colonne {}
+
+{n} words
+one: {n} mot
+other: {n} mots
+
+{} of {n} words
+one: {} sur {n} mot
+other: {} sur {n} mots
+
+Latin-1 (saved as UTF-8)
+Latin-1 (enregistrement en UTF-8)
 
 Line Numbers
 Numéros de ligne
@@ -11566,6 +11757,9 @@ Déplacer vers
 Move Up
 Monter
 
+A window from {} hasn’t opened at the destination yet.
+Une fenêtre de {} ne s’est pas encore ouverte à destination.
+
 Move Window
 Déplacer la fenêtre
 
@@ -11703,6 +11897,9 @@ Qualité musique (AAC)
 
 Mute
 Couper le son
+
+Muted
+Son coupé
 
 Mute All
 Tout couper
@@ -12670,7 +12867,7 @@ Pas encore appliqué.
 Not applied.
 Non appliqué.
 
-Not applied: an administrator's password is needed.
+Not applied: an administrator’s password is needed.
 Non appliqué : le mot de passe d’un administrateur est nécessaire.
 
 Not asked yet
@@ -12891,6 +13088,9 @@ Rien ici
 
 Nothing Is Pinned
 Rien n’est épinglé
+
+Nothing typed: {}’s terminal was still connecting. Type it again.
+Aucun texte saisi. Le terminal de {} était encore en cours de connexion. Saisissez à nouveau le texte.
 
 Nothing Written
 Rien d’écrit
@@ -13323,6 +13523,12 @@ Préférences d’Olo Rex Client…
 
 Olo Rex Client Settings…
 Réglages de Olo Rex Client…
+
+Only accounts in {} can sign in. Rex keeps any existing default account.
+Seuls les comptes figurant dans {} peuvent se connecter. Rex conserve le compte par défaut s’il y en a un.
+
+Sessions run as {}, with that account’s files and permissions. Rex keeps any existing default account.
+Les sessions s’exécutent sous le compte {}, avec ses fichiers et ses droits. Rex conserve le compte par défaut s’il y en a un.
 
 Olo Rex Client adds these entries to {} as {}:
 Olo Rex Client ajoute ces entrées à {} en tant que {} :
@@ -14083,6 +14289,9 @@ Autres mises à jour
 Other releases:
 Autres versions :
 
+Other secrets
+Autres secrets
+
 Other workspaces’ applications start collapsed
 Apps des autres espaces repliées au départ
 
@@ -14443,6 +14652,72 @@ Passwords a perdu la connexion. Olo vous demandera de nouveau votre accord.
 Passwords on this screen has no SSH keys shared with it.
 Passwords sur cet écran n’a aucune clé SSH partagée avec lui.
 
+Synced {}
+Synchronisé {}
+
+some items left out
+certains éléments ont été ignorés
+
+Redoing…
+Rétablissement…
+
+Deleted “{}”.
+« {} » supprimé.
+
+Passwords was reset
+Passwords a été réinitialisé
+
+Opening {}
+Ouverture de {}
+
+Keyring
+Trousseau
+
+Unlock Keyring
+Déverrouiller le trousseau
+
+Authentication required
+Authentification requise
+
+Unlock programs’ secrets
+Déverrouiller les secrets des programmes
+
+Unlock at login
+Déverrouiller à la connexion
+
+Your login password changed. Type your previous password to unlock the secrets programs keep.
+Votre mot de passe de connexion a changé. Saisissez l’ancien pour déverrouiller les secrets des programmes.
+
+Type your login password to unlock saved sign-ins, keys and Wi-Fi passwords.
+Saisissez votre mot de passe de connexion pour déverrouiller les identifiants, les clés et les mots de passe Wi-Fi enregistrés.
+
+Type your login password once. Olo will unlock saved sign-ins, keys and Wi-Fi passwords when you log in.
+Saisissez une fois votre mot de passe de connexion. À chaque connexion, Olo déverrouillera les identifiants, les clés et les mots de passe Wi-Fi enregistrés.
+
+Type your login password to move saved sign-ins, keys and Wi-Fi passwords from GNOME Keyring. Olo will unlock them when you log in.
+Saisissez votre mot de passe de connexion pour transférer les identifiants, les clés et les mots de passe Wi-Fi enregistrés dans le trousseau GNOME. Olo les déverrouillera à chaque connexion.
+
+A program needs the secrets in “{}”. Type your password to unlock the keyring.
+Un programme a besoin des secrets de « {} ». Saisissez votre mot de passe pour déverrouiller le trousseau.
+
+Only {} can sign in while a device is connected.
+Tant qu’un appareil est connecté, seul le compte {} peut se connecter.
+
+Only an Olo session can start while a device is connected.
+Tant qu’un appareil est connecté, seule une session Olo peut démarrer.
+
+No one has signed in yet.
+Personne ne s’est encore connecté.
+
+There’s no session named “{}”.
+Aucune session ne s’appelle « {} ».
+
+There’s no account for “{}”.
+Il n’y a pas de compte pour « {} ».
+
+{} ended ({})
+{} s’est arrêté ({})
+
 Passwords unlocked without asking
 Passwords déverrouillé sans demander
 
@@ -14760,13 +15035,13 @@ Limite de puissance
 Power-saving profile
 Profil d’économie d’énergie
 
-Power: the GPUs' tuning is as it was here. {} Preferences ▸ Power sets it.
+Power: the GPUs’ tuning is as it was here. {} Preferences ▸ Power sets it.
 Énergie : le réglage des GPU est resté tel qu’ici. {} Préférences ▸ Énergie le règle.
 
-Power: the backup's GPU tuning couldn't be read, so it's as it was here.
+Power: the backup’s GPU tuning couldn’t be read, so it’s as it was here.
 Énergie : le réglage GPU de la sauvegarde n’a pas pu être lu, il est donc tel qu’ici.
 
-Power: what each power mode puts the processors and GPUs on came along; each GPU's own clocks are this computer's.
+Power: what each power mode puts the processors and GPUs on came along; each GPU’s own clocks are this computer’s.
 Énergie : ce sur quoi chaque mode met les processeurs et les GPU a suivi ; les fréquences propres de chaque GPU sont celles de cet ordinateur.
 
 PowerShell
@@ -14982,6 +15257,18 @@ Les programmes sur « {} » peuvent utiliser cet ordinateur via Olo Rex Client
 Programs’ Secrets
 Secrets des programmes
 
+Programs’ secrets are locked
+Les secrets des programmes sont verrouillés
+
+Programs can’t read their sign-ins, keys and Wi-Fi passwords until you unlock them with your login password.
+Les programmes ne peuvent pas lire leurs identifiants, clés et mots de passe Wi-Fi tant que vous ne les avez pas déverrouillés avec votre mot de passe de connexion.
+
+Olo can’t ask for your login password because Authentication isn’t running. Start it in Preferences ▸ Services.
+Olo ne peut pas vous demander votre mot de passe de connexion, car le service Authentification est arrêté. Démarrez-le dans Préférences ▸ Services.
+
+Olo couldn’t open the keyring. See Preferences ▸ Security ▸ Codes & Secrets for details.
+Olo n’a pas pu ouvrir le trousseau. Pour en savoir plus, consultez Préférences ▸ Sécurité ▸ Codes et secrets.
+
 Programs’ secrets are locked: {}.
 Les secrets des programmes sont verrouillés : {}.
 
@@ -15174,6 +15461,9 @@ other: {n} tâches relancées.
 
 Range
 Période
+
+Rate
+Débit
 
 Rate limited
 Trop de requêtes
@@ -16503,7 +16793,7 @@ Saved {} from this computer’s Vault.
 Saved “{}”.
 « {} » enregistré.
 
-Saved, but it can't be reopened: {}
+Saved, but it can’t be reopened: {}
 Enregistré, mais impossible de le rouvrir : {}
 
 Saved: given to {} again at its next compaction.
@@ -16697,6 +16987,21 @@ Rechercher : mots, kind:, result:, since:
 
 Search: words, program:, level:, since:
 Rechercher : mots, program:, level:, since:
+
+All Columns
+Toutes les colonnes
+
+No rows.
+Aucune ligne.
+
+No rows match.
+Aucune ligne ne correspond.
+
+{} table, {}
+Tableau {}, {}
+
+Only the first {} of {} are shown and searched.
+Sur {1}, seules les {0} premières sont affichées et incluses dans la recherche.
 
 Searching…
 Recherche…
@@ -17737,6 +18042,9 @@ Compilations les plus lentes
 Small
 Petit
 
+Small Month
+Petit calendrier
+
 Small: one line. Medium and Large: all it shows, Large's sky bigger.
 Petit : une ligne. Moyen et Grand : tout ce qu’il montre, le ciel de Grand plus grand.
 
@@ -18202,6 +18510,9 @@ Arrêtez {} avant de mettre à jour Écrans d’agents.
 Stop {} of {} Screens
 Arrêter {} écrans sur {}
 
+{} wasn’t started. Choose its conversation first.
+{} n’a pas démarré. Choisissez d’abord sa conversation.
+
 Stop {} to choose its conversation.
 Arrêtez {} pour choisir sa conversation.
 
@@ -18644,6 +18955,9 @@ Toucher
 Tap and drag
 Toucher et glisser
 
+Tap Option (the Super key) on its own for the command palette
+Toucher Option (la touche Super) seule pour la palette de commandes
+
 Tap the Windows key on its own for the command palette
 Toucher la touche Windows seule pour la palette de commandes
 
@@ -18727,6 +19041,9 @@ Température ({})
 
 Terminal
 Terminal
+
+Ending the session will stop the shells in your Terminal tabs and the programs running in them. You may lose unsaved work.
+La fermeture de la session arrêtera les shells de vos onglets Terminal et les programmes qui y sont exécutés. Vous risquez de perdre votre travail non enregistré.
 
 Terminal Daemon…
 Service de Terminal…
@@ -18818,7 +19135,7 @@ Ce n’est pas une valeur.
 That isn't one of the repository's worktrees.
 Ce n’est pas l’un des worktrees du dépôt.
 
-That isn't the backup's password.
+That isn’t the backup’s password.
 Ce n’est pas le mot de passe de la sauvegarde.
 
 That isn’t a Copr project’s name.
@@ -19041,7 +19358,7 @@ La sauvegarde est endommagée.
 The backup {} didn’t finish: {}
 La sauvegarde {} n’est pas allée au bout : {}
 
-The backup's password is needed to open it.
+The backup’s password is needed to open it.
 Le mot de passe de la sauvegarde est nécessaire pour l’ouvrir.
 
 The backups can’t be listed: {}.
@@ -19939,13 +20256,13 @@ Cet Olo a été compilé depuis les sources : il se met à jour depuis sa comp
 This Olo was built without Token Manager for hosts, so none can be installed.
 Cet Olo a été compilé sans le Token Manager pour hôtes ; aucun ne peut donc être installé.
 
-This PDF can't be edited, so it can't be saved.
+This PDF can’t be edited, so it can’t be saved.
 Ce PDF ne peut pas être modifié, il ne peut donc pas être enregistré.
 
-This PDF can't be edited.
+This PDF can’t be edited.
 Ce PDF ne peut pas être modifié.
 
-This PDF can't be read.
+This PDF can’t be read.
 Ce PDF ne peut pas être lu.
 
 This PDF has no pages.
@@ -20211,7 +20528,7 @@ C’est le profil recommandé pour ce pavé tactile.
 This is your own account: systemd writes one link in it, {}/.config/systemd/user/sockets.target.wants/podman.socket.
 C’est votre propre compte : systemd y écrit un lien, {}/.config/systemd/user/sockets.target.wants/podman.socket.
 
-This isn't an Olo backup.
+This isn’t an Olo backup.
 Ce n’est pas une sauvegarde d’Olo.
 
 This isn't the session at the computer, so the computer isn't restarted.
@@ -20470,6 +20787,9 @@ Pour réutiliser le fichier, quittez Armada et renommez-le {}.
 To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 Pour l’utiliser, activez l’assistant de frappe d’Olo dans Préférences ▸ Olo Rex Client.
 
+To watch a project’s agent, open Agent Screens in Olo Agent Armada.
+Pour suivre un agent du projet, ouvrez Écrans d’agents dans Olo Agent Armada.
+
 To {}
 Vers {}
 
@@ -20538,6 +20858,9 @@ Token Manager ne peut pas lire son relevé des réglages de vos clients
 
 Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
 Token Manager n’a pas pu passer la main pendant des requêtes en cours et est resté actif. Cliquez sur Mettre à jour une fois qu’elles seront terminées.
+
+Token Manager couldn’t save {} ({}). It will try again in 30 seconds.
+Token Manager n’a pas pu enregistrer {} ({}). Il réessaiera dans 30 secondes.
 
 Token Manager couldn’t be opened: {}
 Impossible d’ouvrir Token Manager : {}
@@ -21916,6 +22239,9 @@ Tension
 Volume
 Volume
 
+Volume {}%
+Volume {} %
+
 Volume:
 Volume :
 
@@ -22086,6 +22412,9 @@ Regarder les écrans d’agents
 
 Watch for stuck processes, leaks and memory hogs
 Surveiller processus bloqués, fuites et gloutons de mémoire
+
+Watch this project’s agents here. Name a screen below to start your own.
+Suivez ici les agents de ce projet. Nommez un écran ci-dessous pour démarrer le vôtre.
 
 Watchdog
 Chien de garde
@@ -22426,16 +22755,16 @@ Le Wi-Fi n’a pas pu être activé ou désactivé.
 Wi-Fi networks
 Réseaux Wi-Fi
 
-Wi-Fi: there's no NetworkManager here to save the networks in.
+Wi-Fi: there’s no NetworkManager here to save the networks in.
 Wi-Fi : pas de NetworkManager ici pour enregistrer les réseaux.
 
-Wi-Fi: {} didn't come along ({}, set up with the other computer's certificates): join {} again here.
+Wi-Fi: {} didn’t come along ({}, set up with the other computer’s certificates): join {} again here.
 Wi-Fi : {} n’a pas suivi ({}, configuré avec les certificats de l’autre ordinateur) : rejoignez {} de nouveau ici.
 
 Wi-Fi: {} saved here, {}.
 Wi-Fi : {} enregistré ici, {}.
 
-Wi-Fi: “{}” couldn't be saved here ({}).
+Wi-Fi: “{}” couldn’t be saved here ({}).
 Wi-Fi : « {} » n’a pas pu être enregistré ici ({}).
 
 Wide
@@ -23914,6 +24243,31 @@ olo-complete n’a pas répondu pendant l’apprentissage.
 olo-complete didn’t start: Deskbar’s Upgrade installs it.
 olo-complete n’a pas démarré : Mettre à niveau dans la Deskbar l’installe.
 
+Terminal Daemon
+Service de Terminal
+
+{n} shells
+one: {n} shell
+other: {n} shells
+
+Here in Terminal
+Ici
+
+Elsewhere
+Ailleurs
+
+Not shown
+Non affiché
+
+olo-termd isn’t running.
+olo-termd est arrêté.
+
+olo-termd isn’t responding.
+olo-termd ne répond pas.
+
+Couldn’t start olo-termd. {}
+Impossible de démarrer olo-termd. {}
+
 olo-termd is running (process {}, up {}).
 olo-termd tourne (processus {}, depuis {}).
 
@@ -24064,6 +24418,9 @@ sur secteur, limite de charge à {} %
 
 plugged in, held at the {}% limit
 branché, maintenu à la limite de {} %
+
+plugged in
+sur secteur
 
 plugged in, not charging
 branché, pas en charge
@@ -24767,6 +25124,7 @@ one: {n} compte mis à jour.
 other: {n} comptes mis à jour.
 
 {n} actions
+one: {n} action
 other: {n} actions
 
 {n} agent screens are running. Click to watch them.
@@ -25006,6 +25364,7 @@ one: il y a {n} minute
 other: il y a {n} minutes
 
 {n} more
+one: {n} de plus
 other: {n} de plus
 
 {n} more lines aren’t shown: it isn’t offered to copy.
@@ -25027,6 +25386,28 @@ other: {n} nouveaux éléments dans Activité
 {n} new items on Agent Pins
 one: {n} nouvel élément dans Épingles des agents
 other: {n} nouveaux éléments dans Épingles des agents
+
+{n} notifications
+one: {n} notification
+other: {n} notifications
+
+{n} snoozed
+one: {n} en attente
+other: {n} en attente
+
+Quiet by schedule
+Silence programmé
+
+{n} recordings
+one: {n} enregistrement
+other: {n} enregistrements
+
+{} of {n} recordings
+one: {} sur {n} enregistrement
+other: {} sur {n} enregistrements
+
+{} × {} pixels
+{} × {} pixels
 
 {n} new notifications
 one: {n} nouvelle notification
@@ -25789,9 +26170,6 @@ il y a {} h
 
 {} hasn’t answered for {} seconds
 {} ne répond plus depuis {} secondes
-
-{} host account updated ({}) — live agents restarting with verified resume.
-Compte {} de l’hôte modifié ({}) — les agents en cours redémarrent et reprennent de façon vérifiée.
 
 {} hosts are not supported yet
 Les hôtes {} ne sont pas encore pris en charge
@@ -27181,10 +27559,10 @@ other: « {} » et {n} autres programmes tournent encore dans cette fenêtre. 
 “{}” can use the requested item.
 « {} » peut utiliser l’élément demandé.
 
-“{}” can't be found.
+“{}” can’t be found.
 « {} » est introuvable.
 
-“{}” can't be imported. {}
+“{}” can’t be imported. {}
 « {} » ne peut pas être importé. {}
 
 “{}” can't go inside itself.
@@ -27343,13 +27721,13 @@ Le nom « {} » est déjà pris.
 “{}” isn't an IP address.
 « {} » n’est pas une adresse IP.
 
-“{}” isn't in the Trash any more
+“{}” isn’t in the Trash any more
 « {} » n’est plus dans la corbeille
 
 “{}” isn't known
 « {} » n’est pas connu
 
-“{}” isn't there any more
+“{}” isn’t there any more
 « {} » n’est plus là
 
 “{}” isn't understood
@@ -27454,10 +27832,13 @@ Heure « {} » non reconnue. Essayez 14:30 ou 2:30 PM.
 “{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
 « {} » n’a pas été supprimé, mais il n’a pas pu être remis à sa place : {}. Il est conservé à l’emplacement {}.
 
+“{}” wasn’t deleted. It’s now named “{}” in the backups folder.
+« {} » n’a pas été supprimé. Il s’appelle maintenant « {} » dans le dossier des sauvegardes.
+
 “{}” wasn’t deleted; it is now named “{}” in the same folder.
 « {} » n’a pas été supprimé ; il s’appelle maintenant « {} » dans le même dossier.
 
-“{}”, made {}{}. What's checked comes back:
+“{}”, made {}{}. What’s checked comes back:
 « {} », faite {}{}. Ce qui est coché revient :
 
 “{}”’s folder is now {}. Agents already running stay where they are.
@@ -27803,6 +28184,12 @@ Un lieu fictif
 Prepare the Upgrade to Fedora {}…
 Préparer la mise à niveau vers Fedora {}…
 
+New Screen on This Computer…
+Nouvel écran sur cet ordinateur…
+
+New Screen on {}…
+Nouvel écran sur {}…
+
 New Screen…
 Nouvel écran…
 
@@ -27858,6 +28245,7 @@ New Package
 Nouveau paquet
 
 Updated {n}
+one: {n} mis à jour
 other: {n} mis à jour
 
 Installed {n}
@@ -28508,6 +28896,12 @@ Aucune modification à apporter.
 
 Setup kept your login screen because it can only restore GDM or SDDM.
 Le programme d’installation a conservé votre écran de connexion, car il ne peut rétablir que GDM ou SDDM.
+
+Setup paused to protect running screens ({}). Check the Agent Screens app, too. Try again when the screens have stopped.
+La configuration est en pause pour protéger les écrans actifs ({}). Vérifiez aussi l’application Écrans d’agents. Réessayez après l’arrêt des écrans.
+
+Setup paused to protect running screens on this host ({}). Try again when the screens have stopped.
+La configuration est en pause pour protéger les écrans actifs sur cet hôte ({}). Réessayez après l’arrêt des écrans.
 
 Olo couldn’t add the plymouth hook. Add plymouth after systemd or udev in the active mkinitcpio HOOKS list, then try again.
 Olo n’a pas pu ajouter le module plymouth. Ajoutez plymouth après systemd ou udev dans la liste HOOKS active de mkinitcpio, puis réessayez.
@@ -31905,6 +32299,123 @@ Il faut un noyau plus récent et linux-firmware avec les réglages des haut-parl
 A kernel update may restore sound.
 Une mise à jour du noyau pourrait rétablir le son.
 
+Guard the keys against a flood of controller events
+Protéger les touches en cas d’afflux d’événements du contrôleur
+
+Guard the Keys
+Protéger les touches
+
+Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
+Les événements répétés du contrôleur intégré d’un portable peuvent ralentir les touches de luminosité, l’affichage de la charge et la détection USB-C. Un ThinkPad P1 signalait son chargeur 23 fois par seconde. Olo compile olo_ec_storm pour ce noyau et le charge à chaque démarrage. Pendant le traitement du premier événement, le module compte les répétitions et laisse passer les autres événements.
+
+TCP could send with BBRv3
+TCP pourrait envoyer des données avec BBRv3
+
+Use BBRv3
+Utiliser BBRv3
+
+New TCP connections use {0}. BBRv3 estimates the available bandwidth and round-trip time to pace outgoing data. On a 50 Mbit/s link with a 40 ms round trip, BBRv3 sent 45.8 Mbit/s with a 43 ms round trip. CUBIC sent 47.1 Mbit/s with a 69 ms round trip. The sender controls the speed of incoming data. {1}
+Les nouvelles connexions TCP utilisent {0}. BBRv3 estime la bande passante disponible et le temps d’aller-retour pour réguler les envois. Sur une liaison de 50 Mbit/s avec un aller-retour de 40 ms, BBRv3 a atteint 45,8 Mbit/s avec un aller-retour de 43 ms. CUBIC a atteint 47,1 Mbit/s avec 69 ms. L’expéditeur contrôle le débit des données reçues. {1}
+
+CUBIC is the Linux default. During an upload, it fills the queue on the slowest link until a packet drops. Other traffic waits behind it.
+Linux utilise CUBIC par défaut. Lors d’un envoi, CUBIC remplit la file d’attente du maillon le plus lent jusqu’à la perte d’un paquet. Le reste du trafic doit attendre.
+
+In the same test, BBRv1 retransmitted 0.6% of its data and BBRv3 retransmitted 0.03%. Alongside a CUBIC connection, BBRv1 took 40 of the 50 Mbit/s. BBRv3 took 25 Mbit/s.
+Lors du même test, BBRv1 a retransmis 0,6 % des données et BBRv3, 0,03 %. En partageant la liaison avec une connexion CUBIC, BBRv1 a utilisé 40 des 50 Mbit/s disponibles. BBRv3 en a utilisé 25.
+
+This kernel supplies BBRv3 as {}. Olo selects it now and at every start.
+Ce noyau fournit BBRv3 sous le nom {}. Olo le sélectionne maintenant et à chaque démarrage.
+
+Olo builds tcp_bbr3 in a few seconds the first time each new kernel starts. It loads the module at every start and uses it for new connections.
+Olo compile tcp_bbr3 en quelques secondes au premier démarrage de chaque nouveau noyau. Il charge le module à chaque démarrage et l’utilise pour les nouvelles connexions.
+
+Olo first installs the kernel headers, compiler and make.
+Olo installe d’abord les en-têtes du noyau, le compilateur et make.
+
+The last attempt failed. {}
+La dernière tentative a échoué. {}
+
+Restart to use the updated BBRv3 module
+Redémarrer pour utiliser le module BBRv3 mis à jour
+
+The running kernel still uses an older tcp_bbr3 module. Restart to load the installed version.
+Le noyau en cours d’exécution utilise encore un ancien module tcp_bbr3. Redémarrez pour charger la version installée.
+
+Update the BBRv3 service
+Mettre à jour le service BBRv3
+
+This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
+Cet ordinateur utilise encore une ancienne version d’olo-bbr3. Les versions précédentes perdaient 256 octets de mémoire par connexion TCP sortante. Mettez le service à jour, puis redémarrez l’ordinateur pour charger le nouveau module.
+
+Post-Quantum Transition
+Passage à la cryptographie post-quantique
+
+Post-Quantum Transition…
+Passage à la cryptographie post-quantique…
+
+Post-Quantum Cryptography Transition
+Passage à la cryptographie post-quantique
+
+1. OS Upgrades
+1. Mises à jour du système
+
+2. Keys & Tunnels
+2. Clés et tunnels
+
+3. Verification
+3. Vérification
+
+Review Summary
+Voir le récapitulatif
+
+Remaining Items
+Éléments à traiter
+
+Protected Layers
+Couches protégées
+
+Protocols Set by Other Providers
+Protocoles définis par d’autres fournisseurs
+
+RSA {}-bit
+RSA {} bits
+
+DSA (1024-bit)
+DSA (1024 bits)
+
+• {} ({}). Retire this key once its replacement is in use.
+• {} ({}). Retirez cette clé dès que la nouvelle est en service.
+
+• WireGuard {}. Add PresharedKey at both ends of the tunnel.
+• WireGuard {}. Ajoutez PresharedKey aux deux extrémités du tunnel.
+
+• LUKS {} ({}). Back up the volume before encrypting it again offline.
+• LUKS {} ({}). Sauvegardez le volume avant de le chiffrer à nouveau hors ligne.
+
+• {} ({}). {}
+• {} ({}). {}
+
+SSH Key Rotation
+Renouvellement des clés SSH
+
+Recommended OS-Level Upgrades
+Mises à jour système recommandées
+
+Apply Selected Upgrades
+Appliquer les mises à jour sélectionnées
+
+Auditing system cryptography…
+Vérification de la cryptographie du système…
+
+OS-Level Hardening
+Protection du système
+
+All automatic OS-level post-quantum upgrades are already in place.
+Le système a déjà reçu toutes les mises à jour automatiques de cryptographie post-quantique.
+
+Olo’s Post-Quantum Encryption
+Chiffrement post-quantique d’Olo
+
 A firmware update may restore sound.
 Une mise à jour du micrologiciel pourrait rétablir le son.
 
@@ -32281,8 +32792,8 @@ Browser et Ladybird se mettent à jour ensemble.
 Browser and services
 Browser et services
 
-Browser asks where to save each file. The file panel starts in your Downloads folder.
-Browser vous demande où enregistrer chaque fichier. Le sélecteur s’ouvre dans votre dossier Téléchargements.
+Browser saves downloads in your Downloads folder.
+Browser enregistre les fichiers téléchargés dans votre dossier Téléchargements.
 
 Browser can be moved once its private windows and the windows of its other profiles are closed.
 Pour déplacer Browser, fermez ses fenêtres privées et celles des autres profils.
@@ -32313,6 +32824,9 @@ Browser n’a pas pu afficher l’image de la page.
 
 Browser could not open the page.
 Browser n’a pas pu ouvrir la page.
+
+“{}” could not be found
+Impossible de trouver « {} »
 
 Browser couldn’t clear all site data.
 Browser n’a pas pu effacer toutes les données du site.
@@ -32451,6 +32965,12 @@ Fermez un autre onglet pour libérer de la mémoire, puis rechargez cette page.
 
 Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
 Fermer « {} » ? Vous risquez de perdre les modifications non enregistrées. Les autres onglets utilisant le même processus resteront ouverts.
+
+Another copy of Browser is using this profile. Close that copy, then reload the page.
+Une autre instance de Browser utilise ce profil. Fermez-la, puis rechargez la page.
+
+Closing this window will stop this profile’s unfinished downloads.
+Si vous fermez cette fenêtre, les téléchargements en cours pour ce profil s’arrêteront.
 
 Closing Browser now will stop unfinished downloads.
 Si vous fermez Browser maintenant, les téléchargements en cours s’arrêteront.
@@ -32710,8 +33230,8 @@ Nouvelle fenêtre privée
 No bookmarks yet.
 Aucun signet pour le moment.
 
-No downloads yet.
-Aucun téléchargement pour le moment.
+No downloads to show.
+Aucun téléchargement à afficher.
 
 No matching passkey was found.
 Aucune clé d’accès correspondante.
@@ -33618,6 +34138,15 @@ Aucun compte pour le moment
 No account ready
 Aucun compte prêt
 
+No account screens on this computer.
+Votre compte n’a aucun écran sur cet ordinateur.
+
+No account screens on {}.
+Votre compte n’a aucun écran sur {}.
+
+No account screens yet.
+Votre compte n’a pas encore d’écran.
+
 Couldn’t save sign-in
 Échec de l’enregistrement de la connexion
 
@@ -33625,7 +34154,7 @@ Transcript needs repair
 Transcription à réparer
 
 Couldn’t verify accounts
-Vérification des comptes impossible
+Échec du contrôle des comptes
 
 Couldn’t verify the account change. Refresh Providers and try again.
 Impossible de vérifier le changement de compte. Actualisez Fournisseurs et réessayez.
@@ -34318,6 +34847,9 @@ Examiner les demandes
 
 Run {}
 Exécution {}
+
+Run {} or use the button below.
+Exécutez {} ou utilisez le bouton ci-dessous.
 
 Runs
 Exécutions
@@ -35131,6 +35663,9 @@ Faire confiance aux fichiers locaux du projet
 Try Again…
 Réessayer…
 
+The saved Claude plugin has changed. Check the skills/bundles folder on the host.
+Le module Claude enregistré a changé. Vérifiez le dossier skills/bundles sur l’hôte.
+
 Updating Olo’s skills…
 Mise à jour des compétences Olo…
 
@@ -35266,6 +35801,63 @@ Aucun compte {}
 
 Add an account to choose what Olo can use.
 Ajoutez un compte et choisissez ce qu’Olo peut utiliser.
+
+Olo uses a separate Google Cloud project for each account.
+Olo utilise un projet Google Cloud distinct pour chaque compte.
+
+Set Up with an Agent…
+Configurer avec un agent…
+
+The setup agent needs Olo Passwords. With 1Password selected, set up the account by hand.
+L’agent a besoin d’Olo Passwords. Si 1Password est sélectionné, configurez le compte à la main.
+
+Claude Code sets up Google Cloud on its own screen. Olo Passwords fills in the login you choose without showing the agent your password.
+Claude Code configure Google Cloud sur son propre écran. Olo Passwords saisit les identifiants de votre choix sans montrer votre mot de passe à l’agent.
+
+Reading logins from Olo Passwords…
+Lecture des identifiants dans Olo Passwords…
+
+Olo Passwords couldn’t list your logins. {}
+Olo Passwords n’a pas pu afficher vos identifiants. {}
+
+Olo Passwords has no logins. Add a Google login there or set up the account by hand.
+Olo Passwords ne contient aucun identifiant. Ajoutez-y vos identifiants Google ou configurez le compte à la main.
+
+Enter the client ID and secret from the Google Cloud project for {}.
+Saisissez l’ID et le secret client du projet Google Cloud de {}.
+
+Sign in as {} to use this Google Cloud project.
+Connectez-vous avec le compte {} pour utiliser ce projet Google Cloud.
+
+Use DiskBackup’s Google Cloud project for {}. Keep the same client so DiskBackup can still see its backups.
+Utilisez le projet Google Cloud de DiskBackup pour {}. Gardez le même client pour que DiskBackup puisse toujours voir ses sauvegardes.
+
+Enable the Gmail and CalDAV APIs. In Data Access, keep the Drive scope and add these two scopes.
+Activez les API Gmail et CalDAV. Dans « Accès aux données », conservez le champ d’application de Drive et ajoutez ces deux champs d’application.
+
+Olo couldn’t load DiskBackup’s Google Drive client. Cancel and check the account again.
+Olo n’a pas pu charger le client Google Drive de DiskBackup. Annulez et vérifiez à nouveau le compte.
+
+Claude Code is working on the “{}” agent screen. You can follow along in Terminal. The account will appear here when setup finishes.
+Claude Code travaille sur l’écran d’agent « {} ». Vous pouvez suivre son travail dans Terminal. Le compte apparaîtra ici à la fin de la configuration.
+
+Make a project
+Créer un projet
+
+Turn on its APIs
+Activer ses API
+
+Set up its sign-in
+Configurer la connexion
+
+Say what it may ask for
+Choisir les autorisations à demander
+
+Publish it (External only)
+Publier l’application (externe uniquement)
+
+Make its desktop client
+Créer le client de bureau
 
 An agent sets up one Google Cloud project per account.
 Un agent configure un projet Google Cloud par compte.
@@ -36723,7 +37315,7 @@ Document Word
 {} libres
 
 About Olo Agent Armada
-À propos de Olo Agent Armada
+À propos d’Olo Agent Armada
 
 Active Projects Only
 Projets actifs uniquement
@@ -37202,6 +37794,9 @@ Un autre import est déjà en cours. Attendez qu’il se termine, puis réessaye
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager : Sauvegarde ne peut pas annuler le remplacement de la clé de cet ordinateur sans au moins un de ses fichiers ici. Rien n’a été modifié. Restaurez d’abord les fichiers locaux ou laissez Token Manager décoché.
 
+Backup couldn’t confirm that the Passwords key in the login keyring was still the same.
+Sauvegarde n’a pas pu confirmer que la clé de Passwords dans le trousseau de session était toujours la même.
+
 Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
 Passwords : Sauvegarde ne peut pas annuler le remplacement de la clé de cet ordinateur sans « passwords.vault » ici. Rien n’a été modifié. Remettez le fichier en place ou ouvrez Passwords pour créer un nouveau coffre, puis importez de nouveau. Ou laissez Passwords décoché.
 
@@ -37246,6 +37841,63 @@ Le fichier du document n’a pas pu être lu ; la copie n’a donc pas été e
 
 The document’s file couldn’t be read, so nothing was exported.
 Le fichier du document n’a pas pu être lu ; rien n’a donc été exporté.
+
+Use a name ending in “.{}” for this export.
+Pour cet export, utilisez un nom se terminant par « .{} ».
+
+{} pictures
+Images de {}
+
+Picture {}
+Image {}
+
+“{}” couldn’t be read again.
+Impossible de relire « {} ».
+
+This isn’t an RTF document.
+Ce n’est pas un document RTF.
+
+You don’t have permission to read this file.
+Vous n’avez pas l’autorisation de lire ce fichier.
+
+This is a folder.
+Il s’agit d’un dossier.
+
+StyledEdit can only open regular files.
+StyledEdit ne peut ouvrir que des fichiers ordinaires.
+
+The computer couldn’t read or write the file.
+L’ordinateur n’a pas pu lire ou écrire le fichier.
+
+The temporary file changed during the save. Check “{}” before saving again.
+Le fichier temporaire a changé pendant l’enregistrement. Vérifiez « {} » avant d’enregistrer à nouveau.
+
+StyledEdit is still checking this file. Wait for the check to finish, then try again.
+StyledEdit vérifie encore ce fichier. Attendez la fin de la vérification, puis réessayez.
+
+StyledEdit is about to restart. Save again after it restarts.
+StyledEdit va redémarrer. Enregistrez à nouveau après le redémarrage.
+
+{} is busy. Try moving its windows again later.
+{} est occupé. Réessayez de déplacer ses fenêtres plus tard.
+
+StyledEdit couldn’t read the picture on the clipboard.
+StyledEdit n’a pas pu lire l’image du presse-papiers.
+
+“{}” couldn’t be opened.
+« {} » n’a pas pu être ouvert.
+
+“{}” couldn’t be imported.
+« {} » n’a pas pu être importé.
+
+“{}” couldn’t be written.
+« {} » n’a pas pu être écrit.
+
+“{}” couldn’t be shown in Tracker.
+« {} » n’a pas pu être affiché dans Tracker.
+
+“{}” isn’t a picture StyledEdit can read.
+« {} » n’est pas une image que StyledEdit sait lire.
 
 StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
 StyledEdit est sur le point de redémarrer pour une mise à niveau ; rien n’a donc été exporté. Exportez de nouveau après le redémarrage.
@@ -37375,6 +38027,9 @@ Token Manager mettra ses comptes en pause lors de leur prochaine ouverture. Acti
 
 Token Manager will pause its saved Antigravity accounts when it next opens them.
 Token Manager mettra ses comptes Antigravity enregistrés en pause lors de leur prochaine ouverture.
+
+Olo saved the command shortcuts from the backup’s settings in “commands.json”.
+Olo a enregistré dans « commands.json » les raccourcis de commandes des réglages sauvegardés.
 
 1 of the backup’s files was already written here.
 1 fichier de la sauvegarde a déjà été écrit ici.
@@ -37539,6 +38194,66 @@ Ce disque ne peut pas les conserver avec « {} ». Le texte a été enregistr�
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 Ses images n’ont pas pu être stockées. Libérez de l’espace dans votre dossier personnel, puis ouvrez-le à nouveau.
 
+Header & Footer
+En-tête et pied de page
+
+Page Header
+En-tête
+
+Page Footer
+Pied de page
+
+Left:
+Gauche :
+
+Center:
+Centre :
+
+Right:
+Droite :
+
+Header Left
+En-tête à gauche
+
+Header Center
+En-tête au centre
+
+Header Right
+En-tête à droite
+
+Footer Left
+Pied de page à gauche
+
+Footer Center
+Pied de page au centre
+
+Footer Right
+Pied de page à droite
+
+{page} shows the page number. {pages} shows the total.
+{page} indique la page en cours et {pages} le nombre de pages.
+
+“{}” couldn’t be printed.
+« {} » n’a pas pu être imprimé.
+
+StyledEdit is still reading this document. Wait for it to finish, then print again.
+StyledEdit lit encore ce document. Attendez la fin de la lecture, puis relancez l’impression.
+
+The document changed while the Print panel was open. Check the document and print again.
+Le document a changé pendant que le panneau d’impression était ouvert. Vérifiez le document et relancez l’impression.
+
+The document closed before it could be printed.
+Le document a été fermé avant de pouvoir être imprimé.
+
+The picture couldn’t be pasted.
+Impossible de coller l’image.
+
+StyledEdit couldn’t store the picture. Free some space in your home folder, then paste again.
+StyledEdit n’a pas pu enregistrer l’image. Libérez de l’espace dans votre dossier personnel, puis collez à nouveau l’image.
+
+StyledEdit couldn’t store the picture. {}.
+StyledEdit n’a pas pu enregistrer l’image. {}.
+
 Its pictures couldn’t be stored. {}
 Ses images n’ont pas pu être stockées. {}
 
@@ -37553,6 +38268,36 @@ Enregistrer les modifications de « {} » avant de revenir à la version enreg
 
 Save changes to “{}” before moving on?
 Enregistrer les modifications de « {} » avant de continuer ?
+
+Olo couldn’t load the restored command shortcuts. The previous shortcuts are still active.
+Olo n’a pas pu charger les raccourcis de commande restaurés. Les anciens raccourcis sont toujours actifs.
+
+Bluetooth isn’t available on this screen.
+Le Bluetooth n’est pas disponible sur cet écran.
+
+Some folder names can’t be shown.
+Certains noms de dossier ne peuvent pas être affichés.
+
+The folder path isn’t valid UTF-8.
+Le chemin du dossier n’est pas en UTF-8 valide.
+
+The host couldn’t start reading it.
+L’hôte n’a pas pu commencer la lecture.
+
+Download the latest Olo Agent Armada AppImage from GitHub Releases.
+Téléchargez la dernière AppImage d’Olo Agent Armada depuis GitHub Releases.
+
+Stop recording and save the video before logging out?
+Arrêter l’enregistrement et sauvegarder la vidéo avant de vous déconnecter ?
+
+Stop recording and save the video before restarting?
+Arrêter l’enregistrement et sauvegarder la vidéo avant de redémarrer ?
+
+Stop recording and save the video before shutting down?
+Arrêter l’enregistrement et sauvegarder la vidéo avant de éteindre l’ordinateur ?
+
+Screenshot can’t find the original file. It may have moved or changed.
+Capture d’écran ne trouve pas le fichier d’origine. Il a peut-être été déplacé ou modifié.
 
 Save changes to “{}” before logging out?
 Enregistrer les modifications de « {} » avant de vous déconnecter ?
@@ -38800,11 +39545,14 @@ Expérimental
 Enable OTalk
 Activer OTalk
 
+OTalk Apps
+Applications OTalk
+
 New App…
 Nouvelle application…
 
-With the OTalk pilot installed, you can run its apps and choose New App… from the Deskbar menu.
-Avec la version pilote d’OTalk installée, vous pouvez lancer ses apps et choisir « Nouvelle application… » dans le menu Deskbar.
+Choose OTalk Apps from the O menu in Deskbar. To make your own app, choose New App…
+Dans le menu O de la Deskbar, choisissez « Applications OTalk ». Pour créer votre propre application, choisissez « Nouvelle application… »
 
 Close all OTalk windows before turning off OTalk.
 Fermez toutes les fenêtres d’OTalk avant de le désactiver.
@@ -40783,6 +41531,12 @@ Vérifiez la compétence ci-dessous. La configuration n’accorde aucun accès e
 Rex couldn’t add the skill under a new name.
 Rex n’a pas pu ajouter la compétence sous un nouveau nom.
 
+Timed out waiting for Rex.
+Rex n’a pas répondu à temps.
+
+Rex isn’t running. Open Rex to browse files on remote hosts.
+Rex n’est pas en cours d’exécution. Ouvrez Rex pour parcourir les fichiers des hôtes distants.
+
 Rex couldn’t find your home folder.
 Rex n’a pas trouvé votre dossier personnel.
 
@@ -42237,6 +42991,102 @@ Attendez que la dernière modification soit appliquée, puis réessayez.
 
 This reply is too large. Shorten it and try again.
 Cette réponse est trop longue. Raccourcissez-la, puis réessayez.
+
+Open the Link in a New Window?
+Ouvrir le lien dans une nouvelle fenêtre ?
+
+Which Window Should Open the Link?
+Dans quelle fenêtre ouvrir le lien ?
+
+Chrome has no open windows. “{}” will open in a new one.
+Aucune fenêtre Chrome n’est ouverte. « {} » s’ouvrira dans une nouvelle fenêtre.
+
+Chrome has one window left. To open “{}” there, press A or click the preview.
+Il reste une seule fenêtre Chrome. Pour y ouvrir « {} », appuyez sur A ou cliquez sur l’aperçu.
+
+Chrome has {} windows. To open “{}”, click a preview or press its letter.
+Chrome a {} fenêtres ouvertes. Pour ouvrir « {} », cliquez sur un aperçu ou appuyez sur la lettre indiquée.
+
+Members
+Membres
+
+Login server
+Serveur de connexion
+
+Shared server
+Serveur partagé
+
+Not in use
+Inutilisé
+
+Person:
+Personne :
+
+Since it last started
+Depuis le dernier démarrage
+
+The last 500 lines
+Les 500 dernières lignes
+
+To restart:
+Pour redémarrer :
+
+What went wrong:
+Détails du problème :
+
+Put Back…
+Rétablir…
+
+Reading {}’s settings…
+Lecture des réglages de {}…
+
+Rex sets this as {}:
+Rex définit cette valeur en tant que {} :
+
+Olo Rex Client sets these {} settings as {}:
+Olo Rex Client modifie ces {} réglages en tant que {} :
+
+Rex sets this back as {}:
+Rex rétablit cette valeur en tant que {} :
+
+Olo Rex Client sets these {} settings back as {}:
+Olo Rex Client rétablit ces {} réglages en tant que {} :
+
+Olo Rex Client sets these back as {}:
+Olo Rex Client rétablit ces valeurs en tant que {} :
+
+Olo Rex Client removes this as {}:
+Olo Rex Client supprime cette entrée en tant que {} :
+
+New accounts
+Nouveaux comptes
+
+Accounts here
+Comptes de cet hôte
+
+Rex service file
+Fichier de service de Rex
+
+out of date
+obsolète
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+La modification des réglages de {} exige les droits root. Sur cet hôte, {} ne peut pas utiliser sudo sans mot de passe. Déverrouillez Olo Passwords ou ajoutez-y une clé acceptée par root sur {}.
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+La modification des réglages de {} exige les droits root. Sur cet hôte, {} ne peut pas utiliser sudo sans mot de passe. Choisissez une clé acceptée par root sur {}. Si aucune ne convient, ajoutez votre clé publique à /root/.ssh/authorized_keys sur cet ordinateur, puis réessayez.
+
+Start…
+Démarrer…
+
+Stop…
+Arrêter…
+
+Allow…
+Autoriser…
+
+Olo Passwords has no SSH keys to offer
+Olo Passwords n’a aucune clé SSH à proposer
 
 Computer:
 Ordinateur :
@@ -47729,9 +48579,6 @@ Removed items
 Reordered
 Ordre modifié
 
-Not shown
-Non affiché
-
 The example shows the same text.
 L’exemple affiche le même texte.
 
@@ -48038,9 +48885,6 @@ Connectez-vous avec votre propre compte plutôt qu’avec root.
 Stop Server and Set Up
 Arrêter le serveur et configurer
 
-Olo Passwords has no SSH keys to offer
-Olo Passwords n’a aucune clé SSH à proposer
-
 Every session open on the shared server ends.
 Toutes les sessions ouvertes sur le serveur partagé prendront fin.
 
@@ -48148,42 +48992,6 @@ Cet ordinateur utilise une distribution Linux inconnue de Rex. Rex se configure 
 
 The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
 Le serveur de connexion nécessite systemd, qui ne fonctionne pas sur cet ordinateur. La documentation de Rex explique comment le configurer avec OpenRC.
-
-Login server
-Serveur de connexion
-
-Shared server
-Serveur partagé
-
-Members
-Membres
-
-Person:
-Personne :
-
-Allow…
-Autoriser…
-
-Start…
-Démarrer…
-
-Stop…
-Arrêter…
-
-Not in use
-Inactif
-
-What went wrong:
-Détails du problème :
-
-Reading {}’s settings…
-Lecture des réglages de {}…
-
-Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
-La modification des réglages de {} exige les droits root. Sur cet hôte, {} ne peut pas utiliser sudo sans mot de passe. Déverrouillez Olo Passwords ou ajoutez-y une clé acceptée par root sur {}.
-
-Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
-La modification des réglages de {} exige les droits root. Sur cet hôte, {} ne peut pas utiliser sudo sans mot de passe. Choisissez une clé acceptée par root sur {}. Si aucune ne convient, ajoutez votre clé publique à /root/.ssh/authorized_keys sur cet ordinateur, puis réessayez.
 
 Set Up Account Items {}
 Configurer {}

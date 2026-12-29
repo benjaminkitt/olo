@@ -6,7 +6,7 @@
 //! shows) is the app's to keep.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -23,6 +23,51 @@ use crate::{
 pub struct Item {
     pub etag: String,
     pub ics: String,
+}
+
+/// A collection can be shared with another signed-in account at the
+/// same address. Its place in the book may change on any refresh.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CalendarId {
+    pub account: String,
+    pub href: String,
+}
+
+impl From<&Kept> for CalendarId {
+    fn from(kept: &Kept) -> Self {
+        Self { account: kept.account.clone(), href: kept.href.clone() }
+    }
+}
+
+/// Calendar and Command Palette use the same visibility choices.
+/// The calendar colours name hues in the current look.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Choices {
+    /// Older settings apply to every account with this URL.
+    pub hidden: BTreeSet<String>,
+    pub hues: BTreeMap<String, String>,
+    /// A later choice overrides only this account's copy.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    visible: BTreeMap<String, BTreeMap<String, bool>>,
+}
+
+impl Choices {
+    pub fn shows(&self, id: &CalendarId) -> bool {
+        self.shows_collection(&id.account, &id.href)
+    }
+
+    pub(crate) fn shows_collection(&self, account: &str, href: &str) -> bool {
+        self.visible.get(account).and_then(|urls| urls.get(href)).copied().unwrap_or_else(|| !self.hidden.contains(href))
+    }
+
+    pub fn show(&mut self, id: &CalendarId, on: bool) -> bool {
+        if self.shows(id) == on {
+            return false;
+        }
+        self.visible.entry(id.account.clone()).or_default().insert(id.href.clone(), on);
+        true
+    }
 }
 
 /// A calendar kept.

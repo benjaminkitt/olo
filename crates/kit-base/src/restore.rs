@@ -274,9 +274,8 @@ pub fn exec_on_upgrade() {
 }
 
 /// How long a service has to finish what it has under way once it is told
-/// of a new version ([`Upgrade`]). After that it becomes the new version
-/// all the same: olo-session leaves alone a program that says it waits, so
-/// nothing else would end one that is stuck.
+/// of a new version ([`Upgrade`]). At the limit the watcher takes over,
+/// unless the store still has writes in progress or waiting.
 const FINISHES_WITHIN: Duration = Duration::from_secs(5 * 60);
 
 /// The upgrade of a session service that has a loop of its own, and things
@@ -288,6 +287,10 @@ const FINISHES_WITHIN: Duration = Duration::from_secs(5 * 60);
 /// between one thing and the next, takes on nothing new once it says so,
 /// and once nothing is under way calls [`Upgrade::deliver`] and
 /// [`Upgrade::become_new_version`].
+///
+/// The service and watcher share a five-minute deadline. If the store
+/// is still busy then, both leave the old service running. It clears its
+/// waiting marker, keeps its saves in order and can take another request.
 ///
 /// The marker goes before the new version starts, when this is dropped (the
 /// service ends by itself), and when SIGTERM or SIGINT ends the process
@@ -309,7 +312,7 @@ enum Turn {
     #[default]
     Running,
     /// A new version waits for this one to finish. The marker is there.
-    Asked,
+    Asked(Instant),
     /// The service ends by itself.
     Ended,
 }
@@ -337,21 +340,21 @@ impl Upgrade {
             use std::io::Read as _;
             let mut byte = [0u8; 1];
             while signals.read_exact(&mut byte).is_ok() {
+                let until = Instant::now() + shared.limit;
                 {
                     let mut turn = shared.turn();
                     if *turn == Turn::Ended {
                         return;
                     }
                     wait_marked(true);
-                    *turn = Turn::Asked;
+                    *turn = Turn::Asked(until);
                 }
                 wake();
-                let until = Instant::now() + shared.limit;
                 let mut turn = shared.turn();
-                while *turn == Turn::Asked {
+                while *turn == Turn::Asked(until) {
                     let left = until.saturating_duration_since(Instant::now());
                     if left.is_zero() {
-                        tracing::warn!("still busy {} s after an upgrade: becoming the new version all the same", shared.limit.as_secs());
+                        tracing::warn!("service still busy after {} s, checking for unfinished saves before upgrading", shared.limit.as_secs());
                         shared.exec(turn);
                         wake();
                         break;
@@ -365,7 +368,7 @@ impl Upgrade {
 
     /// Whether a new version waits for this one to finish.
     pub fn asked(&self) -> bool {
-        *self.0.turn() == Turn::Asked
+        matches!(*self.0.turn(), Turn::Asked(_))
     }
 
     /// Waits until everything given to `notes` is sent, and what was pressed
@@ -376,10 +379,9 @@ impl Upgrade {
         notes.delivered(self.0.limit);
     }
 
-    /// Becomes the new version, once one is asked for, with everything saved
-    /// on disk ([`crate::store::flush`]). This returns only if the new
-    /// version couldn't be started: [`Upgrade::asked`] is false again, the
-    /// service goes on as it is, and olo-session can ask again.
+    /// Becomes the requested version once the store finishes. If the
+    /// deadline expires during a save or the new version can't start,
+    /// [`Upgrade::asked`] goes back to false and olo-session can ask again.
     pub fn become_new_version(&self) {
         self.0.exec(self.0.turn());
     }
@@ -399,12 +401,27 @@ impl Shared {
         self.turn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn exec(&self, mut turn: MutexGuard<'_, Turn>) {
-        if *turn != Turn::Asked {
+    fn exec(&self, turn: MutexGuard<'_, Turn>) {
+        let Turn::Asked(until) = *turn else { return };
+        // Neither the watcher nor the service holds up the other while
+        // waiting for disk. Only the same request can still start an exec.
+        drop(turn);
+        let flushed = crate::store::hold_flushed_until(until);
+        let mut turn = self.turn();
+        if *turn != Turn::Asked(until) {
             return;
         }
-        crate::store::flush();
         wait_marked(false);
+        if let Some(_flushed) = flushed {
+            self.replace();
+        } else {
+            tracing::warn!("the store is still saving at the upgrade deadline, keeping the current version");
+        }
+        *turn = Turn::Running;
+        self.changed.notify_all();
+    }
+
+    fn replace(&self) {
         tracing::info!("upgraded: becoming the new version");
         let env: Vec<(&str, String)> = self.hand.iter().map(|(name, fd)| (*name, fd.as_raw_fd().to_string())).collect();
         for (_, fd) in &self.hand {
@@ -415,8 +432,6 @@ impl Shared {
             close_on_exec(fd.as_raw_fd(), true);
         }
         tracing::warn!("couldn't become the new version ({e}): going on as this one");
-        *turn = Turn::Running;
-        self.changed.notify_all();
     }
 }
 
@@ -674,16 +689,28 @@ mod tests {
     #[test]
     fn a_service_that_never_finishes_becomes_the_new_version_at_the_limit() {
         // The signal and the exec are the whole process's: one of its own.
-        const CHILD: &str = "OLO_KIT_TEST_LIMIT";
         const HANDED: &str = "OLO_KIT_TEST_LOCK";
-        const CASE: [&str; 3] = ["--exact", "restore::tests::a_service_that_never_finishes_becomes_the_new_version_at_the_limit", "--nocapture"];
-        let Some(old) = std::env::var_os(CHILD).map(PathBuf::from).filter(|_| std::env::args().skip(1).eq(CASE)) else {
-            let dir = tempfile::tempdir().unwrap();
-            let out = Command::new(std::env::current_exe().unwrap()).args(CASE).env(CHILD, dir.path().join("old")).env("XDG_RUNTIME_DIR", dir.path()).output().unwrap();
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            assert!(out.status.success() && stdout.contains("1 passed"), "{stdout}{}", String::from_utf8_lossy(&out.stderr));
+        let test = "restore::tests::a_service_that_never_finishes_becomes_the_new_version_at_the_limit";
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_KIT_TEST_LIMIT", test, args: &["--exact", test, "--nocapture"] };
+        if !invocation.is_child() {
+            let dir = crate::test_dir::new("upgrade-limit-");
+            let mut cmd = Command::new(std::env::current_exe().unwrap());
+            let mut child = invocation.prepare(cmd.env_clear()).env("TMPDIR", dir.path()).env("HOME", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).spawn().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(75);
+            while child.try_wait().unwrap().is_none() {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    panic!("the service did not finish its upgrade");
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(child.wait().unwrap().success());
+            assert_eq!(std::fs::read(dir.path().join("saved")).unwrap(), b"new");
             return;
-        };
+        }
+        let old = std::env::temp_dir().join("old");
+        let saved = std::env::temp_dir().join("saved");
         let me = std::process::id();
         if let Ok(before) = std::fs::read_to_string(&old) {
             assert_eq!(before, me.to_string(), "another process");
@@ -691,15 +718,38 @@ mod tests {
             let again = std::fs::File::open(&old).unwrap().try_lock();
             assert!(matches!(again, Err(std::fs::TryLockError::WouldBlock)), "the lock was let go of");
             assert!(std::env::var_os(HANDED).is_some(), "the new version isn't told of the lock");
+            assert_eq!(std::fs::read(saved).unwrap(), b"new", "the upgrade lost the newer save");
             return;
         }
         std::fs::write(&old, me.to_string()).unwrap();
         let lock = std::fs::File::open(&old).unwrap();
         lock.try_lock().unwrap();
         let (tx, woken) = std::sync::mpsc::channel();
-        let _upgrade = Upgrade::listen_within(Duration::ZERO, vec![(HANDED, lock.into())], move || {
+        let upgrade = Upgrade::listen_within(Duration::ZERO, vec![(HANDED, lock.into())], move || {
             let _ = tx.send(());
         });
+        // The writer has already taken its job. An empty queue alone
+        // cannot tell the service that the save has finished.
+        let (ready, started) = std::sync::mpsc::channel();
+        let (go, held) = std::sync::mpsc::channel::<()>();
+        let first = saved.clone();
+        crate::store::edit(move || {
+            ready.send(()).unwrap();
+            let _ = held.recv_timeout(Duration::from_secs(75));
+            std::fs::write(first, b"old").unwrap();
+        });
+        started.recv_timeout(Duration::from_secs(75)).expect("the store did not start its write");
+        // SAFETY: this test child installed the upgrade signal handler.
+        unsafe { libc::kill(me as libc::pid_t, libc::SIGURG) };
+        woken.recv_timeout(Duration::from_secs(75)).expect("the service wasn't asked to upgrade");
+        woken.recv_timeout(Duration::from_secs(5)).expect("the upgrade deadline blocked on the store");
+        assert!(!upgrade.asked());
+        assert!(!waiting_marker(me).exists());
+        // The old service still accepts saves. The retry must see the
+        // newer one, even though the first one is still in progress now.
+        crate::store::save_bytes(&saved, b"new".to_vec());
+        go.send(()).unwrap();
+        crate::store::flush();
         // SAFETY: a signal to this process, which handles it.
         unsafe { libc::kill(me as libc::pid_t, libc::SIGURG) };
         // Told of it, and busy ever after: only the exec ends this.

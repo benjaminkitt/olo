@@ -66,14 +66,15 @@ pub(super) fn change(push: &ServerPush) -> Option<(&str, &str, &str, usize)> {
 
 /// Which list `push` tells whole, if it does: the same list told again makes this one
 /// needless. (A project's pins can be megabytes, told again at each change: without this a
-/// few of them filled the lane while a link stalled.) An inventory of screens is none: one
-/// that lacks a source leaves what the one before it said of that source standing.
+/// few of them filled the lane while a link stalled.) A partial screen inventory
+/// leaves the previous list in force for each source that did not answer.
 fn whole_list(push: &ServerPush) -> Option<(std::mem::Discriminant<ServerPush>, &str)> {
     use ServerPush::*;
     let of = match push {
         PinsUpdated { tree_id, .. } | BoardUpdated { tree_id, .. } | DeliveriesUpdated { tree_id, .. } => tree_id,
         VaultUpdated(vault) => &vault.tree_id,
         PresenceUpdated(_) | TreesUpdated(_) | PoolUpdated(_) | ProvidersUpdated(_) | ScreensUpdated(_) => "",
+        ScreenInventoryUpdated(view) if view.complete => "",
         _ => return None,
     };
     Some((std::mem::discriminant(push), of))
@@ -913,12 +914,12 @@ mod tests {
     fn a_screen_list_that_lacks_a_source_does_not_take_the_place_of_one_that_has_it() {
         let now = Instant::now();
         let queue = Queue::new(WIRE_LEVEL, true);
-        for account_complete in [true, false] {
-            let inventory = olo_armada_proto::ScreenInventory { account_complete, ..Default::default() };
+        for (revision, complete, account_complete) in [(1, true, true), (2, true, true), (3, false, true), (4, false, false)] {
+            let inventory = olo_armada_proto::ScreenInventory { revision: Some(revision), complete, account_complete, ..Default::default() };
             send(&queue, &Arc::new(WirePush::new(ServerPush::ScreenInventoryUpdated(inventory))), now).unwrap();
         }
-        let told: Vec<bool> = std::iter::from_fn(|| queue.take(now)).filter_map(|push| if let ServerPush::ScreenInventoryUpdated(i) = &push.push { Some(i.account_complete) } else { None }).collect();
-        assert_eq!(told, [true, false]);
+        let told: Vec<_> = std::iter::from_fn(|| queue.take(now)).filter_map(|push| if let ServerPush::ScreenInventoryUpdated(i) = &push.push { i.revision } else { None }).collect();
+        assert_eq!(told, [2, 3, 4]);
     }
 
     /// A quiet terminal's one change, let go because another terminal filled the lane, comes

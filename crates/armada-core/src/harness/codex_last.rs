@@ -306,6 +306,10 @@ impl Last {
 }
 
 impl TurnRecord {
+    pub(super) fn awaiting_codex_words(&self) -> bool {
+        !self.under_way_now() && self.ended.is_none() && self.last.answer.is_none() && !self.last.needs_input && matches!(self.last.end, End::Open | End::Holding(_) | End::Screen(_))
+    }
+
     pub(super) fn boundary(&mut self, interrupted: bool) {
         let last = &mut self.last;
         if let Some(old) = self.ended.take().and_then(|(_, words)| words).or_else(|| last.answer.take()) {
@@ -403,7 +407,7 @@ impl TurnRecord {
     /// still accepts a correction when Codex writes the final words.
     pub(crate) fn end_saved(&mut self, from_record: bool) {
         self.mark_told();
-        if !self.agy {
+        if self.cli == super::CliKind::Codex {
             self.last.end = match self.last.end {
                 End::Cancelled => End::Open,
                 _ if from_record => End::Answered,

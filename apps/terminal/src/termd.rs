@@ -377,7 +377,7 @@ fn spawn_reader(
                 let r = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
                 if r == 0 {
                     if feeder.deadline().is_some_and(|d| d <= Instant::now()) {
-                        feeder.flush(&mut *term.lock());
+                        feeder.flush(&mut *term.lock(), &shared);
                     }
                     if tail_due.is_some_and(|d| d <= Instant::now()) {
                         tail_due = None;
@@ -642,6 +642,7 @@ fn handle(st: &St, conn: u64, f: Frame) {
                 return;
             }
             let home = s.env.iter().find(|(k, _)| k == "HOME").map(|(_, v)| PathBuf::from(v));
+            let directory = spawn_directory(&spawn, f.fd.as_ref());
             // Never call `is_dir()` while holding the daemon-wide state lock (a
             // stalled NFS/FUSE/SSHFS mount would freeze every shell). `Pty::spawn`
             // runs `chdir` inside the forked child; if it fails, the child stays
@@ -650,7 +651,7 @@ fn handle(st: &St, conn: u64, f: Frame) {
             // The shell it stands in for: its lines, then when they're from.
             let before = spawn.restore.and_then(|id| take_kept(&kept_path(id)));
             let env = shell_env(&s.env, f.id, spawn.restore);
-            match pty::Pty::spawn(spawn.command.as_deref(), cwd.as_deref(), window_size(spawn.grid), &env) {
+            match pty::Pty::spawn(spawn.command.as_deref(), cwd.as_deref(), directory, window_size(spawn.grid), &env) {
                 Ok(p) => {
                     // A new shell (not a command, nor one restored): its
                     // welcome, if the person asked for one.
@@ -1695,6 +1696,23 @@ fn spawn_cwd_for_child(requested: Option<PathBuf>, home: Option<PathBuf>) -> Opt
     requested.or(home)
 }
 
+/// Only a fresh shell with an ambiguous folder gets a directory handle.
+fn spawn_directory<'a>(spawn: &wire::Spawn, directory: Option<&'a OwnedFd>) -> Option<&'a OwnedFd> {
+    let dir = directory?;
+    let fd = dir.as_raw_fd();
+    if fd <= 2 || spawn.command.is_some() || spawn.restore.is_some() || spawn.cwd.is_some() {
+        return None;
+    }
+    // SAFETY: both fcntl calls read flags from the descriptor in this frame.
+    let (flags, desc) = unsafe { (libc::fcntl(fd, libc::F_GETFL), libc::fcntl(fd, libc::F_GETFD)) };
+    let required = libc::O_PATH | libc::O_DIRECTORY;
+    if flags < 0 || flags & required != required || desc < 0 || desc & libc::FD_CLOEXEC == 0 {
+        return None;
+    }
+    let path = std::fs::read_link(format!("/proc/self/fd/{fd}")).ok()?;
+    path.as_os_str().as_encoded_bytes().ends_with(b" (deleted)").then_some(dir)
+}
+
 #[cfg(test)]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
@@ -1778,7 +1796,7 @@ mod tests {
         let cmd = vec!["/bin/sh".to_owned(), "-c".to_owned(), "pwd".to_owned()];
         let size = alacritty_terminal::event::WindowSize { num_cols: 80, num_lines: 24, cell_width: 8, cell_height: 16 };
         let env = vec![("PATH".to_owned(), "/usr/bin:/bin".to_owned()), ("HOME".to_owned(), "/var/tmp".to_owned())];
-        let p = super::pty::Pty::spawn(Some(&cmd), Some(&missing), size, &env).expect("spawn child with missing cwd");
+        let p = super::pty::Pty::spawn(Some(&cmd), Some(&missing), None, size, &env).expect("spawn child with missing cwd");
         let mut status = 0;
         // SAFETY: waiting on the child we just spawned.
         unsafe { libc::waitpid(p.pid, &mut status, 0) };
@@ -1799,7 +1817,7 @@ mod tests {
             let cmd = vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()];
             let size = alacritty_terminal::event::WindowSize { num_cols: 80, num_lines: 24, cell_width: 8, cell_height: 16 };
             let env = vec![("PATH".to_owned(), "/usr/bin:/bin".to_owned()), ("HOME".to_owned(), "/var/tmp".to_owned())];
-            let p = super::pty::Pty::spawn(Some(&cmd), Some(std::path::Path::new("/var/tmp")), size, &env).expect("spawn");
+            let p = super::pty::Pty::spawn(Some(&cmd), Some(std::path::Path::new("/var/tmp")), None, size, &env).expect("spawn");
             let shell = Shell { pid: p.pid, master: p.master };
             // (Once it's its own process group's, in front.)
             let s = shell.shared();
@@ -1823,9 +1841,13 @@ mod tests {
 
         /// The daemon's emulator of it, with olo-termd's listener.
         fn daemon(&self) -> (std::sync::Arc<super::io::Shared>, Term<super::Listener>) {
+            self.daemon_with_title(Default::default())
+        }
+
+        fn daemon_with_title(&self, title: std::sync::Arc<super::Mutex<Option<String>>>) -> (std::sync::Arc<super::io::Shared>, Term<super::Listener>) {
             let shared = std::sync::Arc::new(self.shared());
             let (writer, _) = std::sync::mpsc::channel();
-            let listener = super::Listener { title: Default::default(), attached: Default::default(), writer, shared: shared.clone() };
+            let listener = super::Listener { title, attached: Default::default(), writer, shared: shared.clone() };
             (shared, Term::new(Config::default(), &super::io::Size { cols: 80, rows: 24 }, listener))
         }
 
@@ -1849,11 +1871,70 @@ mod tests {
         }
     }
 
-    /// A title of this computer and user saying `dir`, as a shell's prompt
-    /// sets it.
-    fn title_of(dir: &str) -> Vec<u8> {
-        let here = super::said::here();
-        format!("\x1b]2;{}@{}:{dir}\x07", here.user, here.host).into_bytes()
+    #[test]
+    fn a_new_tab_distinguishes_a_literal_deleted_suffix_from_an_unlinked_folder() {
+        use super::wire;
+        use std::{
+            fs,
+            io::Read as _,
+            os::{
+                fd::{AsRawFd as _, OwnedFd},
+                unix::net::UnixStream,
+            },
+            path::Path,
+        };
+
+        fn ready(folder: &Path, pinned: Option<&OwnedFd>) -> Shell {
+            let cmd = ["/bin/sh".to_owned(), "-c".to_owned(), "printf '!'; read -r done".to_owned()];
+            let size = alacritty_terminal::event::WindowSize { num_cols: 80, num_lines: 24, cell_width: 8, cell_height: 16 };
+            let p = super::pty::Pty::spawn(Some(&cmd), Some(folder), pinned, size, &[]).unwrap();
+            let shell = Shell { pid: p.pid, master: p.master };
+            let mut fd = libc::pollfd { fd: shell.master.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            // SAFETY: this is the test shell's open master.
+            assert_eq!(unsafe { libc::poll(&mut fd, 1, 60_000) }, 1, "the shell never reported its start");
+            let mut byte = [0];
+            fs::File::from(shell.master.try_clone().unwrap()).read_exact(&mut byte).unwrap();
+            assert_eq!(byte, [b'!']);
+            shell
+        }
+        let root = super::test_dir::new("terminal-cwd-");
+        let home = root.path().join("home");
+        let literal = root.path().join("work (deleted)");
+        let gone = root.path().join("work");
+        for dir in [&home, &literal, &gone] {
+            fs::create_dir(dir).unwrap();
+        }
+        let cwd = |shell: &Shell| fs::read_link(format!("/proc/{}/cwd", shell.pid)).unwrap();
+        let (tx, rx) = UnixStream::pair().unwrap();
+        rx.set_read_timeout(Some(std::time::Duration::from_secs(60))).unwrap();
+        let mut reader = wire::Reader::new(rx);
+        let spawn = wire::Spawn { cwd: None, command: None, restore: None, grid: wire::Grid { cols: 80, rows: 24, cell_w: 8, cell_h: 16 } };
+        for removed in [false, true] {
+            let current = ready(if removed { &gone } else { &literal }, None);
+            if removed {
+                fs::remove_dir(&gone).unwrap();
+            }
+            assert_eq!(cwd(&current), literal, "both procfs links must have the same spelling");
+            let shared = current.shared();
+            let mut frame = wire::Frame::json(wire::SPAWN, 7, &spawn);
+            frame.fd = shared.pin_ambiguous_cwd(current.pid);
+            wire::write(&tx, &frame).unwrap();
+            drop(frame);
+            // The tab must still get the right folder if the process exits
+            // before the daemon opens it. Its PID is never dereferenced again.
+            let pid = current.pid;
+            drop(current);
+            assert!(shared.pin_ambiguous_cwd(pid).is_none());
+            let frame = reader.next().unwrap().unwrap();
+            let request = frame.parse::<wire::Spawn>().unwrap();
+            let pinned = super::spawn_directory(&request, frame.fd.as_ref()).unwrap();
+            let fallback = super::spawn_cwd_for_child(request.cwd, Some(home.clone())).unwrap();
+            let child = ready(&fallback, Some(pinned));
+            assert_eq!(&cwd(&child), if removed { &home } else { &literal });
+            assert!(fs::read_dir(format!("/proc/{}/fd", child.pid)).unwrap().all(|f| fs::read_link(f.unwrap().path()).ok().as_ref() != Some(&literal)), "the shell inherited the directory descriptor");
+        }
+        let other: OwnedFd = fs::File::open(&literal).unwrap().into();
+        assert!(super::spawn_directory(&spawn, Some(&other)).is_none());
     }
 
     /// What a shell says of where it is by OSC 7, while it has the
@@ -1873,17 +1954,38 @@ mod tests {
     /// by its title): the replay says where it is now, never the older.
     #[test]
     fn a_newer_title_is_what_a_reattach_has() {
-        let shell = Shell::start("exec sleep 10");
-        if super::said::here().user.is_empty() || super::said::here().host.is_empty() {
+        let shell = Shell::start("read -r line");
+        let here = super::said::here();
+        if here.user.is_empty() || here.host.is_empty() {
             return;
         }
-        let (daemon, mut term) = shell.daemon();
+        let title = std::sync::Arc::new(super::Mutex::new(None));
+        let (daemon, mut term) = shell.daemon_with_title(title.clone());
         let mut feeder = super::io::Feeder::default();
         feeder.feed(&mut term, &daemon, b"\x1b]7;file:///var/tmp/olo-a\x07$ ", &mut Vec::new());
-        feeder.feed(&mut term, &daemon, &title_of("/var/tmp/olo-b"), &mut Vec::new());
-        let title = Some(format!("{}@{}:/var/tmp/olo-b", super::said::here().user, super::said::here().host));
-        let replay = super::replay_of(&mut term, title.as_deref(), &daemon);
-        assert_eq!(shell.attached(&replay, &shell.shared()), Some(std::path::PathBuf::from("/var/tmp/olo-b")));
+        let root = super::test_dir::new("term-title-");
+        for name in ["draft", "draft "] {
+            std::fs::create_dir(root.path().join(name)).unwrap();
+        }
+        for (code, padding, end) in [(0, " ", "\x07"), (2, "", "\x1b\\")] {
+            for name in ["draft ", "draft"] {
+                let folder = root.path().join(name);
+                let text = format!("{}@{}:{padding}{}", here.user, here.host, folder.display());
+                if code == 2 {
+                    feeder.feed(&mut term, &daemon, b"\x1b[?2026h", &mut Vec::new());
+                }
+                for byte in format!("\x1b]{code};{text}{end}").as_bytes() {
+                    feeder.feed(&mut term, &daemon, &[*byte], &mut Vec::new());
+                }
+                if code == 2 {
+                    feeder.flush(&mut term, &daemon);
+                }
+                let visible = title.lock().unwrap().clone();
+                assert_eq!(visible.as_deref(), Some(text.trim()));
+                let replay = super::replay_of(&mut term, visible.as_deref(), &daemon);
+                assert_eq!(shell.attached(&replay, &shell.shared()), Some(folder));
+            }
+        }
     }
 
     /// A shell whose process follows its `cd` (bash's), moved since it

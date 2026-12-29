@@ -13,6 +13,8 @@ pub struct Node {
     pub role: &'static str,
     pub name: Option<SharedString>,
     pub value: Option<SharedString>,
+    /// The text beside a menu item, even when its swatch has a name.
+    pub detail: Option<SharedString>,
     /// Where it is in the window, in points.
     pub bounds: Bounds<Pixels>,
     pub enabled: bool,

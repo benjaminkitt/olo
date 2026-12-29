@@ -112,6 +112,73 @@ impl Bus {
     }
 }
 
+#[test]
+fn capture_waits_on_its_own_connection_and_can_still_ask_an_older_service() {
+    for (hold, legacy) in [(true, false), (true, true), (false, true)] {
+        let (client, peer) = UnixStream::pair().unwrap();
+        let (to, incoming) = mpsc::channel();
+        to.send(peer).unwrap();
+        let (done, result) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(put_away_via(move |_| Ok(client), "olo-screenshot", GUARD, hold));
+        });
+        let mut bus = Bus::accept(&incoming);
+        let mut call = bus.call(if hold { "BeginCapture" } else { "PutAway" });
+        if hold && legacy {
+            bus.conn.reply_error(&call.header(), "org.freedesktop.DBus.Error.UnknownMethod", &"older service").unwrap();
+            call = bus.call("PutAway");
+        }
+        assert_eq!(call.body().deserialize::<String>().unwrap(), "olo-screenshot");
+        bus.done(&call, ":1.5");
+        let capture = result.recv_timeout(GUARD).unwrap().expect("banners hidden");
+        drop(capture);
+        bus.disconnected();
+    }
+}
+
+#[test]
+fn a_share_waits_for_quiet_and_distinguishes_an_old_service_from_a_refusal() {
+    for (error, allowed) in [(None, true), (Some("org.freedesktop.DBus.Error.UnknownMethod"), true), (Some("org.freedesktop.DBus.Error.Failed"), false)] {
+        let (client, peer) = UnixStream::pair().unwrap();
+        let (to, incoming) = mpsc::channel();
+        to.send(peer).unwrap();
+        let (done, result) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(wait_via(move |_| Ok(client), GUARD, Barrier::Sharing).is_ok());
+        });
+        let mut bus = Bus::accept(&incoming);
+        let call = bus.call("BeforeSharing");
+        if let Some(error) = error {
+            bus.conn.reply_error(&call.header(), error, &"the screen is not ready").unwrap();
+        } else {
+            bus.done(&call, ":1.5");
+        }
+        assert_eq!(result.recv_timeout(GUARD).unwrap(), allowed);
+        bus.disconnected();
+    }
+}
+
+#[test]
+fn a_saved_capture_goes_only_to_the_service_that_can_hide_it() {
+    let (notes, incoming) = notifier(Arc::new(|_| {}));
+    notes.show_after_capture(Note::new("A capture on an older desktop"));
+    let mut bus = Bus::accept(&incoming);
+    bus.subscribe();
+    let old = bus.call("GetCapabilities");
+    bus.conn.send(&zbus::Message::method_return(&old.header()).unwrap().sender(":1.5").unwrap().build(&vec!["body"]).unwrap()).unwrap();
+    notes.show(None, Note::new("An ordinary notification"));
+    bus.answer(":1.5");
+    assert!(notes.sync(GUARD));
+    notes.show_after_capture(Note::new("Saved after upgrade"));
+    let new = bus.call("GetCapabilities");
+    bus.conn.send(&zbus::Message::method_return(&new.header()).unwrap().sender(":1.6").unwrap().build(&vec![olo_protocol::notifications::CAPTURE_HOLD]).unwrap()).unwrap();
+    let saved = bus.notify(":1.6", 0);
+    bus.number(&saved, ":1.6", 8);
+    assert!(notes.sync(GUARD));
+    drop(notes);
+    bus.disconnected();
+}
+
 // Keep reading after EOF so a cleanup call on the dead subscription
 // is observable even when the kernel would normally discard it.
 #[test]
@@ -454,6 +521,44 @@ fn a_close_before_an_answer_with_the_same_number_closes_the_note_it_was_of() {
     assert_eq!(heard.recv_timeout(GUARD).unwrap(), clicked(second, "default"));
     drop(notes);
     bus.disconnected();
+}
+
+#[test]
+fn a_close_while_an_update_is_queued_waits_for_its_result() {
+    const SERVICE: &str = ":1.5";
+    for accepted in [true, false] {
+        let (events, heard) = mpsc::channel();
+        let (notes, incoming) = notifier(Arc::new(move |e| events.send(e).unwrap()));
+        let id = notes.show(None, Note::new("Copying"));
+        let mut bus = Bus::accept(&incoming);
+        bus.subscribe();
+        bus.answer(SERVICE);
+        assert!(notes.sync(GUARD));
+        // The service hasn't answered another note yet, so the update
+        // is in the sender's queue when the original card goes away.
+        let other = notes.show(None, Note::new("Another copy"));
+        let in_flight = bus.notify(NAME, 0);
+        notes.show(Some(id), Note::new("Copied"));
+        bus.closed(SERVICE, 7);
+        bus.number(&in_flight, SERVICE, 8);
+        let update = bus.notify(NAME, 0);
+        bus.clicked(SERVICE, 8, "other");
+        if accepted {
+            bus.clicked(SERVICE, 9, "shown");
+            bus.number(&update, SERVICE, 9);
+        } else {
+            bus.refuse(&update, SERVICE);
+        }
+        assert_eq!(notes.delivered(GUARD), accepted);
+        let got = heard.try_iter().collect::<Vec<_>>();
+        if accepted {
+            assert_eq!(got, [clicked(other, "other"), clicked(id, "shown")]);
+        } else {
+            assert_eq!(got, [NoteEvent::Closed { id }, clicked(other, "other")]);
+        }
+        drop(notes);
+        bus.disconnected();
+    }
 }
 
 // A note's update given a new number, as its card before was closing: the

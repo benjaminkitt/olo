@@ -1453,30 +1453,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                         });
                     });
                 });
-                ui.settings_section("Never Warned About", |ui| {
-                    if s.ignored.is_empty() {
-                        return ui.note("None. An alert’s Ignore This Process adds one here.");
-                    }
-                    let at = s.ignored.iter().position(|name| Some(name) == st.ignored.as_ref()).unwrap_or(0);
-                    let ignored = s.ignored.clone();
-                    let name = ignored[at].clone();
-                    let names = ignored.iter().cloned().map(SharedString::from).collect();
-                    let select = ui.on_view(move |v, i: &usize, cx| {
-                        if let Some(st) = state_of(v) {
-                            st.ignored = ignored.get(*i).cloned();
-                        }
-                        cx.notify();
-                    });
-                    let remove = set(ui, move |s, _: ()| s.ignored.retain(|n| n != &name));
-                    ui.add(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap(px(m::SPACING))
-                            .child(div().flex_1().min_w_0().child(MenuField::new("ignored", names, at).name("Never Warned About").on_change(select)))
-                            .child(Button::new("Remove").enabled(ui.enabled()).on_click(move |_, cx| remove(&(), cx))),
-                    );
-                });
+                ui.apart_last(m::SECTION, m::SPACING);
                 return;
             }
             ui.settings_section("Watchdog", |ui| {
@@ -1523,6 +1500,31 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                 let enabled = ui.enabled();
                 ui.add(Button::new("Reset Thresholds").enabled(changed && enabled).on_click(move |_, cx| reset(&(), cx)));
             });
+            ui.settings_section("Never Warned About", |ui| {
+                if s.ignored.is_empty() {
+                    return ui.note("None. An alert’s Ignore This Process adds one here.");
+                }
+                let at = s.ignored.iter().position(|name| Some(name) == st.ignored.as_ref()).unwrap_or(0);
+                let ignored = s.ignored.clone();
+                let name = ignored[at].clone();
+                let names = ignored.iter().cloned().map(SharedString::from).collect();
+                let select = ui.on_view(move |v, i: &usize, cx| {
+                    if let Some(st) = state_of(v) {
+                        st.ignored = ignored.get(*i).cloned();
+                    }
+                    cx.notify();
+                });
+                let remove = set(ui, move |s, _: ()| s.ignored.retain(|n| n != &name));
+                ui.add(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(m::SPACING))
+                        .child(div().flex_1().min_w_0().child(MenuField::new("ignored", names, at).name("Never Warned About").on_change(select)))
+                        .child(Button::new("Remove").enabled(ui.enabled()).on_click(move |_, cx| remove(&(), cx))),
+                );
+            });
+            ui.apart_last(m::SECTION, m::SPACING);
         });
     });
     let pick = ui.on_view(|v, i: &usize, cx| {
@@ -1591,6 +1593,37 @@ fn scheduler_names_the_running_version_and_the_reserved_core_action_in_german() 
             }
         }
     });
+}
+
+#[test]
+fn the_watchdog_lists_ignored_processes_below_its_thresholds() {
+    use olo_kit::{WindowOptions, lint::Lint};
+
+    let mut lint = Lint::new();
+    let panel = panel::Panel::Performance;
+    let (w, h) = panel.design();
+    let options = WindowOptions::new(panel.window_title(), w, h).fits_content();
+    crate::set_for_tests(crate::Prefs { settings: Some(Default::default()), ..crate::lint::fresh_prefs() });
+    for (tab, next) in [("Watchdog", "Never Warned About"), ("Supervisor", "Priorities")] {
+        let nodes = lint.tree_after(
+            &options,
+            move |cx| PanelView::new(panel, Default::default(), cx),
+            move |v, cx| {
+                let st = state_of(v).unwrap();
+                show_tab(st, tab);
+                st.file.settings.as_mut().unwrap().ignored = vec!["reader".into()];
+                cx.notify();
+            },
+        );
+        let group = |title| nodes.iter().find(|n| n.role == "Group" && n.name.as_deref() == Some(olo_kit::words::tr(title)));
+        assert_eq!(group("Never Warned About").is_some(), tab == "Watchdog", "{tab}");
+        let (first, last) = (group(tab).unwrap(), group(next).unwrap());
+        let gap = last.y - (first.y + first.height);
+        assert!(gap >= m::SECTION - 1.0, "{tab} has only {gap} points before {next}");
+        if tab == "Watchdog" {
+            assert!(nodes.iter().any(|n| n.role == "ComboBox" && n.value.as_deref() == Some("reader") && n.y >= last.y));
+        }
+    }
 }
 
 #[test]

@@ -433,6 +433,10 @@ def check():
         "Maps": ["Route.txt"],
         "Games": ["Chess.txt"],
         "Films": ["Reel.txt"],
+        "Gardens": ["Roses.txt"],
+        "Parks": ["Lakes.txt"],
+        "Trails": ["River.txt"],
+        "Birds": ["Thrush.txt"],
     }
     for name, files in folders.items():
         (home / name).mkdir()
@@ -470,7 +474,7 @@ def check():
     # The first folder open behind another app's window, the second new:
     # Notes comes up over Other with the keyboard and Photos opens directly
     # under it, the keyboard never passing through Photos.
-    other = subprocess.Popen([this, "--ignored", "--exact", "reveal_several", "--nocapture", "--test-threads=1"], env=dict(env, OLO_TRACKER_TEST_OTHER="1"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    other = subprocess.Popen([this, "--ignored", "--exact", "reveal_several", "--nocapture", "--test-threads=1"], env=dict(env, OLO_TRACKER_TEST_OTHER=str(os.getpid())), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     wait("Other in front with the keyboard", lambda: act(["Other"]), (["Other"], "Other"))
     reveal([notes / "Todo.txt", photos / "Beach.txt"])
     wait_act("the first behind another app's window: Notes, then Photos, Notes with the keyboard", ["Notes", "Photos"])
@@ -805,21 +809,27 @@ def check():
     ipc(type="set_settings", settings=settings)
     switch(0)
 
-    # One folder named by two requests, the older one's missing path read
-    # late while the newer one's folder has the keyboard: the alert opens
-    # over the folder and takes the keyboard; OK gives it back.
+    # The older request's two missing paths arrive after the newer
+    # request has selected in Notes. Only the top alert gets the
+    # keyboard until the person presses OK.
     activate("Other")
     since = mark()
-    reveal([notes / "Todo.txt", "rex://held-box/home/dev/nonexistent.txt"])
+    reveal([notes / "Todo.txt", "rex://held-box/home/dev/nonexistent.txt", "rex://held-box/home/dev/nonexistent-too.txt"])
     reveal([notes / "Todo.txt"])
     wait_act("one folder named twice, the newer request up: Notes in front with the keyboard", ["Notes"])
     wait("one folder named twice: the newer request seen to take the keyboard", lambda: "Notes" in focus[since:], True)
     record("one folder named twice, the newer request up", since)
     since = mark()
     with host_answers():
-        wait_act("one folder named twice, the older request's alert: over Notes with the keyboard", ["Tracker", "Notes"])
-    wait("one folder named twice: its alert", alerts, ["nonexistent.txt"])
-    record("one folder named twice, the older request's alert", since)
+        wait_act("both older alerts over Notes", ["Tracker", "Tracker", "Notes"])
+    wait("the first older alert in front", alerts, ["nonexistent.txt", "nonexistent-too.txt"])
+    record("one folder named twice, the older request's two alerts", since)
+    top = next(w for w in windows() if w["focused"])
+    went = keyboard_since()
+    assert went == [f"Tracker #{top['id']}"], f"the delayed alerts passed the keyboard through {went}"
+    ok()
+    wait_act("the second alert over Notes", ["Tracker", "Notes"])
+    wait("the second older alert", alerts, ["nonexistent-too.txt"])
     ok()
     wait_act("one folder named twice, OK: Notes in front with the keyboard", ["Notes"])
 
@@ -898,6 +908,32 @@ def check():
     wait_act("cold start in the middle: Maps, Games and Films in that order, Maps with the keyboard", ["Maps", "Games", "Films"])
     one_group(["Maps", "Games", "Films"])
     record("all new, in the middle")
+
+    # Without a tab group, every folder behind the first needs its own
+    # exposed tab. Open three new folders in a single request.
+    settings["tiling"]["new_window_place"] = "cascade"
+    settings["tiling"]["ungrouped_apps"] = ["olo.tracker"]
+    ipc(type="set_settings", settings=settings)
+    ungrouped = ["Gardens", "Parks", "Trails"]
+    reveal([home / name / folders[name][0] for name in ungrouped])
+    wait_act("three ungrouped folders with Gardens in front", ungrouped)
+    opened = [window(title) for title in ungrouped]
+    assert all(w.get("group") is None for w in opened)
+    places = [w["tab_frame"] for w in opened]
+    assert all(front["x"] > back["x"] and front["y"] > back["y"] for front, back in zip(places, places[1:])), places
+    print(f"RECORD all new, ungrouped tabs from front to back {places}", flush=True)
+
+    # The front folder follows the display. Its new sibling can only
+    # appear on Tracker's assigned workspace.
+    everywhere("Gardens", True)
+    settings["tiling"]["app_workspaces"] = [{"app_id": "olo.tracker", "workspace": 1}]
+    ipc(type="set_settings", settings=settings)
+    switch(0)
+    activate("Other")
+    reveal([home / "Gardens" / "Roses.txt", home / "Birds" / "Thrush.txt"])
+    wait_act("Gardens and Birds together on Tracker's workspace", ["Gardens", "Birds"])
+    assert showing() == 1 and count("Gardens") == 1
+    print("RECORD all-workspaces folder and new sibling on Tracker's workspace", flush=True)
 
 
 def end(child):

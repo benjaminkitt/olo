@@ -415,6 +415,22 @@ fn status_first_preserves_settings_across_upgrade_and_undo() {
         assert_eq!(approved(&peer, cli, &root, &consent.0).as_deref(), Some("studio"));
         assert!(approved(&peer, cli, &root, &Trusted::new(&root, "ana").0).is_none());
         assert!(approved(&peer, cli, &root, &Trusted::new(&dir, "studio").0).is_none());
+        if cli == CliKind::Claude {
+            use std::os::fd::AsRawFd as _;
+            let mut child = olo_armada_proto::fds::command("/bin/true").env_clear().spawn().unwrap();
+            let stopped = olo_armada_proto::Asker(Arc::new(process(child.id() as i32).unwrap()));
+            let mut watched = libc::pollfd { fd: stopped.0.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            // SAFETY: the descriptor and the one pollfd are ours. Leave
+            // the exit status pending until the approval check finishes.
+            let ready = unsafe { libc::poll(&mut watched, 1, 5_000) };
+            let accepted = approved(&stopped, cli, &root, &consent.0);
+            if ready != 1 {
+                let _ = child.kill();
+            }
+            child.wait().unwrap();
+            assert_eq!(ready, 1);
+            assert!(accepted.is_none(), "a daemon that had exited approved a command");
+        }
         let first = read();
         settings::verify(cli, &root, &daemon).unwrap();
         let line = &first["statusLine"];
@@ -728,6 +744,24 @@ print('{{"groups":[{{"name":"fictional private line","buckets":[{{"id":"studio",
             assert!(!String::from_utf8_lossy(&fs::read(entry.path()).unwrap()).contains("fictional private line"));
         }
     }
+}
+
+#[test]
+#[ignore = "private process with standard input closed"]
+fn a_quota_check_can_identify_the_program_with_standard_input_closed() {
+    let name = "a_quota_check_can_identify_the_program_with_standard_input_closed";
+    let Some(dir) = private_unreadable(name) else { return };
+    fs::write(dir.join("pool.accounts"), b"fixture").unwrap();
+    let bin = dir.join("agy");
+    install_program(&bin, b"1.5.21\n");
+    let pool = PoolAt::Named(dir.join("pool.sock"));
+    let stop = Cancel::new().unwrap();
+    // SAFETY: private_unreadable verified this single-test child's
+    // parent and arguments. No other test shares this input.
+    unsafe { libc::close(libc::STDIN_FILENO) };
+    let result = target().run(&pool, &dir, &bin, &stop, &|| Ok(Vec::new()), &|_, _| Duration::ZERO);
+    assert_eq!(result.err(), Some(Failure::Older([1, 5, 21])));
+    println!("{}", ran_unreadable(name));
 }
 
 #[test]
@@ -1421,6 +1455,38 @@ fn a_switch_needs_preflight_and_an_exact_reopened_roster() {
         assert_eq!(result, [Err(State::SettingsChanged), Err(Retry), Err(Conflict), Ok(())][attempt]);
     }
     manager.join().unwrap();
+}
+
+#[test]
+fn a_desktop_with_scheduling_permission_does_not_block_the_managed_writer() {
+    let proc = tempfile::tempdir().unwrap();
+    let dir = proc.path();
+    let root = dir.join("account");
+    fs::create_dir(&root).unwrap();
+    let denied = || writes_in(dir, &root, "CODEX_HOME", Err(io::Error::from_raw_os_error(libc::EACCES)));
+    for (name, command, permitted, desktop) in [
+        ("olo-session", "olo-session\0", 0x80_0000, true),
+        ("olo-session", "/opt/olo/olo-session\0--tty-udev\0", 0x80_0000, true),
+        ("olo-app-server", "/opt/olo/olo-app-server\0--tty-udev\0", 0x80_0000, true),
+        ("olo-session", "olo-session\0--headless\x001280x800\0", 0x80_0000, false),
+        ("olo-session", "olo-session\0", 0, false),
+        ("olo-session", "olo-session\0", 0x80_0001, false),
+        ("olo-session", "olo-session\0--tty-udev", 0x80_0000, false),
+        ("codex", "olo-session\0", 0x80_0000, false),
+        ("olo-session", "/bin/codex\0", 0x80_0000, false),
+    ] {
+        fs::write(dir.join("status"), format!("Name:\t{name}\nCapPrm:\t{permitted:016x}\nCapEff:\t0000000000800000\n")).unwrap();
+        fs::write(dir.join("cmdline"), command).unwrap();
+        if desktop {
+            assert!(!denied().unwrap(), "{command:?}");
+            let failed = writes_in(dir, &root, "CODEX_HOME", Err(io::Error::from_raw_os_error(libc::EIO)));
+            assert_eq!(failed.unwrap_err().raw_os_error(), Some(libc::EIO));
+            fs::write(dir.join("environ"), format!("CODEX_HOME={}\0", root.display())).unwrap();
+            assert!(writes_in(dir, &root, "CODEX_HOME", fs::File::open(dir.join("environ"))).unwrap());
+        } else {
+            assert_eq!(denied().unwrap_err().kind(), io::ErrorKind::PermissionDenied, "{command:?}");
+        }
+    }
 }
 
 #[test]

@@ -41,6 +41,13 @@ fn providers_keeps_the_stop_offer_in_a_quarter_tile_and_older_hosts_keep_sign_in
     ask(&window, |_, _| ());
     assert!(shows(&window, "Sign In…"));
     assert!(!shows(&window, "Stop Now…"));
+    drawn_sized(&window, 1060., 680., |_| true);
+    assert!(shows(&window, "Token Manager isn’t ready on this host."));
+    ask(&window, |app, cx| {
+        app.pool.running = true;
+        cx.invalidate();
+    });
+    assert!(shows(&window, "Token Manager has no account to serve it with yet."));
     ask(&window, |app, cx| {
         app.status.as_mut().unwrap().account_pool_revision = Some(REVISION);
         app.message(Msg::SelectTab(MainTab::TokenPool.index()), cx);
@@ -139,7 +146,7 @@ fn window_with_a_change_that_did_not_start(
     cause: serde_json::Value,
     agents: &[&str],
     pool: Option<serde_json::Value>,
-) -> (olo_kit::WindowHandle<ArmadaApp>, Arc<std::sync::atomic::AtomicBool>, crate::test_dir::TestDir) {
+) -> (olo_kit::WindowHandle<ArmadaApp>, Arc<std::sync::atomic::AtomicBool>, crate::test_dir::TestDir, std::sync::mpsc::Sender<()>) {
     use std::sync::atomic::{AtomicBool, Ordering};
     let home = crate::test_dir::TestDir::new(name);
     let sock_path = home.join("peer");
@@ -147,8 +154,10 @@ fn window_with_a_change_that_did_not_start(
     let cli = provider.cli;
     let mode = if provider.use_token_pool { "token_pool" } else { "direct" };
     let failed = Arc::new(AtomicBool::new(true));
+    let (finish, checks) = std::sync::mpsc::channel();
     let _requests = serve(&sock_path, {
         let failed = failed.clone();
+        let checks = std::sync::Mutex::new(checks);
         move |request| match request {
             Request::ProviderAccounts(Command::List { revision: REVISION }) => {
                 let mut program = json!({
@@ -162,7 +171,10 @@ fn window_with_a_change_that_did_not_start(
                 Ok(ResponseData::ProviderAccounts(serde_json::from_value(json!({"revision":REVISION,"programs":[program]})).unwrap()))
             }
             // A cause a later daemon names reads as the general one.
-            Request::ProviderAccounts(Command::Mode { .. }) => Err((r#"mode_refused {"reason":"not known yet"}"#.into(), "private peer text".into())),
+            Request::ProviderAccounts(Command::Mode { .. }) => {
+                checks.lock().unwrap().recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+                Err((r#"mode_refused {"reason":"not known yet"}"#.into(), "private peer text".into()))
+            }
             _ => Err(("unexpected".into(), String::new())),
         }
     });
@@ -187,7 +199,7 @@ fn window_with_a_change_that_did_not_start(
         app.message(Msg::SelectTab(MainTab::TokenPool.index()), cx);
         app
     });
-    (window, failed, home)
+    (window, failed, home, finish)
 }
 
 #[test]
@@ -205,19 +217,30 @@ fn a_mode_change_that_did_not_start_is_said_until_the_host_clears_it() {
         "cli":cli,"display_name":"Antigravity","supports_pool":false,"use_token_pool":false,
         "cli_available":true,"direct_signed_in":true,"direct_email":"zoe@example.test"
     });
-    let (window, failed, _home) = window_with_a_change_that_did_not_start("mode-unchanged", signed_in, older(), &[], None);
+    let (window, failed, _home, finish) = window_with_a_change_that_did_not_start("mode-unchanged", signed_in, older(), &[], None);
     let under = older_antigravity();
     assert!(comes_to_show(&window, &under), "the program's fault and its time under the table");
     let row = row_of(&window, "Antigravity");
     assert!(row.contains("Mode unchanged") && !row.contains("Ready"), "the row says it in place of its status: {row}");
     assert_eq!(ask(&window, |app, _| app.provider_faults().len()), 1, "the Providers tab counts it");
     assert_eq!(olo_kit::lint::nodes(&window).iter().filter(|n| n.name.as_deref() == Some(under.as_str())).count(), 1, "said once");
-    ask(&window, move |app, cx| {
+    let retry = move |app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>| {
         let visit = app.connect_generation;
         app.message(event(Event::Request(visit, Command::Mode { revision: REVISION, cli, target: Mode::AccountPool })), cx);
-    });
-    assert!(comes_to_show(&window, &format!("{UNCHANGED} Preview the change again.")), "the refusal in the status line");
+    };
+    let refusal = format!("{UNCHANGED} Preview the change again.");
+    ask(&window, retry);
+    finish.send(()).unwrap();
+    assert!(comes_to_show(&window, &refusal), "the refusal in the status line");
     assert!(shows(&window, &under), "a refused preview the host still keeps");
+    // The host can take ten seconds to check the program's version.
+    ask(&window, retry);
+    let row = row_of(&window, "Antigravity");
+    let stale = shows(&window, &refusal) || shows(&window, &under);
+    let faults = ask(&window, |app, _| app.provider_faults().len());
+    finish.send(()).unwrap();
+    assert!(row.contains("Checking change…") && !stale && faults == 0, "during the version check: {row}, stale refusal {stale}, {faults} faults");
+    assert!(comes_to_show(&window, &refusal));
     // A preview elsewhere cleared the host's record. Its push alone must clear the window.
     failed.store(false, Ordering::Relaxed);
     ask(&window, |app, cx| {
@@ -255,7 +278,7 @@ fn a_mode_change_that_did_not_start_leaves_the_sign_in_faults_as_they_are() {
     };
 
     // Not signed in and used by no agent: no sign-in fault, so the row says the change.
-    let (window, _failed, _home) = window_with_a_change_that_did_not_start("mode-unused", unsigned.clone(), older(), &[], None);
+    let (window, _failed, _home, _) = window_with_a_change_that_did_not_start("mode-unused", unsigned.clone(), older(), &[], None);
     assert!(comes_to_show(&window, &under));
     let row = row_of(&window, "Antigravity");
     check(row.contains("Mode unchanged"), "unused and unsigned: the row doesn't say the change");
@@ -264,7 +287,7 @@ fn a_mode_change_that_did_not_start_leaves_the_sign_in_faults_as_they_are() {
 
     // Not signed in and used by an agent: the sign-in fault keeps the row and comes first
     // under the table, the change after it, and the tab counts the program once.
-    let (window, _failed, _home) = window_with_a_change_that_did_not_start("mode-two-faults", unsigned, older(), &["lead"], None);
+    let (window, _failed, _home, _) = window_with_a_change_that_did_not_start("mode-two-faults", unsigned, older(), &["lead"], None);
     let sign_in = "Antigravity isn’t signed in, and it’s used by lead: choose Sign In… under the list.";
     assert!(comes_to_show(&window, sign_in));
     let top = |words: &str| olo_kit::lint::nodes(&window).into_iter().find(|n| n.name.as_deref() == Some(words)).map(|n| n.y);
@@ -281,7 +304,7 @@ fn a_mode_change_that_did_not_start_leaves_the_sign_in_faults_as_they_are() {
         "cli_available":true,"direct_signed_in":false
     });
     let account = json!({ "id": "a1", "provider": "codex", "label": "Work", "enabled": true, "priority": 0, "status": "healthy", "quota_remaining_pct": 80.0 });
-    let (window, _failed, _home) = window_with_a_change_that_did_not_start("mode-pooled", pooled, json!({"reason":"busy"}), &["lead"], Some(account));
+    let (window, _failed, _home, _) = window_with_a_change_that_did_not_start("mode-pooled", pooled, json!({"reason":"busy"}), &["lead"], Some(account));
     let line = format!("Codex · {UNCHANGED} Another change was in progress. {}", crate::provider_accounts::time(FAILED_AT));
     assert!(comes_to_show(&window, &line));
     let row = row_of(&window, "Codex");
@@ -334,6 +357,78 @@ fn account_pool_window(name: &str, row: Arc<std::sync::Mutex<serde_json::Value>>
         app
     });
     (window, home)
+}
+
+#[test]
+fn the_program_and_sign_in_keys_open_the_controls_on_the_page() {
+    let _lint = olo_kit::lint::Lint::new();
+    let (window, home) = account_pool_window("provider-keys", Arc::new(std::sync::Mutex::new(json!({}))), 1060.);
+    let open = |command: &'static str| {
+        let opened = ask(&window, move |app, cx| app.command(command, cx));
+        let field = olo_kit::lint::drawn(&window, |cx| {
+            let field = olo_kit::menu::shown(cx).is_some();
+            olo_kit::menu::put_away(cx);
+            field
+        });
+        (opened, field)
+    };
+    drawn_sized(&window, 630., 350., |nodes| nodes.iter().any(account_row));
+    let short = [open("providers.program"), open("providers.mode")];
+    drawn_sized(&window, 1060., 680., |nodes| nodes.iter().any(account_row));
+    // The tall page shows the table, so Program still uses View.
+    let tall = [open("providers.program"), open("providers.mode")];
+    window.close();
+    drop(home);
+    assert_eq!(short, [(true, true), (true, true)]);
+    assert_eq!(tall, [(true, false), (true, true)]);
+}
+
+#[test]
+fn adding_an_account_uses_the_terminal_text_size_for_the_sign_in_grid() {
+    use olo_armada_proto::account_login::{HEADER, KEY_BYTES, Kind};
+    use olo_rex_term::settings::TEXT_SIZES;
+    use std::{
+        io::{BufRead, BufReader},
+        time::Duration,
+    };
+
+    let _lint = olo_kit::lint::Lint::new();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let grid = |size| {
+        let (window, dir) = account_pool_window("sign-in-grid", Arc::new(std::sync::Mutex::new(json!({}))), 1060.);
+        drawn_sized(&window, 1060., 680., |nodes| nodes.iter().any(account_row));
+        let sock_path = dir.join("login");
+        let wait = Duration::from_secs(10);
+        let peer = rt.block_on(async {
+            let listener = tokio::net::UnixListener::bind(&sock_path).unwrap();
+            ask(&window, move |app, cx| {
+                app.config.terminal.font_size = size;
+                let user = app.conn.as_ref().unwrap().user().clone();
+                let conn = Arc::new(ArmadaConn::LocalUnix { sock_path, user, next_id: Default::default(), wait });
+                app.connected_host = Some(serde_json::from_value(json!({"id":"here","label":"Here","address":"local"})).unwrap());
+                app.account_ticket(&conn, "private-test");
+                app.conn = Some(conn);
+                assert!(app.account_command(CliKind::Antigravity, "providers.add", cx));
+            });
+            let (peer, _) = tokio::time::timeout(wait, listener.accept()).await.unwrap().unwrap();
+            peer.into_std().unwrap()
+        });
+        peer.set_nonblocking(false).unwrap();
+        peer.set_read_timeout(Some(wait)).unwrap();
+        let mut from = BufReader::new(peer);
+        let mut header = String::new();
+        from.read_line(&mut header).unwrap();
+        assert!(header.starts_with(HEADER));
+        assert_eq!(Kind::read(&mut from).unwrap().0, Kind::Start);
+        Kind::Key.send(from.get_mut(), &[7; KEY_BYTES]).unwrap();
+        let (kind, bytes) = Kind::read(&mut from).expect("the sign-in terminal tells the host its size");
+        assert_eq!(kind, Kind::Size);
+        window.close();
+        (u16::from_be_bytes([bytes[0], bytes[1]]), u16::from_be_bytes([bytes[2], bytes[3]]))
+    };
+    let small = grid(TEXT_SIZES.0);
+    let large = grid(TEXT_SIZES.1);
+    assert!(small.0 > large.0 && small.1 > large.1, "the host got {small:?} and {large:?} for the smallest and largest text");
 }
 
 #[test]
@@ -509,6 +604,74 @@ fn chosen_account_window(name: &str) -> (olo_kit::WindowHandle<ArmadaApp>, Arc<s
 
 fn account_row(n: &olo_kit_base::commands::UiNode) -> bool {
     n.role == "Row" && n.name.as_deref().is_some_and(|name| name.contains("zoe@example.test"))
+}
+
+#[test]
+fn provider_dividers_keep_the_last_columns_and_the_account_row_in_view() {
+    use olo_kit::{MouseButton, point, px};
+    use olo_kit_base::commands::UiNode;
+    use std::time::Duration;
+    if !crate::projects::test_host::alone_in("en", "account_tests::provider_dividers_keep_the_last_columns_and_the_account_row_in_view") {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let (window, _, _home) = chosen_account_window("provider-dividers");
+    let wide = || drawn_sized(&window, 720., 680., |_| true).0;
+    let headers = |nodes: &[UiNode], name: &str| nodes.iter().filter(|n| n.role == "ColumnHeader" && n.name.as_deref() == Some(name)).max_by(|a, b| a.y.total_cmp(&b.y)).cloned().unwrap();
+    let mut missing = Vec::new();
+    for name in ["Program", "Account"] {
+        let nodes = wide();
+        let first = headers(&nodes, name);
+        let from = point(px(first.x + first.width), px(first.y + first.height / 2.));
+        let to = point(px(705.), from.y);
+        let wait = Duration::from_secs(5);
+        ask(&window, move |_, cx| cx.headless_move(from, None, Default::default())).recv_timeout(wait).unwrap();
+        ask(&window, move |_, cx| cx.headless_button(from, MouseButton::Left, true)).recv_timeout(wait).unwrap();
+        ask(&window, move |_, cx| cx.headless_move(to, Some(MouseButton::Left), Default::default())).recv_timeout(wait).unwrap();
+        ask(&window, move |_, cx| cx.headless_button(to, MouseButton::Left, false)).recv_timeout(wait).unwrap();
+        let after = wide();
+        assert!(headers(&after, name).width > first.width, "{name} did not resize");
+        for title in nodes.iter().filter(|n| n.role == "ColumnHeader" && (n.y - first.y).abs() < 1. && n.x > first.x) {
+            if !after.iter().any(|n| n.role == title.role && n.name == title.name && (n.y - first.y).abs() < 1. && n.width >= 32. && !n.offscreen) {
+                missing.push(title.name.clone());
+            }
+        }
+    }
+    let narrow = drawn_high(&window, 680.);
+    let short = drawn_high(&window, MIN_HEIGHT);
+    window.close();
+    assert!(missing.is_empty(), "columns lost after resizing: {missing:?}");
+    assert!(headers(&narrow, "Status").width >= 72.);
+    assert!(narrow.iter().filter(|n| n.role == "ColumnHeader" && n.name.as_deref() == Some("Action")).all(|n| n.width >= 72.));
+    assert!(short.iter().any(|n| account_row(n) && !n.offscreen && n.height >= m::LIST_ROW - 0.5));
+}
+
+#[test]
+fn provider_dividers_keep_the_full_failure_status_in_a_narrow_window() {
+    use olo_kit::words::tr;
+    let languages = olo_kit::words::LANGUAGES.each_ref().map(|language| language.code);
+    if crate::projects::test_host::alone_in_each(&languages, "account_tests::provider_dividers_keep_the_full_failure_status_in_a_narrow_window").is_none() {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let (window, row, _home) = chosen_account_window("provider-status");
+    with_failed_change(&window, &row, true);
+    let mut cut = Vec::new();
+    for words in ["Mode unchanged", "Couldn’t verify accounts"] {
+        if words != "Mode unchanged" {
+            *row.lock().unwrap() = json!({"phase":"blocked","fault":true});
+            ask(&window, |app, cx| app.message(Msg::Push(Box::new(ServerPush::ProvidersUpdated(app.providers.clone()))), cx));
+        }
+        let words = tr(words);
+        let (nodes, _) = drawn_sized(&window, MIN_WIDTH, 680., |nodes| nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|text| text.contains(words))));
+        let header = nodes.iter().filter(|n| n.role == "ColumnHeader" && n.name.as_deref() == Some(tr("Status"))).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+        let measured = ask(&window, move |_, _| f32::from(style::text_width(words, style::PLAIN_SIZE, style::ui_font(olo_kit::FontWeight::NORMAL))));
+        if header.width < measured + m::CELL_INSET + 16. {
+            cut.push((words, measured, header.width));
+        }
+    }
+    window.close();
+    assert!(cut.is_empty(), "status after its dot and insets: {cut:?}");
 }
 
 /// What `nodes` show named `words`.

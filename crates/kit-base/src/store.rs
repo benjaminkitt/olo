@@ -16,8 +16,11 @@ use std::{
     io::{self, Write as _},
     os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _},
     path::{Path, PathBuf},
-    sync::{Condvar, Mutex, MutexGuard, Once},
-    time::Duration,
+    sync::{
+        Condvar, Mutex, MutexGuard, Once,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 use serde::{Serialize, de::DeserializeOwned};
@@ -27,21 +30,23 @@ pub fn load<T: DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
+static WRITES: AtomicU64 = AtomicU64::new(0);
+
 /// `bytes` in place of `path`, whole (its folder made if need be), on the
 /// calling thread. The new file has the mode of the one it replaces.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mode = std::fs::metadata(path).map_or(0o600, |m| m.permissions().mode() & 0o7777);
-    write_with_mode(path, bytes, mode)
+    write_with_mode(path, bytes, mode, &WRITES, false)
 }
 
 /// As [`write`], for a file only its owner may read, whatever the mode of
 /// the one it replaces (a copy brought from elsewhere). The mode is set
 /// before the rename, so a failure leaves the old file as it was.
 pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_with_mode(path, bytes, 0o600)
+    write_with_mode(path, bytes, 0o600, &WRITES, false)
 }
 
-fn write_with_mode(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+fn write_with_mode(path: &Path, bytes: &[u8], mode: u32, writes: &AtomicU64, sync: bool) -> io::Result<()> {
     let name = path.file_name().ok_or_else(|| io::Error::other(format!("{}: no file name", path.display())))?;
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
@@ -49,13 +54,24 @@ fn write_with_mode(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     // (a window and its service; every agent screen's notification
     // centre, until 2026-11-18) wrote through one ".NAME.saving", each
     // over the other's bytes, and the second rename found nothing.
-    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let tmp = dir.join(format!(".{}.saving.{}.{}", name.to_string_lossy(), std::process::id(), WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    // A reused PID can leave us a name that already belongs to another file.
+    // Only a successful exclusive create gives us a file we can remove on failure.
+    let mut collisions = 0;
+    let (tmp, mut f) = loop {
+        let tmp = dir.join(format!(".{}.saving.{}.{}", name.to_string_lossy(), std::process::id(), writes.fetch_add(1, Ordering::Relaxed)));
+        match std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&tmp) {
+            Ok(f) => break (tmp, f),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && collisions < 64 => collisions += 1,
+            Err(e) => return Err(e),
+        }
+    };
     let written = (|| {
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(&tmp)?;
-        // (A file left from a crash has the mode it was made with.)
+        // The umask may have removed permissions we need to preserve.
         f.set_permissions(std::fs::Permissions::from_mode(mode))?;
         f.write_all(bytes)?;
+        if sync {
+            f.sync_all()?;
+        }
         std::fs::rename(&tmp, path)
     })();
     if written.is_err() {
@@ -97,6 +113,18 @@ pub fn save<T: Serialize + ?Sized>(path: impl Into<PathBuf>, value: &T) {
     }
 }
 
+/// Queue a JSON file for its owner alone, even when replacing a public
+/// file. The store syncs the private file before renaming it into place.
+pub fn save_private<T: Serialize + ?Sized>(path: impl Into<PathBuf>, value: &T) {
+    let path = path.into();
+    let Ok(bytes) = serde_json::to_vec_pretty(value) else { return };
+    edit(move || {
+        if let Err(e) = write_with_mode(&path, &bytes, 0o600, &WRITES, true) {
+            tracing::warn!("keeping {}: {e}", path.display());
+        }
+    });
+}
+
 /// `bytes` in place of `path`, soon, off this thread (JSON an app lays
 /// out itself, or keeps small).
 pub fn save_bytes(path: impl Into<PathBuf>, bytes: Vec<u8>) {
@@ -123,32 +151,58 @@ pub fn flush() {
     STORE.write_saved();
 }
 
+/// Keep the queue empty until the service has handed over to its new
+/// version. A writer can have taken the last job and still be saving it.
+pub(crate) struct Flushed {
+    _queue: MutexGuard<'static, Queue>,
+}
+
+pub(crate) fn hold_flushed_until(deadline: Instant) -> Option<Flushed> {
+    let queue = locked(&STORE.saved);
+    let left = deadline.saturating_duration_since(Instant::now());
+    let (queue, _) = STORE.drained.wait_timeout_while(queue, left, |q| q.writing || !q.jobs.is_empty()).unwrap_or_else(|e| e.into_inner());
+    (!queue.writing && queue.jobs.is_empty()).then_some(Flushed { _queue: queue })
+}
+
 /// The app's one store: what is saved and not yet written, and its thread.
 static STORE: Store = Store::new();
 
 /// What is saved and not yet written, and who writes it: the store's own
 /// thread, or [`flush`] on the thread that asks.
 struct Store {
-    /// Saved and not yet written, in the order saved.
-    saved: Mutex<Vec<Job>>,
+    saved: Mutex<Queue>,
     /// Something saved: its thread woken.
     more: Condvar,
-    /// Held by whoever writes, while it takes what is saved and writes it:
-    /// the two never cross, so nothing saved later is written over by
-    /// something saved before it.
-    pen: Mutex<()>,
+    /// The writer finished its batch. Another writer or an upgrade can proceed.
+    drained: Condvar,
     /// Its thread, started with the first save.
     thread: Once,
     #[cfg(test)]
     hold: tests::Hold,
 }
 
+struct Queue {
+    jobs: Vec<Job>,
+    /// The store thread and flush take turns. A later save never crosses
+    /// an earlier write, even while the queue lock is free during I/O.
+    writing: bool,
+}
+
+struct Writing<'a>(&'a Store);
+
+impl Drop for Writing<'_> {
+    fn drop(&mut self) {
+        locked(&self.0.saved).writing = false;
+        self.0.drained.notify_all();
+    }
+}
+
 impl Store {
     const fn new() -> Store {
         Store {
-            saved: Mutex::new(Vec::new()),
+            saved: Mutex::new(Queue { jobs: Vec::new(), writing: false }),
             more: Condvar::new(),
-            pen: Mutex::new(()),
+            drained: Condvar::new(),
             thread: Once::new(),
             #[cfg(test)]
             hold: tests::Hold::new(),
@@ -160,7 +214,7 @@ impl Store {
     }
 
     fn push(&'static self, job: Job) {
-        locked(&self.saved).push(job);
+        locked(&self.saved).jobs.push(job);
         self.more.notify_one();
         self.thread.call_once(|| {
             // (Without its thread, what's saved is written by the next flush.)
@@ -173,7 +227,7 @@ impl Store {
         loop {
             {
                 let mut saved = locked(&self.saved);
-                while saved.is_empty() {
+                while saved.jobs.is_empty() {
                     saved = self.more.wait(saved).unwrap_or_else(|e| e.into_inner());
                 }
             }
@@ -190,8 +244,14 @@ impl Store {
     }
 
     fn write_saved_by(&self, _thread: bool) {
-        let _pen = locked(&self.pen);
-        let mut jobs = std::mem::take(&mut *locked(&self.saved)).into_iter();
+        let mut queue = self.drained.wait_while(locked(&self.saved), |q| q.writing).unwrap_or_else(|e| e.into_inner());
+        if queue.jobs.is_empty() {
+            return;
+        }
+        queue.writing = true;
+        let mut jobs = std::mem::take(&mut queue.jobs).into_iter();
+        drop(queue);
+        let _writing = Writing(self);
         while let Some(job) = jobs.next() {
             let (path, bytes) = match job {
                 Job::Edit(edit) => {
@@ -378,6 +438,30 @@ mod tests {
         assert!(read > 0);
         let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(left, [std::ffi::OsString::from("history.json")]);
+    }
+
+    #[test]
+    fn a_collision_keeps_the_existing_file_and_its_target_intact() {
+        let dir = crate::test_dir::new("store-collision-");
+        let path = dir.path().join("settings.json");
+        let target = dir.path().join("other");
+        std::fs::write(&target, b"unrelated").unwrap();
+        // A previous process with the same PID left this name in use.
+        let sibling = dir.path().join(format!(".settings.json.saving.{}.0", std::process::id()));
+        std::os::unix::fs::symlink(&target, &sibling).unwrap();
+        write_with_mode(&path, b"new", 0o600, &AtomicU64::new(0), false).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"unrelated");
+        assert_eq!(std::fs::read_link(&sibling).unwrap(), target);
+        assert!(std::fs::symlink_metadata(&path).unwrap().is_file());
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+
+        // If the rename fails, only the new temporary file should disappear.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(write_with_mode(&path, b"later", 0o600, &AtomicU64::new(0), false).is_err());
+        assert_eq!(std::fs::read_link(&sibling).unwrap(), target);
+        assert_eq!(std::fs::read(&target).unwrap(), b"unrelated");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
     }
 
     #[test]

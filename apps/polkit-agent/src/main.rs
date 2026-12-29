@@ -93,6 +93,9 @@ pub struct Agents {
     notes: Option<olo_kit::notify::Notifier>,
     /// Each keyring prompt's window, and the prompt's id.
     pub asks: HashMap<WindowId, (u64, WindowHandle<keyring::Ask>)>,
+    /// The prompter serves one question at a time. Its first event can
+    /// reach the looper before the handle for answering it.
+    first_prompt: Option<keyring_prompt::Event>,
     /// This agent serves only its own test process.
     self_test: bool,
     /// Polkit has answered the self-test's authorization check.
@@ -424,9 +427,17 @@ impl Auth {
         self.field.update(cx, |f, cx| f.clear_secret(cx));
     }
 
-    /// Closes the window; an unanswered request is cancelled (dropped).
+    /// Cancel from the button, Escape or the window tab.
+    fn dismiss(&mut self, cx: &mut Cx<Self>) {
+        self.let_go(cx);
+        if let Some(request) = self.request.take() {
+            request.finish(false);
+        }
+    }
+
     fn close(&mut self, cx: &mut Cx<Self>) {
         self.let_go(cx);
+        self.request = None;
         cx.close_window();
     }
 }
@@ -461,7 +472,7 @@ impl View for Auth {
 
     /// Closed from its tab: as its Cancel.
     fn close_requested(&mut self, cx: &mut Cx<Self>) -> bool {
-        self.let_go(cx);
+        self.dismiss(cx);
         true
     }
 
@@ -482,7 +493,8 @@ impl View for Auth {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|a: &mut Self, e: &KeyDownEvent, cx| {
                 if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() {
-                    a.close(cx);
+                    a.dismiss(cx);
+                    cx.close_window();
                     cx.stop_propagation();
                 }
             }))
@@ -496,7 +508,10 @@ impl View for Auth {
                     .child(div().h(px(m::SPACING)).flex_shrink_0())
                     .child(
                         button_row()
-                            .child(Button::new("Cancel").on_click(cx.listener(|a: &mut Self, _, cx| a.close(cx))))
+                            .child(Button::new("Cancel").on_click(cx.listener(|a: &mut Self, _, cx| {
+                                a.dismiss(cx);
+                                cx.close_window();
+                            })))
                             .child(Button::new("Authenticate").default(true).enabled(can).on_click(cx.listener(|a: &mut Self, _, cx| a.submit(cx)))),
                     ),
             )
@@ -579,13 +594,26 @@ fn message(agents: &mut Agents, message: Box<dyn std::any::Any + Send>) {
             olo_kit::quit();
         }
         Msg::Registered(Ok(())) => {}
+        Msg::Keyring(e) if PROMPTER.get().is_none() => match e {
+            keyring_prompt::Event::Show { .. } => agents.first_prompt = Some(e),
+            keyring_prompt::Event::Close(id) => {
+                if matches!(&agents.first_prompt, Some(keyring_prompt::Event::Show { id: shown, .. }) if *shown == id) {
+                    agents.first_prompt = None;
+                }
+            }
+        },
         Msg::Keyring(e) => keyring::event(agents, e),
         Msg::Prompter(Ok(p)) => {
-            let _ = PROMPTER.set(p);
+            if PROMPTER.set(p).is_ok()
+                && let Some(e) = agents.first_prompt.take()
+            {
+                keyring::event(agents, e);
+            }
         }
         // (The session starts it again, and says so when that doesn't help.
         // Left running, whoever asks would wait for it for good.)
         Msg::Prompter(Err(e)) => {
+            agents.first_prompt = None;
             eprintln!("olo-polkit-agent: couldn't serve the keyring's prompts: {e}");
             olo_kit::quit();
         }

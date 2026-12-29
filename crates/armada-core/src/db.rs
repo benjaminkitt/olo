@@ -762,6 +762,11 @@ impl Db {
         Ok(count as u64)
     }
 
+    pub(crate) fn set_meta_if_absent(&self, key: &str, value: &str) -> Result<bool, DbError> {
+        let c = self.conn.lock().unwrap();
+        Ok(c.execute("INSERT INTO daemon_meta(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO NOTHING", params![key, value])? == 1)
+    }
+
     pub fn set_meta(&self, key: &str, value: Option<&str>) -> Result<(), DbError> {
         let c = self.conn.lock().unwrap();
         match value {
@@ -916,10 +921,30 @@ impl Db {
     /// [`Self::create_project`] refuses it. Written only where `change` changed it (a colour
     /// given again as it was writes nothing). What it is now.
     pub fn update_tree(&self, tree_id: &str, change: impl FnOnce(&mut TreeManifest)) -> Result<TreeManifest, DbError> {
+        self.update_tree_as(tree_id, None, change)
+    }
+
+    /// A folder lookup can take long enough for the project to change
+    /// hands. Check the caller again in the transaction that saves the edit.
+    pub(crate) fn update_tree_as(&self, tree_id: &str, agent: Option<&StoredAgent>, change: impl FnOnce(&mut TreeManifest)) -> Result<TreeManifest, DbError> {
         let now = now_ms();
-        let c = self.conn.lock().unwrap();
+        let guard = self.conn.lock().unwrap();
+        let c = write_tx(&guard)?;
         let json: Option<String> = c.query_row("SELECT manifest_json FROM trees WHERE tree_id = ?1", params![tree_id], |r| r.get(0)).optional()?;
         let mut tree: TreeManifest = serde_json::from_str(&json.ok_or_else(|| DbError::NotFound(format!("tree `{tree_id}`")))?)?;
+        if let Some(agent) = agent {
+            let handle = &agent.manifest.handle;
+            if agent.manifest.tree_id != tree_id || tree.owner_role_handle.as_ref() != Some(handle) {
+                return Err(DbError::ProjectChanged);
+            }
+            let current = match read_agent(&c, tree_id, handle) {
+                Err(DbError::NotFound(_)) => return Err(DbError::ProjectChanged),
+                result => result?,
+            };
+            if current.agent_id != agent.agent_id || current.manifest.cli == olo_armada_proto::CliKind::Command || current.lineage.is_fork || current.lineage.read_only_fork {
+                return Err(DbError::ProjectChanged);
+            }
+        }
         let before = tree.clone();
         change(&mut tree);
         tree.tree_id = tree_id.to_owned();
@@ -941,8 +966,41 @@ impl Db {
             "UPDATE trees SET name = ?2, root_cwd = ?3, manifest_json = ?4, updated_at = ?5 WHERE tree_id = ?1",
             params![tree_id, tree.name, tree.root_cwd, serde_json::to_string(&tree)?, now],
         )?;
+        c.commit()?;
         self.bump_tree_version();
         Ok(tree)
+    }
+
+    /// A project must keep its old lead if the adopted fork cannot be
+    /// made writable. A terminal cannot take the lead and returns false.
+    pub(crate) fn adopt_lead(&self, tree_id: &str, handle: &str, from_fork: bool) -> Result<bool, DbError> {
+        let db = self.conn.lock().unwrap();
+        let tx = write_tx(&db)?;
+        let mut tree = Self::tree_on(&tx, tree_id)?;
+        let mut lead = read_agent(&tx, tree_id, handle)?;
+        if lead.manifest.cli == olo_armada_proto::CliKind::Command {
+            return Ok(false);
+        }
+        let changed = tree.owner_role_handle.as_deref() != Some(handle);
+        if changed {
+            tree.owner_role_handle = Some(handle.to_owned());
+            tree.agents.clear();
+            Self::write_tree(&tx, &tree)?;
+        }
+        let writable = from_fork && lead.lineage.read_only_fork;
+        if writable {
+            lead.lineage.read_only_fork = false;
+            write_agent(&tx, &lead, self.save_time())?;
+        }
+        tx.commit()?;
+        if changed {
+            self.bump_tree_version();
+        }
+        if writable {
+            self.sync_standing_approval(tree_id, handle, &lead.state);
+            self.bump_agent_version(tree_id, handle);
+        }
+        Ok(true)
     }
 
     /// Whether another tree than `tree_id` is named `name` ([`olo_armada_proto::project::name_key`]).
@@ -1536,6 +1594,7 @@ impl Db {
             tags: a.manifest.tags.clone(),
             // (The names alone: a value may be a provider's key.)
             env_names: a.manifest.env.keys().cloned().collect(),
+            pi_default_folder: false,
             deny_tools: a.manifest.policy.deny_tools.clone(),
             flags: a.manifest.flags.clone(),
             cli: a.manifest.cli,
@@ -2241,6 +2300,14 @@ impl Db {
             })
             .optional()?;
         let Some((head, total, from, by, by_from, by_person, number)) = head.filter(|(h, ..)| h.act == act::PIN_CHANGED) else { return Ok(None) };
+        // act_n is cumulative. The first surviving event tells us how
+        // many changes expired before it, including grouped changes.
+        let (from, expired): (i64, i64) = c
+            .prepare_cached(
+                "SELECT seq, CASE WHEN seq = ?3 THEN 0 ELSE MAX(0, COALESCE(act_n, 1) - COALESCE(json_extract(payload_json, '$.count'), 1)) END
+             FROM events WHERE tree_id = ?1 AND act_key = ?2 AND act = 'pin_changed' AND seq BETWEEN ?3 AND ?4 ORDER BY seq LIMIT 1",
+            )?
+            .query_row(params![tree_id, name, from, head.seq as i64], |r| Ok((r.get(0)?, r.get(1)?)))?;
         // (Seen up to its newest seen: what came after is news, however many.)
         let seen: Option<(i64, i64)> = c
             .prepare_cached(
@@ -2249,16 +2316,18 @@ impl Db {
             )?
             .query_row(params![tree_id, person, name, from, to as i64], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
-        let (seen_seq, seen_n) = seen.unwrap_or((from - 1, 0));
+        let (seen_seq, seen_n) = seen.unwrap_or((from - 1, expired));
         let unseen_from: Option<i64> = if seen_seq >= head.seq as i64 {
             None
+        } else if seen_seq < from {
+            Some(from)
         } else {
             c.prepare_cached("SELECT seq FROM events WHERE tree_id = ?1 AND act_key = ?2 AND act = 'pin_changed' AND seq > ?3 ORDER BY seq LIMIT 1")?.query_row(params![tree_id, name, seen_seq], |r| r.get(0)).optional()?
         };
         Ok(Some(PinRun {
             head,
             by_person,
-            total: total.max(1) as u64,
+            total: (total - expired).max(1) as u64,
             from: from as u64,
             by,
             by_from: by_from as u64,
@@ -2419,19 +2488,19 @@ impl Db {
     /// The tree's agents as a list of what happened needs them: each one's handle, its lead,
     /// its role, its state, what it waits for, its last words; never its whole record.
     pub fn agents_now(&self, tree_id: &str) -> Result<Vec<AgentNow>, DbError> {
-        type Raw = (String, String, Option<String>, Option<String>, String, String, Option<String>, Option<i64>);
+        type Raw = (String, String, Option<String>, Option<String>, String, String, Option<String>, Option<i64>, Option<String>);
         let raw: Vec<Raw> = {
             let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
             let mut stmt = c.prepare_cached(
                 "SELECT agent_id, handle, json_extract(manifest_json, '$.parent_handle'), json_extract(manifest_json, '$.role'), state_json, wait_state_json, last_message,
-                        json_extract(lineage_json, '$.unsure.at_ms')
+                        json_extract(lineage_json, '$.unsure.at_ms'), json_extract(lineage_json, '$.unsure.reported')
                  FROM agents WHERE tree_id = ?1 AND pruned = 0",
             )?;
-            stmt.query_map(params![tree_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))?.collect::<Result<Vec<_>, _>>()?
+            stmt.query_map(params![tree_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)))?.collect::<Result<Vec<_>, _>>()?
         };
         Ok(raw
             .into_iter()
-            .map(|(agent_id, handle, parent, role, state, wait, last_message, unsure_at_ms)| AgentNow {
+            .map(|(agent_id, handle, parent, role, state, wait, last_message, unsure_at_ms, unsure_reported)| AgentNow {
                 agent_id,
                 handle,
                 parent,
@@ -2440,6 +2509,7 @@ impl Db {
                 wait_state: serde_json::from_str(&wait).unwrap_or_default(),
                 last_message,
                 unsure_at_ms,
+                unsure_reported,
             })
             .collect())
     }
@@ -2738,14 +2808,23 @@ impl Db {
             let mut items: BTreeSet<u64> = seqs.iter().copied().collect();
             for (key, from, first) in runs {
                 let mut run: Vec<(i64, bool, bool, bool)> = Vec::new();
-                let mut rows = changes.query(params![tree_id, key, person, from, if anew { from } else { first }])?;
-                while let Some(r) = rows.next()?.filter(|r| r.get(1) == Ok(true)) {
+                let mut rows = changes.query(params![tree_id, key, person, from, if anew || read { from } else { first }])?;
+                while let Some(r) = rows.next()? {
+                    if !r.get::<_, bool>(1)? {
+                        break;
+                    }
                     run.push((r.get(0)?, r.get(2)?, r.get(3)?, r.get(4)?));
                 }
                 let gone = run.last().is_some_and(|(_, archived, ..)| *archived);
                 // (Their own as far as nobody else's news comes between.)
                 let mut next = true;
                 for (seq, archived, kept, own) in run {
+                    if read && seq < first {
+                        if kept {
+                            items.insert(seq as u64);
+                        }
+                        continue;
+                    }
                     let before = past.get(&key).is_none_or(|past| (seq as u64) < *past);
                     let marked = if anew { back || !(gone || archived) } else { seq > first && (before && (read && kept || sees && own && next) || back && archived) };
                     next = marked || items.contains(&(seq as u64)) || next && archived;
@@ -3126,6 +3205,19 @@ impl Db {
         Ok(c.prepare_cached("SELECT 1 FROM inbox WHERE tree_id = ?1 AND agent_handle = ?2 AND kind = 'harness_handover' AND (delivered_at IS NULL OR handing = 1)")?.exists(params![tree, handle])?)
     }
 
+    pub(super) fn return_stopped_handover(&self, tree: &str, handle: &str, id: &str) -> Result<(), DbError> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        if c.execute(
+            "UPDATE inbox SET delivered_at = NULL, via = NULL, handing = 0
+             WHERE tree_id = ?1 AND agent_handle = ?2 AND id = ?3 AND via = ?4 AND kind = 'harness_handover' AND handing = 1",
+            params![tree, handle, id, DeliveryRoad::Typed.as_str()],
+        )? != 0
+        {
+            self.bump_inbox_gen();
+        }
+        Ok(())
+    }
+
     /// Record a road that passed over the queue without marking any message as given.
     pub(super) fn note_inbox_deferral(&self, tree_id: &str, handle: &str, reason: KeptBecause) -> Result<(), DbError> {
         let reason = serde_json::to_string(&reason)?;
@@ -3380,7 +3472,7 @@ impl Db {
             let c = self.read_conn();
             c.query_row("SELECT record_json FROM jobs WHERE job_id = ?1", params![job_id], |r| r.get(0)).optional()?
         };
-        Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
+        Ok(raw.as_deref().map(serde_json::from_str).transpose()?)
     }
 
     pub fn list_inbox(&self, tree_id: &str, handle: &str, pinned_only: bool) -> Result<Vec<InboxItem>, DbError> {
@@ -3624,8 +3716,10 @@ impl Db {
     pub fn list_pins(&self, tree_id: &str) -> Result<Vec<olo_armada_proto::PinInfo>, DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = c.prepare("SELECT pin_json FROM pins WHERE tree_id = ?1 ORDER BY created_at DESC, name")?;
-        let rows = stmt.query_map(params![tree_id], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
-        let mut pins: Vec<olo_armada_proto::PinInfo> = rows.iter().filter_map(|json| serde_json::from_str(json).ok()).collect();
+        let mut pins = Vec::new();
+        for row in stmt.query_map(params![tree_id], |r| r.get::<_, String>(0))? {
+            pins.push(serde_json::from_str(&row?)?);
+        }
         pin_board::fill(&c, tree_id, None, &mut pins)?;
         Ok(pins)
     }
@@ -3651,7 +3745,7 @@ impl Db {
         let mut stmt = c.prepare("SELECT pin_json FROM pins WHERE tree_id = ?1 AND name = ?2")?;
         let mut rows = stmt.query_map(params![tree_id, name], |r| r.get::<_, String>(0))?;
         let mut pin: Option<olo_armada_proto::PinInfo> = match rows.next() {
-            Some(json) => serde_json::from_str(&json?).ok(),
+            Some(json) => Some(serde_json::from_str(&json?)?),
             None => None,
         };
         if let Some(pin) = pin.as_mut() {
@@ -4681,7 +4775,17 @@ fn write_agent(c: &Connection, agent: &StoredAgent, now: i64) -> Result<i64, DbE
 /// a person removes it.)
 fn forget_agent(tx: &rusqlite::Transaction<'_>, tree_id: &str, handle: &str) -> Result<usize, DbError> {
     let now = now_ms();
-    let n = tx.execute("DELETE FROM agents WHERE tree_id = ?1 AND handle = ?2", params![tree_id, handle])?;
+    let removed = tx.query_row("DELETE FROM agents WHERE tree_id = ?1 AND handle = ?2 RETURNING agent_id", params![tree_id, handle], |r| r.get::<_, String>(0)).optional()?;
+    // The source runs as its owner. Never leave a command for a
+    // replacement agent if a pin can't be read or updated.
+    if let Some(id) = &removed {
+        pin_board::agent_left(tx, tree_id, id)?;
+        tx.execute(
+            "UPDATE pins SET pin_json = json_remove(pin_json, '$.source', '$.source_state')
+             WHERE tree_id = ?1 AND json_extract(pin_json, '$.source.set_by') = ?2",
+            params![tree_id, handle],
+        )?;
+    }
     // (Its mail goes with it: kept by the name, a message queued while it was stopped was
     // the next one's of that name, a person's terminal's too, and typed into its shell. What
     // of it is a message, or a reply of its own, stays in Activity, no agent's.)
@@ -4697,7 +4801,7 @@ fn forget_agent(tx: &rusqlite::Transaction<'_>, tree_id: &str, handle: &str) -> 
         tree.owner_role_handle = None;
         tx.execute("UPDATE trees SET manifest_json = ?2, updated_at = ?3 WHERE tree_id = ?1", params![tree_id, serde_json::to_string(&tree)?, now])?;
     }
-    Ok(n)
+    Ok(usize::from(removed.is_some()))
 }
 
 /// The jobs of tree `tree_id` that `handle` asked for ([`JobRecord::requested_by`]).
@@ -4878,7 +4982,7 @@ fn inbox_kind_str(kind: InboxKind) -> &'static str {
 fn init_schema(c: &Connection) -> Result<(), rusqlite::Error> {
     init_tables(c)?;
     // (Agent Pins' board and comments, kept beside the pins: a store from before has none.)
-    c.execute_batch(pin_board::SCHEMA)?;
+    pin_board::init(c)?;
     // An empty project key has always meant every project. Keep the original
     // IDs, revisions and copy records until the skill files are safe.
     if c.prepare("SELECT 1 FROM integrations LIMIT 1")?.exists([])? {
@@ -5297,6 +5401,7 @@ pub struct AgentNow {
     pub last_message: Option<String>,
     /// When its conversation was marked unsure, while it is (ARMADA-HOST-20).
     pub unsure_at_ms: Option<i64>,
+    pub unsure_reported: Option<String>,
 }
 
 fn init_tables(c: &Connection) -> Result<(), rusqlite::Error> {

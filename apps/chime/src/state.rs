@@ -26,6 +26,37 @@ pub fn homes(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The boot service reads these files as root. Stay inside the chosen
+/// home and read the contents and time from the same regular file.
+pub(super) fn user_file(home: &Path, name: &std::ffi::CStr) -> Option<(String, std::time::SystemTime)> {
+    use std::io::Read;
+    use std::os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::fs::OpenOptionsExt,
+    };
+
+    const LIMIT: u64 = 4 << 20;
+    let dir = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW).open(home).ok()?;
+    // SAFETY: open_how contains only integer fields. Unused fields must be zero.
+    let mut how: libc::open_how = unsafe { std::mem::zeroed() };
+    how.flags = (libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY) as _;
+    how.resolve = libc::RESOLVE_BENEATH | libc::RESOLVE_NO_SYMLINKS;
+    // SAFETY: dir stays open, name is terminated, and how has the size given.
+    let fd = unsafe { libc::syscall(libc::SYS_openat2, dir.as_raw_fd(), name.as_ptr(), &how, std::mem::size_of_val(&how)) };
+    if fd < 0 {
+        return None;
+    }
+    // SAFETY: openat2 returned a new descriptor that the file now owns.
+    let file = unsafe { std::fs::File::from_raw_fd(fd as i32) };
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > LIMIT {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(LIMIT + 1).read_to_string(&mut text).ok()?;
+    (text.len() as u64 <= LIMIT).then(|| (text, meta.modified().unwrap_or(std::time::UNIX_EPOCH)))
+}
+
 /// The sound server's name for card `index`, as it makes it of udev's
 /// (`alsa_card.` and the card's id or, with none, its path; what isn't a
 /// letter, digit, `_`, `-` or `.` an underscore).
@@ -78,9 +109,8 @@ pub fn muted(root: &Path, index: u32) -> bool {
     homes(root)
         .iter()
         .filter_map(|home| {
-            let path = home.join(".local/state/wireplumber/default-routes");
-            let muted = speakers_muted(&std::fs::read_to_string(&path).ok()?, card.as_deref())?;
-            Some((std::fs::metadata(&path).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), muted))
+            let (text, when) = user_file(home, c".local/state/wireplumber/default-routes")?;
+            Some((when, speakers_muted(&text, card.as_deref())?))
         })
         .max_by_key(|(when, _)| *when)
         .is_some_and(|(_, muted)| muted)
@@ -122,8 +152,8 @@ bluez_card.38_C4_3A_3E_A0_B0:output:headphone-output={"channelVolumes":[0.1, 0.1
     /// sound last.
     #[test]
     fn muted_as_last_left() {
-        let root = PathBuf::from(format!("/var/tmp/olo-chime-test-{}-state", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let dir = crate::test_dir::new("chime-state-");
+        let root = dir.path().to_owned();
         write(&root, "etc/passwd", "root:x:0:0:root:/root:/bin/bash\nben:x:1000:1000::/home/ben:/bin/brush\nsam:x:1001:1001::/home/sam:/bin/bash\n");
         write(&root, "run/udev/data/+sound:card1", "E:ID_PATH=pci-0000:00:1f.3-platform-sof_sdw\nE:ID_BUS=pci\n");
         write(&root, "run/udev/data/+sound:card2", "E:ID_PATH=pci-0000:ac:00.0-usb-0:1.4:1.2\nE:ID_ID=usb-Some_Speaker-00\n");
@@ -135,13 +165,18 @@ bluez_card.38_C4_3A_3E_A0_B0:output:headphone-output={"channelVolumes":[0.1, 0.1
         write(&root, &format!("home/ben/{routes}"), STATE);
         assert!(!muted(&root, 1));
         // Sam used it since, and muted the speakers.
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::File::open(root.join("home/ben").join(routes)).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
         write(&root, &format!("home/sam/{routes}"), &STATE.replace(r#"0.083740], "mute":false"#, r#"0.083740], "mute":true"#));
         assert!(muted(&root, 1));
         // Then Ben again, not muted.
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::File::open(root.join("home/sam").join(routes)).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
         write(&root, &format!("home/ben/{routes}"), STATE);
         assert!(!muted(&root, 1));
-        let _ = std::fs::remove_dir_all(&root);
+        std::fs::File::open(root.join("home/ben").join(routes)).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+        let sam = root.join("home/sam").join(routes);
+        std::fs::remove_file(&sam).unwrap();
+        std::os::unix::fs::symlink(root.join("home/other-state"), sam).unwrap();
+        write(&root, "home/other-state", &STATE.replace(r#"0.083740], "mute":false"#, r#"0.083740], "mute":true"#));
+        assert!(!muted(&root, 1), "followed a link to another route file");
     }
 }

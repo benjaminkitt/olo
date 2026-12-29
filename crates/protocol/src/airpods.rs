@@ -177,8 +177,13 @@ impl AirPods {
     /// "L 80% · R 75% · Case 50%" (with ⚡ for what charges), or "" when
     /// nothing is known.
     pub fn levels(&self) -> String {
+        self.levels_with("L", "R", "Case")
+    }
+
+    /// Format the same readings with the labels used by the desktop.
+    pub fn levels_with(&self, left: &str, right: &str, case: &str) -> String {
         let one = |name: &str, c: &Option<Charge>| c.map(|c| format!("{name} {}%{}", c.percent, if c.charging { " ⚡" } else { "" }));
-        [one("L", &self.left), one("R", &self.right), one("Case", &self.case), one("", &self.whole).map(|s| s.trim().to_owned())].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+        [one(left, &self.left), one(right, &self.right), one(case, &self.case), one("", &self.whole).map(|s| s.trim().to_owned())].into_iter().flatten().collect::<Vec<_>>().join(" · ")
     }
 
     /// The lowest level of what's in use (both buds, or the headphones).

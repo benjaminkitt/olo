@@ -69,6 +69,8 @@ pub enum Kind {
 pub enum Goes {
     /// To the file it has. Its row shows that file's folder.
     InPlace(PathBuf),
+    /// The same file and folder, with a warning before the save starts.
+    InPlaceWarning { path: PathBuf, reason: SharedString },
     /// To a new file in the app's folder for new documents. Its row
     /// shows the file's name after an arrow, and the folder sentence
     /// counts it.
@@ -87,7 +89,7 @@ impl Goes {
     /// The file it goes to, if it is a file.
     fn path(&self) -> Option<&Path> {
         match self {
-            Goes::InPlace(p) | Goes::NewFile(p) | Goes::Beside(p) => Some(p),
+            Goes::InPlace(p) | Goes::InPlaceWarning { path: p, .. } | Goes::NewFile(p) | Goes::Beside(p) => Some(p),
             Goes::To(_) => None,
         }
     }
@@ -360,13 +362,20 @@ pub struct FailureWords {
 }
 
 impl FailureWords {
+    /// The same explanation for a save outside Save All. `to` is the
+    /// destination, `at` the file or folder the operation failed on.
+    /// Call this on a worker. It can read folder names and mount information.
+    pub fn file_error(to: &Path, at: &Path, error: &io::Error) -> String {
+        Fault::of(at, error).said(to, at)
+    }
+
     /// The line under the row when the system said `error` of `at` (the
     /// file itself, or the folder a new file couldn't be made in). Reads
     /// the usual folders' names and the system's table of mounts: call it
     /// from a worker.
     pub fn io(&self, at: &Path, error: &io::Error) -> String {
         match &self.goes {
-            Some(goes) => Fault::of(at, error).said(goes, at),
+            Some(goes) => Self::file_error(goes, at, error),
             None => self.of_message(error),
         }
     }
@@ -391,7 +400,7 @@ impl FailureWords {
             io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => crate::tr!("There isn’t enough room on the disk for “{}”.", self.name),
             io::ErrorKind::PermissionDenied => crate::tr!("You don’t have permission to change “{}”.", self.name),
             io::ErrorKind::ReadOnlyFilesystem => crate::tr!("“{}” is on a read-only disk.", self.name),
-            _ => crate::tr!("It couldn’t be written ({}).", error),
+            _ => crate::tr!("It couldn’t be written ({}).", crate::files::system_reason(&error.to_string())),
         }
     }
 }
@@ -455,7 +464,7 @@ impl Fault {
             Fault::ReadOnly => crate::tr!("“{}” is on a read-only disk.", name(at)),
             Fault::NoFolder => crate::tr!("The folder “{}” can’t be found.", folder(at)),
             Fault::NotConnected(disk) => crate::tr!("“{0}” is on “{1}”, which isn’t connected.", folder(at), disk),
-            Fault::Other(words) => crate::tr!("It couldn’t be written ({}).", words),
+            Fault::Other(words) => crate::tr!("It couldn’t be written ({}).", crate::files::system_reason(words)),
         }
     }
 }
@@ -649,13 +658,14 @@ impl Asked {
         let buttons = [tr("Cancel"), tr("Don’t Save"), tr("Save All")];
         let each = alert_button_width(&buttons);
         let width = row_width(buttons.iter().map(|_| each)).max(WIDTH);
-        let usual = save_folder::Usual::read();
+        // Mail's drafts and copies beside the original show no folder.
+        let usual = if ask.docs.iter().any(|d| matches!(d.goes, Goes::NewFile(_) | Goes::InPlace(_) | Goes::InPlaceWarning { .. })) { save_folder::Usual::read() } else { save_folder::Usual::default() };
         let words = asking_words(&ask, &usual);
         let goes = ask
             .docs
             .iter()
             .map(|doc| match &doc.goes {
-                Goes::InPlace(path) => usual.name(path.parent().unwrap_or(path)),
+                Goes::InPlace(path) | Goes::InPlaceWarning { path, .. } => usual.name(path.parent().unwrap_or(path)),
                 Goes::NewFile(path) | Goes::Beside(path) => fill(ARROW, &[&label(path)]),
                 Goes::To(words) => style::one_line(words).into_owned(),
             })
@@ -948,6 +958,16 @@ impl SaveAllQuestion {
         let failure = style::c(olo_theme::readable(p.failure, p.list_background, 4.5));
         match (self.stage, &row.fate) {
             (Stage::Asking | Stage::Saving(false), _) => match &row.doc.goes {
+                Goes::InPlaceWarning { reason, .. } => {
+                    let warning = style::one_line(reason).into_owned();
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .child(two(quiet(goes.to_owned()), format!("{goes}\n{warning}")))
+                        .child(div().w_full().pb(px(m::TIGHT - 2.0)).child(StringView::new(warning).wrap(true).color(failure).unlabelled()))
+                        .into_element()
+                }
                 Goes::NewFile(path) | Goes::Beside(path) => two(with_name(ARROW, &label(path), dim), goes.to_owned()),
                 Goes::InPlace(_) | Goes::To(_) => two(quiet(goes.to_owned()), goes.to_owned()),
             },
@@ -1251,6 +1271,18 @@ mod tests {
     /// A wait before the window says it is saving that no test reaches:
     /// for what it shows while a save is held and hasn't said so yet.
     const NEVER_SHOWN: Duration = Duration::from_secs(3600);
+
+    #[test]
+    fn a_save_error_keeps_the_file_name_but_omits_the_system_number() {
+        let file = Path::new("/home/ada/Documents/Notes (os error 13)");
+        let denied = FailureWords::file_error(file, file, &io::Error::from_raw_os_error(libc::EACCES));
+        assert!(denied.contains("Notes (os error 13)"), "{denied}");
+        let error = io::Error::from_raw_os_error(libc::EMFILE);
+        let why = FailureWords::file_error(file, file, &error);
+        let reason = error.to_string();
+        let words = reason.strip_suffix(&format!(" (os error {})", libc::EMFILE)).unwrap();
+        assert_eq!(why, crate::tr!("It couldn’t be written ({}).", words));
+    }
 
     /// Whether `test` goes on in this program, its words English: the
     /// words it reads are. Under another `$OLO_LANGUAGE` it runs again as a

@@ -9,7 +9,7 @@
 //! 3. Accepts the pasted authorization code (Antigravity / Claude Code), or follows the
 //!    sign-in until the person approves the device code (Codex).
 //! 4. On completion, `olo-armadad` installs the new credential (`0600`) atomically and
-//!    restarts that provider's live agents, which resume their conversations.
+//!    schedules restarts for agents that use the host's own account.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -22,16 +22,35 @@ use olo_kit::{
 
 use crate::transport::ArmadaConn;
 
-/// Called once the host is signed in, with the new status, and what the host said if a later
-/// step failed (the sign-in is in use all the same).
-pub type OnProviderSignedIn = Arc<dyn Fn(CliKind, AgyAuthStatus, Option<Warned>) + Send + Sync>;
+pub type OnProviderSignedIn = Arc<dyn Fn(CliKind, AgyAuthStatus, Option<Warned>, Option<usize>) + Send + Sync>;
 
-/// A sign-in that completed while a later step failed, in the host's words: the outcome
-/// sentence (the session's detail) and the warning.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Warned {
-    pub outcome: Option<String>,
-    pub warning: String,
+/// Only the cause of the warning belongs in an alert. Older hosts send
+/// free text that may include account names, file paths and system errors.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Warned {
+    PreviousFile,
+    Disk,
+    Other,
+}
+
+impl Warned {
+    pub fn from_host(warning: &str) -> Self {
+        if warning.starts_with("The new account is in use, though the older sign-in file at ") {
+            Self::PreviousFile
+        } else if warning.starts_with("The new account is in use, though the folder could not be synced to disk") {
+            Self::Disk
+        } else {
+            Self::Other
+        }
+    }
+
+    pub fn message(self) -> &'static str {
+        olo_kit::words::tr(match self {
+            Self::PreviousFile => "The previous sign-in file is still on the host. Check its permissions before removing it.",
+            Self::Disk => "The host couldn’t finish saving the new sign-in. If it loses power, you may need to sign in again.",
+            Self::Other => "Check the new account in Providers.",
+        })
+    }
 }
 
 pub struct ProviderLoginDialog {
@@ -59,8 +78,7 @@ struct Owned {
     /// The number of the dialog's latest follow. An older follow stops, and its answer is
     /// dropped, unless it is a completion: that is the dialog's whichever follow hears it.
     following: u64,
-    /// The sign-in the latest follow heard of last, while it has not finished. The dialog
-    /// ends it when it closes, and no follow does.
+    /// The unfinished sign-in to end when the dialog closes or requests a new link.
     login_id: Option<String>,
     /// The dialog has closed, which stops every follow.
     closed: bool,
@@ -83,7 +101,7 @@ fn hand_on(owned: &Mutex<Owned>, cli: CliKind, told: &OnProviderSignedIn, sess: 
         owned.heard.retain(|heard| heard.login_id != sess.login_id);
     }
     let (status, warned) = signed_in(cli, sess);
-    told(cli, status, warned);
+    told(cli, status, warned, sess.restarting_agents);
 }
 
 /// Takes a completion a follow or a cancel heard. While the dialog is open, it joins the
@@ -138,7 +156,27 @@ fn signed_in(cli: CliKind, sess: &AgyLoginSession) -> (AgyAuthStatus, Option<War
         expires_at: None,
         detail: Some(olo_kit::tr!("Direct host sign-in ({})", provider_name(cli))),
     };
-    (status, sess.warning.clone().map(|warning| Warned { outcome: sess.detail.clone(), warning }))
+    (status, sess.warning.as_deref().map(Warned::from_host))
+}
+
+fn login_error(why: &str, provider: &str) -> String {
+    // Earlier hosts named a failed setup step or returned the session ID.
+    if why.starts_with("unknown provider login session") {
+        return olo_kit::words::tr("This sign-in is no longer available. Start a new sign-in.").into();
+    }
+    if why.starts_with("create staging dir") || why.starts_with("write xdg-open shim") || why.starts_with("chmod xdg-open shim") {
+        return olo_kit::words::tr("The host couldn’t create a private sign-in folder. Check the folder’s permissions and free space.").into();
+    }
+    if (why.starts_with("spawn ") && why.contains(" sign-in")) || why.ends_with("was not found on this host.") {
+        return olo_kit::tr!("The host couldn’t start {}. Check that the program is installed and can run.", provider);
+    }
+    if why.starts_with("send authorization code") {
+        return olo_kit::words::tr("The host couldn’t send the code to the sign-in program. Start a new sign-in.").into();
+    }
+    if why.contains(" ended without a sign-in Armada can install:") {
+        return olo_kit::tr!("The host couldn’t verify the sign-in file from {}. Start a new sign-in.", provider);
+    }
+    olo_kit::words::of_said(why)
 }
 
 #[derive(Clone)]
@@ -167,16 +205,16 @@ fn provider_name(cli: CliKind) -> &'static str {
 }
 
 /// How often the dialog asks the host how its sign-in stands while it waits on the host,
-/// and while it waits for the person to approve a device code. (In a test, at once: its
+/// and while it waits for the browser. (In a test, at once: its
 /// host answers made-up states.)
 #[cfg(not(test))]
 const ASK_EVERY: Duration = Duration::from_millis(500);
 #[cfg(not(test))]
-const DEVICE_ASK_EVERY: Duration = Duration::from_secs(1);
+const BROWSER_ASK_EVERY: Duration = Duration::from_secs(1);
 #[cfg(test)]
 const ASK_EVERY: Duration = Duration::from_millis(1);
 #[cfg(test)]
-const DEVICE_ASK_EVERY: Duration = Duration::from_millis(1);
+const BROWSER_ASK_EVERY: Duration = Duration::from_millis(1);
 
 /// What a follow of the sign-in asks the host first ([`ProviderLoginDialog::follow`]).
 enum Ask {
@@ -325,8 +363,46 @@ impl ProviderLoginDialog {
             let current = |owned: &Owned| !owned.closed && owned.following == number;
             // (A follow still queued when the dialog closed or started again sends nothing: a
             // start sent then would end a newer sign-in.)
-            if !current(&owned.lock().unwrap()) {
-                return;
+            let mut starting = matches!(&first, Ask::Start(_));
+            if matches!(&first, Ask::Poll(_)) {
+                std::thread::sleep(every);
+            }
+            let previous = {
+                let mut noted = owned.lock().unwrap();
+                if !current(&noted) || !noted.heard.is_empty() {
+                    return;
+                }
+                if starting { noted.login_id.take() } else { None }
+            };
+            // The browser can finish while the person asks for a new link. Check
+            // the first sign-in before asking the host to replace it.
+            if let Some(login_id) = previous {
+                let ended = conn.call(Request::AgyLoginCancel { login_id: login_id.clone() });
+                match ended {
+                    Ok(ResponseData::AgyLoginSession(sess)) if sess.login_id == login_id && sess.state == AgyLoginState::Completed => {
+                        heard_completion(&owned, Some(&messenger), cli, &told, &sess);
+                        return;
+                    }
+                    Ok(ResponseData::AgyLoginSession(sess)) if sess.login_id == login_id && over(&sess) => {}
+                    Err(ref why) if why.starts_with("unknown provider login session") || why == "This sign-in is no longer available. Start a new sign-in." => {}
+                    _ => {
+                        let mut noted = owned.lock().unwrap();
+                        if current(&noted) {
+                            noted.login_id = Some(login_id);
+                            drop(noted);
+                            let why = olo_kit::words::tr("The host couldn’t confirm how sign-in ended. Check the connection and try again.");
+                            messenger.send(ProviderLoginMsg::SessionUpdated(number, Err(why.into())));
+                        } else {
+                            drop(noted);
+                            cancel_on(&conn, &owned, login_id, cli, told, Some(messenger));
+                        }
+                        return;
+                    }
+                }
+                let noted = owned.lock().unwrap();
+                if !current(&noted) || !noted.heard.is_empty() {
+                    return;
+                }
             }
             let (request, unexpected) = match first {
                 Ask::Start(cli) => (Request::ProviderLoginStart { cli }, olo_kit::tr!("Unexpected reply starting {} sign-in.", name)),
@@ -354,7 +430,8 @@ impl ProviderLoginDialog {
                         // (Replaced or closed while the host answered. A sign-in only this
                         // follow heard of ends here; one noted is the dialog's to end, or a
                         // newer follow's to go on with.)
-                        if let Ok(sess) = &got
+                        if starting
+                            && let Ok(sess) = &got
                             && !finished(sess)
                             && noted.login_id.as_deref() != Some(sess.login_id.as_str())
                         {
@@ -372,6 +449,7 @@ impl ProviderLoginDialog {
                     break;
                 }
                 let login_id = sess.login_id.clone();
+                starting = false;
                 std::thread::sleep(every);
                 if !current(&owned.lock().unwrap()) {
                     return;
@@ -404,14 +482,23 @@ impl ProviderLoginDialog {
         } else if sess.state == AgyLoginState::AwaitingCode && sess.auth_url.is_some() {
             self.error = None;
             if sess.device_code.is_some() && !followed {
-                self.follow(Ask::Poll(sess.login_id.clone()), approving, DEVICE_ASK_EVERY, cx);
+                self.follow(Ask::Poll(sess.login_id.clone()), approving, BROWSER_ASK_EVERY, cx);
             } else if sess.device_code.is_none() {
                 self.code_field.focus(cx);
             }
         }
 
+        if sess.state == AgyLoginState::AwaitingCode && sess.auth_url.is_some() && sess.device_code.is_none() && self.cli != CliKind::Codex {
+            self.wait_for_browser(sess.login_id.clone(), cx);
+        }
         self.session = Some(sess);
         cx.invalidate();
+    }
+
+    /// A browser can sign in locally even after the program asked for a code. Leave
+    /// the person's edits, focus and any refusal in place until the sign-in ends.
+    fn wait_for_browser(&mut self, login_id: String, cx: &mut Cx<Self>) {
+        self.follow(Ask::Poll(login_id), |s| !finished(s), BROWSER_ASK_EVERY, cx);
     }
 
     /// Sends the pasted code: from "Complete Sign-In", and from Return in "Auth Code:", which
@@ -447,6 +534,13 @@ impl View for ProviderLoginDialog {
             ProviderLoginMsg::SessionUpdated(number, _) if number != self.owned.lock().unwrap().following => {}
             ProviderLoginMsg::SessionUpdated(_, Ok(sess)) => self.apply_session(sess, cx),
             ProviderLoginMsg::SessionUpdated(_, Err(e)) => {
+                if self.busy
+                    && !self.device_form()
+                    && let Some(sess) = &self.session
+                    && sess.state == AgyLoginState::AwaitingCode
+                {
+                    self.wait_for_browser(sess.login_id.clone(), cx);
+                }
                 self.busy = false;
                 self.error = Some(e);
                 cx.invalidate();
@@ -511,7 +605,7 @@ impl View for ProviderLoginDialog {
                     .child(light(if self.current_status.signed_in { Light::On } else { Light::Off }))
                     .child(StringView::new(current_line).bold(true).height(m::LABEL_ROW)),
             )
-            .child(StringView::new("Direct · auto-resumes agents").small(true).dim(true).height(m::LABEL_ROW).beside(style::PLAIN_SIZE));
+            .child(StringView::new("Direct sign-in").small(true).dim(true).height(m::LABEL_ROW).beside(style::PLAIN_SIZE));
 
         // (This host, or one by its name: each its own sentence.)
         let directly = if self.is_local {
@@ -538,7 +632,7 @@ impl View for ProviderLoginDialog {
 
         let step1_box = BBox::new(olo_kit::tr!("1. Authenticate with {}", name)).child(TextControl::new(cx, &self.url_field).label("Sign-In URL:").divider(div_x)).child(url_actions);
 
-        let step2_status = self.session.as_ref().and_then(|s| s.detail.clone()).unwrap_or_else(|| {
+        let step2_status = self.session.as_ref().and_then(|s| s.detail.as_deref()).map(olo_kit::words::of_said).unwrap_or_else(|| {
             if self.is_local { olo_kit::tr!("Requesting {} sign-in URL from this host…", name) } else { olo_kit::tr!("Requesting {} sign-in URL from host {}…", name, self.host_label) }
         });
 
@@ -572,7 +666,7 @@ impl View for ProviderLoginDialog {
         let mut col = div().w_full().flex().flex_col().gap(px(m::SECTION)).p(px(m::WINDOW_INSET)).child(account_box).child(step1_box).child(step2_box);
 
         if let Some(err) = &self.error {
-            col = col.child(inline_error(err.clone()));
+            col = col.child(inline_error(login_error(err, name)));
         }
 
         // (The device-code form has nothing to complete: the sign-in ends by itself once the
@@ -637,6 +731,7 @@ mod tests {
             detail: None,
             error: None,
             warning: None,
+            restarting_agents: None,
         }
     }
 
@@ -657,7 +752,7 @@ mod tests {
         let user = UserIdentity { handle: "zoe".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
         let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock.to_owned(), user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
         let done = Mutex::new(done);
-        let on_complete: OnProviderSignedIn = Arc::new(move |_, status, warning| {
+        let on_complete: OnProviderSignedIn = Arc::new(move |_, status, warning, _| {
             let _ = done.lock().unwrap().send((status.email, warning));
         });
         let opts = WindowOptions { fixed: true, ..WindowOptions::new("Sign In", 550.0, 320.0).dialog() };
@@ -677,11 +772,11 @@ mod tests {
 
     /// Waits until `window` has closed.
     fn closes<V: View>(window: &WindowHandle<V>) {
-        let guard = std::time::Instant::now() + WAIT;
-        while window.is_open() {
-            assert!(std::time::Instant::now() < guard, "the window stayed open");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        let (ended, closed) = mpsc::channel();
+        window.looper().on_end(move || {
+            let _ = ended.send(());
+        });
+        closed.recv_timeout(WAIT).expect("the window stayed open");
     }
 
     /// The first sign-in the host is asked to end, from what it was asked.
@@ -725,6 +820,9 @@ mod tests {
                 Ok(ResponseData::AgyLoginSession(session_of("login-1", CliKind::Antigravity, AgyLoginState::Exchanging)))
             }
             Request::AgyLoginPoll { .. } => {
+                if sent.load(Ordering::SeqCst) == 0 {
+                    return Ok(ResponseData::AgyLoginSession(session_of("login-1", CliKind::Antigravity, AgyLoginState::AwaitingCode)));
+                }
                 counted.fetch_add(1, Ordering::SeqCst);
                 let state = if over.load(Ordering::SeqCst) { AgyLoginState::Completed } else { AgyLoginState::Exchanging };
                 let (detail, warning) = match state {
@@ -750,10 +848,96 @@ mod tests {
         reaches(&polls, 100);
         ask(&window, |d, cx| d.message(ProviderLoginMsg::SubmitCode, cx));
         done.store(true, Ordering::SeqCst);
-        let warned = Warned { outcome: Some("Signed in to Antigravity as login-1@example.com.".into()), warning: WARNING.into() };
-        let said = (Some("login-1@example.com".to_owned()), Some(warned));
+        let said = (Some("login-1@example.com".to_owned()), Some(Warned::PreviousFile));
         assert_eq!(signed_in.recv_timeout(WAIT), Ok(said), "the dialog stopped following the sign-in");
         assert_eq!(submits.load(Ordering::SeqCst), 1, "Return sent the code again while it was exchanged");
+    }
+
+    #[test]
+    fn the_dialog_explains_a_refused_sign_in_in_german() {
+        if !crate::projects::test_host::alone_in("de", "provider_login_dialog::tests::the_dialog_explains_a_refused_sign_in_in_german") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("sign-in-words");
+        let sock = dir.join("d.sock");
+        let _asked = serve(&sock, |request| match request {
+            Request::ProviderLoginStart { .. } => Ok(ResponseData::AgyLoginSession(AgyLoginSession {
+                detail: Some("Existing Antigravity account was left untouched.".into()),
+                error: Some("Google did not accept that authorization code. It may have expired or been used already. Start a new sign-in and try again.".into()),
+                ..session_of("expired", CliKind::Antigravity, AgyLoginState::Failed)
+            })),
+            _ => Ok(ResponseData::Ok),
+        });
+        let (window, _) = dialog(&sock, CliKind::Antigravity);
+        olo_kit::lint::until_drawn(&window, "the refusal", |d, _| d.error.is_some());
+        assert!(shows(&window, "Das bisherige Antigravity-Konto bleibt unverändert."));
+        assert!(shows(&window, "Google hat den Code abgelehnt. Er ist vielleicht abgelaufen oder wurde bereits verwendet. Melden Sie sich erneut an."));
+        window.close();
+    }
+
+    #[test]
+    fn a_new_link_checks_for_a_completed_sign_in_before_starting_another() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("sign-in-link");
+        let sock = dir.join("d.sock");
+        let starts = AtomicUsize::new(0);
+        let cli = CliKind::Antigravity;
+        let asked = serve(&sock, move |request| {
+            let sess = match request {
+                Request::ProviderLoginStart { .. } if starts.fetch_add(1, Ordering::SeqCst) == 0 => session_of("first", cli, AgyLoginState::AwaitingCode),
+                Request::AgyLoginPoll { .. } => session_of("first", cli, AgyLoginState::AwaitingCode),
+                Request::AgyLoginCancel { login_id } => session_of(login_id, cli, AgyLoginState::Completed),
+                Request::ProviderLoginStart { .. } => session_of("second", cli, AgyLoginState::Completed),
+                _ => return Ok(ResponseData::Ok),
+            };
+            Ok(ResponseData::AgyLoginSession(sess))
+        });
+        let (window, signed_in) = dialog(&sock, cli);
+        olo_kit::lint::until_drawn(&window, "the sign-in link", |d, _| d.session.is_some());
+        ask(&window, |d, cx| d.message(ProviderLoginMsg::Restart, cx));
+        assert_eq!(signed_in.recv_timeout(WAIT).unwrap().0.as_deref(), Some("first@example.com"));
+        closes(&window);
+        assert_eq!(asked.try_iter().filter(|r| matches!(r, Request::ProviderLoginStart { .. })).count(), 1);
+    }
+
+    #[test]
+    fn the_paste_form_notices_browser_completion_without_changing_the_code_or_focus() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("sign-in-browser");
+        let sock = dir.join("d.sock");
+        let (polls, done) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
+        let (counted, completed) = (polls.clone(), done.clone());
+        let cli = CliKind::Antigravity;
+        let _asked = serve(&sock, move |request| {
+            let mut sess = session_of("browser", cli, AgyLoginState::AwaitingCode);
+            match request {
+                Request::ProviderLoginStart { .. } => {}
+                Request::AgyLoginSubmitCode { .. } => sess.error = Some("Try a fresh code.".into()),
+                Request::AgyLoginPoll { .. } => {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    if completed.load(Ordering::SeqCst) {
+                        sess = session_of("browser", cli, AgyLoginState::Completed);
+                    }
+                }
+                _ => return Ok(ResponseData::Ok),
+            }
+            Ok(ResponseData::AgyLoginSession(sess))
+        });
+        let (window, signed_in) = dialog(&sock, cli);
+        olo_kit::lint::until_drawn(&window, "the sign-in link", |d, _| d.session.is_some());
+        ask(&window, |d, cx| {
+            d.code_field.update(cx, |f, cx| f.set_text("TEST-CODE", cx));
+            d.message(ProviderLoginMsg::SubmitCode, cx);
+        });
+        assert!(comes_to_show(&window, "Try a fresh code."));
+        ask(&window, |d, cx| d.url_field.focus(cx));
+        reaches(&polls, polls.load(Ordering::SeqCst) + 2);
+        assert!(shows(&window, "Try a fresh code."));
+        assert!(ask(&window, |d, cx| d.url_field.read(cx).is_focused() && d.code_field.read(cx).text() == "TEST-CODE"));
+        done.store(true, Ordering::SeqCst);
+        assert_eq!(signed_in.recv_timeout(WAIT).unwrap().0.as_deref(), Some("browser@example.com"));
+        closes(&window);
     }
 
     /// A Codex sign-in opens in the device-code form, with no Complete Sign-In and nothing
@@ -774,6 +958,7 @@ mod tests {
             Request::ProviderLoginStart { .. } if started.fetch_add(1, Ordering::SeqCst) == 0 => Ok(ResponseData::AgyLoginSession(session_of("first", CliKind::Codex, AgyLoginState::AwaitingCode))),
             Request::ProviderLoginStart { .. } => Ok(ResponseData::AgyLoginSession(device("second", AgyLoginState::AwaitingCode))),
             Request::AgyLoginPoll { login_id } if login_id == "first" => Ok(ResponseData::AgyLoginSession(device("first", AgyLoginState::AwaitingCode))),
+            Request::AgyLoginCancel { login_id } => Ok(ResponseData::AgyLoginSession(device(login_id, AgyLoginState::Cancelled))),
             Request::AgyLoginPoll { .. } => {
                 let state = if counted.fetch_add(1, Ordering::SeqCst) < 50 { AgyLoginState::AwaitingCode } else { AgyLoginState::Completed };
                 Ok(ResponseData::AgyLoginSession(device("second", state)))
@@ -806,6 +991,7 @@ mod tests {
         let starts = AtomicUsize::new(0);
         let asked = serve(&sock, move |request| match request {
             Request::ProviderLoginStart { .. } if starts.fetch_add(1, Ordering::SeqCst) == 0 => Ok(ResponseData::AgyLoginSession(session_of("first", CliKind::Antigravity, AgyLoginState::AwaitingCode))),
+            Request::AgyLoginPoll { .. } => Ok(ResponseData::AgyLoginSession(session_of("first", CliKind::Antigravity, AgyLoginState::AwaitingCode))),
             Request::ProviderLoginStart { .. } => {
                 let _ = arrive.lock().unwrap().send(());
                 let _ = held.lock().unwrap().recv_timeout(WAIT);
@@ -957,7 +1143,7 @@ mod tests {
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("provider-login");
         let completed = |id: &str| AgyLoginSession { detail: Some(format!("Signed in to Antigravity as {id}@example.com.")), warning: Some(WARNING.into()), ..session_of(id, CliKind::Antigravity, AgyLoginState::Completed) };
-        let told = |id: &str| (Some(format!("{id}@example.com")), Some(Warned { outcome: Some(format!("Signed in to Antigravity as {id}@example.com.")), warning: WARNING.into() }));
+        let told = |id: &str| (Some(format!("{id}@example.com")), Some(Warned::PreviousFile));
         let device = |id: &str| AgyLoginSession { device_code: Some(format!("CODE-{id}")), ..session_of(id, CliKind::Codex, AgyLoginState::AwaitingCode) };
         let refused = || Err(("not_found".to_owned(), "unknown provider login session ID".to_owned()));
         // (Each close is sent with `update`, which holds the dialog's looper. A gate opened
@@ -1088,10 +1274,8 @@ mod tests {
             assert_eq!((polls, ends), (1, 1), "{id}: the host's poll and cancel");
         }
 
-        // (A device code's poll answered while New Sign-In Link starts a newer sign-in. Its
-        // follow, replaced, ends its sign-in, and the cancel brings back Completed: the host
-        // had approved it meanwhile. That completion is the dialog's too: the main window is
-        // told once and the dialog closes by itself, which ends the newer sign-in.)
+        // New Sign-In Link checks whether the host approved the first code even
+        // when the answer to its last poll is still on the way.
         let (polling, gate, sock) = (Gate::default(), Gate::default(), dir.join("replaced.sock"));
         let (polled, held, starts) = (polling.clone(), gate.clone(), Arc::new(AtomicUsize::new(0)));
         let asked = serve(&sock, move |request| match request {
@@ -1111,16 +1295,10 @@ mod tests {
         assert!(comes_to_show(&window, "CODE-older"));
         polling.pass();
         ask(&window, |d, cx| d.message(ProviderLoginMsg::Restart, cx));
-        let guard = std::time::Instant::now() + WAIT;
-        while ask(&window, |d, _| d.owned.lock().unwrap().login_id.clone()).as_deref() != Some("newer") {
-            assert!(std::time::Instant::now() < guard, "the newer sign-in was never noted");
-            std::thread::sleep(Duration::from_millis(5));
-        }
         gate.open();
         closes(&window);
         assert_eq!(all_reports(&reports), [told("older")], "a completion a replaced follow's cancel brought back");
-        let ended = cancels(&asked);
-        assert_eq!((ended.iter().filter(|id| *id == "older").count(), ended.iter().filter(|id| *id == "newer").count()), (1, 1), "{ended:?}");
+        assert_eq!(cancels(&asked), ["older"]);
     }
 
     /// A Codex link that comes before its code leaves the dialog as it opened: the link's

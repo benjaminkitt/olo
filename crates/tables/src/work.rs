@@ -304,7 +304,7 @@ impl Workspace {
             return;
         }
         let folder = self.file.as_ref().and_then(|(path, _)| path.parent()).map(PathBuf::from);
-        let mut name = PathBuf::from(self.name());
+        let mut name = self.file.as_ref().and_then(|(path, _)| path.file_name()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(self.name()));
         if let Picker::Export(kind) = &task {
             name.set_extension(kind.extension());
         } else if storage::extension(&name) != "csv" || !self.document.book.simple_csv() {
@@ -312,7 +312,6 @@ impl Workspace {
         }
         self.work("Choosing a file…", cx, move |_| {
             let folder = folder.or_else(olo_xdg::home_dir).unwrap_or_else(|| PathBuf::from("/"));
-            let name = name.to_string_lossy().into_owned();
             let panel = match task {
                 Picker::Save(_) => FilePanel::save(folder, name).message("Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv."),
                 Picker::Export(_) => FilePanel::save(folder, name),

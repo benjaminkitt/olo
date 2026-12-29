@@ -2,6 +2,8 @@
 //! was there; the second backup reads only what changed and keeps only
 //! what's new; what's left out stays out; nothing in the store is readable.
 
+#[path = "support/noise.rs"]
+mod noise;
 mod sources;
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
@@ -14,23 +16,12 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
 };
 
+use noise::noise;
 use olo_diskbackup::{
     Key, LocalStore, Options, Progress, Repo, Store, backup,
     exclude::{Excludes, default_groups},
     restore::{find, restore},
 };
-
-fn noise(n: usize, seed: u64) -> Vec<u8> {
-    let mut x = seed;
-    (0..n)
-        .map(|_| {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            x as u8
-        })
-        .collect()
-}
 
 /// Every file, folder and link under `dir`: its path, kind, mode, mtime
 /// and content (or target).
@@ -66,9 +57,12 @@ fn back_up_change_back_up_restore_both() {
     std::fs::create_dir_all(src.join("proj/node_modules/pkg")).unwrap();
     std::fs::create_dir_all(src.join("proj/build-cache")).unwrap();
     std::fs::write(src.join("docs/note.txt"), "SECRET-MARKER a note to keep").unwrap();
-    std::fs::write(src.join("docs/same-a.bin"), noise(3 << 20, 5)).unwrap();
-    std::fs::write(src.join("docs/same-b.bin"), noise(3 << 20, 5)).unwrap();
-    std::fs::write(src.join("big.bin"), noise(12 << 20, 9)).unwrap();
+    let twin = noise(512 << 10, 110);
+    std::fs::write(src.join("docs/same-a.bin"), &twin).unwrap();
+    std::fs::write(src.join("docs/same-b.bin"), &twin).unwrap();
+    // The middle lands in the second of four chunks. The insertion shifts both later chunks.
+    let original = noise(5 << 20, 9);
+    std::fs::write(src.join("big.bin"), &original).unwrap();
     std::fs::write(src.join("script.sh"), "#!/bin/sh\necho hi\n").unwrap();
     std::fs::set_permissions(src.join("script.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
     std::os::unix::fs::symlink("docs/note.txt", src.join("link")).unwrap();
@@ -87,9 +81,8 @@ fn back_up_change_back_up_restore_both() {
 
     // The first: everything read; the twin files kept once.
     let (id1, s1) = backup(&mut repo, &opts, None, &cancel, &progress).unwrap();
-    let total = (3u64 << 20) * 2 + (12 << 20);
-    assert!(s1.summary.bytes >= total, "{:?}", s1.summary);
-    assert!(s1.summary.new_bytes < total - (2 << 20), "the twin kept once: {:?}", s1.summary);
+    assert!(s1.summary.bytes >= (twin.len() * 2 + original.len()) as u64, "{:?}", s1.summary);
+    assert_eq!(s1.summary.new_bytes + twin.len() as u64, s1.summary.bytes, "the twin kept once");
     assert!(s1.summary.errors.is_empty(), "{:?}", s1.summary.errors);
     // Left out: node_modules (a group), a folder tagged as a cache.
     assert!(find(&repo, &s1.tree, &src.join("proj/node_modules")).unwrap().is_none());
@@ -104,8 +97,9 @@ fn back_up_change_back_up_restore_both() {
     assert_eq!(listing(&r1), kept);
 
     // Changed: bytes typed into the middle of the big file, one new, one gone.
-    let mut big = std::fs::read(src.join("big.bin")).unwrap();
-    big.splice(6 << 20..6 << 20, b"inserted".iter().copied());
+    let mut big = original.clone();
+    let middle = big.len() / 2;
+    big.splice(middle..middle, b"inserted".iter().copied());
     std::fs::write(src.join("big.bin"), &big).unwrap();
     std::fs::write(src.join("docs/new.txt"), "new").unwrap();
     std::fs::remove_file(src.join("docs/same-b.bin")).unwrap();
@@ -115,16 +109,16 @@ fn back_up_change_back_up_restore_both() {
     let (_, s2) = backup(&mut repo, &opts, Some((id1, &s1)), &cancel, &progress).unwrap();
     assert_eq!((s2.summary.changed_files, s2.summary.new_files), (1, 1), "{:?}", s2.summary);
     assert!(s2.summary.unchanged_files >= 4, "{:?}", s2.summary);
-    assert!(s2.summary.new_bytes < 4 << 20, "an edit's chunks only: {:?}", s2.summary);
+    assert!(s2.summary.new_bytes < 2 << 20, "an edit's chunks only: {:?}", s2.summary);
     assert_eq!(repo.snapshots().unwrap().len(), 2);
 
     // Both versions of the big file come back.
     let old = base.join("old.bin");
     restore(&repo, &s1.tree, &src.join("big.bin"), &old, &cancel, &progress).unwrap();
-    assert_eq!(std::fs::read(&old).unwrap(), noise(12 << 20, 9));
+    assert!(std::fs::read(&old).unwrap() == original, "restored the wrong original");
     let new = base.join("new.bin");
     restore(&repo, &s2.tree, &src.join("big.bin"), &new, &cancel, &progress).unwrap();
-    assert_eq!(std::fs::read(&new).unwrap(), big);
+    assert!(std::fs::read(&new).unwrap() == big, "restored the wrong edited file");
 
     // Nothing readable in the store.
     for (name, _) in store.list("").unwrap() {

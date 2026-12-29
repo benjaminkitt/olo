@@ -3,6 +3,7 @@
 mod activation;
 mod art;
 mod broker;
+mod bundled;
 mod context;
 mod desktop;
 mod documents;
@@ -35,6 +36,7 @@ const HELP: &str = "\
 [--profile /absolute/path] COMMAND
 
   version                     Show host, language, storage and protocol versions
+  bundled APP                 Open an app from Deskbar’s OTalk Apps menu
   init atlas|rae|blank|large  Make a new sample profile (requires --profile)
   demo SAMPLE APP             Prepare a new sample profile and open its window
   demo NAME [--no-open]       Install a standalone demo in a new profile
@@ -114,10 +116,24 @@ fn main() {
     olo_crash::install();
     art::register();
     otalk_sandbox::enable();
-    if let Err(e) = run(terminal::app_arguments(std::env::args().skip(1).collect())) {
+    if let Err(e) = arguments().and_then(|args| run(terminal::app_arguments(args))) {
         eprintln!("{}", json!({"ok":false,"error":format!("{e:#}")}));
         std::process::exit(1);
     }
+}
+
+fn arguments() -> Result<Vec<String>> {
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    let at = if args.first().is_some_and(|flag| flag == "--profile") { 2 } else { 0 };
+    let opening = args.get(at).is_some_and(|command| command == "open");
+    args.into_iter()
+        .enumerate()
+        .map(|(i, arg)| match arg.into_string() {
+            Ok(text) => Ok(text),
+            Err(file) if opening && i >= at + 2 && Path::new(&file).is_absolute() => Ok(olo_kit::instance::file_argument(Path::new(&file))),
+            Err(_) => bail!("Use UTF-8 for options and app names. Give open an absolute file path."),
+        })
+        .collect()
 }
 
 fn output<T: Serialize>(value: &T) -> Result<()> {
@@ -131,7 +147,7 @@ fn opens_window(args: &[&str]) -> bool {
     match args {
         ["demo", _, "--no-open"] => false,
         ["rex", "inventory" | "commands" | "keymap" | "perform"] => true,
-        ["open" | "_requested" | "demo" | "provider-demo" | "new-app" | "open-package" | "inspector", ..] => true,
+        ["open" | "_requested" | "bundled" | "demo" | "provider-demo" | "new-app" | "open-package" | "inspector", ..] => true,
         ["compare" | "preview-selected" | "review" | "review-mapping" | "_permission", ..] => true,
         _ => false,
     }
@@ -253,6 +269,11 @@ fn run(args: Vec<String>) -> Result<()> {
         ["pack-layer", source, file] => return output(&Layer::open(source)?.pack(file)?),
         _ => (),
     }
+    if let ["bundled", rest @ ..] = args {
+        let [id] = rest else { bail!("Choose one bundled app.") };
+        ensure!(path.is_none(), "Use open to choose a specific profile.");
+        return bundled::open(id);
+    }
     // A desktop app can install a private Rex profile long after startup.
     // Use the same host registration for initial and later installs.
     otalk_package::observe_live_inputs(broker::live_inputs);
@@ -323,7 +344,7 @@ fn run(args: Vec<String>) -> Result<()> {
                     "--safe" | "--private" | "--new-window" | "--timings" => (),
                     "--quick-terminal" if *id == "rex" => (),
                     link if *id == "rex" && link.starts_with("rex://") => (),
-                    path if Path::new(path).is_absolute() => (),
+                    path if olo_kit::instance::argument_path(path).is_some() => (),
                     _ => bail!("Unknown option {flag}."),
                 }
             }

@@ -272,6 +272,13 @@ pub struct Entry {
     syncable: bool,
 }
 
+/// What a checked replacement must find under the displaced name.
+#[derive(Clone, Copy)]
+enum Expected<'a> {
+    File(&'a Identity),
+    Link { link: &'a Identity, file: &'a Identity },
+}
+
 /// What an entry was asked for, as the caller spelled it.
 enum Asked {
     /// A folder, for a new name in it (`leaf`): its path still names the
@@ -428,11 +435,19 @@ impl Entry {
         Ok(self.stat_at(&self.name, 0)?.filter(|st| st.st_mode & libc::S_IFMT == libc::S_IFREG).map(|st| st.st_mode & 0o7777))
     }
 
-    /// The permissions of the plain file at the name while it is still
-    /// `read`, the file a save read (no link followed): None when
-    /// nothing is there, or anything else is.
-    fn mode_of(&self, read: &Identity) -> io::Result<Option<u32>> {
-        Ok(self.stat_at(&self.name, libc::AT_SYMLINK_NOFOLLOW)?.filter(|st| st.st_mode & libc::S_IFMT == libc::S_IFREG && identity_of(st) == *read).map(|st| st.st_mode & 0o7777))
+    /// The file's permissions while this is still the expected entry.
+    /// A relative link still resolves from the same folder after exchange.
+    fn mode_of(&self, name: &OsStr, expected: Expected<'_>) -> io::Result<Option<u32>> {
+        let (flags, file) = match expected {
+            Expected::File(file) => (libc::AT_SYMLINK_NOFOLLOW, file),
+            Expected::Link { link, file } => {
+                if !self.stat_at(name, libc::AT_SYMLINK_NOFOLLOW)?.is_some_and(|st| st.st_mode & libc::S_IFMT == libc::S_IFLNK && identity_of(&st) == *link) {
+                    return Ok(None);
+                }
+                (0, file)
+            }
+        };
+        Ok(self.stat_at(name, flags)?.filter(|st| st.st_mode & libc::S_IFMT == libc::S_IFREG && identity_of(st) == *file).map(|st| st.st_mode & 0o7777))
     }
 
     /// The plain file at the name, opened to read: no link at the name
@@ -485,14 +500,16 @@ impl Entry {
     /// after every sync refuses the put (EAGAIN). A mode that can't be
     /// read, set or synced refuses it too. (A change in the instant
     /// between the last look and the put can't be told.)
-    fn follow_mode(&self, draft: &mut Draft<'_>, read: Option<&Identity>, calls: &dyn Calls) -> Result<(), Refused> {
+    fn follow_mode(&self, draft: &mut Draft<'_>, read: Option<Expected<'_>>, calls: &dyn Calls) -> Result<(), Refused> {
         let mut synced = 0;
         loop {
             let now = match read {
-                Some(read) => self.mode_of(read),
+                Some(read) => self.mode_of(&self.name, read),
                 None => self.mode(),
             };
-            let Some(now) = now.map_err(Refused::failed)? else { return Ok(()) };
+            let Some(now) = now.map_err(Refused::failed)? else {
+                return if matches!(read, Some(Expected::Link { .. })) { Err(Refused::Changed { kept: None }) } else { Ok(()) };
+            };
             let own = draft.file.metadata().map_err(Refused::failed)?.mode() & 0o7777;
             if own == now {
                 return Ok(());
@@ -621,6 +638,7 @@ impl Entry {
             Err(e) => return Err(e.into()),
         }
         // (Looked at again: the move refused may have taken a while.)
+        self.in_its_folder()?;
         self.unchanged(&mut draft)?;
         match calls.link(self.fd(), &draft.name, &self.name) {
             Ok(()) => {
@@ -660,6 +678,7 @@ impl Entry {
                     Err(e) if unsupported(&e) => moves = false,
                     Err(e) => return Err(e.into()),
                 }
+                self.in_its_folder()?;
                 self.unchanged(&mut draft)?;
             }
             match calls.link(self.fd(), &draft.name, &name) {
@@ -688,7 +707,18 @@ impl Entry {
     /// otherwise the exchange is undone. Where the file system can't exchange, one last check and
     /// the move (a file put there between the two is replaced, and
     /// nothing can tell: that window is the file system's).
-    pub fn replace(&self, mut draft: Draft<'_>, asked: &Identity, calls: &dyn Calls) -> Result<Saved, Refused> {
+    pub fn replace(&self, draft: Draft<'_>, asked: &Identity, calls: &dyn Calls) -> Result<Saved, Refused> {
+        self.replace_checked(draft, Expected::File(asked), calls)
+    }
+
+    /// Replace the link itself only while it still leads to the file read.
+    /// Open the entry with [`Entry::leaf`] to keep the link's own name.
+    pub fn replace_link(&self, draft: Draft<'_>, link: &Identity, file: &Identity, calls: &dyn Calls) -> Result<Saved, Refused> {
+        self.replace_checked(draft, Expected::Link { link, file }, calls)
+    }
+
+    fn replace_checked(&self, mut draft: Draft<'_>, asked: Expected<'_>, calls: &dyn Calls) -> Result<Saved, Refused> {
+        let holds = |name: &OsStr| self.mode_of(name, asked).is_ok_and(|mode| mode.is_some());
         calls.before(Step::Put);
         self.in_its_folder()?;
         self.unchanged(&mut draft)?;
@@ -701,8 +731,9 @@ impl Entry {
                 // (The mode first, as its sync can take a while: nothing
                 // that waits comes between the last look and the move.)
                 self.follow_mode(&mut draft, Some(asked), calls)?;
+                self.in_its_folder()?;
                 self.unchanged(&mut draft)?;
-                if !self.holds(&self.name, asked) {
+                if !holds(&self.name) {
                     return Err(Refused::Changed { kept: None });
                 }
                 calls.rename(self.fd(), &draft.name, &self.name, How::Replace)?;
@@ -715,7 +746,7 @@ impl Entry {
         // The draft is under the name; what was there is under the
         // draft's hidden name. (What went in is looked at too, while the
         // exchange can still be undone.)
-        if self.holds(&draft.name, asked) && self.holds_draft(&self.name, &draft) {
+        if holds(&draft.name) && self.holds_draft(&self.name, &draft) {
             let _ = calls.unlink(self.fd(), &draft.name);
             draft.settled = true;
             self.synced(&draft, calls)?;
@@ -802,7 +833,7 @@ impl Entry {
         // 6. The draft and the name exchanged, and what came out and what
         // went in checked.
         calls.before(Step::Put);
-        let refusal = match self.in_its_folder().and_then(|()| self.unchanged(&mut draft)).and_then(|()| self.follow_mode(&mut draft, Some(read), calls)) {
+        let refusal = match self.in_its_folder().and_then(|()| self.unchanged(&mut draft)).and_then(|()| self.follow_mode(&mut draft, Some(Expected::File(read)), calls)) {
             Err(refused) => Some(refused),
             Ok(()) => match calls.rename(self.fd(), &draft.name, &self.name, How::Exchange) {
                 Ok(()) if self.holds(&draft.name, read) && self.holds_draft(&self.name, &draft) => {
@@ -883,8 +914,7 @@ impl Entry {
         result
     }
 
-    /// The draft under the document's own name with no check of what is
-    /// there, as a Markdown, plain text or code file is saved in place.
+    /// Put the draft under the requested name without checking what is there.
     pub fn put_in_place(&self, mut draft: Draft<'_>, calls: &dyn Calls) -> Result<Saved, Refused> {
         calls.before(Step::Put);
         self.in_its_folder()?;
@@ -964,6 +994,12 @@ pub struct Draft<'e> {
 }
 
 impl Draft<'_> {
+    /// The draft's initial name. A caller reporting a leftover file
+    /// must still check that the name refers to the same file.
+    pub fn path(&self) -> PathBuf {
+        self.entry.folder.join(&self.name)
+    }
+
     pub fn file(&self) -> &File {
         &self.file
     }
@@ -1272,15 +1308,18 @@ mod tests {
     #[test]
     fn a_folder_moved_away_during_a_save_gets_nothing() {
         type Road = fn(&Entry, Draft<'_>, &Identity, &Test) -> Result<Saved, Refused>;
-        let roads: [(&str, bool, Step, Road, &[&str]); 6] = [
-            ("road a", true, Step::Put, |e, d, _, t| e.put_new(d, t), &[]),
-            ("road a, several names", true, Step::Put, |e, d, _, t| e.put_new_first(d, [OsString::from("New 2.txt")], t).map(|_| Saved::Done), &[]),
-            ("road b", false, Step::Put, |e, d, was, t| e.replace(d, was, t), &[]),
-            ("in place", false, Step::Put, |e, d, _, t| e.put_in_place(d, t), &[]),
-            ("road c", false, Step::SecondName, |e, d, was, t| e.replace_keeping(d, was, OsStr::new("Notes (original).txt"), &mut std::iter::empty(), t), &[]),
-            ("road c", false, Step::Put, |e, d, was, t| e.replace_keeping(d, was, OsStr::new("Notes (original).txt"), &mut std::iter::empty(), t), &["Notes (original).txt"]),
+        let roads: [(&str, bool, Step, Option<How>, Road, &[&str]); 9] = [
+            ("road a", true, Step::Put, None, |e, d, _, t| e.put_new(d, t), &[]),
+            ("road a, several names", true, Step::Put, None, |e, d, _, t| e.put_new_first(d, [OsString::from("New 2.txt")], t).map(|_| Saved::Done), &[]),
+            ("road b", false, Step::Put, None, |e, d, was, t| e.replace(d, was, t), &[]),
+            ("road a, fallback", true, Step::Put, Some(How::NoReplace), |e, d, _, t| e.put_new(d, t), &[]),
+            ("road a, several names, fallback", true, Step::Put, Some(How::NoReplace), |e, d, _, t| e.put_new_first(d, [OsString::from("New 2.txt")], t).map(|_| Saved::Done), &[]),
+            ("road b, fallback", false, Step::Put, Some(How::Exchange), |e, d, was, t| e.replace(d, was, t), &[]),
+            ("in place", false, Step::Put, None, |e, d, _, t| e.put_in_place(d, t), &[]),
+            ("road c", false, Step::SecondName, None, |e, d, was, t| e.replace_keeping(d, was, OsStr::new("Notes (original).txt"), &mut std::iter::empty(), t), &[]),
+            ("road c", false, Step::Put, None, |e, d, was, t| e.replace_keeping(d, was, OsStr::new("Notes (original).txt"), &mut std::iter::empty(), t), &["Notes (original).txt"]),
         ];
-        for (road, new, step, go, kept) in roads {
+        for (road, new, step, fallback, go, kept) in roads {
             let scratch = tempfile::tempdir().unwrap();
             let (out, moved) = (scratch.path().join("out"), scratch.path().join("moved"));
             std::fs::create_dir(&out).unwrap();
@@ -1291,10 +1330,14 @@ mod tests {
             draft.write(b"mine").unwrap();
             draft.seal(None).unwrap();
             let (o, m) = (out.clone(), moved.clone());
-            let test = Test::default().before(step, move || {
+            let move_folder = move || {
                 std::fs::rename(&o, &m).unwrap();
                 std::fs::create_dir(&o).unwrap();
-            });
+            };
+            let test = match fallback {
+                None => Test::default().before(step, move_folder),
+                Some(how) => Test { no: vec![how], ..Test::default() }.after_move(move_folder),
+            };
             let saved = go(&entry, draft, &was, &test);
             assert!(matches!(&saved, Err(Refused::Failed { error, .. }) if error.kind() == io::ErrorKind::NotFound), "{road}, before {step:?}: {saved:?}");
             let mut left: Vec<String> = kept.iter().map(|n| n.to_string()).chain(["Notes.txt".into()]).collect();

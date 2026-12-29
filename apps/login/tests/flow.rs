@@ -4,10 +4,12 @@
 //! worker's PAM conversation (a stand-in stack: never the real PAM),
 //! the session started, run and ended.
 
+mod support;
+
 use std::{
     io::{BufRead, BufReader, Write},
     os::unix::{fs::PermissionsExt, net::UnixStream},
-    path::{Path, PathBuf},
+    path::Path,
     time::{Duration, Instant},
 };
 
@@ -54,8 +56,8 @@ fn wait_for(path: &Path) -> bool {
 
 #[test]
 fn a_login_from_start_to_finish() {
-    let dir = PathBuf::from(format!("/var/tmp/olo-login-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let folder = support::folder("login-");
+    let dir = folder.path().to_owned();
     let user = me();
     // The stand-in: pam_exec pipes the password to a script that knows it.
     let check = dir.join("check.sh");
@@ -67,14 +69,19 @@ fn a_login_from_start_to_finish() {
     );
     // Its people (this test's user) and a session that says it ran.
     let ran = dir.join("ran");
-    write(&dir.join("root/etc/passwd"), &format!("{user}:x:{uid}:{uid}:The Tester:/var/tmp:/bin/sh\n", uid = unsafe { libc::getuid() }));
+    // SAFETY: getuid has no failure.
+    let uid = unsafe { libc::getuid() };
+    write(&dir.join("root/etc/passwd"), &format!("{user}:x:{uid}:{uid}:The Tester:{}:/bin/sh\n", dir.display()));
+    write(&dir.join("root/etc/login.defs"), &format!("UID_MIN {uid}\nUID_MAX {uid}\n"));
     write(
         &dir.join("root/usr/share/wayland-sessions/test.desktop"),
         &format!("[Desktop Entry]\nName=Test Desktop\nExec=/bin/sh -c \"echo $XDG_SESSION_DESKTOP > {}\"\nDesktopNames=Test\n", ran.display()),
     );
-    let mut daemon = std::process::Command::new(env!("CARGO_BIN_EXE_olo-login")).args(["--daemon", "--test"]).arg(&dir).spawn().unwrap();
+    let _daemon = support::Daemon::start(Path::new(env!("CARGO_BIN_EXE_olo-login")), folder, &[]);
     assert!(wait_for(&dir.join("greeter.sock")), "the daemon's socket");
     let out = UnixStream::connect(dir.join("greeter.sock")).unwrap();
+    out.set_read_timeout(Some(Duration::from_secs(75))).unwrap();
+    out.set_write_timeout(Some(Duration::from_secs(75))).unwrap();
     let mut g = Greeter { lines: BufReader::new(out.try_clone().unwrap()), out };
 
     g.ask(&Request::Users);
@@ -100,7 +107,4 @@ fn a_login_from_start_to_finish() {
     assert!(wait_for(&dir.join("started")), "started");
     assert!(wait_for(&dir.join("ended")), "ended");
     assert_eq!(std::fs::read_to_string(&ran).unwrap().trim(), "test");
-    let _ = daemon.kill();
-    let _ = daemon.wait();
-    std::fs::remove_dir_all(&dir).unwrap();
 }

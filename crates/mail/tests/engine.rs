@@ -186,6 +186,49 @@ fn mail_end_to_end() {
     worker.ask(Job::Whole { folder: "INBOX".into(), validity: validity(&fid, "INBOX"), uid: exercises.uid, key: k.clone(), fresh: true, reply: Box::new(move |r| drop(tx.send(r))) });
     assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap(), raw, "the server's words, not what was kept");
     assert_eq!(store.body(&fid, &k).as_deref(), Some(&raw[..]));
+    let hold = || {
+        let (started, ready) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        worker.ask(Job::Whole {
+            folder: "INBOX".into(),
+            validity: validity(&fid, "INBOX"),
+            uid: exercises.uid,
+            key: k.clone(),
+            fresh: false,
+            reply: Box::new(move |_| {
+                started.send(()).unwrap();
+                paused.recv_timeout(Duration::from_secs(10)).unwrap();
+            }),
+        });
+        ready.recv_timeout(Duration::from_secs(10)).unwrap();
+        resume
+    };
+    // Several clicks on a star while the account is busy. Only the
+    // final choice goes to Fastmail, and every caller gets its answer.
+    let resume = hold();
+    let said = d.imap.said().len();
+    let (tx, replies) = mpsc::channel();
+    for on in [true, false, true] {
+        let tx = tx.clone();
+        let act = Act::Flag { folder: "INBOX".into(), validity: validity(&fid, "INBOX"), uids: vec![exercises.uid], flag: "\\Flagged".into(), on };
+        worker.ask(Job::Act { act, reply: Box::new(move |r| drop(tx.send(r))) });
+    }
+    resume.send(()).unwrap();
+    for _ in 0..3 {
+        replies.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+    }
+    assert!(store.summaries(&fid, "INBOX").iter().any(|s| s.uid == exercises.uid && s.flags.flagged));
+    assert_eq!(d.imap.said()[said..].iter().filter(|line| line.starts_with("UID STORE")).count(), 1);
+
+    // A late request to a stopped account gets an answer even while a
+    // previous caller is still handling its own reply.
+    let resume = hold();
+    worker.stop();
+    let (tx, rx) = mpsc::channel();
+    worker.ask(Job::Sync { reply: Box::new(move |r| drop(tx.send(r))) });
+    let cancelled = rx.try_recv();
+    resume.send(()).unwrap();
+    assert!(matches!(cancelled, Ok(Err(_))), "a stopped worker accepted another request");
     drop(worker);
 
     // Sent, with an attachment: Gmail keeps its own copy in Sent Mail.
@@ -223,6 +266,11 @@ fn mail_end_to_end() {
     assert!(!fastmail.provider.keeps_sent());
     let put = sync::append_in(&mut fs, &fastmail, &store, Role::Sent, &note, &["\\Seen"], None).unwrap();
     assert!(put.is_some() && store.summaries(&fid, "Sent").iter().any(|m| m.subject == "Set 12"));
+    // The connection closed before the client heard the APPEND result.
+    // The retry uses this message's original Message-ID.
+    sync::append_in(&mut fs, &fastmail, &store, Role::Sent, &note, &["\\Seen"], None).unwrap();
+    let sent = d.imap.messages_of(demo::FASTMAIL, "Sent").iter().filter(|m| m.raw.as_bytes() == note).count();
+    assert_eq!(sent, 1, "a retry filed two copies of the same message");
 
     // A draft appended, then replaced by the next save (its body as kept
     // let go of: the new copy has its Message-ID).
@@ -243,6 +291,12 @@ fn mail_end_to_end() {
     let stale = sync::Replacing { folder: second.folder.clone(), uid: second.uid, validity: second.validity + 1, key: second.key.clone(), reach: None };
     sync::append_in(&mut fs, &fastmail, &store, Role::Drafts, &draft("Dear Augustus, thank you."), &["\\Draft", "\\Seen"], Some(&stale)).unwrap();
     assert!(d.imap.messages_of(demo::FASTMAIL, "Drafts").iter().any(|m| m.uid == second.uid), "not taken: its numbering wasn't sure");
+    // One last read of the superseded copy finishes while we have the
+    // newer draft locally. They share a Message-ID, hence a cache key.
+    let latest = draft("Dear Augustus, thank you.");
+    store.save_body(&fid, &second.key, &latest).unwrap();
+    sync::whole_in(&mut fs, &fastmail, &store, &second.folder, second.validity, second.uid, &second.key, true).unwrap();
+    assert_eq!(store.body(&fid, &second.key), Some(latest), "reading the old draft replaced the new one on disk");
     // (Put on a server the account has since been moved from: the same
     // mailbox, numbering and UID here are another draft's, left.)
     let elsewhere = sync::Replacing { folder: second.folder.clone(), uid: second.uid, validity: second.validity, key: second.key.clone(), reach: Some("imap.before.example:993:Tls:ada".into()) };
@@ -280,6 +334,25 @@ fn mail_end_to_end() {
     assert_eq!(found.iter().map(|(_, _, m)| m.subject.as_str()).collect::<Vec<_>>(), ["Exercises for next week"]);
     let receipts = sync::search_in(&mut fs, &fastmail, &store, "ALL", 20, &["Receipts".to_owned()]).unwrap();
     assert!(!receipts.is_empty() && receipts.iter().all(|(folder, v, _)| folder == "Receipts" && *v != 0));
+
+    // Only the latest message was kept. Another device removes it.
+    // The one older message still on the server should now appear.
+    let archive = store.summaries(&fid, "Archive");
+    assert_eq!(archive.len(), 1);
+    let (_, newest) = fs.append("Archive", &[], b"Subject: Short visit\r\nMessage-ID: <short@example.invalid>\r\n\r\nSoon.\r\n").unwrap().unwrap();
+    let refresh = |s: &mut Session| sync::sync_in(s, &fastmail, &store, Some(&[Role::Archive]), &never, &mut |_| {}).unwrap();
+    refresh(&mut fs);
+    let recent = store.summaries(&fid, "Archive").into_iter().find(|m| m.uid == newest).unwrap();
+    store.save_summaries(&fid, "Archive", &[recent]).unwrap();
+    fs.open_box("Archive", false).unwrap();
+    fs.store_flags(&[newest], true, &["\\Deleted"]).unwrap();
+    fs.expunge(&[newest]).unwrap();
+    refresh(&mut fs);
+    assert_eq!(store.summaries(&fid, "Archive"), archive, "the last remaining message disappeared from Archive");
+
+    f.stopper().unwrap().shutdown(std::net::Shutdown::Both).unwrap();
+    let interrupted = sync::search_in(&mut f, &fastmail, &store, "ALL", 20, &["Receipts".to_owned()]);
+    assert!(interrupted.is_err(), "Mail reported an interrupted search as an empty mailbox");
     fs.close();
     f.close();
 

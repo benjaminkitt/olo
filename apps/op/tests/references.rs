@@ -278,7 +278,7 @@ fn typing(passwords: &Passwords, dir: &Path, args: &[&str], typed: &str) -> Outp
 /// output a file or a pipe. What op wrote is read once it has ended,
 /// without waiting for more: a command op ran that still holds its
 /// output can't hold up the test.
-fn op_to(passwords: &Passwords, dir: &Path, env: &[(&str, &str)], args: &[&str], stdin: Stdin, stdout: Stdout) -> Output {
+fn op_to(passwords: &Passwords, dir: &Path, env: &[(&str, &str)], args: &[impl AsRef<std::ffi::OsStr> + std::fmt::Debug], stdin: Stdin, stdout: Stdout) -> Output {
     let file = |bytes: &[u8]| {
         let mut file = tempfile::tempfile_in(dir).unwrap();
         file.write_all(bytes).unwrap();
@@ -363,7 +363,7 @@ fn op_to(passwords: &Passwords, dir: &Path, env: &[(&str, &str)], args: &[&str],
 /// PID, which is also its group's id, stays ours until `child.wait`.
 /// When the hang guard ends the wait, op's whole group goes, with the
 /// command op run started.
-fn wait(child: &mut Child, args: &[&str]) -> ExitStatus {
+fn wait(child: &mut Child, args: &[impl std::fmt::Debug]) -> ExitStatus {
     // SAFETY: the child isn't reaped yet, and a descriptor pidfd_open
     // returns is ours to own.
     let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, child.id(), 0) } as i32;
@@ -478,6 +478,21 @@ fn previews_do_not_point_at_a_saved_item() {
         assert!(run(&[args, &["--dry-run", "--dry-run=false"]].concat()).contains("op item get k1 --reveal"));
         assert_eq!(passwords.asked(), ["preview", "preview", "save"]);
     }
+}
+
+#[test]
+fn a_non_utf8_argument_is_rejected_without_printing_it_or_crashing() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let dir = scratch();
+    let passwords = Passwords::start(dir.path(), &[]);
+    let args = [OsStr::new("inject"), OsStr::new("-i"), OsStr::from_bytes(b"private-\xff")];
+    let output = op_to(&passwords, dir.path(), &[], &args, Stdin::Text(""), Stdout::File);
+    let error = stderr(&output);
+    assert_eq!(output.status.code(), Some(1), "{error}");
+    assert!(error.starts_with("[ERROR]") && error.contains("UTF-8") && !error.contains("private-"), "{error}");
+    assert!(output.stdout.is_empty() && passwords.asked().is_empty());
+    assert_eq!(reports(dir.path()), 0);
 }
 
 #[test]

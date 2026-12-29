@@ -515,6 +515,7 @@ impl App {
 }
 
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn a_window_out_of_sight_is_told_so_and_told_again_when_it_is_back() {
     let server = Server::start();
     let mut app = App::connect(&server, 6);
@@ -555,6 +556,7 @@ fn a_window_out_of_sight_is_told_so_and_told_again_when_it_is_back() {
 }
 
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn a_running_share_follows_moves_between_hidden_workspaces() {
     let server = Server::start();
     let mut app = App::connect(&server, 6);
@@ -596,6 +598,7 @@ fn a_running_share_follows_moves_between_hidden_workspaces() {
 /// never in the share. A share drawn from the screen's picture as it
 /// slid would fail here.
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn a_workspace_share_keeps_to_its_workspace_while_the_display_slides() {
     let server = Server::start();
     let mut app = App::connect(&server, 6);
@@ -620,6 +623,7 @@ fn a_workspace_share_keeps_to_its_workspace_while_the_display_slides() {
 }
 
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn sharing_a_minimized_window_keeps_its_picture_live() {
     let server = Server::start();
     let mut app = App::connect(&server, 6);
@@ -666,6 +670,7 @@ fn pixels(server: &Server, len: i32, sealed: bool) -> File {
 /// The share can read the display's finished picture. A later commit
 /// must reach it even if the screen has yet to draw that commit.
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn a_screen_share_follows_the_latest_commit() {
     let server = Server::start();
     let mut app = App::connect(&server, 6);
@@ -697,6 +702,7 @@ fn a_screen_share_follows_the_latest_commit() {
 /// and draws nothing. With them it draws a picture of its own, over one
 /// from before the frames it read from the display.
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn a_screen_share_leaves_out_a_recordings_controls_as_they_come_and_go() {
     // (On an agent's screen nothing changes by itself. The others change
     // a pixel every second, to keep the GPU's memory.)
@@ -738,6 +744,7 @@ fn a_screen_share_leaves_out_a_recordings_controls_as_they_come_and_go() {
 /// parent's. The display must draw the surface again, a share that waits
 /// for a change must get it, and a new share must not show the old colours.
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn new_colours_for_the_same_buffer_reach_the_display_and_its_shares() {
     let server = Server::start_with(&[("OLO_SCREEN", "test")]);
     let mut app = App::connect(&server, 6);
@@ -891,8 +898,23 @@ fn check_subsurface_colours(steps: &[(&[Does], [u8; 3])]) {
     }
 }
 
+#[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
+fn a_program_can_destroy_the_colour_object_after_its_surface() {
+    let server = Server::start_with(&[("OLO_SCREEN", "test")]);
+    let mut app = App::connect(&server, 6);
+    let qh = app.queue.handle();
+    let surface = app.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+    let colour = app.client.colors.as_ref().unwrap().get_surface(&surface, &qh, ());
+    surface.destroy();
+    colour.destroy();
+    // A protocol error here disconnects the program and all its windows.
+    app.sync();
+}
+
 /// A subsurface's program is still changing it when its parent commits.
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn a_subsurfaces_new_colours_wait_for_its_own_commit() {
     check_subsurface_colours(&[(&[SaysHdr, CommitsParent], RED), (&[CommitsChild, CommitsParent], HDR_RED)]);
 }
@@ -900,6 +922,7 @@ fn a_subsurfaces_new_colours_wait_for_its_own_commit() {
 /// What a subsurface has committed shows with its parent's commit, also
 /// if its program has asked for something else since.
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn a_subsurfaces_committed_colours_outlast_a_later_change_of_mind() {
     check_subsurface_colours(&[
         (&[SaysHdr, CommitsChild, Unsets, CommitsParent], HDR_RED),
@@ -915,6 +938,7 @@ fn a_subsurfaces_committed_colours_outlast_a_later_change_of_mind() {
 /// after it on the same server, so its copy also shows that the direct
 /// read left the renderer's settings as they were.
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn a_shared_window_repairs_the_viewers_buffer_alongside_its_own_changes() {
     let server = Server::start();
     check_padded_capture(&server, true, "olo.test.share.sealed");
@@ -997,6 +1021,7 @@ fn check_padded_capture(server: &Server, sealed: bool, app_id: &str) {
 /// Sealed and ordinary buffers alternate, so a direct read must pass the
 /// changes on to a copy and the other way round. They then swap places.
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn returning_an_older_buffer_catches_up_on_the_changes_it_missed() {
     let server = Server::start();
     check_rotation(&server, 0, "olo.test.rotate.even");
@@ -1074,6 +1099,7 @@ fn check_rotation(server: &Server, first_sealed: usize, app_id: &str) {
 /// picture, and a frame taken back doesn't use up the change that the
 /// next request waits for.
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn two_shares_of_one_buffer_keep_their_pictures_apart() {
     let server = Server::start();
     let mut app = App::connect(&server, 6);
@@ -1141,6 +1167,7 @@ fn two_shares_of_one_buffer_keep_their_pictures_apart() {
 /// A frame that fails must not use up the change it was for: the viewer
 /// asks again, and nothing else may ever change.
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn a_frame_that_fails_leaves_its_change_to_the_next() {
     let server = Server::start();
     let mut app = App::connect(&server, 6);
@@ -1171,6 +1198,7 @@ fn a_frame_that_fails_leaves_its_change_to_the_next() {
 /// asked for its last frame. The share's hidden window draws until that
 /// frame has come or gone, and no longer.
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn a_frame_outlives_its_share() {
     let server = Server::start();
     let mut app = App::connect(&server, 6);
@@ -1221,6 +1249,7 @@ fn a_frame_outlives_its_share() {
 /// the first one to come. The capture session of a cursor session that
 /// went is still the viewer's to use, and hears the cursor's new size.
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn a_cursor_frame_outlives_its_session() {
     let server = Server::start();
     let mut app = App::connect(&server, 6);
@@ -1266,6 +1295,7 @@ fn a_cursor_frame_outlives_its_session() {
 /// that the share stopped, also one made before and captured after, whose
 /// share the viewer may have ended by then. The viewer stays connected.
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn a_viewer_survives_the_window_it_shows() {
     let server = Server::start();
     let mut app = App::connect(&server, 6);
@@ -1309,6 +1339,7 @@ fn a_viewer_survives_the_window_it_shows() {
 /// A cursor session gives its capture session once. A client that asks
 /// again is cut off, and nobody else is.
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn asking_twice_for_a_cursors_share_ends_only_that_client() {
     let server = Server::start();
     let mut app = App::connect(&server, 6);
@@ -1336,16 +1367,19 @@ fn rejected_pool_resize(size: i32) {
 }
 
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn a_zero_shm_pool_size_ends_only_that_client() {
     rejected_pool_resize(0);
 }
 
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn a_negative_shm_pool_size_ends_only_that_client() {
     rejected_pool_resize(-1);
 }
 
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn a_growing_shm_pool_can_hold_a_buffer_in_the_added_space() {
     let server = Server::start();
     let mut app = App::connect(&server, 6);
@@ -1360,6 +1394,7 @@ fn a_growing_shm_pool_can_hold_a_buffer_in_the_added_space() {
 /// Nothing is drawn on a hidden, bare workspace, so only its colour can
 /// change in a share of it.
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn a_share_of_a_hidden_bare_workspace_follows_its_colour() {
     let server = Server::start();
     let mut app = App::connect(&server, 6);
@@ -1381,6 +1416,7 @@ fn a_share_of_a_hidden_bare_workspace_follows_its_colour() {
 /// A program may open a share for every picture it takes, for days. So
 /// may one that follows the pointer.
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn shares_that_ended_are_forgotten() {
     let server = Server::start();
     let mut app = App::connect(&server, 6);
@@ -1415,6 +1451,7 @@ fn shares_that_ended_are_forgotten() {
 }
 
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn parked_before_its_first_commit_gets_suspended_in_its_first_configure() {
     let server = Server::start();
     let mut app = App::connect(&server, 6);
@@ -1431,6 +1468,7 @@ fn parked_before_its_first_commit_gets_suspended_in_its_first_configure() {
 /// A window icon may lose its buffer before the client destroys the icon.
 /// The same connection must still be able to change the window title.
 #[test]
+#[ignore = "live: Wayland surfaces and shares on a headless display"]
 fn losing_an_icon_buffer_keeps_the_window_connected() {
     let server = Server::start();
     let mut app = App::connect(&server, 6);

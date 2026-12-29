@@ -2,15 +2,21 @@
 //! used let go of; every snapshot kept still restores whole; tidying needs
 //! the backup to itself; with nothing to do, it does nothing.
 
+#[path = "support/noise.rs"]
+mod noise;
+mod sources;
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
-mod sources;
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, atomic::AtomicBool},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
 };
 
+use noise::noise;
 use olo_diskbackup::{
     Error, Key, LocalStore, Options, Progress, Repo, Store, backup,
     exclude::Excludes,
@@ -19,16 +25,16 @@ use olo_diskbackup::{
     restore::restore,
 };
 
-fn noise(n: usize, seed: u64) -> Vec<u8> {
-    let mut x = seed;
-    (0..n)
-        .map(|_| {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            x as u8
-        })
-        .collect()
+const PACK: usize = 64 << 10;
+
+fn small(mut r: Repo) -> Repo {
+    r.set_pack_sizes(PACK, PACK);
+    r
+}
+
+/// FastCDC cuts this file near 286 KiB. Each chunk fills a pack.
+fn two_chunks() -> Vec<u8> {
+    noise(512 << 10, 110)
 }
 
 fn size(store: &dyn Store) -> u64 {
@@ -59,27 +65,21 @@ fn same(a: &Path, b: &Path) {
     }
 }
 
-/// `r` with packs of 16 MiB, as they were (these tests want several in a
-/// backup of tens of MiB).
-fn small(mut r: Repo) -> Repo {
-    r.set_pack_sizes(16 << 20, 16 << 20);
-    r
-}
-
 #[test]
 fn forget_then_prune() {
     let scratch = test_dir::new("main-");
     let base = scratch.path();
     let src = base.join("home");
     std::fs::create_dir_all(src.join("docs")).unwrap();
-    std::fs::write(src.join("docs/keep.bin"), noise(20 << 20, 1)).unwrap();
+    // old.bin fills the pack that starts with keep.bin. Forgetting it frees two thirds of the pack.
+    std::fs::write(src.join("docs/keep.bin"), noise(PACK / 2, 1)).unwrap();
     std::fs::write(src.join("docs/note.txt"), "a note").unwrap();
-    std::fs::write(src.join("old.bin"), noise(40 << 20, 2)).unwrap();
+    std::fs::write(src.join("old.bin"), noise(PACK, 2)).unwrap();
 
     let store: Arc<dyn Store> = Arc::new(LocalStore::new(base.join("store")));
     let key = Key::generate();
     let cache = base.join("cache");
-    let mut repo = Repo::init(store.clone(), key.clone(), Some(cache.clone())).unwrap();
+    let mut repo = small(Repo::init(store.clone(), key.clone(), Some(cache.clone())).unwrap());
     let excludes = Excludes::none();
     let opts = Options { sources: sources::home(base, &src), excludes: &excludes, host: "test".into(), one_file_system: true };
     let (cancel, progress) = (AtomicBool::new(false), Progress::default());
@@ -90,11 +90,11 @@ fn forget_then_prune() {
     let cached: Vec<_> = walk(&cache);
     assert!(cached.iter().any(|p| p.contains("/data/")), "{cached:?}");
 
-    // The big file gone; a few small backups after (small packs each).
+    // Pruning combines eight or more packs under a quarter of the target size.
     std::fs::remove_file(src.join("old.bin")).unwrap();
     let mut parent = (id1, s1);
     for k in 0..9 {
-        std::fs::write(src.join(format!("docs/small-{k}.bin")), noise(200 << 10, 10 + k)).unwrap();
+        std::fs::write(src.join(format!("docs/small-{k}.bin")), noise(PACK / 8, 10 + k)).unwrap();
         parent = backup(&mut repo, &opts, Some((parent.0, &parent.1)), &cancel, &progress).unwrap();
     }
     drop(lock);
@@ -123,14 +123,15 @@ fn forget_then_prune() {
     let after = size(&*store);
     eprintln!("{pruned:?}; {before} → {after}");
     assert_eq!(pruned.missing, 0);
-    assert!(after < before - (35 << 20), "old.bin's 40 MiB let go of: {before} → {after}");
+    assert!(after + PACK as u64 <= before, "old.bin still takes space, {before} → {after}");
     assert_eq!(pruned.size, after);
-    assert!(pruned.packs_repacked >= 8, "the small packs put together: {pruned:?}");
+    assert!(pruned.packs_repacked >= 10, "expected the sparse pack and nine small packs, got {pruned:?}");
+    assert!(pruned.packs_written < pruned.packs_repacked, "{pruned:?}");
     assert!(store.get(&orphan).is_err());
 
     // The newest restores whole, from the repository opened again.
     drop(lock);
-    let repo = Repo::open(store.clone(), key.clone(), Some(cache.clone())).unwrap();
+    let repo = small(Repo::open(store.clone(), key.clone(), Some(cache.clone())).unwrap());
     let (_, newest) = repo.snapshots().unwrap().pop().unwrap();
     let out = base.join("out");
     restore(&repo, &newest.tree, &src, &out, &cancel, &progress).unwrap();
@@ -172,7 +173,7 @@ impl Store for Tripwire {
     fn put(&self, name: &str, data: &[u8]) -> std::io::Result<()> {
         self.inner.put(name, data)?;
         if name.starts_with("data/") {
-            self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.cancel.store(true, Relaxed);
         }
         Ok(())
     }
@@ -201,7 +202,8 @@ fn stopped_backup_goes_on() {
     let base = scratch.path();
     let src = base.join("home");
     std::fs::create_dir_all(&src).unwrap();
-    std::fs::write(src.join("big.bin"), noise(40 << 20, 4)).unwrap();
+    let data = two_chunks();
+    std::fs::write(src.join("big.bin"), &data).unwrap();
     let cancel = Arc::new(AtomicBool::new(false));
     let trip: Arc<dyn Store> = Arc::new(Tripwire { inner: LocalStore::new(base.join("store")), cancel: cancel.clone() });
     let key = Key::generate();
@@ -210,13 +212,16 @@ fn stopped_backup_goes_on() {
     let opts = Options { sources: sources::home(base, &src), excludes: &excludes, host: "test".into(), one_file_system: true };
     let progress = Progress::default();
     assert!(matches!(backup(&mut repo, &opts, None, &cancel, &progress), Err(Error::Cancelled)));
+    let sent = progress.new_bytes.load(Relaxed);
+    assert!((PACK as u64..data.len() as u64).contains(&sent), "stopped after {sent} bytes");
     drop(repo);
 
     let store: Arc<dyn Store> = Arc::new(LocalStore::new(base.join("store")));
     let mut repo = small(Repo::open(store, key, None).unwrap());
     let go = AtomicBool::new(false);
+    let progress = Progress::default();
     let (_, s) = backup(&mut repo, &opts, None, &go, &progress).unwrap();
-    assert!(s.summary.new_bytes <= (40 << 20) - (15 << 20), "the first pack not sent again: {:?}", s.summary);
+    assert_eq!(progress.new_bytes.load(Relaxed), data.len() as u64 - sent, "the first pack was sent again");
     let out = base.join("out");
     restore(&repo, &s.tree, &src, &out, &go, &progress).unwrap();
     same(&src, &out);
@@ -231,12 +236,12 @@ fn index_lost_found_again() {
     let base = scratch.path();
     let src = base.join("home");
     std::fs::create_dir_all(src.join("docs")).unwrap();
-    std::fs::write(src.join("docs/a.bin"), noise(30 << 20, 7)).unwrap();
+    std::fs::write(src.join("docs/a.bin"), two_chunks()).unwrap();
     std::fs::write(src.join("docs/note.txt"), "keep me").unwrap();
     let store_dir = base.join("store");
     let store: Arc<dyn Store> = Arc::new(LocalStore::new(&store_dir));
     let key = Key::generate();
-    let mut repo = Repo::init(store.clone(), key.clone(), Some(base.join("cache"))).unwrap();
+    let mut repo = small(Repo::init(store.clone(), key.clone(), Some(base.join("cache"))).unwrap());
     let excludes = Excludes::none();
     let opts = Options { sources: sources::home(base, &src), excludes: &excludes, host: "test".into(), one_file_system: true };
     let (cancel, progress) = (AtomicBool::new(false), Progress::default());
@@ -248,7 +253,7 @@ fn index_lost_found_again() {
     }
     let _ = std::fs::remove_dir_all(base.join("cache"));
 
-    let mut repo = Repo::open(store.clone(), key.clone(), Some(base.join("cache"))).unwrap();
+    let mut repo = small(Repo::open(store.clone(), key.clone(), Some(base.join("cache"))).unwrap());
     assert_eq!(repo.blobs(), 0, "nothing named");
     let lock = repo.lock(true).unwrap();
     let pruned = prune(&mut repo, &cancel, &progress).unwrap();
@@ -273,10 +278,10 @@ fn index_lost_then_back_up() {
     let base = scratch.path();
     let src = base.join("home");
     std::fs::create_dir_all(&src).unwrap();
-    std::fs::write(src.join("a.bin"), noise(30 << 20, 8)).unwrap();
+    std::fs::write(src.join("a.bin"), two_chunks()).unwrap();
     let store: Arc<dyn Store> = Arc::new(LocalStore::new(base.join("store")));
     let key = Key::generate();
-    let mut repo = Repo::init(store.clone(), key.clone(), None).unwrap();
+    let mut repo = small(Repo::init(store.clone(), key.clone(), None).unwrap());
     let excludes = Excludes::none();
     let opts = Options { sources: sources::home(base, &src), excludes: &excludes, host: "test".into(), one_file_system: true };
     let (cancel, progress) = (AtomicBool::new(false), Progress::default());
@@ -285,9 +290,9 @@ fn index_lost_then_back_up() {
     for (name, _) in store.list("index").unwrap() {
         store.delete(&name).unwrap();
     }
-    let mut repo = Repo::open(store.clone(), key, None).unwrap();
+    let mut repo = small(Repo::open(store.clone(), key, None).unwrap());
     let (_, s2) = backup(&mut repo, &opts, Some((id, &s)), &cancel, &progress).unwrap();
-    assert!(s2.summary.new_bytes < 1 << 20, "not sent again: {:?}", s2.summary);
+    assert_eq!(s2.summary.new_bytes, 0, "{:?}", s2.summary);
     assert_eq!(s2.summary.unchanged_files, 1, "{:?}", s2.summary);
 }
 
@@ -302,11 +307,11 @@ fn index_damaged_healed() {
     let base = scratch.path();
     let src = base.join("home");
     std::fs::create_dir_all(src.join("docs")).unwrap();
-    std::fs::write(src.join("docs/a.bin"), noise(30 << 20, 9)).unwrap();
+    std::fs::write(src.join("docs/a.bin"), two_chunks()).unwrap();
     std::fs::write(src.join("docs/note.txt"), "keep me").unwrap();
     let store: Arc<dyn Store> = Arc::new(LocalStore::new(base.join("store")));
     let key = Key::generate();
-    let mut repo = Repo::init(store.clone(), key.clone(), Some(base.join("cache"))).unwrap();
+    let mut repo = small(Repo::init(store.clone(), key.clone(), Some(base.join("cache"))).unwrap());
     let excludes = Excludes::none();
     let opts = Options { sources: sources::home(base, &src), excludes: &excludes, host: "test".into(), one_file_system: true };
     let (cancel, progress) = (AtomicBool::new(false), Progress::default());
@@ -337,7 +342,7 @@ fn index_damaged_healed() {
     assert_eq!(Repo::open(store.clone(), key.clone(), Some(base.join("cache"))).unwrap().damaged_index_files(), damaged - 1);
     // Without: it opens (it used to fail), with everything there, restored
     // whole.
-    let mut repo = Repo::open(store.clone(), key.clone(), None).unwrap();
+    let mut repo = small(Repo::open(store.clone(), key.clone(), None).unwrap());
     assert_eq!(repo.damaged_index_files(), damaged);
     assert_eq!(repo.blobs(), blobs, "every blob found again");
     let out = base.join("out");
@@ -348,7 +353,7 @@ fn index_damaged_healed() {
     let lock = repo.lock(false).unwrap();
     let (_, s2) = backup(&mut repo, &opts, Some((id, &s)), &cancel, &progress).unwrap();
     drop(lock);
-    assert!(s2.summary.new_bytes < 1 << 20, "not sent again: {:?}", s2.summary);
+    assert_eq!(s2.summary.new_bytes, 0, "{:?}", s2.summary);
     drop(repo);
     // (A copy of the store without the damaged files: the good index files
     // name everything.)
@@ -371,7 +376,7 @@ fn index_damaged_healed() {
     let packs = store.list("data").unwrap().len();
     let still = still_damaged(&base.join("store")).len();
     assert!(still >= damaged - 1);
-    let mut repo = Repo::open(store.clone(), key.clone(), None).unwrap();
+    let mut repo = small(Repo::open(store.clone(), key.clone(), None).unwrap());
     let lock = repo.lock(true).unwrap();
     let pruned = prune(&mut repo, &cancel, &progress).unwrap();
     drop(lock);
@@ -399,9 +404,9 @@ fn stopped_backup_kept_and_resumed() {
     std::fs::create_dir_all(src.join("a")).unwrap();
     std::fs::create_dir_all(src.join("b")).unwrap();
     for i in 0..10 {
-        std::fs::write(src.join(format!("a/{i}.bin")), noise(2 << 20, 100 + i)).unwrap();
+        std::fs::write(src.join(format!("a/{i}.bin")), noise(PACK / 8, 100 + i)).unwrap();
     }
-    std::fs::write(src.join("b/big.bin"), noise(24 << 20, 7)).unwrap();
+    std::fs::write(src.join("b/big.bin"), two_chunks()).unwrap();
     std::fs::write(src.join("c.txt"), "the last").unwrap();
     let cancel = Arc::new(AtomicBool::new(false));
     let trip: Arc<dyn Store> = Arc::new(Tripwire { inner: LocalStore::new(base.join("store")), cancel: cancel.clone() });
@@ -421,24 +426,24 @@ fn stopped_backup_kept_and_resumed() {
     let (_, u) = &unfinished[0];
     let done = u.summary.files;
     assert!((2..10).contains(&done), "part of a/ done: {:?}", u.summary);
-    assert!(u.summary.stored_bytes >= 16 << 20, "{:?}", u.summary);
+    assert!(u.summary.stored_bytes >= PACK as u64, "{:?}", u.summary);
     // Everything it sent is its own: nothing for tidying to free.
     assert_eq!(olo_diskbackup::unused(&repo, &AtomicBool::new(false)).unwrap(), 0);
     let before = size(&*store);
     let lock = repo.lock(true).unwrap();
     let go = AtomicBool::new(false);
-    prune(&mut repo, &go, &progress).unwrap();
+    let pruned = prune(&mut repo, &go, &progress).unwrap();
     drop(lock);
-    assert!(size(&*store) >= before - (1 << 20), "kept: {} of {before}", size(&*store));
+    assert_eq!(size(&*store), before, "{pruned:?}");
 
     // Gone on from: what it holds isn't read again.
     let mut repo = small(Repo::open(store.clone(), key.clone(), Some(base.join("cache"))).unwrap());
     let progress = Progress::default();
     let (_, s) = backup(&mut repo, &opts, None, &go, &progress).unwrap();
-    assert!(progress.resuming.load(std::sync::atomic::Ordering::Relaxed));
-    let read_again = progress.read.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(progress.resuming.load(Relaxed));
+    let read_again = progress.read.load(Relaxed);
     assert_eq!(read_again, 12 - done, "only what it hadn't got to");
-    assert!(progress.new_bytes.load(std::sync::atomic::Ordering::Relaxed) < (44 << 20) - u.summary.stored_bytes + (1 << 20), "and nothing it sent, sent again");
+    assert_eq!(progress.new_bytes.load(Relaxed), s.summary.bytes - u.summary.bytes, "sent only the remaining files");
     assert_eq!((s.summary.files, s.summary.new_files, s.summary.unchanged_files), (12, 12, 0), "{:?}", s.summary);
     assert!(s.summary.stored_bytes >= u.summary.stored_bytes, "its own and the unfinished one's: {:?}", s.summary);
     assert!(repo.unfinished().unwrap().is_empty(), "finished: the unfinished one goes");
@@ -460,8 +465,11 @@ fn checked_damaged_repaired() {
     let base = scratch.path();
     let src = base.join("home");
     std::fs::create_dir_all(src.join("docs")).unwrap();
-    std::fs::write(src.join("docs/a.bin"), noise(20 << 20, 11)).unwrap();
-    std::fs::write(src.join("docs/b.bin"), noise(20 << 20, 12)).unwrap();
+    // The first pack holds a.bin and the start of b.bin. The second holds the rest of b.bin.
+    let b = two_chunks();
+    let tail = b.len() - olo_diskbackup::chunker::cut(&b);
+    std::fs::write(src.join("docs/a.bin"), noise(PACK / 2, 11)).unwrap();
+    std::fs::write(src.join("docs/b.bin"), b).unwrap();
     std::fs::write(src.join("note.txt"), "a note").unwrap();
     let store_dir = base.join("store");
     let store: Arc<dyn Store> = Arc::new(LocalStore::new(&store_dir));
@@ -474,7 +482,7 @@ fn checked_damaged_repaired() {
     let c = check(&repo, &s1, false, &cancel, &progress).unwrap();
     assert!(c.problems.is_empty() && c.packs_read >= 1, "{c:?}");
     let c = check(&repo, &s1, true, &cancel, &progress).unwrap();
-    assert!(c.problems.is_empty() && c.packs_read == c.packs && c.bytes_read >= 40 << 20, "{c:?}");
+    assert!(c.problems.is_empty() && c.packs_read == c.packs && c.bytes_read >= s1.summary.bytes, "{c:?}");
 
     // One data pack damaged, another gone.
     let mut data: Vec<(String, u64)> = store.list("data").unwrap();
@@ -490,7 +498,7 @@ fn checked_damaged_repaired() {
     let full = check(&repo, &s1, true, &cancel, &progress).unwrap();
     assert_eq!(full.bad_packs.len(), 2, "{full:?}");
     assert!(full.problems.iter().any(|p| p.contains("missing")) && full.problems.iter().any(|p| p.contains("damaged")), "{full:?}");
-    assert!(full.files.iter().any(|f| f.ends_with(".bin")) && full.files_affected >= 1, "{full:?}");
+    assert!(full.files.iter().any(|f| f.ends_with(".bin")) && full.files_affected == 2, "{full:?}");
 
     // Repaired, then backed up again: whole, the earlier one too.
     let lock = repo.lock(true).unwrap();
@@ -501,7 +509,7 @@ fn checked_damaged_repaired() {
     let mut repo = small(Repo::open(store.clone(), key.clone(), Some(base.join("cache"))).unwrap());
     let (id1, _) = repo.snapshots().unwrap().pop().unwrap();
     let (_, s2) = backup(&mut repo, &opts, Some((id1, &s1)), &cancel, &progress).unwrap();
-    assert!(s2.summary.new_bytes > 0, "what was lost, sent again: {:?}", s2.summary);
+    assert_eq!(s2.summary.new_bytes, (PACK / 2 + tail) as u64, "repair should salvage the start of b.bin");
     for s in [&s1, &s2] {
         let c = check(&repo, s, true, &cancel, &progress).unwrap();
         assert!(c.problems.is_empty(), "{c:?}");

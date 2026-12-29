@@ -258,7 +258,7 @@ impl ArmadaApp {
             page(MainTab::Activity, "activity"),
             page(MainTab::Vault, "vault"),
             page(MainTab::Integrations, "integrations"),
-            (Row::heading("Host").value(host), None),
+            (Row::heading("Host").identifier(host), None),
             page(MainTab::TokenPool, "key"),
             page(MainTab::Screens, "agent-screens"),
         ];

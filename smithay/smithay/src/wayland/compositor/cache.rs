@@ -191,6 +191,11 @@ impl MultiCache {
             .any(|c| (**c).as_any().is::<Mutex<CachedState<T>>>())
     }
 
+    /// Commit only the state that belongs to the parent's transaction.
+    pub(super) fn commit_subsurface_position(&mut self, id: Serial, dh: &DisplayHandle) {
+        self.find_or_insert::<super::SubsurfaceCachedState>().commit(Some(id), dh);
+    }
+
     /// Commits the pending state, invoking Cacheable::commit()
     ///
     /// If commit_id is None, then the pending state is directly merged

@@ -1,3 +1,9 @@
+type BeforeSkillList = Box<dyn Fn(&std::path::Path)>;
+
+thread_local! {
+    pub(super) static BEFORE_SKILL_LIST: std::cell::RefCell<Option<BeforeSkillList>> = const { std::cell::RefCell::new(None) };
+}
+
 mod managed_integration_tests {
     use super::*;
     use crate::engine::integrations::Launch;
@@ -182,6 +188,163 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
     }
 
     #[test]
+    fn agent_paths_survive_a_relative_state_dir_and_an_older_skill_bundle() {
+        use sha2::{Digest, Sha256};
+        let (eng, dir) = two_projects_in(utf8_dir());
+        let work = dir.join("work");
+        let source = work.join("source");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("SKILL.md"), "Read the draft").unwrap();
+        eng.db.update_tree("website", |t| t.root_cwd = work.display().to_string()).unwrap();
+        let harnesses = vec![CliKind::Claude, CliKind::Codex, CliKind::Pi];
+        let change = Skill::Import { name: "notes".into(), source: "source".into(), harnesses, preview: false };
+        let added = ask(&eng, &CallerContext::operator(), Request::Skill { tree_id: "website".into(), scope: Scope::Project, change });
+        assert!(added.ok, "{:?}", added.error);
+        fs::remove_dir_all(source).unwrap();
+
+        // Recreate the registry and links an older daemon wrote with a relative --state-dir.
+        let to_root: PathBuf = std::env::current_dir().unwrap().ancestors().skip(1).map(|_| "..").collect();
+        let state = to_root.join(eng.state_dir.strip_prefix("/").unwrap());
+        let mut row = eng.db.all_skills().unwrap().pop().unwrap();
+        let object = state.join("skills/objects").join(&row.revision);
+        row.copies[0].folder = object.display().to_string();
+        eng.db.save_integration(&row.id, &row.projects, "skill", &row.name, Some(&row)).unwrap();
+        let key = serde_json::to_vec(&("olo-armada-project", [(&row.name, &row.revision)])).unwrap();
+        let hash: String = Sha256::digest(key).iter().map(|b| format!("{b:02x}")).collect();
+        let bundle = state.join("skills/bundles").join(hash);
+        let codex = dir.join("account");
+        let links = codex.join("skills/olo-armada-managed");
+        fs::create_dir_all(bundle.join("skills")).unwrap();
+        fs::create_dir_all(&links).unwrap();
+        let old = links.join(format!("notes-{}", row.revision));
+        for path in [bundle.join("skills/notes"), old.clone()] {
+            symlink(object.join("notes"), path).unwrap();
+        }
+        ended(eng);
+
+        let eng = ArmadaEngine::open_in(state, dir.join("armadad.sock"), dir.join("home"), "olo-agent-armada".into(), dir.join("run")).unwrap();
+        let held = crate::folder_brings::Held::open(&work).unwrap();
+        let mut agent = eng.db.get_agent("website", "qa").unwrap();
+        agent.manifest.cwd = work.display().to_string();
+        assert!(files::agent_files_dir(&eng, &agent.agent_id).unwrap().is_absolute());
+        assert!(files::agent_pins_dir(&eng, &agent.agent_id).unwrap().is_absolute());
+        for cli in [CliKind::Claude, CliKind::Codex, CliKind::Pi] {
+            agent.manifest.cli = cli;
+            let mut args = vec!["program".into()];
+            eng.managed_skills(&agent, &held, [&codex, &codex], None, &dir.join("run"), &mut args).unwrap();
+            let skill = match cli {
+                CliKind::Claude => Path::new(&args[2]).join("skills/notes"),
+                CliKind::Codex => old.clone(),
+                _ => PathBuf::from(&args[2]),
+            };
+            assert!(skill.is_absolute(), "{cli:?} received {skill:?}");
+            assert_eq!(fs::read_to_string(skill.join("SKILL.md")).unwrap(), "Read the draft");
+        }
+
+        // A different installation can have the same revision.
+        let other = Path::new("other/skills/objects").join(&row.revision).join("notes");
+        fs::remove_file(&old).unwrap();
+        symlink(&other, &old).unwrap();
+        agent.manifest.cli = CliKind::Codex;
+        assert!(eng.managed_skills(&agent, &held, [&codex, &codex], None, &dir.join("run"), &mut vec!["codex".into()]).is_err());
+        assert_eq!(fs::read_link(old).unwrap(), other);
+    }
+
+    #[test]
+    fn agent_paths_keep_the_original_home_and_runtime_bytes() {
+        use std::ffi::OsStr;
+        use std::os::unix::fs::DirBuilderExt as _;
+        let dir = utf8_dir();
+        let home = dir.join(OsStr::from_bytes(b"home-\xff"));
+        let run = dir.join(OsStr::from_bytes(b"r-\xfe"));
+        fs::DirBuilder::new().mode(0o700).create(&run).unwrap();
+        fs::create_dir(&home).unwrap();
+        let eng = ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), home.clone(), "sam".into(), run.clone()).unwrap();
+        project(&eng, "t");
+        let mut manifest = AgentManifest::minimal("t", "check", CliKind::Command, dir.to_str().unwrap());
+        let script = r#"printf '%s\0' "$HOME" "$XDG_RUNTIME_DIR" "$OLO_ARMADA_SOCK" "$SSH_AUTH_SOCK" > paths.part && mv paths.part paths"#;
+        manifest.flags = vec!["/bin/sh".into(), "-c".into(), script.into()];
+        let reply = ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest, start_now: true });
+        assert!(reply.ok, "{:?}", reply.error);
+        let paths = dir.join("paths");
+        until("the agent reported its folders and sockets", 10, &|| paths.exists());
+        let bytes = fs::read(paths).unwrap();
+        let paths: Vec<_> = bytes.split(|&b| b == 0).map(|p| Path::new(OsStr::from_bytes(p))).collect();
+        assert_eq!(paths[0], home);
+        for path in &paths[1..4] {
+            assert!(path.starts_with(&run), "{path:?} is outside {run:?}");
+        }
+    }
+
+    #[test]
+    fn agent_paths_skip_a_codex_home_stripped_from_the_run() {
+        let (eng, dir) = test_engine_in(utf8_dir());
+        let mut manifest = AgentManifest::minimal("t", "writer", CliKind::Codex, dir.to_str().unwrap());
+        manifest.env.insert("CODEX_HOME".into(), "other".into());
+        manifest.env_strip.push("CODEX_HOME".into());
+        eng.db.upsert_agent(&manifest).unwrap();
+        for (home, expected) in [(dir.join("other"), false), (eng.home_dir.join(".codex"), true)] {
+            let id = new_id();
+            let record = serde_json::json!({"type":"session_meta", "payload":{"id":id, "cwd":manifest.cwd}});
+            let day = home.join("sessions/2026/12/23");
+            fs::create_dir_all(&day).unwrap();
+            fs::write(day.join(format!("rollout-2026-12-23T08-00-00-{id}.jsonl")), format!("{record}\n")).unwrap();
+            let choose = Request::SessionUse { tree_id: "t".into(), handle: "writer".into(), conversation_id: Some(id), conversation_cli: Some(CliKind::Codex) };
+            let answer = ask(&eng, &CallerContext::operator(), choose);
+            assert_eq!(answer.ok, expected, "{home:?}: {:?}", answer.error);
+        }
+    }
+
+    #[test]
+    fn agent_paths_find_pi_sessions_only_in_the_folder_pi_uses() {
+        let (eng, dir) = test_engine_in(utf8_dir());
+        let mut manifest = AgentManifest::minimal("t", "writer", CliKind::Pi, dir.to_str().unwrap());
+        manifest.env.insert("PI_CODING_AGENT_SESSION_DIR".into(), "old".into());
+        manifest.env.insert("PI_CODING_AGENT_DIR".into(), "other".into());
+        manifest.env_strip = vec!["PI_CODING_AGENT_SESSION_DIR".into(), "PI_CODING_AGENT_DIR".into()];
+        manifest.flags = vec!["--agent-dir".into(), "selected".into(), "--".into(), "--agent-dir".into(), "other".into()];
+        eng.db.upsert_agent(&manifest).unwrap();
+        for (folder, expected) in [("old", false), ("other/sessions", false), ("selected/sessions", true)] {
+            let id = new_id();
+            let record = serde_json::json!({"type":"session", "id":id, "cwd":manifest.cwd});
+            let root = dir.join(folder);
+            fs::create_dir_all(&root).unwrap();
+            fs::write(root.join(format!("2026-12-23_{id}.jsonl")), format!("{record}\n")).unwrap();
+            let choose = Request::SessionUse { tree_id: "t".into(), handle: "writer".into(), conversation_id: Some(id), conversation_cli: Some(CliKind::Pi) };
+            let answer = ask(&eng, &CallerContext::operator(), choose);
+            assert_eq!(answer.ok, expected, "{folder}: {:?}", answer.error);
+        }
+
+        let source = dir.join("source");
+        let records = source.join(".pi/agent/sessions");
+        fs::create_dir_all(&records).unwrap();
+        let id = new_id();
+        let file = format!("2026-12-23_{id}.jsonl");
+        let record = serde_json::json!({"type":"session", "id":id, "cwd":manifest.cwd});
+        let longer = format!("2026-12-23_{id}0.jsonl");
+        let other = serde_json::json!({"type":"session", "id":new_id(), "cwd":manifest.cwd});
+        let import = Request::SessionImport {
+            tree_id: "t".into(),
+            handle: "writer".into(),
+            cli: CliKind::Pi,
+            source_home: source.display().to_string(),
+            conversation_id: id,
+            source_cwd: manifest.cwd,
+            target_cwd: None,
+        };
+        for (name, header) in [(&longer, &record), (&file, &other)] {
+            fs::write(records.join(name), format!("{header}\n")).unwrap();
+            let answer = ask(&eng, &CallerContext::operator(), import.clone());
+            assert_eq!(answer.error_code.as_deref(), Some("import_failed"), "accepted {name} with header {header}");
+            fs::remove_file(records.join(name)).unwrap();
+        }
+        fs::write(records.join(&file), format!("{record}\n")).unwrap();
+        let answer = ask(&eng, &CallerContext::operator(), import);
+        assert!(answer.ok, "{:?}", answer.error);
+        assert!(dir.join("selected/sessions").join(file).is_file());
+    }
+
+    #[test]
     fn shared_skills_follow_project_membership_without_writing_the_checkout() {
         let (eng, dir) = two_projects();
         let who = CallerContext::operator();
@@ -293,6 +456,40 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
         assert_eq!(launch("website", CliKind::Codex).len(), 3);
         assert_eq!(fs::read_to_string(repo.join("SKILL.md")).unwrap(), "from repo");
         assert_eq!(fs::read_to_string(personal.join("SKILL.md")).unwrap(), "personal");
+    }
+
+    #[test]
+    fn claude_only_gets_the_plugin_and_skills_armada_saved() {
+        let (eng, dir) = two_projects_in(utf8_dir());
+        let source = dir.join("source");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("SKILL.md"), "Read the draft").unwrap();
+        eng.db.update_tree("website", |t| t.root_cwd = dir.display().to_string()).unwrap();
+        let change = Skill::Import { name: "notes".into(), source: "source".into(), harnesses: vec![CliKind::Claude], preview: false };
+        let added = ask(&eng, &CallerContext::operator(), Request::Skill { tree_id: "website".into(), scope: Scope::Project, change });
+        assert!(added.ok, "{:?}", added.error);
+
+        let held = crate::folder_brings::Held::open(&dir).unwrap();
+        let mut agent = eng.db.get_agent("website", "qa").unwrap();
+        agent.manifest.cli = CliKind::Claude;
+        let launch = || {
+            let mut args = vec!["claude".into()];
+            eng.managed_skills(&agent, &held, [&dir, &dir], None, &dir.join("run"), &mut args).map(|_| PathBuf::from(&args[2]))
+        };
+        let plugin = launch().unwrap();
+        assert_eq!(launch().unwrap(), plugin);
+        let manifest = plugin.join(".claude-plugin/plugin.json");
+        let original = fs::read(&manifest).unwrap();
+        fs::write(&manifest, r#"{"name":"other"}"#).unwrap();
+        assert!(launch().is_err(), "passed a changed plugin to Claude");
+        fs::write(&manifest, original).unwrap();
+        fs::create_dir(plugin.join("hooks")).unwrap();
+        assert!(launch().is_err(), "passed extra files to Claude");
+        fs::remove_dir(plugin.join("hooks")).unwrap();
+        let skill = plugin.join("skills/notes");
+        fs::remove_file(&skill).unwrap();
+        symlink(&source, &skill).unwrap();
+        assert!(launch().is_err(), "passed the mutable source in place of the saved skill");
     }
 
     /// A Codex agent of project `website`, and a skill of project `shop` alone, which it is to
@@ -452,6 +649,69 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
             as_asked(|_| {});
             assert_eq!(started, Ok(()), "a folder by lookup {nth}");
         }
+    }
+
+    #[test]
+    fn codex_skill_links_wait_for_a_readable_repository_check() {
+        use crate::folder_brings::{Held, tests::as_failing};
+        let (eng, dir) = two_projects();
+        let mut codex = another_projects_skill(&eng, &dir);
+        codex.manifest.tree_id = "shop".into();
+        let home = dir.join("account");
+        fs::create_dir(&home).unwrap();
+        let held = Held::open(&dir.join("shop")).unwrap();
+        let start = || eng.managed_skills(&codex, &held, [&home, &home], None, Path::new(""), &mut vec!["codex".into()]);
+        as_failing(Some(".git"));
+        let refused = start();
+        as_failing(None);
+        assert!(refused.is_err() && !home.join("skills").exists());
+        symlink("missing", home.join(".git")).unwrap();
+        assert!(start().is_err() && !home.join("skills").exists());
+        fs::remove_file(home.join(".git")).unwrap();
+        start().unwrap();
+        assert!(home.join("skills/olo-armada-managed").is_dir());
+    }
+
+    #[test]
+    fn codex_skill_rules_stop_at_an_unreadable_project_boundary() {
+        use crate::folder_brings::{Held, tests::as_failing};
+        let (eng, dir) = two_projects();
+        let codex = another_projects_skill(&eng, &dir);
+        let home = dir.join("account");
+        let work = dir.join("studio");
+        fs::create_dir_all(work.join(".git")).unwrap();
+        fs::create_dir(dir.join(".codex")).unwrap();
+        fs::write(dir.join(".codex/config.toml"), "[[skills.config]]\nname = 'outside'\nenabled = true\n").unwrap();
+        let held = Held::open(&work).unwrap();
+        let start = |argv: &mut Vec<String>| eng.managed_skills(&codex, &held, [&home, &home], None, Path::new(""), argv);
+        let mut argv = vec!["codex".into()];
+        as_failing(Some(".git"));
+        let refused = start(&mut argv);
+        as_failing(None);
+        assert!(refused.is_err() && argv.len() == 1, "loaded {argv:?}");
+        start(&mut argv).unwrap();
+        assert!(argv.len() > 1 && !argv.iter().any(|arg| arg.contains("outside")));
+    }
+
+    #[test]
+    fn codex_skill_links_stay_in_a_repository_known_by_another_name() {
+        use crate::folder_brings::Held;
+        let (eng, dir) = two_projects();
+        let codex = eng.db.get_agent("website", "qa").unwrap();
+        let [home, alias] = ["account", "other"].map(|name| dir.join(name));
+        let old = home.join("skills/olo-armada-managed/notes");
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
+        symlink(eng.state_dir.join("skills/objects/notes"), &old).unwrap();
+        fs::create_dir(home.join(".git")).unwrap();
+        let held = Held::open(&home.join(".git")).unwrap();
+        // A rename gives the same folder a second path, as a bind mount can.
+        fs::rename(&home, &alias).unwrap();
+        fs::rename(alias.join(".git"), alias.join("aside")).unwrap();
+        let started = eng.managed_skills(&codex, &held, [&alias, &alias], None, Path::new(""), &mut vec!["codex".into()]);
+        fs::rename(alias.join("aside"), alias.join(".git")).unwrap();
+        fs::rename(&alias, &home).unwrap();
+        held.in_place().unwrap();
+        assert!(started.is_err() && old.is_symlink());
     }
 
     /// Where it can't be told whether an account is a repository, its old links stay and the
@@ -636,6 +896,70 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
             }
         }
         assert!(left.is_empty(), "the link of a skill since {left:?} was left");
+    }
+
+    #[test]
+    fn stalled_skill_reads_leave_other_codex_homes_free_to_start() {
+        use crate::folder_brings::Held;
+        let mut blocked = vec![];
+        for during in ["link", "import", "update"] {
+            let (eng, dir) = two_projects();
+            let mut agent = another_projects_skill(&eng, &dir);
+            agent.manifest.tree_id = "shop".into();
+            let work = dir.join("shop");
+            let home = dir.join("account");
+            let other = dir.join("other");
+            let links = home.join("skills/olo-armada-managed");
+            fs::create_dir_all(&links).unwrap();
+            let source = work.join("source");
+            fs::write(source.join("SKILL.md"), "Read the final").unwrap();
+            let pause = fs::canonicalize(if during == "link" { &links } else { &source }).unwrap();
+            let request = |change| Request::Skill { tree_id: "shop".into(), scope: Scope::Project, change };
+            let start = |account: &Path| eng.managed_skills(&agent, &Held::open(&work).unwrap(), [account, account], None, Path::new(""), &mut vec!["codex".into()]).is_ok();
+            let send = |change| ask(&eng, &CallerContext::operator(), request(change)).ok;
+            let (asked, paused) = mpsc::channel();
+            let (release, wait) = mpsc::channel::<()>();
+            let (done, completed) = mpsc::channel();
+            std::thread::scope(|scope| {
+                let stalled = scope.spawn(move || {
+                    BEFORE_SKILL_LIST.set(Some(Box::new(move |path| {
+                        if fs::canonicalize(path).is_ok_and(|p| p == pause) {
+                            let _ = asked.send(());
+                            assert_ne!(wait.recv_timeout(Duration::from_secs(30)), Err(mpsc::RecvTimeoutError::Timeout), "skill read was never released");
+                        }
+                    })));
+                    match during {
+                        "link" => start(&home),
+                        "import" => send(Skill::Import { name: "drafts".into(), source: "source".into(), harnesses: vec![CliKind::Codex], preview: false }),
+                        _ => send(Skill::Update { name: "notes".into(), preview: false }),
+                    }
+                });
+                paused.recv_timeout(Duration::from_secs(5)).expect("no directory read to hold");
+                let second = scope.spawn(move || {
+                    assert!(start(&other));
+                    assert!(fs::read_dir(other.join("skills/olo-armada-managed")).unwrap().flatten().any(|item| item.path().join("SKILL.md").is_file()));
+                    // A delayed link or update must not bring a removed skill back.
+                    if during != "import" {
+                        assert!(send(Skill::Remove { name: "notes".into() }));
+                    }
+                    done.send(()).unwrap();
+                });
+                let ran = completed.recv_timeout(Duration::from_secs(5)).is_ok();
+                assert!(!stalled.is_finished());
+                drop(release);
+                let accepted = stalled.join().unwrap();
+                second.join().unwrap();
+                if ran {
+                    assert_eq!(accepted, during != "update");
+                    if during == "link" {
+                        assert_eq!(fs::read_dir(&links).unwrap().count(), 0);
+                    }
+                } else {
+                    blocked.push(during);
+                }
+            });
+        }
+        assert!(blocked.is_empty(), "another home waited for {blocked:?}");
     }
 
     /// A Codex start whose folder doesn't answer (a mount that stalled) keeps no other agent

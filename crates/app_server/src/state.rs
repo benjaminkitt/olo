@@ -122,6 +122,10 @@ pub struct ClientState {
     /// `otalk`. It can choose its own border without acquiring any
     /// of the other privileges of a desktop program.
     pub(crate) otalk: std::sync::atomic::AtomicBool,
+    /// The first toplevel ends the wait for a new application's window.
+    pub(crate) opened: std::sync::atomic::AtomicBool,
+    /// The client's optional listener for interrupted menu shortcuts.
+    pub(crate) key_cancel: crate::chord::cancel::Listener,
     /// The order of the client's last raise group raised: one of an
     /// order no higher is superseded (raise_group.rs).
     pub(crate) raised: std::sync::Mutex<Option<u32>>,
@@ -546,6 +550,7 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// device: those releases go nowhere.
     pub twitch_buttons: Vec<(String, u32)>,
     pub settings: olo_protocol::Settings,
+    pub(crate) settings_writer: crate::desktop::settings_writer::Writer,
     /// This run on the DRM backend is the first on settings saved before
     /// Olo fitted new displays (`keep_displays_from_before`): every display
     /// it sets up keeps the scale it has (`settle_scale`).
@@ -767,6 +772,13 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
 
     fn focus_changed(&mut self, seat: &Seat<Self>, target: Option<&KeyboardFocusTarget>) {
         self.keyboard_moves += 1;
+        // The Palette takes the keyboard without raising a window.
+        // Dim the active tab until focus_topmost raises a window again.
+        if matches!(target, Some(KeyboardFocusTarget::LayerSurface(layer)) if layer.namespace() == crate::power::PALETTE_LAYER)
+            && let Some(front) = self.space.elements().rev().find(|w| w.decoration().focused)
+        {
+            front.set_activate(false);
+        }
         self.security_key_taps.keyboard_moved();
         self.keymap.cancel_forwarded();
         // A tab's tip goes when something else comes forward (`tabtip`).
@@ -1096,6 +1108,7 @@ struct DesktopLaunch {
 
 #[derive(Default)]
 struct Launches {
+    choice: Option<Instant>,
     desktop: Vec<DesktopLaunch>,
     waiting: Vec<DesktopChild>,
     returning: HashMap<i32, ReturningApp>,
@@ -1220,6 +1233,27 @@ fn launch_pid(client: &Client, display: &DisplayHandle) -> Option<i32> {
 }
 
 impl<BackendData: Backend> AnvilState<BackendData> {
+    /// Record an explicit choice, separate from ordinary focus changes.
+    /// A menu closing over a window can be what started the request.
+    pub(crate) fn chose_window_or_workspace(&mut self) {
+        self.launches.choice = Some(Instant::now());
+        self.launches.client = None;
+        self.supersede_waiters(None);
+    }
+
+    /// For a desktop launch the request predates the connection. With
+    /// no launcher receipt, the connection is the first sign of startup.
+    pub(crate) fn interrupted_startup(&mut self, client: &Client) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        let Some(state) = client.get_data::<ClientState>() else { return false };
+        if !state.ours.load(Relaxed) || state.opened.swap(true, Relaxed) {
+            return false;
+        }
+        let Some(choice) = self.launches.choice else { return false };
+        let child = self.launches.bind(state, || launch_pid(client, &self.display_handle));
+        child.map_or(state.connected.0, |child| child.issued) < choice
+    }
+
     /// A token that brings forward whatever window uses it, for a program
     /// about to be started. Anyone who can reach the IPC socket can raise
     /// windows anyway (`Request::Activate`).
@@ -1326,6 +1360,10 @@ impl<BackendData: Backend> XdgActivationHandler for AnvilState<BackendData> {
             return;
         }
         let now = Instant::now();
+        if self.launches.choice.is_some_and(|choice| token_data.timestamp < choice) {
+            self.xdg_activation_state.remove_token(&token);
+            return;
+        }
         let Some(launched) = self.launches.client_grant(now, &token_data, surface.client().map(|c| c.id())) else { return };
         // A focused app can hand the token from its own input to
         // another app, for example when opening a link.
@@ -1347,6 +1385,10 @@ impl<BackendData: Backend> XdgActivationHandler for AnvilState<BackendData> {
         // A token created by a different client needs its own proof
         // of input. The running app can ask for one on its own connection.
         let desktop = if maker.is_none() || maker == surface.client().map(|c| c.id()) { self.desktop_grant(now, &surface, Some(&token)) } else { None };
+        if let Some(i) = desktop && self.launches.choice.is_some_and(|choice| self.launches.desktop[i].at < choice) {
+            self.xdg_activation_state.remove_token(&self.launches.desktop.remove(i).token);
+            return;
+        }
         if !fresh && !handed && !launched && desktop.is_none() && !self.is_our_program(&surface) {
             tracing::info!(app = ?launch_app_id(&surface), token_app = ?token_data.app_id, "activation request ignored (no recent input)");
             return;
@@ -1355,6 +1397,9 @@ impl<BackendData: Backend> XdgActivationHandler for AnvilState<BackendData> {
         // A picture in picture stays above them without taking focus.
         let window = self.window_for_surface(&surface).or_else(|| self.parked.0.borrow().iter().find(|w| w.wl_surface().is_some_and(|s| *s == surface)).cloned());
         if let Some(window) = window.filter(|w| !w.meta().pip.get()) {
+            if !fresh && !handed && !launched && desktop.is_none() && window.meta().kept_back.get() {
+                return;
+            }
             if let Some(i) = desktop {
                 let launch = self.launches.desktop.remove(i);
                 tracing::debug!(app = %launch.app.id, elapsed = ?now.duration_since(launch.at), "desktop launch activated");
@@ -1583,9 +1628,15 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 k.0.store(server, std::sync::atomic::Ordering::Relaxed);
             }
         });
-        // A window already up changes its frame now.
-        if let Some(window) = self.space.elements().find(|w| w.wl_surface().as_deref() == Some(surface)).cloned() {
-            window.set_ssd(server);
+        // The two decoration protocols are independent. A minimized
+        // window can change its mind without another configure.
+        if let Some(window) = self.window_for_surface(surface).or_else(|| self.parked.0.borrow().iter().find(|w| w.wl_surface().as_deref() == Some(surface)).cloned()) {
+            use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
+            let xdg = window.0.toplevel().is_some_and(|t| t.has_decoration() && t.with_committed_state(|s| s.is_some_and(|s| s.decoration_mode == Some(Mode::ServerSide))));
+            if window.has_ssd() != (server || xdg) {
+                window.set_ssd(server || xdg);
+                self.backend_data.wake(None);
+            }
         }
     }
 }
@@ -1963,6 +2014,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         crate::close_group::init::<BackendData>(&dh);
         // Olo's own programs hear of a copy that is refused.
         crate::copy_answers::init::<BackendData>(&dh);
+        crate::chord::cancel::init::<BackendData>(&dh);
         // Log Out, Restart and Shut Down ask Olo's own programs first.
         crate::session_end::init::<BackendData>(&dh);
         // Several windows of one of Olo's own programs raised as one act
@@ -2000,7 +2052,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         IdleInhibitManagerState::new::<Self>(&dh);
         let lock = crate::lock::Lock::new::<BackendData>(&dh);
 
-        let (mut settings, raw) = crate::desktop::read_settings();
+        let (mut settings, raw, writable) = crate::desktop::read_settings();
         let commands = crate::computer_layout::upgrade(&mut settings, &raw);
         crate::computer_layout::follow(&mut settings.keyboard, BackendData::IS_SESSION);
 
@@ -2168,6 +2220,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             saving_commands: false,
             named_commands: Vec::new(),
             layouts_to_name: Vec::new(),
+            settings_writer: crate::desktop::settings_writer::Writer::new(writable),
             settings: {
                 olo_kit_base::words::start(&settings.language);
                 // `op` is there (or not) as Preferences ▸ Security says.
@@ -2446,7 +2499,9 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         });
         let map = smithay::desktop::layer_map_for_output(output);
         for layer_surface in map.layers() {
-            layer_surface.send_frame(output, time, throttle, surface_primary_scanout_output);
+            // Layer shell has no suspended state. Keep a covered surface's
+            // callbacks pending until the renderer sees part of it again.
+            layer_surface.send_frame(output, time, None, surface_primary_scanout_output);
         }
         if let Some(surface) = self.lock.surface_for(output) {
             smithay::desktop::utils::send_frames_surface_tree(surface, output, time, throttle, |_, _| Some(output.clone()));
@@ -2665,11 +2720,9 @@ pub fn update_primary_scanout_output(space: &Space<WindowElement>, output: &Outp
             });
         });
     });
-    // A layer surface belongs to one display, and only that display's pass
-    // sees it: the default comparison would keep the display it was on
-    // before moving (Deskbar and the desktop follow the main display), and
-    // its frame callbacks would then come only from the once-a-second
-    // fallback, leaving it all but deaf to clicks.
+    // A layer belongs to one display. When Deskbar and the desktop move
+    // to a new main display, only that display sees them. Keeping the
+    // old one as primary would stop their frame callbacks.
     let map = smithay::desktop::layer_map_for_output(output);
     for layer_surface in map.layers() {
         layer_surface.with_surfaces(|surface, states| {
@@ -2792,6 +2845,11 @@ pub trait Backend {
     /// The pointing devices plugged in (Preferences ▸ Touchpad & Mouse).
     fn input_devices(&self) -> Vec<olo_protocol::touchpad::InputDeviceInfo> {
         Vec::new()
+    }
+    /// The last input device snapshot's touchpad kind. Activity's frame
+    /// counters don't need the hardware settings shown in Preferences.
+    fn palm_kind(&self) -> Option<olo_palm::Kind> {
+        None
     }
     /// The keyboards plugged in, by name (with letter keys: not the power
     /// button's or the lid's pseudo-keyboards), and whether each has

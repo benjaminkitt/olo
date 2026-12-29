@@ -1,9 +1,8 @@
 //! BlueZ: the adapter, devices nearby and paired, pairing (with an
 //! agent for passkeys and PINs), connecting and forgetting.
 //!
-//! The agent is registered for this process only (never as the default
-//! agent), so BlueZ uses it for pairings we start and leaves any other
-//! desktop's agent alone.
+//! Preferences asks BlueZ to make its agent the default while it is
+//! registered so it can also answer a pairing started on a phone.
 
 use std::collections::{HashMap, HashSet};
 
@@ -448,8 +447,18 @@ pub fn set_alias(device: &str, name: &str) -> Result<()> {
 /// thread sleeps until BlueZ says something. Read with
 /// [`status_if_running`], which leaves a stopped BlueZ stopped.
 pub fn watch(changed: impl Fn() + Send + 'static) -> Result<()> {
+    watch_nearby(|| false, changed)
+}
+
+/// Like [`watch`], including devices that come into range, get a name
+/// or go away while the Bluetooth panel is looking for them.
+pub fn watch_nearby(looking: impl Fn() -> bool + Send + 'static, changed: impl Fn() + Send + 'static) -> Result<()> {
+    let conn = zbus::blocking::connection::Builder::system()?.method_timeout(bus::ANSWER).build()?;
+    watch_nearby_on(conn, looking, changed)
+}
+
+fn watch_nearby_on(conn: Connection, looking: impl Fn() -> bool + Send + 'static, changed: impl Fn() + Send + 'static) -> Result<()> {
     use zbus::{MatchRule, message::Type};
-    let conn = Connection::system()?;
     let dbus = zbus::blocking::fdo::DBusProxy::new(&conn)?;
     let messages = zbus::blocking::MessageIterator::from(&conn);
     let objects = MatchRule::builder().msg_type(Type::Signal).sender(DEST)?.interface("org.freedesktop.DBus.ObjectManager")?.build();
@@ -461,12 +470,18 @@ pub fn watch(changed: impl Fn() + Send + 'static) -> Result<()> {
     let (tx, rx) = std::sync::mpsc::channel::<()>();
     // (Read first once it's followed, and always on the one thread: no
     // change is missed between the two, and none is told out of order.)
-    let _ = tx.send(());
     std::thread::Builder::new().name("bluez-signals".into()).spawn(move || {
-        let _keep = (conn, dbus);
-        let mut heard = Heard::default();
+        let _keep = dbus;
+        let mut heard = Heard::current(&conn);
+        let _ = tx.send(());
         for m in messages.flatten() {
-            if heard.tells(&m) && tx.send(()).is_err() {
+            if !heard.tells(&m, looking()) {
+                continue;
+            }
+            if m.header().member().is_some_and(|name| name.as_str() == "NameOwnerChanged") {
+                heard = Heard::current(&conn);
+            }
+            if tx.send(()).is_err() {
                 return;
             }
         }
@@ -494,8 +509,22 @@ struct Heard {
 }
 
 impl Heard {
-    fn tells(&mut self, m: &zbus::Message) -> bool {
-        const TOLD: &[&str] = &["Connected", "Paired", "Alias", "Name", "Modalias", "Trusted", "Powered", "PowerState", "ServicesResolved"];
+    /// BlueZ doesn't send InterfacesAdded for devices it already knew
+    /// when we subscribed. Seed the filter after installing the matches.
+    fn current(conn: &Connection) -> Self {
+        let mut heard = Self::default();
+        if let Ok(Some(objects)) = objects_if_running(conn) {
+            for (path, ifaces) in objects {
+                if ifaces.get(DEVICE).is_some_and(|props| get(props, "Paired") == Some(false)) {
+                    heard.nearby.insert(path.to_string());
+                }
+            }
+        }
+        heard
+    }
+
+    fn tells(&mut self, m: &zbus::Message, looking: bool) -> bool {
+        const TOLD: &[&str] = &["Connected", "Paired", "Alias", "Name", "Icon", "Modalias", "Trusted", "Powered", "PowerState", "Discovering", "ServicesResolved"];
         let shown = |iface: &str| [ADAPTER, DEVICE, BATTERY].contains(&iface);
         if m.message_type() != zbus::message::Type::Signal {
             return false;
@@ -509,20 +538,26 @@ impl Heard {
                     Some(true) => _ = self.nearby.remove(path.as_str()),
                     None => {}
                 }
-                ifaces.keys().any(|i| shown(i)) && !self.nearby.contains(path.as_str())
+                ifaces.keys().any(|i| shown(i)) && (looking || !self.nearby.contains(path.as_str()))
             }
             Some("InterfacesRemoved") => {
                 let Ok((path, ifaces)) = body.deserialize::<(OwnedObjectPath, Vec<String>)>() else { return false };
                 let nearby = if ifaces.iter().any(|i| i == DEVICE) { self.nearby.remove(path.as_str()) } else { self.nearby.contains(path.as_str()) };
-                ifaces.iter().any(|i| shown(i)) && !nearby
+                ifaces.iter().any(|i| shown(i)) && (looking || !nearby)
             }
             Some("PropertiesChanged") => {
                 let Ok((iface, props, gone)) = body.deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>() else { return false };
                 let path = h.path().map(|p| p.as_str()).unwrap_or_default();
-                if iface == DEVICE && get(&props, "Paired").unwrap_or(false) {
-                    self.nearby.remove(path);
+                if iface == DEVICE {
+                    match get(&props, "Paired") {
+                        Some(true) => _ = self.nearby.remove(path),
+                        // Tell the tray to remove the row, then ignore
+                        // changes to the unpaired device.
+                        Some(false) if self.nearby.insert(path.to_owned()) => return true,
+                        _ => {}
+                    }
                 }
-                !self.nearby.contains(path) && shown(&iface) && (iface == BATTERY || props.keys().chain(gone.iter()).any(|k| TOLD.contains(&k.as_str())))
+                (looking || !self.nearby.contains(path)) && shown(&iface) && (iface == BATTERY || props.keys().chain(gone.iter()).any(|k| TOLD.contains(&k.as_str())))
             }
             // (BlueZ's own: the rule asks for no other's.)
             Some("NameOwnerChanged") => {
@@ -571,28 +606,47 @@ impl AppleMonitor {
 }
 
 /// Listen, passively, for Apple's broadcasts of `kind` (0x07: AirPods'
-/// proximity message) and tell `heard` each one, from BlueZ's thread, for
-/// as long as the returned connection is kept. The radio scans as BlueZ
-/// does for any monitor: passively, with the controller filtering where it
+/// proximity message) and tell `heard` each one, from BlueZ's thread.
+/// `listening` gets None on success or the reason BlueZ couldn't listen.
+/// BlueZ listens passively, with the controller filtering where it
 /// can. Needs BlueZ's advertisement monitor (`bluetoothd --experimental`
 /// on BlueZ 5.87): without it, an error that says so.
-pub fn watch_apple(kind: u8, heard: impl Fn(Advert) + Send + 'static) -> Result<Connection> {
-    use zbus::{MatchRule, message::Type};
-    let adapter = status()?.adapter.ok_or_else(|| zbus::Error::Failure("no Bluetooth adapter".into()))?.path;
+pub fn watch_apple(kind: u8, heard: impl Fn(Advert) + Send + 'static, listening: impl Fn(Option<String>) + Send + 'static) -> Result<()> {
     let root = "/org/olo/monitor";
-    let conn = zbus::blocking::connection::Builder::system()?.serve_at(root, zbus::fdo::ObjectManager)?.serve_at(format!("{root}/apple"), AppleMonitor { kind })?.build()?;
-    let manager = conn.call_method(Some(DEST), adapter.as_str(), Some("org.bluez.AdvertisementMonitorManager1"), "RegisterMonitor", &(zvariant::ObjectPath::try_from(root)?,));
+    let conn =
+        zbus::blocking::connection::Builder::system()?.method_timeout(bus::ANSWER).serve_at(root, zbus::fdo::ObjectManager)?.serve_at(format!("{root}/apple"), AppleMonitor { kind })?.build()?;
+    let listen = zbus::blocking::connection::Builder::system()?.method_timeout(bus::ANSWER).build()?;
+    apple_watch(conn, listen, kind, heard, listening)
+}
+
+const MONITOR: &str = "org.bluez.AdvertisementMonitorManager1";
+
+fn register_apple(conn: &Connection, owner: &str) -> Result<String> {
+    if owner.is_empty() {
+        return Err(zbus::Error::Failure("BlueZ isn't running".into()));
+    }
+    let root = "/org/olo/monitor";
+    let objects = bus::call(conn, owner, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", &())?;
+    let adapter = status_of(objects).adapter.ok_or_else(|| zbus::Error::Failure("no Bluetooth adapter".into()))?.path;
+    let manager = conn.call_method(Some(owner), adapter.as_str(), Some(MONITOR), "RegisterMonitor", &(zvariant::ObjectPath::try_from(root)?,));
     if let Err(e) = manager {
         let unknown = matches!(&e, zbus::Error::MethodError(name, ..) if name.as_str().ends_with("UnknownMethod") || name.as_str().ends_with("UnknownInterface"));
         return Err(if unknown { zbus::Error::Failure("BlueZ's advertisement monitor is off (bluetoothd --experimental)".into()) } else { e });
     }
-    // BlueZ makes and updates a device for each broadcast that matches:
-    // follow its ManufacturerData.
-    let listen = Connection::system()?;
+    Ok(adapter)
+}
+
+fn apple_watch(conn: Connection, listen: Connection, kind: u8, heard: impl Fn(Advert) + Send + 'static, listening: impl Fn(Option<String>) + Send + 'static) -> Result<()> {
+    use zbus::{MatchRule, message::Type};
+    const BUS: &str = "org.freedesktop.DBus";
+    // Subscribe before asking who owns BlueZ. Register directly with
+    // that owner so a stop never starts the service again.
     let dbus = zbus::blocking::fdo::DBusProxy::new(&listen)?;
     let messages = zbus::blocking::MessageIterator::from(&listen);
-    dbus.add_match_rule(MatchRule::builder().msg_type(Type::Signal).sender(DEST)?.interface("org.freedesktop.DBus.ObjectManager")?.member("InterfacesAdded")?.build())?;
+    dbus.add_match_rule(MatchRule::builder().msg_type(Type::Signal).sender(BUS)?.interface(BUS)?.member("NameOwnerChanged")?.arg(0, DEST)?.build())?;
+    dbus.add_match_rule(MatchRule::builder().msg_type(Type::Signal).sender(DEST)?.interface("org.freedesktop.DBus.ObjectManager")?.build())?;
     dbus.add_match_rule(MatchRule::builder().msg_type(Type::Signal).sender(DEST)?.interface("org.freedesktop.DBus.Properties")?.member("PropertiesChanged")?.build())?;
+    let mut owner = bus::call::<_, String>(&listen, BUS, "/org/freedesktop/DBus", BUS, "GetNameOwner", &(DEST,)).unwrap_or_default();
     // Where each device object came from (its Address), looked up once.
     let mut addresses: HashMap<String, String> = HashMap::new();
     let apple = move |props: &HashMap<String, OwnedValue>| -> Option<Vec<u8>> {
@@ -602,17 +656,50 @@ pub fn watch_apple(kind: u8, heard: impl Fn(Advert) + Send + 'static) -> Result<
         (data.first() == Some(&kind)).then_some(data)
     };
     std::thread::Builder::new().name("bluez-adverts".into()).spawn(move || {
-        let _keep = &dbus;
-        for m in messages.flatten() {
+        let _keep = dbus;
+        let register = |owner: &str| {
+            let result = register_apple(&conn, owner);
+            listening(result.as_ref().err().map(ToString::to_string));
+            result.ok()
+        };
+        let mut adapter = register(&owner);
+        for m in messages.map_while(|m| m.ok()) {
+            if m.message_type() != Type::Signal {
+                continue;
+            }
             let h = m.header();
+            let sender = h.sender().map(|s| s.as_str());
+            if sender == Some(BUS) && h.member().is_some_and(|m| m.as_str() == "NameOwnerChanged") {
+                let Ok((name, old, new)) = m.body().deserialize::<(String, String, String)>() else { continue };
+                if name == DEST && new != owner && (owner.is_empty() || old == owner) {
+                    addresses.clear();
+                    owner = new;
+                    adapter = register(&owner);
+                }
+                continue;
+            }
+            if sender != Some(owner.as_str()) {
+                continue;
+            }
             let (path, props) = match h.member().map(|m| m.as_str()) {
                 Some("InterfacesAdded") => {
                     let Ok((path, mut ifaces)) = m.body().deserialize::<(OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>)>() else { continue };
-                    let Some(props) = ifaces.remove(DEVICE) else { continue };
-                    if let Some(a) = props.get("Address").and_then(|v| String::try_from(v.try_clone().ok()?).ok()) {
-                        addresses.insert(path.to_string(), a);
+                    if adapter.is_none() && (ifaces.contains_key(ADAPTER) || ifaces.contains_key(MONITOR)) {
+                        adapter = register(&owner);
                     }
+                    let Some(props) = ifaces.remove(DEVICE) else { continue };
                     (path.to_string(), props)
+                }
+                Some("InterfacesRemoved") => {
+                    let Ok((path, ifaces)) = m.body().deserialize::<(OwnedObjectPath, Vec<String>)>() else { continue };
+                    if ifaces.iter().any(|i| i == DEVICE) {
+                        addresses.remove(path.as_str());
+                    }
+                    if adapter.as_deref() == Some(path.as_str()) && ifaces.iter().any(|i| i == ADAPTER || i == MONITOR) {
+                        addresses.clear();
+                        adapter = register(&owner);
+                    }
+                    continue;
                 }
                 Some("PropertiesChanged") => {
                     let Some(path) = h.path().map(|p| p.to_string()) else { continue };
@@ -624,12 +711,18 @@ pub fn watch_apple(kind: u8, heard: impl Fn(Advert) + Send + 'static) -> Result<
                 }
                 _ => continue,
             };
+            if adapter.is_none() {
+                continue;
+            }
+            if let Some(address) = get::<String>(&props, "Address") {
+                addresses.insert(path.clone(), address);
+            }
             let Some(data) = apple(&props) else { continue };
             let address = match addresses.get(&path) {
                 Some(a) => a.clone(),
                 None => {
                     let got = listen
-                        .call_method(Some(DEST), path.as_str(), Some("org.freedesktop.DBus.Properties"), "Get", &(DEVICE, "Address"))
+                        .call_method(Some(owner.as_str()), path.as_str(), Some("org.freedesktop.DBus.Properties"), "Get", &(DEVICE, "Address"))
                         .ok()
                         .and_then(|r| r.body().deserialize::<OwnedValue>().ok())
                         .and_then(|v| String::try_from(v).ok());
@@ -641,8 +734,9 @@ pub fn watch_apple(kind: u8, heard: impl Fn(Advert) + Send + 'static) -> Result<
             let rssi = props.get("RSSI").and_then(|v| i16::try_from(v).ok());
             heard(Advert { address, data, rssi });
         }
+        listening(Some("The Bluetooth connection closed.".into()));
     })?;
-    Ok(conn)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -652,6 +746,134 @@ mod tests {
 
     const PHONES: &str = "/org/bluez/hci0/dev_02_00_00_00_A1_01";
     const PASSER_BY: &str = "/org/bluez/hci0/dev_02_00_00_00_A1_02";
+
+    /// A private bus switches BlueZ owners while the controller keeps
+    /// its path. The new owner knows nothing about the previous monitor.
+    #[test]
+    fn a_new_bluez_owner_gets_the_apple_monitor_and_reused_paths_get_fresh_addresses() {
+        use std::{os::unix::net::UnixStream, sync::mpsc, time::Duration};
+        use zbus::blocking::connection::Builder;
+        const GUARD: Duration = Duration::from_secs(10);
+        const MANAGER: &str = "org.freedesktop.DBus.ObjectManager";
+        let (a, b) = UnixStream::pair().unwrap();
+        let server = std::thread::spawn(move || Builder::async_io_unix_stream(a).server(zbus::Guid::generate()).unwrap().p2p().build_message_iterator().unwrap());
+        let client = Builder::async_io_unix_stream(b).p2p().method_timeout(GUARD).build().unwrap();
+        let calls = server.join().unwrap();
+        let peer = Connection::from(&calls);
+        let (registered, registrations) = mpsc::channel();
+        std::thread::spawn(move || {
+            let server = Connection::from(&calls);
+            for call in calls.map_while(|msg| msg.ok()) {
+                let h = call.header();
+                match h.member().unwrap().as_str() {
+                    "AddMatch" | "RemoveMatch" => server.reply(&h, &()),
+                    "GetNameOwner" => server.reply(&h, &":1.5"),
+                    "GetManagedObjects" => {
+                        let adapter = OwnedObjectPath::try_from("/org/bluez/hci0").unwrap();
+                        let objects = Objects::from([(adapter, HashMap::from([(ADAPTER.into(), HashMap::new())]))]);
+                        server.reply(&h, &objects)
+                    }
+                    "RegisterMonitor" => {
+                        registered.send(h.destination().unwrap().to_string()).unwrap();
+                        server.reply(&h, &())
+                    }
+                    "Get" => server.reply(&h, &Value::from("fresh")),
+                    name => panic!("unexpected bus request {name}"),
+                }
+                .unwrap();
+            }
+        });
+        let (reported, reports) = mpsc::channel();
+        let (heard, broadcasts) = mpsc::channel();
+        apple_watch(
+            client.clone(),
+            client,
+            7,
+            move |a| {
+                let _ = heard.send(a.address);
+            },
+            move |why| {
+                let _ = reported.send(why);
+            },
+        )
+        .unwrap();
+        assert_eq!(reports.recv_timeout(GUARD).unwrap(), None);
+        let announce = |owner: &str, address: &str| {
+            let data = HashMap::from([(0x004cu16, Value::from(vec![7u8, 1]))]);
+            let props = HashMap::from([("Address", Value::from(address)), ("ManufacturerData", Value::from(data))]);
+            let body = (zvariant::ObjectPath::try_from(PHONES).unwrap(), HashMap::from([(DEVICE, props)]));
+            peer.send(&zbus::Message::signal("/", MANAGER, "InterfacesAdded").unwrap().sender(owner).unwrap().build(&body).unwrap()).unwrap();
+            assert_eq!(broadcasts.recv_timeout(GUARD).unwrap(), address);
+        };
+        announce(":1.5", "original");
+        let path = zvariant::ObjectPath::try_from(PHONES).unwrap();
+        peer.send(&zbus::Message::signal("/", MANAGER, "InterfacesRemoved").unwrap().sender(":1.5").unwrap().build(&(path, vec![DEVICE])).unwrap()).unwrap();
+        let data = Value::from(HashMap::from([(0x004cu16, Value::from(vec![7u8, 2]))]));
+        let update = (DEVICE, HashMap::from([("ManufacturerData", data)]), Vec::<&str>::new());
+        peer.send(&zbus::Message::signal(PHONES, "org.freedesktop.DBus.Properties", "PropertiesChanged").unwrap().sender(":1.5").unwrap().build(&update).unwrap()).unwrap();
+        let reused = broadcasts.recv_timeout(GUARD).unwrap();
+        let daemon = "org.freedesktop.DBus";
+        let restart = zbus::Message::signal("/org/freedesktop/DBus", daemon, "NameOwnerChanged").unwrap().sender(daemon).unwrap().build(&(DEST, ":1.5", ":1.6")).unwrap();
+        peer.send(&restart).unwrap();
+        announce(":1.6", "after restart");
+        assert_eq!(registrations.try_iter().collect::<Vec<_>>(), [":1.5", ":1.6"]);
+        assert_eq!(reused, "fresh");
+        peer.close().unwrap();
+    }
+
+    #[test]
+    fn devices_already_nearby_do_not_wake_the_tray_until_paired() {
+        use std::{os::unix::net::UnixStream, sync::mpsc, time::Duration};
+        use zbus::blocking::connection::Builder;
+        const GUARD: Duration = Duration::from_secs(10);
+        let (a, b) = UnixStream::pair().unwrap();
+        let server = std::thread::spawn(move || Builder::async_io_unix_stream(a).server(zbus::Guid::generate()).unwrap().p2p().build_message_iterator().unwrap());
+        let client = Builder::async_io_unix_stream(b).p2p().method_timeout(GUARD).build().unwrap();
+        let calls = server.join().unwrap();
+        let peer = Connection::from(&calls);
+        std::thread::spawn(move || {
+            let server = Connection::from(&calls);
+            let mut stopped = true;
+            for call in calls.map_while(|msg| msg.ok()) {
+                let h = call.header();
+                match h.member().unwrap().as_str() {
+                    "AddMatch" | "RemoveMatch" => server.reply(&h, &()),
+                    "GetManagedObjects" => {
+                        assert!(h.primary().flags().contains(zbus::message::Flags::NoAutoStart));
+                        if std::mem::take(&mut stopped) {
+                            server.reply_error(&h, "org.freedesktop.DBus.Error.ServiceUnknown", &"stopped").unwrap();
+                            continue;
+                        }
+                        let props = HashMap::from([("Paired".into(), OwnedValue::from(false))]);
+                        let objects = Objects::from([(OwnedObjectPath::try_from(PASSER_BY).unwrap(), HashMap::from([(DEVICE.into(), props)]))]);
+                        server.reply(&h, &objects)
+                    }
+                    name => panic!("unexpected request to the private bus {name}"),
+                }
+                .unwrap();
+            }
+        });
+        assert!(objects_if_running(&client).unwrap().is_none());
+        let (wake, updates) = mpsc::channel();
+        watch_nearby_on(
+            client,
+            || false,
+            move || {
+                let _ = wake.send(());
+            },
+        )
+        .unwrap();
+        updates.recv_timeout(GUARD).unwrap();
+        peer.send(&changed(PASSER_BY, DEVICE, "Name", "Nearby watch")).unwrap();
+        assert_eq!(updates.recv_timeout(Duration::from_millis(300)), Err(mpsc::RecvTimeoutError::Timeout));
+        peer.send(&changed(PASSER_BY, DEVICE, "Paired", true)).unwrap();
+        updates.recv_timeout(GUARD).expect("pairing adds the watch to the menu");
+        peer.send(&changed(PASSER_BY, DEVICE, "Paired", false)).unwrap();
+        updates.recv_timeout(GUARD).expect("unpairing removes the watch");
+        peer.send(&removed(PASSER_BY, DEVICE)).unwrap();
+        assert_eq!(updates.recv_timeout(Duration::from_millis(300)), Err(mpsc::RecvTimeoutError::Timeout));
+        peer.close().unwrap();
+    }
 
     fn added(path: &str, iface: &str, paired: Option<bool>) -> zbus::Message {
         let props: HashMap<&str, Value> = paired.map(|p| ("Paired", p.into())).into_iter().collect();
@@ -673,7 +895,7 @@ mod tests {
     #[test]
     fn only_paired_devices_and_the_adapter_are_told() {
         let mut heard = Heard::default();
-        let mut told = |m: zbus::Message| heard.tells(&m);
+        let mut told = |m: zbus::Message| heard.tells(&m, false);
         assert!(told(added("/org/bluez/hci0", ADAPTER, None)));
         assert!(told(changed("/org/bluez/hci0", ADAPTER, "Powered", true)));
         // (Its hardware gone silent changes this alone.)
@@ -699,5 +921,11 @@ mod tests {
         assert!(told(removed(PASSER_BY, DEVICE)));
         assert!(told(removed(PHONES, DEVICE)));
         assert!(told(removed("/org/bluez/hci0", ADAPTER)));
+        // A search also lists unpaired devices. A signal strength
+        // update alone still doesn't change anything the panel shows.
+        assert!(heard.tells(&added(PASSER_BY, DEVICE, Some(false)), true));
+        assert!(heard.tells(&changed(PASSER_BY, DEVICE, "Name", "Nearby phone"), true));
+        assert!(!heard.tells(&changed(PASSER_BY, DEVICE, "RSSI", -60i16), true));
+        assert!(heard.tells(&removed(PASSER_BY, DEVICE), true));
     }
 }

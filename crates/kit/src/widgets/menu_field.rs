@@ -114,6 +114,7 @@ pub struct MenuField {
     quiet: bool,
     /// On the desktop's ground ([`MenuField::on_desktop`]).
     desktop: bool,
+    desktop_color: Option<[u8; 3]>,
     divider: Option<f32>,
     /// Its label still in view while its menu is open
     /// ([`MenuField::label_shown_open`]).
@@ -191,6 +192,7 @@ impl MenuField {
             name: None,
             quiet: false,
             desktop: false,
+            desktop_color: None,
             divider: None,
             label_open: false,
             options,
@@ -332,6 +334,12 @@ impl MenuField {
     pub fn on_desktop(mut self) -> Self {
         self.desktop = true;
         self
+    }
+
+    /// Keep a label on a solid desktop readable even on a light background.
+    pub fn on_desktop_color(mut self, color: [u8; 3]) -> Self {
+        self.desktop_color = Some(color);
+        self.on_desktop()
     }
 
     /// Its label quiet, as facts' are (a field set among them, its
@@ -526,7 +534,7 @@ impl IntoElement for MenuField {
         let notify_reselect = self.notify_reselect;
         let id = self.id.clone();
         let shown = current.clone();
-        let (quiet, desktop) = (self.quiet, self.desktop);
+        let (quiet, desktop, ground) = (self.quiet, self.desktop, self.desktop_color);
         let mark = self.mark.clone();
         let swatches = if many.is_some() { Vec::new() } else { self.swatches.clone() };
         // (The closed field's chip: its choice's colour. A dimmed field is faded whole in a
@@ -545,13 +553,19 @@ impl IntoElement for MenuField {
             let p = theme::palette();
             let color = if s.enabled { style::c(p.panel_text) } else { style::disabled_text(&p) };
             let label_color = if desktop {
-                style::c(p.desktop_text)
+                style::c(ground.map_or(p.desktop_text, |[r, g, b]| olo_theme::readable(p.desktop_text, [r, g, b, 255], 4.5)))
             } else if quiet || !s.enabled {
                 style::disabled_text(&p)
             } else {
                 color
             };
-            let value_color = if unchosen { style::disabled_text(&p) } else { color };
+            let value_color = if unchosen && s.enabled {
+                // The hint has to read at both ends of the gradient.
+                let [top, bottom] = field_gradient(&p);
+                style::secondary_on(&p, if p.is_dark() { top } else { bottom })
+            } else {
+                color
+            };
             let named = label.as_ref().map(|l| style::label(g, r.left(), r.center().y, style::Align::Left, l.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), label_color));
             let field = field_bounds(r, label_w);
             let inside = paint_field(g, field, color, &p, s.enabled);
@@ -602,7 +616,7 @@ impl IntoElement for MenuField {
                 super::buttons::focus_underline(g, named.unwrap_or(value), &p);
             }
         })
-        .look((&self.label, &current, &counted, &self.short, (quiet, desktop), label_w.to_bits(), unchosen, &self.mark, &chip_look))
+        .look((&self.label, &current, &counted, &self.short, (quiet, desktop, ground), label_w.to_bits(), unchosen, &self.mark, &chip_look))
         .shrinks()
         .focusable()
         .agent_value("ComboBox", name, self.read_as.clone().unwrap_or(current));
@@ -759,16 +773,20 @@ pub(super) fn enable_field(field: Control, enabled: bool) -> Control {
     if !enabled && super::buttons::dims_itself() { field.unfaded() } else { field }
 }
 
+fn field_gradient(p: &olo_theme::Palette) -> [olo_theme::Rgba; 2] {
+    [olo_theme::tint(p.menu_background, 0.82), p.shade(p.menu_background, 1.05)]
+}
+
 /// A pop-up field's look, filling `field`, with the drop-down
 /// mark at its right in `ink`. Returns where its choice goes (left of the
 /// mark). A menu field's, and a tool bar's pickers'.
 pub(super) fn paint_field(g: &mut Painter, field: Bounds<Pixels>, ink: Hsla, p: &olo_theme::Palette, enabled: bool) -> Bounds<Pixels> {
     if enabled {
-        let base = p.menu_background;
+        let [top, bottom] = field_gradient(p);
         let inner = style::inset(g, field, 1.0);
-        style::vgradient(g, inner, style::tint(base, 0.82), style::shade(p, base, 1.05));
+        style::vgradient(g, inner, style::c(top), style::c(bottom));
         style::frame_rect(g, field, style::shade(p, p.panel_background, 1.55));
-        style::bevel(g, inner, style::c(p.shine), style::shade(p, base, 1.2));
+        style::bevel(g, inner, style::c(p.shine), style::shade(p, p.menu_background, 1.2));
     } else {
         super::buttons::disabled_face(g, field, p, p.button_face(false, false).border);
     }

@@ -34,6 +34,9 @@
 //! `OLO_SECRETS_STORE` puts the store elsewhere.
 
 #[cfg(test)]
+#[path = "../tests/support/private_bus.rs"]
+mod private_bus;
+#[cfg(test)]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
 
@@ -143,8 +146,8 @@ impl Drop for Asking {
 /// for the moment it takes to start, and what asks then waits for it
 /// (`activated.rs`). It was left on the old version and stopped 90 s
 /// later, the name free till it started again.
-fn become_new_version_when_upgraded() {
-    olo_kit_base::restore::on_upgrade(|| {
+fn become_new_version_when_upgraded(note: Arc<std::sync::Mutex<locked::Note>>) {
+    olo_kit_base::restore::on_upgrade(move || {
         let mut n = ASKING.0.lock().unwrap_or_else(|e| e.into_inner());
         if *n > 0 {
             olo_kit_base::restore::mark_waiting(true);
@@ -154,7 +157,14 @@ fn become_new_version_when_upgraded() {
         }
         tracing::info!("secrets: upgraded: becoming the new version");
         olo_kit_base::restore::mark_waiting(false);
+        // Only the connection that posted Unlock can withdraw it. Keep
+        // another notice from going up between withdrawal and exec.
+        let mut note = note.lock().unwrap_or_else(|e| e.into_inner());
+        let locked = note.close();
         let e = olo_kit_base::restore::exec_new_version();
+        if let Some(why) = locked {
+            note.show(&why);
+        }
         tracing::warn!("secrets: couldn't become the new version: {e}");
     });
 }
@@ -278,20 +288,22 @@ fn ask_password(why: Why, sealed: Option<&[u8]>) -> Result<(Zeroizing<[u8; 32]>,
 }
 
 fn ask_password_for(why: Why, sealed: Option<&[u8]>, open: &[u8; 32]) -> Result<(Zeroizing<[u8; 32]>, Zeroizing<String>), String> {
+    use olo_kit_base::en;
+
     let user = olo_system::auth::current_user().ok_or("who's logged in isn't known")?;
     let machine = olo_login_key::machine_id();
     let description = match why {
-        Why::Open { changed: true } => "Your login password has changed since they were last opened. Type the password you logged in with before.",
-        Why::Open { changed: false } => "Type your login password to open the secrets programs keep: their sign-ins, keys and Wi-Fi passwords.",
-        Why::New | Why::Seal => "Type your login password once, so your login opens the secrets programs keep from now on: their sign-ins, keys and Wi-Fi passwords.",
-        Why::Move => "Type your login password once to bring the secrets programs keep over from GNOME Keyring: their sign-ins, keys and Wi-Fi passwords. From then on your login opens them.",
+        Why::Open { changed: true } => en!("Your login password changed. Type your previous password to unlock the secrets programs keep."),
+        Why::Open { changed: false } => en!("Type your login password to unlock saved sign-ins, keys and Wi-Fi passwords."),
+        Why::New | Why::Seal => en!("Type your login password once. Olo will unlock saved sign-ins, keys and Wi-Fi passwords when you log in."),
+        Why::Move => en!("Type your login password to move saved sign-ins, keys and Wi-Fi passwords from GNOME Keyring. Olo will unlock them when you log in."),
     };
     let props = olo_system::keyring_prompt::Props {
-        title: "Programs’ Secrets".into(),
-        message: if why == Why::Seal { "Keep the secrets programs keep opening when you log in".into() } else { "Unlock the secrets programs keep".into() },
+        title: en!("Programs’ Secrets").into(),
+        message: if why == Why::Seal { en!("Unlock at login") } else { en!("Unlock programs’ secrets") }.into(),
         description: description.into(),
-        continue_label: "Unlock".into(),
-        cancel_label: "Not Now".into(),
+        continue_label: en!("Unlock").into(),
+        cancel_label: en!("Not Now").into(),
         ..Default::default()
     };
     let new = store::new_key();
@@ -300,7 +312,7 @@ fn ask_password_for(why: Why, sealed: Option<&[u8]>, open: &[u8; 32]) -> Result<
     let mut stuck: Option<String> = None;
     let _asking = Asking::new();
     let given = olo_system::keyring_prompt::ask_password(&props, |password| {
-        let wrong = "That isn’t your login password.";
+        let wrong = en!("Incorrect password");
         found = match why {
             Why::Open { .. } => sealed.and_then(|b| login_key::open(&olo_login_key::login_key(password.as_bytes(), uid(), &machine), b)),
             // (Checked by PAM: what seals the key must be the password the
@@ -412,10 +424,10 @@ fn import(store: &mut Store, found: Vec<gnome::Found>) -> usize {
         if let Some(id) = ids.get(&f.collection) {
             f.collection.clone_from(id);
         }
-        let identity = store::identity(&f.collection, &f.item.label, &f.item.attributes);
-        if store.data.imported.get(&identity) == Some(&f.item.modified) {
+        if store.data.already_copied(&f.collection, &f.item) {
             continue;
         }
+        let identity = store::import_key(&f.collection, &f.item);
         // An item deleted here from a collection kept from this file's
         // lossy name stays deleted (`Data::repair_ids`).
         if deleted_from(store, &kept, &f.item) {
@@ -428,17 +440,15 @@ fn import(store: &mut Store, found: Vec<gnome::Found>) -> usize {
                 continue;
             }
             store::LOGIN.clone_into(&mut f.collection);
+            if !f.item.label.contains('\n') {
+                f.item.login_provenance = Some(store::LoginProvenance::Imported);
+            }
         }
         if store.collection(&f.collection).is_none() {
             store.data.collections.push(store::Collection::new(&f.collection, &f.collection_label));
         }
-        let schema = login.then(|| store::effective_schema(&f.item.attributes));
         let ours = store.collection(&f.collection).and_then(|c| {
-            let mut matching = c
-                .items
-                .iter()
-                .filter(|i| (i.label == f.item.label || schema.is_some_and(|schema| schema == store::effective_schema(&i.attributes))) && store::same_core(&i.attributes, &f.item.attributes))
-                .map(|i| i.modified);
+            let mut matching = c.items.iter().filter(|i| (login || i.label == f.item.label) && i.same_attributes(&f.item)).map(|i| i.modified);
             if login { matching.max() } else { matching.next() }
         });
         let modified = f.item.modified;
@@ -466,7 +476,7 @@ fn newest(found: Vec<gnome::Found>) -> Vec<gnome::Found> {
     for (n, f) in found.iter().enumerate() {
         let login = f.collection.eq_ignore_ascii_case(store::LOGIN);
         let (collection, label) = if login { (store::LOGIN, "") } else { (f.collection.as_str(), f.item.label.as_str()) };
-        let schema = login.then(|| store::effective_schema(&f.item.attributes));
+        let schema = store::effective_schema(&f.item.attributes);
         let at = first.entry((collection, label, schema, store::core(&f.item.attributes))).or_insert(n);
         let previous = &found[*at];
         if *at != n && (f.item.modified > previous.item.modified || login && f.item.modified == previous.item.modified && login_tie_break(f) > login_tie_break(previous)) {
@@ -487,9 +497,8 @@ fn login_tie_break(f: &gnome::Found) -> impl Ord + '_ {
 /// Whether one of the `kept` collections recorded a copy of `item` at its
 /// time and none of them holds it now.
 fn deleted_from(store: &Store, kept: &[String], item: &store::Item) -> bool {
-    let wanted = store::core(&item.attributes);
-    let recorded = kept.iter().any(|id| store.data.imported.get(&store::identity(id, &item.label, &item.attributes)) == Some(&item.modified));
-    recorded && !kept.iter().filter_map(|id| store.collection(id)).flat_map(|c| &c.items).any(|i| i.label == item.label && store::core(&i.attributes) == wanted)
+    let recorded = kept.iter().any(|id| store.data.already_copied(id, item));
+    recorded && !kept.iter().filter_map(|id| store.collection(id)).flat_map(|c| &c.items).any(|i| i.same_copy(item))
 }
 
 /// The status of a store.
@@ -644,10 +653,10 @@ fn main() -> std::process::ExitCode {
         eprintln!("olo-secrets: not in an Olo session (OLO_SECRETS_SERVE=1 answers anyway, for a test)");
         return std::process::ExitCode::SUCCESS;
     }
-    become_new_version_when_upgraded();
     let (tx, rx) = mpsc::channel();
     locked::serve(tx.clone());
-    let mut note = locked::Note::new(tx.clone());
+    let note = Arc::new(std::sync::Mutex::new(locked::Note::new(tx.clone())));
+    become_new_version_when_upgraded(note.clone());
     let mut serving: Option<Serving> = None;
     // When the person last said Not Now (a program's request doesn't
     // ask again for a while after).
@@ -673,12 +682,11 @@ fn main() -> std::process::ExitCode {
                     forget_the_gone(&s.conn, s.state.clone());
                     serving = Some(s);
                     not_now = None;
-                    note.close();
+                    let _ = note.lock().unwrap_or_else(|e| e.into_inner()).close();
                 }
                 Err(e) => {
                     tracing::warn!("secrets: not answering for the keyring: {e}");
                     not_now = Some(std::time::Instant::now());
-                    note.show(&e);
                     status.error = Some(e);
                     status.locked = true;
                 }
@@ -691,6 +699,11 @@ fn main() -> std::process::ExitCode {
             // showed, and Not Now brought the import's prompt).
             while let Ok(locked::Msg::Unlock { reply, .. }) = rx.try_recv() {
                 replies.extend(reply);
+            }
+            // Unlock on the new notice asks again, even if the click
+            // reaches us before Notify returns. Never drain it above.
+            if let Some(why) = &status.error {
+                note.lock().unwrap_or_else(|e| e.into_inner()).show(why);
             }
         }
         // (Before the answers: who has one may read it next.)

@@ -298,12 +298,16 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
         } else if busy {
             ui.note("Working…");
         } else if let Some(e) = error {
-            ui.add(StringView::new(e).wrap(true));
+            ui.problem_note(e);
         } else if let Some(n) = note {
             ui.note(n);
         }
     });
 }
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
 
 #[cfg(test)]
 mod tests {
@@ -316,8 +320,11 @@ mod tests {
 
     #[test]
     fn face_service_lookup_takes_only_a_regular_absolute_build_marker() {
-        const CHILD: &str = "OLO_TEST_FACE_BUILD_FIFO";
-        if let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) {
+        let thread = std::thread::current();
+        let test = thread.name().unwrap();
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_FACE_BUILD_FIFO", test, args: &["--exact", test, "--nocapture"] };
+        if invocation.is_child() {
+            let root = std::env::current_dir().unwrap();
             let bin = root.join("bin");
             let share = root.join("share/olo");
             let build = root.join("tree/target/release");
@@ -349,14 +356,8 @@ mod tests {
             return;
         }
 
-        let dir = tempfile::tempdir().unwrap();
-        let mut child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
-            .env_clear()
-            .env(CHILD, dir.path())
-            .current_dir(dir.path())
-            .spawn()
-            .unwrap();
+        let dir = test_dir::new("face-build-");
+        let mut child = invocation.prepare(Command::new(std::env::current_exe().unwrap()).env_clear()).current_dir(dir.path()).spawn().unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             if let Some(status) = child.try_wait().unwrap() {

@@ -147,6 +147,8 @@ struct Found {
 struct Scan {
     generation: u64,
     found: Option<Found>,
+    save_error: Option<String>,
+    added: Option<bool>,
 }
 
 impl Scan {
@@ -200,6 +202,8 @@ pub struct State {
     tx: mpsc::Sender<Job>,
     name: Child<TextField>,
     extensions: Child<TextField>,
+    /// The two fields as submitted. Leave a newer edit alone on reply.
+    adding: Option<(String, String)>,
     /// Keep the chosen app when a rescan changes the order of the list.
     new_app: Option<String>,
     /// The kind the Open With tab shows, by its name and type (gone: the
@@ -251,6 +255,7 @@ impl State {
             tx,
             name,
             extensions,
+            adding: None,
             new_app: None,
             offer_kind: None,
             offers: ListModel::new(false),
@@ -277,9 +282,7 @@ impl State {
             };
             refresh();
             while let Ok(job) = rx.recv() {
-                if let Err(e) = run(job) {
-                    tracing::warn!("default apps: {e}");
-                }
+                apply(job, &scan);
                 refresh();
             }
         });
@@ -356,6 +359,22 @@ fn save_kinds(list: mime::OwnKindsList, forget: &[String], set: Option<(&str, &H
     Ok(())
 }
 
+fn apply(job: Job, scan: &Mutex<Scan>) {
+    if matches!(job, Job::Refresh) {
+        return;
+    }
+    let adding = matches!(job, Job::AddKind { .. });
+    let error = run(job).err().map(|e| {
+        tracing::warn!("default apps: {e}");
+        one_line(&e.to_string())
+    });
+    let mut scan = scan.lock().unwrap();
+    if adding {
+        scan.added = Some(error.is_none());
+    }
+    scan.save_error = error;
+}
+
 fn run(job: Job) -> std::io::Result<()> {
     let default = |types: &[&str], id: &str| -> std::io::Result<()> {
         let Some(h) = open::handler_of_id(id) else { return Ok(()) };
@@ -406,21 +425,35 @@ fn run(job: Job) -> std::io::Result<()> {
 }
 
 pub fn ui(ui: &mut Ui, st: &mut State) {
-    let found = {
+    let (found, error, added) = {
         let mut scan = st.scan.lock().unwrap();
         if scan.changed(olo_xdg::experimental::generation()) {
             st.offers.state_mut().selected.clear();
             let _ = st.tx.send(Job::Refresh);
         }
-        scan.found.clone()
+        (scan.found.clone(), scan.save_error.clone(), scan.added.take())
     };
+    if let Some(saved) = added
+        && let Some((name, extensions)) = st.adding.take()
+        && saved
+        && st.name.read(ui.cx).text() == name
+        && st.extensions.read(ui.cx).text() == extensions
+    {
+        st.name.update(ui.cx, |f, cx| f.set_text("", cx));
+        st.extensions.update(ui.cx, |f, cx| f.set_text("", cx));
+    }
     let Some(found) = found else {
         return ui.add(EmptyState::new("Looking for apps…").icon("default-apps"));
     };
-    let items = ui.collect(|ui| match st.tab {
-        0 => defaults(ui, st, &found),
-        1 => own_kinds(ui, st, &found),
-        _ => offered(ui, st, &found),
+    let items = ui.collect(|ui| {
+        match st.tab {
+            0 => defaults(ui, st, &found),
+            1 => own_kinds(ui, st, &found),
+            _ => offered(ui, st, &found),
+        }
+        if let Some(why) = error {
+            ui.problem_note(olo_kit::tr!("Couldn't save: {}", why));
+        }
     });
     let pick = ui.on_view(|v, i: &usize, cx| {
         if let Some(st) = state_of(v) {
@@ -555,17 +588,19 @@ fn own_kinds(ui: &mut Ui, st: &State, found: &Found) {
         let chosen = found.every.get(chosen).map(|app| app.id.clone());
         // (Live once there is a name and an extension to add: with both
         // empty it looked ready and did nothing. QA 009.)
-        let ready = !st.name.read(ui.cx).text().trim().is_empty() && !extensions_of(st.extensions.read(ui.cx).text()).is_empty();
+        let ready = st.adding.is_none() && !st.name.read(ui.cx).text().trim().is_empty() && !extensions_of(st.extensions.read(ui.cx).text()).is_empty();
         let add = ui.on_click_view(move |v, cx| {
             let Some(st) = state_of(v) else { return };
             let name = st.name.read(cx).text().trim().to_owned();
             let extensions = extensions_of(st.extensions.read(cx).text());
-            if name.is_empty() || extensions.is_empty() {
+            if st.adding.is_some() || name.is_empty() || extensions.is_empty() {
                 return;
             }
-            let _ = st.tx.send(Job::AddKind { name, extensions, app: chosen.clone() });
-            st.name.update(cx, |f, cx| f.set_text(String::new(), cx));
-            st.extensions.update(cx, |f, cx| f.set_text(String::new(), cx));
+            match st.tx.send(Job::AddKind { name, extensions, app: chosen.clone() }) {
+                Ok(()) => st.adding = Some((st.name.read(cx).text().to_owned(), st.extensions.read(cx).text().to_owned())),
+                Err(e) => st.scan.lock().unwrap().save_error = Some(e.to_string()),
+            }
+            cx.notify();
         });
         ui.row(|ui| {
             ui.add(div().flex_1());
@@ -789,8 +824,11 @@ mod tests {
 
     #[test]
     fn kind_edits_keep_the_list_and_each_kinds_app() {
-        const CHILD: &str = "OLO_TEST_OVERSIZED_KINDS_EDIT";
-        if let Some(root) = std::env::var_os(CHILD).map(std::path::PathBuf::from) {
+        let thread = std::thread::current();
+        let test = thread.name().unwrap();
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_OVERSIZED_KINDS_EDIT", test, args: &["--exact", test, "--nocapture"] };
+        if invocation.is_child() {
+            let root = std::env::current_dir().unwrap();
             // JPEG is a known type here (read once, before any kind is).
             let globs = root.join("home/.local/share/mime");
             fs::create_dir_all(&globs).unwrap();
@@ -802,10 +840,23 @@ mod tests {
             original.extend(std::iter::repeat_n('x', 4 * 1024 * 1024));
             original.push('\n');
             fs::write(&path, &original).unwrap();
-            let edit = || run(Job::AddKind { name: "New kind".into(), extensions: vec!["newkind".into()], app: None });
+            let job = || Job::AddKind { name: "New kind".into(), extensions: vec!["newkind".into()], app: None };
+            let edit = || run(job());
             let result = edit();
             let preserved = fs::read(&path).unwrap() == original.as_bytes();
             assert!(result.is_err() && preserved, "edit returned {result:?}, original bytes preserved: {preserved}");
+
+            // The worker used to log the refusal and show the unchanged
+            // list with no explanation in the panel.
+            let scan = Arc::new(Mutex::new(Scan { generation: olo_xdg::experimental::generation(), ..Default::default() }));
+            apply(job(), &scan);
+            let nodes = drawn_after(move |st, found| {
+                st.tab = 1;
+                scan.lock().unwrap().found = Some(found.clone());
+                st.scan = scan;
+            });
+            let why = result.unwrap_err().to_string();
+            assert!(nodes.iter().any(|n| n.name.as_ref().is_some_and(|name| name.contains(&why))), "the panel didn't explain why the edit failed");
 
             fs::remove_file(&path).unwrap();
             let missing = path.with_file_name("missing-kinds");
@@ -938,16 +989,9 @@ mod tests {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
-        let status = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
-            .env_clear()
-            .env(CHILD, dir.path())
-            .current_dir(dir.path())
-            .env("HOME", dir.path().join("home"))
-            .env("XDG_CONFIG_HOME", dir.path().join("config"))
-            .env("XDG_DATA_DIRS", "")
-            .status()
-            .unwrap();
-        assert!(status.success(), "{status}");
+        let root = dir.path().canonicalize().unwrap();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        let result = invocation.prepare(command.env_clear()).current_dir(&root).env("HOME", root.join("home")).env("XDG_CONFIG_HOME", root.join("config")).env("XDG_DATA_DIRS", "").output().unwrap();
+        assert!(result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"), "{result:?}");
     }
 }

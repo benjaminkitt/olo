@@ -390,6 +390,10 @@ impl GhosttyTerminal {
 
     pub fn scrollbar(&self) -> ScrollbarState {
         let _access = self.lock();
+        self.scrollbar_locked()
+    }
+
+    fn scrollbar_locked(&self) -> ScrollbarState {
         let mut sb = ffi::GhosttyTerminalScrollbar::default();
         // SAFETY: SCROLLBAR writes the fixed-layout GhosttyTerminalScrollbar to the local output.
         unsafe {
@@ -637,6 +641,13 @@ impl GhosttyTerminal {
 
     fn select_cells(&mut self, tag: ffi::GhosttyPointTag, start: (u16, u32), end: (u16, u32), rectangle: bool) -> Result<(), VtError> {
         let _access = self.shared().change();
+        let sel = self.selection_locked(tag, start, end, rectangle)?;
+        // SAFETY: The selection contains endpoints obtained from this same terminal without an intervening mutation.
+        check(unsafe { ffi::ghostty_terminal_set(self.raw(), ffi::GHOSTTY_TERMINAL_OPT_SELECTION, ptr::from_ref(&sel).cast::<c_void>()) })
+    }
+
+    /// Keep the terminal locked until the formatter or selection setter has copied the endpoints.
+    fn selection_locked(&self, tag: ffi::GhosttyPointTag, start: (u16, u32), end: (u16, u32), rectangle: bool) -> Result<ffi::GhosttySelection, VtError> {
         let mut s_pt = ffi::GhosttyPoint { tag, ..Default::default() };
         s_pt.value.coordinate = ffi::GhosttyPointCoordinate { x: start.0, y: start.1 };
         let mut e_pt = ffi::GhosttyPoint { tag, ..Default::default() };
@@ -646,8 +657,7 @@ impl GhosttyTerminal {
         check(unsafe { ffi::ghostty_terminal_grid_ref(self.raw(), s_pt, &mut sel.start) })?;
         // SAFETY: The second point has the same coordinate system and owner.
         check(unsafe { ffi::ghostty_terminal_grid_ref(self.raw(), e_pt, &mut sel.end) })?;
-        // SAFETY: The selection contains endpoints obtained from this same terminal without an intervening mutation.
-        check(unsafe { ffi::ghostty_terminal_set(self.raw(), ffi::GHOSTTY_TERMINAL_OPT_SELECTION, ptr::from_ref(&sel).cast::<c_void>()) })
+        Ok(sel)
     }
 
     /// Select the word under viewport `(col, row)`.
@@ -782,6 +792,30 @@ impl GhosttyTerminal {
     pub fn format(&self, kind: FormatKind, unwrap: bool, trim: bool) -> Result<String, VtError> {
         let _access = self.lock();
         self.format_inner(kind, unwrap, trim, None)
+    }
+
+    /// The last `lines` physical lines of plain text, including scrollback.
+    /// Zero requests all of it. Reading leaves the viewport and selection alone.
+    pub fn plain_text_tail(&self, lines: usize) -> Result<String, VtError> {
+        let _access = self.lock();
+        let mut end = u32::try_from(self.scrollbar_locked().total).map_err(|_| VtError::LimitExceeded)?;
+        if lines == 0 || lines >= end as usize {
+            return self.format_inner(FormatKind::Plain, false, true, None);
+        }
+        let last_col = self.size_locked().0.checked_sub(1).ok_or(VtError::InvalidValue)?;
+        let lines = lines as u32;
+        loop {
+            let start = end.saturating_sub(lines);
+            let selection = self.selection_locked(ffi::GHOSTTY_POINT_TAG_SCREEN, (0, start), (last_col, end - 1), false)?;
+            let text = self.format_inner(FormatKind::Plain, false, true, Some(&selection))?;
+            // The formatter omits empty rows at the end. Move the window up
+            // by exactly that many rows, keeping blank lines within the text.
+            let kept = text.lines().count() as u32;
+            if start == 0 || kept >= lines {
+                return Ok(text);
+            }
+            end = start + kept;
+        }
     }
 
     fn format_inner(&self, kind: FormatKind, unwrap: bool, trim: bool, selection: Option<&ffi::GhosttySelection>) -> Result<String, VtError> {

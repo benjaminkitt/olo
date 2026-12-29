@@ -231,7 +231,8 @@ fn parse_head(came: &[u8], head_only: bool) -> Result<Option<Head>, Error> {
         let value = value.trim();
         match name.as_str() {
             "content-length" => {
-                if length.is_some() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                // HTTP forbids even a zero length on these replies (RFC 9110 §8.6).
+                if (!rtsp && (status < 200 || status == 204)) || length.is_some() || !value.bytes().all(|b| b.is_ascii_digit()) {
                     return Err(Error::Unexpected("invalid content length"));
                 }
                 length = Some(value.parse::<usize>().map_err(|_| Error::Unexpected("invalid content length"))?);
@@ -311,6 +312,9 @@ mod tests {
         assert_eq!((got.status, got.body.len()), (403, 0));
         assert_eq!(read(b"HTTP/1.0 200 OK\r\n\r\nbody").unwrap().body, b"body");
         assert_eq!(read(b"HTTP/1.1 204 No Content\r\n\r\n").unwrap().body.len(), 0);
+        assert!(read(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n").is_err());
+        assert!(read(b"HTTP/1.1 103 Early Hints\r\nContent-Length: 3\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n").is_err());
+        assert_eq!(read(b"HTTP/1.1 304 Not Modified\r\nContent-Length: 42\r\n\r\n").unwrap().body.len(), 0);
     }
 
     #[test]

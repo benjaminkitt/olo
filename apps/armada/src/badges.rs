@@ -92,10 +92,10 @@ fn provider_faults(providers: &[ProviderConfigInfo], agents: &[AgentView], pool:
     }
     for program in providers.iter().filter(|p| p.cli_available && !managed(p.cli)) {
         if let Some(help) = program.pi_help() {
-            // Host settings cannot tell us whether an agent with its own key
-            // or Pi folder can sign in. The daemon shares only variable names.
+            // New agents inherit the host's folder through PI_CODING_AGENT_DIR.
+            // A private folder or key can still let Pi sign in on its own.
             let uses_host = |a: &AgentView| {
-                a.cli == CliKind::Pi && !a.env_names.iter().any(|key| key == "PI_CODING_AGENT_DIR" || olo_armada_proto::programs::PROVIDER_KEYS.contains(&key.as_str()))
+                a.cli == CliKind::Pi && !a.env_names.iter().any(|key| (key == "PI_CODING_AGENT_DIR" && !a.pi_default_folder) || olo_armada_proto::programs::PROVIDER_KEYS.contains(&key.as_str()))
             };
             if !program.pi_needs_check() && agents.iter().any(uses_host) {
                 faults.push(program_fault(program.cli, FaultKind::CantSignIn, olo_kit::words::tr(help).into()));

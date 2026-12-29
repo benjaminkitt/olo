@@ -322,7 +322,10 @@ impl ArmadaEngine {
         };
         let init = self.agent_init.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let agents = crate::jobs::AgentsJob { init, env: self.job_env(&agent) };
-        let mut cmd = crate::jobs::job_command(&source.command, &source.cwd, Some(&agents));
+        let mut cmd = match crate::jobs::job_command(&source.command, &source.cwd, Some(&agents)) {
+            Ok(cmd) => cmd,
+            Err(error) => return Outcome::Failed(error.to_string()),
+        };
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         // SAFETY: setpriority alone, between fork and exec.
         unsafe {
@@ -952,12 +955,9 @@ impl ArmadaEngine {
         false
     }
 
-    /// Agent `handle` of `tree` removed: its sources' runs under way ended and waited for
-    /// (each given [`GRACE`], then killed, and waited for again), and its sources taken off
-    /// its pins, which stay as they are (an agent given its handle later never runs them).
-    /// How many pins it took them off.
-    pub(super) fn sources_end_owner(&self, tree: &str, handle: &str) -> usize {
-        let _writing = self.pin_writes.lock().unwrap_or_else(|e| e.into_inner());
+    /// Pruning detached the sources in the transaction that removed their
+    /// owner. Stop any running commands while the caller holds `pin_writes`.
+    pub(super) fn sources_end_owner(&self, tree: &str, handle: &str) {
         let running: Vec<libc::pid_t> = {
             let mut st = self.sources_lock();
             let keys: Vec<Key> = st.known.iter().filter(|(key, k)| key.0 == tree && k.owner == handle).map(|(key, _)| key.clone()).collect();
@@ -986,27 +986,19 @@ impl ArmadaEngine {
             }
             gone_within();
         }
-        let mut taken = 0;
-        for mut pin in self.db.list_pins(tree).unwrap_or_default().into_iter().filter(|p| p.source.as_ref().is_some_and(|s| s.set_by == handle)) {
-            pin.source = None;
-            pin.source_state = None;
-            if self.db.save_pin(&pin).is_ok() {
-                taken += 1;
-            }
-        }
-        if taken > 0 {
-            let _ = self.pins_told(tree);
-        }
-        taken
+    }
+
+    pub(super) fn source_count(&self, tree: &str, handle: &str) -> Result<usize, crate::db::DbError> {
+        Ok(self.db.list_pins(tree)?.iter().filter(|p| p.source.as_ref().is_some_and(|s| s.set_by == handle)).count())
     }
 
     /// What a prune of `handle` of `tree` says of its pins' sources: a line where it has any.
-    pub(super) fn sources_in_prune(&self, tree: &str, handle: &str) -> Option<olo_armada_proto::PrunePart> {
-        let n = self.db.list_pins(tree).unwrap_or_default().iter().filter(|p| p.source.as_ref().is_some_and(|s| s.set_by == handle)).count();
-        (n > 0).then(|| olo_armada_proto::PrunePart {
+    pub(super) fn sources_in_prune(&self, tree: &str, handle: &str) -> Result<Option<olo_armada_proto::PrunePart>, crate::db::DbError> {
+        let n = self.source_count(tree, handle)?;
+        Ok((n > 0).then(|| olo_armada_proto::PrunePart {
             what: if n == 1 { /* words */ "1 of its pins stops updating itself: its source goes (the pin stays, as it is)".into() } else { format!(/* words */ "{n} of its pins stop updating themselves: their sources go (the pins stay, as they are)") },
             ..Default::default()
-        })
+        }))
     }
 
     /// The pin whose source's run process `pid` is below, where it is one: what it may not
@@ -1612,7 +1604,7 @@ mod tests {
         let stopped = eng.stop_account_sources("site", "b-1");
         let result = (ended(a), ended(b));
         view.close();
-        eng.sources_end_owner("site", "b-2");
+        assert!(ask(&eng, &person("ana"), Request::AgentPrune { tree_id: "site".into(), handle: "b-2".into(), agent_id: None }).ok);
         assert!(stopped);
         assert_eq!(result, (true, false));
         assert!(kept(&eng, "b-1").source.is_some());

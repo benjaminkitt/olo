@@ -324,6 +324,7 @@ impl Obj {
             Extra::Pool { size } => Extra::Pool { size: *size },
             Extra::Params { adds, used } => Extra::Params { adds: msgs(adds)?, used: *used },
             Extra::Region(r) => Extra::Region(r.clone()),
+            Extra::Touch { .. } => Extra::Touch { contacts: HashSet::new(), frame: false },
             Extra::XdgSurface { surface, role } => Extra::XdgSurface { surface: *surface, role: *role },
             Extra::Popup { xdg } => Extra::Popup { xdg: *xdg },
             Extra::Toplevel { xdg } => Extra::Toplevel { xdg: *xdg },
@@ -342,6 +343,7 @@ impl Obj {
             global: self.global,
             unsent: self.unsent,
             zombie: self.zombie,
+            waiting: None,
             destroyed: self.destroyed,
             left: false,
             slots,
@@ -703,13 +705,13 @@ impl Client {
         let time = self.started.elapsed().as_millis() as u32;
         for &id in ids.iter().rev() {
             let Some(o) = self.objs.get_mut(&id) else { continue };
-            let (iface, version, zombie) = (o.iface, o.version, o.zombie);
+            let (iface, version, absent) = (o.iface, o.version, o.zombie || o.waiting.is_some());
             if let Some(msg) = o.end_inhibition(id) {
                 self.send_down(msg);
             }
             self.unlink(id);
             self.held.remove(&id);
-            if zombie {
+            if absent {
                 // Never on this app_server: the other connection answers
                 // for it now.
                 self.objs.remove(&id);
@@ -1001,6 +1003,17 @@ impl Client {
         }
         if iface.name == "wl_surface" {
             if desc.is_destructor {
+                // Switching connections synthesizes a leave for the old
+                // focus. Forget it before the program can reuse this id.
+                self.shared.at.retain(|(key, dev), at| {
+                    if at.surface != msg.id {
+                        return true;
+                    }
+                    if self.shared.owner.get(dev) == Some(key) {
+                        self.shared.owner.remove(dev);
+                    }
+                    false
+                });
                 self.shared.pictured_launches.remove(&msg.id);
                 // An unseen window can close while a launch is pending. Let
                 // the compositor dispose of its queued callbacks and buffer.
@@ -1019,6 +1032,21 @@ impl Client {
         let child = msg.new_id().and_then(|n| self.shared.kinds.get(&n).copied());
         if msg.id >= SERVER_START && desc.is_destructor {
             self.shared.kinds.remove(&msg.id);
+        }
+        // A program can bind a name the main connection announced
+        // after the split. Resolve it on each screen before dispatch.
+        if (iface.name, desc.name) == ("wl_registry", "bind")
+            && let Some(g) = self.globals.iter().find(|g| g.name == msg.uint(0) && g.up.is_some())
+            && shared(g.iface.name)
+            && g.iface.name.as_bytes() == msg.str(1)
+            && msg.uint(2) <= g.up_version
+        {
+            for side in &mut self.sides {
+                if !side.globals.iter().any(|old| old.name == g.name) {
+                    side.globals.push(super::Global { up: None, up_version: 0, ..g.clone() });
+                    side.match_shared_globals();
+                }
+            }
         }
         let holders = self.holders(msg.id);
         let to = match holders.len() {
@@ -1507,6 +1535,25 @@ impl Client {
         }
     }
 
+    /// A replacement on the main connection can have a fresh name for
+    /// a global this screen still offers under its old one. Bind only
+    /// when the screen has one candidate. Check each requested version
+    /// at bind time, since earlier clients can still use a lower version.
+    pub(super) fn match_shared_globals(&mut self) {
+        for g in &mut self.globals {
+            if g.up.is_some() || !shared(g.iface.name) {
+                continue;
+            }
+            let mut offers = self.fresh.iter().filter(|f| f.1.name == g.iface.name);
+            if let Some(&(up, _, version)) = offers.next()
+                && offers.next().is_none()
+            {
+                g.up = Some(up);
+                g.up_version = version;
+            }
+        }
+    }
+
     /// A side's app_server said something: whether it is the program's
     /// to hear. What the main connection says for every window isn't
     /// (the globals, the seat's capabilities, the formats), nor that
@@ -1526,7 +1573,31 @@ impl Client {
                 self.away = None;
                 false
             }
-            ("wl_registry", _) => matches!(self.phase, Phase::Globals),
+            ("wl_registry", _) if self.phase == Phase::Globals => true,
+            ("wl_registry", "global_remove") => {
+                let up = msg.uint(0);
+                self.fresh.retain(|f| f.0 != up);
+                for g in &mut self.globals {
+                    if g.up == Some(up) {
+                        g.up = None;
+                    }
+                }
+                false
+            }
+            ("wl_registry", "global") => {
+                let up = msg.uint(0);
+                if let Some(known) = ifs::global(msg.str(1))
+                    && shared(known.name)
+                    && !self.fresh.iter().any(|f| f.0 == up)
+                {
+                    self.fresh.push((up, known, msg.uint(2).min(known.version)));
+                    self.match_shared_globals();
+                    if matches!(known.name, "wl_seat" | super::SHORTCUT_MANAGER) {
+                        self.resume_inputs();
+                    }
+                }
+                false
+            }
             ("wl_seat", "capabilities") => {
                 self.seat_capabilities(msg.id, msg.uint(0));
                 false
@@ -2118,8 +2189,12 @@ mod tests {
         }
 
         fn bind_shortcuts(&mut self, id: u32) {
+            self.bind_shortcuts_at(8, id);
+        }
+
+        fn bind_shortcuts_at(&mut self, name: u32, id: u32) {
             self.kinds.insert(id, ifs::global(SHORTCUTS).unwrap());
-            self.down.send(Msg::new(2, request(self.kinds[&2], "bind"), vec![Arg::Uint(8), Arg::Str(Some(SHORTCUTS.to_vec())), Arg::Uint(1), Arg::NewId(id)]));
+            self.down.send(Msg::new(2, request(self.kinds[&2], "bind"), vec![Arg::Uint(name), Arg::Str(Some(SHORTCUTS.to_vec())), Arg::Uint(1), Arg::NewId(id)]));
         }
 
         fn inhibit(&mut self, manager: u32, id: u32, surface: u32) {
@@ -2269,6 +2344,75 @@ mod tests {
     }
 
     #[test]
+    fn a_touch_screen_found_after_two_restarts_still_reaches_the_window() {
+        let mut rig = Rig::new(2);
+        let seat = rig.kinds[&6];
+        let get = request(seat, "get_touch");
+        rig.kinds.insert(18, seat.requests[get as usize].child_interface.unwrap());
+        rig.srv1.send(Msg::new(6, event(seat, "capabilities"), vec![Arg::Uint(7)]));
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1]);
+        rig.down.send(Msg::new(6, get, vec![Arg::NewId(18)]));
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1]);
+        rig.client.split(14, Some(PathBuf::from("/screen-b"))).unwrap();
+        let first = rig.replay_side(202, 41);
+        assert!(!first.log.iter().any(|e| e.2 == "get_touch"));
+        assert!(rig.client.sides[0].lost());
+        let mut second = rig.replay_side(303, 41);
+        assert!(!second.log.iter().any(|e| e.2 == "get_touch"));
+        let seat_id = second.log.iter().find(|e| e.2 == "bind" && e.3.str(1) == b"wl_seat").unwrap().3.new_id().unwrap();
+        second.send(Msg::new(seat_id, event(seat, "capabilities"), vec![Arg::Uint(7)]));
+        for _ in 0..2 {
+            flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1, &mut second]);
+        }
+        assert_eq!(second.log.iter().filter(|e| e.0 == seat_id && e.2 == "get_touch").count(), 1);
+    }
+
+    #[test]
+    fn a_new_shortcut_manager_on_the_main_screen_binds_on_the_windows_screen() {
+        replace_manager(true);
+    }
+
+    #[test]
+    fn a_replaced_shortcut_manager_on_the_windows_screen_retires_the_old_name() {
+        replace_manager(false);
+    }
+
+    fn replace_manager(main: bool) {
+        let mut rig = Rig::new(2);
+        rig.client.split(14, Some(PathBuf::from("/screen-b"))).unwrap();
+        let mut side = rig.replay_side(202, 41);
+        let _ = drain_down(&mut rig.down, &rig.kinds);
+        let server = if main { &mut rig.srv1 } else { &mut side };
+        let reg = rig.kinds[&2];
+        let registry = server.objs.iter().find(|(_, iface)| iface.name == "wl_registry").map(|(&id, _)| id).unwrap();
+        let old = std::mem::replace(&mut server.globals.iter_mut().find(|g| g.1 == SHORTCUTS).unwrap().0, 52);
+        server.send(Msg::new(registry, event(reg, "global_remove"), vec![Arg::Uint(old)]));
+        if !main {
+            flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1, &mut side]);
+            rig.bind_shortcuts(18);
+            rig.inhibit(18, 19, 14);
+            flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1, &mut side]);
+            assert!(!side.log.iter().any(|e| e.2 == "inhibit_shortcuts" || (e.2 == "bind" && e.3.str(1) == SHORTCUTS)));
+        }
+        let server = if main { &mut rig.srv1 } else { &mut side };
+        server.send(Msg::new(registry, event(reg, "global"), vec![Arg::Uint(52), Arg::Str(Some(SHORTCUTS.to_vec())), Arg::Uint(1)]));
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1, &mut side]);
+        let events = drain_down(&mut rig.down, &rig.kinds);
+        if main {
+            let advertised = events.iter().find(|e| e.2 == "global" && e.3.str(1) == SHORTCUTS).unwrap().3.uint(0);
+            rig.bind_shortcuts_at(advertised, 18);
+            rig.inhibit(18, 19, 14);
+        } else {
+            assert!(!events.iter().any(|e| matches!(e.2, "global" | "global_remove")));
+        }
+        // Read the new requests or the ones resumed by the announcement.
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1, &mut side]);
+        side.shortcut_request();
+        assert!(rig.client.sides[0].lost());
+        rig.replay_side(303, 61).shortcut_request();
+    }
+
+    #[test]
     fn a_new_seat_after_a_reload_uses_the_version_on_the_windows_screen() {
         let mut rig = Rig::new(2);
         rig.bind_shortcuts(18);
@@ -2299,9 +2443,15 @@ mod tests {
 
         // The original seat still works on v7. The new one can't be replayed there.
         assert!(rig.client.sides[0].lost());
-        let mut side = connect(&mut rig, 505, 7);
+        let side = connect(&mut rig, 505, 7);
         assert_eq!(bound(&side, 9), None);
         assert!(!side.log.iter().any(|e| e.2 == "inhibit_shortcuts"));
+        // The window kept its inhibitor. The seat can bind at v9 again.
+        assert!(rig.client.sides[0].lost());
+        let back = connect(&mut rig, 606, 9);
+        assert_eq!(bound(&back, 9), Some(back.shortcut_request().uint(2)));
+        assert!(rig.client.sides[0].lost());
+        let mut side = connect(&mut rig, 707, 7);
         rig.destroy(20);
         rig.inhibit(18, 21, 14);
         flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1, &mut side]);
@@ -2816,6 +2966,88 @@ mod tests {
         for id in [10u32, 11, 12, 14, 15, 16] {
             assert!(down_evs.iter().any(|e| e.1 == "wl_display" && e.2 == "delete_id" && e.3.uint(0) == id), "reaped side must deliver delete_id for {id}");
         }
+    }
+
+    #[test]
+    fn a_side_connection_never_names_a_retired_subsurface_in_a_focus_event() {
+        let mut rig = Rig::new(2);
+        let (reg, comp, surf, ptr, kbd) = (rig.kinds[&2], rig.kinds[&3], rig.kinds[&10], rig.kinds[&7], rig.kinds[&8]);
+        let sub = ifs::global(b"wl_subcompositor").unwrap();
+        let get = request(sub, "get_subsurface");
+        let role = sub.requests[get as usize].child_interface.unwrap();
+        rig.kinds.insert(18, sub);
+        rig.down.send(Msg::new(2, request(reg, "bind"), vec![Arg::Uint(5), Arg::Str(Some(b"wl_subcompositor".to_vec())), Arg::Uint(1), Arg::NewId(18)]));
+        for child in [19, 21] {
+            rig.kinds.extend([(child, surf), (child + 1, role)]);
+            rig.down.send(Msg::new(3, request(comp, "create_surface"), vec![Arg::NewId(child)]));
+            rig.down.send(Msg::new(18, get, vec![Arg::NewId(child + 1), Arg::Object(child), Arg::Object(10)]));
+        }
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1]);
+        rig.client.split(10, Some(PathBuf::from("/screen-b"))).unwrap();
+        let mut side = rig.connect_side(0, 202);
+        rig.finish_replay(&mut side);
+        let seat = rig.kinds[&6];
+        let get = request(seat, "get_touch");
+        let touch = seat.requests[get as usize].child_interface.unwrap();
+        let local_seat = rig.client.sides[0].xlate.as_ref().unwrap().up_id(6).unwrap();
+        rig.srv1.send(Msg::new(6, event(seat, "capabilities"), vec![Arg::Uint(7)]));
+        side.send(Msg::new(local_seat, event(seat, "capabilities"), vec![Arg::Uint(7)]));
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1, &mut side]);
+        rig.kinds.insert(23, touch);
+        rig.down.send(Msg::new(6, get, vec![Arg::NewId(23)]));
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1, &mut side]);
+        let _ = drain_down(&mut rig.down, &rig.kinds);
+        let ids = rig.client.sides[0].xlate.as_ref().unwrap();
+        let [p, k, first, second, parent, dev] = [7, 8, 19, 21, 10, 23].map(|id| ids.up_id(id).unwrap());
+        let enter = |server: &mut FakeServer, pointer, keyboard, surface| {
+            server.send(Msg::new(pointer, event(ptr, "enter"), vec![Arg::Uint(1), Arg::Object(surface), Arg::Fixed(0), Arg::Fixed(0)]));
+            server.send(Msg::new(keyboard, event(kbd, "enter"), vec![Arg::Uint(2), Arg::Object(surface), Arg::Array(vec![])]));
+        };
+        let focus =
+            |rig: &mut Rig| drain_down(&mut rig.down, &rig.kinds).into_iter().filter(|e| matches!(e.0, 7 | 8) && matches!(e.2, "enter" | "leave")).map(|e| (e.0, e.2, e.3.uint(1))).collect::<Vec<_>>();
+        enter(&mut side, p, k, first);
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1, &mut side]);
+        assert_eq!(focus(&mut rig), [(7, "enter", 19), (8, "enter", 19)]);
+        // The first child held focus. The second child's enters were
+        // in flight as the program destroyed both children.
+        for id in [20, 19, 22, 21] {
+            rig.destroy(id);
+        }
+        enter(&mut side, p, k, second);
+        // One finger lands on the retired child, the other on its live
+        // parent. Only the second contact belongs to the program.
+        for (id, surface) in [(4, second), (5, parent)] {
+            side.send(Msg::new(dev, event(touch, "down"), vec![Arg::Uint(3), Arg::Uint(8), Arg::Object(surface), Arg::Int(id), Arg::Fixed(0), Arg::Fixed(0)]));
+            side.send(Msg::new(dev, event(touch, "shape"), vec![Arg::Int(id), Arg::Fixed(256), Arg::Fixed(128)]));
+            side.send(Msg::new(dev, event(touch, "orientation"), vec![Arg::Int(id), Arg::Fixed(0)]));
+            side.send(Msg::new(dev, event(touch, "motion"), vec![Arg::Uint(9), Arg::Int(id), Arg::Fixed(0), Arg::Fixed(256)]));
+            side.send(Msg::new(dev, event(touch, "up"), vec![Arg::Uint(4), Arg::Uint(10), Arg::Int(id)]));
+        }
+        side.send(Msg::new(dev, event(touch, "frame"), vec![]));
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1, &mut side]);
+        let events = drain_down(&mut rig.down, &rig.kinds);
+        assert!(!events.iter().any(|e| matches!(e.0, 7 | 8) && matches!(e.2, "enter" | "leave")));
+        let contacts: Vec<_> = events
+            .iter()
+            .filter(|e| e.0 == 23)
+            .map(|e| {
+                let id = match e.2 {
+                    "down" => {
+                        assert_eq!(e.3.uint(2), 10);
+                        e.3.int(3)
+                    }
+                    "motion" => e.3.int(1),
+                    "up" => e.3.int(2),
+                    "frame" => 0,
+                    _ => e.3.int(0),
+                };
+                (e.2, id)
+            })
+            .collect();
+        assert_eq!(contacts, [("down", 5), ("shape", 5), ("orientation", 5), ("motion", 5), ("up", 5), ("frame", 0)]);
+        enter(&mut rig.srv1, 7, 8, 14);
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1, &mut side]);
+        assert_eq!(focus(&mut rig), [(7, "enter", 14), (8, "enter", 14)]);
     }
 
     /// Input in a surface the program destroyed is forgotten with the

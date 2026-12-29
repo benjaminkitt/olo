@@ -35,7 +35,7 @@ use olo_kit::{
     theme,
     widgets::charts,
 };
-use olo_protocol::deskbar::{Look, MAX_SPAN_S, Measure, Size, Widget};
+use olo_protocol::deskbar::{Look, MAX_SPAN_S, Measure, Place, Size, Spot as BarSpot, Widget};
 use olo_system::{
     meters::{self, Reader, Reading, Unit},
     procs::{Rank, Sampler},
@@ -414,6 +414,8 @@ pub struct Live {
     readings: HashMap<u32, (VecDeque<(f64, Reading)>, (Measure, u32))>,
     shown: HashMap<u32, Arc<Shown>>,
     worker: Option<mpsc::Sender<Tell>>,
+    /// A row draws only the tray. A folded Deskbar draws no widgets.
+    placement: Option<BarSpot>,
     paused: bool,
     /// The widget the pointer is on, and the processes using most of
     /// what it measures (None until known).
@@ -432,7 +434,19 @@ pub struct Live {
 
 impl Live {
     pub fn new() -> Live {
-        Live { widgets: Vec::new(), readings: HashMap::new(), shown: HashMap::new(), worker: None, paused: false, hovered: None, top: None, pointer_on: false, pool_watch: None, out: HashMap::new() }
+        Live {
+            widgets: Vec::new(),
+            readings: HashMap::new(),
+            shown: HashMap::new(),
+            worker: None,
+            placement: None,
+            paused: false,
+            hovered: None,
+            top: None,
+            pointer_on: false,
+            pool_watch: None,
+            out: HashMap::new(),
+        }
     }
 
     /// What widget `w` shows (nothing read yet: nothing).
@@ -442,8 +456,13 @@ impl Live {
 
     /// The widgets as the settings now say: what each read kept if it
     /// measures the same at the same rate.
-    pub fn set(&mut self, widgets: Vec<Widget>, proxy: &olo_kit::Proxy) {
+    pub fn set(&mut self, widgets: Vec<Widget>, placement: Option<BarSpot>, proxy: &olo_kit::Proxy) {
+        let moved = self.placement != placement;
+        self.placement = placement;
         if widgets == self.widgets {
+            if moved {
+                self.tell(proxy);
+            }
             return;
         }
         self.readings.retain(|id, (_, of)| widgets.iter().any(|w| w.id == *id && *of == (w.measure.clone(), w.every_ms)));
@@ -468,11 +487,17 @@ impl Live {
         }
     }
 
+    fn visible(&self, w: &Widget) -> bool {
+        !self.paused && self.placement.is_some_and(|spot| !spot.is_row() || w.place == Place::Tray)
+    }
+
     fn tell(&mut self, proxy: &olo_kit::Proxy) {
         // (An app's widgets aren't read: what the app gives is drawn,
         // `crate::glances`.)
-        let wanted: Vec<Widget> =
-            if self.paused { Vec::new() } else { self.widgets.iter().filter(|w| !matches!(w.measure, Measure::App { .. } | Measure::Divider { .. } | Measure::WorkspacePager)).cloned().collect() };
+        let wanted: Vec<Widget> = self.widgets.iter().filter(|w| self.visible(w) && !matches!(w.measure, Measure::App { .. } | Measure::Divider { .. } | Measure::WorkspacePager)).cloned().collect();
+        if self.hovered.is_some_and(|id| !wanted.iter().any(|w| w.id == id)) {
+            self.hover(None);
+        }
         if !wanted.iter().any(|w| matches!(w.measure, Measure::Pool { .. })) {
             self.pool_watch = None;
         }
@@ -506,7 +531,7 @@ impl Live {
         }
         self.hovered = id;
         self.top = None;
-        let rank = id.and_then(|id| self.widgets.iter().find(|w| w.id == id)).and_then(rank);
+        let rank = id.and_then(|id| self.widgets.iter().find(|w| w.id == id && self.visible(w))).and_then(rank);
         if let Some(worker) = &self.worker {
             let _ = worker.send(Tell::Hover(rank.map(|r| (id.unwrap_or(0), r))));
         }
@@ -1221,6 +1246,32 @@ impl View for Layer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deskbar_samples_only_the_widgets_its_placement_shows() {
+        let proxy = olo_kit::Proxy::new(|_| {});
+        let (send, requests) = mpsc::channel();
+        let mut live = Live::new();
+        live.worker = Some(send);
+        let mut tray = Widget::new(1, Measure::Cpu { cores: false });
+        tray.place = Place::Tray;
+        let widgets = vec![tray, Widget::new(2, Measure::Memory { swap: false })];
+        let subscribed = || {
+            let Tell::Widgets(list) = requests.try_recv().expect("Deskbar did not update the sampler") else { unreachable!() };
+            list.iter().map(|w| w.id).collect::<Vec<_>>()
+        };
+        live.set(widgets.clone(), Some(BarSpot::Top), &proxy);
+        assert_eq!(subscribed(), [1]);
+        live.set(widgets.clone(), Some(BarSpot::TopRight), &proxy);
+        assert_eq!(subscribed(), [1, 2]);
+        live.hover(Some(2));
+        assert!(matches!(requests.try_recv(), Ok(Tell::Hover(Some((2, _))))));
+        live.set(widgets.clone(), Some(BarSpot::Bottom), &proxy);
+        assert!(matches!(requests.try_recv(), Ok(Tell::Hover(None))));
+        assert_eq!(subscribed(), [1]);
+        live.set(widgets, None, &proxy);
+        assert!(matches!(requests.try_recv(), Err(mpsc::TryRecvError::Disconnected)));
+    }
 
     fn moving(was: f32, now: f32, every_ms: u32) -> Shown {
         let mut widget = Widget::new(1, Measure::Cpu { cores: true });

@@ -60,7 +60,7 @@ pub struct Package {
 }
 
 fn data_home() -> PathBuf {
-    std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"))
+    olo_xdg::user_data_home().unwrap_or_else(|| PathBuf::from("/dev/null"))
 }
 
 pub use olo_xdg::chrome::root;
@@ -103,7 +103,9 @@ fn arch() -> Result<&'static str, String> {
 fn agent() -> ureq::Agent {
     olo_pqc::tls::install_default();
     let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
-    ureq::Agent::config_builder().tls_config(tls).max_redirects(10).user_agent("Olo").timeout_connect(Some(Duration::from_secs(30))).timeout_per_read(Some(Duration::from_secs(60))).build().into()
+    let config =
+        ureq::Agent::config_builder().tls_config(tls).max_redirects(10).user_agent("Olo").timeout_connect(Some(Duration::from_secs(30))).timeout_per_read(Some(Duration::from_secs(60))).build();
+    olo_net::http::download_agent(config)
 }
 
 /// `url`'s answer (asked again across a network change: `olo_net`).
@@ -148,35 +150,49 @@ enum X {
     Text(String),
 }
 
-fn xml(text: &str) -> Vec<X> {
+/// Visit one element at a time. A package near the start of a broken
+/// index is no reason to accept the rest of the download.
+fn xml(text: &str, mut visit: impl FnMut(usize, X)) -> Option<()> {
     use quick_xml::events::Event;
-    let mut r = quick_xml::Reader::from_str(text);
-    let attrs = |e: &quick_xml::events::BytesStart| {
-        e.attributes()
-            .flatten()
-            .map(|a| {
-                let k = a.key.local_name().as_ref().to_owned();
-                let v = a.normalized_value(quick_xml::XmlVersion::Implicit1_0).map(|v| v.into_owned()).unwrap_or_default();
-                (k, v)
-            })
-            .collect::<Vec<_>>()
-    };
-    let name = |n: quick_xml::name::LocalName| n.as_ref().to_owned();
-    let mut out = Vec::new();
+    let mut reader = quick_xml::Reader::from_str(text);
+    reader.config_mut().expand_empty_elements = true;
+    let mut depth = 0;
+    let mut root = false;
     loop {
-        match r.read_event() {
-            Ok(Event::Start(e)) => out.push(X::Start(name(e.local_name()), attrs(&e))),
-            Ok(Event::Empty(e)) => {
-                out.push(X::Start(name(e.local_name()), attrs(&e)));
-                out.push(X::End(name(e.local_name())));
+        match reader.read_event().ok()? {
+            Event::Start(e) => {
+                if depth == 0 && std::mem::replace(&mut root, true) || depth >= 128 || e.len() > 64 * 1024 {
+                    return None;
+                }
+                depth += 1;
+                let mut attrs = Vec::new();
+                for a in e.attributes() {
+                    let a = a.ok()?;
+                    let key = a.key.local_name().as_ref().to_owned();
+                    if matches!(key.as_str(), "type" | "href" | "ver" | "package") {
+                        attrs.push((key, a.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok()?.into_owned()));
+                    }
+                }
+                visit(depth, X::Start(e.local_name().as_ref().to_owned(), attrs));
             }
-            Ok(Event::End(e)) => out.push(X::End(name(e.local_name()))),
-            Ok(Event::Text(t)) => out.push(X::Text(t.xml10_content().into_owned())),
-            Ok(Event::Eof) | Err(_) => break,
+            Event::End(e) => {
+                visit(depth, X::End(e.local_name().as_ref().to_owned()));
+                depth = depth.checked_sub(1)?;
+            }
+            Event::Text(t) => {
+                let text = t.xml10_content();
+                if depth == 0 && !text.trim().is_empty() {
+                    return None;
+                }
+                if depth == 3 {
+                    visit(depth, X::Text(text.into_owned()));
+                }
+            }
+            Event::Eof => return (root && depth == 0).then_some(()),
+            Event::DocType(_) => return None,
             _ => {}
         }
     }
-    out
 }
 
 fn attr<'a>(attrs: &'a [(String, String)], key: &str) -> Option<&'a str> {
@@ -185,15 +201,15 @@ fn attr<'a>(attrs: &'a [(String, String)], key: &str) -> Option<&'a str> {
 
 /// Where repomd.xml says the primary index is.
 fn primary_href(repomd: &str) -> Option<String> {
-    let mut in_primary = false;
-    for x in xml(repomd) {
-        match x {
-            X::Start(n, a) if n == "data" => in_primary = attr(&a, "type") == Some("primary"),
-            X::Start(n, a) if n == "location" && in_primary => return attr(&a, "href").map(str::to_owned),
-            _ => {}
-        }
-    }
-    None
+    let mut primary = false;
+    let mut href = None;
+    xml(repomd, |depth, x| match x {
+        X::Start(n, a) if depth == 2 && n == "data" => primary = attr(&a, "type") == Some("primary"),
+        X::End(n) if depth == 2 && n == "data" => primary = false,
+        X::Start(n, a) if depth == 3 && n == "location" && primary && href.is_none() => href = attr(&a, "href").map(str::to_owned),
+        _ => {}
+    })?;
+    href
 }
 
 /// A version's numbers, for a version of digits and dots only (`148.0.7778.96`).
@@ -211,39 +227,39 @@ fn newest(primary: &str) -> Option<Package> {
     let (mut name, mut version, mut href, mut sha256, mut size) = (String::new(), String::new(), String::new(), String::new(), 0u64);
     let mut field = String::new();
     let mut sha = false;
-    for x in xml(primary) {
-        match x {
-            X::Start(n, _) if n == "package" => {
-                (name, version, href, sha256, size) = Default::default();
-            }
-            X::Start(n, a) => {
-                match n.as_str() {
-                    "version" => version = attr(&a, "ver").unwrap_or_default().to_owned(),
-                    "location" => href = attr(&a, "href").unwrap_or_default().to_owned(),
-                    "size" => size = attr(&a, "package").and_then(|s| s.parse().ok()).unwrap_or(0),
-                    "checksum" => sha = attr(&a, "type") == Some("sha256"),
-                    _ => {}
-                }
-                field = n;
-            }
-            X::Text(t) => match field.as_str() {
-                "name" => name.push_str(t.trim()),
-                "checksum" if sha => sha256.push_str(t.trim()),
-                _ => {}
-            },
-            X::End(n) if n == "package" => {
-                if name == PACKAGE
-                    && !href.is_empty()
-                    && sha256.len() == 64
-                    && let Some(key) = version_key(&version)
-                    && best.as_ref().is_none_or(|(k, _)| key > *k)
-                {
-                    best = Some((key, Package { version: version.clone(), href: href.clone(), sha256: sha256.clone(), size }));
-                }
-            }
-            X::End(_) => field.clear(),
+    xml(primary, |depth, x| match x {
+        X::Start(n, _) if depth == 2 && n == "package" => {
+            field.clear();
+            (name, version, href, sha256, size) = Default::default();
         }
-    }
+        X::Start(n, a) if depth == 3 => {
+            match n.as_str() {
+                "version" => version = attr(&a, "ver").unwrap_or_default().to_owned(),
+                "location" => href = attr(&a, "href").unwrap_or_default().to_owned(),
+                "size" => size = attr(&a, "package").and_then(|s| s.parse().ok()).unwrap_or(0),
+                "checksum" => sha = attr(&a, "type") == Some("sha256"),
+                _ => {}
+            }
+            field = n;
+        }
+        X::Text(t) => match field.as_str() {
+            "name" => name.push_str(t.trim()),
+            "checksum" if sha => sha256.push_str(t.trim()),
+            _ => {}
+        },
+        X::End(n) if depth == 2 && n == "package" => {
+            if name == PACKAGE
+                && !href.is_empty()
+                && sha256.len() == 64
+                && let Some(key) = version_key(&version)
+                && best.as_ref().is_none_or(|(k, _)| key > *k)
+            {
+                best = Some((key, Package { version: version.clone(), href: href.clone(), sha256: sha256.clone(), size }));
+            }
+        }
+        X::End(_) => field.clear(),
+        _ => {}
+    })?;
     best.map(|(_, p)| p)
 }
 
@@ -264,6 +280,7 @@ pub fn install(cancel: &AtomicBool, tell: &dyn Fn(Progress)) {
     tell(match run(cancel, tell) {
         Ok(Some(path)) => Progress::Done(path),
         Ok(None) => Progress::Cancelled,
+        Err(_) if cancel.load(Ordering::Relaxed) => Progress::Cancelled,
         Err(e) => Progress::Failed(e),
     });
 }
@@ -284,7 +301,15 @@ fn run_with(cancel: &AtomicBool, tell: &dyn Fn(Progress), latest: impl FnOnce() 
 
 /// The version `current` points at.
 pub fn current_version() -> Option<String> {
-    fs::read_link(root().join("current")).ok().map(|p| p.to_string_lossy().into_owned())
+    current_in(&root())
+}
+
+fn current_in(root: &Path) -> Option<String> {
+    let target = fs::read_link(root.join("current")).ok()?;
+    let name = target.file_name()?.to_str()?;
+    version_key(name)?;
+    let folder = root.join(target.as_path());
+    (folder == root.join(name) || fs::canonicalize(&folder).ok()? == fs::canonicalize(root.join(name)).ok()?).then(|| name.to_owned())
 }
 
 /// How often to look for a newer Chrome.
@@ -414,7 +439,7 @@ fn finish_install(root: &Path, version: &str, staging: &Path) -> Result<PathBuf,
     let link = switch.path().join("current");
     symlink(version, &link).map_err(|e| e.to_string())?;
     let dest = root.join(version);
-    let before = fs::read_link(root.join("current")).ok();
+    let before = current_in(root);
     let _ = fs::remove_dir_all(&dest);
     fs::rename(staging, &dest).map_err(|e| e.to_string())?;
     // `current` switches over in one step.
@@ -425,7 +450,7 @@ fn finish_install(root: &Path, version: &str, staging: &Path) -> Result<PathBuf,
         let name = e.file_name();
         if let Some(n) = name.to_str()
             && n != version
-            && before.as_deref() != Some(Path::new(n))
+            && before.as_deref() != Some(n)
             && version_key(n).is_some()
             && e.file_type().is_ok_and(|ty| ty.is_dir())
         {
@@ -475,7 +500,6 @@ fn download(package: &Package, file: &mut fs::File, cancel: &AtomicBool, tell: &
 /// the rest as it is, for the files' arrays ([`Header::files`]).
 #[derive(Default)]
 struct Header {
-    strings: HashMap<u32, String>,
     /// Each entry: its tag, type, offset in `data` and count.
     index: Vec<(u32, u32, usize, usize)>,
     data: Vec<u8>,
@@ -545,16 +569,34 @@ impl Header {
         const DIRNAMES: u32 = 1118;
         const LONGFILESIZES: u32 = 5008;
         const FILENLINKS: u32 = 5045;
+        // A count in the index alone must never drive an allocation.
+        // Bound each decoded column as well as the original header.
+        for tag in [BASENAMES, DIRNAMES, DIRINDEXES, FILESIZES, LONGFILESIZES, FILEMODES, FILEINODES, FILENLINKS] {
+            let Some((kind, offset, count)) = self.get(tag) else { continue };
+            let unit = match kind {
+                3 => 2,
+                4 => 4,
+                5 => 8,
+                6 | 8 | 9 => 1,
+                _ => return Err("The package's header is damaged.".into()),
+            };
+            if count > (INDEX_LIMIT as usize / std::mem::size_of::<PackageFile>()) || count > self.data.len().saturating_sub(offset) / unit {
+                return Err("The package's header is damaged.".into());
+            }
+        }
         let (bases, dirs, at) = (self.texts(BASENAMES), self.texts(DIRNAMES), self.numbers(DIRINDEXES));
         let sizes = Some(self.numbers(LONGFILESIZES)).filter(|s| !s.is_empty()).unwrap_or_else(|| self.numbers(FILESIZES));
         let (modes, inodes, links) = (self.numbers(FILEMODES), self.numbers(FILEINODES), self.numbers(FILENLINKS));
-        // (A package that doesn't say how many names a file has: as many
-        // files as have its inode.)
-        let sharing = |i: usize| match (links.get(i), inodes.get(i)) {
-            (Some(n), _) => *n,
-            (None, Some(inode)) if modes.get(i).is_some_and(|m| m & 0o170000 == 0o100000) => inodes.iter().zip(&modes).filter(|(other, m)| *other == inode && *m & 0o170000 == 0o100000).count() as u64,
-            _ => 1,
-        };
+        // Without FILENLINKS, count each regular inode once.
+        let mut counts = HashMap::<u64, u64>::new();
+        if links.len() < inodes.len() {
+            for (&inode, &mode) in inodes.iter().zip(&modes) {
+                if mode & 0o170000 == 0o100000 {
+                    *counts.entry(inode).or_default() += 1;
+                }
+            }
+        }
+        let sharing = |i: usize| links.get(i).or_else(|| inodes.get(i).and_then(|inode| counts.get(inode))).copied().unwrap_or(1);
         let mut left = NAMES_LIMIT;
         bases
             .iter()
@@ -602,10 +644,6 @@ fn read_header(r: &mut impl Read, pad: bool) -> Result<Header, String> {
         let word = |i: usize| u32::from_be_bytes(e[i..i + 4].try_into().unwrap());
         let (tag, kind, offset, count) = (word(0), word(4), word(8) as usize, word(12) as usize);
         out.index.push((tag, kind, offset, count));
-        if kind == 6 && offset < data.len() {
-            let end = data[offset..].iter().position(|&b| b == 0).map_or(data.len(), |p| offset + p);
-            out.strings.insert(tag, String::from_utf8_lossy(&data[offset..end]).into_owned());
-        }
     }
     out.data = data;
     Ok(out)
@@ -623,13 +661,50 @@ fn unpack_rpm(mut r: impl Read, dest: &Path, cancel: &AtomicBool) -> Result<bool
     read_header(&mut r, true)?; // the signature
     let header = read_header(&mut r, false)?;
     let files = header.files()?;
-    let payload: Box<dyn Read> = match header.strings.get(&PAYLOAD_COMPRESSOR).map(String::as_str).unwrap_or("gzip") {
-        "xz" | "lzma" => Box::new(liblzma::read::XzDecoder::new(r)),
+    let compressor = match header.get(PAYLOAD_COMPRESSOR) {
+        None => "gzip",
+        Some((6, offset, 1)) => {
+            let data = header.data.get(offset..).ok_or("The package's header is damaged.")?;
+            let end = data.iter().take(64).position(|&b| b == 0).ok_or("The package's header is damaged.")?;
+            std::str::from_utf8(&data[..end]).map_err(|_| "The package's header is damaged.")?
+        }
+        _ => return Err("The package's header is damaged.".into()),
+    };
+    let payload: Box<dyn Read> = match compressor {
+        "xz" | "lzma" => {
+            let stream = liblzma::stream::Stream::new_stream_decoder(128 << 20, 0).map_err(|e| e.to_string())?;
+            Box::new(liblzma::read::XzDecoder::new_stream(r, stream))
+        }
         "zstd" => Box::new(zstd::stream::read::Decoder::new(r).map_err(|e| e.to_string())?),
         "gzip" => Box::new(flate2::read::GzDecoder::new(r)),
         other => return Err(format!("The package is compressed with {other}, which Olo can't unpack.")),
     };
     unpack_cpio(payload, dest, cancel, &files)
+}
+
+/// Open each folder from its parent. An earlier package link must
+/// never become a directory for a later file.
+fn folder(root: &fs::File, path: &Path) -> io::Result<fs::File> {
+    use rustix::fs::{Mode, OFlags, mkdirat, openat};
+    let mut dir = root.try_clone()?;
+    for name in path.components() {
+        let std::path::Component::Normal(name) = name else { return Err(io::ErrorKind::InvalidData.into()) };
+        let open = || openat(&dir, name, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty());
+        let child = match open() {
+            Err(rustix::io::Errno::NOENT) => {
+                mkdirat(&dir, name, Mode::from_raw_mode(0o755))?;
+                open()?
+            }
+            other => other?,
+        };
+        dir = child.into();
+    }
+    Ok(dir)
+}
+
+fn parent<'a>(root: &fs::File, path: &'a Path) -> io::Result<(fs::File, &'a std::ffi::OsStr)> {
+    let dir = folder(root, path.parent().ok_or(io::ErrorKind::InvalidData)?)?;
+    Ok((dir, path.file_name().ok_or(io::ErrorKind::InvalidData)?))
 }
 
 /// The files under [`PREFIX`] in a cpio archive, into `dest`: "newc"
@@ -642,6 +717,8 @@ fn unpack_rpm(mut r: impl Read, dest: &Path, cancel: &AtomicBool) -> Result<bool
 fn unpack_cpio(mut r: impl Read, dest: &Path, cancel: &AtomicBool, files: &[PackageFile]) -> Result<bool, String> {
     let damaged = |e: io::Error| format!("The package's contents are damaged: {e}.");
     fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    use rustix::fs::{AtFlags, Mode, OFlags, linkat, openat, symlinkat};
+    let root = fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(dest).map_err(damaged)?;
     // Hard links: names waiting for the data that comes with the last one.
     let mut links: HashMap<u64, Vec<PathBuf>> = HashMap::new();
     // (Stripped: how many of an inode's names have come; its data is
@@ -701,34 +778,34 @@ fn unpack_cpio(mut r: impl Read, dest: &Path, cancel: &AtomicBool, files: &[Pack
         if mode & 0o170000 == 0o120000 && size > CPIO_PATH_LIMIT {
             return Err(damaged(io::ErrorKind::InvalidData.into()));
         }
-        let rel = name.strip_prefix(PREFIX).filter(|r| !r.is_empty() && !r.split('/').any(|c| c == ".." || c.is_empty()));
-        let path = rel.map(|r| dest.join(r));
-        match (mode & 0o170000, &path) {
-            (0o040000, Some(p)) => fs::create_dir_all(p).map_err(|e| e.to_string())?,
+        let path = name.strip_prefix(PREFIX).filter(|r| !r.is_empty() && !r.split('/').any(|c| c == ".." || c == "." || c.is_empty())).map(Path::new);
+        match (mode & 0o170000, path) {
+            (0o040000, Some(p)) => {
+                folder(&root, p).map_err(damaged)?;
+            }
             (0o120000, Some(p)) => {
                 let mut target = vec![0u8; size as usize];
                 r.read_exact(&mut target).map_err(damaged)?;
-                if let Some(parent) = p.parent() {
-                    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-                }
-                let _ = fs::remove_file(p);
-                symlink(String::from_utf8_lossy(&target).as_ref(), p).map_err(|e| e.to_string())?;
+                let (dir, leaf) = parent(&root, p).map_err(damaged)?;
+                symlinkat(target.as_slice(), dir, leaf).map_err(|e| damaged(e.into()))?;
                 at += size;
                 skip(&mut r, pad4(at))?;
                 at += pad4(at);
                 continue;
             }
-            (0o100000, Some(p)) if size == 0 && nlink > 1 => links.entry(ino).or_default().push(p.clone()),
+            (0o100000, Some(p)) if size == 0 && nlink > 1 => links.entry(ino).or_default().push(p.to_owned()),
             (0o100000, Some(p)) => {
-                if let Some(parent) = p.parent() {
-                    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                let (dir, leaf) = parent(&root, p).map_err(damaged)?;
+                let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+                let mut f = fs::File::from(openat(&dir, leaf, flags, Mode::from_raw_mode(0o600)).map_err(|e| damaged(e.into()))?);
+                if io::copy(&mut (&mut r).take(size), &mut f).map_err(damaged)? != size {
+                    return Err(damaged(io::ErrorKind::UnexpectedEof.into()));
                 }
-                let mut f = fs::File::create(p).map_err(|e| e.to_string())?;
-                io::copy(&mut (&mut r).take(size), &mut f).map_err(damaged)?;
-                // No setuid or setgid bits: this is the user's copy.
-                fs::set_permissions(p, fs::Permissions::from_mode(mode & 0o777)).map_err(|e| e.to_string())?;
+                // No setuid or setgid bits in a per-user installation.
+                f.set_permissions(fs::Permissions::from_mode(mode & 0o777)).map_err(damaged)?;
                 for other in links.remove(&ino).unwrap_or_default() {
-                    fs::copy(p, &other).map_err(|e| e.to_string())?;
+                    let (to, name) = parent(&root, &other).map_err(damaged)?;
+                    linkat(&dir, leaf, to, name, AtFlags::empty()).map_err(|e| damaged(e.into()))?;
                 }
                 at += size;
                 skip(&mut r, pad4(at))?;
@@ -770,7 +847,8 @@ impl DesktopFiles {
         let mut icons = Vec::new();
         for px in [16, 24, 32, 48, 64, 128, 256] {
             let from = dir.join(format!("product_logo_{px}.png"));
-            let icon = match file::open_regular(&from) {
+            let icon = match fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&from) {
+                Ok(icon) if !icon.metadata().map_err(|e| e.to_string())?.is_file() => continue,
                 Ok(icon) => icon,
                 Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidInput) => continue,
                 Err(e) => return Err(e.to_string()),
@@ -779,6 +857,7 @@ impl DesktopFiles {
             icons.push((px, bytes));
         }
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        exe.to_str().ok_or("The path to olo-chrome isn’t valid UTF-8.")?;
         Ok(Self { icons, entry: desktop_entry(&exe) })
     }
 
@@ -790,7 +869,7 @@ impl DesktopFiles {
             publish(&to, "google-chrome.png", &bytes).map_err(|e| e.to_string())?;
         }
         let apps = data.join("applications");
-        publish(&apps, olo_xdg::open::CHROME_ENTRY, self.entry.as_bytes()).map_err(|e| e.to_string())?;
+        publish_launcher(&apps, &self.entry).map_err(|e| e.to_string())?;
         // The default browser, unless the person chose another.
         olo_xdg::open::offer_browser(&apps).map(drop).map_err(|e| e.to_string())
     }
@@ -804,13 +883,54 @@ fn publish(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether the desktop entry is ours (starts Chrome through `exe`).
-pub fn entry_is_current(exe: &Path) -> bool {
-    let path = data_home().join("applications").join(olo_xdg::open::CHROME_ENTRY);
-    olo_xdg::reference::read_text(&path, olo_xdg::desktop_entry::LARGEST).is_some_and(|t| t == desktop_entry(exe))
+/// Recognize complete entries from earlier releases, including the
+/// unquoted executable and the name before Olo. Extra arguments, a
+/// different application or any other customization belong to the user.
+fn generated(entry: &str) -> bool {
+    let Some(word) = entry.lines().find_map(|line| line.strip_prefix("Exec=")).and_then(|line| line.strip_suffix(" %U")) else { return false };
+    let path = word.strip_prefix('"').and_then(|word| word.strip_suffix('"')).unwrap_or(word);
+    if !path.starts_with('/') || !matches!(path.rsplit('/').next(), Some("olo-chrome" | "tabula-chrome")) {
+        return false;
+    }
+    let original = entry_text(word);
+    entry == original || entry == original.replace("# Olo lists", "# Tabula lists")
 }
 
-/// `exe` as the first word of an `Exec` line, with a percent sign doubled.
+fn publish_launcher(apps: &Path, wanted: &str) -> io::Result<()> {
+    fs::create_dir_all(apps)?;
+    let path = apps.join(olo_xdg::open::CHROME_ENTRY);
+    let mut draft = tempfile::Builder::new().prefix(".olo-chrome-").permissions(fs::Permissions::from_mode(0o666)).tempfile_in(apps)?;
+    draft.write_all(wanted.as_bytes())?;
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() => {
+            let Some(current) = olo_xdg::reference::read_text(&path, olo_xdg::desktop_entry::LARGEST) else { return Ok(()) };
+            if current != wanted && generated(&current) {
+                draft.as_file().set_permissions(fs::Permissions::from_mode(meta.mode() & 0o777))?;
+                let fresh = path.symlink_metadata()?;
+                if meta.dev() == fresh.dev() && meta.ino() == fresh.ino() && meta.ctime() == fresh.ctime() && meta.ctime_nsec() == fresh.ctime_nsec() {
+                    draft.persist(path).map_err(|e| e.error)?;
+                }
+            }
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            if let Err(e) = draft.persist_noclobber(path)
+                && e.error.kind() != io::ErrorKind::AlreadyExists
+            {
+                return Err(e.error);
+            }
+        }
+        Err(e) => return Err(e),
+    }
+    Ok(())
+}
+
+/// Leave a customized launcher in place on subsequent starts too.
+pub fn entry_is_current(exe: &Path) -> bool {
+    let path = data_home().join("applications").join(olo_xdg::open::CHROME_ENTRY);
+    olo_xdg::reference::read_text(&path, olo_xdg::desktop_entry::LARGEST).is_some_and(|t| t == desktop_entry(exe) || !generated(&t))
+}
+
 /// A path with white space or a character the Desktop Entry specification
 /// reserves is quoted, and escaped as a string value and then as a quoted
 /// argument. Any other path is written as it is, which every reader of the
@@ -843,7 +963,10 @@ fn exec_word(exe: &Path) -> String {
 }
 
 fn desktop_entry(exe: &Path) -> String {
-    let exe = exec_word(exe);
+    entry_text(&exec_word(exe))
+}
+
+fn entry_text(exe: &str) -> String {
     format!(
         "[Desktop Entry]
 Version=1.0
@@ -879,16 +1002,25 @@ mod tests {
 
     fn in_private_data(run: impl FnOnce(&Path)) {
         const CHILD: &str = "OLO_TEST_CHROME_INSTALL_DATA";
-        if let Some(root) = std::env::var_os(CHILD) {
-            run(Path::new(&root));
+        let thread = std::thread::current();
+        let args = ["--exact", thread.name().unwrap(), "--nocapture"];
+        // SAFETY: getppid takes no arguments.
+        let parent = unsafe { libc::getppid() };
+        if std::env::var(CHILD).ok() == Some(parent.to_string()) && std::env::args_os().skip(1).collect::<Vec<_>>() == args {
+            let root = std::env::current_dir().unwrap();
+            assert_eq!(std::env::var_os("HOME").as_deref(), Some(root.join("home").as_os_str()));
+            assert_eq!(std::env::var_os("XDG_DATA_HOME").as_deref(), Some(root.join("data").as_os_str()));
+            run(&root);
+            fs::write(root.join("finished"), []).unwrap();
             return;
         }
         let dir = crate::test_dir::new("chrome-install-data-");
         let root = dir.path();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+            .args(args)
+            .current_dir(root)
             .env_clear()
-            .env(CHILD, root)
+            .env(CHILD, std::process::id().to_string())
             .env("HOME", root.join("home"))
             .env("XDG_DATA_HOME", root.join("data"))
             .env("TMPDIR", root)
@@ -897,7 +1029,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             if let Some(status) = child.try_wait().unwrap() {
-                assert!(status.success());
+                assert!(status.success() && root.join("finished").is_file());
                 break;
             }
             if Instant::now() >= deadline {
@@ -1042,7 +1174,7 @@ mod tests {
     /// own as ever where not chosen.
     #[test]
     fn olo_starts_the_installed_chrome_once_chosen() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_dir::new("chrome-choice-");
         let (root, system) = (dir.path().join("data/olo/chrome"), dir.path().join("opt/google/chrome"));
         let script = |at: &Path| {
             fs::create_dir_all(at).unwrap();
@@ -1091,6 +1223,15 @@ mod tests {
         let valid = record("<version ver=\"10.0.0.1\"/>");
         let invalid = record("<version ver=\"9999..0\"/>");
         assert_eq!(newest(&format!("<metadata>{invalid}{valid}</metadata>")).unwrap().version, "10.0.0.1");
+    }
+
+    #[test]
+    fn an_incomplete_or_deeply_nested_index_never_supplies_a_download() {
+        let package = format!(r#"<package><name>google-chrome-stable</name><version ver="1.2"/><location href="stable.rpm"/><checksum type="sha256">{}</checksum></package>"#, "a".repeat(64));
+        let deep = format!("<metadata>{package}{}{}</metadata>", "<x>".repeat(256), "</x>".repeat(256));
+        assert!(newest(&deep).is_none());
+        assert!(newest(&format!("<metadata>{package}<package>")).is_none());
+        assert!(primary_href(r#"<repomd><data type="primary"></data><location href="wrong.xml"/></repomd>"#).is_none());
     }
 
     #[test]
@@ -1316,6 +1457,47 @@ mod tests {
     }
 
     #[test]
+    fn an_update_keeps_the_version_named_by_an_absolute_current_link() {
+        in_private_data(|_| {
+            let root = root();
+            let previous = root.join("147.0");
+            let staging = root.join(".stage");
+            fs::create_dir_all(&previous).unwrap();
+            fs::create_dir(root.join("146.0")).unwrap();
+            fs::create_dir(&staging).unwrap();
+            script(&previous.join("google-chrome"), 0o755);
+            script(&staging.join("google-chrome"), 0o755);
+            symlink(&previous, root.join("current")).unwrap();
+            finish_install(&root, "148.0", &staging).unwrap();
+            assert!(previous.join("google-chrome").is_file(), "the running version was pruned");
+            assert!(!root.join("146.0").exists());
+        });
+    }
+
+    #[test]
+    fn repair_and_upgrade_leave_a_custom_launcher_alone() {
+        in_private_data(|_| {
+            put_in_the_current_version(false).unwrap();
+            let entry = data_home().join("applications").join(olo_xdg::open::CHROME_ENTRY);
+            let wanted = fs::read_to_string(&entry).unwrap();
+            for previous in [entry_text("/home/a b/bin/olo-chrome"), entry_text("/opt/tabula-chrome").replace("# Olo lists", "# Tabula lists"), desktop_entry(Path::new("/old app/olo-chrome"))] {
+                fs::write(&entry, previous).unwrap();
+                put_in_the_current_version(false).unwrap();
+                assert_eq!(fs::read_to_string(&entry).unwrap(), wanted);
+            }
+            let custom = fs::read_to_string(&entry).unwrap().replace(" %U", " --profile-directory=Work %U");
+            fs::write(&entry, &custom).unwrap();
+            put_in_the_current_version(false).unwrap();
+            assert_eq!(fs::read_to_string(&entry).unwrap(), custom);
+            let staging = root().join(".stage");
+            fs::create_dir(&staging).unwrap();
+            script(&staging.join("google-chrome"), 0o755);
+            finish_install(&root(), "149.0", &staging).unwrap();
+            assert_eq!(fs::read_to_string(entry).unwrap(), custom);
+        });
+    }
+
+    #[test]
     fn the_desktop_entry_keeps_the_executable_path_in_one_word() {
         let dir = crate::test_dir::new("chrome-exec-");
         let exe = Path::new("/opt/Olo Tools 100%/olo-chrome");
@@ -1431,6 +1613,47 @@ mod tests {
     }
 
     #[test]
+    fn an_rpm_cannot_expand_a_small_header_into_an_oversized_file_array() {
+        let scratch = crate::test_dir::new("chrome-rpm-count-");
+        let mut rpm = package_listing("/opt/google/chrome/", 1);
+        // BASENAMES is the second index entry after the lead and headers.
+        let count = 96 + 16 + 16 + 16 + 12;
+        rpm[count..count + 4].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert!(unpack_rpm(rpm.as_slice(), scratch.path(), &AtomicBool::new(false)).is_err());
+    }
+
+    #[test]
+    fn cpio_writes_never_follow_package_links() {
+        for name in ["redirect", "redirect/file", "redirect/directory", "redirect/alias", "redirect/hard"] {
+            let scratch = crate::test_dir::new("chrome-cpio-link-");
+            let dest = scratch.path().join("payload");
+            let outside = scratch.path().join("other");
+            fs::create_dir(&outside).unwrap();
+            fs::write(outside.join("file"), b"keep").unwrap();
+            let mut archive = Vec::new();
+            let leaf = name == "redirect";
+            entry(&mut archive, &format!("{PREFIX}redirect"), 0o120777, if leaf { b"../other/file" } else { b"../other" });
+            let target = format!("{PREFIX}{name}");
+            match name {
+                "redirect/directory" => entry(&mut archive, &target, 0o040755, b""),
+                "redirect/alias" => entry(&mut archive, &target, 0o120777, b"file"),
+                "redirect/hard" => {
+                    let at = archive.len();
+                    entry(&mut archive, &target, 0o100644, b"");
+                    archive[at + 38..at + 46].copy_from_slice(b"00000002");
+                    entry(&mut archive, &format!("{PREFIX}actual"), 0o100644, b"replace");
+                }
+                _ => entry(&mut archive, &target, 0o100644, b"replace"),
+            }
+            entry(&mut archive, "TRAILER!!!", 0, b"");
+            let result = unpack_cpio(archive.as_slice(), &dest, &AtomicBool::new(false), &[]);
+            assert_eq!(fs::read(outside.join("file")).unwrap(), b"keep", "{name}");
+            assert_eq!(fs::read_dir(&outside).unwrap().count(), 1, "{name}");
+            assert!(result.is_err(), "{name} was accepted");
+        }
+    }
+
+    #[test]
     fn unpacks_only_chrome() {
         let mut a = Vec::new();
         entry(&mut a, "./opt/google/chrome", 0o040755, b"");
@@ -1440,15 +1663,14 @@ mod tests {
         entry(&mut a, "./usr/bin/google-chrome", 0o100755, b"no");
         entry(&mut a, "./opt/google/chrome/../../etc/evil", 0o100644, b"no");
         entry(&mut a, "TRAILER!!!", 0, b"");
-        let dest = std::env::temp_dir().join(format!("olo-chrome-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dest);
+        let scratch = crate::test_dir::new("chrome-payload-");
+        let dest = scratch.path().join("unpacked");
         assert!(unpack_cpio(a.as_slice(), &dest, &AtomicBool::new(false), &[]).unwrap());
         assert_eq!(fs::read(dest.join("google-chrome")).unwrap(), b"#!/bin/sh\n");
         // The setuid bit isn't kept.
         assert_eq!(fs::metadata(dest.join("google-chrome")).unwrap().permissions().mode() & 0o7777, 0o755);
         assert_eq!(fs::read(dest.join("link")).unwrap(), b"elf");
         assert!(!dest.join("usr").exists() && !dest.parent().unwrap().join("etc/evil").exists());
-        let _ = fs::remove_dir_all(&dest);
     }
 
     /// rpm 6's stripped payload: each entry a number, the file's place in

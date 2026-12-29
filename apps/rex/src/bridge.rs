@@ -37,6 +37,9 @@ use serde_json::{Value, json};
 
 use crate::{links::parse_localhost_url, settings::HostBridgePolicy};
 
+#[cfg(test)]
+pub(crate) static TEST_OPEN: std::sync::OnceLock<Box<dyn Fn(&Target) -> std::io::Result<()> + Send + Sync>> = std::sync::OnceLock::new();
+
 // (A coding agent the skill is put for, and how the skill stands for one
 // on a host: the Host page's, which Preferences draws too.)
 pub use olo_rex_panels::records::{Agent, SkillFor};
@@ -580,10 +583,32 @@ pub async fn handle_bridge_request(
             if !policy.allow_open_url {
                 return BridgeResponse::refused(format!("Olo Bridge: URL opening is disabled for host '{host_label}' (see Preferences ▸ Olo Rex Client)"));
             }
-            let Some(target) = req.args.first().cloned() else {
-                return BridgeResponse::err("missing URL/path argument");
+            let [target] = req.args.as_slice() else { return BridgeResponse::err("expected one URL or file path") };
+            if target.contains('\0') || target.trim().is_empty() {
+                return BridgeResponse::err("expected a URL or an absolute file path");
+            }
+            // The host sends its files as absolute paths. A relative name
+            // here would open a file in the desktop client's working folder.
+            let opened = if crate::links::is_file_url(target) || target.starts_with('/') {
+                let path = match resolve_desktop_path(target) {
+                    Ok(path) => path,
+                    Err(e) => return BridgeResponse::err(e),
+                };
+                open_target(Target::Path(path), target.clone()).await
+            } else {
+                let valid = target.trim() == target
+                    && !target.chars().any(char::is_control)
+                    && url::Url::parse(target).is_ok_and(|parsed| match parsed.scheme() {
+                        "http" | "https" | "mailto" => olo_kit::links::Policy::WebAndMail.allows(target),
+                        "file" | "rex" => false,
+                        _ => target.contains("://"),
+                    });
+                if !valid {
+                    return BridgeResponse::err("expected a URL or an absolute file path");
+                }
+                open_remote_pane_url_with_autoforward(target, policy.allow_localhost_autoforward, Some(forward_localhost)).await
             };
-            match open_url_with_autoforward(&target, policy.allow_localhost_autoforward, Some(forward_localhost)).await {
+            match opened {
                 Ok(opened) => BridgeResponse { ok: true, stdout: Some(format!("Opened {opened}\n")), stderr: None, data: Some(json!({ "opened": opened })), carried: Vec::new() },
                 Err(e) => BridgeResponse::err(e),
             }
@@ -677,36 +702,42 @@ fn bridge_screen_command(screen_bin: &std::path::Path, args: &[String]) -> tokio
     cmd
 }
 
-/// Resolve a desktop path given by a remote agent (`rex://local/…`, `file://…`,
-/// `~/…`, or `/…`) into an absolute local [`PathBuf`] on this desktop.
+fn bridge_rex_path(raw: &str) -> Result<olo_kit_base::tracker::RexPath, String> {
+    let invalid = || "invalid rex:// URI".to_owned();
+    // Tracker accepts links as typed. A request must identify an exact
+    // file, so reject bytes that would decode to a replacement character.
+    let decoded = crate::links::percent_decode_bytes_strict(raw).ok_or_else(invalid)?;
+    if raw.trim() != raw || raw.chars().any(char::is_control) || decoded.contains(&0) || std::str::from_utf8(&decoded).is_err() {
+        return Err(invalid());
+    }
+    let path = olo_kit_base::tracker::RexPath::parse(raw).filter(|path| !path.host.trim().is_empty()).ok_or_else(invalid)?;
+    if path.is_local() && (path.path == "~" || path.path.starts_with("~/")) && olo_xdg::home_dir().is_none() {
+        return Err("the desktop home folder is unavailable".into());
+    }
+    Ok(path)
+}
+
+/// Resolve an exact desktop filename or a local file or Rex URI.
 pub fn resolve_desktop_path(raw: &str) -> Result<PathBuf, String> {
-    let t = raw.trim();
-    if t.is_empty() {
-        return Err("missing desktop path or `rex://local/…` URI".into());
+    if raw.contains('\0') || raw.trim().is_empty() {
+        return Err("expected a desktop file path".into());
     }
-    if t.starts_with(olo_kit_base::tracker::REX_SCHEME) {
-        let rp = olo_kit_base::tracker::RexPath::parse(t).ok_or_else(|| format!("invalid rex:// URI: {t}"))?;
-        return rp.local_path().ok_or_else(|| format!("`{t}` is on host `{}` — `olo get` / `olo ls` access files on this desktop (`rex://local/…`)", rp.host));
+    if raw.starts_with(olo_kit_base::tracker::REX_SCHEME) {
+        let rp = bridge_rex_path(raw)?;
+        return rp.local_path().ok_or_else(|| format!("Use a rex://local/ path to read desktop files. This path is on {}.", rp.host));
     }
-    if let Some(rest) = t.strip_prefix("file://") {
-        let path_part = rest.strip_prefix("localhost").unwrap_or(rest);
-        if path_part.starts_with('/') {
-            let decoded = olo_kit_base::tracker::RexPath::parse(&format!("rex://local{path_part}")).and_then(|r| r.local_path());
-            return decoded.ok_or_else(|| format!("invalid file:// URI: {t}"));
-        }
-        return Err(format!("invalid file:// URI: {t}"));
+    if crate::links::is_file_url(raw) {
+        let (_, path) = crate::links::parse_file_url(raw).filter(|(host, _)| crate::links::is_local_hostname(host)).ok_or("expected a local file URI")?;
+        return Ok(PathBuf::from(path));
     }
-    if t == "~" {
-        return Ok(std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/")));
+    if raw == "~" || raw.starts_with("~/") {
+        let home = olo_xdg::home_dir().ok_or("the desktop home folder is unavailable")?;
+        return Ok(home.join(raw[1..].trim_start_matches('/')));
     }
-    if let Some(rest) = t.strip_prefix("~/") {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
-        return Ok(home.join(rest));
+    if raw.starts_with('/') {
+        return Ok(PathBuf::from(raw));
     }
-    if t.starts_with('/') {
-        return Ok(PathBuf::from(t));
-    }
-    Err(format!("expected a `rex://local/…` URI or absolute path on the desktop, got `{t}`"))
+    Err(format!("expected a `rex://local/…` URI or absolute path on the desktop, got `{raw}`"))
 }
 
 async fn handle_get_local_file(host_label: &str, policy: &HostBridgePolicy, args: &[String]) -> BridgeResponse {
@@ -900,7 +931,15 @@ async fn open_with_autoforward(raw: &str, autoforward: bool, forward_localhost: 
         raw.to_owned()
     };
 
-    let parsed = target(&final_target);
+    open_target(target(&final_target), final_target).await
+}
+
+async fn open_target(parsed: Target, final_target: String) -> Result<String, String> {
+    #[cfg(test)]
+    if let Some(open) = TEST_OPEN.get() {
+        open(&parsed).map_err(|e| e.to_string())?;
+        return Ok(final_target);
+    }
     let target_clone = final_target.clone();
     tokio::task::spawn_blocking(move || olo_xdg::open::open(&parsed)).await.map_err(|e| format!("open task failed: {e}"))?.map_err(|e| format!("failed to open {target_clone}: {e}"))?;
     Ok(final_target)
@@ -1187,10 +1226,31 @@ pub fn open_folder_in_tracker(path: &Path) {
 pub fn open_uri_in_tracker(uri: &str) {
     let target = uri.to_owned();
     let _ = std::thread::Builder::new().name("rex-tracker".into()).spawn(move || {
-        if let Err(e) = olo_kit_base::tracker::open_uri(&target) {
+        if let Err(e) = launch_tracker(&target) {
             tracing::warn!("open {target} in Tracker failed: {e}");
         }
     });
+}
+
+fn launch_tracker(target: &str) -> std::io::Result<()> {
+    #[cfg(test)]
+    if let Some(open) = TEST_OPEN.get() {
+        return open(&Target::Url(target.to_owned()));
+    }
+    olo_kit_base::tracker::open_uri(target)
+}
+
+/// A host waiting for `olo open` needs to know whether Tracker took the request.
+pub(crate) async fn reveal_bridge_uri(target: String) -> BridgeResponse {
+    if let Err(e) = bridge_rex_path(&target) {
+        return BridgeResponse::err(e);
+    }
+    let uri = target.clone();
+    match tokio::task::spawn_blocking(move || launch_tracker(&uri)).await {
+        Ok(Ok(())) => BridgeResponse { ok: true, stdout: Some(format!("Opening {target} in Tracker\n")), ..Default::default() },
+        Ok(Err(e)) => BridgeResponse::err(format!("Tracker couldn’t open {target}: {e}")),
+        Err(e) => BridgeResponse::err(e.to_string()),
+    }
 }
 
 #[cfg(test)]
@@ -1575,27 +1635,29 @@ mod present_tests {
         let rex = home.join("fake-rex");
         std::fs::write(&rex, "#!/bin/sh\necho \"rex: $*\"\necho \"cmd=$OLO_BRIDGE_CMD argc=$OLO_BRIDGE_ARGC\"\ni=1; while [ $i -le \"$OLO_BRIDGE_ARGC\" ]; do eval \"printf '[%s]\\\\n' \\\"\\$OLO_BRIDGE_ARG_$i\\\"\"; i=$((i + 1)); done\n").unwrap();
         std::fs::set_permissions(&rex, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        let said = std::process::Command::new(home.join(".claude/skills/olo-rex-bridge/olo"))
-            .args(["screen", "type", "agent", "two words", "it's \"quoted\" $HOME", "", "a\nb"])
-            .env("HOME", &home)
-            .env("OLO_BRIDGE_REX", &rex)
-            .env("TMPDIR", home.join("tmp"))
-            .output()
-            .unwrap();
+        let bridge = |path: &str| {
+            let mut command = std::process::Command::new(home.join(path));
+            command.env_clear().env("PATH", "/usr/bin:/bin").env("HOME", &home).env("OLO_BRIDGE_REX", &rex).env("TMPDIR", home.join("tmp")).env("XDG_RUNTIME_DIR", home.join("tmp"));
+            command
+        };
+        for (arg, expected) in [
+            ("notes here ", home.join("notes here ").display().to_string()),
+            ("https://example.org/test?q=a%20b#section", "https://example.org/test?q=a%20b#section".into()),
+            ("mailto:me@example.org", "mailto:me@example.org".into()),
+            ("rex://local/a%20b", "rex://local/a%20b".into()),
+        ] {
+            let asked = bridge(".local/bin/olo").current_dir(&home).args(["open", arg]).output().unwrap();
+            let said = String::from_utf8(asked.stdout).unwrap();
+            assert!(asked.status.success() && said.ends_with(&format!("cmd=open argc=1\n[{expected}]\n")), "{arg:?} became {said:?}");
+        }
+        let said = bridge(".claude/skills/olo-rex-bridge/olo").args(["screen", "type", "agent", "two words", "it's \"quoted\" $HOME", "", "a\nb"]).output().unwrap();
         let lua = home.join(".claude/skills/olo-rex-bridge/olo.lua");
         assert_eq!(String::from_utf8_lossy(&said.stdout), format!("rex: --timeout 60s do {}\ncmd=screen argc=6\n[type]\n[agent]\n[two words]\n[it's \"quoted\" $HOME]\n[]\n[a\nb]\n", lua.display()));
         // Running via the `~/.local/bin/olo` symlink resolves symlinks (`readlink -f`) and finds `olo.lua`.
-        let via_path = std::process::Command::new(home.join(".local/bin/olo"))
-            .args(["agent", "watch", "--all", "--since", "0"])
-            .env("HOME", &home)
-            .env("OLO_BRIDGE_REX", &rex)
-            .env("TMPDIR", home.join("tmp"))
-            .output()
-            .unwrap();
+        let via_path = bridge(".local/bin/olo").args(["agent", "watch", "--all", "--since", "0"]).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&via_path.stdout), format!("rex: --timeout 3660s do {}\ncmd=agent argc=4\n[watch]\n[--all]\n[--since]\n[0]\n", lua.display()));
         let ui = |args: &[&str]| {
-            let out =
-                std::process::Command::new(home.join(".local/bin/olo")).arg("ui").args(args).env("HOME", &home).env("OLO_BRIDGE_REX", &rex).env("XDG_RUNTIME_DIR", home.join("tmp")).output().unwrap();
+            let out = bridge(".local/bin/olo").arg("ui").args(args).output().unwrap();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             String::from_utf8(out.stdout).unwrap()
         };
@@ -1989,6 +2051,14 @@ mod commands_tests {
         assert!(!r_deny.ok);
 
         let allow = HostBridgePolicy { allow_send_files: true, ..Default::default() };
+        let spaced = dir.join("my shot.txt ");
+        std::fs::write(&spaced, b"separate file").unwrap();
+        let got = handle_get_local_file("dev-box", &allow, &[spaced.display().to_string()]).await;
+        assert_eq!(got.carried[0].bytes, b"separate file");
+        assert_eq!(resolve_desktop_path("file:///~/notes%20").unwrap(), Path::new("/~/notes "));
+        for invalid in ["file://elsewhere/notes", "file:///broken%2G", "rex://local/broken%00"] {
+            assert!(resolve_desktop_path(invalid).is_err(), "{invalid}");
+        }
         let r_get = handle_get_local_file("dev-box", &allow, &[uri.clone(), "/tmp/dest.txt".into()]).await;
         assert!(r_get.ok, "{:?}", r_get.stderr);
         assert_eq!(r_get.carried.len(), 1);

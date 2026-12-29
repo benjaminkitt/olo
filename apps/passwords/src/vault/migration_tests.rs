@@ -11,15 +11,17 @@ use std::{
 };
 
 use super::*;
+use crate::test_app::verified_key;
 use zbus::blocking::Connection;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
+#[path = "../../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
 const HANG_GUARD: Duration = Duration::from_secs(75);
 
-/// The hang guard of a migration child, fed by [`begin`] as each step
-/// begins: none at all comes past [`HANG_GUARD`] only when a step hangs.
-/// (Each step derives several Argon2 keys, slow on a loaded computer: one
-/// guard for the whole run stalled past it while no step had.)
+/// Each migration step has its own deadline. A slow disk can take the
+/// whole migration past [`HANG_GUARD`] while every step makes progress.
 static GUARD: Mutex<Option<mpsc::Sender<String>>> = Mutex::new(None);
 
 /// Says the migration child begins `name`, feeding its hang guard.
@@ -121,17 +123,21 @@ fn passwords_survive_an_interrupted_migration() {
 
 #[test]
 fn a_bad_copy_or_a_failed_retirement_is_retried() {
-    with_service("vault::migration_tests::a_bad_copy_or_a_failed_retirement_is_retried", failures);
+    // Linux's socket name can hold 107 bytes, even in a deeper test home.
+    let home = if cfg!(target_os = "linux") { "private-home-".repeat(9) } else { String::new() };
+    with_service_in("vault::migration_tests::a_bad_copy_or_a_failed_retirement_is_retried", &home, failures);
 }
 
-/// The whole environment of the child [`with_service`] runs its test in,
-/// in `dir`.
+// The bus and all its clients run in the child's verified working directory.
+// Only the socket name needs to fit in sockaddr_un.
+const BUS_ADDRESS: &str = "unix:path=bus";
+
+/// Everything the migration gets besides the parent and test name.
 fn child_env(dir: &Path) -> BTreeMap<OsString, OsString> {
-    let bus = format!("unix:path={}/bus", dir.display());
     let folder = |key: &str| (OsString::from(key), dir.as_os_str().to_owned());
     [folder("MIGRATION_CHILD"), folder("HOME"), folder("TMPDIR"), folder("XDG_RUNTIME_DIR"), folder("XDG_CONFIG_HOME")]
         .into_iter()
-        .chain([("DBUS_SESSION_BUS_ADDRESS", bus.as_str()), ("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent"), ("WAYLAND_DISPLAY", "test-display")].map(|(k, v)| (k.into(), v.into())))
+        .chain([("DBUS_SESSION_BUS_ADDRESS", BUS_ADDRESS), ("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent"), ("WAYLAND_DISPLAY", "test-display")].map(|(k, v)| (k.into(), v.into())))
         .collect()
 }
 
@@ -146,20 +152,26 @@ impl Drop for Released {
 }
 
 fn with_service(test: &str, run: fn(&Path, &Mutex<State>, &Connection)) {
-    let Some(dir) = std::env::var_os("MIGRATION_CHILD") else {
+    with_service_in(test, "", run);
+}
+
+fn with_service_in(test: &str, home: &str, run: fn(&Path, &Mutex<State>, &Connection)) {
+    let invocation = test_invocation::Invocation { marker: "OLO_MIGRATION_PARENT", test, args: &["--exact", test, "--nocapture"] };
+    if !invocation.is_child() {
         let scratch = crate::test_dir::TestDir::new("migrate");
+        let home = scratch.join(home);
+        fs::create_dir_all(&home).unwrap();
         // (As the child finds its working folder: through any link.)
-        let dir = scratch.canonicalize().unwrap();
-        let child = Command::new(std::env::current_exe().unwrap()).args(["--exact", test, "--nocapture"]).env_clear().envs(child_env(&dir)).current_dir(&dir).status().unwrap();
+        let dir = home.canonicalize().unwrap();
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        let child = invocation.prepare(cmd.env_clear()).envs(child_env(&dir)).current_dir(&dir).status().unwrap();
         assert!(child.success());
         assert!(dir.join("finished").is_file(), "the migration child ran no test");
         return;
-    };
-    // Only a child this test started goes on, before it arms anything: a
-    // test runner that inherited MIGRATION_CHILD isn't one.
-    let dir = PathBuf::from(dir);
-    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    let started = args == ["--exact", test, "--nocapture"] && std::env::vars_os().collect::<BTreeMap<_, _>>() == child_env(&dir) && std::env::current_dir().is_ok_and(|cwd| cwd == dir);
+    }
+    let dir = PathBuf::from(std::env::var_os("MIGRATION_CHILD").unwrap());
+    let env = std::env::vars_os().filter(|(k, _)| k != invocation.marker).collect::<BTreeMap<_, _>>();
+    let started = env == child_env(&dir) && std::env::current_dir().is_ok_and(|cwd| cwd == dir);
     assert!(started, "{dir:?}: not a child this test started");
     let (fed, guard) = mpsc::channel::<String>();
     *GUARD.lock().unwrap_or_else(|e| e.into_inner()) = Some(fed);
@@ -177,11 +189,10 @@ fn with_service(test: &str, run: fn(&Path, &Mutex<State>, &Connection)) {
             }
         }
     });
-    let address = format!("unix:path={}/bus", dir.display());
-    let mut bus = smol::block_on(olo_bus::bus::Bus::for_address(Some(&address))).unwrap();
+    let mut bus = smol::block_on(olo_bus::bus::Bus::for_address(Some(BUS_ADDRESS))).unwrap();
     let _bus = smol::spawn(async move { bus.run().await.unwrap() });
     let state = Arc::new(Mutex::new(State::default()));
-    let service = zbus::blocking::connection::Builder::address(address.as_str())
+    let service = zbus::blocking::connection::Builder::address(BUS_ADDRESS)
         .unwrap()
         .serve_at(ROOT, Peer(state.clone()))
         .unwrap()
@@ -230,7 +241,7 @@ pub(super) fn checkpoint(point: &str, path: &Path) -> std::io::Result<()> {
 }
 
 fn interruptions(dir: &Path, state: &Mutex<State>, _: &Connection) {
-    let blob = olo_login_key::vault_key(b"sam", [5; 16]);
+    let blob = verified_key();
     let before = ["Decoded", "Marked", "Attachment", "FilesReady", "Written", "Verified"];
     let after = ["Switched", "Reopened", "Removed", "BeforeDelete", "Deleted", "Finished"];
     for step in before.into_iter().chain(after) {
@@ -282,8 +293,9 @@ fn interruptions(dir: &Path, state: &Mutex<State>, _: &Connection) {
 
 fn failures(dir: &Path, state: &Mutex<State>, _: &Connection) {
     use super::migrate::Problem;
-    let blob = olo_login_key::vault_key(b"sam", [5; 16]);
-    let next = olo_login_key::vault_key(b"ana", [5; 16]);
+    let blob = verified_key();
+    let mut next = blob.clone();
+    next[17] ^= 1; // A new key for the same salt.
     for step in ["Attachment", "Written"] {
         begin(format!("a bad copy at {step}"));
         let file = old_store(&dir.join(format!("corrupt-{step}")), state);
@@ -338,7 +350,8 @@ fn failures(dir: &Path, state: &Mutex<State>, _: &Connection) {
     assert!(matches!(Vault::confirmed_alone(file.clone(), &blob), Err(Problem::AlreadyOpen)));
     drop(v);
     let original = fs::read(&file).unwrap();
-    let other = olo_login_key::vault_key(b"sam", [6; 16]);
+    let mut other = blob.clone();
+    other[1] ^= 1; // A different salt.
     assert!(matches!(Vault::verified(file.clone(), &other, None), Err(Problem::Changed)));
     assert!(matches!(Vault::verified(file.clone(), &next, Some(&other)), Err(Problem::Previous)));
     assert!(matches!(Vault::verified(file.clone(), &next, Some(&next)), Err(Problem::Previous)));
@@ -349,10 +362,53 @@ fn failures(dir: &Path, state: &Mutex<State>, _: &Connection) {
 }
 
 #[test]
+fn a_child_between_fork_and_exec_cannot_keep_a_closed_vault_locked() {
+    use std::{
+        io::{Read as _, Write as _},
+        os::{
+            fd::AsRawFd as _,
+            unix::{net::UnixStream, process::CommandExt as _},
+        },
+    };
+    let dir = crate::test_dir::TestDir::new("vault-fork");
+    let file = dir.join("sample.vault");
+    let key = verified_key();
+    let vault = Vault::verified(file.clone(), &key, None).unwrap();
+    let (mut parent, child) = UnixStream::pair().unwrap();
+    for socket in [&parent, &child] {
+        socket.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    }
+    let launch = std::thread::spawn(move || {
+        let mut program = Command::new("/bin/true");
+        program.env_clear();
+        let fd = child.as_raw_fd();
+        // SAFETY: only read and write between fork and exec. The child's
+        // socket stays open until the exec completes.
+        unsafe {
+            program.pre_exec(move || {
+                let mut byte = 1u8;
+                if libc::write(fd, (&byte as *const u8).cast(), 1) != 1 || libc::read(fd, (&mut byte as *mut u8).cast(), 1) != 1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        program.status().unwrap()
+    });
+    parent.read_exact(&mut [0]).unwrap();
+    drop(vault);
+    let reopened = Vault::verified(file, &key, None);
+    parent.write_all(&[1]).unwrap();
+    assert!(launch.join().unwrap().success());
+    reopened.expect("an unrelated child kept the vault locked");
+}
+
+#[test]
 fn a_sealed_vault_opens_while_cleanup_waits() {
     with_service("vault::migration_tests::a_sealed_vault_opens_while_cleanup_waits", |dir, state, service| {
-        let blob = olo_login_key::vault_key(b"kim", [3; 16]);
-        let next = olo_login_key::vault_key(b"ana", [3; 16]);
+        let blob = verified_key();
+        let mut next = blob.clone();
+        next[17] ^= 1; // A new key for the same salt.
         for case in ["missing", "offline", "refused", "unverified", "saving"] {
             begin(format!("a cleanup that waits: {case}"));
             let file = old_store(&dir.join(case), state);
@@ -409,7 +465,7 @@ fn an_older_writer_cannot_replace_a_sealed_vault() {
     with_service("vault::migration_tests::an_older_writer_cannot_replace_a_sealed_vault", |dir, state, _| {
         let file = old_store(dir, state);
         let mut older = Vault::open_at(file.clone(), None).unwrap();
-        let blob = olo_login_key::vault_key(b"kim", [7; 16]);
+        let blob = verified_key();
         state.lock().unwrap().fail_delete = true;
         assert!(Vault::verified(file.clone(), &blob, None).unwrap().cleanup_pending());
         let committed = fs::read(&file).unwrap();
@@ -469,7 +525,7 @@ fn an_opening_that_lost_the_salt_race_cannot_replace_the_new_store() {
 fn a_save_waiting_for_rename_needs_confirmation() {
     with_service("vault::migration_tests::a_save_waiting_for_rename_needs_confirmation", |dir, state, _| {
         use super::migrate::Problem;
-        let blob = olo_login_key::vault_key(b"kim", [6; 16]);
+        let blob = verified_key();
         for case in ["complete", "cut", "older", "interrupted", "rename"] {
             begin(format!("a save waiting for its rename: {case}"));
             let file = old_store(&dir.join(case), state);
@@ -597,7 +653,7 @@ fn a_locked_store_waits_for_a_verified_password() {
 fn keeping_the_committed_vault_preserves_the_other_save() {
     with_service("vault::migration_tests::keeping_the_committed_vault_preserves_the_other_save", |dir, state, _| {
         let file = old_store(dir, state);
-        let blob = olo_login_key::vault_key(b"kim", [6; 16]);
+        let blob = verified_key();
         let mut older = Vault::open_at(file.clone(), None).unwrap();
         older.data.next_rev = 12;
         let bytes = seal(&older.key, &Zeroizing::new(serde_json::to_vec(&older.data).unwrap()));
@@ -627,7 +683,7 @@ fn an_interrupted_first_save_allows_a_fresh_start() {
     with_service("vault::migration_tests::an_interrupted_first_save_allows_a_fresh_start", |dir, state, _| {
         let file = dir.join("passwords.vault");
         state.lock().unwrap().present = true;
-        let blob = olo_login_key::vault_key(b"kim", [6; 16]);
+        let blob = verified_key();
         fs::write(file.with_extension("tmp"), b"incomplete").unwrap();
         assert!(matches!(Vault::confirmed_alone(file.clone(), &blob), Err(migrate::Problem::Damaged)));
         let save = migrate::Kept::inspect(&file).expect("cannot start after an interrupted first save");
@@ -667,7 +723,7 @@ fn a_save_in_progress_needs_a_second_answer_before_it_can_move() {
         let kept = file.with_extension("uncommitted.tmp");
         fs::write(&tmp, &committed).unwrap();
         fs::write(&kept, b"other save").unwrap();
-        let key = olo_login_key::vault_key(b"kim", [7; 16]);
+        let key = verified_key();
         let (mut store, next) = worker();
         for proceed in [false, true] {
             store.open(Open::Verified(key.clone(), OpenSource::Prompt));
@@ -708,7 +764,7 @@ fn a_newer_vault_is_not_reported_as_damaged() {
         let file = super::path();
         assert!(file.starts_with(std::env::var_os("MIGRATION_CHILD").unwrap()));
         let (mut store, next) = worker();
-        let key = olo_login_key::vault_key(b"sam", [7; 16]);
+        let key = verified_key();
         for bytes in [b"TABV\x03".as_slice(), b"cut"] {
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(&file, bytes).unwrap();
@@ -728,7 +784,7 @@ fn a_newer_vault_is_not_reported_as_damaged() {
 fn a_lock_protects_a_changed_editor_until_the_next_verified_open() {
     with_service("vault::migration_tests::a_lock_protects_a_changed_editor_until_the_next_verified_open", |_, _, _| {
         use crate::edit::Editor;
-        let blob = olo_login_key::vault_key(b"ana", [3; 16]);
+        let blob = verified_key();
         let mut editor = Editor::new_item(onepassword::ItemCategory::Login, String::new(), None);
         editor.title = "Maps".to_owned();
         editor.fields[1].value = "unfinished".to_owned();
@@ -777,7 +833,7 @@ fn a_lock_protects_a_changed_editor_until_the_next_verified_open() {
 fn a_draft_an_older_passwords_wrote_still_opens() {
     with_service("vault::migration_tests::a_draft_an_older_passwords_wrote_still_opens", |_, _, _| {
         use onepassword::{ItemCategory, ItemField, ItemFieldType, Website};
-        let blob = olo_login_key::vault_key(b"ana", [6; 16]);
+        let blob = verified_key();
         let v = Vault::verified(super::path(), &blob, None).unwrap();
         let base = onepassword::Item {
             websites: vec![Website { url: "https://bank.example".into(), label: "website".into(), autofill_behavior: onepassword::AutofillBehavior::ExactDomain }],
@@ -803,7 +859,7 @@ fn a_draft_an_older_passwords_wrote_still_opens() {
 #[test]
 fn a_draft_kept_over_a_lock_is_in_its_vault_by_the_id_1password_gave_it() {
     with_service("vault::migration_tests::a_draft_kept_over_a_lock_is_in_its_vault_by_the_id_1password_gave_it", |_, _, _| {
-        let blob = olo_login_key::vault_key(b"ana", [7; 16]);
+        let blob = verified_key();
         let work = Vault::verified(super::path(), &blob, None).unwrap().create_vault("Work", "").unwrap();
         let (mut store, next) = worker();
         let open = |store: &mut Store| {
@@ -837,7 +893,7 @@ fn a_draft_kept_over_a_lock_is_in_its_vault_by_the_id_1password_gave_it() {
 #[test]
 fn a_reload_preserves_only_a_verified_open_and_its_draft() {
     with_service("vault::migration_tests::a_reload_preserves_only_a_verified_open_and_its_draft", |_, _, _| {
-        let key = olo_login_key::vault_key(b"ana", [4; 16]);
+        let key = verified_key();
         let (mut store, next) = worker();
         store.open(Open::Verified(key.clone(), OpenSource::Prompt));
         loop {

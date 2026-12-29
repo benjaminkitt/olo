@@ -1175,6 +1175,10 @@ pub struct SetupFailure {
     pub completed_steps: Vec<String>,
 }
 
+fn system_name(kernel: &str) -> &str {
+    if kernel == "Darwin" { "macOS" } else { kernel }
+}
+
 /// Pure planner: turns a read-only [`HostProbe`] + [`SetupRequest`] into the
 /// exact minimal idempotent list of steps needed to bring the host online.
 pub fn plan_setup(probe: &HostProbe, req: &SetupRequest) -> Result<Vec<SetupStep>, CantReason> {
@@ -1196,7 +1200,7 @@ pub(crate) fn plan_setup_for_release(
 ) -> Result<Vec<SetupStep>, CantReason> {
     if probe.os != "Linux" {
         return Err(CantReason {
-            title: olo_kit::tr!("{} hosts are not supported yet", probe.os),
+            title: olo_kit::tr!("{} hosts are not supported yet", system_name(&probe.os)),
             detail: olo_kit::words::tr("Olo Agent Armada's host daemon (olo-armadad) runs on Linux with systemd. Choose a Linux host over SSH or run on a Linux machine.").into(),
         });
     }
@@ -4357,19 +4361,9 @@ exit 1"#,
             }
         }
         StepAction::CleanTempByAge { target_user, as_dedicated, days } => {
-            // Confirm shows the same check we run after the daemon starts.
-            // A saved choice, including zero, skips the change.
+            // Only the daemon can check and save the default in one step.
             let oa = account_oa(target_user, *as_dedicated);
-            format!(
-                r#"if ! said=$({oa} status --json); then
-  printf '%s\n' "$said"
-  exit 1
-fi
-case "$said" in
-  *'"temp_clean_days":'*) {oa} temp ;;
-  *) {oa} temp clean --days {days} ;;
-esac"#
-            )
+            format!("{oa} temp clean --if-unset --days {days}")
         }
         StepAction::UpdateHelper { target_user, as_dedicated, arch } => {
             let helper_name = format!("olo-rex-link-{}-{}", sh_escape(olo_rex_link_carried::ID), sh_escape(arch));
@@ -5142,7 +5136,10 @@ pub fn deprovision_leaves_sudoers(probe: &DeprovisionProbe, removes_user: bool) 
 /// Olo Rex and pre-existing user settings (such as pre-existing linger) are never disturbed.
 pub fn plan_deprovision(probe: &DeprovisionProbe, req: &DeprovisionRequest) -> Result<Vec<DeprovisionStep>, CantReason> {
     if probe.os != "Linux" {
-        return Err(CantReason { title: olo_kit::tr!("{} hosts cannot be deprovisioned automatically", probe.os), detail: olo_kit::words::tr("Automatic host deprovisioning supports Linux hosts with systemd.").into() });
+        return Err(CantReason {
+            title: olo_kit::tr!("{} hosts cannot be deprovisioned automatically", system_name(&probe.os)),
+            detail: olo_kit::words::tr("Automatic host deprovisioning supports Linux hosts with systemd.").into(),
+        });
     }
 
     let mut steps = Vec::new();
@@ -6311,7 +6308,7 @@ mod tests {
         let (id, line, cmd) = &steps[0];
         assert_eq!(*id, "temp-clean");
         assert!(line.contains("~/tmp holds 3 files now, a person\u{2019}s perhaps. The oldest was last changed 41 days ago.") && line.contains("files unused for 30 days are removed from ~/tmp, whoever\u{2019}s they are"), "{line}");
-        assert!(cmd.contains("temp_clean_days") && cmd.contains("temp clean --days 30"), "{cmd}");
+        assert!(cmd.contains("temp clean --if-unset --days 30"), "{cmd}");
         assert!(said("missing", "")[0].1.contains("isn\u{2019}t there yet"));
         assert!(said("folder\t3\tNOW-41D", "30").is_empty(), "days chosen: nothing planned");
         assert!(said("folder\t3\tNOW-41D", "0").is_empty(), "everything kept, as chosen: nothing planned");
@@ -6960,7 +6957,16 @@ fi
             "usr/local/bin/oa",
             "oa",
             &format!(
-                "case \"$*\" in\n'status --json') if [ -e '{at}/down' ]; then echo '{{\"error\":\"no answer\"}}'; exit 1; fi; d=$(cat '{at}/days'); echo \"{{\\\"release_tag\\\": \\\"v2026.12.20\\\"${{d:+, \\\"temp_clean_days\\\": $d}}}}\" ;;\ntemp) echo kept ;;\n'temp clean --days '*) echo \"$4\" > '{at}/days' ;;\nesac"
+                r#"if [ -e '{at}/down' ]; then exit 1; fi
+d=$(cat '{at}/days')
+if [ -e '{at}/race' ]; then echo 0 > '{at}/days'; fi
+case "$*" in
+  'status --json') echo "{{\"release_tag\": \"v2026.12.20\"${{d:+, \"temp_clean_days\": $d}}}}" ;;
+  temp) echo kept ;;
+  'temp clean --days '*) echo "$4" > '{at}/days' ;;
+  'temp clean --if-unset --days '*) [ -n "$(cat '{at}/days')" ] || echo "$5" > '{at}/days' ;;
+  *) exit 2 ;;
+esac"#
             ),
         );
         for as_dedicated in [true, false] {
@@ -6971,6 +6977,9 @@ fi
                 (out.exit_code, std::fs::read_to_string(host.dir.join("days")).unwrap().trim().to_owned())
             };
             assert_eq!([after("0"), after("7"), after("")], [(0, "0".into()), (0, "7".into()), (0, TEMP_DAYS.to_string())], "as the agents' account: {as_dedicated}");
+            host.file("race", "");
+            assert_eq!(after(""), (0, "0".into()), "Set Up overwrote a choice made after the probe");
+            std::fs::remove_file(host.dir.join("race")).unwrap();
             host.file("down", "");
             assert_eq!([after("0"), after("")], [(1, "0".into()), (1, String::new())], "as the agents' account: {as_dedicated}");
             std::fs::remove_file(host.dir.join("down")).unwrap();
@@ -7456,7 +7465,8 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
         let mut probe = sample_probe(false);
         probe.os = "Darwin".into();
         let req = sample_req(SetupTarget::Remote { address: "sam@mac".into(), auth: SshAuth::Auto }, SetupMode::DedicatedUser);
-        assert!(plan_setup(&probe, &req).is_err());
+        let refusal = plan_setup(&probe, &req).err().expect("a Mac cannot run the host daemon");
+        assert!(refusal.title.contains("macOS"), "{}", refusal.title);
 
         let mut no_sudo = sample_probe(false);
         no_sudo.has_sudo = false;
@@ -8338,7 +8348,10 @@ esac
     #[test]
     fn nothing_sent_a_host_is_in_the_persons_language() {
         const CASE: &str = "OLO_ARMADA_TEST_SENT_IN_GERMAN";
-        if let Some(out) = std::env::var_os(CASE) {
+        const TEST: &str = "host_setup::tests::nothing_sent_a_host_is_in_the_persons_language";
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_ARMADA_TEST_SENT_PARENT", test: TEST, args: &["--exact", TEST, "--nocapture", "--test-threads", "1"] };
+        if invocation.is_child() {
+            let out = std::env::var_os(CASE).unwrap();
             let _lint = olo_kit::lint::Lint::new();
             assert_eq!(olo_kit::words::tr("Cancel"), "Abbrechen", "not in German: no German catalog in Olo's data?");
             assert_ne!(olo_kit::words::tr("Verify olo-armadad is healthy"), "Verify olo-armadad is healthy", "a step's title isn't German");
@@ -8348,12 +8361,7 @@ esac
         }
         let base = crate::test_dir::TestDir::new("sent-in-german");
         let out = base.join("sent");
-        let run = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "host_setup::tests::nothing_sent_a_host_is_in_the_persons_language", "--nocapture", "--test-threads", "1"])
-            .env(CASE, &out)
-            .env("OLO_LANGUAGE", "de")
-            .output()
-            .unwrap();
+        let run = invocation.prepare(&mut Command::new(std::env::current_exe().unwrap())).env(CASE, &out).env("OLO_LANGUAGE", "de").output().unwrap();
         let said = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
         assert!(run.status.success() && said.contains("1 passed"), "in German: {said}");
         let german: Vec<(String, String)> = std::fs::read_to_string(&out).unwrap().split('\u{0}').map(|one| one.split_once('\u{1}').map(|(n, t)| (n.to_owned(), t.to_owned())).unwrap()).collect();

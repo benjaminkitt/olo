@@ -22,8 +22,8 @@ use std::{
 
 use olo_airplay::{Kind, Pairing, Receiver, Speaks, cast, kept};
 use olo_kit::{
-    Child, Cx, IntoElement as _, ParentElement as _, Styled as _, WindowCx, div, metrics as m, px,
-    widgets::{Button, Column, ColumnListView, DEFAULT_RING, EmptyState, ListModel, StringView, TextControl, TextField, TextFieldEvent, inline_warning},
+    Child, Cx, ParentElement as _, Styled as _, WindowCx, div, metrics as m, px,
+    widgets::{Button, Column, ColumnListView, EmptyState, ListModel, StringView, TextControl, TextField, TextFieldEvent, inline_warning},
 };
 use olo_protocol::airplay::{self as ap, Paired, Playing, Shown};
 use olo_sync::Mutex;
@@ -156,6 +156,7 @@ fn test_shared() -> Shared {
         as_of: 0,
         started: 0,
         live: true,
+        source: Some(olo_protocol::airplay::LiveSource::Desktop),
     }];
     Shared { found: Some(vec![front, tv, old, study, kitchen]), paired, plays, ..Default::default() }
 }
@@ -414,15 +415,9 @@ fn rows(found: &[Receiver], paired: &[Paired]) -> Vec<Row> {
             rows.push(Row { key: p.key(), id: p.device_id.clone(), name: p.name.clone(), speaks: p.speaks, kept: Some(p.clone()), found: None, twin: None });
         }
     }
-    // Compare from the end so only the ids that share a suffix grow.
-    let ids: Vec<Vec<char>> = rows.iter().map(|r| ap::legible(&r.id).to_uppercase().chars().rev().filter(|c| *c != ':').collect()).collect();
     for i in 0..rows.len() {
         let twins = rows.iter().enumerate().filter(|(n, r)| *n != i && r.name == rows[i].name && r.speaks == rows[i].speaks);
-        let tied = twins.clone().any(|(n, _)| ids[i] == ids[n]);
-        let shared = twins.map(|(n, _)| ids[i].iter().zip(&ids[n]).take_while(|(a, b)| a == b).count()).max();
-        if let Some(shared) = shared {
-            // Removing colons or changing case can erase the only difference.
-            let end: String = if tied { ap::legible(&rows[i].id) } else { ids[i].iter().take(4.max(shared + 1)).rev().collect() };
+        if let Some(end) = ap::distinct_ending(&rows[i].id, twins.map(|(_, r)| r.id.as_str())) {
             rows[i].twin = Some(if end.is_empty() { String::new() } else { format!(" ({end})") });
         }
     }
@@ -593,11 +588,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                             tracing::warn!("airplay: couldn't show the display: {e}");
                         }
                     });
-                    // The kit snaps both edges of the ring to the nearest pixel.
-                    // At 1.5× that leaves four pixels on the left and five on the right.
-                    let scale = ui.cx.scale_factor();
-                    let ring = DEFAULT_RING * scale;
-                    row = row.child(button.into_element().ml(px((ring - 0.5).ceil() / scale)).mr(px(ring.round() / scale)));
+                    row = row.child(button);
                 }
                 if let Some(f) = found.clone() {
                     let key = r.key.clone();

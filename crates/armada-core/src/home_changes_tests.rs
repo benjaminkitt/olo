@@ -251,6 +251,38 @@ fn get_info_of_a_link_describes_the_link() {
     }
 }
 
+#[test]
+fn get_info_does_not_count_a_failed_folder_read_as_zero() {
+    let (eng, dir) = test_engine();
+    let folder = dir.join("home/Documents");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("notes"), b"notes").unwrap();
+    let mut stream = Stream::person(&eng);
+    let mut count = |id| match stream.change(id, &FolderAsk::Stat { id, path: "Documents".into(), details: true }) {
+        FolderSaid::Info { details: Some(details), .. } => details.items,
+        said => panic!("{said:?}"),
+    };
+    let fault = disk_calls::watch(&folder, |call, _| if call == DiskCall::Entry { Err(std::io::Error::from_raw_os_error(libc::EIO)) } else { Ok(()) });
+    assert_eq!(count(1), None);
+    drop(fault);
+    assert_eq!(count(2), Some(1));
+}
+
+#[test]
+fn an_item_stays_home_if_a_new_trash_folder_cannot_be_synced() {
+    for parent in ["", ".local", ".local/share", ".local/share/Trash"] {
+        let (eng, dir) = test_engine();
+        let home = dir.join("home").canonicalize().unwrap();
+        let at = home.join(parent);
+        std::fs::write(home.join("note"), b"keep").unwrap();
+        let mut stream = Stream::person(&eng);
+        let _fault = disk_calls::watch(&home, move |call, path| if call == DiskCall::Sync && path == at { Err(std::io::Error::from_raw_os_error(libc::EIO)) } else { Ok(()) });
+        let said = stream.change(1, &FolderAsk::Trash { id: 1, items: vec![Source::at("note")] });
+        assert!(matches!(&said, FolderSaid::Refused { .. }), "{parent}: {said:?}");
+        assert_eq!(std::fs::read(home.join("note")).unwrap(), b"keep");
+    }
+}
+
 /// Items trashed together keep a place and a record each, whatever their names; one that
 /// can’t go stops it there, those before it in the Trash and no record left of the rest.
 #[test]
@@ -353,6 +385,12 @@ fn a_trash_reached_by_a_link_is_the_trash() {
             assert_eq!(refused(&said).0, "not_allowed", "{trash}{path}: {said:?}");
         }
     }
+    let record = format!("{own}/info/note.trashinfo");
+    let moved = s.transfer(7, TransferOp::Move, &[&record], "");
+    assert_eq!(refused(&moved).0, "not_allowed");
+    let trashed = s.change(8, &FolderAsk::Trash { id: 8, items: vec![Source::at(&record)] });
+    assert!(matches!(&trashed, FolderSaid::Trashed { receipts, stopped: Some(why), .. } if receipts.is_empty() && why.code == "not_allowed"), "{trashed:?}");
+    assert!(home.join(record).is_file());
     let said = s.change(6, &FolderAsk::EmptyTrash { id: 6, only: Some(only) });
     assert!(matches!(&said, FolderSaid::Done { removed: 1, stopped: None, .. }), "{said:?}");
     assert_eq!((names(&home.join(own).join("files")), names(&home.join(own).join("info"))), (vec![], vec![]));
@@ -1226,6 +1264,34 @@ fn a_cut_lets_go_only_of_what_it_sent() {
     assert_eq!(names(&home.join(".local/share/Trash/info")), ["B.txt.trashinfo", "Same.trashinfo"]);
     assert_eq!(went, [false, false, true, true, false]);
     assert_eq!(names(&home.join("Part")), ["pipe", "x"]);
+}
+
+#[test]
+fn a_cut_moves_both_hard_links_unless_their_contents_changed() {
+    for split in [false, true] {
+        let (eng, dir) = test_engine();
+        let home = dir.join("home");
+        std::fs::write(home.join("A"), "old").unwrap();
+        for alias in ["B", "C"] {
+            std::fs::hard_link(home.join("A"), home.join(alias)).unwrap();
+        }
+        let mut take = Take::open(&eng, Principal::Operator);
+        take.listed(&["A", "B", "C"], true);
+        assert_eq!(take.start(&[]).len(), 3);
+        take.ask(&Ask::LetGo { roots: if split { vec![0] } else { vec![0, 1] } });
+        assert!(matches!(take.reply(), Reply::Went { root: 0, .. }));
+        if split {
+            take.ask(&Ask::LetGo { roots: vec![1] });
+        }
+        let reply = take.reply();
+        assert!(matches!(reply, Reply::Went { root: 1, .. }), "{reply:?}");
+        assert_eq!(names(&home.join(TRASH_FILES)), ["A", "B"]);
+        assert_eq!(names(&home.join(".local/share/Trash/info")), ["A.trashinfo", "B.trashinfo"]);
+        edit_in_place(&home.join("C"), "NEW");
+        take.ask(&Ask::LetGo { roots: vec![2] });
+        assert!(matches!(take.reply(), Reply::Stayed { root: 2, .. }));
+        assert_eq!(std::fs::read(home.join("C")).unwrap(), b"NEW");
+    }
 }
 
 /// Empty Trash removes only what is in the Trash: where `files` or `info` in it is a link
@@ -2897,6 +2963,25 @@ fn emptying_takes_what_an_earlier_removal_left() {
     assert_eq!(ends, [(1, None, clear.clone()), (2, None, clear.clone()), (0, Some(why), [vec![".emptying".to_owned()], clear].concat())]);
 }
 
+#[test]
+fn a_trash_listing_recovers_what_a_previous_emptying_left() {
+    let (eng, dir) = test_engine();
+    let home = dir.join("home").canonicalize().unwrap();
+    let trash = home.join(".local/share/Trash");
+    std::fs::write(home.join("left"), b"keep").unwrap();
+    let mut stream = Stream::person(&eng);
+    let FolderSaid::Trashed { receipts, .. } = stream.change(1, &FolderAsk::Trash { id: 1, items: vec![Source::at("left")] }) else { panic!() };
+    left_out(&trash, "left");
+    let fault = disk_calls::watch(&trash, |call, path| if call == DiskCall::Rename && path.ends_with(".emptying/files/left") { Err(std::io::Error::from_raw_os_error(libc::EIO)) } else { Ok(()) });
+    let (_, end, _) = stream.list(2, TRASH_FILES, true);
+    assert!(matches!(&end, FolderSaid::Refused { .. }), "a failed recovery must not report an empty Trash: {end:?}");
+    drop(fault);
+    let (items, _, _) = stream.list(3, TRASH_FILES, true);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].trashed(), Some(receipts[0].trashed()));
+    assert_eq!(std::fs::read(trash.join("files/left")).unwrap(), b"keep");
+}
+
 /// The turn to empty the Trash at `trash`, as another program holds it.
 fn turn_of(trash: &Path) -> std::fs::File {
     let turn = std::fs::File::open(trash).unwrap();
@@ -3553,6 +3638,33 @@ fn an_item_whose_record_cannot_go_stays_in_the_trash() {
     assert_eq!(ends, [(); 3].map(|()| (Some("failed".to_owned()), false, vec!["note".to_owned()], vec!["note.trashinfo".to_owned()])));
 }
 
+#[test]
+fn restore_checks_the_destination_again_as_the_item_leaves_the_trash() {
+    let (eng, dir) = test_engine();
+    let home = dir.join("home").canonicalize().unwrap();
+    let trash = home.join(".local/share/Trash");
+    let docs = home.join("Documents");
+    let elsewhere = home.join("Elsewhere");
+    std::fs::create_dir(&docs).unwrap();
+    std::fs::write(docs.join("note"), b"keep").unwrap();
+    let mut stream = Stream::person(&eng);
+    stream.change(1, &FolderAsk::Trash { id: 1, items: vec![Source::at("Documents/note")] });
+    let fault = disk_calls::watch(&trash, move |call, path| {
+        if call == DiskCall::Rename && path.ends_with("files/note") {
+            std::fs::rename(&docs, &elsewhere).unwrap();
+            std::fs::create_dir(&docs).unwrap();
+        }
+        Ok(())
+    });
+    let said = stream.change(2, &FolderAsk::Restore { id: 2, items: vec![Source::at(format!("{TRASH_FILES}/note"))] });
+    drop(fault);
+    assert!(matches!(&said, FolderSaid::Done { placed, stopped: Some(_), .. } if placed.is_empty()), "{said:?}");
+    assert!(names(&home.join("Elsewhere")).is_empty());
+    assert!(names(&home.join("Documents")).is_empty());
+    assert_eq!(std::fs::read(trash.join("files/note")).unwrap(), b"keep");
+    assert!(trash.join("info/note.trashinfo").is_file());
+}
+
 /// Restore that moves another item out of the Trash, put in the place of the one asked for just
 /// then, says that this one isn't there any more, and keeps the record. The other stays where it is
 /// by then, for nothing says whose it is. (Faults: it was said to be restored, and the record went;
@@ -3819,6 +3931,30 @@ fn emptying_leaves_a_folder_that_cannot_have_its_mode_yet() {
     assert_eq!((names(&trash.join("files")), std::fs::metadata(&locked).unwrap().mode() & 0o777, names(&trash).len()), (vec!["locked".to_owned()], 0o500, 2));
 }
 
+#[test]
+fn emptying_waits_for_an_unreadable_record_of_folders_opened_in_the_trash() {
+    let (eng, dir) = test_engine();
+    let home = dir.join("home").canonicalize().unwrap();
+    let trash = home.join(".local/share/Trash");
+    std::fs::create_dir(home.join("locked")).unwrap();
+    std::fs::write(home.join("locked/key"), "key").unwrap();
+    let mut stream = Stream::person(&eng);
+    stream.change(1, &FolderAsk::Trash { id: 1, items: vec![Source::at("locked")] });
+    let locked = opened_in_the_trash(&trash);
+    let modes = trash.join(".emptying/modes");
+    let saved = home.join("saved");
+    std::fs::rename(&modes, &saved).unwrap();
+    std::fs::create_dir(&modes).unwrap();
+    let answer = stream.change(2, &FolderAsk::EmptyTrash { id: 2, only: None });
+    assert!(done(&answer).1.is_some(), "{answer:?}");
+    assert_eq!(std::fs::read(locked.join("key")).unwrap(), b"key");
+    std::fs::remove_dir(&modes).unwrap();
+    std::fs::rename(&saved, &modes).unwrap();
+    super::upload::recover(&eng);
+    assert_eq!(std::fs::metadata(&locked).unwrap().mode() & 0o777, 0o500);
+    assert!(trash.join("info/locked.trashinfo").is_file());
+}
+
 /// A folder that has its own mode again as the daemon starts, though the disk fails to say that it is
 /// written, keeps the one its owner gives it since; and what says its mode stays while the disk can't
 /// say so at all. (Fault: the next start gave it its own again; or nothing said it any more.)
@@ -4067,19 +4203,31 @@ fn emptying_says_why_the_first_that_stays_does() {
 fn emptying_stopped_as_the_trash_is_looked_through_ends_there() {
     let mut ends = Vec::new();
     // (`.` and `..` are passed over.)
-    for (at, of, most) in [(DiskCall::Look, "files", 1), (DiskCall::Entry, "files", 3), (DiskCall::Entry, ".emptying/files", 3)] {
+    for (at, of, most) in [(DiskCall::Look, "files", 1), (DiskCall::Entry, "files", 3), (DiskCall::Entry, ".emptying/files", 3), (DiskCall::Look, "info", 1)] {
         let (eng, dir) = test_engine();
         let home = dir.join("home").canonicalize().unwrap();
         Stream::person(&eng).list(1, TRASH_FILES, false);
-        let files = home.join(".local/share/Trash").join(of);
+        let trash = home.join(".local/share/Trash");
+        let files = trash.join(of);
         std::fs::create_dir_all(&files).unwrap();
-        for n in 0..20 {
-            std::fs::write(files.join(n.to_string()), "x").unwrap();
+        if of == "info" {
+            // A previous recovery reserved several names for this
+            // record. Stop while Empty Trash checks which are its own.
+            std::fs::write(trash.join("files/note"), "left").unwrap();
+            std::fs::write(files.join("note.trashinfo"), "record").unwrap();
+            left_out(&trash, "note");
+            for n in 0..20 {
+                std::fs::hard_link(trash.join(".emptying/info/note.trashinfo"), files.join(format!("{n}.trashinfo"))).unwrap();
+            }
+        } else {
+            for n in 0..20 {
+                std::fs::write(files.join(n.to_string()), "x").unwrap();
+            }
         }
         let (stop, looks) = (Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(std::sync::atomic::AtomicU64::new(0)));
         let (stops, looked) = (stop.clone(), looks.clone());
-        let watched = disk_calls::watch(&files, move |call, _| {
-            if call == at {
+        let watched = disk_calls::watch(&files, move |call, path| {
+            if call == at && (of != "info" || path.extension().is_some_and(|ext| ext == "trashinfo")) {
                 looked.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                 stops.store(true, std::sync::atomic::Ordering::Release);
             }
@@ -4089,7 +4237,7 @@ fn emptying_stopped_as_the_trash_is_looked_through_ends_there() {
         drop(watched);
         ends.push(((1..=most).contains(&looks.load(std::sync::atomic::Ordering::Acquire)), names(&files).len(), done(&said).1.map(str::to_owned)));
     }
-    assert_eq!(ends, [(); 3].map(|()| (true, 20, Some("stopped".to_owned()))));
+    assert_eq!(ends, [(); 4].map(|()| (true, 20, Some("stopped".to_owned()))));
 }
 
 /// Two names of a file that aren't text and are shown the same are told apart: Empty Trash asked

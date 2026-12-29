@@ -36,6 +36,8 @@ pub struct Google {
     pub tokens: usize,
     pub chunked: usize,
     pub misplaced: usize,
+    /// Bytes Drive accepted from each piece of a resumable upload.
+    pub pieces: Vec<usize>,
     /// How long each request takes to be answered.
     pub latency: std::time::Duration,
 }
@@ -229,15 +231,19 @@ pub fn serve(google: Arc<Mutex<Google>>) -> String {
                         hits.sort_by(|a, b| a.1.cmp(&b.1));
                         // Two a page.
                         let from: usize = req.query.get("pageToken").and_then(|p| p.parse().ok()).unwrap_or(0);
-                        // (With each file's MD5, as Drive's md5Checksum.)
+                        let checksums = req.query.get("fields").is_some_and(|fields| fields.contains("md5Checksum"));
                         let page: Vec<serde_json::Value> = hits
                             .iter()
                             .skip(from)
                             .take(2)
                             .map(|(id, n, size)| {
-                                use md5::Digest as _;
-                                let sum: String = md5::Md5::digest(&g.files[id].2).iter().map(|b| format!("{b:02x}")).collect();
-                                serde_json::json!({ "id": id, "name": n, "size": size.to_string(), "md5Checksum": sum })
+                                let mut file = serde_json::json!({ "id": id, "name": n, "size": size.to_string() });
+                                if checksums {
+                                    use md5::Digest as _;
+                                    let sum: String = md5::Md5::digest(&g.files[id].2).iter().map(|b| format!("{b:02x}")).collect();
+                                    file["md5Checksum"] = sum.into();
+                                }
+                                file
                             })
                             .collect();
                         let mut v = serde_json::json!({ "files": page });
@@ -290,37 +296,39 @@ pub fn serve(google: Arc<Mutex<Google>>) -> String {
                         }
                     }
                     ("PUT", p) if p.starts_with("/upload/session/") => {
-                        let sid = p.rsplit('/').next().unwrap().to_owned();
-                        let range = req.headers["content-range"].clone();
-                        let (existing, name, parent, mut got, total) = g.sessions.get(&sid).cloned().unwrap();
+                        let sid = p.rsplit('/').next().unwrap();
+                        let range = &req.headers["content-range"];
+                        let Google { sessions, cut, misplaced, pieces, .. } = &mut *g;
+                        let Some((_, _, _, got, total)) = sessions.get_mut(sid) else {
+                            respond(&mut conn, 404, &[], b"");
+                            return;
+                        };
                         if !range.starts_with("bytes */") {
                             let start: usize = range.trim_start_matches("bytes ").split('-').next().unwrap().parse().unwrap();
                             // (Not from where it got to: refused, and said.)
                             if start != got.len() {
                                 eprintln!("a piece from {start}, where it got to {}", got.len());
-                                g.misplaced += 1;
+                                *misplaced += 1;
                                 json(&mut conn, 400, serde_json::json!({ "error": { "message": "not where it got to" } }));
                                 return;
                             }
-                            // The first piece of the first upload: cut off part way.
-                            if g.cut > 0 {
-                                g.cut -= 1;
-                                let keep = req.body.len() / 2 / (256 << 10) * (256 << 10);
-                                got.extend_from_slice(&req.body[..keep]);
-                                g.sessions.get_mut(&sid).unwrap().3 = got;
-                                drop(conn);
+                            // A cut leaves half the piece, rounded down to a 256 KiB boundary.
+                            let keep = if *cut > 0 { req.body.len() / 2 / (256 << 10) * (256 << 10) } else { req.body.len() };
+                            got.extend_from_slice(&req.body[..keep]);
+                            pieces.push(keep);
+                            if *cut > 0 {
+                                *cut -= 1;
                                 return;
                             }
-                            got.extend_from_slice(&req.body);
-                            g.sessions.get_mut(&sid).unwrap().3 = got.clone();
                         }
-                        if got.len() < total {
+                        if got.len() < *total {
                             let mut h = vec![];
                             if !got.is_empty() {
                                 h.push(("Range", format!("bytes=0-{}", got.len() - 1)));
                             }
                             respond(&mut conn, 308, &h, b"");
                         } else {
+                            let (existing, name, parent, got, _) = sessions.remove(sid).unwrap();
                             let id = match existing {
                                 Some(id) => {
                                     g.files.get_mut(&id).unwrap().2 = got;

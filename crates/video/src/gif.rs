@@ -44,8 +44,18 @@ const TRAIN: usize = 16;
 
 /// The MP4 at `src` as a GIF at `dst`; `progress` told how far (0 to 1).
 pub fn from_mp4(src: &Path, dst: &Path, opts: &Options, cancel: &AtomicBool, progress: &dyn Fn(f32)) -> Result<Made, String> {
-    let out = File::create(dst).map_err(|e| format!("{}: {e}", dst.display()))?;
-    from_mp4_into(src, out, opts, cancel, progress).map(|(made, _)| made)
+    use std::os::unix::fs::MetadataExt as _;
+    encode(src, opts, cancel, progress, |video| {
+        let error = |e| format!("{}: {e}", dst.display());
+        let out = File::options().write(true).create(true).truncate(false).open(dst).map_err(error)?;
+        let metadata = out.metadata().map_err(error)?;
+        if (metadata.dev(), metadata.ino()) == video.source {
+            return Err("the GIF would overwrite the source video".into());
+        }
+        out.set_len(0).map_err(error)?;
+        Ok(out)
+    })
+    .map(|(made, _)| made)
 }
 
 /// [`from_mp4`] into `out`, already open for writing (and empty): one its
@@ -54,11 +64,15 @@ pub fn from_mp4(src: &Path, dst: &Path, opts: &Options, cancel: &AtomicBool, pro
 /// The file is given back whole and synced: what it is (its identity)
 /// read from it, never from its name, which another may have taken.
 pub fn from_mp4_into(src: &Path, out: File, opts: &Options, cancel: &AtomicBool, progress: &dyn Fn(f32)) -> Result<(Made, File), String> {
+    encode(src, opts, cancel, progress, |_| Ok(out))
+}
+
+fn encode(src: &Path, opts: &Options, cancel: &AtomicBool, progress: &dyn Fn(f32), create: impl FnOnce(&crate::read::Video) -> Result<File, String>) -> Result<(Made, File), String> {
     let video = crate::read::Video::open(src)?;
     let (vw, vh) = (video.width, video.height);
     let (ow, oh) = if opts.width > 0 && vw > opts.width { (opts.width, ((u64::from(vh) * u64::from(opts.width) / u64::from(vw)) as u32).max(1)) } else { (vw, vh) };
     let fps = opts.fps.clamp(1, 50);
-    let seconds = video.seconds();
+    let seconds = video.playback()?.end;
     let shown = ((seconds * f64::from(fps)).ceil() as usize).max(1);
     // Pass one: pictures from across it, for the palette.
     let every = shown.div_ceil(TRAIN).max(1);
@@ -88,6 +102,7 @@ pub fn from_mp4_into(src: &Path, out: File, opts: &Options, cancel: &AtomicBool,
     };
     // Pass two: each change a frame, written once the next comes (its
     // delay is till then).
+    let out = create(&video)?;
     let mut gif = gif::Encoder::new(BufWriter::new(out), ow as u16, oh as u16, &palette).map_err(|e| e.to_string())?;
     gif.set_repeat(gif::Repeat::Infinite).map_err(|e| e.to_string())?;
     // (Olo's mark: a comment, so a library knows it whatever it's named.)
@@ -168,13 +183,22 @@ fn changed(was: &[u8], now: &[u8], w: usize, h: usize) -> Option<[usize; 4]> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_bad_source_does_not_erase_a_saved_gif() {
+        let dir = tempfile::tempdir_in("/var/tmp").unwrap();
+        let (src, dst) = (dir.path().join("broken.mp4"), dir.path().join("saved.gif"));
+        std::fs::write(&src, b"no movie header").unwrap();
+        std::fs::write(&dst, b"earlier GIF").unwrap();
+        assert!(from_mp4(&src, &dst, &Options::default(), &AtomicBool::new(false), &|_| {}).is_err());
+        assert_eq!(std::fs::read(&dst).unwrap(), b"earlier GIF");
+    }
+
     /// A recording of a red square moving on grey, two seconds, made a
     /// GIF and read back: its size, a frame a move, the square's colour.
     #[test]
     fn a_recording_made_a_gif() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-gif-test-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        let (mp4_path, gif_path) = (dir.join("r.mp4"), dir.join("r.gif"));
+        let dir = tempfile::tempdir_in("/var/tmp").unwrap();
+        let (mp4_path, gif_path) = (dir.path().join("r.mp4"), dir.path().join("r.gif"));
         let (w, h) = (320u32, 240u32);
         let mut enc = crate::H264::new(w, h, 30).unwrap();
         let mut mp4 = crate::Mp4::create(&mp4_path, w, h, 1000).unwrap();
@@ -191,6 +215,9 @@ mod tests {
         }
         mp4.finish().unwrap();
         let never = AtomicBool::new(false);
+        let alias = dir.path().join("another-name.gif");
+        std::fs::hard_link(&mp4_path, &alias).unwrap();
+        assert!(from_mp4(&mp4_path, &alias, &Options::default(), &never, &|_| {}).is_err());
         let made = from_mp4(&mp4_path, &gif_path, &Options { fps: 10, width: 160 }, &never, &|_| {}).unwrap();
         assert_eq!((made.width, made.height), (160, 120));
         // Olo's mark, in a comment.
@@ -212,7 +239,6 @@ mod tests {
         // The next: only the part that changed.
         let second = r.read_next_frame().unwrap().unwrap();
         assert!(second.width < 160 && second.height < 120, "{}x{}", second.width, second.height);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

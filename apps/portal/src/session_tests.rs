@@ -216,6 +216,12 @@ fn exercise() {
         std::thread::spawn(move || remote.call::<_, _, zbus::zvariant::OwnedFd>("ConnectToEIS", &args))
     };
     allow();
+    // A second --bus launch must leave Deskbar's Stop Remote Control
+    // item in place when the running portal owns the name.
+    let active = olo_protocol::SharingState::load();
+    assert_eq!(active.shares[0].session, path.as_str());
+    assert!(matches!(portal::serve(Some(&address), |_| {}, Default::default()), Err(zbus::Error::NameTaken)));
+    assert_eq!(olo_protocol::SharingState::load(), active);
     let display = UnixListener::bind(olo_protocol::socket_path().unwrap()).unwrap();
     let eis = UnixListener::bind(olo_protocol::eis_socket(&std::env::temp_dir(), &olo_xdg::display_name())).unwrap();
     let next = || loop {

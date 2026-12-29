@@ -17,6 +17,116 @@ struct Host {
     opened: Option<String>,
 }
 
+fn private_rex() -> Option<std::os::unix::net::UnixListener> {
+    let mut scratch = None;
+    if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+        let home = scratch.insert(test_dir::with_limit("rex-folder-", 100)).path();
+        child.env_clear().env("HOME", home).env("XDG_RUNTIME_DIR", home).env("OLO_REX_FILES_SOCKET", home.join("files")).current_dir(home);
+    })
+    .is_some()
+    {
+        return None;
+    }
+    let socket = std::env::current_dir().unwrap().join("files");
+    assert_eq!(olo_kit_base::tracker::rex_files_socket(), socket);
+    olo_folder_view::set_holder(holder::Tracker { hosted: false });
+    olo_folder_view::remote::set(fs::RemoteScheme::Rex, holder::Rex);
+    Some(std::os::unix::net::UnixListener::bind(&socket).unwrap())
+}
+
+#[test]
+fn open_with_offers_the_local_copy_of_a_rex_file() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        time::{Duration, Instant},
+    };
+
+    let Some(listener) = private_rex() else { return };
+    listener.set_nonblocking(true).unwrap();
+    let _lint = lint::Lint::new();
+    let local = std::env::current_dir().unwrap().join("Cached copy.txt");
+    std::fs::write(&local, "Notes").unwrap();
+    let mut entry = fs::entry(&local).unwrap();
+    entry.path = fs::RexPath::new("dev", "/Reports/Notes.txt").to_path_buf();
+    entry.name = "Notes.txt".to_owned();
+    open_with(olo_kit::open_with::OTHER, &[entry]);
+
+    // The chooser names the file it would hand to the selected app.
+    // Give the copy a different name so the two paths are distinguishable.
+    let until = Instant::now() + lint::DRAWN_GUARD;
+    loop {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(request["op"], "read_to_cache");
+                assert_eq!(request["path"], "/Reports/Notes.txt");
+                writeln!(stream, "{}", serde_json::json!({"ok": true, "local": local})).unwrap();
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(e) => panic!("the private Rex socket: {e}"),
+        }
+        let names = olo_kit::ask_windows_with(until.saturating_duration_since(Instant::now()), |cx, to| {
+            cx.flush_then(move |cx| {
+                if let Some(name) = olo_kit::agent::tree(cx).nodes.into_iter().find(|n| n.role == "CheckBox").and_then(|n| n.name) {
+                    let _ = to.send(name);
+                    cx.close_window();
+                }
+            });
+        });
+        if let Some(name) = names.first() {
+            assert!(name.contains("Cached copy.txt"), "the chooser offered {name:?}");
+            break;
+        }
+        assert!(Instant::now() < until, "Open With did not show its choice");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn restoring_remote_columns_lists_one_folder_at_a_time_and_keeps_the_selection() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        os::fd::AsRawFd,
+        time::Duration,
+    };
+    let Some(listener) = private_rex() else { return };
+    let pending = |ms| {
+        let mut poll = libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: one live listener, one writable poll record.
+        let n = unsafe { libc::poll(&mut poll, 1, ms) };
+        assert!(n >= 0);
+        n > 0
+    };
+    let _lint = lint::Lint::new();
+    let at = |path| fs::RexPath::new("dev", path).to_path_buf();
+    let final_dir = at("/src/lib/tests");
+    let selected = at("/src/lib/tests/input.txt");
+    let folder = final_dir.clone();
+    let file = selected.clone();
+    let window = olo_kit::open_window(WindowOptions::new("Files", 820., 420.), move |cx| {
+        let mut view = FolderWin::new(1, at("/src"), ViewMode::Columns, false, cx);
+        view.restore_columns(Some(&folder), &[file]);
+        view
+    });
+    for (path, name, is_dir) in [("/src", "lib", true), ("/src/lib", "tests", true), ("/src/lib/tests", "input.txt", false)] {
+        assert!(pending(10000), "waiting for {path}");
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).unwrap();
+        let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["op"], "list");
+        assert_eq!(request["path"], path);
+        assert!(!pending(50), "another request arrived before {path} was listed");
+        writeln!(stream, "{}", serde_json::json!({"ok": true, "entries": [{"name": name, "is_dir": is_dir}]})).unwrap();
+    }
+    lint::until_drawn(&window, "the file in the last column", move |v, _| v.location() == final_dir && v.selected_paths() == std::slice::from_ref(&selected));
+    window.close();
+}
+
 impl View for Host {
     type Message = ();
 
@@ -25,30 +135,87 @@ impl View for Host {
     }
 }
 
-#[test]
-fn a_hosted_folder_has_tracker_menus_and_keeps_paths_out_of_script_events() {
+fn in_private_home() -> bool {
     // The folder starts at Home. Run this test alone with its own Home,
     // settings and sockets, without changing other tests' environment.
-    const CHILD: &str = "OLO_TRACKER_PANE_TEST";
-    if std::env::var_os(CHILD).is_none() {
-        let scratch = test_dir::new("folder-pane-");
+    let mut folder = None;
+    lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+        let scratch = folder.insert(test_dir::new("folder-pane-"));
         let home = scratch.path().join("Home");
         std::fs::create_dir(&home).unwrap();
         std::fs::write(home.join("Private note"), "Friday").unwrap();
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+        child
             .env_clear()
-            .env(CHILD, "1")
             .env("HOME", &home)
+            .env("TMPDIR", scratch.path())
             .env("XDG_RUNTIME_DIR", scratch.path())
             .env("XDG_STATE_HOME", scratch.path().join("state"))
             .env("XDG_CONFIG_HOME", scratch.path().join("config"))
             .env("XDG_CACHE_HOME", scratch.path().join("cache"))
             .env("XDG_DATA_HOME", scratch.path().join("data"))
-            .env("OLO_POOL_PORT", "0")
-            .status()
-            .unwrap();
-        assert!(status.success());
+            .env("OLO_POOL_PORT", "0");
+    })
+    .is_none()
+}
+
+type Release = std::sync::mpsc::Sender<()>;
+static READING: std::sync::OnceLock<std::sync::mpsc::Sender<Release>> = std::sync::OnceLock::new();
+
+/// Hold a local lookup until the hub answers another message.
+pub(super) fn before_open() {
+    if let Some(reading) = READING.get() {
+        let (release, held) = std::sync::mpsc::channel();
+        reading.send(release).unwrap();
+        held.recv_timeout(std::time::Duration::from_secs(30)).expect("the test released the disk");
+    }
+}
+
+#[test]
+fn a_slow_local_open_keeps_the_tracker_hub_responsive() {
+    if !in_private_home() {
+        return;
+    }
+    use std::{sync::mpsc, time::Duration};
+    struct Ping;
+    let (reading, held) = mpsc::channel();
+    READING.set(reading).unwrap();
+    let (answer, heard) = mpsc::channel();
+    let (opened, folder) = mpsc::channel();
+    let ended = lint::program_that_ends(move |app| {
+        olo_folder_view::set_holder(holder::Tracker { hosted: false });
+        let mut hub = Hub::new(Default::default(), None, Notifier::new(olo_kit::proxy(), "Tracker", APP_ID));
+        let mut opened = Some(opened);
+        olo_kit::message_handler(app, move |message, _| {
+            if message.is::<Ping>() {
+                let _ = answer.send(());
+                return;
+            }
+            hub.message(message);
+            if let Some(Shown { win: Win::Folder(window), .. }) = hub.windows.first()
+                && let Some(send) = opened.take()
+            {
+                let _ = send.send(window.clone());
+            }
+        });
+    });
+    let check = || {
+        let release = held.recv_timeout(Duration::from_secs(10)).expect("the disk lookup started");
+        olo_kit::proxy().send(Ping);
+        let reply = heard.recv_timeout(Duration::from_secs(5));
+        release.send(()).unwrap();
+        reply.expect("the hub stopped answering until the disk replied");
+    };
+    olo_kit::proxy().send(Launch::new(vec![fs::home().join("missing").into_os_string().into_string().unwrap()], None));
+    check();
+    to_hub(FolderAsk::Open { path: fs::home(), from: None });
+    check();
+    folder.recv_timeout(Duration::from_secs(10)).expect("the requested folder opened").close();
+    ended.recv_timeout(Duration::from_secs(10)).expect("Tracker closed");
+}
+
+#[test]
+fn a_hosted_folder_has_tracker_menus_and_keeps_paths_out_of_script_events() {
+    if !in_private_home() {
         return;
     }
 

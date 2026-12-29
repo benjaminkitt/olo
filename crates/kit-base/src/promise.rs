@@ -237,7 +237,7 @@ pub struct Promise {
 /// The folder promises' sockets are in, made the account's alone where it isn't there:
 /// none where the runtime folder isn't the account's and private, or the folder there
 /// isn't.
-fn socket_dir() -> Option<PathBuf> {
+fn socket_dir() -> Option<(PathBuf, std::fs::File)> {
     #[cfg(test)]
     let runtime = tests::RUNTIME.get().cloned().unwrap_or_else(olo_xdg::runtime_dir);
     #[cfg(not(test))]
@@ -245,19 +245,18 @@ fn socket_dir() -> Option<PathBuf> {
     // SAFETY: getuid can't fail.
     let uid = unsafe { libc::getuid() };
     let private = |path: &Path| {
-        std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(path)
-            .and_then(|dir| dir.metadata())
-            .is_ok_and(|m| m.is_dir() && m.uid() == uid && m.mode() & 0o077 == 0)
+        let dir = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path).ok()?;
+        let m = dir.metadata().ok()?;
+        (m.is_dir() && m.uid() == uid && m.mode() & 0o077 == 0).then_some(dir)
     };
-    if !runtime.is_absolute() || !private(&runtime) {
+    if !runtime.is_absolute() {
         return None;
     }
+    private(&runtime)?;
     let dir = runtime.join("olo-promise");
     let _ = std::fs::DirBuilder::new().mode(0o700).create(&dir);
-    private(&dir).then_some(dir)
+    let held = private(&dir)?;
+    Some((dir, held))
 }
 
 /// The sockets of programs that ended with a promise live, cleared from `dir`: each is named
@@ -285,8 +284,18 @@ pub fn promise(of: Of, from: &str, items: Vec<Offered>, kept: impl Fn(Claim) + S
     let socket = match &server.socket {
         Some(socket) => socket.clone(),
         None => {
-            let dir = socket_dir()?;
-            let socket = dir.join(format!("{}-{}.sock", std::process::id(), &token[..16]));
+            let (dir, held) = socket_dir()?;
+            let pid = std::process::id();
+            let name = format!("{pid}-{}.sock", &token[..16]);
+            let direct = dir.join(&name);
+            // Linux has room for 107 bytes before the terminating NUL.
+            // Keep the private folder open for a longer path. The claimant
+            // needs this process's descriptor, even in an older Tracker.
+            let pin = (direct.as_os_str().as_bytes().len() > 107).then_some(held);
+            let socket = match &pin {
+                Some(folder) => PathBuf::from(format!("/proc/{pid}/fd/{}/{name}", folder.as_raw_fd())),
+                None => direct.clone(),
+            };
             let _ = std::fs::remove_file(&socket);
             let listener = UnixListener::bind(&socket).ok()?;
             // (Never waited on in `accept`: a claimant gone since `poll` said it was there
@@ -299,11 +308,12 @@ pub fn promise(of: Of, from: &str, items: Vec<Offered>, kept: impl Fn(Claim) + S
             // (What ended programs left is cleared there, and not where the promise is made: a
             // window's own thread.)
             let serving = move || {
+                let _pin = pin;
                 clear_ended(&dir);
                 serve(listener, path)
             };
             if std::thread::Builder::new().name("olo-promise".into()).spawn(serving).is_err() {
-                let _ = std::fs::remove_file(&socket);
+                let _ = std::fs::remove_file(&direct);
                 return None;
             }
             server.socket = Some(socket.clone());
@@ -535,6 +545,37 @@ mod tests {
             });
         })
         .expect("a private runtime folder takes a promise")
+    }
+
+    #[test]
+    fn another_process_can_claim_a_promise_from_a_long_runtime_path() {
+        let thread = std::thread::current();
+        let test = thread.name().unwrap();
+        let claimant = crate::test_invocation::Invocation { marker: "OLO_TEST_CLAIM", test, args: &["--exact", test, "--nocapture"] };
+        if claimant.is_child() {
+            let offer = Offer::read(std::env::var_os("OLO_TEST_OFFER").unwrap().as_bytes()).unwrap();
+            assert_eq!(claim(&offer, &std::env::current_dir().unwrap()), Ok(()));
+            return;
+        }
+
+        // The server and its runtime folder belong to this test alone.
+        crate::test_language::in_language("en", || {
+            let scratch = crate::test_dir::new("promise");
+            let runtime = scratch.path().join("session-".repeat(14));
+            std::fs::DirBuilder::new().mode(0o700).create(&runtime).unwrap();
+            RUNTIME.set(runtime.clone()).unwrap();
+            let (tx, kept) = mpsc::channel();
+            let drag = made(Of::Drag, tx);
+            let socket = drag.offer.socket.canonicalize().unwrap();
+            assert_eq!(socket.parent().unwrap(), runtime.join("olo-promise").canonicalize().unwrap());
+            assert_eq!(socket.metadata().unwrap().mode() & 0o777, 0o600);
+            let offer = serde_json::to_string(&drag.offer).unwrap();
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command.env_clear().current_dir(scratch.path()).env("OLO_TEST_OFFER", offer);
+            let mut child = claimant.prepare(&mut command).spawn().unwrap();
+            assert!(crate::test_child::wait(&mut child, Instant::now() + HANG_GUARD).success());
+            assert_eq!(kept.recv_timeout(HANG_GUARD).unwrap(), scratch.path().canonicalize().unwrap());
+        });
     }
 
     /// A drag's promise is kept once, for its token, into a plain folder only: a wrong token

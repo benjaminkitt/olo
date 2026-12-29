@@ -401,6 +401,20 @@ fn lcd_darkening_grows_both_stems_equally() {
     }
 }
 
+/// Kurbo counts crossings of a horizontal ray from each sample. Keep
+/// only the original segments that can cross a ray inside each pixel row.
+fn winding_rows(path: &kurbo::BezPath, top: f64, height: usize) -> Vec<kurbo::BezPath> {
+    use kurbo::Shape as _;
+    let segments: Vec<_> = path.segments().map(|segment| (segment, segment.bounding_box())).collect();
+    (0..height)
+        .map(|row| {
+            let y = top + row as f64;
+            let crossing = segments.iter().filter_map(|(segment, bounds)| (bounds.y0 < y + 1.0 && bounds.y1 > y).then_some(*segment));
+            kurbo::BezPath::from_path_segments(crossing)
+        })
+        .collect()
+}
+
 /// A glyph with sharp corners (w, v, A), emboldened as small text
 /// is, never spills out of its bitmap: a pixel its outline doesn't
 /// touch stays empty, at every size, scale and subpixel offset. (A
@@ -409,6 +423,8 @@ fn lcd_darkening_grows_both_stems_equally() {
 #[test]
 fn sharp_glyphs_stay_in_their_box() {
     use kurbo::Shape as _;
+    // An outline that grazes a pixel between samples can leave a little ink.
+    const MAX_STRAY_INK: u8 = 24;
     let data = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fonts/NotoSans[wght].ttf")).expect("Olo's Noto Sans");
     let font = FontRef::new(&data).expect("a font");
     let outlines = font.outline_glyphs();
@@ -438,7 +454,12 @@ fn sharp_glyphs_stay_in_their_box() {
                     glyph.draw(DrawSettings::unhinted(Ppem::new(ppem), &Location::default()), &mut pen).expect("an outline");
                     let path = embolden(&path, f64::from(darkening(points) * scale / 2.0));
                     let (w, h) = (b.size.width.0 as usize, b.size.height.0 as usize);
+                    let rows = winding_rows(&path, f64::from(b.origin.y.0), h);
                     for (i, &a) in pixels.iter().enumerate() {
+                        if a <= MAX_STRAY_INK {
+                            continue;
+                        }
+                        let path = &rows[i / w];
                         let (px0, py0) = ((i % w) as f64 + f64::from(b.origin.x.0), (i / w) as f64 + f64::from(b.origin.y.0));
                         let touched = (0..64).any(|k| path.winding(kurbo::Point::new(px0 + (k % 8) as f64 / 8.0 + 1.0 / 16.0, py0 + (k / 8) as f64 / 8.0 + 1.0 / 16.0)) != 0);
                         if !touched && a > worst.0 {
@@ -449,9 +470,7 @@ fn sharp_glyphs_stay_in_their_box() {
             }
         }
     }
-    // (A pixel the outline only grazes between samples may hold a few
-    // levels.)
-    assert!(worst.0 <= 24, "ink outside the outline: {}/255 ({})", worst.0, worst.1);
+    assert!(worst.0 <= MAX_STRAY_INK, "ink outside the outline: {}/255 ({})", worst.0, worst.1);
 }
 
 /// Glyphs are filled to their true coverage: each pixel of Noto
@@ -481,7 +500,9 @@ fn fill_is_exact() {
             let (x0, y0) = (b.x0.floor(), b.y0.floor());
             let (w, h) = ((b.x1.ceil() - x0) as usize, (b.y1.ceil() - y0) as usize);
             let ours = fill(&mut raster, &path, (-x0, -y0), w, h);
+            let rows = winding_rows(&path, y0, h);
             for (i, &a) in ours.iter().enumerate() {
+                let path = &rows[i / w];
                 let (x, y) = ((i % w) as f64 + x0, (i / w) as f64 + y0);
                 let inside = (0..256).filter(|k| path.winding(kurbo::Point::new(x + (k % 16) as f64 / 16.0 + 1.0 / 32.0, y + (k / 16) as f64 / 16.0 + 1.0 / 32.0)) != 0).count();
                 let d = (i32::from(a) - (inside as f64 * 255.0 / 256.0).round() as i32).unsigned_abs();

@@ -65,29 +65,12 @@ TREE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 12
 TS = ["/usr/bin/python3", os.path.join(TREE, "tools/dev/tsession")]
 NAME = f"{os.environ.get('SHOT_NOTE_NAME') or 'shotnote'}-{os.getpid()}-{secrets.token_hex(3)}"
-BASE = os.environ.get("SHOT_NOTE_SCRATCH") or "/var/tmp"
-os.makedirs(BASE, exist_ok=True)
-# (A folder of this run's own, made new: whatever else is in BASE is never touched.)
-SCRATCH = tempfile.mkdtemp(prefix="olo-shot-note-", dir=BASE)
-HOME = os.path.join(SCRATCH, "home")
-OUT = os.path.join(SCRATCH, "out")
 BUILT = str(runpy.run_path(os.path.join(TREE, "tools/dev/dev-build"))["bin_dir"]())
-RUNTIME = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
 SCREEN = (1280, 800)
 # The notifications' banners stand this far from the screen's right and bottom (`GAP`).
 GAP = 10
 # The screen's lower right, where banners stand (points, scale 1).
 CORNER = (900, 300, 380, 500)
-# What the programs of this run keep, where (its home's, never the caller's: an exported XDG_STATE_HOME
-# would have had the test's record of what Screenshot saved, its posters and its Trash in the caller's).
-XDG = {"XDG_STATE_HOME": f"{HOME}/.local/state", "XDG_CACHE_HOME": f"{HOME}/.cache", "XDG_DATA_HOME": f"{HOME}/.local/share"}
-# (Olo's icons and words where the programs are built away from the tree.)
-ENV = [f"OLO_DATA={TREE}/data", *(f"{k}={v}" for k, v in XDG.items())]
-# The folder the notifications centre runs from (`centre_folder`), what Screenshot's helpers it started said
-# as they ended (a line each: the exit status and the arguments), and what the test's viewer was given.
-BIN = os.path.join(SCRATCH, "bin")
-HELPED = os.path.join(SCRATCH, "helped.txt")
-OPENED = os.path.join(SCRATCH, "opened.txt")
 
 
 def centre_folder():
@@ -201,14 +184,14 @@ def differs(a, b):
     return ImageChops.difference(a, b).getbbox() is not None
 
 
-def drawn(n, base):
+def drawn(n, base, name="acting-on.png"):
     """Banner node `n` (in the screen's points, or None) once the screen shows it: its place no longer
     as it was before any banner (`base`). What the tree has laid out is on the screen only once the
     surface's buffer of that size is: until then a press there is the desktop's."""
     if not n:
         return None
     box = (int(n["x"]), int(n["y"]), max(1, int(n["width"])), max(1, int(n["height"])))
-    now = screen_corner("acting-on.png").crop((box[0] - CORNER[0], box[1] - CORNER[1], box[0] - CORNER[0] + box[2], box[1] - CORNER[1] + box[3]))
+    now = screen_corner(name).crop((box[0] - CORNER[0], box[1] - CORNER[1], box[0] - CORNER[0] + box[2], box[1] - CORNER[1] + box[3]))
     was = base.crop((box[0] - CORNER[0], box[1] - CORNER[1], box[0] - CORNER[0] + box[2], box[1] - CORNER[1] + box[3]))
     return n if differs(now, was) else None
 
@@ -403,18 +386,36 @@ def drag(frm, to, steps=10):
         time.sleep(0.05)
 
 
-def main():
+def require_programs():
     missing = [p for p in ("olo-app-server", "olo-bus", "olo-notifications", "olo-screenshot", "olo-tracker", "olo-deskbar", "olo-pbcopy", "olo-pbpaste") if not os.path.exists(os.path.join(BUILT, p))]
     if missing:
         sys.exit(f"shot-note-check: not built in {BUILT}: {', '.join(missing)} (tools/dev/dev-build -p app_server -p olo-bus -p olo-notifications -p olo-screenshot -p olo-tracker -p olo-deskbar -p olo-pb)")
     if not shutil.which("gdbus"):
         sys.exit("shot-note-check: needs gdbus (glib2)")
+
+
+def main():
     os.makedirs(HOME)
     os.makedirs(OUT)
-    ts("start", NAME, "1280x800", "--light", "--scale", "1", "--home", HOME, check=True)
     passed = False
     try:
-        env = {l.split("=", 1)[0].removeprefix("export "): l.split("=", 1)[1] for l in ts("env", NAME, check=True).stdout.splitlines() if l.startswith("export ") and "=" in l}
+        # A wallpaper can finish loading between two shots. Keep the
+        # workspace colour fixed so only the banners change this corner.
+        settings = {}
+        if given := os.environ.get("TSESSION_SETTINGS"):
+            with open(given) as f:
+                settings.update(json.load(f))
+        settings.update(wallpaper=None, workspace_colors=[[51, 102, 152]])
+        os.environ["TSESSION_SETTINGS"] = os.path.join(SCRATCH, "settings.json")
+        with open(os.environ["TSESSION_SETTINGS"], "w") as f:
+            json.dump(settings, f)
+        ts("start", NAME, "1280x800", "--light", "--scale", "1", "--home", HOME, check=True)
+        env = {}
+        for line in ts("env", NAME, check=True).stdout.splitlines():
+            if line.startswith("export "):
+                assignment, = shlex.split(line.removeprefix("export "))
+                key, value = assignment.split("=", 1)
+                env[key] = value
         bus, display = env["DBUS_SESSION_BUS_ADDRESS"], env["WAYLAND_DISPLAY"]
         viewer(env.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"))
         desk = Desk(bus, run(centre_folder(), "--bus", bus), env)
@@ -429,9 +430,14 @@ def main():
         ts("move", NAME, "640", "560")
         base = screen_corner("base.png")
 
+        def visible(shot, name):
+            return drawn(desk.banner(f"Picture: {os.path.basename(shot)} (drag it out"), base, name)
+
         # 1. A shot is told of, in the lower right, as Screenshot's; its actions carry the very file saved.
         first = shoot()
-        until("its banner on the screen", lambda: differs(screen_corner("first.png"), base))
+        if differs(corner(first), base):
+            sys.exit(f"FAILED: {os.path.basename(first)} differs from the clear corner before any banner appeared")
+        until("its banner on the screen", lambda: visible(first, "first.png"))
         n = until("its notification", lambda: desk.note_of(first))
         look = n["look"]
         runs = {k: a for k, a in n.get("runs", [])}
@@ -444,8 +450,9 @@ def main():
         print(f"ok: {os.path.basename(first)} is told of in a notification in the lower right, Screenshot's, its picture the file, its actions its receipt ({receipt})")
 
         # 2. Shots in a row, each while the banner before it is up: none has it in its picture; each told of.
+        newest = first
         for i in range(N):
-            until("the banner of the one before on the screen", lambda: differs(screen_corner(f"before-{i}.png"), base), 10)
+            until("the banner of the one before on the screen", lambda: visible(newest, f"before-{i}.png"), 10)
             newest = shoot()
             if differs(corner(newest), base):
                 corner(newest).save(os.path.join(OUT, f"with-banner-{i}.png"))
@@ -456,7 +463,7 @@ def main():
         # 3. Another app's notification up too: the next picture has it, and not Screenshot's.
         # (The last one's banner up first: an app's new banners wait a moment after it puts its banners away,
         # its picture being taken; gone before it came up was no "gone by itself".)
-        until("the last shot's banner on the screen", lambda: differs(screen_corner("last-up.png"), base), 10)
+        until("the last shot's banner on the screen", lambda: visible(newest, "last-up.png"), 10)
         until("Screenshot's banners gone by themselves", lambda: not differs(screen_corner("settled.png"), base), 20)
         other = gdbus_notify(bus, "Mail", "Lunch?", "With Ann at one", "[]", "{}", 0)
         time.sleep(1.0)
@@ -548,7 +555,7 @@ def main():
         n = until("its notification", lambda: desk.note_of(shot))
         until("Screenshot holding the clipboard", lambda: mine("--silent"), 10)
         # (Something else copied in the desktop: what holds it is the desktop's, ended with it.)
-        ts("run", NAME, "sh", "-c", f"printf 'something else' | {os.path.join(BUILT, 'olo-pbcopy')}", check=True)
+        ts("run", NAME, "/bin/sh", "-c", "printf 'something else' | \"$1\"", "sh", os.path.join(BUILT, "olo-pbcopy"), check=True)
         wl = dict(desk.env, WAYLAND_DISPLAY=display)
         until("Screenshot to end, its clipboard taken", lambda: not mine("--silent"), 10)
         until("its note no longer open at Screenshot", lambda: not (desk.note_of(shot) or {}).get("live", True), 10)
@@ -642,7 +649,7 @@ def main():
         print(f"ok: a recording made as a GIF is told of, its picture {os.path.basename(poster)} and its length, the GIF its file; put away, no longer shown")
 
         # 9. The History window in Cards: a card's picture dragged onto Tracker is the file there.
-        conf = os.path.join("/var/tmp/olo-dev", NAME, "config", "olo", "notifications.json")
+        conf = os.path.join(env["XDG_CONFIG_HOME"], "olo", "notifications.json")
         settings = json.load(open(conf)) if os.path.exists(conf) else {}
         settings["view"] = "cards"
         os.makedirs(os.path.dirname(conf), exist_ok=True)
@@ -712,15 +719,33 @@ def main():
         print("ok: on an Agent Screen a shot tells nothing")
         passed = True
     finally:
+        folders.keep = not passed
         ts("stop", NAME)
-        # (Its desktop's folder, logs and all, is this run's own, named for it: gone with the rest when
-        # every check passed, kept beside what it saw when one didn't.)
-        desk_dir = os.path.join("/var/tmp/olo-dev", NAME)
         if passed:
-            shutil.rmtree(SCRATCH, ignore_errors=True)
-            shutil.rmtree(desk_dir, ignore_errors=True)
+            shutil.rmtree(SCRATCH)
         else:
-            print(f"(what it saw is kept in {OUT}; its desktop's logs in {desk_dir})")
+            print(f"Pictures kept in {OUT}. Desktop logs kept in {os.path.join(folders.desks, NAME)}.")
 
 
-main()
+if __name__ == "__main__":
+    if "/" in NAME:
+        sys.exit("SHOT_NOTE_NAME must be a desktop name without a path.")
+    require_programs()
+    with runpy.run_path(os.path.join(TREE, "tools/dev/tsession-paths"))["check_folders"](NAME) as folders:
+        RUNTIME = folders.runtime
+        base = os.environ.get("SHOT_NOTE_SCRATCH") or folders.work
+        os.makedirs(base, exist_ok=True)
+        SCRATCH = tempfile.mkdtemp(prefix="olo-shot-note-", dir=base)
+        HOME = os.path.join(SCRATCH, "home")
+        OUT = os.path.join(SCRATCH, "out")
+        # What the programs of this run keep, where (its home's, never the caller's: an exported XDG_STATE_HOME
+        # would have had the test's record of what Screenshot saved, its posters and its Trash in the caller's).
+        XDG = {"XDG_STATE_HOME": f"{HOME}/.local/state", "XDG_CACHE_HOME": f"{HOME}/.cache", "XDG_DATA_HOME": f"{HOME}/.local/share"}
+        # (Olo's icons and words where the programs are built away from the tree.)
+        ENV = [f"OLO_DATA={TREE}/data", *(f"{k}={v}" for k, v in XDG.items())]
+        # The folder the notifications centre runs from (`centre_folder`), what Screenshot's helpers it started said
+        # as they ended (a line each: the exit status and the arguments), and what the test's viewer was given.
+        BIN = os.path.join(SCRATCH, "bin")
+        HELPED = os.path.join(SCRATCH, "helped.txt")
+        OPENED = os.path.join(SCRATCH, "opened.txt")
+        main()

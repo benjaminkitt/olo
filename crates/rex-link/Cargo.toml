@@ -34,7 +34,8 @@ move = ["sync", "agents", "dep:russh", "dep:olo-files"]
 # account (olo-release: TLS and zstd, C both, so built where zig is, as
 # `quic` and `sync` are), its `olo-screen` run, and live screen streaming
 # (shared tile-delta codec in `olo-screen-codec`).
-screens = ["dep:olo-release", "dep:olo-screen-codec", "dep:libc"]
+screens = ["dep:olo-release", "dep:olo-screen-codec", "screen-process"]
+screen-process = ["dep:libc"]
 
 [dependencies]
 olo-files = { workspace = true, optional = true }

@@ -55,7 +55,7 @@ const SLEEP_WAIT: Duration = Duration::from_secs(3);
 /// the user's alone and goes away at logout.
 /// Who the marker belongs to: olo-session outlives in-place reloads, so
 /// its pid names the session (empty outside one: nothing to reload into).
-fn session_id() -> String {
+pub(crate) fn session_id() -> String {
     std::env::var("OLO_SESSION_PID").unwrap_or_default()
 }
 
@@ -63,6 +63,15 @@ fn marker() -> Option<std::path::PathBuf> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR")?;
     let display = std::env::var("WAYLAND_DISPLAY").ok()?;
     Some(olo_xdg::legacy::runtime_file(std::path::Path::new(&dir), &format!("olo-locked-{display}")))
+}
+
+fn save_marker(path: &std::path::Path) -> std::io::Result<()> {
+    use std::io::Write;
+    let directory = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let mut new = tempfile::NamedTempFile::new_in(directory)?;
+    new.write_all(session_id().as_bytes())?;
+    new.persist(path)?;
+    Ok(())
 }
 
 #[derive(Debug)]
@@ -186,8 +195,10 @@ impl<B: Backend + 'static> AnvilState<B> {
             let keyboard = self.seat.get_keyboard().unwrap();
             self.lock.focus_before = keyboard.current_focus();
             keyboard.set_focus(self, None::<KeyboardFocusTarget>, SERIAL_COUNTER.next_serial());
-            if let Some(p) = marker() {
-                let _ = std::fs::write(p, session_id());
+            if let Some(p) = marker()
+                && let Err(error) = save_marker(&p)
+            {
+                warn!(path = ?p, %error, "couldn't record the screen lock for reload");
             }
             self.power_changed();
         }
@@ -475,8 +486,11 @@ impl<B: Backend + 'static> SessionLockHandler for AnvilState<B> {
         // moments. Its lock would come again at the next look.)
         self.stop_screen_saver();
         self.power_activity();
-        if let Some(p) = marker() {
-            let _ = std::fs::remove_file(p);
+        if let Some(p) = marker()
+            && let Err(error) = std::fs::remove_file(&p)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            warn!(path = ?p, %error, "couldn't clear the screen lock for reload");
         }
         self.power_changed();
         // Rescue asked for while locked: its window now.
@@ -571,9 +585,18 @@ fn never_keeps_manual_locks_and_their_sleep_guard_across_reload() {
     isolated_with_env("lock::never_keeps_manual_locks_and_their_sleep_guard_across_reload", &[("WAYLAND_DISPLAY", "sample"), ("OLO_SESSION_PID", "sample")], || {
         let mut rig = Rig::start();
         let _locker = rig.locker();
+        // A reader that already opened the old marker must keep seeing
+        // that complete session id as the new lock replaces it.
+        let path = marker().unwrap();
+        std::fs::write(&path, "earlier").unwrap();
+        let mut earlier = std::fs::File::open(&path).unwrap();
         let (conn, _peer) = crate::ipc::Conn::test_pair();
         rig.state.settings.security.never_lock_by_itself = Some(true);
         assert!(matches!(rig.state.handle_ipc(Request::Lock, &conn), Some(Reply::Ok)));
+        let mut previous = String::new();
+        std::io::Read::read_to_string(&mut earlier, &mut previous).unwrap();
+        assert_eq!(previous, "earlier");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "sample");
         assert!(rig.state.lock.locked());
         assert!(!rig.state.lock_covers_outputs());
         assert!(rig.state.prepare_sleep(Some(())).is_some(), "sleep cut ahead of the manual lock");
@@ -583,6 +606,8 @@ fn never_keeps_manual_locks_and_their_sleep_guard_across_reload() {
         next.state.settings.security.never_lock_by_itself = Some(true);
         next.state.relock();
         assert!(next.state.lock.locked(), "Never opened a locked desktop on reload");
+        smithay::wayland::session_lock::SessionLockHandler::unlock(&mut next.state);
+        assert!(!path.try_exists().unwrap());
     });
 }
 

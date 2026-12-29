@@ -9,7 +9,6 @@
 //! in /etc/yum.repos.d (one that came with a package goes with it).
 
 use std::{
-    cell::RefCell,
     collections::HashMap,
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
@@ -49,7 +48,6 @@ pub struct State {
     list: ListModel,
     /// The repositories shown, as indices.
     rows: Rc<Vec<usize>>,
-    checks: Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
     pub selected: Option<String>,
     /// The package each file came with (None: none, or not known yet).
     owners: HashMap<String, Option<String>>,
@@ -59,7 +57,7 @@ pub struct State {
 
 impl Default for State {
     fn default() -> State {
-        State { list: ListModel::new(false), rows: Rc::default(), checks: Rc::default(), selected: None, owners: HashMap::new(), busy: None, scroll: ScrollHandle::new() }
+        State { list: ListModel::new(false), rows: Rc::default(), selected: None, owners: HashMap::new(), busy: None, scroll: ScrollHandle::new() }
     }
 }
 
@@ -252,8 +250,7 @@ fn list_view(app: &mut OsUpdates, cx: &mut Cx<OsUpdates>) -> Element {
         Column::new("File", 200.0),
     ]);
     let rows = app.r.rows.clone();
-    let checks = app.r.checks.clone();
-    let press = checks.clone();
+    let press_columns = columns.clone();
     let (cell_rows, key_rows, menu_rows) = (rows.clone(), rows.clone(), rows.clone());
     ColumnListView::new(cx, "repos-list", &app.r.list, columns, rows.len(), move |v: &OsUpdates, cell, g| {
         let Some(r) = cell_rows.get(cell.row).and_then(|i| v.repos.get(*i)) else { return };
@@ -263,7 +260,6 @@ fn list_view(app: &mut OsUpdates, cx: &mut Cx<OsUpdates>) -> Element {
             let c = cell.bounds.center();
             let well = style::snap(g, Bounds::new(olo_kit::point(c.x - s / 2.0, c.y - s / 2.0), olo_kit::size(s, s)));
             check_box_look(g, well, &p, r.enabled);
-            checks.borrow_mut().insert(cell.row, cell.bounds);
             agent::record(g, agent::Node { role: "CheckBox", name: Some(r.id.clone().into()), bounds: well, enabled: true, clickable: true, checked: Some(r.enabled), ..Default::default() });
             return;
         }
@@ -288,7 +284,7 @@ fn list_view(app: &mut OsUpdates, cx: &mut Cx<OsUpdates>) -> Element {
         cx.invalidate();
     }))
     .on_press(cx.asks(move |v: &mut OsUpdates, &(row, at): &(usize, Point<Pixels>), cx| {
-        if !press.borrow().get(&row).is_some_and(|b| b.contains(&at)) {
+        if !v.r.list.cell_window_bounds(&press_columns, row, 0).contains(&at) {
             return false;
         }
         message(v, Msg::Toggle(row), cx);

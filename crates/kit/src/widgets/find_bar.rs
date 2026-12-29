@@ -28,10 +28,9 @@ pub fn find_said(query: &str, found: usize, current: Option<usize>, looking: Opt
     }
 }
 
-/// The least width the bar shows whole at: its field, what it found and
-/// its three buttons. A window that may be narrower (Tracker's Quick
-/// Look, as wide as what it shows) widens to it when Find opens; in
-/// less, what it found gives way first, then the field.
+/// Quick Look widens to this when Find opens. In a narrower window
+/// the field leaves room for the result. Previous and Next become
+/// arrows if their names would crowd the field.
 pub const MIN_WIDTH: f32 = 640.0;
 
 /// The bar: `field` (the view's, its Return and ⇧Return its own to
@@ -53,6 +52,8 @@ pub fn find_bar(cx: &WindowCx, field: &Child<TextField>, said: String, found: bo
     // its line 6 points in from the left and out past the right.)
     .absolute()
     .inset_0();
+    let inset = m::WINDOW_INSET - m::TEXT_INSET - 4.0;
+    let (field_w, arrows) = field_width(f32::from(cx.viewport_size().width) - inset - m::SPACING, &said);
     div()
         .relative()
         .h(px(m::TOOLBAR_HEIGHT))
@@ -62,15 +63,15 @@ pub fn find_bar(cx: &WindowCx, field: &Child<TextField>, said: String, found: bo
         .justify_center()
         // The field's text at the window's inset, under the menu bar's
         // first title (a field's text is `TEXT_INSET` and 4 more in).
-        .pl(px(m::WINDOW_INSET - m::TEXT_INSET - 4.0))
+        .pl(px(inset))
         .pr(px(m::SPACING))
         .child(ground)
-        .child(controls(cx, field, StringView::new(said), FIELD, found, false, step, close))
+        .child(controls(cx, field, StringView::new(said), field_w, found, arrows, step, close))
 }
 
 /// The bar's field, where there is room for all of it.
 const FIELD: f32 = 260.0;
-/// [`find_row`]'s field at its least beside Previous and Next, and beside their arrows.
+/// Minimum field widths beside Previous and Next and beside their arrows.
 const FIELD_LEAST: f32 = 160.0;
 const FIELD_LEAST_ARROWS: f32 = 80.0;
 
@@ -81,15 +82,20 @@ const FIELD_LEAST_ARROWS: f32 = 80.0;
 /// gives way to it, and Previous and Next are a pair of arrows where they
 /// would leave the field less than [`FIELD_LEAST`].
 pub fn find_row(cx: &WindowCx, width: f32, field: &Child<TextField>, said: String, found: bool, step: impl Fn(&bool, &mut WindowCx) + 'static, close: impl Fn(&(), &mut WindowCx) + 'static) -> Element {
+    let (field_w, arrows) = field_width(width, &said);
+    controls(cx, field, StringView::new(said).dim(true), field_w, found, arrows, step, close)
+}
+
+fn field_width(width: f32, said: &str) -> (f32, bool) {
     // (The room of the longest it says, whatever it says now: the field keeps its width as
     // the words are typed.)
     let across = |words: &str| f32::from(style::text_width(words.to_owned(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + 1.0;
-    let count = [across(&said), across(words::tr("Not found")), across(&crate::tr!("{} of {}", 99, 999))].into_iter().fold(0.0, f32::max);
+    let count = [across(said), across(words::tr("Not found")), across(&crate::tr!("{} of {}", 99, 999))].into_iter().fold(0.0, f32::max);
     let left = |steps: f32| width - steps - button_width("Close", false) - count - 3.0 * m::SPACING;
     let named = left(button_width("Previous", false) + m::SPACING + button_width("Next", false));
     let arrows = named < FIELD_LEAST;
     let field_w = if arrows { left(2.0 * m::CONTROL_HEIGHT).max(FIELD_LEAST_ARROWS) } else { named }.min(FIELD);
-    controls(cx, field, StringView::new(said).dim(true), field_w, found, arrows, step, close)
+    (field_w, arrows)
 }
 
 /// The field `field_w` across, what is said of what it found, the way to the match before and

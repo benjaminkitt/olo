@@ -4,6 +4,9 @@
 //! keyring had the name by then closed another's session of that path).
 //! On a private bus with olo-secrets serving from a key file.
 
+#[path = "support/private_bus.rs"]
+mod private_bus;
+#[allow(dead_code)]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
 
@@ -15,18 +18,6 @@ use std::{
 
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
-/// End the children before their folder goes, even on a panic.
-struct Started(Vec<std::process::Child>);
-
-impl Drop for Started {
-    fn drop(&mut self) {
-        for c in self.0.iter_mut().rev() {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
-    }
-}
-
 fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
     let start = Instant::now();
     while !ready() {
@@ -35,36 +26,11 @@ fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
     }
 }
 
-#[ignore = "live: secrets, a private bus daemon"]
+#[ignore = "live: Secrets on a private Olo bus"]
 #[test]
 fn a_session_is_closed_by_its_opener_alone() {
-    let folder = test_dir::new("bus-");
-    let dir = folder.path().to_owned();
+    let Some((dir, bus, _broker)) = private_bus::private_keyring("a_session_is_closed_by_its_opener_alone") else { return };
     std::fs::create_dir_all(dir.join("run")).unwrap();
-    std::fs::write(
-        dir.join("bus.conf"),
-        format!(
-            "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\" \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n<busconfig><type>session</type><listen>unix:path={}/bus</listen><policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/><allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>\n",
-            dir.display()
-        ),
-    )
-    .unwrap();
-    // (No bus to run on: said, never passed by; skipped only where that's
-    // asked for, and said so. Astra's second review, 2026-11-28, #49.)
-    let daemon = match Command::new("dbus-daemon").arg(format!("--config-file={}", dir.join("bus.conf").display())).arg("--nofork").stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
-        Ok(d) => d,
-        Err(e) => {
-            // (A machine without dbus-daemon can't run a private bus of its
-            // own: said, and passed over — TODO #41 has one provided where
-            // the suite runs. It used to fail the suite here, which made a
-            // missing tool look like a broken Olo.)
-            eprintln!("skipped: no dbus-daemon to run a private bus on ({e}; TODO #41)");
-            return;
-        }
-    };
-    let mut started = Started(vec![daemon]);
-    wait_for("the bus", || dir.join("bus").exists());
-    let bus = format!("unix:path={}/bus", dir.display());
     std::fs::write(dir.join("keyfile"), b"0123456789abcdef0123456789abcdef").unwrap();
     let olo = Command::new(env!("CARGO_BIN_EXE_olo-secrets"))
         .env("DBUS_SESSION_BUS_ADDRESS", &bus)
@@ -79,7 +45,7 @@ fn a_session_is_closed_by_its_opener_alone() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    started.0.push(olo);
+    let _service = private_bus::Running(olo);
     let serving = || std::fs::read_to_string(dir.join("run/olo-secrets.json")).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()).is_some_and(|v| v["serving"] == true);
     wait_for("olo-secrets serving", serving);
     let connect = || zbus::blocking::connection::Builder::address(bus.as_str()).unwrap().build().unwrap();
@@ -132,8 +98,4 @@ fn a_session_is_closed_by_its_opener_alone() {
     prompt_of(&opener).call::<_, _, ()>("Dismiss", &()).unwrap();
     let to = heard.recv_timeout(Duration::from_secs(10)).expect("its asker wasn't told");
     assert_eq!(to.as_deref(), opener.unique_name().map(|n| n.as_str()), "the dismissal said to every listener");
-
-    drop(started);
-    drop(folder);
-    assert!(!dir.exists());
 }

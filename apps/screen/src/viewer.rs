@@ -153,6 +153,7 @@ struct Saved {
 pub struct Row {
     name: String,
     last_used: Option<u64>,
+    local_history: Option<history::ListedHistory>,
     /// Its history couldn't be read. Without this, no `last_used` means
     /// that nothing has been done on it.
     unreadable: bool,
@@ -165,8 +166,10 @@ pub struct Row {
 impl Row {
     /// Read from the disk, so off the UI thread.
     fn read(name: String) -> Self {
-        let used = history::last_used_fast_checked_in(&history::root(), &name);
-        Self { unreadable: used.is_err(), last_used: used.ok().flatten(), title: history::title(&name), archived: history::archived(&name), name }
+        let observed = history::ListedHistory::read(&history::root(), &name);
+        let unreadable = observed.is_err();
+        let local_history = observed.ok().flatten();
+        Self { unreadable, local_history, last_used: local_history.and_then(|h| h.last_used), title: history::title(&name), archived: history::archived(&name), name }
     }
 
     fn shown(&self) -> &str {
@@ -209,6 +212,18 @@ fn with_row(screen: Screen) -> (Screen, Row) {
 fn listed() -> Vec<Screen> {
     let own = std::env::var("OLO_SCREEN").ok();
     screens::list().into_iter().filter(|s| own.as_deref() != Some(s.name.as_str())).collect()
+}
+
+fn watched_listing() -> (Vec<Screen>, HashSet<(i32, u64)>) {
+    let own = std::env::var("OLO_SCREEN").ok();
+    screens::list_with_start_ticks()
+        .into_iter()
+        .filter(|(s, _)| own.as_deref() != Some(s.name.as_str()))
+        .map(|(s, ticks)| {
+            let key = (s.pid, ticks);
+            (s, key)
+        })
+        .unzip()
 }
 
 /// Open an `eventfd` used to wake a `poll` loop immediately on filesystem
@@ -416,7 +431,7 @@ fn watch_list(proxy: Proxy, list_seq: Arc<AtomicU64>) -> ListWatcher {
     let _ = std::thread::Builder::new().name("screen-list-watch".into()).spawn(move || {
         // Stamp `seq` BEFORE scanning so scans are strictly ordered (Finding 22).
         let seq0 = seq_bg.fetch_add(1, Ordering::SeqCst) + 1;
-        let mut last_screens = listed();
+        let (mut last_screens, mut live_keys) = watched_listing();
         let mut last_rows = rows(&last_screens);
         proxy_bg.send(Msg::Refreshed(seq0, last_screens.clone(), last_rows.clone()));
 
@@ -424,15 +439,8 @@ fn watch_list(proxy: Proxy, list_seq: Arc<AtomicU64>) -> ListWatcher {
         while !stop_bg.load(Ordering::Acquire) {
             // B.11 (#21): key retained pidfds by `(pid, proc_start_ticks)` so
             // PID reuse never keeps an exited pidfd alive across iterations.
-            let mut live_keys: HashSet<(i32, u64)> = HashSet::with_capacity(last_screens.len());
             let mut rescan = false;
-            for s in &last_screens {
-                let Some(ticks) = proc_start_ticks(s.pid) else {
-                    rescan = true;
-                    continue;
-                };
-                let key = (s.pid, ticks);
-                live_keys.insert(key);
+            for &key in &live_keys {
                 rescan |= exited_before_poll(&mut pidfds, key, open_pidfd);
             }
             pidfds.retain(|key, _| live_keys.contains(key));
@@ -467,10 +475,14 @@ fn watch_list(proxy: Proxy, list_seq: Arc<AtomicU64>) -> ListWatcher {
             }
 
             let seq = seq_bg.fetch_add(1, Ordering::SeqCst) + 1;
-            let now_screens = listed();
+            let (now_screens, now_keys) = watched_listing();
+            live_keys = now_keys;
             let now_rows = rows(&now_screens);
             let rows_changed = now_rows.len() != last_rows.len()
-                || now_rows.iter().zip(&last_rows).any(|(a, b)| a.name != b.name || a.title != b.title || a.archived != b.archived || a.last_used != b.last_used || a.unreadable != b.unreadable);
+                || now_rows
+                    .iter()
+                    .zip(&last_rows)
+                    .any(|(a, b)| a.name != b.name || a.title != b.title || a.archived != b.archived || a.local_history != b.local_history || a.unreadable != b.unreadable);
             if now_screens != last_screens || rows_changed {
                 last_screens = now_screens;
                 last_rows = now_rows;
@@ -1147,6 +1159,7 @@ fn host_caps_from_rex(host: &RexHost) -> Option<HostCapabilities> {
         stop_expected: has(&["stop-expected", "stop_expected"]),
         stop_expected_started: has(&["stop-expected-started", "stop_expected_started"]),
         clear_expected: has(&["clear-expected", "clear_expected"]),
+        archive_expected: has(&["archive-expected"]),
         delete_expected: has(&["delete-expected", "delete_expected"]),
         history_purge: has(&["history-purge"]),
         control_lock: has(&["control-lock", "control_lock"]),
@@ -1714,9 +1727,13 @@ pub struct Viewer {
     busy: bool,
     /// The check Stop waits for.
     checking_stop: Option<Arc<StopCheck>>,
+    /// Histories Stop couldn't read and the last list begun before each failure.
+    failed_stop_reads: HashMap<String, u64>,
     /// Shared monotonic sequence number ordering local list & row snapshots.
     list_seq: Arc<AtomicU64>,
     applied_seq: u64,
+    /// Changes to the saved screens an open Archive menu would affect.
+    archive_revision: u64,
     /// Retained directory + `pidfd` watcher (dropped cleanly with `Viewer`).
     list_watch: ListWatcher,
     /// Retained zero-polling Rex Screens watcher (dropped cleanly with `Viewer`).
@@ -1865,8 +1882,10 @@ impl Viewer {
             source: None,
             busy: false,
             checking_stop: None,
+            failed_stop_reads: HashMap::new(),
             list_seq,
             applied_seq: 0,
+            archive_revision: 0,
             list_watch,
             _rex_watch: rex_watch,
             used_watch: None,
@@ -2405,7 +2424,11 @@ impl Viewer {
     /// The running local screens of `chosen` whose histories the list
     /// couldn't read, or hasn't yet.
     fn unread_histories(&self, chosen: &[ScreenId]) -> HashSet<String> {
-        chosen.iter().filter(|id| id.is_local() && self.is_id_running(id) && self.rows.iter().find(|r| r.name == id.name).is_none_or(|r| r.unreadable)).map(|id| id.name.clone()).collect()
+        chosen
+            .iter()
+            .filter(|id| id.is_local() && self.is_id_running(id) && (self.failed_stop_reads.contains_key(&id.name) || self.rows.iter().find(|r| r.name == id.name).is_none_or(|r| r.unreadable)))
+            .map(|id| id.name.clone())
+            .collect()
     }
 
     /// A drive can come back without waking the list watcher. Check
@@ -2455,23 +2478,32 @@ impl Viewer {
             supported: Option<bool>,
             launch: Option<screens::LaunchIdentity>,
         }
-        let pane_latest = self.pane.read(cx).latest_used(cx);
         let reads = reads.filter(|r| r.list_seq >= self.applied_seq);
+        if let Some(reads) = reads {
+            for (name, read) in &reads.histories {
+                if read.is_err() {
+                    self.failed_stop_reads.insert(name.clone(), reads.list_seq);
+                } else {
+                    self.failed_stop_reads.remove(name);
+                }
+            }
+        }
         let (mut unreadable, mut missing_gen) = (Vec::new(), Vec::new());
         let targets: Vec<StopTarget> = chosen
             .into_iter()
             .filter(|id| !self.is_id_disconnected(id))
             .filter_map(|id| {
-                let replay_lu = pane_latest.as_ref().filter(|(pid, _)| pid == &id).map(|(_, ts)| *ts);
+                let replay_lu = self.replay_sidebar_used.as_ref().filter(|(pid, _)| pid == &id).map(|(_, ts)| *ts);
                 match &id.location {
                     ScreenLocation::Local => self.screens.iter().find(|s| s.name == id.name).and_then(|s| {
                         let row = self.rows.iter().find(|r| r.name == id.name);
                         let shown = row.map_or(id.name.as_str(), Row::shown).to_owned();
-                        let used = match reads.and_then(|r| r.histories.get(&id.name)) {
+                        let checked = reads.and_then(|r| r.histories.get(&id.name));
+                        let used = match checked {
                             Some(read) => read.as_ref().ok().copied(),
                             None => row.filter(|r| !r.unreadable).map(|r| r.last_used),
                         };
-                        let expected = used.and_then(|at| capture_stop_expectations(true, Some(s.started), replay_lu, at, at.is_none().then_some(0)).ok());
+                        let expected = used.and_then(|at| capture_stop_expectations(true, Some(s.started), replay_lu.filter(|_| checked.is_none()), at, at.is_none().then_some(0)).ok());
                         let Some((exp_s, exp_lu)) = expected else {
                             unreadable.push(self.single_screen_target_label(&id, &shown));
                             return None;
@@ -2558,7 +2590,7 @@ impl Viewer {
                             continue;
                         }
                         let res = match (&target.id.location, target.launch) {
-                            (ScreenLocation::Local, Some(launch)) => screens::stop_if_launch_expected(&target.id.name, launch, target.last_used),
+                            (ScreenLocation::Local, Some(launch)) => screens::stop_confirmed(&target.id.name, launch, target.last_used),
                             (ScreenLocation::Local, None) => Err("The screen or its connection changed. Try again.".into()),
                             (ScreenLocation::Host { host_id, host_label }, _) => {
                                 // B.3 (#2–#4): guarded Stop requires `"stop-expected"` (not
@@ -2612,6 +2644,7 @@ impl Viewer {
                     && let Some(s) = h.screens.iter_mut().find(|s| s.name == name)
                 {
                     let prev_lu = s.last_used;
+                    let prior_archive = s.archive_target();
                     if lu > 0 {
                         s.last_used = Some(s.last_used.map_or(lu, |prev| prev.max(lu)));
                     }
@@ -2622,6 +2655,11 @@ impl Viewer {
                     let replay = self.replay_sidebar_used.as_ref().filter(|_| !hidden_age);
                     let effective_lu = remote_sidebar_last_used(&host_key, s, replay).unwrap_or(0);
                     let is_sel = sel.as_ref().is_some_and(|id| matches!(&id.location, ScreenLocation::Host { host_id, .. } if host_id == &host_key) && id.name == name);
+                    if prior_archive != s.archive_target()
+                        && (is_sel || self.choice.also().iter().any(|id| Self::belongs_to_host(id, &host_key) && id.name == name))
+                    {
+                        self.archive_revision = self.archive_revision.wrapping_add(1);
+                    }
                     if is_sel {
                         selected_touched = true;
                         visible_touched = true;
@@ -2633,14 +2671,23 @@ impl Viewer {
                             visible_touched = true;
                         }
                     }
-                    // If the host summary pane (`Selection::Host(host_key)`) is open,
-                    // only redraw if its displayed short age text actually changed.
-                    if !visible_touched && matches!(self.choice.shown(), Some(Selection::Host(hk)) if hk == &host_key) {
-                        let old_word = prev_lu.map(|t| olo_kit::ago::short(Duration::from_millis(now_ms.saturating_sub(t))));
-                        let new_word = s.last_used.map(|t| olo_kit::ago::short(Duration::from_millis(now_ms.saturating_sub(t))));
-                        if old_word != new_word {
-                            visible_touched = true;
-                        }
+                    // A folded host still lists its screens in the summary.
+                    // Even two rows that say “now” can change places.
+                    if !visible_touched
+                        && prev_lu != s.last_used
+                        && (self.show_archived || s.state != HostScreenState::Archived)
+                        && matches!(self.choice.shown(), Some(Selection::Host(hk)) if hk == &host_key)
+                    {
+                        use std::cmp::Reverse;
+                        let (state, latest) = (s.state, s.last_used);
+                        let age = |t| olo_kit::ago::short(Duration::from_millis(now_ms.saturating_sub(t)));
+                        let old = (Reverse(prev_lu), name.as_str());
+                        let new = (Reverse(latest), name.as_str());
+                        visible_touched = (!hidden_age && prev_lu.map(age) != latest.map(age))
+                            || h.screens.iter().any(|other| {
+                                let key = (Reverse(other.last_used), other.name.as_str());
+                                other.state == state && new < key && key < old
+                            });
                     }
                 }
             }
@@ -2655,6 +2702,19 @@ impl Viewer {
 
         self.rex_model_rev = self.rex_model_rev.wrapping_add(1);
         clear_stale_remote_replay_activity(&mut self.replay_sidebar_used, &snap.replay_eligible);
+        if self.selected_screen().into_iter().chain(self.choice.also()).any(|id| {
+            let ScreenLocation::Host { host_id, .. } = &id.location else { return false };
+            let selected = |hosts: &[RexHost]| {
+                let host = hosts.iter().find(|h| &h.key == host_id && h.state.is_connected())?;
+                let screen = host.screens.iter().find(|s| s.name == id.name)?;
+                Some((screen.state, screen.archive_target()))
+            };
+            self.rex_epoch != prev_epoch
+                || snap.host_conn_revs.as_ref().is_some_and(|revs| revs.get(host_id) != self.host_epochs.get(host_id))
+                || selected(&self.rex_hosts) != selected(&new_hosts)
+        }) {
+            self.archive_revision = self.archive_revision.wrapping_add(1);
+        }
         self.rex_hosts = new_hosts;
         self.outline_cache = None;
 
@@ -2692,10 +2752,27 @@ impl Viewer {
                 if !accept_list_seq(&mut self.applied_seq, seq, true) {
                     return;
                 }
+                self.failed_stop_reads.retain(|_, read_at| *read_at >= seq);
                 if self.replay_sidebar_used.as_ref().is_some_and(|(id, _)| {
                     id.is_local() && (rows.iter().find(|row| row.name == id.name).is_none_or(|row| row.last_used.is_none()) || local_screen_is_archived(&id.name, &screens, &rows))
                 }) {
                     self.clear_replay_sidebar();
+                }
+                // A popup can stay open while a saved screen is replaced.
+                // Activity on other screens leaves its actions alone.
+                if self.selected_screen().into_iter().chain(self.choice.also()).any(|id| {
+                    if !id.is_local() {
+                        return false;
+                    }
+                    let target = |running: &[Screen], listed: &[Row]| {
+                        if running.iter().any(|s| s.name == id.name) {
+                            return None;
+                        }
+                        listed.iter().find(|row| row.name == id.name).map(|row| (row.local_history, row.archived))
+                    };
+                    target(&self.screens, &self.rows) != target(&screens, &rows)
+                }) {
+                    self.archive_revision = self.archive_revision.wrapping_add(1);
                 }
                 self.screens = screens;
                 self.rows = rows;
@@ -2899,7 +2976,21 @@ impl Viewer {
         ]
     }
 
+    fn archive_popup_command(&self, command: &str) -> String {
+        format!("{command}\t{}\t{}", self.choice.changes(), self.archive_revision)
+    }
+
     fn run(&mut self, command: &str, cx: &mut Cx<Self>) {
+        let command = match command.split_once('\t') {
+            Some((verb @ ("archive" | "unarchive"), _)) => {
+                if command != self.archive_popup_command(verb) {
+                    self.alert(olo_kit::tr!("The screen or its connection changed. Try again."), cx);
+                    return;
+                }
+                verb
+            }
+            _ => command,
+        };
         // Agy-review R1 #1: dispatch `Show on TV` menu items for a single
         // running local screen before falling through to `ScreenPane::run_command`.
         if let Some(shown) = airplay_shown_for(&self.chosen(), |id| self.is_id_running(id))
@@ -2923,9 +3014,9 @@ impl Viewer {
             }
             "new-local" => self.new_screen(cx),
             "shares-everywhere" => shares::open_everywhere(&mut self.shares_everywhere),
-            "archive" => self.archive(true, cx),
+            "archive" => self.archive(true),
             "start-stopped" => self.start_chosen(cx),
-            "unarchive" => self.archive(false, cx),
+            "unarchive" => self.archive(false),
             "delete" => self.ask_delete(cx),
             "select-all" => self.select_all(cx),
             "deselect" => self.choice.clear_also(),
@@ -2950,7 +3041,22 @@ impl Viewer {
     /// Local-only list sections (`Running`, `Stopped`, `Archived`).
     fn local_groups(&self) -> Vec<(&'static str, Vec<&Row>)> {
         let running = |n: &str| self.screens.iter().any(|s| s.name == n);
-        let mut groups = vec![("Running", self.rows.iter().filter(|r| running(&r.name)).collect()), ("Stopped", self.rows.iter().filter(|r| !running(&r.name) && !r.archived).collect())];
+        let mut groups: Vec<(_, Vec<&Row>)> =
+            vec![("Running", self.rows.iter().filter(|r| running(&r.name)).collect()), ("Stopped", self.rows.iter().filter(|r| !running(&r.name) && !r.archived).collect())];
+        // Only the screen playing back can have a newer time than the
+        // sorted list. Keep the checked times intact for Stop and Delete.
+        if let Some((id, at)) = &self.replay_sidebar_used
+            && id.is_local()
+        {
+            for (_, group) in &mut groups {
+                if let Some(index) = group.iter().position(|row| row.name == id.name && row.last_used < Some(*at)) {
+                    let row = group.remove(index);
+                    let place = group.partition_point(|other| (std::cmp::Reverse(other.last_used), &other.name) < (std::cmp::Reverse(Some(*at)), &row.name));
+                    group.insert(place, row);
+                    break;
+                }
+            }
+        }
         if self.show_archived {
             groups.push(("Archived", self.rows.iter().filter(|r| !running(&r.name) && r.archived).collect()));
         }
@@ -3110,7 +3216,8 @@ impl Viewer {
             [one] if one.is_local() && running(one) => menu.submenu(Menu::airplay("Show on TV", &olo_kit::airplay::paired(), "")).separator(),
             _ => menu,
         };
-        menu.item("Rename…", "rename")
+        let mut menu = menu
+            .item("Rename…", "rename")
             .enabled(active.len() == 1 && chosen.len() == 1)
             .separator()
             .item(say("Start", delete, ""), "start-stopped")
@@ -3123,36 +3230,44 @@ impl Viewer {
             .enabled(stop > 0)
             .separator()
             .item(say("Delete", delete, "…"), "delete")
-            .enabled(delete > 0)
+            .enabled(delete > 0);
+        for item in &mut menu.items {
+            if let olo_kit::menu::MenuItem::Action(action) = item
+                && action.enabled
+                && matches!(action.command.as_ref(), "archive" | "unarchive")
+            {
+                action.popup_command = Some(self.archive_popup_command(&action.command).into());
+            }
+        }
+        menu
     }
 
-    fn archive(&mut self, on: bool, cx: &mut Cx<Self>) {
-        let targets: Vec<ScreenId> = self.chosen().into_iter().filter(|id| !self.is_id_disconnected(id) && !self.is_id_running(id) && self.is_id_archived(id) != on).collect();
+    fn archive(&self, on: bool) {
+        let targets: Vec<_> = self
+            .chosen()
+            .into_iter()
+            .filter(|id| !self.is_id_disconnected(id) && !self.is_id_running(id) && self.is_id_archived(id) != on)
+            .map(|id| {
+                let (local, remote) = match &id.location {
+                    ScreenLocation::Local => (self.rows.iter().find(|row| row.name == id.name).and_then(|row| row.local_history), None),
+                    ScreenLocation::Host { host_id, .. } => (None, self.find_remote(host_id, &id.name).and_then(|(_, s)| s.archive_target())),
+                };
+                (id, local, remote)
+            })
+            .collect();
         if targets.is_empty() {
             return;
         }
-        // Finding 26: never mutate `rex_hosts` optimistically before the remote
-        // archive RPC succeeds (Rex's `follow` stream updates authoritative state
-        // on success, and a refusal leaves zero invented state on screen).
-        for id in &targets {
-            if id.is_local()
-                && let Some(r) = self.rows.iter_mut().find(|r| r.name == id.name)
-            {
-                r.archived = on;
-                self.outline_cache = None;
-                if on && self.replay_sidebar_used.as_ref().is_some_and(|(shown, _)| shown == id) {
-                    self.clear_replay_sidebar();
-                }
-            }
-        }
+        // Keep the current rows until the local watcher or Rex confirms
+        // the change. A refusal may leave the files exactly as they were.
         let client = self.rex_client();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
             let mut failed = Vec::new();
-            for id in &targets {
+            for (id, local, remote) in targets {
                 let res = match &id.location {
-                    ScreenLocation::Local => history::set_archived(&id.name, on),
-                    ScreenLocation::Host { host_id, .. } => client.archive(host_id, &id.name, on),
+                    ScreenLocation::Local => screens::archive_listed(&id.name, on, local),
+                    ScreenLocation::Host { host_id, .. } => client.archive_listed(host_id, &id.name, on, remote),
                 };
                 if let Err(e) = res {
                     failed.push(e);
@@ -3160,7 +3275,6 @@ impl Viewer {
             }
             proxy.send(Msg::Changed(failed));
         });
-        self.keep_choice_listed(cx);
     }
 
     /// Ask before deleting stopped screens. Captures `expected_started = Some(0)`
@@ -3829,52 +3943,31 @@ impl Viewer {
             .h(px(m::LABEL_ROW))
         };
 
-        let detail_el = if detail_before.is_empty() && detail_mono.is_none() && detail_after.is_empty() {
-            None
+        let p = theme::palette();
+        let detail_el = if let Some(cmd) = detail_mono {
+            // The account command and the project instructions both need to
+            // fit in a narrow tile. Keep the command in the monospace font.
+            let mut runs = Vec::new();
+            for (text, mono) in [(&detail_before, false), (&cmd, true), (&detail_after, false)] {
+                if !text.is_empty() {
+                    runs.push(TextRun {
+                        len: text.len(),
+                        font: if mono { style::mono_font(FontWeight::NORMAL) } else { style::ui_font(FontWeight::NORMAL) },
+                        color: if mono { style::c(p.panel_text) } else { style::secondary_text(&p) },
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                        size: None,
+                    });
+                }
+            }
+            let line = olo_kit::styled_text(format!("{detail_before}{cmd}{detail_after}"), runs);
+            Some(div().w_full().text_center().line_height(olo_kit::relative(style::LINE_HEIGHT)).child(line).into_element())
         } else {
-            let before = detail_before;
-            let mono = detail_mono;
-            let after = detail_after;
-            Some(
-                canvas(move |g, b| {
-                    let p = theme::palette();
-                    let ink = style::secondary_text(&p);
-                    let ui = style::ui_font(FontWeight::NORMAL);
-                    if let Some(cmd) = &mono {
-                        let mono_font = style::mono_font(FontWeight::NORMAL);
-                        let full: SharedString = format!("{before}{cmd}{after}").into();
-                        let mut runs = Vec::new();
-                        if !before.is_empty() {
-                            runs.push(TextRun { len: before.len(), font: ui.clone(), color: ink, background_color: None, underline: None, strikethrough: None, size: None });
-                        }
-                        runs.push(TextRun { len: cmd.len(), font: mono_font, color: style::c(p.panel_text), background_color: None, underline: None, strikethrough: None, size: None });
-                        if !after.is_empty() {
-                            runs.push(TextRun { len: after.len(), font: ui.clone(), color: ink, background_color: None, underline: None, strikethrough: None, size: None });
-                        }
-                        let t = style::label_runs_fit(g, b.center().x, b.center().y, style::Align::Center, full.clone(), style::PLAIN_SIZE, &runs, b.size.width);
-                        agent::record(g, agent::Node::label(full, t));
-                    } else {
-                        let s = SharedString::from(before.clone());
-                        let t = style::label_fit(g, b.center().x, b.center().y, style::Align::Center, s.clone(), style::PLAIN_SIZE, ui, ink, b.size.width);
-                        agent::record(g, agent::Node::label(s, t));
-                    }
-                })
-                .w_full()
-                .h(px(m::LABEL_ROW)),
-            )
+            (!detail_before.is_empty()).then(|| olo_kit::widgets::StringView::new(detail_before).dim(true).centred(true).cut(true).height(m::LABEL_ROW).into_element())
         };
-
-        let extra_el = extra_note.map(|note| {
-            let s = SharedString::from(note);
-            canvas(move |g, b| {
-                let p = theme::palette();
-                let ink = tertiary_ink(&p, p.panel_background);
-                let t = style::label_fit(g, b.center().x, b.center().y, style::Align::Center, s.clone(), style::DETAIL_SIZE, style::ui_font(FontWeight::NORMAL), ink, b.size.width);
-                agent::record(g, agent::Node::label(s.clone(), t));
-            })
-            .w_full()
-            .h(px(m::LABEL_ROW))
-        });
+        let extra_el = extra_note.map(|note| olo_kit::widgets::StringView::new(note).size(style::DETAIL_SIZE).centred(true).wrap(true).lines(3).dim(true));
+        let short = f32::from(cx.viewport_size().height) < 280.;
 
         let btn = action.map(|(label, cmd, enabled)| {
             let id = if cmd.starts_with("open-host:") { "show-in-rex" } else { "empty-action" };
@@ -3889,7 +3982,7 @@ impl Viewer {
             .flex_col()
             .items_center()
             .justify_center()
-            .px(px(m::WINDOW_INSET * 2.0))
+            .px(px(m::WINDOW_INSET))
             .child(
                 div()
                     .w_full()
@@ -3898,13 +3991,31 @@ impl Viewer {
                     .flex_col()
                     .items_center()
                     .child(icon)
-                    .child(div().h(px(16.0)))
+                    .child(div().h(px(if short { m::TIGHT } else { m::WINDOW_INSET })))
                     .child(title_el)
                     .children(detail_el.map(|d| div().w_full().mt(px(4.0)).child(d)))
                     .children(extra_el.map(|d| div().w_full().mt(px(4.0)).child(d)))
-                    .children(btn.map(|b| div().mt(px(20.0)).child(b))),
+                    .children(btn.map(|b| div().mt(px(if short { m::STACK } else { m::WINDOW_INSET })).child(b))),
             )
             .into_any_element()
+    }
+
+    fn empty_account_pane(&self, icon: &'static str, title: String, host: Option<&RexHost>, action: (String, String, bool), cx: &mut Cx<Self>) -> Element {
+        // Translate the whole sentence so the command can move and still use the monospace font.
+        let command = start_command_for_host(host);
+        let instruction = olo_kit::tr!("Run {} or use the button below.", command);
+        let (before, after) = instruction.split_once(&command).unwrap_or(("", ""));
+        self.host_or_empty_pane(
+            icon,
+            false,
+            title,
+            before.into(),
+            Some(command),
+            after.into(),
+            Some(olo_kit::tr!("To watch a project’s agent, open Agent Screens in Olo Agent Armada.").into()),
+            Some(action),
+            cx,
+        )
     }
 
     fn host_summary_pane(&self, host_key: &str, cx: &mut Cx<Self>) -> Element {
@@ -3914,19 +4025,9 @@ impl Viewer {
             let running = local_groups.iter().find(|(g, _)| *g == "Running").map_or(0, |(_, rs)| rs.len());
             let stopped = local_groups.iter().find(|(g, _)| *g == "Stopped").map_or(0, |(_, rs)| rs.len());
             let archived = local_groups.iter().find(|(g, _)| *g == "Archived").map_or(0, |(_, rs)| rs.len());
-            let new_local_label = if busy { "Starting…".to_owned() } else { "New Screen on This Computer…".to_owned() };
+            let new_local_label = if busy { olo_kit::tr!("Starting…").into() } else { olo_kit::tr!("New Screen on This Computer…").into() };
             if running + stopped + archived == 0 {
-                return self.host_or_empty_pane(
-                    "desktop",
-                    false,
-                    "No screens on this computer.".into(),
-                    "An agent starts one with ".into(),
-                    Some(start_command_for_host(None)),
-                    ", or start one yourself.".into(),
-                    None,
-                    Some((new_local_label, "new-local".into(), !busy)),
-                    cx,
-                );
+                return self.empty_account_pane("desktop", olo_kit::tr!("No account screens on this computer.").into(), None, (new_local_label, "new-local".into(), !busy), cx);
             }
             // Design B.3: selected This Computer WITH screens gets header + sunken list well.
             let mut items = Vec::new();
@@ -3946,22 +4047,18 @@ impl Viewer {
         }
 
         let Some(host) = self.rex_hosts.iter().find(|h| h.key == host_key) else {
-            return self.host_or_empty_pane(
+            return self.empty_account_pane(
                 "agent-screens",
-                false,
-                "No agent screens yet.".into(),
-                "An agent starts one with ".into(),
-                Some(start_command_for_host(None)),
-                ", or start one yourself.".into(),
+                olo_kit::tr!("No account screens yet.").into(),
                 None,
-                Some((if busy { "Starting…".into() } else { "New Screen…".into() }, "new-local".into(), !busy)),
+                (if busy { olo_kit::tr!("Starting…").into() } else { olo_kit::tr!("New Screen…").into() }, "new-local".into(), !busy),
                 cx,
             );
         };
 
         let visible = self.host_visible_screens(host);
         let open_cmd = format!("open-host:{}", host.key);
-        let new_host_label = if busy { "Starting…".to_owned() } else { format!("New Screen on {}…", host.label) };
+        let new_host_label = if busy { olo_kit::tr!("Starting…").into() } else { olo_kit::tr!("New Screen on {}…", host.label) };
         let new_host_cmd = format!("new-host:{}", host.key);
 
         match host.state {
@@ -4028,17 +4125,9 @@ impl Viewer {
                     cx,
                 )
             }
-            RexHostConn::Connected if visible.is_empty() => self.host_or_empty_pane(
-                "rex",
-                false,
-                format!("No screens on {}.", host.label),
-                "An agent there starts one with ".into(),
-                Some(start_command_for_host(Some(host))),
-                ", or start one yourself.".into(),
-                None,
-                Some((new_host_label, new_host_cmd, !busy)),
-                cx,
-            ),
+            RexHostConn::Connected if visible.is_empty() => {
+                self.empty_account_pane("rex", olo_kit::tr!("No account screens on {}.", host.label), Some(host), (new_host_label, new_host_cmd, !busy), cx)
+            }
             RexHostConn::Connected => {
                 // Design B.3 (Opus 3): selected connected host WITH screens
                 // renders the screen-style header block + BeOS sunken well list.
@@ -4117,15 +4206,11 @@ impl View for Viewer {
             self.set_pane_visible(false, cx);
             let bar = MenuBar::of(self, cx, |v, cx| v.menus(cx));
             let busy = self.busy;
-            let empty = self.host_or_empty_pane(
+            let empty = self.empty_account_pane(
                 "agent-screens",
-                false,
-                "No agent screens yet.".into(),
-                "An agent starts one with ".into(),
-                Some(start_command_for_host(None)),
-                ", or start one yourself.".into(),
+                olo_kit::tr!("No account screens yet.").into(),
                 None,
-                Some((if busy { "Starting…".into() } else { "New Screen…".into() }, "new-local".into(), !busy)),
+                (if busy { olo_kit::tr!("Starting…").into() } else { olo_kit::tr!("New Screen…").into() }, "new-local".into(), !busy),
                 cx,
             );
             return div().size_full().flex().flex_col().bg(style::c(p.panel_background)).child(bar).child(div().flex_1().min_h_0().child(empty)).into_any_element();
@@ -4285,7 +4370,7 @@ mod tests {
             a11y: None,
         };
         let launch = screen.launch_identity();
-        let row = Row { name, last_used: None, unreadable: false, title: None, archived: false };
+        let row = Row { name, last_used: None, unreadable: false, local_history: None, title: None, archived: false };
         viewer.told(Box::new(Msg::Refreshed(100 + u64::from(token), vec![screen], vec![row])), cx);
         let Some(BoundSource::Local { source, launch: Some(bound) }) = &viewer.source else { panic!("refresh did not bind the local screen") };
         assert_eq!(*bound, launch);
@@ -4432,6 +4517,150 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_stale_archive_menu_cannot_hide_a_replacement_with_empty_history() {
+        let own = tempfile::tempdir().unwrap();
+        if !in_own_program("viewer::tests::a_stale_archive_menu_cannot_hide_a_replacement_with_empty_history", own.path()) {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let root = history::root();
+        let folder = root.join("qa");
+        let make = || {
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("screen.json"), "{}").unwrap();
+            Row::read("qa".into())
+        };
+        let original = make();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Archive test", 1000.0, 680.0), |cx| Viewer::new(None, cx));
+        window.update(move |v, cx| {
+            let seq = begin_list(v);
+            v.told(Box::new(Msg::Refreshed(seq, vec![], vec![original])), cx);
+            v.row_menu(ScreenId::local("qa"), point(px(40.), px(80.)), cx);
+        });
+        assert!(olo_kit::lint::drawn(&window, |cx| olo_kit::menu::shown(cx).is_some()));
+        std::fs::rename(&folder, root.join("previous")).unwrap();
+        let replacement = make();
+        window.update(move |v, cx| {
+            let seq = begin_list(v);
+            v.told(Box::new(Msg::Refreshed(seq, vec![], vec![replacement])), cx);
+        });
+        assert!(olo_kit::lint::drawn(&window, |cx| olo_kit::menu::choose_shown(cx, "archive")));
+        let refusal = stop_messages(&window);
+        window.close();
+        assert!(matches!(refusal.as_slice(), [one] if one.contains("changed")), "old menu was accepted: {refusal:?}");
+        assert!(!history::archived("qa"));
+    }
+
+    #[test]
+    fn a_remote_archive_menu_cannot_hide_a_replacement_with_empty_history() {
+        let own = tempfile::tempdir().unwrap();
+        if !in_own_program("viewer::tests::a_remote_archive_menu_cannot_hide_a_replacement_with_empty_history", own.path()) {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Remote archive", 1000.0, 680.0), |cx| Viewer::new(None, cx));
+        let listed = |inode: u64| {
+            let mut host = sample_host("h1", "dev-box", RexHostConn::Connected, true);
+            host.screens.push(serde_json::from_value(serde_json::json!({
+                "name": "qa", "state": "stopped", "actions": 0,
+                "archive_directory": {"device": 1, "inode": inode, "changed": 14, "changed_ns": 0},
+            })).unwrap());
+            host
+        };
+        window.update(move |v, cx| {
+            hosts_are(v, cx, vec![listed(1)]);
+            v.row_menu(ScreenId::host("h1", "dev-box", "qa"), point(px(40.), px(80.)), cx);
+        });
+        assert!(olo_kit::lint::drawn(&window, |cx| olo_kit::menu::shown(cx).is_some()));
+        window.update(move |v, cx| hosts_are(v, cx, vec![listed(2)]));
+        assert!(olo_kit::lint::drawn(&window, |cx| olo_kit::menu::choose_shown(cx, "archive")));
+        let refusal = stop_messages(&window);
+        window.close();
+        assert!(matches!(refusal.as_slice(), [one] if one.contains("changed")), "old menu was accepted: {refusal:?}");
+    }
+
+    #[test]
+    fn a_folded_host_reorders_its_summary_while_both_screens_still_say_now() {
+        let own = tempfile::tempdir().unwrap();
+        if !in_own_program("viewer::tests::a_folded_host_reorders_its_summary_while_both_screens_still_say_now", own.path()) {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Screen order", 1000.0, 680.0), |cx| Viewer::new(None, cx));
+        let now = history::now_ms();
+        window.update(move |v, cx| {
+            let mut host = sample_host("h1", "dev-box", RexHostConn::Connected, true);
+            host.screens = [("A", now - 2), ("B", now - 3)]
+                .into_iter()
+                .map(|(name, at)| RexScreen {
+                    name: name.into(),
+                    title: None,
+                    state: HostScreenState::Stopped,
+                    width: 800,
+                    height: 600,
+                    scale: 1.0,
+                    sound: false,
+                    pid: None,
+                    started: None,
+                    launch_token: None,
+                    local_history: None,
+                    archive_directory: None,
+                    last_used: Some(at),
+                    actions: Some(1),
+                    controlled: false,
+                    controlled_by: None,
+                    owner: None,
+                    started_by: None,
+                })
+                .collect();
+            hosts_are(v, cx, vec![host]);
+            v.collapsed_hosts.insert("h1".into());
+            v.select(Some(Selection::Host("h1".into())), cx);
+        });
+        let order = || {
+            olo_kit::lint::drawn(&window, |cx| {
+                olo_kit::agent::tree(cx)
+                    .nodes
+                    .into_iter()
+                    .filter(|node| node.role == "ListItem")
+                    .filter_map(|node| node.name?.strip_suffix(" · dev-box · stopped").map(str::to_owned))
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(order(), ["A", "B"]);
+        window.update(move |v, cx| {
+            v.rex_mailbox.publish_last_used(&v.proxy, 1, true, "h1".into(), "B".into(), now - 1, Some(2));
+            v.apply_rex_mailbox(cx);
+        });
+        let after = order();
+        window.close();
+        assert_eq!(after, ["B", "A"]);
+    }
+
+    #[test]
+    fn empty_viewer_points_to_project_screens_in_armada() {
+        let own = crate::test_dir::with_limit("empty-screens-", 107 - "/olo-menus-4294967295.sock".len());
+        if !in_own_program("viewer::tests::empty_viewer_points_to_project_screens_in_armada", own.path()) {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Agent Screens", 1000.0, 680.0), |cx| Viewer::new(None, cx));
+        let words: Vec<_> = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes.into_iter().filter_map(|n| n.name).collect());
+        window.close();
+        for expected in ["No account screens yet.", "olo-screen start checkout-qa", "Agent Screens in Olo Agent Armada"] {
+            assert!(words.iter().any(|line| line.contains(expected)), "{expected} missing from {words:?}");
+        }
+
+        olo_kit::words::set("de");
+        let small = olo_kit::open_window(olo_kit::WindowOptions::new("Agent Screens", 380.0, 224.0), |cx| Viewer::new(None, cx));
+        let nodes = olo_kit::lint::drawn(&small, |cx| olo_kit::agent::tree(cx).nodes);
+        small.close();
+        let button = nodes.iter().find(|node| node.role == "Button" && node.name.as_deref() == Some("Neuer Bildschirm …")).expect("the translated New Screen button");
+        let note = nodes.iter().find(|node| node.name.as_deref().is_some_and(|name| name.contains("Olo Agent Armada"))).expect("the project instructions");
+        assert!(note.height > m::LABEL_ROW && note.y + note.height <= button.y && button.y + button.height < 224., "{note:?} above {button:?}");
+    }
+
     /// Choose Stop over `chosen`: what the dialog or alert it opens says, a
     /// line for each of its paragraphs. Then that is closed.
     fn stop_says(window: &olo_kit::WindowHandle<Viewer>, chosen: &'static [&'static str]) -> String {
@@ -4527,7 +4756,7 @@ mod tests {
             bus: None,
             a11y: None,
         };
-        let rows = ["a", "b"].map(|name| Row { name: name.into(), last_used: None, unreadable: unreadable.contains(&name), title: None, archived: false });
+        let rows = ["a", "b"].map(|name| Row { name: name.into(), last_used: None, local_history: None, unreadable: unreadable.contains(&name), title: None, archived: false });
         viewer.told(Box::new(Msg::Refreshed(seq, ["a", "b"].map(running).into(), rows.into())), cx);
     }
 
@@ -4690,6 +4919,17 @@ mod tests {
                 let said = stop_messages(&window);
                 if !one(&said, start, end) {
                     wrong.push(format!("b has {b:?}, the list lost {list_lost:?}, chosen again: {again}: {said:?}"));
+                }
+                // Try Stop again before the list has caught up with the
+                // failed read. The older list still showed A as unused.
+                if list_lost.is_empty() {
+                    window.update(|v, cx| {
+                        v.command("stop", cx);
+                    });
+                    let retry = stop_messages(&window);
+                    if !one(&retry, start, end) {
+                        wrong.push(format!("retried before the next list: {retry:?}"));
+                    }
                 }
             }
         }
@@ -5091,6 +5331,8 @@ mod tests {
             pid: None,
             started: None,
             launch_token: None,
+            local_history: None,
+            archive_directory: None,
             last_used: Some(148),
             actions: Some(2),
             controlled: false,
@@ -5099,7 +5341,7 @@ mod tests {
             started_by: None,
         });
         let hosts = vec![host];
-        let rows = vec![Row { name: "qa".into(), title: None, archived: false, last_used: Some(148), unreadable: false }];
+        let rows = vec![Row { name: "qa".into(), title: None, archived: false, last_used: Some(148), unreadable: false, local_history: None }];
         let remote = ScreenId::host("h1", "dev-box", "qa");
         let mut display = None;
         let remote_used = note_replay_activity(&rows, &hosts, &mut display, &remote, 150);
@@ -5109,6 +5351,40 @@ mod tests {
         assert_eq!(display, Some((local, 150)));
         let rebound = remote_screen_info(&hosts[0], &hosts[0].screens[0]);
         assert_eq!((remote_used, local_used, rebound.last_used_ms, rows[0].last_used, hosts[0].screens[0].last_used), (Some(150), Some(150), Some(148), Some(148), Some(148)));
+    }
+
+    #[test]
+    fn replay_moves_a_local_screen_in_both_the_sidebar_and_selection_order() {
+        let own = tempfile::tempdir().unwrap();
+        if !in_own_program("viewer::tests::replay_moves_a_local_screen_in_both_the_sidebar_and_selection_order", own.path()) {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Screen order", 1000.0, 680.0), |cx| Viewer::new(None, cx));
+        let (tell, got) = mpsc::channel();
+        window.update(move |v, cx| {
+            two_screens(v, cx, &[]);
+            let id = ScreenId::local("b");
+            for at in [Some(151), None] {
+                update_replay_sidebar_activity(&v.rows, &v.rex_hosts, &mut v.replay_sidebar_used, &mut v.outline_cache, &id, at);
+                let outline = v.build_multi_outline(v.replay_sidebar_used.as_ref(), 200, Instant::now());
+                let shown: Vec<_> = outline
+                    .targets
+                    .iter()
+                    .filter_map(|target| match target {
+                        SidebarTarget::Screen(id) => Some(id.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                tell.send((shown, v.visible_listed_ids())).unwrap();
+            }
+        });
+        for names in [["b", "a"], ["a", "b"]] {
+            let (shown, selected) = got.recv_timeout(Duration::from_secs(75)).unwrap();
+            assert_eq!(shown, names.map(ScreenId::local));
+            assert_eq!(shown, selected);
+        }
+        window.close();
     }
 
     #[test]
@@ -5127,6 +5403,8 @@ mod tests {
                 pid: None,
                 started: None,
                 launch_token: None,
+                local_history: None,
+                archive_directory: None,
                 last_used: Some(at),
                 actions: Some(1),
                 controlled: false,
@@ -5174,6 +5452,8 @@ mod tests {
                     pid: None,
                     started: None,
                     launch_token: None,
+                    local_history: None,
+                    archive_directory: None,
                     last_used: Some(at),
                     actions: Some(2),
                     controlled: false,
@@ -5247,6 +5527,8 @@ mod tests {
                     pid: None,
                     started: None,
                     launch_token: None,
+                    local_history: None,
+                    archive_directory: None,
                     last_used: Some(at),
                     actions: Some(2),
                     controlled: false,
@@ -5294,7 +5576,7 @@ mod tests {
 
     #[test]
     fn action_log_local_archive_ignores_an_existing_replay_override() {
-        let mut rows = vec![Row { name: "qa".into(), title: None, archived: false, last_used: Some(148), unreadable: false }];
+        let mut rows = vec![Row { name: "qa".into(), title: None, archived: false, last_used: Some(148), unreadable: false, local_history: None }];
         let replay = (ScreenId::local("qa"), 151);
         assert_eq!(local_sidebar_last_used(&rows[0], Some(&replay), local_screen_is_archived("qa", &[], &rows)), Some(151));
         rows[0].archived = true;
@@ -5343,6 +5625,8 @@ mod tests {
                     pid: None,
                     started: None,
                     launch_token: None,
+                    local_history: None,
+                    archive_directory: None,
                     last_used: Some(at),
                     actions: Some(1),
                     controlled: false,
@@ -5428,6 +5712,8 @@ mod tests {
             pid: Some(10),
             started: Some(1000),
             launch_token: None,
+            local_history: None,
+            archive_directory: None,
             last_used: Some(10_000),
             actions: Some(1),
             controlled: false,
@@ -5521,6 +5807,8 @@ mod tests {
             pid: None,
             started: None,
             launch_token: None,
+            local_history: None,
+            archive_directory: None,
             last_used: None,
             actions: None,
             controlled: false,
@@ -5847,8 +6135,8 @@ mod tests {
             a11y: None,
         }];
         let rows = vec![
-            Row { name: "qa".into(), title: None, archived: true, last_used: None, unreadable: false },
-            Row { name: "old".into(), title: None, archived: true, last_used: None, unreadable: false },
+            Row { name: "qa".into(), title: None, archived: true, last_used: None, unreadable: false, local_history: None },
+            Row { name: "old".into(), title: None, archived: true, last_used: None, unreadable: false, local_history: None },
         ];
         assert!(!local_screen_is_archived("qa", &running, &rows), "running local screen must never enable Unarchive");
         assert!(local_screen_is_archived("old", &running, &rows), "stopped archived local screen remains archived");

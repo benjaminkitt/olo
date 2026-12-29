@@ -1304,15 +1304,17 @@ impl ArmadaApp {
         let key = style::key((&row.label, &row.value, selected, hovered, focused, label_w.to_bits(), room.to_bits(), lines, d.secrets, revealed.is_some(), (&size_text, &section, reading, linked)));
         let face = canvas(move |g, b| {
             let p = theme::palette();
+            let ground = if selected {
+                style::selection_ground(&p, p.document_background, focused)
+            } else if !hovered {
+                p.document_background
+            } else if p.mode == ThemeMode::Dark {
+                olo_theme::mix(p.document_background, p.document_text, 0.07)
+            } else {
+                p.shade(p.document_background, 1.04)
+            };
             if selected || hovered {
-                let ground = if selected {
-                    style::c(style::selection_ground(&p, p.document_background, focused))
-                } else if p.mode == ThemeMode::Dark {
-                    style::c(olo_theme::mix(p.document_background, p.document_text, 0.07))
-                } else {
-                    style::shade(&p, p.document_background, 1.04)
-                };
-                style::fill_rect(g, style::snap(g, b), ground);
+                style::fill_rect(g, style::snap(g, b), style::c(ground));
             }
             let ink = if selected { style::c(style::selection_text(&p, p.document_text, focused)) } else { style::c(p.document_text) };
             let quiet = if selected { ink } else { style::secondary_text(&p) };
@@ -1365,7 +1367,7 @@ impl ArmadaApp {
                     let color = if dim {
                         quiet
                     } else if website && !selected {
-                        style::c(p.keyboard_navigation)
+                        style::link_ink(&p, ground)
                     } else {
                         ink
                     };
@@ -2115,6 +2117,47 @@ mod tests {
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
         window.close();
+    }
+
+    /// The URL and its underline use the same ink. Measure that ink
+    /// against the band the pointer actually lit behind this row.
+    #[test]
+    fn a_website_in_the_vault_stays_readable_under_the_pointer() {
+        use olo_kit::{lint, review};
+        let test = std::thread::current();
+        for (look, mode) in [("classic", "light"), ("classic", "dark"), ("night-owl", "dark"), ("cobalt2", "dark")] {
+            if lint::own_program_with(test.name().unwrap(), |child| {
+                child.env("OLO_LANGUAGE", "en").env("OLO_LOOK", look).env("OLO_THEME", mode);
+            })
+            .is_none()
+            {
+                let _lint = lint::Lint::new();
+                let dir = crate::test_dir::TestDir::new("vault-website");
+                let (window, _asked) = vault_window(&dir, None);
+                alone(&window, imported_outline("imported").item);
+                drawn_sized(&window, 700.0, 1000.0, |nodes| nodes.iter().any(|n| n.value.as_deref() == Some("https://status.stripe.example.com")));
+                let at = lint::drawn(&window, |cx| {
+                    let url = review::drawn_text(cx).into_iter().find(|t| t.label.starts_with("https://status")).expect("the website is visible");
+                    olo_kit::point(px(url.left + 6.), px(url.middle))
+                });
+                ask(&window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(lint::DRAWN_GUARD).unwrap();
+                let fills = lint::drawn(&window, review::drawn_fills);
+                window.close();
+                let at = olo_kit_base::layout_review::pos2(f32::from(at.x), f32::from(at.y));
+                let ink = fills
+                    .iter()
+                    .find(|f| f.rect.left() <= at.x && at.x <= f.rect.right() && f.rect.width() > 60. && f.rect.height() <= 1. && (f.rect.top() - at.y).abs() < LINE / 2.)
+                    .expect("underlined URL");
+                let paper = fills.iter().find(|f| f.rect.contains(at) && (f.rect.height() - m::CONTROL_HEIGHT).abs() < 1.).expect("highlighted row");
+                let rgba = |[h, s, l, a]: [f32; 4]| {
+                    let c = olo_interface::Rgba::from(olo_interface::Hsla { h, s, l, a });
+                    [c.r, c.g, c.b, c.a].map(|n| (n * 255.).round() as u8)
+                };
+                let ratio = olo_theme::contrast(rgba(ink.color), rgba(paper.color));
+                assert!(ratio >= 4.5, "website contrast {ratio:.2}");
+                return;
+            }
+        }
     }
 
     /// In a narrow pane an imported login's own fields come before what the Vault adds of it,

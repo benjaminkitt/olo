@@ -225,7 +225,8 @@ pub struct VaultImportDialog {
     /// where it offers nothing, what the person had chosen, which the import is sent with.
     share: bool,
     choice: Option<crate::vault_key::Choice>,
-    chosen_key: Option<String>,
+    /// Index in this listing. Different vaults can return the same item ID.
+    chosen_key: Option<usize>,
     search: Child<TextField>,
     /// Every item the store listed, and what each is searched by (lower case).
     items: Vec<OpItemOverview>,
@@ -240,6 +241,7 @@ pub struct VaultImportDialog {
     /// How many times the store was asked for its list: the number of the read under way, or
     /// of the last one.
     reads: u64,
+    stop_listing: Arc<AtomicBool>,
     /// While the store is read: how far its busy bar has moved, and the timer that
     /// moves it (none once the store has answered: nothing runs at rest).
     phase: f32,
@@ -302,7 +304,7 @@ fn narrow(items: &[OpItemOverview], haystacks: &[String], query: &str, vault: Op
 
 impl VaultImportDialog {
     pub(crate) fn open(to: Target, tree_id: String, on_imported: OnVaultImported) -> WindowHandle<Self> {
-        let opts = WindowOptions::new("Import into the Vault", 640.0, 480.0).dialog().child().fits_content();
+        let opts = WindowOptions { fixed: true, ..WindowOptions::new("Import into the Vault", 640.0, 1.0).dialog().child().fits_content() };
         open_window(opts, move |cx| Self::new(to, tree_id, on_imported, cx))
     }
 
@@ -331,6 +333,7 @@ impl VaultImportDialog {
             list: ListModel::new(true),
             loading: true,
             reads: 0,
+            stop_listing: Default::default(),
             phase: 0.0,
             tick: None,
             answer: None,
@@ -370,9 +373,18 @@ impl VaultImportDialog {
             self.tick = Some(cx.every(std::time::Duration::from_millis(250), || VaultImportMsg::Tick));
         }
         let (messenger, read) = (cx.messenger(), self.reads);
+        let stop = self.stop_listing.clone();
         olo_kit::app_kit::pool::run(move || {
-            let res = olo_armada_proto::op_cli::list_items(None).map_err(|e| e.to_string());
-            messenger.send(VaultImportMsg::Loaded(read, res));
+            let answer = olo_armada_proto::op_cli::list_items_until(None, &|| stop.load(Ordering::SeqCst));
+            if let Some(res) = answer.transpose() {
+                messenger.send(VaultImportMsg::Loaded(
+                    read,
+                    res.map_err(|error| match error {
+                        olo_armada_proto::op_cli::OpError::Refused(why) => olo_kit::words::of_said(&why),
+                        other => other.to_string(),
+                    }),
+                ));
+            }
         })
         .detach();
         cx.invalidate();
@@ -409,8 +421,13 @@ impl VaultImportDialog {
     // A Key Use belongs to the one item selected when it was chosen.
     // Keep the sharing preset when selecting a new item or a batch.
     fn selection_changed(&mut self) {
-        if let Some(id) = &self.chosen_key
-            && !matches!(self.selected().as_slice(), [item] if &item.id == id)
+        // An item without an ID can be shown, but not fetched. A title
+        // could name another item in the same vault.
+        let mut selected = std::mem::take(&mut self.list.state_mut().selected);
+        selected.retain(|&row| self.shown.get(self.list.app_row(row)).and_then(|&i| self.items.get(i)).is_some_and(|item| !item.id.trim().is_empty()));
+        self.list.state_mut().selected = selected;
+        if let Some(place) = self.chosen_key
+            && self.selected_places() != [place]
         {
             self.chosen_key = None;
             if let Some(choice) = &mut self.choice {
@@ -636,6 +653,7 @@ impl View for VaultImportDialog {
     type Message = VaultImportMsg;
 
     fn window_closing(&mut self, _cx: &mut Cx<Self>) {
+        self.stop_listing.store(true, Ordering::SeqCst);
         // (An import under way ends with its window: nothing more is asked of the store.)
         if let Some(batch) = &self.importing {
             batch.stop.store(true, Ordering::SeqCst);
@@ -705,9 +723,9 @@ impl View for VaultImportDialog {
             VaultImportMsg::ImportSelected => self.import_selected(cx),
             VaultImportMsg::Policy(change) => {
                 if matches!(change, crate::vault_key::Change::Use(_)) {
-                    let selected = self.selected();
-                    let [item] = selected.as_slice() else { return };
-                    self.chosen_key = Some(item.id.clone());
+                    let selected = self.selected_places();
+                    let [place] = selected.as_slice() else { return };
+                    self.chosen_key = Some(*place);
                 }
                 if let Some(choice) = &mut self.choice {
                     choice.change(change);
@@ -780,6 +798,7 @@ impl View for VaultImportDialog {
             let p = theme::palette();
             let quiet = if cell.selected { cell.text_color } else { style::secondary_text(&p) };
             match cell.column {
+                0 if item.id.trim().is_empty() => cell.text_with(g, format!("{} · {}", olo_kit::words::tr("Unavailable"), item.title), style::ui_font(FontWeight::NORMAL), quiet),
                 0 => cell.text(g, item.title.clone()),
                 3 => cell.text_with(g, item.tags.join(", "), style::ui_font(FontWeight::NORMAL), quiet),
                 1 => cell.text_with(g, item.vault_name.clone(), style::ui_font(FontWeight::NORMAL), quiet),
@@ -877,6 +896,12 @@ impl View for VaultImportDialog {
             .flex_col()
             .gap(px(m::SPACING))
             .p(px(m::WINDOW_INSET))
+            .on_window_key_down(cx.listener(|_, e: &olo_kit::KeyDownEvent, cx| {
+                if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() {
+                    cx.stop_propagation();
+                    cx.close_window();
+                }
+            }))
             .on_bounds_changed(cx.msg_with(move |b: &Bounds<Pixels>| VaultImportMsg::Laid(f32::from(b.size.height) - list_tall)))
             .child(StringView::new(self.to.reach.importing()).wrap(true))
             .children(less.map(|less| StringView::new(less).wrap(true)))
@@ -958,6 +983,7 @@ mod tests {
             list: ListModel::new(true),
             loading: true,
             reads: 0,
+            stop_listing: Default::default(),
             phase: 0.0,
             tick: None,
             answer: None,
@@ -1026,7 +1052,7 @@ mod tests {
             // --no-newline op://…`, which leaves the file `read`. Each of the last two waits on
             // its pipe, `held-item` or `held-read`, where there is one.)
             let script = format!(
-                "#!/bin/sh\ncd '{}' || exit 1\n[ \"$2\" = list ] && echo >> lists && exec cat list.json\n[ \"$1\" = read ] && : > read\n[ -p \"held-$1\" ] && exec cat \"held-$1\"\ncase \"$1\" in item) exec cat \"$3.json\" ;; read) printf abc ;; esac\n",
+                "#!/bin/sh\ncd '{}' || exit 1\nif [ \"$2\" = list ]; then echo >> lists; [ -p held-list ] && exec cat held-list; exec cat list.json; fi\n[ \"$1\" = read ] && : > read\n[ -p \"held-$1\" ] && exec cat \"held-$1\"\ncase \"$1\" in item) exec cat \"$3.json\" ;; read) printf abc ;; esac\n",
                 home.display()
             );
             std::fs::write(&op, script).unwrap();
@@ -1087,6 +1113,81 @@ mod tests {
     fn button(window: &WindowHandle<VaultImportDialog>, name: &str) -> Option<UiNode> {
         ask(window, |_, _| ());
         olo_kit::lint::nodes(window).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(name))
+    }
+
+    #[test]
+    fn closing_import_stops_a_stalled_password_store_list() {
+        use std::os::fd::AsRawFd as _;
+        let Some(home) = in_a_home_of_its_own("vault_import_dialog::tests::closing_import_stops_a_stalled_password_store_list") else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        let store = Store::new(&home);
+        for tab in [false, true] {
+            let held = store.hold_next("list");
+            let window = open_dialog(Target { conn: conn_to(home.join("unused.sock")), host: None, reach: VaultReach::Keys, keeps: Keeps::Whole }, Vec::new());
+            message(&window, VaultImportMsg::Reload);
+            let mut pipe = held.recv_timeout(WAIT).expect("the store started listing");
+            pipe.write_all(b"[").unwrap();
+            window.update(move |dialog, cx| {
+                if tab {
+                    cx.request_close();
+                } else {
+                    dialog.message(VaultImportMsg::Cancel, cx);
+                }
+            });
+            // The writer sees POLLERR when the last reader closes the pipe.
+            let mut fd = libc::pollfd { fd: pipe.as_raw_fd(), events: 0, revents: 0 };
+            // SAFETY: the pipe owns the descriptor throughout this call.
+            assert_eq!(unsafe { libc::poll(&mut fd, 1, 10_000) }, 1, "the store kept reading after the dialog closed (tab {tab})");
+            assert_ne!(fd.revents & libc::POLLERR, 0);
+        }
+    }
+
+    #[test]
+    fn an_oversized_password_store_list_offers_no_partial_import() {
+        use std::io::Read as _;
+        let Some(home) = in_a_home_of_its_own("vault_import_dialog::tests::an_oversized_password_store_list_offers_no_partial_import") else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        Store::new(&home).put("Alpha", false, false, &[]);
+        // A valid list followed by spaces. A reader that parses the first
+        // 64 MiB alone would offer Alpha for import.
+        let first = br#"[{"id":"alpha","title":"Alpha","vault":{"name":"Work"}}]"#;
+        let mut listing = std::fs::File::create(home.join("list.json")).unwrap();
+        listing.write_all(first).unwrap();
+        let mut padding = std::io::repeat(b' ').take((64 << 20) + 1 - first.len() as u64);
+        std::io::copy(&mut padding, &mut listing).unwrap();
+        drop(listing);
+        let (conn, asked) = host(home.join("d.sock"), true);
+        let window = open_dialog(Target { conn, host: None, reach: VaultReach::Keys, keeps: Keeps::Whole }, Vec::new());
+        message(&window, VaultImportMsg::Reload);
+        olo_kit::lint::until_drawn(&window, "the listing to finish", |dialog, _| !dialog.loading);
+        assert!(
+            ask(&window, |dialog, _| dialog.error.as_ref().is_some_and(|why| why.contains(olo_kit::tr!("The item list exceeds 64 MB. Nothing was imported."))) && dialog.shown.is_empty()),
+            "the oversized list was accepted"
+        );
+        select(&window, 0..1);
+        assert!(!button(&window, "Import").unwrap().enabled);
+        message(&window, VaultImportMsg::ImportSelected);
+        ended(&window);
+        assert!(asked.try_recv().is_err());
+        window.close();
+    }
+
+    #[test]
+    fn key_use_stays_with_the_selected_source_vault() {
+        let Some(home) = in_a_home_of_its_own("vault_import_dialog::tests::key_use_stays_with_the_selected_source_vault") else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        Store::new(&home).put("Alpha", false, false, &[]);
+        let (conn, asked) = host(home.join("d.sock"), true);
+        let items = ["Personal", "Work"].map(|vault| item("Alpha", vault, None, None));
+        let window = open_dialog(Target { conn, host: None, reach: VaultReach::Keys, keeps: Keeps::Whole }, items.into());
+        select(&window, 0..1);
+        message(&window, VaultImportMsg::Policy(crate::vault_key::Change::Use(1)));
+        select(&window, 1..2);
+        window.update(|dialog, cx| dialog.message(VaultImportMsg::ImportSelected, cx));
+        let Request::VaultImportWhole { options: Some(options), .. } = asked.recv_timeout(WAIT).unwrap() else { panic!("missing whole import") };
+        window.close();
+        assert_eq!(options.key_use, None, "Work inherited Personal's key use");
+        assert_eq!(options.sharing, Some(olo_armada_proto::VaultSharing::Off));
     }
 
     /// An import stopped, or whose window is closed, while an item or its attachment is read
@@ -1200,20 +1301,29 @@ mod tests {
         assert_eq!(sent, ("Beta".into(), Some("Production".into()), 1));
     }
 
-    /// What failed is selected by its own row, though the store gives two items of a vault no
-    /// ID. (Fault: the two were taken for one, so an item nobody chose was selected beside
-    /// the one that failed, and the next Import took both.)
+    /// An import failure selects its own row even if another vault uses
+    /// the same ID. A missing ID cannot identify anything to import.
     #[test]
-    fn what_failed_is_selected_alone_among_items_with_no_id() {
-        let Some(home) = in_a_home_of_its_own("vault_import_dialog::tests::what_failed_is_selected_alone_among_items_with_no_id") else { return };
+    fn only_identified_items_can_be_imported_and_only_failures_stay_selected() {
+        let Some(home) = in_a_home_of_its_own("vault_import_dialog::tests::only_identified_items_can_be_imported_and_only_failures_stay_selected") else { return };
         let _lint = olo_kit::lint::Lint::new();
-        let _store = Store::new(&home);
-        let (conn, _asked) = host(home.join("d.sock"), true);
-        let items = ["Alpha", "Beta"].map(|title| OpItemOverview { id: String::new(), ..item(title, "Work", None, None) });
+        Store::new(&home).put("Refused", false, false, &[]);
+        let (conn, asked) = host(home.join("d.sock"), true);
+        let items = [
+            OpItemOverview { id: "refused".into(), ..item("Alpha", "Personal", None, None) },
+            OpItemOverview { id: "refused".into(), ..item("Beta", "Work", None, None) },
+            OpItemOverview { id: String::new(), ..item("Gamma", "Work", None, None) },
+        ];
         let window = open_dialog(Target { conn, host: None, reach: VaultReach::Keys, keeps: Keeps::Whole }, items.into());
-        select(&window, 1..2);
+        select(&window, 2..3);
+        assert!(!button(&window, "Import").unwrap().enabled, "Gamma has no ID");
         message(&window, VaultImportMsg::ImportSelected);
         ended(&window);
+        assert!(asked.try_recv().is_err());
+        select(&window, 1..3);
+        message(&window, VaultImportMsg::ImportSelected);
+        ended(&window);
+        assert_eq!(asked.try_iter().filter(|m| matches!(m, Request::VaultImportWhole { .. })).count(), 1);
         assert_eq!(selected(&window), ["Beta"]);
         window.close();
     }

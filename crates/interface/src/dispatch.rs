@@ -135,6 +135,7 @@ impl WindowCore {
             }
             if style != node.style {
                 let subtree = style.text != node.style.text || style.opacity != node.style.opacity;
+                self.relayout |= style.visibility != node.style.visibility;
                 node.style = style;
                 let layout = node.layout;
                 let (rem, scale) = (self.gfx.rem_size, self.gfx.scale_factor);
@@ -391,6 +392,7 @@ impl WindowCx<'_> {
             }
             PlatformInput::MouseExited(_) => self.pointer_left(),
             PlatformInput::KeyDown(event) => self.key_down(event),
+            PlatformInput::CancelPendingKey => self.cancel_pending_key(),
             PlatformInput::KeyUp(event) => {
                 self.core.modifiers = event.keystroke.modifiers;
                 if !self.captured(&event.keystroke, true) {
@@ -759,9 +761,10 @@ impl WindowCx<'_> {
         for id in &hovered {
             let Some(node) = self.core.nodes.get_mut(*id) else { continue };
             let Some(inter) = &node.inter else { continue };
-            // (What's in front decides: it keeps the keyboard where it
-            // is, or takes it.)
-            kept |= focus.is_none() && inter.keeps_focus;
+            // A button or check box takes the keyboard by Tab. A
+            // click on it mustn't give the keyboard to its container.
+            // Fields and lists also ask to take focus on a click.
+            kept |= focus.is_none() && (inter.keeps_focus || (inter.tab_stop && !inter.click_focus));
             if focus.is_none() && !kept && inter.click_focus {
                 focus = Some(*id);
             }
@@ -791,7 +794,7 @@ impl WindowCx<'_> {
             .core
             .window_listeners
             .iter()
-            .filter(|id| !self.core.hovered.contains(id))
+            .filter(|id| !self.core.hovered.contains(id) && self.core.is_shown(**id))
             .filter_map(|id| self.core.nodes.get(*id).and_then(|n| n.inter.as_ref()))
             .flat_map(|i| i.mouse_up_out.iter().filter(|(b, _)| b.is_none_or(|b| b == button)).map(|(_, l)| l.clone()))
             .collect();
@@ -988,14 +991,50 @@ impl WindowCx<'_> {
             (None, false) => 0,
             (None, true) => stops.len() - 1,
         };
-        self.focus_node(Some(stops[next]));
+        let id = stops[next];
+        self.focus_node(Some(id));
+        if self.core.focus == Some(id) {
+            self.reveal_tab_stop(id);
+        }
     }
 
-    /// Hands something to every node that hears the pointer wherever it
-    /// is in the window.
+    /// Start at the innermost scroller. Each outer one needs to show
+    /// only the part of the control visible through the inner one.
+    fn reveal_tab_stop(&mut self, id: NodeId) {
+        let Some(node) = self.core.nodes.get(id) else { return };
+        let (mut target, mut parent) = (node.bounds, node.parent);
+        while let Some(node) = parent.and_then(|id| self.core.nodes.get(id)) {
+            parent = node.parent;
+            let Some(handle) = node.scroll.clone() else { continue };
+            let view = node.bounds;
+            let at = handle.offset();
+            // Keep the nearest offset that shows both edges. When the
+            // control is larger, let its edges span the viewport.
+            let fit = |at: Pixels, start: Pixels, end: Pixels| at.clamp(start.min(end), start.max(end));
+            let x = fit(at.x, view.left() - target.left(), view.right() - target.right());
+            let y = fit(at.y, view.top() - target.top(), view.bottom() - target.bottom());
+            handle.set_offset(self, Point { x, y });
+            target.origin = target.origin + handle.drawn_offset(self.core.gfx.scale_factor);
+            target = target.intersect(&view);
+            if target.is_empty() {
+                break;
+            }
+        }
+    }
+
+    /// A pane can keep its listeners between visits. Only its visible
+    /// controls should hear the pointer elsewhere in the window.
     fn to_window_listeners<E>(&mut self, pick: impl Fn(&Interactivity) -> &SmallVec<[Listener<E>; 1]>, event: &E) {
-        let listeners: Vec<(NodeId, Listener<E>)> =
-            self.core.window_listeners.iter().filter_map(|id| Some((*id, self.core.nodes.get(*id)?.inter.as_ref()?))).flat_map(|(id, i)| pick(i).iter().cloned().map(move |l| (id, l))).collect();
+        let listeners: Vec<(NodeId, Listener<E>)> = self
+            .core
+            .window_listeners
+            .iter()
+            .filter_map(|id| {
+                let listeners = pick(self.core.nodes.get(*id)?.inter.as_ref()?);
+                (!listeners.is_empty() && self.core.is_shown(*id)).then_some((*id, listeners))
+            })
+            .flat_map(|(id, listeners)| listeners.iter().cloned().map(move |l| (id, l)))
+            .collect();
         for (id, listener) in listeners {
             self.core.current = Some(id);
             listener(event, self);

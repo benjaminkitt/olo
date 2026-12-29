@@ -8,12 +8,11 @@ the dev build if not said: `tools/dev/dev-build -p olo-armada -p olo-armadad`. O
 debug build's app says what its copy holds: OLO_ARMADA_TERM_DUMP, compiled
 out of a release build.)
 
-Starts a daemon of its own (HOME, state, socket and runtime folder under
---scratch, /var/tmp/olo-armada-term-check-PID if not said; its daemon, oa,
-session and app given USER=dana LOGNAME=dana and none of its caller's
-OLO_ARMADA_* but its own) with three
-programs, a headless session ("armterm") with the app in it, and after each
-case sets the copy the app draws, its size and the last of its rows, beside
+The daemon keeps HOME, state, socket and runtime in a fresh folder
+unless you supply --scratch. The daemon, oa, session and app run with
+USER=dana and LOGNAME=dana and their own OLO_ARMADA_* settings.
+The check starts three programs and opens the app in a headless session.
+After each case it sets the copy the app draws, its size and the last of its rows, beside
 the daemon's own screen (`agent_read`, raw) and size, as they are once the
 program is quiet. A difference prints both and fails.
 
@@ -315,13 +314,21 @@ class Check:
 def main():
     a = argparse.ArgumentParser(description="Olo Agent Armada's copy of a terminal, set beside the host's.")
     a.add_argument("--build", default=str(runpy.run_path(os.path.join(ROOT, "tools/dev/dev-build"))["bin_dir"]()))
-    a.add_argument("--scratch", default=f"/var/tmp/olo-armada-term-check-{os.getpid()}")
+    a.add_argument("--scratch")
     a.add_argument("--program", help="a command of yours, shown and compared at the end")
     a = a.parse_args()
-    if not os.path.abspath(a.scratch).startswith("/var/tmp/"):
+    if a.scratch is None:
+        a.scratch = folders.work
+    elif not os.path.abspath(a.scratch).startswith("/var/tmp/"):
         sys.exit("--scratch goes under /var/tmp (/tmp is the person's memory)")
-    made = not os.path.exists(a.scratch)
-    os.makedirs(a.scratch, exist_ok=True)
+    try:
+        os.makedirs(a.scratch, mode=0o700)
+    except FileExistsError:
+        if not os.path.isdir(a.scratch):
+            raise
+        made = False
+    else:
+        made = True
     check = Check(a)
     try:
         check.run()
@@ -334,4 +341,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["check_folders"](N) as folders:
+        PLAIN.update(TSESSION_DIR=os.environ["TSESSION_DIR"], XDG_RUNTIME_DIR=folders.runtime)
+        main()

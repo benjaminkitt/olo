@@ -88,7 +88,12 @@ impl Sender {
     /// [`Self::weighs`] is to be given to [`Self::weigh`] next.
     pub(crate) fn queue_up(&self, push: &Arc<WirePush>) -> Result<(), ()> {
         match self {
-            Self::Plain(tx) => tx.try_send(push.push.clone()).map_err(|_| ()),
+            Self::Plain(tx) => {
+                // In-process subscribers still receive complete screen lists as vectors.
+                let data = push.push.clone();
+                let data = if matches!(data, ServerPush::ScreenInventoryUpdated(_)) { data.for_wire(0) } else { data };
+                tx.try_send(data).map_err(|_| ())
+            }
             Self::Wire(tx) => tx.try_send(push.clone()).map_err(|_| ()),
             Self::Presence(inlet) => inlet.0.push(push, Instant::now()),
         }

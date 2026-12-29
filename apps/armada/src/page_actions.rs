@@ -19,6 +19,12 @@ enum Page {
 const MOVES: [&str; 4] = ["board.decisions", "board.blocked", "board.doing", "board.next"];
 
 impl ArmadaApp {
+    /// In a narrow tile the sidebar can take the whole page. The
+    /// selection is still there when the person returns to the page.
+    pub(super) fn page_actions_covered(&self) -> bool {
+        self.side_pane.alone() && self.side_pane.showing() && matches!(self.action_page(), Page::Bar("Job" | "Screen") | Page::Vault)
+    }
+
     fn sortable_list(&self, cx: &Cx<Self>) -> Option<&ListModel> {
         if self.helm.active || self.is_disconnected() {
             return None;
@@ -67,6 +73,9 @@ impl ArmadaApp {
     }
 
     pub(super) fn page_actions(&self, view: Menu, cx: &Cx<Self>) -> Menu {
+        if self.page_actions_covered() {
+            return view;
+        }
         let view = view.separator();
         let actions = || Menu::new("Actions").open_with("Actions…", "page.actions");
         let view = match self.action_page() {
@@ -95,6 +104,9 @@ impl ArmadaApp {
     }
 
     pub(super) fn page_command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        if command != "focus.menu" && self.page_actions_covered() {
+            return false;
+        }
         let page = self.action_page();
         match command {
             "focus.menu" => return menu::focus_menu_bar(cx),
@@ -114,7 +126,20 @@ impl ArmadaApp {
                     self.notice_key.focus(cx);
                 }
             }
-            "fleet.choose" | "vault.share" | "integrations.scope" | "providers.program" | "providers.mode" => return menu::open_submenu(cx, command),
+            "fleet.choose" => return menu::open_submenu(cx, command),
+            "vault.share" | "integrations.scope" | "providers.program" | "providers.mode" => {
+                // A shortcut opens the same menu as a click. Keep View’s
+                // submenu when the field gives way to a table or a narrow
+                // window leaves out the button.
+                let opened = match (page, command) {
+                    (Page::Vault, "vault.share") => self.open_vault_share_menu(cx),
+                    (Page::Integrations, "integrations.scope") => self.integrations.open_scope(cx),
+                    (Page::Providers, "providers.program") => self.pool_pane.program_menu.open(cx),
+                    (Page::Providers, "providers.mode") => self.pool_pane.mode_menu.open(cx),
+                    _ => false,
+                };
+                return opened || menu::open_submenu(cx, command);
+            }
             // Recheck the selection and the host when a menu left open
             // across an update sends its command.
             _ if !self.menus(cx).iter().any(|m| m.find_action(command).is_some_and(|a| a.enabled)) => return false,

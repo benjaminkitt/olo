@@ -298,12 +298,13 @@ pub fn paste_item(then: impl FnOnce(Option<ClipboardItem>) + Send + 'static) {
 ///    picture file here, as Tracker's Copy puts it there, and Screenshot's
 ///    shortcut, Save and its notification's Copy): the picture, as it's
 ///    offered beside the list, else read from the file.
-/// 2. Otherwise its text, when text is offered (a spreadsheet's cells,
+/// 2. Otherwise its nonempty text (a spreadsheet's cells,
 ///    offered with a picture of them, paste as text).
 /// 3. Otherwise a picture offered (a picture copied as one).
 ///
-/// The text comes with the picture, for a document that can't read the
-/// picture after all. A picture is one of [`PICTURE_TYPES`] (a file: by
+/// The text comes with the picture. If a document can't decode the offered
+/// picture, it can try [`CopiedPicture`] before using that text. A picture
+/// is one of [`PICTURE_TYPES`] (a file: by
 /// its name, [`PICTURE_NAMES`]), never empty, and none past
 /// [`OFFERED_MOST`] (a file: [`PICTURE_MOST`]). This program's own copy
 /// comes whole, as [`paste_item`] gives it.
@@ -358,11 +359,10 @@ fn read_item(picture: bool, then: impl FnOnce(Option<ClipboardItem>) + Send + 's
         let text = TEXT_TYPES.into_iter().find(|t| offered(t));
         let files = (picture && offered(FILE_LIST)).then_some(FILE_LIST);
         let image = if picture { PICTURE_TYPES.into_iter().find(|t| offered(t)) } else { <ImageFormat as strum::IntoEnumIterator>::iter().map(ImageFormat::mime_type).find(|t| offered(t)) };
-        // (The picture only where it could be the one pasted: with a file
-        // list, or with no text. All asked for now, from this one offer,
-        // in the order they're read, so a program that writes each in
-        // turn is never left waiting on one that isn't read yet.)
-        let image = image.filter(|_| files.is_some() || text.is_none());
+        // A text offer may deliver zero bytes. Ask for the picture from
+        // this same offer in case we need it. Ask in reading order so a
+        // client writing one pipe at a time can finish the first.
+        let image = image.filter(|_| picture || text.is_none());
         let files = files.and_then(|t| there.receive(t, FILE_LIST_MOST));
         let text = text.and_then(|t| there.receive(t, usize::MAX));
         let most = if picture { OFFERED_MOST } else { usize::MAX };
@@ -377,13 +377,22 @@ fn read_item(picture: bool, then: impl FnOnce(Option<ClipboardItem>) + Send + 's
             };
             // (A list that isn't UTF-8 is passed over, since reading it
             // loosely could name a different file.)
-            let file = files.and_then(take).and_then(|list| picture_file(std::str::from_utf8(&list).ok()?));
-            let text = text.and_then(take).and_then(|b| String::from_utf8(b).ok());
+            let file = files.and_then(take).and_then(|list| picture_file(&list).map(|file| (file, list)));
+            let text = text.and_then(take).and_then(|b| String::from_utf8(b).ok()).filter(|text| !picture || !text.is_empty());
             let mut entries = Vec::new();
             if file.is_some() || text.is_none() {
                 // (An empty picture is none, where one is wanted.)
                 let offered = image.and_then(|(t, r)| Some(picture_entry(t, take(r).filter(|b| !picture || !b.is_empty())?)));
-                entries.extend(offered.or_else(|| file.and_then(|(path, t)| read_picture_file(&path, t))));
+                if let Some(image) = offered {
+                    entries.push(image);
+                    // Keep the file as a fallback. Its bytes can wait
+                    // until a document has tried decoding the offer.
+                    if let Some((_, list)) = file {
+                        entries.push(ClipboardEntry::Data(crate::ClipboardData { mime: FILE_LIST.into(), bytes: list.into() }));
+                    }
+                } else if let Some((file, _)) = file {
+                    entries.extend(file.read());
+                }
             }
             // (Windows' line ends made Unix's.)
             if let Some(t) = text {
@@ -398,6 +407,43 @@ fn read_item(picture: bool, then: impl FnOnce(Option<ClipboardItem>) + Send + 's
 /// The files a file manager copies, one URI a line.
 const FILE_LIST: &str = "text/uri-list";
 
+/// The local file offered alongside a picture. A document can try this
+/// file if it can't decode the picture it received.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CopiedPicture {
+    path: std::path::PathBuf,
+    mime: &'static str,
+}
+
+impl CopiedPicture {
+    /// Recognizes a single local picture file without opening it.
+    pub fn from_item(item: &ClipboardItem) -> Option<Self> {
+        let mut lists = item.entries().iter().filter_map(|entry| match entry {
+            ClipboardEntry::Data(data) if data.mime == FILE_LIST => Some(&data.bytes),
+            _ => None,
+        });
+        let list = lists.next()?;
+        if lists.next().is_some() {
+            return None;
+        }
+        let picture = item.entries().iter().any(|entry| match entry {
+            ClipboardEntry::Image(image) => PICTURE_TYPES.contains(&image.format.mime_type()) && image.bytes.len() <= OFFERED_MOST,
+            ClipboardEntry::Data(data) => PICTURE_TYPES.contains(&data.mime.as_str()) && data.bytes.len() <= OFFERED_MOST,
+            _ => false,
+        });
+        if !picture {
+            return None;
+        }
+        picture_file(list)
+    }
+
+    /// Reads the file on the caller's worker. Returns nothing for an
+    /// empty or unreadable file or one larger than 64 MiB.
+    pub fn read(self) -> Option<ClipboardEntry> {
+        read_picture_file(&self.path, self.mime)
+    }
+}
+
 /// `bytes` of a picture offered as `mime`, as an entry.
 fn picture_entry(mime: &str, bytes: Vec<u8>) -> ClipboardEntry {
     match ImageFormat::from_mime_type(mime) {
@@ -410,13 +456,16 @@ fn picture_entry(mime: &str, bytes: Vec<u8>) -> ClipboardEntry {
 /// it names one picture file here and nothing else, and its type, by its
 /// name ([`PICTURE_NAMES`]: never the MIME database, which a computer
 /// may lack). Nothing is opened.
-fn picture_file(list: &str) -> Option<(std::path::PathBuf, &'static str)> {
-    let mut uris = list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'));
+fn picture_file(list: &[u8]) -> Option<CopiedPicture> {
+    if list.len() > FILE_LIST_MOST {
+        return None;
+    }
+    let mut uris = crate::platform::uri_list_entries(std::str::from_utf8(list).ok()?);
     let (Some(uri), None) = (uris.next(), uris.next()) else { return None };
     let path = crate::file_uri_path(uri)?;
     let ending = path.extension()?.to_str()?.to_ascii_lowercase();
     let (_, mime) = PICTURE_NAMES.into_iter().find(|(e, _)| *e == ending)?;
-    Some((path, mime))
+    Some(CopiedPicture { path, mime })
 }
 
 /// The picture file at `path`, of type `mime`, read whole: none if it
@@ -537,6 +586,10 @@ fn read_transfers<M>(receipts: Receipts<M>) -> impl Iterator<Item = (M, Transfer
 mod test_dir;
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
@@ -552,12 +605,11 @@ mod tests {
         assert_eq!(result, Some(("text/plain", b"caption".to_vec())));
     }
 
-    /// What a copied file list pastes as in a document that takes
-    /// pictures, read as [`paste_with_picture`] reads it when no picture
-    /// is offered beside the list: the type and bytes of the picture.
+    /// What a document can read from the copied file when it can't
+    /// decode the offered picture.
     fn pasted(list: &str) -> Option<(String, Vec<u8>)> {
-        let (path, mime) = picture_file(list)?;
-        match read_picture_file(&path, mime)? {
+        let item = ClipboardItem::new_data(FILE_LIST, list.as_bytes()).and_data("image/png", &b"broken"[..]);
+        match CopiedPicture::from_item(&item)?.read()? {
             ClipboardEntry::Image(i) => Some((i.format.mime_type().to_owned(), i.bytes)),
             ClipboardEntry::Data(d) => Some((d.mime, d.bytes.to_vec())),
             ClipboardEntry::String(_) => None,
@@ -589,21 +641,21 @@ mod tests {
     /// with no MIME database: it's run again in a child with none.
     #[test]
     fn a_copied_picture_file_is_read_as_the_picture_and_nothing_else_is() {
-        const CHILD: &str = "OLO_TEST_NO_MIME_DATABASE";
-        if std::env::var_os(CHILD).is_none() {
+        let test = "clipboard::tests::a_copied_picture_file_is_read_as_the_picture_and_nothing_else_is";
+        let invocation = test_invocation::Invocation { marker: "OLO_TEST_NO_MIME_DATABASE", test, args: &["--exact", test, "--test-threads=1"] };
+        if !invocation.is_child() {
             let home = test_dir::new("clipboard-no-mime-");
             let none = home.path().join("none");
             std::fs::create_dir(&none).unwrap();
-            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "clipboard::tests::a_copied_picture_file_is_read_as_the_picture_and_nothing_else_is", "--test-threads=1"])
-                .env_clear()
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            let mut child = invocation
+                .prepare(command.env_clear())
                 .env("PATH", "/usr/bin:/bin")
                 .env("HOME", home.path())
                 .env("TMPDIR", home.path())
                 .env("XDG_DATA_HOME", &none)
                 .env("XDG_DATA_DIRS", &none)
                 .env("XDG_CONFIG_HOME", &none)
-                .env(CHILD, "1")
                 .stdout(std::process::Stdio::piped())
                 .spawn()
                 .unwrap();
@@ -635,6 +687,13 @@ mod tests {
         let green = Some(("image/png".to_owned(), png.to_vec()));
 
         assert_eq!(pasted(&uri("green.png")), green);
+        assert_eq!(pasted(&uri("missing.png")), None);
+        assert_eq!(pasted(&format!("#{}\n{}", "x".repeat(FILE_LIST_MOST), uri("green.png"))), None, "an oversized file list");
+        let list = ClipboardItem::new_data(FILE_LIST, uri("green.png").into_bytes());
+        assert!(CopiedPicture::from_item(&list).is_none(), "a file list without a picture offer");
+        let two = list.and_data("image/png", &b"broken"[..]).and_data(FILE_LIST, uri("photo.heic").into_bytes());
+        assert!(CopiedPicture::from_item(&two).is_none(), "two file lists");
+        assert_eq!(pasted(&format!("{} \r\n", uri("green.png"))), None, "a trailing space names a different file");
         assert_eq!(pasted(&format!("# copied\r\n\r\n{}\r\n", uri("green.png"))), green, "the picture under a comment");
         assert_eq!(pasted(&uri("photo.heic")), Some(("image/heic".to_owned(), heic.to_vec())), "a HEIC photo");
         std::fs::write(at("photo.heif"), heic).unwrap();

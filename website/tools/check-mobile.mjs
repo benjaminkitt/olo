@@ -749,6 +749,8 @@ async function job(size, theme) {
         // Each its own icon: the strip at 1024 x 64, each icon 64 points further along it; and the set chosen on its window too.
         for (const x of await ev(`(() => { const bad = [], said = document.querySelector('#iconset').dataset.set; if (said !== '${v}') bad.push('its window says ' + said + ' (data-set, for an engine without :has())');
           [...document.querySelectorAll('.iconset-icons i')].forEach((i, n) => { const cs = getComputedStyle(i), name = i.parentElement.textContent.trim();
+            const label = i.nextElementSibling;
+            if (label.scrollWidth > label.clientWidth) bad.push(name + ' is cut off under its icon');
             if (cs.backgroundSize !== '1024px 64px') bad.push(name + ' from a strip ' + cs.backgroundSize);
             if (parseFloat(cs.backgroundPositionX) !== -64 * n) bad.push(name + ' at ' + cs.backgroundPositionX + ' along its strip, not ' + (-64 * n) + 'px');
             if (parseFloat(cs.backgroundPositionY) !== 0) bad.push(name + ' ' + cs.backgroundPositionY + ' down its strip, not at its top'); });
@@ -791,6 +793,11 @@ async function job(size, theme) {
       }
       await ev("document.querySelector('details.more').open = true; document.querySelector('details.more').scrollIntoView({ block: 'center', behavior: 'instant' })"); await sleep(80);
       p.push(...await audit("Install, Build it from source"));
+      // A listing can scroll inside a frame that fits the page.
+      const clipped = await ev(`[...document.querySelectorAll('.code, .install-cmd .term-body')]
+        .filter(e => e.scrollWidth > e.clientWidth)
+        .map(e => e.innerText.split('\\n')[0] + ' needs ' + e.scrollWidth + ' points in ' + e.clientWidth)`);
+      p.push(...clipped);
       await ev("document.querySelector('details.more').open = false");
     });
     if (size.mobile) await run("every control within a finger's reach (44 points, or its look's own size and a reach round it)", async (p) => {
@@ -869,6 +876,12 @@ async function job(size, theme) {
         last = shown.join("–");
         await until(PICTURES_IN, 6000);
         p.push(...await audit(`the guide's page${shown.length > 1 ? "s" : ""} ${last}`));
+        p.push(...await ev(`[...document.querySelectorAll('#manual .book[data-fit="fixed"] .page:not([hidden])')].flatMap(page => {
+          const foot = page.querySelector('.pg-folio'), end = page.querySelector('.pg-body').lastElementChild;
+          if (!foot || !end) return [];
+          const over = end.getBoundingClientRect().bottom - foot.getBoundingClientRect().top;
+          return over > 0.5 ? ['Page ' + page.dataset.page + ' runs ' + Math.ceil(over) + ' points into its footer'] : [];
+        })`));
       }
       const unmet = Array.from({ length: pages }, (_, k) => k + 1).filter((k) => !met.has(k));
       if (unmet.length) p.push(`the guide's pages never shown: ${unmet.join(", ")} of its ${pages}`);

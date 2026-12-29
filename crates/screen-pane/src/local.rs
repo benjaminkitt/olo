@@ -58,9 +58,8 @@ const SHOT_IPC_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(test)]
 const SHOT_IPC_TIMEOUT: Duration = tests::LONG_ENOUGH;
 const LIVE_SETUP_TIMEOUT: Duration = Duration::from_secs(5);
-/// Bounded wait on `release_control` so final key/button releases land on the
-/// screen before `.control` is unlinked without ever wedging teardown.
-const RELEASE_WAIT: Duration = Duration::from_millis(500);
+/// Give an in-flight input request and its final releases time to finish.
+const RELEASE_WAIT: Duration = screens::CONTROL_WAIT;
 static CONTROL_ATTEMPT: AtomicU64 = AtomicU64::new(1);
 
 /// Moves one after another: only the last counts.
@@ -273,9 +272,26 @@ fn spawn_bound_input_worker(name: String, pinned: PinnedSession, timeout: Durati
                     send_input_to(&mut client, &pinned, &name, &Request::InsertText { text }, 1, timeout);
                 }
                 LocalInputCmd::Release { final_events, mut lock, done } => {
-                    if !final_events.is_empty() {
-                        send_input_batch_to(&mut client, &pinned, &name, final_events, timeout);
+                    if (client.is_some() || !final_events.is_empty())
+                        && let Some(c) = input_client(&mut client, &pinned, Instant::now() + timeout)
+                    {
+                        // Only the compositor knows which presses still
+                        // belong to us. A lost reply must not replay them.
+                        let result = match c.request(&Request::ReleaseInput) {
+                            Err(olo_protocol::ClientError::Server(m)) if m == "unknown request" || m.starts_with("bad request: unknown variant `release_input`") => {
+                                if final_events.is_empty() {
+                                    Ok(Reply::Ok)
+                                } else {
+                                    c.request(&Request::Synthetic { events: final_events })
+                                }
+                            }
+                            reply => reply,
+                        };
+                        if let Err(e) = result {
+                            tracing::warn!("releasing input on screen {name}: {e}");
+                        }
                     }
+                    drop(client);
                     // Drop the exclusive flock only AFTER final release events
                     // have been delivered to the bound screen session.
                     if let Some(mut l) = lock.take() {
@@ -305,33 +321,28 @@ fn send_input_batch_to(client: &mut Option<Client>, pinned: &PinnedSession, name
     send_input_to(client, pinned, name, &Request::Synthetic { events }, max_attempts, timeout)
 }
 
+fn input_client<'a>(client: &'a mut Option<Client>, pinned: &PinnedSession, deadline: Instant) -> Option<&'a mut Client> {
+    if Instant::now() >= deadline || !pinned.is_alive() {
+        *client = None;
+        return None;
+    }
+    if client.is_none() {
+        let mut fresh = pinned.connect_verified(deadline)?;
+        // A screen started before OwnInput still accepts ordinary input.
+        if matches!(fresh.request(&Request::OwnInput), Err(e) if !matches!(e, olo_protocol::ClientError::Server(_))) {
+            return None;
+        }
+        *client = Some(fresh);
+    }
+    let c = client.as_mut()?;
+    c.set_deadline(deadline);
+    Some(c)
+}
+
 fn send_input_to(client: &mut Option<Client>, pinned: &PinnedSession, name: &str, input: &Request, max_attempts: u32, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     for _ in 0..max_attempts {
-        if Instant::now() >= deadline || !pinned.is_alive() {
-            *client = None;
-            return false;
-        }
-        if client.is_none() {
-            *client = pinned.connect_verified(deadline);
-            // What this connection presses is its own: the screen's
-            // compositor lets go of whatever is still down when the
-            // connection ends, however it ends (`Request::OwnInput`: a
-            // viewer killed with a key down left it down). One that
-            // doesn't know the request says so, and things are as they
-            // were.
-            // (A compositor from before it answers "unknown request":
-            // that is an answer, and the connection is good. Taken for
-            // a failure, a screen started before an upgrade took no
-            // input at all. A code review, 2026-11-27.)
-            if let Some(fresh) = client.as_mut()
-                && matches!(fresh.request(&Request::OwnInput), Err(e) if !matches!(e, olo_protocol::ClientError::Server(_)))
-            {
-                *client = None;
-            }
-        }
-        let Some(c) = client.as_mut() else { return false };
-        c.set_deadline(deadline);
+        let Some(c) = input_client(client, pinned, deadline) else { return false };
         match c.request(input) {
             Ok(Reply::Ok) => return true,
             Err(olo_protocol::ClientError::Server(message)) => {
@@ -1047,7 +1058,7 @@ fn take_picture_bounded(screen: &Screen, views: &Path, watch: &LiveWatch, genera
     // request owns the folder for both its picture and its .part file.
     let (_folder, path) = record::private_picture(views, "view-").map_err(|e| e.to_string())?;
     watch.install_closer(&client, &watch.shot_closer, generation).map_err(|e| e.to_string())?;
-    let res = client.request(&Request::Screenshot { path: path.display().to_string(), output: None, window: None, border: true, pointer: true, format: ImageFormat::Rgba, as_shown: false });
+    let res = client.request(&crate::screens::picture_request(&path, None, true, ImageFormat::Rgba));
     watch.shot_closer.lock().unwrap_or_else(|e| e.into_inner()).take();
     match res {
         Ok(Reply::Ok) => {
@@ -1073,16 +1084,6 @@ fn frame_at_in(dir: &Path, player: &Mutex<OwnedPlayer>, seg_cache: &Mutex<Segmen
         }
     }
     Ok(p.at(at_ms).map(|(when, frame)| (when, frame.clone())))
-}
-
-fn rename_in(state_root: &Path, runtime_dir: &Path, name: &str, title: Option<&str>) -> Result<(), String> {
-    screens::require_valid_name(name)?;
-    let sdir = history::screen_dir_in(state_root, name)?;
-    let exists = runtime_dir.join(format!("{name}.json")).is_file() || sdir.is_dir();
-    if !exists {
-        return Err(format!("there's no screen {name:?}"));
-    }
-    history::set_title_in(state_root, name, title)
 }
 
 impl LocalScreenSource {
@@ -1155,8 +1156,14 @@ impl LocalScreenSource {
         if !self.control.lock().unwrap_or_else(|e| e.into_inner()).can_install(attempt) {
             return Err("Take Control was cancelled.".into());
         }
-        // Use Stop's lock order to keep the descriptor and control lease on the same launch.
-        let _life = screens::try_lock_lifecycle_in(rt_dir, name)?;
+        // A reserved request runs on the Take Control worker. Keep direct
+        // callers nonblocking.
+        let (_pending, _life) = if attempt.is_some() {
+            let (pending, life) = screens::control_turn(rt_dir, name, || self.control.lock().unwrap_or_else(|e| e.into_inner()).can_install(attempt))?;
+            (Some(pending), life)
+        } else {
+            (None, screens::try_lock_lifecycle_in(rt_dir, name)?)
+        };
         if !self.control.lock().unwrap_or_else(|e| e.into_inner()).can_install(attempt) {
             return Err("Take Control was cancelled.".into());
         }
@@ -1367,6 +1374,7 @@ impl ScreenSource for LocalScreenSource {
                             let texts = actions.iter().map(replay::search_text).collect();
                             on_event(HistoryEvent::Loaded {
                                 actions,
+                                first_action: 0,
                                 texts,
                                 reset: first || recovered || reset,
                                 index_reset: first || recovered || reset || index_replaced,
@@ -1452,7 +1460,7 @@ impl ScreenSource for LocalScreenSource {
 
     fn stop_if_launch(&self, launch: screens::LaunchIdentity, expected_last_used: Option<u64>) -> Result<(), String> {
         self.release_control_for_launch(launch, Vec::new())?;
-        screens::stop_if_launch_expected(&self.id.name, launch, expected_last_used)?;
+        screens::stop_confirmed(&self.id.name, launch, expected_last_used)?;
         let mut binding = self.session.lock().unwrap_or_else(|e| e.into_inner());
         if binding.launch == Some(launch) {
             *binding = SessionBinding { revision: binding.revision.wrapping_add(1), ..SessionBinding::default() };
@@ -1480,14 +1488,16 @@ impl ScreenSource for LocalScreenSource {
     }
 
     fn rename(&self, title: Option<&str>) -> Result<(), String> {
-        rename_in(&history::root_dir(), &screens::dir(), &self.id.name, title)?;
+        history::set_title(&self.id.name, title)?;
         let clean = title.map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned);
         self.info.lock().unwrap_or_else(|e| e.into_inner()).title = clean;
         Ok(())
     }
 
     fn archive(&self, on: bool) -> Result<(), String> {
-        screens::archive(&self.id.name, on)?;
+        let used = self.info().last_used_ms;
+        let history = history::ListedHistory::read(&history::root(), &self.id.name)?.filter(|seen| seen.last_used == used);
+        screens::archive_listed(&self.id.name, on, history)?;
         let mut info = self.info.lock().unwrap_or_else(|e| e.into_inner());
         info.state = if on { ScreenState::Archived } else { ScreenState::Stopped };
         Ok(())
@@ -1503,6 +1513,9 @@ impl ScreenSource for LocalScreenSource {
 
     fn give_windows(&self, expected_launch: Option<screens::LaunchIdentity>, to: Option<(u32, String)>) -> Result<moving::Outcome, String> {
         let expected_launch = expected_launch.ok_or_else(|| format!("the session for screen {} could not be verified", self.id.name))?;
+        // Keep Stop and Start from replacing the source while Give waits
+        // for the two compositors or for an application's answer.
+        let _life = screens::try_lock_lifecycle_in(&screens::dir(), &self.id.name)?;
         let screen = screens::get(&self.id.name)?;
         if screen.launch_identity() != expected_launch {
             return Err(format!("screen {} was replaced by a newer session; refusing to move its windows", self.id.name));
@@ -1755,7 +1768,7 @@ mod tests {
             let child = Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", test, "--nocapture"])
                 .current_dir(path)
-                .env("OLO_LINT_OWN_PROGRAM", "1")
+                .env("OLO_LINT_OWN_PROGRAM", format!("{} {test}", std::process::id()))
                 .env("OLO_SCREEN_TEST_NAME", test)
                 .env("OLO_SCREEN_TEST_DIR", path)
                 .env("TMPDIR", path)
@@ -2493,7 +2506,7 @@ mod tests {
             std::fs::create_dir(root).unwrap();
             for child in ["local_retake_resumes_after_the_looper_returns", "local_watch_never_opens_a_replacement_launch", "local_watch_recovers_when_its_original_descriptor_returns"] {
                 let mut command = Command::new(std::env::current_exe().unwrap());
-                command.args(["--exact", &format!("local::tests::{child}"), "--nocapture"]).env("TMPDIR", root).env_remove("OLO_LINT_OWN_PROGRAM");
+                command.args(["--exact", &format!("local::tests::{child}"), "--nocapture"]).env("TMPDIR", root).env("OLO_LINT_OWN_PROGRAM", "inherited");
                 let result = crate::test_wait::guarded(move || command.output().unwrap());
                 assert!(result.status.success(), "the socket fixture failed under a long or non-UTF-8 TMPDIR: {} {}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
             }
@@ -2777,6 +2790,42 @@ mod tests {
     }
 
     #[test]
+    fn a_pending_take_control_goes_before_the_next_action_and_can_be_cancelled() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::a_pending_take_control_goes_before_the_next_action_and_can_be_cancelled")) {
+            return;
+        }
+        let fixture = WatchFixture::new("busy", "unused");
+        fixture.publish();
+        let source = Arc::new(LocalScreenSource::from_running(&fixture.screen, None, None));
+        for cancel in [true, false] {
+            let action = screens::acquire_action_lease("busy").unwrap();
+            let (attempt, _) = source.reserve_control().unwrap();
+            let pending = source.clone();
+            let worker = std::thread::spawn(move || pending.acquire_reserved_control(attempt));
+            let until = Instant::now() + LONG_ENOUGH;
+            while screens::acquire_action_lease("busy").is_ok() {
+                assert!(!worker.is_finished() && Instant::now() < until, "Take Control failed instead of waiting for the current action");
+                std::thread::yield_now();
+            }
+            assert!(!worker.is_finished(), "the current action still has its lease");
+            if cancel {
+                source.cancel_control_attempt(attempt);
+                assert!(worker.join().unwrap().is_err());
+                assert!(screens::acquire_action_lease("busy").is_ok());
+                continue;
+            }
+            // The action needs the lifecycle lock again to finish its
+            // history entry before it can drop the lease.
+            let finishing = screens::try_lock_lifecycle_in(&screens::dir(), "busy").unwrap();
+            drop(finishing);
+            drop(action);
+            assert_eq!(worker.join().unwrap().unwrap(), fixture.screen.launch_identity());
+            assert!(screens::acquire_action_lease("busy").is_err());
+            source.release_control_and_wait(Vec::new()).unwrap();
+        }
+    }
+
+    #[test]
     fn local_control_attempts_release_only_their_own_lease() {
         if fixture_in_private_cwd(concat!(module_path!(), "::local_control_attempts_release_only_their_own_lease")) {
             return;
@@ -2858,9 +2907,13 @@ mod tests {
             writeln!(writer, "{{\"type\":\"ok\"}}").unwrap();
             writer.flush().unwrap();
             line.clear();
-            // Simulate compositor taking 60ms before reading final key-up.
-            std::thread::sleep(Duration::from_millis(60));
             let n = reader.read_line(&mut line).unwrap();
+            if line.contains("\"release_input\"") {
+                // An older compositor needs the explicit release.
+                writeln!(writer, "{{\"type\":\"error\",\"message\":\"bad request: unknown variant `release_input`, expected ...\"}}").unwrap();
+                line.clear();
+                reader.read_line(&mut line).unwrap();
+            }
             assert!(n > 0 && line.contains("\"synthetic\""), "got: {line}");
             // Control file MUST STILL EXIST when the final release arrives!
             saw_clone.store(ctrl_check.is_file(), Ordering::Release);
@@ -2874,11 +2927,7 @@ mod tests {
         assert!(ctrl_path.is_file());
         let pinned = PinnedSession::pin(std::process::id() as i32, sock_path);
         src.begin_control_session(pinned, "wayland-test".into(), lock, Duration::from_secs(2), None).unwrap();
-        // (A wait of the test's own, long enough for any machine: this is about the
-        // order, the last input before the lock is let go, not about how soon. Under
-        // the pane's own half second ([`RELEASE_WAIT`]) it failed a release's suite on
-        // a machine with 108 of its 64 cores asked for by other work, 2026-12-05: the
-        // worker hadn't been given the processor in time, and nothing was wrong.)
+        // This checks the order in which the input arrives and the lock goes.
         src.finish_control_session_with_timeout(vec![SyntheticEvent::Key { key: 30, pressed: false }], true, LONG_ENOUGH).expect("finish control session");
         server.join().unwrap();
 
@@ -3011,19 +3060,27 @@ mod tests {
             src.begin_control_session(pinned, "wayland-test".into(), lock, crate::test_wait::HANG_GUARD, None).unwrap();
 
             // The compositor only answers after the UI call has returned.
-            let key_up = vec![SyntheticEvent::Key { key: 30, pressed: false }];
-            src.release_control(key_up.clone()).unwrap();
+            let key = |pressed| vec![SyntheticEvent::Key { key: 30, pressed }];
+            src.send_input(key(true));
+            src.release_control(key(false)).unwrap();
             let (peer, _) = listener.accept().unwrap();
             let mut reader = BufReader::new(peer);
-            for expected in [Request::OwnInput, Request::Synthetic { events: key_up }] {
+            for expected in [Request::OwnInput, Request::Synthetic { events: key(true) }] {
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
                 assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), expected);
                 assert!(rt.join("qa.control").exists());
                 writeln!(reader.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
             }
+            // The compositor may have reassigned the key in the meantime.
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&line).unwrap(), serde_json::json!({"type":"release_input"}));
+            assert!(rt.join("qa.control").exists());
+            writeln!(reader.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
             src.finish_control_session_with_timeout(Vec::new(), true, crate::test_wait::HANG_GUARD).unwrap();
             assert!(!rt.join("qa.control").exists());
+            assert_eq!(reader.read_line(&mut line).unwrap(), 0);
         });
 
         // Bounded RGBA reader rejects header claiming 100x100 on a 16-byte file.
@@ -3071,15 +3128,28 @@ mod tests {
         std::fs::create_dir_all(&state_root).unwrap();
         std::fs::create_dir_all(&rt_dir).unwrap();
 
-        assert!(rename_in(&state_root, &rt_dir, "../astra-f24-escape", Some("oops")).is_err(), "path-shaped screen name must be rejected");
+        assert!(history::set_title_in(&state_root, &rt_dir, "../astra-f24-escape", Some("oops")).is_err(), "path-shaped screen name must be rejected");
         assert!(!dir.join("state/astra-f24-escape").exists(), "rejected path-shaped name must write nothing outside screens/");
 
-        assert!(rename_in(&state_root, &rt_dir, "unlisted-screen", Some("Ghost")).is_err(), "unlisted screen must be rejected");
+        assert!(history::set_title_in(&state_root, &rt_dir, "unlisted-screen", Some("Ghost")).is_err(), "unlisted screen must be rejected");
         assert!(!state_root.join("unlisted-screen").exists());
 
-        // Existing kept screen succeeds inside scratch only.
-        std::fs::create_dir_all(state_root.join("real-screen")).unwrap();
-        rename_in(&state_root, &rt_dir, "real-screen", Some("Renamed")).unwrap();
+        let directory = state_root.join("real-screen");
+        std::fs::create_dir_all(&directory).unwrap();
+        let unlisted = history::set_title_in(&state_root, &rt_dir, "real-screen", Some("Ghost"));
+        let phantom = directory.join("title").exists();
+        std::fs::write(directory.join("screen.json"), "{}").unwrap();
+        let lease = screens::try_lock_lifecycle_in(&rt_dir, "real-screen").unwrap();
+        let busy = history::set_title_in(&state_root, &rt_dir, "real-screen", Some("During Delete"));
+        drop(lease);
+
+        let other = dir.join("unrelated");
+        std::fs::write(&other, "keep").unwrap();
+        std::fs::hard_link(&other, directory.join(format!(".title.{}.tmp", std::process::id()))).unwrap();
+        history::set_title_in(&state_root, &rt_dir, "real-screen", Some("Renamed")).unwrap();
+        assert_eq!(std::fs::read_to_string(other).unwrap(), "keep");
+        assert!(unlisted.is_err() && !phantom, "Rename created a title under an unlisted folder");
+        assert!(busy.is_err(), "Rename wrote through the lock held by Delete");
         let title_file = state_root.join("real-screen/title");
         assert!(title_file.starts_with(dir));
         assert_eq!(std::fs::read_to_string(&title_file).unwrap(), "Renamed");
@@ -3087,33 +3157,19 @@ mod tests {
 
     #[test]
     fn final_pass_b2_f5_f24_local_set_controlled_refuses_replaced_session() {
-        use std::os::unix::process::CommandExt as _;
-        let folder = crate::test_dir::with_limit("olo-local-b2-f5-f24-", 107 - "/rt/olo-test.sock".len());
-        let dir = folder.path();
-        let rt = dir.join("rt");
-        std::fs::create_dir_all(&rt).unwrap();
+        if fixture_in_private_cwd(concat!(module_path!(), "::final_pass_b2_f5_f24_local_set_controlled_refuses_replaced_session")) {
+            return;
+        }
+        let mut fixture = WatchFixture::new("qa", "olo-test");
+        fixture.screen.started = 2000;
+        fixture.screen.launch_token = Some([2; 16]);
+        let _listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        let scr = &fixture.screen;
+        let rt = screens::dir();
 
-        let mut fake_session = std::process::Command::new("/usr/bin/sleep").arg0("olo-session").arg("30").env("OLO_SCREEN", "qa").env("XDG_RUNTIME_DIR", dir).spawn().expect("spawn dummy session");
-        let sock = rt.join("olo-test.sock");
-        let _listener = UnixListener::bind(&sock).unwrap();
-        let scr = Screen {
-            name: "qa".into(),
-            wayland_display: "wayland-b2".into(),
-            olo_socket: sock,
-            pid: fake_session.id() as i32,
-            width: 800,
-            height: 600,
-            scale: 1.0,
-            sound: false,
-            started: 2000,
-            launch_token: Some([2; 16]),
-            bus: None,
-            a11y: None,
-        };
-        std::fs::write(rt.join("qa.json"), serde_json::to_vec(&scr).unwrap()).unwrap();
-
-        // Source was bound for older generation 1000; replacement 2000 is now running.
-        let mut info = screen_info_for("qa", Some(&scr), None, false, None);
+        // The source still expects the previous launch.
+        let mut info = screen_info_for("qa", Some(scr), None, false, None);
         info.started_ms = Some(1000 * 1000);
         let src = LocalScreenSource::new(info);
         src.set_session_started(Some(1000));
@@ -3128,13 +3184,17 @@ mod tests {
         assert!(!rt.join("qa.control").exists(), "refused control must not create .control lock");
 
         src.set_launch_identity(Some(scr.launch_identity()));
-        src.set_controlled_in(&rt, true).expect("matching session must take control");
+        // A child between fork and exec holds a copy of the descriptor.
+        let lifecycle = screens::try_lock_lifecycle_in(&rt, "qa").unwrap();
+        let inherited = lifecycle.try_clone().unwrap();
+        assert!(src.set_controlled_in(&rt, true).is_err(), "Take Control bypassed the lifecycle lock");
+        assert!(!rt.join("qa.control").exists());
+        drop(lifecycle);
+        src.set_controlled_in(&rt, true).expect("an inherited descriptor must not prolong the lifecycle lock");
+        drop(inherited);
         assert!(rt.join("qa.control").exists());
         src.release_control_and_wait(Vec::new()).expect("release control");
         assert!(!rt.join("qa.control").exists());
-
-        let _ = fake_session.kill();
-        let _ = fake_session.wait();
     }
 
     #[test]
@@ -3193,10 +3253,16 @@ mod tests {
         let err2 = src.finish_control_session_with_timeout(Vec::new(), true, Duration::from_millis(35)).unwrap_err();
         assert!(err2.contains("Timed out"), "second waiter must still block on pending_release, got: {err2}");
 
-        // 3. Once the socket unblocks, waiting succeeds and unlinks `.control`.
-        release_tx.send(()).unwrap();
-        src.finish_control_session_with_timeout(Vec::new(), true, LONG_ENOUGH).expect("release completes once worker finishes");
+        // 3. A reply can take longer than half a second and still arrive
+        // within the compositor's input timeout.
+        let delayed = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(650));
+            release_tx.send(()).unwrap();
+        });
+        let result = src.release_control_and_wait(Vec::new());
+        delayed.join().unwrap();
         server.join().unwrap();
+        result.expect("release completes once the worker finishes");
         assert!(!ctrl_path.exists(), ".control must be unlinked once pending release finishes");
     }
 

@@ -47,6 +47,15 @@ const RETRY: Duration = Duration::from_secs(5 * 60);
 /// What `service.lock`, open and locked, is handed to the new version as.
 const LOCK_ENV: &str = "OLO_MAIL_SERVICE_LOCK";
 
+fn service_file(path: &std::path::Path, writing: bool) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = File::options().read(!writing).write(writing).create(writing).truncate(false).mode(0o600).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_NOCTTY).open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(file)
+}
+
 /// Whether a service holds the store (another process's lock on
 /// `service.lock`). Asked with the file opened to read only, and a shared
 /// lock: opened to write, its closing was a write the store's watch heard,
@@ -54,7 +63,14 @@ const LOCK_ENV: &str = "OLO_MAIL_SERVICE_LOCK";
 /// window was open (Astra's and Neon's reviews).
 pub fn running(store: &Store) -> bool {
     let path = store.root().join("service.lock");
-    let Ok(f) = std::fs::File::open(&path) else { return false };
+    let f = match service_file(&path, false) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
+        Err(e) => {
+            tracing::warn!("mail: could not check {} ({e})", path.display());
+            return false;
+        }
+    };
     match f.try_lock_shared() {
         Ok(()) => {
             let _ = f.unlock();
@@ -72,8 +88,8 @@ pub fn running(store: &Store) -> bool {
 /// Whether `file` is the one at `path`.
 fn is_at(file: &File, path: &std::path::Path) -> bool {
     use std::os::unix::fs::MetadataExt as _;
-    let (Ok(ours), Ok(there)) = (file.metadata(), std::fs::metadata(path)) else { return false };
-    (ours.dev(), ours.ino()) == (there.dev(), there.ino())
+    let (Ok(ours), Ok(there)) = (file.metadata(), std::fs::symlink_metadata(path)) else { return false };
+    ours.is_file() && (ours.dev(), ours.ino()) == (there.dev(), there.ino())
 }
 
 enum Ev {
@@ -180,7 +196,7 @@ fn run_at_with(
     mut arm_watch: impl FnMut(&Store, mpsc::Sender<Ev>) -> Option<olo_kit::watch::Watch>,
     listen: impl FnOnce(mpsc::Sender<Ev>, OwnedFd) -> Option<Upgrade>,
 ) -> std::process::ExitCode {
-    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    use std::os::unix::fs::DirBuilderExt as _;
     // (This person's only: the folder 0700, the lock 0600.)
     let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(store.root());
     // Mail was quit: no mail until it is opened again. Said so, the
@@ -201,20 +217,28 @@ fn run_at_with(
     // (Another file where the store was replaced since.)
     let handed = handed.filter(|lock| is_at(lock, &path));
     let upgraded = handed.is_some();
-    let Some(mut lock) = handed.or_else(|| File::options().create(true).truncate(false).write(true).mode(0o600).open(&path).ok()) else { return std::process::ExitCode::FAILURE };
+    let mut lock = match handed.map_or_else(|| service_file(&path, true), Ok) {
+        Ok(file) => file,
+        Err(e) => {
+            tracing::warn!("mail: could not open {} ({e})", path.display());
+            return std::process::ExitCode::FAILURE;
+        }
+    };
     // (A window asking whether a service runs holds it for a moment: asked
     // again a few times before another service is taken to be running.)
-    let mut held = lock.try_lock().is_ok();
-    for _ in 0..10 {
-        if held {
-            break;
+    for attempt in 0..=10 {
+        match lock.try_lock() {
+            Ok(()) => break,
+            Err(std::fs::TryLockError::WouldBlock) if attempt < 10 => std::thread::sleep(Duration::from_millis(50)),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                tracing::info!("mail: another service keeps the mail in step");
+                return std::process::ExitCode::SUCCESS;
+            }
+            Err(std::fs::TryLockError::Error(e)) => {
+                tracing::warn!("mail: could not lock {} ({e})", path.display());
+                return std::process::ExitCode::FAILURE;
+            }
         }
-        std::thread::sleep(Duration::from_millis(50));
-        held = lock.try_lock().is_ok();
-    }
-    if !held {
-        tracing::info!("mail: another service keeps the mail in step");
-        return std::process::ExitCode::SUCCESS;
     }
     // (Written: a window watching the store hears the service came. Handed
     // over, it never went, and holds this same process id.)
@@ -715,6 +739,19 @@ mod tests {
         let code = ended.recv_timeout(HANG_GUARD).expect("the service missed a Quit written before its watch was armed");
         assert_eq!(code, not_wanted(), "the service kept running after a Quit written before its watch was armed");
         started.join().unwrap();
+    }
+
+    #[test]
+    fn a_lock_error_does_not_report_another_running_service() {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let dir = crate::test_dir::new("mail-bad-lock-");
+        let store = Store::at(dir.path());
+        let path = store.root().join("service.lock");
+        File::create(&path).unwrap();
+        // The descriptor still points to the right file but cannot lock it.
+        let handed = File::options().read(true).custom_flags(libc::O_PATH).open(&path).unwrap();
+        let code = run_at_with(store, Some(handed), || {}, |_, _| None, |_, _| None);
+        assert_eq!(code, std::process::ExitCode::FAILURE);
     }
 
     /// A watch that cannot be armed stops the service explicitly instead

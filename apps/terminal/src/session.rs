@@ -3,6 +3,7 @@
 //! window needs to know.
 
 use std::{
+    os::fd::OwnedFd,
     path::PathBuf,
     sync::{
         Arc, OnceLock,
@@ -14,7 +15,7 @@ use std::{
 
 use alacritty_terminal::{
     event::{Event, EventListener, WindowSize},
-    grid::Scroll,
+    grid::{Dimensions, Scroll},
     sync::FairMutex,
     term::{Config, Term, TermMode},
 };
@@ -38,12 +39,55 @@ pub enum TermEvent {
     Title(Option<String>),
     Bell,
     Clipboard(String),
+    Searched {
+        found: bool,
+        selection: Option<(String, String)>,
+    },
     LinkResolved(ResolvedPath),
     Exited(Option<i32>),
 }
 
 /// An event from shell `.0` (its id: tabs move between windows).
 pub struct Message(pub u64, pub TermEvent);
+
+/// The shell can attach after its tab gets the keyboard. Match changes
+/// by tab so a late focus loss from another window can't clear this one.
+enum TabChange {
+    Focused,
+    Left,
+    Attached,
+}
+
+type TabEvent = (std::sync::Weak<io::Shared>, TabChange);
+static SELECTION: OnceLock<mpsc::Sender<TabEvent>> = OnceLock::new();
+
+pub(crate) fn report_selection() {
+    let (tx, rx) = mpsc::channel::<TabEvent>();
+    let worker = std::thread::Builder::new().name("terminal selection".into()).spawn(move || {
+        let mut current = std::sync::Weak::<io::Shared>::new();
+        for (tab, change) in rx {
+            match change {
+                TabChange::Focused => current = tab,
+                _ if !current.ptr_eq(&tab) => continue,
+                TabChange::Left => current = std::sync::Weak::new(),
+                TabChange::Attached => {}
+            }
+            let shell = current.upgrade().and_then(|tab| tab.shell());
+            if let Err(e) = olo_protocol::performance::TerminalTab::publish(shell) {
+                tracing::warn!("Terminal couldn't report its selected shell to Supervisor: {e}");
+            }
+        }
+    });
+    if worker.is_ok() {
+        let _ = SELECTION.set(tx);
+    }
+}
+
+fn selected(tab: &Arc<io::Shared>, change: TabChange) {
+    if let Some(tx) = SELECTION.get() {
+        let _ = tx.send((Arc::downgrade(tab), change));
+    }
+}
 
 /// Terminal looks at the tabs' titles again soon (`retitle_soon`): a
 /// shell printing needn't ask (12 times a second for an agent's spinner,
@@ -174,6 +218,8 @@ pub enum Start {
         command: Option<Vec<String>>,
         cwd: Option<PathBuf>,
     },
+    /// The foreground folder's name ends in the marker for an unlinked directory.
+    Pinned(OwnedFd),
     /// A new shell in place of `from`, gone with the session it ran in:
     /// what it showed first (olo-termd kept it).
     Restore {
@@ -216,6 +262,8 @@ pub struct Session {
     /// Working directory requested when spawning/restoring this shell, kept as
     /// a fallback until `olo-termd` attaches and supplies a live PID/PTY.
     spawn_cwd: Option<PathBuf>,
+    /// A second Cmd+T can arrive before the new shell has a PID.
+    spawn_dir: std::sync::Weak<OwnedFd>,
 }
 
 /// A new size for the screen, made on a worker: a new width reflows the
@@ -226,6 +274,9 @@ struct Reflow {
     work: olo_sync::Mutex<ReflowWork>,
     smooth: olo_sync::Mutex<Smooth>,
     busy: AtomicBool,
+    /// Copy stays a menu command while the grid is busy. Otherwise its
+    /// shortcut can reach the running program as Ctrl+C.
+    selected: AtomicBool,
 }
 
 #[derive(Default)]
@@ -239,10 +290,20 @@ enum GridEdit {
     Scroll(Scroll),
     Wheel(WheelScroll),
     FinishSelection,
+    SelectAll,
+    Copy(u64, Proxy),
+    Find { id: u64, proxy: Proxy, search: crate::find::Search, selected: bool },
+    ClearHistory,
     Focus(bool),
 }
 
 impl Reflow {
+    fn selection(&self, term: &Term<Listener>) -> bool {
+        let selected = term.selection.as_ref().is_some_and(|s| !s.is_empty());
+        self.selected.store(selected, Ordering::Release);
+        selected
+    }
+
     /// The caller holds the grid. A wheel edit uses its current viewport.
     fn smooth(&self, _term: &Term<Listener>) -> olo_sync::MutexGuard<'_, Smooth> {
         self.smooth.lock().unwrap()
@@ -270,6 +331,42 @@ impl Reflow {
                     term.selection = None;
                 }
             }
+            GridEdit::SelectAll => {
+                use alacritty_terminal::{
+                    index::{Column, Line, Point, Side},
+                    selection::{Selection, SelectionType},
+                };
+                let top = Point::new(Line(-(term.history_size() as i32)), Column(0));
+                let bottom = Point::new(Line(term.screen_lines() as i32 - 1), term.last_column());
+                let mut sel = Selection::new(SelectionType::Simple, top, Side::Left);
+                sel.update(bottom, Side::Right);
+                term.selection = Some(sel);
+            }
+            GridEdit::Copy(id, proxy) => {
+                if let Some(text) = term.selection_to_string() {
+                    proxy.send(Message(id, TermEvent::Clipboard(text)));
+                }
+            }
+            GridEdit::Find { id, proxy, mut search, selected } => {
+                let selection = if selected {
+                    let Some(text) = term.selection_to_string() else { return };
+                    let previous = std::mem::replace(&mut search.text, text.lines().next().unwrap_or_default().to_owned());
+                    Some((previous, search.text.clone()))
+                } else {
+                    None
+                };
+                let offset = term.grid().display_offset();
+                let found = crate::find::find(term, &search);
+                if offset != term.grid().display_offset() {
+                    shared.link_generation.fetch_add(1, Ordering::Relaxed);
+                }
+                proxy.send(Message(id, TermEvent::Searched { found, selection }));
+            }
+            GridEdit::ClearHistory => {
+                term.grid_mut().clear_history();
+                term.selection = None;
+                shared.link_generation.fetch_add(1, Ordering::Relaxed);
+            }
             GridEdit::Focus(focused) => term.is_focused = focused,
         }
     }
@@ -293,7 +390,7 @@ impl Session {
     /// later: output, or `Exited`.
     pub fn start(proxy: Proxy, link: &Link, size: Size, cell: (u16, u16), scheme: crate::colors::Scheme, start: Start) -> Session {
         let id = match &start {
-            Start::Spawn { .. } | Start::Restore { .. } | Start::Adopt { .. } => link.new_id(),
+            Start::Spawn { .. } | Start::Pinned(_) | Start::Restore { .. } | Start::Adopt { .. } => link.new_id(),
             Start::Attach { id, .. } => *id,
         };
         let shared = Arc::new(io::Shared::new(cell, size, scheme));
@@ -331,10 +428,15 @@ impl Session {
             move |code| proxy.send(Message(id, TermEvent::Exited(code)))
         };
         let (tx, rx) = mpsc::channel();
-        spawn_feeder(rx, Source { term: term.clone(), shared: shared.clone(), reflow: reflow.clone() }, wake, writer, exited);
+        let pinned = match &start {
+            Start::Pinned(fd) => fd.try_clone().ok().map(Arc::new),
+            _ => None,
+        };
+        let spawn_dir = pinned.as_ref().map(Arc::downgrade).unwrap_or_default();
+        spawn_feeder(rx, Source { term: term.clone(), shared: shared.clone(), reflow: reflow.clone() }, wake, writer, exited, pinned);
         let spawn_cwd = match &start {
             Start::Spawn { cwd, .. } | Start::Restore { cwd, .. } | Start::Attach { cwd, .. } => cwd.clone(),
-            Start::Adopt { .. } => None,
+            Start::Pinned(_) | Start::Adopt { .. } => None,
         };
         if let Start::Attach { pid: Some(pid), .. } = &start
             && *pid > 0
@@ -342,8 +444,9 @@ impl Session {
             shared.pid.store(*pid, Ordering::Relaxed);
         }
         match start {
-            Start::Spawn { command, cwd } => link.spawn(id, tx, wire::Spawn { command, cwd, grid: grid(size, cell), restore: None }),
-            Start::Restore { cwd, from } => link.spawn(id, tx, wire::Spawn { command: None, cwd, grid: grid(size, cell), restore: Some(from) }),
+            Start::Spawn { command, cwd } => link.spawn(id, tx, wire::Spawn { command, cwd, grid: grid(size, cell), restore: None }, None),
+            Start::Pinned(dir) => link.spawn(id, tx, wire::Spawn { command: None, cwd: None, grid: grid(size, cell), restore: None }, Some(dir)),
+            Start::Restore { cwd, from } => link.spawn(id, tx, wire::Spawn { command: None, cwd, grid: grid(size, cell), restore: Some(from) }, None),
             Start::Attach { id, .. } => link.attach(id, tx, grid(size, cell)),
             Start::Adopt { pty, pid, title, replay } => {
                 link.adopt(id, tx, wire::Adopt { pid, grid: grid(size, cell), title, replay }, pty);
@@ -355,7 +458,7 @@ impl Session {
                 });
             }
         }
-        Session { id, term, link: link.clone(), pending, drawn_in, proxy, reflow, shared, size, cell, title: None, exited: None, spawn_cwd }
+        Session { id, term, link: link.clone(), pending, drawn_in, proxy, reflow, shared, size, cell, title: None, exited: None, spawn_cwd, spawn_dir }
     }
 
     /// What drawing the screen takes, to keep in a frame's paint.
@@ -410,6 +513,7 @@ impl Session {
     }
 
     pub fn report_focus(&self, focused: bool) {
+        selected(&self.shared, if focused { TabChange::Focused } else { TabChange::Left });
         self.edit_grid(GridEdit::Focus(focused));
         if self.input_mode().contains(TermMode::FOCUS_IN_OUT) {
             self.write(if focused { b"\x1b[I".to_vec() } else { b"\x1b[O".to_vec() });
@@ -420,6 +524,11 @@ impl Session {
         {
             let mut work = self.reflow.work.lock().unwrap();
             if self.reflowing() {
+                match edit {
+                    GridEdit::SelectAll => self.reflow.selected.store(true, Ordering::Release),
+                    GridEdit::Typed | GridEdit::ClearHistory => self.reflow.selected.store(false, Ordering::Release),
+                    _ => {}
+                }
                 work.edits.push(edit);
                 return;
             }
@@ -427,6 +536,7 @@ impl Session {
         let mut term = self.term.lock();
         self.drain_grid_edits(&mut term);
         self.reflow.apply(edit, &mut term, &self.shared);
+        self.reflow.selection(&term);
     }
 
     pub fn drain_grid_edits(&self, term: &mut Term<Listener>) {
@@ -443,12 +553,15 @@ impl Session {
         let changed = size != self.size;
         self.size = size;
         self.cell = cell;
-        if !changed {
+        let mut work = self.reflow.work.lock().unwrap();
+        // A cell-only change must follow any grid size the worker has
+        // already taken. Otherwise its older pixels can reach termd last.
+        if !changed && !self.reflowing() {
+            drop(work);
             return self.link.resize(self.id, grid(size, cell));
         }
         // On the worker, which tells olo-termd once the screen has it, so
         // what the shell writes for the new size meets a screen of it.
-        let mut work = self.reflow.work.lock().unwrap();
         work.size = Some((size, grid(size, cell)));
         if self.reflow.busy.swap(true, Ordering::AcqRel) {
             return;
@@ -467,6 +580,7 @@ impl Session {
                             break Some(next);
                         }
                         if work.edits.is_empty() {
+                            reflow.selection(&term);
                             reflow.busy.store(false, Ordering::Release);
                             break None;
                         }
@@ -479,7 +593,9 @@ impl Session {
                     shared.link_generation.fetch_add(1, Ordering::Relaxed);
                     reflow.drain(&mut term, &shared);
                     drop(term);
-                    link.resize(id, grid);
+                    if reflow.work.lock().unwrap().size.is_none() {
+                        link.resize(id, grid);
+                    }
                 }
                 // Draw it.
                 if !pending.swap(true, Ordering::AcqRel) {
@@ -495,29 +611,40 @@ impl Session {
         self.reflow.busy.load(Ordering::Acquire)
     }
 
-    /// Whether some text is selected (false while it's being reflowed).
-    pub fn has_selection(&self) -> bool {
-        let term = if self.reflowing() { self.term.try_lock_unfair() } else { Some(self.term.lock()) };
-        term.is_some_and(|mut t| {
-            self.drain_grid_edits(&mut t);
-            t.selection.as_ref().is_some_and(|s| !s.is_empty())
-        })
+    pub(crate) fn selection_changed(&self, term: &Term<Listener>) {
+        self.reflow.selection(term);
     }
 
+    /// The current selection when available, otherwise the last known
+    /// state with Select All and typing taken into account.
+    pub fn has_selection(&self) -> bool {
+        let Some(mut term) = self.term.try_lock_unfair() else { return self.reflow.selected.load(Ordering::Acquire) };
+        self.drain_grid_edits(&mut term);
+        self.reflow.selection(&term)
+    }
+
+    /// Ask can include only a selection it can read right now.
     pub fn selected_text(&self) -> Option<String> {
-        let mut term = self.term.lock();
+        let mut term = self.term.try_lock_unfair()?;
         self.drain_grid_edits(&mut term);
         term.selection_to_string()
     }
 
+    pub fn select_all(&self) {
+        self.edit_grid(GridEdit::SelectAll);
+    }
+
+    pub fn copy(&self) {
+        self.edit_grid(GridEdit::Copy(self.id, self.proxy.clone()));
+    }
+
+    pub fn find(&self, search: &crate::find::Search, selected: bool) {
+        self.edit_grid(GridEdit::Find { id: self.id, proxy: self.proxy.clone(), search: search.clone(), selected });
+    }
+
     /// Forget the scrollback, here and in olo-termd.
     pub fn clear_history(&self) {
-        let mut term = self.term.lock();
-        self.drain_grid_edits(&mut term);
-        term.grid_mut().clear_history();
-        term.selection = None;
-        self.shared.link_generation.fetch_add(1, Ordering::Relaxed);
-        drop(term);
+        self.edit_grid(GridEdit::ClearHistory);
         self.link.clear(self.id);
     }
 
@@ -529,13 +656,8 @@ impl Session {
         }
     }
 
-    /// The shell's working directory (used for layout persistence and Undo
-    /// Close Tab): where it last said it is, where its process doesn't
-    /// follow it (`said`: its word stands while a program of its runs,
-    /// an editor during a save), else its `/proc/{shell}/cwd`, falling
-    /// back to the requested spawn directory only until `olo-termd`
-    /// attaches and supplies a live shell PID. No foreground probe: it's
-    /// the shell's own.
+    /// The shell's directory for the saved layout and Undo Close Tab.
+    /// Only an unattached tab falls back to its requested directory.
     pub fn cwd(&self) -> Option<PathBuf> {
         let shell = self.shared.shell().filter(|&p| p > 0);
         // (Its process's folder read once, for both: a window of shells
@@ -543,7 +665,8 @@ impl Session {
         // layout.)
         let now = shell.and_then(|_| self.shared.shell_cwd());
         // (Only a folder that can be handed on and kept: `representable`.)
-        self.said_cwd(now.as_deref()).or_else(|| resolve_shell_cwd(shell, self.exited.is_some(), self.spawn_cwd.as_deref(), |_| now.clone())).filter(|p| crate::said::representable(p))
+        let reported = self.exited.is_none().then(|| reported_cwd(&self.shared, now.as_deref(), proc_exe)).flatten();
+        reported.or_else(|| resolve_shell_cwd(shell, self.exited.is_some(), self.spawn_cwd.as_deref(), |_| now.clone())).filter(|p| crate::said::representable(p))
     }
 
     /// The tab's active working directory (where Cmd+T and Cmd+N open):
@@ -554,19 +677,44 @@ impl Session {
     /// requested spawn directory while waiting for `olo-termd` to
     /// attach). Never calls `stat(2)` on user mounts.
     pub fn foreground_cwd(&self) -> Option<PathBuf> {
-        let (fg, shell) = (self.shared.foreground(), self.shared.shell().filter(|&p| p > 0));
+        Self::active_cwd(&self.shared, self.shared.foreground(), self.exited.is_some(), self.spawn_cwd.as_deref(), proc_exe)
+    }
+
+    pub fn new_shell_here(&self) -> Start {
+        if let Some(dir) = self.spawn_dir.upgrade().and_then(|d| d.try_clone().ok()) {
+            return Start::Pinned(dir);
+        }
+        let fg = self.shared.foreground();
+        let cwd = Self::active_cwd(&self.shared, fg, self.exited.is_some(), self.spawn_cwd.as_deref(), proc_exe);
+        if self.exited.is_none()
+            && (cwd.is_none() || fg != self.shared.shell())
+            && let Some(dir) = fg.and_then(|pid| self.shared.pin_ambiguous_cwd(pid))
+        {
+            return Start::Pinned(dir);
+        }
+        Start::Spawn { command: None, cwd }
+    }
+
+    fn active_cwd(shared: &io::Shared, fg: Option<libc::pid_t>, exited: bool, spawn: Option<&std::path::Path>, executable: fn(libc::pid_t) -> Option<PathBuf>) -> Option<PathBuf> {
+        let shell = shared.shell();
         // (Read once each: the shell's folder is wanted by both.)
-        let now = shell.and_then(|_| self.shared.shell_cwd());
-        let at_prompt = shell.is_some() && fg == shell;
-        if at_prompt && let Some(dir) = self.said_cwd(now.as_deref()) {
+        let now = shell.and_then(|_| shared.shell_cwd());
+        if !exited
+            && shell.is_some()
+            && fg == shell
+            && let Some(dir) = reported_cwd(shared, now.as_deref(), executable)
+        {
             return Some(dir);
         }
-        resolve_foreground_cwd(fg, shell, self.exited.is_some(), self.spawn_cwd.as_deref(), |pid| if Some(pid) == shell { now.clone() } else { proc_cwd(pid) })
-            .filter(|p| crate::said::representable(p))
+        resolve_foreground_cwd(fg, shell, exited, spawn, |pid| if Some(pid) == shell { now.clone() } else { proc_cwd(pid) }).filter(|p| crate::said::representable(p))
     }
 
     /// Resolve a bare path away from the window and emulator loopers.
     pub(crate) fn resolve_link(&self, lookup: PathLookup) {
+        self.resolve_link_with(lookup, io::Shared::foreground, proc_exe);
+    }
+
+    pub(crate) fn resolve_link_with(&self, lookup: PathLookup, foreground: fn(&io::Shared) -> Option<libc::pid_t>, executable: fn(libc::pid_t) -> Option<PathBuf>) {
         let shared = self.shared.clone();
         let spawn_cwd = self.spawn_cwd.clone();
         let exited = self.exited.is_some();
@@ -576,28 +724,13 @@ impl Session {
         if std::thread::Builder::new()
             .name("terminal link".into())
             .spawn(move || {
-                let cwd = || resolve_foreground_cwd(shared.foreground(), shared.shell(), exited, spawn_cwd.as_deref(), proc_cwd);
+                let cwd = || Self::active_cwd(&shared, foreground(&shared), exited, spawn_cwd.as_deref(), executable);
                 proxy.send(Message(id, TermEvent::LinkResolved(lookup.resolve(cwd, std::path::Path::exists))));
             })
             .is_err()
         {
             self.proxy.send(Message(id, TermEvent::LinkResolved(unavailable)));
         }
-    }
-
-    /// Where the shell says it is (`said::Said`), where that's to be
-    /// followed: its process read (`now`) where it was when it first said,
-    /// never seen elsewhere. Only the shell's own word is kept, so it
-    /// stands while a program of its runs (the shell can't move then).
-    fn said_cwd(&self, now: Option<&std::path::Path>) -> Option<PathBuf> {
-        if self.exited.is_some() {
-            return None;
-        }
-        let mut said = self.shared.said.lock().unwrap();
-        if !said.has_word() {
-            return None;
-        }
-        said.followed(now)
     }
 
     /// The foreground program's name, when it isn't the shell.
@@ -643,6 +776,7 @@ impl Source {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        selected(&self.shared, TabChange::Left);
         // The shell stays with olo-termd unless `hang_up` said otherwise.
         self.link.forget(self.id);
     }
@@ -650,7 +784,7 @@ impl Drop for Session {
 
 /// Feed what olo-termd sends for one shell into its emulator, until
 /// the shell has gone.
-fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Send + 'static, reply: Writer, exited: impl FnOnce(Option<i32>) + Send + 'static) {
+fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Send + 'static, reply: Writer, exited: impl FnOnce(Option<i32>) + Send + 'static, mut pinned: Option<Arc<OwnedFd>>) {
     std::thread::Builder::new()
         .name("shell output".into())
         .spawn(move || {
@@ -668,7 +802,7 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
                             {
                                 let mut term = term.lock();
                                 source.drain_grid_edits(&mut term);
-                                feeder.flush(&mut term);
+                                feeder.flush(&mut term, shared);
                                 shared.publish_mode(*term.mode());
                                 shared.link_generation.fetch_add(1, Ordering::Relaxed);
                             }
@@ -688,7 +822,9 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
                 match chunk {
                     Chunk::Attached { pid, pty, replay } => {
                         shared.pid.store(pid, Ordering::Relaxed);
+                        selected(&source.shared, TabChange::Attached);
                         *shared.pty.lock().unwrap() = pty;
+                        drop(pinned.take());
                         *shared.images.lock().unwrap() = Default::default();
                         // (What it says of where it is, said again by
                         // the replay's title and its next prompt.)
@@ -730,6 +866,29 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
             exited(code);
         })
         .expect("shell output thread");
+}
+
+fn proc_exe(pid: libc::pid_t) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok()
+}
+
+/// A background job can print a folder, exit and leave its output in
+/// the PTY. Only external brush needs a report that differs from its
+/// process directory. Olo's own brush changes directory at the prompt.
+fn reported_cwd(shared: &io::Shared, now: Option<&std::path::Path>, executable: fn(libc::pid_t) -> Option<PathBuf>) -> Option<PathBuf> {
+    let dir = {
+        let mut said = shared.said.lock().unwrap();
+        if !said.has_word() {
+            return None;
+        }
+        said.followed(now)?
+    };
+    if Some(dir.as_path()) == now {
+        return Some(dir);
+    }
+    let program = executable(shared.shell()?)?;
+    let name = program.file_name()?;
+    (name == "brush" || name == "brush (deleted)").then_some(dir)
 }
 
 fn is_live_proc_cwd(path: &std::path::Path) -> bool {
@@ -782,26 +941,39 @@ mod tests {
     use super::*;
     use alacritty_terminal::grid::Dimensions;
 
-    fn session_with_history(after_wakeup: impl Fn() + Send + Sync + 'static) -> (Session, Link, mpsc::Receiver<()>) {
+    const WAKE_GUARD: Duration = Duration::from_secs(60);
+    type Wakeups = mpsc::Receiver<mpsc::Sender<()>>;
+
+    // A second wakeup is coalesced until the first has been handled. Let
+    // the test process that first frame before the feeder can flush.
+    fn on_wakeup(session: &Session, drawn: &Wakeups, handle: impl FnOnce()) {
+        let resume = drawn.recv_timeout(WAKE_GUARD).expect("the terminal did not wake");
+        session.woke();
+        handle();
+        resume.send(()).unwrap();
+    }
+
+    fn session_with_history() -> (Session, Link, Wakeups) {
         let (wake, drawn) = mpsc::channel();
         let proxy = Proxy::new(move |message| {
             if matches!(message.downcast::<Message>().as_deref(), Ok(Message(_, TermEvent::Wakeup))) {
-                after_wakeup();
-                let _ = wake.send(());
+                let (resume, wait) = mpsc::channel();
+                if wake.send(resume).is_ok() {
+                    wait.recv_timeout(WAKE_GUARD).expect("the test did not finish handling a wakeup");
+                }
             }
         });
         let link = Link::test_offline();
         let session = Session::start(proxy, &link, Size { cols: 80, rows: 2 }, (8, 16), crate::colors::Scheme::light(), Start::Spawn { command: None, cwd: None });
         link.test_output(session.id, "one\r\ntwo\r\nthree");
-        drawn.recv_timeout(Duration::from_secs(5)).unwrap();
-        session.woke();
+        on_wakeup(&session, &drawn, || {});
         assert_eq!(session.term.lock().grid().history_size(), 1);
         (session, link, drawn)
     }
 
     #[test]
     fn scrollbar_scroll_runs_after_an_older_deferred_keyboard_scroll() {
-        let (session, _, _) = session_with_history(|| {});
+        let (session, _, _) = session_with_history();
         // The looper can acquire the grid after a resize is reserved
         // but before the worker acquires it.
         session.reflow.busy.store(true, Ordering::Release);
@@ -819,7 +991,7 @@ mod tests {
             selection::{Selection, SelectionType},
         };
 
-        let (session, _, _) = session_with_history(|| {});
+        let (session, _, _) = session_with_history();
         let mut selection = Selection::new(SelectionType::Simple, Point::new(Line(0), Column(0)), Side::Left);
         selection.update(Point::new(Line(0), Column(2)), Side::Right);
         session.term.lock().selection = Some(selection.clone());
@@ -835,36 +1007,75 @@ mod tests {
 
     #[test]
     fn terminal_fix1_shell_output_observes_deferred_keyboard_edits() {
-        let (session, link, drawn) = session_with_history(|| {});
+        let (session, link, drawn) = session_with_history();
         session.reflow.busy.store(true, Ordering::Release);
         session.scroll(Scroll::Top);
         link.test_output(session.id, "\x1b[?1049h\x1b[?1049l");
-        drawn.recv_timeout(Duration::from_secs(5)).unwrap();
+        on_wakeup(&session, &drawn, || {});
         let term = session.term.lock();
         assert_eq!(term.grid().display_offset(), 1, "alternate screen ran ahead of the earlier keyboard scroll");
     }
 
     #[test]
     fn terminal_fix1_synchronized_output_flush_observes_deferred_keyboard_edits() {
-        let pending = Arc::new(olo_sync::Mutex::new(None::<Arc<Reflow>>));
-        let (session, link, drawn) = session_with_history({
-            let pending = pending.clone();
-            move || {
-                if let Some(reflow) = pending.lock().unwrap().take() {
-                    reflow.work.lock().unwrap().edits.push(GridEdit::Scroll(Scroll::Top));
-                }
-            }
-        });
+        let (session, link, drawn) = session_with_history();
         session.reflow.busy.store(true, Ordering::Release);
-        *pending.lock().unwrap() = Some(session.reflow.clone());
         // The visible prefix wakes the test after the feeder buffered the
         // alternate-screen switch. Its timeout flushes the switch later.
         link.test_output(session.id, "!\x1b[?2026h\x1b[?1049h\x1b[?1049l");
-        drawn.recv_timeout(Duration::from_secs(5)).unwrap();
-        session.woke();
-        drawn.recv_timeout(Duration::from_secs(5)).unwrap();
+        on_wakeup(&session, &drawn, || session.scroll(Scroll::Top));
+        on_wakeup(&session, &drawn, || {});
         let term = session.term.lock();
         assert_eq!(term.grid().display_offset(), 1, "synchronized output ran ahead of the earlier keyboard scroll");
+    }
+
+    #[test]
+    fn a_finished_background_job_cannot_choose_the_next_tabs_folder() {
+        use std::{fs::File, io::Read, os::fd::AsRawFd, path::Path};
+
+        struct Reap(libc::pid_t);
+        impl Drop for Reap {
+            fn drop(&mut self) {
+                // SAFETY: only the child we started, never reaped elsewhere.
+                unsafe {
+                    libc::kill(self.0, libc::SIGKILL);
+                    libc::waitpid(self.0, std::ptr::null_mut(), 0);
+                }
+            }
+        }
+
+        let root = crate::test_dir::create(Path::new("/var/tmp"), "terminal-writer-", 8);
+        std::fs::create_dir(root.path().join("job")).unwrap();
+        let script = r#"(cd job && printf '\033]7;file://%s\007' "$PWD") & wait; printf '!'; read -r line"#;
+        let command = ["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()];
+        let size = WindowSize { num_cols: 80, num_lines: 24, cell_width: 8, cell_height: 16 };
+        let env = [("HOME".into(), root.path().to_str().unwrap().to_owned())];
+        let pty = crate::pty::Pty::spawn(Some(&command), Some(root.path()), None, size, &env).unwrap();
+        let _child = Reap(pty.pid);
+        let mut master = File::from(pty.master);
+        let mut output = Vec::new();
+        // The parent prints ! after reaping the writer. Delay feeding
+        // the emulator until the writer has gone and the parent is idle.
+        let deadline = Instant::now() + WAKE_GUARD;
+        while !output.ends_with(b"\x07!") {
+            let left = deadline.saturating_duration_since(Instant::now()).as_millis() as i32;
+            let mut fd = libc::pollfd { fd: master.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            // SAFETY: the PTY master stays open for this call.
+            assert_eq!(unsafe { libc::poll(&mut fd, 1, left) }, 1, "the test shell did not finish the job");
+            let mut buf = [0; 256];
+            let n = master.read(&mut buf).unwrap();
+            assert!(n > 0 && output.len() + n <= 4096);
+            output.extend_from_slice(&buf[..n]);
+        }
+        let start = Start::Attach { id: 1, pid: Some(pty.pid), cwd: None };
+        let link = Link::test_offline();
+        let session = Session::start(Proxy::new(|_| {}), &link, Size { cols: 80, rows: 24 }, (8, 16), crate::colors::Scheme::light(), start);
+        *session.shared.pty.lock().unwrap() = Some(master.into());
+        assert!(session.shared.shell_in_front());
+        io::Feeder::default().feed(&mut session.term.lock(), &session.shared, &output, &mut Vec::new());
+        let Start::Spawn { cwd, .. } = session.new_shell_here() else { panic!("expected a new shell") };
+        assert_eq!(cwd.as_deref(), Some(root.path()));
+        assert_eq!(session.cwd(), cwd);
     }
 
     #[test]

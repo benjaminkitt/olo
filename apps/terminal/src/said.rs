@@ -13,10 +13,10 @@
 //! on Fedora and most systems, at every prompt), each only of this
 //! computer and this user, the newer of the two its word.
 //!
-//! Only what the shell itself says: a report is kept only while the
-//! shell has the terminal (a program in front, a nested shell or ssh's
-//! far one, says where *it* is), so the shell's word stands while that
-//! program runs, and after. Only while its process stays where it was
+//! The foreground group rules out a program still in front. It can't
+//! identify the writer of queued output. Terminal checks a divergent
+//! hint against the shell executable before using it, including on
+//! replay. A hint lasts only while the process stays where it was
 //! when it first said where it is: one seen to have moved follows its
 //! `cd`, and from then on `/proc` is what's read, as before (a title set
 //! once and never again says nothing then); where `/proc` can't be read,
@@ -43,6 +43,9 @@ enum Source {
 /// What a shell has said of where it is.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Said {
+    /// A folder name can end in spaces that vte trims from the tab title.
+    /// The feeder keeps the original until vte delivers the title event.
+    pub(crate) raw_title: Option<String>,
     /// The folder it last said it's in, and how (OSC 7, or its title).
     word: Option<(PathBuf, Source)>,
     /// Where its process was when it first said where it is.
@@ -103,7 +106,8 @@ impl Said {
         if !its {
             return;
         }
-        match title.and_then(|t| title_dir(t, here)) {
+        let folder = title.and_then(|shown| self.raw_title.as_deref().filter(|raw| raw.trim() == shown).and_then(|raw| title_dir(raw.trim_start(), here)).or_else(|| title_dir(shown, here)));
+        match folder {
             Some(dir) => {
                 self.word = Some((dir, Source::Title));
                 self.saw(cwd);

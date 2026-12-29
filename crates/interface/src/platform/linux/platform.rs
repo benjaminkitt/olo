@@ -4,7 +4,6 @@ use std::{
     fs::File,
     io::Read as _,
     os::fd::{AsRawFd, FromRawFd},
-    time::Duration,
 };
 
 use async_task::Runnable;
@@ -22,7 +21,6 @@ pub(crate) const SCROLL_LINES: f32 = 3.0;
 
 // Values match the defaults on GTK.
 // Taken from https://github.com/GNOME/gtk/blob/main/gtk/gtksettings.c#L320
-pub(crate) const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(400);
 pub(crate) const DOUBLE_CLICK_DISTANCE: Pixels = px(5.0);
 
 pub trait LinuxClient {

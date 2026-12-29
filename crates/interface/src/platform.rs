@@ -604,6 +604,8 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// (None: nothing does). The input method is told, and turned on for
     /// it or off.
     fn set_text_input(&self, _purpose: Option<crate::TextPurpose>) {}
+    /// The field ended a composition while keeping the keyboard.
+    fn stop_ime(&self) {}
     /// The current field can withdraw its offer when focus or privacy changes.
     fn update_ime_surrounding(&self, _context: Option<Arc<ImeSurrounding>>) {}
 
@@ -840,7 +842,46 @@ impl Dropped {
         if self.mime != "text/uri-list" {
             return Vec::new();
         }
-        String::from_utf8_lossy(&self.data).lines().filter(|l| !l.starts_with('#')).filter_map(|l| file_uri_path(l.trim())).collect()
+        local_uri_paths(&self.data).map(Iterator::collect).unwrap_or_default()
+    }
+}
+
+pub use olo_xdg::open::file_uri_path;
+
+/// In a `text/uri-list`, spaces and tabs before the line ending
+/// belong to the filename.
+pub(crate) fn uri_list_entries(list: &str) -> impl Iterator<Item = &str> {
+    list.lines().map(str::trim_start).filter(|line| !line.is_empty() && !line.starts_with('#'))
+}
+
+fn local_uri_paths(list: &[u8]) -> std::result::Result<impl Iterator<Item = std::path::PathBuf> + '_, std::str::Utf8Error> {
+    // A path can contain any byte after percent decoding. A replacement
+    // character in the URI itself could name a different file.
+    Ok(uri_list_entries(std::str::from_utf8(list)?).filter_map(file_uri_path))
+}
+
+#[cfg(test)]
+mod drop_tests {
+    use super::{DragAction, Dropped};
+    use std::path::PathBuf;
+
+    #[test]
+    fn dropped_files_keep_trailing_spaces_and_tabs() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let mut drop = Dropped {
+            target: String::new(),
+            mime: "text/uri-list".into(),
+            data: b"# Files\r\nfile:///Draft \r\nfile://elsewhere.invalid/Draft\r\n  FILE:/Draft%20 \t\nfile:///Draft".to_vec(),
+            action: DragAction::Copy,
+            position: Default::default(),
+            types: Vec::new(),
+            from_us: false,
+        };
+        assert_eq!(drop.paths(), ["/Draft ", "/Draft  \t", "/Draft"].map(PathBuf::from));
+        drop.data = b"file:///Draft%FF\n".to_vec();
+        assert_eq!(drop.paths()[0].as_os_str().as_bytes(), b"/Draft\xff");
+        drop.data = b"file:///Draft\xff\n".to_vec();
+        assert!(drop.paths().is_empty(), "invalid UTF-8 in a URI named a different file");
     }
 }
 
@@ -923,34 +964,6 @@ mod right_control_tests {
         }
         println!("an input's read, note and one asking: {:.2} ns ({held})", began.elapsed().as_secs_f64() * 1e9 / n as f64);
     }
-}
-
-/// Olo: the path on this computer a `file://` URI names, its %-escapes
-/// undone as bytes. None for a file on another computer (a host other
-/// than none or `localhost`), and for a URI that isn't a plain path: a
-/// `?` or `#` left unescaped, a broken escape, a NUL.
-pub fn file_uri_path(uri: &str) -> Option<std::path::PathBuf> {
-    use std::os::unix::ffi::OsStringExt as _;
-    let (host, path) = uri.strip_prefix("file://")?.split_once('/')?;
-    if !(host.is_empty() || host.eq_ignore_ascii_case("localhost")) || path.contains(['?', '#']) {
-        return None;
-    }
-    let mut out = Vec::with_capacity(path.len() + 1);
-    out.push(b'/');
-    let mut bytes = path.bytes();
-    while let Some(b) = bytes.next() {
-        let b = if b == b'%' {
-            let mut digit = || (bytes.next()? as char).to_digit(16);
-            (digit()? * 16 + digit()?) as u8
-        } else {
-            b
-        };
-        if b == 0 {
-            return None;
-        }
-        out.push(b);
-    }
-    Some(std::ffi::OsString::from_vec(out).into())
 }
 
 /// This type is public so that our test macro can generate and use it, but it should not
@@ -1104,6 +1117,7 @@ impl PlatformTextSystem for NoopTextSystem {
         LineLayout {
             font_size,
             width: position,
+            bidi: None,
             ascent: font_size * (metrics.ascent / metrics.units_per_em as f32),
             descent: font_size * (metrics.descent / metrics.units_per_em as f32),
             runs,

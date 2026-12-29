@@ -1,0 +1,270 @@
+"""Open earlier Rex preferences in real clients on a disposable desktop."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+
+
+PREFIX = "client.setting."
+FONT = PREFIX + "terminal.typography.size"
+SIDEBAR = PREFIX + "interface.window.sidebar_text_size"
+PALETTE = PREFIX + "terminal.colors.palette"
+FOLDER = PREFIX + "terminal.new_sessions.default_folder"
+HISTORY = PREFIX + "terminal.path_browser.recent_paths"
+LIMIT = PREFIX + "interface.undo_close.seconds"
+LAYOUT = PREFIX + "interface.toolbar.layout"
+HEADERS = PREFIX + "interface.panes.headers"
+PANEL = "Olo Rex Client Preferences"
+COMMANDS = "Olo Rex Client Command Palette"
+
+
+def exercise(session, title, sample, intent, connected, *, check, wait_for, rpc, save_report):
+    desk = session.desktop()
+    original = session.profile
+    config = session.scratch / "desks" / session.name / "config"
+    check(session.args.client_case == ["profile-upgrade"] and os.getuid() != 0
+          and Path.cwd() == Path("/work") and session.scratch == Path("/work/desk")
+          and original.resolve(strict=True) == session.scratch / "profile"
+          and sample.resolve(strict=True) == Path("/work/home/Term Project")
+          and desk.get("OLO_TEST_DESKTOP") == session.name and desk.get("OLO_TEST_DESKTOP_ID")
+          and not desk.get("OLO_REAL_SESSION") and session.private_socket().is_socket()
+          and Path(desk["XDG_CONFIG_HOME"]).resolve(strict=True) == config
+          and Path(desk["XDG_RUNTIME_DIR"]).resolve(strict=True) == session.scratch / "run"
+          and os.environ["REX_SERVER_SOCKET"] == session.env["REX_SERVER_SOCKET"] == "unix:///work/rex.sock"
+          and Path("/work/rex.sock").is_socket() and not rpc("session.list").get("sessions"),
+          "Expected a fresh OTalk desktop and a private Rex server.")
+    settings = session.ipc("get_settings")["settings"]
+    check(settings["otalk_enabled"] and not settings["rex"]["hosts"], "Expected an empty host list.")
+    server = rpc("server.status")["instance_id"]
+    evidence = []
+
+    def launch():
+        session.launch("open", "rex", "--new-window")
+        window = session.front(title)
+        check(Path(f"/proc/{window['pid']}/exe").samefile(session.client_binary), "Expected the test client.")
+
+        def ready():
+            menus = session.menu(menus_window=window["surface"]).get("entries", [])
+            return any(e["command"] == "client.palette.toggle" for e in menus) and connected()
+
+        wait_for("the workspace commands and control connection", ready, 12)
+        return window
+
+    def close(window):
+        lock = session.profile / ".run/terminal-automation"
+        check(lock.resolve(strict=True) == lock and lock.is_file(), "Expected a private client lock.")
+        session.find(lambda _: True, title, role="Terminal", focused=True)
+        session.kit("key", 42, 125, 17)  # Close Window, keeping the session on the server.
+
+        def released():
+            with lock.open("rb") as handle:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return False
+            return not any(w["pid"] == window["pid"] for w in session.screen())
+
+        wait_for("the workspace to release its profile", released, 12)
+
+    def command(window, query, action, *, picture=False):
+        session.kit("key", 42, 125, 25)  # View > Command Palette
+        browser, _ = session.find("Filter commands", COMMANDS, role="TextInput", focused=True)
+        check(browser["pid"] == window["pid"], "Another client opened the command palette.")
+        session.ipc("insert_text", text=query)
+        session.find("Filter commands", COMMANDS, role="TextInput", focused=True, value=query)
+        session.find(action, COMMANDS, role="Label")
+        session.find("Run", COMMANDS, role="Button", enabled=True)
+        if picture:
+            session.find(lambda n: n["name"].startswith("Workspace ") and not n.get("selected"), COMMANDS, role="Row")
+            session.snapshot("profile-command", COMMANDS)
+        session.kit("key", 28)
+        session.gone(COMMANDS)
+
+    def switch(window, name, *, picture):
+        caption = "Switch Sessions"
+        command(window, caption, "session.switch", picture=picture)
+        picker, _ = session.find("Search", caption, role="TextInput", focused=True)
+        check(picker["pid"] == window["pid"], "Another client opened the session picker.")
+        session.ipc("insert_text", text=name)
+        session.find("Search", caption, role="TextInput", focused=True, value=name)
+        session.find("Switch", caption, role="Button", enabled=True)
+        session.find(lambda n: n.get("selected") and n["name"].startswith(name + " "), caption, role="Row")
+        if picture:
+            session.snapshot("profile-session", caption)
+        session.kit("key", 28)
+        session.gone(caption)
+
+    def inspect(window, folder, layout, size, sidebar, palette, *, check_shared=False):
+        owner, terminal = session.find(lambda _: True, title, role="Terminal", focused=True)
+        selected, tab = session.find(lambda n: n.get("selected") and n["name"] == folder.name, title, role="Tab")
+        check(owner["id"] == selected["id"] == window["id"], "The client lost focus or changed tabs.")
+        if layout == "right":
+            check(tab["x"] >= terminal["x"] + terminal["width"] - 1, "The right tab strip moved.")
+        else:
+            check(tab["y"] + tab["height"] <= terminal["y"] + 1, "The top tab strip moved.")
+        if check_shared:
+            session.snapshot("profile-right-tabs", title)
+            # Both windows have the same title. Command+comma opens the
+            # shared desktop pane. The palette opens this profile's editor.
+            session.kit("key", 125, 51)
+            shared, _ = session.find("Hosts", PANEL, role="Tab")
+            check(shared["focused"] and Path(f"/proc/{shared['pid']}/exe").samefile("/target/debug/olo-preferences"),
+                  "Command+comma missed the desktop preferences.")
+            session.kit("key", 125, 17)
+            session.gone(PANEL)
+            session.find(lambda _: True, title, role="Terminal", focused=True)
+        command(window, PANEL, "client.settings")
+        panel, _ = session.find("Find a setting", PANEL, role="TextInput", focused=True)
+        check(panel["pid"] == window["pid"], "Another client opened Preferences.")
+        if check_shared:
+            session.snapshot("profile-preferences", PANEL)
+        for key, label, role, value in (
+            (PALETTE, "Force theme palette for text", "CheckBox", palette),
+            (SIDEBAR, "Sidebar text size", "Slider", sidebar),
+            (FONT, "Text size", "Slider", size),
+        ):
+            session.find("Find a setting", PANEL, role="TextInput", focused=True)
+            session.kit("key", 29, 30)  # Select the previous query.
+            session.ipc("insert_text", text=key)
+            session.find("Find a setting", PANEL, role="TextInput", focused=True, value=key)
+            _, control = session.find(label, PANEL, role=role, enabled=True)
+            actual = control["checked"] if role == "CheckBox" else float(control["value"])
+            check(actual == value, f"Expected {label} to show {value}. Got {actual}.")
+        session.kit("key", 125, 17)  # Command+W
+        session.gone(PANEL)
+        session.find(lambda _: True, title, role="Terminal", focused=True)
+
+    def seed(version, folder):
+        if version == "native":
+            old = dict(font_size=13.5, toolbar_layout="RightSidebar", pane_header_behavior="Hover")
+            return old, {FONT: old["font_size"], LAYOUT: "right", HEADERS: "on_hover"}, {}
+        values = {FONT: 13 + version, PALETTE: True, FOLDER: str(folder), HISTORY: True,
+                  LAYOUT: "above", HEADERS: "on_hover"}
+        if version != 2:
+            values[SIDEBAR] = 12 if version == 1 else 18
+        if version == 3:
+            values[LIMIT] = 37
+        choices = dict(values=values, last_right=True, palettes={})
+        if version == 3:
+            # Nothing listens here. A stopped provider must not lose its saved path.
+            choices["agent_sockets"] = {"bitwarden": str(folder / "unused.sock")}
+        return dict(version=version, choices=choices), values, choices.get("agent_sockets", {})
+
+    def prepare(name):
+        session.profile = session.scratch / f"profile-{name}"
+        check(not os.path.lexists(session.profile), "An earlier run left a profile here.")
+        session.cli("demo", "rex", "--no-open")
+        path = session.profile / "rex/terminal/preferences.json"
+        path.parent.mkdir(mode=0o700)
+        check(path.parent.resolve(strict=True) == path.parent, "Expected the new private profile.")
+        return path
+
+    def refuse_newer():
+        path = prepare("future")
+        payload = b'{"version":99,"choices":{"values":{}}}'
+        path.write_bytes(payload)
+        before = path.stat()
+        try:
+            session.run(session.program, "--profile", session.profile, "open", "rex", "--new-window",
+                        env=dict(session.env, OLO_SOCKET=str(session.private_socket())))
+        except RuntimeError as error:
+            check("cannot read the preferences file" in str(error), f"Unexpected startup error. {error}")
+        else:
+            raise RuntimeError("The client accepted an unknown settings format.")
+        check(path.read_bytes() == payload and os.path.samestat(before, path.stat())
+              and path.stat().st_mtime_ns == before.st_mtime_ns and not rpc("session.list").get("sessions"),
+              "A refused launch changed its profile or started a session.")
+        save_report("profile-refused", dict(version=99, unchanged=True, sessions=0))
+
+    def run(version):
+        native = version == "native"
+        path = prepare(version)
+        folder = sample / f"Jo's 資料 {version}"
+        folder.mkdir(mode=0o700)
+        source = config / "olo/rex.json" if native else path
+        check(source.parent.resolve(strict=True) == source.parent, "Expected an isolated settings directory.")
+        contents, values, sockets = seed(version, folder)
+        size = values[FONT]
+        original_bytes = json.dumps(contents, ensure_ascii=False).encode()
+        with source.open("xb") as out:
+            out.write(original_bytes)
+        before = source.stat()
+
+        def untouched():
+            after = source.stat()
+            check(os.path.samestat(before, after) and before.st_mtime_ns == after.st_mtime_ns
+                  and source.read_bytes() == original_bytes, "The client rewrote the original settings.")
+
+        first = launch()
+        location = {"folder": str(folder)} if native else {}
+        name = f"Profile {version}"
+        created = intent("NewRexSessionIntent", name=name, host="local", **location)["session"]
+        sid, tab = created["id"], created["window_id"]
+
+        def shell():
+            view = rpc("session.view", session_id=sid)
+            [row] = view["windows"]
+            check(row["window_id"] == view["active_window_id"] == tab, "The session lost its original tab.")
+            block = row["focused_block_id"]
+            child = rpc("com.superlogical.terminal.process", session_id=sid, block_id=block).get("child")
+            if not child:
+                return
+            proc = Path("/proc") / str(child["pid"])
+            check((proc / "exe").samefile("/bin/bash") and (proc / "cwd").samefile(folder),
+                  "The session ignored the saved default folder.")
+            return block, child["pid"], (proc / "stat").read_text().rsplit(")", 1)[1].split()[19]
+
+        job = wait_for("the original shell in the saved folder", shell, 10)
+        palette = version in (2, 3)
+        sidebar = values.get(SIDEBAR, 16)
+        if native:
+            copied = path.with_name("rex.json")
+            check(copied.read_bytes() == original_bytes and not os.path.samefile(copied, source)
+                  and not copied.stat().st_mode & 0o077, "Expected a separate private copy of native settings.")
+        inspect(first, folder, values[LAYOUT], size, sidebar, palette, check_shared=native)
+        untouched()
+        session.kit("key", 125, 13)  # Bigger Text
+        wait_for("the first saved edit", lambda: json.loads(path.read_bytes())["choices"]["values"][FONT] == size + 1, 6)
+        edited = path.read_bytes()
+        saved = json.loads(edited)
+        actual = saved["choices"]["values"]
+        expected = {**values, FONT: size + 1, PALETTE: palette, LIMIT: values.get(LIMIT, 60)}
+        check(saved["version"] == (3 if sockets else 2) and not path.stat().st_mode & 0o077
+              and all(actual.get(k) == v for k, v in expected.items()) and (SIDEBAR in actual) == (SIDEBAR in values)
+              and saved["choices"]["last_right"] and saved["choices"].get("agent_sockets", {}) == sockets,
+              "The first edit changed an unrelated preference or its file mode.")
+        close(first)
+        if native:
+            untouched()
+            original_bytes = b'{"font_size":19,"toolbar_layout":"Above"}'
+            source.write_bytes(original_bytes)
+            before = source.stat()
+        second = launch()
+        check(first["pid"] != second["pid"], "Expected a new client process.")
+        switch(second, name, picture=version == 2)
+        inspect(second, folder, values[LAYOUT], size + 1, sidebar, palette)
+        [active] = intent("GetRexSessionsIntent", onlyCurrent=True)["sessions"]
+        check(active["host"] == "local" and not active["remote"] and active["id"] == sid
+              and active["window_id"] == tab, "The client opened a different session or tab.")
+        check(path.read_bytes() == edited and shell() == job and rpc("server.status")["instance_id"] == server,
+              "Reopening changed the profile or replaced the original shell.")
+        close(second)
+        if native:
+            untouched()
+        evidence.append(dict(version=version, saved=saved["version"], palette=palette, sidebar=sidebar,
+                             layout=values[LAYOUT], font_before=size, font_after=actual[FONT],
+                             opened_unchanged=True, keyboard_edit=True, same_tab=True, same_shell=True))
+        save_report("profile-upgrade", evidence)
+        old = "native settings" if native else f"version {version}"
+        print(f"Opened {old}, saved version {saved['version']} and reopened the original shell.", flush=True)
+
+    try:
+        session.ipc("set_settings", settings=dict(settings, tab_font_size=16))
+        refuse_newer()
+        for version in (1, 2, 3, "native"):
+            run(version)
+        check(not session.failures, f"Check the Rex layouts in {session.failures}.")
+    finally:
+        session.profile = original
+        session.ipc("set_settings", settings=settings)

@@ -13,6 +13,9 @@
 #[path = "../../../tools/dev/test_dir.rs"]
 pub mod test_dir;
 
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
 // (Its Wayland pump is for a test's own client in process; the programs
 // here run in processes of their own.)
 #[allow(dead_code)]
@@ -42,6 +45,22 @@ use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_ba
 
 /// Which program this binary runs as, when it runs as one.
 const PROGRAM: &str = "OLO_SESSION_END_PROGRAM";
+
+fn child_args(test: &str) -> [&str; 5] {
+    ["--ignored", "--exact", test, "--nocapture", "--test-threads=1"]
+}
+
+fn child_invocation<'a>(test: &'a str, args: &'a [&'a str]) -> test_invocation::Invocation<'a> {
+    test_invocation::Invocation { marker: "OLO_SESSION_END_INVOCATION", test, args }
+}
+
+fn child_program(test: &str) -> Result<String, std::env::VarError> {
+    if !child_invocation(test, &child_args(test)).is_child() {
+        return Err(std::env::VarError::NotPresent);
+    }
+    std::env::var(PROGRAM)
+}
+
 /// What a program says, on its standard output. A program is this test
 /// binary run again, so its own test harness writes there too, and that
 /// harness's "test NAME ... " has no line end: the first thing the
@@ -539,9 +558,8 @@ impl Program {
     fn start(server: &Server, test: &str, name: &str) -> Self {
         let dir = server.dir.path();
         let errors = dir.join(format!("{name}.stderr"));
-        let mut child = Command::new(std::env::current_exe().unwrap())
-            .args(["--ignored", "--exact", test, "--nocapture", "--test-threads=1"])
-            .env_clear()
+        let mut child = child_invocation(test, &child_args(test))
+            .prepare(Command::new(std::env::current_exe().unwrap()).env_clear())
             .env(PROGRAM, name)
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("TMPDIR", dir)
@@ -729,6 +747,13 @@ impl Acts {
             if told == (SessionEnding { serial, why, state: state.clone() }) {
                 return act.state;
             }
+            if let (SessionEndState::Asking { waiting: Some(got) }, SessionEndState::Asking { waiting: Some(want) }) = (&told.state, &state)
+                && got.app_id == want.app_id
+                && got.unanswering == want.unanswering
+                && got.quit == want.quit
+            {
+                assert_eq!(got.next, want.next, "wrong next program while {} asks about act {serial}", want.app_id);
+            }
             assert!(matches!(act.state, SessionEndState::Asking { .. }), "the act went {:?} while the test waited for {state:?}", act.state);
             seen.push(act);
         }
@@ -770,7 +795,7 @@ fn open(server: &Server, titles: &[String], front: &str) {
 #[ignore = "live: kit programs and a plain Wayland client on a headless app_server"]
 fn log_out_asks_every_program_in_turn_and_ends_when_all_agree() {
     const TEST: &str = "log_out_asks_every_program_in_turn_and_ends_when_all_agree";
-    match std::env::var(PROGRAM).as_deref() {
+    match child_program(TEST).as_deref() {
         Ok(PLAIN) => return plain(Plainly::Once),
         Ok(name) => return program(name),
         Err(_) => {}
@@ -780,6 +805,14 @@ fn log_out_asks_every_program_in_turn_and_ends_when_all_agree() {
     let mut front = Program::start(&server, TEST, "front");
     let mut plain = Program::start(&server, TEST, PLAIN);
     open(&server, &[title("back"), title("front"), "Plain".into()], &title("front"));
+    // Log Out uses the recorded focus order. A WindowsChanged event
+    // follows note_recent, so wait for the queued program to appear
+    // with the keyboard before giving it back to the front one.
+    let mut changes = server.ipc().into_events_of(&[EventKind::Windows]).unwrap();
+    let mut queued = Program::start(&server, TEST, "queued");
+    assert!(changes.any(|event| matches!(event.unwrap(), Event::WindowsChanged { windows } if windows.iter().any(|w| w.focused && w.title == title("queued")))));
+    drop(changes);
+    open(&server, &[title("queued"), title("front")], &title("front"));
     let mut acts = Acts::follow(&server);
     let log_out = || server.ask(Request::EndSession { why: SessionEndWhy::LogOut, dry_run: false });
 
@@ -787,9 +820,14 @@ fn log_out_asks_every_program_in_turn_and_ends_when_all_agree() {
     log_out();
     assert_eq!(front.said(), "ending 1 LogOut", "the front program was asked first");
     front.tell("ask");
-    acts.until(1, SessionEndWhy::LogOut, waiting(&app_id("front"), Some(&app_id("back"))));
+    acts.until(1, SessionEndWhy::LogOut, waiting(&app_id("front"), Some(&app_id("queued"))));
+    // Deskbar must hear the new name even while the same question is up.
+    queued.tell("quit");
+    assert!(queued.ended().success());
+    windows_once(&server, |windows| !listed(windows, &title("queued")));
     // Its Cancel: nothing ends, and nothing closes.
     front.tell("refuse");
+    acts.until(1, SessionEndWhy::LogOut, waiting(&app_id("front"), Some(&app_id("back"))));
     acts.until(1, SessionEndWhy::LogOut, SessionEndState::Cancelled { stopped: None });
     assert_eq!(front.said(), "cancelled 1");
     assert_eq!(back.said(), "cancelled 1", "a program not yet asked heard the act end too");
@@ -825,7 +863,7 @@ fn log_out_asks_every_program_in_turn_and_ends_when_all_agree() {
 #[ignore = "live: kit programs on a headless app_server"]
 fn a_program_that_does_not_answer_can_be_ended_and_one_that_stops_cancels() {
     const TEST: &str = "a_program_that_does_not_answer_can_be_ended_and_one_that_stops_cancels";
-    if let Ok(name) = std::env::var(PROGRAM) {
+    if let Ok(name) = child_program(TEST) {
         return program(&name);
     }
     let server = Server::start();
@@ -904,7 +942,7 @@ fn a_desktop_off_the_seat_never_restarts_or_shuts_down_the_computer() {
 #[ignore = "live: kit programs on a headless app_server"]
 fn a_program_that_starts_during_the_act_is_asked_before_the_session_ends() {
     const TEST: &str = "a_program_that_starts_during_the_act_is_asked_before_the_session_ends";
-    if let Ok(name) = std::env::var(PROGRAM) {
+    if let Ok(name) = child_program(TEST) {
         return program(&name);
     }
     let server = Server::start();
@@ -937,7 +975,7 @@ fn a_program_that_starts_during_the_act_is_asked_before_the_session_ends() {
 #[ignore = "live: a kit program and a plain Wayland client on a headless app_server"]
 fn a_program_not_olos_that_opens_a_window_again_is_asked_again() {
     const TEST: &str = "a_program_not_olos_that_opens_a_window_again_is_asked_again";
-    match std::env::var(PROGRAM).as_deref() {
+    match child_program(TEST).as_deref() {
         Ok(PLAIN_AGAIN) => return plain(Plainly::Again),
         Ok(name) => return program(name),
         Err(_) => {}
@@ -982,7 +1020,7 @@ fn a_program_not_olos_that_opens_a_window_again_is_asked_again() {
 #[ignore = "live: a kit program and a Wayland client of Olo's protocol on a headless app_server"]
 fn a_program_that_binds_its_manager_again_is_asked_on_the_new_one() {
     const TEST: &str = "a_program_that_binds_its_manager_again_is_asked_on_the_new_one";
-    match std::env::var(PROGRAM).as_deref() {
+    match child_program(TEST).as_deref() {
         Ok(REBINDS) => return plain(Plainly::Rebinds),
         Ok(name) => return program(name),
         Err(_) => {}
@@ -1014,7 +1052,7 @@ fn a_program_that_binds_its_manager_again_is_asked_on_the_new_one() {
 #[ignore = "live: a Wayland client of Olo's protocol on a headless app_server"]
 fn a_program_that_drops_the_manager_it_was_asked_on_cancels_the_act() {
     const TEST: &str = "a_program_that_drops_the_manager_it_was_asked_on_cancels_the_act";
-    match std::env::var(PROGRAM).as_deref() {
+    match child_program(TEST).as_deref() {
         Ok(REBINDS) => return plain(Plainly::Rebinds),
         Ok(name) => return program(name),
         Err(_) => {}
@@ -1042,7 +1080,7 @@ fn a_program_that_drops_the_manager_it_was_asked_on_cancels_the_act() {
 #[ignore = "live: a Wayland client of Olo's protocol on a headless app_server"]
 fn a_program_that_lets_go_with_its_question_up_cancels_the_act() {
     const TEST: &str = "a_program_that_lets_go_with_its_question_up_cancels_the_act";
-    if std::env::var(PROGRAM).is_ok() {
+    if child_program(TEST).is_ok() {
         return plain(Plainly::Rebinds);
     }
     let server = Server::start();
@@ -1065,7 +1103,7 @@ fn a_program_that_lets_go_with_its_question_up_cancels_the_act() {
 #[ignore = "live: a Wayland client of Olo's protocol on a headless app_server"]
 fn a_program_that_lets_go_with_no_question_up_stops_nothing() {
     const TEST: &str = "a_program_that_lets_go_with_no_question_up_stops_nothing";
-    if std::env::var(PROGRAM).is_ok() {
+    if child_program(TEST).is_ok() {
         return plain(Plainly::Rebinds);
     }
     let server = Server::start();
@@ -1087,7 +1125,7 @@ fn a_program_that_lets_go_with_no_question_up_stops_nothing() {
 #[ignore = "live: kit programs on a headless app_server"]
 fn a_program_that_quit_holding_the_clipboard_never_holds_up_the_session() {
     const TEST: &str = "a_program_that_quit_holding_the_clipboard_never_holds_up_the_session";
-    if let Ok(name) = std::env::var(PROGRAM) {
+    if let Ok(name) = child_program(TEST) {
         return program(&name);
     }
     let server = Server::start();
@@ -1128,7 +1166,7 @@ fn a_program_that_quit_holding_the_clipboard_never_holds_up_the_session() {
 #[ignore = "live: kit programs on a headless app_server"]
 fn a_program_asked_while_it_quits_agrees() {
     const TEST: &str = "a_program_asked_while_it_quits_agrees";
-    if let Ok(name) = std::env::var(PROGRAM) {
+    if let Ok(name) = child_program(TEST) {
         return program(&name);
     }
     let server = Server::start();
@@ -1155,7 +1193,7 @@ fn a_program_asked_while_it_quits_agrees() {
 #[ignore = "live: kit programs on a headless app_server"]
 fn a_program_quit_while_it_is_asked_agrees() {
     const TEST: &str = "a_program_quit_while_it_is_asked_agrees";
-    if let Ok(name) = std::env::var(PROGRAM) {
+    if let Ok(name) = child_program(TEST) {
         return program(&name);
     }
     let server = Server::start();
@@ -1191,7 +1229,7 @@ fn a_program_quit_while_it_is_asked_agrees() {
 #[ignore = "live: kit programs on a headless app_server"]
 fn a_program_that_takes_back_its_copy_as_it_quits_agrees() {
     const TEST: &str = "a_program_that_takes_back_its_copy_as_it_quits_agrees";
-    if let Ok(name) = std::env::var(PROGRAM) {
+    if let Ok(name) = child_program(TEST) {
         return program(&name);
     }
     let server = Server::start();
@@ -1238,7 +1276,7 @@ fn a_program_that_quits_with_its_socket_full_and_no_file_left_agrees() {
 /// The test `test`, of a program that quits with its socket full:
 /// `files` is whether it can still open files.
 fn quits_with_its_socket_full(test: &str, files: bool) {
-    if let Ok(name) = std::env::var(PROGRAM) {
+    if let Ok(name) = child_program(test) {
         return program(&name);
     }
     let server = Server::start();
@@ -1273,7 +1311,7 @@ fn quits_with_its_socket_full(test: &str, files: bool) {
 #[ignore = "live: a kit program on a headless app_server"]
 fn a_program_that_quits_ends_though_app_server_hangs() {
     const TEST: &str = "a_program_that_quits_ends_though_app_server_hangs";
-    if let Ok(name) = std::env::var(PROGRAM) {
+    if let Ok(name) = child_program(TEST) {
         return program(&name);
     }
     let server = Server::start();
@@ -1294,7 +1332,7 @@ fn a_program_that_quits_ends_though_app_server_hangs() {
 #[ignore = "live: a kit program and a Wayland client of Olo's protocol on a headless app_server"]
 fn a_program_that_binds_the_protocol_while_in_line_is_asked_on_it() {
     const TEST: &str = "a_program_that_binds_the_protocol_while_in_line_is_asked_on_it";
-    match std::env::var(PROGRAM).as_deref() {
+    match child_program(TEST).as_deref() {
         Ok(BINDS_LATER) => return plain(Plainly::BindsLater),
         Ok(name) => return program(name),
         Err(_) => {}
@@ -1323,7 +1361,7 @@ fn a_program_that_binds_the_protocol_while_in_line_is_asked_on_it() {
 #[ignore = "live: kit programs on a headless app_server"]
 fn a_late_quit_never_ends_another_program_of_the_same_app() {
     const TEST: &str = "a_late_quit_never_ends_another_program_of_the_same_app";
-    if let Ok(name) = std::env::var(PROGRAM) {
+    if let Ok(name) = child_program(TEST) {
         return program(&name);
     }
     let server = Server::start();

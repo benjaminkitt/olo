@@ -95,8 +95,8 @@ pub(crate) struct Plan {
     pub kind: RowKind,
     /// The file the window showed.
     pub path: PathBuf,
-    /// Where it goes.
-    pub to: PathBuf,
+    /// Where it goes, or why the question couldn't offer a name.
+    pub to: Result<PathBuf, String>,
     /// Every name the question gave its rows, their own files' among
     /// them, one list for all: a new file whose name is taken late goes on
     /// to the next free after its own, past these.
@@ -265,7 +265,7 @@ impl Hub {
                 return self.save_all.written.push((turn, path, identity));
             }
             ActWord::Note(event) => return self.note_event(event),
-            ActWord::Noted(id, receipt) => return self.save_all.noted.push((id, receipt)),
+            ActWord::Noted(id, receipt) => return receipt::remember(&mut self.save_all.noted, id, receipt),
         };
         self.carry_out(said);
     }
@@ -443,34 +443,42 @@ fn settle(turn: Turn, leaving: Leaving, rows: Vec<(u64, Row)>, looper: Option<ol
     // saves in place.
     let mut promised: Vec<PathBuf> = rows.iter().map(|(_, r)| r.path.clone()).collect();
     let mut goes = Vec::new();
-    for (id, row) in &rows {
+    for (_, row) in &rows {
         let to = match row.kind {
-            RowKind::InPlace => row.path.clone(),
+            RowKind::InPlace => Ok(row.path.clone()),
             RowKind::Copy => save_folder::free_name(&copy_name(&row.path), &promised),
-            // (All taken: the first, which its save then finds taken.)
-            RowKind::Video => {
-                let mut names = video_edit::edited_names(&row.path, "mp4");
-                let first = names.next().unwrap_or_else(|| row.path.clone());
-                std::iter::once(first.clone()).chain(names).take(video_edit::NAMES_TRIED).find(|p| !promised.contains(p) && std::fs::symlink_metadata(p).is_err()).unwrap_or(first)
-            }
-        };
-        if row.kind != RowKind::InPlace {
+            RowKind::Video => save_folder::free_name_from(video_edit::edited_names(&row.path, "mp4").take(video_edit::NAMES_TRIED), |path| promised.iter().any(|p| p == path)),
+        }
+        .map_err(|e| save_folder::name_error(row.path.parent().unwrap_or(&row.path), &e));
+        if row.kind != RowKind::InPlace
+            && let Ok(to) = &to
+        {
             promised.push(to.clone());
         }
-        goes.push((*id, to));
+        goes.push(to);
     }
     let promised: Arc<[PathBuf]> = promised.into();
     let mut plans = BTreeMap::new();
     let mut docs = Vec::new();
-    for ((id, row), (_, to)) in rows.iter().zip(&goes) {
-        let shown = match row.kind {
-            RowKind::InPlace => Goes::InPlace(to.clone()),
-            RowKind::Copy | RowKind::Video => Goes::Beside(to.clone()),
+    let mut copies = Vec::new();
+    let mut videos = 0;
+    for ((id, row), to) in rows.iter().zip(goes) {
+        let shown = match (&to, row.kind) {
+            (Err(why), _) => Goes::To(why.clone().into()),
+            (Ok(path), RowKind::InPlace) => Goes::InPlace(path.clone()),
+            (Ok(path), RowKind::Copy) => {
+                copies.push(row);
+                Goes::Beside(path.clone())
+            }
+            (Ok(path), RowKind::Video) => {
+                videos += 1;
+                Goes::Beside(path.clone())
+            }
         };
         docs.push(UnsavedDoc { id: *id, name: row.name.clone().into(), goes: shown, bytes: None });
-        plans.insert(*id, Plan { kind: row.kind, path: row.path.clone(), to: to.clone(), promised: promised.clone() });
+        plans.insert(*id, Plan { kind: row.kind, path: row.path.clone(), to, promised: promised.clone() });
     }
-    let note = note(&rows);
+    let note = note(&copies, videos);
     // (The plans reach the hub before the question can ask for a row.)
     to_hub(ToHub::Act(ActWord::Plans(turn, plans)));
     let Some(looper) = looper else { return to_hub(ToHub::Act(ActWord::Question(turn, SaveAllEvent::Done(olo_kit::widgets::SaveAllAnswer::Cancelled), None))) };
@@ -528,10 +536,8 @@ pub(crate) fn copy_name(path: &Path) -> PathBuf {
 
 /// Why some rows go beside their files, said once for all of them: the
 /// pictures saved as PNG, then the videos exported.
-fn note(rows: &[(u64, Row)]) -> Option<olo_kit::SharedString> {
-    let copies: Vec<&Row> = rows.iter().map(|(_, r)| r).filter(|r| r.kind == RowKind::Copy).collect();
-    let videos = rows.iter().filter(|(_, r)| r.kind == RowKind::Video).count();
-    let pictures = match copies.as_slice() {
+fn note(copies: &[&Row], videos: usize) -> Option<olo_kit::SharedString> {
+    let pictures = match copies {
         [] => None,
         // (The format by its ending, as people know it: “HEIC”.)
         [one] => Some(olo_kit::tr!("Viewer can’t write {}, so that picture is saved beside the original as the PNG shown.", format_of(&one.path))),
@@ -586,6 +592,8 @@ impl Doc {
     /// makes it be, and as a write, a copy or an export starts, drawn or
     /// not.)
     pub(crate) fn check_watch(&mut self, cx: &olo_kit::WindowCx) {
+        // Upgrades check even between the start of a write and the next draw.
+        self.busy_said.store(self.busy(cx), std::sync::atomic::Ordering::Relaxed);
         let Some(watched) = &self.act_watch else { return };
         if self.under_way() || (self.at(cx) != *watched && self.dirty(cx)) {
             self.act_watch = None;
@@ -794,15 +802,19 @@ impl Doc {
         if self.writes_pending() || self.copying.is_some() || !self.dirty(cx) || self.path != plan.path || self.row_kind() != plan.kind || self.act.is_some() {
             return report.left();
         }
+        let to = match &plan.to {
+            Ok(to) => to.clone(),
+            Err(why) => return report.failed_as(why.clone()),
+        };
         if plan.kind == RowKind::Video {
-            return self.export_row(turn, report, plan, cx);
+            return self.export_row(turn, report, to, plan, cx);
         }
         let stop = report.stop_check();
         let stop: edit::Stop = Box::new(move || stop.stopped());
-        let (to, put) = match plan.kind {
+        let put = match plan.kind {
             // (Only over the file read or last written here.)
-            RowKind::InPlace => (self.path.clone(), self.read_as.map_or(Put::OverRead, Put::OverOnly)),
-            _ => (plan.to.clone(), Put::New { base: copy_name(&plan.path), promised: plan.promised.clone() }),
+            RowKind::InPlace => self.read_as.map_or(Put::OverRead, Put::OverOnly),
+            _ => Put::New { base: copy_name(&plan.path), promised: plan.promised.clone() },
         };
         let id = match (&mut self.edit, &self.content) {
             (Some(e), _) => e.editor.save_put(self.path.clone(), to, e.editor.ops().to_vec(), put, Some(stop)),
@@ -810,7 +822,7 @@ impl Doc {
                 let model = v.update(cx, |v, cx| v.edits_to_save(cx));
                 v.update(cx, |v, _| v.save_put(to, model, false, put, Some(stop)))
             }
-            _ => return report.failed_as(olo_kit::words::tr("This PDF can't be edited, so it can't be saved.")),
+            _ => return report.failed_as(olo_kit::words::tr("This PDF can’t be edited, so it can’t be saved.")),
         };
         match id {
             Ok(id) => {

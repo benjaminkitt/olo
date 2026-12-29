@@ -2,13 +2,16 @@
 //! down a side) and text views (coloured, and empty) (to compare with a
 //! build from before a change: `tools/dev/kit-compare`).
 
+use std::sync::Arc;
+
 use olo_kit::{
-    Child, Cx, Element, Menu, ParentElement as _, Styled as _, TextRun, View, WindowOptions, div, hsla, metrics as m, px, style,
+    Child, Cx, Element, Menu, ParentElement as _, Styled as _, TextRun, View, WindowOptions, div, hsla, metrics as m, palette, px, style,
     widgets::{StringView, TextView, ToolBar, text_view},
 };
 
 struct Tools {
     log: Child<TextView>,
+    log_palette: Option<Arc<palette::Palette>>,
     note: Child<TextView>,
     bold: bool,
     left: bool,
@@ -19,9 +22,10 @@ struct Tools {
 const TEXT: &str = "12:04:07 deskbar  warn  the tray took 14 ms to lay out\n12:04:09 tracker  info  opened /home/olo/Documents (212 files)\n12:04:11 net      error could not reach the time server: no route to host, trying again in 30 seconds\n12:04:12 deskbar  info  the tray is 3 icons wide";
 
 /// The log's text with its times dim and its levels coloured.
-fn runs(font: olo_kit::Font) -> Vec<TextRun> {
-    let p = olo_kit::theme::palette();
+fn runs(font: olo_kit::Font, p: &palette::Palette) -> Vec<TextRun> {
     let ink = style::c(p.document_text);
+    let time = style::secondary_on(p, p.document_background);
+    let level_ink = |color| style::c(palette::readable(color, p.document_background, 4.5));
     let run = |len, color| TextRun { len, font: font.clone(), color, background_color: None, underline: None, strikethrough: None, size: None };
     let mut out = Vec::new();
     for (i, line) in TEXT.split('\n').enumerate() {
@@ -29,13 +33,13 @@ fn runs(font: olo_kit::Font) -> Vec<TextRun> {
             out.push(run(1, ink));
         }
         let level = if line.contains(" error ") {
-            hsla(0.0, 0.7, 0.5, 1.0)
+            level_ink(p.failure)
         } else if line.contains(" warn ") {
-            hsla(0.1, 0.8, 0.45, 1.0)
+            level_ink(p.warning)
         } else {
             ink
         };
-        out.push(run(8, ink.opacity(0.5)));
+        out.push(run(8, time));
         out.push(run(10, ink));
         out.push(run(5, level));
         out.push(run(line.len() - 23, ink));
@@ -79,6 +83,12 @@ impl View for Tools {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        let palette = olo_kit::theme::palette();
+        if self.log_palette.as_ref().is_none_or(|last| !Arc::ptr_eq(last, &palette)) {
+            // Updating the runs on the same text keeps the selection and scroll position.
+            self.log.update(cx, |log, cx| log.set_text(TEXT, Some(runs(log.font(), &palette)), cx));
+            self.log_palette = Some(palette);
+        }
         let menus = menus(self);
         let chosen = std::rc::Rc::new(cx.msg_with(|c: &str| c.to_owned()));
         let on_command = move |c: &str, cx: &mut olo_kit::WindowCx| chosen(c, cx);
@@ -133,11 +143,8 @@ fn main() {
         let side = |name: &str, usual: f32| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(usual);
         let (width, height) = (side("TOOLS_WIDTH", 420.0), side("TOOLS_HEIGHT", 400.0));
         olo_kit::open_window(WindowOptions::new("Tools", width, height), |cx| Tools {
-            log: text_view(cx, |v| {
-                let v = v.mono(true);
-                let runs = runs(v.font());
-                v.with_text(TEXT, Some(runs))
-            }),
+            log: text_view(cx, |v| v.mono(true)),
+            log_palette: None,
             note: text_view(cx, |v| v.empty_text("Select a line to read it whole.")),
             bold: true,
             left: true,

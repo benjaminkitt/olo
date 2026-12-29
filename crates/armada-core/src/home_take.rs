@@ -18,7 +18,7 @@
 //! that wasn't sent whole, stays.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, CString, OsString};
 use std::io::{self, BufRead, BufReader, Read as _, Write as _};
 use std::os::fd::{AsRawFd as _, OwnedFd};
@@ -31,7 +31,7 @@ use std::time::Instant;
 use olo_armada_proto::files::FileAnswer;
 use olo_armada_proto::files::home_take::{self as wire, Ask, Entry, Kind, Manifest, Reply, Skip};
 use olo_armada_proto::folders::{Ident, Source};
-use olo_files::kept::{Tree, Was, stamp, was};
+use olo_files::kept::{Tree, Was, same_but_name, stamp, was};
 use sha2::Digest as _;
 
 use super::changes::{Refused, STILL_AT_IT, no_trash, to_trash};
@@ -200,9 +200,12 @@ fn take(home: &Home, reader: &mut BufReader<UnixStream>, out: &mut UnixStream) -
     // (The app puts the copies in place and has its disk keep them before it asks for the
     // first to go, however long that takes; its end of the stream closing ends this.)
     out.set_read_timeout(None)?;
+    // Moving one hard link changes the inode's change time for all
+    // its names. A later batch can contain another name of that file.
+    let mut renamed = HashMap::new();
     while let Some(ask) = next(reader)? {
         match ask {
-            Ask::LetGo { roots: asked } if asked.len() <= wire::LET_GO_AT_ONCE => let_go(home, &roots, &asked, &skip, out)?,
+            Ask::LetGo { roots: asked } if asked.len() <= wire::LET_GO_AT_ONCE => let_go(home, &roots, &asked, &skip, &mut renamed, out)?,
             Ask::Stop => break,
             _ => return Err(misread()),
         }
@@ -214,7 +217,7 @@ fn take(home: &Home, reader: &mut BufReader<UnixStream>, out: &mut UnixStream) -
 /// goes or stays. Their records are written to the disk together first, so each is compared
 /// with what was sent right before it moves, and once more in the Trash, which gives back
 /// one somebody changed in between.
-fn let_go(home: &Home, roots: &[Root], asked: &[usize], skipped: &HashSet<usize>, out: &mut UnixStream) -> Result<(), Refusal> {
+fn let_go(home: &Home, roots: &[Root], asked: &[usize], skipped: &HashSet<usize>, renamed: &mut HashMap<Was, Was>, out: &mut UnixStream) -> Result<(), Refusal> {
     let stop = AtomicBool::new(false);
     let said_at = Cell::new(Instant::now());
     let saying = RefCell::new(out);
@@ -228,22 +231,22 @@ fn let_go(home: &Home, roots: &[Root], asked: &[usize], skipped: &HashSet<usize>
         true
     };
     let trash = Trash::open(home, true).and_then(|trash| trash.ok_or_else(no_trash)?.kept(&goes_on));
-    let find = |at: usize| {
+    let find = |at: usize, renamed: &HashMap<Was, Was>| {
         let root = roots.get(at).filter(|_| !skipped.contains(&at));
         let leaf = root.map_or("", |root| root.path.rsplit('/').next().unwrap_or(&root.path));
         let Some((root, held, sent)) = root.and_then(|root| root.held.as_ref().and_then(|held| Some((root, held, held.root()?)))) else {
             return Err(Refused::changed(leaf));
         };
         let found = to_trash(home, &Source { path: root.path.clone(), ident: Some(Ident { dev: sent.0.0, ino: sent.0.1 }) })?;
-        if was(&found.st) != *sent {
+        if was(&found.st) != *renamed.get(sent).unwrap_or(sent) {
             return Err(Refused::changed(leaf));
         }
-        Ok((found, held, leaf))
+        Ok((found, held, leaf, *sent))
     };
     let mut records = Vec::with_capacity(asked.len());
     for &at in asked {
         records.push(trash.as_ref().map_err(Clone::clone).and_then(|trash| {
-            let (found, ..) = find(at)?;
+            let (found, ..) = find(at, renamed)?;
             trash.record(home, &found.parts, &found.st, 1, &stop)
         }));
     }
@@ -251,8 +254,10 @@ fn let_go(home: &Home, roots: &[Root], asked: &[usize], skipped: &HashSet<usize>
     for (&at, record) in asked.iter().zip(records) {
         let went = written.clone().and(record).and_then(|record| {
             let trash = trash.as_ref().map_err(Clone::clone)?;
-            let (Found { parts, parent, .. }, held, leaf) = find(at)?;
+            let (Found { parts, parent, st, .. }, held, leaf, sent) = find(at, renamed)?;
             let Some((parent, name)) = parent else { return Err(Refused::changed(leaf)) };
+            let linked = st.st_nlink > 1 && st.st_mode & libc::S_IFMT == libc::S_IFREG;
+            let mut after = None;
             // (A rename changes a file's change time, as an edit in between would: that is
             // known by the file being held, or read, from here on.)
             let mut unwritten = None;
@@ -261,9 +266,26 @@ fn let_go(home: &Home, roots: &[Root], asked: &[usize], skipped: &HashSet<usize>
                     let Ok(file) = Unwritten::of(dir, name, &goes_on) else { return false };
                     unwritten = file;
                 }
-                held.still(dir, name, moved, &mut || goes_on()) && unwritten.as_ref().is_none_or(|file| file.still(&goes_on).unwrap_or(false))
+                let same = if linked {
+                    let Ok(now) = stat_at(dir.as_raw_fd(), name) else { return false };
+                    if moved {
+                        // Record the new time before the final check of
+                        // the lease or contents. A later edit still stops Cut.
+                        after = Some(was(&now));
+                        same_but_name(&now, &sent)
+                    } else {
+                        was(&now) == was(&st)
+                    }
+                } else {
+                    held.still(dir, name, moved, &mut || goes_on())
+                };
+                same && unwritten.as_ref().is_none_or(|file| file.still(&goes_on).unwrap_or(false))
             };
-            trash.take_in(home, &parent, &name, &parts, record, &mut still, &mut |_| Ok(()), &stop)
+            let receipt = trash.take_in(home, &parent, &name, &parts, record, &mut still, &mut |_| Ok(()), &stop)?;
+            if let Some(now) = after {
+                renamed.insert(sent, now);
+            }
+            Ok(receipt)
         });
         said_at.set(Instant::now());
         match went {

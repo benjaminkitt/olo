@@ -88,7 +88,7 @@ fn approval_checks_the_book_even_if_the_worker_still_matches() {
         v.turns.push(assistant::Turn { proposals: vec![card], ..Default::default() });
         v.book = inbox(B);
         let (tx, rx) = std::sync::mpsc::channel();
-        v.snooze_tx = Some(tx);
+        v.local_tx = Some(tx);
         v.approve(1, cx);
         assert!(rx.try_recv().is_err());
         assert!(v.snoozed.is_empty());

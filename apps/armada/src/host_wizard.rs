@@ -34,6 +34,10 @@ use olo_kit::widgets::WARNING_AMBER;
 pub type OnWizardComplete = Arc<dyn Fn(HostEntry, LocalUserConfig) + Send + Sync>;
 pub type OnDeprovisionComplete = Arc<dyn Fn(String) + Send + Sync>;
 
+/// The app and Manage Hosts can open the same new-host form from
+/// separate loopers. Setup for an existing host has its own window.
+pub type NewHostWindow = Arc<std::sync::Mutex<Option<olo_kit::WindowHandle<HostSetupWizard>>>>;
+
 const WIZARD_WIDTH: f32 = 660.0;
 const SLATE_BAR_LIGHT: Rgba = [0x5E, 0x6E, 0x84, 0xFF];
 const SLATE_BAR_DARK: Rgba = [0x8C, 0x9D, 0xB3, 0xFF];
@@ -136,8 +140,21 @@ pub enum WizardMsg {
     TryAgain,
     /// The host's key, never seen before, trusted: remembered, and the host looked at again.
     TrustHost(Box<HostKey>),
+    TrustResult(u64, Result<(), String>),
     Tick,
     Close,
+}
+
+fn key_failure(why: &str) -> SetupFailure {
+    SetupFailure {
+        title: olo_kit::words::tr("The Host’s Key Couldn’t Be Remembered").into(),
+        detail: olo_kit::words::of_said(why),
+        output: String::new(),
+        is_cant: true,
+        changed_host: false,
+        sudo_rejected: false,
+        completed_steps: Vec::new(),
+    }
 }
 
 pub struct HostSetupWizard {
@@ -188,11 +205,12 @@ pub struct HostSetupWizard {
 }
 
 impl HostSetupWizard {
-    pub fn open(user: LocalUserConfig, default_local: bool, held: bool, on_complete: OnWizardComplete) {
+    pub fn open(window: &NewHostWindow, user: LocalUserConfig, default_local: bool, held: bool, on_complete: OnWizardComplete) {
         // (Fixed: it follows what it shows down as well as up. One the person can size is
         // never made shorter, and a short page stood in the tall one's window.)
         let opts = WindowOptions { fixed: true, ..WindowOptions::new("Set Up Olo Agent Armada Host", WIZARD_WIDTH, 120.0).dialog().child() };
-        open_window(opts, move |cx| Self { held, ..Self::new(user, default_local, on_complete, cx) });
+        let mut window = window.lock().unwrap_or_else(|e| e.into_inner());
+        olo_kit::open_or_raise(&mut window, opts, move |cx| Self { held, ..Self::new(user, default_local, on_complete, cx) });
     }
 
     /// Opens the Confirm page for layout lint and pictures (`--open setup-confirm`,
@@ -1565,23 +1583,26 @@ impl View for HostSetupWizard {
                 cx.invalidate();
             }
             WizardMsg::TryAgain => self.begin_inspect(cx),
-            WizardMsg::TrustHost(key) => match key.trust() {
-                Ok(()) => self.begin_inspect(cx),
-                Err(why) => {
-                    self.stage = Stage::Failed {
-                        failure: SetupFailure {
-                            title: olo_kit::words::tr("The Host’s Key Couldn’t Be Remembered").into(),
-                            detail: olo_kit::words::of_said(&why),
-                            output: String::new(),
-                            is_cant: true,
-                            changed_host: false,
-                            sudo_rejected: false,
-                            completed_steps: Vec::new(),
-                        },
-                    };
-                    cx.invalidate();
+            WizardMsg::TrustHost(key) => {
+                if !matches!(&self.stage, Stage::Failed { failure } if HostKey::in_error(&failure.output).as_ref() == Some(&*key)) {
+                    return;
                 }
-            },
+                self.turn += 1;
+                let turn = self.turn;
+                self.stage = Stage::Looking;
+                self.set_busy_timer(true, cx);
+                cx.work(move || key.trust(), move |result| WizardMsg::TrustResult(turn, result));
+                cx.invalidate();
+            }
+            WizardMsg::TrustResult(turn, result) => {
+                if turn != self.turn {
+                    return;
+                }
+                match result {
+                    Ok(()) => self.begin_inspect(cx),
+                    Err(why) => self.message(WizardMsg::InspectResult(turn, Err(key_failure(&why))), cx),
+                }
+            }
             WizardMsg::Tick => {
                 self.phase += 0.017;
                 cx.invalidate();
@@ -1638,6 +1659,7 @@ pub enum DeprovMsg {
     Back,
     TryAgain,
     TrustHost(Box<HostKey>),
+    TrustResult(u64, Result<(), String>),
     Tick,
     Close,
 }
@@ -2467,9 +2489,24 @@ impl View for HostDeprovisionWizard {
             }
             DeprovMsg::TryAgain => self.begin_inspect(cx),
             DeprovMsg::TrustHost(key) => {
-                // (Not remembered: looked at again, it is asked about again.)
-                let _ = key.trust();
-                self.begin_inspect(cx);
+                if !matches!(&self.stage, DeprovStage::Failed { failure } if HostKey::in_error(&failure.output).as_ref() == Some(&*key)) {
+                    return;
+                }
+                self.turn += 1;
+                let turn = self.turn;
+                self.stage = DeprovStage::Looking;
+                self.set_busy_timer(true, cx);
+                cx.work(move || key.trust(), move |result| DeprovMsg::TrustResult(turn, result));
+                cx.invalidate();
+            }
+            DeprovMsg::TrustResult(turn, result) => {
+                if turn != self.turn {
+                    return;
+                }
+                match result {
+                    Ok(()) => self.begin_inspect(cx),
+                    Err(why) => self.message(DeprovMsg::InspectResult(turn, Err(key_failure(&why))), cx),
+                }
             }
             DeprovMsg::Tick => {
                 self.phase += 0.017;
@@ -2500,6 +2537,76 @@ impl View for HostDeprovisionWizard {
 mod tests {
     use super::*;
     use crate::projects::test_host::{ask, press_key};
+
+    #[test]
+    fn both_host_wizards_respond_while_saving_a_key_and_show_the_refusal() {
+        use std::{sync::mpsc, time::Duration};
+        const TEST: &str = "host_wizard::tests::both_host_wizards_respond_while_saving_a_key_and_show_the_refusal";
+        let mut folder = None;
+        if olo_kit::lint::own_program_with(TEST, |child| {
+            let home = folder.insert(crate::test_dir::TestDir::new("key-wizards"));
+            child.env_clear().current_dir(&**home).env("HOME", &**home).env("TMPDIR", &**home);
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let keys = Arc::new(crate::test_dir::TestDir::new("trust"));
+        std::fs::create_dir(keys.join("known_hosts")).unwrap();
+        let key = Box::new(HostKey {
+            host: "ssh.example".into(),
+            port: 22,
+            kind: "ED25519".into(),
+            fingerprint: "SHA256:fictional".into(),
+            openssh: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ".into(),
+        });
+        let failed = SetupFailure { title: String::new(), detail: String::new(), output: key.to_error(), is_cant: true, changed_host: false, sudo_rejected: false, completed_steps: Vec::new() };
+        let error = failed.output.clone();
+        let app = open_window(WindowOptions::new("Armada", 980., 620.), move |cx| {
+            let config = crate::config::ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+            let mut app = crate::ArmadaApp::with_config(None, config, cx);
+            app.connection_error = Some(error);
+            app
+        });
+        let setup = open_window(WindowOptions::new("Set Up", WIZARD_WIDTH, 500.), |cx| HostSetupWizard::new(LocalUserConfig::default(), false, Arc::new(|_, _| {}), cx));
+        let remove = open_window(WindowOptions::new("Deprovision", WIZARD_WIDTH, 500.), |cx| {
+            let mut host = HostDeprovisionWizard::preview_host();
+            // Any accidental retry fails local form validation.
+            host.admin_address = Some(String::new());
+            HostDeprovisionWizard::new(host, true, Arc::new(|_| {}), cx)
+        });
+        let (sent, received) = mpsc::channel();
+        let (reported, offered, ready) = (failed.clone(), key.clone(), sent.clone());
+        let (main_key, main_ready) = (key.clone(), sent.clone());
+        let mut held = crate::transport::TEST_KNOWN_HOSTS.lock().unwrap();
+        *held = Arc::downgrade(&keys);
+        app.update(move |w, cx| {
+            w.message(crate::Msg::TrustHost(main_key), cx);
+            main_ready.send(()).unwrap();
+        });
+        setup.update(move |w, cx| {
+            w.message(WizardMsg::InspectResult(w.turn, Err(reported)), cx);
+            w.message(WizardMsg::TrustHost(offered), cx);
+            ready.send(()).unwrap();
+        });
+        remove.update(move |w, cx| {
+            w.message(DeprovMsg::InspectResult(w.turn, Err(failed)), cx);
+            w.message(DeprovMsg::TrustHost(key), cx);
+            sent.send(()).unwrap();
+        });
+        let responsive = (0..3).all(|_| received.recv_timeout(Duration::from_secs(3)).is_ok());
+        drop(held);
+        olo_kit::lint::until_drawn(&app, "the host key error", |w, _| w.connection_error.as_deref().is_some_and(|e| HostKey::in_error(e).is_none()));
+        olo_kit::lint::until_drawn(&setup, "the setup key result", |w, _| matches!(&w.stage, Stage::Failed { failure } if failure.output.is_empty()) || w.form_error.is_some());
+        olo_kit::lint::until_drawn(&remove, "the deprovision key result", |w, _| matches!(&w.stage, DeprovStage::Failed { failure } if failure.output.is_empty()) || w.form_error.is_some());
+        let title = olo_kit::words::tr("The Host’s Key Couldn’t Be Remembered");
+        let reports = [olo_kit::lint::nodes(&setup).iter().any(|n| n.name.as_deref() == Some(title)), olo_kit::lint::nodes(&remove).iter().any(|n| n.name.as_deref() == Some(title))];
+        app.close();
+        setup.close();
+        remove.close();
+        assert_eq!((responsive, reports), (true, [true, true]), "Trust must leave all windows responsive and show why the key could not be saved");
+    }
 
     fn done_with_screens_waiting() -> olo_kit::WindowHandle<HostSetupWizard> {
         use olo_armada_proto::RemoteScreenInfo;

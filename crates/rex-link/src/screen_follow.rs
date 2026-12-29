@@ -980,27 +980,27 @@ impl LastUsedDebouncer {
 /// Pin `pid` (reusing an existing still-alive `pidfd` when available) BEFORE
 /// verifying `check(pid)`, eliminating exit/PID-reuse races between discovery
 /// and `pidfd_open`.
-fn ensure_pinned(pid: i32, existing: &mut HashMap<i32, OwnedFd>, next: &mut HashMap<i32, OwnedFd>, check: impl FnOnce(i32) -> bool) -> bool {
-    if next.contains_key(&pid) {
-        return check(pid) && next.get(&pid).is_some_and(|fd| !pidfd_exited(fd));
+fn ensure_pinned(pid: i32, existing: &mut HashMap<i32, OwnedFd>, next: &mut HashMap<i32, OwnedFd>, check: impl FnOnce(i32) -> io::Result<bool>) -> io::Result<bool> {
+    if let Some(fd) = next.get(&pid) {
+        return Ok(check(pid)? && !pidfd_exited(fd));
     }
     if let Some(fd) = existing.remove(&pid) {
-        if !pidfd_exited(&fd) && check(pid) && !pidfd_exited(&fd) {
+        if !pidfd_exited(&fd) {
+            let verified = check(pid);
+            if pidfd_exited(&fd) || matches!(verified, Ok(false)) {
+                return Ok(false);
+            }
             next.insert(pid, fd);
-            return true;
+            return verified;
         }
-        return false;
     }
     match pin_live_pid(pid, check) {
         PinResult::Alive(fd) => {
             next.insert(pid, fd);
-            true
+            Ok(true)
         }
-        PinResult::Exited => false,
-        PinResult::Failed(e) => {
-            eprintln!("olo screen follow: pidfd_open({pid}): {e}");
-            false
-        }
+        PinResult::Exited => Ok(false),
+        PinResult::Failed(e) => Err(e),
     }
 }
 
@@ -1015,8 +1015,9 @@ fn scan_screens(
     action_cache: &mut HashMap<String, ActionMeta>,
     deferred_counts: &mut VecDeque<String>,
     mut scan_budget: u64,
-) -> (BTreeMap<String, HostScreen>, HashMap<i32, OwnedFd>) {
+) -> (BTreeMap<String, HostScreen>, HashMap<i32, OwnedFd>, HashSet<String>) {
     let mut running: HashMap<String, (PathBuf, RuntimeScreen)> = HashMap::new();
+    let mut unverified = HashSet::new();
     let mut next_pidfds: HashMap<i32, OwnedFd> = HashMap::new();
 
     for rt in runtime_dirs {
@@ -1032,8 +1033,16 @@ fn scan_screens(
                 continue;
             }
             let sname = rt_screen.name.clone();
-            if ensure_pinned(rt_screen.pid, existing_pidfds, &mut next_pidfds, |p| screen_pid_running(&sname, p)) {
-                running.insert(sname, (rt.clone(), rt_screen));
+            match ensure_pinned(rt_screen.pid, existing_pidfds, &mut next_pidfds, |p| screen_pid_running(&sname, p)) {
+                Ok(true) => {
+                    unverified.remove(&sname);
+                    running.insert(sname, (rt.clone(), rt_screen));
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    eprintln!("olo screen follow: couldn't verify screen {name}: {error}");
+                    unverified.insert(sname);
+                }
             }
         }
     }
@@ -1047,7 +1056,7 @@ fn scan_screens(
                 continue;
             }
             let Ok(name) = entry.file_name().into_string() else { continue };
-            if !valid_name(&name) {
+            if !valid_name(&name) || unverified.contains(&name) {
                 continue;
             }
             if let Ok(dir_fd) = open_verified_subdir(state_root, &name)
@@ -1098,13 +1107,18 @@ fn scan_screens(
 
         let screen = if let Some((rt, s)) = rt_entry {
             let controlled = match read_control_meta(rt, &name) {
-                Some((pid, expected_ticks)) => {
-                    let active = ensure_pinned(pid, existing_pidfds, &mut next_pidfds, |p| is_controller_pid_alive_with_ticks(p, expected_ticks));
-                    if !active {
-                        try_cleanup_stale_control(rt, &name);
+                Some((pid, expected_ticks)) => match ensure_pinned(pid, existing_pidfds, &mut next_pidfds, |p| Ok(is_controller_pid_alive_with_ticks(p, expected_ticks))) {
+                    Ok(active) => {
+                        if !active {
+                            try_cleanup_stale_control(rt, &name);
+                        }
+                        active
                     }
-                    active
-                }
+                    Err(error) => {
+                        eprintln!("olo screen follow: couldn't verify control of screen {name}: {error}");
+                        false
+                    }
+                },
                 None => false,
             };
             HostScreen {
@@ -1117,6 +1131,7 @@ fn scan_screens(
                 sound: s.sound,
                 pid: Some(s.pid),
                 started: s.started,
+                archive_directory: None,
                 last_used,
                 actions,
                 controlled,
@@ -1136,6 +1151,7 @@ fn scan_screens(
                 sound: kept.sound,
                 pid: None,
                 started: None,
+                archive_directory: dir_fd.as_ref().and_then(|fd| crate::screens::archive_directory(fd).ok()),
                 last_used,
                 actions,
                 controlled: false,
@@ -1146,12 +1162,13 @@ fn scan_screens(
         out.insert(name, screen);
     }
 
-    (out, next_pidfds)
+    (out, next_pidfds, unverified)
 }
 
 /// Compare two [`HostScreen`] snapshots ignoring activity fields (`last_used`, `actions`).
 fn same_except_activity(a: &HostScreen, b: &HostScreen) -> bool {
     a.name == b.name
+        && a.archive_directory == b.archive_directory
         && a.title == b.title
         && a.state == b.state
         && a.width == b.width
@@ -1275,7 +1292,7 @@ fn follow_loop() -> i32 {
     let mut pidfds: HashMap<i32, OwnedFd> = HashMap::new();
     let mut action_cache: HashMap<String, ActionMeta> = HashMap::new();
     let mut deferred_counts: VecDeque<String> = VecDeque::new();
-    let (mut known, next_pidfds) = scan_screens(&runtime_dirs, &state_root, &mut pidfds, &mut action_cache, &mut deferred_counts, INITIAL_SCAN_BUDGET_BYTES);
+    let (mut known, next_pidfds, _) = scan_screens(&runtime_dirs, &state_root, &mut pidfds, &mut action_cache, &mut deferred_counts, INITIAL_SCAN_BUDGET_BYTES);
     pidfds = next_pidfds;
 
     let init_list: Vec<HostScreen> = known.values().cloned().collect();
@@ -1538,11 +1555,11 @@ fn follow_loop() -> i32 {
 
         // 7. Full screen rescan when structure/state/metadata changed.
         if need_screens {
-            let (now_screens, next_pidfds) = scan_screens(&runtime_dirs, &state_root, &mut pidfds, &mut action_cache, &mut deferred_counts, INITIAL_SCAN_BUDGET_BYTES);
+            let (now_screens, next_pidfds, unverified) = scan_screens(&runtime_dirs, &state_root, &mut pidfds, &mut action_cache, &mut deferred_counts, INITIAL_SCAN_BUDGET_BYTES);
             pidfds = next_pidfds;
 
             // Screens removed completely.
-            let gone: Vec<String> = known.keys().filter(|k| !now_screens.contains_key(*k)).cloned().collect();
+            let gone: Vec<String> = known.keys().filter(|k| !now_screens.contains_key(*k) && !unverified.contains(*k)).cloned().collect();
             for name in gone {
                 known.remove(&name);
                 action_cache.remove(&name);
@@ -1723,11 +1740,48 @@ mod tests {
     }
 
     #[test]
+    fn follow_distinguishes_replaced_screens_with_empty_histories() {
+        let (_fixture, root) = crate::scratch::new("archive");
+        let runtime = root.join("olo-screens");
+        let state = root.join("state");
+        let list = || {
+            std::fs::create_dir_all(state.join("qa")).unwrap();
+            std::fs::write(state.join("qa/screen.json"), b"{}").unwrap();
+            let screen = scan_screens(std::slice::from_ref(&runtime), &state, &mut HashMap::new(), &mut HashMap::new(), &mut VecDeque::new(), INITIAL_SCAN_BUDGET_BYTES).0.remove("qa").unwrap();
+            serde_json::to_value(screen).unwrap()
+        };
+        let first = list();
+        std::fs::rename(state.join("qa"), root.join("old")).unwrap();
+        let second = list();
+        assert_ne!(first["archive_directory"], second["archive_directory"]);
+        assert_eq!(first["actions"], 0);
+        assert_eq!(second["actions"], 0);
+    }
+
+    #[test]
     fn safety_fix1_runtime_watcher_observes_settings_suffix_names() {
         assert!(runtime_screen_event("qa-settings.json"));
         assert!(runtime_screen_event("qa.owner.json"));
         assert!(runtime_screen_event("qa.control"));
         assert!(!runtime_screen_event("record-qa.rgba"));
+    }
+
+    #[test]
+    fn a_damaged_host_descriptor_cannot_publish_a_stopped_history() {
+        let scratch = tempfile::tempdir().unwrap();
+        let runtime = scratch.path().join("olo-screens");
+        let state = scratch.path().join("state");
+        std::fs::create_dir(&runtime).unwrap();
+        std::fs::create_dir_all(state.join("qa")).unwrap();
+        std::fs::write(state.join("qa/screen.json"), b"{}").unwrap();
+        let scan = || scan_screens(std::slice::from_ref(&runtime), &state, &mut HashMap::new(), &mut HashMap::new(), &mut VecDeque::new(), INITIAL_SCAN_BUDGET_BYTES).0;
+        for pid in [0, -1] {
+            let record = serde_json::json!({"name":"qa","pid":pid,"started":100,"width":800,"height":600,"olo_socket":"test.sock"});
+            std::fs::write(runtime.join("qa.json"), record.to_string()).unwrap();
+            assert!(!scan().contains_key("qa"));
+        }
+        std::fs::remove_file(runtime.join("qa.json")).unwrap();
+        assert_eq!(scan()["qa"].state, HostScreenState::Stopped);
     }
 
     #[test]
@@ -1750,6 +1804,19 @@ mod tests {
             let copied = scan().contains_key("qa-settings");
             std::fs::rename(copy, runtime.join("qa-settings.json")).unwrap();
             assert_eq!((copied, scan().contains_key("qa-settings")), (false, true));
+
+            let state = scratch.path().join("state/qa-settings");
+            std::fs::create_dir_all(&state).unwrap();
+            let owner = ScreenOwner { session_id: "session".into(), block_id: "old".into(), ..Default::default() };
+            let unbound = serde_json::to_vec(&owner).unwrap();
+            std::fs::write(state.join("owner.json"), &unbound).unwrap();
+            assert_eq!(scan()["qa-settings"].owner, None);
+
+            // Older releases recorded the launch before they stored kernel start ticks.
+            let bound = ScreenOwner { block_id: "current".into(), screen_pid: Some(pid), screen_started: Some(12), ..owner };
+            std::fs::write(runtime.join("qa-settings.owner.json"), &unbound).unwrap();
+            std::fs::write(state.join("owner.json"), serde_json::to_vec(&bound).unwrap()).unwrap();
+            assert_eq!(scan()["qa-settings"].owner, Some(bound.pane()));
         });
         let _ = child.kill();
         let _ = child.wait();
@@ -1865,8 +1932,7 @@ mod tests {
     ///   (never triggering a readiness ELF rescan!).
     #[test]
     fn round3b_f20_f21_f23_streaming_zero_reread_rewrite_and_reconcile_isolation() {
-        let base = PathBuf::from(format!("/var/tmp/olo-r3b-follow-unit-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let (_fixture, base) = crate::scratch::new("r3b-follow-unit");
         let state_root = base.join("state/olo/screens");
         let sdir = state_root.join("stream_u");
         std::fs::create_dir_all(&sdir).unwrap();
@@ -1945,8 +2011,6 @@ mod tests {
         assert!(rc.screens, "F23: new screen dir must mark screens changed");
         assert!(!rc.prefix, "F23: new screen dir must NOT trigger prefix readiness rescan!");
         assert!(!rc.default_dir);
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// Final Item 10 & 11 (20, 21, 24, T3):
@@ -1956,8 +2020,7 @@ mod tests {
     /// - Controlled-clock `LastUsedDebouncer` enforces 2/s cap deterministically with zero sleeps.
     #[test]
     fn final_item10_follow_middle_edit_and_strict_budget_metering() {
-        let base = PathBuf::from(format!("/var/tmp/olo-final-follow-unit-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let (_fixture, base) = crate::scratch::new("final-follow-unit");
         let state_root = base.join("state/olo/screens");
         let sdir = state_root.join("mid_u");
         std::fs::create_dir_all(&sdir).unwrap();
@@ -2070,8 +2133,6 @@ mod tests {
         assert!(deb.take_due(t0 + Duration::from_millis(499)).is_empty());
         assert_eq!(deb.next_timeout_ms(t0 + Duration::from_millis(499)), 1);
         assert_eq!(deb.take_due(t0 + Duration::from_millis(500)), vec!["qa".to_owned()]);
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// Round 1 agy-review Finding 6: uninstalled host (`share/olo/version` absent)
@@ -2079,8 +2140,7 @@ mod tests {
     /// an `/etc` inotify watch (neither at startup nor while unpacking binaries).
     #[test]
     fn agy_r1_f6_uninstalled_follow_skips_host_readiness_and_etc_watch() {
-        let base = PathBuf::from(format!("/var/tmp/olo-agy-r1-f6-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let (_fixture, base) = crate::scratch::new("agy-r1-f6");
         let prefix = base.join("desktop");
         let rt_dir = base.join("run/olo-screens");
         let state_root = base.join("state/olo/screens");
@@ -2134,8 +2194,6 @@ mod tests {
         assert!(rc4.prefix, "agy-r2 F2: uninstall transition must report prefix watch change");
         assert_eq!(after4 - after3, 0, "agy-r1 F6: uninstall must not run host_readiness");
         assert!(!watching_ld_cache && !watches.by_path.contains_key(Path::new("/etc")), "agy-r1 F6: /etc watch must be removed on uninstall");
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// Round 2 confirming agy-review Finding 2: `sync_readiness_watch_and_status`
@@ -2145,8 +2203,7 @@ mod tests {
     /// after ancestor watches step down onto the new child directories).
     #[test]
     fn agy_r2_f2_sync_readiness_propagates_reconcile_changed_on_install_and_uninstall() {
-        let base = PathBuf::from(format!("/var/tmp/olo-agy-r2-f2-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let (_fixture, base) = crate::scratch::new("agy-r2-f2");
         let run_root = base.join("run");
         let rt_dir = run_root.join("olo-screens");
         let tabula_rt_dir = run_root.join("tabula-screens");
@@ -2211,7 +2268,5 @@ mod tests {
         assert!(rc2.screens, "agy-r2 F2: uninstall-triggered reconcile MUST propagate rc.screens=true for new screen `qa2`!");
         assert!(rc2.prefix);
         assert!(watches.by_path.contains_key(&state_root.join("qa2")));
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 }

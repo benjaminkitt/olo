@@ -100,9 +100,8 @@ struct ParaStyle {
     tabs: Vec<Tab>,
 }
 
-pub fn write(doc: &Document) -> Result<Vec<u8>, String> {
-    let mut auto_styles = Auto::default();
-    let mut body = String::new();
+/// Lists start and end within a flow of paragraphs, including a table cell.
+fn paragraphs(body: &mut String, flow: &[Paragraph], auto: &mut Auto) {
     // Lists open: numbered or not.
     let mut lists: Vec<bool> = Vec::new();
     let close = |body: &mut String, lists: &mut Vec<bool>, to: usize| {
@@ -111,14 +110,14 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, String> {
             body.push_str("</text:list-item></text:list>");
         }
     };
-    for p in &doc.paragraphs {
+    for p in flow {
         match p.list {
             Some(l) => {
                 let depth = l.level as usize + 1;
-                close(&mut body, &mut lists, depth);
+                close(body, &mut lists, depth);
                 // A list of the other kind at this depth: a new one.
                 if lists.len() == depth && lists.last() != Some(&l.numbered) {
-                    close(&mut body, &mut lists, depth - 1);
+                    close(body, &mut lists, depth - 1);
                 }
                 if lists.len() == depth {
                     body.push_str("</text:list-item>");
@@ -133,14 +132,20 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, String> {
                 }
                 body.push_str("<text:list-item>");
             }
-            None => close(&mut body, &mut lists, 0),
+            None => close(body, &mut lists, 0),
         }
         match &p.table {
-            Some(t) => table(&mut body, t, &mut auto_styles),
-            None => paragraph(&mut body, p, &mut auto_styles),
+            Some(t) => table(body, t, auto),
+            None => paragraph(body, p, auto),
         }
     }
-    close(&mut body, &mut lists, 0);
+    close(body, &mut lists, 0);
+}
+
+pub fn write(doc: &Document) -> Result<Vec<u8>, String> {
+    let mut auto_styles = Auto::default();
+    let mut body = String::new();
+    paragraphs(&mut body, &doc.paragraphs, &mut auto_styles);
 
     let Auto { text: text_styles, para: para_styles, mut fonts, tables, columns, pictures } = auto_styles;
     let mut auto = String::new();
@@ -227,7 +232,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, String> {
     // RTF's (and Olo's printing) are; a header and footer each half an
     // inch from the edge, a paragraph whose parts are a tab apart at a
     // centre and a right stop.
-    let has = |p: &[String; 3]| p.iter().any(|s| !s.is_empty());
+    let has = |p: &[String; 3]| doc.writes_page_part(p);
     let (page_styles, master) = {
         let stops = "<style:paragraph-properties><style:tab-stops><style:tab-stop style:position=\"3.25in\" style:type=\"center\"/><style:tab-stop style:position=\"6.5in\" style:type=\"right\"/></style:tab-stops></style:paragraph-properties>";
         let mut named_too = String::new();
@@ -253,7 +258,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, String> {
                 }
                 for bit in crate::bits(part) {
                     match bit {
-                        crate::Bit::Text(t) => master.push_str(&esc(t)),
+                        crate::Bit::Text(t) => master.push_str(&text(t)),
                         crate::Bit::Page => master.push_str("<text:page-number text:select-page=\"current\">1</text:page-number>"),
                         crate::Bit::Pages => master.push_str("<text:page-count>1</text:page-count>"),
                     }
@@ -426,11 +431,12 @@ fn table(body: &mut String, t: &Table, auto: &mut Auto) {
             body.push_str("<table:table-header-rows>");
         }
         body.push_str("<table:table-row>");
-        for c in 0..columns {
+        for cell in row {
             body.push_str("<table:table-cell table:style-name=\"TblCell\" office:value-type=\"string\">");
-            match row.get(c).filter(|cell| !cell.is_empty()) {
-                Some(cell) => cell.iter().for_each(|p| paragraph(body, p, auto)),
-                None => body.push_str("<text:p/>"),
+            if cell.is_empty() {
+                body.push_str("<text:p/>");
+            } else {
+                paragraphs(body, cell, auto);
             }
             body.push_str("</table:table-cell>");
         }
@@ -666,7 +672,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
     let mut table = Table::default();
     // The picture being read (its description being, too).
     let mut frame: Option<Picture> = None;
-    let mut in_desc = false;
+    let mut description = None;
     let span_for = |name: &str, base: &Span| {
         let mut s = base.clone();
         if let Some(v) = find(&styles, name, &|p| p.bold) {
@@ -688,11 +694,8 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
             s.size = Some(v);
         }
         if let Some(f) = find(&styles, name, &|p| p.font.clone()) {
-            if is_mono(&f) {
-                s.monospace = true;
-            } else {
-                s.font = Some(f);
-            }
+            s.monospace = is_mono(&f);
+            s.font = (!f.eq_ignore_ascii_case(MONO)).then_some(f);
         }
         s
     };
@@ -749,7 +752,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
                         pic.data = zip_bytes(&mut z, href.trim_start_matches("./")).unwrap_or_default();
                     }
                 }
-                "desc" | "title" if frame.is_some() => in_desc = true,
+                "desc" | "title" if frame.is_some() => description = Some(String::new()),
                 "span" => {
                     let base = spans.last().cloned().unwrap_or_default();
                     spans.push(span_for(attr(&a, "style-name").unwrap_or(""), &base));
@@ -790,7 +793,15 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
                 "list" => {
                     lists.pop();
                 }
-                "desc" | "title" => in_desc = false,
+                "desc" | "title" => {
+                    // Prefer a description to the title, whichever came first.
+                    if let (Some(pic), Some(text)) = (&mut frame, description.take())
+                        && !text.is_empty()
+                        && (n == "desc" || pic.alt.is_empty())
+                    {
+                        pic.alt = text;
+                    }
+                }
                 // A picture: in the text where it is, in the formatting
                 // that holds there; outside any paragraph (anchored to
                 // the page, say), a paragraph of its own there.
@@ -832,17 +843,11 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
                 }
                 _ => {}
             },
-            // Spacing in the text folds into one space, as ODF has it
-            // (runs of spaces are `text:s`).
-            X::Text(t) if in_desc => {
-                if let Some(pic) = &mut frame
-                    && pic.alt.is_empty()
-                {
-                    pic.alt = t.trim().to_owned();
-                }
-            }
             X::Text(t) => {
-                if para.is_some() && frame.is_none() {
+                if let Some(text) = &mut description {
+                    text.push_str(&t);
+                } else if para.is_some() && frame.is_none() {
+                    // ODF folds spaces in paragraph text. It spells out runs with `text:s`.
                     let mut folded = String::with_capacity(t.len());
                     for c in t.chars() {
                         if c.is_whitespace() {
@@ -879,6 +884,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
 fn master_text(xml: &str) -> [(Option<String>, String); 2] {
     let mut out: [(Option<String>, String); 2] = Default::default();
     let (mut in_master, mut done, mut which, mut field) = (false, false, None::<usize>, false);
+    let mut in_paragraph = false;
     // (A header or footer there, with a paragraph or without.)
     let mut found = [false; 2];
     for e in events(xml) {
@@ -889,6 +895,7 @@ fn master_text(xml: &str) -> [(Option<String>, String); 2] {
                 "footer" if in_master => (which, found[1]) = (Some(1), true),
                 "p" | "h" => {
                     if let Some(w) = which {
+                        in_paragraph = true;
                         let (text, style) = &mut out[w];
                         match text {
                             Some(t) => t.push(' '),
@@ -915,11 +922,12 @@ fn master_text(xml: &str) -> [(Option<String>, String); 2] {
             },
             X::End(n) => match n.as_str() {
                 "page-number" | "page-count" => field = false,
+                "p" | "h" => in_paragraph = false,
                 "header" | "footer" => which = None,
                 "master-page" if in_master => (in_master, done) = (false, true),
                 _ => {}
             },
-            X::Text(t) if !field => {
+            X::Text(t) if in_paragraph && !field => {
                 if let Some(text) = which.and_then(|w| out[w].0.as_mut()) {
                     text.push_str(&t);
                 }

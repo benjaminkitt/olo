@@ -241,14 +241,14 @@ fn tell(said: SaveAllMessage) {
 /// Answers a row's save as its scene says.
 fn answer(report: Report, then: Then, goes: &Goes) {
     let path = match goes {
-        Goes::InPlace(p) | Goes::NewFile(p) | Goes::Beside(p) => p.clone(),
+        Goes::InPlace(p) | Goes::InPlaceWarning { path: p, .. } | Goes::NewFile(p) | Goes::Beside(p) => p.clone(),
         Goes::To(_) => PathBuf::new(),
     };
     match then {
         Then::Saved => report.saved(path),
         Then::SavedAs(number, ending) => report.saved(path.with_file_name(format!("{}.{ending}", olo_kit::save_folder::untitled(number)))),
         Then::Fails(kind) => {
-            let at = if matches!(goes, Goes::InPlace(_)) { path.clone() } else { path.parent().map_or_else(PathBuf::new, Path::to_owned) };
+            let at = if matches!(goes, Goes::InPlace(_) | Goes::InPlaceWarning { .. }) { path.clone() } else { path.parent().map_or_else(PathBuf::new, Path::to_owned) };
             report.failed(&at, &io::Error::from(kind))
         }
         // (Which share a folder is on is read from the system's mounts,

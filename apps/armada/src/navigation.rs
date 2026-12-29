@@ -75,6 +75,15 @@ pub(super) struct Saved {
     other_mode: Option<Place>,
 }
 
+impl Saved {
+    /// Every recorded visit to this host ID must agree with the destination
+    /// of a draft that predates address keys.
+    pub(super) fn agrees_with_host(&self, host: &HostEntry, account: &str) -> bool {
+        self.version == 1 && self.at < self.places.len() && self.places.len() <= olo_kit::history::MOST
+            && self.places.iter().chain(self.other_mode.iter()).filter(|p| p.to.host == host.id).all(|p| p.to.matches(host, account))
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Navigation {
     pub(super) fallback: olo_kit::FocusHandle,
@@ -166,6 +175,19 @@ impl Navigation {
         Some(Saved { version: 1, places: places.to_vec(), at, other_mode: self.other_mode.clone() })
     }
 
+    /// Older comment drafts named a pin without saying when it was made.
+    /// Recover the date only if the saved visits agree on that exact pin.
+    pub(super) fn pin_creation(&self, host: &str, tree: &str, name: &str) -> Option<i64> {
+        let (id, address) = host.split_once('\n')?;
+        let mut pins = self.visits.as_ref()?.places().0.iter().chain(self.other_mode.iter()).filter_map(|place| {
+            let to = &place.to;
+            let (pin, made) = to.pin.as_ref()?;
+            (to.host == id && to.address == address && to.tree.as_deref() == Some(tree) && pin == name).then_some((&to.account, &to.socket, *made))
+        });
+        let first = pins.next()?;
+        pins.all(|other| other == first).then_some(first.2)
+    }
+
     pub(super) fn mark_pin(&mut self, pin: Option<&olo_armada_proto::PinInfo>) {
         self.pin = pin.map(|p| (p.name.clone(), p.created_at));
     }
@@ -195,6 +217,12 @@ impl Destination {
         self.agent.as_ref().is_none_or(|id| agents.iter().any(|a| a.agent_id == *id && Some(&a.tree_id) == self.tree.as_ref()))
             && self.pin.as_ref().is_none_or(|(name, made)| pins.iter().any(|p| p.name == *name && p.created_at == *made && Some(&p.tree_id) == self.tree.as_ref()))
     }
+}
+
+enum Visit {
+    Draw,
+    Leaving,
+    BackOrForward,
 }
 
 impl ArmadaApp {
@@ -267,7 +295,11 @@ impl ArmadaApp {
         }
         let status = (self.tab == MainTab::Board).then(|| self.board_pane.view.index());
         let job = (status == Some(BoardView::Jobs.index())).then(|| self.chosen_job()).flatten().map(|j| &j.job_id);
-        let activity = if self.tab == MainTab::Activity { self.activity.want.or_else(|| (self.activity.selected.len() == 1).then(|| *self.activity.selected.first().unwrap())) } else { None };
+        let activity = if self.tab == MainTab::Activity {
+            self.activity.want.map(|item| item.seq).or_else(|| (self.activity.selected.len() == 1).then(|| *self.activity.selected.first().unwrap()))
+        } else {
+            None
+        };
         let pin = (self.tab == MainTab::Pins).then_some(self.navigation.pin.as_ref()).flatten();
         // Files hides the agent from menu commands. Keep its ID so
         // closing the file manager after a reload returns to that agent.
@@ -346,9 +378,14 @@ impl ArmadaApp {
     // A redraw can complete a visit begun by a click, an arrival or a
     // connection. Keep scroll and filter changes on the current entry.
     pub(super) fn note_place(&mut self, cx: &Cx<Self>, leaving: bool) {
+        self.record_place(cx, if leaving { Visit::Leaving } else { Visit::Draw });
+    }
+
+    fn record_place(&mut self, cx: &Cx<Self>, when: Visit) {
         if self.settings_unread.is_some() || self.navigation.restoring || self.navigation.installing.is_some() {
             return;
         }
+        let leaving = !matches!(when, Visit::Draw);
         if self.helm.active {
             self.remember_helm(cx, leaving);
             return;
@@ -358,9 +395,10 @@ impl ArmadaApp {
         }
         let Some(to) = self.remember_destination(leaving) else { return };
         let same = self.navigation.visits.as_ref().is_some_and(|v| v.here().to == to);
-        // A command can change the selected agent and then select its
-        // tab. Only the completed view belongs in history.
-        if leaving && !same && self.navigation.visits.is_some() {
+        // A command can select an agent and then its tab. Skip that
+        // intermediate view. Back and Forward start a new command, so
+        // the preceding choice is complete even before its first draw.
+        if matches!(when, Visit::Leaving) && !same && self.navigation.visits.is_some() {
             return;
         }
         let place = self.here(to, cx);
@@ -397,7 +435,7 @@ impl ArmadaApp {
         if p.source.is_some() {
             return true;
         }
-        let (trees, tree, agents, pins) = if self.connected_host_id.as_ref() == Some(&d.host) && self.conn.is_some() {
+        let (trees, tree, agents, pins) = if self.foreground_host(&d.host) {
             (&self.trees, &self.active_tree, &self.agents, &self.pins)
         } else if let Some(s) = self.connections.listing(&d.host) {
             (&s.trees, &s.active_tree, &s.agents, &s.pins)
@@ -468,7 +506,7 @@ impl ArmadaApp {
         if self.navigation_blocked() {
             return;
         }
-        self.note_place(cx, true);
+        self.record_place(cx, Visit::BackOrForward);
         self.navigation.pending = None;
         let Some(h) = self.navigation.visits.clone() else { return };
         self.try_step(h, by, cx);
@@ -506,7 +544,7 @@ impl ArmadaApp {
             }
             return;
         };
-        let front = self.connected_host_id.as_ref() == Some(&d.host);
+        let front = self.foreground_host(&d.host);
         let listed = if front { self.active_tree.as_ref() } else { self.connections.listing(&d.host).and_then(|s| s.active_tree.as_ref()) };
         let tree = d.tree.as_ref().filter(|tree| p.source.is_some() || Some(*tree) != listed).cloned();
         let activity =
@@ -602,8 +640,7 @@ impl ArmadaApp {
     pub(super) fn visit_failed(&mut self, host: &str, cx: &mut Cx<Self>) {
         if self.navigation.pending.as_ref().is_some_and(|p| p.visits.here().to.host == host) {
             self.navigation.cancel_visit();
-            self.toast = Some((olo_kit::words::tr("Unreachable").to_owned(), true));
-            cx.invalidate();
+            self.say(olo_kit::words::tr("Unreachable").to_owned(), true, cx);
         }
     }
 
@@ -644,8 +681,7 @@ impl ArmadaApp {
             }
             Ok(Visited::Gone) => self.try_step(pending.visits, pending.by, cx),
             Err(()) => {
-                self.toast = Some((olo_kit::words::tr("Unreachable").to_owned(), true));
-                cx.invalidate();
+                self.say(olo_kit::words::tr("Unreachable").to_owned(), true, cx);
             }
         }
     }
@@ -661,7 +697,7 @@ impl ArmadaApp {
     }
 
     fn listed_jobs(&self, host: &str) -> &[JobRecord] {
-        if self.connected_host_id.as_deref() == Some(host) { &self.jobs } else { self.connections.listing(host).map_or(&[], |s| &s.jobs) }
+        if self.foreground_host(host) { &self.jobs } else { self.connections.listing(host).map_or(&[], |s| &s.jobs) }
     }
 
     fn arrive(&mut self, mut pending: Pending, mut loaded: Loaded, cx: &mut Cx<Self>) {
@@ -677,7 +713,7 @@ impl ArmadaApp {
             return;
         }
         if loaded.project.is_none() {
-            let listed = if self.connected_host_id.as_ref() == Some(&d.host) { self.active_tree.as_ref() } else { self.connections.listing(&d.host).and_then(|s| s.active_tree.as_ref()) };
+            let listed = if self.foreground_host(&d.host) { self.active_tree.as_ref() } else { self.connections.listing(&d.host).and_then(|s| s.active_tree.as_ref()) };
             if listed != d.tree.as_ref() {
                 return;
             }
@@ -704,8 +740,7 @@ impl ArmadaApp {
         let host = d.host.clone();
         self.selected_files = None;
         self.navigation.installing = Some(d.clone());
-        let changed_host = self.connected_host_id.as_ref() != Some(&host);
-        if changed_host {
+        if !self.foreground_host(&host) {
             self.connect_host(&host, cx);
         }
         if let Some(snap) = loaded.project
@@ -823,6 +858,7 @@ impl ArmadaApp {
             self.restore_pin(name, p.pin_offset, cx);
         }
         if d.tab == MainTab::Activity {
+            self.activity.want = None;
             let read = page.is_some();
             if let Some(page) = page {
                 self.activity_put_query(query, cx);
@@ -830,7 +866,6 @@ impl ArmadaApp {
             } else {
                 self.activity_search_for(query, cx);
             }
-            self.activity.want = None;
             self.activity.selected.clear();
             self.activity_sync_rows();
             // (Its row selected, or waited for where the list is still to come. In a list

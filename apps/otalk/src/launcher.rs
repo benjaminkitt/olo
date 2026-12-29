@@ -60,9 +60,9 @@ fn entry(p: &Profile, id: &str, key: &str) -> Result<String> {
     let (code, mime) = if let Some((_, types)) = crate::desktop::document(id)
         && crate::desktop::installed_host(p, &draft)?.is_some()
     {
-        (" %F", format!("MimeType={types}\n"))
+        (" %U", format!("MimeType={types}\n"))
     } else if files {
-        (" %f", "MimeType=text/plain;text/markdown;\n".to_owned())
+        (" %u", "MimeType=text/plain;text/markdown;\n".to_owned())
     } else {
         ("", String::new())
     };
@@ -115,7 +115,7 @@ fn only_a_published_editor_keeps_its_file_types_after_a_personal_edit() -> Resul
         otalk_tools::activate(&registry, &personal, "Resize the database window")?;
         assert!(registry.installed_base(&personal).is_err());
         let launcher = entry(&profile, app, "olo.databases")?;
-        assert_eq!(launcher.contains(" %F"), accepts);
+        assert_eq!(launcher.contains(" %U"), accepts);
         assert_eq!(launcher.contains("application/vnd.sqlite3"), accepts);
     }
     Ok(())

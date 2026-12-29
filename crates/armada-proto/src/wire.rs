@@ -141,7 +141,8 @@ pub struct DirListing {
     pub home: String,
     /// Its folders (and files, when asked for), by name; hidden ones only when asked for.
     pub entries: Vec<DirEntryInfo>,
-    /// True when it holds more than [`DirListing::MAX`] and the rest was left out.
+    /// True when the host left entries out because there were more than
+    /// [`DirListing::MAX`] or a name wasn’t UTF-8.
     #[serde(default)]
     pub truncated: bool,
 }
@@ -653,6 +654,10 @@ pub struct ScreenInventory {
     pub screens: Vec<RemoteScreenInfo>,
     pub complete: bool,
     pub account_complete: bool,
+    /// The daemon numbers reads in the same order for replies and pushes.
+    /// Compare these numbers only within one connection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u64>,
     /// Run folder names whose list did not answer. Older daemons omit this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable_runs: Option<Vec<String>>,
@@ -1302,6 +1307,11 @@ pub enum Request {
     /// (0: kept), and it is cleaned now: a person's to ask. Answered [`ResponseData::Temp`],
     /// with what went. (A daemon from before refuses it.)
     TempClean {
+        days: u32,
+    },
+    /// Host Setup supplies a default only when no choice exists.
+    /// An older daemon must reject it instead of replacing a choice.
+    TempCleanIfUnset {
         days: u32,
     },
     /// Resolve which logical agent owns a live harness session ID (replaces stale env vars).
@@ -2898,7 +2908,11 @@ pub struct RpcEnvelope {
 /// in addition to legacy JSON integer arrays.
 /// Level 6 shows Antigravity and Pi for a managed MCP server ([`MCP_PROGRAMS_WIRE`]).
 /// Level 7 reads Activity's messages ([`crate::replies::REPLIES_WIRE`]).
-pub const WIRE_LEVEL: u32 = 7;
+/// Level 8 reads numbered screen inventories ([`ORDERED_SCREENS_WIRE`]).
+pub const WIRE_LEVEL: u32 = 8;
+
+/// Earlier readers expect a bare list when every screen source answered.
+pub const ORDERED_SCREENS_WIRE: u32 = 8;
 
 /// The least level of the wire whose MCP server edits name every program. A sender below
 /// it shows only Claude Code and Codex, so its edit keeps a server's Antigravity and Pi.
@@ -3282,6 +3296,11 @@ impl RpcReply {
     /// events of kinds it doesn't know left out ([`EventKind::read_by_every_build`]),
     /// its cursor past them all the same.
     pub fn for_wire(mut self, level: u32) -> Self {
+        if level < ORDERED_SCREENS_WIRE
+            && let Some(ResponseData::ScreenInventory(view)) = &mut self.data
+        {
+            view.revision = None;
+        }
         if level == 0
             && let Some(ResponseData::Events { events, .. }) = &mut self.data
         {
@@ -3516,6 +3535,14 @@ pub enum ServerPush {
 impl ServerPush {
     /// A presence connection names its reader. Raw subscriptions predate wire levels.
     pub fn for_wire(mut self, level: u32) -> Self {
+        if level < ORDERED_SCREENS_WIRE
+            && let Self::ScreenInventoryUpdated(view) = &mut self
+        {
+            if view.complete {
+                return Self::ScreensUpdated(std::mem::take(&mut view.screens));
+            }
+            view.revision = None;
+        }
         if level < ASTRA_EFFORTS_WIRE
             && let Self::AgentUpdated(agent) = &mut self
         {

@@ -209,6 +209,14 @@ fn take_result_json(s: &screens::Screen, outcome: &moving::Outcome) -> serde_jso
     })
 }
 
+fn start_for_take() -> Result<screens::Screen, String> {
+    #[cfg(test)]
+    if let Some(screen) = tests::take_fixture_launch() {
+        return Ok(screen);
+    }
+    screens::start(&screens::free_name(), &screens::Options::default())
+}
+
 fn number(s: Option<&String>, what: &str) -> Result<f64, String> {
     s.ok_or_else(|| format!("missing {what}"))?.parse().map_err(|_| format!("{what} must be a number"))
 }
@@ -233,7 +241,7 @@ fn button(args: &[String]) -> u32 {
 }
 
 thread_local! {
-    /// What the command printed last (its answer), for its history.
+    /// Save the reply until the action is recorded and control is released.
     static ANSWER: std::cell::RefCell<Option<serde_json::Value>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -346,20 +354,21 @@ fn cli(args: &[String]) -> Option<Result<(), String>> {
         let result = run_command(args, at)?;
         result
     };
-    let raw_answer = ANSWER.with(|a| a.borrow_mut().take());
-    let deferred_answer = if transfer { raw_answer.clone() } else { None };
-    let answer = raw_answer.map(for_history);
+    let answer = ANSWER.with(|a| a.borrow_mut().take());
     // Stop records its successful action and removes its runtime owner under
     // the actual Stop lock. Delete also cleans up there.
-    if command == "stop" && result.is_ok() || (!is_mutating && !is_history) {
-        return Some(result);
+    // A failed take --new saves the transfer before stopping the new
+    // screen. Once stopped, that name can belong to another launch.
+    let failed_take = command == "take" && is_start && result.is_err();
+    if command == "stop" && result.is_ok() || failed_take || (!is_mutating && !is_history) {
+        return Some(finish_reply(answer, result));
     }
     // The screen: as named, or the one `start` / `take --new` chose.
     let name = if matches!(command.as_str(), "start" | "take") { answer.as_ref().and_then(|v| v["name"].as_str().map(str::to_owned)).or(named.clone()) } else { named.clone() };
     let Some(name) = name.filter(|name| screens::valid_name(name)) else {
         drop(held_lifecycle);
         drop(action_lease);
-        return Some(finish_transfer_reply(deferred_answer, result));
+        return Some(finish_reply(answer, result));
     };
     let returned = is_start.then(|| answer_screen_gen(&command, answer.as_ref())).flatten();
     let expected = if let Some(launch) = returned {
@@ -375,7 +384,15 @@ fn cli(args: &[String]) -> Option<Result<(), String>> {
             // Keep URLs and any credentials in their query strings out of history.
             args.retain(|s| matches!(s.as_str(), "--engine" | "chrome" | "browser"));
         }
-        Some(history::Action { at, ms: history::now_ms().saturating_sub(at), kind: command, args, result: answer, error: result.as_ref().err().cloned(), ..Default::default() })
+        Some(history::Action {
+            at,
+            ms: history::now_ms().saturating_sub(at),
+            kind: command,
+            args,
+            result: answer.clone().map(for_history),
+            error: result.as_ref().err().cloned(),
+            ..Default::default()
+        })
     } else {
         None
     };
@@ -420,10 +437,10 @@ fn cli(args: &[String]) -> Option<Result<(), String>> {
         use std::io::Write as _;
         let _ = writeln!(std::io::stderr().lock(), "{warning}");
     }
-    Some(finish_transfer_reply(deferred_answer, result))
+    Some(finish_reply(answer, result))
 }
 
-fn finish_transfer_reply(answer: Option<serde_json::Value>, result: Result<(), String>) -> Result<(), String> {
+fn finish_reply(answer: Option<serde_json::Value>, result: Result<(), String>) -> Result<(), String> {
     let output = answer.as_ref().map(write_json_reply).transpose().map_err(|error| format!("couldn't write screen reply: {error}"));
     result.and(output.map(|_| ()))
 }
@@ -518,64 +535,7 @@ fn direct_c_name(name: impl AsRef<std::ffi::OsStr>) -> std::io::Result<std::ffi:
     std::ffi::CString::new(bytes).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "NUL in filename"))
 }
 
-/// Whether a folder owned by `owner` is the host's root's as a user namespace that maps no
-/// root shows it: the kernel's overflow user (65534 unless set otherwise). An Armada
-/// agent's sandbox maps only the account's own user, so every folder of root's there has
-/// that owner, and no process in the namespace can be it. Anywhere root is mapped it is a
-/// user like any other. Only the system's own folders are taken so: every other host
-/// user's folder has that owner there too. (Kept in step with olo-rex-link's
-/// `root_unmapped_owner`.)
-fn direct_root_unmapped_owner(path: &std::path::Path, owner: u32) -> bool {
-    const SYSTEM_FOLDERS: [&str; 7] = ["/run", "/run/user", "/var", "/var/tmp", "/tmp", "/home", "/var/home"];
-    if !SYSTEM_FOLDERS.iter().any(|f| path == std::path::Path::new(f)) {
-        return false;
-    }
-    static UNMAPPED: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
-    let unmapped = UNMAPPED.get_or_init(|| {
-        // (`INSIDE OUTSIDE COUNT` a line: root is mapped when a range inside starts at 0.)
-        let map = std::fs::read_to_string("/proc/self/uid_map").ok()?;
-        if map.lines().any(|l| l.split_whitespace().next() == Some("0")) {
-            return None;
-        }
-        Some(std::fs::read_to_string("/proc/sys/kernel/overflowuid").ok().and_then(|n| n.trim().parse().ok()).unwrap_or(65534))
-    });
-    *unmapped == Some(owner)
-}
-
-/// Verify that every existing resolved ancestor of `dir` is either root-owned
-/// without world/group write (unless sticky) or owned by our UID without world
-/// write — allowing standard Linux symlink ancestors like `/home -> /var/home`
-/// and `/var/run -> /run` while rejecting other-UID or world-writable ancestors
-/// (Astra #20 / Neon #5, matching `apps/rex/src/screens_sock.rs::verify_safe_ancestors`).
-/// Root's folders are root's as an agent's sandbox shows them too
-/// ([`direct_root_unmapped_owner`]).
-fn direct_verify_safe_ancestors(dir: &std::path::Path, uid: libc::uid_t) -> std::io::Result<()> {
-    use std::os::unix::fs::MetadataExt as _;
-    let mut anc = dir.parent();
-    while let Some(p) = anc {
-        if p.as_os_str().is_empty() || p == std::path::Path::new("/") {
-            break;
-        }
-        match std::fs::metadata(p) {
-            Ok(meta) => {
-                if !meta.file_type().is_dir() {
-                    return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("non-directory ancestor {}", p.display())));
-                }
-                let mode = meta.mode();
-                let auid = meta.uid();
-                let safe_root = (auid == 0 || direct_root_unmapped_owner(p, auid)) && ((mode & 0o022) == 0 || (mode & libc::S_ISVTX) != 0);
-                let safe_self = auid == uid && (mode & 0o002) == 0;
-                if !safe_root && !safe_self {
-                    return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("unsafe ancestor directory {}", p.display())));
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
-        }
-        anc = p.parent();
-    }
-    Ok(())
-}
+use screens::screen_process::{root_unmapped_owner as direct_root_unmapped_owner, uid_owned_dir_mode_safe, verify_ancestors_safe as direct_verify_safe_ancestors};
 
 fn direct_open_verified_owned_dir(dir: &std::path::Path, create_if_missing: bool) -> std::io::Result<std::os::fd::OwnedFd> {
     use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
@@ -616,6 +576,7 @@ fn direct_open_verified_owned_dir(dir: &std::path::Path, create_if_missing: bool
         unsafe { OwnedFd::from_raw_fd(raw) }
     };
     let mut at = std::path::PathBuf::from("/");
+    let mut inside_private = false;
     for comp in canon_parent.components() {
         let std::path::Component::Normal(seg) = comp else { continue };
         at.push(seg);
@@ -630,10 +591,11 @@ fn direct_open_verified_owned_dir(dir: &std::path::Path, create_if_missing: bool
             return Err(std::io::Error::last_os_error());
         }
         let safe_root = (st.st_uid == 0 || direct_root_unmapped_owner(&at, st.st_uid)) && ((st.st_mode & 0o022) == 0 || (st.st_mode & libc::S_ISVTX) != 0);
-        let safe_self = st.st_uid == uid && (st.st_mode & 0o002) == 0;
+        let safe_self = uid_owned_dir_mode_safe(uid, st.st_uid, st.st_gid, st.st_mode, inside_private);
         if (st.st_mode & libc::S_IFMT) != libc::S_IFDIR || (!safe_root && !safe_self) {
             return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("unsafe ancestor component {seg:?}")));
         }
+        inside_private |= st.st_uid == uid && (st.st_mode & 0o077) == 0;
         cur_fd = next_fd;
     }
     let cleaf = direct_c_name(leaf)?;
@@ -648,7 +610,7 @@ fn direct_open_verified_owned_dir(dir: &std::path::Path, create_if_missing: bool
     if unsafe { libc::fstat(fd.as_raw_fd(), &mut st) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
-    if (st.st_mode & libc::S_IFMT) != libc::S_IFDIR || st.st_uid != uid || (st.st_mode & 0o002) != 0 {
+    if (st.st_mode & libc::S_IFMT) != libc::S_IFDIR || !uid_owned_dir_mode_safe(uid, st.st_uid, st.st_gid, st.st_mode, inside_private) {
         return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("unsafe directory {}", dir.display())));
     }
     Ok(fd)
@@ -1332,8 +1294,9 @@ fn afterwards(s: &screens::Screen, quick: bool, shows_from: Option<&str>) -> Aft
     let taken = std::time::Instant::now();
     let picture = screens::with_history_picture(&s.name, Some(s), || {
         let path = picture_path(&s.name, "after")?;
+        let text = json_path(&path)?;
         s.picture(&path, None, true, ImageFormat::Png)?;
-        Ok(path.display().to_string())
+        Ok(text.to_owned())
     });
     let picture_ms = taken.elapsed().as_millis() as u64;
     let mut a = match &last {
@@ -1366,11 +1329,11 @@ fn afterwards(s: &screens::Screen, quick: bool, shows_from: Option<&str>) -> Aft
     a
 }
 
-/// Print, for an action that said nothing before, how the screen is
-/// after it (`quick`: still nothing).
+/// An action without another reply reports how the screen looks
+/// afterward unless the caller chose `--quick`.
 fn tell_after(s: &screens::Screen, quick: bool) -> Result<(), String> {
     if !quick {
-        print_json(&json!({ "after": afterwards(s, false, None) }));
+        answered(json!({ "after": afterwards(s, false, None) }));
     }
     Ok(())
 }
@@ -1453,18 +1416,11 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             }
             opts.sound = opts.sound || has(rest, "--sound");
             let screen = screens::start(&given.unwrap_or_else(screens::free_name), &opts)?;
-            print_json(&json!(screen));
+            answered(json!(screen));
             Ok(())
         })(),
         "list" => list_screens_cli(rest),
-        "rename" => name().and_then(|n| {
-            // (A title is a screen's: for a name that names none it made a folder to keep the title in,
-            // and said it had renamed something: Opus's review, 2026-11-29.)
-            if !history::has(&n) {
-                screens::get(&n)?;
-            }
-            history::set_title(&n, rest.get(1).map(String::as_str))
-        }),
+        "rename" => name().and_then(|n| history::set_title(&n, rest.get(1).map(String::as_str))),
         "stop" => (|| {
             let n = name()?;
             let (_, expected_started, expected_last_used) = screens::parse_expected_flags_strict(&rest[1..], false)?;
@@ -1493,20 +1449,57 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 return Err("take needs the windows to move (--window ID, as the person's display lists them)".into());
             }
             let person = moving::Place::person()?;
-            let s = if has(rest, "--new") {
-                let opts = screens::Options::default();
-                screens::start(&screens::free_name(), &opts)?
+            let new = has(rest, "--new");
+            let s = if new { start_for_take()? } else { screen()? };
+            // A named transfer already holds its lifecycle lock. A fresh
+            // launch acquires it here and checks who has the name now.
+            let lifecycle = if new {
+                let lock = lock_direct_lifecycle(&screens::dir(), &s.name, DIRECT_LIFECYCLE_LOCK_TIMEOUT).map_err(|e| e.to_string())?;
+                if screens::get(&s.name)?.launch_identity() != s.launch_identity() {
+                    return Err(format!("Screen {} was replaced before its windows could move.", s.name));
+                }
+                Some(lock)
             } else {
-                screen()?
+                None
             };
-            let outcome = moving::move_windows(&person, &ids, &moving::Place::screen(&s))?;
-            let v = take_result_json(&s, &outcome);
-            answered(v);
-            if outcome.went.is_empty() { Err(stayed_why(&outcome)) } else { Ok(()) }
+            let moved = moving::move_windows(&person, &ids, &moving::Place::screen(&s)).and_then(|outcome| {
+                answered(take_result_json(&s, &outcome));
+                if outcome.went.is_empty() { Err(stayed_why(&outcome)) } else { Ok(()) }
+            });
+            if new && let Err(problem) = &moved {
+                // Keep the verified launch locked until its failed transfer
+                // is saved. Only the requested window IDs belong in history.
+                let mut args = vec!["--new".to_owned()];
+                for id in ids {
+                    args.extend(["--window".to_owned(), id.to_string()]);
+                }
+                history::record(&s.name, &history::Action {
+                    at,
+                    ms: history::now_ms().saturating_sub(at),
+                    kind: "take".into(),
+                    args,
+                    error: Some("nothing moved".into()),
+                    ..Default::default()
+                });
+                drop(lifecycle);
+                if let Err(why) = screens::stop_if_launch_expected(&s.name, s.launch_identity(), None) {
+                    return Err(format!("{problem}. Couldn't stop screen {}: {why}", s.name));
+                }
+            }
+            moved
         })(),
         "give" => screen().and_then(|s| {
-            let workspace = option(rest, "--workspace").map(|n| n.parse::<u32>().ok().filter(|n| *n >= 1).ok_or("--workspace is a number from 1")).transpose()?;
-            let outcome = moving::give(&s, Some(window_ids(rest)?), workspace.map(|n| n - 1), option(rest, "--display").cloned())?;
+            let workspace = if has(rest, "--workspace") {
+                Some(option(rest, "--workspace").and_then(|n| n.parse::<u32>().ok()?.checked_sub(1)).ok_or("--workspace is a number from 1")?)
+            } else {
+                None
+            };
+            let display = if has(rest, "--display") {
+                Some(option(rest, "--display").filter(|d| !d.is_empty() && !d.starts_with("--")).ok_or("--display needs an output name")?.clone())
+            } else {
+                None
+            };
+            let outcome = moving::give(&s, Some(window_ids(rest)?), workspace, display)?;
             let v = json!({ "went": outcome.went, "stayed": outcome.stayed });
             answered(v);
             if outcome.went.is_empty() { Err(stayed_why(&outcome)) } else { Ok(()) }
@@ -1544,7 +1537,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             if let Some(before) = before {
                 v["after"] = json!(afterwards(&s, false, Some(&before)));
             }
-            print_json(&v);
+            answered(v);
             Ok(())
         }),
         "run" => screen().and_then(|s| {
@@ -1557,7 +1550,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             if let Some(before) = before {
                 v["after"] = json!(afterwards(&s, false, Some(&before)));
             }
-            print_json(&v);
+            answered(v);
             Ok(())
         }),
         // (Started with each screen: its frames for its history.)
@@ -1569,7 +1562,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 Some(p) => std::path::PathBuf::from(p),
                 None => video_path(&s.name),
             };
-            let mut argv: Vec<String> = vec!["olo-screenshot".into(), "--record".into(), "--to".into(), to.display().to_string()];
+            let mut argv: Vec<String> = vec!["olo-screenshot".into(), "--record".into(), "--to".into(), json_path(&to)?.to_owned()];
             // (A window named without its id is an error, not the screen
             // recorded: Astra's review, 2026-11-28.)
             if let Some(id) = window_arg(rest)? {
@@ -1607,7 +1600,6 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
             let v = json!({ "pid": pid, "path": to, "recording": true });
-            println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
             answered(v);
             Ok(())
         }),
@@ -1647,7 +1639,6 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 return Err(String::from_utf8_lossy(&out.stderr).trim().trim_start_matches("olo-screenshot: ").to_owned());
             }
             let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
-            println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
             answered(v);
             Ok(())
         }),
@@ -1665,6 +1656,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                     video.with_file_name(format!("{stem} at {at} s.png"))
                 }
             };
+            json_path(&out)?;
             let image = olo_preview::video::picture_at(&olo_preview::input::Input::file(&video), at)?;
             let [w, h] = image.size;
             let file = std::fs::File::create(&out).map_err(|e| format!("{}: {e}", out.display()))?;
@@ -1672,7 +1664,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             encoder.set_color(png::ColorType::Rgba);
             encoder.set_depth(png::BitDepth::Eight);
             encoder.write_header().and_then(|mut wr| wr.write_image_data(&image.rgba)).map_err(|e| e.to_string())?;
-            print_json(&json!({ "path": out, "at": at, "width": w, "height": h }));
+            answered(json!({ "path": out, "at": at, "width": w, "height": h }));
             Ok(())
         })(),
         "history" => (|| {
@@ -1695,11 +1687,12 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             if let Some(idx_s) = option(flags, "--look") {
                 let idx: usize = idx_s.parse().map_err(|_| "--look is an action's number, from 1")?;
                 let save = |out: PathBuf| -> Result<(), String> {
+                    json_path(&out)?;
                     let all = history::read(&n);
                     let a = all.get(idx.wrapping_sub(1)).ok_or_else(|| format!("there are {} actions", all.len()))?;
                     let (when, frame) = record::frame_at(&record::index(&n), a.at.saturating_add(a.ms)).ok_or("no frames were kept from then")?;
                     export::save_shot(&frame, 1, &out)?;
-                    print_json(&json!({ "path": out, "action": a, "frame_at": when }));
+                    answered(json!({ "path": out, "action": a, "frame_at": when }));
                     Ok(())
                 };
                 return match flags.iter().skip_while(|a| *a != "--look").nth(2).filter(|a| !a.starts_with("--")) {
@@ -1710,6 +1703,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             // As a video: an MP4, quiet stretches cut.
             if let Some(out) = option(flags, "--export") {
                 let out = std::path::absolute(PathBuf::from(out)).map_err(|e| e.to_string())?;
+                json_path(&out)?;
                 let mut shown = -1i32;
                 // Actions by 0-based `--part SPEC` (e.g. `2-4,8`), or 1-based
                 // `--from`/`--to`, or all.
@@ -1733,8 +1727,8 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                     }
                     true
                 })?;
-                print_json(
-                    &json!({ "path": out, "seconds": made.frames as f64 / 10.0, "frames": made.frames, "pictures_encoded": made.encoded, "encoder": made.encoder, "size": [made.size.0, made.size.1] }),
+                answered(
+                    json!({ "path": out, "seconds": made.frames as f64 / 10.0, "frames": made.frames, "pictures_encoded": made.encoded, "encoder": made.encoder, "size": [made.size.0, made.size.1] }),
                 );
                 return Ok(());
             }
@@ -1746,7 +1740,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 actions.drain(..actions.len().saturating_sub(last));
             }
             if has(flags, "--json") {
-                print_json(&json!(actions));
+                answered(json!(actions));
             } else if actions.is_empty() {
                 println!("Nothing done on {n} yet.");
             } else {
@@ -1784,7 +1778,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 })
                 .collect();
             if has(rest, "--json") {
-                print_json(&json!(all));
+                answered(json!(all));
             } else {
                 for v in &all {
                     println!("{}", stats_text(v));
@@ -1792,34 +1786,6 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             }
             Ok(())
         }
-        "look" => screen().and_then(|s| {
-            let window = window_arg(rest)?;
-            let pointer = !has(rest, "--no-pointer");
-            let take = |out: PathBuf| -> Result<PathBuf, String> {
-                match option(rest, "--crop") {
-                    None => s.picture(&out, window, pointer, ImageFormat::Png)?,
-                    Some(crop) => {
-                        let n: Vec<f64> = crop.split(',').map(|v| v.trim().parse::<f64>()).collect::<Result<_, _>>().map_err(|_| "--crop is X,Y,W,H")?;
-                        let [x, y, w, h] = n[..] else { return Err("--crop is X,Y,W,H".into()) };
-                        crop_picture(&s, &out, window, pointer, (x, y, w, h))?;
-                    }
-                }
-                Ok(out)
-            };
-            let out = match positionals(rest).get(1) {
-                Some(out) => take(std::path::absolute(PathBuf::from(out)).map_err(|e| e.to_string())?)?,
-                None => screens::with_history_picture(&s.name, Some(&s), || take(picture_path(&s.name, "look")?))?,
-            };
-            // (The path alone, or with --json as JSON, `{"path": …}`, as
-            // the commands that answer JSON have it: an agent took one for
-            // the other, 2026-11-24.)
-            if has(rest, "--json") {
-                println!("{}", json!({ "path": out.display().to_string() }));
-            } else {
-                println!("{}", out.display());
-            }
-            Ok(())
-        }),
         "windows" => screen().and_then(|s| {
             println!("{}", serde_json::to_string_pretty(&json!(s.windows()?)).unwrap_or_default());
             Ok(())
@@ -1863,7 +1829,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             let w = app_window(&s, target)?;
             if invoke_in(&w, target.is_some(), &command)? {
                 if !quick {
-                    print_json(&json!({ "invoked": commands::page_key(&command).unwrap_or(&command), "after": afterwards(&s, false, None) }));
+                    answered(json!({ "invoked": commands::page_key(&command).unwrap_or(&command), "after": afterwards(&s, false, None) }));
                 }
                 return Ok(());
             }
@@ -1875,7 +1841,8 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             // Its label (or its command but for case), the one item so
             // named: that item, chosen. (Agents write what the menu says.)
             let named: Vec<&commands::Entry> = entries.iter().filter(|e| e.command != command && (find::plain(&e.label) == find::plain(&command) || find::plain(&e.command) == find::plain(&command))).collect();
-            if let [e] = named[..]
+            let exact = entries.iter().find(|e| e.command == command);
+            if exact.is_none() && let [e] = named[..]
                 && e.enabled
                 && invoke_in(&w, target.is_some(), &e.command)?
             {
@@ -1883,10 +1850,10 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 if !quick {
                     v["after"] = json!(afterwards(&s, false, None));
                 }
-                print_json(&v);
+                answered(v);
                 return Ok(());
             }
-            if let Some(e) = entries.iter().find(|e| e.command == command).or(named.first().copied()) {
+            if let Some(e) = exact.or(named.first().copied()) {
                 return Err(format!("{} ▸ {} ({:?}) is off now: it can't be chosen as things are", e.path.join(" ▸ "), e.label, e.command));
             }
             let mut like: Vec<&commands::Entry> = entries.iter().filter(|e| e.enabled).collect();
@@ -1947,7 +1914,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 Some(q) => {
                     let f = find::find(&s, &q)?;
                     if web_action(&s, &q, rest, &f, "click", "")? {
-                        print_json(&json!({ "matched": f, "after": afterwards(&s, quick, None) }));
+                        answered(json!({ "matched": f, "after": afterwards(&s, quick, None) }));
                         return Ok(());
                     }
                     // (With no place to click, what a click on it does,
@@ -1963,7 +1930,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                         if !invoke_in(&w, q.window.is_some(), &command)? {
                             return Err(format!("the {} {:?} has no place to click, and {} didn't do {command:?}", f.role, f.name.as_deref().unwrap_or(""), w.app_id));
                         }
-                        print_json(&json!({ "invoked": command, "matched": f, "after": afterwards(&s, quick, None) }));
+                        answered(json!({ "invoked": command, "matched": f, "after": afterwards(&s, quick, None) }));
                         return Ok(());
                     }
                     let f = into_view(&s, &q, f)?;
@@ -1974,8 +1941,13 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                     (x, y, None)
                 }
             };
-            s.input(screens::click(x, y, button(rest), if has(rest, "--double") { 2 } else { 1 }))?;
-            print_json(&json!({ "clicked": [x, y], "matched": matched, "after": afterwards(&s, quick, None) }));
+            let count = if has(rest, "--double") { 2 } else { 1 };
+            let events = match &matched {
+                Some(target) => click_target(target, button(rest), count),
+                None => screens::click(x, y, button(rest), count),
+            };
+            s.input(events)?;
+            answered(json!({ "clicked": [x, y], "matched": matched, "after": afterwards(&s, quick, None) }));
             Ok(())
         })(),
         "move" => (|| {
@@ -2037,7 +2009,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             }
             let s = screen()?;
             s.input(events)?;
-            print_json(&json!({ "after": afterwards(&s, quick, None) }));
+            answered(json!({ "after": afterwards(&s, quick, None) }));
             Ok(())
         })(),
         "type" => (|| {
@@ -2053,13 +2025,13 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                     return Err("type --stdin was given nothing to type".into());
                 }
                 s.type_text(text).map_err(|_| "The screen stopped taking standard input text.".to_owned())?;
-                print_json(&json!({ "typed": text.chars().count(), "from": "stdin" }));
+                answered(json!({ "typed": text.chars().count(), "from": "stdin" }));
                 return Ok(());
             }
             s.type_text(&rest.get(1..).filter(|t| !t.is_empty()).ok_or("type needs text")?.join(" "))?;
             let after = afterwards(&s, quick, None);
             warn_if_not_text(&after.focus);
-            print_json(&json!({ "after": after }));
+            answered(json!({ "after": after }));
             Ok(())
         })(),
         "set" => (|| {
@@ -2068,7 +2040,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             let text = positionals(rest).get(1).cloned().ok_or("set needs the text to put in the field")?;
             let f = find::find(&s, &q)?;
             if web_action(&s, &q, rest, &f, "set", &text)? {
-                print_json(&json!({ "field": f, "after": afterwards(&s, quick, None) }));
+                answered(json!({ "field": f, "after": afterwards(&s, quick, None) }));
                 return Ok(());
             }
             let f = into_view(&s, &q, f)?;
@@ -2077,7 +2049,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             let into = |s: &screens::Screen| find::after(s).focused.is_some_and(|now| find::focus_in(&now, &f));
             let mut focused = false;
             for _ in 0..2 {
-                s.input(screens::click(f.center.0 as f64, f.center.1 as f64, screens::LEFT, 1))?;
+                s.input(click_target(&f, screens::LEFT, 1))?;
                 focused = into(&s);
                 if focused {
                     break;
@@ -2097,16 +2069,16 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             // an agent's report, 2026-11-24. Once more as `type` does, a
             // click and the keys alone, which worked there; then said.)
             if let Some(why) = set_not_kept(&f, &text, after.focus.focused.as_ref()) {
-                s.input(screens::click(f.center.0 as f64, f.center.1 as f64, screens::LEFT, 1))?;
+                s.input(click_target(&f, screens::LEFT, 1))?;
                 s.type_text(&text)?;
                 let again = afterwards(&s, quick, None);
                 if set_not_kept(&f, &text, again.focus.focused.as_ref()).is_some() {
                     return Err(why);
                 }
-                print_json(&json!({ "field": f, "after": again, "typed_again": true }));
+                answered(json!({ "field": f, "after": again, "typed_again": true }));
                 return Ok(());
             }
-            print_json(&json!({ "field": f, "after": after }));
+            answered(json!({ "field": f, "after": after }));
             Ok(())
         })(),
         "select" => (|| {
@@ -2117,7 +2089,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             if web_target(&field) {
                 let value = find::option_meant(&field.options, &item).map_err(|e| e.to_string())?;
                 web_action(&s, &q, rest, &field, "select", value)?;
-                print_json(&json!({ "field": field, "after": afterwards(&s, quick, None) }));
+                answered(json!({ "field": field, "after": afterwards(&s, quick, None) }));
                 return Ok(());
             }
             let field = into_view(&s, &q, field)?;
@@ -2139,7 +2111,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                     // more, then said, nothing typed.)
                     let mut reach = false;
                     for _ in 0..2 {
-                        s.input(screens::click(field.center.0 as f64, field.center.1 as f64, screens::LEFT, 1))?;
+                        s.input(click_target(&field, screens::LEFT, 1))?;
                         std::thread::sleep(Duration::from_millis(250));
                         if keys_reach(&field, find::after(&s).focused.as_ref()) {
                             reach = true;
@@ -2162,7 +2134,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                     s.input(screens::chord(&screens::parse_chord("Esc")?))?;
                     return Err(format!("chose {want:?}, but the {} says {says:?}", field.role));
                 }
-                print_json(&json!({ "field": field, "chose": want, "after": after }));
+                answered(json!({ "field": field, "chose": want, "after": after }));
                 return Ok(());
             }
             // (What shows of a menu's kind before it opens: a menu bar's
@@ -2172,7 +2144,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 ITEMS.iter().flat_map(|role| find::matches(trees, &find::Query { role: Some((*role).into()), ..Default::default() })).filter_map(|f| f.name).collect()
             };
             let before = items_in(&trees(&s, None)?).len();
-            s.input(screens::click(field.center.0 as f64, field.center.1 as f64, screens::LEFT, 1))?;
+            s.input(click_target(&field, screens::LEFT, 1))?;
             // Its menu opens in a frame or two; then choose the item: a
             // menu's item, or (a page's own dropdown) an option of a list.
             // A menu that has opened without the item says so at once; one
@@ -2199,8 +2171,8 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             if !in_view(&s, &chosen) {
                 return Err(format!("the menu item {item:?} has no visible point to click"));
             }
-            s.input(screens::click(chosen.center.0 as f64, chosen.center.1 as f64, screens::LEFT, 1))?;
-            print_json(&json!({ "field": field, "chose": chosen, "after": afterwards(&s, quick, None) }));
+            s.input(click_target(&chosen, screens::LEFT, 1))?;
+            answered(json!({ "field": field, "chose": chosen, "after": afterwards(&s, quick, None) }));
             Ok(())
         })(),
         "wait" => (|| {
@@ -2216,7 +2188,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                     }
                     std::thread::sleep(Duration::from_millis(250));
                 }
-                print_json(&json!({ "free": true }));
+                answered(json!({ "free": true }));
                 return Ok(());
             }
             let ms = option(rest, "--timeout").map(|t| t.parse::<u64>().map_err(|_| "--timeout is milliseconds")).transpose()?.unwrap_or(10_000);
@@ -2226,7 +2198,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             }
             if let Some(q) = find::Query::from_args(rest)? {
                 let found = find::wait_for(&s, &q, has(rest, "--gone"), timeout)?;
-                print_json(&json!({ "found": found }));
+                answered(json!({ "found": found }));
             } else if !has(rest, "--idle") {
                 return Err("wait for what? --idle, --free, --name, --role, --match or --text (with --gone, until it goes)".into());
             }
@@ -2253,7 +2225,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             if let Some(f) = find::pick(find::matches(&trees(&s, q.window)?, &q), q.index)
                 && web_action(&s, &q, rest, &f, "scroll", "")?
             {
-                print_json(&json!({ "found": f, "after": afterwards(&s, quick, None) }));
+                answered(json!({ "found": f, "after": afterwards(&s, quick, None) }));
                 return Ok(());
             }
             let f = scroll_to(&s, &q, at, None)?;
@@ -2261,7 +2233,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             if !quick {
                 v["after"] = json!(afterwards(&s, false, None));
             }
-            print_json(&v);
+            answered(v);
             Ok(())
         })(),
         "focus" | "close" | "minimize" | "zoom" | "maximize" => (|| {
@@ -2275,7 +2247,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 _ => Request::ToggleZoom { id },
             };
             ok(s.request(&request)?)?;
-            print_json(&json!({ "window": id, "after": afterwards(&s, quick, None) }));
+            answered(json!({ "window": id, "after": afterwards(&s, quick, None) }));
             Ok(())
         })(),
         "resize" | "place" => (|| {
@@ -2312,15 +2284,63 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             if let Some(after) = after {
                 v["after"] = json!(after);
             }
-            print_json(&v);
+            answered(v);
             Ok(())
         })(),
         other => Err(format!("unknown command {other:?}\n{USAGE}")),
     })
 }
 
-/// The arguments that aren't flags (nor flags' values).
+/// `look` accepts a Unix path even when its bytes aren't UTF-8. Take the
+/// path out before interpreting the screen name and flags as text.
+fn look(mut args: Vec<std::ffi::OsString>) -> Result<(), String> {
+    use std::io::Write as _;
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let output_index = positional_indices(&args).nth(1);
+    let output = output_index.map(|index| PathBuf::from(args.remove(index)));
+    let args = text_arguments(args)?;
+    let s = screens::get(args.first().ok_or("look needs a screen's name")?)?;
+    let window = window_arg(&args)?;
+    let pointer = !has(&args, "--no-pointer");
+    let json = has(&args, "--json");
+    let take = |out: PathBuf| -> Result<PathBuf, String> {
+        if json {
+            json_path(&out)?;
+        }
+        match option(&args, "--crop") {
+            None => s.picture(&out, window, pointer, ImageFormat::Png)?,
+            Some(crop) => {
+                let n: Vec<f64> = crop.split(',').map(|v| v.trim().parse::<f64>()).collect::<Result<_, _>>().map_err(|_| "--crop is X,Y,W,H")?;
+                let [x, y, w, h] = n[..] else { return Err("--crop is X,Y,W,H".into()) };
+                crop_picture(&s, &out, window, pointer, (x, y, w, h))?;
+            }
+        }
+        Ok(out)
+    };
+    let out = match output {
+        Some(out) => take(std::path::absolute(out).map_err(|e| e.to_string())?)?,
+        None => screens::with_history_picture(&s.name, Some(&s), || take(picture_path(&s.name, "look")?))?,
+    };
+    let mut stdout = std::io::stdout().lock();
+    if json { writeln!(stdout, "{}", json!({ "path": out })) } else { stdout.write_all(out.as_os_str().as_bytes()).and_then(|()| writeln!(stdout)) }
+        .map_err(|e| format!("couldn't write picture path: {e}"))
+}
+
+fn json_path(path: &std::path::Path) -> Result<&str, String> {
+    path.to_str().ok_or_else(|| "a JSON reply needs a UTF-8 output path".into())
+}
+
+fn text_arguments(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Vec<String>, String> {
+    args.into_iter().map(|arg| arg.into_string().map_err(|_| "this argument must be UTF-8".to_owned())).collect()
+}
+
+/// The arguments that aren't flags or their values.
 fn positionals(args: &[String]) -> Vec<String> {
+    positional_indices(args).map(|index| args[index].clone()).collect()
+}
+
+fn positional_indices<T: AsRef<std::ffi::OsStr>>(args: &[T]) -> impl Iterator<Item = usize> {
     const VALUED: [&str; 17] = [
         "--at",
         "--name",
@@ -2340,23 +2360,18 @@ fn positionals(args: &[String]) -> Vec<String> {
         "--dx",
         "--dy",
     ];
-    let mut out = Vec::new();
     let mut skip = false;
-    for a in args {
+    args.iter().enumerate().filter_map(move |(index, arg)| {
+        let arg = arg.as_ref();
         if skip {
             skip = false;
-        } else if VALUED.contains(&a.as_str()) {
+        } else if arg.to_str().is_some_and(|text| VALUED.contains(&text)) {
             skip = true;
-        } else if !a.starts_with("--") || a.parse::<f64>().is_ok() {
-            out.push(a.clone());
+        } else if !arg.as_encoded_bytes().starts_with(b"--") {
+            return Some(index);
         }
-    }
-    out
-}
-
-fn print_json(v: &serde_json::Value) {
-    write_json_reply(v).expect("couldn't write screen reply");
-    answered(v.clone());
+        None
+    })
 }
 
 fn write_json_reply(v: &serde_json::Value) -> std::io::Result<()> {
@@ -2517,6 +2532,18 @@ fn web_action(s: &screens::Screen, q: &find::Query, args: &[String], target: &fi
 
 fn click_command(f: &find::Found) -> Option<String> {
     f.command.as_ref().filter(|_| !f.offscreen && f.covered.is_none() && (f.width == 0.0 || f.height == 0.0)).cloned()
+}
+
+/// A panel or another window may cover the point after the tree was
+/// read. Have app_server check the recipient when it sends each press.
+fn click_target(target: &find::Found, button: u32, count: u32) -> Vec<SyntheticEvent> {
+    let mut events = screens::click(target.center.0.into(), target.center.1.into(), button, count);
+    for event in &mut events {
+        if let SyntheticEvent::Button { button, pressed } = *event {
+            *event = SyntheticEvent::ButtonOn { window: target.window, button, pressed };
+        }
+    }
+    events
 }
 
 /// Scroll under `at` or over the target window. A named press already
@@ -3112,7 +3139,7 @@ impl Filter {
         }
         if let Some(t) = &self.contains {
             let t = t.to_lowercase();
-            if ![&n.name, &n.value].iter().any(|s| s.as_ref().is_some_and(|s| s.to_lowercase().contains(&t))) {
+            if ![&n.name, &n.value, &n.detail].iter().any(|s| s.as_ref().is_some_and(|s| s.to_lowercase().contains(&t))) {
                 return false;
             }
         }
@@ -3142,7 +3169,7 @@ fn outline(trees: &[ScreenTree], filter: &Filter) -> String {
         for n in &t.nodes {
             let d = n.parent.and_then(|p| depth.get(&p)).map_or(0, |d| d + 1);
             depth.insert(n.id, d);
-            let repeat = last.is_some_and(|l| l.role == n.role && l.name == n.name && l.value == n.value && l.x == n.x && l.y == n.y && l.width == n.width);
+            let repeat = last.is_some_and(|l| l.role == n.role && l.name == n.name && l.value == n.value && l.detail == n.detail && l.x == n.x && l.y == n.y && l.width == n.width);
             last = Some(n);
             if n.role == "Row" {
                 in_row = Some((n.y, n.y + n.height));
@@ -3171,6 +3198,11 @@ fn outline(trees: &[ScreenTree], filter: &Filter) -> String {
             }
             if let Some(value) = &n.value {
                 let _ = write!(o, " value={:?}", filter.cut(value));
+            }
+            if let Some(detail) = &n.detail
+                && Some(detail) != n.value.as_ref()
+            {
+                let _ = write!(o, " detail={:?}", filter.cut(detail));
             }
             // (What a dropdown offers, where its items aren't things of
             // their own: what `select` can choose.)
@@ -3213,9 +3245,9 @@ fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-fn local_list_json() -> Vec<serde_json::Value> {
-    let running = screens::list();
-    screens::all()
+fn local_list_json() -> Result<Vec<serde_json::Value>, String> {
+    let running = screens::list_checked()?;
+    Ok(screens::including_kept(&running)
         .into_iter()
         .map(|(name, state)| {
             let title = history::title(&name);
@@ -3230,7 +3262,7 @@ fn local_list_json() -> Vec<serde_json::Value> {
             v["title"] = json!(title);
             v
         })
-        .collect()
+        .collect())
 }
 
 /// Validate a `watch` target (`NAME` or `HOST:NAME`, splitting on the LAST colon
@@ -3326,7 +3358,7 @@ fn parse_list_cli_args(rest: &[String]) -> Result<ListCliArgs, String> {
 fn list_screens_cli(rest: &[String]) -> Result<(), String> {
     let parsed = parse_list_cli_args(rest)?;
     if !parsed.all && parsed.host_filter.is_none() {
-        let listed = local_list_json();
+        let listed = local_list_json()?;
         println!("{}", serde_json::to_string_pretty(&listed).unwrap_or_default());
         return Ok(());
     }
@@ -3343,7 +3375,7 @@ fn list_screens_cli(rest: &[String]) -> Result<(), String> {
         }
         return Ok(());
     }
-    let local = local_list_json();
+    let local = local_list_json()?;
     let hosts = rex_state.map(|s| s.hosts).unwrap_or_default();
     if parsed.as_json {
         println!("{}", serde_json::to_string_pretty(&json!({ "local": local, "hosts": hosts })).unwrap_or_default());
@@ -3422,7 +3454,11 @@ fn main() {
     olo_crash::install();
     // A session or install from before the rename (Tabula) carries on.
     olo_xdg::legacy::adopt();
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut raw = std::env::args_os().skip(1).peekable();
+    if raw.peek().is_some_and(|arg| arg == "look") {
+        std::process::exit(look(raw.skip(1).collect()).map_or_else(fail, |()| 0));
+    }
+    let args = text_arguments(raw).unwrap_or_else(|error| std::process::exit(fail(error)));
     if let Some(code) = screen_fill::command(&args) {
         std::process::exit(code);
     }
@@ -3475,6 +3511,7 @@ mod tests {
     type PresenceOverride = Box<dyn FnMut() -> Option<screens::SessionPresence>>;
     thread_local! {
         static CLI_FIXTURE: std::cell::RefCell<Option<CliFixture>> = const { std::cell::RefCell::new(None) };
+        static TAKE_LAUNCH: std::cell::RefCell<Option<screens::Screen>> = const { std::cell::RefCell::new(None) };
         static DIRECT_LOCK_CONTENDED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
         static AFTER_DIRECT_LEASE_REFUSAL: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
         static DIRECT_LOCK_TIMEOUT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
@@ -3486,6 +3523,10 @@ mod tests {
 
     pub(super) fn run_cli_fixture(args: &[String], at: u64) -> Option<Result<(), String>> {
         if let Some(run) = CLI_FIXTURE.with(|slot| slot.take()) { run(args, at) } else { run_command(args, at) }
+    }
+
+    pub(super) fn take_fixture_launch() -> Option<screens::Screen> {
+        TAKE_LAUNCH.with(|slot| slot.take())
     }
 
     pub(super) fn direct_lock_contended() {
@@ -3852,6 +3893,22 @@ mod tests {
         assert!(o.contains("Menu at 400,300 100x20") && o.contains("MenuItem \"Copy\" at 404,304"), "{o}");
     }
 
+    #[test]
+    fn tree_can_find_a_projects_status_alongside_its_colour() {
+        let nodes = serde_json::from_value(json!([
+            {"id": 1, "role": "MenuItem", "name": "Cedar", "value": "Teal", "detail": "5 running", "x": 0, "y": 0, "width": 200, "height": 20, "enabled": true},
+            {"id": 2, "role": "MenuItem", "name": "Oak", "value": "Busy", "detail": "Busy", "x": 0, "y": 20, "width": 200, "height": 20, "enabled": true},
+            {"id": 3, "role": "MenuItem", "name": "Ash", "value": "Indigo", "x": 0, "y": 40, "width": 200, "height": 20, "enabled": true}
+        ]))
+        .unwrap();
+        let t = ScreenTree { window: 7, app_id: "olo.armada".into(), title: "Projects".into(), focused: true, content: Frame { x: 0, y: 0, width: 200, height: 60 }, nodes, popups: vec![] };
+        let o = outline(std::slice::from_ref(&t), &Filter { contains: Some("Running".into()), ..Default::default() });
+        assert!(o.contains(r#"MenuItem "Cedar" value="Teal" detail="5 running""#) && !o.contains("Oak"), "{o}");
+        let all = outline(&[t], &Filter::default());
+        assert_eq!(all.matches("Busy").count(), 1, "{all}");
+        assert!(all.contains(r#"MenuItem "Ash" value="Indigo""#), "{all}");
+    }
+
     /// A page's control under its sticky header: marked in `tree`'s line
     /// with what covers it, carried by what is found (so `click` scrolls it
     /// out first, a notch up under a header at the top, down under a
@@ -3962,7 +4019,14 @@ mod tests {
     #[test]
     fn a_command_for_no_screen_leaves_no_history() {
         let histories = own_folders().join("state/screens");
-        for refused in [&["stop", "never-was", "--expected-started=0"][..], &["stop", "never-was", "--expected-last-used"], &["click", "never-was", "5", "5"], &["stop", "never-was"]] {
+        for refused in [
+            &["stop", "never-was", "--expected-started=0"][..],
+            &["stop", "never-was", "--expected-last-used"],
+            &["click", "never-was", "5", "5"],
+            &["stop", "never-was"],
+            &["archive", "never-was"],
+            &["unarchive", "never-was"],
+        ] {
             assert!(cli(&args(refused)).is_some_and(|r| r.is_err()), "{refused:?}");
         }
         assert!(cli(&args(&["rename", "never-was", "Draft"])).is_some_and(|r| r.is_err()), "a name that names no screen, renamed");
@@ -4057,6 +4121,8 @@ mod tests {
             pid: None,
             started: None,
             launch_token: None,
+            local_history: None,
+            archive_directory: None,
             last_used: None,
             actions: None,
             controlled: false,
@@ -4108,6 +4174,8 @@ mod tests {
             pid: None,
             started: None,
             launch_token: None,
+            local_history: None,
+            archive_directory: None,
             last_used: None,
             actions: None,
             controlled: false,
@@ -4409,9 +4477,11 @@ mod tests {
 
     #[test]
     fn ownership_followup_direct_late_start_preserves_controller() {
+        use std::os::unix::ffi::OsStrExt as _;
         let scratch = crate::test_dir::new("direct-owner-start-");
         let rt_dir = scratch.path().join("olo-screens");
-        let state_root = scratch.path().join("state");
+        // XDG_STATE_HOME need not be UTF-8.
+        let state_root = scratch.path().join(std::ffi::OsStr::from_bytes(b"state-\xff")).join("olo/screens");
         std::fs::create_dir(&rt_dir).unwrap();
         std::fs::create_dir_all(state_root.join("qa")).unwrap();
         let child = OwnerFixtureChild::new(&rt_dir, "qa");
@@ -4683,6 +4753,107 @@ mod tests {
                 result.unwrap();
             }
         }
+    }
+
+    #[test]
+    fn named_controls_reject_a_press_that_would_reach_another_window_or_layer() {
+        if private_cli_test("tests::named_controls_reject_a_press_that_would_reach_another_window_or_layer") {
+            return;
+        }
+        let name = "covered";
+        let _child = live_cli_fixture(name);
+        let _recorder = screens::take_recorder_lock(name).unwrap();
+        let pid = std::process::id();
+        let (inputs, sent) = std::sync::mpsc::channel();
+        let _screen = CliFixtureServer::new(screens::dir().join(format!("{name}.sock")), move |line| {
+            match serde_json::from_str::<Request>(line).unwrap() {
+                Request::ListWindows => json!({"type":"windows", "windows":[{"id":7, "app_id":"fixture", "title":"Address book", "pid":pid,
+                    "surface":41, "workspace":0, "minimized":false, "focused":true, "kept":true, "content":{"x":100,"y":40,"width":320,"height":180}}]}),
+                Request::Synthetic { events } => {
+                    // Deskbar appeared between reading the tree and sending the press.
+                    let guarded = events.iter().any(|e| matches!(e, SyntheticEvent::ButtonOn { window: 7, pressed: true, .. }));
+                    inputs.send(events).unwrap();
+                    if guarded { json!({"type":"error","message":"Deskbar covers window 7"}) } else { json!({"type":"ok"}) }
+                }
+                other => panic!("unexpected request {other:?}"),
+            }
+        });
+        let path = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join(format!("olo-menus-{pid}.sock"));
+        let _kit = CliFixtureServer::new(path, |line| {
+            assert_eq!(serde_json::from_str::<serde_json::Value>(line).unwrap(), json!({"tree":true}));
+            json!([{"title":"Address book","surface":41,"width":320,"height":180,"active":true,"nodes":[
+                {"id":1,"role":"TextInput","name":"Email","x":10,"y":20,"width":80,"height":20,"enabled":true},
+                {"id":2,"role":"ComboBox","name":"List","x":10,"y":60,"width":80,"height":20,"enabled":true},
+                {"id":3,"role":"Button","name":"Remove","x":10,"y":20,"width":80,"height":20,"enabled":true,"offscreen":true}
+            ]}])
+        });
+        let clipped = cli(&args(&["click", name, "--name", "Remove", "--quick"])).unwrap();
+        assert!(clipped.unwrap_err().contains("clipped"));
+        assert!(sent.try_recv().is_err(), "a scrolled-out button sent a press");
+        for request in
+            [&["click", name, "--name", "Email", "--double", "--quick"][..], &["set", name, "--name", "Email", "you@example.org", "--quick"], &["select", name, "--name", "List", "Friends", "--quick"]]
+        {
+            let result = cli(&args(request)).unwrap();
+            assert!(result.is_err_and(|e| e.contains("Deskbar")), "{request:?} ignored the covering layer");
+            let events = sent.try_recv().expect("the press reached the compositor");
+            assert_eq!(events.len(), if request[0] == "click" { 5 } else { 3 });
+            assert!(events[1..].iter().all(|e| matches!(e, SyntheticEvent::ButtonOn { window: 7, .. })));
+            assert!(sent.try_recv().is_err(), "the refused press was followed by input");
+        }
+        cli(&args(&["click", name, "150", "70", "--quick"])).unwrap().unwrap();
+        assert_eq!(sent.try_recv().unwrap(), screens::click(150., 70., screens::LEFT, 1));
+    }
+
+    #[test]
+    fn invoke_keeps_a_refused_command_distinct_from_a_matching_label() {
+        if private_cli_test("tests::invoke_keeps_a_refused_command_distinct_from_a_matching_label") {
+            return;
+        }
+        let name = "menus";
+        let _child = live_cli_fixture(name);
+        let _recorder = screens::take_recorder_lock(name).unwrap();
+        let pid = std::process::id();
+        let _screen = CliFixtureServer::new(screens::dir().join(format!("{name}.sock")), move |line| {
+            assert_eq!(serde_json::from_str::<Request>(line).unwrap(), Request::ListWindows);
+            json!({"type":"windows", "windows":[{"id":1, "app_id":"fixture", "title":"Fixture", "pid":pid,
+                "surface":41, "workspace":0, "minimized":false, "focused":true, "kept":true}]})
+        });
+        let (invocations, received) = std::sync::mpsc::channel();
+        let path = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join(format!("olo-menus-{pid}.sock"));
+        let _kit = CliFixtureServer::new(path, move |line| {
+            let request = serde_json::from_str::<serde_json::Value>(line).unwrap();
+            if let Some(command) = request["invoke"].as_str() {
+                invocations.send(command.to_owned()).unwrap();
+                json!({"ok":command == "close-tab"})
+            } else {
+                assert_eq!(request, json!({"menus":true}));
+                json!({"app_id":"fixture", "entries":[
+                    {"path":["File"], "command":"close", "label":"Close Window", "enabled":false},
+                    {"path":["Tab"], "command":"close-tab", "label":"Close", "enabled":true}
+                ]})
+            }
+        });
+        let answer = cli(&args(&["invoke", name, "close", "--quick"])).unwrap();
+        assert_eq!(received.try_iter().collect::<Vec<_>>(), ["close"]);
+        assert!(answer.is_err());
+        cli(&args(&["invoke", name, "Close-Tab", "--quick"])).unwrap().unwrap();
+        assert_eq!(received.try_iter().collect::<Vec<_>>(), ["Close-Tab", "close-tab"]);
+
+        // The app has already acted when the reader closes its pipe. Its
+        // action must be in history and the next controller free to start.
+        let before = history::read(name).len();
+        CLI_JSON_OUTPUT.with(|slot| {
+            slot.replace(Some(Box::new(move |answer| {
+                assert_eq!(answer["invoked"], "close-tab");
+                assert_eq!(history::read(name).len(), before + 1);
+                let _control = screens::try_acquire_control(name).expect("output held control");
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            })));
+        });
+        let result = cli(&args(&["invoke", name, "Close-Tab", "--quick"])).unwrap();
+        assert!(result.is_err(), "the closed output pipe went unnoticed");
+        assert_eq!(received.try_iter().collect::<Vec<_>>(), ["Close-Tab", "close-tab"]);
+        assert!(history::read(name).last().is_some_and(|a| a.error.is_none() && a.result.as_ref().is_some_and(|r| r["invoked"] == "close-tab")));
     }
 
     fn fill_fixture(name: &str, ready: Reply, verify_end: bool) -> CliFixtureServer {
@@ -5027,6 +5198,105 @@ mod tests {
         DIRECT_PRESENCE.with(|slot| slot.take());
         assert!(gone.is_ok_and(|result| result.is_none()));
         assert!(history::read(name).is_empty());
+    }
+
+    #[test]
+    fn give_checks_the_display_and_workspace_before_attempting_a_transfer() {
+        if private_cli_test_with("tests::give_checks_the_display_and_workspace_before_attempting_a_transfer", |cmd, path| {
+            cmd.env("WAYLAND_DISPLAY", "fixture-person").env("OLO_SOCKET", path.join("person.sock")).env_remove("OLO_HOME");
+        }) {
+            return;
+        }
+        let name = "give-destination";
+        let _child = live_cli_fixture(name);
+        let _recorder = screens::take_recorder_lock(name).unwrap();
+        let _person = CliFixtureServer::new(olo_protocol::socket_path().unwrap(), |line| {
+            assert_eq!(serde_json::from_str::<Request>(line).unwrap(), Request::Workspaces);
+            json!({"type":"workspaces","current":0,"count":2,"displays":[{"output":"DP-1","current":1}]})
+        });
+        let (sent, received) = std::sync::mpsc::channel();
+        let _source = CliFixtureServer::new(screens::dir().join(format!("{name}.sock")), move |line| {
+            sent.send(serde_json::from_str::<Request>(line).unwrap()).unwrap();
+            json!({"type":"windows","windows":[]})
+        });
+        for flags in [&["--workspace", "3"][..], &["--display", "gone"], &["--display"], &["--workspace"]] {
+            let command = [&["give", name][..], flags].concat();
+            assert!(cli(&args(&command)).unwrap().is_err());
+            assert!(received.try_recv().is_err(), "queried windows for an invalid destination: {flags:?}");
+        }
+        assert!(cli(&args(&["give", name, "--workspace", "2", "--display", "DP-1"])).unwrap().is_err());
+        assert_eq!(received.try_recv().unwrap(), Request::ListWindows);
+    }
+
+    #[test]
+    fn a_failed_take_stops_only_the_screen_it_started() {
+        if private_cli_test_with("tests::a_failed_take_stops_only_the_screen_it_started", |cmd, path| {
+            cmd.env("WAYLAND_DISPLAY", "fixture-person").env("OLO_SOCKET", path.join("person.sock")).env_remove("OLO_HOME");
+        }) {
+            return;
+        }
+        let _person = CliFixtureServer::new(std::env::current_dir().unwrap().join("person.sock"), |line| {
+            assert_eq!(serde_json::from_str::<Request>(line).unwrap(), Request::ListWindows);
+            json!({"type":"windows","windows":[{"id":1,"app_id":"fixture","title":"Fixture","surface":1,"workspace":0,"minimized":false,"focused":false,"kept":false}]})
+        });
+        for (name, window, replaced) in [("missing", "2", false), ("refused", "1", false), ("reused", "2", true)] {
+            let child = live_cli_fixture(name);
+            let _recorder = screens::take_recorder_lock(name).unwrap();
+            TAKE_LAUNCH.with(|slot| slot.replace(Some(screens::get(name).unwrap())));
+            if replaced {
+                write_cli_fixture_screen(name, &child, [2; 16]);
+            }
+            assert!(cli(&args(&["take", "--new", "--window", window])).unwrap().is_err());
+            assert_eq!(screens::dir().join(format!("{name}.json")).exists(), replaced, "{name}");
+            if replaced {
+                assert!(history::read(name).is_empty(), "a new launch inherited the refused transfer");
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_take_records_only_window_ids_before_stopping_the_new_screen() {
+        if private_cli_test_with("tests::a_failed_take_records_only_window_ids_before_stopping_the_new_screen", |cmd, path| {
+            cmd.env("WAYLAND_DISPLAY", "fixture-person").env("OLO_SOCKET", path.join("person.sock")).env_remove("OLO_HOME");
+        }) {
+            return;
+        }
+        let _person = CliFixtureServer::new(std::env::current_dir().unwrap().join("person.sock"), |line| {
+            assert_eq!(serde_json::from_str::<Request>(line).unwrap(), Request::ListWindows);
+            json!({"type":"windows","windows":[{"id":1,"app_id":"private-app","title":"Private title","surface":1,"workspace":0,"minimized":false,"focused":false,"kept":false}]})
+        });
+        // A missing window fails before the move has a JSON answer. A
+        // refused move has an answer that can include data from the app.
+        for (name, window) in [("missing", "2"), ("refused", "1")] {
+            let _child = live_cli_fixture(name);
+            let _recorder = screens::take_recorder_lock(name).unwrap();
+            TAKE_LAUNCH.with(|slot| slot.replace(Some(screens::get(name).unwrap())));
+            assert!(cli(&args(&["take", "--new", "--window", window, "--unused", "private-argument"])).unwrap().is_err());
+            let actions = history::read(name);
+            let failed: Vec<_> = actions.iter().filter(|a| a.kind == "take").collect();
+            assert_eq!(failed.len(), 1, "{name}: {actions:?}");
+            assert_eq!(failed[0].args, ["--new", "--window", window]);
+            assert!(failed[0].result.is_none() && failed[0].error.is_some());
+            assert!(!serde_json::to_string(&failed[0]).unwrap().contains("private"));
+            assert_eq!(actions.first().unwrap().kind, "take");
+        }
+    }
+
+    #[test]
+    fn listing_screens_reports_unreadable_runtime_data() {
+        if private_cli_test("tests::listing_screens_reports_unreadable_runtime_data") {
+            return;
+        }
+        own_folders();
+        let directory = screens::dir();
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("qa-settings.json"), r#"{"display":{}}"#).unwrap();
+        assert!(cli(&args(&["list"])).unwrap().is_ok());
+        std::fs::write(directory.join("qa.json"), "{").unwrap();
+        assert!(cli(&args(&["list"])).unwrap().is_err());
+        std::fs::rename(&directory, directory.with_file_name("saved")).unwrap();
+        std::fs::write(directory, "not a directory").unwrap();
+        assert!(cli(&args(&["list"])).unwrap().is_err());
     }
 
     #[test]
@@ -5427,6 +5697,8 @@ mod tests {
         let settings = crate::test_dir::new("cli-stop-isolated-");
         if olo_kit::lint::own_program_with("tests::ownership_fix1_cli_stop_and_delete_complete_under_the_lifecycle", |cmd| {
             cmd.env_remove("OLO_SCREEN")
+                .env_remove("OLO_SCREENS_STATE")
+                .env_remove("OLO_SCREENS_STATE_FOR")
                 .env_remove("OLO_SOCKET")
                 .env_remove("WAYLAND_DISPLAY")
                 .env_remove("DBUS_SESSION_BUS_ADDRESS")
@@ -5444,6 +5716,8 @@ mod tests {
         {
             return;
         }
+        // Check the CLI's normal history path before installing the in-process test folders.
+        assert_eq!(history::root(), PathBuf::from(std::env::var_os("XDG_STATE_HOME").unwrap()).join("olo/screens"));
         let root = own_folders();
         let rt_dir = screens::dir();
         let state_root = history::root();

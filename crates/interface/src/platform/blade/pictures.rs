@@ -3,6 +3,7 @@
 //! The shader sees pixels relative to the picture even if the window
 //! clips it, moves it, or redraws only part of it.
 
+use super::blade_renderer::{destroy_target, render_target};
 use crate::{AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, DevicePixels, PaintSurface, PolychromeSprite, Scene, ShadeBlend, ShadeDraw, ShadePicture, SurfaceFrame, TileId, size};
 use blade_graphics as gpu;
 use blade_util::BufferBelt;
@@ -63,29 +64,16 @@ pub(super) struct Target {
 
 impl Target {
     fn new(gpu: &gpu::Context, encoder: &mut gpu::CommandEncoder, extent: gpu::Extent) -> Self {
-        let mut make = |name, format, usage| {
-            let texture = gpu.create_texture(gpu::TextureDesc {
-                name,
-                format,
-                size: extent,
-                array_layer_count: 1,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: gpu::TextureDimension::D2,
-                usage: gpu::TextureUsage::TARGET | usage,
-                external: None,
-            });
-            encoder.init_texture(texture);
-            let view = gpu.create_texture_view(texture, gpu::TextureViewDesc { name, format, dimension: gpu::ViewDimension::D2, subresources: &Default::default() });
-            (texture, view)
-        };
-        Self { extent, colour: make("picture", COLOUR, gpu::TextureUsage::RESOURCE), depth: make("picture depth", DEPTH, gpu::TextureUsage::empty()) }
+        let colour = render_target(gpu, "picture", COLOUR, extent, 1, gpu::TextureUsage::RESOURCE);
+        let depth = render_target(gpu, "picture depth", DEPTH, extent, 1, gpu::TextureUsage::empty());
+        encoder.init_texture(colour.handle().0);
+        encoder.init_texture(depth.handle().0);
+        Self { extent, colour: colour.keep(), depth: depth.keep() }
     }
 
     pub(super) fn destroy(self, gpu: &gpu::Context) {
-        for (texture, view) in [self.colour, self.depth] {
-            gpu.destroy_texture_view(view);
-            gpu.destroy_texture(texture);
+        for target in [self.colour, self.depth] {
+            destroy_target(gpu, target);
         }
     }
 

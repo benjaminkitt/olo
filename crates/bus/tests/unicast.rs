@@ -234,6 +234,24 @@ fn a_monitor_still_sees_directed_signals() {
     });
 }
 
+/// The bus's own methods answer at `/` too, as dbus-daemon's and
+/// dbus-broker's do: Flatpak's xdg-dbus-proxy asks for names' owners
+/// there, and a sandboxed program waited for good on what it then hid.
+#[test]
+fn the_bus_answers_at_the_root_path() {
+    on_bus("root-path", |address| {
+        let owner = Builder::address(address.as_str()).unwrap().name("org.olo.Test.Owner").unwrap().build().unwrap();
+        let asker = connect(&address);
+        let call = |member: &str, arg: &str| asker.call_method(Some("org.freedesktop.DBus"), "/", Some("org.freedesktop.DBus"), member, &arg);
+        let reply = call("GetNameOwner", "org.olo.Test.Owner").expect("GetNameOwner at /");
+        assert_eq!(reply.body().deserialize::<String>().unwrap(), owner.unique_name().unwrap().as_str());
+        call("AddMatch", RULE).expect("AddMatch at /");
+        let seen = members(&asker, None);
+        emit(&owner, None, "Everyone");
+        assert_eq!(until(&seen, "Everyone"), ["Everyone"]);
+    });
+}
+
 /// A bus that takes the test's connection and never answers it fails the
 /// test within its deadline, the bus stopped, rather than holding it (and
 /// its bus) for good: a broker can say "ready" and then stall in a

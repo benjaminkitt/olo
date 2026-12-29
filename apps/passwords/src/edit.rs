@@ -1461,8 +1461,8 @@ impl FormRow {
             _ => "",
         };
         let value = if f.kind == ItemFieldType::Address { &f.address.street } else { &f.value };
-        // (Agents read bullets of a secret, shown or not. One that can be
-        // hidden is in the monospaced face either way.)
+        // Agents get no value even while the secret is visible. Hidden
+        // and revealed text use the same monospaced face.
         let value = make_field(cx, kind_label(f.kind), hint, value, Slot::Value(f.row), |v| {
             let v = v.secret(secret(f.kind)).password(f.hidden());
             if concealed(f.kind) { v.font(style::mono_font(FontWeight::NORMAL)) } else { v }
@@ -1553,7 +1553,7 @@ impl EditForm {
         });
         // (Its Return imports the key: the window's default button, Add or
         // Save, would take it.)
-        let passphrase = text_field(cx, |f| f.name("Passphrase").password(true).keeps_enter());
+        let passphrase = text_field(cx, |f| f.name("Passphrase").password(true).secret(true).keeps_enter());
         cx.subscribe(&passphrase, |d: &mut Detail, ev: &TextFieldEvent, cx| {
             if let TextFieldEvent::Entered = ev {
                 d.open_key(cx);

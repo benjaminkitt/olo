@@ -119,6 +119,83 @@ fn what_a_host_is_offered_of_the_keys_is_said() {
 
 use super::*;
 
+#[test]
+fn changing_language_renames_only_the_generated_local_host() {
+    let mut state = HubState::test_empty();
+    let mut home = HostRuntime::test_connected("local", HashMap::new());
+    home.is_local = true;
+    home.label = "This computer".into();
+    state.hosts.insert("local".into(), home);
+    let mut named = HostRuntime::test_connected("desk", HashMap::new());
+    named.label = "This computer".into();
+    state.hosts.insert("desk".into(), named);
+    let before = state.topology_rev;
+    state.set_local_host_label("Dieser Computer");
+    state.set_local_host_label("Dieser Computer");
+    assert_eq!(state.hosts["desk"].label, "This computer");
+    assert_eq!(state.hosts["local"].label, "Dieser Computer");
+    assert_eq!(state.topology_rev, before + 1);
+
+    let home = state.hosts.get_mut("local").unwrap();
+    home.is_local = false;
+    home.label = "remote.home".into();
+    state.set_local_host_label("This computer");
+    assert_eq!(state.hosts["local"].label, "remote.home");
+    assert_eq!(state.topology_rev, before + 1);
+}
+
+fn saved_port() -> SavedForward {
+    SavedForward {
+        host_key: "meridian".into(),
+        session_id: "books".into(),
+        block_id: "block:forward".into(),
+        remote_host: "127.0.0.1".into(),
+        remote_port: 8080,
+        local_port: 40767,
+        made: crate::forwards::Made::Person,
+        kept: true,
+    }
+}
+
+#[test]
+fn saved_forward_reserves_a_dynamic_port_until_the_request_is_removed() {
+    use olo_protocol::RexKeptForward;
+
+    let saved = saved_port();
+    let any = RexKeptForward { host: saved.host_key.clone(), remote_host: saved.remote_host.clone(), remote_port: saved.remote_port, ..Default::default() };
+    let fixed = RexKeptForward { local_port: saved.local_port, ..any.clone() };
+    assert!(saved.matches(&any) && saved.matches(&fixed));
+    assert!(!saved.removed(&[], &[]));
+    assert!(!saved.removed(std::slice::from_ref(&any), std::slice::from_ref(&fixed)));
+    for changed in [
+        RexKeptForward { host: "cove".into(), ..any.clone() },
+        RexKeptForward { remote_host: "localhost".into(), ..any.clone() },
+        RexKeptForward { remote_port: 8081, ..any.clone() },
+        RexKeptForward { local_port: 40768, ..any.clone() },
+    ] {
+        assert!(!saved.matches(&changed));
+        assert!(saved.removed(std::slice::from_ref(&any), &[changed]));
+    }
+    assert!(saved.removed(std::slice::from_ref(&any), &[]));
+    assert!(!SavedForward { kept: false, ..saved }.removed(&[any], &[]));
+}
+
+#[test]
+fn saved_forward_can_outlive_its_session_only_when_kept() {
+    use olo_rex_client::{ApiError, RexError};
+
+    let api = |status, code: &str| RexError::Api(ApiError { code: code.into(), message: "response".into(), status });
+    for kept in [true, false] {
+        let saved = SavedForward { kept, ..saved_port() };
+        assert!(saved.can_replace(&api(404, "not_found")));
+        assert_eq!(saved.can_replace(&api(404, "session_not_found")), kept);
+        assert!(!saved.can_replace(&api(403, "not_found")));
+        assert!(!saved.can_replace(&api(404, "permission_denied")));
+        assert!(!saved.can_replace(&RexError::Protocol("another owner".into())));
+        assert!(!saved.can_replace(&RexError::Timeout));
+    }
+}
+
 mod alert_focus;
 mod program_panels;
 
@@ -704,12 +781,15 @@ fn agent_reforward_stops_after_changed_or_revoked_host_key() {
     let host = "ssh.example:22".to_owned();
     let errors = [
         RexError::SshHostUnknown(host.clone()),
+        RexError::SshAgentIdentityChanged(host.clone()),
         RexError::SshHostChanged { host: host.clone(), line: 1, path: "known_hosts".into() },
         RexError::SshHostRevoked { host, line: 2, path: "known_hosts".into() },
         RexError::Timeout,
     ];
     let outcomes = errors.each_ref().map(|error| (agent_reforward_permanent(error, true), agent_reforward_permanent(error, false)));
-    assert_eq!(outcomes, [(true, false), (true, true), (true, true), (false, false)]);
+    assert_eq!(outcomes, [(true, false), (true, false), (true, true), (true, true), (false, false)]);
+    assert!(routes::needs_attention(&errors[1]));
+    assert!(!attach_again(&errors[1]));
 }
 
 /// Minimal RFC 3174 SHA-1 for in-process RFC 6455 WebSocket handshakes in
@@ -1135,14 +1215,13 @@ fn give_the_agent_revokes_on_remove_replace_and_hands_off_shared_target() {
         assert!(!hub.inner.agent_socks.lock().unwrap().contains_key("host-c"));
         assert!(!hub.inner.agent_watchers.lock().unwrap().contains_key("host-c"));
 
-        // Generation-scoped network wake: an earlier wake does NOT trigger a
-        // subscriber that sampled `borrow_and_update()` afterward; a later wake does.
+        // Only a new network change can interrupt the next backoff.
         let mut net_rx = hub.inner.agent_net_gen.subscribe();
         hub.inner.wake_agent_watchers();
         net_rx.borrow_and_update();
-        assert!(tokio::time::timeout(Duration::from_millis(40), net_rx.changed()).await.is_err(), "stale network event must not bypass later backoff");
+        assert!(!net_rx.has_changed().unwrap(), "stale network event must not bypass later backoff");
         hub.inner.wake_agent_watchers();
-        assert!(tokio::time::timeout(Duration::from_secs(1), net_rx.changed()).await.is_ok(), "new network event must wake sleeping supervisor");
+        assert!(net_rx.has_changed().unwrap(), "new network event must wake sleeping supervisor");
 
         srv_a.abort();
         srv_b.abort();
@@ -2113,16 +2192,15 @@ fn a_size_wanted_while_one_is_asked_keeps_no_wake() {
         g.size.asking = g.size.next();
         g.size_wake.clone()
     };
-    let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
-    let woken = |wake: &Arc<tokio::sync::Notify>| rt.block_on(async { tokio::time::timeout(Duration::from_millis(20), wake.notified()).await.is_ok() });
     for cols in 101..=120 {
         hub.resize_block(&key, cols, 30, 8, 16);
     }
-    assert!(!woken(&wake), "no wake kept while an ask is on its way");
-    // (Answered, failed, waiting to ask again: a new size wakes it.)
+    // Register the waiter after the burst. A saved wake would make it ready immediately.
+    let mut waiter = std::pin::pin!(wake.notified());
+    assert!(!waiter.as_mut().enable(), "no wake kept while an ask is on its way");
     br.lock().unwrap_or_else(|e| e.into_inner()).size.asking = None;
     hub.resize_block(&key, 121, 30, 8, 16);
-    assert!(woken(&wake), "one waiting is woken");
+    assert!(waiter.as_mut().enable(), "a new size wakes the waiting sender");
 }
 
 /// A pane's stream's word of whose its size is, unnumbered, doesn't
@@ -3241,9 +3319,13 @@ fn the_guess_at_an_agent_is_made_once_for_many_chunks() {
     // Looked at with the pane quiet: done, and the next chunk asks anew.
     assert_eq!(b.guess_now(at_once), (false, true));
     assert!(b.guess_later());
-    // A screen that asks to be answered, in its last rows (where the
-    // guess looks): the guess changes, and says so, once.
-    b.terminal.vt_write(b"\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\nClaude Code\r\nDo you want to proceed? [y/n]");
+    // Reading history must leave the live question and its status intact.
+    b.terminal.vt_write(&b"old output\r\n".repeat(40));
+    b.terminal.vt_write(b"Claude Code\r\nDo you want to proceed? [y/n]");
+    let active = b.agent_screen();
+    b.terminal.scroll_delta(-20).unwrap();
+    assert_eq!(b.terminal.viewport_row_text(11), "old output");
+    assert_eq!(b.agent_screen(), active);
     assert_eq!(b.guess_now(at_once), (true, true));
     assert_eq!(b.agent_activity, AgentActivity::Blocked);
     assert_eq!(b.guess_now(at_once), (false, true));
@@ -3473,6 +3555,7 @@ fn round3_f12_f13_f32_host_screens_merge_preserves_probe_fields_and_older_helper
             sound: true,
             pid: Some(42),
             started: Some(500),
+            archive_directory: None,
             last_used: Some(900),
             actions: Some(3),
             controlled: false,
@@ -3929,7 +4012,7 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
         let dir = scratch.path().to_owned();
         assert!(dir.join("agents/0000000000000000/sock").as_os_str().len() <= 107, "OLO_REX_TEST_DIR leaves no room for the agent socket");
 
-        let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+        let mut cmd = tokio::process::Command::new(std::env::current_exe().unwrap());
         cmd.args(["--exact", "hub::tests::live_new_tab_placement_cwd_and_stale_dir_recovery", "--nocapture"])
             .env_clear()
             .env("PATH", "/usr/local/bin:/usr/bin:/bin")
@@ -3952,30 +4035,27 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
         if let Some(path) = std::env::var_os("LD_LIBRARY_PATH") {
             cmd.env("LD_LIBRARY_PATH", path);
         }
-        let mut child = cmd.spawn().expect("spawn isolated live Cmd+T test child");
-        let deadline = Instant::now() + Duration::from_secs(45);
-        let status = loop {
-            if let Some(st) = child.try_wait().expect("poll live Cmd+T child") {
-                break Some(st);
+        // Drain both pipes as the child runs. A full pipe can block it before exit.
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let status = rt.block_on(async {
+            use tokio::io::AsyncReadExt;
+            let mut child = cmd.kill_on_drop(true).spawn().expect("spawn isolated live Cmd+T test child");
+            let mut stdout = child.stdout.take().unwrap();
+            let mut stderr = child.stderr.take().unwrap();
+            let collect = async { tokio::try_join!(child.wait(), stdout.read_to_end(&mut out), stderr.read_to_end(&mut err)) };
+            match tokio::time::timeout(Duration::from_secs(45), collect).await {
+                Ok(result) => Some(result.expect("collect live Cmd+T child output").0),
+                Err(_) => {
+                    let _ = child.kill().await;
+                    None
+                }
             }
-            if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        };
-        let mut out = String::new();
-        let mut err = String::new();
-        if let Some(mut s) = child.stdout.take() {
-            let _ = std::io::Read::read_to_string(&mut s, &mut out);
-        }
-        if let Some(mut s) = child.stderr.take() {
-            let _ = std::io::Read::read_to_string(&mut s, &mut err);
-        }
+        });
+        let (out, err) = (String::from_utf8_lossy(&out), String::from_utf8_lossy(&err));
         let last_phase = err.lines().rev().find(|l| l.contains("[phase]")).unwrap_or("(no phase reported)");
         match status {
-            Some(st) => assert!(st.success(), "child failed ({st}) at {last_phase}\nstdout:\n{out}\nstderr:\n{err}"),
+            Some(st) => assert!(st.success() && out.contains("1 passed"), "child failed ({st}) at {last_phase}\nstdout:\n{out}\nstderr:\n{err}"),
             None => panic!("isolated live Cmd+T test timed out after 45s at {last_phase}\nstdout:\n{out}\nstderr:\n{err}"),
         }
         return;
@@ -4062,7 +4142,13 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
 
     // Boot a real RexHub outside `rt.block_on` so its internal runtime
     // drops cleanly in a non-async context after `rt.block_on` returns.
-    let hub = RexHub::start(Settings::default(), TerminalTheme::default(), None, None, |_| {});
+    let changed = Arc::new(tokio::sync::Notify::new());
+    let wake = changed.clone();
+    let hub = RexHub::start(Settings::default(), TerminalTheme::default(), None, None, move |notice| {
+        if matches!(notice, HubNotice::StateChanged) {
+            wake.notify_one();
+        }
+    });
     let res: Result<(), String> = rt.block_on(async {
         tokio::time::timeout(Duration::from_secs(20), async {
             let bk0 = BlockKey { host_key: "local".into(), session_id: sid.clone(), block_id: b0.clone() };
@@ -4075,7 +4161,7 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
                 if ready {
                     break;
                 }
-                tokio::time::sleep(Duration::from_millis(20)).await;
+                changed.notified().await;
             }
             eprintln!("[phase] hub_ready");
 
@@ -5035,6 +5121,43 @@ fn the_offline_bridge_keeps_arguments_and_refusals_separate_from_ui_actions() {
         assert_eq!(answer["data"]["code"], bridge::REFUSED, "{id} {answer}");
     }
     assert_eq!(call("olo.open", json!({"target":"file:///fixture"})), None);
+    // Only this isolated child substitutes a desktop opener. No request
+    // in this test can start a desktop app or contact a running Tracker.
+    let (launched, opened) = std::sync::mpsc::channel();
+    assert!(
+        bridge::TEST_OPEN
+            .set(Box::new(move |target| {
+                let olo_xdg::open::Target::Url(target) = target else { panic!("a URL reached the desktop as a filename") };
+                launched.send(target.to_owned()).unwrap();
+                if target == "rex://Studio/unavailable" { Err(std::io::Error::from(std::io::ErrorKind::NotFound)) } else { Ok(()) }
+            }))
+            .is_ok()
+    );
+    hub.state.lock().unwrap().settings.host_policies.insert("Studio".into(), crate::settings::HostBridgePolicy { allow_open_url: true, ..Default::default() });
+    for args in [
+        json!({}),
+        json!({"target":1}),
+        json!({"target":""}),
+        json!({"target":"notes.txt"}),
+        json!({"target":"rex:///bad"}),
+        json!({"target":"rex://Studio/bad%00name"}),
+        json!({"target":"rex://Studio/%ff"}),
+        json!({"target":"https://"}),
+    ] {
+        let answer = call("olo.open", args.clone()).unwrap();
+        assert_eq!(answer["ok"], false, "{args} opened: {answer}");
+    }
+    assert!(opened.try_recv().is_err());
+    for target in ["rex://local/home/user/a%20b", "rex://Studio/notes", "https://example.org/path?q=a%20b#one", "MAILTO:me@example.org", "rex://Studio/unavailable"] {
+        let answer = call("olo.open", json!({"target":target})).unwrap();
+        assert_eq!(answer["ok"], target != "rex://Studio/unavailable", "{target}: {answer}");
+        assert_eq!(opened.recv_timeout(std::time::Duration::from_secs(2)).unwrap(), target);
+    }
+    hub.state.lock().unwrap().settings.host_policies.remove("Studio");
+    for label in [".", ".."] {
+        let folder = host_here(label).unwrap();
+        assert!(folder.file_name().is_some() && folder.parent().unwrap().ends_with("Downloads/Rex"), "{folder:?}");
+    }
     assert_eq!(call("olo.clipboard.get", json!({})), None);
     assert_eq!(call("olo.clipboard.set", json!({"text":"fixture"})), None);
     for entry in keymap::bridge_catalog().into_iter().filter(|e| e.id.starts_with("olo.agent.")) {

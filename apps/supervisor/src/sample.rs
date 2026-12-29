@@ -28,6 +28,8 @@ pub struct Runs {
 #[derive(Debug, Clone)]
 pub struct Proc {
     pub pid: i32,
+    /// The controlling session and process group, from the same stat read.
+    pub job: (i32, i32),
     /// Its parent; 0 where that has ended since and another process has its
     /// number.
     pub ppid: i32,
@@ -38,6 +40,45 @@ pub struct Proc {
     pub start: u64,
     pub runs: Arc<Runs>,
     pub sample: Sample,
+}
+
+/// Terminal's visible shell runs under olo-termd. Its foreground process
+/// group may include several commands in one pipeline.
+pub struct TerminalJob {
+    shell: i32,
+    group: i32,
+    since: u64,
+}
+
+impl TerminalJob {
+    fn stat(pid: i32, start: u64) -> Option<(i32, i32, i32)> {
+        let bytes = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+        let text = String::from_utf8_lossy(&bytes);
+        let mut fields = text.rsplit_once(')')?.1.split_ascii_whitespace();
+        let group = fields.nth(2)?.parse().ok()?;
+        let session = fields.next()?.parse().ok()?;
+        let front = fields.nth(1)?.parse().ok()?;
+        (fields.nth(13)?.parse::<u64>().ok()? == start).then_some((session, group, front))
+    }
+
+    pub fn of(front: &crate::who::Front) -> Option<Self> {
+        if front.name != "olo.terminal" {
+            return None;
+        }
+        let (shell, since) = olo_protocol::performance::TerminalTab::shell_for(front.pid, front.start)?;
+        let (session, _, group) = Self::stat(shell, since)?;
+        (session == shell && group > 0).then_some(Self { shell, group, since })
+    }
+
+    pub fn contains(&self, p: &Proc) -> bool {
+        p.start >= self.since && p.job == (self.shell, self.group)
+    }
+
+    pub fn started(&self, pid: i32, start: u64, above: &[(i32, u64)]) -> bool {
+        start >= self.since
+            && (Self::stat(pid, start).is_some_and(|(session, group, _)| (session, group) == (self.shell, self.group))
+                || self.group != self.shell && above.iter().any(|&(pid, start)| pid == self.group && start >= self.since))
+    }
 }
 
 fn ticks() -> f64 {
@@ -124,6 +165,13 @@ pub struct Look {
     /// It ended before every process was looked at (too many slow ones,
     /// or [`LOOK_MOST`] gone by): what it has is not all there is.
     pub cut_short: bool,
+}
+
+impl Look {
+    /// A scan can reach the end of /proc and still skip individual processes.
+    pub fn partial(&self) -> bool {
+        self.cut_short || !self.passed.is_empty() || !self.unread.is_empty()
+    }
 }
 
 /// The processes of user `uid`, looked at now (`t`, seconds). A test
@@ -402,14 +450,19 @@ fn read_one(root: &Path, pid: i32, uid: u32, t: f64, hz: f64, owners: &std::sync
     // (One that has ended has no memory left to say more in.)
     let known = owners.lock().unwrap().runs.get(&pid).filter(|(was, _)| *was == image || state == 'Z' && was.start == start).map(|(_, runs)| runs.clone());
     let runs = known.unwrap_or_else(|| {
-        let args = std::fs::read(base.join("cmdline")).map(|b| olo_protocol::program::arguments(&b)).unwrap_or_default();
-        let program = Program::new(&name, std::fs::read_link(base.join("exe")).ok().as_deref(), &args);
-        let runs = Arc::new(Runs { program, command: args.join(" ") });
-        owners.lock().unwrap().runs.insert(pid, (image, runs.clone()));
+        let args = std::fs::read(base.join("cmdline")).map(|b| olo_protocol::program::arguments(&b));
+        let command = args.as_deref().unwrap_or_default();
+        let program = Program::new(&name, std::fs::read_link(base.join("exe")).ok().as_deref(), command);
+        let runs = Arc::new(Runs { program, command: command.join(" ") });
+        // Retry a failed read even if the process image stays the same.
+        if args.is_ok() {
+            owners.lock().unwrap().runs.insert(pid, (image, runs.clone()));
+        }
         runs
     });
     Some(Proc {
         pid,
+        job: (f.get(3)?.parse().ok()?, f.get(2)?.parse().ok()?),
         ppid: f.get(1)?.parse().ok()?,
         name,
         state,
@@ -535,6 +588,21 @@ mod tests {
         assert_eq!(scan(3.0), [5, 10]);
         assert_eq!(scan(4.0), [20, 40]);
         assert_eq!(scan(5.0), [50, 5]);
+    }
+
+    #[test]
+    fn a_script_is_identified_when_its_arguments_become_readable() {
+        let pid = std::process::id() as i32;
+        let proc = a_proc_of(pid, None);
+        let arguments = proc.path().join(pid.to_string()).join("cmdline");
+        std::fs::remove_file(&arguments).unwrap();
+        let (mut looker, _) = fixture(None);
+        // SAFETY: plain getuid.
+        let uid = unsafe { libc::getuid() };
+        let _ = processes_in(proc.path(), uid, 1.0, &mut looker);
+        std::fs::write(&arguments, b"sh\0build.sh\0").unwrap();
+        let next = processes_in(proc.path(), uid, 2.0, &mut looker);
+        assert_eq!(next.procs[0].runs.command, "sh build.sh");
     }
 
     /// A process of the person's is read from its `/proc` entry: its state,

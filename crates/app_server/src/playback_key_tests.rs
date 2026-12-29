@@ -115,7 +115,7 @@ fn the_playback_keys_reach_the_player_and_not_the_window() {
         tap(&mut rig, KEY_A);
         assert_eq!(window.take_keys(&mut rig), [KEY_A, KEY_A]);
 
-        let commands = [(keys::PREVIOUS_SONG, "Previous"), (keys::PLAY_PAUSE, "PlayPause"), (keys::NEXT_SONG, "Next"), (keys::PLAY_CD, "Play"), (keys::PAUSE_CD, "Pause"), (keys::STOP_CD, "Stop")];
+        let commands = [(keys::PREVIOUS_SONG, "Previous"), (keys::PLAY_PAUSE, "PlayPause"), (keys::NEXT_SONG, "Next"), (keys::PLAY_CD, "Play"), (keys::PLAY, "Play"), (keys::PAUSE_CD, "Pause"), (keys::STOP_CD, "Stop")];
         // (The test's backend is no session, so nothing follows players yet.)
         for (key, _) in commands {
             tap(&mut rig, key);
@@ -125,9 +125,9 @@ fn the_playback_keys_reach_the_player_and_not_the_window() {
         rig.state.power.media = olo_system::media::Remote::start(move || zbus::blocking::connection::Builder::address(address.as_str())?.build());
         for (key, command) in commands {
             tap(&mut rig, key);
+            assert!(window.take_keys(&mut rig).is_empty(), "the window got playback key {key}");
             assert_eq!(heard.recv_timeout(HANG_GUARD), Ok(command), "key {key}");
         }
-        assert_eq!(window.take_keys(&mut rig), Vec::<u32>::new(), "the window got a playback key");
 
         let _locker = rig.locker();
         rig.state.lock_screen();

@@ -32,7 +32,9 @@ use std::{
 };
 
 use crate::fs;
+use olo_files::kept::Locked;
 use olo_files::trash::{Folders, GivesModes, MODES, OpenedUp, Receipt, Restored, Unshut, hold_folders};
+use olo_kit::files::system_reason;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -378,7 +380,7 @@ impl Worker<'_> {
                     self.p.set_current(fs::leaf_name(s));
                     let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
                     if sfs::symlink_metadata(s).is_err() {
-                        return Err(io::Error::other(olo_kit::tr!("“{}” isn't there any more", name(s))));
+                        return Err(io::Error::other(olo_kit::tr!("“{}” isn’t there any more", name(s))));
                     }
                     if sfs::symlink_metadata(target).is_ok() {
                         return Err(io::Error::other(olo_kit::tr!("something else is called “{}” there now", name(target))));
@@ -434,12 +436,12 @@ impl Worker<'_> {
                     let claim = if let Some(items) = receipts {
                         let Some(claim) = items[i].claim()? else {
                             out.stale_trash = true;
-                            return Err(io::Error::other(olo_kit::tr!("“{}” isn't in the Trash any more", fs::leaf_name(&items[i].origin))));
+                            return Err(io::Error::other(olo_kit::tr!("“{}” isn’t in the Trash any more", fs::leaf_name(&items[i].origin))));
                         };
                         claim
                     } else {
                         if sfs::symlink_metadata(s).is_err() {
-                            return Err(io::Error::other(olo_kit::tr!("“{}” isn't in the Trash any more", s.file_name().unwrap_or_default().to_string_lossy())));
+                            return Err(io::Error::other(olo_kit::tr!("“{}” isn’t in the Trash any more", s.file_name().unwrap_or_default().to_string_lossy())));
                         }
                         fs::claim(s)?
                     };
@@ -603,8 +605,9 @@ impl Worker<'_> {
                 gone,
                 &mut |folder, own| {
                     if let Some((journal, root)) = &journal {
-                        note_mode(journal, root, folder, own);
+                        note_mode(journal, root, folder, own)?;
                     }
+                    Ok(())
                 },
             )
         } else {
@@ -657,7 +660,7 @@ impl Worker<'_> {
         // (And no program is putting an item in these two folders, or taking
         // one out, as they go: a host's daemon does that from the folders it
         // opened. Waited for before the stage is made: a Stop leaves none.)
-        let held = hold_folders(&turn, Folders::Change, &mut || self.check())?;
+        let held = hold_folders(&*turn, Folders::Change, &mut || self.check())?;
         let mut stages = trash_stages(trash)?;
         let mut unrecovered = Unrecovered::default();
         let protected = protected_records(&stages, &files, &info, &mut unrecovered);
@@ -920,7 +923,7 @@ impl Worker<'_> {
                     };
                     let st = crate::rex::stat(&sr).map_err(|e| context(io::Error::other(e), s))?;
                     if !st.exists {
-                        return Err(io::Error::other(olo_kit::tr!("“{}” isn't there any more", fs::leaf_name(s))));
+                        return Err(io::Error::other(olo_kit::tr!("“{}” isn’t there any more", fs::leaf_name(s))));
                     }
                     let dst_st = crate::rex::stat(&tr).map_err(|e| context(io::Error::other(e), target))?;
                     if dst_st.exists {
@@ -1492,7 +1495,7 @@ impl Drop for StageDirGuard {
 /// it is reached (progress, and a Stop) and may fail the walk. A `dir`
 /// already gone is not an error.
 fn remove_tree(dir: &Path, at: &mut dyn FnMut(&Path) -> io::Result<()>, check: &mut dyn FnMut() -> io::Result<()>, gone: &mut u64) -> io::Result<()> {
-    remove_tree_noting(dir, at, check, gone, &mut |_, _| {})
+    remove_tree_noting(dir, at, check, gone, &mut |_, _| Ok(()))
 }
 
 /// [`remove_tree`], `changing` told each folder whose mode the walk is
@@ -1502,7 +1505,7 @@ fn remove_tree_noting(
     at: &mut dyn FnMut(&Path) -> io::Result<()>,
     check: &mut dyn FnMut() -> io::Result<()>,
     gone: &mut u64,
-    changing: &mut dyn FnMut(&Path, &fs::OwnFolder),
+    changing: &mut dyn FnMut(&Path, &fs::OwnFolder) -> io::Result<()>,
 ) -> io::Result<()> {
     let own = match fs::OwnFolder::open(dir) {
         Ok(own) => own,
@@ -1538,10 +1541,10 @@ fn emptied(
     at: &mut dyn FnMut(&Path) -> io::Result<()>,
     check: &mut dyn FnMut() -> io::Result<()>,
     gone: &mut u64,
-    changing: &mut dyn FnMut(&Path, &fs::OwnFolder),
+    changing: &mut dyn FnMut(&Path, &fs::OwnFolder) -> io::Result<()>,
 ) -> io::Result<fs::OwnFolder> {
     if own.mode() & 0o700 != 0o700 {
-        changing(base, &own);
+        changing(base, &own)?;
     }
     let walked = own.allow(0o700).and_then(|()| own.list()).and_then(|list| walk(list, base, at, check, gone, changing));
     match walked {
@@ -1561,7 +1564,7 @@ fn walk(
     at: &mut dyn FnMut(&Path) -> io::Result<()>,
     check: &mut dyn FnMut() -> io::Result<()>,
     gone: &mut u64,
-    changing: &mut dyn FnMut(&Path, &fs::OwnFolder),
+    changing: &mut dyn FnMut(&Path, &fs::OwnFolder) -> io::Result<()>,
 ) -> io::Result<()> {
     use std::os::fd::IntoRawFd as _;
     let raw = fd.into_raw_fd();
@@ -1604,6 +1607,7 @@ fn walk(
         let leaf: &std::ffi::OsStr = std::os::unix::ffi::OsStrExt::from_bytes(name.to_bytes());
         let path = base.join(leaf);
         at(&path)?;
+        check()?;
         if unsafe { libc::unlinkat(dir_fd, name.as_ptr(), 0) } == 0 {
             *gone += 1;
             continue;
@@ -1857,8 +1861,7 @@ enum StageEntry {
 fn journal_entry(file: &mut File, entry: &StageEntry) -> io::Result<()> {
     let mut line = serde_json::to_vec(entry)?;
     line.push(b'\n');
-    let previous = file.seek(SeekFrom::End(0))?;
-    let result = (|| {
+    append_record(file, |file| {
         #[cfg(test)]
         if tests::journal_write_refused(entry) {
             file.write_all(&line[..line.len() / 2])?;
@@ -1866,8 +1869,13 @@ fn journal_entry(file: &mut File, entry: &StageEntry) -> io::Result<()> {
         }
         file.write_all(&line)?;
         file.sync_data()
-    })();
-    if let Err(error) = result {
+    })
+}
+
+/// A failed append must leave the previous records readable.
+fn append_record(file: &mut File, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    let previous = file.seek(SeekFrom::End(0))?;
+    if let Err(error) = write(file) {
         file.set_len(previous)?;
         file.seek(SeekFrom::Start(previous))?;
         file.sync_data()?;
@@ -2022,7 +2030,7 @@ impl Why {
             Some(libc::EROFS) => Why::ReadOnlyDisk,
             _ => {
                 let said = e.to_string();
-                Why::Other(system_reason(&said).to_owned())
+                Why::Other(system_reason(&said).trim_end_matches('.').to_owned())
             }
         }
     }
@@ -2037,10 +2045,6 @@ impl Why {
             Why::Other(said) => olo_kit::tr!("The system’s reason: {}.", said).to_string(),
         }
     }
-}
-
-fn system_reason(said: &str) -> &str {
-    said.split(" (os error ").next().unwrap_or(said).trim_end_matches('.')
 }
 
 /// How many names an alert gives before "and N more".
@@ -2099,7 +2103,7 @@ fn leftovers(stayed: &[Stayed], unrecovered: &Unrecovered) -> Option<Leftovers> 
     for (dir, error) in &unrecovered.unreadable {
         let place = fs::display_path(dir);
         let folder = olo_kit::tr!("Some items may still be in “{}”, but Tracker couldn’t read that folder.", place);
-        let reason = olo_kit::tr!("The system’s reason: {}.", system_reason(error));
+        let reason = olo_kit::tr!("The system’s reason: {}.", system_reason(error).trim_end_matches('.'));
         paragraphs.push(format!("{folder} {reason}"));
     }
     Some(Leftovers { title: "Empty Trash", message: format!("{title}\n\n{}", paragraphs.join("\n\n")), show })
@@ -2820,10 +2824,11 @@ fn put_back_but(
                         done = true;
                         break;
                     }
-                    Err(_) => {
-                        // Rename succeeded, so the item is at `to`: preserve the reserved live
-                        // record (do not unlink or roll it back) and leave the stage link for the
-                        // next recovery to reconcile once the filesystem lookup recovers.
+                    Err(error) => {
+                        // The rename succeeded but Tracker can't verify
+                        // the destination. Report it and keep both record
+                        // names for the next recovery.
+                        kept.unreadable(files, error);
                         done = !identity.matches(&from);
                         break;
                     }
@@ -3086,24 +3091,18 @@ fn retire_empty_stage(stage: &Path) -> bool {
     close_stage(stage, &trash_files, &contents, unshut, restored);
     ["files", "info", STAGE_JOURNAL].iter().all(|name| sfs::symlink_metadata(stage.join(name)).is_err_and(|error| error.kind() == io::ErrorKind::NotFound))
 }
-/// One emptying of a Trash at a time, in whatever process: the turn is an
-/// exclusive lock on the Trash's own folder, let go when it is dropped — or
-/// when its process ends, however it ends, which is how a stage left by one
-/// that died is known (`recover_trash`). `wait` is asked while another
-/// holds it (a Stop ends the wait; an error is returned as it is).
-fn trash_turn(trash: &Path, wait: &mut dyn FnMut() -> io::Result<()>) -> io::Result<File> {
-    let dir = File::open(trash)?;
+/// Only one process may empty or recover this Trash at a time. `Locked`
+/// unlocks the folder before closing it. Otherwise a child between fork
+/// and exec can keep the lock and make startup recovery skip the Trash.
+fn trash_turn(trash: &Path, wait: &mut dyn FnMut() -> io::Result<()>) -> io::Result<Locked> {
     loop {
-        // SAFETY: `dir` is open for as long as the call.
-        if unsafe { libc::flock(dir.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Ok(dir);
+        match Locked::new(File::open(trash)?) {
+            Ok(turn) => return Ok(turn),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => wait()?,
+            Err(e) => return Err(e),
         }
-        let e = io::Error::last_os_error();
-        if e.kind() != io::ErrorKind::WouldBlock {
-            return Err(e);
-        }
-        wait()?;
         std::thread::sleep(std::time::Duration::from_millis(50));
+        wait()?;
     }
 }
 
@@ -3197,11 +3196,6 @@ fn recover_stages(
     (recovered, unrecovered)
 }
 
-#[cfg(test)]
-fn put_back_stage(stage: &Path, files: &Path, info: &Path) -> (usize, Unrecovered) {
-    recover_stages(&[stage.to_path_buf()], files, info, &mut BTreeSet::new(), &mut BTreeSet::new(), &mut MissingClaims::default(), None)
-}
-
 fn keep_unverified_stage(stage: &Path, error: io::Error, kept: &mut Unrecovered, blocked: &mut BTreeSet<OsString>, claims: &mut MissingClaims) {
     if retire_empty_stage(stage) {
         return;
@@ -3254,15 +3248,26 @@ fn mode_journal(item: &Path) -> Option<(PathBuf, PathBuf)> {
 
 /// `folder`'s own mode (it is `own`) kept in `journal` before the walk
 /// changes it, by its path under `root` (`olo_files::trash::mode_lines`),
-/// written through before anything is changed. Best effort: a journal that
-/// can't be written costs a mode after a crash, never the emptying.
-fn note_mode(journal: &Path, root: &Path, folder: &Path, own: &fs::OwnFolder) {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let Ok(rel) = folder.strip_prefix(root) else { return };
-    let Ok(line) = olo_files::trash::mode_lines(rel.as_os_str(), None, own, 0o700) else { return };
-    if let Ok(mut f) = sfs::OpenOptions::new().append(true).create(true).mode(0o600).open(journal) {
-        let _ = f.write_all(&line).and_then(|()| f.sync_data());
+/// written through before anything is changed. The first record also
+/// needs the names of the journal and the stage on disk.
+fn note_mode(journal: &Path, root: &Path, folder: &Path, own: &fs::OwnFolder) -> io::Result<()> {
+    let rel = folder.strip_prefix(root).map_err(io::Error::other)?;
+    let line = olo_files::trash::mode_lines(rel.as_os_str(), None, own, 0o700)?;
+    let mut file = sfs::OpenOptions::new().append(true).create(true).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(journal)?;
+    let info = file.metadata()?;
+    if !info.is_file() || info.nlink() != 1 {
+        return Err(io::ErrorKind::InvalidData.into());
     }
+    append_record(&mut file, |file| {
+        file.write_all(&line)?;
+        file.sync_data()?;
+        if info.len() == 0 {
+            let stage = journal.parent().ok_or(io::ErrorKind::InvalidInput)?;
+            File::open(stage)?.sync_all()?;
+            File::open(stage.parent().ok_or(io::ErrorKind::InvalidInput)?)?.sync_all()?;
+        }
+        Ok(())
+    })
 }
 
 /// The modes a stage keeps (`note_mode`) given back to its folders, and to
@@ -3369,7 +3374,6 @@ mod tests {
         Record { rollback: bool },
         RecordWithContender,
         RecordForItem,
-        RestoreRecordWithContender,
         RestoreRecordAndRollbackRefused,
         CancelDuringStaging { refuse: bool },
         CurrentStageRollback,
@@ -3412,15 +3416,6 @@ mod tests {
             RenameRefusal::RecordForItem => {
                 let staged = from.parent().and_then(Path::parent).and_then(Path::file_name).is_some_and(is_stage);
                 from.file_name().is_some_and(|n| n == "retain.trashinfo" || staged && n == "retain").then_some(libc::EOPNOTSUPP)
-            }
-            RenameRefusal::RestoreRecordWithContender => {
-                if from.file_name().is_some_and(|name| name == "notes.trashinfo") {
-                    let peer = from.parent().unwrap().parent().unwrap().join("files/notes");
-                    sfs::OpenOptions::new().create_new(true).write(true).open(peer).unwrap().write_all(b"contender").unwrap();
-                    Some(libc::EOPNOTSUPP)
-                } else {
-                    None
-                }
             }
             RenameRefusal::RestoreRecordAndRollbackRefused => {
                 let staged = from.parent().and_then(Path::parent).and_then(Path::file_name).is_some_and(is_stage);
@@ -4537,9 +4532,11 @@ mod tests {
             sfs::write(stage.join("info/note.trashinfo"), "[Trash Info]").unwrap();
             ONE_NAME.set(one_name);
             UNSEEN.set(Some(files.join("note")));
-            let _ = recover_trash(trash);
+            let (back, uncertain) = recover_trash(trash);
             UNSEEN.set(None);
             ONE_NAME.set(false);
+            assert_eq!(back, 0);
+            assert!(uncertain.unreadable.contains_key(&files), "the destination could not be verified: {uncertain:?}");
             assert_eq!(sfs::read_to_string(files.join("note")).unwrap(), "left", "one_name={one_name}: item is in live Trash");
             assert_eq!(sfs::read_to_string(info.join("note.trashinfo")).unwrap(), "[Trash Info]", "one_name={one_name}: live record preserved");
             let (back, kept) = recover_trash(trash);
@@ -5082,13 +5079,17 @@ mod tests {
             w.empty_trash_at_with(
                 trash,
                 &mut |q, gone| {
-                    if q.file_name().is_some_and(|n| n == "Reports") { Err(io::Error::new(io::ErrorKind::PermissionDenied, "Permission denied (os error 13)")) } else { w.remove(q, gone) }
+                    if q.file_name().is_some_and(|n| n == "Reports") {
+                        Err(io::Error::new(io::ErrorKind::PermissionDenied, "Permission denied for Notes (os error 7).txt (os error 13)"))
+                    } else {
+                        w.remove(q, gone)
+                    }
                 },
                 warning,
             )
         })
         .expect("the emptying goes on");
-        let said = Leftovers { title: "Empty Trash", message: "“Reports” stayed in the Trash.\n\nThe system’s reason: Permission denied.".into(), show: None };
+        let said = Leftovers { title: "Empty Trash", message: "“Reports” stayed in the Trash.\n\nThe system’s reason: Permission denied for Notes (os error 7).txt.".into(), show: None };
         assert_eq!(stayed, Some(said), "what stayed, and why in plain words");
         assert_eq!(sfs::read_to_string(files.join("Reports/top.txt")).unwrap(), "t", "it is back in the Trash, whole");
         assert!(info.join("Reports.trashinfo").exists(), "with its record");
@@ -5154,15 +5155,38 @@ mod tests {
             },
             // (The Stop comes once an entry has gone: the folder is then part
             // emptied, and must still be the folder it was.)
-            &mut || if told.get() >= 1 { Err(cancelled()) } else { Ok(()) },
+            &mut || if told.get() >= 2 { Err(cancelled()) } else { Ok(()) },
             &mut 0,
         )
         .expect_err("a Stop ends it");
         assert_eq!(e.kind(), io::ErrorKind::Interrupted);
-        assert!(told.get() >= 1, "an entry was reached");
+        assert_eq!(sfs::read_dir(dir.join("box")).unwrap().count(), 1, "Stop must leave the next file untouched");
         assert_eq!(sfs::metadata(dir.join("box")).unwrap().permissions().mode() & 0o777, 0o555, "its own mode again");
         assert!(dir.join("box").exists(), "the folder survives");
         sfs::set_permissions(dir.join("box"), sfs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn empty_trash_keeps_a_locked_folder_when_its_mode_cannot_be_recorded() {
+        let scratch = crate::test_dir::new("mode-journal-");
+        let [_, _, stage] = with_a_stage(scratch.path());
+        let folder = stage.join("files/Original");
+        sfs::create_dir(&folder).unwrap();
+        sfs::write(folder.join("notes"), b"keep").unwrap();
+        sfs::set_permissions(&folder, sfs::Permissions::from_mode(0o555)).unwrap();
+        let other = scratch.path().join("other");
+        sfs::write(&other, b"unrelated").unwrap();
+        std::os::unix::fs::symlink(&other, stage.join(MODES)).unwrap();
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let worker = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        let mut gone = 0;
+        let result = worker.remove(&folder, &mut gone);
+        assert_eq!(sfs::read(&other).unwrap(), b"unrelated");
+        assert!(result.is_err());
+        assert_eq!(gone, 0);
+        assert_eq!(sfs::read(folder.join("notes")).unwrap(), b"keep");
+        assert_eq!(sfs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o555);
+        sfs::set_permissions(&folder, sfs::Permissions::from_mode(0o755)).unwrap();
     }
 
     /// An item that stopped part way — some of what was in it gone — is said
@@ -5253,7 +5277,7 @@ mod tests {
         for folder in ["Big", "Big/in%side", "Big/given"].map(|name| root.join(name)) {
             sfs::set_permissions(&folder, sfs::Permissions::from_mode(0o555)).unwrap();
             let own = fs::OwnFolder::open(&folder).unwrap();
-            note_mode(&journal, &root, &folder, &own);
+            note_mode(&journal, &root, &folder, &own).unwrap();
             own.allow(0o700).unwrap();
         }
         sfs::set_permissions(root.join("Big/given"), sfs::Permissions::from_mode(0o711)).unwrap();
@@ -5261,8 +5285,12 @@ mod tests {
         let turn = trash_turn(trash, &mut || Ok(())).unwrap();
         assert_eq!(recover_trash(trash), (0, Unrecovered::default()), "nothing while an emptying has its turn");
         assert!(stage.join("files/plain.txt").exists());
+        // A child starting between fork and exec still holds the same
+        // open file description when the emptying finishes.
+        let inherited = turn.try_clone().unwrap();
         drop(turn);
         assert_eq!(recover_trash(trash), (2, Unrecovered::default()), "both items came back");
+        drop(inherited);
         let mode = |p: &Path| sfs::metadata(p).unwrap().permissions().mode() & 0o7777;
         let (modes, record) = (["Big", "Big/in%side", "Big/given"].map(|name| mode(&files.join(name))), info.join("Big.trashinfo").exists() && info.join("plain.txt.trashinfo").exists());
         let (whole, left) = (sfs::read_to_string(files.join("Big/in%side/a.txt")).ok(), entries(trash));
@@ -5333,7 +5361,7 @@ mod tests {
         for folder in ["Big/stuck", "Big/shut"].map(|name| root.join(name)) {
             sfs::set_permissions(&folder, sfs::Permissions::from_mode(0o555)).unwrap();
             let own = fs::OwnFolder::open(&folder).unwrap();
-            note_mode(&journal, &root, &folder, &own);
+            note_mode(&journal, &root, &folder, &own).unwrap();
             own.allow(0o700).unwrap();
         }
         let mode = |p: PathBuf| sfs::metadata(p).map(|m| m.permissions().mode() & 0o7777).ok();
@@ -5348,9 +5376,7 @@ mod tests {
         let first = (recover_trash(trash).0, entries(&files), stage.join("info/Big.trashinfo").exists(), mode(stage.join("files/Big/shut")));
         let _ = sfs::set_permissions(stage.join("files/Big/shut"), sfs::Permissions::from_mode(0o755));
         REFUSED.set(None);
-        // (Its turn isn't asked for again: a program another test starts just then has a copy of
-        // the first one's lock till it runs.)
-        let then = (put_back_stage(&stage, &files, &info).0, mode(files.join("Big/stuck")), mode(files.join("Big/shut")), info.join("Big.trashinfo").exists(), entries(trash));
+        let then = (recover_trash(trash).0, mode(files.join("Big/stuck")), mode(files.join("Big/shut")), info.join("Big.trashinfo").exists(), entries(trash));
         let _ = std::process::Command::new("chmod").args(["-R", "u+rwx"]).arg(trash).status();
         assert_eq!(first, (1, vec!["plain.txt".into()], true, Some(0o555)));
         assert_eq!(then, (1, Some(0o555), Some(0o755), true, vec!["files".into(), "info".into()]));
@@ -5406,8 +5432,7 @@ mod tests {
             UNSEEN.set(Some(record.clone()));
             let first = (recover_trash(trash).0, entries(&files), stage.join("files/note").exists(), record.exists());
             UNSEEN.set(None);
-            // (Its turn isn't asked for again, as above.)
-            let then = (put_back_stage(&stage, &files, &info).0, entries(&files), entries(&info), entries(trash));
+            let then = (recover_trash(trash).0, entries(&files), entries(&info), entries(trash));
             assert_eq!(first, (0, Vec::new(), true, true), "beside it: {beside}");
             assert_eq!(then, (1, vec!["note".into()], vec!["note.trashinfo".into()], vec!["files".into(), "info".into()]));
         }
@@ -5427,8 +5452,7 @@ mod tests {
         ONE_NAME.set(true);
         let first = (recover_trash(trash).0, entries(&files), entries(&info), ["files/note", "info/note.trashinfo"].map(|left| stage.join(left).exists()));
         sfs::remove_file(files.join("note")).unwrap();
-        // (Its turn isn't asked for again, as above.)
-        let back = put_back_stage(&stage, &files, &info).0;
+        let back = recover_trash(trash).0;
         ONE_NAME.set(false);
         assert_eq!(first, (0, vec!["note".into()], Vec::new(), [true; 2]));
         assert_eq!((back, sfs::read_to_string(files.join("note")).ok().as_deref()), (1, Some("left")));
@@ -5494,8 +5518,7 @@ mod tests {
         assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
         assert_eq!((recover_trash(trash).0, entries(&files), stage.join(MODES).exists()), (0, Vec::new(), true));
         sfs::remove_file(stage.join(MODES)).unwrap();
-        // (Its turn isn't asked for again, as above.)
-        assert_eq!((put_back_stage(&stage, &files, &info).0, entries(&files), entries(trash)), (1, vec!["note".into()], vec!["files".into(), "info".into()]));
+        assert_eq!((recover_trash(trash).0, entries(&files), entries(trash)), (1, vec!["note".into()], vec!["files".into(), "info".into()]));
     }
 
     /// What an emptying must never touch, and what it must not lose
@@ -5758,6 +5781,17 @@ mod tests {
             assert_eq!((texts, entries(&trash.join("info"))), (["NEW", "note"].map(str::to_owned), vec!["edited.trashinfo".into(), "note.trashinfo".into()]), "swaps {swaps}");
             assert!(receipt.claim().unwrap().is_some(), "swaps {swaps}: Undo finds it");
         }
+    }
+
+    #[test]
+    fn a_stop_as_the_other_emptying_finishes_does_not_take_its_turn() {
+        let scratch = crate::test_dir::new("empty-stopped-");
+        let trash = scratch.path();
+        let mut other = Some(olo_files::kept::Locked::new(File::open(trash).unwrap()).unwrap());
+        // The other emptying ends and the person presses Stop while
+        // Tracker is waiting to try the lock again.
+        let turn = trash_turn(trash, &mut || if other.take().is_some() { Ok(()) } else { Err(cancelled()) });
+        assert!(turn.is_err_and(|e| e.kind() == io::ErrorKind::Interrupted));
     }
 
     /// Till what came since Empty Trash looked is back in the Trash, no daemon

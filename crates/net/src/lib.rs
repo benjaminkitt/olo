@@ -50,7 +50,7 @@ pub mod http;
 use olo_sync::{Condvar, Mutex};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{
         Arc, LazyLock, Once,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst},
@@ -59,6 +59,23 @@ use std::{
 };
 
 use netlink::{Link, Netlink, Way};
+
+/// Alternate IPv6 and IPv4, preserving the resolver's first choice and
+/// order within each family. Single-family lookups need no special handling.
+pub fn dual_stack_order(addresses: &[SocketAddr]) -> Option<Vec<SocketAddr>> {
+    let first_v6 = addresses.first()?.is_ipv6();
+    if addresses.iter().all(|a| a.is_ipv6() == first_v6) {
+        return None;
+    }
+    let family = |v6| addresses.iter().copied().filter(move |a| a.is_ipv6() == v6);
+    let (mut next, mut other) = (family(first_v6), family(!first_v6));
+    let mut order = Vec::with_capacity(addresses.len());
+    while let Some(addr) = next.next().or_else(|| other.next()) {
+        order.push(addr);
+        std::mem::swap(&mut next, &mut other);
+    }
+    Some(order)
+}
 
 struct Net {
     generation: AtomicU64,
@@ -613,6 +630,19 @@ pub mod testing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn address_order_keeps_the_first_family_and_all_remaining_addresses() {
+        let a = "127.0.0.1:1".parse().unwrap();
+        let b = "127.0.0.1:2".parse().unwrap();
+        let c = "127.0.0.1:3".parse().unwrap();
+        let x = "[::1]:1".parse().unwrap();
+        let y = "[::1]:2".parse().unwrap();
+        assert_eq!(dual_stack_order(&[a, b, c, x, y]), Some(vec![a, x, b, y, c]));
+        assert_eq!(dual_stack_order(&[x, y, a, b, c]), Some(vec![x, a, y, b, c]));
+        assert_eq!(dual_stack_order(&[x, y]), None);
+        assert_eq!(dual_stack_order(&[]), None);
+    }
 
     /// Held by each test that moves the network's generation on or counts
     /// on it staying: they share it (one process), and run at once, so one

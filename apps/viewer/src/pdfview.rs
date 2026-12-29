@@ -2225,6 +2225,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn exporting_the_field_being_typed_does_not_ask_twice_before_moving_on() {
+        use crate::{
+            After, Content, Purpose,
+            key_tests::{answer_alert, open, picture_fixture, shown_document},
+        };
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::new("viewer-export-typing-");
+        let path = dir.path().join("Typing.pdf");
+        std::fs::write(&path, pdfdoc::tests::sample_form()).unwrap();
+        let next = dir.path().join("Picture.png");
+        picture_fixture(&next);
+        let export = dir.path().join("Copy.pdf");
+        let to = export.clone();
+        let window = open(path, false);
+        olo_kit::lint::until_drawn(&window, "the form", |d, cx| matches!(&d.content, Content::Pdf(pdf) if pdf.read(cx).loaded()));
+        window.update(move |d, cx| {
+            let Content::Pdf(pdf) = &d.content else { panic!("expected a PDF") };
+            pdf.update(cx, |pdf, cx| {
+                pdf.start_field(0, 0, cx);
+                pdf.buffer = "June".into();
+            });
+            d.leave(After::Open(next), cx);
+            d.chosen(Purpose::Export, to, After::Nothing, cx);
+        });
+        olo_kit::lint::until_drawn(&window, "the export", |d, _| !d.writes_pending());
+        assert!(export.is_file());
+        assert_eq!(answer_alert("Save changes to “Typing.pdf” before moving on?", "Don’t Save"), 1);
+        let shown = shown_document(&window);
+        window.close();
+        assert_eq!(shown, ("Picture.png".into(), false));
+    }
+
+    #[test]
     fn viewer_keeps_pdf_typing_during_save() {
         let _lint = olo_kit::lint::Lint::new();
         let dir = tempfile::tempdir().unwrap();

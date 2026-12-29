@@ -14,7 +14,7 @@ now (`apps/rex/src/went.rs`, whose own tests have the child tabs); this
 tries the whole way there, which they can't: a key, the keyboard profile,
 the menu, the window, the server.
 
-In a headless session and a Rex server of its own (scratch under /var/tmp,
+In a headless session and a Rex server of its own (private scratch,
 removed after; --keep leaves both up), with no agents service (a mock helper):
 a session of three tabs, shown in Olo Rex Client. Then, as a person would:
 
@@ -26,24 +26,17 @@ a session of three tabs, shown in Olo Rex Client. Then, as a person would:
 Exits 1 when a step shows another tab.
 """
 import runpy
-import importlib.machinery
-import importlib.util
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-spec = importlib.util.spec_from_loader("tsession", importlib.machinery.SourceFileLoader("tsession", str(HERE / "tsession")))
-ts = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ts)
 
 NAME = f"back-check-{os.getpid()}"
-SCRATCH = Path(f"/var/tmp/olo-back-check-{os.getpid()}")
 ARGS = sys.argv[1:]
 # (--shot FILE.png: the screen once the tabs are up.)
 SHOT = Path(ARGS[ARGS.index("--shot") + 1]).resolve() if "--shot" in ARGS else None
@@ -72,7 +65,7 @@ def tsession(*args):
 
 
 def ipc(request):
-    return ts.ipc(NAME, request) or {}
+    return ts["ipc"](NAME, request) or {}
 
 
 def chord(*codes):
@@ -104,8 +97,7 @@ def until(found, seconds=20.0, every=0.1):
 def main():
     if not PROGRAM.is_file():
         sys.exit(f"back-check: no Rex binary at {PROGRAM} (build it, or name one)")
-    keep = "--keep" in sys.argv[1:]
-    shutil.rmtree(SCRATCH, ignore_errors=True)
+    keep = folders.keep
     for folder in ("run", "home", "agents"):
         (SCRATCH / folder).mkdir(parents=True, mode=0o700)
     sock = SCRATCH / "rex.sock"
@@ -185,7 +177,7 @@ def main():
                 tsession("stop", NAME)
         finally:
             if keep:
-                print(f"kept: tsession {NAME}, {SCRATCH} and its Rex server (pid {server.pid}): `tsession stop {NAME}`, kill the server and remove the folder when done")
+                print(f"kept: tsession {NAME}, {SCRATCH} and its Rex server (pid {server.pid}). Stop that desktop and its server before removing the folder.")
             else:
                 server.terminate()
                 try:
@@ -193,11 +185,13 @@ def main():
                 except subprocess.TimeoutExpired:
                     server.kill()
                     server.wait(timeout=5)
-                shutil.rmtree(SCRATCH, ignore_errors=True)
     if failed:
         sys.exit(f"back-check: failed: {', '.join(failed)}")
     print("back-check: Back and Forward go through the tabs shown")
 
 
 if __name__ == "__main__":
-    main()
+    with runpy.run_path(HERE / "tsession-paths")["check_folders"](NAME, keep="--keep" in sys.argv[1:]) as folders:
+        SCRATCH = Path(folders.work)
+        ts = runpy.run_path(HERE / "tsession")
+        main()

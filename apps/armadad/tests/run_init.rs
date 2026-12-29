@@ -11,14 +11,14 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 #[path = "../src/test_dir.rs"]
 mod test_dir;
 
 use olo_armada_core::endpoints::Supervisor;
-use olo_armada_pty::{PtyManager, PtySession, PtySpawnConfig};
+use olo_armada_pty::{PtyEvent, PtyManager, PtySpawnConfig};
 
 fn config(script: &str, supervise: Option<Arc<OwnedFd>>) -> PtySpawnConfig {
     PtySpawnConfig {
@@ -41,6 +41,16 @@ fn config(script: &str, supervise: Option<Arc<OwnedFd>>) -> PtySpawnConfig {
 
 fn scratch(name: &str) -> test_dir::TestDir {
     test_dir::TestDir::new(&format!("run-init-{name}"))
+}
+
+fn exit_code(events: &mpsc::Receiver<PtyEvent>, within: Duration) -> Result<i32, mpsc::RecvTimeoutError> {
+    let by = Instant::now() + within;
+    loop {
+        let left = by.checked_duration_since(Instant::now()).ok_or(mpsc::RecvTimeoutError::Timeout)?;
+        if let PtyEvent::Exited { code, .. } = events.recv_timeout(left)? {
+            return Ok(code);
+        }
+    }
 }
 
 /// The pid a script wrote to `file`, once it has.
@@ -142,12 +152,10 @@ fn stopping_a_run_ends_what_a_process_whose_first_thread_ended_started() {
 fn a_run_that_ends_ends_what_it_left_behind() {
     let dir = scratch("ends");
     let left = dir.join("left");
-    let run: Arc<PtySession> = PtyManager::new().spawn("t1".into(), "ends".into(), &config(&format!("{}; exit 7", leaves_behind(&left)), None), None).expect("the run starts");
+    let (send, events) = mpsc::channel();
+    let run = PtyManager::new().spawn("t1".into(), "ends".into(), &config(&format!("{}; exit 7", leaves_behind(&left)), None), Some(send)).expect("the run starts");
     let pid = pid_in(&left);
-    let by = Instant::now() + olo_armada_pty::init::LEFT_GRACE + Duration::from_secs(5);
-    while run.is_alive() && Instant::now() < by {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let code = exit_code(&events, olo_armada_pty::init::LEFT_GRACE + Duration::from_secs(5));
     let ended = !runs(pid);
     if !ended {
         // SAFETY: a process this test made.
@@ -155,7 +163,8 @@ fn a_run_that_ends_ends_what_it_left_behind() {
     }
     assert!(!run.is_alive(), "the run didn't end once its workload had");
     assert!(ended, "a process the run left behind outlived it");
-    assert_eq!(run.exit_code(), Some(7), "the run's exit code isn't its workload's");
+    assert_eq!(code, Ok(7), "the run's exit code isn't its workload's");
+    assert_eq!(run.exit_code(), Some(7));
 }
 
 /// A run whose workload a signal ended ends by that signal under its init, its code what
@@ -164,7 +173,9 @@ fn a_run_that_ends_ends_what_it_left_behind() {
 /// signal; a code read as anything but 128 + N would change how every agent's end is told.)
 #[test]
 fn a_run_whose_workload_a_signal_ended_ends_by_it_its_code_as_before() {
-    let run: Arc<PtySession> = PtyManager::new().spawn("t1".into(), "killed".into(), &config("kill -TERM $$", None), None).expect("the run starts");
+    let (send, events) = mpsc::channel();
+    let run = PtyManager::new().spawn("t1".into(), "killed".into(), &config("kill -TERM $$", None), Some(send)).expect("the run starts");
+    assert_eq!(exit_code(&events, Duration::from_secs(10)), Ok(128 + libc::SIGTERM));
     let (code, signal) = run.wait_end();
     assert_eq!((code, signal), (128 + libc::SIGTERM, Some(libc::SIGTERM)), "its end isn't its workload's signal");
     assert_eq!(run.exit_code(), Some(128 + libc::SIGTERM), "the code every reader of a run's end reads changed");
@@ -175,7 +186,7 @@ fn a_run_whose_workload_a_signal_ended_ends_by_it_its_code_as_before() {
 /// the thread serving `oa start`, six shells of eight were killed as `oa` left.)
 #[test]
 fn a_process_started_for_a_client_outlives_the_clients_thread() {
-    let cfg = config("sleep 30", None);
+    let cfg = config(r#"printf R; read -r code && exit "$code""#, None);
     // This thread is the daemon's main thread; the client's is one that comes and goes.
     let mgr = Arc::new(PtyManager::new());
     mgr.fork_on_this_thread();
@@ -185,28 +196,36 @@ fn a_process_started_for_a_client_outlives_the_clients_thread() {
             self.0.wake_forker();
         }
     }
+    let (done, finished) = mpsc::sync_channel(1);
     let client = {
         let mgr = mgr.clone();
         std::thread::spawn(move || {
             let _wake = Wake(mgr.clone());
-            let sess = mgr.spawn("t1".into(), "w1".into(), &cfg, None);
-            // (Long enough for the init to have bound itself to whoever forked it.)
-            std::thread::sleep(Duration::from_millis(400));
-            sess
+            let (send, events) = mpsc::channel();
+            let sess = mgr.spawn("t1".into(), "w1".into(), &cfg, Some(send)).expect("the run starts");
+            // The workload can write only after its init has set the parent-death signal.
+            let ready = events.recv_timeout(Duration::from_secs(10)).expect("the shell never started");
+            assert!(matches!(&ready, PtyEvent::Output { bytes, .. } if bytes == b"R"), "{ready:?}");
+            done.send(()).unwrap();
+            (sess, events)
         })
     };
-    mgr.serve_spawns();
-    let sess = client.join().unwrap();
-    std::thread::sleep(Duration::from_millis(300));
-    let alive = sess.as_ref().is_ok_and(|s| s.is_alive());
-    if let Ok(sess) = &sess {
-        sess.terminate(Duration::from_millis(300));
-    }
-    assert!(alive, "the process ended with the thread that asked for it: {:?}", sess.err().map(|e| e.to_string()));
+    mgr.serve_spawns_within(Duration::from_secs(15));
+    // The client sends before dropping Wake. If the deadline expired
+    // first, joining a client still waiting for its spawn could hang.
+    finished.try_recv().expect("the client did not finish before the forker stopped");
+    let (sess, events) = client.join().unwrap();
+    sess.write_input(b"17\n".to_vec()).expect("send the exit code after the client left");
+    assert_eq!(exit_code(&events, Duration::from_secs(10)), Ok(17), "the process ended with the thread that asked for it");
 }
 
 #[test]
 fn a_program_runs_in_the_agents_run_on_the_connection_the_daemon_hands_it() {
+    let dir = scratch("supervisor");
+    let gate = dir.join("gate");
+    let name = std::ffi::CString::new(gate.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: a NUL-terminated path in the test's private folder.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
     let (daemon, theirs) = UnixStream::pair().unwrap();
     let agent = PtyManager::new().spawn("t1".into(), "a1".into(), &config("sleep 60", Some(Arc::new(OwnedFd::from(theirs)))), None).expect("the run starts");
     let supervisor = Supervisor::new(daemon).unwrap();
@@ -228,12 +247,12 @@ fn a_program_runs_in_the_agents_run_on_the_connection_the_daemon_hands_it() {
     // errors), which a stream's relay lost (a refused Stop read as done); and while it runs
     // the supervisor answers the daemon's other asks.
     let (ours_once, given) = UnixStream::pair().unwrap();
-    let refusing = "sleep 4; echo some; echo refused >&2; exit 3".to_owned();
-    let once = supervisor.attach(&["/bin/sh".into(), "-c".into(), refusing], &[], &given, true);
+    // Only the second command can let the first one finish.
+    let command = |script: &str| ["/bin/sh".into(), "-c".into(), script.into(), "sh".into(), gate.display().to_string()];
+    let refusing = command(r#"read -r line < "$1" || exit 1; echo "$line"; echo refused >&2; exit 3"#);
+    let once = supervisor.attach(&refusing, &[], &given, true);
     drop(given);
-    let asked = Instant::now();
-    let meanwhile = supervisor.run(&["/bin/echo".into(), "meanwhile".into()], &[], None, Duration::from_secs(10)).map(|a| a.stdout);
-    let waited = asked.elapsed();
+    let meanwhile = supervisor.run(&command(r#"echo some > "$1" && echo meanwhile"#), &[], None, Duration::from_secs(10)).map(|a| a.stdout);
     ours_once.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
     let mut ended = String::new();
     let _ = BufReader::new(&ours_once).read_line(&mut ended);
@@ -246,5 +265,4 @@ fn a_program_runs_in_the_agents_run_on_the_connection_the_daemon_hands_it() {
     let ended = ended.expect("how the command ended didn't come on its connection");
     assert_eq!((ended.code, ended.stdout.trim(), ended.stderr.trim()), (3, "some", "refused"));
     assert_eq!(meanwhile.as_deref().map(str::trim), Ok("meanwhile"));
-    assert!(waited < Duration::from_secs(3), "the supervisor kept the daemon waiting {waited:?} while a command ran to its end");
 }

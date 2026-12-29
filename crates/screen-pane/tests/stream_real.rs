@@ -621,9 +621,17 @@ fn real_history_scrub_20_frames_and_playable_export() {
     // Stop with matching `--expected-started`, archive toggle, start again, stop, clear_history, and delete.
     drop(handle);
     source.stop().expect("remote stop with matching --expected-started");
-    source.archive(true).expect("remote archive(true)");
+    let observed = || {
+        use std::os::unix::fs::MetadataExt as _;
+        use olo_rex_link::screen_wire::{ArchiveDirectory, ArchiveTarget};
+        let m = std::fs::metadata(&state_dir).unwrap();
+        let directory = ArchiveDirectory { device: m.dev(), inode: m.ino(), changed: m.ctime(), changed_ns: m.ctime_nsec() };
+        let last_used = olo_screen_pane::history::last_used_fast_checked_in(state_dir.parent().unwrap(), &screen).unwrap();
+        ArchiveTarget { directory, last_used }
+    };
+    source.archive_listed(true, observed()).expect("remote archive(true)");
     assert!(state_dir.join("archived").is_file(), "archived marker missing after archive(true)");
-    source.archive(false).expect("remote archive(false)");
+    source.archive_listed(false, observed()).expect("remote archive(false)");
     assert!(!state_dir.join("archived").exists(), "archived marker still present after archive(false)");
 
     let restarted = source.start().expect("remote start");
@@ -1133,7 +1141,7 @@ fn real_multichunk_history_oversized_frame_error_and_index_gen() {
 
     // Initial multi-chunk snapshot MUST arrive as ONE coherent Loaded event on SnapshotDone!
     match rx.recv_timeout(Duration::from_secs(20)).expect("multi-chunk initial snapshot") {
-        HistoryEvent::Loaded { actions, texts, reset, index_reset, frames } => {
+        HistoryEvent::Loaded { actions, texts, reset, index_reset, frames, .. } => {
             assert!(reset);
             assert!(index_reset);
             assert_eq!(actions.len(), total_actions, "all 10,500 actions across >=2 chunks must commit together on SnapshotDone");

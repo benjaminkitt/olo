@@ -414,3 +414,45 @@ impl ArmadaApp {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn three_short_attachment_names_fit_at_fractional_scales() {
+        struct Files([Attached; 3]);
+        impl View for Files {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let mut column = div().size_full().flex().flex_col().gap(px(m::TIGHT));
+                for left in 0..4 {
+                    let row = attached_row(&self.0, 636., &format!("files-{left}"), |_| |_, _| {});
+                    column = column.child(div().pl(px(left as f32)).child(row));
+                }
+                column.into_element()
+            }
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let names = ["readme.txt", "cover.png", "release.pdf"];
+        let dir = crate::test_dir::TestDir::new("attached-files");
+        let files = names.map(|name| {
+            let path = dir.join(name);
+            std::fs::write(&path, b"draft").unwrap();
+            Attached::file(path)
+        });
+        let window = open_window(WindowOptions::new("Attachments", 640., 196.), move |_| Files(files));
+        let mut missing = Vec::new();
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            window.with(move |cx| cx.set_headless_scale(scale));
+            olo_kit::lint::until_drawn(&window, "attachment scale", move |_, cx| cx.scale_factor() == scale);
+            let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+            if names.iter().any(|name| lines.iter().filter(|(line, ..)| line == name).count() != 4) {
+                missing.push((scale, lines));
+            }
+        }
+        window.close();
+        assert!(missing.is_empty(), "{missing:?}");
+    }
+}

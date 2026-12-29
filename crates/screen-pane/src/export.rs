@@ -700,10 +700,25 @@ mod tests {
         assert_eq!(&buf[8..12], &[0, 255, 0, 255]);
     }
 
+    // Drawing a skip badge looks up Olo’s build folder and account fonts.
+    fn private_export(test: &str) -> bool {
+        crate::private_test_process_with(test, "history-export-", |cmd| {
+            let root = cmd.get_current_dir().unwrap().to_owned();
+            cmd.env("XDG_DATA_HOME", root.join("data"))
+                .env("XDG_CACHE_HOME", root.join("cache"))
+                .env_remove("OLO_DATA")
+                .env_remove("FONTCONFIG_FILE")
+                .env_remove("FONTCONFIG_PATH");
+        })
+    }
+
     /// A screen's colours come out as they were (red stays red: the
     /// pictures go to the encoder in BGRA), and a skip's badge over it.
     #[test]
     fn colours_come_out_as_they_were() {
+        if private_export(concat!(module_path!(), "::colours_come_out_as_they_were")) {
+            return;
+        }
         let folder = crate::test_dir::new("olo-export-colours-");
         let dir = folder.path();
         let (w, h) = (320usize, 200usize);
@@ -735,6 +750,9 @@ mod tests {
     /// encoded.
     #[test]
     fn twelve_hours_are_what_was_done_and_cost_little() {
+        if private_export(concat!(module_path!(), "::twelve_hours_are_what_was_done_and_cost_little")) {
+            return;
+        }
         let folder = crate::test_dir::new("olo-export-test-");
         let dir = folder.path();
         let (w, h) = (320usize, 200usize);

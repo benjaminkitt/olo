@@ -12,11 +12,22 @@ use std::rc::Rc;
 
 pub(super) const STATUS_LINE_THRESHOLD: f32 = 282.;
 
-// A local file shows its path as Tracker does, from the home folder down
-// if it is in there. The editable field and the commands socket always
-// carry the complete URL.
+// A local file shows its path as Tracker does. The commands socket
+// keeps the complete URL on the address button.
 pub(crate) fn address_label(address: &str) -> String {
     local_label(address).unwrap_or_else(|| address.to_owned())
+}
+
+pub(crate) fn editable_address(address: &str) -> String {
+    // A literal # or ? in a filename can look like a section or query.
+    // Return must open the same file that was in the field before focus.
+    local_label(address).filter(|text| crate::session::typed(text).is_some_and(|url| url.as_str() == address)).unwrap_or_else(|| address.to_owned())
+}
+
+pub(crate) fn filename(address: &str) -> Option<String> {
+    let url = url::Url::parse(address).ok()?;
+    let name = readable_path(&url);
+    name.as_deref().and_then(|path| std::path::Path::new(path).file_name()?.to_str()).or_else(|| url.path_segments()?.next_back()).filter(|s| !s.is_empty()).map(crate::session::clean_title)
 }
 
 // None for a web address. Also None for a name that is not text, or that
@@ -24,16 +35,20 @@ pub(crate) fn address_label(address: &str) -> String {
 // or cannot be seen, and so could show another name. Its encoded address
 // is safe to show. Joiners and variation selectors stay, because Persian,
 // Hindi and emoji names need them.
-fn local_label(address: &str) -> Option<String> {
-    if !address.starts_with("file:") {
-        return None;
-    }
-    let url = url::Url::parse(address).ok()?;
+fn readable_path(url: &url::Url) -> Option<String> {
     let path = url.to_file_path().ok()?.into_os_string().into_string().ok()?;
     let misleads = |c: char| matches!(c, '\u{2028}' | '\u{2029}') || (olo_kit::links::hidden_in_link(c) && !matches!(c, '\u{200C}' | '\u{200D}' | '\u{FE00}'..='\u{FE0F}'));
     if path.chars().any(misleads) {
         return None;
     }
+    Some(path)
+}
+
+fn local_label(address: &str) -> Option<String> {
+    if !address.starts_with("file:") {
+        return None;
+    }
+    let path = readable_path(&url::Url::parse(address).ok()?)?;
     let home = olo_xdg::home_dir().and_then(|home| home.into_os_string().into_string().ok());
     let mut label = match home.and_then(|home| path.strip_prefix(home.trim_end_matches('/'))?.strip_prefix('/').map(|rest| format!("~/{rest}"))) {
         Some(label) => label,
@@ -180,7 +195,7 @@ impl Browser {
     pub fn list_menu(&self) -> Menu {
         let mut menu = Menu::new("All Tabs");
         for (i, tab) in self.tabs.iter().enumerate() {
-            menu = menu.item(format!("{} · {}", tab.label(), tab.life.label()), format!("tab:{}", tab.id.tab)).checked(self.selected == i);
+            menu = menu.item(format!("{} · {}", tab.label(), tab.activity()), format!("tab:{}", tab.id.tab)).checked(self.selected == i);
         }
         menu
     }
@@ -403,7 +418,8 @@ impl Browser {
             row = row.child(StringView::new("Private").bold(true).small(true));
         }
         let origin = tab.origin();
-        if !self.editing && !origin.is_empty() {
+        let show_shield = !self.editing && !origin.is_empty();
+        if show_shield {
             row = row.child(tool(cx, "site", "Site Permissions", true, s.blocked > 0 || s.camera || s.microphone || s.location || tab.capture.display.is_some()));
         }
         let field = if self.editing || tab.start_page() || self.address.is_focused(cx) {
@@ -453,7 +469,8 @@ impl Browser {
             .on_click(cx.msg_with(|_| Msg::Command("address".into())))
             .into_element()
         };
-        row = row.child(div().relative().h(px(m::CONTROL_HEIGHT)).min_w_0().flex_1().child(field));
+        let gap = if self.profile.private && !show_shield { m::TIGHT } else { 0. };
+        row = row.child(div().relative().ml(px(gap)).h(px(m::CONTROL_HEIGHT)).min_w_0().flex_1().child(field));
         if self.expanded() {
             return row.child(div().pl(px(m::SPACING)).child(button(cx, "Exit Full Screen", "exit-fullscreen").small().beside(style::PLAIN_SIZE)));
         }
@@ -504,7 +521,7 @@ impl Browser {
                 };
                 let icon = tab.icon.clone().filter(|_| glyph == "browser");
                 let label = tab.label();
-                let status = tab.protect().map_or_else(|| tab.life.label().to_owned(), |reason| format!("{} · {reason}", tab.life.label()));
+                let status = tab.status().unwrap_or_else(|| tab.activity().to_owned());
                 StripTab {
                     label: label.into(),
                     icon: Some(Rc::new(move |g, r| {
@@ -577,7 +594,7 @@ impl Browser {
             body.child(self.prompt_body(prompt, cx))
         } else if let Some(panel) = self.panel {
             body.child(self.panel_body(panel, cx, width, height))
-        } else if self.tab().hung || self.tab().error.is_some() {
+        } else if self.tab().shows_failure() {
             let scroll = self.failure_scroll.clone();
             let room = scroll.bounds().size.height;
             let notice = self.failure(cx, width, height < 360.).min_h(room);
@@ -600,8 +617,9 @@ impl Browser {
         // Link previews and uploads share this line. Bring back the warning
         // when they finish, even in a tile that normally hides the footer.
         let failure = self.profile.store.as_ref().and_then(|store| store.failure());
-        let status_line = !self.expanded() && (failure.is_some() || (height > STATUS_LINE_THRESHOLD && (!self.status.is_empty() || tab.requested)));
-        let library_warning = failure.filter(|_| status_line && self.status.is_empty() && preparing.is_none());
+        let message = self.page.link.as_deref().filter(|_| self.showing_page()).unwrap_or(&self.status);
+        let status_line = !self.expanded() && (failure.is_some() || (height > STATUS_LINE_THRESHOLD && (!message.is_empty() || tab.requested)));
+        let library_warning = failure.filter(|_| status_line && message.is_empty() && preparing.is_none());
         if sharing || preparing.is_some() || status_line {
             let mut footer = div().flex().items_center().px(px(m::WINDOW_INSET)).gap(px(m::SPACING)).flex_shrink_0();
             // Keep the reason for a failed save readable even in a narrow
@@ -622,18 +640,18 @@ impl Browser {
                     .inset_0(),
                 );
             }
-            if !sharing || preparing.is_some() || library_warning.is_some() || !self.status.is_empty() {
+            if !sharing || preparing.is_some() || library_warning.is_some() || !message.is_empty() {
                 let status = if let Some(reason) = library_warning {
                     format!("{} {reason}", tr("Browser can’t save bookmarks, history or tabs."))
                 } else if let Some(percent) = preparing {
                     format!("{} {percent}%", tr("Preparing Upload…"))
-                } else if self.status.is_empty() && tab.state.loading {
+                } else if message.is_empty() && tab.state.loading {
                     match self.checking {
                         Some(percent) => format!("{} {percent}%", tr("Checking…")),
                         None => tr("Loading…").to_owned(),
                     }
                 } else {
-                    self.status.clone()
+                    message.to_owned()
                 };
                 let label = StringView::new(status).small(true);
                 let label = if library_warning.is_some() {
@@ -711,8 +729,14 @@ impl Browser {
         if tab.hung {
             buttons.push(button(cx, "Stop Page", "stop-page"));
             buttons.push(button(cx, "Wait", "wait").default(true));
+        } else if tab.failed_document() && !tab.can_reload() {
+            // A refused internal link cannot be reopened as a user request.
+            let action = if tab.can_go_back() { button(cx, "Go Back", "back") } else { button(cx, "Close Tab", "close") };
+            buttons.push(action.default(true));
         } else {
-            if !self.profile.private && !self.profile.agent && crate::session::address(tab.url()).is_some() {
+            if tab.failed_html_file() {
+                buttons.push(button(cx, "Open File…", "open"));
+            } else if !self.profile.private && !self.profile.agent && crate::session::address(tab.url()).is_some() {
                 buttons.push(button(cx, "Open in Chrome…", "chrome"));
             }
             if self.can_raise_limit() {
@@ -747,17 +771,30 @@ impl Browser {
         let body = div().flex().w_full().justify_center().items_center();
         let mut notice = div().flex().flex_col().flex_shrink_0().items_center().gap(px(m::TIGHT)).py(px(m::TIGHT)).w_full().max_w(px(available));
         let (title, detail) = if tab.hung {
-            (tr("The page is not responding."), tr("Stopping the page will lose any unsaved changes."))
+            (tr("The page is not responding.").to_owned(), Some(tr("Stopping the page will lose any unsaved changes.").to_owned()))
+        } else if tab.failed_document() {
+            let detail = crate::session::page_of(tab.url()).map(|mut url| {
+                url.set_query(None);
+                url.set_fragment(None);
+                if tab.state.missing_local_file
+                    && let Ok(folder) = url.join(".")
+                {
+                    let mut label = address_label(folder.as_str());
+                    if label != "/" && label != "~/" && label.ends_with('/') {
+                        label.pop();
+                    }
+                    return label;
+                }
+                address_label(url.as_str())
+            });
+            (tab.failure_heading(), detail)
         } else if matches!(tab.error, Some(crate::tabs::PageError::MemoryLimit)) {
-            (tr("Browser could not open the page."), tr("This page ran out of memory."))
+            (tr("Browser could not open the page.").to_owned(), Some(tr("This page ran out of memory.").to_owned()))
         } else if let Some(crate::tabs::PageError::Failed(detail)) = &tab.error {
-            (tr("Browser could not open the page."), detail.as_str())
+            (tr("Browser could not open the page.").to_owned(), Some(detail.clone()))
         } else {
             return body.child(notice.child(heading(tr("You stopped this page."))).child(actions));
         };
-        let width = style::text_width(detail.to_owned(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)).ceil();
-        let detail = StringView::new(detail.to_owned());
-        let message = if width <= px(available) { detail.cut(true).centred(true).height(m::LABEL_ROW) } else { detail.lines(3) };
         if !compact {
             notice = notice.child(
                 olo_kit::canvas(|g, b| {
@@ -766,7 +803,13 @@ impl Browser {
                 .size(px(32.)),
             );
         }
-        body.child(notice.child(heading(title).cut(true).centred(true)).child(message).child(actions))
+        let title = StringView::new(title).bold(true);
+        notice = notice.child(if title.lines_at(available) > 1 { title.lines(3) } else { title.centred(true).height(m::LABEL_ROW) });
+        if let Some(detail) = detail {
+            let detail = StringView::new(detail);
+            notice = notice.child(if detail.lines_at(available) > 1 { detail.lines(3) } else { detail.centred(true).height(m::LABEL_ROW) });
+        }
+        body.child(notice.child(actions))
     }
 
     fn start_page(&self, cx: &Cx<Self>, width: f32, height: f32) -> Element {
@@ -907,7 +950,6 @@ impl Browser {
             Panel::Recovery => tr("From your last session"),
         };
         let narrow = width < 560.;
-        let compact = height < 326.;
         let mut rows = div().flex().flex_col();
         let mut footer = div().flex().gap(px(m::TIGHT)).items_center().justify_end();
         let mut has_footer = false;
@@ -1034,7 +1076,7 @@ impl Browser {
             }
             Panel::Downloads => {
                 if self.downloads.is_empty() {
-                    rows = rows.child(div().p(px(m::SPACING)).child(StringView::new("No downloads yet.").dim(true)));
+                    rows = rows.child(div().p(px(m::SPACING)).child(StringView::new("No downloads to show.").dim(true)));
                 }
                 // A button names the engine run that listed its download. The window may have
                 // taken another run's list by the time it handles the press.
@@ -1087,7 +1129,6 @@ impl Browser {
                 }
             }
         }
-        let pad = if narrow || compact { m::TIGHT } else { m::WINDOW_INSET };
         let mut header = div().h(px(m::CONTROL_HEIGHT)).flex_shrink_0().flex().items_center().child(div().min_w_0().flex_1().child(heading(title)));
         if panel == Panel::Suggestions && !narrow {
             header = header.child(StringView::new("Local matches").dim(true));
@@ -1096,7 +1137,7 @@ impl Browser {
         let mut body = div()
             .flex()
             .flex_col()
-            .p(px(pad))
+            .p(px(m::WINDOW_INSET))
             .gap(px(m::TIGHT))
             .size_full()
             .child(header)

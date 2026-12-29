@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use anyhow::Result;
-use otalk_examples::{demo, matches_demo_base};
+use otalk_examples::{demo, hours_release, matches_bundled_base, matches_demo_base};
 use otalk_package::{Effective, Layer, Package, Proof, Registry};
 
 const FIRST_RELEASES: [(&str, &str); 6] = [
@@ -21,6 +21,7 @@ fn the_first_releases_keep_their_original_manifests_and_files() -> Result<()> {
         let original = first(id)?;
         assert_eq!(original.manifest.version, 1);
         assert_eq!(original.inspect()?.sha256, digest);
+        assert!(matches_bundled_base(id, &original)?);
         assert!(matches_demo_base(id, &original)?);
         for file in original.files.keys() {
             let mut edited = original.clone();
@@ -108,6 +109,19 @@ fn archived_workspaces_can_upgrade_and_rollback_without_trusting_a_modified_sour
 
 fn first(id: &str) -> Result<Package> {
     Package::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("history").join(format!("{id}-v1")))
+}
+
+#[test]
+fn bundled_launch_recognizes_earlier_pure_otalk_packages() -> Result<()> {
+    for mut package in [first("fieldbook")?, hours_release(1)?, hours_release(2)?, hours_release(3)?] {
+        let id = package.manifest.id.as_str();
+        assert!(matches_bundled_base(id, &package)?);
+        assert!(!matches_bundled_base("rex", &package)?);
+        assert_eq!(matches_demo_base(id, &package)?, id == "fieldbook");
+        package.files.get_mut("app.otalk").unwrap().push(b' ');
+        assert!(!matches_bundled_base(id, &package)?);
+    }
+    Ok(())
 }
 
 fn control(id: &str) -> (&'static str, &'static str, &'static str) {

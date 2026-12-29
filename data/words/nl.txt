@@ -466,6 +466,9 @@ Een kluis hoort bij een project: start een hoofdagent om het eerste project van 
 A Vault item can have up to 100 attachments.
 Een kluisonderdeel kan maximaal 100 bijlagen hebben.
 
+The item list exceeds 64 MB. Nothing was imported.
+De lijst met onderdelen is groter dan 64 MB. Er is niets geïmporteerd.
+
 A Vault item’s attachments can hold up to 64 MB in all.
 De bijlagen van een kluisonderdeel kunnen samen maximaal 64 MB groot zijn.
 
@@ -1978,6 +1981,9 @@ Alles archiveren
 Archive All Ended
 Alle beëindigde archiveren
 
+Archive Screen
+Scherm archiveren
+
 Archive {} Chats
 {} chats archiveren
 
@@ -1998,6 +2004,9 @@ Armada kan zijn instellingen niet lezen
 
 Armada Couldn’t Save Its Settings
 Armada kon zijn instellingen niet bewaren
+
+Armada can’t find your SSH host keys because HOME doesn’t name an absolute path.
+Armada kan de SSH-hostsleutels niet vinden omdat HOME geen absoluut pad bevat.
 
 Armada Started Fresh
 Armada is opnieuw begonnen
@@ -2148,6 +2157,9 @@ Stel hier een vraag over uw agenda’s. De assistent krijgt de afspraken uit de 
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 Vraag een agent om een standup, een burn-down of iets anders dat hij bij kan houden, en hij zet het hier vast (oa pin set). Wat u op een pin indrukt, wordt gezegd tegen de agent die hem maakte.
+
+Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project.
+Vraag een agent om een pagina of app te openen. Het scherm verschijnt hier, zodat je kunt meekijken of de besturing kunt overnemen. Een scherm dat je hieronder start, hoort bij je account en staat los van het project.
 
 Ask anything about the forecast here: the assistant has all of it, hour by hour.
 Stel hier een vraag over het weer. De assistent beschikt over de volledige verwachting, uur voor uur.
@@ -2639,6 +2651,35 @@ Backspace
 
 Backup
 Back-up
+
+Saved “{}”, sealed.
+‘{}’ is versleuteld opgeslagen.
+
+Export Settings
+Instellingen exporteren
+
+Import Settings
+Instellingen importeren
+
+{} KB
+{} kB
+
+, on another computer
+, op een andere computer
+
+Olo skipped the backup’s copy of {} because the login keyring entry changed during the import.
+Olo heeft {} uit de reservekopie overgeslagen omdat de vermelding in de aanmeldsleutelbos tijdens het importeren veranderde.
+
+Import it to restore {}.
+Importeer deze reservekopie om {} te herstellen.
+
+{n} passwords and sign-ins
+one: {n} wachtwoord of aanmelding
+other: {n} wachtwoorden en aanmeldingen
+
+{n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
+one: Na het opslaan van de instellingen is {n} bestand aangemaakt. De eerdere reservekopie kan de vorige inhoud ervan niet herstellen.
+other: Na het opslaan van de instellingen zijn {n} bestanden aangemaakt. De eerdere reservekopie kan de vorige inhoud ervan niet herstellen.
 
 Backup didn’t finish
 Back-up onvolledig
@@ -4505,7 +4546,7 @@ Niet in cache op te slaan
 Couldn't check for a newer release.
 Controleren op een nieuwere versie is mislukt.
 
-Couldn't create a folder: {}
+Couldn’t create a folder: {}
 Map maken mislukt: {}
 
 Couldn't create a link: {}
@@ -5328,7 +5369,7 @@ Deskbar is gestopt. Olo heeft vijf keer geprobeerd Deskbar opnieuw te starten. S
 Deskbar:
 Deskbar:
 
-Deskbar: a {} widget measured “{}”, which this computer hasn't; it measures {} instead.
+Deskbar: a {} widget measured “{}”, which this computer hasn’t; it measures {} instead.
 Deskbar: een widget voor {} mat ‘{}’. Deze computer heeft dat niet. De widget meet nu {}.
 
 Desktop
@@ -5391,11 +5432,114 @@ Ingebouwd scherm dimmen bij inactiviteit
 Dim the display while you look away
 Scherm dimmen als u wegkijkt
 
+Signed in to {} on {}.
+Aangemeld bij {} op {}.
+
+The previous sign-in file is still on the host. Check its permissions before removing it.
+Het vorige aanmeldbestand staat nog op de host. Controleer de rechten voordat u het verwijdert.
+
+The host couldn’t finish saving the new sign-in. If it loses power, you may need to sign in again.
+De host kon de nieuwe aanmelding niet volledig opslaan. Bij stroomuitval moet u zich mogelijk opnieuw aanmelden.
+
+Check the new account in Providers.
+Controleer het nieuwe account onder Aanbieders.
+
+No agents are scheduled to restart.
+Voor geen enkele agent is een herstart gepland.
+
+{n} agents are scheduled to restart.
+one: Voor {n} agent is een herstart gepland.
+other: Voor {n} agenten is een herstart gepland.
+
+The host couldn’t confirm how sign-in ended. Check the connection and try again.
+De host kon de uitkomst van de aanmelding niet bevestigen. Controleer de verbinding en probeer het opnieuw.
+
+Starting {} sign-in…
+Aanmelding bij {} starten…
+
+Selecting Google OAuth and waiting for sign-in URL…
+Google OAuth selecteren en wachten op de aanmeld-URL…
+
+Open the URL in your browser, sign in, and paste the authorization code below.
+Open de URL in uw browser, meld u aan en plak de autorisatiecode hieronder.
+
+Open the URL in your browser and enter the one-time code shown above. Sign-in finishes automatically.
+Open de URL in uw browser en voer de eenmalige code hierboven in. De aanmelding wordt automatisch voltooid.
+
+Exchanging authorization code with {}…
+Autorisatiecode uitwisselen met {}…
+
+Existing {} account was left untouched.
+Het huidige account voor {} is ongewijzigd.
+
+Sign-in cancelled. Existing {} account unchanged.
+Aanmelding geannuleerd. Het huidige account voor {} is ongewijzigd.
+
+{} sign-in timed out after 10 minutes.
+De 10 minuten voor het aanmelden bij {} zijn verstreken.
+
+{} sign-in exited before completing (exit {}).
+De aanmelding bij {} is voortijdig beëindigd (code {}).
+
+Provider rejected that authorization code. Try signing in again or paste a fresh code.
+De aanbieder heeft de code geweigerd. Meld u opnieuw aan of plak een nieuwe code.
+
+Google did not accept that authorization code. It may have expired or been used already. Start a new sign-in and try again.
+Google heeft de code geweigerd. De code is mogelijk verlopen of al gebruikt. Meld u opnieuw aan.
+
+Antigravity could not reach Google to finish signing in. Check this host’s network connection, then start a new sign-in.
+Antigravity kon Google niet bereiken. Controleer de netwerkverbinding van deze host en meld u opnieuw aan.
+
+Antigravity could not finish signing in. Start a new sign-in, or run “agy login” in a terminal on this host to see Antigravity’s own error.
+Antigravity kon de aanmelding niet voltooien. Meld u opnieuw aan of voer “agy login” uit in een terminal op deze host om de foutmelding van Antigravity te zien.
+
+Antigravity asks which plan to use for this Google account, and this sign-in cannot ask you yet. Run “agy login” in a terminal on this host to sign in and choose a plan.
+Antigravity vraagt welk abonnement u voor dit Google-account wilt gebruiken. U kunt dat hier nog niet kiezen. Voer “agy login” uit in een terminal op deze host om u aan te melden en een abonnement te kiezen.
+
+The host couldn’t start sign-in. Try again in a moment.
+De host kon de aanmelding niet starten. Probeer het over een ogenblik opnieuw.
+
+This sign-in is no longer available. Start a new sign-in.
+Deze aanmelding is niet meer beschikbaar. Meld u opnieuw aan.
+
+The host couldn’t send the code to the sign-in program. Start a new sign-in.
+De host kon de code niet naar het aanmeldprogramma sturen. Meld u opnieuw aan.
+
+The host couldn’t create a private sign-in folder. Check the folder’s permissions and free space.
+De host kon geen privémap voor de aanmelding maken. Controleer de rechten en de vrije ruimte.
+
+The host couldn’t start {}. Check that the program is installed and can run.
+De host kon {} niet starten. Controleer of het programma is geïnstalleerd en uitgevoerd mag worden.
+
+The host couldn’t save the {} sign-in folder to disk. Check the disk and try again.
+De host kon de aanmeldmap voor {} niet op schijf opslaan. Controleer de schijf en probeer het opnieuw.
+
+The host couldn’t remove ~/{}. Check the folder’s permissions and try again.
+De host kon ~/{} niet verwijderen. Controleer de rechten van de map en probeer het opnieuw.
+
+The host couldn’t save ~/{}. Check the folder’s permissions and free space.
+De host kon ~/{} niet opslaan. Controleer de rechten van de map en de vrije ruimte.
+
+The authorization code is too long. Copy only the code from the browser.
+De autorisatiecode is te lang. Kopieer alleen de code uit de browser.
+
+Authorization code cannot be empty.
+Voer een autorisatiecode in.
+
+Authorization code must be a single line without control characters.
+De autorisatiecode moet op één regel staan, zonder stuurtekens.
+
+{} sign-in has ended. Start a new sign-in.
+De aanmelding bij {} is beëindigd. Meld u opnieuw aan.
+
+The host couldn’t verify the sign-in file from {}. Start a new sign-in.
+De host kon het aanmeldbestand van {} niet controleren. Meld u opnieuw aan.
+
+Direct sign-in
+Directe aanmelding
+
 Direct host sign-in ({})
 Directe aanmelding op de host ({})
-
-Direct · auto-resumes agents
-Direct · hervat agents zelf
 
 Disable Copy-on-Write on index.db
 Copy-on-write voor index.db uitschakelen
@@ -5462,6 +5606,18 @@ Schijf:
 
 DiskBackup
 DiskBackup
+
+DiskBackup can’t use the “config” file here. Choose another folder.
+DiskBackup kan het bestand ‘config’ hier niet gebruiken. Kies een andere map.
+
+DiskBackup couldn’t open “config” in {}. Passwords couldn’t provide a key ({}).
+DiskBackup kon ‘config’ in {} niet openen. Passwords kon geen sleutel leveren ({}).
+
+None of the keys in Passwords could open “config” in {}.
+Geen van de sleutels in Passwords kon ‘config’ in {} openen.
+
+DiskBackup is already setting up a backup. Try again when it finishes.
+DiskBackup stelt al een reservekopie in. Probeer het daarna opnieuw.
 
 DiskBackup backs up to a Google account’s Drive through that account’s own app, which Olo makes once for each account you connect (Mail and Calendar sign in through it too). Connect yours in Preferences ▸ Integrations ▸ Google: it shows here as soon as it’s connected.
 DiskBackup gebruikt een eigen app om back-ups in uw Google Drive te bewaren. Olo maakt die app één keer per gekoppeld account. Mail en Agenda gebruiken hem ook. Koppel uw account in Voorkeuren ▸ Integraties ▸ Google. Het verschijnt dan direct hier.
@@ -5581,9 +5737,6 @@ other: Niet storen (nog {n} minuten)
 
 Do Not Disturb is on
 Niet storen staat aan
-
-Do Not Disturb is on — {} unread
-Niet storen staat aan — {} ongelezen
 
 Do the result's other action
 De andere actie van het resultaat uitvoeren
@@ -5953,6 +6106,12 @@ Rand
 
 Edge to edge
 Van rand tot rand
+
+“{}” couldn’t be saved.
+‘{}’ kon niet worden bewaard.
+
+Edited
+Bewerkt
 
 Edit
 Bewerken
@@ -7346,7 +7505,7 @@ GPU
 GPU:
 GPU:
 
-GPUs are tuned only in the person's own session (polkit asks there).
+GPUs are tuned only in the person’s own session (polkit asks there).
 GPU’s kunt u alleen instellen vanuit uw eigen sessie. Daar vraagt polkit om toestemming.
 
 Game controller
@@ -7862,6 +8021,12 @@ Hoog
 High dynamic range (HDR)
 Hoog dynamisch bereik (HDR)
 
+{} now
+nu {}
+
+{} {} to {}
+{} {} tot {}
+
 High {}, low {}
 Maximum {}, minimum {}
 
@@ -8176,8 +8341,8 @@ Geïmporteerde items blijven in je wachtwoordopslag.
 Imported the key.
 Sleutel geïmporteerd.
 
-Imported {}{}{}. Apps that are open take some settings when they next start.{}
-Geïmporteerd: {}{}{}. Sommige instellingen worden pas bij de volgende start van geopende apps toegepast.{}
+Imported {}. Apps that are open take some settings when they next start.{}
+Geïmporteerd: {}. Sommige instellingen worden pas bij de volgende start van geopende apps toegepast.{}
 
 Imported “{}” into the Vault.
 ‘{}’ in de kluis geïmporteerd.
@@ -9590,7 +9755,7 @@ De id voor oa: {}
 Its key is damaged.
 De sleutel is beschadigd.
 
-Its key isn't in this login keyring: it opens only on the computer that made it.
+Its key isn’t in this login keyring: it opens only on the computer that made it.
 De sleutel staat niet in deze aanmeldsleutelbos. Openen kan alleen op de computer waarop dit is aangemaakt.
 
 Its lead was told too: it may do this itself where it judges that right, or ask you.
@@ -9778,6 +9943,12 @@ Job {} geslaagd
 Job {} started
 Job {} gestart
 
+The selected jobs had already ended.
+De geselecteerde jobs waren al beëindigd.
+
+The job had already ended.
+De job was al beëindigd.
+
 Job {} was cancelled
 Job {} geannuleerd
 
@@ -9913,6 +10084,9 @@ Bureaublad vlot houden
 Keep the desktop responsive
 Bureaublad vlot houden
 
+Keep the new refresh rate of {}?
+De nieuwe vernieuwingsfrequentie van {} behouden?
+
 Keep the new resolution of {}?
 De nieuwe resolutie van {} behouden?
 
@@ -10044,6 +10218,9 @@ Toetshints
 
 Keyboard Profile
 Toetsenbordprofiel
+
+Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.
+Olo kon ‘{}’ niet lezen. Controleer het bestand en de toegangsrechten. Je sneltoetsen zijn niet gewijzigd.
 
 Keyboard Shortcuts
 Sneltoetsen
@@ -10620,6 +10797,20 @@ Limieten:
 
 Line
 Regel
+
+Line {}, Column {}
+Regel {}, kolom {}
+
+{n} words
+one: {n} woord
+other: {n} woorden
+
+{} of {n} words
+one: {} van {n} woord
+other: {} van {n} woorden
+
+Latin-1 (saved as UTF-8)
+Latin-1 (wordt opgeslagen als UTF-8)
 
 Line Numbers
 Regelnummers
@@ -11566,6 +11757,9 @@ Verplaatsen naar
 Move Up
 Omhoog
 
+A window from {} hasn’t opened at the destination yet.
+Een venster van {} is op de bestemming nog niet geopend.
+
 Move Window
 Venster verplaatsen
 
@@ -11703,6 +11897,9 @@ Muziekkwaliteit (AAC)
 
 Mute
 Dempen
+
+Muted
+Gedempt
 
 Mute All
 Alles dempen
@@ -12670,7 +12867,7 @@ Nog niet toegepast.
 Not applied.
 Niet toegepast.
 
-Not applied: an administrator's password is needed.
+Not applied: an administrator’s password is needed.
 Niet toegepast: een beheerderswachtwoord is nodig.
 
 Not asked yet
@@ -12891,6 +13088,9 @@ Hier is niets
 
 Nothing Is Pinned
 Niets vastgezet
+
+Nothing typed: {}’s terminal was still connecting. Type it again.
+Niets ingevoerd. De terminal van {} was nog aan het verbinden. Typ de tekst opnieuw.
 
 Nothing Written
 Niets geschreven
@@ -13323,6 +13523,12 @@ Olo Rex Client-voorkeuren…
 
 Olo Rex Client Settings…
 Olo Rex Client-instellingen…
+
+Only accounts in {} can sign in. Rex keeps any existing default account.
+Alleen accounts in {} kunnen zich aanmelden. Rex behoudt het standaardaccount als dat er is.
+
+Sessions run as {}, with that account’s files and permissions. Rex keeps any existing default account.
+Sessies draaien als {}, met de bestanden en rechten van dat account. Rex behoudt het standaardaccount als dat er is.
 
 Olo Rex Client adds these entries to {} as {}:
 Olo Rex Client voegt deze vermeldingen toe aan {} als {}:
@@ -14083,6 +14289,9 @@ Overige updates
 Other releases:
 Andere versies:
 
+Other secrets
+Andere geheimen
+
 Other workspaces’ applications start collapsed
 Apps van andere werkbladen ingeklapt tonen
 
@@ -14443,6 +14652,72 @@ Passwords heeft de verbinding verloren. Olo vraagt weer om toestemming.
 Passwords on this screen has no SSH keys shared with it.
 Passwords op dit scherm heeft geen SSH-sleutels die ermee gedeeld zijn.
 
+Synced {}
+Gesynchroniseerd · {}
+
+some items left out
+enkele onderdelen overgeslagen
+
+Redoing…
+Opnieuw uitvoeren…
+
+Deleted “{}”.
+‘{}’ verwijderd.
+
+Passwords was reset
+Passwords is opnieuw ingesteld
+
+Opening {}
+{} openen
+
+Keyring
+Sleutelbos
+
+Unlock Keyring
+Sleutelbos ontgrendelen
+
+Authentication required
+Verificatie vereist
+
+Unlock programs’ secrets
+Programmageheimen ontgrendelen
+
+Unlock at login
+Bij aanmelden ontgrendelen
+
+Your login password changed. Type your previous password to unlock the secrets programs keep.
+Uw aanmeldwachtwoord is gewijzigd. Voer uw vorige wachtwoord in om de geheimen van programma’s te ontgrendelen.
+
+Type your login password to unlock saved sign-ins, keys and Wi-Fi passwords.
+Voer uw aanmeldwachtwoord in om opgeslagen aanmeldgegevens, sleutels en wifiwachtwoorden te ontgrendelen.
+
+Type your login password once. Olo will unlock saved sign-ins, keys and Wi-Fi passwords when you log in.
+Voer eenmalig uw aanmeldwachtwoord in. Voortaan ontgrendelt Olo bij het aanmelden uw opgeslagen aanmeldgegevens, sleutels en wifiwachtwoorden.
+
+Type your login password to move saved sign-ins, keys and Wi-Fi passwords from GNOME Keyring. Olo will unlock them when you log in.
+Voer uw aanmeldwachtwoord in om opgeslagen aanmeldgegevens, sleutels en wifiwachtwoorden uit de GNOME-sleutelbos over te zetten. Olo ontgrendelt ze bij het aanmelden.
+
+A program needs the secrets in “{}”. Type your password to unlock the keyring.
+Een programma heeft de geheimen in ‘{}’ nodig. Voer uw wachtwoord in om de sleutelbos te ontgrendelen.
+
+Only {} can sign in while a device is connected.
+Zolang er een apparaat is verbonden, kan alleen {} zich aanmelden.
+
+Only an Olo session can start while a device is connected.
+Zolang er een apparaat is verbonden, kunt u alleen een Olo-sessie starten.
+
+No one has signed in yet.
+Er is nog niemand aangemeld.
+
+There’s no session named “{}”.
+Er is geen sessie met de naam ‘{}’.
+
+There’s no account for “{}”.
+Er is geen account voor ‘{}’.
+
+{} ended ({})
+{} is gestopt ({})
+
 Passwords unlocked without asking
 Passwords ontgrendeld zonder te vragen
 
@@ -14760,13 +15035,13 @@ Vermogenslimiet
 Power-saving profile
 Energiebesparingsprofiel
 
-Power: the GPUs' tuning is as it was here. {} Preferences ▸ Power sets it.
+Power: the GPUs’ tuning is as it was here. {} Preferences ▸ Power sets it.
 Energie: de GPU-instellingen op deze computer zijn behouden. {} U kunt ze wijzigen in Voorkeuren ▸ Energie.
 
-Power: the backup's GPU tuning couldn't be read, so it's as it was here.
+Power: the backup’s GPU tuning couldn’t be read, so it’s as it was here.
 Energie: de GPU-instellingen uit de back-up konden niet worden gelezen. De lokale instellingen zijn behouden.
 
-Power: what each power mode puts the processors and GPUs on came along; each GPU's own clocks are this computer's.
+Power: what each power mode puts the processors and GPUs on came along; each GPU’s own clocks are this computer’s.
 Energie: de instellingen voor processors en GPU’s per energiemodus zijn overgenomen. De klokfrequenties van elke GPU blijven die van deze computer.
 
 PowerShell
@@ -14982,6 +15257,18 @@ Programma’s op ‘{}’ mogen deze computer via Olo Rex Client gebruiken volge
 Programs’ Secrets
 Geheimen van programma’s
 
+Programs’ secrets are locked
+De geheimen van programma’s zijn vergrendeld
+
+Programs can’t read their sign-ins, keys and Wi-Fi passwords until you unlock them with your login password.
+Programma’s kunnen hun aanmeldgegevens, sleutels en wifiwachtwoorden pas lezen als u die ontgrendelt met uw aanmeldwachtwoord.
+
+Olo can’t ask for your login password because Authentication isn’t running. Start it in Preferences ▸ Services.
+Olo kan niet om uw aanmeldwachtwoord vragen omdat de dienst Authenticatie niet actief is. Start deze in Voorkeuren ▸ Diensten.
+
+Olo couldn’t open the keyring. See Preferences ▸ Security ▸ Codes & Secrets for details.
+Olo kon de sleutelbos niet openen. Zie Voorkeuren ▸ Beveiliging ▸ Codes en geheimen voor meer informatie.
+
 Programs’ secrets are locked: {}.
 De geheimen van programma’s zijn vergrendeld: {}.
 
@@ -15174,6 +15461,9 @@ other: {n} jobs opnieuw uitgevoerd.
 
 Range
 Bereik
+
+Rate
+Overdrachtssnelheid
 
 Rate limited
 Te veel verzoeken
@@ -16503,7 +16793,7 @@ Saved {} from this computer’s Vault.
 Saved “{}”.
 ‘{}’ opgeslagen.
 
-Saved, but it can't be reopened: {}
+Saved, but it can’t be reopened: {}
 Opgeslagen, maar opnieuw openen mislukt: {}
 
 Saved: given to {} again at its next compaction.
@@ -16697,6 +16987,21 @@ Zoek: woorden, kind:, result:, since:
 
 Search: words, program:, level:, since:
 Zoeken: woorden, program:, level:, since:
+
+All Columns
+Alle kolommen
+
+No rows.
+Geen rijen.
+
+No rows match.
+Geen overeenkomende rijen.
+
+{} table, {}
+{}-tabel, {}
+
+Only the first {} of {} are shown and searched.
+Van {1} worden alleen de eerste {0} getoond en doorzocht.
 
 Searching…
 Bezig met zoeken…
@@ -17737,6 +18042,9 @@ Traagste compilaties
 Small
 Klein
 
+Small Month
+Kleine kalender
+
 Small: one line. Medium and Large: all it shows, Large's sky bigger.
 Klein: één regel. Middelgroot en groot tonen alle gegevens, bij groot met een groter hemelbeeld.
 
@@ -18139,7 +18447,7 @@ Stop Remote Control
 Bediening op afstand stoppen
 
 Stop Saving
-Bewaren stoppen
+Opslaan stoppen
 
 Stop Scanning
 Scannen stoppen
@@ -18201,6 +18509,9 @@ Stop {} voordat je Agentschermen bijwerkt.
 
 Stop {} of {} Screens
 {} van {} schermen stoppen
+
+{} wasn’t started. Choose its conversation first.
+{} is niet gestart. Kies eerst het gesprek.
 
 Stop {} to choose its conversation.
 Stop {} om het gesprek te kiezen.
@@ -18644,6 +18955,9 @@ Tik
 Tap and drag
 Tikken en slepen
 
+Tap Option (the Super key) on its own for the command palette
+Alleen Option (de Super-toets) indrukken voor het opdrachtenpalet
+
 Tap the Windows key on its own for the command palette
 Alleen de Windows-toets indrukken voor het opdrachtenpalet
 
@@ -18727,6 +19041,9 @@ Temperatuur ({})
 
 Terminal
 Terminal
+
+Ending the session will stop the shells in your Terminal tabs and the programs running in them. You may lose unsaved work.
+Als u de sessie beëindigt, stoppen de shells in uw Terminal-tabbladen en de programma’s die daarin draaien. Niet-opgeslagen werk kan verloren gaan.
 
 Terminal Daemon…
 Terminaldienst…
@@ -18818,7 +19135,7 @@ Ongeldige waarde.
 That isn't one of the repository's worktrees.
 Dit is geen werkboom van deze repository.
 
-That isn't the backup's password.
+That isn’t the backup’s password.
 Dit is niet het wachtwoord van de back-up.
 
 That isn’t a Copr project’s name.
@@ -19041,7 +19358,7 @@ De back-up is beschadigd.
 The backup {} didn’t finish: {}
 Back-up {} is niet voltooid: {}
 
-The backup's password is needed to open it.
+The backup’s password is needed to open it.
 Voer het wachtwoord van de back-up in om deze te openen.
 
 The backups can’t be listed: {}.
@@ -19544,7 +19861,7 @@ The pin stays as it is, and {} can set a command again.
 De pin blijft zoals hij is, en {} kan opnieuw een opdracht instellen.
 
 The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.
-De pin is verwijderd terwijl ‘{}’ werd opgeslagen. Kies in Agentpins Weergave ▸ Acties ▸ Bewaren stoppen om het opslaan te stoppen.
+De pin is verwijderd tijdens het opslaan van ‘{}’. Kies in Agentpins Weergave ▸ Acties ▸ Opslaan stoppen.
 
 The place search answered {}.
 De locatiezoekopdracht gaf {} terug.
@@ -19939,13 +20256,13 @@ Deze Olo is vanuit broncode gebouwd en werkt bij vanuit die build, niet via rele
 This Olo was built without Token Manager for hosts, so none can be installed.
 Deze Olo is gebouwd zonder de Token Manager voor hosts en kan er daarom geen installeren.
 
-This PDF can't be edited, so it can't be saved.
+This PDF can’t be edited, so it can’t be saved.
 Deze PDF kan niet worden bewerkt en daarom niet worden opgeslagen.
 
-This PDF can't be edited.
+This PDF can’t be edited.
 Deze PDF kan niet worden bewerkt.
 
-This PDF can't be read.
+This PDF can’t be read.
 Deze PDF kan niet worden gelezen.
 
 This PDF has no pages.
@@ -20211,7 +20528,7 @@ Dit is het aanbevolen profiel voor dit touchpad.
 This is your own account: systemd writes one link in it, {}/.config/systemd/user/sockets.target.wants/podman.socket.
 Dit is uw eigen account: systemd schrijft er één koppeling in, {}/.config/systemd/user/sockets.target.wants/podman.socket.
 
-This isn't an Olo backup.
+This isn’t an Olo backup.
 Dit is geen back-up van Olo.
 
 This isn't the session at the computer, so the computer isn't restarted.
@@ -20470,6 +20787,9 @@ Wil je het bestand weer gebruiken, sluit Armada dan af en geef het weer de naam 
 To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 Zet Olo’s typhulp aan in Voorkeuren ▸ Olo Rex Client om die te gebruiken.
 
+To watch a project’s agent, open Agent Screens in Olo Agent Armada.
+Open Agentschermen in Olo Agent Armada om een agent van een project te volgen.
+
 To {}
 Naar {}
 
@@ -20538,6 +20858,9 @@ Token Manager kan zijn overzicht van de instellingen van je clients niet lezen
 
 Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
 Token Manager kon niet overdragen tijdens lopende verzoeken en bleef draaien. Klik op Bijwerken zodra deze klaar zijn.
+
+Token Manager couldn’t save {} ({}). It will try again in 30 seconds.
+Token Manager kon {} niet opslaan ({}). Over 30 seconden probeert het programma het opnieuw.
 
 Token Manager couldn’t be opened: {}
 Token Manager kon niet worden geopend: {}
@@ -21916,6 +22239,9 @@ Spanning
 Volume
 Volume
 
+Volume {}%
+Volume {}%
+
 Volume:
 Volume:
 
@@ -22086,6 +22412,9 @@ Meekijken op agentschermen
 
 Watch for stuck processes, leaks and memory hogs
 Letten op vastgelopen processen, geheugenlekken en grootverbruikers
+
+Watch this project’s agents here. Name a screen below to start your own.
+Volg hier de agenten van dit project. Geef hieronder een naam op om je eigen scherm te starten.
 
 Watchdog
 Procesbewaking
@@ -22426,16 +22755,16 @@ Wifi in- of uitschakelen is mislukt.
 Wi-Fi networks
 Wifinetwerken
 
-Wi-Fi: there's no NetworkManager here to save the networks in.
+Wi-Fi: there’s no NetworkManager here to save the networks in.
 Wifi: er is geen NetworkManager beschikbaar om de netwerken in te bewaren.
 
-Wi-Fi: {} didn't come along ({}, set up with the other computer's certificates): join {} again here.
+Wi-Fi: {} didn’t come along ({}, set up with the other computer’s certificates): join {} again here.
 Wifi: {} is niet overgenomen ({}, gebruikt de certificaten van de andere computer). Verbind hier opnieuw met {}.
 
 Wi-Fi: {} saved here, {}.
 Wifi: {} hier opgeslagen, {}.
 
-Wi-Fi: “{}” couldn't be saved here ({}).
+Wi-Fi: “{}” couldn’t be saved here ({}).
 Wifi: ‘{}’ hier opslaan is mislukt ({}).
 
 Wide
@@ -23914,6 +24243,31 @@ olo-complete reageerde niet tijdens het leren.
 olo-complete didn’t start: Deskbar’s Upgrade installs it.
 olo-complete is niet gestart. Kies Olo bijwerken in de Deskbar om het te installeren.
 
+Terminal Daemon
+Terminaldienst
+
+{n} shells
+one: {n} shell
+other: {n} shells
+
+Here in Terminal
+Hier
+
+Elsewhere
+Elders
+
+Not shown
+Niet getoond
+
+olo-termd isn’t running.
+olo-termd is niet actief.
+
+olo-termd isn’t responding.
+olo-termd reageert niet.
+
+Couldn’t start olo-termd. {}
+Kan olo-termd niet starten. {}
+
 olo-termd is running (process {}, up {}).
 olo-termd is actief (proces {}, draait al {}).
 
@@ -24064,6 +24418,9 @@ op netvoeding, laadlimiet {}%
 
 plugged in, held at the {}% limit
 op netvoeding, lading op {}% gehouden
+
+plugged in
+aangesloten op netstroom
 
 plugged in, not charging
 op netvoeding, laadt niet op
@@ -24767,6 +25124,7 @@ one: {n} account bijgewerkt.
 other: {n} accounts bijgewerkt.
 
 {n} actions
+one: {n} actie
 other: {n} acties
 
 {n} agent screens are running. Click to watch them.
@@ -25006,6 +25364,7 @@ one: {n} minuut geleden
 other: {n} minuten geleden
 
 {n} more
+one: nog {n}
 other: nog {n}
 
 {n} more lines aren’t shown: it isn’t offered to copy.
@@ -25027,6 +25386,28 @@ other: {n} nieuwe items in Activiteit
 {n} new items on Agent Pins
 one: {n} nieuw item in Agentpins
 other: {n} nieuwe items in Agentpins
+
+{n} notifications
+one: {n} melding
+other: {n} meldingen
+
+{n} snoozed
+one: {n} uitgesteld
+other: {n} uitgesteld
+
+Quiet by schedule
+Stil volgens schema
+
+{n} recordings
+one: {n} opname
+other: {n} opnamen
+
+{} of {n} recordings
+one: {} van {n} opname
+other: {} van {n} opnamen
+
+{} × {} pixels
+{} × {} pixels
 
 {n} new notifications
 one: {n} nieuwe melding
@@ -25789,9 +26170,6 @@ De geschiedenis en afbeeldingen van {} worden verwijderd. De Chrome-profielen en
 
 {} hasn’t answered for {} seconds
 {} antwoordt al {} seconden niet
-
-{} host account updated ({}) — live agents restarting with verified resume.
-{}-hostaccount bijgewerkt ({}) — lopende agents starten opnieuw en hervatten geverifieerd.
 
 {} hosts are not supported yet
 {}-hosts worden nog niet ondersteund
@@ -27181,10 +27559,10 @@ other: ‘{}’ en nog {n} programma’s zijn actief in dit venster. Toch sluite
 “{}” can use the requested item.
 ‘{}’ mag het gevraagde item gebruiken.
 
-“{}” can't be found.
+“{}” can’t be found.
 ‘{}’ is niet gevonden.
 
-“{}” can't be imported. {}
+“{}” can’t be imported. {}
 ‘{}’ importeren is niet mogelijk. {}
 
 “{}” can't go inside itself.
@@ -27343,13 +27721,13 @@ StyledEdit kan de afbeelding ‘{}’ niet lezen.
 “{}” isn't an IP address.
 ‘{}’ is geen IP-adres.
 
-“{}” isn't in the Trash any more
+“{}” isn’t in the Trash any more
 ‘{}’ staat niet meer in de prullenbak
 
 “{}” isn't known
 ‘{}’ is onbekend
 
-“{}” isn't there any more
+“{}” isn’t there any more
 ‘{}’ staat niet meer op deze plek
 
 “{}” isn't understood
@@ -27454,10 +27832,13 @@ Misschien staat ‘{}’ nog in de map van {}. Open {} en kies {} om alle daar g
 “{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
 ‘{}’ is niet verwijderd, maar kon daar niet worden teruggezet: {}. Het staat nu in {}.
 
+“{}” wasn’t deleted. It’s now named “{}” in the backups folder.
+‘{}’ is niet verwijderd. Het staat nu als ‘{}’ in de map met back-ups.
+
 “{}” wasn’t deleted; it is now named “{}” in the same folder.
 ‘{}’ is niet verwijderd; het heet nu ‘{}’ in dezelfde map.
 
-“{}”, made {}{}. What's checked comes back:
+“{}”, made {}{}. What’s checked comes back:
 ‘{}’, gemaakt {}{}. Aangevinkte onderdelen worden teruggezet:
 
 “{}”’s folder is now {}. Agents already running stay where they are.
@@ -27803,6 +28184,12 @@ Een fictieve plaats
 Prepare the Upgrade to Fedora {}…
 Upgrade naar Fedora {} voorbereiden…
 
+New Screen on This Computer…
+Nieuw scherm op deze computer…
+
+New Screen on {}…
+Nieuw scherm op {}…
+
 New Screen…
 Nieuw scherm…
 
@@ -27858,15 +28245,19 @@ New Package
 Nieuw pakket
 
 Updated {n}
+one: {n} bijgewerkt
 other: {n} bijgewerkt
 
 Installed {n}
+one: {n} geïnstalleerd
 other: {n} geïnstalleerd
 
 Removed {n}
+one: {n} verwijderd
 other: {n} verwijderd
 
 Downgraded {n}
+one: {n} teruggezet naar een vorige versie
 other: {n} teruggezet naar een vorige versie
 
 Reinstall {n} packages
@@ -27877,6 +28268,7 @@ Reinstall {}
 {} opnieuw installeren
 
 Reinstalled {n}
+one: {n} opnieuw geïnstalleerd
 other: {n} opnieuw geïnstalleerd
 
 New moon
@@ -28504,6 +28896,12 @@ Er hoeft niets te veranderen.
 
 Setup kept your login screen because it can only restore GDM or SDDM.
 Het installatieprogramma heeft uw aanmeldscherm behouden omdat het alleen GDM of SDDM kan herstellen.
+
+Setup paused to protect running screens ({}). Check the Agent Screens app, too. Try again when the screens have stopped.
+De installatie is gepauzeerd om actieve schermen te beschermen ({}). Kijk ook in de app Agentschermen. Probeer het opnieuw zodra de schermen zijn gestopt.
+
+Setup paused to protect running screens on this host ({}). Try again when the screens have stopped.
+De installatie is gepauzeerd om actieve schermen op deze host te beschermen ({}). Probeer het opnieuw zodra de schermen zijn gestopt.
 
 Olo couldn’t add the plymouth hook. Add plymouth after systemd or udev in the active mkinitcpio HOOKS list, then try again.
 Olo kon de hook plymouth niet toevoegen. Voeg plymouth na systemd of udev toe aan de actieve HOOKS-lijst van mkinitcpio en probeer het opnieuw.
@@ -31901,6 +32299,123 @@ Er zijn een nieuwere kernel en linux-firmware met de luidsprekerinstellingen voo
 A kernel update may restore sound.
 Een kernelupdate kan het geluid herstellen.
 
+Guard the keys against a flood of controller events
+Bescherm de toetsen tegen te veel meldingen van de controller
+
+Guard the Keys
+Toetsen beschermen
+
+Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
+Herhaalde meldingen van de ingebouwde laptopcontroller kunnen de helderheidstoetsen, de laadindicator en de detectie van USB-C vertragen. Eén ThinkPad P1 meldde de oplader 23 keer per seconde. Olo bouwt olo_ec_storm voor deze kernel en laadt de module bij elke start. Tijdens de verwerking van de eerste melding telt de module herhalingen en laat hij andere meldingen door.
+
+TCP could send with BBRv3
+TCP kan met BBRv3 verzenden
+
+Use BBRv3
+BBRv3 gebruiken
+
+New TCP connections use {0}. BBRv3 estimates the available bandwidth and round-trip time to pace outgoing data. On a 50 Mbit/s link with a 40 ms round trip, BBRv3 sent 45.8 Mbit/s with a 43 ms round trip. CUBIC sent 47.1 Mbit/s with a 69 ms round trip. The sender controls the speed of incoming data. {1}
+Nieuwe TCP-verbindingen gebruiken {0}. BBRv3 schat de beschikbare bandbreedte en retourtijd om de verzendsnelheid te regelen. Op een verbinding van 50 Mbit/s met een retourtijd van 40 ms haalde BBRv3 45,8 Mbit/s bij een retourtijd van 43 ms. CUBIC haalde 47,1 Mbit/s bij 69 ms. De afzender bepaalt de snelheid van binnenkomende gegevens. {1}
+
+CUBIC is the Linux default. During an upload, it fills the queue on the slowest link until a packet drops. Other traffic waits behind it.
+Linux gebruikt standaard CUBIC. Tijdens een upload vult CUBIC de wachtrij op het traagste deel van de verbinding totdat er een pakket verloren gaat. Ander verkeer moet wachten.
+
+In the same test, BBRv1 retransmitted 0.6% of its data and BBRv3 retransmitted 0.03%. Alongside a CUBIC connection, BBRv1 took 40 of the 50 Mbit/s. BBRv3 took 25 Mbit/s.
+In dezelfde test verzond BBRv1 0,6% van de gegevens opnieuw en BBRv3 0,03%. Naast een CUBIC-verbinding gebruikte BBRv1 40 van de 50 Mbit/s. BBRv3 gebruikte 25 Mbit/s.
+
+This kernel supplies BBRv3 as {}. Olo selects it now and at every start.
+Deze kernel biedt BBRv3 aan als {}. Olo kiest dit nu en bij elke start.
+
+Olo builds tcp_bbr3 in a few seconds the first time each new kernel starts. It loads the module at every start and uses it for new connections.
+Olo bouwt tcp_bbr3 in enkele seconden zodra een nieuwe kernel voor het eerst start. Olo laadt de module bij elke start en gebruikt deze voor nieuwe verbindingen.
+
+Olo first installs the kernel headers, compiler and make.
+Olo installeert eerst de kernelheaders, de compiler en make.
+
+The last attempt failed. {}
+De laatste poging is mislukt. {}
+
+Restart to use the updated BBRv3 module
+Start opnieuw op om de bijgewerkte BBRv3-module te gebruiken
+
+The running kernel still uses an older tcp_bbr3 module. Restart to load the installed version.
+De actieve kernel gebruikt nog een oudere tcp_bbr3-module. Start opnieuw op om de geïnstalleerde versie te laden.
+
+Update the BBRv3 service
+BBRv3-service bijwerken
+
+This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
+Deze computer gebruikt nog een oudere versie van olo-bbr3. Eerdere versies lekten 256 bytes geheugen per uitgaande TCP-verbinding. Werk de service bij en start de computer opnieuw op om de nieuwe module te laden.
+
+Post-Quantum Transition
+Overstappen op postkwantumcryptografie
+
+Post-Quantum Transition…
+Overstappen op postkwantumcryptografie…
+
+Post-Quantum Cryptography Transition
+Overstappen op postkwantumcryptografie
+
+1. OS Upgrades
+1. Systeemupdates
+
+2. Keys & Tunnels
+2. Sleutels en tunnels
+
+3. Verification
+3. Controle
+
+Review Summary
+Overzicht bekijken
+
+Remaining Items
+Openstaande punten
+
+Protected Layers
+Beveiligde lagen
+
+Protocols Set by Other Providers
+Protocollen van andere aanbieders
+
+RSA {}-bit
+RSA van {} bits
+
+DSA (1024-bit)
+DSA (1024 bits)
+
+• {} ({}). Retire this key once its replacement is in use.
+• {} ({}). Trek deze sleutel in zodra de nieuwe in gebruik is.
+
+• WireGuard {}. Add PresharedKey at both ends of the tunnel.
+• WireGuard {}. Voeg PresharedKey aan beide uiteinden van de tunnel toe.
+
+• LUKS {} ({}). Back up the volume before encrypting it again offline.
+• LUKS {} ({}). Maak een reservekopie van het volume voordat je het offline opnieuw versleutelt.
+
+• {} ({}). {}
+• {} ({}). {}
+
+SSH Key Rotation
+SSH-sleutels vervangen
+
+Recommended OS-Level Upgrades
+Aanbevolen systeemupdates
+
+Apply Selected Upgrades
+Geselecteerde updates toepassen
+
+Auditing system cryptography…
+Cryptografie van het systeem controleren…
+
+OS-Level Hardening
+Systeembeveiliging
+
+All automatic OS-level post-quantum upgrades are already in place.
+Alle automatische systeemupdates voor postkwantumcryptografie zijn al toegepast.
+
+Olo’s Post-Quantum Encryption
+Postkwantumversleuteling van Olo
+
 A firmware update may restore sound.
 Een firmware-update kan het geluid herstellen.
 
@@ -32277,8 +32792,8 @@ Browser en Ladybird worden samen bijgewerkt.
 Browser and services
 Browser en diensten
 
-Browser asks where to save each file. The file panel starts in your Downloads folder.
-Browser vraagt waar u elk bestand wilt bewaren. Het bestandsvenster opent in Downloads.
+Browser saves downloads in your Downloads folder.
+Browser bewaart gedownloade bestanden in uw map Downloads.
 
 Browser can be moved once its private windows and the windows of its other profiles are closed.
 Sluit de privévensters en de vensters van de andere profielen om Browser te verplaatsen.
@@ -32309,6 +32824,9 @@ Browser kan de bitmap van de pagina niet weergeven.
 
 Browser could not open the page.
 Browser kan de pagina niet openen.
+
+“{}” could not be found
+‘{}’ is niet gevonden
 
 Browser couldn’t clear all site data.
 Browser kon niet alle sitegegevens wissen.
@@ -32447,6 +32965,12 @@ Sluit een ander tabblad om geheugen vrij te maken en laad deze pagina opnieuw.
 
 Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
 “{}” sluiten? U kunt niet-bewaard werk verliezen. Andere tabbladen die dit proces delen, blijven open.
+
+Another copy of Browser is using this profile. Close that copy, then reload the page.
+Een ander exemplaar van Browser gebruikt dit profiel. Sluit dat exemplaar en laad de pagina opnieuw.
+
+Closing this window will stop this profile’s unfinished downloads.
+Als u dit venster sluit, stoppen de lopende downloads van dit profiel.
 
 Closing Browser now will stop unfinished downloads.
 Als u Browser nu sluit, stoppen lopende downloads.
@@ -32706,8 +33230,8 @@ Nieuw privévenster
 No bookmarks yet.
 Nog geen bladwijzers.
 
-No downloads yet.
-Nog geen downloads.
+No downloads to show.
+Geen downloads om weer te geven.
 
 No matching passkey was found.
 Geen passende passkey gevonden.
@@ -33614,6 +34138,15 @@ Nog geen accounts
 No account ready
 Geen account klaar
 
+No account screens on this computer.
+Je account heeft geen schermen op deze computer.
+
+No account screens on {}.
+Je account heeft geen schermen op {}.
+
+No account screens yet.
+Je account heeft nog geen schermen.
+
 Couldn’t save sign-in
 Aanmelding opslaan mislukt
 
@@ -34314,6 +34847,9 @@ Verzoeken bekijken
 
 Run {}
 Uitvoering {}
+
+Run {} or use the button below.
+Voer {} uit of gebruik de knop hieronder.
 
 Runs
 Uitvoeringen
@@ -35127,6 +35663,9 @@ Lokale projectbestanden vertrouwen
 Try Again…
 Opnieuw proberen…
 
+The saved Claude plugin has changed. Check the skills/bundles folder on the host.
+De opgeslagen Claude-plug-in is gewijzigd. Controleer de map skills/bundles op de host.
+
 Updating Olo’s skills…
 Olo-vaardigheden bijwerken…
 
@@ -35262,6 +35801,63 @@ Geen accounts voor {}
 
 Add an account to choose what Olo can use.
 Voeg een account toe en kies wat Olo mag gebruiken.
+
+Olo uses a separate Google Cloud project for each account.
+Olo gebruikt voor elk account een apart Google Cloud-project.
+
+Set Up with an Agent…
+Met een agent instellen…
+
+The setup agent needs Olo Passwords. With 1Password selected, set up the account by hand.
+De agent heeft Olo Passwords nodig. Als 1Password is geselecteerd, stelt u het account handmatig in.
+
+Claude Code sets up Google Cloud on its own screen. Olo Passwords fills in the login you choose without showing the agent your password.
+Claude Code stelt Google Cloud in op een eigen scherm. Olo Passwords vult de gekozen inloggegevens in zonder uw wachtwoord aan de agent te tonen.
+
+Reading logins from Olo Passwords…
+Inloggegevens uit Olo Passwords lezen…
+
+Olo Passwords couldn’t list your logins. {}
+Olo Passwords kon uw inloggegevens niet weergeven. {}
+
+Olo Passwords has no logins. Add a Google login there or set up the account by hand.
+Olo Passwords bevat geen inloggegevens. Voeg daar uw Google-inloggegevens toe of stel het account handmatig in.
+
+Enter the client ID and secret from the Google Cloud project for {}.
+Vul de client-ID en het clientgeheim van het Google Cloud-project voor {} in.
+
+Sign in as {} to use this Google Cloud project.
+Meld u aan als {} om dit Google Cloud-project te gebruiken.
+
+Use DiskBackup’s Google Cloud project for {}. Keep the same client so DiskBackup can still see its backups.
+Gebruik het Google Cloud-project van DiskBackup voor {}. Houd dezelfde client zodat DiskBackup de back-ups kan blijven zien.
+
+Enable the Gmail and CalDAV APIs. In Data Access, keep the Drive scope and add these two scopes.
+Schakel de Gmail- en CalDAV-API’s in. Behoud bij ‘Gegevenstoegang’ het bereik van Drive en voeg deze twee bereiken toe.
+
+Olo couldn’t load DiskBackup’s Google Drive client. Cancel and check the account again.
+Olo kon de Google Drive-client van DiskBackup niet laden. Annuleer en controleer het account opnieuw.
+
+Claude Code is working on the “{}” agent screen. You can follow along in Terminal. The account will appear here when setup finishes.
+Claude Code werkt op agentscherm ‘{}’. U kunt meekijken in Terminal. Het account verschijnt hier zodra het instellen is voltooid.
+
+Make a project
+Maak een project
+
+Turn on its APIs
+Schakel de API’s in
+
+Set up its sign-in
+Stel het aanmelden in
+
+Say what it may ask for
+Kies welke rechten de app mag vragen
+
+Publish it (External only)
+Publiceer de app (alleen extern)
+
+Make its desktop client
+Maak de desktopclient
 
 An agent sets up one Google Cloud project per account.
 Een agent stelt per account een Google Cloud-project in.
@@ -37198,6 +37794,9 @@ Er is al een andere import bezig. Wacht tot die klaar is en probeer het dan opni
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager: Back-up kan het vervangen van de sleutel van deze computer niet ongedaan maken zonder ten minste één lokaal bestand ervan hier. Er is niets gewijzigd. Zet eerst de lokale bestanden terug of laat Token Manager uitgevinkt.
 
+Backup couldn’t confirm that the Passwords key in the login keyring was still the same.
+Back-up kon niet bevestigen dat de sleutel van Passwords in de aanmeldsleutelbos nog dezelfde was.
+
 Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
 Passwords: Back-up kan het vervangen van de sleutel van deze computer niet ongedaan maken zonder ‘passwords.vault’ hier. Er is niets gewijzigd. Zet het bestand terug, of open Passwords om een nieuwe kluis te starten, en importeer opnieuw. Of laat Passwords uitgevinkt.
 
@@ -37242,6 +37841,63 @@ Het bestand van het document kon niet worden gelezen, dus de kopie is niet opges
 
 The document’s file couldn’t be read, so nothing was exported.
 Het bestand van het document kon niet worden gelezen, dus er is niets geëxporteerd.
+
+Use a name ending in “.{}” for this export.
+Gebruik voor deze export een naam die eindigt op ‘.{}’.
+
+{} pictures
+Afbeeldingen van {}
+
+Picture {}
+Afbeelding {}
+
+“{}” couldn’t be read again.
+‘{}’ kon niet opnieuw worden gelezen.
+
+This isn’t an RTF document.
+Dit is geen RTF-document.
+
+You don’t have permission to read this file.
+Je hebt geen toestemming om dit bestand te lezen.
+
+This is a folder.
+Dit is een map.
+
+StyledEdit can only open regular files.
+StyledEdit kan alleen gewone bestanden openen.
+
+The computer couldn’t read or write the file.
+De computer kon het bestand niet lezen of schrijven.
+
+The temporary file changed during the save. Check “{}” before saving again.
+Het tijdelijke bestand is tijdens het bewaren gewijzigd. Controleer ‘{}’ voordat je opnieuw bewaart.
+
+StyledEdit is still checking this file. Wait for the check to finish, then try again.
+StyledEdit controleert dit bestand nog. Wacht tot de controle klaar is en probeer het opnieuw.
+
+StyledEdit is about to restart. Save again after it restarts.
+StyledEdit start zo opnieuw op. Bewaar het document daarna opnieuw.
+
+{} is busy. Try moving its windows again later.
+{} is bezig. Probeer de vensters later opnieuw te verplaatsen.
+
+StyledEdit couldn’t read the picture on the clipboard.
+StyledEdit kon de afbeelding op het klembord niet lezen.
+
+“{}” couldn’t be opened.
+‘{}’ openen is mislukt.
+
+“{}” couldn’t be imported.
+‘{}’ importeren is mislukt.
+
+“{}” couldn’t be written.
+‘{}’ schrijven is mislukt.
+
+“{}” couldn’t be shown in Tracker.
+‘{}’ tonen in Tracker is mislukt.
+
+“{}” isn’t a picture StyledEdit can read.
+StyledEdit kan de afbeelding ‘{}’ niet lezen.
 
 StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
 StyledEdit staat op het punt te herstarten voor een upgrade, dus er is niets geëxporteerd. Exporteer opnieuw na de herstart.
@@ -37371,6 +38027,9 @@ Token Manager pauzeert zijn accounts wanneer het ze de volgende keer opent. Scha
 
 Token Manager will pause its saved Antigravity accounts when it next opens them.
 Token Manager pauzeert zijn opgeslagen Antigravity-accounts wanneer het ze de volgende keer opent.
+
+Olo saved the command shortcuts from the backup’s settings in “commands.json”.
+Olo heeft de sneltoetsen voor opdrachten uit de instellingen van de reservekopie opgeslagen in ‘commands.json’.
 
 1 of the backup’s files was already written here.
 1 bestand uit de back-up is hier al geschreven.
@@ -37535,6 +38194,66 @@ Deze schijf kan ze niet bij ‘{}’ bewaren. De tekst is opgeslagen, en de kop-
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 De afbeeldingen ervan konden niet worden opgeslagen. Maak ruimte vrij in uw thuismap en open het daarna opnieuw.
 
+Header & Footer
+Kop- en voettekst
+
+Page Header
+Koptekst
+
+Page Footer
+Voettekst
+
+Left:
+Links:
+
+Center:
+Midden:
+
+Right:
+Rechts:
+
+Header Left
+Koptekst links
+
+Header Center
+Koptekst midden
+
+Header Right
+Koptekst rechts
+
+Footer Left
+Voettekst links
+
+Footer Center
+Voettekst midden
+
+Footer Right
+Voettekst rechts
+
+{page} shows the page number. {pages} shows the total.
+{page} toont het paginanummer en {pages} het aantal pagina’s.
+
+“{}” couldn’t be printed.
+‘{}’ afdrukken is mislukt.
+
+StyledEdit is still reading this document. Wait for it to finish, then print again.
+StyledEdit leest dit document nog. Wacht tot het klaar is en druk het dan opnieuw af.
+
+The document changed while the Print panel was open. Check the document and print again.
+Het document is gewijzigd terwijl het afdrukvenster openstond. Controleer het document en druk het opnieuw af.
+
+The document closed before it could be printed.
+Het document werd gesloten voordat het kon worden afgedrukt.
+
+The picture couldn’t be pasted.
+De afbeelding kon niet worden geplakt.
+
+StyledEdit couldn’t store the picture. Free some space in your home folder, then paste again.
+StyledEdit kon de afbeelding niet opslaan. Maak ruimte vrij in uw thuismap en plak de afbeelding opnieuw.
+
+StyledEdit couldn’t store the picture. {}.
+StyledEdit kon de afbeelding niet opslaan. {}.
+
 Its pictures couldn’t be stored. {}
 De afbeeldingen ervan konden niet worden opgeslagen. {}
 
@@ -37549,6 +38268,36 @@ Wijzigingen in ‘{}’ opslaan voordat u terugkeert naar de opgeslagen versie?
 
 Save changes to “{}” before moving on?
 Wijzigingen in ‘{}’ opslaan voordat u verdergaat?
+
+Olo couldn’t load the restored command shortcuts. The previous shortcuts are still active.
+Olo kon de herstelde sneltoetsen voor opdrachten niet laden. De vorige sneltoetsen zijn nog actief.
+
+Bluetooth isn’t available on this screen.
+Bluetooth is niet beschikbaar op dit scherm.
+
+Some folder names can’t be shown.
+Sommige mapnamen kunnen niet worden getoond.
+
+The folder path isn’t valid UTF-8.
+Het pad naar de map is geen geldige UTF-8.
+
+The host couldn’t start reading it.
+De host kon niet beginnen met lezen.
+
+Download the latest Olo Agent Armada AppImage from GitHub Releases.
+Download de nieuwste AppImage van Olo Agent Armada via GitHub Releases.
+
+Stop recording and save the video before logging out?
+De opname stoppen en de video bewaren voordat u zich afmeldt?
+
+Stop recording and save the video before restarting?
+De opname stoppen en de video bewaren voordat u opnieuw opstart?
+
+Stop recording and save the video before shutting down?
+De opname stoppen en de video bewaren voordat u de computer uitzet?
+
+Screenshot can’t find the original file. It may have moved or changed.
+Schermafdruk kan het oorspronkelijke bestand niet vinden. Het is mogelijk verplaatst of gewijzigd.
 
 Save changes to “{}” before logging out?
 Wijzigingen in ‘{}’ opslaan voordat u zich afmeldt?
@@ -38796,11 +39545,14 @@ Experimenteel
 Enable OTalk
 OTalk inschakelen
 
+OTalk Apps
+OTalk-apps
+
 New App…
 Nieuwe app…
 
-With the OTalk pilot installed, you can run its apps and choose New App… from the Deskbar menu.
-Als de pilotversie van OTalk is geïnstalleerd, kunt u de apps starten en in het Deskbar-menu ‘Nieuwe app…’ kiezen.
+Choose OTalk Apps from the O menu in Deskbar. To make your own app, choose New App…
+Kies ‘OTalk-apps’ in het O-menu van Deskbar. Om zelf een app te maken, kiest u ‘Nieuwe app…’
 
 Close all OTalk windows before turning off OTalk.
 Sluit alle OTalk-vensters voordat u OTalk uitschakelt.
@@ -40779,6 +41531,12 @@ Bekijk de skill hieronder. De configuratie verleent geen toegang en start geen a
 Rex couldn’t add the skill under a new name.
 Rex kon de skill niet onder een nieuwe naam toevoegen.
 
+Timed out waiting for Rex.
+Rex antwoordde niet op tijd.
+
+Rex isn’t running. Open Rex to browse files on remote hosts.
+Rex is niet actief. Open Rex om door bestanden op externe hosts te bladeren.
+
 Rex couldn’t find your home folder.
 Rex kon uw persoonlijke map niet vinden.
 
@@ -42233,6 +42991,102 @@ Wacht tot de laatste wijziging is verwerkt en probeer het opnieuw.
 
 This reply is too large. Shorten it and try again.
 Dit antwoord is te lang. Kort het in en probeer het opnieuw.
+
+Open the Link in a New Window?
+De link in een nieuw venster openen?
+
+Which Window Should Open the Link?
+In welk venster wilt u de link openen?
+
+Chrome has no open windows. “{}” will open in a new one.
+Er zijn geen Chrome-vensters open. ‘{}’ wordt in een nieuw venster geopend.
+
+Chrome has one window left. To open “{}” there, press A or click the preview.
+Er is nog één Chrome-venster open. Druk op A of klik op het voorbeeld om ‘{}’ daarin te openen.
+
+Chrome has {} windows. To open “{}”, click a preview or press its letter.
+Er zijn {} Chrome-vensters open. Klik op een voorbeeld of druk op de bijbehorende letter om ‘{}’ te openen.
+
+Members
+Leden
+
+Login server
+Aanmeldserver
+
+Shared server
+Gedeelde server
+
+Not in use
+Niet in gebruik
+
+Person:
+Persoon:
+
+Since it last started
+Sinds de laatste start
+
+The last 500 lines
+Laatste 500 regels
+
+To restart:
+Opnieuw starten:
+
+What went wrong:
+Wat er misging:
+
+Put Back…
+Herstellen…
+
+Reading {}’s settings…
+Instellingen van {} lezen…
+
+Rex sets this as {}:
+Rex stelt als {} deze waarde in:
+
+Olo Rex Client sets these {} settings as {}:
+Olo Rex Client wijzigt als {1} deze {0} instellingen:
+
+Rex sets this back as {}:
+Rex herstelt als {} deze waarde:
+
+Olo Rex Client sets these {} settings back as {}:
+Olo Rex Client herstelt als {1} deze {0} instellingen:
+
+Olo Rex Client sets these back as {}:
+Olo Rex Client herstelt als {} deze waarden:
+
+Olo Rex Client removes this as {}:
+Olo Rex Client verwijdert als {} dit item:
+
+New accounts
+Nieuwe accounts
+
+Accounts here
+Accounts op deze host
+
+Rex service file
+Servicebestand van Rex
+
+out of date
+verouderd
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+Voor het wijzigen van de instellingen van {} zijn rootrechten nodig. {} kan daar sudo niet zonder wachtwoord gebruiken. Ontgrendel Olo Passwords of voeg een sleutel toe die root op {} accepteert.
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+Voor het wijzigen van de instellingen van {} zijn rootrechten nodig. {} kan daar sudo niet zonder wachtwoord gebruiken. Kies een sleutel die root op {} accepteert. Werkt geen enkele sleutel, voeg dan uw openbare sleutel toe aan /root/.ssh/authorized_keys op die computer en probeer het opnieuw.
+
+Start…
+Starten…
+
+Stop…
+Stoppen…
+
+Allow…
+Toestaan…
+
+Olo Passwords has no SSH keys to offer
+Olo Passwords heeft geen SSH-sleutels om aan te bieden
 
 Computer:
 Computer:
@@ -47725,9 +48579,6 @@ Verwijderde items
 Reordered
 Volgorde gewijzigd
 
-Not shown
-Niet getoond
-
 The example shows the same text.
 Het voorbeeld toont dezelfde tekst.
 
@@ -48034,9 +48885,6 @@ Maak verbinding met uw eigen account in plaats van root.
 Stop Server and Set Up
 Server stoppen en instellen
 
-Olo Passwords has no SSH keys to offer
-Olo Passwords heeft geen SSH-sleutels beschikbaar
-
 Every session open on the shared server ends.
 Alle open sessies op de gedeelde server worden beëindigd.
 
@@ -48144,42 +48992,6 @@ De computer draait op een onbekende Linux-distributie. Rex stelt zichzelf in op 
 
 The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
 De aanmeldserver heeft systemd nodig. Dat draait niet op de computer. De documentatie van Rex beschrijft hoe u de server met OpenRC instelt.
-
-Login server
-Aanmeldserver
-
-Shared server
-Gedeelde server
-
-Members
-Leden
-
-Person:
-Persoon:
-
-Allow…
-Toestaan…
-
-Start…
-Starten…
-
-Stop…
-Stoppen…
-
-Not in use
-Niet in gebruik
-
-What went wrong:
-Wat er misging:
-
-Reading {}’s settings…
-Instellingen van {} lezen…
-
-Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
-Voor het wijzigen van de instellingen van {} zijn rootrechten nodig. {} kan daar sudo niet zonder wachtwoord gebruiken. Ontgrendel Olo Passwords of voeg een sleutel toe die root op {} accepteert.
-
-Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
-Voor het wijzigen van de instellingen van {} zijn rootrechten nodig. {} kan daar sudo niet zonder wachtwoord gebruiken. Kies een sleutel die root op {} accepteert. Werkt geen enkele sleutel, voeg dan uw openbare sleutel op die computer toe aan /root/.ssh/authorized_keys en probeer het opnieuw.
 
 Set Up Account Items {}
 {} instellen

@@ -81,6 +81,8 @@ pub fn make_private_dir(dir: &Path) -> Result<(), String> {
 /// The channel to a run's supervisor, the daemon's end: one request at a time.
 pub struct Supervisor {
     stream: Mutex<Option<(UnixStream, BufReader<UnixStream>)>>,
+    /// Two creators must not both count the same free screen in this run.
+    pub(crate) screen_start: Mutex<()>,
     next: AtomicU64,
     /// Handed to the daemon's next build: no exchange is begun on it (one begun after its
     /// copy was made left its answer for the next build, which took it for its own first).
@@ -92,7 +94,7 @@ impl Supervisor {
     /// [`olo_armada_pty::init::SUPERVISE_FD`]).
     pub fn new(stream: UnixStream) -> Option<Self> {
         let reader = BufReader::new(stream.try_clone().ok()?);
-        Some(Self { stream: Mutex::new(Some((stream, reader))), next: AtomicU64::new(1), frozen: AtomicBool::new(false) })
+        Some(Self { stream: Mutex::new(Some((stream, reader))), screen_start: Mutex::new(()), next: AtomicU64::new(1), frozen: AtomicBool::new(false) })
     }
 
     /// Runs `argv` in the run, with `env` added and `stdin` given; what it answered.
@@ -329,6 +331,10 @@ impl Endpoint {
         (l.daemon.clone(), l.keys.clone())
     }
 
+    fn sockets_in_place(&self, listening: &Listening) -> bool {
+        private_dir(&self.dir) && RUN_SOCKETS.into_iter().zip(listening.files).all(|(name, file)| file.is_some() && socket_file(&self.dir.join(name)) == file)
+    }
+
     /// The run's end of the supervisor's channel, for the run being started (the daemon
     /// keeps no copy: when the run ends, its end of the channel says so).
     pub fn take_supervised(&self) -> Option<Arc<OwnedFd>> {
@@ -507,6 +513,10 @@ pub struct Endpoints {
     unwatched: Mutex<Option<String>>,
     /// Whose sockets' folder each of its watches is on, by watch descriptor.
     watched: Mutex<HashMap<i32, Weak<Endpoint>>>,
+    /// An existing inotify instance could not add a run's folder.
+    retry_socket_watches: AtomicBool,
+    #[cfg(test)]
+    pub(crate) before_socket_watch: Mutex<Option<Box<dyn FnOnce(&Path) -> std::io::Result<()> + Send>>>,
 }
 
 /// What a run's screens are kept in, in its runtime folder (`olo-screen`'s own name).
@@ -655,21 +665,29 @@ fn make_one_private_dir(path: &Path) -> Result<(), String> {
     if private_dir(path) { Ok(()) } else { Err(format!("{} isn't a folder of this account's that only it can enter", path.display())) }
 }
 
-/// The runs' watch ([`watch_runs`]): its inotify, and the eventfd its thread is told by that
-/// its engine is gone. Each is its thread's as well, closed once both have let it go: the
-/// thread as it ends, told as this is dropped with its engine. (Kept by the daemon alone,
-/// an engine's instance outlived it, its thread asleep in `read` till the process ended: in
-/// a test binary, one an engine with a run.)
+/// The thread holds both descriptors until it exits. The eventfd wakes
+/// it to retry missed watches, or to stop once the engine has gone.
 struct RunsWatch {
     inotify: Arc<OwnedFd>,
-    ended: Arc<OwnedFd>,
+    wakeup: Arc<OwnedFd>,
+}
+
+impl RunsWatch {
+    fn wake(&self) {
+        let one: u64 = 1;
+        loop {
+            // SAFETY: 8 bytes of ours written to our own eventfd.
+            let n = unsafe { libc::write(self.wakeup.as_raw_fd(), (&raw const one).cast(), 8) };
+            if n >= 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                return;
+            }
+        }
+    }
 }
 
 impl Drop for RunsWatch {
     fn drop(&mut self) {
-        let one: u64 = 1;
-        // SAFETY: 8 bytes of ours written to our own eventfd.
-        unsafe { libc::write(self.ended.as_raw_fd(), (&raw const one).cast(), 8) };
+        self.wake();
     }
 }
 
@@ -694,96 +712,112 @@ fn watch_runs(engine: Weak<ArmadaEngine>, late: bool) -> Result<RunsWatch, Strin
     // SAFETY: inotify_init1 has no preconditions.
     let inotify = owned(unsafe { libc::inotify_init1(libc::IN_CLOEXEC) }, "inotify")?;
     // SAFETY: eventfd takes a count and flags.
-    let ended = owned(unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) }, "its eventfd")?;
-    let watch = RunsWatch { inotify: inotify.clone(), ended: ended.clone() };
-    std::thread::Builder::new().name("agent-runs-watch".into()).spawn(move || {
-        let (fd, end) = (inotify.as_raw_fd(), ended.as_raw_fd());
-        let mut buf = [0u8; 4096];
-        let mut told: Option<std::time::Instant> = None;
-        // (Whether inotify has events within `ms`, -1 till it has; None once the watch is
-        // dropped, or inotify can't be waited on.)
-        let wait = |ms: libc::c_int| -> Option<bool> {
+    let wakeup = owned(unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) }, "its eventfd")?;
+    let watch = RunsWatch { inotify: inotify.clone(), wakeup: wakeup.clone() };
+    std::thread::Builder::new()
+        .name("agent-runs-watch".into())
+        .spawn(move || {
+            let (fd, wake) = (inotify.as_raw_fd(), wakeup.as_raw_fd());
+            let mut buf = [0u8; 4096];
+            let mut told: Option<std::time::Instant> = None;
+            // (Whether inotify has events within `ms`, -1 till it has; None once the watch is
+            // dropped, or inotify can't be waited on.)
+            let wait = |ms: libc::c_int| -> Option<bool> {
+                loop {
+                    let mut fds = [libc::pollfd { fd, events: libc::POLLIN, revents: 0 }, libc::pollfd { fd: wake, events: libc::POLLIN, revents: 0 }];
+                    // SAFETY: two pollfds of ours.
+                    let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, ms) };
+                    if ready < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    if ready < 0 || fds.iter().any(|f| f.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0) {
+                        return None;
+                    }
+                    if fds[1].revents & libc::POLLIN != 0 {
+                        let mut count = 0u64;
+                        // SAFETY: this thread owns the eventfd and reads one u64.
+                        let n = unsafe { libc::read(wake, (&raw mut count).cast(), 8) };
+                        if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                            continue;
+                        }
+                        if n != 8 {
+                            return None;
+                        }
+                        let engine = engine.upgrade()?;
+                        let runs = engine.endpoints.watch_open(fd);
+                        engine.sockets_changed(&runs);
+                    }
+                    return Some(fds[0].revents & libc::POLLIN != 0);
+                }
+            };
+            // (The watch and what befell it, of each event read: `struct inotify_event`.)
+            let read = |buf: &mut [u8], events: &mut Vec<(i32, u32)>| -> isize {
+                // SAFETY: reads into a buffer of ours from the inotify descriptor, which lives as
+                // long as this thread.
+                let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+                let mut at = 0;
+                while n > 0 && at + 16 <= n as usize {
+                    let field = |i: usize| [buf[at + i], buf[at + i + 1], buf[at + i + 2], buf[at + i + 3]];
+                    events.push((i32::from_ne_bytes(field(0)), u32::from_ne_bytes(field(4))));
+                    at += 16 + u32::from_ne_bytes(field(12)) as usize;
+                }
+                n
+            };
+            // (Made late: every run open now watched, then each looked at once and the screens
+            // told again, as at a queue that overflowed, so what befell a run while nothing
+            // watched is seen: its sockets removed, made again; its folder gone, cut off. Here,
+            // never on the start that made the watch, which may be a run's mend, under its lock.)
+            if late {
+                let Some(engine) = engine.upgrade() else { return };
+                let runs = engine.endpoints.watch_open(fd);
+                if !runs.is_empty() {
+                    engine.sockets_changed(&runs);
+                }
+                engine.screens_changed();
+                told = Some(std::time::Instant::now());
+            }
             loop {
-                let mut fds = [libc::pollfd { fd, events: libc::POLLIN, revents: 0 }, libc::pollfd { fd: end, events: libc::POLLIN, revents: 0 }];
-                // SAFETY: two pollfds of ours.
-                let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, ms) };
-                if ready < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
-                    continue;
-                }
-                if ready < 0 || fds[1].revents != 0 || fds[0].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
-                    return None;
-                }
-                return Some(fds[0].revents & libc::POLLIN != 0);
-            }
-        };
-        // (The watch and what befell it, of each event read: `struct inotify_event`.)
-        let read = |buf: &mut [u8], events: &mut Vec<(i32, u32)>| -> isize {
-            // SAFETY: reads into a buffer of ours from the inotify descriptor, which lives as
-            // long as this thread.
-            let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
-            let mut at = 0;
-            while n > 0 && at + 16 <= n as usize {
-                let field = |i: usize| [buf[at + i], buf[at + i + 1], buf[at + i + 2], buf[at + i + 3]];
-                events.push((i32::from_ne_bytes(field(0)), u32::from_ne_bytes(field(4))));
-                at += 16 + u32::from_ne_bytes(field(12)) as usize;
-            }
-            n
-        };
-        // (Made late: every run open now watched, then each looked at once and the screens
-        // told again, as at a queue that overflowed, so what befell a run while nothing
-        // watched is seen: its sockets removed, made again; its folder gone, cut off. Here,
-        // never on the start that made the watch, which may be a run's mend, under its lock.)
-        if late {
-            let Some(engine) = engine.upgrade() else { return };
-            let runs = engine.endpoints.watch_open(fd);
-            if !runs.is_empty() {
-                engine.sockets_changed(&runs);
-            }
-            engine.screens_changed();
-            told = Some(std::time::Instant::now());
-        }
-        loop {
-            let mut events = Vec::new();
-            match wait(-1) {
-                None => return,
-                Some(false) => continue,
-                Some(true) => {}
-            }
-            if read(&mut buf, &mut events) <= 0 {
-                if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return;
-            }
-            let began = std::time::Instant::now();
-            loop {
-                match wait(300) {
+                let mut events = Vec::new();
+                match wait(-1) {
                     None => return,
-                    Some(false) => break,
-                    Some(true) if began.elapsed() > Duration::from_secs(2) => break,
+                    Some(false) => continue,
                     Some(true) => {}
                 }
-                read(&mut buf, &mut events);
+                if read(&mut buf, &mut events) <= 0 {
+                    if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    return;
+                }
+                let began = std::time::Instant::now();
+                loop {
+                    match wait(300) {
+                        None => return,
+                        Some(false) => break,
+                        Some(true) if began.elapsed() > Duration::from_secs(2) => break,
+                        Some(true) => {}
+                    }
+                    read(&mut buf, &mut events);
+                }
+                let Some(engine) = engine.upgrade() else { return };
+                let (runs, screens) = engine.endpoints.sort_events(&events);
+                if !runs.is_empty() {
+                    engine.sockets_changed(&runs);
+                }
+                if !screens {
+                    continue;
+                }
+                if let Some(at) = told
+                    && at.elapsed() < Duration::from_secs(1)
+                {
+                    std::thread::sleep(Duration::from_secs(1) - at.elapsed());
+                }
+                engine.screens_changed();
+                told = Some(std::time::Instant::now());
             }
-            let Some(engine) = engine.upgrade() else { return };
-            let (runs, screens) = engine.endpoints.sort_events(&events);
-            if !runs.is_empty() {
-                engine.sockets_changed(&runs);
-            }
-            if !screens {
-                continue;
-            }
-            if let Some(at) = told
-                && at.elapsed() < Duration::from_secs(1)
-            {
-                std::thread::sleep(Duration::from_secs(1) - at.elapsed());
-            }
-            engine.screens_changed();
-            told = Some(std::time::Instant::now());
-        }
-    })
-    // (Not begun: the watch let go here with no thread to tell, its descriptors closed.)
-    .map_err(|e| format!("its thread: {e}"))?;
+        })
+        // (Not begun: the watch let go here with no thread to tell, its descriptors closed.)
+        .map_err(|e| format!("its thread: {e}"))?;
     Ok(watch)
 }
 
@@ -839,6 +873,9 @@ impl Endpoints {
             watch: Mutex::new(None),
             unwatched: Mutex::new(None),
             watched: Mutex::new(HashMap::new()),
+            retry_socket_watches: AtomicBool::new(false),
+            #[cfg(test)]
+            before_socket_watch: Mutex::new(None),
         }
     }
 
@@ -981,10 +1018,27 @@ impl Endpoints {
         use std::os::unix::ffi::OsStrExt as _;
         let Ok(path) = std::ffi::CString::new(ep.dir.as_os_str().as_bytes()) else { return };
         let mask = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_TO | libc::IN_MOVED_FROM | libc::IN_DELETE_SELF | libc::IN_MOVE_SELF | libc::IN_ONLYDIR | libc::IN_DONT_FOLLOW;
-        // SAFETY: a NUL-terminated path and our inotify descriptor.
-        let wd = unsafe { libc::inotify_add_watch(fd, path.as_ptr(), mask) };
-        if wd >= 0 {
-            self.watched.lock().unwrap_or_else(|e| e.into_inner()).insert(wd, Arc::downgrade(ep));
+        let install = || -> std::io::Result<i32> {
+            #[cfg(test)]
+            if let Some(before) = self.before_socket_watch.lock().unwrap().take() {
+                before(&ep.dir)?;
+            }
+            // SAFETY: a NUL-terminated path and our inotify descriptor.
+            let wd = unsafe { libc::inotify_add_watch(fd, path.as_ptr(), mask) };
+            if wd < 0 { Err(std::io::Error::last_os_error()) } else { Ok(wd) }
+        };
+        // An event can arrive as soon as the kernel accepts this watch.
+        // Route it only after the descriptor has its run.
+        let mut watched = self.watched.lock().unwrap_or_else(|e| e.into_inner());
+        match install() {
+            Ok(wd) => {
+                watched.insert(wd, Arc::downgrade(ep));
+            }
+            Err(e) => {
+                if !self.retry_socket_watches.swap(true, Ordering::AcqRel) {
+                    tracing::warn!("cannot watch {}: {e}. The next run will retry the socket watches", ep.dir.display());
+                }
+            }
         }
     }
 
@@ -1036,8 +1090,7 @@ impl Endpoints {
             return Mended::CutOff(why.clone());
         }
         let paths = [ep.daemon_socket(), ep.keys_socket()];
-        let whole = |l: &Listening, i: usize| l.files[i].is_some() && socket_file(&paths[i]) == l.files[i];
-        if private_dir(&ep.dir) && whole(&l, 0) && whole(&l, 1) {
+        if ep.sockets_in_place(&l) {
             return Mended::Kept;
         }
         let cut = |l: &mut Listening, why: String| {
@@ -1095,6 +1148,8 @@ impl Endpoints {
             replaced |= clear_unless_private(&dir).map_err(gone)?;
             make_one_private_dir(&dir).map_err(gone)?;
         }
+        // A second removal can follow the first bind immediately.
+        self.watch_sockets(engine, ep);
         let mut sockets: [Option<(UnixListener, (u64, u64))>; 2] = [None, None];
         for (i, file) in RUN_SOCKETS.into_iter().enumerate() {
             let path = ep.dir.join(file);
@@ -1116,7 +1171,6 @@ impl Endpoints {
         if ep.supervisor.is_some() {
             self.watch_run(engine, &ep.run);
         }
-        self.watch_sockets(engine, ep);
         Ok(Remade { replaced, sockets })
     }
 
@@ -1288,8 +1342,16 @@ impl Endpoints {
         if ep.supervisor.is_some() {
             self.watch_run(engine, &ep.run);
         }
+        let retry = self.retry_socket_watches.swap(false, Ordering::AcqRel);
         self.watch_sockets(engine, &ep);
         serve(Arc::downgrade(engine), ep.clone());
+        // A new run needs its listeners to construct the endpoint. Check
+        // both names again once the watch can see every later removal.
+        if (retry || !ep.sockets_in_place(&ep.listening.lock().unwrap_or_else(|e| e.into_inner())))
+            && let Some(watch) = self.watch.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        {
+            watch.wake();
+        }
         Ok(ep)
     }
 

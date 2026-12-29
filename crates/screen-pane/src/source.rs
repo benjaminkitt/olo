@@ -465,6 +465,9 @@ pub enum HistoryEvent {
     /// or full replacement after truncation/clear (`reset = true`).
     Loaded {
         actions: Vec<Action>,
+        /// The first retained row's zero-based index in the full action log.
+        /// Only a reset changes the starting index.
+        first_action: usize,
         /// Searchable text per action, computed off the UI thread.
         texts: Vec<String>,
         reset: bool,
@@ -490,8 +493,12 @@ impl HistoryEvent {
     /// Construct a [`HistoryEvent::Loaded`] batch with independent action-list
     /// `reset` and frame-recording `index_reset` flags.
     pub fn loaded_with_index(actions: Vec<Action>, reset: bool, index_reset: bool, frames: Arc<FrameIndex>) -> HistoryEvent {
+        Self::loaded_from(actions, 0, reset, index_reset, frames)
+    }
+
+    pub(crate) fn loaded_from(actions: Vec<Action>, first_action: usize, reset: bool, index_reset: bool, frames: Arc<FrameIndex>) -> HistoryEvent {
         let texts = actions.iter().map(crate::replay::search_text).collect();
-        HistoryEvent::Loaded { actions, texts, reset, index_reset, frames }
+        HistoryEvent::Loaded { actions, first_action, texts, reset, index_reset, frames }
     }
 }
 

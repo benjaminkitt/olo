@@ -964,6 +964,14 @@ impl Terminal {
             Some(Win::Daemon(_)) => return self.render_daemon(sh, cx),
             Some(Win::Sudo(_)) => return self.render_sudo(sh, cx),
             Some(Win::Worktree(_)) => return self.render_worktree(sh, cx),
+            Some(Win::EndSession(ending)) => {
+                let action = match ending.why() {
+                    olo_kit::SessionEnd::LogOut => "Log Out",
+                    olo_kit::SessionEnd::Restart => "Restart",
+                    olo_kit::SessionEnd::ShutDown => "Shut Down",
+                };
+                return self.render_alert_with(sh, "warning", crate::ending::warning(), &["Cancel", action], 0, 0);
+            }
             Some(Win::ConfirmClose { message, .. }) => ("terminal", message.clone(), &["Cancel", "Close"][..], None),
             Some(Win::ConfirmStartOver { .. }) => ("terminal", crate::START_OVER.to_owned(), &["Cancel", "Start Over"][..], None),
             Some(Win::ConfirmAutoApprove { message, .. }) => ("warning", message.clone(), &["Turn On", "Cancel"][..], Some((1, 1))),
@@ -1941,7 +1949,7 @@ impl Terminal {
         cx.close_window(id);
         if go {
             self.search.text = text;
-            self.find_in(cx, target);
+            self.find_in(target);
             cx.activate(target);
         }
     }

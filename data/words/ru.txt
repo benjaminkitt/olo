@@ -472,6 +472,9 @@ A Vault is a project’s: launch a lead agent to make this host’s first projec
 A Vault item can have up to 100 attachments.
 У элемента сейфа может быть не более 100 вложений.
 
+The item list exceeds 64 MB. Nothing was imported.
+Список элементов превышает 64 МБ. Ничего не импортировано.
+
 A Vault item’s attachments can hold up to 64 MB in all.
 Вложения одного элемента сейфа могут занимать в сумме не более 64 МБ.
 
@@ -1996,6 +1999,9 @@ Archive All
 Archive All Ended
 Архивировать все завершённые
 
+Archive Screen
+Архивировать экран
+
 Archive {} Chats
 Архивировать чаты ({})
 
@@ -2016,6 +2022,9 @@ Armada не может прочитать свои настройки
 
 Armada Couldn’t Save Its Settings
 Armada не смогла сохранить свои настройки
+
+Armada can’t find your SSH host keys because HOME doesn’t name an absolute path.
+Armada не может найти ключи узлов SSH, так как в HOME не указан абсолютный путь.
 
 Armada Started Fresh
 Armada начала заново
@@ -2166,6 +2175,9 @@ Ask about your calendars here: the assistant is given the events of the ones you
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 Попросите агента о стендапе, диаграмме сгорания или о чём-то ещё, что он может держать в актуальном виде, и он закрепит это здесь (oa pin set). То, что вы нажимаете на закрепе, передаётся агенту, который его сделал.
+
+Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project.
+Попросите агента открыть страницу или приложение. Здесь появится его экран. Вы сможете наблюдать за ним или взять управление на себя. Экран, запущенный ниже, принадлежит вашей учётной записи и отделён от проекта.
 
 Ask anything about the forecast here: the assistant has all of it, hour by hour.
 Задайте вопрос о прогнозе: помощнику доступны почасовые данные за весь период.
@@ -2667,6 +2679,39 @@ Backspace
 
 Backup
 Резервное копирование
+
+Saved “{}”, sealed.
+Файл «{}» сохранён в зашифрованном виде.
+
+Export Settings
+Экспорт настроек
+
+Import Settings
+Импорт настроек
+
+{} KB
+{} КБ
+
+, on another computer
+, на другом компьютере
+
+Olo skipped the backup’s copy of {} because the login keyring entry changed during the import.
+Olo пропустил данные для {} из резервной копии, так как запись в связке ключей входа изменилась во время импорта.
+
+Import it to restore {}.
+Импортируйте эту резервную копию, чтобы восстановить {}.
+
+{n} passwords and sign-ins
+one: {n} пароль или данные для входа
+few: {n} пароля или набора данных для входа
+many: {n} паролей или наборов данных для входа
+other: {n} пароля или набора данных для входа
+
+{n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
+one: После сохранения настроек появился {n} файл. Из предыдущей резервной копии нельзя восстановить его прежнее содержимое.
+few: После сохранения настроек появились {n} файла. Из предыдущей резервной копии нельзя восстановить их прежнее содержимое.
+many: После сохранения настроек появилось {n} файлов. Из предыдущей резервной копии нельзя восстановить их прежнее содержимое.
+other: После сохранения настроек появилось {n} файла. Из предыдущей резервной копии нельзя восстановить их прежнее содержимое.
 
 Backup didn’t finish
 Копирование не завершено
@@ -4561,7 +4606,7 @@ Couldn't be cached
 Couldn't check for a newer release.
 Не удалось проверить наличие нового выпуска.
 
-Couldn't create a folder: {}
+Couldn’t create a folder: {}
 Не удалось создать папку: {}
 
 Couldn't create a link: {}
@@ -5090,7 +5135,7 @@ Default (Preferences ▸ Power)
 По умолчанию («Настройки ▸ Питание»)
 
 Default Apps
-По умолчанию
+Приложения по умолчанию
 
 Default Message ({})
 Стандартный текст ({})
@@ -5392,7 +5437,7 @@ Deskbar остановился. Olo пять раз попыталась его 
 Deskbar:
 Deskbar:
 
-Deskbar: a {} widget measured “{}”, which this computer hasn't; it measures {} instead.
+Deskbar: a {} widget measured “{}”, which this computer hasn’t; it measures {} instead.
 Deskbar: виджет «{}» показывал «{}», но на этом компьютере такой показатель недоступен. Вместо него используется «{}».
 
 Desktop
@@ -5455,11 +5500,116 @@ Dim the built-in display when idle
 Dim the display while you look away
 Затемнять экран, когда вы отворачиваетесь
 
+Signed in to {} on {}.
+Вход в {} на хосте {} выполнен.
+
+The previous sign-in file is still on the host. Check its permissions before removing it.
+Файл предыдущего входа остался на хосте. Перед удалением проверьте права доступа к нему.
+
+The host couldn’t finish saving the new sign-in. If it loses power, you may need to sign in again.
+Хост не смог полностью сохранить данные нового входа. Если отключится питание, возможно, придётся войти снова.
+
+Check the new account in Providers.
+Проверьте новую учётную запись в разделе «Провайдери».
+
+No agents are scheduled to restart.
+Перезапуск агентов не запланирован.
+
+{n} agents are scheduled to restart.
+one: Запланирован перезапуск {n} агента.
+few: Запланирован перезапуск {n} агентов.
+many: Запланирован перезапуск {n} агентов.
+other: Запланирован перезапуск {n} агента.
+
+The host couldn’t confirm how sign-in ended. Check the connection and try again.
+Хост не смог подтвердить результат входа. Проверьте соединение и повторите попытку.
+
+Starting {} sign-in…
+Выполняется вход в {}…
+
+Selecting Google OAuth and waiting for sign-in URL…
+Выбор Google OAuth и ожидание ссылки для входа…
+
+Open the URL in your browser, sign in, and paste the authorization code below.
+Откройте ссылку в браузере, войдите и вставьте код авторизации ниже.
+
+Open the URL in your browser and enter the one-time code shown above. Sign-in finishes automatically.
+Откройте ссылку в браузере и введите одноразовый код, показанный выше. Вход завершится автоматически.
+
+Exchanging authorization code with {}…
+Обмен кодом авторизации с {}…
+
+Existing {} account was left untouched.
+Текущая учётная запись {} не изменилась.
+
+Sign-in cancelled. Existing {} account unchanged.
+Вход отменён. Текущая учётная запись {} не изменилась.
+
+{} sign-in timed out after 10 minutes.
+Истекли 10 минут, отведённые на вход в {}.
+
+{} sign-in exited before completing (exit {}).
+Вход в {} прерван (код завершения {}).
+
+Provider rejected that authorization code. Try signing in again or paste a fresh code.
+Провайдер отклонил код. Войдите снова или вставьте новый код.
+
+Google did not accept that authorization code. It may have expired or been used already. Start a new sign-in and try again.
+Google отклонил код. Возможно, срок его действия истёк или код уже использован. Войдите снова.
+
+Antigravity could not reach Google to finish signing in. Check this host’s network connection, then start a new sign-in.
+Antigravity не удалось связаться с Google. Проверьте подключение хоста к сети и войдите снова.
+
+Antigravity could not finish signing in. Start a new sign-in, or run “agy login” in a terminal on this host to see Antigravity’s own error.
+Antigravity не удалось завершить вход. Войдите снова или выполните «agy login» в терминале на этом хосте, чтобы увидеть ошибку Antigravity.
+
+Antigravity asks which plan to use for this Google account, and this sign-in cannot ask you yet. Run “agy login” in a terminal on this host to sign in and choose a plan.
+Antigravity предлагает выбрать тариф для этой учётной записи Google. Здесь это пока невозможно. Выполните «agy login» в терминале на этом хосте, чтобы войти и выбрать тариф.
+
+The host couldn’t start sign-in. Try again in a moment.
+Хост не смог начать вход. Повторите попытку чуть позже.
+
+This sign-in is no longer available. Start a new sign-in.
+Этот сеанс входа больше недоступен. Войдите снова.
+
+The host couldn’t send the code to the sign-in program. Start a new sign-in.
+Хост не смог отправить код программе входа. Войдите снова.
+
+The host couldn’t create a private sign-in folder. Check the folder’s permissions and free space.
+Хост не смог создать закрытую папку для входа. Проверьте права доступа и свободное место.
+
+The host couldn’t start {}. Check that the program is installed and can run.
+Хост не смог запустить {}. Проверьте, установлена ли программа и разрешён ли её запуск.
+
+The host couldn’t save the {} sign-in folder to disk. Check the disk and try again.
+Хост не смог записать папку входа в {} на диск. Проверьте диск и повторите попытку.
+
+The host couldn’t remove ~/{}. Check the folder’s permissions and try again.
+Хост не смог удалить ~/{}. Проверьте права доступа к папке и повторите попытку.
+
+The host couldn’t save ~/{}. Check the folder’s permissions and free space.
+Хост не смог сохранить ~/{}. Проверьте права доступа к папке и свободное место.
+
+The authorization code is too long. Copy only the code from the browser.
+Код авторизации слишком длинный. Скопируйте из браузера только код.
+
+Authorization code cannot be empty.
+Введите код авторизации.
+
+Authorization code must be a single line without control characters.
+Код авторизации должен занимать одну строку и не содержать управляющих символов.
+
+{} sign-in has ended. Start a new sign-in.
+Сеанс входа в {} завершён. Войдите снова.
+
+The host couldn’t verify the sign-in file from {}. Start a new sign-in.
+Хост не смог проверить файл входа в {}. Войдите снова.
+
+Direct sign-in
+Прямой вход
+
 Direct host sign-in ({})
 Прямой вход на хосте ({})
-
-Direct · auto-resumes agents
-Напрямую · сам возобновляет агентов
 
 Disable Copy-on-Write on index.db
 Отключить copy-on-write для index.db
@@ -5526,6 +5676,18 @@ Disk:
 
 DiskBackup
 DiskBackup
+
+DiskBackup can’t use the “config” file here. Choose another folder.
+DiskBackup не может использовать файл «config» в этой папке. Выберите другую папку.
+
+DiskBackup couldn’t open “config” in {}. Passwords couldn’t provide a key ({}).
+DiskBackup не удалось открыть «config» в {}. Не удалось получить ключ из Passwords ({}).
+
+None of the keys in Passwords could open “config” in {}.
+Ни один из ключей в Passwords не подошёл для открытия «config» в {}.
+
+DiskBackup is already setting up a backup. Try again when it finishes.
+DiskBackup уже настраивает резервное копирование. Повторите попытку после завершения настройки.
 
 DiskBackup backs up to a Google account’s Drive through that account’s own app, which Olo makes once for each account you connect (Mail and Calendar sign in through it too). Connect yours in Preferences ▸ Integrations ▸ Google: it shows here as soon as it’s connected.
 DiskBackup сохраняет копии на Google Drive через отдельное приложение для каждой учётной записи. Olo создаёт его один раз; Mail и Календарь также используют его для входа. Подключите учётную запись в разделе «Настройки ▸ Интеграции ▸ Google», и она появится здесь.
@@ -5655,9 +5817,6 @@ other: Не беспокоить (ещё {n} минуты)
 
 Do Not Disturb is on
 Режим «Не беспокоить» включён
-
-Do Not Disturb is on — {} unread
-Режим «Не беспокоить» включён — непрочитанных: {}
 
 Do the result's other action
 Выполнить другое действие результата
@@ -6027,6 +6186,12 @@ Edge
 
 Edge to edge
 От края до края
+
+“{}” couldn’t be saved.
+Не удалось сохранить «{}».
+
+Edited
+Изменено
 
 Edit
 Правка
@@ -7438,7 +7603,7 @@ GPU
 GPU:
 GPU:
 
-GPUs are tuned only in the person's own session (polkit asks there).
+GPUs are tuned only in the person’s own session (polkit asks there).
 Настроить видеокарты можно только в собственном сеансе пользователя: polkit запросит разрешение именно там.
 
 Game controller
@@ -7954,6 +8119,12 @@ High
 High dynamic range (HDR)
 Расширенный динамический диапазон (HDR)
 
+{} now
+сейчас {}
+
+{} {} to {}
+{} от {} до {}
+
 High {}, low {}
 Максимум {}, минимум {}
 
@@ -8272,8 +8443,8 @@ Imported items stay in your password store.
 Imported the key.
 Ключ импортирован.
 
-Imported {}{}{}. Apps that are open take some settings when they next start.{}
-Импортировано: {}{}{}. Некоторые настройки открытых приложений вступят в силу при следующем запуске.{}
+Imported {}. Apps that are open take some settings when they next start.{}
+Импортировано: {}. Некоторые настройки открытых приложений вступят в силу при следующем запуске.{}
 
 Imported “{}” into the Vault.
 «{}» импортирован в Сейф.
@@ -9730,7 +9901,7 @@ Its id, for oa: {}
 Its key is damaged.
 Ключ повреждён.
 
-Its key isn't in this login keyring: it opens only on the computer that made it.
+Its key isn’t in this login keyring: it opens only on the computer that made it.
 Ключа нет в этой связке ключей для входа. Открыть данные можно только на компьютере, где они были созданы.
 
 Its lead was told too: it may do this itself where it judges that right, or ask you.
@@ -9922,6 +10093,12 @@ Job {} passed
 Job {} started
 Задание {} запущено
 
+The selected jobs had already ended.
+Выбранные задания уже завершились.
+
+The job had already ended.
+Задание уже завершилось.
+
 Job {} was cancelled
 Задание {} отменено
 
@@ -10057,6 +10234,9 @@ Keep the Desktop Responsive
 Keep the desktop responsive
 Сохранять отзывчивость рабочего стола
 
+Keep the new refresh rate of {}?
+Сохранить новую частоту обновления для {}?
+
 Keep the new resolution of {}?
 Сохранить новое разрешение для {}?
 
@@ -10188,6 +10368,9 @@ Keyboard Hints
 
 Keyboard Profile
 Профиль клавиатуры
+
+Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.
+Olo не удалось прочитать «{}». Проверьте файл и права доступа к нему. Сочетания клавиш не изменились.
 
 Keyboard Shortcuts
 Сочетания клавиш
@@ -10770,6 +10953,24 @@ Limits:
 
 Line
 Строка
+
+Line {}, Column {}
+Строка {}, столбец {}
+
+{n} words
+one: {n} слово
+few: {n} слова
+many: {n} слов
+other: {n} слова
+
+{} of {n} words
+one: {} из {n} слова
+few: {} из {n} слов
+many: {} из {n} слов
+other: {} из {n} слов
+
+Latin-1 (saved as UTF-8)
+Latin-1 (при сохранении UTF-8)
 
 Line Numbers
 Номера строк
@@ -11716,6 +11917,9 @@ Move To
 Move Up
 Поднять
 
+A window from {} hasn’t opened at the destination yet.
+Одно из окон {} ещё не открылось в месте назначения.
+
 Move Window
 Переместить окно
 
@@ -11853,6 +12057,9 @@ Music Quality (AAC)
 
 Mute
 Отключить звук
+
+Muted
+Звук выключен
 
 Mute All
 Выключить весь звук
@@ -12820,7 +13027,7 @@ Not applied yet.
 Not applied.
 Не применено.
 
-Not applied: an administrator's password is needed.
+Not applied: an administrator’s password is needed.
 Не применено: нужен пароль администратора.
 
 Not asked yet
@@ -13041,6 +13248,9 @@ Nothing Here
 
 Nothing Is Pinned
 Ничего не закреплено
+
+Nothing typed: {}’s terminal was still connecting. Type it again.
+Текст не введён. Терминал {} ещё подключался. Введите текст ещё раз.
 
 Nothing Written
 Вывода нет
@@ -13473,6 +13683,12 @@ Olo Rex Client Preferences…
 
 Olo Rex Client Settings…
 Настройки Olo Rex Client…
+
+Only accounts in {} can sign in. Rex keeps any existing default account.
+Войти могут только пользователи с учётной записью из {}. Если учётная запись по умолчанию уже задана, Rex сохраняет её.
+
+Sessions run as {}, with that account’s files and permissions. Rex keeps any existing default account.
+Сеансы запускаются от имени {} с файлами и правами этой учётной записи. Если учётная запись по умолчанию уже задана, Rex сохраняет её.
 
 Olo Rex Client adds these entries to {} as {}:
 Olo Rex Client добавит эти записи в {} от имени {}:
@@ -14233,6 +14449,9 @@ Other Updates
 Other releases:
 Другие выпуски:
 
+Other secrets
+Другие секреты
+
 Other workspaces’ applications start collapsed
 Сворачивать списки в других пространствах
 
@@ -14593,6 +14812,72 @@ Passwords потерял соединение. Olo снова будет зап�
 Passwords on this screen has no SSH keys shared with it.
 У Passwords на этом экране нет общих с ним ключей SSH.
 
+Synced {}
+Синхронизировано {}
+
+some items left out
+некоторые элементы пропущены
+
+Redoing…
+Повтор действия…
+
+Deleted “{}”.
+«{}» удалён.
+
+Passwords was reset
+Программа Passwords сброшена
+
+Opening {}
+Открывается {}
+
+Keyring
+Связка ключей
+
+Unlock Keyring
+Разблокировать связку ключей
+
+Authentication required
+Требуется аутентификация
+
+Unlock programs’ secrets
+Разблокировать секреты программ
+
+Unlock at login
+Разблокировать при входе
+
+Your login password changed. Type your previous password to unlock the secrets programs keep.
+Пароль для входа изменился. Введите прежний пароль, чтобы разблокировать сохранённые программами секреты.
+
+Type your login password to unlock saved sign-ins, keys and Wi-Fi passwords.
+Введите пароль для входа, чтобы разблокировать сохранённые данные для входа, ключи и пароли Wi-Fi.
+
+Type your login password once. Olo will unlock saved sign-ins, keys and Wi-Fi passwords when you log in.
+Один раз введите пароль для входа. Теперь при каждом входе Olo будет разблокировать сохранённые данные для входа, ключи и пароли Wi-Fi.
+
+Type your login password to move saved sign-ins, keys and Wi-Fi passwords from GNOME Keyring. Olo will unlock them when you log in.
+Введите пароль для входа, чтобы перенести сохранённые данные для входа, ключи и пароли Wi-Fi из связки ключей GNOME. Olo будет разблокировать их при входе.
+
+A program needs the secrets in “{}”. Type your password to unlock the keyring.
+Программе нужны секреты из «{}». Введите пароль, чтобы разблокировать связку ключей.
+
+Only {} can sign in while a device is connected.
+Пока подключено устройство, войти может только {}.
+
+Only an Olo session can start while a device is connected.
+Пока подключено устройство, можно запустить только сеанс Olo.
+
+No one has signed in yet.
+Ещё никто не вошёл в систему.
+
+There’s no session named “{}”.
+Сеанса с именем «{}» нет.
+
+There’s no account for “{}”.
+Нет учётной записи для «{}».
+
+{} ended ({})
+{} завершил работу ({})
+
 Passwords unlocked without asking
 Passwords разблокирован без запроса
 
@@ -14914,13 +15199,13 @@ Power limit
 Power-saving profile
 Профиль энергосбережения
 
-Power: the GPUs' tuning is as it was here. {} Preferences ▸ Power sets it.
+Power: the GPUs’ tuning is as it was here. {} Preferences ▸ Power sets it.
 Питание: сохранены прежние настройки видеокарт этого компьютера. {} Изменить их можно в разделе «Настройки ▸ Питание».
 
-Power: the backup's GPU tuning couldn't be read, so it's as it was here.
+Power: the backup’s GPU tuning couldn’t be read, so it’s as it was here.
 Питание: не удалось прочитать параметры видеокарт из копии, сохранены местные настройки.
 
-Power: what each power mode puts the processors and GPUs on came along; each GPU's own clocks are this computer's.
+Power: what each power mode puts the processors and GPUs on came along; each GPU’s own clocks are this computer’s.
 Питание: перенесены параметры работы процессоров и видеокарт для каждого режима. Тактовые частоты GPU по-прежнему задаёт этот компьютер.
 
 PowerShell
@@ -15136,6 +15421,18 @@ Programs on “{}” may use this computer through Olo Rex Client, as its permis
 Programs’ Secrets
 Секреты программ
 
+Programs’ secrets are locked
+Секреты программ заблокированы
+
+Programs can’t read their sign-ins, keys and Wi-Fi passwords until you unlock them with your login password.
+Программы не смогут прочитать данные для входа, ключи и пароли Wi-Fi, пока вы не разблокируете их паролем для входа.
+
+Olo can’t ask for your login password because Authentication isn’t running. Start it in Preferences ▸ Services.
+Olo не может запросить пароль для входа, так как служба «Аутентификация» не запущена. Запустите её в разделе «Настройки ▸ Службы».
+
+Olo couldn’t open the keyring. See Preferences ▸ Security ▸ Codes & Secrets for details.
+Olo не удалось открыть связку ключей. Подробности в разделе «Настройки ▸ Безопасность ▸ Коды и секреты».
+
 Programs’ secrets are locked: {}.
 Секреты программ заблокированы: {}.
 
@@ -15330,6 +15627,9 @@ other: Снова запущено {n} задания.
 
 Range
 Диапазон
+
+Rate
+Скорость передачи
 
 Rate limited
 Слишком много запросов
@@ -16669,7 +16969,7 @@ Saved {} from this computer’s Vault.
 Saved “{}”.
 «{}» сохранён.
 
-Saved, but it can't be reopened: {}
+Saved, but it can’t be reopened: {}
 Сохранено, но не удаётся открыть снова: {}
 
 Saved: given to {} again at its next compaction.
@@ -16863,6 +17163,21 @@ Search: words, kind:, result:, since:
 
 Search: words, program:, level:, since:
 Поиск: слова, program:, level:, since:
+
+All Columns
+Все столбцы
+
+No rows.
+Нет строк.
+
+No rows match.
+Нет подходящих строк.
+
+{} table, {}
+Таблица {}, {}
+
+Only the first {} of {} are shown and searched.
+Показаны только первые {0} из {1}. Поиск идёт только по ним.
 
 Searching…
 Поиск…
@@ -17905,6 +18220,9 @@ Slowest compiles
 Small
 Малый
 
+Small Month
+Мини-календарь
+
 Small: one line. Medium and Large: all it shows, Large's sky bigger.
 Малый размер — одна строка. Средний и большой показывают все данные; в большом крупнее изображение неба.
 
@@ -18376,6 +18694,9 @@ Stop {} before updating Agent Screens.
 Stop {} of {} Screens
 Остановить {} из {} экранов
 
+{} wasn’t started. Choose its conversation first.
+Агент {} не запущен. Сначала выберите его беседу.
+
 Stop {} to choose its conversation.
 Остановите {}, чтобы выбрать его беседу.
 
@@ -18820,6 +19141,9 @@ Tap
 Tap and drag
 Касание с перетаскиванием
 
+Tap Option (the Super key) on its own for the command palette
+Палитра команд по нажатию одной клавиши Option (Super)
+
 Tap the Windows key on its own for the command palette
 Палитра команд по нажатию одной клавиши Windows
 
@@ -18903,6 +19227,9 @@ Temperature ({})
 
 Terminal
 Terminal
+
+Ending the session will stop the shells in your Terminal tabs and the programs running in them. You may lose unsaved work.
+При завершении сеанса закроются оболочки во вкладках Terminal и запущенные в них программы. Несохранённые изменения могут быть потеряны.
 
 Terminal Daemon…
 Служба Terminal…
@@ -18994,7 +19321,7 @@ That isn't a value.
 That isn't one of the repository's worktrees.
 Это не рабочее дерево данного репозитория.
 
-That isn't the backup's password.
+That isn’t the backup’s password.
 Пароль не подходит к этой копии.
 
 That isn’t a Copr project’s name.
@@ -19225,7 +19552,7 @@ The backup is damaged.
 The backup {} didn’t finish: {}
 Копирование {} не завершено: {}
 
-The backup's password is needed to open it.
+The backup’s password is needed to open it.
 Для открытия копии нужен пароль.
 
 The backups can’t be listed: {}.
@@ -20125,13 +20452,13 @@ This Olo was built from source: it upgrades from its build, not from releases.
 This Olo was built without Token Manager for hosts, so none can be installed.
 Эта версия Olo собрана без Token Manager для узлов, поэтому его нельзя установить.
 
-This PDF can't be edited, so it can't be saved.
+This PDF can’t be edited, so it can’t be saved.
 Этот PDF недоступен для редактирования, поэтому его нельзя сохранить.
 
-This PDF can't be edited.
+This PDF can’t be edited.
 Этот PDF недоступен для редактирования.
 
-This PDF can't be read.
+This PDF can’t be read.
 Не удалось прочитать PDF.
 
 This PDF has no pages.
@@ -20419,7 +20746,7 @@ This is the recommended profile for this touchpad.
 This is your own account: systemd writes one link in it, {}/.config/systemd/user/sockets.target.wants/podman.socket.
 Это ваша собственная учётная запись: systemd создаёт в ней одну ссылку, {}/.config/systemd/user/sockets.target.wants/podman.socket.
 
-This isn't an Olo backup.
+This isn’t an Olo backup.
 Это не резервная копия Olo.
 
 This isn't the session at the computer, so the computer isn't restarted.
@@ -20680,6 +21007,9 @@ To use it again, quit Armada and rename it back to {}.
 To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 Чтобы пользоваться им, включите помощник ввода Olo в разделе Настройки ▸ Olo Rex Client.
 
+To watch a project’s agent, open Agent Screens in Olo Agent Armada.
+Чтобы увидеть агента проекта, откройте «Экраны агентов» в Olo Agent Armada.
+
 To {}
 В {}
 
@@ -20748,6 +21078,9 @@ Token Manager не может прочитать свою запись наст�
 
 Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
 Token Manager не смог передать управление во время активных запросов и продолжил работу. Нажмите «Обновить» после их завершения.
+
+Token Manager couldn’t save {} ({}). It will try again in 30 seconds.
+Приложению Token Manager не удалось сохранить {} ({}). Через 30 секунд оно повторит попытку.
 
 Token Manager couldn’t be opened: {}
 Не удалось открыть Token Manager: {}
@@ -22126,6 +22459,9 @@ Voltage
 Volume
 Громкость
 
+Volume {}%
+Громкость {} %
+
 Volume:
 Том:
 
@@ -22296,6 +22632,9 @@ Watch Agent Screens
 
 Watch for stuck processes, leaks and memory hogs
 Искать зависания, утечки и перерасход памяти
+
+Watch this project’s agents here. Name a screen below to start your own.
+Здесь можно наблюдать за агентами проекта. Чтобы запустить свой экран, введите его имя ниже.
 
 Watchdog
 Сторожевой таймер
@@ -22636,16 +22975,16 @@ Wi-Fi couldn't be turned on or off.
 Wi-Fi networks
 Сети Wi-Fi
 
-Wi-Fi: there's no NetworkManager here to save the networks in.
+Wi-Fi: there’s no NetworkManager here to save the networks in.
 Wi-Fi: здесь нет NetworkManager для сохранения сетей.
 
-Wi-Fi: {} didn't come along ({}, set up with the other computer's certificates): join {} again here.
+Wi-Fi: {} didn’t come along ({}, set up with the other computer’s certificates): join {} again here.
 Wi-Fi: не удалось перенести {0} ({1}, используются сертификаты другого компьютера). Подключитесь к {2} заново.
 
 Wi-Fi: {} saved here, {}.
 Wi-Fi: здесь сохранено {}, {}.
 
-Wi-Fi: “{}” couldn't be saved here ({}).
+Wi-Fi: “{}” couldn’t be saved here ({}).
 Wi-Fi: не удалось сохранить «{}» ({}).
 
 Wide
@@ -24148,6 +24487,33 @@ olo-complete не ответил во время обучения.
 olo-complete didn’t start: Deskbar’s Upgrade installs it.
 Не удалось запустить olo-complete. Установите его командой «Обновить» в Deskbar.
 
+Terminal Daemon
+Служба Terminal
+
+{n} shells
+one: {n} оболочка
+few: {n} оболочки
+many: {n} оболочек
+other: {n} оболочки
+
+Here in Terminal
+Здесь
+
+Elsewhere
+В другом окне
+
+Not shown
+Не показано
+
+olo-termd isn’t running.
+olo-termd не запущен.
+
+olo-termd isn’t responding.
+olo-termd не отвечает.
+
+Couldn’t start olo-termd. {}
+Не удалось запустить olo-termd. {}
+
 olo-termd is running (process {}, up {}).
 olo-termd работает (процесс {}, время работы {}).
 
@@ -24306,6 +24672,9 @@ plugged in, charge limit {}%
 
 plugged in, held at the {}% limit
 от сети, заряд удерживается на {}%
+
+plugged in
+питание от сети
 
 plugged in, not charging
 от сети, без зарядки
@@ -25415,6 +25784,9 @@ many: {n} минут назад
 other: {n} минуты назад
 
 {n} more
+one: ещё {n}
+few: ещё {n}
+many: ещё {n}
 other: ещё {n}
 
 {n} more lines aren’t shown: it isn’t offered to copy.
@@ -25446,6 +25818,36 @@ one: {n} новый элемент в «Закрепах агентов»
 few: {n} новых элемента в «Закрепах агентов»
 many: {n} новых элементов в «Закрепах агентов»
 other: {n} нового элемента в «Закрепах агентов»
+
+{n} notifications
+one: {n} уведомление
+few: {n} уведомления
+many: {n} уведомлений
+other: {n} уведомления
+
+{n} snoozed
+one: Отложено {n}
+few: Отложено {n}
+many: Отложено {n}
+other: Отложено {n}
+
+Quiet by schedule
+Тишина по расписанию
+
+{n} recordings
+one: {n} запись
+few: {n} записи
+many: {n} записей
+other: {n} записи
+
+{} of {n} recordings
+one: {} из {n} записи
+few: {} из {n} записей
+many: {} из {n} записей
+other: {} из {n} записи
+
+{} × {} pixels
+{} × {} пикс.
 
 {n} new notifications
 one: {n} новое уведомление
@@ -26328,9 +26730,6 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 
 {} hasn’t answered for {} seconds
 {} не отвечает {} с
-
-{} host account updated ({}) — live agents restarting with verified resume.
-Учётная запись {} на хосте изменена ({}) — работающие агенты перезапускаются и проверенно возобновляют работу.
 
 {} hosts are not supported yet
 Хосты {} пока не поддерживаются
@@ -27730,10 +28129,10 @@ other: В этом окне работают «{}» и ещё {n} програм
 “{}” can use the requested item.
 «{}» может использовать запрошенную запись.
 
-“{}” can't be found.
+“{}” can’t be found.
 Не удалось найти «{}».
 
-“{}” can't be imported. {}
+“{}” can’t be imported. {}
 Не удаётся импортировать «{}». {}
 
 “{}” can't go inside itself.
@@ -27892,13 +28291,13 @@ StyledEdit не может прочитать изображение «{}».
 “{}” isn't an IP address.
 «{}» — недопустимый IP-адрес.
 
-“{}” isn't in the Trash any more
+“{}” isn’t in the Trash any more
 «{}» больше нет в Корзине
 
 “{}” isn't known
 Неизвестное имя «{}»
 
-“{}” isn't there any more
+“{}” isn’t there any more
 «{}» больше нет
 
 “{}” isn't understood
@@ -28003,10 +28402,13 @@ StyledEdit не может прочитать изображение «{}».
 “{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
 Файл «{}» не удалён, но вернуть его на место не удалось: {}. Он хранится в {}.
 
+“{}” wasn’t deleted. It’s now named “{}” in the backups folder.
+Файл «{}» не удалён. Теперь он называется «{}» и находится в папке резервных копий.
+
 “{}” wasn’t deleted; it is now named “{}” in the same folder.
 Файл «{}» не удалён; теперь он называется «{}» в той же папке.
 
-“{}”, made {}{}. What's checked comes back:
+“{}”, made {}{}. What’s checked comes back:
 «{}», создано {}{}. Будут восстановлены отмеченные данные:
 
 “{}”’s folder is now {}. Agents already running stay where they are.
@@ -28354,6 +28756,12 @@ A made-up place
 Prepare the Upgrade to Fedora {}…
 Подготовить обновление до Fedora {}…
 
+New Screen on This Computer…
+Новый экран на этом компьютере…
+
+New Screen on {}…
+Новый экран на {}…
+
 New Screen…
 Новый экран…
 
@@ -28409,15 +28817,27 @@ New Package
 Новый пакет
 
 Updated {n}
+one: Обновлено {n}
+few: Обновлено {n}
+many: Обновлено {n}
 other: Обновлено {n}
 
 Installed {n}
+one: Установлено {n}
+few: Установлено {n}
+many: Установлено {n}
 other: Установлено {n}
 
 Removed {n}
+one: Удалено {n}
+few: Удалено {n}
+many: Удалено {n}
 other: Удалено {n}
 
 Downgraded {n}
+one: Возвращено к предыдущей версии {n}
+few: Возвращено к предыдущей версии {n}
+many: Возвращено к предыдущей версии {n}
 other: Возвращено к предыдущей версии {n}
 
 Reinstall {n} packages
@@ -28430,6 +28850,9 @@ Reinstall {}
 Переустановить {}
 
 Reinstalled {n}
+one: Переустановлено {n}
+few: Переустановлено {n}
+many: Переустановлено {n}
 other: Переустановлено {n}
 
 New moon
@@ -29079,6 +29502,12 @@ Nothing to change.
 
 Setup kept your login screen because it can only restore GDM or SDDM.
 Установщик сохранил ваш экран входа, поскольку может восстановить только GDM или SDDM.
+
+Setup paused to protect running screens ({}). Check the Agent Screens app, too. Try again when the screens have stopped.
+Настройка приостановлена, чтобы не прерывать работу экранов ({}). Проверьте также приложение «Экраны агентов». Повторите попытку после остановки экранов.
+
+Setup paused to protect running screens on this host ({}). Try again when the screens have stopped.
+Настройка приостановлена, чтобы не прерывать работу экранов на этом хосте ({}). Повторите попытку после остановки экранов.
 
 Olo couldn’t add the plymouth hook. Add plymouth after systemd or udev in the active mkinitcpio HOOKS list, then try again.
 Olo не удалось добавить хук plymouth. Добавьте plymouth после systemd или udev в активном списке HOOKS mkinitcpio и повторите попытку.
@@ -32524,6 +32953,123 @@ It needs a newer kernel (and linux-firmware with this computer's speaker tuning)
 A kernel update may restore sound.
 Обновление ядра может вернуть звук.
 
+Guard the keys against a flood of controller events
+Защитить клавиши от потока событий контроллера
+
+Guard the Keys
+Защитить клавиши
+
+Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
+Повторяющиеся события встроенного контроллера ноутбука могут замедлять отклик клавиш яркости, обновление индикатора заряда и обнаружение USB-C. Один ThinkPad P1 сообщал о зарядном устройстве 23 раза в секунду. Olo собирает olo_ec_storm для этого ядра и загружает модуль при каждом запуске. Пока модуль обрабатывает первое событие, он подсчитывает повторы и пропускает другие события.
+
+TCP could send with BBRv3
+TCP может отправлять данные с помощью BBRv3
+
+Use BBRv3
+Использовать BBRv3
+
+New TCP connections use {0}. BBRv3 estimates the available bandwidth and round-trip time to pace outgoing data. On a 50 Mbit/s link with a 40 ms round trip, BBRv3 sent 45.8 Mbit/s with a 43 ms round trip. CUBIC sent 47.1 Mbit/s with a 69 ms round trip. The sender controls the speed of incoming data. {1}
+Новые TCP-соединения используют {0}. BBRv3 оценивает доступную пропускную способность и время прохождения сигнала туда и обратно, чтобы регулировать скорость отправки. На канале 50 Мбит/с с исходным временем обхода 40 мс BBRv3 передавал 45,8 Мбит/с при времени обхода 43 мс. CUBIC передавал 47,1 Мбит/с при 69 мс. Скорость входящего потока задаёт отправитель. {1}
+
+CUBIC is the Linux default. During an upload, it fills the queue on the slowest link until a packet drops. Other traffic waits behind it.
+По умолчанию Linux использует CUBIC. При отправке данных CUBIC заполняет очередь на самом медленном участке до потери пакета. Остальному трафику приходится ждать.
+
+In the same test, BBRv1 retransmitted 0.6% of its data and BBRv3 retransmitted 0.03%. Alongside a CUBIC connection, BBRv1 took 40 of the 50 Mbit/s. BBRv3 took 25 Mbit/s.
+В том же тесте BBRv1 повторно передал 0,6 % данных, а BBRv3 всего 0,03 %. При одновременной работе с соединением CUBIC алгоритм BBRv1 занял 40 из 50 Мбит/с. BBRv3 занял 25 Мбит/с.
+
+This kernel supplies BBRv3 as {}. Olo selects it now and at every start.
+В этом ядре BBRv3 доступен под именем {}. Olo выбирает его сейчас и при каждом запуске.
+
+Olo builds tcp_bbr3 in a few seconds the first time each new kernel starts. It loads the module at every start and uses it for new connections.
+При первом запуске каждого нового ядра Olo за несколько секунд собирает tcp_bbr3. Olo загружает модуль при каждом запуске и использует его для новых соединений.
+
+Olo first installs the kernel headers, compiler and make.
+Сначала Olo устанавливает заголовочные файлы ядра, компилятор и make.
+
+The last attempt failed. {}
+Последняя попытка не удалась. {}
+
+Restart to use the updated BBRv3 module
+Перезагрузите компьютер для перехода на обновлённый модуль BBRv3
+
+The running kernel still uses an older tcp_bbr3 module. Restart to load the installed version.
+Запущенное ядро всё ещё использует старый модуль tcp_bbr3. Перезагрузите компьютер, чтобы загрузить установленную версию.
+
+Update the BBRv3 service
+Обновить службу BBRv3
+
+This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
+На этом компьютере всё ещё работает старая версия olo-bbr3. В предыдущих сборках при каждом исходящем TCP-соединении терялось 256 байт памяти. Обновите службу и перезагрузите компьютер, чтобы загрузить новый модуль.
+
+Post-Quantum Transition
+Переход на постквантовую криптографию
+
+Post-Quantum Transition…
+Переход на постквантовую криптографию…
+
+Post-Quantum Cryptography Transition
+Переход на постквантовую криптографию
+
+1. OS Upgrades
+1. Обновления ОС
+
+2. Keys & Tunnels
+2. Ключи и туннели
+
+3. Verification
+3. Проверка
+
+Review Summary
+Посмотреть сводку
+
+Remaining Items
+Что осталось сделать
+
+Protected Layers
+Защищённые уровни
+
+Protocols Set by Other Providers
+Протоколы сторонних поставщиков
+
+RSA {}-bit
+RSA, {} бит
+
+DSA (1024-bit)
+DSA (1024 бита)
+
+• {} ({}). Retire this key once its replacement is in use.
+• {} ({}). Выведите этот ключ из обращения, когда начнёте использовать новый.
+
+• WireGuard {}. Add PresharedKey at both ends of the tunnel.
+• WireGuard {}. Добавьте PresharedKey на обоих концах туннеля.
+
+• LUKS {} ({}). Back up the volume before encrypting it again offline.
+• LUKS {} ({}). Создайте резервную копию тома перед повторным шифрованием в автономном режиме.
+
+• {} ({}). {}
+• {} ({}). {}
+
+SSH Key Rotation
+Замена ключей SSH
+
+Recommended OS-Level Upgrades
+Рекомендуемые обновления ОС
+
+Apply Selected Upgrades
+Применить выбранные обновления
+
+Auditing system cryptography…
+Проверка настроек криптографии в системе…
+
+OS-Level Hardening
+Защита ОС
+
+All automatic OS-level post-quantum upgrades are already in place.
+Все автоматические обновления ОС для постквантовой криптографии уже установлены.
+
+Olo’s Post-Quantum Encryption
+Постквантовое шифрование в Olo
+
 A firmware update may restore sound.
 Обновление прошивки может вернуть звук.
 
@@ -32902,8 +33448,8 @@ Browser и Ladybird обновляются вместе.
 Browser and services
 Browser и службы
 
-Browser asks where to save each file. The file panel starts in your Downloads folder.
-Browser спрашивает, куда сохранить каждый файл. Сначала в окне выбора открывается папка загрузок.
+Browser saves downloads in your Downloads folder.
+Browser сохраняет скачанные файлы в папке «Загрузки».
 
 Browser can be moved once its private windows and the windows of its other profiles are closed.
 Чтобы переместить Browser, закройте приватные окна и окна других профилей.
@@ -32934,6 +33480,9 @@ Browser не удалось показать изображение страни
 
 Browser could not open the page.
 Browser не удалось открыть страницу.
+
+“{}” could not be found
+Не удалось найти «{}»
 
 Browser couldn’t clear all site data.
 Browser не удалось удалить все данные сайта.
@@ -33072,6 +33621,12 @@ Close another tab to free memory, then reload this page.
 
 Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
 Закрыть вкладку «{}»? Несохранённые изменения могут пропасть. Другие вкладки в том же процессе останутся открыты.
+
+Another copy of Browser is using this profile. Close that copy, then reload the page.
+Этот профиль используется в другой копии Browser. Закройте её и перезагрузите страницу.
+
+Closing this window will stop this profile’s unfinished downloads.
+При закрытии этого окна незавершённые загрузки в этом профиле остановятся.
 
 Closing Browser now will stop unfinished downloads.
 Если закрыть Browser сейчас, незавершённые загрузки остановятся.
@@ -33331,8 +33886,8 @@ New Private Window
 No bookmarks yet.
 Закладок пока нет.
 
-No downloads yet.
-Загрузок пока нет.
+No downloads to show.
+Нет загрузок для показа.
 
 No matching passkey was found.
 Подходящий ключ доступа не найден.
@@ -34249,6 +34804,15 @@ No accounts yet
 No account ready
 Нет готовых аккаунтов
 
+No account screens on this computer.
+На этом компьютере у вашей учётной записи нет экранов.
+
+No account screens on {}.
+На хосте {} у вашей учётной записи нет экранов.
+
+No account screens yet.
+У вашей учётной записи пока нет экранов.
+
 Couldn’t save sign-in
 Не удалось сохранить данные входа
 
@@ -34256,7 +34820,7 @@ Transcript needs repair
 Нужно восстановить историю диалога
 
 Couldn’t verify accounts
-Не удалось проверить аккаунты
+Ошибка проверки аккаунтов
 
 Couldn’t verify the account change. Refresh Providers and try again.
 Не удалось подтвердить смену аккаунта. Обновите вкладку «Провайдеры» и повторите попытку.
@@ -34953,6 +35517,9 @@ Review Requests
 
 Run {}
 Запуск {}
+
+Run {} or use the button below.
+Выполните {} или нажмите кнопку ниже.
 
 Runs
 Запуски
@@ -35776,6 +36343,9 @@ Trust local project files
 Try Again…
 Повторить…
 
+The saved Claude plugin has changed. Check the skills/bundles folder on the host.
+Сохранённый плагин Claude изменился. Проверьте папку skills/bundles на хосте.
+
 Updating Olo’s skills…
 Обновление навыков Olo…
 
@@ -35913,6 +36483,63 @@ No {} accounts
 
 Add an account to choose what Olo can use.
 Добавьте учётную запись и выберите, что разрешить Olo.
+
+Olo uses a separate Google Cloud project for each account.
+Для каждой учётной записи Olo использует отдельный проект Google Cloud.
+
+Set Up with an Agent…
+Настроить с агентом…
+
+The setup agent needs Olo Passwords. With 1Password selected, set up the account by hand.
+Для работы агента нужен Olo Passwords. Пока выбран 1Password, настройте учётную запись вручную.
+
+Claude Code sets up Google Cloud on its own screen. Olo Passwords fills in the login you choose without showing the agent your password.
+Claude Code настраивает Google Cloud на отдельном экране. Olo Passwords подставляет выбранные данные для входа и не показывает пароль агенту.
+
+Reading logins from Olo Passwords…
+Чтение данных для входа из Olo Passwords…
+
+Olo Passwords couldn’t list your logins. {}
+Olo Passwords не удалось показать список логинов. {}
+
+Olo Passwords has no logins. Add a Google login there or set up the account by hand.
+В Olo Passwords нет логинов. Добавьте туда логин Google или настройте учётную запись вручную.
+
+Enter the client ID and secret from the Google Cloud project for {}.
+Введите ID и секрет клиента из проекта Google Cloud для {}.
+
+Sign in as {} to use this Google Cloud project.
+Чтобы использовать этот проект Google Cloud, войдите как {}.
+
+Use DiskBackup’s Google Cloud project for {}. Keep the same client so DiskBackup can still see its backups.
+Используйте проект DiskBackup в Google Cloud для {}. Сохраните прежний клиент, чтобы DiskBackup по-прежнему видел свои резервные копии.
+
+Enable the Gmail and CalDAV APIs. In Data Access, keep the Drive scope and add these two scopes.
+Включите API Gmail и CalDAV. В разделе «Доступ к данным» оставьте разрешение для Диска и добавьте эти два разрешения.
+
+Olo couldn’t load DiskBackup’s Google Drive client. Cancel and check the account again.
+Olo не удалось загрузить клиент Google Диска для DiskBackup. Отмените настройку и проверьте учётную запись ещё раз.
+
+Claude Code is working on the “{}” agent screen. You can follow along in Terminal. The account will appear here when setup finishes.
+Claude Code работает на экране агента «{}». Следить за ходом работы можно в Терминале. После настройки учётная запись появится здесь.
+
+Make a project
+Создайте проект
+
+Turn on its APIs
+Включите API
+
+Set up its sign-in
+Настройте вход
+
+Say what it may ask for
+Выберите разрешения, которые может запрашивать приложение
+
+Publish it (External only)
+Опубликуйте приложение (только для внешних пользователей)
+
+Make its desktop client
+Создайте клиент для компьютера
 
 An agent sets up one Google Cloud project per account.
 Агент настраивает отдельный проект Google Cloud для каждой учётной записи.
@@ -37861,6 +38488,9 @@ Another import is already running. Wait for it to finish, then try again.
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager: Резервное копирование не может отменить замену ключа этого компьютера, если здесь нет хотя бы одного его файла. Ничего не изменено. Сначала восстановите локальные файлы или снимите флажок с Token Manager.
 
+Backup couldn’t confirm that the Passwords key in the login keyring was still the same.
+Резервное копирование не смогло подтвердить, что ключ Passwords в связке ключей для входа остался прежним.
+
 Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
 Passwords: Резервное копирование не может отменить замену ключа этого компьютера без файла «passwords.vault» здесь. Ничего не изменено. Верните файл на место или откройте Passwords, чтобы создать новое хранилище, затем повторите импорт. Или снимите флажок с Passwords.
 
@@ -37905,6 +38535,63 @@ The document’s file couldn’t be read, so the copy wasn’t saved.
 
 The document’s file couldn’t be read, so nothing was exported.
 Не удалось прочитать файл документа, поэтому ничего не экспортировано.
+
+Use a name ending in “.{}” for this export.
+Для экспорта укажите имя с расширением «.{}».
+
+{} pictures
+Изображения для {}
+
+Picture {}
+Изображение {}
+
+“{}” couldn’t be read again.
+Не удалось повторно прочитать «{}».
+
+This isn’t an RTF document.
+Это не документ RTF.
+
+You don’t have permission to read this file.
+У вас нет разрешения на чтение этого файла.
+
+This is a folder.
+Это папка.
+
+StyledEdit can only open regular files.
+StyledEdit может открывать только обычные файлы.
+
+The computer couldn’t read or write the file.
+Компьютеру не удалось прочитать или записать файл.
+
+The temporary file changed during the save. Check “{}” before saving again.
+Временный файл изменился во время сохранения. Проверьте «{}» перед повторным сохранением.
+
+StyledEdit is still checking this file. Wait for the check to finish, then try again.
+StyledEdit ещё проверяет этот файл. Дождитесь окончания проверки и повторите попытку.
+
+StyledEdit is about to restart. Save again after it restarts.
+StyledEdit сейчас перезапустится. Сохраните документ ещё раз после перезапуска.
+
+{} is busy. Try moving its windows again later.
+Приложение {} занято. Попробуйте переместить его окна позже.
+
+StyledEdit couldn’t read the picture on the clipboard.
+StyledEdit не удалось прочитать изображение из буфера обмена.
+
+“{}” couldn’t be opened.
+Не удалось открыть «{}».
+
+“{}” couldn’t be imported.
+Не удалось импортировать «{}».
+
+“{}” couldn’t be written.
+Не удалось записать «{}».
+
+“{}” couldn’t be shown in Tracker.
+Не удалось показать «{}» в Tracker.
+
+“{}” isn’t a picture StyledEdit can read.
+StyledEdit не может прочитать изображение «{}».
 
 StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
 StyledEdit скоро перезапустится для обновления, поэтому ничего не экспортировано. Повторите экспорт после перезапуска.
@@ -38034,6 +38721,9 @@ Token Manager приостановит свои аккаунты при след
 
 Token Manager will pause its saved Antigravity accounts when it next opens them.
 Token Manager приостановит сохранённые аккаунты Antigravity при следующем открытии.
+
+Olo saved the command shortcuts from the backup’s settings in “commands.json”.
+Olo сохранила сочетания клавиш для команд из настроек резервной копии в файле «commands.json».
 
 1 of the backup’s files was already written here.
 1 файл из резервной копии уже записан здесь.
@@ -38200,6 +38890,66 @@ This disk can’t keep them with “{}”. The text was saved, and the header an
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 Не удалось сохранить его изображения. Освободите место в домашней папке и откройте его снова.
 
+Header & Footer
+Колонтитулы
+
+Page Header
+Верхний колонтитул
+
+Page Footer
+Нижний колонтитул
+
+Left:
+Слева:
+
+Center:
+По центру:
+
+Right:
+Справа:
+
+Header Left
+Верхний колонтитул слева
+
+Header Center
+Верхний колонтитул по центру
+
+Header Right
+Верхний колонтитул справа
+
+Footer Left
+Нижний колонтитул слева
+
+Footer Center
+Нижний колонтитул по центру
+
+Footer Right
+Нижний колонтитул справа
+
+{page} shows the page number. {pages} shows the total.
+Укажите {page} для номера страницы и {pages} для числа страниц.
+
+“{}” couldn’t be printed.
+Не удалось напечатать «{}».
+
+StyledEdit is still reading this document. Wait for it to finish, then print again.
+StyledEdit ещё читает этот документ. Дождитесь окончания чтения и повторите печать.
+
+The document changed while the Print panel was open. Check the document and print again.
+Документ изменился, пока была открыта панель печати. Проверьте документ и повторите печать.
+
+The document closed before it could be printed.
+Документ закрыли до того, как его удалось напечатать.
+
+The picture couldn’t be pasted.
+Не удалось вставить изображение.
+
+StyledEdit couldn’t store the picture. Free some space in your home folder, then paste again.
+Приложению StyledEdit не удалось сохранить изображение. Освободите место в домашней папке и снова вставьте изображение.
+
+StyledEdit couldn’t store the picture. {}.
+Приложению StyledEdit не удалось сохранить изображение. {}.
+
 Its pictures couldn’t be stored. {}
 Не удалось сохранить его изображения. {}
 
@@ -38214,6 +38964,36 @@ Save changes to “{}” before reverting?
 
 Save changes to “{}” before moving on?
 Сохранить изменения в «{}» перед тем как продолжить?
+
+Olo couldn’t load the restored command shortcuts. The previous shortcuts are still active.
+Не удалось загрузить восстановленные сочетания клавиш для команд. Прежние сочетания по-прежнему действуют.
+
+Bluetooth isn’t available on this screen.
+На этом экране Bluetooth недоступен.
+
+Some folder names can’t be shown.
+Некоторые имена папок невозможно отобразить.
+
+The folder path isn’t valid UTF-8.
+Путь к папке содержит недопустимую последовательность UTF-8.
+
+The host couldn’t start reading it.
+Хосту не удалось начать чтение.
+
+Download the latest Olo Agent Armada AppImage from GitHub Releases.
+Скачайте последнюю версию Olo Agent Armada в формате AppImage из GitHub Releases.
+
+Stop recording and save the video before logging out?
+Остановить запись и сохранить видео перед выходом из системы?
+
+Stop recording and save the video before restarting?
+Остановить запись и сохранить видео перед перезапуском?
+
+Stop recording and save the video before shutting down?
+Остановить запись и сохранить видео перед выключением компьютера?
+
+Screenshot can’t find the original file. It may have moved or changed.
+Приложению «Снимок экрана» не удалось найти исходный файл. Возможно, его переместили или изменили.
 
 Save changes to “{}” before logging out?
 Сохранить изменения в «{}» перед выходом из системы?
@@ -39541,11 +40321,14 @@ Experimental
 Enable OTalk
 Включить OTalk
 
+OTalk Apps
+Приложения OTalk
+
 New App…
 Новое приложение…
 
-With the OTalk pilot installed, you can run its apps and choose New App… from the Deskbar menu.
-После установки пилотной версии OTalk доступны её приложения и пункт «Новое приложение…» в меню Deskbar.
+Choose OTalk Apps from the O menu in Deskbar. To make your own app, choose New App…
+В Deskbar откройте меню O и выберите «Приложения OTalk». Чтобы создать своё приложение, выберите «Новое приложение…»
 
 Close all OTalk windows before turning off OTalk.
 Перед отключением OTalk закройте все его окна.
@@ -41524,6 +42307,12 @@ Review the skill below. Setup grants no access and starts no agent.
 Rex couldn’t add the skill under a new name.
 Rex не смог добавить навык под новым именем.
 
+Timed out waiting for Rex.
+Rex не ответил вовремя.
+
+Rex isn’t running. Open Rex to browse files on remote hosts.
+Rex не запущен. Откройте Rex для просмотра файлов на удалённых узлах.
+
 Rex couldn’t find your home folder.
 Rex не нашёл вашу домашнюю папку.
 
@@ -42978,6 +43767,102 @@ Wait for the last change to finish, then try again.
 
 This reply is too large. Shorten it and try again.
 Ответ слишком длинный. Сократите его и повторите попытку.
+
+Open the Link in a New Window?
+Открыть ссылку в новом окне?
+
+Which Window Should Open the Link?
+В каком окне открыть ссылку?
+
+Chrome has no open windows. “{}” will open in a new one.
+В Chrome нет открытых окон. Ссылка «{}» откроется в новом окне.
+
+Chrome has one window left. To open “{}” there, press A or click the preview.
+В Chrome осталось одно окно. Чтобы открыть в нём ссылку «{}», нажмите A или щёлкните по миниатюре.
+
+Chrome has {} windows. To open “{}”, click a preview or press its letter.
+В одном из {} окон Chrome можно открыть ссылку «{}». Щёлкните по миниатюре или нажмите указанную на ней букву.
+
+Members
+Участники
+
+Login server
+Сервер входа
+
+Shared server
+Общий сервер
+
+Not in use
+Не используется
+
+Person:
+Пользователь:
+
+Since it last started
+С последнего запуска
+
+The last 500 lines
+Последние 500 строк
+
+To restart:
+Для перезапуска:
+
+What went wrong:
+Что пошло не так:
+
+Put Back…
+Восстановить…
+
+Reading {}’s settings…
+Чтение настроек {}…
+
+Rex sets this as {}:
+Rex задаст это значение от имени {}:
+
+Olo Rex Client sets these {} settings as {}:
+Olo Rex Client изменит настройки ({}) от имени {}:
+
+Rex sets this back as {}:
+Rex восстановит это значение от имени {}:
+
+Olo Rex Client sets these {} settings back as {}:
+Olo Rex Client восстановит настройки ({}) от имени {}:
+
+Olo Rex Client sets these back as {}:
+Olo Rex Client восстановит эти значения от имени {}:
+
+Olo Rex Client removes this as {}:
+Olo Rex Client удалит эту запись от имени {}:
+
+New accounts
+Новые учётные записи
+
+Accounts here
+Учётные записи на этом хосте
+
+Rex service file
+Файл службы Rex
+
+out of date
+устарел
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+Для изменения настроек {} нужны права root. На этом узле {} не может использовать sudo без пароля. Разблокируйте Olo Passwords или добавьте туда ключ, который принимает root на {}.
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+Для изменения настроек {} нужны права root. На этом узле {} не может использовать sudo без пароля. Выберите ключ, который принимает root на {}. Если ни один не подходит, добавьте свой открытый ключ в /root/.ssh/authorized_keys на этом компьютере и повторите попытку.
+
+Start…
+Запустить…
+
+Stop…
+Остановить…
+
+Allow…
+Разрешить…
+
+Olo Passwords has no SSH keys to offer
+В Olo Passwords нет доступных ключей SSH
 
 Computer:
 Компьютер:
@@ -48478,9 +49363,6 @@ Removed items
 Reordered
 Порядок изменён
 
-Not shown
-Не показано
-
 The example shows the same text.
 В примере отображается тот же текст.
 
@@ -48787,9 +49669,6 @@ Connect as your own account, not as root.
 Stop Server and Set Up
 Остановить сервер и настроить
 
-Olo Passwords has no SSH keys to offer
-В Olo Passwords нет доступных ключей SSH
-
 Every session open on the shared server ends.
 Все открытые сеансы на общем сервере завершатся.
 
@@ -48897,42 +49776,6 @@ It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on 
 
 The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
 Для сервера входа нужен systemd, но на этом компьютере он не запущен. В документации Rex описана настройка с помощью OpenRC.
-
-Login server
-Сервер входа
-
-Shared server
-Общий сервер
-
-Members
-Участники
-
-Person:
-Пользователь:
-
-Allow…
-Разрешить…
-
-Start…
-Запустить…
-
-Stop…
-Остановить…
-
-Not in use
-Не используется
-
-What went wrong:
-Что пошло не так:
-
-Reading {}’s settings…
-Чтение настроек {}…
-
-Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
-Для изменения настроек {} нужны права root. На этом узле {} не может использовать sudo без пароля. Разблокируйте Olo Passwords или добавьте туда ключ, который принимает root на {}.
-
-Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
-Для изменения настроек {} нужны права root. На этом узле {} не может использовать sudo без пароля. Выберите ключ, который принимает root на {}. Если ни один не подходит, добавьте свой открытый ключ в /root/.ssh/authorized_keys на этом компьютере и повторите попытку.
 
 Set Up Account Items {}
 Настроить {}

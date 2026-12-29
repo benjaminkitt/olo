@@ -50,6 +50,34 @@ fn read_only<T>(dir: &Path, f: impl FnOnce() -> T) -> Option<T> {
 }
 
 #[test]
+fn an_export_names_unreadable_files_and_folders_and_keeps_the_rest() {
+    let dir = test_dir::new("olo-preferences-backup-");
+    let base = dir.path();
+    for d in ["home", "config/olo/closed", "cache", "state", "run"] {
+        std::fs::create_dir_all(base.join(d)).unwrap();
+    }
+    let config = base.join("config/olo");
+    let closed = config.join("closed");
+    let blocked = config.join("blocked.json");
+    std::fs::write(config.join("terminal.json"), b"keep").unwrap();
+    std::fs::write(&blocked, b"missing").unwrap();
+    std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0)).unwrap();
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0)).unwrap();
+    let restricted = std::fs::read(&blocked).is_err() && std::fs::read_dir(&closed).is_err();
+    let path = base.join("home/settings.olo-backup");
+    let (code, out, err) = run(base, &["--export", path.to_str().unwrap()]);
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("Terminal"), "{out}");
+    if restricted {
+        assert!(err.contains("closed") && err.contains("blocked.json"), "{err}");
+    }
+    let (code, _, err) = run(base, &["--inspect", path.to_str().unwrap()]);
+    assert_eq!(code, 0);
+    assert!(!err.contains("closed") && !err.contains("blocked.json"), "{err}");
+}
+
+#[test]
 fn an_import_exits_by_what_it_left() {
     let dir = test_dir::new("olo-preferences-backup-");
     let base = dir.path();

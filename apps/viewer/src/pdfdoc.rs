@@ -1094,12 +1094,12 @@ fn write(bytes: &[u8], base: &Document, out: BTreeMap<ObjectId, Object>, max_id:
     Ok(buf)
 }
 
-/// The bytes the pages are rendered from: the file without the
-/// annotations Viewer draws itself.
-pub fn render_bytes(bytes: &[u8], base: &Document, model: &Model) -> Result<Vec<u8>, String> {
+/// Hide the annotations Viewer draws itself. Without any, the renderer
+/// can share the original bytes.
+pub fn render_bytes(bytes: &[u8], base: &Document, model: &Model) -> Result<Option<Vec<u8>>, String> {
     let ours = model.drawn_by_us();
     if ours.is_empty() {
-        return Ok(bytes.to_vec());
+        return Ok(None);
     }
     let mut e = Edit::new(base);
     let pages: Vec<ObjectId> = base.get_pages().into_values().collect();
@@ -1111,7 +1111,7 @@ pub fn render_bytes(bytes: &[u8], base: &Document, model: &Model) -> Result<Vec<
             a.retain(|o| o.as_reference().map_or(true, |id| !ours.contains(&id)));
         }
     }
-    write(bytes, base, e.out, e.max_id)
+    write(bytes, base, e.out, e.max_id).map(Some)
 }
 
 /// A copy with every visible annotation (form fields, marks, stamps)
@@ -1410,7 +1410,7 @@ pub(crate) mod tests {
         let bytes = sample_form();
         let doc = load(&bytes);
         let m = read_model(&doc);
-        let r = render_bytes(&bytes, &doc, &m).unwrap();
+        let r = render_bytes(&bytes, &doc, &m).unwrap().expect("the form needs a separate rendering");
         let d = load(&r);
         let page = d.get_pages()[&1];
         let annots = d.get_dictionary(page).unwrap().get(b"Annots").unwrap().as_array().unwrap();

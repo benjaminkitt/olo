@@ -201,7 +201,7 @@ impl Selection<'_> {
             { Ok(Vec::new()) }
             #[cfg(not(test))]
             {
-                let stream = UnixStream::connect(pool.host().ok_or(Retry)?).map_err(|_| Retry)?;
+                let stream = super::connect_to(pool.host().ok_or(Retry)?).map_err(|_| Retry)?;
                 let (host, _) = crate::endpoints::peer_cred(&stream).ok_or(Uncertain)?;
                 let mut pids = processes(&[])?;
                 pids.retain(|&pid| pid != host as i32);
@@ -258,7 +258,7 @@ impl Selection<'_> {
         let request = json!({"do":action,"run":{
             "provider":self.cli.as_str(), "generation":self.generation, "id":self.id, "operation":self.operation
         }});
-        let mut socket = UnixStream::connect(pool.host().ok_or(Retry)?).map_err(|_| Retry)?;
+        let mut socket = super::connect_to(pool.host().ok_or(Retry)?).map_err(|_| Retry)?;
         socket.set_read_timeout(Some(WITHIN)).map_err(|_| Retry)?;
         socket.set_write_timeout(Some(WITHIN)).map_err(|_| Retry)?;
         writeln!(socket, "{request}").map_err(|_| Retry)?;
@@ -397,11 +397,20 @@ fn using(pid: i32, root: &Path, key: &str) -> io::Result<Option<OwnedFd>> {
         return Ok(None);
     }
     let fd = process(pid)?;
+    let writing = writes_in(&dir, root, key, fs::File::open(dir.join("environ")))?;
+    Ok(writing.then_some(fd))
+}
+
+fn writes_in(dir: &Path, root: &Path, key: &str, environ: io::Result<fs::File>) -> io::Result<bool> {
+    let environ = match environ {
+        Err(e) if e.raw_os_error() == Some(libc::EACCES) && priority_desktop(dir).unwrap_or(false) => return Ok(false),
+        opened => opened?,
+    };
     // Reserve the whole bounded read so reallocating cannot leave a
     // previous allocation with environment bytes in it.
     const CAP: usize = 2 << 20;
     let mut bytes = Zeroizing::new(Vec::with_capacity(CAP + 1));
-    fs::File::open(dir.join("environ"))?.take(CAP as u64 + 1).read_to_end(&mut bytes)?;
+    environ.take(CAP as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > CAP {
         return Err(io::ErrorKind::InvalidData.into());
     }
@@ -410,7 +419,7 @@ fn using(pid: i32, root: &Path, key: &str) -> io::Result<Option<OwnedFd>> {
         if let Some(value) = field.strip_prefix(prefix.as_bytes()) {
             let path = Path::new(std::ffi::OsStr::from_bytes(value));
             if !path.as_os_str().is_empty() && crate::same_place(&dir.join("cwd").join(path), root) {
-                return Ok(Some(fd));
+                return Ok(true);
             }
         }
     }
@@ -419,12 +428,52 @@ fn using(pid: i32, root: &Path, key: &str) -> io::Result<Option<OwnedFd>> {
         match fs::read_link(entry?.path()) {
             // A pool worker pins the directory itself. Only a file
             // below it can be a pending credential write.
-            Ok(target) if target.starts_with(root) && target != root && !target.is_dir() => return Ok(Some(fd)),
+            Ok(target) if target.starts_with(root) && target != root && !target.is_dir() => return Ok(true),
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
             _ => {}
         }
     }
-    Ok(None)
+    Ok(false)
+}
+
+// Put the Desktop First gives the local session and its compositor
+// CAP_SYS_NICE. Linux can deny access to their environment and file
+// descriptors. Both still identify themselves in status and cmdline.
+// The login entry gives the session no arguments. After an upgrade
+// the session names the seat backend, as its compositor always does.
+fn priority_desktop(dir: &Path) -> io::Result<bool> {
+    const CAP_SYS_NICE: u64 = 1 << 23;
+    const LIMIT: usize = 64 * 1024;
+    let before = fs::metadata(dir)?;
+    let read = |name: &str| -> io::Result<_> {
+        let mut bytes = Zeroizing::new(Vec::with_capacity(LIMIT + 1));
+        fs::File::open(dir.join(name))?.take(LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+        if bytes.len() > LIMIT {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(bytes)
+    };
+    let status = read("status")?;
+    let Ok(status) = std::str::from_utf8(&status) else { return Ok(false) };
+    let field = |key: &str| status.lines().find_map(|line| line.strip_prefix(key));
+    let Some(name @ ("olo-session" | "tabula-session" | "olo-app-server")) = field("Name:\t") else { return Ok(false) };
+    if field("CapPrm:\t").and_then(|bits| u64::from_str_radix(bits, 16).ok()) != Some(CAP_SYS_NICE) {
+        return Ok(false);
+    }
+    let command = read("cmdline")?;
+    let Some(whole) = command.strip_suffix(&[0]) else { return Ok(false) };
+    let mut args = whole.split(|&b| b == 0);
+    if args.next().and_then(|path| path.rsplit(|&b| b == b'/').next()) != Some(name.as_bytes()) {
+        return Ok(false);
+    }
+    let seat = match args.next() {
+        None => name != "olo-app-server",
+        Some(b"--tty-udev") => args.next().is_none(),
+        _ => false,
+    };
+    // The PID must still name the process whose status we read.
+    let after = fs::metadata(dir)?;
+    Ok(seat && (before.dev(), before.ino()) == (after.dev(), after.ino()))
 }
 
 fn variable(cli: CliKind) -> &'static str {
@@ -641,7 +690,7 @@ impl Session {
     pub(crate) unsafe fn adopt(engine: &Arc<crate::ArmadaEngine>, pool: &PoolAt, home: &Path, selection: Selection<'_>, writer: WriterFile) -> Result<Self> {
         let cli = selection.cli;
         let root = selection.root(pool, home)?;
-        let host = UnixStream::connect(pool.host().ok_or(Retry)?).map_err(|_| Retry)?;
+        let host = super::connect_to(pool.host().ok_or(Retry)?).map_err(|_| Retry)?;
         // SAFETY: the caller has supplied its inherited descriptor.
         let mut stream = unsafe { writer.take(&host)? };
         stream.write_all(b"S").map_err(|_| Retry)?;
@@ -746,7 +795,7 @@ impl Launch<'_> {
                 report(state);
             };
             let session = launch.prepare_with(&mut cfg, &mut store, stop.clone(), outcome, install, move || {
-                let host = UnixStream::connect(&socket).map_err(|_| Retry)?;
+                let host = super::connect_to(&socket).map_err(|_| Retry)?;
                 let (pid, _) = crate::endpoints::peer_cred(&host).ok_or(Uncertain)?;
                 #[cfg(not(test))]
                 let mut pids = processes(&roots)?;
@@ -871,7 +920,7 @@ impl PoolAt {
         let request = json!({"do":"native_switch", "change":{
             "provider":cli.as_str(), "generation":generation, "operation":change.operation, "from":change.from, "to":change.to
         }});
-        let mut socket = UnixStream::connect(self.host().ok_or(Retry)?).map_err(|_| Retry)?;
+        let mut socket = super::connect_to(self.host().ok_or(Retry)?).map_err(|_| Retry)?;
         socket.set_read_timeout(Some(WITHIN)).map_err(|_| Retry)?;
         socket.set_write_timeout(Some(WITHIN)).map_err(|_| Retry)?;
         writeln!(socket, "{request}").map_err(|_| Retry)?;

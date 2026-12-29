@@ -227,9 +227,7 @@ pub fn ellipsize(text: &str, size: f32, bold: bool, max_width: f32) -> String {
 /// The kit's stem darkening, in device pixels. A 24-pixel glyph might
 /// be 12 pt on a 2× display or 24 pt on a 1× display.
 fn darkening(size: f32, scale: f32) -> f32 {
-    static AT_12: OnceLock<f32> = OnceLock::new();
-    let at_12 = *AT_12.get_or_init(|| std::env::var("OLO_TEXT_DARKEN").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(0.1));
-    at_12.max(0.) * ((24. - size / scale) / 12.).clamp(0., 1.) * scale
+    olo_xdg::text_darkening(size / scale) * scale
 }
 
 /// Map mask coverage to alpha once per ink. These are the DirectWrite
@@ -269,6 +267,31 @@ fn rasterize(system: &mut FontSystem, context: &mut ScaleContext, key: CacheKey,
     Render::new(&[Source::Outline]).embolden(reach).offset(offset - Vector::new(reach, reach)).render(&mut scaler, key.glyph_id)
 }
 
+pub(crate) fn draw_tab_title(pixmap: &mut Pixmap, title: &str, x: f32, centre: f32, (size, scale): (f32, f64), ink: [u8; 4]) {
+    if !title.chars().any(|c| matches!(c, '\u{0900}'..='\u{097f}' | '\u{a8e0}'..='\u{a8ff}' | '\u{11b00}'..='\u{11b5f}')) {
+        let top = top_for_centre(centre, size, true);
+        return draw(pixmap, title, x, top, (size, scale), true, ink);
+    }
+    // A Devanagari face can put its headline and vowel signs above
+    // the Latin capitals. Centre the ink of the whole shaped title.
+    with_fonts(|fonts| {
+        let buffer = shaped(fonts, title, size, true);
+        let stroke = Some(darkening(size, scale as f32));
+        let (mut top, mut bottom) = (i32::MAX, i32::MIN);
+        for_each_glyph(fonts, &buffer, stroke, ink, |image, (_, y), _| {
+            let p = image.placement;
+            if p.height > 0 {
+                top = top.min(y - p.top);
+                bottom = bottom.max(y - p.top + p.height as i32);
+            }
+        });
+        if top < bottom {
+            let y = (centre - (top + bottom) as f32 / 2.).round();
+            draw_with(fonts, pixmap, &buffer, x, y, stroke, ink);
+        }
+    });
+}
+
 /// Draw at the top left of the line box. The size is in device pixels
 /// at this display's scale. Colour is straight-alpha RGBA.
 pub fn draw(pixmap: &mut Pixmap, text: &str, x: f32, y: f32, (size, scale): (f32, f64), bold: bool, rgba: [u8; 4]) {
@@ -279,6 +302,12 @@ pub fn draw(pixmap: &mut Pixmap, text: &str, x: f32, y: f32, (size, scale): (f32
 }
 
 fn draw_with(fonts: &mut Fonts, pixmap: &mut Pixmap, buffer: &Buffer, x: f32, y: f32, stroke: Option<f32>, rgba: [u8; 4]) {
+    for_each_glyph(fonts, buffer, stroke, rgba, |image, (gx, gy), table| {
+        paint_glyph(pixmap, image, (x as i32 + gx, y as i32 + gy), rgba, table);
+    });
+}
+
+fn for_each_glyph(fonts: &mut Fonts, buffer: &Buffer, stroke: Option<f32>, rgba: [u8; 4], mut visit: impl FnMut(&SwashImage, (i32, i32), Option<&[u8; 256]>)) {
     let Fonts { system, context, images, tables, .. } = fonts;
     // Window marks keep their original coverage, even for an outline fallback.
     let table = stroke.map(|_| tables.entry(rgba).or_insert_with(|| coverage_table(rgba)));
@@ -289,7 +318,7 @@ fn draw_with(fonts: &mut Fonts, pixmap: &mut Pixmap, buffer: &Buffer, x: f32, y:
             let key = physical.cache_key;
             let image = images.entry((key, stroke.to_bits())).or_insert_with(|| rasterize(system, context, key, stroke));
             let Some(image) = image else { continue };
-            paint_glyph(pixmap, image, (x as i32 + physical.x, y as i32 + physical.y), rgba, table.as_deref());
+            visit(image, (physical.x, physical.y), table.as_deref());
         }
     }
 }
@@ -300,6 +329,10 @@ fn paint_glyph(pixmap: &mut Pixmap, image: &SwashImage, (x, y): (i32, i32), rgba
     let p = image.placement;
     let left = x + p.left;
     let top = y - p.top;
+    // Swash has already blended the COLR layers onto transparency.
+    // PNG strikes have straight RGB. The mask table includes opacity.
+    let premultiplied = matches!(image.source, Source::ColorOutline(_));
+    let opacity = if matches!(image.content, SwashContent::Color) { u32::from(rgba[3]) } else { 255 };
     for py in top.max(0)..(top + p.height as i32).min(ph) {
         for px in left.max(0)..(left + p.width as i32).min(pw) {
             let i = (py - top) as usize * p.width as usize + (px - left) as usize;
@@ -312,18 +345,19 @@ fn paint_glyph(pixmap: &mut Pixmap, image: &SwashImage, (x, y): (i32, i32), rgba
                 SwashContent::Color => image.data[4 * i..4 * i + 4].try_into().unwrap(),
                 SwashContent::SubpixelMask => continue,
             };
+            let a = (u32::from(a) * opacity + 127) / 255;
             if a == 0 {
                 continue;
             }
             // tiny-skia stores premultiplied RGBA.
             let j = (py as usize * pw as usize + px as usize) * 4;
-            let a = u32::from(a);
             let inv = 255 - a;
-            let blend = |src: u8, dst: u8| ((u32::from(src) * a + u32::from(dst) * inv) / 255) as u8;
+            let weight = if premultiplied { opacity } else { a };
+            let blend = |src: u8, dst: u8| ((u32::from(src) * weight + u32::from(dst) * inv) / 255) as u8;
             data[j] = blend(r, data[j]);
             data[j + 1] = blend(g, data[j + 1]);
             data[j + 2] = blend(b, data[j + 2]);
-            data[j + 3] = blend(255, data[j + 3]);
+            data[j + 3] = (a + u32::from(data[j + 3]) * inv / 255) as u8;
         }
     }
 }
@@ -500,6 +534,63 @@ mod tests {
                 }
             }
             sheet.save_png(std::path::Path::new(&dir).join(format!("titles-{s}.png"))).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_colour_glyph_keeps_its_edge_and_obeys_the_titles_opacity() {
+        // Swash blends COLR layers into transparent pixels. Its PNG
+        // decoder supplies straight RGBA for the same half-covered edge.
+        let edges = [(Source::ColorOutline(0), [128, 64, 0, 128]), (Source::ColorBitmap(StrikeWith::BestFit), [255, 128, 0, 128])];
+        for (source, pixel) in edges {
+            let image = SwashImage {
+                source,
+                content: SwashContent::Color,
+                placement: swash::zeno::Placement { left: 0, top: 0, width: 1, height: 1 },
+                data: pixel.to_vec(),
+            };
+            for (opacity, expected) in [(255, [128, 64, 0, 128]), (128, [64, 32, 0, 64]), (0, [0; 4])] {
+                let mut page = Pixmap::new(1, 1).unwrap();
+                let ink = [0, 0, 0, opacity];
+                paint_glyph(&mut page, &image, (0, 0), ink, Some(&coverage_table(ink)));
+                assert_eq!(page.data(), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn a_devanagari_tab_centres_the_ink_of_its_fallback_face() {
+        // Stand in for a font with a taller ascent. The host running
+        // this test needn't have a Devanagari font installed.
+        let title = "क";
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            let size = olo_theme::fonts::TAB_SIZE * scale;
+            let line = (21.0 * scale).round() as u32;
+            let height = (14.0 * scale).round() as u32;
+            let centre = line as f32 / 2.;
+            let mut tab = Pixmap::new(64, line).unwrap();
+            let (key, old) = with_fonts(|fonts| {
+                let buffer = shaped(fonts, title, size, true);
+                let run = buffer.layout_runs().next().unwrap();
+                let key = (run.glyphs[0].physical((0., run.line_y), 1.).cache_key, darkening(size, scale).to_bits());
+                let image = SwashImage {
+                    placement: swash::zeno::Placement { left: 0, top: height as i32, width: 1, height },
+                    data: vec![255; height as usize],
+                    ..Default::default()
+                };
+                (key, fonts.images.insert(key, Some(image)))
+            });
+            draw_tab_title(&mut tab, title, 4., centre, (size, scale.into()), [0, 0, 0, 255]);
+            with_fonts(|fonts| {
+                fonts.images.remove(&key);
+                if let Some(old) = old {
+                    fonts.images.insert(key, old);
+                }
+            });
+            let rows: Vec<_> = tab.data().chunks_exact(64 * 4).enumerate().filter(|(_, row)| row.iter().any(|&v| v != 0)).map(|(row, _)| row).collect();
+            assert_eq!(rows.len(), height as usize, "clipped at {scale}×");
+            let middle = (rows[0] + rows[rows.len() - 1] + 1) as f32 / 2.;
+            assert!((middle - centre).abs() <= 0.5, "ink centred at {middle}, tab centred at {centre} at {scale}×");
         }
     }
 

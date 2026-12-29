@@ -723,7 +723,7 @@ fn plan(home: &Home, op: TransferOp, sources: &[Source], dest: &str, stop: &Atom
     for src in sources {
         goes_on()?;
         let (item, part) = located(home, src)?;
-        if op == TransferOp::Duplicate && part.is_some() {
+        if (op == TransferOp::Duplicate && part.is_some()) || (op == TransferOp::Move && part == Some(Part::Record)) {
             return Err(Refused::trash_itself());
         }
         let ident = ident_of(&item.st);
@@ -929,6 +929,10 @@ fn free_name(dest: &Found, name: &OsStr, taken: &HashSet<(Ident, OsString)>, sto
 /// None where it is passed over: a device, a socket or a pipe can be moved, but not copied.
 fn place_item(ctx: &Ctx, item: &Item, op: TransferOp, trash: Option<&Trash>, progress: &Progress, stop: &AtomicBool, aside: &mut Aside) -> Result<Option<Placed>, Refused> {
     let home = &*ctx.home;
+    // Undo can ask for a move without a transfer plan.
+    if op == TransferOp::Move && home.in_trash(&item.found.parts)? == Some(Part::Record) {
+        return Err(Refused::trash_itself());
+    }
     let (from_dir, from_name) = place(&item.found)?;
     let from_c = cname(from_name)?;
     let to_c = cname(&item.name)?;
@@ -1167,6 +1171,9 @@ const TRASHED_AT_ONCE: usize = 64;
 /// removes it.
 pub(super) fn to_trash(home: &Home, src: &Source) -> Result<Found, Refused> {
     let (found, part) = located(home, src)?;
+    if part == Some(Part::Record) {
+        return Err(Refused::trash_itself());
+    }
     if matches!(part, Some(Part::Item | Part::InItem)) {
         return Err(Refused::in_trash("in_trash", &leaf(&found)));
     }

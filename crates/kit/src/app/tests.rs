@@ -58,6 +58,107 @@ fn a_separate_dialog_follows_the_parent_it_was_opened_over() {
     close(&review);
 }
 
+#[cfg(feature = "lint")]
+#[test]
+fn a_fitted_row_counts_its_padding_once_with_a_spacer() {
+    use crate::metrics as m;
+    struct Row(std::sync::mpsc::Sender<Pixels>);
+    impl View for Row {
+        type Message = ();
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            let width = self.0.clone();
+            let control = || div().size(px(m::CONTROL_HEIGHT)).flex_shrink_0();
+            let row = div().flex().flex_shrink_0().p(px(m::WINDOW_INSET)).child(control()).child(div().flex_1()).child(control()).on_bounds_changed(move |b, _| {
+                let _ = width.send(b.size.width);
+            });
+            div().size_full().flex().child(row)
+        }
+    }
+    let _lint = crate::lint::Lint::new();
+    let (width, widths) = std::sync::mpsc::channel();
+    let window = open_window(WindowOptions::new("Form", 300.0, 120.0), move |_| Row(width));
+    let width = widths.recv_timeout(crate::lint::DRAWN_GUARD).expect("the form didn't draw its row");
+    window.close();
+    assert_eq!(width, px(2.0 * (m::WINDOW_INSET + m::CONTROL_HEIGHT)));
+}
+
+#[cfg(feature = "lint")]
+#[test]
+fn a_fitted_column_counts_its_padding_once_with_a_spacer() {
+    use crate::metrics as m;
+    struct Form(bool);
+    impl View for Form {
+        type Message = ();
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            let row = || div().h(px(m::CONTROL_HEIGHT)).flex_shrink_0();
+            let mut column = div().size_full().p(px(m::WINDOW_INSET)).flex().flex_col().child(row());
+            if self.0 {
+                column = column.child(div().flex_1());
+            }
+            column.child(row())
+        }
+    }
+    let _lint = crate::lint::Lint::new();
+    let content = 2.0 * (m::WINDOW_INSET + m::CONTROL_HEIGHT);
+    for spacer in [false, true] {
+        for design in [content - 8.0, content, content + 8.0] {
+            let options = WindowOptions { fixed: true, ..WindowOptions::new("Form", 300.0, design).fits_content() };
+            let window = open_window(options, move |_| Form(spacer));
+            crate::lint::settle(&window);
+            let height = crate::lint::drawn(&window, |cx| cx.viewport_size().height);
+            window.close();
+            assert_eq!(height, px(design.max(content)), "spacer {spacer}, design {design}");
+        }
+    }
+}
+
+#[cfg(feature = "lint")]
+#[test]
+fn quit_in_a_dialog_asks_the_app_before_closing() {
+    use crate::lint::{DRAWN_GUARD, drawn};
+    use olo_interface::{IntoElement as _, ParentElement as _};
+
+    let home = crate::test_dir::new("dialog-quit-");
+    let test = "app::tests::quit_in_a_dialog_asks_the_app_before_closing";
+    if crate::lint::own_program_with(test, |child| {
+        child.env_clear().env("HOME", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("TMPDIR", home.path());
+    })
+    .is_some()
+    {
+        return;
+    }
+
+    struct Editor {
+        menu: bool,
+    }
+    impl View for Editor {
+        type Message = ();
+
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            let mut view = div();
+            if self.menu {
+                view = view.child(crate::MenuBar::fixed(cx, vec![crate::Menu::new("File").item("Quit", "quit")]));
+            }
+            view.into_element()
+        }
+    }
+
+    let asked = Arc::new(AtomicBool::new(false));
+    let answer = asked.clone();
+    let ended = crate::lint::program_that_ends(move |app| {
+        crate::on_quit_requested(app, move |_| {
+            answer.store(true, Ordering::Release);
+            crate::quit();
+        });
+    });
+    let document = open_window(WindowOptions::new("Draft", 320., 200.), |_| Editor { menu: true });
+    drawn(&document, |_| ());
+    let dialog = open_window(WindowOptions::new("Save", 240., 100.).dialog(), |_| Editor { menu: false });
+    drawn(&dialog, |cx| cx.headless_key("ctrl-q")).recv_timeout(DRAWN_GUARD).unwrap();
+    ended.recv_timeout(DRAWN_GUARD).expect("the dialog never passed Quit to the app");
+    assert!(asked.load(Ordering::Acquire), "Quit bypassed the app's handler");
+}
+
 #[test]
 fn only_an_independent_floating_panel_can_keep_its_position() {
     let panel = || WindowOptions::new("Settings", 400., 300.).floating();
@@ -116,6 +217,45 @@ fn a_window_that_can_narrow_scrolls_only_down() {
     assert_eq!(fitted((940.0, 520.0), 480.0, true, now(940.0, 520.0), 551.0, (1094.0, 736.0)), ((940.0, 551.0), (false, false)));
     // Held at a width it can be laid out at: down only.
     assert_eq!(scrolls_at((940.0, 520.0), 480.0, true, now(534.0, 386.0), 900.0), (true, false));
+}
+
+/// Quick Look fits the picture to a new display at the same time as
+/// its Frame sees less room for the window.
+#[cfg(feature = "lint")]
+#[test]
+fn a_display_change_keeps_the_width_the_view_just_requested() {
+    use crate::lint;
+    let mut scratch = None;
+    if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+        let home = scratch.insert(crate::test_dir::new("frame-fit-")).path();
+        child.env_clear().env("HOME", home).env("XDG_RUNTIME_DIR", home).current_dir(home);
+    })
+    .is_some()
+    {
+        return;
+    }
+    struct Picture;
+    impl View for Picture {
+        type Message = ();
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            div().size_full().into_element()
+        }
+    }
+    let _lint = lint::Lint::new();
+    lint::set_room_for_tests(Some(638.));
+    let window = open_window(WindowOptions::new("Quick Look", 792., 638.).dialog(), |_| Picture);
+    lint::settle(&window);
+    assert_eq!(lint::drawn(&window, |cx| cx.viewport_size()), now(792., 638.));
+    lint::drawn(&window, |cx| {
+        // The display notice is waiting before the resize reply.
+        lint::set_room_for_tests(Some(518.));
+        cx.send_root::<Frame>(FrameMessage::Displays);
+        cx.resize_window(now(632., 518.));
+    });
+    lint::settle(&window);
+    let fitted = lint::drawn(&window, |cx| cx.viewport_size());
+    window.close();
+    assert_eq!(fitted, now(632., 518.));
 }
 
 /// A fitted view chooses its layout using the room inside the Frame.

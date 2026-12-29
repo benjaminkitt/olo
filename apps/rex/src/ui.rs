@@ -1887,6 +1887,7 @@ pub struct RexWindow {
     /// its own terminal colours' id (another theme in the same mode is
     /// another look).
     pub last_look: Option<(olo_theme::ThemeMode, String)>,
+    last_language: &'static str,
 }
 
 fn selected_block(session: &olo_rex_client::SessionView) -> Option<&str> {
@@ -2161,6 +2162,8 @@ impl RexWindow {
                     pid: sc.pid,
                     started: sc.started,
                     local_launch: sc.local_launch_identity(),
+                    local_history: sc.local_history,
+                    archive_directory: sc.archive_directory,
                     last_used_ms: sc.last_used,
                     actions: sc.actions,
                     controlled: sc.controlled,
@@ -2202,6 +2205,8 @@ impl RexWindow {
                     pid: sc.pid,
                     started: sc.started,
                     local_launch: None,
+                    local_history: None,
+                    archive_directory: sc.archive_directory,
                     last_used_ms: sc.last_used,
                     actions: sc.actions,
                     controlled: sc.controlled,
@@ -2889,10 +2894,10 @@ impl RexWindow {
         }
         std::thread::spawn(move || {
             let res = if id.is_local() {
-                // (Under the screen's own lock, and refused if it runs.)
-                olo_screen_pane::screens::archive(&name, true)
+                olo_screen_pane::screens::archive_listed(&name, true, item.local_history)
             } else {
-                hub.rt_handle().block_on(hub.screens_service().archive_screen_for_host_instance(&host_key, host_instance_id, conn_id, &name, true))
+                let expected = olo_rex_link::screen_wire::ArchiveTarget::observed(item.archive_directory, item.last_used_ms, item.actions);
+                hub.rt_handle().block_on(hub.screens_service().archive_screen_for_host_instance(&host_key, host_instance_id, conn_id, &name, true, expected))
             };
             match res {
                 Ok(()) => broadcast_to_role(WinRole::Workspace, || WinMsg::ScreensMetaChanged),
@@ -3322,6 +3327,7 @@ impl RexWindow {
             file_menu: files::FileMenu::default(),
             unread_marked: false,
             last_look: None,
+            last_language: "",
         }
     }
 
@@ -3413,6 +3419,7 @@ impl RexWindow {
             file_menu: files::FileMenu::default(),
             unread_marked: false,
             last_look: None,
+            last_language: "",
         }
     }
 
@@ -8196,6 +8203,14 @@ impl View for RexWindow {
     }
 
     fn body(&mut self, cx: &mut olo_kit::Cx<Self>) -> Element {
+        // The kit redraws every window after loading the new language.
+        // The sidebar and automation read the same generated host name.
+        let language = olo_kit::words::current().code;
+        if self.last_language != language {
+            self.last_language = language;
+            let label = olo_kit::words::tr("This computer");
+            the_hub().state.lock().unwrap_or_else(|e| e.into_inner()).set_local_host_label(label);
+        }
         if self.role == WinRole::Workspace { self.render_workspace(cx) } else { self.render_secondary_panel(cx) }
     }
 }
@@ -9357,6 +9372,8 @@ fn render_single_pane(
         // address a program named (OSC 8), one in the text, a path on
         // the host (an address of the host's own is forwarded here).
         if olo_kit::keys::opens_links(&e.modifiers) {
+            // The terminal may have received new output since the last paint.
+            vis_mouse.clear_hover_cache();
             link_hover(&br_mouse, &vis_mouse, &metrics_mouse, pad, Some(e.position));
             let target = vis_mouse.hover.borrow().as_ref().map(|h| h.target.clone());
             if let Some(t) = target {
@@ -12590,6 +12607,8 @@ mod activity_tests {
             pid: Some(1234),
             started: Some(1_700_000_000),
             local_launch: None,
+            local_history: None,
+            archive_directory: None,
             last_used_ms: Some(1_700_000_000_000),
             actions: Some(3),
             controlled: false,
@@ -12687,6 +12706,8 @@ mod activity_tests {
             pid: Some(1234),
             started: Some(1_700_000_000),
             local_launch: None,
+            local_history: None,
+            archive_directory: None,
             last_used_ms: Some(1_700_000_000_000),
             actions: Some(3),
             controlled: false,
@@ -12871,6 +12892,8 @@ mod activity_tests {
                     pid: Some(100),
                     started: Some(1_700_000_000),
                     launch_token: None,
+                    local_history: None,
+                    archive_directory: None,
                     last_used: Some(1_700_000_000_000),
                     actions: Some(1),
                     controlled: false,

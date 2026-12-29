@@ -17,6 +17,7 @@ use olo_kit::{
     Child, Cx, ParentElement as _, SharedString, Styled as _, div, metrics as m, px,
     widgets::{Button, MenuField, Slider, TabView, TextControl, TextField},
 };
+use olo_kit_base::keys;
 use olo_protocol::{
     Client, CommandKey, Event, EventKind, KeyboardLayouts, KeyboardProfile, KeyboardSettings, OutputInfo, Platform, PowerStatus, Reply, Request, Settings,
     shortcuts::{HyperKey, HyperTap},
@@ -617,7 +618,7 @@ pub fn profile(ui: &mut Ui, saving: Option<&Child<TextField>>) {
     // (Each said whole: a key's name put into a sentence stayed
     // English in every language, and in none does it take the case
     // the sentence wants.)
-    let tap = if k.profile.platform == Platform::Windows { "Tap the Windows key on its own for the command palette" } else { "Tap ⌘ (the Super key) on its own for the command palette" };
+    let tap = keys::setting_name(keys::TAP_SUPER, k.profile.platform);
     ui.check_wrapped(tap, k.profile.palette_on_tap, |s, v| {
         if s.keyboard.profile.palette_on_tap != v {
             s.keyboard.profile.palette_on_tap = v;
@@ -663,7 +664,7 @@ fn hyper_key(ui: &mut Ui, profile: &KeyboardProfile, divider: f32, width: f32) {
             },
         );
     });
-    let shift = if platform == Platform::Mac { "The Hyper key (✦) includes ⇧ Shift" } else { "The Hyper key (✦) includes Shift" };
+    let shift = keys::setting_name(keys::HYPER_SHIFT, platform);
     ui.enabled_if(hyper.key != HyperKey::Off, |ui| {
         ui.check(shift, hyper.shift, |s, v| {
             if s.keyboard.profile.hyper.shift != v {

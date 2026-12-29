@@ -2,6 +2,30 @@
 use olo_rex_vt::*;
 
 #[test]
+fn plain_text_tail_matches_the_full_read_without_moving_the_selection() {
+    let mut term = GhosttyTerminal::new(8, 5).unwrap();
+    term.vt_write("top\r\n\r\nabcdefg界123456789\r\n\r\ne\u{301}nd   \r\n\r\n".as_bytes());
+    term.scroll_to_top().unwrap();
+    term.set_viewport_selection((0, 0), (2, 0), false).unwrap();
+    let selected = term.selection_text().unwrap();
+    let position = term.scrollbar();
+    let check = |term: &GhosttyTerminal| {
+        let full = term.format(FormatKind::Plain, false, true).unwrap();
+        let lines: Vec<_> = full.lines().collect();
+        for n in 1..=lines.len() + 1 {
+            assert_eq!(term.plain_text_tail(n).unwrap(), lines[lines.len().saturating_sub(n)..].join("\n"), "last {n} lines of {full:?}");
+        }
+    };
+    check(&term);
+    assert_eq!(term.selection_text().unwrap(), selected);
+    assert_eq!(term.scrollbar().offset, position.offset);
+    term.vt_write(b"\x1b[?1049h\x1b[Halt\r\n\r\nlast");
+    check(&term);
+    term.vt_write(b"\x1b[2J");
+    check(&term);
+}
+
+#[test]
 fn grid_and_pixel_limits_preserve_the_previous_screen() {
     assert!(matches!(GhosttyTerminal::new(0, 8), Err(VtError::InvalidValue)));
     assert!(matches!(GhosttyTerminal::new(u16::MAX, u16::MAX), Err(VtError::LimitExceeded)));

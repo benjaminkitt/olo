@@ -37,14 +37,6 @@ pub fn cells(bounds: Bounds<Pixels>, current: u32, count: u32, output: Option<&O
     let width = ((f32::from(bounds.size.width) - gap * (columns + 1) as f32) / columns as f32).max(0.0);
     let height = ((f32::from(bounds.size.height) - gap * (rows + 1) as f32) / rows as f32).max(0.0);
     let (inner_width, inner_height) = ((width - 4.0).max(0.0), (height - 4.0).max(0.0));
-    let dimensions = output.and_then(|o| {
-        let mode = o.current_mode.as_ref()?;
-        if o.scale <= 0.0 {
-            return None;
-        }
-        let (w, h) = if o.rotation == 90 || o.rotation == 270 { (mode.height, mode.width) } else { (mode.width, mode.height) };
-        Some((o.position, w as f32 / o.scale as f32, h as f32 / o.scale as f32))
-    });
     let mut cells: Vec<_> = (0..count)
         .map(|workspace| {
             let x = f32::from(bounds.left()) + gap + (workspace % columns) as f32 * (width + gap);
@@ -53,7 +45,8 @@ pub fn cells(bounds: Bounds<Pixels>, current: u32, count: u32, output: Option<&O
             Cell { workspace: first + workspace, bounds: cell, windows: Vec::new() }
         })
         .collect();
-    let Some((origin, display_width, display_height)) = dimensions else { return cells };
+    let Some(display) = output.map(OutputInfo::desktop_frame) else { return cells };
+    let (origin, display_width, display_height) = ((display.x, display.y), display.width as f32, display.height as f32);
     if display_width <= 0. || display_height <= 0. {
         return cells;
     }
@@ -212,6 +205,28 @@ mod tests {
         assert_eq!(many.last().unwrap().workspace, u32::MAX - 1);
         let ten = cells(bounds, 0, 10, None, &[]);
         assert_eq!(cell_at(&ten, ten.last().unwrap().bounds.center()).unwrap().workspace, 9);
+    }
+
+    #[test]
+    fn pager_can_pick_a_window_at_the_bottom_of_a_turned_tablet() {
+        let mut display = serde_json::json!({
+            "name": "DSI-1", "position": [80, 0], "make": "", "model": "", "physical_size_mm": [0, 0],
+            "modes": [], "current_mode": {"width": 1920, "height": 1080, "refresh": 60000},
+            "scale": 1.5, "rotation": 0, "effective_rotation": 90,
+            "logical_bounds": {"x": 80, "y": 0, "width": 720, "height": 1280}
+        });
+        let turned: OutputInfo = serde_json::from_value(display.clone()).unwrap();
+        // An older server only reports the rotation chosen in Preferences.
+        let old = display.as_object_mut().unwrap();
+        old.remove("effective_rotation");
+        old.remove("logical_bounds");
+        display["rotation"] = 90.into();
+        let older: OutputInfo = serde_json::from_value(display).unwrap();
+        let window = WorkspaceMapWindow { id: 5, workspace: 0, frame: olo_protocol::Frame { x: 80, y: 960, width: 720, height: 320 }, all_workspaces: false };
+        for screen in [turned, older] {
+            let map = cells(rect(0., 0., 96., 160.), 0, 1, Some(&screen), std::slice::from_ref(&window));
+            assert_eq!(window_at(&map[0], point(px(48.), px(135.))), Some(5));
+        }
     }
 
     #[test]

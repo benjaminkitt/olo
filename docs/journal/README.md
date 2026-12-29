@@ -246,6 +246,222 @@ These stars test the SVG fill rule. The imported drawing lost the solid centers 
 
 ![Draw opened some solid SVG paths as rings](2026-12-29/093546-draw-opened-some-solid-svg-paths-as-rings.png)
 
+### StyledEdit warns about a change before Save All
+
+*08:58*
+
+Another window replaced Notes.md. The warning appears under that file, and the other document still shows where it would be saved.
+
+![StyledEdit warns about a change before Save All](2026-12-29/085857-stylededit-warns-about-a-change-before-save-all.png)
+
+### Browser names the missing file and its folder
+
+*08:58*
+
+Reload keeps the query and fragment from the original address. Open File lets you choose a different file.
+
+![Browser names the missing file and its folder](2026-12-29/085857-browser-names-the-missing-file-and-its-folder.png)
+
+### Ignored processes on the Watchdog page
+
+*08:58*
+
+In the German Performance panel, the ignored list sits below the alert thresholds. An empty list explains how to add a process.
+
+![Ignored processes on the Watchdog page](2026-12-29/085857-ignored-processes-on-the-watchdog-page.png)
+
+### Calendar keeps the event and its calendar together
+
+*08:58*
+
+The narrow German Agenda shows the calendar at the right of each event. Events with matching IDs in other accounts keep their own reminders.
+
+![Calendar keeps the event and its calendar together](2026-12-29/085856-calendar-keeps-the-event-and-its-calendar-togeth.png)
+
+### Mail keeps replies with the chosen account
+
+*08:58*
+
+The thread and its account appear together. A reply starts above the quoted text, and switching accounts leaves the draft with its sender.
+
+![Mail keeps replies with the chosen account](2026-12-29/085856-mail-keeps-replies-with-the-chosen-account.png)
+
+### Viewer shows how much of a large table it can search
+
+*07:28*
+
+The file has 6,900 rows. Viewer says which 4,999 rows it displays and searches. A short table needs no notice.
+
+![Viewer shows how much of a large table it can search](2026-12-29/072851-viewer-shows-how-much-of-a-large-table-it-can-se.png)
+
+### Choosing a Chrome window for a link
+
+*07:28*
+
+The two window previews show the profile or tab title that Chrome reported. Either can be chosen by its letter.
+
+![Choosing a Chrome window for a link](2026-12-29/072851-choosing-a-chrome-window-for-a-link.png)
+
+### Backup lines up file counts at 1.5×
+
+*07:28*
+
+In the German export list, the part name, file count and protection status now share a baseline.
+
+![Backup lines up file counts at 1.5×](2026-12-29/072850-backup-lines-up-file-counts-at-1-5.png)
+
+### StyledEdit’s German header and footer panel
+
+*07:28*
+
+The six fields have separate names. The note below them explains how to insert a page number and a total page count.
+
+![StyledEdit’s German header and footer panel](2026-12-29/072850-stylededit-s-german-header-and-footer-panel.png)
+
+### StyledEdit checks the export extension
+
+*06:19*
+
+After an HTML export was given a Word filename, the panel proposed the matching extension and kept the name selected.
+
+![StyledEdit checks the export extension](2026-12-29/061909-stylededit-checks-the-export-extension.png)
+
+### StyledEdit explains why a document could not open
+
+*06:19*
+
+The alert names the file and explains in German why its contents do not match its Rich Text extension.
+
+![StyledEdit explains why a document could not open](2026-12-29/061909-stylededit-explains-why-a-document-could-not-ope.png)
+
+### Greeter checks the label against the desktop
+
+*06:19*
+
+The account name stays legible in the dark panel. The session label uses the blue desktop behind it.
+
+![Greeter checks the label against the desktop](2026-12-29/061909-greeter-checks-the-label-against-the-desktop.png)
+
+### Terminal Daemon reports one running shell
+
+*06:19*
+
+The German panel shows how long the daemon has been running and where the shell is open.
+
+![Terminal Daemon reports one running shell](2026-12-29/061909-terminal-daemon-reports-one-running-shell.png)
+
+### Agent Screens in a short German window
+
+*06:19*
+
+The command and the button fit together. The note below the command points to project screens in Armada.
+
+![Agent Screens in a short German window](2026-12-29/061909-agent-screens-in-a-short-german-window.png)
+
+### StyledEdit keeps the line and word counts together
+
+*05:34*
+
+The status bar drops whole items as this German window narrows.
+
+![StyledEdit keeps the line and word counts together](2026-12-29/053455-stylededit-keeps-the-line-and-word-counts-togeth.png)
+
+### Armada reports typing lost while connecting
+
+*05:34*
+
+The status line names the terminal that could not take the keystrokes.
+
+![Armada reports typing lost while connecting](2026-12-29/053455-armada-reports-typing-lost-while-connecting.png)
+
+### Agent Screens explains why setup paused
+
+*05:34*
+
+The window shows how many screens are running. At 346 × 230 points there’s still room for the whole setup button.
+
+![Agent Screens explains why setup paused](2026-12-29/053455-agent-screens-explains-why-setup-paused.png)
+
+### Olo Doctor explains both kernel suggestions in Japanese
+
+*05:13*
+
+The controller and BBRv3 suggestions use the language of the window, including their buttons.
+
+![Olo Doctor explains both kernel suggestions in Japanese](2026-12-29/051346-olo-doctor-explains-both-kernel-suggestions-in-j.png)
+
+### Browser keeps the address of a missing page
+
+*05:13*
+
+After North path.html appears on disk, Reload opens the page at #south with the original query.
+
+![Browser keeps the address of a missing page](2026-12-29/051346-browser-keeps-the-address-of-a-missing-page.png)
+
+### Each folder keeps its tab in reach
+
+*04:29*
+
+Tracker opened Gardens, Parks and Trails in one request with Group Windows off. Gardens came to the front and kept the keyboard.
+
+![Each folder keeps its tab in reach](2026-12-29/042939-each-folder-keeps-its-tab-in-reach.png)
+
+### Save keeps the buttons in reach on long paths
+
+*03:58*
+
+Scroll through the path to see where StyledEdit will keep the original file. Cancel and Replace stay in view.
+
+![Save keeps the buttons in reach on long paths](2026-12-29/035846-save-keeps-the-buttons-in-reach-on-long-paths.png)
+
+### Quick Look after changing scale
+
+*03:32*
+
+After a switch from 2× to 1×, Quick Look fits all 1,140 pixels of the picture above its controls.
+
+![Quick Look after changing scale](2026-12-29/033208-quick-look-after-changing-scale.png)
+
+### Bluetooth on an Agent Screen
+
+*03:32*
+
+The Bluetooth panel explains why this screen cannot control the computer’s adapter.
+
+![Bluetooth on an Agent Screen](2026-12-29/033207-bluetooth-on-an-agent-screen.png)
+
+### When the screenshot folder goes missing
+
+*03:32*
+
+Screenshot shows where the next file will go. It switches back to Shots when the drive returns.
+
+![When the screenshot folder goes missing](2026-12-29/033207-when-the-screenshot-folder-goes-missing.png)
+
+### StyledEdit at 1.25×
+
+*03:15*
+
+The ruler gives the numbers space above and below the baseline.
+
+![StyledEdit at 1.25×](2026-12-29/031530-stylededit-at-1-25.png)
+
+### Terminal before logout
+
+*03:15*
+
+Terminal asks before ending the shells in its open tabs.
+
+![Terminal before logout](2026-12-29/031530-terminal-before-logout.png)
+
+### Camera before logout
+
+*03:15*
+
+Camera asks whether to stop and save a recording. Cancel keeps recording.
+
+![Camera before logout](2026-12-29/031530-camera-before-logout.png)
+
 ### A shared workspace keeps its unsaved sheet
 
 *02:59*
@@ -270,6 +486,62 @@ Allow Once approves this cell edit. Always Allow covers Edit Cell across all doc
 
 ![Remember one kind of edit in Tables](2026-12-29/025903-remember-one-kind-of-edit-in-tables.png)
 
+### A narrow Save panel in German
+
+*02:20*
+
+The full name fits in the field. The question wraps so the last word, “Ersetzen?”, stays visible.
+
+![A narrow Save panel in German](2026-12-29/022003-a-narrow-save-panel-in-german.png)
+
+### A long movie title in Deskbar
+
+*02:20*
+
+Deskbar shortens the middle of a 3,000-character title. The receiver, playback state and controls still fit.
+
+![A long movie title in Deskbar](2026-12-29/022003-a-long-movie-title-in-deskbar.png)
+
+### Default Apps keeps a kind that could not be saved
+
+*01:52*
+
+If adding a file kind fails, the panel reports the error and keeps the name, extensions and app ready for another attempt.
+
+![Default Apps keeps a kind that could not be saved](2026-12-29/015258-default-apps-keeps-a-kind-that-could-not-be-save.png)
+
+### Token Manager keeps the failure count in view
+
+*01:52*
+
+At 346 points wide both counts fit. The full totals are available in the tip and the control tree.
+
+![Token Manager keeps the failure count in view](2026-12-29/015220-token-manager-keeps-the-failure-count-in-view.png)
+
+### Token Manager before fitting the German summary
+
+*01:52*
+
+The last word ran into the scroll bar beside Team Plus.
+
+![Token Manager before fitting the German summary](2026-12-29/015220-token-manager-before-fitting-the-german-summary.png)
+
+### Token Manager keeps the selected name below its heading
+
+*01:52*
+
+At 230 points tall the name and address of Home Pro stay in view after sign-in.
+
+![Token Manager keeps the selected name below its heading](2026-12-29/015220-token-manager-keeps-the-selected-name-below-its-.png)
+
+### Token Manager before revealing the signed-in name
+
+*01:52*
+
+The account scrolled behind the heading in a horizontal third. Only its usage remained in view.
+
+![Token Manager before revealing the signed-in name](2026-12-29/015220-token-manager-before-revealing-the-signed-in-nam.png)
+
 ### A review that stays clear of Deskbar
 
 *01:45*
@@ -293,6 +565,102 @@ The agent chooser used to grow over the right edge of this private desktop. Desk
 An agent checked a proposal that keeps Network first and brings in the new Layout menu. Compare opens both versions with example readings. Only Update changes the running app.
 
 ![Keep a personal page order in Activity](2026-12-29/014540-keep-a-personal-page-order-in-activity.png)
+
+### Remote control asks each time
+
+*01:21*
+
+The permission dialog opens with Don’t Allow selected. The same rule applies when an app asks to share and control the screen together.
+
+![Remote control asks each time](2026-12-29/012132-remote-control-asks-each-time.png)
+
+### Share Screen now defaults to Cancel
+
+*01:21*
+
+Return and Escape both cancel. The picker waits half a second before it accepts Share or a double click.
+
+![Share Screen now defaults to Cancel](2026-12-29/012132-share-screen-now-defaults-to-cancel.png)
+
+### Share Screen before the fix
+
+*01:21*
+
+The default button shared the screen if Return arrived while the picker was opening.
+
+![Share Screen before the fix](2026-12-29/012132-share-screen-before-the-fix.png)
+
+### Token Manager keeps the sign-in result visible
+
+*01:13*
+
+When space runs short, the account buttons move up a row. The result or the last update time fits beside Refresh Quota.
+
+![Token Manager keeps the sign-in result visible](2026-12-29/011323-token-manager-keeps-the-sign-in-result-visible.png)
+
+### Token Manager before the fix
+
+*01:13*
+
+At 530 × 357 points in French, the account buttons leave no room for the sign-in result.
+
+![Token Manager before the fix](2026-12-29/011323-token-manager-before-the-fix.png)
+
+### Armada’s disconnected host
+
+*01:11*
+
+At 440 points wide, Manage Hosts lines up with Set Up Host and leaves a gap above Try Again.
+
+![Armada’s disconnected host](2026-12-29/011123-armada-s-disconnected-host.png)
+
+### Armada’s disconnected host before the fix
+
+*01:11*
+
+Manage Hosts sat on the left above two buttons on the right.
+
+![Armada’s disconnected host before the fix](2026-12-29/011123-armada-s-disconnected-host-before-the-fix.png)
+
+### Backup remembers a stopped import
+
+*01:11*
+
+The Import tab shows the reason and keeps the undo backup within reach after the window closes. This example uses a saved report in a test home.
+
+![Backup remembers a stopped import](2026-12-29/011122-backup-remembers-a-stopped-import.png)
+
+### Google setup waits for a choice
+
+*01:11*
+
+Set Up by Hand opens the form directly. Only Set Up with an Agent can ask Olo Passwords for a login.
+
+![Google setup waits for a choice](2026-12-29/011122-google-setup-waits-for-a-choice.png)
+
+### Google setup before the fix
+
+*01:11*
+
+Choosing Add Account opened Olo Passwords before the person could choose manual setup.
+
+![Google setup before the fix](2026-12-29/011122-google-setup-before-the-fix.png)
+
+### Trash stays within reach
+
+*01:09*
+
+Tracker moves Trash to a free cell while the clock is there. Close the clock and Trash returns to its corner.
+
+![Trash stays within reach](2026-12-29/010932-trash-stays-within-reach.png)
+
+### Tracker before the fix
+
+*01:09*
+
+A clock on the Bottom layer covers Trash and takes its clicks.
+
+![Tracker before the fix](2026-12-29/010932-tracker-before-the-fix.png)
 
 ### Compare an OTalk update before accepting it
 
@@ -343,6 +711,86 @@ The Session Color command changes the menu highlight and the active window borde
 ![Rex remembers each session’s color](2026-12-29/005225-rex-remembers-each-session-s-color.png)
 
 ## 2026-12-28
+
+### Open OTalk apps from Deskbar
+
+*21:52*
+
+The OTalk Apps menu lists all 18 bundled apps. Choose one to start it. Deskbar keeps New App… at the bottom of the O menu.
+
+![Open OTalk apps from Deskbar](2026-12-28/215220-open-otalk-apps-from-deskbar.png)
+
+### Experimental shows where to find OTalk apps
+
+*21:52*
+
+The note under Enable OTalk points to the O menu. Choose OTalk Apps to try an existing app or New App… to make one.
+
+![Experimental shows where to find OTalk apps](2026-12-28/215220-experimental-shows-where-to-find-otalk-apps.png)
+
+### Change session naming after setup in Rex
+
+*20:56*
+
+The preview scrolls to the instructions that will change. Update Skill saves the choice for Codex and OpenCode, which share this file. Cancel keeps the existing instructions.
+
+![Change session naming after setup in Rex](2026-12-28/205645-change-session-naming-after-setup-in-rex.png)
+
+### Before the fix, Rex locked session naming
+
+*20:34*
+
+Reopening Set Up Coding Agents showed the saved choice. The checkbox was disabled, so the only way to change the instructions was to edit the skill outside Rex.
+
+![Before the fix, Rex locked session naming](2026-12-28/203441-before-the-fix-rex-locked-session-naming.png)
+
+### Rex selects the session with the full name
+
+*19:52*
+
+Typing “Profile 2” selects the second row. Return brings back its tab and the shell that was running when the window closed.
+
+![Rex selects the session with the full name](2026-12-28/195230-rex-selects-the-session-with-the-full-name.png)
+
+### Before the fix, Profile 2 selected Profile 1
+
+*19:52*
+
+The digit 2 occurred in Profile 1’s session ID. Rex kept that row selected and Return opened the wrong shell.
+
+![Before the fix, Profile 2 selected Profile 1](2026-12-28/195230-before-the-fix-profile-2-selected-profile-1.png)
+
+### Rex selects Switch Sessions by name
+
+*19:52*
+
+Type “Switch Sessions” and press Return to open the session picker. The Workspace page stays one Up arrow away.
+
+![Rex selects Switch Sessions by name](2026-12-28/195230-rex-selects-switch-sessions-by-name.png)
+
+### Before the fix, Switch Sessions selected Workspace
+
+*19:52*
+
+Rex matched the words “Switch” and “Sessions” in the Workspace page’s keywords. Return opened that page even though the next row matched the command by name.
+
+![Before the fix, Switch Sessions selected Workspace](2026-12-28/195230-before-the-fix-switch-sessions-selected-workspac.png)
+
+### Rex keeps View commands together in every language
+
+*19:13*
+
+OTalk matches the original menu title before comparing translations. Activity Window, Tabs and Status now share “Darstellung” in German.
+
+![Rex keeps View commands together in every language](2026-12-28/191356-rex-keeps-view-commands-together-in-every-langua.png)
+
+### Before the fix, Rex had two View menus in German
+
+*19:13*
+
+Rex put Activity Window under “Darstellung”. OTalk put Tabs and Status in a separate “Ansicht” menu after the Agents menu.
+
+![Before the fix, Rex had two View menus in German](2026-12-28/191356-before-the-fix-rex-had-two-view-menus-in-german.png)
 
 ### Paint with named layers
 

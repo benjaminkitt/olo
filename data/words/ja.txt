@@ -463,6 +463,9 @@ A Vault is a project’s: launch a lead agent to make this host’s first projec
 A Vault item can have up to 100 attachments.
 保管庫の 1 項目に付けられる添付項目は 100 個までです。
 
+The item list exceeds 64 MB. Nothing was imported.
+項目のリストが 64 MB を超えています。何もインポートされませんでした。
+
 A Vault item’s attachments can hold up to 64 MB in all.
 保管庫の 1 項目の添付項目は、合計 64 MB までです。
 
@@ -1969,6 +1972,9 @@ Archive All
 Archive All Ended
 終了したジョブをすべてアーカイブ
 
+Archive Screen
+画面をアーカイブ
+
 Archive {} Chats
 {}件のチャットをアーカイブ
 
@@ -1989,6 +1995,9 @@ Armadaが設定を読み込めません
 
 Armada Couldn’t Save Its Settings
 Armadaが設定を保存できませんでした
+
+Armada can’t find your SSH host keys because HOME doesn’t name an absolute path.
+HOME が絶対パスではないため、Armada は SSH ホスト鍵を見つけられません。
 
 Armada Started Fresh
 Armadaは最初からやり直しました
@@ -2139,6 +2148,9 @@ Ask about your calendars here: the assistant is given the events of the ones you
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 スタンドアップ、バーンダウン、そのほか最新に保てるものをエージェントに頼むと、ここにピン留めされます（oa pin set）。ピン上で押したものは、それを作ったエージェントに伝えられます。
+
+Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project.
+エージェントにページやアプリを開くよう依頼してください。ここに画面が表示され、様子を見たり操作を引き継いだりできます。下から起動した画面は自分のアカウントに属し、プロジェクトとは別に管理されます。
 
 Ask anything about the forecast here: the assistant has all of it, hour by hour.
 天気について自由に質問してください。アシスタントは1時間ごとの詳しい予報を参照できます。
@@ -2625,6 +2637,33 @@ Backspace
 
 Backup
 バックアップ
+
+Saved “{}”, sealed.
+「{}」を暗号化して保存しました。
+
+Export Settings
+設定を書き出す
+
+Import Settings
+設定を読み込む
+
+{} KB
+{} KB
+
+, on another computer
+（別のコンピューター）
+
+Olo skipped the backup’s copy of {} because the login keyring entry changed during the import.
+読み込み中にログインキーリングの項目が変更されたため、Olo はバックアップ内の {} をスキップしました。
+
+Import it to restore {}.
+このバックアップを読み込むと、{}を復元できます。
+
+{n} passwords and sign-ins
+other: パスワードとログイン情報 {n} 件
+
+{n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
+other: 設定のバックアップ後に {n} 個のファイルが作成されました。以前のバックアップからは、これらのファイルの元の内容を復元できません。
 
 Backup didn’t finish
 バックアップ未完了
@@ -4477,7 +4516,7 @@ Couldn't be cached
 Couldn't check for a newer release.
 新しいリリースを確認できませんでした。
 
-Couldn't create a folder: {}
+Couldn’t create a folder: {}
 フォルダーを作成できません：{}
 
 Couldn't create a link: {}
@@ -5296,7 +5335,7 @@ Deskbar が停止しました。Olo は 5 回再起動を試みました。「�
 Deskbar:
 Deskbar:
 
-Deskbar: a {} widget measured “{}”, which this computer hasn't; it measures {} instead.
+Deskbar: a {} widget measured “{}”, which this computer hasn’t; it measures {} instead.
 Deskbarの{}ウィジェットで計測していた「{}」がこのコンピューターにないため、代わりに{}を計測します。
 
 Desktop
@@ -5359,11 +5398,113 @@ Dim the built-in display when idle
 Dim the display while you look away
 目を離したら画面を暗くする
 
+Signed in to {} on {}.
+{1} で {0} にサインインしました。
+
+The previous sign-in file is still on the host. Check its permissions before removing it.
+以前のサインインファイルがホストに残っています。削除する前にアクセス権を確認してください。
+
+The host couldn’t finish saving the new sign-in. If it loses power, you may need to sign in again.
+ホストで新しいサインイン情報の保存が完了しませんでした。電源が切れると、もう一度サインインする必要があるかもしれません。
+
+Check the new account in Providers.
+「プロバイダー」で新しいアカウントを確認してください。
+
+No agents are scheduled to restart.
+再起動を予定しているエージェントはありません。
+
+{n} agents are scheduled to restart.
+other: {n} 個のエージェントが再起動する予定です。
+
+The host couldn’t confirm how sign-in ended. Check the connection and try again.
+ホストでサインインの結果を確認できませんでした。接続を確認してもう一度お試しください。
+
+Starting {} sign-in…
+{} へのサインインを開始しています…
+
+Selecting Google OAuth and waiting for sign-in URL…
+Google OAuth を選択し、サインイン URL を待っています…
+
+Open the URL in your browser, sign in, and paste the authorization code below.
+ブラウザーで URL を開いてサインインし、下に認証コードを貼り付けてください。
+
+Open the URL in your browser and enter the one-time code shown above. Sign-in finishes automatically.
+ブラウザーで URL を開き、上記のワンタイムコードを入力してください。サインインは自動的に完了します。
+
+Exchanging authorization code with {}…
+{} と認証コードを交換しています…
+
+Existing {} account was left untouched.
+現在の {} アカウントに変更はありません。
+
+Sign-in cancelled. Existing {} account unchanged.
+サインインをキャンセルしました。現在の {} アカウントに変更はありません。
+
+{} sign-in timed out after 10 minutes.
+{} へのサインインは 10 分でタイムアウトしました。
+
+{} sign-in exited before completing (exit {}).
+{} へのサインインが途中で終了しました（終了コード {}）。
+
+Provider rejected that authorization code. Try signing in again or paste a fresh code.
+プロバイダーが認証コードを拒否しました。もう一度サインインするか、新しいコードを貼り付けてください。
+
+Google did not accept that authorization code. It may have expired or been used already. Start a new sign-in and try again.
+Google が認証コードを拒否しました。期限切れまたは使用済みの可能性があります。もう一度サインインしてください。
+
+Antigravity could not reach Google to finish signing in. Check this host’s network connection, then start a new sign-in.
+Antigravity から Google に接続できませんでした。このホストのネットワーク接続を確認し、もう一度サインインしてください。
+
+Antigravity could not finish signing in. Start a new sign-in, or run “agy login” in a terminal on this host to see Antigravity’s own error.
+Antigravity でサインインを完了できませんでした。もう一度サインインするか、このホストのターミナルで「agy login」を実行して Antigravity のエラーを確認してください。
+
+Antigravity asks which plan to use for this Google account, and this sign-in cannot ask you yet. Run “agy login” in a terminal on this host to sign in and choose a plan.
+Antigravity がこの Google アカウントのプランを尋ねています。ここではまだ選択できません。このホストのターミナルで「agy login」を実行し、サインインしてプランを選択してください。
+
+The host couldn’t start sign-in. Try again in a moment.
+ホストでサインインを開始できませんでした。少し待ってもう一度お試しください。
+
+This sign-in is no longer available. Start a new sign-in.
+このサインインはもう利用できません。もう一度サインインしてください。
+
+The host couldn’t send the code to the sign-in program. Start a new sign-in.
+ホストからサインインプログラムにコードを送信できませんでした。もう一度サインインしてください。
+
+The host couldn’t create a private sign-in folder. Check the folder’s permissions and free space.
+ホストでサインイン用の非公開フォルダーを作成できませんでした。アクセス権と空き容量を確認してください。
+
+The host couldn’t start {}. Check that the program is installed and can run.
+ホストで {} を起動できませんでした。プログラムがインストールされ、実行できることを確認してください。
+
+The host couldn’t save the {} sign-in folder to disk. Check the disk and try again.
+ホストで {} のサインインフォルダーをディスクに保存できませんでした。ディスクを確認してもう一度お試しください。
+
+The host couldn’t remove ~/{}. Check the folder’s permissions and try again.
+ホストで ~/{} を削除できませんでした。フォルダーのアクセス権を確認してもう一度お試しください。
+
+The host couldn’t save ~/{}. Check the folder’s permissions and free space.
+ホストで ~/{} を保存できませんでした。フォルダーのアクセス権と空き容量を確認してください。
+
+The authorization code is too long. Copy only the code from the browser.
+認証コードが長すぎます。ブラウザーからコードだけをコピーしてください。
+
+Authorization code cannot be empty.
+認証コードを入力してください。
+
+Authorization code must be a single line without control characters.
+認証コードは制御文字を含まない 1 行で入力してください。
+
+{} sign-in has ended. Start a new sign-in.
+{} へのサインインが終了しました。もう一度サインインしてください。
+
+The host couldn’t verify the sign-in file from {}. Start a new sign-in.
+ホストで {} のサインインファイルを検証できませんでした。もう一度サインインしてください。
+
+Direct sign-in
+直接サインイン
+
 Direct host sign-in ({})
 ホストへの直接サインイン（{}）
-
-Direct · auto-resumes agents
-直接 · エージェントを自動で再開
 
 Disable Copy-on-Write on index.db
 index.db のコピーオンライトを無効にする
@@ -5430,6 +5571,18 @@ Disk:
 
 DiskBackup
 DiskBackup
+
+DiskBackup can’t use the “config” file here. Choose another folder.
+このフォルダーの「config」ファイルは DiskBackup で使用できません。別のフォルダーを選んでください。
+
+DiskBackup couldn’t open “config” in {}. Passwords couldn’t provide a key ({}).
+DiskBackup で {} 内の「config」を開けませんでした。Passwords から鍵を取得できませんでした（{}）。
+
+None of the keys in Passwords could open “config” in {}.
+Passwords のどの鍵でも {} 内の「config」を開けませんでした。
+
+DiskBackup is already setting up a backup. Try again when it finishes.
+DiskBackup はすでにバックアップを設定中です。設定が終わってからもう一度お試しください。
 
 DiskBackup backs up to a Google account’s Drive through that account’s own app, which Olo makes once for each account you connect (Mail and Calendar sign in through it too). Connect yours in Preferences ▸ Integrations ▸ Google: it shows here as soon as it’s connected.
 DiskBackupはGoogleアカウントごとの専用アプリでDriveにバックアップします。このアプリは接続時に一度だけ作成し、Mailとカレンダーも利用します。環境設定 ▸ 連携 ▸ Googleで接続すると、ここにアカウントが表示されます。
@@ -5544,9 +5697,6 @@ other: 通知を一時停止（あと{n}分）
 
 Do Not Disturb is on
 通知を一時停止中
-
-Do Not Disturb is on — {} unread
-通知を一時停止中 — 未読{}件
 
 Do the result's other action
 結果のもう一方のアクションを実行
@@ -5916,6 +6066,12 @@ Edge
 
 Edge to edge
 端から端まで
+
+“{}” couldn’t be saved.
+「{}」を保存できませんでした。
+
+Edited
+編集済み
 
 Edit
 編集
@@ -7300,7 +7456,7 @@ GPU
 GPU:
 GPU:
 
-GPUs are tuned only in the person's own session (polkit asks there).
+GPUs are tuned only in the person’s own session (polkit asks there).
 GPUの調整は自分のセッションで行ってください。polkitはそのセッションで承認を求めます。
 
 Game controller
@@ -7816,6 +7972,12 @@ High
 High dynamic range (HDR)
 ハイダイナミックレンジ（HDR）
 
+{} now
+現在{}
+
+{} {} to {}
+{} {} から {} まで
+
 High {}, low {}
 最高{}、最低{}
 
@@ -8128,8 +8290,8 @@ Imported items stay in your password store.
 Imported the key.
 鍵をインポートしました。
 
-Imported {}{}{}. Apps that are open take some settings when they next start.{}
-{}{}{}をインポートしました。開いているアプリでは、一部の設定は次回の起動時に反映されます。{}
+Imported {}. Apps that are open take some settings when they next start.{}
+{}をインポートしました。開いているアプリでは、一部の設定は次回の起動時に反映されます。{}
 
 Imported “{}” into the Vault.
 「{}」を保管庫に読み込みました。
@@ -9520,7 +9682,7 @@ oa で使う ID：{}
 Its key is damaged.
 鍵が破損しています。
 
-Its key isn't in this login keyring: it opens only on the computer that made it.
+Its key isn’t in this login keyring: it opens only on the computer that made it.
 鍵がこのログインキーリングにありません。作成したコンピューターでのみ開けます。
 
 Its lead was told too: it may do this itself where it judges that right, or ask you.
@@ -9706,6 +9868,12 @@ Job {} passed
 Job {} started
 ジョブ {} を開始しました
 
+The selected jobs had already ended.
+選択したジョブはすでに終了していました。
+
+The job had already ended.
+ジョブはすでに終了していました。
+
 Job {} was cancelled
 ジョブ {} はキャンセルされました
 
@@ -9841,6 +10009,9 @@ Keep the Desktop Responsive
 Keep the desktop responsive
 デスクトップの応答性を保つ
 
+Keep the new refresh rate of {}?
+{}の新しいリフレッシュレートを維持しますか？
+
 Keep the new resolution of {}?
 {}の新しい解像度を維持しますか？
 
@@ -9972,6 +10143,9 @@ Keyboard Hints
 
 Keyboard Profile
 キーボードプロファイル
+
+Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.
+Olo は「{}」を読み込めませんでした。ファイルとアクセス権を確認してください。ショートカットは変更されていません。
 
 Keyboard Shortcuts
 キーボードショートカット
@@ -10545,6 +10719,18 @@ Limits:
 
 Line
 行
+
+Line {}, Column {}
+{} 行、{} 列
+
+{n} words
+other: {n} 語
+
+{} of {n} words
+other: {n} 語中 {} 語
+
+Latin-1 (saved as UTF-8)
+Latin-1（UTF-8 で保存）
 
 Line Numbers
 行番号
@@ -11491,6 +11677,9 @@ Move To
 Move Up
 上へ
 
+A window from {} hasn’t opened at the destination yet.
+{} のウィンドウが移動先でまだ開いていません。
+
 Move Window
 ウィンドウを移動
 
@@ -11628,6 +11817,9 @@ Music Quality (AAC)
 
 Mute
 ミュート
+
+Muted
+消音中
 
 Mute All
 すべて消音
@@ -12595,7 +12787,7 @@ Not applied yet.
 Not applied.
 適用されていません。
 
-Not applied: an administrator's password is needed.
+Not applied: an administrator’s password is needed.
 適用には管理者のパスワードが必要です。
 
 Not asked yet
@@ -12816,6 +13008,9 @@ Nothing Here
 
 Nothing Is Pinned
 ピン留めはありません
+
+Nothing typed: {}’s terminal was still connecting. Type it again.
+{} のターミナルが接続中だったため、入力されませんでした。もう一度入力してください。
 
 Nothing Written
 出力なし
@@ -13248,6 +13443,12 @@ Olo Rex Clientの環境設定…
 
 Olo Rex Client Settings…
 Olo Rex Clientの設定…
+
+Only accounts in {} can sign in. Rex keeps any existing default account.
+{} にあるアカウントだけがサインインできます。Rex はデフォルトのアカウントを変更しません。
+
+Sessions run as {}, with that account’s files and permissions. Rex keeps any existing default account.
+セッションは {} として実行され、そのアカウントのファイルと権限を使います。Rex はデフォルトのアカウントを変更しません。
 
 Olo Rex Client adds these entries to {} as {}:
 Olo Rex Clientは{1}として{0}に次の項目を追加します：
@@ -14008,6 +14209,9 @@ Other Updates
 Other releases:
 その他のリリース：
 
+Other secrets
+その他の秘密情報
+
 Other workspaces’ applications start collapsed
 ほかのワークスペースのアプリは折りたたんで表示
 
@@ -14368,6 +14572,72 @@ Passwordsの接続が切れました。今後は Olo が再び承認を求めま
 Passwords on this screen has no SSH keys shared with it.
 この画面のPasswordsには、共有されたSSH鍵がありません。
 
+Synced {}
+{}に同期
+
+some items left out
+一部の項目を除外
+
+Redoing…
+やり直し中…
+
+Deleted “{}”.
+「{}」を削除しました。
+
+Passwords was reset
+Passwords をリセットしました
+
+Opening {}
+{} を開いています
+
+Keyring
+キーリング
+
+Unlock Keyring
+キーリングのロックを解除
+
+Authentication required
+認証が必要です
+
+Unlock programs’ secrets
+プログラムの秘密情報のロックを解除
+
+Unlock at login
+ログイン時にロックを解除
+
+Your login password changed. Type your previous password to unlock the secrets programs keep.
+ログインパスワードが変わりました。以前のパスワードを入力して、プログラムが保存した秘密情報のロックを解除してください。
+
+Type your login password to unlock saved sign-ins, keys and Wi-Fi passwords.
+保存したログイン情報、鍵、Wi-Fi パスワードのロックを解除するには、ログインパスワードを入力してください。
+
+Type your login password once. Olo will unlock saved sign-ins, keys and Wi-Fi passwords when you log in.
+ログインパスワードを一度入力してください。今後はログイン時に Olo が保存済みのログイン情報、鍵、Wi-Fi パスワードのロックを解除します。
+
+Type your login password to move saved sign-ins, keys and Wi-Fi passwords from GNOME Keyring. Olo will unlock them when you log in.
+GNOME キーリングから保存済みのログイン情報、鍵、Wi-Fi パスワードを移すには、ログインパスワードを入力してください。今後はログイン時に Olo がロックを解除します。
+
+A program needs the secrets in “{}”. Type your password to unlock the keyring.
+プログラムが「{}」の秘密情報を必要としています。パスワードを入力してキーリングのロックを解除してください。
+
+Only {} can sign in while a device is connected.
+デバイスの接続中は {} のみサインインできます。
+
+Only an Olo session can start while a device is connected.
+デバイスの接続中は Olo セッションのみ開始できます。
+
+No one has signed in yet.
+まだ誰もサインインしていません。
+
+There’s no session named “{}”.
+「{}」というセッションはありません。
+
+There’s no account for “{}”.
+「{}」のアカウントはありません。
+
+{} ended ({})
+{} が終了しました（{}）
+
 Passwords unlocked without asking
 確認なしでPasswordsのロックを解除しました
 
@@ -14683,13 +14953,13 @@ Power limit
 Power-saving profile
 省電力プロファイル
 
-Power: the GPUs' tuning is as it was here. {} Preferences ▸ Power sets it.
+Power: the GPUs’ tuning is as it was here. {} Preferences ▸ Power sets it.
 電源：GPUにはこのコンピューターの設定を残しました。{} 「環境設定」▸「電源」で変更できます。
 
-Power: the backup's GPU tuning couldn't be read, so it's as it was here.
+Power: the backup’s GPU tuning couldn’t be read, so it’s as it was here.
 電源：バックアップのGPU設定を読み取れなかったため、現在の設定を維持しました。
 
-Power: what each power mode puts the processors and GPUs on came along; each GPU's own clocks are this computer's.
+Power: what each power mode puts the processors and GPUs on came along; each GPU’s own clocks are this computer’s.
 電源：各モードのCPU・GPU設定を取り込みました。各GPUのクロックはこのコンピューターの設定を使います。
 
 PowerShell
@@ -14905,6 +15175,18 @@ Programs on “{}” may use this computer through Olo Rex Client, as its permis
 Programs’ Secrets
 プログラムの秘密情報
 
+Programs’ secrets are locked
+プログラムの秘密情報はロックされています
+
+Programs can’t read their sign-ins, keys and Wi-Fi passwords until you unlock them with your login password.
+ログインパスワードでロックを解除するまで、プログラムはログイン情報、鍵、Wi-Fi パスワードを読み取れません。
+
+Olo can’t ask for your login password because Authentication isn’t running. Start it in Preferences ▸ Services.
+認証サービスが動作していないため、Olo はログインパスワードの入力を求めることができません。環境設定 ▸ サービスで認証を起動してください。
+
+Olo couldn’t open the keyring. See Preferences ▸ Security ▸ Codes & Secrets for details.
+Olo はキーリングを開けませんでした。詳しくは環境設定 ▸ セキュリティ ▸ コードとシークレットをご覧ください。
+
 Programs’ secrets are locked: {}.
 プログラムの秘密情報はロックされています：{}。
 
@@ -15096,6 +15378,9 @@ other: {n}件のジョブをもう一度実行しました。
 
 Range
 範囲
+
+Rate
+通信速度
 
 Rate limited
 リクエスト過多
@@ -16420,7 +16705,7 @@ Saved {} from this computer’s Vault.
 Saved “{}”.
 「{}」を保存しました。
 
-Saved, but it can't be reopened: {}
+Saved, but it can’t be reopened: {}
 保存しましたが、開き直せません：{}
 
 Saved: given to {} again at its next compaction.
@@ -16614,6 +16899,21 @@ Search: words, kind:, result:, since:
 
 Search: words, program:, level:, since:
 検索：語句、program:、level:、since:
+
+All Columns
+すべての列
+
+No rows.
+行がありません。
+
+No rows match.
+一致する行はありません。
+
+{} table, {}
+{} 表、{}
+
+Only the first {} of {} are shown and searched.
+全{1}のうち、先頭の{0}行のみが表示と検索の対象です。
 
 Searching…
 検索中…
@@ -17653,6 +17953,9 @@ Slowest compiles
 Small
 小
 
+Small Month
+ミニカレンダー
+
 Small: one line. Medium and Large: all it shows, Large's sky bigger.
 小は1行表示です。中と大はすべての項目を表示し、大では空の表示が広くなります。
 
@@ -18115,6 +18418,9 @@ Stop {} before updating Agent Screens.
 Stop {} of {} Screens
 画面 {} 個を停止（全 {} 個中）
 
+{} wasn’t started. Choose its conversation first.
+{} を起動しませんでした。先に会話を選んでください。
+
 Stop {} to choose its conversation.
 会話を選ぶには{}を停止してください。
 
@@ -18556,6 +18862,9 @@ Tap
 Tap and drag
 タップしてドラッグ
 
+Tap Option (the Super key) on its own for the command palette
+Option（Superキー）だけを押してコマンドパレットを開く
+
 Tap the Windows key on its own for the command palette
 Windowsキーだけを押してコマンドパレットを開く
 
@@ -18639,6 +18948,9 @@ Temperature ({})
 
 Terminal
 Terminal
+
+Ending the session will stop the shells in your Terminal tabs and the programs running in them. You may lose unsaved work.
+セッションを終了すると、Terminalの各タブで開いているシェルと、そこで実行中のプログラムが終了します。保存していない作業が失われることがあります。
 
 Terminal Daemon…
 Terminalサービス…
@@ -18730,7 +19042,7 @@ That isn't a value.
 That isn't one of the repository's worktrees.
 このリポジトリのワークツリーではありません。
 
-That isn't the backup's password.
+That isn’t the backup’s password.
 バックアップのパスワードが違います。
 
 That isn’t a Copr project’s name.
@@ -18949,7 +19261,7 @@ The backup is damaged.
 The backup {} didn’t finish: {}
 {}のバックアップが完了しませんでした：{}
 
-The backup's password is needed to open it.
+The backup’s password is needed to open it.
 開くにはバックアップのパスワードが必要です。
 
 The backups can’t be listed: {}.
@@ -19846,13 +20158,13 @@ This Olo was built from source: it upgrades from its build, not from releases.
 This Olo was built without Token Manager for hosts, so none can be installed.
 このOloにはホスト用Token Managerが含まれていないため、インストールできません。
 
-This PDF can't be edited, so it can't be saved.
+This PDF can’t be edited, so it can’t be saved.
 このPDFは編集できないため保存できません。
 
-This PDF can't be edited.
+This PDF can’t be edited.
 このPDFは編集できません。
 
-This PDF can't be read.
+This PDF can’t be read.
 このPDFを読み込めません。
 
 This PDF has no pages.
@@ -20107,7 +20419,7 @@ This is the recommended profile for this touchpad.
 This is your own account: systemd writes one link in it, {}/.config/systemd/user/sockets.target.wants/podman.socket.
 これはあなた自身のアカウントです。systemd はその中にリンクを 1 つ書き込みます：{}/.config/systemd/user/sockets.target.wants/podman.socket
 
-This isn't an Olo backup.
+This isn’t an Olo backup.
 Oloのバックアップではありません。
 
 This isn't the session at the computer, so the computer isn't restarted.
@@ -20365,6 +20677,9 @@ To use it again, quit Armada and rename it back to {}.
 To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 使うには、環境設定 ▸ Olo Rex ClientでOlo入力ヘルパーをオンにしてください。
 
+To watch a project’s agent, open Agent Screens in Olo Agent Armada.
+プロジェクトのエージェントを見るには、Olo Agent Armada の「エージェント画面」を開きます。
+
 To {}
 {}へ
 
@@ -20433,6 +20748,9 @@ Token Manager はクライアント設定の記録を読み取れません
 
 Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
 進行中のリクエストがあったため Token Manager を引き継げず、そのまま稼働を続けました。完了後にアップデートを押してください。
+
+Token Manager couldn’t save {} ({}). It will try again in 30 seconds.
+Token Manager は {} を保存できませんでした（{}）。30 秒後にもう一度試します。
 
 Token Manager couldn’t be opened: {}
 Token Manager を開けませんでした: {}
@@ -21811,6 +22129,9 @@ Voltage
 Volume
 音量
 
+Volume {}%
+音量 {}%
+
 Volume:
 音量:
 
@@ -21981,6 +22302,9 @@ Watch Agent Screens
 
 Watch for stuck processes, leaks and memory hogs
 応答停止、メモリリーク、メモリの過剰使用を監視
+
+Watch this project’s agents here. Name a screen below to start your own.
+このプロジェクトのエージェントをここで確認できます。自分の画面を起動するには下に名前を入力してください。
 
 Watchdog
 ウォッチドッグ
@@ -22321,16 +22645,16 @@ Wi-Fiをオンまたはオフにできませんでした。
 Wi-Fi networks
 Wi-Fiネットワーク
 
-Wi-Fi: there's no NetworkManager here to save the networks in.
+Wi-Fi: there’s no NetworkManager here to save the networks in.
 Wi-Fi：ネットワークを保存するためのNetworkManagerがありません。
 
-Wi-Fi: {} didn't come along ({}, set up with the other computer's certificates): join {} again here.
+Wi-Fi: {} didn’t come along ({}, set up with the other computer’s certificates): join {} again here.
 Wi-Fi：{}を引き継げませんでした（{}、元のコンピューターの証明書を使用）。こちらで{}に接続し直してください。
 
 Wi-Fi: {} saved here, {}.
 Wi-Fi：{}をこのコンピューターに保存、{}。
 
-Wi-Fi: “{}” couldn't be saved here ({}).
+Wi-Fi: “{}” couldn’t be saved here ({}).
 Wi-Fi：「{}」をこのコンピューターに保存できませんでした（{}）。
 
 Wide
@@ -23797,6 +24121,30 @@ olo-complete didn't answer while learning.
 olo-complete didn’t start: Deskbar’s Upgrade installs it.
 olo-completeが起動しませんでした。Deskbarの「Oloを更新」でインストールできます。
 
+Terminal Daemon
+Terminalサービス
+
+{n} shells
+other: シェル{n}件
+
+Here in Terminal
+ここ
+
+Elsewhere
+別の場所
+
+Not shown
+非表示
+
+olo-termd isn’t running.
+olo-termdは停止しています。
+
+olo-termd isn’t responding.
+olo-termdが応答しません。
+
+Couldn’t start olo-termd. {}
+olo-termdを起動できませんでした。{}
+
 olo-termd is running (process {}, up {}).
 olo-termdは実行中です（プロセス{}、稼働時間{}）。
 
@@ -23943,6 +24291,9 @@ plugged in, charge limit {}%
 
 plugged in, held at the {}% limit
 電源接続中、上限{}%で維持
+
+plugged in
+電源に接続中
 
 plugged in, not charging
 電源接続中、充電停止
@@ -24820,6 +25171,24 @@ other: アクティビティに新しい項目が {n} 件
 {n} new items on Agent Pins
 other: エージェントのピンに新しい項目が {n} 件あります
 
+{n} notifications
+other: 通知{n}件
+
+{n} snoozed
+other: スヌーズ中{n}件
+
+Quiet by schedule
+設定時間中のため通知を一時停止
+
+{n} recordings
+other: 録画{n}件
+
+{} of {n} recordings
+other: 録画{n}件中{}件
+
+{} × {} pixels
+{} × {} ピクセル
+
 {n} new notifications
 other: 新着通知{n}件
 
@@ -25521,9 +25890,6 @@ Armadaが読み込んだ後に{}が変更されました。読み込むにはArm
 
 {} hasn’t answered for {} seconds
 {}が{}秒間応答していません
-
-{} host account updated ({}) — live agents restarting with verified resume.
-ホストの {} アカウントを更新しました（{}）— 実行中のエージェントは再起動し、確認したうえで再開します。
 
 {} hosts are not supported yet
 {} のホストにはまだ対応していません
@@ -26908,10 +27274,10 @@ other: このウィンドウで「{}」とほか{n}個のプログラムが実�
 “{}” can use the requested item.
 「{}」は要求した項目を使用できます。
 
-“{}” can't be found.
+“{}” can’t be found.
 「{}」が見つかりません。
 
-“{}” can't be imported. {}
+“{}” can’t be imported. {}
 「{}」をインポートできません。{}
 
 “{}” can't go inside itself.
@@ -27070,13 +27436,13 @@ other: このウィンドウで「{}」とほか{n}個のプログラムが実�
 “{}” isn't an IP address.
 「{}」はIPアドレスではありません。
 
-“{}” isn't in the Trash any more
+“{}” isn’t in the Trash any more
 「{}」はもうゴミ箱にありません
 
 “{}” isn't known
 「{}」は不明です
 
-“{}” isn't there any more
+“{}” isn’t there any more
 「{}」はもうこの場所にありません
 
 “{}” isn't understood
@@ -27181,10 +27547,13 @@ other: このウィンドウで「{}」とほか{n}個のプログラムが実�
 “{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
 「{}」は削除していませんが、元の場所に戻せませんでした：{}。{} に保管されています。
 
+“{}” wasn’t deleted. It’s now named “{}” in the backups folder.
+「{}」は削除していません。バックアップフォルダーに「{}」という名前で残っています。
+
 “{}” wasn’t deleted; it is now named “{}” in the same folder.
 「{}」は削除していません。同じフォルダー内で「{}」という名前になっています。
 
-“{}”, made {}{}. What's checked comes back:
+“{}”, made {}{}. What’s checked comes back:
 「{}」（作成：{}{}）。チェックした項目を復元します：
 
 “{}”’s folder is now {}. Agents already running stay where they are.
@@ -27528,6 +27897,12 @@ A made-up place
 
 Prepare the Upgrade to Fedora {}…
 Fedora {} へのアップグレードを準備…
+
+New Screen on This Computer…
+このコンピュータに新規画面を作成…
+
+New Screen on {}…
+{} に新規画面を作成…
 
 New Screen…
 新規画面…
@@ -28218,6 +28593,12 @@ Nothing to change.
 
 Setup kept your login screen because it can only restore GDM or SDDM.
 セットアップで復元できるのは GDM と SDDM だけなので、現在のログイン画面を残しました。
+
+Setup paused to protect running screens ({}). Check the Agent Screens app, too. Try again when the screens have stopped.
+実行中の画面（{}）を保護するため、設定を一時停止しました。「エージェント画面」アプリも確認してください。画面が停止してから、もう一度お試しください。
+
+Setup paused to protect running screens on this host ({}). Try again when the screens have stopped.
+このホストで実行中の画面（{}）を保護するため、設定を一時停止しました。画面が停止してから、もう一度お試しください。
 
 Olo couldn’t add the plymouth hook. Add plymouth after systemd or udev in the active mkinitcpio HOOKS list, then try again.
 plymouth フックを追加できませんでした。mkinitcpio で使用中の HOOKS リストの systemd または udev の後に plymouth を追加してから、やり直してください。
@@ -31591,6 +31972,123 @@ It needs a newer kernel (and linux-firmware with this computer's speaker tuning)
 A kernel update may restore sound.
 カーネルの更新で音が出るようになる可能性があります。
 
+Guard the keys against a flood of controller events
+コントローラーのイベント集中からキーを保護
+
+Guard the Keys
+キーを保護
+
+Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
+ノートパソコンの組み込みコントローラーが同じイベントを繰り返し通知すると、輝度キーの反応や充電表示の更新、USB-C の検出が遅れることがあります。ある ThinkPad P1 では充電器の通知が毎秒 23 回届きました。Olo はこのカーネル用に olo_ec_storm をビルドし、起動のたびに読み込みます。このモジュールは最初のイベントの処理中に届く同じイベントを数えるだけにして、ほかのイベントを通します。
+
+TCP could send with BBRv3
+TCP の送信に BBRv3 を使用できます
+
+Use BBRv3
+BBRv3 を使用
+
+New TCP connections use {0}. BBRv3 estimates the available bandwidth and round-trip time to pace outgoing data. On a 50 Mbit/s link with a 40 ms round trip, BBRv3 sent 45.8 Mbit/s with a 43 ms round trip. CUBIC sent 47.1 Mbit/s with a 69 ms round trip. The sender controls the speed of incoming data. {1}
+新しい TCP 接続では {0} を使用します。BBRv3 は利用できる帯域幅と往復時間を推定し、データの送信速度を調整します。50 Mbit/s、往復 40 ミリ秒の回線で、BBRv3 は送信速度 45.8 Mbit/s、往復時間 43 ミリ秒を記録しました。CUBIC は 47.1 Mbit/s、69 ミリ秒でした。受信データの速度は送信側が決めます。{1}
+
+CUBIC is the Linux default. During an upload, it fills the queue on the slowest link until a packet drops. Other traffic waits behind it.
+Linux の標準は CUBIC です。アップロード時にはパケットが失われるまで最も遅い区間のキューを埋めるため、ほかの通信は順番を待ちます。
+
+In the same test, BBRv1 retransmitted 0.6% of its data and BBRv3 retransmitted 0.03%. Alongside a CUBIC connection, BBRv1 took 40 of the 50 Mbit/s. BBRv3 took 25 Mbit/s.
+同じテストで BBRv1 はデータの 0.6%、BBRv3 は 0.03% を再送しました。CUBIC 接続と回線を共有したとき、50 Mbit/s のうち BBRv1 は 40 Mbit/s、BBRv3 は 25 Mbit/s を使用しました。
+
+This kernel supplies BBRv3 as {}. Olo selects it now and at every start.
+このカーネルは BBRv3 を {} として提供します。Olo は今すぐ、また起動のたびにこれを選択します。
+
+Olo builds tcp_bbr3 in a few seconds the first time each new kernel starts. It loads the module at every start and uses it for new connections.
+Olo は新しいカーネルの初回起動時に数秒で tcp_bbr3 をビルドします。起動のたびにこのモジュールを読み込み、新しい接続に使います。
+
+Olo first installs the kernel headers, compiler and make.
+Olo は先にカーネルヘッダー、コンパイラー、make をインストールします。
+
+The last attempt failed. {}
+前回の試行は失敗しました。{}
+
+Restart to use the updated BBRv3 module
+再起動して更新済みの BBRv3 モジュールを使用
+
+The running kernel still uses an older tcp_bbr3 module. Restart to load the installed version.
+実行中のカーネルはまだ古い tcp_bbr3 モジュールを使っています。再起動するとインストール済みのバージョンを読み込みます。
+
+Update the BBRv3 service
+BBRv3 サービスを更新
+
+This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
+このコンピューターでは古い olo-bbr3 を使用しています。以前のバージョンでは TCP 接続を開始するたびに 256 バイトのメモリリークが発生していました。サービスを更新してからコンピューターを再起動し、新しいモジュールを読み込んでください。
+
+Post-Quantum Transition
+耐量子暗号への移行
+
+Post-Quantum Transition…
+耐量子暗号への移行…
+
+Post-Quantum Cryptography Transition
+耐量子暗号への移行
+
+1. OS Upgrades
+1. OS の更新
+
+2. Keys & Tunnels
+2. 鍵とトンネル
+
+3. Verification
+3. 確認
+
+Review Summary
+概要を確認
+
+Remaining Items
+残りの項目
+
+Protected Layers
+保護されている範囲
+
+Protocols Set by Other Providers
+他社が定めたプロトコル
+
+RSA {}-bit
+RSA {} ビット
+
+DSA (1024-bit)
+DSA（1024 ビット）
+
+• {} ({}). Retire this key once its replacement is in use.
+• {}（{}）。新しい鍵を使い始めたら、この鍵を削除してください。
+
+• WireGuard {}. Add PresharedKey at both ends of the tunnel.
+• WireGuard {}。トンネルの両端に PresharedKey を追加してください。
+
+• LUKS {} ({}). Back up the volume before encrypting it again offline.
+• LUKS {}（{}）。オフラインで再暗号化する前に、ボリュームをバックアップしてください。
+
+• {} ({}). {}
+• {}（{}）。{}
+
+SSH Key Rotation
+SSH 鍵の更新
+
+Recommended OS-Level Upgrades
+推奨する OS の更新
+
+Apply Selected Upgrades
+選択した更新を適用
+
+Auditing system cryptography…
+システムの暗号設定を確認中…
+
+OS-Level Hardening
+OS の保護
+
+All automatic OS-level post-quantum upgrades are already in place.
+耐量子暗号に対応する OS の自動更新はすべて適用済みです。
+
+Olo’s Post-Quantum Encryption
+Olo の耐量子暗号
+
 A firmware update may restore sound.
 ファームウェアの更新で音が出るようになる可能性があります。
 
@@ -31966,8 +32464,8 @@ Browser と Ladybird は一緒に更新されます。
 Browser and services
 Browser とサービス
 
-Browser asks where to save each file. The file panel starts in your Downloads folder.
-Browser はファイルごとに保存先を確認します。ファイルパネルには最初に「ダウンロード」フォルダーが表示されます。
+Browser saves downloads in your Downloads folder.
+Browser はダウンロードしたファイルを「ダウンロード」フォルダに保存します。
 
 Browser can be moved once its private windows and the windows of its other profiles are closed.
 プライベートウィンドウと他のプロファイルのウィンドウを閉じると、Browser を移動できます。
@@ -31998,6 +32496,9 @@ Browser はページのビットマップを表示できませんでした。
 
 Browser could not open the page.
 Browser はページを開けませんでした。
+
+“{}” could not be found
+「{}」が見つかりません
 
 Browser couldn’t clear all site data.
 Browser はサイトデータの一部を消去できませんでした。
@@ -32136,6 +32637,12 @@ Close another tab to free memory, then reload this page.
 
 Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
 「{}」を閉じますか？未保存の作業内容が失われることがあります。プロセスを共有する他のタブは開いたままです。
+
+Another copy of Browser is using this profile. Close that copy, then reload the page.
+別の Browser がこのプロファイルを使用しています。そちらを終了してからページを再読み込みしてください。
+
+Closing this window will stop this profile’s unfinished downloads.
+このウィンドウを閉じると、このプロファイルで完了していないダウンロードが停止します。
 
 Closing Browser now will stop unfinished downloads.
 今 Browser を閉じると、進行中のダウンロードが停止します。
@@ -32395,8 +32902,8 @@ New Private Window
 No bookmarks yet.
 ブックマークはまだありません。
 
-No downloads yet.
-ダウンロードはまだありません。
+No downloads to show.
+表示するダウンロードはありません。
 
 No matching passkey was found.
 一致するパスキーがありません。
@@ -33298,6 +33805,15 @@ No accounts yet
 No account ready
 使えるアカウントがありません
 
+No account screens on this computer.
+このコンピューターには自分のアカウントの画面がありません。
+
+No account screens on {}.
+{} には自分のアカウントの画面がありません。
+
+No account screens yet.
+自分のアカウントにはまだ画面がありません。
+
 Couldn’t save sign-in
 サインイン情報を保存できません
 
@@ -33996,6 +34512,9 @@ Review Requests
 
 Run {}
 実行 {}
+
+Run {} or use the button below.
+{} を実行するか、下のボタンを使ってください。
 
 Runs
 実行
@@ -34804,6 +35323,9 @@ Trust local project files
 Try Again…
 やり直す…
 
+The saved Claude plugin has changed. Check the skills/bundles folder on the host.
+保存した Claude プラグインが変更されました。ホストの skills/bundles フォルダーを確認してください。
+
 Updating Olo’s skills…
 Olo のスキルを更新中…
 
@@ -34938,6 +35460,63 @@ No {} accounts
 
 Add an account to choose what Olo can use.
 アカウントを追加し、Olo が使えるものを選びます。
+
+Olo uses a separate Google Cloud project for each account.
+Olo はアカウントごとに別の Google Cloud プロジェクトを使用します。
+
+Set Up with an Agent…
+エージェントで設定…
+
+The setup agent needs Olo Passwords. With 1Password selected, set up the account by hand.
+設定エージェントには Olo Passwords が必要です。1Password を選択している場合は、アカウントを手動で設定してください。
+
+Claude Code sets up Google Cloud on its own screen. Olo Passwords fills in the login you choose without showing the agent your password.
+Claude Code は専用の画面で Google Cloud を設定します。Olo Passwords が選択したログイン情報を入力するため、エージェントにパスワードは表示されません。
+
+Reading logins from Olo Passwords…
+Olo Passwords からログイン情報を読み込み中…
+
+Olo Passwords couldn’t list your logins. {}
+Olo Passwords でログイン情報を一覧表示できませんでした。{}
+
+Olo Passwords has no logins. Add a Google login there or set up the account by hand.
+Olo Passwords にログイン情報がありません。Google のログイン情報を追加するか、アカウントを手動で設定してください。
+
+Enter the client ID and secret from the Google Cloud project for {}.
+{} の Google Cloud プロジェクトのクライアント ID とクライアントシークレットを入力してください。
+
+Sign in as {} to use this Google Cloud project.
+この Google Cloud プロジェクトを使用するには、{} としてサインインしてください。
+
+Use DiskBackup’s Google Cloud project for {}. Keep the same client so DiskBackup can still see its backups.
+{} の設定には DiskBackup の Google Cloud プロジェクトを使用してください。DiskBackup が引き続きバックアップを参照できるように、同じクライアントを使用してください。
+
+Enable the Gmail and CalDAV APIs. In Data Access, keep the Drive scope and add these two scopes.
+Gmail API と CalDAV API を有効にします。「データアクセス」で Drive のスコープを残し、次の 2 つのスコープを追加します。
+
+Olo couldn’t load DiskBackup’s Google Drive client. Cancel and check the account again.
+DiskBackup の Google Drive クライアントを読み込めませんでした。キャンセルして、もう一度アカウントを確認してください。
+
+Claude Code is working on the “{}” agent screen. You can follow along in Terminal. The account will appear here when setup finishes.
+Claude Code がエージェント画面「{}」で作業中です。ターミナルで進行状況を確認できます。設定が完了すると、ここにアカウントが表示されます。
+
+Make a project
+プロジェクトを作成する
+
+Turn on its APIs
+API を有効にする
+
+Set up its sign-in
+ログインを設定する
+
+Say what it may ask for
+アプリがリクエストできる権限を選択する
+
+Publish it (External only)
+アプリを公開する（外部のみ）
+
+Make its desktop client
+デスクトップクライアントを作成する
 
 An agent sets up one Google Cloud project per account.
 エージェントがアカウントごとに Google Cloud プロジェクトを設定します。
@@ -36868,6 +37447,9 @@ Another import is already running. Wait for it to finish, then try again.
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager：ローカルファイルが1つもない状態では、このコンピューターの鍵の置き換えをバックアップで元に戻せません。何も変更していません。先にローカルファイルを復元するか、Token Managerのチェックを外してください。
 
+Backup couldn’t confirm that the Passwords key in the login keyring was still the same.
+バックアップは、ログインキーリング内の Passwords の鍵が変わっていないことを確認できませんでした。
+
 Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
 Passwords：「passwords.vault」がここにない状態では、このコンピューターの鍵の置き換えをバックアップで元に戻せません。何も変更していません。ファイルを戻すか、Passwordsを開いて新しい保管庫を作成してからもう一度インポートしてください。またはPasswordsのチェックを外してください。
 
@@ -36912,6 +37494,63 @@ The document’s file couldn’t be read, so the copy wasn’t saved.
 
 The document’s file couldn’t be read, so nothing was exported.
 ドキュメントのファイルを読み込めなかったため、何もエクスポートされませんでした。
+
+Use a name ending in “.{}” for this export.
+書き出すファイルの名前は「.{}」で終わるようにしてください。
+
+{} pictures
+{}の画像
+
+Picture {}
+画像 {}
+
+“{}” couldn’t be read again.
+「{}」を再度読み込めませんでした。
+
+This isn’t an RTF document.
+これはRTF書類ではありません。
+
+You don’t have permission to read this file.
+このファイルを読み込む権限がありません。
+
+This is a folder.
+これはフォルダです。
+
+StyledEdit can only open regular files.
+StyledEditで開けるのは通常のファイルだけです。
+
+The computer couldn’t read or write the file.
+ファイルの読み書きができませんでした。
+
+The temporary file changed during the save. Check “{}” before saving again.
+保存中に一時ファイルが変更されました。もう一度保存する前に「{}」を確認してください。
+
+StyledEdit is still checking this file. Wait for the check to finish, then try again.
+StyledEditはこのファイルを確認中です。確認が終わってからやり直してください。
+
+StyledEdit is about to restart. Save again after it restarts.
+まもなくStyledEditが再起動します。再起動後にもう一度保存してください。
+
+{} is busy. Try moving its windows again later.
+{}は処理中です。しばらくしてからもう一度ウインドウを移動してください。
+
+StyledEdit couldn’t read the picture on the clipboard.
+StyledEditはクリップボードの画像を読み込めませんでした。
+
+“{}” couldn’t be opened.
+「{}」を開けませんでした。
+
+“{}” couldn’t be imported.
+「{}」をインポートできませんでした。
+
+“{}” couldn’t be written.
+「{}」に書き込めませんでした。
+
+“{}” couldn’t be shown in Tracker.
+「{}」をTrackerで表示できませんでした。
+
+“{}” isn’t a picture StyledEdit can read.
+「{}」はStyledEditで読み込める画像ではありません。
 
 StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
 StyledEditはアップグレードのため間もなく再起動するため、何もエクスポートされませんでした。再起動後にもう一度エクスポートしてください。
@@ -37041,6 +37680,9 @@ Token Manager は次にアカウントを開くときに一時停止します。
 
 Token Manager will pause its saved Antigravity accounts when it next opens them.
 Token Manager は次に開くときに保存されている Antigravity アカウントを一時停止します。
+
+Olo saved the command shortcuts from the backup’s settings in “commands.json”.
+Olo はバックアップの設定に含まれるコマンドのショートカットを「commands.json」に保存しました。
 
 1 of the backup’s files was already written here.
 バックアップのファイル 1 件がすでにここへ書き込まれました。
@@ -37204,6 +37846,66 @@ This disk can’t keep them with “{}”. The text was saved, and the header an
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 画像を保存できませんでした。ホームフォルダーの空き容量を増やしてから、もう一度開いてください。
 
+Header & Footer
+ヘッダーとフッター
+
+Page Header
+ヘッダー
+
+Page Footer
+フッター
+
+Left:
+左：
+
+Center:
+中央：
+
+Right:
+右：
+
+Header Left
+ヘッダー左
+
+Header Center
+ヘッダー中央
+
+Header Right
+ヘッダー右
+
+Footer Left
+フッター左
+
+Footer Center
+フッター中央
+
+Footer Right
+フッター右
+
+{page} shows the page number. {pages} shows the total.
+{page} はページ番号、{pages} は総ページ数を表示します。
+
+“{}” couldn’t be printed.
+「{}」を印刷できませんでした。
+
+StyledEdit is still reading this document. Wait for it to finish, then print again.
+StyledEditはこの書類を読み込んでいます。読み込みが終わってからもう一度プリントしてください。
+
+The document changed while the Print panel was open. Check the document and print again.
+プリントパネルを開いている間に書類が変更されました。書類を確認してからもう一度プリントしてください。
+
+The document closed before it could be printed.
+プリントする前に書類が閉じられました。
+
+The picture couldn’t be pasted.
+画像を貼り付けられませんでした。
+
+StyledEdit couldn’t store the picture. Free some space in your home folder, then paste again.
+StyledEdit で画像を保存できませんでした。ホームフォルダーの空き容量を増やしてから、もう一度貼り付けてください。
+
+StyledEdit couldn’t store the picture. {}.
+StyledEdit で画像を保存できませんでした。{}。
+
 Its pictures couldn’t be stored. {}
 画像を保存できませんでした。{}
 
@@ -37218,6 +37920,36 @@ Save changes to “{}” before reverting?
 
 Save changes to “{}” before moving on?
 次へ進む前に「{}」の変更を保存しますか？
+
+Olo couldn’t load the restored command shortcuts. The previous shortcuts are still active.
+復元したコマンドのショートカットを読み込めませんでした。以前のショートカットが引き続き有効です。
+
+Bluetooth isn’t available on this screen.
+この画面ではBluetoothを使用できません。
+
+Some folder names can’t be shown.
+表示できないフォルダ名があります。
+
+The folder path isn’t valid UTF-8.
+フォルダのパスが有効なUTF-8ではありません。
+
+The host couldn’t start reading it.
+ホストで読み込みを開始できませんでした。
+
+Download the latest Olo Agent Armada AppImage from GitHub Releases.
+GitHub ReleasesからOlo Agent Armadaの最新のAppImageをダウンロードしてください。
+
+Stop recording and save the video before logging out?
+ログアウトする前に録画を停止してビデオを保存しますか？
+
+Stop recording and save the video before restarting?
+再起動する前に録画を停止してビデオを保存しますか？
+
+Stop recording and save the video before shutting down?
+システム終了の前に録画を停止してビデオを保存しますか？
+
+Screenshot can’t find the original file. It may have moved or changed.
+スクリーンショットが元のファイルを見つけられません。ファイルが移動または変更された可能性があります。
 
 Save changes to “{}” before logging out?
 ログアウトする前に「{}」の変更を保存しますか？
@@ -38425,11 +39157,14 @@ Experimental
 Enable OTalk
 OTalk を有効にする
 
+OTalk Apps
+OTalk アプリ
+
 New App…
 新規アプリ…
 
-With the OTalk pilot installed, you can run its apps and choose New App… from the Deskbar menu.
-OTalk の試験版をインストールすると、OTalk アプリを実行でき、Deskbar のメニューから「新規アプリ…」を選べます。
+Choose OTalk Apps from the O menu in Deskbar. To make your own app, choose New App…
+Deskbar の O メニューで「OTalk アプリ」を選びます。自分でアプリを作るには「新規アプリ…」を選びます。
 
 Close all OTalk windows before turning off OTalk.
 OTalk を無効にする前に、OTalk の全ウィンドウを閉じてください。
@@ -40408,6 +41143,12 @@ Review the skill below. Setup grants no access and starts no agent.
 Rex couldn’t add the skill under a new name.
 Rex は新しい名前でスキルを追加できませんでした。
 
+Timed out waiting for Rex.
+Rex からの応答がタイムアウトしました。
+
+Rex isn’t running. Open Rex to browse files on remote hosts.
+Rex が起動していません。リモートホストのファイルを参照するには Rex を開いてください。
+
 Rex couldn’t find your home folder.
 Rex がホームフォルダーを見つけられませんでした。
 
@@ -41862,6 +42603,102 @@ Wait for the last change to finish, then try again.
 
 This reply is too large. Shorten it and try again.
 回答が長すぎます。短くしてからもう一度お試しください。
+
+Open the Link in a New Window?
+リンクを新しいウィンドウで開きますか？
+
+Which Window Should Open the Link?
+どのウィンドウでリンクを開きますか？
+
+Chrome has no open windows. “{}” will open in a new one.
+Chrome のウィンドウはすべて閉じています。「{}」は新しいウィンドウで開きます。
+
+Chrome has one window left. To open “{}” there, press A or click the preview.
+Chrome のウィンドウが 1 つだけ開いています。「{}」をそこで開くには、A キーを押すか、プレビューをクリックしてください。
+
+Chrome has {} windows. To open “{}”, click a preview or press its letter.
+Chrome のウィンドウが {} 個開いています。「{}」を開くには、プレビューをクリックするか、表示された文字のキーを押してください。
+
+Members
+メンバー
+
+Login server
+ログインサーバー
+
+Shared server
+共有サーバー
+
+Not in use
+未使用
+
+Person:
+ユーザー:
+
+Since it last started
+前回の起動以降
+
+The last 500 lines
+直近の500行
+
+To restart:
+再起動するには:
+
+What went wrong:
+問題の詳細:
+
+Put Back…
+元に戻す…
+
+Reading {}’s settings…
+{} の設定を読み込み中…
+
+Rex sets this as {}:
+Rex は {} として次の値を設定します:
+
+Olo Rex Client sets these {} settings as {}:
+Olo Rex Client は {1} として次の {0} 件の設定を変更します:
+
+Rex sets this back as {}:
+Rex は {} として次の値を元に戻します:
+
+Olo Rex Client sets these {} settings back as {}:
+Olo Rex Client は {1} として次の {0} 件の設定を元に戻します:
+
+Olo Rex Client sets these back as {}:
+Olo Rex Client は {} として次の値を元に戻します:
+
+Olo Rex Client removes this as {}:
+Olo Rex Client は {} として次の項目を削除します:
+
+New accounts
+新しいアカウント
+
+Accounts here
+このホストのアカウント
+
+Rex service file
+Rex のサービスファイル
+
+out of date
+古い状態
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+{} の設定変更には root 権限が必要です。{} はパスワードなしで sudo を使えません。Olo Passwords のロックを解除するか、{} の root が受け入れる鍵を追加してください。
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+{} の設定変更には root 権限が必要です。{} はパスワードなしで sudo を使えません。{} の root が受け入れる鍵を選択してください。どの鍵も使えない場合は、接続先の /root/.ssh/authorized_keys に自分の公開鍵を追加してから、もう一度お試しください。
+
+Start…
+起動…
+
+Stop…
+停止…
+
+Allow…
+許可…
+
+Olo Passwords has no SSH keys to offer
+Olo Passwordsに提供できるSSH鍵がありません
 
 Computer:
 コンピューター:
@@ -47350,9 +48187,6 @@ Removed items
 Reordered
 順序変更
 
-Not shown
-非表示
-
 The example shows the same text.
 例には同じテキストが表示されます。
 
@@ -47659,9 +48493,6 @@ root ではなく、自分のアカウントで接続してください。
 Stop Server and Set Up
 サーバーを停止して設定
 
-Olo Passwords has no SSH keys to offer
-Olo Passwords に使用できる SSH 鍵がありません
-
 Every session open on the shared server ends.
 共有サーバーで開いているすべてのセッションが終了します。
 
@@ -47769,42 +48600,6 @@ It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on 
 
 The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
 ログインサーバーには systemd が必要ですが、接続先で動作していません。OpenRC での設定方法は Rex のドキュメントをご覧ください。
-
-Login server
-ログインサーバー
-
-Shared server
-共有サーバー
-
-Members
-メンバー
-
-Person:
-ユーザー:
-
-Allow…
-許可…
-
-Start…
-起動…
-
-Stop…
-停止…
-
-Not in use
-未使用
-
-What went wrong:
-問題の詳細:
-
-Reading {}’s settings…
-{} の設定を読み込み中…
-
-Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
-{} の設定変更には root 権限が必要です。{} はパスワードなしで sudo を使えません。Olo Passwords のロックを解除するか、{} の root が受け入れる鍵を追加してください。
-
-Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
-{} の設定変更には root 権限が必要です。{} はパスワードなしで sudo を使えません。{} の root が受け入れる鍵を選択してください。どの鍵も使えない場合は、接続先の /root/.ssh/authorized_keys に自分の公開鍵を追加してから、もう一度お試しください。
 
 Set Up Account Items {}
 {}件を設定

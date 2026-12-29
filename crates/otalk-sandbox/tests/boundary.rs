@@ -7,7 +7,7 @@ fn main() -> anyhow::Result<()> {
     }
     prepared_windows()?;
     prepared_revision()?;
-    incompatible_hosts()?;
+    worker_handshake()?;
     inherited_limit()?;
     task_timings()?;
     observed_wakes()?;
@@ -1059,7 +1059,18 @@ fn cancel_initial_offer() -> Result<()> {
     Ok(())
 }
 
-fn incompatible_hosts() -> Result<()> {
+fn worker_handshake() -> Result<()> {
+    fn address_space(pid: libc::pid_t) -> io::Result<(libc::rlim_t, libc::rlim_t)> {
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: a null new limit only queries the process. The result fits in limit.
+        if unsafe { libc::prlimit(pid, libc::RLIMIT_AS, std::ptr::null(), &mut limit) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok((limit.rlim_cur, limit.rlim_max))
+    }
+
+    let (soft, hard) = address_space(0)?;
+    let ceiling = 2 << 30;
     let version = otalk_sandbox::VERSION;
     for (v, flags) in [(version - 1, 7_u32), (version + 1, 7), (version, 0)] {
         let (mut host, endpoint) = UnixStream::pair()?;
@@ -1069,12 +1080,16 @@ fn incompatible_hosts() -> Result<()> {
         host.read_exact(&mut hello)?;
         ensure!(&hello[..4] == b"OTWK");
         ensure!(hello[4..8] == version.to_be_bytes());
+        // By the greeting the worker must have applied both limits, before
+        // it can read any source. Check the kernel without allocating 2 GiB.
+        let limits = address_space(child.id() as libc::pid_t)?;
         host.write_all(&[*b"OTWK", v.to_be_bytes(), v.to_be_bytes(), flags.to_be_bytes()].concat())?;
         // No app or request follows the greeting. The worker rejects it
         // immediately without waiting for source or calling the broker.
         let closed = host.read(&mut [0]);
         let _ = host.shutdown(Shutdown::Both);
         ensure!(!child.wait()?.success() && closed? == 0);
+        ensure!(limits == (soft.min(ceiling), hard.min(ceiling)), "Unexpected worker address-space limits {limits:?}");
     }
     Ok(())
 }

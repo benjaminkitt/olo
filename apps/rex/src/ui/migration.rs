@@ -272,36 +272,61 @@ impl View for Import {
 
 enum AgentEvent {
     Detected(Vec<agent::Target>),
-    Installed(Result<agent::Installation, String>),
-    Removed(Result<(), String>),
+    Applied(agent::Action, Result<agent::Target, String>),
 }
 
 struct Setup {
     preview: Child<TextView>,
+    preview_rows: usize,
     name_sessions: bool,
     targets: Vec<agent::Target>,
     selected: usize,
-    installed: Option<agent::Installation>,
     busy: bool,
     status: String,
 }
 
 impl Setup {
+    const MIN_ROWS: usize = 10;
+
     fn new(cx: &mut Cx<Self>) -> Self {
-        let mut setup = Self {
-            preview: widgets::text_view(cx, |view| view.wrap(true).with_text(agent::SKILL, None)),
-            name_sessions: false,
-            targets: vec![],
-            selected: 0,
-            installed: None,
-            busy: false,
-            status: String::new(),
-        };
+        let preview = widgets::text_view(cx, |view| view.wrap(true).panel_well(true).clear_top(true).clear_foot(true).with_text(agent::SKILL, None));
+        let mut setup = Self { preview, preview_rows: Self::MIN_ROWS, name_sessions: false, targets: vec![], selected: 0, busy: false, status: String::new() };
         setup.scan(cx);
         setup
     }
 
+    fn instructions(&self, cx: &mut Cx<Self>) -> Element {
+        // Only the slot sets the window minimum. Otherwise a tall preview
+        // during the scan also raises the minimum when the controls appear.
+        // Keep any partial line from a resize or scale change outside the well.
+        let scale = cx.scale_factor();
+        let frame = 2. * TextView::MARGINS.1 + 4. * style::line_pixels(scale) / scale;
+        let line = TextView::line_height();
+        let height = |rows| px(((rows as f32 * line + frame) * scale).floor() / scale);
+        div()
+            .id("rex-skill-preview")
+            .relative()
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .flex_1()
+            .min_h(height(Self::MIN_ROWS))
+            .on_bounds_changed(cx.listener(move |v: &mut Self, b: &Bounds<Pixels>, cx| {
+                let rows = (((f32::from(b.size.height) - frame) / line).floor() as usize).max(Self::MIN_ROWS);
+                if rows != v.preview_rows {
+                    v.preview_rows = rows;
+                    cx.invalidate();
+                }
+            }))
+            .child(div().absolute().w_full().h(height(self.preview_rows)).child(&self.preview))
+            .into_element()
+    }
+
     fn scan(&mut self, cx: &mut Cx<Self>) {
+        if self.busy || self.targets.get(self.selected).is_some_and(agent::Target::can_undo) {
+            return;
+        }
         let Ok(home) = home() else {
             self.status = olo_kit::words::tr("Rex couldn’t find your home folder.").into();
             return;
@@ -317,30 +342,40 @@ impl Setup {
         cx.invalidate();
     }
 
+    fn select(&mut self, index: usize, cx: &mut Cx<Self>) {
+        self.selected = index;
+        self.name_sessions = self.targets.get(index).and_then(agent::Target::installed_names).unwrap_or(false);
+        self.explain(cx);
+    }
+
     fn explain(&mut self, cx: &mut Cx<Self>) {
         let target = self.targets.get(self.selected);
-        let names = target.is_some_and(|t| t.names(self.name_sessions));
-        self.preview.update(cx, |view, cx| view.set_text(agent::instructions(names), None, cx));
+        self.preview.update(cx, |view, cx| view.set_text(agent::instructions(self.name_sessions), None, cx));
         self.status = match target {
             None => olo_kit::words::tr("Rex found no Claude Code, Codex, Antigravity, OpenCode or Pi folder.").into(),
-            Some(target) if target.installed_names.is_some() => olo_kit::words::tr("The skill is installed. The next agent session can use it.").into(),
-            Some(target) if !target.available => olo_kit::words::tr("This folder is already in use or linked. Rex will leave it alone.").into(),
+            Some(target) if target.installed_names() == Some(self.name_sessions) => olo_kit::words::tr("The skill is installed. The next agent session can use it.").into(),
+            Some(target) if !target.can_edit() => olo_kit::words::tr("This folder is already in use or linked. Rex will leave it alone.").into(),
             Some(_) => olo_kit::words::tr("Review the skill below. Setup grants no access and starts no agent.").into(),
         };
     }
 
-    fn commit(&mut self, cx: &mut Cx<Self>) {
-        if self.busy {
+    fn commit(&mut self, action: agent::Action, cx: &mut Cx<Self>) {
+        let Some(target) = self.targets.get(self.selected) else { return };
+        if self.busy || target.action(self.name_sessions) != Some(action) {
             return;
         }
-        let Some(target) = self.targets.get(self.selected).filter(|t| t.available).cloned() else { return };
-        let installed = self.installed.clone();
+        let target = target.clone();
         let name_sessions = self.name_sessions;
         let send = cx.messenger();
         self.busy = true;
-        self.status = olo_kit::words::tr(if installed.is_some() { "Removing the skill…" } else { "Installing the skill…" }).into();
+        self.status = olo_kit::words::tr(match action {
+            agent::Action::Install => "Installing the skill…",
+            agent::Action::Update => "Updating…",
+            agent::Action::Undo => "Removing the skill…",
+        })
+        .into();
         the_hub().rt.spawn_blocking(move || {
-            send.send(if let Some(installed) = installed { AgentEvent::Removed(installed.undo()) } else { AgentEvent::Installed(target.install(name_sessions)) });
+            send.send(AgentEvent::Applied(action, target.apply(action, name_sessions)));
         });
         cx.invalidate();
     }
@@ -354,18 +389,20 @@ impl View for Setup {
         match event {
             AgentEvent::Detected(targets) => {
                 self.targets = targets;
-                self.selected = 0;
-                self.explain(cx);
+                self.select(0, cx);
             }
-            AgentEvent::Installed(Ok(installation)) => {
-                self.status = olo_kit::words::tr("The skill is installed. The next agent session can use it.").into();
-                self.installed = Some(installation);
+            AgentEvent::Applied(action, Ok(target)) => {
+                self.targets[self.selected] = target;
+                self.select(self.selected, cx);
+                if action == agent::Action::Undo {
+                    self.status = olo_kit::words::tr("Rex removed the skill.").into();
+                }
             }
-            AgentEvent::Removed(Ok(())) => {
-                self.status = olo_kit::words::tr("Rex removed the skill.").into();
-                self.installed = None;
+            AgentEvent::Applied(_, Err(problem)) => {
+                self.targets[self.selected].require_scan();
+                self.select(self.selected, cx);
+                self.status = olo_kit::words::of_said(&problem);
             }
-            AgentEvent::Installed(Err(problem)) | AgentEvent::Removed(Err(problem)) => self.status = olo_kit::words::of_said(&problem),
         }
         cx.invalidate();
     }
@@ -379,38 +416,45 @@ impl View for Setup {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-        let editable = self.installed.is_none() && !self.busy;
         let target = self.targets.get(self.selected);
+        let action = target.and_then(|t| t.action(self.name_sessions));
+        let editable = !target.is_some_and(agent::Target::can_undo) && !self.busy;
         let mut body = div().size_full().flex().flex_col().p(px(m::WINDOW_INSET)).gap(px(m::SPACING)).bg(style::c(theme::palette().panel_background));
         if let Some(target) = target {
             let labels = self.targets.iter().map(|t| t.name.clone().into()).collect();
             body = body
                 .child(MenuField::new("rex-agent-setup", labels, self.selected).label("Install for").enabled(editable).on_change(cx.listener(|v: &mut Self, index: &usize, cx| {
-                    if v.busy || v.installed.is_some() || *index >= v.targets.len() {
+                    if v.busy || v.targets.get(v.selected).is_some_and(agent::Target::can_undo) || *index >= v.targets.len() {
                         return;
                     }
-                    v.selected = *index;
-                    v.explain(cx);
+                    v.select(*index, cx);
                     cx.invalidate();
                 })))
                 .child(StringView::new(target.folder.join("SKILL.md").display().to_string()).wrap(true))
-                .child(CheckBox::new("Ask agents to name new sessions", target.names(self.name_sessions)).wrap().enabled(editable && target.available).on_toggle(cx.listener(
-                    |v: &mut Self, _, cx| {
-                        if v.busy || v.installed.is_some() || !v.targets.get(v.selected).is_some_and(|t| t.available) {
-                            return;
-                        }
-                        v.name_sessions = !v.name_sessions;
-                        v.explain(cx);
-                        cx.invalidate();
-                    },
-                )));
+                .child(CheckBox::new("Ask agents to name new sessions", self.name_sessions).wrap().enabled(!self.busy && target.can_edit()).on_toggle(cx.listener(|v: &mut Self, _, cx| {
+                    if v.busy || !v.targets.get(v.selected).is_some_and(agent::Target::can_edit) {
+                        return;
+                    }
+                    v.name_sessions = !v.name_sessions;
+                    v.explain(cx);
+                    // The optional instructions are at the end of the skill.
+                    v.preview.update(cx, |view, cx| view.scroll_to_end(cx));
+                    cx.invalidate();
+                })));
         }
-        let preview = div().min_h(px(3. * TextView::line_height() + 2. * TextView::MARGINS.1)).flex_1().child(&self.preview);
-        body = body.child(StringView::new(self.status.clone()).wrap(true)).child(preview);
-        let cancel = Button::new(if self.installed.is_some() { "Close" } else { "Cancel" }).on_click(cx.listener(|_: &mut Self, _, cx| cx.request_close()));
-        let apply = Button::new(if self.installed.is_some() { "Undo Setup" } else { "Install Skill" })
-            .enabled(!self.busy && target.is_some_and(|t| t.available))
-            .on_click(cx.listener(|v: &mut Self, _, cx| v.commit(cx)));
+        body = body.child(StringView::new(self.status.clone()).wrap(true)).child(self.instructions(cx));
+        let saved = target.and_then(agent::Target::installed_names) == Some(self.name_sessions);
+        let cancel = Button::new(if saved || self.busy { "Close" } else { "Cancel" }).on_click(cx.listener(|_: &mut Self, _, cx| cx.request_close()));
+        let label = match action {
+            Some(agent::Action::Undo) => "Undo Setup",
+            _ if target.and_then(agent::Target::installed_names).is_some() => "Update Skill",
+            _ => "Install Skill",
+        };
+        let apply = Button::new(label).enabled(!self.busy && action.is_some()).on_click(cx.listener(move |v: &mut Self, _, cx| {
+            if let Some(action) = action {
+                v.commit(action, cx);
+            }
+        }));
         let mut buttons = div().flex().flex_shrink_0().items_center().gap(px(m::SPACING));
         if editable {
             let scan = Button::new("Scan Again").on_click(cx.listener(|v: &mut Self, _, cx| v.scan(cx)));

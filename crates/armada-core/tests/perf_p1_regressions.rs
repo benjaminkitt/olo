@@ -40,13 +40,13 @@ fn operator_caller() -> CallerContext {
     CallerContext {
         principal: Principal::Operator,
         verified_from_socket: true,
-        user: Some(UserIdentity { handle: "ben".into(), email: "ben@example.com".into(), display_name: "Ben".into(), auth_level: AuthLevel::VerifiedKey { fingerprint: "SHA256:testkey".into() } }),
+        user: Some(UserIdentity { handle: "kim".into(), email: "kim@example.com".into(), display_name: "Kim".into(), auth_level: AuthLevel::VerifiedKey { fingerprint: "SHA256:testkey".into() } }),
         ..Default::default()
     }
 }
 
 fn human_env() -> MessageEnvelope {
-    MessageEnvelope::Human { user: UserIdentity { handle: "ben".into(), email: "ben@example.com".into(), display_name: "Ben".into(), auth_level: AuthLevel::LocalPeer { uid: 1000 } }, place: None }
+    MessageEnvelope::Human { user: UserIdentity { handle: "kim".into(), email: "kim@example.com".into(), display_name: "Kim".into(), auth_level: AuthLevel::LocalPeer { uid: 1000 } }, place: None }
 }
 
 fn make_job(id: &str, tree_id: &str, status: JobStatus, created_at: i64) -> JobRecord {
@@ -62,6 +62,7 @@ fn make_job(id: &str, tree_id: &str, status: JobStatus, created_at: i64) -> JobR
         status,
         exit_code: matches!(status, JobStatus::Succeeded).then_some(0),
         output_path: None,
+        output_path_bytes: None,
         summary: None,
         retry_on_capacity: false,
         retries: 0,
@@ -92,15 +93,15 @@ fn drain_notifications_preserves_rows_past_200_limit() {
     let tid = db.create_project("site", "/work/site", None).unwrap();
 
     for i in 0..250usize {
-        db.queue_notification("ben", &tid, Some("lead"), &format!("Notice {i}"), "body", false).unwrap();
+        db.queue_notification("kim", &tid, Some("lead"), &format!("Notice {i}"), "body", false).unwrap();
     }
 
-    let first = db.drain_notifications("ben").unwrap();
+    let first = db.drain_notifications("kim").unwrap();
     assert_eq!(first.len(), 200, "first drain should return the 200-row batch");
-    let second = db.drain_notifications("ben").unwrap();
+    let second = db.drain_notifications("kim").unwrap();
     assert_eq!(second.len(), 50, "notifications 201..=250 must not be silently dropped");
     assert_eq!(first.last().unwrap().id + 1, second.first().unwrap().id);
-    let third = db.drain_notifications("ben").unwrap();
+    let third = db.drain_notifications("kim").unwrap();
     assert!(third.is_empty(), "all 250 notifications should now be delivered");
 }
 
@@ -124,7 +125,7 @@ fn sqlite_indexes_and_unfinished_jobs_and_audit_purge() {
     db.save_job(&make_job("run-1", &tid, JobStatus::Running, 9000)).unwrap();
     db.save_job(&make_job("q-1", &tid, JobStatus::Queued, 9001)).unwrap();
     let _ = db.add_inbox_entry(&tid, "lead", "pending", &env, false, InboxKind::Message, None);
-    let _ = db.queue_notification("ben", &tid, Some("lead"), "n", "b", false);
+    let _ = db.queue_notification("kim", &tid, Some("lead"), "n", "b", false);
 
     let unfinished = db.list_unfinished_jobs().unwrap();
     assert_eq!(unfinished.len(), 2);
@@ -146,7 +147,7 @@ fn sqlite_indexes_and_unfinished_jobs_and_audit_purge() {
     let board_plan = plan_of("SELECT id FROM board WHERE tree_id = 'site' ORDER BY updated_at DESC");
     assert!(board_plan.contains("idx_board_tree_updated"), "list_board should use idx_board_tree_updated: {board_plan}");
 
-    let notif_plan = plan_of("SELECT id FROM notifications WHERE user_handle = 'ben' AND delivered = 0 ORDER BY id ASC LIMIT 200");
+    let notif_plan = plan_of("SELECT id FROM notifications WHERE user_handle = 'kim' AND delivered = 0 ORDER BY id ASC LIMIT 200");
     assert!(notif_plan.contains("idx_notifications_undelivered"), "drain_notifications should use idx_notifications_undelivered: {notif_plan}");
 
     let events_plan = plan_of("SELECT seq FROM events WHERE tree_id = 'site' AND ts < 999999");
@@ -201,7 +202,7 @@ fn pty_input_steady_state_executes_zero_sqlite_queries() {
     std::fs::create_dir_all(&home).unwrap();
     std::fs::DirBuilder::new().mode(0o700).create(&rt).unwrap();
 
-    let engine = ArmadaEngine::open_in(state.clone(), state.join("d.sock"), home, "ben".into(), rt).unwrap();
+    let engine = ArmadaEngine::open_in(state.clone(), state.join("d.sock"), home, "kim".into(), rt).unwrap();
     let caller = operator_caller();
     assert!(engine.handle(RpcEnvelope { id: 1, caller: caller.clone(), request: Request::ProjectCreate { name: "site".into(), root_cwd: "/".into(), make_folder: false, accent: None } }).ok);
     let tid = engine.db.list_trees().unwrap()[0].tree_id.clone();
@@ -244,7 +245,7 @@ fn idle_monitor_writes_zero_sqlite_rows_and_overlays_live_resources() {
     std::fs::create_dir_all(&home).unwrap();
     std::fs::DirBuilder::new().mode(0o700).create(&rt).unwrap();
 
-    let engine = ArmadaEngine::open_in(state.clone(), state.join("d.sock"), home, "ben".into(), rt).unwrap();
+    let engine = ArmadaEngine::open_in(state.clone(), state.join("d.sock"), home, "kim".into(), rt).unwrap();
     let caller = operator_caller();
     assert!(engine.handle(RpcEnvelope { id: 1, caller: caller.clone(), request: Request::ProjectCreate { name: "site".into(), root_cwd: "/".into(), make_folder: false, accent: None } }).ok);
     let tid = engine.db.list_trees().unwrap()[0].tree_id.clone();

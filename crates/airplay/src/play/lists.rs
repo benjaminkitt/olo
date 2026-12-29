@@ -35,10 +35,12 @@ pub(crate) fn number(value: &Value) -> Option<f64> {
 /// Seconds: a number of them, or a time as Apple's players count it
 /// (`value` ticks of `timescale` to the second).
 pub(crate) fn seconds(value: &Value) -> Option<f64> {
-    number(value).or_else(|| {
-        let (ticks, scale) = (number(at(value, &["value"])?)?, number(at(value, &["timescale"])?)?);
-        (scale > 0.0).then(|| ticks / scale)
-    })
+    number(value)
+        .or_else(|| {
+            let (ticks, scale) = (number(at(value, &["value"])?)?, number(at(value, &["timescale"])?)?);
+            (scale > 0.0 && scale.is_finite()).then(|| ticks / scale)
+        })
+        .filter(|seconds| seconds.is_finite())
 }
 
 /// Seconds as such a time, to the millisecond.

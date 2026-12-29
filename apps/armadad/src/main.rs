@@ -9,17 +9,14 @@ fn main() -> std::process::ExitCode {
     // (The first program of each run the daemon starts: nothing else is set up first, and it
     // forks before any thread is started. `sandbox-init`: its name to a daemon from before
     // ARMADA-HOST-15 (2026-12-08), while the host is updated in place.)
-    let mut first = std::env::args().skip(1);
-    if matches!(first.next().as_deref(), Some("agent-init" | "sandbox-init")) {
-        let rest: Vec<String> = first.collect();
-        std::process::exit(olo_armada_pty::init::main(&rest));
+    let mut raw_args = std::env::args_os();
+    let argv0 = raw_args.next().unwrap_or_default();
+    let Some(args) = olo_armadad::cli::text_arguments(raw_args) else { return std::process::ExitCode::from(2) };
+    if matches!(args.first().map(String::as_str), Some("agent-init" | "sandbox-init")) {
+        std::process::exit(olo_armada_pty::init::main(&args[1..]));
     }
     olo_crash::install();
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env().add_directive("olo_armada=info".parse().unwrap())).with_writer(std::io::stderr).init();
-
-    let mut raw_args = std::env::args();
-    let argv0 = raw_args.next().unwrap_or_default();
-    let args: Vec<String> = raw_args.collect();
 
     if args == ["--account-pool-revision"] {
         use olo_armada_proto::handover;

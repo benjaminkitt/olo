@@ -254,8 +254,7 @@ fn walk(dir: &Path, path: &str, depth: usize, skip: &[&str], parts: &mut Vec<Par
 /// Where a database's snapshot is made, on disk (the account's cache:
 /// never /tmp, which is memory here).
 fn scratch() -> PathBuf {
-    let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")));
-    cache.unwrap_or_else(|| PathBuf::from("/var/tmp")).join("olo-rex/sessions")
+    olo_xdg::user_cache_home().unwrap_or_else(|| PathBuf::from("/var/tmp")).join("olo-rex/sessions")
 }
 
 /// An SQLite database as it is now, whole (what its write-ahead log
@@ -822,8 +821,29 @@ impl Write for Chunks {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_caches_stay_out_of_the_callers_folder_with_a_relative_home() {
+        let test = "sessions::tests::session_caches_stay_out_of_the_callers_folder_with_a_relative_home";
+        let invocation = test_invocation::Invocation { marker: "OLO_REX_TEST_CACHE_HOME", test, args: &["--exact", test, "--nocapture"] };
+        if invocation.is_child() {
+            let index = Copied::cache_for("/source", "/destination");
+            assert!(index.is_absolute() && !index.starts_with(std::env::current_dir().unwrap()), "{index:?}");
+            return;
+        }
+        let dir = crate::test_dir::new("rex-cache-home-");
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child.current_dir(dir.path()).env("HOME", "relative").env("XDG_CACHE_HOME", "also-relative");
+        let out = invocation.prepare(&mut child).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&out.stderr));
+    }
 
     fn write(home: &Path, path: &str, text: &str, days_ago: u64) {
         let full = home.join(path);

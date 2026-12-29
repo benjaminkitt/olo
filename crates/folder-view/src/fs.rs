@@ -59,6 +59,10 @@ pub struct Entry {
 /// never show.)
 #[derive(Clone, Default)]
 pub struct Shown {
+    // The column preview and Get Info can draw straight from the
+    // listing, even when the item's disk has stopped answering.
+    pub(crate) created: Option<SystemTime>,
+    pub(crate) link: Option<std::sync::Arc<PathBuf>>,
     texts: std::sync::OnceLock<std::sync::Arc<ShownTexts>>,
     look: std::sync::OnceLock<u64>,
     // The worker may have started before the setting changed.
@@ -79,11 +83,10 @@ struct Modified {
     text: SharedString,
 }
 
-/// (Made of the entry's other fields: two entries alike in those are
-/// alike.)
+/// Drawing the entry may fill its text and layout caches.
 impl PartialEq for Shown {
-    fn eq(&self, _: &Shown) -> bool {
-        true
+    fn eq(&self, other: &Shown) -> bool {
+        self.created == other.created && self.link == other.link
     }
 }
 
@@ -147,7 +150,7 @@ impl Entry {
     pub fn shown(&self) -> &ShownTexts {
         self.shown.texts.get_or_init(|| {
             let kind = match (self.downloading, self.broken) {
-                (None, false) if self.launcher.is_none() && self.leads_out.is_none() => SharedString::new_static(self.kind.display_name()),
+                (None, false) if self.launcher.is_none() && self.leads_out.is_none() => SharedString::new_static(self.file_kind(Kind::display_name)),
                 _ => self.kind_text().into(),
             };
             let name = display_basename(self.label().as_ref()).into();
@@ -211,6 +214,19 @@ impl Entry {
         size.clone()
     }
 
+    /// A remote listing supplies only a name and metadata. Classify these
+    /// names for the Kind column without changing the filename or giving
+    /// a remote file a local launch action.
+    pub(crate) fn file_kind(&self, ordinary: impl FnOnce(Kind) -> &'static str) -> &'static str {
+        if !self.is_dir {
+            let launcher = self.name.strip_suffix(".desktop").is_some_and(|stem| !stem.is_empty());
+            if (launcher || download_name(&self.name).is_some()) && is_remote(&self.path) {
+                return if launcher { olo_kit::tr!("Launcher") } else { olo_kit::words::tr_keyed("File Downloading", "Downloading") };
+            }
+        }
+        ordinary(self.kind)
+    }
+
     /// Its Kind column: "Downloading, 31%" for a download, "Broken Link"
     /// for a link whose target is gone, "Link to /etc" for one leading out
     /// of what the view may show.
@@ -228,7 +244,7 @@ impl Entry {
         match (self.downloading, self.progress()) {
             (Some(_), Some(p)) => olo_kit::tr!("Downloading, {}", olo_kit::style::percent(f64::from((p * 100.0).floor()), 0)),
             (Some(_), None) => olo_kit::words::tr_keyed("File Downloading", "Downloading").into(),
-            (None, _) => self.kind.display_name().into(),
+            (None, _) => self.file_kind(Kind::display_name).into(),
         }
     }
 
@@ -579,6 +595,9 @@ fn entry_checked(path: &Path, launchers: Option<&LauncherRead>) -> std::io::Resu
     // (A launcher is read as it is listed, on the lister's worker: a file
     // of a few hundred bytes, and only one named `….desktop`.)
     let launcher = if is_dir || broken || downloading.is_some() { None } else { launchers.and_then(|read| crate::launchers::read(path, &read.permissions)) };
+    let link = if is_link { fs::read_link(path).ok().map(std::sync::Arc::new) } else { None };
+    let program = if is_link { link.as_deref().map(PathBuf::as_path) } else { Some(path) };
+    let icon = if is_dir || broken { None } else { program.and_then(app_icon) };
     Ok(Some(Entry {
         name,
         path: path.to_owned(),
@@ -590,12 +609,12 @@ fn entry_checked(path: &Path, launchers: Option<&LauncherRead>) -> std::io::Resu
         mode,
         // A download is the kind it will be.
         kind: kind_for(downloading.as_ref().map_or(path, |(done, _)| done.as_path()), is_dir, mode),
-        app_icon: if is_dir || broken { None } else { app_icon(path, is_link) },
+        app_icon: icon,
         launcher,
         downloading: downloading.map(|(_, total)| total),
         leads_out: None,
         ident,
-        shown: Shown { apps: launchers.map_or(0, |read| read.apps), ..Default::default() },
+        shown: Shown { created: meta.created().ok(), link, apps: launchers.map_or(0, |read| read.apps), ..Default::default() },
     }))
 }
 
@@ -633,8 +652,7 @@ pub fn refresh_launchers<'a>(entries: impl IntoIterator<Item = &'a mut Entry>) -
 }
 
 /// One of our applications' icons, for its program or a link to it.
-fn app_icon(path: &Path, is_link: bool) -> Option<&'static str> {
-    let target = if is_link { fs::read_link(path).ok()? } else { path.to_owned() };
+fn app_icon(target: &Path) -> Option<&'static str> {
     let name = target.file_name()?.to_str()?;
     olo_xdg::apps::OUR_APPS.iter().find(|(bin, _, _)| *bin == name).map(|(_, _, icon)| *icon)
 }

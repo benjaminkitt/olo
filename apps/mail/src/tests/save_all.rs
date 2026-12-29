@@ -187,6 +187,240 @@ fn two_composers(window: &WindowHandle<Mail>) {
     });
 }
 
+#[test]
+fn a_reply_starts_above_the_quote_and_clicks_below_the_first_line_edit_the_message() {
+    let Some(_) = own_mail("a_reply_starts_above_the_quote_and_clicks_below_the_first_line_edit_the_message", &["reply"]) else { return };
+    let _lint = olo_kit::lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), Mail::new);
+    let quote = ask(&window, |v, cx| {
+        v.accounts = olo_mail::demo::accounts();
+        let note = olo_mail::mime::read(b"From: Jo <jo@example.org>\r\nSubject: Dinner\r\n\r\nAt seven?\r\n");
+        let reply = composer::Opening::reply(&v.accounts, 0, &note, composer::How::ReplyAll, "dinner".into(), None, 0, false);
+        let quote = reply.text.clone();
+        v.open_composer(reply, cx);
+        quote
+    });
+    let reply = composers(&window).pop().unwrap();
+    let field = || olo_kit::lint::nodes(&reply).into_iter().find(|n| n.role == "TextInput" && n.name.as_deref() == Some("Message")).unwrap();
+    olo_kit::lint::settle(&reply);
+    let type_letter = |letter: &'static str| {
+        let keystroke = olo_kit::Keystroke { key: letter.into(), key_char: Some(letter.into()), ..Default::default() };
+        olo_kit::lint::drawn(&reply, move |cx| cx.headless_key_event(olo_kit::KeyDownEvent { keystroke, is_held: false })).recv_timeout(HANG_GUARD).unwrap();
+        olo_kit::lint::drawn(&reply, |_| ());
+    };
+    type_letter("a");
+    let body = field();
+    let below = olo_kit::point(olo_kit::px(body.x + 15.), olo_kit::px(body.y + body.height + 45.));
+    olo_kit::lint::drawn(&reply, move |cx| cx.headless_move(below, None, Default::default())).recv_timeout(HANG_GUARD).unwrap();
+    for down in [true, false] {
+        olo_kit::lint::drawn(&reply, move |cx| cx.headless_button(below, olo_kit::MouseButton::Left, down)).recv_timeout(HANG_GUARD).unwrap();
+    }
+    type_letter("b");
+    assert_eq!(field().value.unwrap(), format!("a{quote}b"), "the message field at {body:?}");
+}
+
+#[test]
+fn saving_immediately_after_attach_keeps_the_file() {
+    let Some(_) = own_mail("saving_immediately_after_attach_keeps_the_file", &["attach"]) else { return };
+    let _lint = olo_kit::lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), Mail::new);
+    let files = crate::test_dir::new("draft-attachment-");
+    let path = files.path().join("Tide tables.pdf");
+    std::fs::write(&path, b"%PDF-1.7").unwrap();
+    let original = ask(&window, |v, cx| {
+        v.accounts = olo_mail::demo::accounts();
+        let note = olo_mail::mime::read(b"From: Jo <jo@example.org>\r\nSubject: Dinner\r\n\r\nAt seven?\r\n");
+        let original = olo_mail::store::OnServer { account: v.accounts[0].id(), folder: "INBOX".into(), uid: 4, validity: 1, key: "dinner".into(), reach: None };
+        let opening = composer::Opening::reply(&v.accounts, 0, &note, composer::How::Reply, original.key.clone(), Some(original.clone()), 0, false);
+        v.open_composer(opening, cx);
+        original
+    });
+    let first = composers(&window).remove(0);
+    let attachment = path.clone();
+    first.update(move |c, cx| {
+        // Save before the size lookup can report back to the window.
+        olo_kit::View::message(c, composer::Said::Attach(vec![attachment]), cx);
+        assert!(olo_kit::View::command(c, "save-draft", cx));
+    });
+    let deadline = Instant::now() + HANG_GUARD;
+    while !shows(&first, "Saved on this computer only") {
+        assert!(Instant::now() < deadline, "the draft was never saved");
+    }
+    let drafts = olo_mail::store::Store::at(olo_mail::store::root()).drafts();
+    assert_eq!(drafts[0].attachments, [path]);
+    let reopened = composer::Opening::draft(&olo_mail::demo::accounts(), &drafts[0]);
+    assert_eq!(reopened.answers, Some(original));
+}
+
+#[test]
+fn saving_an_open_draft_leaves_another_windows_changes_intact() {
+    let Some(_) = own_mail("saving_an_open_draft_leaves_another_windows_changes_intact", &["conflict"]) else { return };
+    let _lint = olo_kit::lint::Lint::new();
+    let store = olo_mail::store::Store::at(olo_mail::store::root());
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), Mail::new);
+    let original =
+        olo_mail::store::Draft { id: "trip@example.org".into(), account: olo_mail::demo::accounts()[0].id(), text: "Meet at the pier.".into(), rev: olo_mail::store::new_rev(), ..Default::default() };
+    store.save_draft(&original).unwrap();
+    let open = original.clone();
+    ask(&window, move |v, cx| {
+        v.accounts = olo_mail::demo::accounts();
+        v.open_composer(composer::Opening::draft(&v.accounts, &open), cx);
+    });
+    let composer = composers(&window).remove(0);
+    let (started, resume) = hold_work();
+    composer.update(|c, cx| {
+        c.type_in_message(" Bring a coat.", cx);
+        assert!(olo_kit::View::command(c, "save-draft", cx));
+    });
+    started.recv_timeout(HANG_GUARD).unwrap();
+    let other = olo_mail::store::Draft { text: "Meet at the station.".into(), rev: olo_mail::store::new_rev(), ..original };
+    store.save_draft(&other).unwrap();
+    resume.send(()).unwrap();
+    let deadline = Instant::now() + HANG_GUARD;
+    while !olo_kit::lint::nodes(&composer).iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Save Draft") && n.enabled) {
+        assert!(Instant::now() < deadline, "Save Draft never finished");
+    }
+    assert_eq!(store.drafts(), [other]);
+    assert!(shows(&composer, "Bring a coat."));
+    assert!(shows(&composer, "couldn’t be saved"));
+}
+
+#[test]
+fn draft_delete_and_undo_leave_a_newer_copy_alone() {
+    let Some(case) = own_mail("draft_delete_and_undo_leave_a_newer_copy_alone", &["delete", "undo", "both"]) else { return };
+    let _lint = olo_kit::lint::Lint::new();
+    let store = olo_mail::store::Store::at(olo_mail::store::root());
+    let original = Draft { id: "trip@example.org".into(), text: "Meet at the pier.".into(), rev: olo_mail::store::new_rev(), ..Default::default() };
+    let mut expected = original.clone();
+    if case != "both" {
+        expected.text = "Meet at the station.".into();
+        expected.rev = olo_mail::store::new_rev();
+    }
+    store.save_draft(&expected).unwrap();
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), Mail::new);
+    ask(&window, move |v, cx| {
+        let draft = Box::new(original);
+        if case != "undo" {
+            v.perform(&What::Draft { draft: draft.clone(), on: false }, cx).unwrap();
+        }
+        if case != "delete" {
+            v.perform(&What::Draft { draft, on: true }, cx).unwrap();
+        }
+    });
+    let deadline = Instant::now() + HANG_GUARD;
+    while !ask(&window, |v, _| v.draft_jobs.is_empty()) {
+        assert!(Instant::now() < deadline, "Mail never finished changing the draft");
+    }
+    assert_eq!(store.drafts(), [expected]);
+}
+
+#[test]
+fn a_draft_saved_before_account_ids_can_still_be_read_and_trashed() {
+    let Some(_) = own_mail("a_draft_saved_before_account_ids_can_still_be_read_and_trashed", &["legacy"]) else { return };
+    let _lint = olo_kit::lint::Lint::new();
+    let store = Store::at(olo_mail::store::root());
+    let account = olo_mail::demo::accounts().remove(0);
+    let old = Draft { id: "trip@example.org".into(), account: account.address.clone(), text: "Bring the spare key.".into(), ..Default::default() };
+    store.save_draft(&old).unwrap();
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), Mail::new);
+    olo_kit::lint::until_drawn(&window, "Mail’s first read", |v, _| !v.loading);
+    let key = ask(&window, move |v, cx| {
+        v.accounts = vec![account.clone()];
+        let mut kept = vec![olo_mail::store::Kept { account, folders: vec![], reach: None }];
+        olo_mail::store::add_local_drafts(&mut kept, &v.drafts);
+        v.book = Arc::new(Book::new(kept, &[], now()));
+        let key = v.book.letters[0].key.clone();
+        v.read_whole(&key, cx);
+        key
+    });
+    olo_kit::lint::until_drawn(&window, "Mail to finish reading the draft", |v, _| v.reading.asked.is_empty());
+    let read = ask(&window, |v, _| v.reading.bodies.values().any(|r| r.mail.text.contains("Bring the spare key.")));
+    assert!(read, "Mail listed the draft but did not show its text");
+    ask(&window, move |v, cx| v.act(&[key], Action::Trash, cx)).unwrap();
+    olo_kit::lint::until_drawn(&window, "Mail to finish moving the draft", |v, _| v.draft_jobs.is_empty());
+    assert!(store.drafts().is_empty());
+}
+
+#[test]
+fn a_reply_restored_after_upgrade_keeps_both_copies_when_the_account_is_gone() {
+    let Some(case) = own_mail("a_reply_restored_after_upgrade_keeps_both_copies_when_the_account_is_gone", &["upgrade", "legacy"]) else { return };
+    let _lint = olo_kit::lint::Lint::new();
+    let store = olo_mail::store::Store::at(olo_mail::store::root());
+    let base = olo_mail::store::new_rev();
+    let server = olo_mail::store::OnServer { account: "gmail:jo@example.org".into(), folder: "Drafts".into(), uid: 4, validity: 1, ..Default::default() };
+    let unsaved = Draft {
+        id: "trip@example.org".into(),
+        account: server.account.clone(),
+        text: "Bring the spare key.".into(),
+        rev: olo_mail::store::new_rev(),
+        server: Some(server.clone()),
+        left: vec![olo_mail::store::OnServer { uid: 3, ..server }],
+        uploaded: base,
+        ..Default::default()
+    };
+    let newer = Draft { text: "Meet at the station.".into(), rev: olo_mail::store::new_rev(), ..unsaved.clone() };
+    store.save_draft(&newer).unwrap();
+    let mut state = serde_json::json!({"composers": [unsaved.id], "drafts": [unsaved]});
+    if case == "upgrade" {
+        state["bases"] = serde_json::json!({"trip@example.org": base});
+    }
+    crate::resident::keep(state.to_string());
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), Mail::new);
+    let deadline = Instant::now() + HANG_GUARD;
+    while ask(&window, |v, _| v.loading) {
+        assert!(Instant::now() < deadline, "Mail never finished restoring drafts");
+    }
+    assert_eq!(store.drafts(), [newer.clone()]);
+    let reply = composers(&window).pop().expect("the unsaved message should be open");
+    assert!(shows(&reply, "Bring the spare key."));
+    reply.update(|c, cx| assert!(c.command("save-draft", cx)));
+    while !shows(&reply, "Saved on this computer only") {
+        assert!(Instant::now() < deadline && !shows(&reply, "couldn’t be saved"), "the restored message could not be saved separately");
+    }
+    let saved = store.drafts();
+    assert_eq!(saved.len(), 2);
+    assert!(saved.contains(&newer));
+    let copy = saved.iter().find(|d| d.id != newer.id).unwrap();
+    assert_eq!(copy.account, newer.account);
+    assert!(copy.server.is_none() && copy.left.is_empty() && copy.uploaded == 0);
+    reply.update(|c, cx| assert!(c.command("close", cx)));
+    olo_kit::lint::until_drawn(&window, "both drafts to be listed after closing the composer", |v, _| v.open_composers.is_empty() && v.drafts.len() == 2);
+    let ids = [newer.id, copy.id.clone()];
+    ask(&window, move |v, cx| {
+        for id in ids {
+            v.open_draft(&id, cx)
+        }
+    });
+    let reopened = composers(&window);
+    assert_eq!(reopened.len(), 2);
+    assert!(shows(&reopened[0], "Meet at the station."));
+    assert!(shows(&reopened[1], "Bring the spare key."));
+    assert_eq!(store.drafts(), saved);
+}
+
+#[test]
+fn cancelling_log_out_while_mail_words_the_question_opens_no_window() {
+    use crate::save_all::tests_seam;
+    use olo_kit::SessionEndEvent::{Cancelled, Ending};
+
+    let Some(_) = own_mail("cancelling_log_out_while_mail_words_the_question_opens_no_window", &["cancel"]) else { return };
+    let _lint = olo_kit::lint::Lint::new();
+    let questions = tests_seam::hear();
+    let (ready, started) = mpsc::channel();
+    let (resume, pause) = mpsc::channel();
+    let (posted, finished) = mpsc::channel();
+    *tests_seam::WORDING.lock().unwrap() = Some((ready, pause, posted));
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), Mail::new);
+    two_composers(&window);
+    ask(&window, |v, cx| v.session_event(Ending { serial: 8, why: olo_kit::SessionEnd::LogOut }, cx));
+    started.recv_timeout(HANG_GUARD).expect("Mail never started its question");
+    ask(&window, |v, cx| v.session_event(Cancelled { serial: 8 }, cx));
+    resume.send(()).unwrap();
+    finished.recv_timeout(HANG_GUARD).expect("Mail never received the worded question");
+    assert_eq!(composers(&window).len(), 2);
+    assert!(questions.try_recv().is_err(), "Mail showed a question after Log Out was cancelled");
+}
+
 /// Quit with two composers changed asks once, each row going to
 /// Drafts. Save All keeps both drafts (on this computer alone, with no
 /// account to upload to) and Mail goes on to quit. Before, each composer
@@ -198,8 +432,9 @@ fn two_composers(window: &WindowHandle<Mail>) {
 /// brought nothing forward.
 #[test]
 fn quit_saves_every_composer_as_a_draft_after_one_question() {
+    use super::resident::{child_case, child_program};
     const CASE: &str = "OLO_MAIL_SAVE_ALL_TEST";
-    let Ok(case) = std::env::var(CASE) else {
+    let Some(case) = child_case(CASE) else {
         let dir = crate::test_dir::new("mail-save-all-");
         let mut failed = Vec::new();
         for name in ["saved", "failed"] {
@@ -215,10 +450,8 @@ fn quit_saves_every_composer_as_a_draft_after_one_question() {
                     continue;
                 }
             }
-            let mut cmd = Command::new(std::env::current_exe().unwrap());
-            cmd.args(["--exact", "tests::save_all::quit_saves_every_composer_as_a_draft_after_one_question", "--nocapture"])
-                .env_clear()
-                .env("HOME", dir.path())
+            let mut cmd = child_program();
+            cmd.env("HOME", dir.path())
                 .env("TMPDIR", dir.path())
                 .env("XDG_RUNTIME_DIR", dir.path())
                 .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
@@ -433,7 +666,7 @@ fn close_asks_again_when_an_attachment_lands_during_its_question() {
     let attachments = crate::test_dir::new("mail-attachment-");
     let attachment = attachments.path().join("Tide tables.pdf");
     std::fs::write(&attachment, b"%PDF-1.7").unwrap();
-    composer.messenger().send(composer::Said::Attached(vec![(attachment, Some(8))]));
+    composer.messenger().send(composer::Said::Attach(vec![attachment]));
     press(&question, "Don’t Save");
     // (The question is a window on the composer's own looper, so its
     // handle can't say it has gone: the composer says which it has.)
@@ -607,6 +840,29 @@ fn with_reply(window: &WindowHandle<Mail>) {
         };
         v.turns.push(assistant::Turn { proposals: vec![card], ..Default::default() });
     });
+}
+
+#[test]
+fn an_interrupted_reply_never_promises_it_was_not_sent() {
+    let Some(_) = own_mail("an_interrupted_reply_never_promises_it_was_not_sent", &["uncertain"]) else { return };
+    let _lint = olo_kit::lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), Mail::new);
+    with_reply(&window);
+    let reply = crate::save_all::tests_seam::hold_reply();
+    ask(&window, |v, cx| v.approve(7, cx));
+    reply.started.recv_timeout(HANG_GUARD).unwrap();
+    ask(&window, |v, cx| v.quit(cx));
+    reply.result.send(Err(format!("{}: check Sent", olo_mail::smtp::MAYBE_SENT))).unwrap();
+    reply.told.recv_timeout(HANG_GUARD).unwrap();
+    let (retry, card, notice) = ask(&window, |v, _| {
+        let p = v.proposal(7).unwrap();
+        (p.retry, p.state.clone(), v.notice.as_ref().map(|(said, _)| said.clone()))
+    });
+    drop(reply.end);
+    assert!(!retry);
+    let assistant::State::Failed(card) = card else { panic!("Mail never reported the interrupted send") };
+    assert!(card.contains("may have been sent") && !card.contains("wasn’t sent"), "{card}");
+    assert!(!notice.is_some_and(|n| n.contains("wasn’t sent")));
 }
 
 /// Log Out while an approved reply is being sent: Mail answers nothing

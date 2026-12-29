@@ -11,6 +11,149 @@ UPGRADE = TOOLS / "dev/release-upgrade"
 
 
 class UpgradeTest(unittest.TestCase):
+    def test_release_guests_check_zstd_after_installing_their_dependencies(self):
+        script = (TOOLS / "publish-release.sh").read_text()
+        harness = r"""
+sudo() { "$@"; }
+dnf() {
+    case " $* " in
+        *" install "*) case " $* " in *" zstd "*) installed=1 ;; esac ;;
+        *" upgrade zstd libzstd "*) [ "$CASE" != ready ] || exit 9; [ "$CASE" = broken ] || compatible=1 ;;
+        *) exit 9 ;;
+    esac
+}
+zstd() {
+    [ "$1" = --version ] || exit 8
+    [ "$installed" = 1 ] && [ "$compatible" = 1 ] && echo ready
+}
+installed=0
+compatible=0
+if [ "$CASE" = ready ]; then compatible=1; fi
+"""
+        for start, end in (("sudo dnf -y install podman", ". ~/olo-prepare/"), ("dnf -y -q install libinput", "mkdir -p /x")):
+            pos = script.index(start)
+            setup = script[pos:script.index(end, pos)].replace("/tmp/dnf.log", "dnf.log")
+            for case in ("ready", "repair", "broken"):
+                with self.subTest(recipe=start, case=case), tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as tmp:
+                    # Only shell functions and builtins are available to the two recipes.
+                    env = dict(PATH=tmp, TMPDIR=tmp, HOME=tmp, CASE=case)
+                    result = subprocess.run(["/bin/sh", "-eu", "-c", harness + setup], cwd=tmp, env=env, timeout=5, capture_output=True, text=True)
+                    self.assertEqual(result.returncode == 0, case != "broken", result.stderr)
+                    self.assertEqual(result.stdout.strip(), "ready" if case != "broken" else "")
+
+    def test_host_uses_the_helpers_this_release_embedded_after_the_guest_stops(self):
+        script = (TOOLS / "publish-release.sh").read_text()
+        stage = script[script.index('step "3b.'):script.index('step "4.')]
+        handoff = script[script.index('step "10.'):script.index("URL=$(gh release view", script.index('step "10.'))]
+        harness = r"""
+set -euo pipefail
+step() { :; }
+say() { echo "$*"; }
+lap() { :; }
+fail() { echo "$*"; cat "$LOG"; exit 7; }
+in_image() {
+    local cmd=$IN
+    if [ "$#" -gt 0 ]; then
+        [ "$1" = -v ] || return 1
+        cmd=${cmd% *}' "$mounted"'
+        local -x mounted=${2%:*}
+    fi
+    (cd "$BUILD" && sh -c "$cmd")
+}
+""" + stage + """
+# The VM disk is gone before the release asks for a host update.
+mv "$BUILD" "$BUILD.gone"
+""" + handoff
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as tmp:
+            work = Path(tmp)
+            build = work / "private guest"
+            profile = build / "target/release"
+            tools = build / "tools/dev"
+            tools.mkdir(parents=True)
+            (tools / "rex-carried-check").symlink_to(TOOLS / "dev/rex-carried-check")
+            (work / "tools/dev").mkdir(parents=True)
+            receiver = work / "tools/dev/host-upgrade"
+            receiver.write_text('#!/bin/sh\nprintf %s "$OLO_RELEASE_WORK" > "$REPO/received"\n')
+            receiver.chmod(0o700)
+            helpers = {}
+            for app, package, legacy, name in (("olo-rex", "olo-rex-link-carried", "olo-rex", "olo-rex-link"),
+                                                ("olo-pool", "olo-pool", "olo-pool-ui", "olo-pool-host")):
+                sources = []
+                for cpu in ("x86_64", "aarch64"):
+                    filename = f"{name}-{cpu}"
+                    current = profile / "build" / package / "current/out" / filename
+                    current.parent.mkdir(parents=True, exist_ok=True)
+                    current.write_text(f'#!/bin/sh\n# {filename}\nif [ "$2" = --protocol ]; then echo 75; else echo "usage: olo agent"; fi\n')
+                    os.utime(current, (10, 10))
+                    helpers[legacy, filename] = current.read_bytes()
+                    sources.append(str(current).replace(" ", "\\ "))
+                    old = profile / "build" / package / "old/out" / filename
+                    old.parent.mkdir(parents=True, exist_ok=True)
+                    old.write_text("#!/bin/sh\nexit 126\n")
+                (profile / f"{app}.d").write_text(f"{app}: " + " ".join(sources) + "\n")
+            src, dist, inputs = work / "src", work / "target/dist", work / "image"
+            for folder in (src, dist, inputs):
+                folder.mkdir(parents=True)
+            env = dict(PATH="/usr/bin:/bin", HOME=tmp, TMPDIR=tmp, WORK=tmp, REPO=tmp, ROOT=str(src),
+                       DIST=str(dist), BUILD=str(build), IMAGE_DIR=str(inputs), MACHINE="guest", DRY="0", LOG=str(work / "log"))
+            result = subprocess.run(["/bin/bash", "-c", harness], cwd=work, env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            root = Path((work / "received").read_text())
+            self.assertTrue((root / "src").samefile(src))
+            self.assertTrue((root / "target/dist").samefile(dist))
+            for (legacy, filename), data in helpers.items():
+                files = (root / "target/release/build" / legacy).glob(f"*/out/{filename}")
+                self.assertEqual([f.read_bytes() for f in files], [data])
+
+    def test_a_failed_appimage_packer_stops_the_release(self):
+        script = (TOOLS / "release.sh").read_text()
+        start = script.index("if [ -x target/release/olo-armada ] &&")
+        pack = script[start:script.index("# The daemon and", start)]
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as tmp:
+            root = Path(tmp)
+            client = root / "target/release/olo-armada"
+            client.parent.mkdir(parents=True)
+            client.touch(mode=0o700)
+            packer = root / "tools/package-armada-appimage.sh"
+            packer.parent.mkdir()
+            packer.write_text('if [ "$STATUS" = 0 ]; then echo image > "$2"; fi\nexit "$STATUS"\n')
+            for status in (1, 3, 4, 0):
+                with self.subTest(status=status):
+                    out = root / f"dist-{status}"
+                    out.mkdir()
+                    env = dict(HOME=tmp, PATH="/usr/bin:/bin", TMPDIR=tmp, OUT=str(out), ARCH="x86_64", STATUS=str(status))
+                    result = subprocess.run(["sh", "-eu", "-c", pack], cwd=root, env=env, timeout=5)
+                    self.assertEqual(result.returncode == 0, status == 0)
+                    if status:
+                        self.assertEqual(list(out.iterdir()), [])
+                    else:
+                        image = out / "Olo-Agent-Armada-x86_64.AppImage"
+                        for suffix in ("", ".sha256", ".sha512"):
+                            self.assertGreater(Path(f"{image}{suffix}").stat().st_size, 0)
+
+    def test_local_container_labels_only_change_for_rootless_podman_on_selinux(self):
+        script = (TOOLS / "publish-release.sh").read_text()
+        local = script[script.index("elif $DOCKER --version"):script.index("# Podman gives a container")]
+        probe = """
+set -eu
+engine() { if [ "$1" = --version ]; then echo "$NAME"; else echo "$SECURITY"; fi; }
+id() { echo 1000; }
+DOCKER=engine
+CONTAINER_OPTS=()
+if false; then :
+""" + local + """
+echo "${CONTAINER_OPTS[*]}"
+"""
+        for name, security, flags in [
+            ("podman", "true true", "--security-opt label=disable"),
+            ("podman", "false true", ""),
+            ("podman", "true false", ""),
+            ("docker", "true true", ""),
+        ]:
+            with self.subTest(name=name, security=security):
+                out = subprocess.check_output(["bash", "-c", probe], env=dict(os.environ, NAME=name, SECURITY=security), text=True)
+                self.assertEqual(out.strip(), flags)
+
     def test_release_snapshot_keeps_the_leads_index_and_refuses_an_attached_branch(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)

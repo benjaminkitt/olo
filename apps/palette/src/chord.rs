@@ -79,8 +79,44 @@ pub fn open(learned: Learned) -> WindowHandle<Panel> {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_live.rs"]
+mod test_live;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "live: two-part shortcuts on a private desktop with Kache and Weather"]
+    fn the_palette_follows_the_waiting_chord() {
+        use std::{
+            process::Command,
+            time::{Duration, Instant},
+        };
+        let target = test_live::desktop_target();
+        for app in ["olo-app-server", "olo-bus", "olo-kache", "olo-palette", "olo-weather"] {
+            if !target.join("debug").join(app).is_file() {
+                eprintln!("not tried: {app} is missing. Run tools/dev/test-changed for the palette.");
+                return;
+            }
+        }
+        let mut child = Command::new("/usr/bin/python3")
+            .args(["-I", "../../tools/dev/chord-check"])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("TMPDIR", std::env::var_os("TMPDIR").unwrap_or_else(|| "/var/tmp".into()))
+            .env("CARGO_TARGET_DIR", target)
+            .env("TSESSION_PROFILE", "debug")
+            .env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"))
+            .env("OLO_LANGUAGE", "en")
+            .env("OLO_REALTIME", "0")
+            .spawn()
+            .unwrap();
+        assert!(test_child::wait(&mut child, Instant::now() + Duration::from_secs(240)).success());
+    }
 
     #[test]
     fn asks() {

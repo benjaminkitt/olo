@@ -220,6 +220,23 @@ pub fn by_fd(fd: &OwnedFd) -> PathBuf {
     format!("/proc/self/fd/{}", fd.as_raw_fd()).into()
 }
 
+/// A config may be a link. Open its target without waiting for a
+/// pipe writer, then check the file we actually got.
+pub(crate) fn config_text(path: &Path) -> std::io::Result<String> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let size = metadata.len();
+    let text = std::io::read_to_string(file.take(size.saturating_add(1)))?;
+    if text.len() as u64 != size {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(text)
+}
+
 /// What `fd` is of, as the kernel has it already. (Its mount isn't asked again: that can take
 /// long, and by then the name it was found by can be another's.)
 fn id_of(fd: &OwnedFd) -> std::io::Result<Id> {
@@ -467,7 +484,7 @@ impl Held {
 
     pub fn read_to_string(&self, by: By, path: &Path) -> std::io::Result<String> {
         let file = self.at(by, path)?;
-        std::fs::read_to_string(by_fd(&file.there))
+        config_text(&by_fd(&file.there))
     }
 
     pub fn is_file(&self, by: By, path: &Path) -> bool {
@@ -486,7 +503,12 @@ impl Held {
             return Ok(true);
         }
         match open_at(&place.there, name, libc::O_PATH) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // A bind mount can give the same folder another path.
+                // A name we passed on the way in still counts there.
+                let here = id_of(&place.there)?;
+                Ok(self.steps.0.keys().any(|path| path.file_name().is_some_and(|part| part == name) && matches!(path.parent().and_then(|p| self.steps.get(p)), Some(Step::There(id)) if id == &here)))
+            }
             found => found.map(|_| true),
         }
     }

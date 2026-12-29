@@ -30,7 +30,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU64, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -49,13 +49,14 @@ enum Msg {
     /// On: keep the group (with this reserve), these to put in it, and
     /// these to take out of it.
     Look {
+        generation: u64,
         reserve: f32,
         new: Vec<Seen>,
         back: Vec<Seen>,
     },
     /// One that has just started, to put in it while it is kept.
     Put(Seen),
-    Off,
+    Off(mpsc::Sender<bool>),
     /// Acknowledge all earlier messages, including the moves they made.
     Flush(mpsc::Sender<()>),
 }
@@ -103,12 +104,12 @@ pub struct Group {
     unread: Vec<u32>,
     /// What the thread was last told: on with this reserve, or off.
     told: Option<Option<f32>>,
-    /// Whether the thread keeps the group now (another supervisor may:
-    /// until it lets go, everything is offered again at each look).
-    kept: Arc<AtomicBool>,
-    /// Off, with something left in the group that another supervisor
-    /// held then: looked at again at each look until it is cleared.
-    left: Arc<AtomicBool>,
+    /// The requested membership list and the one the worker has read.
+    /// Zero means another supervisor may still hold the group.
+    generation: u64,
+    kept: Arc<AtomicU64>,
+    /// While turning off, wait for the worker to say if anything remains.
+    clearing: Option<mpsc::Receiver<bool>>,
 }
 
 impl Default for Group {
@@ -134,23 +135,28 @@ impl Group {
     /// (`desk`, as the kernel says it), the lock, and the program that
     /// guards the allowance, all given (a test's are made up).
     pub fn with(groups: Option<Groups>, desk: String, lock: PathBuf, guard: Option<PathBuf>) -> Group {
+        Self::with_reader(groups, desk, lock, guard, session_groups::read_group)
+    }
+
+    fn with_reader(groups: Option<Groups>, desk: String, lock: PathBuf, guard: Option<PathBuf>, read: impl FnMut(u32) -> std::io::Result<Option<String>> + Send + 'static) -> Group {
         let (said, notes) = mpsc::channel();
         let (found, there) = mpsc::channel();
-        let (kept, left) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let kept = Arc::new(AtomicU64::new(0));
         let to = groups.and_then(|groups| {
             let (to, from) = mpsc::channel();
-            let (kept, left) = (kept.clone(), left.clone());
-            std::thread::Builder::new().name("background group".into()).spawn(move || work(&groups, &desk, &lock, guard.as_deref(), &from, &said, &found, &kept, &left)).ok()?;
+            let kept = kept.clone();
+            std::thread::Builder::new().name("background group".into()).spawn(move || work(&groups, &desk, &lock, guard.as_deref(), &from, &said, &found, &kept, read)).ok()?;
             Some(to)
         });
-        Group { to, notes, sent: HashMap::new(), inside: HashMap::new(), there, unread: Vec::new(), told: None, kept, left }
+        Group { to, notes, sent: HashMap::new(), inside: HashMap::new(), there, unread: Vec::new(), told: None, generation: 1, kept, clearing: None }
     }
 
     /// Has the thread say again what is in the group: a program may have
     /// left something there that no look has seen to be from it. What is no
     /// background work comes out.
-    pub fn read_again(&self) {
-        self.kept.store(false, Ordering::Relaxed);
+    pub fn read_again(&mut self) {
+        // The worker may still be reading the previous list.
+        self.generation = self.generation.wrapping_add(1).max(1);
     }
 
     /// For the thread that hears programs start; None in a session with no
@@ -185,7 +191,7 @@ impl Group {
         // Not kept (yet, or another supervisor keeps it): nothing was put
         // in, so nothing counts as handed over, and the thread is asked
         // again at every look until it keeps.
-        let kept = self.kept.load(Ordering::Relaxed);
+        let kept = self.kept.load(Ordering::Acquire) == self.generation;
         if !kept {
             self.sent.clear();
         }
@@ -217,7 +223,7 @@ impl Group {
         let new: Vec<Seen> = background.iter().copied().filter(|&(pid, start)| self.sent.insert(pid, start) != Some(start)).collect();
         self.inside.extend(new.iter().copied());
         if !new.is_empty() || !out.is_empty() || !kept || self.told != Some(Some(reserve)) {
-            let _ = to.send(Msg::Look { reserve, new, back: out });
+            let _ = to.send(Msg::Look { generation: self.generation, reserve, new, back: out });
             self.told = Some(Some(reserve));
         }
         self.said()
@@ -226,14 +232,30 @@ impl Group {
     /// The choice off (or the supervisor itself): told once.
     pub fn off(&mut self) -> Vec<String> {
         let Some(to) = &self.to else { return Vec::new() };
-        if self.told != Some(None) || self.left.load(Ordering::Relaxed) {
-            let _ = to.send(Msg::Off);
+        let retry = match self.clearing.as_ref().map(mpsc::Receiver::try_recv) {
+            Some(Ok(left)) => {
+                self.clearing = None;
+                left
+            }
+            Some(Err(mpsc::TryRecvError::Disconnected)) => {
+                self.clearing = None;
+                false
+            }
+            _ => false,
+        };
+        if self.told != Some(None) || retry {
+            let (done, clearing) = mpsc::channel();
+            self.clearing = to.send(Msg::Off(done)).ok().map(|_| clearing);
             self.told = Some(None);
             self.sent.clear();
             self.inside.clear();
             self.unread.clear();
         }
         self.said()
+    }
+
+    pub fn clearing(&self) -> bool {
+        self.clearing.is_some()
     }
 
     /// The supervisor is ending: off, waited for (a move is a write or
@@ -282,8 +304,8 @@ fn work(
     from: &mpsc::Receiver<Msg>,
     notes: &mpsc::Sender<String>,
     found: &mpsc::Sender<Vec<u32>>,
-    kept: &AtomicBool,
-    busy: &AtomicBool,
+    kept: &AtomicU64,
+    mut read: impl FnMut(u32) -> std::io::Result<Option<String>>,
 ) {
     let mut keeper: Option<(Keeper, f32)> = None;
     // (Each said once while it stays so.)
@@ -320,7 +342,7 @@ fn work(
                     waiting.insert(seen, (Way::In, 0, Instant::now()));
                 }
             }
-            Some(Msg::Off) => {
+            Some(Msg::Off(done)) => {
                 waiting.clear();
                 not_ours = false;
                 if let Some((keeper, _)) = keeper.take() {
@@ -329,8 +351,8 @@ fn work(
                     let ended = keeper.stop();
                     // (Not lifted, or something still in it: looked at
                     // again, as what a killed supervisor left is.)
-                    busy.store(!ended.lifted || ended.left != Some(0), Ordering::Relaxed);
-                    kept.store(false, Ordering::Relaxed);
+                    let _ = done.send(!ended.lifted || ended.left != Some(0));
+                    kept.store(0, Ordering::Release);
                     let _ = notes.send(if ended.lifted {
                         format!("Turned off: the background group has no allowance of memory any more; {}", left(ended.left))
                     } else {
@@ -347,7 +369,7 @@ fn work(
                     // lifted, and programs still in it, as well as
                     // another's keeping. It came back as "cleared" once,
                     // and was never tried again: the fifth review.)
-                    busy.store(!matches!(cleared, Cleared::Nothing | Cleared::Done { left: Some(0), .. }), Ordering::Relaxed);
+                    let _ = done.send(!matches!(cleared, Cleared::Nothing | Cleared::Done { left: Some(0), .. }));
                     // (Each outcome said once while it stays the same.)
                     if last_clear == Some(cleared) {
                         continue;
@@ -365,7 +387,7 @@ fn work(
                     }
                 }
             }
-            Some(Msg::Look { reserve, new, back }) => {
+            Some(Msg::Look { generation, reserve, new, back }) => {
                 last_clear = None;
                 match &keeper {
                     Some((k, kept)) if *kept != reserve => {
@@ -389,11 +411,11 @@ fn work(
                 // (Asked at each look until what is in it already has been
                 // read.)
                 if keeper.is_some()
-                    && !kept.load(Ordering::Relaxed)
+                    && kept.load(Ordering::Relaxed) != generation
                     && let Ok(pids) = members(&groups.bg)
                 {
                     let _ = found.send(pids);
-                    kept.store(true, Ordering::Relaxed);
+                    kept.store(generation, Ordering::Release);
                 }
                 // (While another supervisor keeps the group, its programs
                 // are in it, so nothing is moved in or out. Once this one
@@ -418,7 +440,11 @@ fn work(
             // someone (a unit, a container), or gone, it is left where it
             // is.
             let moved = match (way, &inside) {
-                (Way::In, _) if session_groups::of(seen.0).as_deref() == Some(desk) => background::move_to(&groups.bg, seen),
+                (Way::In, _) => match read(seen.0) {
+                    Ok(Some(group)) if group == desk => background::move_to(&groups.bg, seen),
+                    Ok(_) => Moved::Gone,
+                    Err(e) => Moved::Refused(e.to_string()),
+                },
                 (Way::Out, Some(Ok(inside))) if inside.contains(&seen.0) => background::move_to(&groups.desk, seen),
                 (Way::Out, Some(Err(e))) => Moved::Refused(e.to_string()),
                 _ => Moved::Gone,
@@ -455,6 +481,28 @@ fn work(
 mod tests {
     use super::*;
     use crate::fixtures::{self, HANG_GUARD, WaitingChild, now_in};
+
+    #[test]
+    fn a_temporary_cgroup_read_error_does_not_lose_a_background_move() {
+        let dir = fixtures::scratch("olo-supervisor-group-");
+        let groups = fixtures::groups(dir.path());
+        let child = WaitingChild::start(fixtures::program(dir.path(), "my-render"));
+        let identity = (child.id(), background::started(child.id()).unwrap());
+        let (retried, next) = mpsc::channel();
+        let mut first = true;
+        let mut group = Group::with_reader(Some(groups.clone()), "/desk".into(), dir.path().join("lock"), None, move |_| {
+            if std::mem::take(&mut first) {
+                return Err(std::io::ErrorKind::PermissionDenied.into());
+            }
+            let _ = retried.send(());
+            Ok(Some("/desk".into()))
+        });
+        group.look(&[identity], vec![], &|_| There::Seen, 0.0);
+        next.recv_timeout(Duration::from_secs(8)).expect("the group was never checked again");
+        group.flush("moving the build after its group became readable");
+        assert_eq!(now_in(&groups.bg), identity.0.to_string());
+        group.finish(HANG_GUARD);
+    }
 
     /// While another supervisor keeps the group, this one takes none of the
     /// programs out. Once it keeps the group itself, it takes out what is
@@ -599,6 +647,39 @@ mod tests {
         assert_eq!(fixtures::while_told(render.id() as i32, None, &mut look), "");
         assert_eq!(look(), render.id().to_string());
         assert_eq!(look(), render.id().to_string());
+    }
+
+    #[test]
+    fn a_later_membership_change_is_seen_during_a_slow_group_read() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let dir = fixtures::scratch("olo-supervisor-group-");
+        let groups = fixtures::groups(dir.path());
+        let render = WaitingChild::start(fixtures::program(dir.path(), "my-render"));
+        let mut group = Group::with(Some(groups.clone()), session_groups::own().unwrap(), dir.path().join("lock"), None);
+        let procs = groups.bg.join("cgroup.procs");
+        std::fs::remove_file(&procs).unwrap();
+        let name = std::ffi::CString::new(procs.as_os_str().as_bytes()).unwrap();
+        // SAFETY: a new pipe inside this test's group.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let (ready, wait) = mpsc::channel();
+        let pipe = procs.clone();
+        std::thread::spawn(move || {
+            let _ = ready.send(std::fs::File::options().write(true).open(pipe));
+        });
+        group.look(&[], vec![], &|_| There::Seen, 0.0);
+        let held = wait.recv_timeout(HANG_GUARD).expect("waiting for the group reader").unwrap();
+        // The reader still has the old, empty file open. A program has
+        // joined the group since and is now off the list.
+        std::fs::remove_file(&procs).unwrap();
+        std::fs::write(&procs, render.id().to_string()).unwrap();
+        group.read_again();
+        drop(held);
+        group.flush("the first membership read");
+        for _ in 0..2 {
+            group.look(&[], vec![], &|_| There::Seen, 0.0);
+            group.flush("the next membership read and the move out");
+        }
+        assert_eq!(now_in(&groups.desk), render.id().to_string());
     }
 
     #[test]

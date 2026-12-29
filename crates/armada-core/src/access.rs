@@ -793,6 +793,7 @@ impl ArmadaEngine {
             | Request::VaultUploadsDrop { .. }
             | Request::VaultRemoveMany { .. }
             | Request::TempClean { .. }
+            | Request::TempCleanIfUnset { .. }
             | Request::MessageHistory { .. }
             | Request::ProfileGet { .. }
             | Request::ProfileSave { .. }

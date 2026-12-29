@@ -734,7 +734,7 @@ pub struct Mp4 {
     audio: Option<Audio>,
     /// Where playback starts in the first picture (ticks), by an edit
     /// list: a trimmed video's (`trim`).
-    start: u32,
+    start: u64,
     /// Chapters (`chapters`): where each starts (milliseconds) and its
     /// title.
     chapters: Vec<(u64, String)>,
@@ -794,8 +794,8 @@ struct Audio {
 }
 
 impl Audio {
-    fn duration(&self) -> u32 {
-        self.runs.iter().fold(0u32, |ticks, &(count, delta)| ticks.saturating_add(count.saturating_mul(delta)))
+    fn duration(&self) -> u64 {
+        self.runs.iter().map(|&(count, delta)| u64::from(count) * u64::from(delta)).sum()
     }
 }
 
@@ -1008,9 +1008,6 @@ impl Mp4 {
         self.olo = true;
     }
 
-    /// Played from `ticks` into the video (an edit list), what's before
-    /// kept only to decode from (a trimmed recording starts at its key
-    /// frame before).
     /// Chapters: each mark's start (milliseconds into the video) and
     /// title, written as Nero's `chpl` (in `moov`'s `udta`), which
     /// FFmpeg, mpv and VLC read; at most 255, titles cut to 255 bytes.
@@ -1018,8 +1015,9 @@ impl Mp4 {
         self.chapters = marks;
     }
 
+    /// Begin playback at `ticks`, keeping earlier frames for the decoder.
     pub fn start_at(&mut self, ticks: u32) {
-        self.start = ticks;
+        self.start = u64::from(ticks);
     }
 
     /// The last sample shown `duration` ticks longer (a still screen: its
@@ -1039,12 +1037,12 @@ impl Mp4 {
     /// (its identity) read from it, never from its name, which another may
     /// have taken by then.
     pub fn finish_file(self) -> std::io::Result<File> {
-        self.finish_with_audio_limit(u32::MAX)
+        self.finish_with_audio_limit(u64::MAX)
     }
 
     // Trim can round the final picture down to an earlier movie tick.
     // Cap the audio edit there without losing the packet's media ticks.
-    fn finish_with_audio_limit(mut self, audio_limit: u32) -> std::io::Result<File> {
+    fn finish_with_audio_limit(mut self, audio_limit: u64) -> std::io::Result<File> {
         // Each sample entry from its first sample (one with none left out),
         // one the same as the one before joined to it.
         let mut entries = std::mem::take(&mut self.entries);
@@ -1058,27 +1056,22 @@ impl Mp4 {
         entries.dedup_by(|later, earlier| later.1 == earlier.1);
         let n = self.sizes.len() as u32;
         let duration: u64 = self.durations.iter().map(|&d| u64::from(d)).sum();
-        let duration = duration.min(u64::from(u32::MAX)) as u32;
         let u32b = |v: u32| v.to_be_bytes().to_vec();
         let u16b = |v: u16| v.to_be_bytes().to_vec();
         let matrix: Vec<u8> = [0x10000u32, 0, 0, 0, 0x10000, 0, 0, 0, 0x4000_0000].iter().flat_map(|v| v.to_be_bytes()).collect();
         // Cover the last partial packet even on a coarse movie clock.
         // The audio sample table still gives a recut the exact end.
         let sound = self.audio.as_ref().filter(|a| !a.sizes.is_empty()).map(|a| {
-            let samples = u64::from(a.duration().saturating_sub(a.delay));
-            (samples * u64::from(self.timescale)).div_ceil(u64::from(a.rate.max(1))).min(u64::from(audio_limit)) as u32
+            let samples = a.duration().saturating_sub(u64::from(a.delay));
+            (u128::from(samples) * u128::from(self.timescale)).div_ceil(u128::from(a.rate.max(1))).min(u128::from(audio_limit)) as u64
         });
         // (What's before an edit list's start isn't shown.)
         let shown = duration.saturating_sub(self.start);
         let movie = shown.max(sound.unwrap_or(0));
         let next_track = if sound.is_some() { 3 } else { 2 };
-        let mvhd = full(b"mvhd", 0, &[u32b(0), u32b(0), u32b(self.timescale), u32b(movie), u32b(0x10000), u16b(0x100), vec![0; 10], matrix.clone(), vec![0; 24], u32b(next_track)].concat());
-        let tkhd = full(
-            b"tkhd",
-            3,
-            &[u32b(0), u32b(0), u32b(1), u32b(0), u32b(shown), vec![0; 8], u16b(0), u16b(0), u16b(0), u16b(0), matrix.clone(), u32b(self.width << 16), u32b(self.height << 16)].concat(),
-        );
-        let mdhd = full(b"mdhd", 0, &[u32b(0), u32b(0), u32b(self.timescale), u32b(duration), u16b(0x55c4), u16b(0)].concat());
+        let mvhd = timed_header(b"mvhd", 0, &[self.timescale], movie, &[u32b(0x10000), u16b(0x100), vec![0; 10], matrix.clone(), vec![0; 24], u32b(next_track)].concat());
+        let tkhd = timed_header(b"tkhd", 3, &[1, 0], shown, &[vec![0; 8], u16b(0), u16b(0), u16b(0), u16b(0), matrix.clone(), u32b(self.width << 16), u32b(self.height << 16)].concat());
+        let mdhd = timed_header(b"mdhd", 0, &[self.timescale], duration, &[u16b(0x55c4), u16b(0)].concat());
         let hdlr = full(b"hdlr", 0, &[u32b(0), b"vide".to_vec(), vec![0; 12], b"Olo video\0".to_vec()].concat());
         let stsd = full(b"stsd", 0, &[u32b(entries.len() as u32), entries.iter().flat_map(|(_, e)| e.clone()).collect()].concat());
         // Durations, run by run.
@@ -1155,16 +1148,34 @@ fn time_table(runs: &[(u32, u32)]) -> Vec<u8> {
     full(b"stts", 0, &body)
 }
 
+/// Movie, track and media headers have two timestamps, the time scale
+/// or track ID, then the duration. Version 1 widens all three times.
+/// A duration of all ones would tell a player the end is unknown.
+fn timed_header(kind: &[u8; 4], flags: u32, fields: &[u32], duration: u64, rest: &[u8]) -> Vec<u8> {
+    let wide = duration >= u64::from(u32::MAX);
+    let mut body = vec![0; if wide { 16 } else { 8 }];
+    for field in fields {
+        body.extend(field.to_be_bytes());
+    }
+    if wide {
+        body.extend(duration.to_be_bytes());
+    } else {
+        body.extend((duration as u32).to_be_bytes());
+    }
+    body.extend_from_slice(rest);
+    full(kind, (u32::from(wide) << 24) | flags, &body)
+}
+
 /// The media start is signed. Version 1 gives it and the segment duration 64 bits each.
-fn edit_list(length: u32, start: u32) -> Vec<u8> {
-    let wide = start > i32::MAX as u32;
+fn edit_list(length: u64, start: u64) -> Vec<u8> {
+    let wide = start > i32::MAX as u64 || length > u64::from(u32::MAX);
     let mut body = 1u32.to_be_bytes().to_vec();
     if wide {
-        body.extend(u64::from(length).to_be_bytes());
-        body.extend(i64::from(start).to_be_bytes());
-    } else {
         body.extend(length.to_be_bytes());
         body.extend(start.to_be_bytes());
+    } else {
+        body.extend((length as u32).to_be_bytes());
+        body.extend((start as u32).to_be_bytes());
     }
     body.extend(0x1_0000u32.to_be_bytes()); // Normal playback rate (16.16).
     bx(b"edts", &full(b"elst", u32::from(wide) << 24, &body))
@@ -1172,15 +1183,15 @@ fn edit_list(length: u32, start: u32) -> Vec<u8> {
 
 /// The sound track's `trak`: AAC in `mp4a`, its priming cut by an edit
 /// list, `length` long in the movie's ticks.
-fn sound_track(a: &Audio, length: u32, matrix: &[u8]) -> Vec<u8> {
+fn sound_track(a: &Audio, length: u64, matrix: &[u8]) -> Vec<u8> {
     let u32b = |v: u32| v.to_be_bytes().to_vec();
     let u16b = |v: u16| v.to_be_bytes().to_vec();
     let n = a.sizes.len() as u32;
     let media = a.duration();
-    let tkhd = full(b"tkhd", 3, &[u32b(0), u32b(0), u32b(2), u32b(0), u32b(length), vec![0; 8], u16b(0), u16b(1), u16b(0x0100), u16b(0), matrix.to_vec(), u32b(0), u32b(0)].concat());
+    let tkhd = timed_header(b"tkhd", 3, &[2, 0], length, &[vec![0; 8], u16b(0), u16b(1), u16b(0x0100), u16b(0), matrix.to_vec(), u32b(0), u32b(0)].concat());
     // Played from after the encoder's priming.
-    let edts = edit_list(length, a.delay);
-    let mdhd = full(b"mdhd", 0, &[u32b(0), u32b(0), u32b(a.rate), u32b(media), u16b(0x55c4), u16b(0)].concat());
+    let edts = edit_list(length, u64::from(a.delay));
+    let mdhd = timed_header(b"mdhd", 0, &[a.rate], media, &[u16b(0x55c4), u16b(0)].concat());
     let hdlr = full(b"hdlr", 0, &[u32b(0), b"soun".to_vec(), vec![0; 12], b"Olo sound\0".to_vec()].concat());
     // The decoder's configuration: an ES descriptor holding a decoder
     // config descriptor (MPEG-4 audio, an audio stream) holding the

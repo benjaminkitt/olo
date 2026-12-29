@@ -64,6 +64,7 @@ struct Dev {
     tried_at: Option<Instant>,
 }
 
+#[derive(Default)]
 struct Inner {
     devices: BTreeMap<String, Dev>,
     settings: AirPodsSettings,
@@ -94,28 +95,18 @@ struct Service {
 
 fn service() -> &'static Service {
     static S: OnceLock<Service> = OnceLock::new();
-    S.get_or_init(|| Service {
-        inner: Mutex::new(Inner {
-            devices: BTreeMap::new(),
-            settings: AirPodsSettings::load(),
-            published: None,
-            inputs: Vec::new(),
-            computer_input: None,
-            sound_seen: false,
-            fake: std::env::var_os("OLO_FAKE_AIRPODS").is_some(),
-            listening: false,
-            not_listening: None,
-            keys: BTreeMap::new(),
-            keys_read: None,
-            playing: false,
-            expiring: false,
-        }),
-    })
+    S.get_or_init(|| Service { inner: Mutex::new(Inner { settings: AirPodsSettings::load(), fake: std::env::var_os("OLO_FAKE_AIRPODS").is_some(), ..Default::default() }) })
+}
+
+impl Inner {
+    fn state(&self) -> AirPodsState {
+        AirPodsState { pid: std::process::id(), devices: self.devices.values().map(|d| d.info.clone()).collect(), listening: self.listening, not_listening: self.not_listening.clone() }
+    }
 }
 
 /// Publish the state if it changed (the lock held by the caller).
 fn publish(inner: &mut Inner) {
-    let state = AirPodsState { pid: std::process::id(), devices: inner.devices.values().map(|d| d.info.clone()).collect(), listening: inner.listening, not_listening: inner.not_listening.clone() };
+    let state = inner.state();
     if inner.published.as_ref() == Some(&state) {
         return;
     }
@@ -178,20 +169,16 @@ fn take(d: &mut Dev, why: &str) {
 
 /// Listen for their broadcasts (BlueZ's advertisement monitor).
 fn listen() {
-    match bt::watch_apple(sys::adv::PROXIMITY, heard_broadcast) {
-        Ok(conn) => {
-            // For as long as the service runs.
-            std::mem::forget(conn);
-            let mut inner = service().inner.lock().unwrap();
-            (inner.listening, inner.not_listening) = (true, None);
-            publish(&mut inner);
-        }
-        Err(e) => {
+    let listening = |why: Option<String>| {
+        if let Some(e) = &why {
             tracing::info!("airpods: not listening for their broadcasts: {e}");
-            let mut inner = service().inner.lock().unwrap();
-            (inner.listening, inner.not_listening) = (false, Some(e.to_string()));
-            publish(&mut inner);
         }
+        let mut inner = service().inner.lock().unwrap();
+        (inner.listening, inner.not_listening) = (why.is_none(), why);
+        publish(&mut inner);
+    };
+    if let Err(e) = bt::watch_apple(sys::adv::PROXIMITY, heard_broadcast, listening) {
+        listening(Some(e.to_string()));
     }
 }
 
@@ -312,11 +299,24 @@ fn refresh() {
             return;
         }
     };
-    let mut start = Vec::new();
-    {
+    let start = {
         let mut inner = service().inner.lock().unwrap();
+        let start = inner.refresh_devices(&status);
+        publish(&mut inner);
+        start
+    };
+    for addr in start {
+        std::thread::Builder::new().name("airpods-link".into()).spawn(move || talk(addr)).expect("thread");
+    }
+}
+
+impl Inner {
+    /// Update the published devices from one BlueZ snapshot and return
+    /// the addresses that need a new accessory channel.
+    fn refresh_devices(&mut self, status: &bt::Status) -> Vec<String> {
+        let mut start = Vec::new();
         let ours: Vec<&bt::Device> = status.devices.iter().filter(|d| d.paired && d.modalias.as_deref().is_some_and(sys::is_airpods)).collect();
-        inner.devices.retain(|addr, d| {
+        self.devices.retain(|addr, d| {
             let keep = ours.iter().any(|o| &o.address == addr);
             if !keep && let Some(l) = &d.link {
                 l.close();
@@ -326,7 +326,7 @@ fn refresh() {
         for o in ours {
             let product = o.modalias.as_deref().and_then(sys::ids).map_or(0, |(_, p)| p);
             let model = Model::of(product);
-            let d = inner.devices.entry(o.address.clone()).or_default();
+            let d = self.devices.entry(o.address.clone()).or_default();
             let i = &mut d.info;
             i.address = o.address.clone();
             i.path = o.path.clone();
@@ -335,20 +335,22 @@ fn refresh() {
             i.model = model.name.to_owned();
             i.abilities = ap::Abilities { noise_control: model.noise_control, adaptive: model.adaptive, buds: model.buds };
             if o.connected {
+                // A nearby pair reported these levels in its broadcast.
+                // A new connection gets fresh readings on its own channel.
+                if !i.connected {
+                    (i.left, i.right, i.case, i.whole) = (None, None, None, None);
+                }
                 i.connected = true;
                 i.elsewhere = false;
                 if !d.linking {
                     d.linking = true;
                     start.push(o.address.clone());
                 }
-            } else {
+            } else if i.connected || i.linked || d.link.is_some() {
                 disconnected(d);
             }
         }
-        publish(&mut inner);
-    }
-    for addr in start {
-        std::thread::Builder::new().name("airpods-link".into()).spawn(move || talk(addr)).expect("thread");
+        start
     }
 }
 
@@ -668,6 +670,37 @@ fn speaking_changed(d: &mut Dev, level: u8) -> Option<Box<dyn FnOnce() + Send>> 
 
 // ---- the sound server -----------------------------------------------------------
 
+/// A new source or sink can appear before the sound server accepts
+/// it. Retry once after a fresh read, provided nobody switched devices
+/// while the first request was in flight.
+fn select_default<E>(
+    before: &audio::Devices,
+    kind: audio::Kind,
+    name: &str,
+    read: impl FnOnce() -> Result<audio::Devices, E>,
+    mut set: impl FnMut(audio::Kind, &str) -> Result<(), E>,
+) -> Result<(), E> {
+    let Err(first) = set(kind, name) else { return Ok(()) };
+    let Ok(now) = read() else { return Err(first) };
+    let choices = match kind {
+        audio::Kind::Output => &now.outputs,
+        audio::Kind::Input => &now.inputs,
+    };
+    if now.default_device(kind).map(|d| &d.name) != before.default_device(kind).map(|d| &d.name)
+        || kind == audio::Kind::Output && now.no_output != before.no_output
+        || !choices.iter().any(|d| d.name == name && !d.is_default)
+    {
+        return Ok(());
+    }
+    set(kind, name)
+}
+
+fn use_default(devices: &audio::Devices, kind: audio::Kind, name: &str) {
+    if let Err(e) = select_default(devices, kind, name, audio::devices, audio::set_default) {
+        tracing::warn!("airpods: {e}");
+    }
+}
+
 /// The sound server's devices changed: how each pair's sound is carried,
 /// and the microphone kept where Olo's settings say.
 fn sound_changed(devices: Option<audio::Devices>) {
@@ -729,7 +762,11 @@ fn sound_changed(devices: Option<audio::Devices>) {
             if !is_airpods_input(name) {
                 inner.computer_input = Some(name.clone());
             } else if new && inner.settings.microphone == MicrophoneChoice::Computer {
-                fix_input = inner.computer_input.clone().or_else(|| devices.inputs.iter().find(|d| d.bluetooth.is_none()).map(|d| d.name.clone()));
+                fix_input = inner
+                    .computer_input
+                    .clone()
+                    .filter(|name| !is_airpods_input(name) && devices.inputs.iter().any(|d| d.name == *name))
+                    .or_else(|| devices.inputs.iter().find(|d| d.bluetooth.is_none() && !is_airpods_input(&d.name)).map(|d| d.name.clone()));
             }
         }
         inner.inputs = devices.inputs.iter().map(|d| d.name.clone()).collect();
@@ -737,21 +774,15 @@ fn sound_changed(devices: Option<audio::Devices>) {
     }
     if let Some(name) = use_input {
         tracing::info!("airpods: recording from their microphone ({name})");
-        if let Err(e) = audio::set_default(audio::Kind::Input, &name) {
-            tracing::warn!("airpods: {e}");
-        }
+        use_default(&devices, audio::Kind::Input, &name);
     }
     if let Some(name) = make_default {
         tracing::info!("airpods: playing through them ({name})");
-        if let Err(e) = audio::set_default(audio::Kind::Output, &name) {
-            tracing::warn!("airpods: {e}");
-        }
+        use_default(&devices, audio::Kind::Output, &name);
     }
     if let Some(name) = fix_input {
         tracing::info!("airpods: keeping the computer's microphone ({name}) as the input");
-        if let Err(e) = audio::set_default(audio::Kind::Input, &name) {
-            tracing::warn!("airpods: {e}");
-        }
+        use_default(&devices, audio::Kind::Input, &name);
     }
 }
 
@@ -842,9 +873,7 @@ fn follow_settings() {
                 let pairs: Vec<(&str, &str)> = pairs.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
                 if let Some(name) = input_for(choice, &pairs, &inputs, computer.as_deref()) {
                     tracing::info!("airpods: recording from {name} now, as chosen");
-                    if let Err(e) = audio::set_default(audio::Kind::Input, &name) {
-                        tracing::warn!("airpods: {e}");
-                    }
+                    use_default(&devices, audio::Kind::Input, &name);
                 }
             }
         }
@@ -1115,8 +1144,85 @@ fn fake_pair() {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_new_connection_does_not_publish_the_last_broadcast_as_a_live_charge() {
+        let address = "02:00:00:00:A1:01";
+        let charge = |percent| Some(Charge { percent, charging: false });
+        let mut status = bt::Status {
+            adapter: None,
+            devices: vec![bt::Device {
+                path: "/org/bluez/hci0/dev_02_00_00_00_A1_01".into(),
+                address: address.into(),
+                name: "Studio".into(),
+                icon: "audio-headphones".into(),
+                named: true,
+                paired: true,
+                connected: false,
+                trusted: true,
+                rssi: None,
+                battery: None,
+                modalias: Some("bluetooth:v004Cp2024d1D0A".into()),
+            }],
+        };
+        let mut inner = Inner::default();
+        inner.refresh_devices(&status);
+        let d = &mut inner.devices.get_mut(address).unwrap().info;
+        d.nearby = true;
+        d.left = charge(17);
+        d.case = charge(31);
+        inner.refresh_devices(&status);
+        assert_eq!(inner.state().devices[0].lowest(), Some(17));
+
+        status.devices[0].connected = true;
+        inner.refresh_devices(&status);
+        assert!(inner.state().connected().unwrap().levels().is_empty());
+        let d = &mut inner.devices.get_mut(address).unwrap().info;
+        d.linked = true;
+        d.right = charge(81);
+        inner.refresh_devices(&status);
+        assert_eq!(inner.state().connected().unwrap().lowest(), Some(81));
+    }
+
     fn ago(s: u64) -> Option<Instant> {
         Instant::now().checked_sub(Duration::from_secs(s))
+    }
+
+    #[test]
+    fn a_new_sound_device_gets_another_try_unless_the_person_chose_another() {
+        use audio::{Device, Devices, Kind, Volume};
+        let devices = |now: &str| {
+            let rows = || {
+                ["built-in", "airpods", "usb"]
+                    .into_iter()
+                    .map(|name| Device {
+                        name: name.into(),
+                        description: name.into(),
+                        is_default: now == name,
+                        volume: Volume { muted: false, level: 1. },
+                        channels: 2,
+                        bluetooth: None,
+                        private: false,
+                    })
+                    .collect()
+            };
+            Devices { inputs: rows(), outputs: rows(), ..Default::default() }
+        };
+        for kind in [Kind::Input, Kind::Output] {
+            for (after, expected) in [("built-in", "airpods"), ("usb", "usb")] {
+                let current = std::cell::RefCell::new(devices("built-in"));
+                let mut first = true;
+                let set = |_, target: &str| {
+                    if std::mem::take(&mut first) {
+                        current.replace(devices(after));
+                        return Err("the new device isn't ready");
+                    }
+                    current.replace(devices(target));
+                    Ok(())
+                };
+                select_default(&devices("built-in"), kind, "airpods", || Ok(current.borrow().clone()), set).unwrap();
+                assert_eq!(current.borrow().default_device(kind).unwrap().name, expected);
+            }
+        }
     }
 
     /// Where to record from, chosen while a pair is connected, is made

@@ -103,3 +103,71 @@ fn the_chosen_camera_is_remembered_waits_and_comes_back() {
     window.update(|_, cx| cx.close_window());
     watch.until("all off", || !on(&cams, "a") && !on(&cams, "b"));
 }
+
+#[test]
+fn session_end_waits_for_the_recording_to_be_saved() {
+    use olo_kit::{SessionEnd, SessionEndAnswer::*, SessionEndEvent, View as _};
+
+    let mut scratch = None;
+    let ran = olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+        let home = scratch.insert(folder(&[("a", "Test Camera")])).path();
+        std::fs::create_dir(home.join("Videos")).unwrap();
+        child.env_clear().env("HOME", home).env("TMPDIR", home).env("XDG_RUNTIME_DIR", home).env("OLO_LANGUAGE", "en");
+    });
+    if ran.is_some() {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let window = open(&home.join("cams"), None);
+    let (send, answers) = std::sync::mpsc::channel();
+    window.update(move |v, cx| {
+        v.session_answers = Some(send);
+        v.command("mode-video", cx);
+    });
+    let reply = |serial, answer| {
+        let got = answers.recv_timeout(std::time::Duration::from_secs(15)).unwrap_or_else(|e| panic!("waiting for {answer:?} on request {serial}: {e}"));
+        assert_eq!(got, (serial, answer));
+    };
+    let end = |serial, why| assert!(window.messenger().send(Msg::Session(SessionEndEvent::Ending { serial, why })));
+    let press = |question: &'static str, button: &'static str| {
+        olo_kit::lint::settle(&window);
+        let clicks = olo_kit::ask_windows_with(watch::HANG, move |cx, reply| {
+            cx.flush_then(move |cx| {
+                let tree = olo_kit::agent::tree(cx);
+                if tree.nodes.iter().any(|n| n.name.as_deref() == Some(question))
+                    && let Some(b) = tree.nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(button))
+                {
+                    cx.click_at(olo_kit::point(olo_kit::px(b.x + b.width / 2.0), olo_kit::px(b.y + b.height / 2.0)));
+                    let _ = reply.send(());
+                }
+            });
+        });
+        assert_eq!(clicks.len(), 1, "{button} in {question}");
+    };
+    olo_kit::lint::until_drawn(&window, "the camera to open", |_, cx| olo_kit::agent::tree(cx).nodes.iter().any(|n| n.role == "Button" && n.enabled && n.name.as_deref() == Some("Start Recording")));
+    end(1, SessionEnd::LogOut);
+    reply(1, Agreed);
+    olo_kit::lint::drawn(&window, |cx| cx.headless_key("space")).recv_timeout(watch::HANG).unwrap();
+    reply(1, Withdrew);
+    olo_kit::lint::until_drawn(&window, "one second of video", |_, cx| {
+        olo_kit::agent::tree(cx).nodes.iter().any(|n| n.role == "Status" && n.name.as_deref().is_some_and(|s| s.starts_with("Recording ") && s != "Recording 0:00"))
+    });
+    end(2, SessionEnd::Restart);
+    reply(2, Asking);
+    press("Stop recording and save the video before restarting?", "Cancel");
+    reply(2, Refused);
+    end(3, SessionEnd::LogOut);
+    reply(3, Asking);
+    window.messenger().send(Msg::Session(SessionEndEvent::Cancelled { serial: 3 }));
+    end(4, SessionEnd::ShutDown);
+    reply(4, Asking);
+    press("Stop recording and save the video before shutting down?", "Stop Recording");
+    reply(4, Agreed);
+    let files: Vec<_> = std::fs::read_dir(home.join("Videos")).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(files.len(), 1);
+    assert!(olo_video::read::Video::open(&files[0]).unwrap().seconds() > 0.0);
+    end(4, SessionEnd::ShutDown);
+    reply(4, Agreed);
+    window.close();
+}

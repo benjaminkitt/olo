@@ -67,6 +67,16 @@ describe the incidents in which they were used.
   whose `profile.test` is true. `tools/dev/stay-home` runs each test
   binary in an empty home by default. Pass `--populated` for a seeded home.
 
+- **Keep the screenshot tools' Python paths local to the test.**
+  On ben-pc, exporting `PYTHONPATH` and `LD_LIBRARY_PATH` for Pillow
+  before `jato dev test` changed the inputs of the compiler and the
+  C build scripts. Set them in the test runner or on the Python
+  command that takes the picture. Python's `-I` ignores `PYTHONPATH`.
+  On the interrupted run Jato 0.23.3 reported a nonempty directory
+  while restoring the previous build. With the compiler environment
+  back in place, Jato recovered the previous build on the next run.
+  The Tracker reveal test passed and the caches stayed intact.
+
 - **On NixOS, run `ui-lint` with Python that has Pillow.**
   `/usr/bin/python3` may not exist. Invoke `python3 tools/dev/ui-lint`;
   the lint starts `tsession` with that same interpreter.
@@ -1783,6 +1793,19 @@ a child from a thread whose table holds stdio alone:
 its own and copies nothing above 2 into it (`olo-watch`'s
 `tests::alone`). The note above is the same copy, seen from a socket.
 
+The same race affects a test that writes a program and starts it.
+Another test's child can still have the program open for writing, so
+Linux refuses to run it with `ETXTBSY`. In the host handoff and polkit
+tests, `tools/dev/test_isolated.rs` runs the whole test in a child of
+its own. Pass the test function to `test_isolated::here` and return
+from the parent when it answers false.
+
+A lock or connection can outlive its owner for the same reason. When
+the owner knows it has finished, use `File::unlock` (the Agent Screen
+lifecycle lock) or `UnixStream::shutdown` (the QUIC bridge test).
+Keep a `try_clone` open to reproduce the race without depending on
+when a child runs.
+
 ### A test that blocks a runtime thread can hang the suite for good (2026-12-01)
 
 A test in `apps/rex` (`what_is_due_is_done_though_its_timer_is_set_again_as_it_starts`,
@@ -2069,17 +2092,10 @@ build and check that each picture shows its intended window.
 
 ### Historical Jato diagnostics (2026-12-01 to 2026-12-22)
 
-These notes record the earlier `jato diag` and analyzer behavior. For
-current checks use `jato dev check -p PKG` and include `--all-targets`
-for tests and examples.
-
-Between edits `jato diag --errors-only FILE` is the quick check, but its
-compiler-made findings (the ones with an error code from rustc, as
-against rust-analyzer's own) are those of the last check the daemon ran,
-with that run's line numbers: after a run of edits it named two errors
-at lines that no longer held that code, twice over. Where its lines
-don't match the file, it is stale: `jato dev check -p PKG` is the answer
-that counts, once, when the editing is done.
+Jato 0.23 removed `jato diag`. Use `jato dev check -p PKG` and
+include `--all-targets` for tests and examples. The earlier daemon
+could report errors with line numbers from before an edit. The notes
+below describe that older command.
 
 **A test module needs `--all-targets`** (`jato diag --all-targets
 FILE…`, 2026-12-08): without it a `#[cfg(test)]` module, or a file of
@@ -10291,11 +10307,27 @@ variables with `JATO_KEY_ENV=VAR1,VAR2`, pass runtime test settings with
 `--test-env KEY=VALUE`, and run `JATO_CACHE_TESTS=0 jato dev test -p PKG`
 for live uncached dev test runs with normal output capture.
 
+For a Doctor regression under umask 002, set the mask inside the test
+runner. Starting Jato under that mask gives every dependency a different
+build key (`build_profile_tag` in Jato's `src/command.rs`). On 2026-12-29
+the first clue was a cold rustc target probe followed by unrelated misses
+on proc-macro2 and quote. With the usual build mask, a runner that sets
+002 and then calls `exec "$@"` for Doctor kept the build warm. All four
+SSH configuration tests passed.
+
 Passing `--message-format` or `--manifest-path` bypasses the shared view.
 For launchers that need built binaries to survive subsequent dev
 commands, use `jato dev build --export-executables DIR -p PKG` (without
 `--message-format`) or `tools/dev/dev-build`, or follow the
 [cache guidance](HACKING.md#keeping-dev-builds-warm).
+
+In a mixed build with `-p olo-airplay`, check the first line from
+`tools/dev/dev-build`. AirPlay requires `show`, which its default
+features already enable. Treating that binary as optional used to
+send the whole selection through `--message-format=json`. Jato
+reported “build paths changed” for unrelated dependencies. With
+the default feature list taken into account, the same 15 packages
+exported 18 programs in a single build.
 
 ## QA for an OTalk change and a publisher update (2026-12-29)
 

@@ -1,5 +1,4 @@
 use std::{
-    fs::File,
     io::{ErrorKind, Write},
     os::fd::{AsRawFd, BorrowedFd, OwnedFd},
 };
@@ -65,6 +64,8 @@ struct Asked {
 pub(crate) struct Cancelled {
     /// Whoever asked for a copy that wasn't taken, to be told.
     pub refused: Option<Then>,
+    /// The copy that Paste currently offers was taken off.
+    pub changed: bool,
     /// Nothing of this program's is on the clipboard, or may be yet.
     pub over: bool,
 }
@@ -188,8 +189,16 @@ impl Clipboard {
     pub fn withdraw(&mut self, which: &Withdrawal) -> bool {
         let Some(selection) = self.selection.take_if(|s| which.matches(&s.copy)) else { return false };
         selection.source.destroy();
-        self.cached_read = None;
+        self.forget_offer(&selection);
         true
+    }
+
+    /// A window without the keyboard may never hear about the next
+    /// offer. Discard our old one unless another has already arrived.
+    fn forget_offer(&mut self, selection: &Selection) {
+        if self.current_offer.as_ref().is_some_and(|offer| offer.has_mime_type(&selection.mime)) {
+            self.set_offer(None);
+        }
     }
 
     /// Retires the cancelled source: the copy on the clipboard, for
@@ -197,25 +206,25 @@ impl Clipboard {
     pub fn cancelled(&mut self, source: &WlDataSource) -> Cancelled {
         source.destroy();
         let mut refused = None;
-        let ours = if self.selection.as_ref().is_some_and(|s| &s.source == source) {
-            self.selection = None;
-            self.cached_read = None;
+        let changed = if let Some(selection) = self.selection.take_if(|s| &s.source == source) {
+            self.forget_offer(&selection);
             true
         } else if let Some(at) = self.asked.iter().position(|a| &a.selection.source == source) {
             refused = Some(self.asked.remove(at).then);
-            true
+            false
         } else {
             false
         };
-        Cancelled { refused, over: ours && !self.has_source() }
+        let over = (changed || refused.is_some()) && !self.has_source();
+        Cancelled { refused, changed, over }
     }
 
-    pub fn send(&self, source: &WlDataSource, mime_type: String, fd: OwnedFd) {
+    /// If the write was queued, call `done` once it finishes or its reader leaves.
+    pub fn send(&self, source: &WlDataSource, mime_type: String, fd: OwnedFd, done: fn(&mut WaylandClientStatePtr)) -> bool {
         // After a replacement, a pending Send for the old source closes its pipe.
         let selection = self.selections().find(|selection| &selection.source == source);
-        if let Some(bytes) = selection.and_then(|selection| selection.copy.item.bytes_for(&mime_type)) {
-            self.send_internal(fd, bytes);
-        }
+        let Some(bytes) = selection.and_then(|selection| selection.copy.item.bytes_for(&mime_type)) else { return false };
+        self.send_internal(fd, bytes, done)
     }
 
     /// Olo: the types what's on the clipboard is offered as (ours: what
@@ -252,29 +261,34 @@ impl Clipboard {
 
     /// Olo: writes `bytes` to `fd` as the event loop can (a drag's data).
     pub fn send_bytes(&self, fd: OwnedFd, bytes: Vec<u8>) {
-        self.send_internal(fd, bytes);
+        self.send_internal(fd, bytes, |_| {});
     }
 
-    fn send_internal(&self, fd: OwnedFd, bytes: Vec<u8>) {
+    fn send_internal(&self, fd: OwnedFd, bytes: Vec<u8>, done: fn(&mut WaylandClientStatePtr)) -> bool {
+        // A client can supply a blocking pipe. Writable means there's
+        // room for some data, even when the whole paste won't fit.
+        let mut file = filedescriptor::FileDescriptor::new(fd);
+        if bytes.is_empty() || file.set_non_blocking(true).is_err() {
+            return false;
+        }
         let mut written = 0;
-        self.loop_handle
-            .insert_source(calloop::generic::Generic::new(File::from(fd), calloop::Interest::WRITE, calloop::Mode::Level), move |_, file, _| {
-                let mut file = unsafe { file.get_mut() };
-                loop {
-                    match file.write(&bytes[written..]) {
-                        Ok(n) if written + n == bytes.len() => {
-                            written += n;
-                            break Ok(PostAction::Remove);
-                        }
-                        Ok(n) => written += n,
-                        Err(err) if err.kind() == ErrorKind::WouldBlock => {
-                            break Ok(PostAction::Continue);
-                        }
-                        Err(_) => break Ok(PostAction::Remove),
+        let source = calloop::generic::Generic::new(file, calloop::Interest::WRITE, calloop::Mode::Level);
+        self.loop_handle.insert_source(source, move |_, file, this| {
+            // SAFETY: the descriptor stays in the registered source.
+            let file = unsafe { file.get_mut() };
+            match file.write(&bytes[written..]) {
+                Ok(n) if n > 0 => {
+                    written += n;
+                    if written < bytes.len() {
+                        return Ok(PostAction::Continue);
                     }
                 }
-            })
-            .unwrap();
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => return Ok(PostAction::Continue),
+                _ => {}
+            }
+            done(this);
+            Ok(PostAction::Remove)
+        }).is_ok()
     }
 }
 
@@ -360,7 +374,7 @@ mod tests {
         fn ask(&self, source: &WlDataSource) -> UnixStream {
             let (reader, writer) = UnixStream::pair().unwrap();
             reader.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-            self.clipboard.send(source, "text/plain".into(), writer.into());
+            self.clipboard.send(source, "text/plain".into(), writer.into(), |_| {});
             reader
         }
 
@@ -373,6 +387,35 @@ mod tests {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).unwrap();
         bytes
+    }
+
+    #[test]
+    fn a_slow_paste_leaves_the_display_free_to_dispatch() {
+        let mut fixture = Fixture::new();
+        let source = fixture.sources[0].clone();
+        let text = "x".repeat(2 << 20);
+        let copy = fixture.copy(&source, &text);
+        fixture.answer(copy);
+        let (mut reader, writer) = std::io::pipe().unwrap();
+        fixture.clipboard.send(&source, "text/plain".into(), writer.into(), |_| {});
+
+        // The client waits for the display to process another event
+        // before it drains the pipe. Close it if dispatch gets stuck.
+        let (resume, wait) = std::sync::mpsc::channel();
+        let client = std::thread::spawn(move || {
+            wait.recv_timeout(Duration::from_secs(3)).ok()?;
+            let mut data = Vec::new();
+            reader.read_to_end(&mut data).unwrap();
+            Some(data)
+        });
+        fixture.dispatch();
+        resume.send(()).expect("the display blocked on a full clipboard pipe");
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !client.is_finished() {
+            assert!(std::time::Instant::now() < deadline, "the clipboard write did not resume");
+            fixture.event_loop.dispatch(Duration::from_millis(10), &mut WaylandClientStatePtr::detached()).unwrap();
+        }
+        assert!(client.join().unwrap().is_some_and(|data| data == text.as_bytes()));
     }
 
     #[test]

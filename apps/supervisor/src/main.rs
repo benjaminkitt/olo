@@ -269,10 +269,6 @@ impl Read {
         self.of(pid, start) != group::There::Ended
     }
 
-    /// Whether no process has the number `pid` any more.
-    fn gone(&self, pid: i32) -> bool {
-        !self.0.contains_key(&pid) && matches!(began(pid), Ok(None))
-    }
 }
 
 /// A process that has been let go ([`Owed`]). Its record is kept until it has
@@ -400,7 +396,7 @@ struct Supervisor {
     units: Option<Units>,
     /// The units lowered whole by this supervisor, or the one before it,
     /// and those that hold background work and are left as they are: they
-    /// have a weight of their own, or it couldn't be read.
+    /// have a weight of their own.
     weighed: BTreeSet<String>,
     left_alone: HashSet<String>,
     uid: u32,
@@ -443,14 +439,14 @@ struct Supervisor {
     power_budget: power_budget::Budget,
     /// Olo's own programs found above their tier and raised (or that
     /// couldn't be, noted once).
-    raised: HashMap<i32, Raised>,
+    raised: HashMap<(i32, u64), Raised>,
     /// When to look again at one above its tier: a minute after rtkit
     /// said no; never for another session's.
-    raise_again: HashMap<i32, f64>,
-    /// The voice services' sound threads looked at, (pid, tid), and when
+    raise_again: HashMap<(i32, u64), f64>,
+    /// The voice services' threads, by process and thread start, and when
     /// to look again: never once realtime; a minute after rtkit said no
     /// (it may have room by then: Olo Doctor's fix gives it more).
-    realtime: HashMap<(i32, u32), f64>,
+    realtime: HashMap<(i32, u64), HashMap<(u32, u64), f64>>,
     /// When each zombie was first seen.
     zombies: HashMap<(i32, u64), f64>,
     /// Findings by process and kind, and those already asked about.
@@ -542,7 +538,7 @@ impl Supervisor {
         // left then is published for the supervisor after this one.)
         if self.running || !self.lowered.is_empty() {
             self.stand_down();
-        } else if self.unsettled() || !self.weighed.is_empty() {
+        } else if self.unsettled() || !self.weighed.is_empty() || self.power_budget.pending() {
             self.settle();
         }
         self.group.finish(ENDING);
@@ -582,7 +578,25 @@ impl Supervisor {
     /// can't be told, one that was lowered for it stays, and no other is
     /// lowered that may hold a program of the person's own.
     fn lowered_units(&self) -> Vec<String> {
-        let own: HashSet<&String> = self.freed.values().filter_map(|freed| freed.unit.as_ref()?.as_ref()).collect();
+        if !self.lowered.values().any(|l| l.shown.is_lowered() && l.shown.unit.is_some()) {
+            return Vec::new();
+        }
+        let mut own: HashSet<&String> = self.freed.values().filter_map(|freed| freed.unit.as_ref()?.as_ref()).collect();
+        // The focused app and the build may be siblings. Their ancestry
+        // alone won't tell us that they share a service.
+        let front = self.windows.lock().unwrap().front.clone();
+        let focused;
+        if let (Some(front), Some(units)) = (front, &self.units) {
+            focused = match now(front.pid, front.start) {
+                Now::It => match (units.of)(front.pid) {
+                    Ok(unit) => unit,
+                    Err(_) => return Vec::new(),
+                },
+                Now::Ended => None,
+                Now::Unknown => return Vec::new(),
+            };
+            own.extend(focused.as_ref());
+        }
         let told = self.freed.values().all(|freed| !freed.inherited || freed.unit.is_some());
         let lowered = self.lowered.values().filter(|l| l.shown.is_lowered()).filter_map(|l| Some((l.shown.unit.clone()?, l.unit_told && told)));
         let mut units: Vec<String> = lowered.filter(|(unit, told)| !own.contains(unit) && (*told || self.weighed.contains(unit))).map(|(unit, _)| unit).collect();
@@ -598,6 +612,9 @@ impl Supervisor {
     fn weigh_units(&mut self) {
         self.find_units();
         let now = self.lowered_units();
+        if self.power_budget.needed() {
+            self.power_budget.apply(&now);
+        }
         self.left_alone.retain(|u| now.contains(u));
         let Some(units) = &self.units else { return };
         let mut said = Vec::new();
@@ -615,10 +632,11 @@ impl Supervisor {
                     }
                     Err(e) => tracing::info!("supervisor: {unit} not lowered: {e}"),
                 },
-                Ok(Some(_)) => {}
+                Ok(Some(_)) => {
+                    self.left_alone.insert(unit.clone());
+                }
                 Err(e) => tracing::info!("supervisor: {unit}'s weight not read: {e}"),
             }
-            self.left_alone.insert(unit.clone());
         }
         self.weighed.retain(|unit| {
             if now.contains(unit) {
@@ -642,7 +660,6 @@ impl Supervisor {
         for text in self.group.off() {
             self.note(text);
         }
-        self.power_budget.apply(&[]);
         self.put_all_back("Turned off");
         self.findings.clear();
         self.followed.clear();
@@ -925,7 +942,7 @@ impl Supervisor {
             // (Nobody knows where it was before. While there is a limit, `hold`
             // finds that out. With none any more, it may still be where one
             // of those before left it.)
-            let held = Some(self.limit.left_behind()).filter(|held| self.limit.to.is_empty() && held.any());
+            let held = self.limit.to.is_empty().then(|| self.limit.left_behind()).filter(|held| held.any());
             Did { held: held.unwrap_or_default(), since: ticks(), ..Default::default() }
         })
     }
@@ -1008,13 +1025,22 @@ impl Supervisor {
     /// Moves what background programs left running to the limit there is now,
     /// or lets it go: with no limit any more, or after a name came off the
     /// list (`taken_off`), since it may be from a program of that name. Such a
-    /// process has no record and is known by its cores alone. One of `procs`
-    /// that has a record is left where it is, and so is one with a known
+    /// process has no record of its cores. One of `procs`
+    /// that has such a record is left where it is, and so is one with a known
     /// program above it: it has been seen to by that program's record, or
     /// runs where it chose to. Returns those let go because of a name.
     fn sweep(&mut self, procs: impl IntoIterator<Item = (i32, u64)>, links: &Links) -> Vec<Seen> {
         let mut back = Vec::new();
         for (pid, start) in procs {
+            // A build in front passes on its cores alone. If the build
+            // ended before a look saw its child, the child may have since
+            // acquired a scheduling record as a terminal's busy job.
+            if (self.taken_off > 0 || self.limit.to.is_empty()) && self.lowered.get(&pid).is_some_and(|l| l.shown.start == start && l.shown.listed.is_none() && l.did.held == Held::default()) {
+                if self.release_unknown(pid, start) && self.taken_off > 0 {
+                    back.push((pid as u32, start));
+                }
+                continue;
+            }
             if self.known(pid, |its| its == start).is_some() || self.above(pid, |pid| links.get(&pid).copied()).is_some() {
                 continue;
             }
@@ -1043,7 +1069,9 @@ impl Supervisor {
                 Now::Ended => false,
                 Now::Unknown => true,
             };
-        if limited {
+        if limited && let Some(l) = self.lowered.get_mut(&pid).filter(|l| l.shown.start == start) {
+            l.did.held = held;
+        } else if limited {
             self.owed.insert(pid, Owing { start, did: Did { held, was: None, since: 0 }, looks: self.looks });
         }
         limited
@@ -1491,6 +1519,20 @@ impl Supervisor {
         is_olo_program(&p.name, p.pid, std::process::id() as i32, exe.as_deref(), self.ours.as_deref(), false)
     }
 
+    /// The settings watcher, focus events and shutdown can interrupt a
+    /// scheduled look. A test can supply its own clock and shutdown time.
+    fn run(&mut self, mut wait: impl FnMut(Option<Duration>) -> bool) {
+        loop {
+            let began = Instant::now();
+            self.tick();
+            tracing::debug!("supervisor: looked in {:.1} ms", began.elapsed().as_secs_f64() * 1000.0);
+            if wait(self.needs_tick().then_some(EVERY)) {
+                self.end();
+                return;
+            }
+        }
+    }
+
     fn tick(&mut self) {
         let settings = self.settings.lock().unwrap().clone();
         self.take_over_unsure();
@@ -1498,6 +1540,7 @@ impl Supervisor {
         if !settings.enabled {
             // (One that was being given its cores as this was turned off is
             // heard of now.)
+            self.starts.follow(None);
             self.take_started();
             if self.running || !self.lowered.is_empty() {
                 self.stand_down();
@@ -1508,7 +1551,7 @@ impl Supervisor {
             for text in self.group.off() {
                 self.note(text);
             }
-            if self.unsettled() || !self.weighed.is_empty() || self.published.is_none() {
+            if self.unsettled() || !self.weighed.is_empty() || self.power_budget.pending() || self.published.is_none() {
                 self.settle();
             }
             return;
@@ -1520,6 +1563,12 @@ impl Supervisor {
         let t = self.clock.elapsed().as_secs_f64();
         let look = self.look(t);
         self.take_look(&settings, &look, t);
+    }
+
+    /// While off, keep looking only until the last worker has reported
+    /// and every change we made has been undone.
+    fn needs_tick(&self) -> bool {
+        self.running || self.unsettled() || !self.unsure.is_empty() || !self.weighed.is_empty() || self.power_budget.pending() || self.group.clearing() || self.starts.finishing()
     }
 
     fn take_look(&mut self, settings: &PerformanceSettings, look: &sample::Look, t: f64) {
@@ -1551,7 +1600,7 @@ impl Supervisor {
         let by_pid: HashMap<i32, &sample::Proc> = procs.iter().map(|p| (p.pid, p)).collect();
         self.prune_asked(&by_pid);
         let front = self.windows.lock().unwrap().front.clone();
-        let (focus, favoured) = active_tree(front, &by_pid, look.cut_short);
+        let (focus, favoured) = active_tree(front, &by_pid, look.partial());
 
         // Follow each one (a pid used again is another process).
         let read = Read(procs.iter().map(|p| (p.pid, p.start)).collect());
@@ -1620,8 +1669,10 @@ impl Supervisor {
         // it stays raised; one rtkit refused, a minute later. Only this
         // session's programs: a headless test session's are the person's
         // too, and not for this supervisor (2026-11-01).
-        self.raised.retain(|pid, _| !read.gone(*pid));
-        self.raise_again.retain(|pid, _| !read.gone(*pid));
+        let same = |&(pid, start): &(i32, u64)| self.followed.get(&pid).is_some_and(|f| f.start == start);
+        self.raised.retain(|key, _| same(key));
+        self.raise_again.retain(|key, _| same(key));
+        self.realtime.retain(|key, _| same(key));
         for p in procs {
             // (And an SSH session being typed into: `ssh` reading a
             // terminal, the person's own on a far host, at the shell's tier
@@ -1630,29 +1681,30 @@ impl Supervisor {
             // load … i don't want ssh sessions stalling".)
             let typed_into = || p.name == "ssh" && std::fs::read_link(format!("/proc/{}/fd/0", p.pid)).is_ok_and(|t| t.starts_with("/dev/pts/") || t.starts_with("/dev/tty"));
             let Some(nice) = olo_protocol::performance::tier(&p.name).or_else(|| typed_into().then_some(olo_protocol::performance::SHELL_NICE)) else { continue };
-            if p.state == 'Z' || self.raise_again.get(&p.pid).is_some_and(|at| t < *at) {
+            let key = (p.pid, p.start);
+            if p.state == 'Z' || self.raise_again.get(&key).is_some_and(|at| t < *at) {
                 continue;
             }
             let Some(before) = olo_system::priority::nice_of(p.pid as u32).filter(|n| *n > nice) else { continue };
             if let decision @ (None | Some(false)) = same_session(p) {
-                self.raise_again.insert(p.pid, if decision.is_none() { t + 60.0 } else { f64::INFINITY });
+                self.raise_again.insert(key, if decision.is_none() { t + 60.0 } else { f64::INFINITY });
                 continue;
             }
             // (Raised before and found above its tier again: lowered.)
-            let again = self.raised.get(&p.pid).is_some_and(|r| r.nice < r.nice_before);
-            let refused = self.raised.get(&p.pid).is_some_and(|r| r.nice == r.nice_before);
+            let again = self.raised.get(&key).is_some_and(|r| r.nice < r.nice_before);
+            let refused = self.raised.get(&key).is_some_and(|r| r.nice == r.nice_before);
             match olo_system::priority::raise_thread(p.pid as u32, p.pid as u32, nice) {
                 Ok(now) => {
-                    self.raised.insert(p.pid, Raised { pid: p.pid, name: p.name.clone(), nice_before: before, nice: now });
-                    self.raise_again.remove(&p.pid);
+                    self.raised.insert(key, Raised { pid: p.pid, name: p.name.clone(), nice_before: before, nice: now });
+                    self.raise_again.remove(&key);
                     let how = if again { format!("again (it was lowered to nice {before})") } else { format!("to nice {now}") };
                     let why = if p.name == "ssh" { "an SSH session typed into, before work" } else { "Olo's own, above everything else" };
                     self.note(format!("Raised {} ({}) {how}: {why}", p.name, p.pid));
                 }
                 Err(e) => {
                     // (Asked again a minute later; said once.)
-                    self.raised.insert(p.pid, Raised { pid: p.pid, name: p.name.clone(), nice_before: before, nice: before });
-                    self.raise_again.insert(p.pid, t + 60.0);
+                    self.raised.insert(key, Raised { pid: p.pid, name: p.name.clone(), nice_before: before, nice: before });
+                    self.raise_again.insert(key, t + 60.0);
                     if !refused {
                         self.note(format!("Couldn't raise {} ({}): {e}", p.name, p.pid));
                     }
@@ -1664,30 +1716,35 @@ impl Supervisor {
         // thread for it should be realtime (libpipewire asks rtkit as the
         // stream starts); one that isn't (rtkit said no then, or no
         // limit on realtime time was set), asked for again, once.
-        self.realtime.retain(|(pid, _), _| !read.gone(*pid));
         for p in procs {
             if olo_protocol::performance::tier(&p.name) != Some(olo_protocol::performance::AUDIO_NICE) || p.state == 'Z' || same_session(p) != Some(true) {
                 continue;
             }
             let Ok(tasks) = std::fs::read_dir(format!("/proc/{}/task", p.pid)) else { continue };
+            let owner = (p.pid, p.start);
+            let old = self.realtime.remove(&owner).unwrap_or_default();
+            let mut threads = HashMap::with_capacity(old.len());
             for task in tasks.flatten() {
                 let Ok(tid) = task.file_name().to_string_lossy().parse::<u32>() else { continue };
-                if self.realtime.get(&(p.pid, tid)).is_some_and(|next| t < *next) {
+                let Ok(Some(start)) = began(tid as i32) else { continue };
+                let key = (tid, start);
+                if let Some(&next) = old.get(&key).filter(|&&next| t < next) {
+                    threads.insert(key, next);
                     continue;
                 }
-                let comm = std::fs::read_to_string(task.path().join("comm")).unwrap_or_default();
+                let Ok(comm) = std::fs::read_to_string(task.path().join("comm")) else { continue };
                 if !comm.starts_with(olo_protocol::performance::AUDIO_THREAD) || olo_system::priority::is_realtime(tid) {
-                    self.realtime.insert((p.pid, tid), f64::INFINITY);
+                    threads.insert(key, f64::INFINITY);
                     continue;
                 }
-                let first = !self.realtime.contains_key(&(p.pid, tid));
+                let first = !old.contains_key(&key);
                 match olo_system::priority::realtime(p.pid as u32, tid, olo_protocol::performance::AUDIO_RT_PRIORITY) {
                     Ok(()) => {
-                        self.realtime.insert((p.pid, tid), f64::INFINITY);
+                        threads.insert(key, f64::INFINITY);
                         self.note(format!("Made {}'s sound ({}, thread {tid}) realtime: Olo's voice, above everything", p.name, p.pid));
                     }
                     Err(e) => {
-                        self.realtime.insert((p.pid, tid), t + 60.0);
+                        threads.insert(key, t + 60.0);
                         // (Noted the first time, not every minute.)
                         if first {
                             self.note(format!("Couldn't make {}'s sound ({}, thread {tid}) realtime: {e}", p.name, p.pid));
@@ -1695,6 +1752,7 @@ impl Supervisor {
                     }
                 }
             }
+            self.realtime.insert(owner, threads);
         }
 
         // Priorities: background work lowered, as it starts.
@@ -1707,9 +1765,6 @@ impl Supervisor {
             Default::default()
         };
 
-        if self.power_budget.needed() {
-            self.power_budget.apply(&self.lowered_units());
-        }
 
         // The background group: background programs handed to the thread
         // that puts them in it and has it kept (`group`: nothing of it
@@ -1763,7 +1818,7 @@ impl Supervisor {
                 (self.urgent)(f.clone());
             }
         }
-        if settings.watchdog && look.cut_short {
+        if settings.watchdog && look.partial() {
             // Carry missed findings after logging and alerting so only
             // a fresh sample can do either. The start check above has
             // already removed ended processes from self.followed.
@@ -1785,7 +1840,7 @@ impl Supervisor {
         self.zombies.retain(|&(pid, start), since| {
             let parent = match sampled.get(&pid) {
                 Some(p) if p.start == start && p.state == 'Z' => p.ppid,
-                None if look.cut_short && self.followed.get(&pid).is_some_and(|p| p.start == start) => match born(pid) {
+                None if look.partial() && self.followed.get(&pid).is_some_and(|p| p.start == start) => match born(pid) {
                     Ok(Some((parent, began))) if began == start => parent,
                     // Keep the age, but don't count an unverified child.
                     Err(_) => return true,
@@ -2031,11 +2086,11 @@ impl Supervisor {
 
 /// The active window and the jobs to protect from demotion. A scan
 /// can stop between a terminal, its shell and the command it runs.
-fn active_tree(front: Option<who::Front>, sampled: &HashMap<i32, &sample::Proc>, cut_short: bool) -> (Option<who::Front>, HashSet<i32>) {
+fn active_tree(front: Option<who::Front>, sampled: &HashMap<i32, &sample::Proc>, partial: bool) -> (Option<who::Front>, HashSet<i32>) {
     let Some(front) = front else { return Default::default() };
     let active = match sampled.get(&front.pid) {
         Some(p) if p.start == front.start => Now::It,
-        None if cut_short => now(front.pid, front.start),
+        None if partial => now(front.pid, front.start),
         _ => Now::Ended,
     };
     if active == Now::Ended {
@@ -2046,7 +2101,7 @@ fn active_tree(front: Option<who::Front>, sampled: &HashMap<i32, &sample::Proc>,
     // Jobs with a common parent share one read of its start and parent.
     let mut links = HashMap::new();
     let mut ancestor = |p: &sample::Proc| {
-        if !cut_short {
+        if !partial {
             return Some(p.ppid);
         }
         let (mut pid, mut latest) = (p.ppid, p.start);
@@ -2070,7 +2125,18 @@ fn active_tree(front: Option<who::Front>, sampled: &HashMap<i32, &sample::Proc>,
     };
     let mut children: HashMap<i32, Vec<i32>> = HashMap::new();
     let mut stack = vec![front.pid];
+    let tab = sample::TerminalJob::of(&front);
+    let mut favoured = HashSet::new();
     for p in sampled.values() {
+        if tab.as_ref().is_some_and(|tab| tab.contains(p)) {
+            if p.pid == p.job.0 {
+                // At the prompt the shell owns the terminal. Jobs it
+                // launched in other groups are still in the background.
+                favoured.insert(p.pid);
+            } else {
+                stack.push(p.pid);
+            }
+        }
         match ancestor(p) {
             Some(parent) => children.entry(parent).or_default().push(p.pid),
             // A worse nice value cannot be undone. Leave this branch
@@ -2078,7 +2144,6 @@ fn active_tree(front: Option<who::Front>, sampled: &HashMap<i32, &sample::Proc>,
             None => stack.push(p.pid),
         }
     }
-    let mut favoured = HashSet::new();
     while let Some(pid) = stack.pop() {
         if favoured.insert(pid) {
             stack.extend(children.get(&pid).into_iter().flatten());
@@ -2196,10 +2261,13 @@ impl Wake {
     }
 
     /// Until the next look: whether it is to end instead.
-    fn wait(&self, most: Duration) -> bool {
+    fn wait(&self, most: Option<Duration>) -> bool {
         let mut woken = self.0.0.lock().unwrap();
         if !woken.now {
-            woken = self.0.1.wait_timeout(woken, most).unwrap().0;
+            woken = match most {
+                Some(most) => self.0.1.wait_timeout(woken, most).unwrap().0,
+                None => self.0.1.wait_while(woken, |w| !w.now).unwrap(),
+            };
         }
         woken.now = false;
         woken.ending
@@ -2484,17 +2552,8 @@ fn main() -> std::process::ExitCode {
             // they do.)
             olo_system::realtime::promote_if_wanted(olo_protocol::performance::SUPERVISOR_RT_PRIORITY, "the supervisor");
             olo_system::realtime::keep_in_memory("the supervisor");
-            loop {
-                let began = Instant::now();
-                sup.tick();
-                tracing::debug!("supervisor: looked in {:.1} ms", began.elapsed().as_secs_f64() * 1000.0);
-                // Every two seconds, or at once when the settings change
-                // or a background program's window becomes the active one.
-                if wake.wait(EVERY) {
-                    sup.end();
-                    std::process::exit(0);
-                }
-            }
+            sup.run(|period| wake.wait(period));
+            std::process::exit(0);
         });
         if let Err(e) = working {
             tracing::error!("supervisor: its thread can't be started, so it does nothing: {e}");
@@ -2635,7 +2694,7 @@ mod fixtures {
     }
 
     /// Waits until process `pid`, a test's own, has ended after `f`.
-    fn until_ended(pid: i32, f: impl FnOnce()) {
+    pub(super) fn until_ended(pid: i32, f: impl FnOnce()) {
         // SAFETY: a new descriptor, owned here at once; one descriptor open
         // for the whole poll.
         unsafe {
@@ -2797,25 +2856,38 @@ mod look_tests {
         said: std::io::Lines<std::io::BufReader<std::process::ChildStdout>>,
         /// The programs it starts beside one another wait on this pipe in
         /// `dir` for as long as it is open here.
-        beside: (PathBuf, std::fs::File),
+        beside: (PathBuf, Option<std::fs::File>),
+        threads: Option<i32>,
     }
 
     impl Shell {
         /// In `dir`, called `name`.
         fn start(dir: &std::path::Path, name: &str) -> Shell {
-            Shell::started(dir, name, false)
+            Shell::started(dir, name, false, None)
         }
 
         /// One that gets what the programs under it leave as they end.
         fn heir(dir: &std::path::Path, name: &str) -> Shell {
-            Shell::started(dir, name, true)
+            Shell::started(dir, name, true, None)
         }
 
-        fn started(dir: &std::path::Path, name: &str, heir: bool) -> Shell {
+        fn started(dir: &std::path::Path, name: &str, heir: bool, tty: Option<std::fs::File>) -> Shell {
             use std::os::unix::process::CommandExt as _;
             static PIPES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let mut script = Command::new("/bin/sh");
             script.arg(Self::script(dir, name)).stdin(Stdio::piped()).stdout(Stdio::piped());
+            if let Some(tty) = tty {
+                script.stderr(tty);
+                // SAFETY: give only the new shell its own controlling terminal.
+                unsafe {
+                    script.pre_exec(|| {
+                        if libc::setsid() < 0 || libc::ioctl(2, libc::TIOCSCTTY, 0) != 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                        Ok(())
+                    });
+                }
+            }
             if heir {
                 // SAFETY: one system call, about the new process alone, which
                 // keeps this as it becomes the shell.
@@ -2828,7 +2900,7 @@ mod look_tests {
             // SAFETY: the path is whole and outlives the call.
             assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
             let open = std::fs::File::options().read(true).write(true).open(&pipe).unwrap();
-            let mut shell = Shell { script, to, said, beside: (pipe, open) };
+            let mut shell = Shell { script, to, said, beside: (pipe, Some(open)), threads: None };
             assert_eq!(shell.says(), shell.pid());
             shell
         }
@@ -2861,9 +2933,10 @@ mod look_tests {
             let line = format!("'{}' --exact look_tests::threads_to_lower --ignored --nocapture <'{}' &\n", program.display(), self.beside.0.display());
             self.to.as_mut().unwrap().write_all(line.as_bytes()).unwrap();
             let first = thread_said(&mut self.said);
-            self.beside.1.write_all(b"\n").unwrap();
+            self.beside.1.as_mut().unwrap().write_all(b"\n").unwrap();
             let status = std::fs::read_to_string(format!("/proc/{first}/status")).unwrap();
             let pid = status.lines().find_map(|l| l.strip_prefix("Tgid:")?.trim().parse().ok()).unwrap();
+            self.threads = Some(pid);
             [pid, thread_said(&mut self.said)]
         }
 
@@ -2891,6 +2964,13 @@ mod look_tests {
 
     impl Drop for Shell {
         fn drop(&mut self) {
+            // The helper's test runner writes its result after EOF. Keep
+            // its output pipe open until the helper has finished.
+            if let Some(pid) = self.threads
+                && !std::thread::panicking()
+            {
+                fixtures::until_ended(pid, || drop(self.beside.1.take()));
+            }
             drop(self.to.take());
             let _ = self.script.wait();
         }
@@ -2904,7 +2984,7 @@ mod look_tests {
 
     /// One that looks at `under` and what that started, with `name` on the
     /// Background list. No window is open.
-    fn supervisor_under(under: i32, name: &str, state: &std::path::Path) -> Supervisor {
+    pub(super) fn supervisor_under(under: i32, name: &str, state: &std::path::Path) -> Supervisor {
         let one = Share::Count(1);
         let settings = PerformanceSettings {
             enabled: true,
@@ -2942,14 +3022,27 @@ mod look_tests {
         let mut settings = PerformanceSettings { watchdog: true, priorities: false, alerts: false, ..Default::default() };
         settings.thresholds.zombie_minutes = 0.5;
         settings.thresholds.zombie_least = 1;
+        // The previous look raised this process. No real priority service
+        // is involved in the synthetic scan.
+        sup.raised.insert((12442, 8), Raised { pid: 12442, name: "previous".into(), nice_before: 0, nice: -1 });
         let mut observed = Vec::new();
         for (t, start) in [(0.0, 8), (61.0, 9), (122.0, 9)] {
-            let row = |pid, ppid, start, state, name: &str| sample::Proc { pid, ppid, start, state, name: name.into(), runs: Default::default(), sample: detect::Sample { t, ..Default::default() } };
+            let row = |pid, ppid, start, state, name: &str| sample::Proc {
+                pid,
+                ppid,
+                job: Default::default(),
+                start,
+                state,
+                name: name.into(),
+                runs: Default::default(),
+                sample: detect::Sample { t, ..Default::default() },
+            };
             let procs = vec![row(12440, 1, 5, 'S', "parent"), row(12441, 12440, start, 'Z', "gone"), row(12442, 12440, start, 'S', "live")];
             // The sample tells us who has this number, even if we can't read it again.
             fixtures::while_told(12442, None, || sup.take_look(&settings, &sample::Look { procs, ..Default::default() }, t));
             let live = &sup.followed[&12442];
             observed.push((live.start, live.fine.len(), live.coarse.len(), sup.findings.contains_key(&(12440, FindingKind::Zombies))));
+            assert_eq!(SupervisorState::read_from(&sup.state).raised.len(), usize::from(start == 8), "a new process inherited a priority change");
             // Neither the next slice nor a second read tells us whether
             // these two processes are still there.
             fixtures::while_told(12441, None, || fixtures::while_told(12442, None, || sup.take_look(&settings, &partial([]), t + 1.0)));
@@ -2959,6 +3052,64 @@ mod look_tests {
 
     fn partial<const N: usize>(procs: [sample::Proc; N]) -> sample::Look {
         sample::Look { procs: procs.into(), cut_short: true, ..Default::default() }
+    }
+
+    #[test]
+    fn the_visible_terminal_tab_protects_its_build_across_tab_changes() {
+        use olo_protocol::performance::TerminalTab;
+        use std::os::{fd::FromRawFd as _, unix::fs::PermissionsExt as _};
+        let dir = fixtures::scratch("olo-supervisor-tab-");
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        if olo_kit::lint::own_program_with("look_tests::the_visible_terminal_tab_protects_its_build_across_tab_changes", |child| {
+            child.env("XDG_RUNTIME_DIR", dir.path()).env("WAYLAND_DISPLAY", "test-tab").env_remove("OLO_REAL_SESSION");
+        })
+        .is_some()
+        {
+            return;
+        }
+        let tab = |name| {
+            let (mut master, mut slave) = (-1, -1);
+            // SAFETY: openpty writes both descriptors on success. Each
+            // goes into one File and belongs to this fixture alone.
+            let (master, slave) = unsafe {
+                assert_eq!(libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null(), std::ptr::null()), 0);
+                (std::fs::File::from_raw_fd(master), std::fs::File::from_raw_fd(slave))
+            };
+            let mut shell = Shell::started(dir.path(), name, false, Some(slave));
+            let job = shell.run(Some(&Shell::script(dir.path(), "tab-build")));
+            (shell, master, job)
+        };
+        let (a, _first, first) = tab("shell-a");
+        let (b, _second, second) = tab("shell-b");
+        let terminal = std::process::id() as i32;
+        let start = began(terminal).unwrap().unwrap();
+        let mut sup = supervisor_under(a.pid(), "tab-build", &dir.path().join("state.json"));
+        let settings = PerformanceSettings { background_limit: false, background_memory: false, ..sup.settings.lock().unwrap().clone() };
+        sup.windows.lock().unwrap().turned_to(Some((terminal, "olo.terminal".into())));
+        let mut scan = sup.look(1.0);
+        scan.procs.extend(sample::processes(sup.uid, 1.0, &mut sample::Looker::for_test(None), Some(b.pid())).procs);
+        // In a session olo-termd starts these shells, outside the window's tree.
+        for p in &mut scan.procs {
+            if [a.pid(), b.pid()].contains(&p.pid) {
+                p.ppid = 1;
+            }
+        }
+        scan.passed.push(terminal);
+        let normal = priority::scheduling(first).unwrap();
+        let lowered = |pid| priority::scheduling(pid).unwrap() != normal;
+        TerminalTab::publish(Some(a.pid())).unwrap();
+        assert_eq!(TerminalTab::shell_for(terminal, start + 1), None);
+        sup.starts.exec(first, starts::Rules { list: settings.background.clone(), limit: None, memory: false });
+        assert!(!lowered(first), "the first exec event lowered the selected tab");
+        sup.take_look(&settings, &scan, 1.0);
+        assert_eq!([first, second].map(lowered), [false, true]);
+        TerminalTab::publish(Some(b.pid())).unwrap();
+        sup.take_look(&settings, &scan, 2.0);
+        assert_eq!([first, second].map(lowered), [true, false]);
+        TerminalTab::publish(None).unwrap();
+        sup.take_look(&settings, &scan, 3.0);
+        assert_eq!([first, second].map(lowered), [true, true]);
+        sup.end();
     }
 
     fn foreground_job(through_shell: bool) {
@@ -2989,6 +3140,10 @@ mod look_tests {
         assert_eq!(second.procs.iter().map(|p| p.pid).collect::<Vec<_>>(), [job, helper]);
         sup.take_look(&settings, &second, 2.0);
         assert_eq!(priorities(), before);
+        // A scan that reached the end can still miss the terminal and shell.
+        let skipped = sample::Look { procs: second.procs.clone(), passed: vec![terminal.pid()], unread: vec![other], cut_short: false };
+        sup.take_look(&settings, &skipped, 2.5);
+        assert_eq!(priorities(), before, "one missed parent lowered the front terminal's build");
         // A later process at the terminal's PID does not protect the job.
         let start = sup.windows.lock().unwrap().front.as_ref().unwrap().start;
         fixtures::while_told(terminal.pid(), Some(start + 1), || sup.take_look(&settings, &second, 3.0));
@@ -3021,7 +3176,8 @@ mod look_tests {
         (th.zombie_least, th.zombie_count, th.zombie_minutes) = (1, 1, 0.5);
         let (first, second) = if split { (partial([zombie]), partial([parent.clone()])) } else { (partial([parent.clone(), zombie]), partial([])) };
         sup.take_look(&settings, &first, 0.0);
-        sup.take_look(&settings, &second, 10.0);
+        let unread = sample::Look { procs: second.procs.clone(), unread: vec![pid as i32], ..Default::default() };
+        sup.take_look(&settings, if split { &unread } else { &second }, 10.0);
         sup.take_look(&settings, &first, 20.0);
         assert!(alerts.try_recv().is_err());
         sup.take_look(&settings, if split { &second } else { &first }, 30.0);
@@ -3064,7 +3220,8 @@ mod look_tests {
             // Give the original finding a distinct time even on a fast run.
             sup.findings.get_mut(&key).unwrap().since = 123;
             settings.alerts = true;
-            sup.take_look(&settings, &missed, 2.0);
+            let passed = sample::Look { procs: missed.procs.clone(), passed: vec![p.pid], ..Default::default() };
+            sup.take_look(&settings, &passed, 2.0);
             assert_eq!(SupervisorState::read_from(state).urgent(), 1);
             assert!(alerts.try_recv().is_err(), "only fresh evidence can trigger an alert");
             for (t, look) in [(3.0, &high), (4.0, &missed), (5.0, &high)] {
@@ -3111,7 +3268,7 @@ mod look_tests {
         }
         let pid = std::process::id() as i32;
         let (name, start) = called(pid).unwrap().unwrap();
-        let p = sample::Proc { pid, ppid: 1, start, name, state: 'S', runs: Default::default(), sample: Default::default() };
+        let p = sample::Proc { pid, ppid: 1, job: Default::default(), start, name, state: 'S', runs: Default::default(), sample: Default::default() };
         check(&dir.path().join("state.json"), p);
     }
 
@@ -3328,6 +3485,7 @@ mod look_tests {
     struct Weights {
         now: Arc<Mutex<HashMap<String, Option<u64>>>>,
         refuses: Arc<AtomicBool>,
+        unreadable: Arc<AtomicBool>,
         /// The processes whose unit can't be read for now.
         untold: Arc<Mutex<Vec<i32>>>,
     }
@@ -3345,7 +3503,12 @@ mod look_tests {
             let (read, set, untold) = (self.clone(), self.clone(), self.untold.clone());
             sup.units = Some(Units {
                 of: Box::new(move |pid| if untold.lock().unwrap().contains(&pid) { Err(std::io::ErrorKind::PermissionDenied.into()) } else { Ok(Some(of(pid).into())) }),
-                weight: Box::new(move |unit| Ok(read.get(unit))),
+                weight: Box::new(move |unit| {
+                    if read.unreadable.load(Ordering::Relaxed) {
+                        return Err(olo_system::Error::Failure("not now".into()));
+                    }
+                    Ok(read.get(unit))
+                }),
                 set_weight: Box::new(move |unit, weight| {
                     if set.refuses.load(Ordering::Relaxed) {
                         return Err(olo_system::Error::Failure("not now".into()));
@@ -4910,6 +5073,46 @@ mod look_tests {
         }
     }
 
+    #[test]
+    fn a_service_weight_is_retried_after_a_temporary_read_or_write_failure() {
+        let dir = fixtures::scratch("olo-supervisor-retry-");
+        let build = Build::start(dir.path(), "my-build");
+        let mut sup = supervisor(&build, &dir.path().join("state.json"));
+        sup.settings.lock().unwrap().background_limit = false;
+        let weights = Weights::of(&mut sup, |_| "plain.service");
+        weights.unreadable.store(true, Ordering::Relaxed);
+        sup.tick();
+        weights.unreadable.store(false, Ordering::Relaxed);
+        weights.refuses.store(true, Ordering::Relaxed);
+        sup.tick();
+        assert_eq!(weights.get("plain.service"), None);
+        weights.refuses.store(false, Ordering::Relaxed);
+        sup.tick();
+        assert_eq!(weights.get("plain.service"), Some(0));
+        sup.end();
+    }
+
+    #[test]
+    fn a_service_shared_with_a_focused_sibling_keeps_its_weight() {
+        let dir = fixtures::scratch("olo-supervisor-sibling-");
+        let mut shell = Shell::start(dir.path(), "my-shell");
+        let build = shell.run_beside_as(&Shell::script(dir.path(), "my-build"));
+        let app = shell.run_beside_as(&Shell::script(dir.path(), "my-app"));
+        let mut sup = supervisor_under(shell.pid(), "my-build", &dir.path().join("state.json"));
+        sup.settings.lock().unwrap().background_limit = false;
+        let weights = Weights::of(&mut sup, |_| "shared.service");
+        sup.tick();
+        assert_eq!(weights.get("shared.service"), Some(0));
+        turn_to(&sup, Some(app));
+        sup.tick();
+        assert_eq!(weights.get("shared.service"), None, "the focused app shared its sibling's service penalty");
+        assert!(sup.lowered[&build].shown.is_lowered(), "the build itself is still background work");
+        turn_to(&sup, None);
+        sup.tick();
+        assert_eq!(weights.get("shared.service"), Some(0));
+        sup.end();
+    }
+
     /// The units builds run in: one is lowered whole and put back; one the
     /// person has given a weight of their own keeps it throughout.
     #[test]
@@ -5369,6 +5572,38 @@ mod look_tests {
             sup.settings.lock().unwrap().background_limit = false;
             sup.tick();
             assert_eq!(runs(left), (every, libc::SCHED_BATCH), "{off} {refused}");
+        }
+    }
+
+    #[test]
+    fn a_busy_job_gets_the_cores_back_that_a_build_in_front_lost() {
+        if !can_show() {
+            return;
+        }
+        for goes in [Goes::Name, Goes::NoLimit] {
+            let dir = fixtures::scratch("olo-supervisor-orphan-");
+            let mut session = Shell::heir(dir.path(), "my-session");
+            let terminal = session.run(Some(&Shell::script(dir.path(), "my-terminal")));
+            let before = runs(terminal);
+            let build = session.run(Some(&Shell::script(dir.path(), "my-build")));
+            let mut sup = supervisor_under(session.pid(), "my-build", &dir.path().join("state.json"));
+            sup.starts.refuse();
+            turn_to(&sup, Some(terminal));
+            sup.tick();
+            sup.tick();
+            let child = session.run_beside_as(&Shell::script(dir.path(), "my-job"));
+            fixtures::end(build);
+            session.told("echo $$".into());
+            sup.tick();
+            let long = 2.0 * BUSY_FOR;
+            sup.followed.get_mut(&child).unwrap().fine.push_front(detect::Sample { t: -long, cpu: -long, ..Default::default() });
+            sup.tick();
+            assert_eq!(runs(child), (sup.limit.to.clone(), libc::SCHED_BATCH));
+            goes.go(&sup, child);
+            sup.tick();
+            assert_eq!(runs(child), (before.0.clone(), libc::SCHED_BATCH), "{goes:?}");
+            sup.end();
+            assert_eq!(runs(child), before);
         }
     }
 

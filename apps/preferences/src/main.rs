@@ -22,6 +22,9 @@ mod appearance;
 mod backup;
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+#[cfg(test)]
 #[path = "../../../tools/dev/test_language.rs"]
 mod test_language;
 
@@ -106,7 +109,7 @@ const APP_ID: &str = "olo.preferences";
 
 pub enum Msg {
     Refused(server::Refusal),
-    Settings(Box<Settings>),
+    Settings(Box<Settings>, u64),
     Outputs(Vec<OutputInfo>),
     Power(PowerStatus),
     /// Something a panel shows changed (it reads it from the server).
@@ -291,7 +294,7 @@ impl Prefs {
                     self.history.done_merging(run, name, change, undo::merge);
                 }
             }
-            self.server.set_settings(Settings { otalk_enabled, ..s.clone() });
+            self.server.set_settings(before, Settings { otalk_enabled, ..s.clone() });
             self.redraw();
         }
     }
@@ -320,11 +323,11 @@ impl Prefs {
                 language::tell_others(&new.language);
             }
             let disabling_otalk = s.otalk_enabled() && !new.otalk_enabled();
-            *s = new;
+            let before = std::mem::replace(s, new);
             if disabling_otalk {
-                self.server.set_settings_for(s.clone(), purpose);
+                self.server.set_settings_for(before, s.clone(), purpose);
             } else {
-                self.server.set_settings(s.clone());
+                self.server.set_settings(before, s.clone());
             }
         }
         self.history.record(purpose, step.name, step.change);
@@ -465,7 +468,11 @@ impl Prefs {
                 olo_kit::widgets::open_app_alert("Preferences", "warning", &refusal.text(), &["OK"], |_| {});
                 return;
             }
-            Msg::Settings(mut s) => {
+            Msg::Settings(mut s, edit) => {
+                // An edit can also arrive while the reply waits on this looper.
+                if edit != self.server.latest_edit() {
+                    return;
+                }
                 // Undo must send Off when the previous settings omitted the
                 // field, or the server keeps the key the user just chose.
                 s.keyboard.drag_windows.get_or_insert(olo_protocol::DragKey::Off);
@@ -861,7 +868,7 @@ impl View for PanelView {
                             _ => name,
                         };
                     }
-                    let name = setting_label(name).to_owned();
+                    let name = words::setting_label(name, olo_kit_base::keys::platform()).to_owned();
                     cx.after(LIGHT_AFTER, PanelMsg::Light { tab, group, name, tries: 20 });
                 }
             }
@@ -873,7 +880,7 @@ impl View for PanelView {
                 let on_tab = tab.as_deref().is_none_or(|t| t.is_empty() || !olo_kit::spotlight::show_tab(cx, t) || olo_kit::spotlight::tab_selected(cx, t));
                 // Raise Limit… opens this menu for keyboard use. The group
                 // can appear before the memory reading and its menu arrive.
-                let ready = if self.panel == Panel::Browser && name == setting_label("Limit per page") {
+                let ready = if self.panel == Panel::Browser && name == words::setting_label("Limit per page", olo_kit_base::keys::platform()) {
                     if !matches!(self.page(), panel::Page::Browser(browser::Page::Tabs)) {
                         return;
                     }
@@ -974,12 +981,6 @@ const APPLICATIONS: &[Group] = &[
     ("System tools", &[Panel::Doctor, Panel::Updates, Panel::Passwords]),
 ];
 
-/// The index strips a field label's colon. Its translation may still
-/// carry it, with a space before it in French.
-fn setting_label(name: &str) -> &str {
-    words::lookup(&format!("{name}:")).or_else(|| words::lookup(name)).unwrap_or(name).trim_end_matches(':').trim_end()
-}
-
 struct Destination {
     name: SharedString,
     location: SharedString,
@@ -1018,12 +1019,13 @@ fn destinations(query: &str, otalk_enabled: bool) -> Vec<Destination> {
             }
         }
     }
+    let platform = olo_kit_base::keys::platform();
     for s in olo_preferences_index::PREFERENCE_SETTINGS {
         let Some(panel) = Panel::from_arg(s.panel) else { continue };
         if !otalk_enabled && panel == Panel::Experimental && s.name == "Enable OTalk" {
             continue;
         }
-        let name = setting_label(s.name);
+        let name = words::setting_label(s.name, platform);
         let mut path = vec![words::tr(panel.title())];
         for level in [s.tab, s.group].into_iter().filter(|l| !l.is_empty()) {
             let text = words::lookup(level).unwrap_or(level);
@@ -1281,6 +1283,9 @@ fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec
     use std::sync::atomic::AtomicBool;
     let no = AtomicBool::new(false);
     let show = |m: &backup::Manifest| {
+        for warning in &m.skipped {
+            eprintln!("olo-preferences: {warning}");
+        }
         println!("made {}, {} {}, {}", m.created, m.files.len(), if m.files.len() == 1 { "file" } else { "files" }, backup::size_text(m.bytes()));
         for (part, files, bytes) in m.parts() {
             match files {
@@ -1319,10 +1324,13 @@ fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec
         "--import" if !sealed => (|| -> Result<(), backup::ImportError> {
             let roots = backup::roots();
             backup::check_roots(&roots)?;
-            let manifest = backup::inspect(file)?;
+            let selected = backup::inspect_found(file)?;
+            let manifest = &selected.manifest;
             let choice = choose(manifest.parts())?;
             let words = if manifest.needs_passphrase() { Some(passphrase()?) } else { None };
-            backup::import_only(&roots, file, words.as_deref().map(|w| w.as_str()), &backup::Here::this(), &choice, &|_, _| {}, &no).map(|i| {
+            let live = backup::settings_before(&choice);
+            backup::import_selected(&roots, &selected, words.as_deref().map(|w| w.as_str()), &backup::Here::this(), &choice, &|_, _| {}, &no).map(|mut i| {
+                i.reload_commands();
                 show(&i.manifest);
                 println!("imported {} {}, {} {}", i.files, if i.files == 1 { "file" } else { "files" }, i.secrets, if i.secrets == 1 { "password or sign-in" } else { "passwords and sign-ins" });
                 for note in &i.notes {
@@ -1332,12 +1340,14 @@ fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec
                     println!("the settings as they were: {}", p.display());
                 }
                 // app_server keeps its own copy: hand it the backup's.
-                if let Some(mut settings) = i.settings
-                    && let Some(now) = backup::settings_here()
-                    && let Ok(mut c) = olo_protocol::Client::connect()
-                {
-                    backup::for_here(&mut settings, Some(&now));
-                    let _ = c.request(&olo_protocol::Request::SetSettings { settings });
+                if let (Some(mut settings), Some(mut before)) = (i.settings, live) {
+                    backup::for_here(&mut settings, Some(&before));
+                    before.otalk_enabled = None;
+                    let request = olo_protocol::Request::EditSettings { before: Box::new(before), settings: Box::new(settings) };
+                    let answer = olo_protocol::Client::connect_until(std::time::Instant::now() + Duration::from_secs(10)).and_then(|mut c| c.request(&request));
+                    if !matches!(answer, Ok(olo_protocol::Reply::Ok)) {
+                        println!("note: {}", olo_kit::words::tr("The backup’s desktop settings are saved on disk, and the running desktop may save its own settings over them."));
+                    }
                 }
             })
         })()

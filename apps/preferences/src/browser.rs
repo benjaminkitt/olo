@@ -235,7 +235,7 @@ impl Page {
                 ui.note("Clearing a block lets sites ask for permission. To change one site’s access, open Site Permissions in Browser.");
             }),
             Self::Downloads => ui.bbox("Downloads", |ui| {
-                ui.note("Browser asks where to save each file. The file panel starts in your Downloads folder.");
+                ui.note("Browser saves downloads in your Downloads folder.");
                 ui.check_wrapped("Show Downloads when a transfer starts", b.show_downloads, |s, on| s.browser.show_downloads = on);
                 ui.check_wrapped("Notify me when a download finishes", b.download_notifications, |s, on| s.browser.download_notifications = on);
             }),

@@ -14,35 +14,14 @@ fn checked(rc: libc::c_int) -> io::Result<()> {
     if rc == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
-// The worker re-execs the desktop host. Linux charges even its untouched
-// code and bundled assets against RLIMIT_AS. In an unoptimized build those
-// segments alone can exceed 512 MiB, so even the first stack growth fails.
-fn address_limit() -> libc::rlim_t {
-    const LIMIT: u64 = 512 << 20;
-    if !cfg!(debug_assertions) {
-        return LIMIT;
-    }
-    // SAFETY: the Linux loader supplies the executable's program headers
-    // and their count before main. The table stays mapped for its lifetime.
-    let headers = unsafe {
-        let base = libc::getauxval(libc::AT_PHDR) as *const libc::Elf64_Phdr;
-        let count = libc::getauxval(libc::AT_PHNUM) as usize;
-        if base.is_null() || libc::getauxval(libc::AT_PHENT) as usize != size_of::<libc::Elf64_Phdr>() {
-            return LIMIT;
-        }
-        std::slice::from_raw_parts(base, count)
-    };
-    let image: u64 = headers.iter().filter(|p| p.p_type == libc::PT_LOAD && p.p_flags & libc::PF_W == 0).map(|p| p.p_filesz).sum();
-    LIMIT.max(image + (128 << 20))
-}
-
 pub fn restrict() -> Result<()> {
-    let address_space = address_limit();
     // SAFETY: sandbox-init is single threaded. It owns its descriptor table.
     // No other code has opened files or started a looper.
     unsafe {
         checked(libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32) as i32)?;
-        for (resource, n) in [(libc::RLIMIT_CORE, 0), (libc::RLIMIT_AS, address_space), (libc::RLIMIT_NOFILE, 3)] {
+        // The address space includes the entire OTalk executable, even
+        // the embedded programs and grammars the worker never reads.
+        for (resource, n) in [(libc::RLIMIT_CORE, 0), (libc::RLIMIT_AS, 2 << 30), (libc::RLIMIT_NOFILE, 3)] {
             let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
             checked(libc::getrlimit(resource, &mut limit))?;
             // A tighter inherited ceiling wins, including a soft limit.

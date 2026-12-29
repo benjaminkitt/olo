@@ -463,6 +463,9 @@ A Vault is a project’s: launch a lead agent to make this host’s first projec
 A Vault item can have up to 100 attachments.
 一个保险库项目最多可有 100 个附件。
 
+The item list exceeds 64 MB. Nothing was imported.
+项目列表超过 64 MB。未导入任何项目。
+
 A Vault item’s attachments can hold up to 64 MB in all.
 一个保险库项目的附件总共不能超过 64 MB。
 
@@ -1969,6 +1972,9 @@ Archive All
 Archive All Ended
 归档所有已结束的作业
 
+Archive Screen
+归档屏幕
+
 Archive {} Chats
 归档 {} 个聊天
 
@@ -1989,6 +1995,9 @@ Armada 无法读取其设置
 
 Armada Couldn’t Save Its Settings
 Armada 无法保存其设置
+
+Armada can’t find your SSH host keys because HOME doesn’t name an absolute path.
+HOME 未指定绝对路径，Armada 无法找到 SSH 主机密钥。
 
 Armada Started Fresh
 Armada 已重新开始
@@ -2139,6 +2148,9 @@ Ask about your calendars here: the assistant is given the events of the ones you
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 让代理做一份站会、燃尽图或其他它能保持更新的内容，它就会置顶在这里（oa pin set）。您在置顶上按下的内容会告诉制作它的代理。
+
+Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project.
+请智能体打开网页或应用。它的屏幕会显示在这里，供你观看或接管。在下方启动的屏幕属于你的账户，独立于项目。
 
 Ask anything about the forecast here: the assistant has all of it, hour by hour.
 在这里询问天气。助手可以参考完整的逐小时预报。
@@ -2625,6 +2637,33 @@ Backspace
 
 Backup
 备份
+
+Saved “{}”, sealed.
+已加密保存“{}”。
+
+Export Settings
+导出设置
+
+Import Settings
+导入设置
+
+{} KB
+{} KB
+
+, on another computer
+（在另一台电脑上）
+
+Olo skipped the backup’s copy of {} because the login keyring entry changed during the import.
+导入期间，登录密钥环中的条目发生了变化，因此 Olo 跳过了备份中的“{}”。
+
+Import it to restore {}.
+导入此备份即可恢复{}。
+
+{n} passwords and sign-ins
+other: {n} 项密码和登录信息
+
+{n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
+other: 保存设置后又创建了 {n} 个文件。之前的备份无法恢复这些文件原来的内容。
 
 Backup didn’t finish
 备份未完成
@@ -4477,7 +4516,7 @@ Couldn't be cached
 Couldn't check for a newer release.
 无法检查是否有新版本。
 
-Couldn't create a folder: {}
+Couldn’t create a folder: {}
 无法创建文件夹：{}
 
 Couldn't create a link: {}
@@ -5296,7 +5335,7 @@ Deskbar 已停止。Olo 已尝试重新启动五次。在“服务”中选择 D
 Deskbar:
 Deskbar：
 
-Deskbar: a {} widget measured “{}”, which this computer hasn't; it measures {} instead.
+Deskbar: a {} widget measured “{}”, which this computer hasn’t; it measures {} instead.
 Deskbar：{} 小组件原本测量“{}”，此电脑没有这一项，已改为测量“{}”。
 
 Desktop
@@ -5359,11 +5398,113 @@ Dim the built-in display when idle
 Dim the display while you look away
 移开视线时调暗显示器
 
+Signed in to {} on {}.
+已在 {1} 上登录 {0}。
+
+The previous sign-in file is still on the host. Check its permissions before removing it.
+原来的登录文件仍留在主机上。删除前请检查文件权限。
+
+The host couldn’t finish saving the new sign-in. If it loses power, you may need to sign in again.
+主机未能保存完整的新登录信息。如果断电，可能需要重新登录。
+
+Check the new account in Providers.
+请在“提供商”中检查新账号。
+
+No agents are scheduled to restart.
+没有安排重启任何智能体。
+
+{n} agents are scheduled to restart.
+other: 已安排重启 {n} 个智能体。
+
+The host couldn’t confirm how sign-in ended. Check the connection and try again.
+主机无法确认登录结果。请检查连接后重试。
+
+Starting {} sign-in…
+正在开始登录 {}…
+
+Selecting Google OAuth and waiting for sign-in URL…
+正在选择 Google OAuth 并等待登录网址…
+
+Open the URL in your browser, sign in, and paste the authorization code below.
+请在浏览器中打开网址并登录，然后在下方粘贴授权码。
+
+Open the URL in your browser and enter the one-time code shown above. Sign-in finishes automatically.
+请在浏览器中打开网址并输入上方的一次性验证码。登录将自动完成。
+
+Exchanging authorization code with {}…
+正在与 {} 交换授权码…
+
+Existing {} account was left untouched.
+原有的 {} 账号未更改。
+
+Sign-in cancelled. Existing {} account unchanged.
+已取消登录。原有的 {} 账号未更改。
+
+{} sign-in timed out after 10 minutes.
+登录 {} 已超过 10 分钟的时限。
+
+{} sign-in exited before completing (exit {}).
+登录 {} 时程序提前退出（退出码 {}）。
+
+Provider rejected that authorization code. Try signing in again or paste a fresh code.
+提供商拒绝了该授权码。请重新登录或粘贴新的授权码。
+
+Google did not accept that authorization code. It may have expired or been used already. Start a new sign-in and try again.
+Google 拒绝了该授权码。授权码可能已过期或已使用。请重新登录。
+
+Antigravity could not reach Google to finish signing in. Check this host’s network connection, then start a new sign-in.
+Antigravity 无法连接到 Google。请检查此主机的网络连接，然后重新登录。
+
+Antigravity could not finish signing in. Start a new sign-in, or run “agy login” in a terminal on this host to see Antigravity’s own error.
+Antigravity 未能完成登录。请重新登录，或在此主机的终端中运行“agy login”查看 Antigravity 的错误信息。
+
+Antigravity asks which plan to use for this Google account, and this sign-in cannot ask you yet. Run “agy login” in a terminal on this host to sign in and choose a plan.
+Antigravity 要求为这个 Google 账号选择套餐。目前还无法在这里选择。请在此主机的终端中运行“agy login”来登录并选择套餐。
+
+The host couldn’t start sign-in. Try again in a moment.
+主机无法开始登录。请稍后重试。
+
+This sign-in is no longer available. Start a new sign-in.
+此登录已失效。请重新登录。
+
+The host couldn’t send the code to the sign-in program. Start a new sign-in.
+主机无法将授权码发送给登录程序。请重新登录。
+
+The host couldn’t create a private sign-in folder. Check the folder’s permissions and free space.
+主机无法为登录创建私有文件夹。请检查文件夹权限和可用空间。
+
+The host couldn’t start {}. Check that the program is installed and can run.
+主机无法启动 {}。请检查程序是否已安装并可运行。
+
+The host couldn’t save the {} sign-in folder to disk. Check the disk and try again.
+主机无法将 {} 的登录文件夹保存到磁盘。请检查磁盘后重试。
+
+The host couldn’t remove ~/{}. Check the folder’s permissions and try again.
+主机无法删除 ~/{}。请检查文件夹权限后重试。
+
+The host couldn’t save ~/{}. Check the folder’s permissions and free space.
+主机无法保存 ~/{}。请检查文件夹权限和可用空间。
+
+The authorization code is too long. Copy only the code from the browser.
+授权码过长。请从浏览器中仅复制授权码。
+
+Authorization code cannot be empty.
+请输入授权码。
+
+Authorization code must be a single line without control characters.
+授权码必须为单行，不能包含控制字符。
+
+{} sign-in has ended. Start a new sign-in.
+{} 登录已结束。请重新登录。
+
+The host couldn’t verify the sign-in file from {}. Start a new sign-in.
+主机无法验证 {} 的登录文件。请重新登录。
+
+Direct sign-in
+直接登录
+
 Direct host sign-in ({})
 直接登录主机（{}）
-
-Direct · auto-resumes agents
-直接 · 自动恢复代理
 
 Disable Copy-on-Write on index.db
 关闭 index.db 的写时复制
@@ -5430,6 +5571,18 @@ Disk:
 
 DiskBackup
 DiskBackup
+
+DiskBackup can’t use the “config” file here. Choose another folder.
+DiskBackup 无法使用此处的“config”文件。请选择其他文件夹。
+
+DiskBackup couldn’t open “config” in {}. Passwords couldn’t provide a key ({}).
+DiskBackup 无法打开 {} 中的“config”。无法从 Passwords 获取密钥（{}）。
+
+None of the keys in Passwords could open “config” in {}.
+Passwords 中的密钥都无法打开 {} 中的“config”。
+
+DiskBackup is already setting up a backup. Try again when it finishes.
+DiskBackup 正在设置备份。请等设置完成后重试。
 
 DiskBackup backs up to a Google account’s Drive through that account’s own app, which Olo makes once for each account you connect (Mail and Calendar sign in through it too). Connect yours in Preferences ▸ Integrations ▸ Google: it shows here as soon as it’s connected.
 DiskBackup 通过各 Google 账户专属的应用备份到其 Drive。每连接一个账户，Olo 只为它创建一次应用，Mail 和日历也使用它登录。请前往“偏好设置 ▸ 服务集成 ▸ Google”连接账户，完成后即可在此看到。
@@ -5544,9 +5697,6 @@ other: 勿扰模式（还剩 {n} 分钟）
 
 Do Not Disturb is on
 勿扰模式已开启
-
-Do Not Disturb is on — {} unread
-勿扰模式已开启 — {} 条未读
 
 Do the result's other action
 执行结果的另一项操作
@@ -5916,6 +6066,12 @@ EDGE
 
 Edge to edge
 铺满边缘
+
+“{}” couldn’t be saved.
+无法保存“{}”。
+
+Edited
+已编辑
 
 Edit
 编辑
@@ -7300,7 +7456,7 @@ GPU
 GPU:
 GPU:
 
-GPUs are tuned only in the person's own session (polkit asks there).
+GPUs are tuned only in the person’s own session (polkit asks there).
 只能在用户自己的会话中调节 GPU，polkit 会在那里请求授权。
 
 Game controller
@@ -7816,6 +7972,12 @@ High
 High dynamic range (HDR)
 高动态范围（HDR）
 
+{} now
+当前{}
+
+{} {} to {}
+{} {} 到 {}
+
 High {}, low {}
 最高 {}，最低 {}
 
@@ -8128,8 +8290,8 @@ Imported items stay in your password store.
 Imported the key.
 已导入密钥。
 
-Imported {}{}{}. Apps that are open take some settings when they next start.{}
-已导入{}{}{}。已打开的应用会在下次启动时应用部分设置。{}
+Imported {}. Apps that are open take some settings when they next start.{}
+已导入{}。已打开的应用会在下次启动时应用部分设置。{}
 
 Imported “{}” into the Vault.
 已将“{}”导入保险库。
@@ -9520,7 +9682,7 @@ Its id, for oa: {}
 Its key is damaged.
 密钥已损坏。
 
-Its key isn't in this login keyring: it opens only on the computer that made it.
+Its key isn’t in this login keyring: it opens only on the computer that made it.
 登录密钥环中没有此密钥，只能在创建它的电脑上打开。
 
 Its lead was told too: it may do this itself where it judges that right, or ask you.
@@ -9706,6 +9868,12 @@ Job {} passed
 Job {} started
 作业 {} 已开始
 
+The selected jobs had already ended.
+所选作业均已结束。
+
+The job had already ended.
+作业已结束。
+
 Job {} was cancelled
 作业 {} 已取消
 
@@ -9841,6 +10009,9 @@ Keep the Desktop Responsive
 Keep the desktop responsive
 保持桌面流畅
 
+Keep the new refresh rate of {}?
+保留 {} 的新刷新率吗？
+
 Keep the new resolution of {}?
 保留 {} 的新分辨率吗？
 
@@ -9972,6 +10143,9 @@ Keyboard Hints
 
 Keyboard Profile
 键盘配置
+
+Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.
+Olo 无法读取“{}”。请检查文件及其访问权限。快捷键未更改。
 
 Keyboard Shortcuts
 键盘快捷键
@@ -10545,6 +10719,18 @@ Limits:
 
 Line
 行
+
+Line {}, Column {}
+第 {} 行，第 {} 列
+
+{n} words
+other: {n} 个词
+
+{} of {n} words
+other: 已选 {} 个词，共 {n} 个词
+
+Latin-1 (saved as UTF-8)
+Latin-1（保存为 UTF-8）
 
 Line Numbers
 行号
@@ -11491,6 +11677,9 @@ Move To
 Move Up
 上移
 
+A window from {} hasn’t opened at the destination yet.
+{} 的一个窗口尚未在目标位置打开。
+
 Move Window
 移动窗口
 
@@ -11628,6 +11817,9 @@ Music Quality (AAC)
 
 Mute
 静音
+
+Muted
+已静音
 
 Mute All
 全部静音
@@ -12595,7 +12787,7 @@ Not applied yet.
 Not applied.
 未应用。
 
-Not applied: an administrator's password is needed.
+Not applied: an administrator’s password is needed.
 未应用：需要管理员密码。
 
 Not asked yet
@@ -12816,6 +13008,9 @@ Nothing Here
 
 Nothing Is Pinned
 没有置顶内容
+
+Nothing typed: {}’s terminal was still connecting. Type it again.
+{} 的终端仍在连接，未能输入任何内容。请重新输入。
 
 Nothing Written
 没有输出
@@ -13248,6 +13443,12 @@ Olo Rex Client 偏好设置…
 
 Olo Rex Client Settings…
 Olo Rex Client 设置…
+
+Only accounts in {} can sign in. Rex keeps any existing default account.
+只有 {} 中的账户才能登录。Rex 会保留已有的默认账户。
+
+Sessions run as {}, with that account’s files and permissions. Rex keeps any existing default account.
+会话以 {} 的身份运行，使用该账户的文件和权限。Rex 会保留已有的默认账户。
 
 Olo Rex Client adds these entries to {} as {}:
 Olo Rex Client 将以 {1} 身份向 {0} 添加以下条目：
@@ -14008,6 +14209,9 @@ Other Updates
 Other releases:
 其他版本：
 
+Other secrets
+其他机密信息
+
 Other workspaces’ applications start collapsed
 默认折叠其他工作区的应用
 
@@ -14368,6 +14572,72 @@ Passwords 已断开连接。Olo 将重新请求你的批准。
 Passwords on this screen has no SSH keys shared with it.
 此屏幕上的 Passwords 没有与其共享的 SSH 密钥。
 
+Synced {}
+{}已同步
+
+some items left out
+已跳过部分项目
+
+Redoing…
+正在重做…
+
+Deleted “{}”.
+已删除“{}”。
+
+Passwords was reset
+已重置 Passwords
+
+Opening {}
+正在打开 {}
+
+Keyring
+密钥环
+
+Unlock Keyring
+解锁密钥环
+
+Authentication required
+需要身份验证
+
+Unlock programs’ secrets
+解锁程序的机密信息
+
+Unlock at login
+登录时解锁
+
+Your login password changed. Type your previous password to unlock the secrets programs keep.
+您的登录密码已更改。请输入原来的密码，解锁程序保存的机密信息。
+
+Type your login password to unlock saved sign-ins, keys and Wi-Fi passwords.
+请输入登录密码，解锁已保存的登录信息、密钥和 Wi-Fi 密码。
+
+Type your login password once. Olo will unlock saved sign-ins, keys and Wi-Fi passwords when you log in.
+请输入一次登录密码。以后登录时，Olo 会解锁已保存的登录信息、密钥和 Wi-Fi 密码。
+
+Type your login password to move saved sign-ins, keys and Wi-Fi passwords from GNOME Keyring. Olo will unlock them when you log in.
+请输入登录密码，从 GNOME 密钥环迁移已保存的登录信息、密钥和 Wi-Fi 密码。以后登录时，Olo 会将它们解锁。
+
+A program needs the secrets in “{}”. Type your password to unlock the keyring.
+某个程序需要使用“{}”中的机密信息。请输入密码解锁密钥环。
+
+Only {} can sign in while a device is connected.
+有设备连接时，仅允许 {} 登录。
+
+Only an Olo session can start while a device is connected.
+有设备连接时，只能启动 Olo 会话。
+
+No one has signed in yet.
+尚无人登录。
+
+There’s no session named “{}”.
+没有名为“{}”的会话。
+
+There’s no account for “{}”.
+没有“{}”的账户。
+
+{} ended ({})
+{} 已结束（{}）
+
 Passwords unlocked without asking
 Passwords 已未经询问解锁
 
@@ -14683,13 +14953,13 @@ Power limit
 Power-saving profile
 节能配置
 
-Power: the GPUs' tuning is as it was here. {} Preferences ▸ Power sets it.
+Power: the GPUs’ tuning is as it was here. {} Preferences ▸ Power sets it.
 电源：GPU 保留了本机原有的调节设置。{} 可在“偏好设置 ▸ 电源”中更改。
 
-Power: the backup's GPU tuning couldn't be read, so it's as it was here.
+Power: the backup’s GPU tuning couldn’t be read, so it’s as it was here.
 电源：无法读取备份中的 GPU 设置，已保留本机原有设置。
 
-Power: what each power mode puts the processors and GPUs on came along; each GPU's own clocks are this computer's.
+Power: what each power mode puts the processors and GPUs on came along; each GPU’s own clocks are this computer’s.
 电源：已导入各电源模式下的 CPU 和 GPU 策略；各 GPU 的具体频率仍按本机设置。
 
 PowerShell
@@ -14905,6 +15175,18 @@ Programs on “{}” may use this computer through Olo Rex Client, as its permis
 Programs’ Secrets
 程序的机密信息
 
+Programs’ secrets are locked
+程序的机密信息已锁定
+
+Programs can’t read their sign-ins, keys and Wi-Fi passwords until you unlock them with your login password.
+用登录密码解锁后，程序才能读取登录信息、密钥和 Wi-Fi 密码。
+
+Olo can’t ask for your login password because Authentication isn’t running. Start it in Preferences ▸ Services.
+身份验证服务未运行，Olo 无法提示你输入登录密码。请在“偏好设置 ▸ 服务”中启动身份验证。
+
+Olo couldn’t open the keyring. See Preferences ▸ Security ▸ Codes & Secrets for details.
+Olo 无法打开密钥环。请前往“偏好设置 ▸ 安全性 ▸ 验证码与机密”查看详情。
+
 Programs’ secrets are locked: {}.
 程序的机密信息已锁定：{}。
 
@@ -15096,6 +15378,9 @@ other: 已再次运行 {n} 个作业。
 
 Range
 范围
+
+Rate
+传输速率
 
 Rate limited
 请求过于频繁
@@ -16420,7 +16705,7 @@ Saved {} from this computer’s Vault.
 Saved “{}”.
 已保存“{}”。
 
-Saved, but it can't be reopened: {}
+Saved, but it can’t be reopened: {}
 已保存，但无法重新打开：{}
 
 Saved: given to {} again at its next compaction.
@@ -16614,6 +16899,21 @@ Search: words, kind:, result:, since:
 
 Search: words, program:, level:, since:
 搜索：文字、program:、level:、since:
+
+All Columns
+所有列
+
+No rows.
+没有数据行。
+
+No rows match.
+没有匹配的行。
+
+{} table, {}
+{} 表格，{}
+
+Only the first {} of {} are shown and searched.
+共 {1}，仅显示和搜索前 {0} 行。
 
 Searching…
 正在搜索…
@@ -17653,6 +17953,9 @@ Slowest compiles
 Small
 小
 
+Small Month
+小日历
+
 Small: one line. Medium and Large: all it shows, Large's sky bigger.
 小尺寸仅显示一行。中、大尺寸显示全部信息，大尺寸的天空图更大。
 
@@ -18115,6 +18418,9 @@ Stop {} before updating Agent Screens.
 Stop {} of {} Screens
 停止 {} 个屏幕（共 {} 个）
 
+{} wasn’t started. Choose its conversation first.
+未启动 {}。请先选择它的对话。
+
 Stop {} to choose its conversation.
 停止 {} 以选择它的对话。
 
@@ -18556,6 +18862,9 @@ Tap
 Tap and drag
 轻点并拖移
 
+Tap Option (the Super key) on its own for the command palette
+单按 Option（Super 键）打开命令面板
+
 Tap the Windows key on its own for the command palette
 单按 Windows 键打开命令面板
 
@@ -18639,6 +18948,9 @@ Temperature ({})
 
 Terminal
 Terminal
+
+Ending the session will stop the shells in your Terminal tabs and the programs running in them. You may lose unsaved work.
+结束会话将停止 Terminal 各标签页中的 shell 和在其中运行的程序。未保存的工作可能会丢失。
 
 Terminal Daemon…
 Terminal 后台服务…
@@ -18730,7 +19042,7 @@ That isn't a value.
 That isn't one of the repository's worktrees.
 这不是此仓库的工作树。
 
-That isn't the backup's password.
+That isn’t the backup’s password.
 这不是此备份的密码。
 
 That isn’t a Copr project’s name.
@@ -18949,7 +19261,7 @@ The backup is damaged.
 The backup {} didn’t finish: {}
 备份 {} 未完成：{}
 
-The backup's password is needed to open it.
+The backup’s password is needed to open it.
 打开此备份需要其密码。
 
 The backups can’t be listed: {}.
@@ -19846,13 +20158,13 @@ This Olo was built from source: it upgrades from its build, not from releases.
 This Olo was built without Token Manager for hosts, so none can be installed.
 此 Olo 构建时未包含主机版 Token Manager，因此无法安装。
 
-This PDF can't be edited, so it can't be saved.
+This PDF can’t be edited, so it can’t be saved.
 此 PDF 无法编辑，因此无法保存。
 
-This PDF can't be edited.
+This PDF can’t be edited.
 此 PDF 无法编辑。
 
-This PDF can't be read.
+This PDF can’t be read.
 无法读取此 PDF。
 
 This PDF has no pages.
@@ -20107,7 +20419,7 @@ This is the recommended profile for this touchpad.
 This is your own account: systemd writes one link in it, {}/.config/systemd/user/sockets.target.wants/podman.socket.
 这是您自己的账户：systemd 会在其中写入一个链接，{}/.config/systemd/user/sockets.target.wants/podman.socket。
 
-This isn't an Olo backup.
+This isn’t an Olo backup.
 这不是 Olo 备份。
 
 This isn't the session at the computer, so the computer isn't restarted.
@@ -20365,6 +20677,9 @@ To use it again, quit Armada and rename it back to {}.
 To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 要使用它，请在偏好设置 ▸ Olo Rex Client中打开 Olo 输入助手。
 
+To watch a project’s agent, open Agent Screens in Olo Agent Armada.
+要查看项目中的智能体，请在 Olo Agent Armada 中打开“智能体屏幕”。
+
 To {}
 到 {}
 
@@ -20433,6 +20748,9 @@ Token Manager 无法读取它记录的客户端设置
 
 Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
 有请求正在处理，Token Manager 未能交接并保持运行。请在请求完成后点击更新。
+
+Token Manager couldn’t save {} ({}). It will try again in 30 seconds.
+Token Manager 无法保存 {}（{}）。将在 30 秒后重试。
 
 Token Manager couldn’t be opened: {}
 无法打开 Token Manager：{}
@@ -21811,6 +22129,9 @@ Voltage
 Volume
 音量
 
+Volume {}%
+音量 {}%
+
 Volume:
 卷：
 
@@ -21981,6 +22302,9 @@ Watch Agent Screens
 
 Watch for stuck processes, leaks and memory hogs
 监测卡死的进程、内存泄漏和内存占用过高的程序
+
+Watch this project’s agents here. Name a screen below to start your own.
+在这里查看此项目的智能体。要启动自己的屏幕，请在下方输入名称。
 
 Watchdog
 看门狗
@@ -22321,16 +22645,16 @@ Wi-Fi couldn't be turned on or off.
 Wi-Fi networks
 Wi-Fi 网络
 
-Wi-Fi: there's no NetworkManager here to save the networks in.
+Wi-Fi: there’s no NetworkManager here to save the networks in.
 Wi-Fi：本机没有 NetworkManager，无法保存网络。
 
-Wi-Fi: {} didn't come along ({}, set up with the other computer's certificates): join {} again here.
+Wi-Fi: {} didn’t come along ({}, set up with the other computer’s certificates): join {} again here.
 Wi-Fi：未导入 {0}（{1}，使用了另一台电脑的证书）。请在本机重新加入 {2}。
 
 Wi-Fi: {} saved here, {}.
 Wi-Fi：已在此保存 {}，{}。
 
-Wi-Fi: “{}” couldn't be saved here ({}).
+Wi-Fi: “{}” couldn’t be saved here ({}).
 Wi-Fi：未能在此保存“{}”（{}）。
 
 Wide
@@ -23797,6 +24121,30 @@ olo-complete didn't answer while learning.
 olo-complete didn’t start: Deskbar’s Upgrade installs it.
 olo-complete 未启动。可在 Deskbar 中选择“升级”来安装。
 
+Terminal Daemon
+Terminal 后台服务
+
+{n} shells
+other: {n} 个 shell
+
+Here in Terminal
+这里
+
+Elsewhere
+其他位置
+
+Not shown
+未显示
+
+olo-termd isn’t running.
+olo-termd 未运行。
+
+olo-termd isn’t responding.
+olo-termd 无响应。
+
+Couldn’t start olo-termd. {}
+无法启动 olo-termd。{}
+
 olo-termd is running (process {}, up {}).
 olo-termd 正在运行（进程 {}，已运行 {}）。
 
@@ -23943,6 +24291,9 @@ plugged in, charge limit {}%
 
 plugged in, held at the {}% limit
 已接电，电量保持在 {}% 的上限
+
+plugged in
+已接通电源
 
 plugged in, not charging
 已接电，未充电
@@ -24820,6 +25171,24 @@ other: “活动”中有 {n} 个新项目
 {n} new items on Agent Pins
 other: “智能体置顶”中有 {n} 个新项目
 
+{n} notifications
+other: {n} 条通知
+
+{n} snoozed
+other: 已延后 {n} 条
+
+Quiet by schedule
+定时勿扰
+
+{n} recordings
+other: {n} 个录屏
+
+{} of {n} recordings
+other: 共 {n} 个录屏，显示 {} 个
+
+{} × {} pixels
+{} × {} 像素
+
 {n} new notifications
 other: {n} 条新通知
 
@@ -25521,9 +25890,6 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 
 {} hasn’t answered for {} seconds
 {} 已 {} 秒未响应
-
-{} host account updated ({}) — live agents restarting with verified resume.
-主机的 {} 账户已更新（{}）— 正在运行的代理将重启，并经验证后恢复。
 
 {} hosts are not supported yet
 尚不支持 {} 主机
@@ -26908,10 +27274,10 @@ other: “{}”和另外 {n} 个程序仍在此窗口中运行。仍要关闭吗
 “{}” can use the requested item.
 “{}”可以使用请求的项目。
 
-“{}” can't be found.
+“{}” can’t be found.
 找不到“{}”。
 
-“{}” can't be imported. {}
+“{}” can’t be imported. {}
 无法导入“{}”。{}
 
 “{}” can't go inside itself.
@@ -27070,13 +27436,13 @@ other: “{}”和另外 {n} 个程序仍在此窗口中运行。仍要关闭吗
 “{}” isn't an IP address.
 “{}”不是 IP 地址。
 
-“{}” isn't in the Trash any more
+“{}” isn’t in the Trash any more
 “{}”已不在废纸篓中
 
 “{}” isn't known
 无法识别“{}”
 
-“{}” isn't there any more
+“{}” isn’t there any more
 “{}”已不在原处
 
 “{}” isn't understood
@@ -27181,10 +27547,13 @@ other: “{}”和另外 {n} 个程序仍在此窗口中运行。仍要关闭吗
 “{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
 “{}”未被删除，但无法放回原处：{}。它保存在 {}。
 
+“{}” wasn’t deleted. It’s now named “{}” in the backups folder.
+未删除“{}”。它在备份文件夹中，现已改名为“{}”。
+
 “{}” wasn’t deleted; it is now named “{}” in the same folder.
 “{}”未被删除；它现在在同一文件夹中名为“{}”。
 
-“{}”, made {}{}. What's checked comes back:
+“{}”, made {}{}. What’s checked comes back:
 “{}”，创建于 {}{}。将恢复勾选的内容：
 
 “{}”’s folder is now {}. Agents already running stay where they are.
@@ -27528,6 +27897,12 @@ A made-up place
 
 Prepare the Upgrade to Fedora {}…
 准备升级到 Fedora {}…
+
+New Screen on This Computer…
+在这台电脑上新建屏幕…
+
+New Screen on {}…
+在 {} 上新建屏幕…
 
 New Screen…
 新建屏幕…
@@ -28218,6 +28593,12 @@ Nothing to change.
 
 Setup kept your login screen because it can only restore GDM or SDDM.
 安装程序只能恢复 GDM 或 SDDM，因此保留了当前登录界面。
+
+Setup paused to protect running screens ({}). Check the Agent Screens app, too. Try again when the screens have stopped.
+为保护正在运行的屏幕（{}），设置已暂停。请同时检查“智能体屏幕”应用。屏幕停止后，请重试。
+
+Setup paused to protect running screens on this host ({}). Try again when the screens have stopped.
+为保护此主机上正在运行的屏幕（{}），设置已暂停。屏幕停止后，请重试。
 
 Olo couldn’t add the plymouth hook. Add plymouth after systemd or udev in the active mkinitcpio HOOKS list, then try again.
 Olo 无法添加 plymouth 钩子。请在 mkinitcpio 当前生效的 HOOKS 列表中将 plymouth 添加到 systemd 或 udev 之后，然后重试。
@@ -31591,6 +31972,123 @@ It needs a newer kernel (and linux-firmware with this computer's speaker tuning)
 A kernel update may restore sound.
 更新内核可能会恢复声音。
 
+Guard the keys against a flood of controller events
+防止控制器事件过多导致按键延迟
+
+Guard the Keys
+保护按键
+
+Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
+笔记本电脑的嵌入式控制器反复报告同一事件时，亮度键响应、充电状态更新和 USB-C 检测都可能延迟。一台 ThinkPad P1 曾每秒报告充电器状态 23 次。Olo 会为此内核编译 olo_ec_storm，并在每次启动时加载。模块在处理首个事件时只记录重复次数，让其他事件及时得到处理。
+
+TCP could send with BBRv3
+TCP 可以使用 BBRv3 发送数据
+
+Use BBRv3
+使用 BBRv3
+
+New TCP connections use {0}. BBRv3 estimates the available bandwidth and round-trip time to pace outgoing data. On a 50 Mbit/s link with a 40 ms round trip, BBRv3 sent 45.8 Mbit/s with a 43 ms round trip. CUBIC sent 47.1 Mbit/s with a 69 ms round trip. The sender controls the speed of incoming data. {1}
+新的 TCP 连接使用 {0}。BBRv3 通过估算可用带宽和往返时间来调整数据发送速度。在带宽为 50 Mbit/s、往返时间为 40 毫秒的链路上，BBRv3 的发送速度为 45.8 Mbit/s，往返时间为 43 毫秒。CUBIC 的发送速度为 47.1 Mbit/s，往返时间为 69 毫秒。接收数据的速度由发送方控制。{1}
+
+CUBIC is the Linux default. During an upload, it fills the queue on the slowest link until a packet drops. Other traffic waits behind it.
+Linux 默认使用 CUBIC。上传时，CUBIC 会填满最慢链路的队列，直到出现丢包。其他流量只能等待。
+
+In the same test, BBRv1 retransmitted 0.6% of its data and BBRv3 retransmitted 0.03%. Alongside a CUBIC connection, BBRv1 took 40 of the 50 Mbit/s. BBRv3 took 25 Mbit/s.
+在同一次测试中，BBRv1 重传了 0.6% 的数据，BBRv3 重传了 0.03%。与 CUBIC 连接共享 50 Mbit/s 的带宽时，BBRv1 占用 40 Mbit/s，BBRv3 占用 25 Mbit/s。
+
+This kernel supplies BBRv3 as {}. Olo selects it now and at every start.
+此内核提供的 BBRv3 名为 {}。Olo 会立即选用它，并在每次启动时选用它。
+
+Olo builds tcp_bbr3 in a few seconds the first time each new kernel starts. It loads the module at every start and uses it for new connections.
+每个新内核首次启动时，Olo 会用几秒钟编译 tcp_bbr3。每次启动时，Olo 都会加载该模块并将其用于新连接。
+
+Olo first installs the kernel headers, compiler and make.
+Olo 会先安装内核头文件、编译器和 make。
+
+The last attempt failed. {}
+上次尝试失败。{}
+
+Restart to use the updated BBRv3 module
+重启以使用更新后的 BBRv3 模块
+
+The running kernel still uses an older tcp_bbr3 module. Restart to load the installed version.
+当前运行的内核仍在使用旧版 tcp_bbr3 模块。重启后即可加载已安装的版本。
+
+Update the BBRv3 service
+更新 BBRv3 服务
+
+This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
+此电脑仍在使用旧版 olo-bbr3。早期版本每建立一个出站 TCP 连接就会泄漏 256 字节的内存。请更新服务，然后重启电脑以加载新模块。
+
+Post-Quantum Transition
+迁移到后量子密码
+
+Post-Quantum Transition…
+迁移到后量子密码…
+
+Post-Quantum Cryptography Transition
+迁移到后量子密码
+
+1. OS Upgrades
+1. 系统升级
+
+2. Keys & Tunnels
+2. 密钥与隧道
+
+3. Verification
+3. 验证
+
+Review Summary
+查看摘要
+
+Remaining Items
+待处理事项
+
+Protected Layers
+已受保护的层
+
+Protocols Set by Other Providers
+其他提供商制定的协议
+
+RSA {}-bit
+RSA {} 位
+
+DSA (1024-bit)
+DSA（1024 位）
+
+• {} ({}). Retire this key once its replacement is in use.
+• {}（{}）。启用新密钥后，请停用此密钥。
+
+• WireGuard {}. Add PresharedKey at both ends of the tunnel.
+• WireGuard {}。请在隧道两端添加 PresharedKey。
+
+• LUKS {} ({}). Back up the volume before encrypting it again offline.
+• LUKS {}（{}）。请先备份该卷，再离线重新加密。
+
+• {} ({}). {}
+• {}（{}）。{}
+
+SSH Key Rotation
+轮换 SSH 密钥
+
+Recommended OS-Level Upgrades
+建议的系统升级
+
+Apply Selected Upgrades
+应用所选升级
+
+Auditing system cryptography…
+正在检查系统加密设置…
+
+OS-Level Hardening
+系统加固
+
+All automatic OS-level post-quantum upgrades are already in place.
+系统已应用所有后量子密码自动升级。
+
+Olo’s Post-Quantum Encryption
+Olo 的后量子加密
+
 A firmware update may restore sound.
 更新固件可能会恢复声音。
 
@@ -31966,8 +32464,8 @@ Browser 和 Ladybird 会一起更新。
 Browser and services
 Browser 和服务
 
-Browser asks where to save each file. The file panel starts in your Downloads folder.
-Browser 会询问每个文件的保存位置。文件面板默认打开下载文件夹。
+Browser saves downloads in your Downloads folder.
+Browser 会将下载的文件保存在“下载”文件夹中。
 
 Browser can be moved once its private windows and the windows of its other profiles are closed.
 关闭隐私窗口和其他配置文件的窗口后即可移动 Browser。
@@ -31998,6 +32496,9 @@ Browser 无法显示页面位图。
 
 Browser could not open the page.
 Browser 无法打开页面。
+
+“{}” could not be found
+找不到“{}”
 
 Browser couldn’t clear all site data.
 Browser 未能清除全部网站数据。
@@ -32136,6 +32637,12 @@ Close another tab to free memory, then reload this page.
 
 Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
 关闭“{}”吗？未保存的更改可能会丢失。共用此进程的其他标签页将保持打开。
+
+Another copy of Browser is using this profile. Close that copy, then reload the page.
+另一个 Browser 实例正在使用此个人资料。请先关闭该实例，然后重新加载页面。
+
+Closing this window will stop this profile’s unfinished downloads.
+关闭此窗口会停止此个人资料中尚未完成的下载。
 
 Closing Browser now will stop unfinished downloads.
 现在关闭 Browser 会停止尚未完成的下载。
@@ -32395,8 +32902,8 @@ New Private Window
 No bookmarks yet.
 尚无书签。
 
-No downloads yet.
-尚无下载内容。
+No downloads to show.
+没有可显示的下载。
 
 No matching passkey was found.
 找不到匹配的通行密钥。
@@ -33298,6 +33805,15 @@ No accounts yet
 No account ready
 没有就绪的账户
 
+No account screens on this computer.
+此计算机上没有属于你账户的屏幕。
+
+No account screens on {}.
+{} 上没有属于你账户的屏幕。
+
+No account screens yet.
+你的账户还没有屏幕。
+
 Couldn’t save sign-in
 无法保存登录信息
 
@@ -33996,6 +34512,9 @@ Review Requests
 
 Run {}
 运行 {}
+
+Run {} or use the button below.
+运行 {} 或使用下方的按钮。
 
 Runs
 运行次数
@@ -34804,6 +35323,9 @@ Trust local project files
 Try Again…
 重试…
 
+The saved Claude plugin has changed. Check the skills/bundles folder on the host.
+保存的 Claude 插件已更改。请检查主机上的 skills/bundles 文件夹。
+
 Updating Olo’s skills…
 正在更新 Olo 技能…
 
@@ -34938,6 +35460,63 @@ No {} accounts
 
 Add an account to choose what Olo can use.
 添加账户并选择 Olo 可用的内容。
+
+Olo uses a separate Google Cloud project for each account.
+Olo 为每个账户使用单独的 Google Cloud 项目。
+
+Set Up with an Agent…
+用智能体设置…
+
+The setup agent needs Olo Passwords. With 1Password selected, set up the account by hand.
+设置智能体需要 Olo Passwords。选用 1Password 时，请手动设置账户。
+
+Claude Code sets up Google Cloud on its own screen. Olo Passwords fills in the login you choose without showing the agent your password.
+Claude Code 会在自己的屏幕上设置 Google Cloud。Olo Passwords 会填入你选择的登录项，智能体看不到密码。
+
+Reading logins from Olo Passwords…
+正在从 Olo Passwords 读取登录项…
+
+Olo Passwords couldn’t list your logins. {}
+Olo Passwords 无法列出你的登录项。{}
+
+Olo Passwords has no logins. Add a Google login there or set up the account by hand.
+Olo Passwords 中没有登录项。请在其中添加 Google 登录项，或手动设置账户。
+
+Enter the client ID and secret from the Google Cloud project for {}.
+请输入 {} 的 Google Cloud 项目中的客户端 ID 和客户端密钥。
+
+Sign in as {} to use this Google Cloud project.
+请以 {} 身份登录，才能使用此 Google Cloud 项目。
+
+Use DiskBackup’s Google Cloud project for {}. Keep the same client so DiskBackup can still see its backups.
+请使用 DiskBackup 为 {} 设置的 Google Cloud 项目。保留原来的客户端，以便 DiskBackup 继续查看备份。
+
+Enable the Gmail and CalDAV APIs. In Data Access, keep the Drive scope and add these two scopes.
+启用 Gmail 和 CalDAV API。在“数据访问权限”中，保留云端硬盘的范围并添加以下两个范围。
+
+Olo couldn’t load DiskBackup’s Google Drive client. Cancel and check the account again.
+Olo 无法载入 DiskBackup 的 Google 云端硬盘客户端。请取消操作并重新检查账户。
+
+Claude Code is working on the “{}” agent screen. You can follow along in Terminal. The account will appear here when setup finishes.
+Claude Code 正在智能体屏幕“{}”上工作。你可以在终端中查看进度。设置完成后，账户会显示在这里。
+
+Make a project
+创建项目
+
+Turn on its APIs
+启用 API
+
+Set up its sign-in
+设置登录
+
+Say what it may ask for
+选择应用可以请求的权限
+
+Publish it (External only)
+发布应用（仅限外部应用）
+
+Make its desktop client
+创建桌面客户端
 
 An agent sets up one Google Cloud project per account.
 代理会为每个账户设置一个 Google Cloud 项目。
@@ -36868,6 +37447,9 @@ Another import is already running. Wait for it to finish, then try again.
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager：本地缺少相关文件时，备份无法撤销替换此计算机密钥的操作。未作任何更改。请先恢复本地文件，或取消勾选 Token Manager。
 
+Backup couldn’t confirm that the Passwords key in the login keyring was still the same.
+备份无法确认登录密钥环中的 Passwords 密钥是否仍与原来相同。
+
 Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
 Passwords：本地缺少“passwords.vault”时，备份无法撤销替换此计算机密钥的操作。未作任何更改。请放回该文件，或打开 Passwords 新建一个保管库，然后重新导入。也可以取消勾选 Passwords。
 
@@ -36912,6 +37494,63 @@ The document’s file couldn’t be read, so the copy wasn’t saved.
 
 The document’s file couldn’t be read, so nothing was exported.
 未能读取文档文件，因此未导出任何内容。
+
+Use a name ending in “.{}” for this export.
+导出时请使用以“.{}”结尾的文件名。
+
+{} pictures
+{} 的图片
+
+Picture {}
+图片 {}
+
+“{}” couldn’t be read again.
+未能重新读取“{}”。
+
+This isn’t an RTF document.
+这不是 RTF 文稿。
+
+You don’t have permission to read this file.
+你没有读取此文件的权限。
+
+This is a folder.
+这是一个文件夹。
+
+StyledEdit can only open regular files.
+StyledEdit 只能打开普通文件。
+
+The computer couldn’t read or write the file.
+电脑无法读取或写入该文件。
+
+The temporary file changed during the save. Check “{}” before saving again.
+保存期间临时文件发生了变化。请先检查“{}”，再重新保存。
+
+StyledEdit is still checking this file. Wait for the check to finish, then try again.
+StyledEdit 仍在检查此文件。请等检查结束后再试。
+
+StyledEdit is about to restart. Save again after it restarts.
+StyledEdit 即将重新启动。请在重新启动后再次保存。
+
+{} is busy. Try moving its windows again later.
+{} 正忙。请稍后再尝试移动其窗口。
+
+StyledEdit couldn’t read the picture on the clipboard.
+StyledEdit 未能读取剪贴板中的图片。
+
+“{}” couldn’t be opened.
+未能打开“{}”。
+
+“{}” couldn’t be imported.
+未能导入“{}”。
+
+“{}” couldn’t be written.
+未能写入“{}”。
+
+“{}” couldn’t be shown in Tracker.
+未能在 Tracker 中显示“{}”。
+
+“{}” isn’t a picture StyledEdit can read.
+“{}”不是 StyledEdit 可读取的图片。
 
 StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
 StyledEdit 即将重启以完成升级，因此未导出任何内容。重启后再重新导出。
@@ -37041,6 +37680,9 @@ Token Manager 下次打开账户时会将其暂停。请在 Token Manager 中启
 
 Token Manager will pause its saved Antigravity accounts when it next opens them.
 Token Manager 下次打开时会暂停保存的 Antigravity 账户。
+
+Olo saved the command shortcuts from the backup’s settings in “commands.json”.
+Olo 已将备份设置中的命令快捷键保存到“commands.json”。
 
 1 of the backup’s files was already written here.
 备份中有 1 个文件已写入此处。
@@ -37204,6 +37846,66 @@ This disk can’t keep them with “{}”. The text was saved, and the header an
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 无法存放它的图片。请释放主文件夹中的空间，然后重新打开。
 
+Header & Footer
+页眉与页脚
+
+Page Header
+页眉
+
+Page Footer
+页脚
+
+Left:
+左侧：
+
+Center:
+居中：
+
+Right:
+右侧：
+
+Header Left
+页眉左侧
+
+Header Center
+页眉中间
+
+Header Right
+页眉右侧
+
+Footer Left
+页脚左侧
+
+Footer Center
+页脚中间
+
+Footer Right
+页脚右侧
+
+{page} shows the page number. {pages} shows the total.
+{page} 显示当前页码，{pages} 显示总页数。
+
+“{}” couldn’t be printed.
+未能打印“{}”。
+
+StyledEdit is still reading this document. Wait for it to finish, then print again.
+StyledEdit 仍在读取此文稿。请等读取完成后再次打印。
+
+The document changed while the Print panel was open. Check the document and print again.
+打印面板打开期间，文稿发生了变化。请检查文稿，然后再次打印。
+
+The document closed before it could be printed.
+文稿在打印前已关闭。
+
+The picture couldn’t be pasted.
+无法粘贴图片。
+
+StyledEdit couldn’t store the picture. Free some space in your home folder, then paste again.
+StyledEdit 无法保存图片。请释放主文件夹中的空间，然后重新粘贴。
+
+StyledEdit couldn’t store the picture. {}.
+StyledEdit 无法保存图片。{}。
+
 Its pictures couldn’t be stored. {}
 无法存放它的图片。{}
 
@@ -37218,6 +37920,36 @@ Save changes to “{}” before reverting?
 
 Save changes to “{}” before moving on?
 继续前要保存对“{}”的更改吗？
+
+Olo couldn’t load the restored command shortcuts. The previous shortcuts are still active.
+Olo 无法载入恢复的命令快捷键。原来的快捷键仍然有效。
+
+Bluetooth isn’t available on this screen.
+此屏幕上无法使用蓝牙。
+
+Some folder names can’t be shown.
+部分文件夹名称无法显示。
+
+The folder path isn’t valid UTF-8.
+文件夹路径不是有效的 UTF-8。
+
+The host couldn’t start reading it.
+主机无法开始读取。
+
+Download the latest Olo Agent Armada AppImage from GitHub Releases.
+请从 GitHub Releases 下载最新的 Olo Agent Armada AppImage。
+
+Stop recording and save the video before logging out?
+退出登录前要停止录制并保存视频吗？
+
+Stop recording and save the video before restarting?
+重新启动前要停止录制并保存视频吗？
+
+Stop recording and save the video before shutting down?
+关机前要停止录制并保存视频吗？
+
+Screenshot can’t find the original file. It may have moved or changed.
+截图找不到原始文件。文件可能已被移走或更改。
 
 Save changes to “{}” before logging out?
 退出登录前要保存对“{}”的更改吗？
@@ -38425,11 +39157,14 @@ Experimental
 Enable OTalk
 启用 OTalk
 
+OTalk Apps
+OTalk 应用
+
 New App…
 新建应用…
 
-With the OTalk pilot installed, you can run its apps and choose New App… from the Deskbar menu.
-安装 OTalk 试验版后，你可以运行 OTalk 应用，也可以在 Deskbar 菜单中选择“新建应用…”。
+Choose OTalk Apps from the O menu in Deskbar. To make your own app, choose New App…
+在 Deskbar 的 O 菜单中选择“OTalk 应用”。要创建自己的应用，请选择“新建应用…”
 
 Close all OTalk windows before turning off OTalk.
 停用 OTalk 前，请先关闭所有 OTalk 窗口。
@@ -40408,6 +41143,12 @@ Review the skill below. Setup grants no access and starts no agent.
 Rex couldn’t add the skill under a new name.
 Rex 无法以新名称添加技能。
 
+Timed out waiting for Rex.
+等待 Rex 响应超时。
+
+Rex isn’t running. Open Rex to browse files on remote hosts.
+Rex 未运行。请打开 Rex 以浏览远程主机上的文件。
+
 Rex couldn’t find your home folder.
 Rex 找不到您的主文件夹。
 
@@ -41862,6 +42603,102 @@ Wait for the last change to finish, then try again.
 
 This reply is too large. Shorten it and try again.
 回答过长。请缩短内容后重试。
+
+Open the Link in a New Window?
+要在新窗口中打开链接吗？
+
+Which Window Should Open the Link?
+要在哪个窗口中打开链接？
+
+Chrome has no open windows. “{}” will open in a new one.
+Chrome 没有打开的窗口。将在新窗口中打开“{}”。
+
+Chrome has one window left. To open “{}” there, press A or click the preview.
+Chrome 只剩一个窗口。要在此窗口中打开“{}”，请按 A 键或点按预览。
+
+Chrome has {} windows. To open “{}”, click a preview or press its letter.
+Chrome 打开了 {} 个窗口。要打开“{}”，请点按预览或按预览上标明的字母键。
+
+Members
+成员
+
+Login server
+登录服务器
+
+Shared server
+共享服务器
+
+Not in use
+未使用
+
+Person:
+用户：
+
+Since it last started
+自上次启动以来
+
+The last 500 lines
+最后 500 行
+
+To restart:
+重新启动命令：
+
+What went wrong:
+错误详情：
+
+Put Back…
+还原…
+
+Reading {}’s settings…
+正在读取 {} 的设置…
+
+Rex sets this as {}:
+Rex 将以 {} 身份设置以下值：
+
+Olo Rex Client sets these {} settings as {}:
+Olo Rex Client 将以 {1} 身份更改以下 {0} 项设置：
+
+Rex sets this back as {}:
+Rex 将以 {} 身份还原以下值：
+
+Olo Rex Client sets these {} settings back as {}:
+Olo Rex Client 将以 {1} 身份还原以下 {0} 项设置：
+
+Olo Rex Client sets these back as {}:
+Olo Rex Client 将以 {} 身份还原以下值：
+
+Olo Rex Client removes this as {}:
+Olo Rex Client 将以 {} 身份移除以下项目：
+
+New accounts
+新账户
+
+Accounts here
+此主机上的账户
+
+Rex service file
+Rex 服务文件
+
+out of date
+已过时
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+更改 {} 的设置需要 root 权限。{} 无法在该主机上免密使用 sudo。请解锁 Olo Passwords，或在其中添加 {} 上的 root 账户接受的密钥。
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+更改 {} 的设置需要 root 权限。{} 无法在该主机上免密使用 sudo。请选择 {} 上的 root 账户接受的密钥。如果都不接受，请在该主机的 /root/.ssh/authorized_keys 中添加您的公钥，然后重试。
+
+Start…
+启动…
+
+Stop…
+停止…
+
+Allow…
+允许…
+
+Olo Passwords has no SSH keys to offer
+Olo Passwords 中没有可用的 SSH 密钥
 
 Computer:
 电脑：
@@ -47350,9 +48187,6 @@ Removed items
 Reordered
 已重新排序
 
-Not shown
-未显示
-
 The example shows the same text.
 示例显示的文本相同。
 
@@ -47659,9 +48493,6 @@ Connect as your own account, not as root.
 Stop Server and Set Up
 停止服务器并设置
 
-Olo Passwords has no SSH keys to offer
-Olo Passwords 没有可用的 SSH 密钥
-
 Every session open on the shared server ends.
 共享服务器上所有已打开的会话都将结束。
 
@@ -47769,42 +48600,6 @@ It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on 
 
 The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
 登录服务器需要 systemd，但该计算机没有运行 systemd。请参阅 Rex 文档，了解如何使用 OpenRC 设置服务器。
-
-Login server
-登录服务器
-
-Shared server
-共享服务器
-
-Members
-成员
-
-Person:
-用户：
-
-Allow…
-允许…
-
-Start…
-启动…
-
-Stop…
-停止…
-
-Not in use
-未使用
-
-What went wrong:
-错误详情：
-
-Reading {}’s settings…
-正在读取 {} 的设置…
-
-Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
-更改 {} 的设置需要 root 权限。{} 无法在该主机上免密使用 sudo。请解锁 Olo Passwords，或在其中添加 {} 上的 root 账户接受的密钥。
-
-Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
-更改 {} 的设置需要 root 权限。{} 无法在该主机上免密使用 sudo。请选择 {} 上的 root 账户接受的密钥。如果都不接受，请在该主机的 /root/.ssh/authorized_keys 中添加您的公钥，然后重试。
 
 Set Up Account Items {}
 设置 {} 项

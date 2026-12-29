@@ -56,7 +56,8 @@ pub struct Style {
 pub struct Picture {
     /// Where its file is: from the document's folder when relative
     /// (`resolve`).
-    pub path: String,
+    #[serde(with = "crate::snapshot_path::file")]
+    pub path: PathBuf,
     /// Points across and down.
     pub width: f32,
     pub height: f32,
@@ -752,6 +753,9 @@ impl Doc {
         // Typing over a selection starts a step that what's typed next
         // joins, so one undo brings the selection back.
         let kind = match (removed.is_empty(), inserted.chars().count()) {
+            // A named edit such as Paste is a separate undo step even
+            // when it inserts one letter between two typed letters.
+            _ if self.naming.is_some() => EditKind::Other,
             (_, 1) if !inserted.contains(char::is_whitespace) => EditKind::Typing,
             (false, 0) if removed.len() <= 4 => EditKind::Deleting,
             _ => EditKind::Other,
@@ -783,8 +787,6 @@ impl Doc {
     /// the pending typing style, the style of what it replaces, or the
     /// style of the character before it.
     fn splice(&mut self, removed: Range<usize>, inserted: &str) {
-        // (Where its lines were, before they move.)
-        self.note_edit(&removed, inserted);
         let p = removed.start;
         let added = match &self.clip {
             Some((text, runs)) if text == inserted => runs.clone(),
@@ -801,6 +803,12 @@ impl Doc {
                 vec![Run { len: inserted.len(), style }]
             }
         };
+        self.splice_runs(removed, inserted, added);
+    }
+
+    fn splice_runs(&mut self, removed: Range<usize>, inserted: &str, added: Vec<Run>) {
+        self.note_edit(&removed, inserted);
+        let p = removed.start;
         let start = split_at(&mut self.runs, removed.start);
         let end = split_at(&mut self.runs, removed.end);
         self.runs.splice(start..end, added);
@@ -1071,20 +1079,46 @@ impl Doc {
     /// Put picture `pic` in place of bytes `range`: its character in the
     /// style around it, as one step to undo.
     pub fn insert_picture(&mut self, range: Range<usize>, pic: Picture, selection: Range<usize>) -> Change {
-        let mut style = self.style_at(range.start);
-        style.picture = Some(pic);
-        style.link = None;
-        let ch = PICTURE.to_string();
-        self.push_undo(range.clone(), ch.len(), selection, "Insert Picture", range.clone());
+        self.replace_selection(range, Some(pic), selection)
+    }
+
+    pub fn clear_selection(&mut self, selection: Range<usize>) -> Change {
+        self.replace_selection(selection.clone(), None, selection)
+    }
+
+    /// As in the editor, replacing a selection empties cells without
+    /// joining them. Keep each separator's formatting and link too.
+    fn replace_selection(&mut self, range: Range<usize>, picture: Option<Picture>, selection: Range<usize>) -> Change {
+        let mut text = String::new();
+        let mut runs = Vec::new();
+        let step = if let Some(pic) = picture {
+            let mut style = self.style_at(range.start);
+            style.picture = Some(pic);
+            style.link = None;
+            text.push(PICTURE);
+            runs.push(Run { len: PICTURE.len_utf8(), style });
+            "Insert Picture"
+        } else {
+            "Delete"
+        };
+        if self.paras[self.paras_in(range.clone())].iter().any(|para| para.row.is_some()) {
+            for (i, separator) in self.text[range.clone()].match_indices(['\t', '\n']) {
+                let mut style = self.style_at(range.start + i + 1);
+                style.picture = None;
+                text.push_str(separator);
+                runs.push(Run { len: 1, style });
+            }
+        }
+        if text == self.text[range.clone()] && !text.contains(PICTURE) {
+            return Change { removed: range.start..range.start, inserted: 0 };
+        }
+        self.push_undo(range.clone(), text.len(), selection, step, range.clone());
         self.last_edit = None;
-        let clip = self.clip.take();
-        self.typing = Some((range.start, style));
-        self.splice(range.clone(), &ch);
         self.typing = None;
-        self.clip = clip;
+        self.splice_runs(range.clone(), &text, runs);
         self.redo.clear();
         self.generation += 1;
-        Change { removed: range, inserted: ch.len() }
+        Change { removed: range, inserted: text.len() }
     }
 
     /// The pictures in bytes `range` (a paragraph): each one's character's
@@ -1257,10 +1291,6 @@ pub struct Loaded {
     /// We may not write it.
     pub read_only: bool,
     pub styles_unreadable: bool,
-    /// The file's own place, its links followed: its pictures' paths are
-    /// taken from its folder (a link to a document in another folder).
-    /// None when there is none, or its name isn't UTF-8 (`real_folder`).
-    pub real: Option<PathBuf>,
     /// Which file was read (`Identity`), as it was when read.
     pub identity: Option<Identity>,
     /// The name's entry, its links followed (`files::entry`), whatever
@@ -1290,13 +1320,21 @@ struct Formatting {
 
 fn formatting(file: &File) -> io::Result<Formatting> {
     use attributes::get;
+    // A malformed page or wrap setting shouldn't hide the document's
+    // styles. Keep reporting failures to read the file itself.
+    fn optional<T>(setting: io::Result<Option<T>>) -> io::Result<Option<T>> {
+        match setting {
+            Err(e) if matches!(e.kind(), io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof) && e.raw_os_error().is_none() => Ok(None),
+            other => other,
+        }
+    }
     let names = attributes::names(file)?;
     Ok(Formatting {
         runs: get(file, &names, ATTR_STYLES)?,
         paras: get(file, &names, ATTR_PARAS)?,
         align: get(file, &names, ATTR_ALIGN)?.unwrap_or_default(),
-        wrap: get(file, &names, ATTR_WRAP)?,
-        page: get(file, &names, ATTR_PAGE)?,
+        wrap: optional(get(file, &names, ATTR_WRAP))?,
+        page: optional(get(file, &names, ATTR_PAGE))?,
     })
 }
 
@@ -1356,7 +1394,7 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     let identity = identity_of(&file);
     #[cfg(test)]
     testing::opened(path);
-    let place = Place { real: real_folder(&entry.path()).map(|_| entry.path()), read_only: !entry.may_write(&file), entry: entry.path() };
+    let place = Place { read_only: !entry.may_write(&file), entry: entry.path() };
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     // A Rich Text file, as StyledEdit saves one: the document in it.
@@ -1373,7 +1411,7 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     let legacy = runs.is_some() || paras.is_some() || align != Align::Left;
     let wrap = wrap.unwrap_or(true);
     if let Some(runs) = &mut runs {
-        crate::pictures::absolute(runs, place.real.as_deref().unwrap_or(path));
+        crate::pictures::absolute(runs, &place.entry);
     }
     Ok(Loaded {
         text,
@@ -1385,7 +1423,6 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
         latin1,
         read_only: place.read_only,
         styles_unreadable,
-        real: place.real,
         identity,
         entry: Some(place.entry),
         legacy,
@@ -1393,11 +1430,9 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     })
 }
 
-/// Where a file read is: its entry, the same with its folder's name
-/// UTF-8 (`real_folder`), and whether it may be written.
+/// The entry we read and whether we can write it.
 struct Place {
     entry: PathBuf,
-    real: Option<PathBuf>,
     read_only: bool,
 }
 
@@ -1450,21 +1485,11 @@ fn load_rich_text(file: &File, bytes: &[u8], identity: Option<Identity>, place: 
         latin1: false,
         read_only: place.read_only,
         styles_unreadable: false,
-        real: place.real,
         identity,
         entry: Some(place.entry),
         legacy: false,
         marked: Some(marked),
     })
-}
-
-/// The folder of `real` (a file's path, its links followed) when that
-/// folder's name is UTF-8: its pictures' paths are taken from that
-/// folder. (A picture's path is a string, so one in a folder named
-/// otherwise would be read from a name changed in the reading; the
-/// document's own folder, as before links were followed, is used then.)
-pub fn real_folder(real: &Path) -> Option<&Path> {
-    real.parent().filter(|folder| folder.to_str().is_some())
 }
 
 /// Whether `path` has a Rich Text file's name: a document saved there is
@@ -1592,19 +1617,51 @@ pub fn refused(r: crate::entry::Refused) -> io::Error {
     }
 }
 
-/// Write a Markdown, plain text or code document's text in place, whole
-/// (a draft beside its file, moved over it, keeping its permissions; a
-/// link at the name followed, never replaced), Wrap Lines and the header
-/// and footer beside it. Nothing at the name is checked first, as ever.
-/// A folder that couldn't be synced once the file was there says which
-/// file that is (`Refused::Failed`'s `put`). On a worker thread.
-pub fn save(path: &Path, text: &str, wrap: bool, page: Option<&Page>) -> Result<Written, crate::entry::Refused> {
-    let Some(entry) = crate::entry::Entry::open(path)? else { return Err(io::Error::from(io::ErrorKind::NotFound).into()) };
+/// Save and Save All may replace only the file the window read or wrote
+/// at this entry. A link can move to a second name for the same file.
+/// A missing file can be created, provided the name stays free.
+pub fn replacing(entry: &crate::entry::Entry, known: Option<&(Identity, PathBuf)>) -> Result<Option<Identity>, crate::entry::Refused> {
+    use crate::entry::{Held, Refused};
+    match (entry.look()?, known) {
+        (Held::Nothing, _) => Ok(None),
+        (Held::File(there), Some((read, at))) if there == *read && entry.path() == *at => {
+            // Permission to rename in the folder needn't include permission to edit this file.
+            if !entry.writable() {
+                return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
+            }
+            Ok(Some(there))
+        }
+        _ => Err(Refused::Changed { kept: None }),
+    }
+}
+
+/// Save Markdown, plain text or code without changing its text or undo history.
+pub fn save_text(
+    entry: &crate::entry::Entry,
+    known: Option<&(Identity, PathBuf)>,
+    text: &str,
+    wrap: bool,
+    page: Option<&Page>,
+    calls: &dyn crate::entry::Calls,
+    sealed: &mut Option<(PathBuf, Identity)>,
+) -> Result<Written, crate::entry::Refused> {
+    let replacing = replacing(entry, known)?;
     let mode = entry.mode()?;
     let mut draft = entry.draft(if mode.is_some() { 0o600 } else { 0o666 })?;
     let (kept, identity) = write_draft(&mut draft, text.as_bytes(), wrap, page, mode)?;
-    entry.put_in_place(draft, &crate::entry::System)?;
+    *sealed = Some((draft.path(), identity));
+    match replacing {
+        None => entry.put_new(draft, calls),
+        Some(there) => entry.replace(draft, &there, calls),
+    }?;
     Ok(Written { page: kept, identity, entry: entry.path() })
+}
+
+#[cfg(test)]
+pub fn save(path: &Path, text: &str, wrap: bool, page: Option<&Page>) -> Result<Written, crate::entry::Refused> {
+    let entry = crate::entry::Entry::open(path)?.unwrap();
+    let known = Identity::at(path)?.map(|id| (id, entry.path()));
+    save_text(&entry, known.as_ref(), text, wrap, page, &crate::entry::System, &mut None)
 }
 
 /// Read a file's identity as it was read (`Loaded::identity`).
@@ -2020,7 +2077,7 @@ mod tests {
         std::fs::create_dir_all(&elsewhere).unwrap();
         let picture = real.join("printer.png");
         std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/richtext/testdata/printer.png"), &picture).unwrap();
-        let style = Style { picture: Some(Picture { path: picture.to_string_lossy().into_owned(), width: 48.0, height: 48.0, alt: String::new() }), ..Style::default() };
+        let style = Style { picture: Some(Picture { path: picture.clone(), width: 48.0, height: 48.0, alt: String::new() }), ..Style::default() };
         let path = real.join("note.txt");
         legacy(&path, "\u{FFFC}", &[Run { len: 3, style: style.clone() }], &[], Align::Left, true, None).unwrap();
         let link = elsewhere.join("note.txt");
@@ -2131,10 +2188,8 @@ mod tests {
         assert_eq!((l.text.as_str(), l.read_only), ("fixed", true), "the read-only file read was taken for the one put there after");
     }
 
-    /// Through a link into a folder whose name isn't UTF-8, a styled
-    /// document's picture is read beside the link, as it was before links
-    /// were followed. (Read from the real folder, the picture's path, a
-    /// string, lost that name's bytes and led to another file.)
+    /// A document opened directly or through a link must use the
+    /// picture in its own folder, even if the name isn't UTF-8.
     #[test]
     fn a_document_through_a_link_into_a_folder_named_beyond_utf8_keeps_its_picture() {
         use std::os::unix::ffi::OsStrExt as _;
@@ -2153,11 +2208,14 @@ mod tests {
         legacy(&folder.join("note.txt"), "\u{FFFC}", &[Run { len: 3, style }], &[], Align::Left, true, None).unwrap();
         let reports = scratch.path().join("Reports");
         std::os::unix::fs::symlink(&folder, &reports).unwrap();
-        let link = reports.join("note.txt");
-        let runs = load(&link).unwrap().runs.unwrap();
-        let shown = PathBuf::from(&runs[0].style.picture.as_ref().unwrap().path);
-        assert_eq!(std::fs::read(&shown).unwrap(), printer, "another file taken for its picture: {shown:?}");
-        assert!(crate::pictures::decode_sized(&shown).is_ok(), "its picture doesn’t draw");
+        for dir in [&reports, &folder] {
+            let runs = load(&dir.join("note.txt")).unwrap().runs.unwrap();
+            let snapshot = serde_json::to_vec(&runs).unwrap();
+            let restored: Vec<Run> = serde_json::from_slice(&snapshot).unwrap();
+            let shown = PathBuf::from(&restored[0].style.picture.as_ref().unwrap().path);
+            assert_eq!(std::fs::read(&shown).unwrap(), printer, "another file taken for its picture: {shown:?}");
+            assert!(crate::pictures::decode_sized(&shown).is_ok(), "its picture doesn’t draw");
+        }
     }
 
     #[test]
@@ -2244,6 +2302,18 @@ mod tests {
         assert_eq!(loaded.align, Align::Center);
         assert!(loaded.page.is_none() && loaded.wrap && !loaded.styles_unreadable);
         assert_eq!(loaded.runs.unwrap(), [Run { len: 1, style: bold() }]);
+        // Optional settings can be truncated independently of the styles.
+        attributes::set_raw(&file, ATTR_PAGE, b"{").unwrap();
+        attributes::set_raw(&file, ATTR_WRAP, b"false").unwrap();
+        let loaded = load(&path).unwrap();
+        assert!(!loaded.wrap && loaded.page.is_none() && !loaded.styles_unreadable);
+        assert_eq!(loaded.runs.unwrap(), [Run { len: 1, style: bold() }]);
+        attributes::set_raw(&file, ATTR_PAGE, &serde_json::to_vec(&Page::default()).unwrap()).unwrap();
+        attributes::set_raw(&file, ATTR_WRAP, b"broken").unwrap();
+        let loaded = load(&path).unwrap();
+        assert!(loaded.wrap && loaded.page.is_some() && !loaded.styles_unreadable);
+        assert_eq!(loaded.align, Align::Center);
+        assert!(!styles_seen(&path).unwrap().unreadable);
     }
 
     fn kinds(d: &Doc) -> Vec<Kind> {

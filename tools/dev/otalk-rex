@@ -50,7 +50,16 @@ time limit, Off and a server that offers only a fixed hold.
 Use --client-case notification-restart with olo-notifications to check
 a pending terminal alert while a private Rex server restores the same tabs.
 Use --client-case pinned-restart to restart a private Rex server with
-a detached tab and Quick Terminal open. Both wait for their original sessions.
+a detached tab and Quick Terminal open. Check session links during a
+restart, from each pinned shell and after closing the detached window.
+Use --client-case reload-hosts with olo-session to reload the desktop
+with one active port forward and a second host left disconnected.
+Use --client-case menu-languages to switch the running desktop through
+all installed languages and operate Status from the native View menu.
+Use --client-case profile-upgrade with olo-preferences to open each saved
+format, inspect it with the keyboard, make one change and reopen the same tab.
+Use --client-case agents to inspect session naming across a client restart.
+Add --codex-bin to check skill discovery offline with a local Codex executable.
 Use --client-case server-restart-host with a second host selected. The
 local restart must leave that host's client and program running.
 Use --client-case server-restart alone to cancel and retry a restart on a
@@ -485,7 +494,7 @@ class Desktop(DEV["Session"]):
                 self.capture(name, window, nodes, scale, mode != "light")
                 if mode == "night":
                     # A normal screenshot omits the display's night adjustment.
-                    self.ipc("screenshot", path=str(OUT / f"{name}-display.png"), as_shown=True)
+                    DEV["save_frame"](self, OUT / f"{name}-display.png", as_shown=True)
         print("Checked", label, flush=True)
 
     def gone(self, title):
@@ -1541,6 +1550,64 @@ def exercise_preference_views(session, owner, path, action):
     save_report("preferences-views", evidence)
 
 
+def set_language(session, code):
+    settings = session.ipc("get_settings")["settings"]
+    if settings["language"] != code:
+        session.ipc("set_settings", settings=dict(settings, language=code))
+
+
+def exercise_menu_languages(session, owner, target, invoke):
+    """Keep native and OTalk commands together through live language changes."""
+    desk = session.desktop()
+    check(session.args.client_case == ["menu-languages"] and WORK == Path.cwd() == Path("/work")
+          and desk.get("OLO_TEST_DESKTOP") == session.name and not desk.get("OLO_REAL_SESSION")
+          and session.scratch == WORK / "desk" and session.private_socket().is_socket()
+          and Path(f"/proc/{owner['pid']}/exe").samefile(session.client_binary), "Use the private OTalk desktop.")
+    surface = owner["surface"]
+    words = Path("/src/data/words")
+    titles = {"": ("View", "This computer")}
+    for path in sorted(words.glob("*.txt")):
+        if path.stem != "en":
+            lines = path.read_text().splitlines()
+            titles[path.stem] = (lines[lines.index("View") + 1], lines[lines.index("This computer") + 1])
+    check("de" in titles, "The desktop word catalogs are missing.")
+    initial = session.ipc("get_settings")["settings"]["language"]
+    results = []
+
+    def menu():
+        return session.menu(menus_window=surface)["entries"]
+
+    def status():
+        [item] = [e for e in menu() if e["command"] == "otalk:status" and e["enabled"]]
+        return item["checked"]
+
+    try:
+        for code, (caption, local) in titles.items():
+            set_language(session, code)
+            entries = wait_for(f"View in {code or 'English'}", lambda: (rows := menu()) and any(
+                e["command"] == "activity.window" and e["path"] == [caption] for e in rows) and rows, 8)
+            for command in ("activity.window", "otalk:tabs", "otalk:status"):
+                paths = [e["path"] for e in entries if e["command"] == command]
+                check(paths == [[caption]], f"Expected {command} under {caption}. Found {paths}.")
+            for expected in (False, True):
+                check(session.menu(invoke_window=dict(surface=surface, command="otalk:status"))["ok"], "Rex declined Status.")
+                wait_for("the updated Status check mark", lambda: status() == expected, 5)
+            listing = invoke("inventory")
+            [host] = listing["hosts"]
+            check(listing["current"]["id"] == target, "Changing the language replaced the selected session.")
+            [tree] = [t for t in session.menu(tree=True) if t.get("surface") == surface]
+            check(host["name"] == local and any(n.get("name") == local and not n.get("offscreen") for n in tree["nodes"]),
+                  f"Expected {local} in the sidebar and host list. Got {host['name']}.")
+            if code == "de":
+                session.snapshot("translated-menu", owner["title"])
+            results.append(dict(language=code or "en", menu=caption, host=local, status=True))
+    finally:
+        set_language(session, initial)
+    save_report("menu-languages", results)
+    check(not session.failures, f"Review the translated menu layouts in {session.failures}.")
+    print(f"Checked View and Status in {len(results)} languages on one window.", flush=True)
+
+
 def exercise_links(session, title, target, intent, instance):
     """Forward known destinations to the one running workspace in this profile."""
     from urllib.parse import urlencode
@@ -2570,13 +2637,19 @@ with open(sys.argv[1], "rb") as messages:
           "The job changed a Studio tab or pane.")
 
 
+def deskbar_profile(session):
+    if session.args.client_case == ["deskbar"]:
+        return WORK / "desk/desks" / session.name / "home/.local/share/olo/otalk"
+    return WORK / "desk/profile"
+
+
 def exercise_attention(session, title, target, intent, bar_pid):
     """Check the count on the private OTalk row and the unread mark on its window."""
     owner = session.front(title)
     desktop = session.desktop()
     app = owner["app_id"]
     runtime = session.scratch / "run"
-    check(session.profile == WORK / "desk/profile" and runtime == Path(desktop["XDG_RUNTIME_DIR"])
+    check(session.profile.resolve(strict=True) == session.profile == deskbar_profile(session) and runtime == Path(desktop["XDG_RUNTIME_DIR"])
           and Path(f"/proc/{bar_pid}/exe").samefile("/target/debug/olo-deskbar")
           and Path(f"/proc/{owner['pid']}/exe").samefile(DEV["PROGRAM"]) and app.startswith("olo.otalk."),
           "Expected the fixture’s Deskbar and OTalk window.")
@@ -2662,7 +2735,7 @@ def exercise_deskbar(session, title, target, intent):
 
     desktop = session.desktop()
     bus = session.scratch / "desks" / session.name / "bus"
-    check(session.profile == WORK / "desk/profile" and bus.resolve(strict=True) == bus and bus.is_socket()
+    check(session.profile.resolve(strict=True) == session.profile == deskbar_profile(session) and bus.resolve(strict=True) == bus and bus.is_socket()
           and desktop["DBUS_SESSION_BUS_ADDRESS"] == f"unix:path={bus}"
           and session.env["REX_SERVER_SOCKET"] == ENDPOINT == os.environ.get("REX_SERVER_SOCKET") == "unix:///work/rex.sock",
           "Deskbar needs the fixture's private bus and Rex server.")
@@ -4208,109 +4281,6 @@ def exercise_intents(session, title, target, intent, sample):
     print("Checked all six local Rex intents and returned to Studio.", flush=True)
 
 
-def exercise_agent_setup(session, title, studio, intent):
-    """Review the exact file before consenting. The desktop owns a separate home."""
-    root = WORK / "desk"
-    home = root / "desks" / session.name / "home"
-    desktop = session.desktop()
-    check(session.args.client_case == ["agents"] and Path.cwd() == WORK == Path("/work")
-          and session.profile.resolve(strict=True) == root / "profile"
-          and home == home.resolve(strict=True) == Path(desktop["HOME"])
-          and desktop["OLO_TEST_DESKTOP"] == session.name and session.private_socket().is_socket()
-          and (WORK / "rex.sock").is_socket() and os.getuid() != 0, "Expected a disposable Rex client.")
-    config = session.ipc("get_settings")["settings"]["rex"]
-    tabs = [w["window_id"] for w in view(studio)["windows"]]
-    owner = session.front(title)
-    dialog = "Set Up Coding Agents"
-    skill = home / ".agents/skills/olo-rex/SKILL.md"
-    check(not os.path.lexists(home / ".agents"), "Expected a new test home.")
-    opened = intent("RunRexActionIntent", action="client.agents.setup")
-    check(opened["result"] == "actions", "Coding agent setup did not open.")
-    session.click("Set Up Coding Agents…", title)
-    window, _ = session.find("Install Skill", dialog, role="Button", enabled=False)
-    check(window["pid"] == owner["pid"], "Unexpected owner of agent setup.")
-    session.find("Scan Again", dialog, role="Button", enabled=True)
-    session.snapshot("agents-empty", dialog)
-    (home / ".codex").mkdir(mode=0o700)
-    session.click("Scan Again", dialog)
-    session.find("Install Skill", dialog, role="Button", enabled=True)
-    session.find(str(skill), dialog, role="Label")
-    _, document = session.find(lambda n: n.get("value", "").startswith("---\nname: olo-rex\n"), dialog, role="Document")
-    option = "Ask agents to name new sessions"
-    _, names = session.find(option, dialog, role="CheckBox", enabled=True)
-    check(not names["checked"] and "session rename" not in document["value"], "Session naming must start off.")
-    # The Document node leaves off the final line terminator.
-    preview = document["value"].removesuffix("\n").encode() + b"\n"
-    session.snapshot("agents-preview", dialog)
-    session.click(option, dialog, "CheckBox")
-    session.find(lambda n: "session rename" in n.get("value", ""), dialog, role="Document")
-    session.click("Cancel", dialog)
-    wait_for("cancelled agent setup", lambda: all(w["title"] != dialog for w in session.screen()))
-    check(not os.path.lexists(home / ".agents"), "Preview wrote to the skill folder.")
-    session.click("Set Up Coding Agents…", title)
-    session.find(str(skill), dialog, role="Label")
-    _, names = session.find(option, dialog, role="CheckBox", enabled=True)
-    check(not names["checked"], "A discarded naming choice survived Cancel.")
-    session.click("Install Skill", dialog)
-    session.find("Undo Setup", dialog, role="Button", enabled=True)
-    check(skill.resolve(strict=True) == skill and skill.read_bytes() == preview
-          and skill.stat().st_mode & 0o777 == 0o600, "Installed skill differs from the approved text or permissions.")
-    session.snapshot("agents-installed", dialog)
-    session.click("Undo Setup", dialog)
-    session.find("Install Skill", dialog, role="Button", enabled=True)
-    check(not os.path.lexists(home / ".agents") and not list((home / ".codex").iterdir()), "Undo left agent files behind.")
-    config_home = Path(desktop["XDG_CONFIG_HOME"])
-    check(config_home.resolve(strict=True) == home.parent / "config", "Expected private OpenCode settings.")
-    (config_home / "opencode").mkdir(mode=0o700)
-    session.click("Scan Again", dialog)
-    session.find(lambda n: "Codex, OpenCode" in (n.get("name"), n.get("value")), dialog)
-    session.click(option, dialog, "CheckBox")
-    _, labeled = session.find(lambda n: "session rename" in n.get("value", ""), dialog, role="Document")
-    session.click("Install Skill", dialog)
-    session.find("Undo Setup", dialog, role="Button", enabled=True)
-    session.find(option, dialog, role="CheckBox", enabled=False)
-    named = labeled["value"].removesuffix("\n").encode() + b"\n"
-    check(skill.read_bytes() == named, "The naming instructions changed.")
-    session.snapshot("agents-shared", dialog)
-    session.click("Undo Setup", dialog)
-    session.find("Install Skill", dialog, role="Button", enabled=True)
-    check(not os.path.lexists(home / ".agents") and not list((config_home / "opencode").iterdir()), "Extra OpenCode files remained.")
-    session.click("Cancel", dialog)
-    wait_for("closing agent setup", lambda: all(w["title"] != dialog for w in session.screen()))
-
-    # Simulate a previous setup without giving this window an Undo receipt.
-    check(not os.path.lexists(home / ".agents") and skill.resolve() == skill
-          and session.private_socket().is_socket(), "Expected an unused private skill folder.")
-    skill.parent.mkdir(parents=True, mode=0o700)
-    with skill.open("xb") as fixture:
-        fixture.write(named)
-    before = skill.stat()
-    session.click("Set Up Coding Agents…", title)
-    panel, _ = session.find(str(skill), dialog, role="Label")
-    check(panel["pid"] == owner["pid"], "Unexpected owner of the reopened skill preview.")
-    _, names = session.find(option, dialog, role="CheckBox", enabled=False)
-    session.find("Install Skill", dialog, role="Button", enabled=False)
-    try:
-        check(names["checked"] and not session.locate("Undo Setup", dialog, role="Button"),
-              "Setup forgot the installed naming choice or offered to remove an existing skill.")
-        session.find("The skill is installed. The next agent session can use it.", dialog, role="Label")
-        session.find(lambda n: n.get("value", "").removesuffix("\n").encode() + b"\n" == named, dialog, role="Document")
-    finally:
-        session.snapshot("agents-reopened", dialog)
-    session.click("Cancel", dialog)
-    session.gone(dialog)
-    check(os.path.samestat(before, skill.stat()) and before.st_mtime_ns == skill.stat().st_mtime_ns
-          and skill.read_bytes() == named, "Review changed the previously installed skill.")
-    session.click("Close", title)
-    wait_for("the terminal", lambda: session.locate(lambda n: True, title, role="Terminal"))
-    check(config == session.ipc("get_settings")["settings"]["rex"]
-          and tabs == [w["window_id"] for w in view(studio)["windows"]], "Setup changed grants or sessions.")
-    save_report("agent-setup", dict(preview_bytes=len(preview), cancel=True, installed=True, undone=True,
-                                   session_names="opt-in", shared=["Codex", "OpenCode"], grants_unchanged=True,
-                                   existing_names=True, existing_unchanged=True))
-    print("Checked skill preview, Cancel, private installation and Undo.", flush=True)
-
-
 def setup_sync(session, title, studio, intent):
     """Read setup from the private server and observe edits from a second client."""
     owner = session.front(title)
@@ -4530,7 +4500,7 @@ def workspace_controls(session, title, target):
               "Expected the private setup desktop and only this computer.")
         session.click("Host Permissions…", title)
         caption = "This computer · Olo Rex Client (otalk)"
-        panel, _ = session.find(lambda n: n.get("name") == "Permissions" and n.get("selected"), caption, role="ListItem")
+        panel, _ = session.find(lambda n: n.get("name") == "Permissions" and n.get("selected"), caption, role="Tab")
         check(panel["pid"] != guide_owner["pid"] and Path(f"/proc/{panel['pid']}/exe").samefile("/target/debug/olo-preferences"),
               "Host Permissions did not open the private Preferences window.")
         session.find("Sessions on this computer may:", caption, role="Label")
@@ -4623,25 +4593,36 @@ def exercise_startup(session, title, target, intent, invoke):
     pid = int(session.launch("open", "rex").split()[-1])
     check(pid != first["pid"], "The first client did not exit.")
 
-    def hidden():
+    def hidden(label=None):
         check(not any(w.get("pid") == pid for w in session.screen()), "The background launch showed a window.")
         try:
             running = invoke("inventory")
         except (ValueError, OSError, RuntimeError):
             return False
-        return any(h["id"] == "local" and h["connected"] for h in running["hosts"])
+        return any(h["id"] == "local" and h["connected"] and (label is None or h["name"] == label)
+                   for h in running["hosts"])
 
     wait_for("the background client to connect", hidden, 12)
     check(Path(f"/proc/{pid}/exe").samefile(session.program) and hidden(), "The wrong client started.")
+    initial = session.ipc("get_settings")["settings"]["language"]
+    try:
+        for code, label in (("de", "Dieser Computer"), ("", "This computer")):
+            set_language(session, code)
+            wait_for(f"the background inventory to say {label}", lambda: hidden(label), 6)
+    finally:
+        set_language(session, initial)
     session.launch("open", "rex", "--new-window")
     raised = session.front(title)
     check(raised["pid"] == pid and raised["focused"], "An explicit window started a second client.")
+    # The opening window can have a surface before the workspace accepts intents.
+    wait_for("the new workspace to publish its commands", lambda: any(
+        entry["command"] == "activity.window" for entry in session.menu(menus_window=raised["surface"]).get("entries", [])), 10)
     current = intent("OpenRexSessionIntent", session={"host": "local", "id": target})["session"]
     check(current["id"] == target and current["window_id"] == original["active_window_id"]
           and [w["window_id"] for w in view(target)["windows"]] == [w["window_id"] for w in original["windows"]],
           "The background launch lost the session or changed its tabs.")
     set_visible(True)
-    save_report("startup", dict(hidden=True, activated=True, same_client=True, same_tabs=True, restored=True))
+    save_report("startup", dict(hidden=True, background_language=True, activated=True, same_client=True, same_tabs=True, restored=True))
 
 
 def exercise_restart(session, title, intent, target):
@@ -4822,11 +4803,12 @@ def workspace(args):
         return window if window and any(n["role"] == "Terminal" for n in nodes) else None
 
     quick = args.client_case == ["quick"]
-    if not quick:
+    bundled = args.client_case == ["deskbar"]
+    if not quick and not bundled:
         session.cli("demo", "rex", "--no-open")
     try:
         reload_case = "reload" in (args.client_case or ())
-        private_session = update is not None or reload_case or args.client_case in (["sessions"], ["tab-return"], ["quick-reload"])
+        private_session = update is not None or reload_case or args.client_case in (["sessions"], ["tab-return"], ["quick-reload"], ["reload-hosts"])
         if private_session:
             # Force the kit's handoff when app_server closes the direct connection.
             session.env["OLO_NO_WAYLAND_PROXY"] = "1"
@@ -4840,6 +4822,11 @@ def workspace(args):
         session.env.pop("OLO_HEADLESS_SRGB_ONLY", None)
         session.appearance(args.theme)
         session.env["OLO_REX_MANAGE_SOCK"] = session.desktop()["OLO_REX_MANAGE_SOCK"]
+        if args.client_case == ["profile-upgrade"]:
+            profiles = runpy.run_path(str(Path(__file__).with_name("otalk-rex-profile-upgrade")))
+            profiles["exercise"](session, title, sample, intent, connected, check=check, wait_for=wait_for,
+                                 rpc=rpc, save_report=save_report)
+            return
         if quick:
             driver = runpy.run_path(str(Path(__file__).with_name("otalk-rex-quick")))
             driver["exercise_quick"](session, title, intent, check=check, wait_for=wait_for, save_report=save_report,
@@ -4861,10 +4848,25 @@ def workspace(args):
         if args.client_case == ["providers"]:
             providers = runpy.run_path(str(Path(__file__).with_name("otalk-rex-providers")))
             probe = providers["prepare"](session, check)
-        session.launch("open", "rex")
+        if bundled:
+            # Use the same first launch as O > OTalk Apps > Olo Rex Client.
+            data = Path(session.desktop()["XDG_DATA_HOME"])
+            session.profile = data / "olo/otalk"
+            check(data.resolve() == data == WORK / "desk/desks" / session.name / "home/.local/share"
+                  and not session.profile.exists() and (WORK / "rex.sock").is_socket()
+                  and session.env["REX_SERVER_SOCKET"] == ENDPOINT == "unix:///work/rex.sock",
+                  "Expected an empty desktop profile and private Rex server.")
+            session.kit("run", "REX_SERVER_SOCKET=" + ENDPOINT, "OLO_REX_MANAGE_SOCK=" + session.env["OLO_REX_MANAGE_SOCK"],
+                        session.client_binary, "bundled", "rex")
+        else:
+            session.launch("open", "rex")
         active = session.front(title)
         check(Path(f"/proc/{active['pid']}/exe").samefile(session.client_binary), "Expected an OTalk workspace.")
         save_report("inventory", wait_for("the OTalk client to connect to its own local server", connected))
+        if bundled:
+            wait_for("the first bundled Rex workspace", lambda: (state := connected()) and state["frontmost"])
+            check((session.profile / "rex/active.json").is_file() and not (session.profile / ".fixture").exists(),
+                  "Deskbar did not open a normal Rex installation.")
         created = intent("NewRexSessionIntent", name="Studio", host="local", folder=str(sample))
         check(created["result"] == "session", "The provider did not return a new session.")
         target = created["session"]["id"]
@@ -4893,6 +4895,9 @@ def workspace(args):
         window = before["windows"][0]
         current = session.menu(menus_window=active["surface"])["entries"]
         save_report("menus", current)
+        if args.client_case == ["menu-languages"]:
+            exercise_menu_languages(session, active, target, invoke)
+            return
         session.snapshot("terminal", title)
         clients = rpc("client.list", session_id=target)["clients"]
         save_report("clients", clients)
@@ -5032,6 +5037,10 @@ def workspace(args):
             exercise_links(session, title, target, intent, invoke("keymap")["config"]["instance_id"])
         if reload_case:
             exercise_reload(session, title, target, intent, sample)
+        if args.client_case == ["reload-hosts"]:
+            hosts = runpy.run_path(str(Path(__file__).with_name("otalk-rex-reload-hosts")))
+            hosts["exercise"](session, title, intent, invoke, check=check, wait_for=wait_for, save_report=save_report,
+                              rpc=rpc, reload_desktop=lambda: exercise_reload(session, title, target, intent, sample))
         if args.client_case == ["sessions"]:
             cases = runpy.run_path(str(Path(__file__).with_name("otalk-rex-sessions")))
             cases["exercise_sessions"](session, title, target, intent, sample, identifier,
@@ -5039,7 +5048,9 @@ def workspace(args):
         if requested("layer"):
             exercise_layer(session, title, target, intent, sample)
         if args.client_case == ["agents"]:
-            exercise_agent_setup(session, title, target, intent)
+            agents = runpy.run_path(str(Path(__file__).with_name("otalk-rex-agents")))
+            agents["exercise"](session, title, target, intent, connected, check=check, wait_for=wait_for,
+                               save_report=save_report, view=view, sessions=sessions)
         if args.client_case in (["migration"], ["migration-agent"], ["migration-copy"]):
             migration = runpy.run_path(str(Path(__file__).with_name("otalk-rex-migration")))
             migration["exercise"](session, title, target, intent, check=check, wait_for=wait_for, save_report=save_report,
@@ -5247,6 +5258,9 @@ def exercise():
 # Each case lists only the extra drivers mounted in the test desktop.
 # The default workspace run uses the drivers for commands, files and activity.
 STANDALONE = {
+    "profile-upgrade": ("profile-upgrade",),
+    "menu-languages": (),
+    "reload-hosts": ("hosts", "open-url", "reload-hosts"),
     "browser-keys": ("browser-keys",),
     "files-unlisted": ("files",),
     "share-window": ("share-window",),
@@ -5276,7 +5290,7 @@ STANDALONE = {
     "tab-controls": ("lifecycle",),
     "tab-limit": ("lifecycle",),
     "tab-undo": ("lifecycle",),
-    "agents": (), "appearance": ("appearance",), "child-exit": ("close", "groups"),
+    "agents": ("agents",), "appearance": ("appearance",), "child-exit": ("close", "groups"),
     "appearance-restart": ("appearance-restart",),
     "split-input": ("split-input",),
     "terminal-coding": ("split-input", "coding"),
@@ -5345,6 +5359,7 @@ def main():
     parser.add_argument("--client-case", action="append", choices=sorted(STANDALONE.keys() | REPEATABLE.keys()),
                         help="run one workflow or repeat for compatible cases on the same private desktop")
     parser.add_argument("--server-bin", type=Path, help="use a trusted absolute path to a specific Linux Rex executable")
+    parser.add_argument("--codex-bin", type=Path, help="read the skill list with this standalone Codex binary during the agents case")
     parser.add_argument("--fixture-only", action="store_true", help="check the scratch server and fake harnesses only")
     parser.add_argument("--startup-only", action="store_true", help="check a pinned server's startup report in a fresh home")
     parser.add_argument("--identity-only", action="store_true", help="check whether the private peer returns an account, without recording it")
@@ -5393,6 +5408,11 @@ def main():
         parser.error("--client-case requires --client")
     if args.migration_agent and args.client_case != ["migration-agent"]:
         parser.error("--migration-agent requires --client-case migration-agent")
+    if args.codex_bin:
+        if args.client_case != ["agents"]:
+            parser.error("--codex-bin requires --client-case agents")
+        if not args.codex_bin.is_absolute() or not args.codex_bin.is_file() or not os.access(args.codex_bin, os.X_OK):
+            parser.error("Supply an absolute path to a trusted standalone Codex executable.")
     if args.server_bin and (not args.server_bin.is_absolute() or not args.server_bin.is_file()):
         parser.error("Supply an absolute path to the server executable.")
     if args.client_case == ["browser-keys"] and (not args.server_bin or any(
@@ -5516,6 +5536,8 @@ def sandbox(scratch, out, args, *, serve=False, files=None, worklist=None):
         extra = drivers(args)
     for name in ["otalk-rex", "otalk", "tsession", "tsession-paths", "dev-build", *extra]:
         cmd += ["--ro-bind", ROOT / "tools/dev" / name, "/src/tools/dev/" + name]
+    if args.client_case == ["agents"] and args.codex_bin:
+        cmd += ["--ro-bind", args.codex_bin.resolve(strict=True), "/opt/olo-check/codex"]
     if args.client_case == ["ssh"]:
         cmd += ["--ro-bind", ROOT / "crates/rex/tests/remote/fixture.py", "/fixture.py"]
         runpy.run_path(str(ROOT / "tools/dev/otalk-rex-ssh"))["mount"](cmd, scratch)
@@ -5536,9 +5558,10 @@ def sandbox(scratch, out, args, *, serve=False, files=None, worklist=None):
                 programs.append("olo-portal")
             if args.client_case == ["quick-look"]:
                 programs.append("olo-viewer")
-            if args.client_case in (["hosts"], ["host-states"], ["restart"], ["quick"], ["setup"], ["open-url"], ["program-panels"]):
+            if args.client_case in (["hosts"], ["host-states"], ["restart"], ["quick"], ["setup"], ["open-url"],
+                                    ["profile-upgrade"], ["program-panels"]):
                 programs.append("olo-preferences")
-            if "reload" in (args.client_case or ()) or args.client_case in (["sessions"], ["tab-return"], ["quick-reload"]):
+            if "reload" in (args.client_case or ()) or args.client_case in (["sessions"], ["tab-return"], ["quick-reload"], ["reload-hosts"]):
                 programs.append("olo-session")
         candidate = set()
         if args.client_case in UPDATE_CASES:

@@ -276,7 +276,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             return;
         }
         let PointerFocusTarget::WlSurface(surface) = target else { return };
-        if !content {
+        // A grab that clears pointer focus would also release the
+        // client's pointer lock or confinement on the first press.
+        if !content || smithay::wayland::pointer_constraints::with_pointer_constraint(&surface, &pointer, |c| c.is_some_and(|c| c.is_active())) {
             return;
         }
         let mut root = surface.clone();
@@ -300,7 +302,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             self.begin_pointer_move(&pointer, window, start_data, serial, Taken { inside: true, finger, ..Taken::default() });
         } else {
             let edges = nearest_edges(geometry, location);
-            self.begin_pointer_resize(&pointer, window, start_data, serial, edges);
+            self.begin_pointer_resize(&pointer, window, start_data, serial, edges, true);
         }
     }
 
@@ -390,14 +392,39 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// right-click on the tab did).
     pub fn send_to_back(&mut self, window: &WindowElement) {
         self.space.lower_element(window);
+        if !self.has_keyboard(window) {
+            return;
+        }
         // Focus follows the new front-most window, as `focus_topmost`
         // chooses it: never picture in picture, nor a window of an act
         // not raised yet or a superseded one's not placed yet
         // (`passed_over`). With none, it stays.
-        let front = self.space.elements().rev().find(|w| *w != window && crate::shell::live(w) && !w.meta().pip.get() && !self.passed_over(w)).cloned();
+        let front = self.space.elements().rev().find(|w| *w != window && self.can_return_keyboard_to(w)).cloned();
         if let Some(front) = front {
             self.focus_window(&front);
         }
+    }
+
+    /// Raise a window and return the question that should take the
+    /// keyboard over it, whether chosen by a press or by a command.
+    pub(crate) fn raise_with_alert(&mut self, window: &WindowElement) -> Option<WindowElement> {
+        // Kept back no longer, it and the windows over it: given the
+        // keyboard, a folder brings its alert up with it.
+        window.meta().kept_back.set(false);
+        if let Some(surface) = window.wl_surface() {
+            for w in self.space.elements().filter(|w| w.0.toplevel().and_then(|t| t.parent()).as_ref() == Some(&*surface)) {
+                w.meta().kept_back.set(false);
+            }
+        }
+        // A question over the window still needs its answer, including
+        // when the window gets the keyboard back from a sibling alert.
+        let alert = self.alert_over(window).filter(live);
+        self.space.raise_element(window, alert.is_none());
+        self.finish_launch(window);
+        if let Some(alert) = &alert {
+            self.space.raise_element(alert, true);
+        }
+        alert
     }
 
     #[track_caller]
@@ -409,16 +436,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // (Who brought it forward: a window over its group's front
         // mid-drag is found by this.)
         tracing::debug!(window = window.id(), app_id = window.app_id(), by = %std::panic::Location::caller(), "focused, to the front");
-        // Kept back no longer, it and the windows over it: given the
-        // keyboard, a folder brings its alert up with it.
-        window.meta().kept_back.set(false);
-        if let Some(surface) = window.wl_surface() {
-            for w in self.space.elements().filter(|w| w.0.toplevel().and_then(|t| t.parent()).as_ref() == Some(&*surface)) {
-                w.meta().kept_back.set(false);
-            }
-        }
-        self.space.raise_element(window, true);
-        self.finish_launch(window);
+        let alert = self.raise_with_alert(window);
+        let window = alert.as_ref().unwrap_or(window);
         // What's under the pointer may have changed.
         self.repoint_soon();
         // Alerts stay over auto-tiled tiles and Focus's window (no other
@@ -670,6 +689,13 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             new |= was.usable.replace(area) != Some(area);
             let free_changed = was.free.replace(free) != Some(free);
             new |= free_changed;
+            // A Bottom surface can move or change its input region without
+            // reserving an edge. The last one can also have gone away.
+            if !new && (map.layers_on(super::Layer::Bottom).next().is_some() || self.usable_told.iter().any(|u| !u.desktop_exclusions.is_empty())) {
+                let name = output.name();
+                let before = self.usable_told.iter().find(|u| u.output == name);
+                new = before.is_none_or(|u| u.desktop_exclusions != desktop_exclusions(output, &map, geo));
+            }
 
             // Scaling or moving a display changes all its rectangles,
             // even when Deskbar has stayed in the same corner.
@@ -772,9 +798,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             .outputs()
             .filter_map(|o| {
                 let geo = self.space.output_geometry(o)?;
-                let zone = display_zone(geo, layer_map_for_output(o).non_exclusive_zone());
+                let area = frame(self.usable_area(o)?);
+                let map = layer_map_for_output(o);
+                let zone = display_zone(geo, map.non_exclusive_zone());
                 let free = frame(Rectangle::new(geo.loc + zone.loc, zone.size));
-                Some(olo_protocol::UsableArea { output: o.name(), area: frame(self.usable_area(o)?), free: Some(free) })
+                Some(olo_protocol::UsableArea { output: o.name(), area, free: Some(free), desktop_exclusions: desktop_exclusions(o, &map, geo) })
             })
             .collect()
     }
@@ -787,8 +815,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     pub fn tell_usable_areas(&mut self) {
         let areas = self.usable_areas();
         if areas != self.usable_told {
+            if self.usable_told.len() != areas.len() || self.usable_told.iter().zip(&areas).any(|(a, b)| a.output != b.output || a.area != b.area || a.free != b.free) {
+                self.overview_resized();
+            }
             self.usable_told = areas.clone();
-            self.overview_resized();
             self.ipc.broadcast(olo_protocol::Event::UsableAreasChanged { areas });
         }
     }
@@ -1203,6 +1233,60 @@ fn frame_clear_of_deskbar(frame: Rectangle<i32, Logical>, bar: Rectangle<i32, Lo
         }
     }
     (next != frame).then_some(next)
+}
+
+/// Only the parts of a Bottom surface that receive clicks displace
+/// desktop icons. A screen like Rescue's covers the entire display.
+fn desktop_exclusions(output: &smithay::output::Output, map: &smithay::desktop::LayerMap, geo: Rectangle<i32, Logical>) -> Vec<olo_protocol::Frame> {
+    use smithay::wayland::compositor::{RectangleKind, SurfaceAttributes, with_states};
+
+    // Bound the work a client's region can add to a layer commit and the
+    // size of the update sent to each subscriber.
+    const LIMIT: usize = 256;
+    let display = Rectangle::from_size(geo.size);
+    let mut covered = Vec::new();
+    for layer in map.layers_on(super::Layer::Bottom).filter(|l| crate::rescue::shows_layer(l)) {
+        let Some(frame) = super::layer_frame(output, map, layer) else { continue };
+        if frame.size.is_empty() || frame.rect.to_i32_up::<i32>().contains_rect(display) {
+            continue;
+        }
+        let surface = Rectangle::from_size(frame.size);
+        let mut parts = Vec::new();
+        with_states(layer.wl_surface(), |states| {
+            let mut attrs = states.cached_state.get::<SurfaceAttributes>();
+            let Some(region) = &attrs.current().input_region else {
+                parts.push(surface);
+                return;
+            };
+            if region.rects.len() > LIMIT {
+                parts.push(surface);
+                return;
+            }
+            // Wayland applies additions and subtractions in request order.
+            for &(kind, rect) in &region.rects {
+                let Some(rect) = surface.intersection(rect) else { continue };
+                match kind {
+                    RectangleKind::Add => parts.push(rect),
+                    RectangleKind::Subtract => parts = Rectangle::subtract_rects_many_in_place(std::mem::take(&mut parts), [rect]),
+                }
+                if parts.len() > LIMIT {
+                    parts.clear();
+                    parts.push(surface);
+                    break;
+                }
+            }
+        });
+        for part in parts {
+            let rect = Rectangle::new(frame.rect.loc + part.loc.to_f64(), part.size.to_f64());
+            let Some(rect) = display.intersection(rect.to_i32_up::<i32>()) else { continue };
+            let at = geo.loc + rect.loc;
+            covered.push(olo_protocol::Frame { x: at.x, y: at.y, width: rect.size.w, height: rect.size.h });
+            if covered.len() == LIMIT {
+                return covered;
+            }
+        }
+    }
+    covered
 }
 
 /// The edges of a display, as `panel_insets` and `newly_kept` count them.

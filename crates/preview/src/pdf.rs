@@ -15,15 +15,16 @@ use std::{
 use crate::Bitmap;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, hayro_interpret::InterpreterSettings, hayro_syntax::Pdf, vello_cpu::color::palette::css::WHITE};
 
-use super::load::{Body, Send, Update, read_regular_file};
+use super::load::{Body, Send, Update, read_document};
 
 /// Pages are rendered this tall, in pixels: sharp at 2× in a preview that
 /// fills most of the screen.
 const PAGE_PX: f32 = 1800.0;
 
 pub fn load(path: &Path, cancel: &Arc<AtomicBool>, send: Send) {
-    let data = match read_regular_file(path) {
-        Ok(d) => d,
+    let data = match read_document(path, |_| {}, || cancel.load(Ordering::Relaxed)) {
+        Err(_) if cancel.load(Ordering::Relaxed) => return,
+        Ok((d, _)) => Arc::new(d),
         Err(e) => return send(Update::Failed(e)),
     };
     let pdf = match Pdf::new(data) {
@@ -31,7 +32,7 @@ pub fn load(path: &Path, cancel: &Arc<AtomicBool>, send: Send) {
         Err(hayro::hayro_syntax::LoadPdfError::Decryption(_)) => {
             return send(Update::Failed("This PDF is protected by a password.".into()));
         }
-        Err(_) => return send(Update::Failed("This PDF can't be read.".into())),
+        Err(_) => return send(Update::Failed(olo_kit_base::words::tr("This PDF can’t be read.").into())),
     };
     let pages = pdf.pages();
     let n = pages.len();

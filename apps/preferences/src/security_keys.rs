@@ -406,7 +406,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
             ui.add(StatusBar::new(touched as f32 / 2.0).label(SharedString::from(step)).trailing(format!("{touched} of 2 touches")));
             ui.add(buttons(vec![Button::new("Cancel").on_click(move |_, _| cancel.store(true, Ordering::Relaxed)).into_element()]));
         } else if let Some(e) = error {
-            ui.add(StringView::new(e).wrap(true));
+            ui.problem_note(e);
         } else if let Some(n) = note {
             ui.note(n);
         }

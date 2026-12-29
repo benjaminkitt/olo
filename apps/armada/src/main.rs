@@ -87,6 +87,9 @@ mod terminal_work;
 #[path = "../../../tools/dev/test_language.rs"]
 mod test_language;
 #[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+#[cfg(test)]
 mod test_dir;
 mod transfers;
 mod transport;
@@ -237,6 +240,10 @@ struct SavedWindowState {
     /// older build saved).
     #[serde(default)]
     activity_split: Option<(f32, bool)>,
+    /// An older window knew only the host ID. Try to match those drafts
+    /// once so a later change of address cannot claim an ambiguous draft.
+    #[serde(default)]
+    drafts_by_address: bool,
     /// What was written in the message bar to each agent and not yet sent.
     #[serde(default)]
     message_drafts: std::collections::HashMap<String, String>,
@@ -341,6 +348,8 @@ enum ActionSaid {
     CodexEffort,
     Ours(String),
     Daemons { otherwise: String },
+    /// The one job named in the question, or a selection of several.
+    CancelJobs(Option<String>),
     /// How many jobs the host's answer has, in `words::count`'s words (`one`, `many`): what
     /// an archive asked of the host for "every ended job" did, which only the host knows.
     Jobs { one: &'static str, many: &'static str },
@@ -510,7 +519,7 @@ enum Msg {
     OpenProviderLoginDialog(CliKind),
     /// A direct sign-in has finished on the host, with what the host said if a later step
     /// failed.
-    ProviderAuthUpdated(u64, CliKind, AgyAuthStatus, Option<provider_login_dialog::Warned>),
+    ProviderAuthUpdated(u64, String, CliKind, AgyAuthStatus, Option<provider_login_dialog::Warned>, Option<usize>),
     SetProviderPool(CliKind, bool),
     /// The Launch Lead Agent dialog, its harness chosen where one is given.
     OpenLaunchLeadDialog(Option<CliKind>),
@@ -600,7 +609,7 @@ enum Msg {
     /// An item the host has put in the Vault, from this app: imported (true) or added by hand.
     /// An item in the Vault from a dialog: imported (or added), and what of it the host
     /// didn't keep, in words ("attachments").
-    VaultItemLanded(u64, VaultItemSummary, bool, Option<&'static str>),
+    VaultItemLanded(u64, u64, VaultItemSummary, bool, Option<&'static str>),
     RemoveSelectedVaultItem,
     /// The Vault tab's notice of the update that shared it with every agent, closed.
     CloseVaultNotice,
@@ -617,6 +626,7 @@ enum Msg {
     /// A screen's agent's vault, as the daemon gave it for the fill sheet.
     /// The answer to the fill sheet's asking number `.0`.
     ScreenFillItems(u64, Result<(String, VaultSnapshot), String>),
+    ScreenFillLabels(u64, HashMap<String, String>),
     CheckFillTarget,
     FillTargetChecked(u64, Result<olo_screen_fill_wire::Target, olo_screen_fill_wire::Report>),
     ScreenFillDone(u64, olo_screen_fill_wire::Report),
@@ -640,9 +650,8 @@ enum Msg {
     /// A snapshot read on a connection: applied only while it is still the app's (one read
     /// on the host before, answered after a switch, was laid over the new host's).
     Refreshed(std::sync::Weak<ArmadaConn>, Result<Box<FullSnapshot>, String>),
-    /// A read of the host for the project chosen while the window's list lacked it, with that
-    /// read's number ([`ArmadaApp::read_for_chosen`]). It ends the window's wait for that
-    /// read, then is taken as [`Msg::Refreshed`] is.
+    /// A host or project listing, numbered when requested. The number
+    /// travels with failures too, which have no snapshot or project ID.
     ReadFor(std::sync::Weak<ArmadaConn>, u64, Result<Box<FullSnapshot>, String>),
     /// The daemon's status and its trees, asked again after an agent started or ended,
     /// with the host they were asked of (its id).
@@ -696,6 +705,7 @@ enum Msg {
     /// A second of a countdown gone.
     CountdownTick,
     StartAgent,
+    ChooseStartConversation(u64, agent_head::Run),
     StopAgent,
     ForkAgent,
     CompactAgent,
@@ -777,6 +787,7 @@ enum Msg {
     NetworkKnown(bool),
     /// The host's key, never seen before, trusted: remembered, and connected to again.
     TrustHost(Box<crate::transport::HostKey>),
+    TrustResult(u64, Result<(), String>),
     ToggleStandaloneTheme(ThemeMode),
     /// The Olo desktop's `Heard` file presence and newer release tag `Y` (or cleared).
     DesktopHeard { exists: bool, newer: Option<String> },
@@ -806,6 +817,8 @@ struct ConnectedPayload {
 #[derive(Clone)]
 struct ScreenCompleteness {
     inventory_supported: bool,
+    /// The daemon's read number, separate from the local account helper's events.
+    daemon_revision: Option<u64>,
     complete: bool,
     account_complete: bool,
     unavailable_runs: Option<Vec<String>>,
@@ -817,6 +830,7 @@ impl From<&olo_armada_proto::ScreenInventory> for ScreenCompleteness {
     fn from(inventory: &olo_armada_proto::ScreenInventory) -> Self {
         Self {
             inventory_supported: true,
+            daemon_revision: inventory.revision,
             complete: inventory.complete,
             account_complete: inventory.account_complete,
             unavailable_runs: inventory.unavailable_runs.clone(),
@@ -828,7 +842,11 @@ impl From<&olo_armada_proto::ScreenInventory> for ScreenCompleteness {
 
 impl ScreenCompleteness {
     fn complete_list(inventory_supported: bool) -> Self {
-        Self { inventory_supported, complete: true, account_complete: true, unavailable_runs: Some(Vec::new()), unknown_runs: Some(Vec::new()), account_unknown: Some(false) }
+        Self { inventory_supported, daemon_revision: None, complete: true, account_complete: true, unavailable_runs: Some(Vec::new()), unknown_runs: Some(Vec::new()), account_unknown: Some(false) }
+    }
+
+    fn already_seen(&self, inventory: &olo_armada_proto::ScreenInventory) -> bool {
+        self.daemon_revision.zip(inventory.revision).is_some_and(|(listed, pushed)| pushed <= listed)
     }
 
     fn has_listing(&self) -> bool {
@@ -859,8 +877,25 @@ struct ScreenListing {
     completeness: ScreenCompleteness,
 }
 
+/// A busy reply says nothing about the current rows. An empty list
+/// or an access refusal must still replace what the window showed.
+#[derive(Clone, Default)]
+struct BusyLists {
+    board: bool,
+    vault: bool,
+    slots: bool,
+    locks: bool,
+}
+
+fn listed_part(reply: Option<olo_armada_proto::RpcReply>, busy: &mut bool) -> Option<ResponseData> {
+    let reply = reply?;
+    *busy = !reply.ok && reply.error_code.as_deref() == Some("busy");
+    reply.ok.then_some(reply.data).flatten()
+}
+
 #[derive(Clone, Default)]
 struct FullSnapshot {
+    busy: BusyLists,
     trees: Vec<TreeSummary>,
     agents: Vec<AgentView>,
     board: Vec<BoardEntry>,
@@ -1124,8 +1159,8 @@ struct ArmadaApp {
     /// list in an answer or a status that lacks the project leaves it chosen and starts no
     /// other read; the host's news still decides ([`Self::read_for_chosen`]).
     reading_for: Option<(String, u64)>,
-    /// How many reads for a project chosen the window has asked ([`Self::reading_for`]).
-    reads_for: u64,
+    /// The latest listing applied or the start of this project visit.
+    refreshed_through: u64,
     /// A test's watch on the calls one turn makes to the host, set by the test for that turn
     /// alone. Each read of the host that the turn starts holds a copy until the read ends,
     /// and each accent colour the turn asks for holds one until the window has taken the
@@ -1253,6 +1288,7 @@ struct ArmadaApp {
     /// What the daemon's answer for the sheet's screen offers to type, worked out once as it
     /// came (worked out at each use, a redraw filtered the whole vault five times over).
     fill_offered: Vec<VaultItemSummary>,
+    fill_labels: FillLabels,
     /// The asking of [`Self::fill_asked`] still out, if one is, and whether the vault changed
     /// again since it went: one read at a time, and one more after it (each push asked
     /// again, and a burst of imports queued a read apiece on the shared workers).
@@ -1317,6 +1353,7 @@ struct ArmadaApp {
     /// the host the app is on, the one connected, connecting or not, and the error.
     hosts_dialog: Option<olo_kit::WindowHandle<ManageHostsDialog>>,
     hosts_dialog_told: crate::host_dialog::HostsConnection,
+    new_host: crate::host_wizard::NewHostWindow,
     /// Whether each agent of the other trees was live when last heard of (by its id):
     /// those aren't in `agents`, and a push about one is asked about (the status and the
     /// trees' counts) only when it starts or ends, or is first heard of. Asked on every
@@ -1408,8 +1445,11 @@ impl ArmadaApp {
     /// The window with the `settings`' hosts, keeping its settings and Activity's places
     /// in `files`. `network_known`: whether it knows what the network is as it opens.
     /// Where it doesn't, it dials no remote host until it is told ([`Self::network_read`]).
-    fn begun(saved: Option<SavedWindowState>, settings: Settings, files: AppFiles, network_known: bool, cx: &mut Cx<Self>) -> Self {
+    fn begun(mut saved: Option<SavedWindowState>, settings: Settings, files: AppFiles, network_known: bool, cx: &mut Cx<Self>) -> Self {
         let Settings { config, unread: settings_unread } = settings;
+        if settings_unread.is_none() && let Some(old) = saved.as_mut().filter(|s| !s.drafts_by_address) {
+            old.match_draft_hosts(&config);
+        }
         let (helm_tiles, active_only) = (config.helm_tiles, config.helm_active_only);
         let typing_conn = TypingSlot::new();
         let typing_lost = cx.messenger();
@@ -1591,7 +1631,7 @@ impl ArmadaApp {
             quick: Default::default(),
             pushed: pushed::Pushed::default(),
             reading_for: None,
-            reads_for: 0,
+            refreshed_through: 0,
             #[cfg(test)]
             turn_calls: None,
             place_said: None,
@@ -1674,6 +1714,7 @@ impl ArmadaApp {
             fill_choice: None,
             fill_chosen_title: String::new(),
             fill_offered: Vec::new(),
+            fill_labels: FillLabels::default(),
             fill_out: None,
             fill_again: false,
             screen_fill: None,
@@ -1712,6 +1753,7 @@ impl ArmadaApp {
             pending_confirm: None,
             hosts_dialog: None,
             hosts_dialog_told: Default::default(),
+            new_host: Default::default(),
             other_live: HashMap::new(),
             ended_ptys: Default::default(),
             status_asking: false,
@@ -1888,7 +1930,11 @@ impl ArmadaApp {
     /// Which host the app is connected to, as what is typed is kept to it: its entry and
     /// address (empty with none).
     fn host_key(&self) -> String {
-        self.connected_host.as_ref().map(|h| format!("{}\n{}", h.id, h.address)).unwrap_or_default()
+        self.connected_host.as_ref().map(Self::key_of_host).unwrap_or_default()
+    }
+
+    fn key_of_host(host: &HostEntry) -> String {
+        format!("{}\n{}", host.id, host.address)
     }
 
     /// The daemon's account's home on the host connected to (empty before it says).
@@ -2178,31 +2224,30 @@ impl ArmadaApp {
     }
 
     fn refresh_live(&mut self, cx: &mut Cx<Self>) {
-        self.read_host(Msg::Refreshed, cx);
+        self.read_host(Msg::ReadFor, cx);
     }
 
     /// Reads the host again, its projects and the project chosen, and gives the answer to the
-    /// window as the message `then` makes of it. False where there is no connection to read
-    /// it on.
-    fn read_host(&mut self, then: impl FnOnce(std::sync::Weak<ArmadaConn>, Result<Box<FullSnapshot>, String>) -> Msg + Send + 'static, cx: &mut Cx<Self>) -> bool {
+    /// window as the message `then` makes of it. Returns the request number while connected.
+    fn read_host(&mut self, then: impl FnOnce(std::sync::Weak<ArmadaConn>, u64, Result<Box<FullSnapshot>, String>) -> Msg + Send + 'static, cx: &mut Cx<Self>) -> Option<u64> {
         self.clear_message_history_asked();
-        let Some(conn) = self.conn.clone() else { return false };
+        let conn = self.conn.clone()?;
         let tree = self.active_tree.clone();
-        let asked = Some(self.pushed.ask());
+        let asked = self.pushed.ask();
         let from = Arc::downgrade(&conn);
         let watch = self.call_watch();
         let helper_revision = self.screens_pane.account_revision();
         cx.work(
             move || {
                 let _watch = watch;
-                fetch_snapshot(&conn, tree, asked).map(|mut snapshot| {
+                fetch_snapshot(&conn, tree, Some(asked)).map(|mut snapshot| {
                     snapshot.screens_inventory_revision = Some(helper_revision);
                     Box::new(snapshot)
                 })
             },
-            move |read| then(from, read),
+            move |read| then(from, asked, read),
         );
-        true
+        Some(asked)
     }
 
     /// Reads the host for the project chosen, which the window's list lacks (one just made
@@ -2214,9 +2259,7 @@ impl ArmadaApp {
         if self.reading_chosen() {
             return;
         }
-        self.reads_for += 1;
-        let read = self.reads_for;
-        if self.read_host(move |from, res| Msg::ReadFor(from, read, res), cx) {
+        if let Some(read) = self.read_host(Msg::ReadFor, cx) {
             self.reading_for = Some((tree, read));
         }
     }
@@ -2329,11 +2372,12 @@ impl ArmadaApp {
         // (Its projects are taken like any answer's: where the host has pushed its projects
         // since the window asked, the window keeps that news, which the answer could undo.)
         let asked = self.pushed.count();
+        let wait = self.follow_up_wait;
         cx.work(
             move || {
                 // Keep potentially cold `DaemonStatus` probes off both shared `NavigationLine`
                 // pipes while letting fast `TreeList` reuse the warm `lists` pipe.
-                match (conn.call(Request::DaemonStatus), conn.call(Request::TreeList)) {
+                match (conn.call_within(Request::DaemonStatus, wait), conn.call_within(Request::TreeList, wait)) {
                     (Ok(ResponseData::DaemonStatus(status)), Ok(ResponseData::Trees(trees))) => Some(Box::new((status, trees))),
                     _ => None,
                 }
@@ -2440,6 +2484,7 @@ impl ArmadaApp {
         }
         self.board_pane.fleet.tree_changed();
         self.pushed.project_left();
+        self.refreshed_through = self.pushed.count();
         // (What was said was of the last tree: "Shared “Sam’s key” with helper" stood
         // under a tree with neither. So was a question open: confirmed, it sent the last
         // tree's share with this one's name.)
@@ -2581,15 +2626,15 @@ impl ArmadaApp {
             self.refresh_live(cx);
             return;
         };
-        let asked = Some(self.pushed.ask());
+        let asked = self.pushed.ask();
         let from = Arc::downgrade(&conn);
         let watch = self.call_watch();
         cx.work(
             move || {
                 let _watch = watch;
-                fetch_project(&conn, tree, asked).map(Box::new)
+                fetch_project(&conn, tree, Some(asked)).map(Box::new)
             },
-            move |read| Msg::Refreshed(from, read),
+            move |read| Msg::ReadFor(from, asked, read),
         );
     }
 
@@ -3016,6 +3061,7 @@ impl ArmadaApp {
     /// `snap` shown: as it is where it is a connection's first (`baseline`), else with each
     /// agent as the newer of what it says and what was pushed meanwhile.
     fn apply_snapshot(&mut self, snap: FullSnapshot, baseline: bool, cx: &mut Cx<Self>) {
+        let same_project = !baseline && self.active_tree == snap.active_tree;
         // (A project's alone, read as it was chosen: the host's parts are the window's.)
         let host_too = !snap.project_only;
         // (Activity asked for again where its project is the one it lists; a project chosen
@@ -3088,7 +3134,9 @@ impl ArmadaApp {
         }
         self.keep_counting(cx);
         self.other_live.clear();
-        self.board = snap.board;
+        if !same_project || !snap.busy.board {
+            self.board = snap.board;
+        }
         if snap.jobs_kept {
             // Already applied from a newer listing: keep `self.jobs`, held running job state,
             // and dirty flags untouched without re-running `jobs_listed()` or starting a retry.
@@ -3102,8 +3150,12 @@ impl ArmadaApp {
             self.board_pane.fleet.jobs_dirty = true;
         }
         if host_too {
-            self.slots = snap.slots;
-            self.locks = snap.locks;
+            if baseline || !snap.busy.slots {
+                self.slots = snap.slots;
+            }
+            if baseline || !snap.busy.locks {
+                self.locks = snap.locks;
+            }
             if let Some(asked) = snap.asked {
                 if !snap.slots_failed {
                     self.pushed.slots_loaded(asked);
@@ -3118,8 +3170,10 @@ impl ArmadaApp {
             self.pool_told();
             self.agy_auth = snap.agy_auth;
         }
-        self.vault = snap.vault;
-        self.vault_changed();
+        if !same_project || !snap.busy.vault {
+            self.vault = snap.vault;
+            self.vault_changed();
+        }
         self.last_updated = Some(chrono::Local::now().time());
         self.close_gone_advanced();
         self.keep_board_selection();
@@ -4124,8 +4178,8 @@ impl ArmadaApp {
         self.run_daemon_actions(vec![req], ok_msg, cx);
     }
 
-    /// `reqs` asked of the daemon one after another, on a worker, until one is refused
-    /// (said in its words): what is said once all went (`ok_msg`), from the last's answer.
+    /// A worker sends the requests in order until the host refuses one.
+    /// On success, `ok_msg` describes the last reply.
     fn run_daemon_actions(&mut self, reqs: Vec<Request>, ok_msg: impl Into<ActionSaid>, cx: &mut Cx<Self>) {
         let ok_msg: ActionSaid = ok_msg.into();
         let Some(conn) = self.conn.clone() else {
@@ -4185,10 +4239,15 @@ impl ArmadaApp {
             Request::AgentStart { tree_id, handle } | Request::AgentStop { tree_id, handle, .. } => Some((Arc::as_ptr(conn.calls()) as usize, tree_id.clone(), handle.clone())),
             _ => None,
         });
+        let starting = match reqs.as_slice() {
+            [Request::AgentStart { tree_id, handle }] => self.current_agent_ref().filter(|a| a.tree_id == *tree_id && a.handle == *handle).and_then(|a| agent_head::Run::new(self, a)),
+            _ => None,
+        };
+        let watch = self.call_watch();
         let action = move || {
-            // (The daemon's refusal is said as it is, in its words; an answer that never
-            // came is the connection's trouble, said on the status line.)
+            let _watch = watch;
             let mut answer = ResponseData::Ok;
+            let mut cancelled = 0;
             for req in reqs {
                 // An action held behind Stop belongs to this session.
                 if conn.calls().retired() { return Ok(String::new()) }
@@ -4206,9 +4265,21 @@ impl ArmadaApp {
                     }
                 };
                 if !reply.ok {
+                    // The host can discover a new conversation during Start.
+                    if matches!(reply.error_code.as_deref(), Some("conversation_to_choose" | "conversation_unread"))
+                        && let Some(target) = starting
+                    {
+                        let text = olo_kit::tr!("{} wasn’t started. Choose its conversation first.", target.handle);
+                        messenger.send(Msg::ChooseStartConversation(project, target));
+                        return Ok(text);
+                    }
                     return Err(reply.error.unwrap_or_else(|| olo_kit::words::tr("daemon error").into()));
                 }
                 answer = reply.data.unwrap_or(ResponseData::Ok);
+                // JobCancel returns the final record if the job finished before the request arrived.
+                if matches!(ok_msg, ActionSaid::CancelJobs(_)) && !matches!(&answer, ResponseData::Job(job) if !jobs_view::active(job)) {
+                    cancelled += 1;
+                }
             }
             // Live pushes keep Board, Agents, Vault, Pins, Providers, Screens, and Slots
             // current without running a 14-RPC full snapshot after every action. Fetch
@@ -4241,6 +4312,10 @@ impl ArmadaApp {
             }
             Ok(match (ok_msg, answer) {
                 (ActionSaid::Ours(text), _) => text,
+                (ActionSaid::CancelJobs(Some(_)), _) if cancelled == 0 => olo_kit::tr!("The job had already ended.").to_owned(),
+                (ActionSaid::CancelJobs(None), _) if cancelled == 0 => olo_kit::tr!("The selected jobs had already ended.").to_owned(),
+                (ActionSaid::CancelJobs(Some(name)), _) => olo_kit::tr!("Cancelled the job {}.", name),
+                (ActionSaid::CancelJobs(None), _) => olo_kit::words::count(cancelled, "Cancelled 1 job.", "Cancelled {n} jobs."),
                 (ActionSaid::CodexEffort, ResponseData::Verb(v)) if v.supported && v.applied => olo_kit::words::tr("Effort changed for this session and the next start.").into(),
                 (ActionSaid::CodexEffort, ResponseData::Verb(v)) if v.supported => olo_kit::words::tr("Effort saved for the next start.").into(),
                 (ActionSaid::CodexEffort, ResponseData::Verb(v)) => return Err(v.message),
@@ -4321,6 +4396,7 @@ impl ArmadaApp {
         let mut cut_files = false;
         let (copy, paste, select_all) = match edit_field {
             Some(target) => target.edit_state(cx),
+            None if let Some((copy, paste)) = self.job_output_edit_state(cx) => (copy, paste, true),
             None if let Some(reader) = self.focused_reader(cx).map(|r| r.read(cx)) => (!reader.selected_text().is_empty(), false, !reader.text().is_empty()),
             None if self.focused_reference_agent(cx).is_some() => (true, false, false),
             None if self.vault_details_copyable(cx).is_some() => (true, false, false),
@@ -4345,10 +4421,10 @@ impl ArmadaApp {
         // (Select All over Activity's list, which selects many.)
         let select_all = select_all || (!editing_field && self.tab == MainTab::Activity && self.focused_reader(cx).is_none() && !self.activity.items.is_empty());
         // (And over the Jobs view's, which selects many too.)
-        let jobs_shown = self.tab == MainTab::Board && self.board_pane.view == crate::board::BoardView::Jobs;
+        let jobs_shown = self.tab == MainTab::Board && self.board_pane.view == crate::board::BoardView::Jobs && !self.page_actions_covered();
         let select_all = select_all || (!editing_field && jobs_shown && !self.jobs.is_empty());
         // (And over Agent Screens', which selects many too.)
-        let screens_shown = self.tab == MainTab::Screens && self.screens_ready();
+        let screens_shown = self.tab == MainTab::Screens && self.screens_ready() && !self.page_actions_covered();
         let select_all = select_all || (!editing_field && screens_shown && self.screens_pane.lists_any());
         let active_bar = self.active_message_bar(cx);
         let earlier_msg = active_bar.is_some_and(|from| self.can_step_history(from, -1));
@@ -4561,7 +4637,7 @@ impl ArmadaApp {
         all.extend(files_menu);
         // (And, while Agent Screens lists the host's, its commands on the screens selected.)
         all.extend(screens_shown.then(|| self.screen_controls(cx)));
-        let go = olo_kit::history::go_items(Menu::new("Go"), self.can_go(-1), self.can_go(1)).separator().item("Switch Project…", "project.switch").enabled(!self.navigation_blocked());
+        let go = olo_kit::history::go_items(Menu::new("Go"), self.can_go(-1), self.can_go(1)).separator().item("Switch Project…", "project.switch").enabled(!self.question_open());
         let go = self.places(go).separator().item("Helm", "helm").enabled(!self.navigation_blocked());
         all.extend([tree_menu, agent_menu, view_menu, go.keyed_as("mode.switch")]);
         all
@@ -5709,6 +5785,7 @@ impl ArmadaApp {
             self.screen_fill = Some((id.clone(), None));
             self.fill_offered.clear();
             self.fill_choice = None;
+            self.fill_labels.clear();
             self.fill_again = false;
             self.fill_target = FillTargetState::Unchecked;
             self.fill_target_ticket += 1;
@@ -5753,11 +5830,54 @@ impl ArmadaApp {
         self.screen_fill = None;
         self.fill_offered.clear();
         self.fill_choice = None;
+        self.fill_labels.clear();
         self.fill_asked += 1;
         self.fill_out = None;
         self.fill_again = false;
         self.fill_target = FillTargetState::Unchecked;
         self.fill_target_ticket += 1;
+    }
+
+    /// Only the chosen item needs its outline. Keep the field labels
+    /// here and leave the keys used by the fill request unchanged.
+    fn ask_fill_labels(&mut self, cx: &mut Cx<Self>) {
+        let item = self.fill_choice.as_ref().and_then(|(id, _)| self.fill_offered.iter().find(|item| &item.item_id == id));
+        let wanted = item.map(|item| (item.tree_id.clone(), item.item_id.clone(), item.updated_at));
+        if self.fill_labels.item == wanted {
+            return;
+        }
+        self.fill_labels.clear();
+        let (Some(item), Some(conn)) = (item, self.conn.clone()) else { return };
+        if item.source_op_ref.is_none() || item.field_keys.iter().all(|key| fill_field_title(key).is_some()) {
+            return;
+        }
+        let Some((tree, id, updated)) = wanted else { return };
+        self.fill_labels.item = Some((tree.clone(), id.clone(), updated));
+        let ticket = self.fill_labels.ticket;
+        let offered: HashSet<_> = item.field_keys.iter().cloned().collect();
+        cx.work(
+            move || {
+                let Ok(reply) = conn.call_reply(Request::VaultOutline { tree_id: tree.clone(), item_id: id.clone() }) else { return HashMap::new() };
+                let Some(ResponseData::VaultOutline(outline)) = reply.data.filter(|_| reply.ok) else { return HashMap::new() };
+                if outline.item.tree_id != tree || outline.item.item_id != id || outline.item.updated_at != updated {
+                    return HashMap::new();
+                }
+                let mut labels = HashMap::new();
+                for field in outline.fields {
+                    let label = field.label.trim();
+                    if label.is_empty() || label.eq_ignore_ascii_case(&field.key) || label == "notesPlain" || !offered.contains(&field.key) || field.public_key_of.is_some() {
+                        continue;
+                    }
+                    let shown = match field.section.as_deref().map(str::trim).filter(|section| !section.is_empty()) {
+                        Some(section) => format!("{section} · {label}"),
+                        None => label.to_owned(),
+                    };
+                    labels.insert(field.key, style::one_line(&shown).into_owned());
+                }
+                labels
+            },
+            move |labels| Msg::ScreenFillLabels(ticket, labels),
+        );
     }
 
     fn check_fill_target(&mut self, cx: &mut Cx<Self>) {
@@ -5847,7 +5967,7 @@ impl ArmadaApp {
                 // ("Choose another" over empty menus asked for what wasn't there.)
                 None if items.is_empty() => return (olo_kit::tr!("“{}” is no longer in the Vault, and there is nothing else to type.", gone), true),
                 None => return (olo_kit::tr!("“{}” is no longer in the Vault: choose another.", gone), true),
-                Some(i) if !fill_fields(i).contains(field) => return (olo_kit::tr!("“{}” no longer has a “{}” field: choose another field.", i.title, field), true),
+                Some(i) if !fill_fields(i).contains(field) => return (olo_kit::tr!("“{}” no longer has a “{}” field: choose another field.", i.title, self.fill_labels.name(i, field, None)), true),
                 Some(_) => {}
             }
         }
@@ -5904,7 +6024,8 @@ impl ArmadaApp {
         };
         let drawn = at.and_then(|at| items.get(at));
         let field_keys: Vec<String> = drawn.map(fill_fields).unwrap_or_default();
-        let fields: Vec<SharedString> = field_keys.iter().cloned().map(SharedString::from).collect();
+        let fields: Vec<SharedString> =
+            drawn.map(|item| field_keys.iter().enumerate().map(|(index, key)| SharedString::from(self.fill_labels.name(item, key, Some(index)))).collect()).unwrap_or_default();
         let f_idx = field_keys.iter().position(|f| *f == field_key).unwrap_or(olo_kit::widgets::NONE_CHOSEN);
         let (from, wrong) = self.fill_sheet_says(scr);
         let mut said = StringView::new(from).small(true).wrap(true);
@@ -5925,7 +6046,8 @@ impl ArmadaApp {
         let drawn_id = drawn.map(|i| i.item_id.clone());
         // (As wide as any field it may come to show: with no item chosen, it shrank to its
         // arrow beside the item's menu, and looked broken.)
-        let every_field: Vec<SharedString> = items.iter().flat_map(fill_fields).map(SharedString::from).collect();
+        let every_field: Vec<SharedString> =
+            items.iter().flat_map(|item| fill_fields(item).into_iter().enumerate().map(move |(index, key)| SharedString::from(self.fill_labels.name(item, &key, Some(index))))).collect();
         let field = MenuField::new("screen-fill-field", fields, f_idx)
             .room_for(every_field)
             .label("Field:")
@@ -6053,6 +6175,7 @@ impl View for ArmadaApp {
             activity_sort: self.activity.sort,
             activity_query: self.activity.query.clone(),
             activity_split: Some((self.activity.split.height(), self.activity.split.collapsed())),
+            drafts_by_address: true,
             message_drafts: self.agent_message.drafts(cx),
             status_drafts: self.status_message.drafts(cx),
             pins_drafts: self.pins_message.drafts(cx),
@@ -6174,6 +6297,13 @@ impl View for ArmadaApp {
             }
             "terminal.select_all" if let Some(target) = self.edit_field(cx) => target.select_all(cx),
             "terminal.select_all" if let Some(reader) = self.focused_reader(cx) => reader.update(cx, |v, cx| v.select_all(cx)),
+            cmd @ ("terminal.copy" | "terminal.paste" | "terminal.select_all") if let Some((copy, paste)) = self.job_output_edit_state(cx) => match cmd {
+                "terminal.copy" if copy => self.jobs_pane.output.update(cx, |term, cx| term.copy(cx)),
+                "terminal.paste" if paste => self.jobs_pane.output.update(cx, |term, cx| term.paste(cx)),
+                "terminal.select_all" => self.jobs_pane.output.update(cx, |term, cx| term.select_all(cx)),
+                _ => return false,
+            },
+            "terminal.copy" | "terminal.paste" if self.tab == MainTab::Board && self.board_pane.view == crate::board::BoardView::Jobs => return false,
             "terminal.select_all" if self.tab == MainTab::Activity => self.activity_select_all(cx),
             "terminal.select_all" if self.tab == MainTab::Board && self.board_pane.view == crate::board::BoardView::Jobs => self.message(Msg::Jobs(crate::jobs_view::JobsMsg::SelectAll), cx),
             "terminal.select_all" if self.tab == MainTab::Screens => self.message(Msg::Screens(crate::screens_tab::ScreensMsg::SelectAll), cx),
@@ -6271,7 +6401,9 @@ impl View for ArmadaApp {
             "pins.fold-all" => self.message(Msg::Pins(crate::pins::PinsMsg::Fold(Vec::new(), Some(true))), cx),
             "pins.open-all" => self.message(Msg::Pins(crate::pins::PinsMsg::Fold(Vec::new(), Some(false))), cx),
             "integrations.servers" | "integrations.skills" => self.message(Msg::Integrations(integrations_tab::Action::View(command == "integrations.skills")), cx),
-            "screens.stop" | "screens.delete" | "screens.take-control" | "screens.release" => self.screens_menu_command(command, cx),
+            "screens.stop" | "screens.delete" | "screens.take-control" | "screens.release" if !self.helm.active && self.tab == MainTab::Screens && !self.page_actions_covered() => {
+                self.screens_menu_command(command, cx)
+            }
             "term.bigger" => self.message(Msg::TerminalLook(TerminalLook::Bigger), cx),
             "term.smaller" => self.message(Msg::TerminalLook(TerminalLook::Smaller), cx),
             "term.default-size" => self.message(Msg::TerminalLook(TerminalLook::DefaultSize), cx),
@@ -6819,6 +6951,11 @@ impl ArmadaApp {
             cx.invalidate();
         }
         if let Msg::Push(push) = &msg {
+            if let ServerPush::ScreenInventoryUpdated(inventory) = &**push
+                && self.screen_completeness.already_seen(inventory)
+            {
+                return;
+            }
             self.pushed.heard(push, self.active_tree.as_deref());
         }
         match msg {
@@ -7153,6 +7290,9 @@ impl ArmadaApp {
                 cx.invalidate();
             }
             Msg::OpenManageHosts => {
+                if olo_kit::raise(self.hosts_dialog.as_ref()) {
+                    return;
+                }
                 let hosts = self.config.hosts.clone();
                 let user = self.config.user.clone();
                 let messenger = cx.messenger();
@@ -7161,6 +7301,7 @@ impl ArmadaApp {
                     hosts,
                     self.hosts_dialog_told.clone(),
                     user,
+                    self.new_host.clone(),
                     Arc::new(move |hosts, active, u, reconnect| {
                         messenger.send(Msg::HostsUpdated(hosts, active, u, reconnect));
                     }),
@@ -7170,6 +7311,7 @@ impl ArmadaApp {
                 let user = self.config.user.clone();
                 let messenger = cx.messenger();
                 HostSetupWizard::open(
+                    &self.new_host,
                     user,
                     default_local,
                     self.settings_unread.is_some(),
@@ -7319,29 +7461,26 @@ impl ArmadaApp {
                 let visit = self.connect_generation;
                 ProviderLoginDialog::open_for_provider(
                     cli,
-                    host_label,
+                    host_label.clone(),
                     is_local,
                     conn,
                     current,
-                    Arc::new(move |c, status, warned| {
-                        messenger.send(Msg::ProviderAuthUpdated(visit, c, status, warned));
+                    Arc::new(move |c, status, warned, restarts| {
+                        messenger.send(Msg::ProviderAuthUpdated(visit, host_label.clone(), c, status, warned, restarts));
                     }),
                 );
             }
-            Msg::ProviderAuthUpdated(visit, cli, status, warned) => {
+            Msg::ProviderAuthUpdated(visit, host, cli, status, warned, restarts) => {
+                // Switching hosts leaves the warning on its original host.
+                // Only update the account shown on the visit that requested it.
+                let mut said = olo_kit::tr!("Signed in to {} on {}.", cli.display_name(), host);
+                if let Some(warned) = warned {
+                    let message = format!("{said}\n\n{}", warned.message());
+                    let _ = olo_kit::widgets::open_alert(cx, "Olo Agent Armada", "warning", &message, &["OK"], |_, _| {});
+                }
                 if visit != self.connect_generation {
                     return;
                 }
-                // (Signed in, though a later step failed: the account is in use, and what is
-                // left for the person to do is said over the window, in the host's words.)
-                if let Some(warned) = warned {
-                    let said = match warned.outcome {
-                        Some(outcome) => format!("{outcome}\n\n{}", warned.warning),
-                        None => warned.warning,
-                    };
-                    let _ = olo_kit::widgets::open_alert(cx, "Olo Agent Armada", "warning", &said, &["OK"], |_, _| {});
-                }
-                let email = status.email.clone().unwrap_or_else(|| "authenticated".into());
                 if cli == CliKind::Antigravity {
                     self.agy_auth = status.clone();
                 }
@@ -7350,7 +7489,15 @@ impl ArmadaApp {
                     p.direct_email = status.email;
                     p.direct_detail = status.detail;
                 }
-                self.say(olo_kit::tr!("{} host account updated ({}) — live agents restarting with verified resume.", cli_short(cli), email), false, cx);
+                if let Some(n) = restarts {
+                    said.push(' ');
+                    if n == 0 {
+                        said.push_str(olo_kit::words::tr("No agents are scheduled to restart."));
+                    } else {
+                        said.push_str(&olo_kit::words::count(n as u64, "1 agent is scheduled to restart.", "{n} agents are scheduled to restart."));
+                    }
+                }
+                self.say(said, false, cx);
             }
             Msg::SetProviderPool(cli, enabled) => {
                 if self.uses_account_page(cli) { return }
@@ -7647,14 +7794,15 @@ impl ArmadaApp {
                 let messenger = cx.messenger();
                 let imported = matches!(which, Msg::OpenVaultImportDialog);
                 let project = self.project_generation;
+                let asked = self.pushed.count();
                 if imported {
                     let landed = Arc::new(move |item, left_out| {
-                        messenger.send(Msg::VaultItemLanded(project, item, true, left_out));
+                        messenger.send(Msg::VaultItemLanded(project, asked, item, true, left_out));
                     });
                     self.open_vault_import(conn, tree_id, landed);
                 } else {
                     let landed = Arc::new(move |item| {
-                        messenger.send(Msg::VaultItemLanded(project, item, false, None));
+                        messenger.send(Msg::VaultItemLanded(project, asked, item, false, None));
                     });
                     crate::vault_add_dialog::VaultAddDialog::open(Arc::new(move |request| conn.call(request)), tree_id, crate::vault_tab::VaultReach::of(&self.vault), landed);
                 }
@@ -7666,7 +7814,7 @@ impl ArmadaApp {
                 }
                 cx.invalidate();
             }
-            Msg::VaultItemLanded(project, item, imported, left_out) => {
+            Msg::VaultItemLanded(project, asked, item, imported, left_out) => {
                 if project != self.project_generation {
                     return;
                 }
@@ -7675,6 +7823,14 @@ impl ArmadaApp {
                 if self.active_tree.as_deref() != Some(item.tree_id.as_str()) {
                     return;
                 }
+                // The host may have pushed the addition, a later edit or a removal
+                // before the dialog passed its answer back to the window.
+                let item = if self.pushed.vault_since(asked) {
+                    let Some(current) = self.vault.items.iter().find(|i| i.item_id == item.item_id) else { return };
+                    current.clone()
+                } else {
+                    item
+                };
                 let said = match left_out {
                     Some(left_out) => olo_kit::tr!("Imported “{}” into the Vault without its {}.", item.title, left_out),
                     None => crate::vault_tab::VaultReach::of(&self.vault).landed(&item, imported),
@@ -7692,7 +7848,10 @@ impl ArmadaApp {
                 cx.invalidate();
             }
             Msg::RemoveSelectedVaultItem => {
-                if self.pending_confirm.is_some() || self.sheet != InlineSheet::None {
+                if self.pending_confirm.is_some()
+                    || self.sheet != InlineSheet::None
+                    || matches!(self.vault.storage, olo_armada_proto::VaultStorage::Moving | olo_armada_proto::VaultStorage::Unavailable)
+                {
                     return;
                 }
                 let Some(tree_id) = self.active_tree.clone() else { return };
@@ -7701,11 +7860,17 @@ impl ArmadaApp {
                     [item_id] => {
                         let Some(it) = self.vault.items.iter().find(|i| i.item_id == *item_id) else { return };
                         let said = crate::vault_tab::removal_said(it);
-                        self.pending_confirm = Some(ConfirmAction::RemoveVaultItem { item_id: it.item_id.clone(), title: it.title.clone(), said });
+                        self.pending_confirm = Some(ConfirmAction::RemoveVaultItem { item_id: it.item_id.clone(), title: self.vault_pane.display_title(it).to_owned(), said });
                     }
                     many => self.pending_confirm = Some(ConfirmAction::RemoveVaultItems { tree_id, item_ids: many.to_vec() }),
                 }
                 cx.invalidate();
+            }
+            Msg::ScreenFillLabels(ticket, labels) => {
+                if ticket == self.fill_labels.ticket && self.sheet == InlineSheet::FillScreenVault {
+                    self.fill_labels.names = labels;
+                    cx.invalidate();
+                }
             }
             Msg::ScreenFillItems(asked, got) => {
                 if self.fill_out == Some(asked) {
@@ -7730,6 +7895,7 @@ impl ArmadaApp {
                                 self.fill_choice = Some((first.item_id.clone(), fill_default_field(&first)));
                                 self.fill_chosen_title = first.title;
                             }
+                            self.ask_fill_labels(cx);
                         }
                     }
                     // (Asked again as the vault changed, what it had stays: the daemon checks
@@ -7887,6 +8053,7 @@ impl ArmadaApp {
                     view.view_seq = self.agent_attach_seq;
                     self.terminal_visit.uncertain = false;
                 }
+                let interrupted = !matches!(answer, term_sync::Answer::Snapshot { .. }) && self.term_sync.attached_pty().is_none();
                 let dos = self.term_sync.answered(n, answer, ended);
                 let loaded = matches!(dos.first(), Some(term_sync::Do::Load { .. }));
                 if loaded {
@@ -7918,13 +8085,22 @@ impl ArmadaApp {
                 // (What was held for a run that is over is let go, with the clipboard's text
                 // still asked for it.)
                 let run = self.term_sync.input_pty().filter(|_| !self.shown_over()).map(str::to_owned);
-                let waiting = self.term_sync.waiting();
+                // Recover the screen without replaying input held before a failed attach.
+                let waiting = self.term_sync.waiting() && !interrupted;
                 let held = self.terminal.update(cx, |t, cx| t.finish_picture(&dos, run.as_deref(), waiting, cx));
                 self.apply_term(dos, cx);
                 self.flush_terminal_changes(cx);
                 self.mark_run(cx);
-                if let Some(mut keys) = held && self.terminal.update(cx, |t, _| keys.encode(t)) {
-                    self.write_terminal(keys.bytes, true, 0, keys.keys);
+                if let Some(held) = held {
+                    use terminal_view::picture::HeldInput;
+                    // Paste brackets and key sequences count against the limit too.
+                    let sent = match held {
+                        HeldInput::Ready(mut keys) => self.terminal.update(cx, |t, _| keys.encode(t)) && self.write_terminal(keys.bytes, true, 0, keys.keys),
+                        HeldInput::OverLimit => false,
+                    };
+                    if !sent && self.agent_terminal_target().is_some() {
+                        self.say(olo_kit::tr!("Nothing typed: {}’s terminal was still connecting. Type it again.", handle), true, cx);
+                    }
                 }
             }
             // (Set, the copy is made that size by the host's push, in its place among what was
@@ -7943,6 +8119,7 @@ impl ArmadaApp {
                 if let Some(item) = item {
                     self.fill_choice = Some((item.item_id.clone(), fill_default_field(&item)));
                     self.fill_chosen_title = item.title;
+                    self.ask_fill_labels(cx);
                 }
                 cx.invalidate();
             }
@@ -7950,6 +8127,7 @@ impl ArmadaApp {
                 let offered = |id: &str, field: &String| self.current_screen().is_some_and(|scr| self.vault_items_for_screen(&scr).iter().any(|i| i.item_id == id && fill_fields(i).contains(field)));
                 if let Some((id, field)) = pick.filter(|(id, field)| offered(id, field)) {
                     self.fill_choice = Some((id, field));
+                    self.ask_fill_labels(cx);
                 }
                 cx.invalidate();
             }
@@ -8068,7 +8246,7 @@ impl ArmadaApp {
                     let capable = self.account_capable();
                     self.scrollback_as_pushed(&mut status, asked);
                     let before = self.status.as_ref().and_then(|status| status.host_pieces.clone());
-                    self.keep_newer_host_pieces(&mut status, asked);
+                    self.keep_newer_host_status(&mut status, asked);
                     self.status = Some(status);
                     // (The status line shows the new live count whether or not its list is taken.)
                     cx.invalidate();
@@ -8083,9 +8261,17 @@ impl ArmadaApp {
             // (Only its own read ends the wait for the project chosen. Any other read, an
             // earlier one too, leaves it waiting.)
             Msg::ReadFor(from, read, res) => {
+                // A new host can reuse the previous host's read numbers.
+                if !self.still_connected_by(&from) {
+                    return;
+                }
                 if self.reading_for.as_ref().is_some_and(|(_, r)| *r == read) {
                     self.reading_for = None;
                 }
+                if read <= self.refreshed_through {
+                    return;
+                }
+                self.refreshed_through = read;
                 self.message(Msg::Refreshed(from, res), cx);
             }
             Msg::Refreshed(from, _) if !self.still_connected_by(&from) => {}
@@ -8264,6 +8450,9 @@ impl ArmadaApp {
                     } else {
                         false
                     };
+                    if elevation_changed {
+                        self.pushed.elevation_changed();
+                    }
                     self.note_countdown(&view);
                     if !self.helm.active {
                         self.keep_counting(cx);
@@ -8586,14 +8775,29 @@ impl ArmadaApp {
                     self.run_daemon_action(Request::AgentStart { tree_id: a.tree_id, handle: a.handle }, said, cx);
                 }
             }
+            Msg::ChooseStartConversation(project, target) => {
+                // A late refusal must never open another agent's conversations.
+                if project == self.project_generation && self.current_agent_ref().is_some_and(|a| target.matches(self, a)) {
+                    self.open_advanced(cx);
+                    self.tell_advanced(&target.tree, &target.handle, advanced::AdvancedMsg::Conversation(advanced::ConversationMsg::StartRefused));
+                }
+            }
             Msg::StopAgent => {
                 if let Some(a) = self.current_agent() {
-                    self.run_daemon_action(Request::AgentStop { tree_id: a.tree_id, handle: a.handle, tree_subtree: false }, ActionSaid::Daemons { otherwise: olo_kit::words::tr("Agent stopped.").into() }, cx);
+                    self.run_daemon_action(
+                        Request::AgentStop { tree_id: a.tree_id, handle: a.handle, tree_subtree: false },
+                        ActionSaid::Daemons { otherwise: olo_kit::words::tr("Agent stopped.").into() },
+                        cx,
+                    );
                 }
             }
             Msg::ForkAgent => {
                 if let Some(a) = self.current_agent() {
-                    self.run_daemon_action(Request::AgentFork { tree_id: a.tree_id, handle: a.handle, new_handle: None }, ActionSaid::Daemons { otherwise: olo_kit::words::tr("Fork created in new read-only pane.").into() }, cx);
+                    self.run_daemon_action(
+                        Request::AgentFork { tree_id: a.tree_id, handle: a.handle, new_handle: None },
+                        ActionSaid::Daemons { otherwise: olo_kit::words::tr("Fork created in new read-only pane.").into() },
+                        cx,
+                    );
                 }
             }
             Msg::Terminal(TerminalEvent::Redirected(text)) => {
@@ -8976,10 +9180,7 @@ impl ArmadaApp {
                             cx.invalidate();
                             return;
                         }
-                        let said = match jobs.as_slice() {
-                            [(_, name)] => olo_kit::tr!("Cancelled the job {}.", name),
-                            many => olo_kit::words::count(many.len() as u64, "Cancelled 1 job.", "Cancelled {n} jobs."),
-                        };
+                        let said = ActionSaid::CancelJobs((jobs.len() == 1).then(|| jobs[0].1.clone()));
                         self.run_daemon_actions(jobs.into_iter().map(|(job_id, _)| Request::JobCancel { job_id }).collect(), said, cx);
                     }
                     ConfirmAction::DismissBoardEntries { ids } => {
@@ -8990,13 +9191,27 @@ impl ArmadaApp {
                     }
                 }
             }
-            Msg::TrustHost(key) => match key.trust() {
-                Ok(()) => self.message(Msg::RetryConnect, cx),
-                Err(why) => {
-                    self.connection_error = Some(why);
-                    cx.invalidate();
+            Msg::TrustHost(key) => {
+                if self.connection_error.as_deref().and_then(crate::transport::HostKey::in_error).as_ref() != Some(&*key) {
+                    return;
                 }
-            },
+                let generation = self.connect_generation;
+                self.connection_error = None;
+                self.connecting = true;
+                cx.work(move || key.trust(), move |result| Msg::TrustResult(generation, result));
+                cx.invalidate();
+            }
+            Msg::TrustResult(generation, result) => {
+                if generation != self.connect_generation || !self.connecting || self.connection_error.is_some() {
+                    return;
+                }
+                self.connecting = false;
+                match result {
+                    Ok(()) => self.message(Msg::RetryConnect, cx),
+                    Err(why) => self.connection_error = Some(why),
+                }
+                cx.invalidate();
+            }
             Msg::RetryConnect => {
                 if let Some(hid) = self.config.active_host_id.clone().or_else(|| self.config.hosts.first().map(|h| h.id.clone())) {
                     self.reconnect_host(&hid, false, cx);
@@ -9111,8 +9326,18 @@ impl ArmadaApp {
         let (shown_title, said) = (olo_kit::words::of(title.clone()), olo_kit::words::of(SAID));
         // (The connection's words, kept in English where they are matched and read back (a
         // host's key in them): in the person's language on the card, measured as drawn.)
-        let error_said = self.connection_error.as_deref().map(olo_kit::words::of_said);
-        let measure = |width: f32| DisconnectedCard::measure(&shown_title, &said, error_said.as_deref(), width);
+        let error_said = self.connection_error.as_deref().map(|message| {
+            // Manage Hosts keeps the full diagnostic, including the socket path.
+            if let Some(host) = active.filter(|host| host.is_local())
+                && let Some((_, cause)) = message.strip_prefix("cannot connect to ").and_then(|text| text.rsplit_once(": "))
+            {
+                return olo_kit::tr!("cannot connect to {}: {}", olo_kit::tr!("“{}”", host.shown_label()), cause);
+            }
+            olo_kit::words::of_said(message)
+        });
+        let default = self.page_default();
+        let ring = if default { olo_kit::widgets::DEFAULT_RING } else { 0.0 };
+        let measure = |width: f32| DisconnectedCard::measure(&shown_title, &said, error_said.as_deref(), width, ring);
         let mut width = least;
         let mut card = measure(width);
         while card.height(usize::MAX) > page_h && width < widest {
@@ -9136,24 +9361,19 @@ impl ArmadaApp {
         let active_is_local = self.config.active_host_id.as_deref().and_then(|id| self.config.hosts.iter().find(|h| h.id == id)).is_some_and(HostEntry::is_local);
         let manage = Button::new("Manage Hosts…").on_click(cx.msg(Msg::OpenManageHosts));
         let retry = Button::new("Try Again").on_click(cx.msg(Msg::RetryConnect));
-        let setup = Button::new("Set Up Host…").default(self.page_default()).on_click(cx.msg(Msg::OpenSetupWizard(active_is_local)));
+        let setup = Button::new("Set Up Host…").default(default).on_click(cx.msg(Msg::OpenSetupWizard(active_is_local)));
         let actions = match card.actions {
             DisconnectedActions::Row => div().w_full().flex().flex_row().items_center().justify_between().child(self.notice_target(manage)).child(button_row().child(retry).child(setup)),
-            DisconnectedActions::Pair => {
-                div().w_full().flex().flex_col().gap(px(m::TIGHT)).child(div().w_full().flex().flex_row().child(self.notice_target(manage))).child(button_row().w_full().child(retry).child(setup))
-            }
-            DisconnectedActions::Column(width) => {
-                // The default button reserves the ring on both sides.
-                let ring = px(if self.page_default() { olo_kit::widgets::DEFAULT_RING } else { 0.0 });
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .items_end()
-                    .gap(px(m::TIGHT))
-                    .child(div().pr(ring).child(self.notice_target(manage.min_width(width))))
-                    .child(div().pr(ring).child(retry.min_width(width)))
-                    .child(setup.min_width(width))
+            DisconnectedActions::Pair(width) | DisconnectedActions::Column(width) => {
+                // Align the button faces inside the default ring.
+                let actions =
+                    div().w_full().flex().flex_col().items_end().pt(px(DisconnectedCard::WRAPPED_PAD)).gap(px(m::STACK)).child(div().pr(px(ring)).child(self.notice_target(manage.min_width(width))));
+                let setup = setup.min_width(width);
+                if matches!(card.actions, DisconnectedActions::Pair(_)) {
+                    actions.child(button_row().w_full().child(retry).child(setup))
+                } else {
+                    actions.child(div().pr(px(ring)).child(retry.min_width(width))).child(setup)
+                }
             }
         };
 
@@ -9331,6 +9551,18 @@ impl ArmadaApp {
         .absolute()
         .inset_0();
 
+        // (Who else is connected: their marks at the line's end, pressed for the list of
+        // them, each mark's tip the person. Alone, nothing: the line as it was.)
+        let marks = if self.conn.is_some() { self.people.marks() } else { &[] };
+        let who_w = if marks.is_empty() { 0.0 } else { olo_kit::person::StackButton::width(marks.len()) + m::SPACING };
+        let message_width = (!right_text.is_empty() && !narrow).then(|| {
+            // Leave the connection label up to two fifths of the line.
+            // A shorter label gives the rest to the message.
+            let room = (win_w - 2.0 * inset - m::SPACING - who_w).max(0.0);
+            let width = |text: &str| f32::from(style::text_width(text.to_owned(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))) + 1.0;
+            let needed = width(&right_text);
+            if needed <= room * 0.6 { needed } else { needed.min(room - width(&left_text).min(room * 0.4)) }
+        });
         let mut row = div()
             .relative()
             .w_full()
@@ -9344,17 +9576,8 @@ impl ArmadaApp {
             .flex_shrink_0()
             .child(bg)
             .child(div().flex_1().min_w_0().child(said(left_text, left_color, false, left_tip)));
-        // (Who else is connected: their marks at the line's end, pressed for the list of
-        // them, each mark's tip the person. Alone, nothing: the line as it was.)
-        let marks = if self.conn.is_some() { self.people.marks() } else { &[] };
-        let who_w = if marks.is_empty() { 0.0 } else { olo_kit::person::StackButton::width(marks.len()) + m::SPACING };
-        if !right_text.is_empty() && !narrow {
-            // (As wide as it is, to three fifths of the row, then cut where a word ends, its
-            // whole in a tip: a long one, an error the host's shell said, ran off the
-            // window's edge, the host's line squeezed to "…" beside it.)
-            let room = (win_w - 2.0 * inset - m::SPACING - who_w).max(0.0);
-            let natural = f32::from(style::text_width(right_text.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))) + 1.0;
-            row = row.child(div().flex_shrink_0().w(px(natural.min(room * 0.6))).child(said(right_text, right_color, true, right_tip)));
+        if let Some(width) = message_width {
+            row = row.child(div().flex_shrink_0().w(px(width)).child(said(right_text, right_color, true, right_tip)));
         }
         if !marks.is_empty() {
             let names: Vec<&str> = marks.iter().map(|s| s.name.as_ref()).collect();
@@ -10522,7 +10745,7 @@ fn call_well(key: &'static str, rows: Vec<Element>) -> Element {
 enum DisconnectedActions {
     Row,
     /// Manage Hosts sits above Try Again and Set Up Host.
-    Pair,
+    Pair(f32),
     /// A vertical third can be too narrow for even the pair in German.
     Column(f32),
 }
@@ -10535,11 +10758,14 @@ struct DisconnectedCard {
 }
 
 impl DisconnectedCard {
+    // The alert already gives the buttons a tight gap and two points of padding.
+    const WRAPPED_PAD: f32 = m::SPACING - m::TIGHT - 2.0;
+
     /// `title`, `said` and `error` (as shown, in the person's language) in a card `width`
     /// wide: its insets, each paragraph's lines as the text system breaks them a line's
     /// height each, a gap between each, and its buttons (in one to three rows, each as wide as
     /// in the person's language) with the room under the default's ring.
-    fn measure(title: &str, said: &str, error: Option<&str>, width: f32) -> Self {
+    fn measure(title: &str, said: &str, error: Option<&str>, width: f32, ring: f32) -> Self {
         // (The words' column: the card less its insets, the icon and the gap beside it.)
         let column = (width - (m::CARD_INSET + 2.0) - m::CARD_INSET - 32.0 - m::SPACING).max(1.0);
         let rows = |text: &str, size: f32, font: olo_kit::Font| -> usize {
@@ -10549,15 +10775,17 @@ impl DisconnectedCard {
         let title_h = (rows(title, style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD)) as f32 * style::PLAIN_SIZE * style::LINE_HEIGHT).ceil();
         let said_h = (rows(said, style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL)) as f32 * style::SMALL_SIZE * style::LINE_HEIGHT).ceil();
         let [manage, retry, setup] = ["Manage Hosts…", "Try Again", "Set Up Host…"].map(|label| olo_kit::widgets::button_width(label, false));
-        let pair = retry + setup + 2.0 * olo_kit::widgets::DEFAULT_RING + m::SPACING + 2.0;
-        let (actions, rows_below) = if column >= manage + m::SECTION + pair {
+        let pair = |right| retry + right + 2.0 * ring + m::SPACING + 2.0;
+        let right = manage.max(setup);
+        let (actions, rows_below) = if column >= manage + m::SECTION + pair(setup) {
             (DisconnectedActions::Row, 0.0)
-        } else if column >= pair + m::TIGHT {
-            (DisconnectedActions::Pair, 1.0)
+        } else if column >= pair(right) + m::TIGHT {
+            (DisconnectedActions::Pair(right), 1.0)
         } else {
-            (DisconnectedActions::Column(manage.max(retry).max(setup)), 2.0)
+            (DisconnectedActions::Column(right.max(retry)), 2.0)
         };
-        let buttons = m::TIGHT + 2.0 + m::CONTROL_HEIGHT + rows_below * (m::TIGHT + m::CONTROL_HEIGHT) + m::CARD_INSET - m::STACK + olo_kit::widgets::DEFAULT_RING;
+        let above = m::TIGHT + 2.0 + if rows_below > 0.0 { Self::WRAPPED_PAD } else { 0.0 };
+        let buttons = above + m::CONTROL_HEIGHT + rows_below * (m::STACK + m::CONTROL_HEIGHT) + m::CARD_INSET - m::STACK + ring;
         DisconnectedCard {
             actions,
             without_error: 2.0 * m::STACK + title_h + m::TIGHT + said_h + buttons,
@@ -10791,9 +11019,60 @@ fn hhmm(at: chrono::NaiveTime) -> String {
     olo_kit::when::clock_time(at, olo_kit::when::twenty_four_hour(), false)
 }
 
+#[derive(Default)]
+struct FillLabels {
+    ticket: u64,
+    item: Option<(String, String, i64)>,
+    names: HashMap<String, String>,
+}
+
+impl FillLabels {
+    fn clear(&mut self) {
+        self.ticket += 1;
+        self.item = None;
+        self.names.clear();
+    }
+
+    fn name(&self, item: &VaultItemSummary, key: &str, index: Option<usize>) -> String {
+        if self.item.as_ref().is_some_and(|(tree, id, _)| tree == &item.tree_id && id == &item.item_id)
+            && let Some(label) = self.names.get(key)
+        {
+            return label.clone();
+        }
+        if let Some(label) = fill_field_title(key) {
+            return label.to_owned();
+        }
+        if item.source_op_ref.is_some() {
+            let field = olo_kit::tr!("Field");
+            return index.map_or_else(|| field.to_owned(), |at| format!("{field} {}", at + 1));
+        }
+        key.to_owned()
+    }
+}
+
+fn fill_field_title(key: &str) -> Option<&'static str> {
+    match key {
+        "username" => Some(olo_kit::tr!("Username")),
+        "password" => Some(olo_kit::tr!("Password")),
+        "totp" => Some(olo_kit::tr!("One-Time Code")),
+        "notes" => Some(olo_kit::tr!("Notes")),
+        "website" => Some(olo_kit::tr!("Website")),
+        "email" => Some(olo_kit::tr!("Email")),
+        "url" => Some(olo_kit::tr!("URL")),
+        _ => None,
+    }
+}
+
+/// An older host can list the same field more than once. Both menus
+/// keep its first position when drawing and when accepting a choice.
+fn distinct_vault_fields(item: &VaultItemSummary) -> impl Iterator<Item = &String> {
+    let mut seen = HashSet::new();
+    item.field_keys.iter().filter(move |&key| seen.insert(key))
+}
+
 /// The fields of `item` the fill sheet offers: its own, or a password where it names none.
 fn fill_fields(item: &VaultItemSummary) -> Vec<String> {
-    if item.field_keys.is_empty() { vec!["password".into()] } else { item.field_keys.clone() }
+    if item.field_keys.is_empty() { vec!["password".into()] } else { distinct_vault_fields(item).cloned().collect() }
 }
 
 /// The field of `item` the fill sheet chooses first: its password where it has one.
@@ -10825,7 +11104,7 @@ fn fetch_snapshot(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, asked:
     let mut link = conn.ordered();
     let requests = host_requests();
     let replies = if let Some(line) = conn.navigation_line() {
-        line.batch_until(requests, deadline)?
+        line.refresh_until(requests, deadline)?
     } else {
         requests.into_iter().map(|req| link.ask(req, transport::remaining(deadline)?.min(transport::ANSWER_WAIT), None)).collect::<Result<Vec<_>, _>>()?
     };
@@ -10844,9 +11123,15 @@ fn decode_screen_inventory(link: &mut transport::OrderedLink, reply: olo_armada_
             return Err(old.error.unwrap_or_else(|| olo_kit::en!("daemon error").to_owned()));
         }
         let inventory = match old.data {
-            Some(ResponseData::Screens(screens)) => {
-                olo_armada_proto::ScreenInventory { screens, complete: true, account_complete: true, unavailable_runs: Some(Vec::new()), unknown_runs: Some(Vec::new()), account_unknown: Some(false) }
-            }
+            Some(ResponseData::Screens(screens)) => olo_armada_proto::ScreenInventory {
+                screens,
+                complete: true,
+                account_complete: true,
+                revision: None,
+                unavailable_runs: Some(Vec::new()),
+                unknown_runs: Some(Vec::new()),
+                account_unknown: Some(false),
+            },
             _ => olo_armada_proto::ScreenInventory::default(),
         };
         (inventory, false)
@@ -10896,6 +11181,7 @@ fn issue209_screen_inventory_falls_back_only_on_an_old_daemons_rejection() {
                     unavailable_runs: Some(vec!["r1".into()]),
                     unknown_runs: Some(vec!["r1".into()]),
                     account_unknown: Some(false),
+                    ..Default::default()
                 })),
                 Request::ScreenList => Ok(ResponseData::Screens(vec![row])),
                 _ => Ok(ResponseData::Ok),
@@ -10936,7 +11222,6 @@ fn snapshot_from_host(
     if !first.ok {
         return Err(first.error.unwrap_or_else(|| olo_kit::en!("daemon error").into()));
     }
-    let mut next = || replies.next().filter(|r| r.ok).and_then(|r| r.data);
     let mut call = |request: Request| {
         let wait = transport::remaining(deadline).ok()?.min(transport::ANSWER_WAIT);
         link.ask(request, wait, dial).ok().filter(|r| r.ok)?.data
@@ -10947,7 +11232,7 @@ fn snapshot_from_host(
     };
     // (Read before the project is chosen: which are shown is the daemon's to say, whether it
     // makes projects.)
-    let status = match next() {
+    let status = match replies.next().filter(|r| r.ok).and_then(|r| r.data) {
         Some(ResponseData::DaemonStatus(status)) => Some(status),
         _ => None,
     };
@@ -10959,7 +11244,7 @@ fn snapshot_from_host(
         .filter(|id| projects::is_shown(&trees, id, makes_projects))
         .or_else(|| projects::shown(&trees, makes_projects).next().map(|t| t.tree_id.clone()));
 
-    let FullSnapshot { agents, board, jobs, jobs_failed, vault, pins, pin_bands, pins_failed, .. } = match active_tree.clone() {
+    let FullSnapshot { mut busy, agents, board, jobs, jobs_failed, vault, pins, pin_bands, pins_failed, .. } = match active_tree.clone() {
         Some(tree) => fetch_project_until(conn, tree, asked, deadline, dial)?,
         None => {
             let vault = match call(Request::VaultList { tree_id: String::new(), agent_handle: None, from_shell: false }) {
@@ -10969,14 +11254,15 @@ fn snapshot_from_host(
             FullSnapshot { vault, ..Default::default() }
         }
     };
-    let (slots, slots_failed) = match next() {
+    let (slots, slots_failed) = match listed_part(replies.next(), &mut busy.slots) {
         Some(ResponseData::Slots(s)) => (s, false),
         _ => (Vec::new(), true),
     };
-    let (locks, locks_failed) = match next() {
+    let (locks, locks_failed) = match listed_part(replies.next(), &mut busy.locks) {
         Some(ResponseData::Locks(l)) => (l, false),
         _ => (Vec::new(), true),
     };
+    let mut next = || replies.next().filter(|r| r.ok).and_then(|r| r.data);
     let pool = match next() {
         Some(ResponseData::PoolStatus(p)) => p,
         _ => PoolStatus::default(),
@@ -11015,6 +11301,7 @@ fn snapshot_from_host(
     // during one of them still means the listing did not finish.
     transport::remaining(deadline)?;
     Ok(FullSnapshot {
+        busy,
         trees,
         agents,
         board,
@@ -11073,14 +11360,24 @@ fn fetch_project_until(conn: &Arc<ArmadaConn>, tree: String, asked: Option<u64>,
     if !first.ok {
         return Err(first.error.unwrap_or_else(|| olo_kit::en!("daemon error").into()));
     }
-    let mut next = || answers.next().filter(|r| r.ok).and_then(|r| r.data);
-    let agents = match first.data { Some(ResponseData::Agents(a)) => a, _ => Vec::new() };
-    let board = match next() { Some(ResponseData::Board(b)) => b, _ => Vec::new() };
-    let (jobs, jobs_failed) = match next() {
+    let mut busy = BusyLists::default();
+    let agents = match first.data {
+        Some(ResponseData::Agents(a)) => a,
+        _ => Vec::new(),
+    };
+    let board = match listed_part(answers.next(), &mut busy.board) {
+        Some(ResponseData::Board(b)) => b,
+        _ => Vec::new(),
+    };
+    let (jobs, jobs_failed) = match answers.next().filter(|r| r.ok).and_then(|r| r.data) {
         Some(ResponseData::Jobs(j)) => (j, false),
         _ => (Vec::new(), true),
     };
-    let vault = match next() { Some(ResponseData::VaultSnapshot(v)) => v, _ => VaultSnapshot::default() };
+    let vault = match listed_part(answers.next(), &mut busy.vault) {
+        Some(ResponseData::VaultSnapshot(v)) => v,
+        _ => VaultSnapshot::default(),
+    };
+    let mut next = || answers.next().filter(|r| r.ok).and_then(|r| r.data);
     let (pins, pins_failed) = match next() {
         Some(ResponseData::Pins(p)) => (p, false),
         _ => (Vec::new(), true),
@@ -11089,7 +11386,22 @@ fn fetch_project_until(conn: &Arc<ArmadaConn>, tree: String, asked: Option<u64>,
         Some(ResponseData::PinBands(bands)) => bands,
         _ => Vec::new(),
     };
-    Ok(FullSnapshot { agents, board, jobs, jobs_failed, vault, pins, pin_bands, pins_failed, active_tree: Some(tree.clone()), asked, asked_for: Some(tree), project_only: true, ..FullSnapshot::default() })
+    Ok(FullSnapshot {
+        busy,
+        agents,
+        board,
+        jobs,
+        jobs_failed,
+        vault,
+        pins,
+        pin_bands,
+        pins_failed,
+        active_tree: Some(tree.clone()),
+        asked,
+        asked_for: Some(tree),
+        project_only: true,
+        ..FullSnapshot::default()
+    })
 }
 
 /// The program key used by the sidebar filter. A terminal has its own key.
@@ -11438,6 +11750,12 @@ fn format_tokens(n: u64) -> String {
     }
 }
 
+fn upgrade_busy() -> bool {
+    // Continue taking Activity marks during a download. Once it ends,
+    // finish sending the marks before the app is replaced.
+    home_ops::downloading() || activity_marks::hold_upgrade()
+}
+
 fn main() {
     olo_crash::install();
     if std::env::args().nth(1).as_deref() == Some("--elevation-payload-digests") {
@@ -11476,6 +11794,7 @@ fn main() {
     };
 
     olo_kit::on_upgrade(|windows| {
+        private_login::finish();
         if windows.len() == 1 {
             return windows.into_iter().next();
         }
@@ -11483,14 +11802,12 @@ fn main() {
         main.manage_hosts = windows.iter().find_map(|s| serde_json::from_str(s).ok());
         serde_json::to_string(&main).ok()
     });
-    // (Marks on Activity's items still on their way go first, as they do before the app ends.)
-    olo_kit::upgrade_waits_while(activity_marks::hold_upgrade);
+    olo_kit::on_upgrade_due(activity_marks::upgrade_due);
+    olo_kit::upgrade_waits_while(upgrade_busy);
     olo_kit::on_upgrade_failed(activity_marks::upgrade_failed);
     let restored: Option<SavedWindowState> = olo_kit::restored_state().and_then(|s| serde_json::from_str(&s).ok());
 
     olo_kit::run(APP_ID, move |_app| {
-        // (A new version waits for a download to end: it would begin without it.)
-        olo_kit::upgrade_waits_while(home_ops::downloading);
         // What a download left that a crash cut short, and a run that ended as its Viewer
         // did, removed off the looper.
         let config::AppFiles { downloads, looks, .. } = config::AppFiles::the_accounts();
@@ -11505,6 +11822,7 @@ fn main() {
         let opts = WindowOptions { min_size: Some((MIN_WIDTH, MIN_HEIGHT)), keep_size: Some(SharedString::from("main")), ..WindowOptions::new("Olo Agent Armada", 1060.0, 680.0) };
         open_window(opts, move |cx| ArmadaApp::new(restored, cx));
     });
+    private_login::finish();
     activity_marks::finish(activity_marks::MOST);
 }
 
@@ -11624,19 +11942,22 @@ mod tree_rows {
     #[test]
     fn command_and_terminal_badges_use_the_selected_language() {
         const CASE: &str = "OLO_ARMADA_TEST_BADGE_LANGUAGE";
+        const TEST: &str = "tree_rows::command_and_terminal_badges_use_the_selected_language";
         const BADGE_HANG_GUARD: Duration = Duration::from_secs(60);
-        let Ok(language) = std::env::var(CASE) else {
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_ARMADA_TEST_BADGE_PARENT", test: TEST, args: &["--exact", TEST, "--nocapture"] };
+        if !invocation.is_child() {
             for language in ["en", "de"] {
-                let out = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args(["--exact", "tree_rows::command_and_terminal_badges_use_the_selected_language", "--nocapture"])
-                    .env(CASE, language)
-                    .env("OLO_LANGUAGE", language)
-                    .output()
-                    .unwrap();
-                assert!(out.status.success(), "{language}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+                let out = invocation.prepare(&mut std::process::Command::new(std::env::current_exe().unwrap())).env(CASE, language).env("OLO_LANGUAGE", language).output().unwrap();
+                assert!(
+                    out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+                    "{language}: {}{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
             }
             return;
-        };
+        }
+        let language = std::env::var(CASE).unwrap();
         let _lint = olo_kit::lint::Lint::new();
         assert_eq!(olo_kit::words::current().code, language);
         let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), |cx| {
@@ -12221,6 +12542,33 @@ mod tree_rows {
         window.close();
     }
 
+    #[test]
+    fn the_job_archive_shortcut_follows_the_selected_jobs_state() {
+        use olo_protocol::shortcuts::Platform;
+        let Some(platform) = crate::command_keys::keys_of_run("tree_rows::the_job_archive_shortcut_follows_the_selected_jobs_state") else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        for archived in [false, true] {
+            let job: JobRecord = serde_json::from_value(serde_json::json!({
+                "job_id":"ship","tree_id":"t","requested_by":"b-1","name":"ship","command":["make","ship"],
+                "cwd":"/var/tmp","status":"succeeded","created_at":1,"started_at":2,"archived_at":archived.then_some(3)
+            }))
+            .unwrap();
+            let (window, asked, _dir) = app_on_a_host_with_jobs(1060., 680., vec![job]);
+            ask(&window, move |app, cx| {
+                app.status.as_mut().unwrap().job_archive = true;
+                app.tab = MainTab::Board;
+                app.board_pane.view = crate::board::BoardView::Jobs;
+                app.visit_jobs(Some("ship".into()), if archived { "status:archived".into() } else { String::new() }, None, cx);
+                cx.invalidate();
+            });
+            ask(&window, move |_, cx| if platform == Platform::Windows { cx.headless_key("ctrl-alt-j") } else { cx.headless_command_key("ctrl-alt-shift-j") }).recv_timeout(WAIT).unwrap();
+            ask(&window, |_, cx| cx.headless_key("a")).recv_timeout(WAIT).unwrap();
+            let request = std::iter::from_fn(|| asked.recv_timeout(Duration::from_secs(5)).ok()).find(|r| matches!(r, Request::JobArchive { .. }));
+            window.close();
+            assert!(matches!(request, Some(Request::JobArchive { job_ids, archived: mark }) if job_ids == ["ship"] && mark != archived), "archived {archived}");
+        }
+    }
+
     /// The app on a stand-in host whose project `t` is in front, and what the host is asked
     /// from then on: every request answered, none acted on.
     fn app_on_a_host(width: f32, height: f32) -> (WindowHandle<ArmadaApp>, mpsc::Receiver<Request>, crate::test_dir::TestDir) {
@@ -12483,14 +12831,14 @@ mod tree_rows {
     /// removed, for everyone, what nothing brings back; no question heard Escape: found-3.)
     #[test]
     fn a_question_that_removes_keeps_at_return_and_at_escape() {
-        use crate::projects::test_host::{alert_buttons, alert_says, drained, press_key};
+        use crate::projects::test_host::{alert_buttons, alert_says, press_key, watch_calls};
         let _lint = olo_kit::lint::Lint::new();
         // (The job Cancel Job asks about runs on the host: a question about a job that has
         // ended is put away.)
         let build: JobRecord =
             serde_json::from_value(serde_json::json!({ "job_id": "j1", "tree_id": "t", "name": "build", "command": ["make"], "cwd": "/var/tmp", "status": "running", "created_at": 1 })).unwrap();
         let (window, asked, _dir) = app_on_a_host_with_jobs(1060.0, 680.0, vec![build]);
-        let removes = |asked: &mpsc::Receiver<Request>| drained(asked).into_iter().filter(|r| matches!(r, Request::VaultRemove { .. } | Request::DeliveryRemove { .. } | Request::JobCancel { .. } | Request::BoardRemove { .. })).count();
+        let removes = || asked.try_iter().filter(|r| matches!(r, Request::VaultRemove { .. } | Request::DeliveryRemove { .. } | Request::JobCancel { .. } | Request::BoardRemove { .. })).count();
         // (Each question as its page asks it: the tab, the question put, its title, and its
         // buttons as they stand, left to right.)
         type Put = Box<dyn Fn(&mut ArmadaApp) + Send>;
@@ -12524,31 +12872,30 @@ mod tree_rows {
                 app.message(Msg::SelectTab(tab.index()), cx);
                 app.board_pane.view = view;
             });
-            drained(&asked);
             for key in ["enter", "escape"] {
                 ask(&window, move |app, cx| {
                     put()(app);
                     cx.invalidate();
                 });
                 assert_eq!(alert_says(&window, title), buttons, "{title}: the keeping answer isn't on the right");
+                let finished = watch_calls(&window);
                 press_key(&window, key);
+                finished();
                 assert!(!olo_kit::lint::nodes(&window).iter().any(|n| n.role == "Alert" && n.name.as_deref() == Some(title)), "{title}: still asked after {key}");
-                assert_eq!(removes(&asked), 0, "{title}: {key} removed");
+                assert_eq!(removes(), 0, "{title}: {key} removed");
             }
             ask(&window, move |app, cx| {
                 put()(app);
                 cx.invalidate();
             });
             let go = alert_buttons(&window, title).into_iter().next().unwrap();
+            let finished = watch_calls(&window);
             let at = point(px(go.x + go.width / 2.0), px(go.y + go.height / 2.0));
             ask(&window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).expect("the display thread takes the move");
             ask(&window, move |_, cx| cx.headless_button(at, MouseButton::Left, true)).recv_timeout(WAIT).expect("the display thread takes the press");
             ask(&window, move |_, cx| cx.headless_button(at, MouseButton::Left, false)).recv_timeout(WAIT).expect("the display thread takes the release");
-            let (until, mut n) = (std::time::Instant::now() + WAIT, 0);
-            while n == 0 && std::time::Instant::now() < until {
-                n += removes(&asked);
-            }
-            assert!(n > 0, "{title}: {} pressed asked nothing", buttons[0]);
+            finished();
+            assert!(removes() > 0, "{title}: {} pressed asked nothing", buttons[0]);
         }
         window.close();
     }
@@ -12586,27 +12933,27 @@ mod tree_rows {
         window.close();
     }
 
-    /// A sign-in that finished with a warning says so over the main window, in an alert with
-    /// only OK: the account it signed in to, then what is left to do. (Fault: the warning
-    /// reached nobody, so a sign-in file left behind went unknown, 2026-12-18 review.)
+    /// A warning belongs to its original host. It must survive a change of
+    /// host without copying that account into the new view or the alert.
     #[test]
     fn a_sign_in_with_a_warning_says_so_in_an_alert() {
+        let Some(language) = crate::projects::test_host::alone_in_each(&["en", "de"], "tree_rows::a_sign_in_with_a_warning_says_so_in_an_alert") else { return };
         let _lint = olo_kit::lint::Lint::new();
         let (window, _asked, _dir) = app_on_a_host(1060.0, 680.0);
         let warning = "The new account is in use, though the older sign-in file at ~/.gemini/antigravity-cli/antigravity-oauth-token could not be removed: Is a directory (os error 21). You can remove that file by hand.";
-        let outcome = "Signed in to Antigravity as new@example.com.".to_owned();
         let status = AgyAuthStatus { signed_in: true, email: Some("new@example.com".into()), ..Default::default() };
-        let warned = provider_login_dialog::Warned { outcome: Some(outcome.clone()), warning: warning.into() };
+        let warned = provider_login_dialog::Warned::from_host(warning);
         ask(&window, move |app, cx| {
-            let visit = app.connect_generation;
-            app.message(Msg::ProviderAuthUpdated(visit, CliKind::Antigravity, status, Some(warned)), cx);
+            let visit = app.connect_generation.wrapping_add(1);
+            let current = app.agy_auth.clone();
+            app.message(Msg::ProviderAuthUpdated(visit, "old-build-box".into(), CliKind::Antigravity, status, Some(warned), Some(1)), cx);
+            assert_eq!(app.agy_auth, current);
         });
         let guard = std::time::Instant::now() + WAIT;
         let said = loop {
-            let looked_for = outcome.clone();
             let alerts = olo_kit::ask_windows(WAIT, move |cx| {
                 let names: Vec<String> = olo_kit::agent::tree(cx).nodes.into_iter().filter_map(|n| n.name).collect();
-                names.contains(&looked_for).then_some(names)
+                names.iter().any(|n| n.contains("old-build-box")).then_some(names)
             });
             if let Some(names) = alerts.into_iter().next() {
                 break names;
@@ -12614,8 +12961,20 @@ mod tree_rows {
             assert!(std::time::Instant::now() < guard, "no alert said the sign-in");
             std::thread::sleep(Duration::from_millis(20));
         };
-        assert!(said.iter().any(|n| n == warning), "the warning: {said:?}");
+        let left = if language == "de" { "Die vorherige Anmeldedatei" } else { "The previous sign-in file" };
+        assert!(said.iter().any(|n| n.contains(left)), "{said:?}");
+        assert!(said.iter().all(|n| !n.contains("new@example.com") && !n.contains("os error") && !n.contains("oauth-token")), "{said:?}");
         assert!(said.iter().any(|n| n == olo_kit::words::tr("OK")), "its OK: {said:?}");
+        for count in [None, Some(0), Some(2)] {
+            let line = ask(&window, move |app, cx| {
+                let status = AgyAuthStatus { signed_in: true, ..Default::default() };
+                app.message(Msg::ProviderAuthUpdated(app.connect_generation, "here".into(), CliKind::Claude, status, None, count), cx);
+                app.toast.clone().unwrap().0
+            });
+            let restart = if language == "de" { "Neustart" } else { "restart" };
+            assert_eq!(line.contains(restart), count.is_some(), "{line}");
+            assert_eq!(line.contains('2'), count == Some(2), "{line}");
+        }
         window.close();
     }
 
@@ -12746,9 +13105,23 @@ mod tree_rows {
         ask(&window, |_, _| ());
         assert!(!shows(&window, "make publish"), "another project's job was shown in this one's Jobs");
         assert_eq!(ask(&window, |app, _| app.jobs_pane.chosen.clone()), None, "another project's job was chosen");
-        // (The job looked up, then another project shown: let go, chosen no more.)
+        // A first JobList can fail even though JobShow can still open
+        // the exact job named by an Activity row.
+        ask(&window, |app, cx| {
+            app.jobs.clear();
+            app.message(Msg::JobsLoaded(app.connect_generation, "t".into(), None, Some(Vec::new()), Some(Vec::new())), cx);
+        });
         show("j-old");
-        assert!(comes_to_show(&window, "make nightly"), "the job of that id isn't shown the second time");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            match asked.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+                Ok(Request::JobShow { job_id }) if job_id == "j-old" => break,
+                Ok(_) if std::time::Instant::now() < until => {}
+                _ => panic!("an empty list kept Activity from looking up the job"),
+            }
+        }
+        assert!(comes_to_show(&window, "make nightly"), "the job of that id isn't shown after a failed JobList");
+        // Changing projects lets go of the job looked up.
         ask(&window, |app, cx| {
             app.set_active_tree(Some("u".into()), cx);
             cx.invalidate();
@@ -12836,17 +13209,15 @@ mod tree_rows {
         // (At `width` and `scale`, with `unseen` items on Activity: the form, every page's
         // name drawn whole.)
         let at = |width: f32, scale: f32, unseen: u32| -> Form {
-            let until = std::time::Instant::now() + WAIT;
-            while !ask(&window, move |app, cx| {
+            window.update(move |app, cx| {
                 app.activity.unseen = unseen;
                 cx.set_headless_scale(scale);
                 cx.resize_window(olo_kit::size(px(width), px(800.0)));
                 cx.invalidate();
-                cx.scale_factor() == scale && (f32::from(cx.viewport_size().width) - width).abs() * scale < 1.0
-            }) {
-                assert!(std::time::Instant::now() < until, "{scale}×: the window never took {width}");
-                std::thread::sleep(Duration::from_millis(5));
-            }
+            });
+            olo_kit::lint::until_drawn(&window, &format!("the pages at width {width}, {scale}×"), move |_, cx| {
+                !cx.resize_pending() && cx.scale_factor() == scale && (f32::from(cx.viewport_size().width) - width).abs() * scale < 1.0
+            });
             let drawn = {
                 let (tx, rx) = mpsc::channel();
                 window.with(move |cx| {
@@ -12911,16 +13282,7 @@ mod tree_rows {
     /// headless program starts), and the other tests read English.
     #[test]
     fn the_jobs_list_holds_a_longer_languages_words_whole() {
-        const CASE: &str = "OLO_ARMADA_TEST_IN_GERMAN";
-        if std::env::var_os(CASE).is_none() {
-            let out = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "tree_rows::the_jobs_list_holds_a_longer_languages_words_whole", "--nocapture", "--test-threads", "1"])
-                .env(CASE, "1")
-                .env("OLO_LANGUAGE", "de")
-                .output()
-                .unwrap();
-            let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            assert!(out.status.success() && said.contains("1 passed"), "in German: {said}");
+        if !crate::projects::test_host::alone_in("de", "tree_rows::the_jobs_list_holds_a_longer_languages_words_whole") {
             return;
         }
         let _lint = olo_kit::lint::Lint::new();
@@ -12962,16 +13324,7 @@ mod tree_rows {
     /// a process of its own, as the jobs list's German is.
     #[test]
     fn armadas_own_words_read_in_german() {
-        const CASE: &str = "OLO_ARMADA_TEST_WORDS_IN_GERMAN";
-        if std::env::var_os(CASE).is_none() {
-            let out = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "tree_rows::armadas_own_words_read_in_german", "--nocapture", "--test-threads", "1"])
-                .env(CASE, "1")
-                .env("OLO_LANGUAGE", "de")
-                .output()
-                .unwrap();
-            let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            assert!(out.status.success() && said.contains("1 passed"), "in German: {said}");
+        if !crate::projects::test_host::alone_in("de", "tree_rows::armadas_own_words_read_in_german") {
             return;
         }
         let _lint = olo_kit::lint::Lint::new();
@@ -13137,7 +13490,7 @@ mod tree_rows {
             let states = [(id.into(), host_dialog::HostState::Connected)].into();
             let connection = crate::host_dialog::HostsConnection { active_host_id: Some(id.into()), connected_host_id: Some(id.into()), states, containers: None, settings_held: false };
             let user = LocalUserConfig { handle: "dana".into(), email: String::new(), display_name: "dana".into() };
-            let dialog = crate::host_dialog::ManageHostsDialog::open(hosts.clone(), connection, user, Arc::new(move |hosts, _, _, _| {
+            let dialog = crate::host_dialog::ManageHostsDialog::open(hosts.clone(), connection, user, Default::default(), Arc::new(move |hosts, _, _, _| {
                 let _ = tx.lock().unwrap().send(hosts);
             }));
             // (The list's row of buttons in its box, German's longer labels and all: its last,
@@ -13168,16 +13521,7 @@ mod tree_rows {
     /// the window's other German is.
     #[test]
     fn armadas_cells_and_sentences_read_in_german() {
-        const CASE: &str = "OLO_ARMADA_TEST_CELLS_IN_GERMAN";
-        if std::env::var_os(CASE).is_none() {
-            let out = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "tree_rows::armadas_cells_and_sentences_read_in_german", "--nocapture", "--test-threads", "1"])
-                .env(CASE, "1")
-                .env("OLO_LANGUAGE", "de")
-                .output()
-                .unwrap();
-            let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            assert!(out.status.success() && said.contains("1 passed"), "in German: {said}");
+        if !crate::projects::test_host::alone_in("de", "tree_rows::armadas_cells_and_sentences_read_in_german") {
             return;
         }
         let _lint = olo_kit::lint::Lint::new();
@@ -13321,7 +13665,7 @@ mod tree_rows {
         let states = [(here.id.clone(), host_dialog::HostState::Disconnected)].into();
         let connection = crate::host_dialog::HostsConnection { active_host_id: None, connected_host_id: None, states, containers: None, settings_held: false };
         let user = LocalUserConfig { handle: "dana".into(), email: String::new(), display_name: "Dana".into() };
-        let dialog = crate::host_dialog::ManageHostsDialog::open(vec![here], connection, user, Arc::new(|_, _, _, _| {}));
+        let dialog = crate::host_dialog::ManageHostsDialog::open(vec![here], connection, user, Default::default(), Arc::new(|_, _, _, _| {}));
         olo_kit::lint::settle(&dialog);
         let said = seen(&dialog);
         for words in ["Getrennt", "Lokaler Socket"] {
@@ -13338,16 +13682,7 @@ mod tree_rows {
     /// lost.) Run alone, in a process of its own, as the jobs list's German is.
     #[test]
     fn the_connections_failure_reads_in_german_where_it_is_shown() {
-        const CASE: &str = "OLO_ARMADA_TEST_CONNECTION_IN_GERMAN";
-        if std::env::var_os(CASE).is_none() {
-            let out = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "tree_rows::the_connections_failure_reads_in_german_where_it_is_shown", "--nocapture", "--test-threads", "1"])
-                .env(CASE, "1")
-                .env("OLO_LANGUAGE", "de")
-                .output()
-                .unwrap();
-            let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            assert!(out.status.success() && said.contains("1 passed"), "in German: {said}");
+        if !crate::projects::test_host::alone_in("de", "tree_rows::the_connections_failure_reads_in_german_where_it_is_shown") {
             return;
         }
         let _lint = olo_kit::lint::Lint::new();
@@ -13387,7 +13722,8 @@ mod tree_rows {
             cx.invalidate();
         });
         let said = read(olo_kit::lint::nodes(&window));
-        assert!(said.iter().any(|s| s.starts_with(&shown)), "the card's well isn't in German: {said:?}");
+        assert!(said.iter().any(|s| s.starts_with("keine Verbindung zu ") && s.contains("Dieser Computer")), "the card didn't name the local host in German: {said:?}");
+        assert!(!said.iter().any(|s| s.contains(&*sock.to_string_lossy())), "the card exposed its socket path: {said:?}");
         assert!(!said.iter().any(|s| s.contains("cannot connect to")), "the card says the English too: {said:?}");
         assert_eq!(ask(&window, |app, _| app.connection_error.clone()), Some(failed.clone()), "the words kept are no longer the ones made");
         window.close();
@@ -13400,7 +13736,7 @@ mod tree_rows {
             containers: None,
             settings_held: false,
         };
-        let dialog = crate::host_dialog::ManageHostsDialog::open(vec![here], connection, user, Arc::new(|_, _, _, _| {}));
+        let dialog = crate::host_dialog::ManageHostsDialog::open(vec![here], connection, user, Default::default(), Arc::new(|_, _, _, _| {}));
         ask(&dialog, |_, _| ());
         let said = read(olo_kit::lint::nodes(&dialog));
         assert!(said.iter().any(|s| s.contains(&shown)), "the row isn't in German: {said:?}");
@@ -14248,15 +14584,17 @@ mod tree_rows {
     /// own too, found-1 r1.)
     #[test]
     fn the_update_lines_and_the_notice_stand_whole_in_every_language() {
-        if let Ok(code) = std::env::var(IN_LANGUAGE) {
-            return update_lines_whole_in(&code);
+        const TEST: &str = "tree_rows::the_update_lines_and_the_notice_stand_whole_in_every_language";
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_ARMADA_TEST_NOTICE_PARENT", test: TEST, args: &["--exact", TEST, "--nocapture", "--test-threads=1"] };
+        if invocation.is_child() {
+            return update_lines_whole_in(&std::env::var(IN_LANGUAGE).unwrap());
         }
         let me = std::env::current_exe().expect("the test's own program");
         let failed: Vec<String> = olo_kit::words::LANGUAGES
             .iter()
             .filter_map(|language| {
-                let run = std::process::Command::new(&me)
-                    .args(["--exact", "tree_rows::the_update_lines_and_the_notice_stand_whole_in_every_language", "--nocapture", "--test-threads=1"])
+                let run = invocation
+                    .prepare(&mut std::process::Command::new(&me))
                     .env(IN_LANGUAGE, language.code)
                     // (Else the kit takes the settings' language as a window opens.)
                     .env("OLO_LANGUAGE", language.code)
@@ -14547,14 +14885,8 @@ mod tree_rows {
                 let me = crate::config::LocalUserConfig { handle: "dana".into(), email: String::new(), display_name: "dana".into() };
                 let config = ClientConfig { hosts: Vec::new(), active_host_id: None, user: me, ..Default::default() };
                 let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 720.0), move |cx| ArmadaApp::with_config(None, config, cx));
-                let until = std::time::Instant::now() + WAIT;
-                while !ask(&window, move |_, cx| {
-                    cx.set_headless_scale(scale);
-                    cx.scale_factor() == scale
-                }) {
-                    assert!(std::time::Instant::now() < until, "{scale}×: the window never took the scale");
-                    std::thread::sleep(Duration::from_millis(20));
-                }
+                window.with(move |cx| cx.set_headless_scale(scale));
+                olo_kit::lint::until_drawn(&window, &format!("the Agent tab at {scale}×"), move |_, cx| cx.scale_factor() == scale);
                 let mut asking = b3_agent("a");
                 asking.updated_at = 1;
                 match boxed {
@@ -14576,22 +14908,13 @@ mod tree_rows {
                     app.sync_terminal_for_selected(cx);
                     app.message(Msg::Push(Box::new(ServerPush::AgentUpdated(asking))), cx);
                 });
-                let until = std::time::Instant::now() + WAIT;
-                while !olo_kit::lint::nodes(&window).iter().any(|n| n.role == "Button" && matches!(n.name.as_deref(), Some("Answer in Terminal" | "Allow Once" | "Review Request…" | "Make It the Lead"))) {
-                    assert!(std::time::Instant::now() < until, "{scale}×, {what}: no card");
-                    ask(&window, |_, _| ());
-                    std::thread::sleep(Duration::from_millis(20));
-                }
+                olo_kit::lint::until_drawn(&window, &format!("the card for {what} at {scale}×"), |_, cx| {
+                    olo_kit::agent::tree(cx).nodes.iter().any(|n| n.role == "Button" && matches!(n.name.as_deref(), Some("Answer in Terminal" | "Allow Once" | "Review Request…" | "Make It the Lead")))
+                });
                 for height in (MIN_HEIGHT as u32..=720).step_by(2) {
                     let height = height as f32;
-                    ask(&window, move |_, cx| cx.resize_window(olo_kit::size(px(1060.0), px(height))));
-                    // (Given on the display's thread: drawn at it a flush after it has come.)
-                    let until = std::time::Instant::now() + WAIT;
-                    while ask(&window, |_, cx| f32::from(cx.viewport_size().height)) != height {
-                        assert!(std::time::Instant::now() < until, "{scale}×: the window never given {height}");
-                        std::thread::sleep(Duration::from_millis(2));
-                    }
-                    ask(&window, |_, _| ());
+                    window.with(move |cx| cx.resize_window(olo_kit::size(px(1060.0), px(height))));
+                    olo_kit::lint::until_drawn(&window, &format!("the Agent tab {height} tall at {scale}×"), move |_, cx| !cx.resize_pending() && f32::from(cx.viewport_size().height) == height);
                     let nodes = olo_kit::lint::nodes(&window);
                     let named = |name: &str| nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(name));
                     let send = named("Send").expect("its message bar");
@@ -15245,17 +15568,33 @@ mod tree_rows {
     }
 
     #[test]
-    fn harness_change_conversation_pane_can_confirm_the_recorded_one() {
+    fn start_opens_conversation_to_confirm_the_recorded_one() {
+        choose_after_start_refusal(false);
+    }
+
+    #[test]
+    fn start_afresh_is_available_after_an_unread_first_codex_report() {
+        choose_after_start_refusal(true);
+    }
+
+    fn choose_after_start_refusal(first_unread: bool) {
         let _lint = olo_kit::lint::Lint::new();
         let mut shown = agent("a", AgentState::Stopped);
-        shown.lineage.conversation_id = Some("recorded".into());
-        shown.lineage.unsure = Some(olo_armada_proto::ConversationUnsure { reported: Some("reported".into()), at_ms: 1, why: "Unsure".into(), passed_over: false });
+        if first_unread {
+            shown.cli = CliKind::Codex;
+        } else {
+            shown.lineage.conversation_id = Some("recorded".into());
+            shown.lineage.unsure = Some(olo_armada_proto::ConversationUnsure { reported: Some("reported".into()), at_ms: 1, why: "Unsure".into(), passed_over: false });
+        }
         let dir = crate::test_dir::TestDir::new("conversation-review");
         let sock = dir.join("d.sock");
         let host_agent = shown.clone();
         let asked = crate::projects::test_host::serve(&sock, move |req| match req {
+            Request::AgentStart { .. } if first_unread => Err(("conversation_unread".into(), "The first Codex report couldn't be read.".into())),
+            Request::AgentStart { .. } => Err(("conversation_to_choose".into(), "Choose with `oa session use t a recorded`.".into())),
             Request::AgentSetAdvanced { .. } => Ok(ResponseData::Agent(host_agent.clone())),
             Request::InboxList { .. } => Ok(ResponseData::Inbox(Vec::new())),
+            Request::SessionList { .. } if first_unread => Ok(ResponseData::Conversations(Vec::new())),
             Request::SessionList { .. } => Ok(ResponseData::Conversations(vec![
                 olo_armada_proto::ConversationInfo { id: "recorded".into(), cli: Some(CliKind::Claude), current: true, there: true, first_words: Some("Recorded work".into()), ..Default::default() },
                 olo_armada_proto::ConversationInfo { id: "reported".into(), cli: Some(CliKind::Claude), reported: true, there: true, first_words: Some("Reported work".into()), ..Default::default() },
@@ -15265,7 +15604,18 @@ mod tree_rows {
         });
         let user = UserIdentity { handle: "zoe".into(), display_name: String::new(), email: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
         let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: ADVANCED_HANG_GUARD });
-        let advanced = advanced::AdvancedWindow::open(conn, HostName::Here, shown, PoolStatus::default(), Vec::new());
+        let window = files_window();
+        ask(&window, move |app, cx| {
+            app.conn = Some(conn);
+            app.active_tree = Some(shown.tree_id.clone());
+            app.selected_agent = Some(shown.handle.clone());
+            app.agents = vec![shown];
+            app.command("agent.start", cx);
+        });
+        olo_kit::lint::until_drawn(&window, "the host's answer to Start", |app, _| app.actions_out == 0);
+        let (said, advanced) = ask(&window, |app, _| (app.toast.clone(), app.advanced_windows.values().next().cloned()));
+        assert_eq!(said, Some(("a wasn’t started. Choose its conversation first.".into(), false)));
+        let advanced = advanced.expect("Start opens Advanced at Conversation");
         let applied = ask_with_guard(&advanced, ADVANCED_HANG_GUARD, |w, _| w.opening.1.take().unwrap());
         let (mut probe, mut reminders) = (false, false);
         while !probe || !reminders {
@@ -15275,37 +15625,43 @@ mod tree_rows {
                 _ => unreachable!(),
             }
         }
-        ask(&advanced, |w, cx| w.message(advanced::AdvancedMsg::Conversation(advanced::ConversationMsg::Show), cx));
-        let until = std::time::Instant::now() + ADVANCED_HANG_GUARD;
-        loop {
-            if olo_kit::lint::nodes(&advanced).iter().any(|node| node.role == "Row" && node.name.as_deref().is_some_and(|name| name.contains("Recorded work"))) {
-                break;
+        if first_unread {
+            let button = olo_kit::lint::nodes(&advanced).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Start Afresh")).unwrap();
+            assert!(button.enabled);
+            ask(&advanced, |w, cx| w.message(advanced::AdvancedMsg::Conversation(advanced::ConversationMsg::Fresh), cx));
+        } else {
+            let until = std::time::Instant::now() + ADVANCED_HANG_GUARD;
+            loop {
+                if olo_kit::lint::nodes(&advanced).iter().any(|node| node.role == "Row" && node.name.as_deref().is_some_and(|name| name.contains("Recorded work"))) {
+                    break;
+                }
+                assert!(std::time::Instant::now() < until, "conversations were not listed");
+                std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            assert!(std::time::Instant::now() < until, "conversations were not listed");
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            let rows = olo_kit::lint::nodes(&advanced);
+            let row = |name: &str| rows.iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|words| words.contains(name))).expect("conversation row");
+            assert_eq!(row("Reported work").selected, Some(true));
+            let recorded = row("Recorded work");
+            let at = point(px(recorded.x + 12.0), px(recorded.y + recorded.height / 2.0));
+            ask(&advanced, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).unwrap();
+            ask(&advanced, move |_, cx| cx.headless_button(at, MouseButton::Left, true)).recv_timeout(WAIT).unwrap();
+            ask(&advanced, move |_, cx| cx.headless_button(at, MouseButton::Left, false)).recv_timeout(WAIT).unwrap();
+            let nodes = olo_kit::lint::nodes(&advanced);
+            assert!(nodes.iter().any(|node| node.role == "Row" && node.name.as_deref().is_some_and(|name| name.contains("Recorded work")) && node.selected == Some(true)), "{nodes:?}");
+            let button = nodes.into_iter().find(|node| node.name.as_deref() == Some("Resume This One")).expect("Resume This One");
+            assert!(button.enabled);
+            ask(&advanced, |w, cx| w.message(advanced::AdvancedMsg::Conversation(advanced::ConversationMsg::Resume), cx));
         }
-        let rows = olo_kit::lint::nodes(&advanced);
-        let row = |name: &str| rows.iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|words| words.contains(name))).expect("conversation row");
-        assert_eq!(row("Reported work").selected, Some(true));
-        let recorded = row("Recorded work");
-        let at = point(px(recorded.x + 12.0), px(recorded.y + recorded.height / 2.0));
-        ask(&advanced, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).unwrap();
-        ask(&advanced, move |_, cx| cx.headless_button(at, MouseButton::Left, true)).recv_timeout(WAIT).unwrap();
-        ask(&advanced, move |_, cx| cx.headless_button(at, MouseButton::Left, false)).recv_timeout(WAIT).unwrap();
-        let nodes = olo_kit::lint::nodes(&advanced);
-        assert!(nodes.iter().any(|node| node.role == "Row" && node.name.as_deref().is_some_and(|name| name.contains("Recorded work")) && node.selected == Some(true)), "{nodes:?}");
-        let button = nodes.into_iter().find(|node| node.name.as_deref() == Some("Resume This One")).expect("Resume This One");
-        assert!(button.enabled);
-        ask(&advanced, |w, cx| w.message(advanced::AdvancedMsg::Conversation(advanced::ConversationMsg::Resume), cx));
         let until = std::time::Instant::now() + WAIT;
         loop {
             if let Request::SessionUse { conversation_id, conversation_cli, .. } = asked.recv_timeout(until.saturating_duration_since(std::time::Instant::now())).expect("SessionUse") {
-                assert_eq!(conversation_id.as_deref(), Some("recorded"));
-                assert_eq!(conversation_cli, Some(CliKind::Claude));
+                assert_eq!(conversation_id.as_deref(), (!first_unread).then_some("recorded"));
+                assert_eq!(conversation_cli, (!first_unread).then_some(CliKind::Claude));
                 break;
             }
         }
         advanced.close();
+        window.close();
     }
 
     #[test]
@@ -17272,16 +17628,11 @@ mod projects_shown {
 
     /// Whether the window comes to show `host`'s project `tree`, connected there, in time.
     fn comes_to(window: &WindowHandle<ArmadaApp>, host: &str, tree: Option<&str>) -> bool {
-        let until = std::time::Instant::now() + WAIT;
         let (host, tree) = (host.to_owned(), tree.map(str::to_owned));
-        while std::time::Instant::now() < until {
-            let (host, tree) = (host.clone(), tree.clone());
-            if ask(window, move |app, _| !app.connecting && app.connected_host_id.as_deref() == Some(host.as_str()) && app.active_tree == tree) {
-                return true;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        false
+        crate::projects::test_host::after_flush_until(window, move |cx| {
+            cx.update_main_view(|app: &mut ArmadaApp, _| (!app.connecting && app.connected_host_id.as_deref() == Some(host.as_str()) && app.active_tree == tree).then_some(()))?
+        })
+        .is_some()
     }
 
     fn opened(asked: &std::sync::mpsc::Receiver<Request>) -> Vec<(String, String)> {
@@ -17303,6 +17654,7 @@ mod projects_shown {
     /// "Terminals" it keeps with no agents is a project like any.
     #[test]
     fn no_terminal_or_lead_starts_without_a_project() {
+        use olo_kit::words::tr;
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("no-project-test");
         let sock = dir.join("d.sock");
@@ -17310,11 +17662,11 @@ mod projects_shown {
         let asked = host(&sock, trees.clone(), false, None);
         let window = window_on(vec![local_host("box", &sock)], None);
         assert!(comes_to(&window, "box", None), "the window isn't on the host, with no project");
-        assert!(shows(&window, "No Projects Yet") && shows(&window, "New Project…"), "the window doesn't say to make a project first");
-        assert!(shows(&window, "No Project on box"), "the empty tree of terminals is listed as a project");
+        assert!(shows(&window, tr("No Projects Yet")) && shows(&window, tr("New Project…")), "the window doesn't say to make a project first");
+        assert!(shows(&window, &olo_kit::tr!("{} on {}", tr("No Project"), "box")), "the empty tree of terminals is listed as a project");
         for command in ["terminal.new", "lead.launch", "terminal.new_in"] {
             ask(&window, move |app, cx| app.command(command, cx));
-            assert!(comes_to_show(&window, "Create a project first: Project ▸ New Project…"), "{command} with no project said nothing");
+            assert!(comes_to_show(&window, tr("Create a project first: Project ▸ New Project…")), "{command} with no project said nothing");
             ask(&window, |app, _| app.toast = None);
         }
         assert_eq!(opened(&asked), [], "something was opened with no project");
@@ -17323,7 +17675,7 @@ mod projects_shown {
         *trees.lock().unwrap() = vec![project("site", "Site", 0)];
         ask(&window, |app, cx| app.message(Msg::Push(Box::new(ServerPush::TreesUpdated(vec![project("site", "Site", 0)]))), cx));
         assert!(comes_to(&window, "box", Some("site")));
-        assert!(comes_to_show(&window, "Site on box") && comes_to_show(&window, "Launch Lead Agent…"));
+        assert!(comes_to_show(&window, &olo_kit::tr!("{} on {}", "Site", "box")) && comes_to_show(&window, tr("Launch Lead Agent…")));
         ask(&window, |app, cx| app.command("terminal.new", cx));
         let until = std::time::Instant::now() + WAIT;
         let mut seen = Vec::new();
@@ -17352,7 +17704,10 @@ mod projects_shown {
             app.selected_agent = None;
             app.command("lead.launch", cx);
         });
-        assert!(comes_to_show(&window, "“Site” already has a lead, lead-fork: a project has one. For another lead, make another project."), "Launch Lead Agent… didn't show the fork made the lead");
+        assert!(
+            comes_to_show(&window, &olo_kit::tr!("“{}” already has a lead, {}: a project has one. For another lead, make another project.", "Site", "lead-fork")),
+            "Launch Lead Agent… didn't show the fork made the lead"
+        );
         assert_eq!(ask(&window, |app, _| app.selected_agent.clone()).as_deref(), Some("lead-fork"));
 
         // And "Terminals" with no agents, listed only where the daemon kept it for what a
@@ -17360,7 +17715,7 @@ mod projects_shown {
         // every host, its Vault items out of the app's reach.)
         ask(&window, |app, cx| app.message(Msg::SelectTree(1), cx));
         assert!(comes_to(&window, "kept", Some("terminals")), "the Terminals its daemon kept can't be chosen");
-        assert!(comes_to_show(&window, "Terminals on kept"));
+        assert!(comes_to_show(&window, &olo_kit::tr!("{} on {}", "Terminals", "kept")));
         window.close();
     }
 
@@ -17412,6 +17767,57 @@ mod projects_shown {
         }
     }
 
+    #[test]
+    fn projects_on_both_hosts_can_be_chosen_without_replacing_unreadable_settings() {
+        use crate::projects::test_host::{choose, open_field, read_menu};
+        use olo_kit::words::tr;
+
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("project-picker");
+        let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
+        let _a = host(&a, Arc::new(Mutex::new(vec![project("shop", "Shop", 0), project("site", "Site", 0)])), true, None);
+        let _b = host(&b, Arc::new(Mutex::new(vec![project("studio", "Studio", 0), project("docs", "Docs", 0)])), true, None);
+        let path = dir.join("hosts.json");
+        std::fs::write(&path, b"{").unwrap();
+        let mut files = AppFiles::of_a_test();
+        files.hosts = path.clone();
+        let mut settings = crate::config::load_settings_at(&path);
+        assert!(settings.unread.is_some());
+        // Both hosts are available for this session only.
+        settings.config.hosts = vec![local_host("a", &a), local_host("b", &b)];
+        settings.config.active_host_id = Some("a".into());
+        let window = olo_kit::open_window(WindowOptions::new("Armada", 1060., 680.), move |cx| ArmadaApp::with_files(None, settings, files, cx));
+        assert!(comes_to(&window, "a", Some("shop")));
+        assert_eq!(ways_out(&window), [Some(true), Some(false), Some(true), Some(true)]);
+        ask(&window, |app, cx| app.command("project.switch", cx));
+        let menu = ask(&window, |_, cx| olo_kit::menu::shown(cx)).expect("Switch Project should still show this host's projects");
+        assert!(!read_menu(&menu).iter().any(|row| row == tr("Helm")));
+        assert!(choose(&window, "1"));
+        assert!(comes_to(&window, "a", Some("site")));
+
+        olo_kit::lint::until_drawn(&window, "the other host to connect", |app, _| app.connections.route("b").is_some());
+        ask(&window, |app, cx| {
+            let docs = serde_json::from_value(serde_json::json!({
+                "tree":"docs", "name":"Docs", "handles":[], "working":0, "idle":0, "blocked":0,
+                "stopped":0, "jobs":0, "highlight":"", "requests":[]
+            }))
+            .unwrap();
+            app.connections.set_test_book("b", true, vec![Arc::new(docs)]);
+            cx.invalidate();
+        });
+        let menu = open_field(&window, tr("Switch project")).expect("the project field should open");
+        assert!(read_menu(&menu).iter().any(|row| row == "Docs"));
+        assert!(choose(&window, "2"));
+        assert!(comes_to(&window, "b", Some("docs")));
+        ask(&window, |app, cx| {
+            app.command("helm", cx);
+            assert!(!app.helm.active && !app.can_go(-1) && !app.can_go(1));
+            assert!(app.settings_unread.is_some());
+        });
+        window.close();
+        assert_eq!(std::fs::read(path).unwrap(), b"{");
+    }
+
     /// While a page asks a confirmation question, nothing takes the window out of the
     /// project: the location field is disabled, Switch Project… opens nothing, a choice from
     /// a menu that was already open does nothing, and Go's other host, the Helm and someone
@@ -17422,6 +17828,7 @@ mod projects_shown {
     #[test]
     fn a_question_in_the_page_shuts_the_location_field() {
         use crate::projects::test_host::{choose, open_field, read_menu};
+        use olo_kit::words::tr;
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("question-shut-test");
         let (sock_a, sock_b) = (dir.join("a.sock"), dir.join("b.sock"));
@@ -17446,17 +17853,17 @@ mod projects_shown {
         let open = |title: &'static str| olo_kit::ask_windows(WAIT, |cx| Some(cx.window_title().to_string())).iter().any(|t| t == olo_kit::words::tr(title));
         for row in ["2", "3", "new", "hosts"] {
             asks(&window, false);
-            let menu = open_field(&window, "Switch project").expect("the location field opened no menu");
-            assert_eq!(read_menu(&menu), ["Helm", "-", "# a", "✓ Shop", "Site", "# b", "No Project", "-", "New Project…", "Manage Hosts…"]);
+            let menu = open_field(&window, tr("Switch project")).expect("the location field opened no menu");
+            assert_eq!(read_menu(&menu), [tr("Helm"), "-", "# a", "✓ Shop", "Site", "# b", tr("No Project"), "-", tr("New Project…"), tr("Manage Hosts…")]);
             asks(&window, true);
             choose(&window, row);
             assert_eq!(here(&window), asked_of_shop, "row {row} of a menu open as the question came");
             assert!(!open("New Project") && !open("Manage Hosts"), "row {row} of a menu open as the question came opened a window");
         }
         // The question open: a press, the command and Go's item open nothing.
-        let field = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some("Switch project")).expect("the location field");
+        let field = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(tr("Switch project"))).expect("the location field");
         assert!(!field.enabled, "the location field takes a press while the page asks");
-        assert!(open_field(&window, "Switch project").is_none(), "a press opened the field's menu while the page asks");
+        assert!(open_field(&window, tr("Switch project")).is_none(), "a press opened the field's menu while the page asks");
         ask(&window, |app, cx| app.command("project.switch", cx));
         assert!(ask(&window, |_, cx| olo_kit::menu::shown(cx).is_none()), "Switch Project… opened the field's menu while the page asks");
         let item = ask(&window, |app, cx| app.menus(cx).iter().flat_map(|m| m.entries(APP_ID).entries).find(|e| e.command == "project.switch").map(|e| e.enabled));
@@ -17490,7 +17897,7 @@ mod projects_shown {
         // Hosts… open their windows.
         asks(&window, false);
         for (row, title) in [("new", "New Project"), ("hosts", "Manage Hosts")] {
-            open_field(&window, "Switch project").expect("the location field opened no menu with no question");
+            open_field(&window, tr("Switch project")).expect("the location field opened no menu with no question");
             choose(&window, row);
             ask(&window, |_, _| ());
             let until = std::time::Instant::now() + WAIT;
@@ -17547,7 +17954,7 @@ mod projects_shown {
 
     /// Whether the host was asked to remove anything of the Vault or Activity.
     fn removed(asked: &std::sync::mpsc::Receiver<Request>) -> bool {
-        drained(asked).iter().any(|r| matches!(r, Request::VaultRemove { .. } | Request::VaultRemoveMany { .. } | Request::DeliveryRemove { .. }))
+        asked.try_iter().any(|r| matches!(r, Request::VaultRemove { .. } | Request::VaultRemoveMany { .. } | Request::DeliveryRemove { .. }))
     }
 
     /// Host a, Shop's lead and builder on it and Site beside it, host b with none; the
@@ -17575,6 +17982,7 @@ mod projects_shown {
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("show-lead-asked");
         let (asked, _b, window) = shop_and_another_host(&dir);
+        let finished = crate::projects::test_host::watch_calls(&window);
         press_row(&window, "shop-builder");
         vault_asks(&window);
         assert_eq!(ways_out(&window), DIMMED, "the ways out while Vault asks");
@@ -17582,6 +17990,7 @@ mod projects_shown {
         let after = ask(&window, |app, _| (app.tab, app.selected_agent.clone(), app.question_open()));
         assert_eq!(after, (MainTab::Agent, Some("shop-lead".to_owned()), false), "Show Lead from Vault's question");
         assert_eq!(ways_out(&window), LIT, "the ways out after Show Lead");
+        finished();
         assert!(!removed(&asked), "something was removed unasked");
         window.close();
     }
@@ -17662,12 +18071,14 @@ mod projects_shown {
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("notice-screens");
         let (asked, _b, window) = shop_and_another_host(&dir);
+        let finished = crate::projects::test_host::watch_calls(&window);
         for action in [UpdateAction::ShowScreensTab, UpdateAction::UpdateAgentScreens] {
             vault_asks(&window);
             ask(&window, move |app, cx| app.message(Msg::RunUpdateAction(action), cx));
             assert_eq!(ask(&window, |app, _| (app.tab, app.question_open())), (MainTab::Screens, false), "{action:?} from Vault's question");
             assert_eq!(ways_out(&window), LIT, "the ways out after {action:?}");
         }
+        finished();
         assert!(!removed(&asked), "something was removed unasked");
         // (shop-lead's screen, as the daemon lists it, opened from its row in the tree.)
         ask(&window, |app, cx| {
@@ -17700,6 +18111,7 @@ mod projects_shown {
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("terminal-asked");
         let (asked, _b, window) = shop_and_another_host(&dir);
+        let finished = crate::projects::test_host::watch_calls(&window);
         press_row(&window, "shop-builder");
         vault_asks(&window);
         // (The request, then the question asked again before the terminal comes.)
@@ -17742,6 +18154,7 @@ mod projects_shown {
         ask(&window, |app, cx| app.message(Msg::CancelConfirm, cx));
         assert_eq!(ask(&window, |app, _| (app.tab, app.question_open())), (MainTab::Vault, false), "Cancel");
         assert_eq!(ways_out(&window), LIT, "the ways out after Cancel");
+        finished();
         assert!(!removed(&asked), "something was removed unasked");
         window.close();
     }
@@ -17826,6 +18239,7 @@ mod projects_shown {
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("activity-back");
         let (asked, _b, window) = shop_and_another_host(&dir);
+        let finished = crate::projects::test_host::watch_calls(&window);
         // (Remove File…, from the footer's More.)
         let remove = || {
             click_node(&window, "Button", olo_kit::words::tr("More"));
@@ -17841,6 +18255,7 @@ mod projects_shown {
             walked.push(ask(&window, |app, _| (app.tab, app.activity.confirm.is_some())));
         }
         assert_eq!(walked, [(MainTab::Vault, false), (MainTab::Integrations, false)], "Down twice in the sidebar's pages while Activity asks");
+        finished();
         assert!(!removed(&asked), "something was removed unasked");
         let focused = |window: &WindowHandle<ArmadaApp>| olo_kit::lint::nodes(window).into_iter().find(|n| n.focused).map(|n| (n.role, n.name));
         for case in ["Cancel clicked", "Space on Cancel", "Return", "Escape", "Remove File"] {
@@ -17884,6 +18299,7 @@ mod projects_shown {
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("activity-asked");
         let (asked, _b, window) = shop_and_another_host(&dir);
+        let finished = crate::projects::test_host::watch_calls(&window);
         // (Its Remove question asked of the file chosen.)
         let asks = |window: &WindowHandle<ArmadaApp>| {
             activity_lists_two_files(window);
@@ -17907,6 +18323,7 @@ mod projects_shown {
             (app.tab, app.question_open(), app.activity.list.is_focused(cx))
         });
         assert_eq!(asked_for, (MainTab::Activity, false, true), "a terminal asked for while Activity asks");
+        finished();
         assert!(!removed(&asked), "something was removed unasked");
         window.close();
     }
@@ -18509,6 +18926,14 @@ mod projects_shown {
         press_row(&window, olo_kit::words::tr("Vault"));
         ask(&window, |app, cx| app.message(Msg::SidebarFiltered(String::new()), cx));
         assert_eq!(here(), (MainTab::Vault, String::new()));
+        // Two commands can arrive before the window draws Agent Pins.
+        ask(&window, |app, cx| {
+            app.message(Msg::SelectTab(MainTab::Pins.index()), cx);
+            assert_eq!(app.tab, MainTab::Pins);
+            assert!(app.command("back", cx));
+        });
+        olo_kit::lint::until_drawn(&window, "Back from Agent Pins", |app, _| app.tab != MainTab::Pins);
+        assert_eq!(here(), (MainTab::Vault, String::new()), "Back skipped Vault");
         back_to(&window, MainTab::Board);
         assert_eq!(here().1, "build", "Back from Vault brought the filter Status was come to with");
         window.close();
@@ -18743,6 +19168,7 @@ mod projects_shown {
     /// two projects in one list, 2026-12-10.)
     #[test]
     fn a_project_chosen_shows_nothing_of_the_last() {
+        use olo_kit::words::tr;
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("project-switch-test");
         let sock = dir.join("d.sock");
@@ -18760,7 +19186,7 @@ mod projects_shown {
         ask(&window, |app, cx| app.message(Msg::SelectTree(1), cx));
         assert_eq!(rows_and_front(&window), (Vec::new(), false, None), "the frame after Shop was chosen lists Website's agents, or shows one");
         assert!(!shows_any(&window, "site-"), "the frame after Shop was chosen shows something of Website's agents");
-        assert!(shows(&window, "Shop on box") && shows(&window, "Reading Project…"), "the frame after Shop was chosen doesn't say it is read");
+        assert!(shows(&window, &olo_kit::tr!("{} on {}", "Shop", "box")) && shows(&window, tr("Reading Project…")), "the frame after Shop was chosen doesn't say it is read");
 
         // News of an agent of each, heard before Shop's listing.
         ask(&window, |app, cx| {
@@ -18832,10 +19258,121 @@ mod projects_shown {
         window.close();
     }
 
+    #[test]
+    fn busy_parts_of_refresh_keep_the_last_lists_until_the_host_reports_empty_ones() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("partial-refresh");
+        let sock = dir.join("host.sock");
+        let normal = host_answers(Arc::new(Mutex::new(vec![project("shop", "Shop", 0)])), Vec::new(), true, None);
+        let mode = Arc::new(Mutex::new("full"));
+        let state = mode.clone();
+        let _requests = serve(&sock, move |request| {
+            let mode = *state.lock().unwrap();
+            let full = mode == "full";
+            Ok(match request {
+                Request::SlotList | Request::LockList | Request::BoardGet { .. } | Request::VaultList { .. } if mode == "busy" => return Err(("busy".into(), "busy".into())),
+                Request::VaultList { .. } if mode == "denied" => return Err(("vault_forbidden".into(), "access denied".into())),
+                Request::SlotList => {
+                    ResponseData::Slots(full.then(|| serde_json::from_value(serde_json::json!({"name":"build","capacity":2,"held_by":[],"queued":[]})).unwrap()).into_iter().collect())
+                }
+                Request::LockList => ResponseData::Locks(full.then(|| serde_json::from_value(serde_json::json!({"name":"upload"})).unwrap()).into_iter().collect()),
+                Request::BoardGet { tree_id } => ResponseData::Board(
+                    full.then(|| BoardEntry {
+                        id: "one".into(),
+                        tree_id: tree_id.clone(),
+                        section: olo_armada_proto::BoardSection::Doing,
+                        text: "Build".into(),
+                        owner: None,
+                        updated_by: "lead".into(),
+                        updated_at: 1,
+                        updated_by_person: None,
+                        updated_by_known: None,
+                    })
+                    .into_iter()
+                    .collect(),
+                ),
+                Request::VaultList { tree_id, .. } => {
+                    ResponseData::VaultSnapshot(VaultSnapshot { tree_id: tree_id.clone(), owner_handle: if full { "lead".into() } else { String::new() }, ..Default::default() })
+                }
+                Request::JobList { .. } => ResponseData::Jobs(Vec::new()),
+                _ => return normal(request),
+            })
+        });
+        let window = window_on(vec![local_host("box", &sock)], None);
+        assert!(comes_to(&window, "box", Some("shop")));
+        let refresh = |reply: &'static str| {
+            *mode.lock().unwrap() = reply;
+            let (conn, read) = ask(&window, |app, _| (app.conn.clone().unwrap(), app.pushed.ask()));
+            let result = fetch_snapshot(&conn, Some("shop".into()), Some(read)).map(Box::new);
+            ask(&window, move |app, cx| {
+                app.message(Msg::ReadFor(Arc::downgrade(&conn), read, result), cx);
+                assert!(app.call_trouble.is_none());
+                (app.slots.len(), app.locks.len(), app.board.len(), app.vault.owner_handle.clone())
+            })
+        };
+        let full = refresh("full");
+        let busy = refresh("busy");
+        let empty = refresh("empty");
+        refresh("full");
+        let denied = refresh("denied");
+        window.close();
+        assert_eq!(full, (1, 1, 1, "lead".into()));
+        assert_eq!(busy, full);
+        assert_eq!(empty, (0, 0, 0, String::new()));
+        assert_eq!(denied.3, "");
+    }
+
+    #[test]
+    fn a_late_project_listing_and_error_leave_the_newer_listing_in_place() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("project-read-order");
+        let sock = dir.join("d.sock");
+        let _host = two_projects(&sock);
+        let empty = dir.join("empty.sock");
+        let projects = Arc::new(Mutex::new(Vec::new()));
+        let _other = host(&empty, projects.clone(), true, None);
+        let window = window_on(vec![local_host("box", &sock), local_host("empty", &empty)], None);
+        assert!(comes_to_rows(&window, &["site-lead", "site-builder"], false, Some("site-lead")));
+        let result = ask(&window, |app, cx| {
+            let from = Arc::downgrade(app.conn.as_ref().unwrap());
+            let (early, refused, latest) = (app.pushed.ask(), app.pushed.ask(), app.pushed.ask());
+            let listed = |asked, handle| {
+                Box::new(FullSnapshot {
+                    active_tree: Some("website".into()),
+                    asked_for: Some("website".into()),
+                    asked: Some(asked),
+                    project_only: true,
+                    agents: vec![in_project("website", handle, None, AgentState::Idle, 1)],
+                    ..FullSnapshot::default()
+                })
+            };
+            app.message(Msg::ReadFor(from.clone(), latest, Ok(listed(latest, "new-lead"))), cx);
+            app.message(Msg::ReadFor(from.clone(), early, Ok(listed(early, "former-lead"))), cx);
+            app.message(Msg::ReadFor(from.clone(), refused, Err("older read failed".into())), cx);
+            let rows: Vec<_> = app.agents.iter().map(|agent| agent.handle.clone()).collect();
+            let trouble = app.call_trouble.clone();
+
+            let prior = app.pushed.ask();
+            app.message(Msg::SelectTree(1), cx);
+            app.message(Msg::ReadFor(from, prior, Err("previous project failed".into())), cx);
+            (rows, trouble, app.active_tree.clone(), app.project_unread.clone(), app.call_trouble.clone())
+        });
+        assert_eq!(result, (vec!["new-lead".to_owned()], None, Some("shop".into()), None, None));
+
+        // On a host without projects, the first read may find its first project.
+        ask(&window, |app, cx| app.message(Msg::SelectHost(1), cx));
+        assert!(comes_to(&window, "empty", None));
+        projects.lock().unwrap().push(project("first", "First", 0));
+        ask(&window, |app, cx| app.refresh_live(cx));
+        assert!(comes_to(&window, "empty", Some("first")), "the new host's first read went missing");
+        window.close();
+    }
+
     /// A project whose read fails says so, with Try Again, which reads it. (Its ring turned
     /// on, with nothing to press, till the host was changed.)
     #[test]
     fn a_project_not_read_says_so_and_is_read_again() {
+        use olo_kit::words::tr;
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("project-unread-test");
         let sock = dir.join("d.sock");
@@ -18844,13 +19381,92 @@ mod projects_shown {
         assert!(comes_to_rows(&window, &["site-lead", "site-builder"], false, Some("site-lead")), "Website's agents aren't listed");
         host.refusing.store(true, std::sync::atomic::Ordering::SeqCst);
         ask(&window, |app, cx| app.message(Msg::SelectTree(1), cx));
-        assert!(comes_to_show(&window, "Couldn’t Read Project"), "a read of Shop that failed isn't said");
-        assert!(shows(&window, "Try Again") && !shows(&window, "Reading Project…"), "a read of Shop that failed is still said to be read, or has no Try Again");
+        assert!(comes_to_show(&window, tr("Couldn’t Read Project")), "a read of Shop that failed isn't said");
+        assert!(shows(&window, tr("Try Again")) && !shows(&window, tr("Reading Project…")), "a read of Shop that failed is still said to be read, or has no Try Again");
         host.refusing.store(false, std::sync::atomic::Ordering::SeqCst);
         ask(&window, |app, cx| app.message(Msg::ReadProjectAgain, cx));
         assert!(comes_to_rows(&window, &["shop-lead", "shop-builder"], false, Some("shop-lead")), "Try Again didn't read Shop");
-        assert!(!shows(&window, "Couldn’t Read Project"), "Shop read again is still said not read");
+        assert!(!shows(&window, tr("Couldn’t Read Project")), "Shop read again is still said not read");
         window.close();
+    }
+
+    #[test]
+    fn returning_to_a_host_retries_a_refused_pin_list_even_when_the_agents_arrived() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("pins-return");
+        let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
+        let answers = host_answers(
+            Arc::new(Mutex::new(vec![project("website", "Website", 1)])),
+            vec![in_project("website", "site-lead", None, AgentState::Idle, 1)],
+            true,
+            None,
+        );
+        let busy = Arc::new(AtomicBool::new(true));
+        let refusing = busy.clone();
+        let _first = serve(&a, move |request| {
+            if let Request::PinList { tree_id } = request {
+                if refusing.load(Ordering::SeqCst) {
+                    return Err(("busy".into(), "too many requests".into()));
+                }
+                let pin = serde_json::from_value(serde_json::json!({
+                    "tree_id": tree_id, "name": "release", "title": "Release plan", "owner": "site-lead",
+                    "created_at": 1, "updated_at": 1, "data_updated_at": 1
+                })).unwrap();
+                return Ok(ResponseData::Pins(vec![pin]));
+            }
+            answers(request)
+        });
+        let _other = host(&b, Arc::new(Mutex::new(vec![project("lab", "Lab", 0)])), true, None);
+        let window = window_on(vec![local_host("a", &a), local_host("b", &b)], None);
+        assert!(comes_to_rows(&window, &["site-lead"], false, Some("site-lead")));
+        assert!(ask(&window, |app, _| app.pins_pane.unsure && app.pins.is_empty()));
+        ask(&window, |app, cx| app.message(Msg::SelectHost(1), cx));
+        assert!(comes_to(&window, "b", Some("lab")));
+        busy.store(false, Ordering::SeqCst);
+        ask(&window, |app, cx| app.message(Msg::SelectHost(0), cx));
+        assert!(comes_to(&window, "a", Some("website")));
+        olo_kit::lint::until_drawn(&window, "the pin refused on the first visit", |app, _| {
+            !app.pins_pane.unsure && app.pins.iter().any(|pin| pin.name == "release")
+        });
+        window.close();
+    }
+
+    #[test]
+    fn returning_to_a_host_reads_an_incomplete_project_even_when_its_pins_arrived() {
+        use std::sync::atomic::Ordering;
+        let _lint = olo_kit::lint::Lint::new();
+        for refused in [true, false] {
+            let dir = crate::test_dir::TestDir::new("project-return");
+            let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
+            let first = two_projects(&a);
+            let _other = host(&b, Arc::new(Mutex::new(vec![project("lab", "Lab", 0)])), true, None);
+            let window = window_on(vec![local_host("a", &a), local_host("b", &b)], None);
+            assert!(comes_to_rows(&window, &["site-lead", "site-builder"], false, Some("site-lead")));
+            first.held.store(true, Ordering::SeqCst);
+            first.refusing.store(refused, Ordering::SeqCst);
+            ask(&window, |app, cx| app.message(Msg::SelectTree(1), cx));
+            if refused {
+                assert!(comes_to_show(&window, olo_kit::words::tr("Couldn’t Read Project")));
+            }
+            // A push tells us the pins before the agents have been listed.
+            // Nothing changes on this host while the other one is shown.
+            ask(&window, |app, cx| {
+                app.message(Msg::Push(Box::new(ServerPush::PinsUpdated { tree_id: "shop".into(), pins: Vec::new(), bands: Vec::new() })), cx);
+                app.message(Msg::SelectHost(1), cx);
+            });
+            assert!(comes_to(&window, "b", Some("lab")));
+            first.refusing.store(false, Ordering::SeqCst);
+            ask(&window, |app, cx| app.message(Msg::SelectHost(0), cx));
+            assert!(comes_to(&window, "a", Some("shop")));
+            assert!(shows(&window, olo_kit::words::tr("Reading Project…")), "the empty list looked complete, refused={refused}");
+            first.held.store(false, Ordering::SeqCst);
+            for _ in 0..2 {
+                let _ = first.go.send(());
+            }
+            assert!(comes_to_rows(&window, &["shop-lead", "shop-builder"], false, Some("shop-lead")));
+            window.close();
+        }
     }
 
     fn wait_for_row(window: &WindowHandle<ArmadaApp>, agent: &str) {
@@ -21382,6 +21998,50 @@ mod heard_while_listed {
     }
 
     #[test]
+    fn screen_pushes_in_transit_at_dial_obey_the_current_daemons_order() {
+        fn inventory(name: &str, revision: u64) -> olo_armada_proto::ScreenInventory {
+            olo_armada_proto::ScreenInventory { revision: Some(revision), ..running_screen_inventory(name) }
+        }
+
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("screen-push-in-transit");
+        let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
+        let (screens, _a) = inventory_host(&a, inventory("web", 15));
+        let (_back, _b) = inventory_host(&b, inventory("review", 24));
+        let window = window_of(vec![local("box", &a), local("back", &b)]);
+        await_host(&window, "box", true);
+        await_host(&window, "back", false);
+        ask(&window, move |app, cx| {
+            // A line the daemon sent before it answered the inventory RPC can reach
+            // the window after the connection has opened.
+            for (id, name, revision) in [("box", "web", 15), ("back", "review", 24)] {
+                let generation = app.connections.generation(id).unwrap();
+                for (pushed, number, expected) in [("old", revision - 1, name), ("new", revision + 1, "new"), ("late", revision, "new")] {
+                    let update = ServerPush::ScreenInventoryUpdated(inventory(pushed, number));
+                    app.message(Msg::HostPush(id.into(), generation, Box::new(update)), cx);
+                    if id == "box" {
+                        assert_eq!(app.running_screen_names_for_hold(), [expected]);
+                    } else {
+                        assert_eq!(app.connections.listing(id).unwrap().screens[0].screen_id, expected);
+                    }
+                }
+            }
+            screens.set_inventory(inventory("restarted", 1));
+            let lost = Arc::downgrade(app.conn.as_ref().unwrap());
+            app.message(Msg::PushEnded(lost), cx);
+        });
+        await_host(&window, "box", true);
+        ask(&window, |app, cx| {
+            assert_eq!(app.running_screen_names_for_hold(), ["restarted"]);
+            let generation = app.connections.generation("box").unwrap();
+            let update = ServerPush::ScreenInventoryUpdated(inventory("editor", 2));
+            app.message(Msg::HostPush("box".into(), generation, Box::new(update)), cx);
+            assert_eq!(app.running_screen_names_for_hold(), ["editor"]);
+        });
+        window.close();
+    }
+
+    #[test]
     fn issue209_dial_buffered_screen_push_preserves_foreground_inventory() {
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("dial-screen-foreground");
@@ -21829,7 +22489,7 @@ mod heard_while_listed {
             *screens.gate.lock().unwrap() = Some(ScreenReadGate { number: 4, began, resume: resume_read });
             ask(&window, move |app, cx| {
                 app.read_host(
-                    move |from, snap| {
+                    move |from, _, snap| {
                         let _ = done.send((from, snap));
                         Msg::HostSyncRetried
                     },
@@ -22133,7 +22793,41 @@ mod heard_while_listed {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(std::fs::read_to_string(sock.with_extension("taken")).unwrap(), "2\n", "a copy offered while the job's terminal was locked was taken");
+        let writes = ask(&window, |app, cx| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            app.pty_tx = tx;
+            app.jobs_pane.output.focus(cx);
+            rx
+        });
+        let edit = |command: &'static str| {
+            ask(&window, move |app, cx| {
+                let enabled = app.menus(cx).iter().any(|menu| menu.find_action(command).is_some_and(|item| item.enabled));
+                enabled && app.command(command, cx)
+            })
+        };
+        assert!(edit("terminal.paste"), "Paste must reach the unlocked job");
+        let write = writes.recv_timeout(WAIT).expect("the job receives its paste");
+        assert_eq!((write.handle.as_str(), write.bytes.as_slice()), ("job:j1", &b"copy-2"[..]));
+        ask(&window, |app, cx| app.jobs_pane.output.update(cx, |term, cx| term.select_all(cx)));
+        assert!(edit("terminal.copy"), "Copy must reach the job’s selection");
+        assert!(clipboard().is_some_and(|text| text.contains("Apply?")), "the clipboard should contain the job’s prompt");
         window.close();
+    }
+
+    #[test]
+    fn a_status_message_uses_the_space_beside_a_short_connection_label() {
+        const SAID: &str = "Armada couldn’t save the three selected files. Choose another folder and try again.";
+        let _lint = olo_kit::lint::Lint::new();
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = open_window(WindowOptions::new("Olo Agent Armada", 590., 480.), move |cx| ArmadaApp::with_config(None, config, cx));
+        let needed = ask(&window, |app, cx| {
+            app.connecting = false;
+            app.say(SAID.to_owned(), true, cx);
+            f32::from(style::text_width(SAID, style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL)))
+        });
+        let message = olo_kit::lint::nodes(&window).into_iter().find(|n| n.name.as_deref() == Some(SAID)).unwrap();
+        window.close();
+        assert!(message.width + 0.5 >= needed, "message needs {needed} pt, got {} pt", message.width);
     }
 
     /// What a host pushes as the window lists it again (Refresh, and after each thing done
@@ -22396,6 +23090,33 @@ mod heard_while_listed {
 mod cant_reach {
     use super::*;
 
+    #[test]
+    fn wrapped_host_buttons_line_up_with_set_up_host() {
+        let german = crate::projects::test_host::alone_in("de", "cant_reach::wrapped_host_buttons_line_up_with_set_up_host");
+        let mut lint = olo_kit::lint::Lint::new();
+        let width = if german { 406.0 } else { 440.0 };
+        let nodes = lint.tree_after(
+            &WindowOptions::new("Olo Agent Armada", width, 520.0),
+            |cx| {
+                let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+                let mut app = ArmadaApp::with_config(None, config, cx);
+                app.connection_error = Some("Connection refused".into());
+                app
+            },
+            |_, _| {},
+        );
+        let button = |label| nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr(label))).unwrap_or_else(|| panic!("missing {label}"));
+        let (manage, retry, setup) = (button("Manage Hosts…"), button("Try Again"), button("Set Up Host…"));
+        assert_eq!((manage.x, manage.width), (setup.x, setup.width));
+        assert_eq!(retry.y - (manage.y + manage.height), m::STACK);
+        if german {
+            assert_eq!((retry.x, retry.width), (setup.x, setup.width));
+            assert_eq!(setup.y - (retry.y + retry.height), m::STACK);
+        } else {
+            assert_eq!(retry.y, setup.y);
+        }
+    }
+
     /// The card saying the host can't be reached fits its page in every tile, on the
     /// smallest screen and on the layout lint's own, in every look at every scale, with the
     /// error of a socket in a long home folder (the layout lint's) or of a host over SSH that
@@ -22560,30 +23281,32 @@ mod command_keys {
     /// The keys of the run of `test` this is, Olo Agent Armada's id and that platform's
     /// profile set. Run each profile in its own process.
     pub(crate) fn keys_of_run(test: &str) -> Option<Platform> {
-        if let Ok(keys) = std::env::var(KEYS) {
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_ARMADA_TEST_KEYS_PARENT", test, args: &["--exact", test, "--nocapture", "--test-threads", "1"] };
+        if invocation.is_child() {
+            let keys = std::env::var(KEYS).unwrap();
             let platform = Platform::ALL.into_iter().find(|p| p.name() == keys).unwrap();
             olo_kit_base::keys::set_app_id("olo.armada");
             olo_kit_base::keys::set(&KeyboardProfile::builtin(platform));
             return Some(platform);
         }
         for keys in Platform::ALL.map(|p| p.name()) {
-            let (status, said) = run_of(test, keys);
+            let (status, said) = run_of(&invocation, keys);
             assert!(status.success() && said.contains("1 passed"), "with {keys}'s keys: {said}");
         }
         None
     }
 
-    /// Runs `test` again in a child process with `keys`' profile, and returns how the
+    /// Runs the test again in a child process with `keys`' profile, and returns how the
     /// child ended and what it printed. One hang guard covers the child's end and both
     /// of its pipes: a child still running then, or one that can't be waited for, is
     /// killed and reaped before the test fails.
-    fn run_of(test: &str, keys: &str) -> (std::process::ExitStatus, String) {
+    fn run_of(invocation: &crate::test_invocation::Invocation<'_>, keys: &str) -> (std::process::ExitStatus, String) {
         use std::{io::Read, process::Stdio, time::Instant};
         const HANG_GUARD: Duration = Duration::from_secs(75);
         let deadline = Instant::now() + HANG_GUARD;
         let left = || deadline.saturating_duration_since(Instant::now());
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", test, "--nocapture", "--test-threads", "1"])
+        let mut child = invocation
+            .prepare(&mut std::process::Command::new(std::env::current_exe().unwrap()))
             .env(KEYS, keys)
             .env("OLO_LANGUAGE", "en")
             .stdin(Stdio::null())
@@ -22864,6 +23587,26 @@ mod command_keys {
         assert!(ask(&window, |app, cx| app.menus(cx).iter().any(|m| m.find_action("helm.needs").is_some_and(|a| a.checked))));
         assert!(sent(&typed).is_empty());
         window.close();
+
+        let (window, typed) = on_agent(CliKind::Command);
+        let dir = crate::test_dir::TestDir::new("project-key");
+        let path = dir.join("hosts.json");
+        std::fs::write(&path, b"{").unwrap();
+        let mut settings = crate::config::load_settings_at(&path);
+        settings.config.hosts[0].socket_path = Some(dir.join("absent.sock").to_string_lossy().into_owned());
+        ask(&window, move |app, cx| {
+            app.settings_unread = settings.unread;
+            app.config = settings.config;
+            app.connected_host_id = app.config.active_host_id.clone();
+            app.trees = vec![crate::projects::test_host::project("t", "Shop", 1)];
+            cx.invalidate();
+        });
+        to_terminal(&window);
+        press_command(&window, &chord_of(&window, "project.switch"), platform);
+        assert!(sent(&typed).is_empty(), "the shell received Switch Project");
+        let menu = ask(&window, |_, cx| olo_kit::menu::shown(cx)).expect("Switch Project opened no menu");
+        assert!(crate::projects::test_host::read_menu(&menu).iter().any(|row| row.contains("Shop")));
+        window.close();
     }
 
     /// Each chord the bar has, pressed in the terminal, is the bar's, and its program is sent
@@ -23025,6 +23768,7 @@ mod command_keys {
                 sound: false,
                 pid: None,
                 started: Some(1),
+                archive_directory: None,
                 last_used: None,
                 actions: None,
                 controlled: false,
@@ -23041,6 +23785,7 @@ mod command_keys {
                 sound: false,
                 pid: None,
                 started: Some(1),
+                archive_directory: None,
                 last_used: None,
                 actions: None,
                 controlled: false,
@@ -23957,7 +24702,23 @@ mod terminal_typing_and_status_tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         let st = crate::projects::test_host::ask(&window, |app, _| app.status.clone().unwrap());
+        let holder = crate::projects::test_host::ask(&window, |app, cx| {
+            let from = Arc::downgrade(app.conn.as_ref().unwrap());
+            let mut old = app.status.clone().unwrap();
+            old.live_agents = 7;
+            let late = Msg::StatusLoaded(from, app.pushed.count(), Some(Box::new((old, Vec::new()))));
+            let ended = serde_json::from_value(serde_json::json!({
+                "agent_id": "lead-1", "tree_id": "site", "handle": "lead", "cli": CliKind::Codex,
+                "cwd": "/work", "state": AgentState::Idle, "updated_at": 42
+            }))
+            .unwrap();
+            app.message(Msg::Push(Box::new(ServerPush::AgentUpdated(ended))), cx);
+            app.message(late, cx);
+            let status = app.status.as_ref().unwrap();
+            (status.elevation_holder.clone(), status.live_agents)
+        });
         window.close();
+        assert_eq!(holder, (None, 7), "an old status reply reinstated the elevation holder");
         assert!(st.path_limits_unkept.is_empty(), "path_limits_unkept must be cleared");
         assert_eq!(st.host_pieces.as_ref(), Some(&newer_hp), "ActionRefresh after PathLimitsRemove must not overwrite newer host_pieces");
         assert!(st.system_elevation && st.elevation_holder.as_ref().map(|h| h.handle.as_str()) == Some("lead"), "ActionRefresh after PathLimitsRemove must not overwrite newer elevation state");
@@ -24216,8 +24977,10 @@ mod terminal_typing_and_status_tests {
             app.run_daemon_action(Request::PathLimitsRemove, "Removed.", cx);
             app.run_daemon_action(Request::VaultActivate, "Activated.", cx);
             app.ask_status_and_agents("site".into(), cx);
+            // The next status read runs on its own after the combined one times out.
+            app.ask_status(cx);
         });
-        let deadline = std::time::Instant::now() + TEST_HANG_GUARD;
+        let deadline = std::time::Instant::now() + Duration::from_secs(4);
         while crate::projects::test_host::ask(&window, |app, _| app.actions_out > 0 || app.status_asking) {
             if std::time::Instant::now() >= deadline {
                 break;
@@ -24228,14 +24991,14 @@ mod terminal_typing_and_status_tests {
         let (actions_out, status_asking) = crate::projects::test_host::ask(&window, |app, _| (app.actions_out, app.status_asking));
         let got_status = status_arrivals.load(std::sync::atomic::Ordering::SeqCst);
         let got_vault = vault_arrivals.load(std::sync::atomic::Ordering::SeqCst);
-        // Prove the QUIC connection is still alive while all 3 stalled follow-up streams remain held.
+        // The connection should stay usable while all four streams are held.
         let alive_reply = qconn.call_within(Request::TreeList, TEST_HANG_GUARD);
         let _ = rel_tx.send(true);
         window.close();
         drop(qconn);
         assert_eq!(actions_out, 0, "stalled QUIC follow-up DaemonStatus/VaultList must time out instead of wedging actions_out");
-        assert!(!status_asking, "stalled QUIC follow-up DaemonStatus in ask_status_and_agents must time out instead of wedging status_asking");
-        assert_eq!((got_status, got_vault), (2, 1), "must observe 2 DaemonStatus and 1 VaultList arrivals before release");
+        assert!(!status_asking, "a stalled status read blocked later reads");
+        assert_eq!((got_status, got_vault), (3, 1), "the queued status read must also reach the host");
         assert!(elapsed < Duration::from_secs(5), "follow-up deadlines must complete well below ANSWER_WAIT, elapsed={elapsed:?}");
         assert!(matches!(alive_reply, Ok(ResponseData::Trees(_))), "QUIC connection must remain alive while stalled follow-up streams stay held: {alive_reply:?}");
     }

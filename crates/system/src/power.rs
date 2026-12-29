@@ -1,7 +1,11 @@
 //! logind: restart, shut down, sleep, and inhibitor locks (what keeps the
 //! machine awake while caffeinated).
 
-use std::os::fd::OwnedFd;
+use std::os::{
+    fd::OwnedFd,
+    linux::net::SocketAddrExt,
+    unix::net::{SocketAddr, UnixListener, UnixStream},
+};
 
 use crate::{Result, bus};
 
@@ -124,9 +128,93 @@ pub enum Operation {
 
 pub enum Failure {
     Timeout,
+    Dismissed,
     Denied,
     Blocked(Option<(String, String)>),
     Other(zbus::Error),
+}
+
+// logind can report the same denial for a policy refusal and a prompt
+// the person dismissed. Deskbar listens only while the request is live.
+// The agent connects when the prompt opens, so a late Cancel can't
+// speak for a second attempt by the same Deskbar.
+fn prompt_name(pid: u32, method: &str) -> String {
+    format!("com.olodesktop.power.{pid}.{method}")
+}
+
+fn peer(stream: &UnixStream, program: &str) -> Option<i32> {
+    // SAFETY: getuid has no preconditions.
+    let pid = crate::polkit::check_peer(stream, unsafe { libc::getuid() }).ok()?;
+    olo_protocol::passwords_link::sibling(pid, &[program]).then_some(pid)
+}
+
+pub(crate) struct Dismissal {
+    stream: UnixStream,
+    caller: u32,
+}
+
+impl Dismissal {
+    pub(crate) fn for_prompt(action: &str, details: &std::collections::HashMap<String, String>) -> Option<Self> {
+        let action = action.strip_prefix("org.freedesktop.login1.")?;
+        let method = match action {
+            "suspend" | "suspend-ignore-inhibit" | "suspend-multiple-sessions" => "Suspend",
+            "reboot" | "reboot-ignore-inhibit" | "reboot-multiple-sessions" => "Reboot",
+            "power-off" | "power-off-ignore-inhibit" | "power-off-multiple-sessions" => "PowerOff",
+            _ => return None,
+        };
+        let subject: u32 = details.get("polkit.subject-pid")?.parse().ok()?;
+        let caller: u32 = details.get("polkit.caller-pid")?.parse().ok()?;
+        if subject == 0 || caller == 0 {
+            return None;
+        }
+        let name = prompt_name(subject, method);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(20);
+        let stream = olo_protocol::UnixDeadlineStream::connect_abstract_until(name.as_bytes(), deadline).ok()?.into_stream();
+        if peer(&stream, "olo-deskbar")? as u32 != subject {
+            return None;
+        }
+        stream.set_nonblocking(true).ok()?;
+        Some(Self { stream, caller })
+    }
+
+    pub(crate) fn dismissed(mut self) {
+        use std::io::Write;
+        // Before the denial goes back to logind. No password or
+        // authentication cookie crosses this connection.
+        let _ = self.stream.write_all(&self.caller.to_ne_bytes());
+    }
+}
+
+fn listen(method: &str) -> Option<UnixListener> {
+    let address = SocketAddr::from_abstract_name(prompt_name(std::process::id(), method)).ok()?;
+    let listener = UnixListener::bind_addr(&address).ok()?;
+    listener.set_nonblocking(true).ok()?;
+    Some(listener)
+}
+
+async fn dismissed(listener: &UnixListener, conn: &zbus::Connection, denial: &zbus::Message) -> bool {
+    use std::io::Read;
+    // logind can check the ordinary action, other sessions and a
+    // blocking inhibitor. An earlier successful prompt sent no bytes.
+    for _ in 0..3 {
+        let Ok((mut stream, _)) = listener.accept() else { return false };
+        if peer(&stream, "olo-polkit-agent").is_none() || stream.set_nonblocking(true).is_err() {
+            return false;
+        }
+        let mut caller = [0; 4];
+        match stream.read(&mut caller) {
+            Ok(0) => continue,
+            Ok(4) => {}
+            _ => return false,
+        }
+        let header = denial.header();
+        let Some(sender) = header.sender() else { return false };
+        let Ok(pid) = conn.call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "GetConnectionUnixProcessID", &(sender.as_str(),)).await else {
+            return false;
+        };
+        return pid.body().deserialize::<u32>().is_ok_and(|pid| pid == u32::from_ne_bytes(caller));
+    }
+    false
 }
 
 /// Bound the whole exchange, including the connection and any lock lookup.
@@ -146,13 +234,19 @@ async fn ask(operation: Operation) -> std::result::Result<(), Failure> {
         Operation::ShutDown => ("PowerOff", "shutdown"),
     };
     let conn = zbus::Connection::system().await.map_err(Failure::Other)?;
+    let prompts = listen(method);
     let Err(error) = conn.call_method(Some(DEST), PATH, Some(MANAGER), method, &(true,)).await else { return Ok(()) };
     match &error {
         zbus::Error::MethodError(name, _, _) if name.as_str() == "org.freedesktop.login1.BlockedByInhibitorLock" => {}
         // systemd v257, src/login/logind-dbus.c:1938-1939, uses AccessDenied
         // with one fixed message. v258 gave this refusal its own error name.
-        zbus::Error::MethodError(name, reason, _) if name.as_str() == "org.freedesktop.DBus.Error.AccessDenied" => {
+        zbus::Error::MethodError(name, reason, denial) if name.as_str() == "org.freedesktop.DBus.Error.AccessDenied" => {
             if reason.as_deref() != Some("Access denied due to active block inhibitor") {
+                if let Some(prompts) = prompts
+                    && dismissed(&prompts, &conn, denial).await
+                {
+                    return Err(Failure::Dismissed);
+                }
                 return Err(Failure::Denied);
             }
         }

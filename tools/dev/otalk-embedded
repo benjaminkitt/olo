@@ -869,9 +869,11 @@ def desktop_menus(s):
     def middle(rect):
         return round(rect["x"] + rect["width"] / 2), round(rect["y"] + rect["height"] / 2)
 
-    def node(pid, role, names, selected=False):
+    def node(pid, role, names, selected=False, active=False):
         s.pid = pid
         for tree in s.menu(tree=True):
+            if active and not tree.get("active"):
+                continue
             for n in tree["nodes"]:
                 if (n["role"] == role and n.get("name") in names and n["enabled"] and not n.get("offscreen")
                         and (not selected or n.get("selected")) and s.menu(window_picture=tree["surface"]).get("ready")):
@@ -1012,7 +1014,7 @@ def desktop_menus(s):
     s.front("Hours")
     s.kit("run", "olo-palette", "--toggle")
     palette = layer("palette")
-    wait_for("Command Palette search", lambda: node(palette, "TextInput", ["Search"]))
+    wait_for("Command Palette search", lambda: node(palette, "TextInput", ["Search"], active=True))
     s.ipc("insert_text", text=ask.rstrip("…"))
     tree, command = wait_for("Ask in Command Palette", lambda: node(palette, "Row", [ask.rstrip("…")]))
     check("Source" in command.get("value", ""), "The palette lost the Source command path.")

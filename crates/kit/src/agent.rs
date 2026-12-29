@@ -25,9 +25,9 @@ pub const MASKED: &str = "••••••••••";
 /// How long a window's looper has to answer (one that's busy is left
 /// out: an agent isn't kept waiting on it).
 #[cfg(not(all(test, feature = "lint")))]
-const WAIT: Duration = Duration::from_millis(1000);
+const WAIT: Duration = commands::WINDOW_WAIT;
 #[cfg(not(all(test, feature = "lint")))]
-const REVIEW_WAIT: Duration = Duration::from_millis(3000);
+const REVIEW_WAIT: Duration = commands::REVIEW_WAIT;
 
 // A busy looper can miss the live socket deadline during a headless
 // test. Wait for its answer unless the window hangs.
@@ -148,6 +148,7 @@ impl TreeReply {
             for node in &mut self.tree.nodes {
                 if node.role == "PasswordInput" {
                     node.value = None;
+                    node.detail = None;
                     node.options.clear();
                 }
             }
@@ -200,10 +201,13 @@ pub fn tree(cx: &mut WindowCx) -> WindowTree {
                 "TextInput" | "Cell" => n.value.as_ref().filter(|v| !v.is_empty()).map(ToString::to_string),
                 _ => text(&n.value),
             },
+            detail: if password { None } else { text(&n.detail) },
             x: f32::from(b.origin.x),
             y: f32::from(b.origin.y),
-            width: f32::from(b.size.width),
-            height: f32::from(b.size.height),
+            // A column already clipped to zero can lie beyond the
+            // window's clip. Intersecting it again leaves a negative span.
+            width: f32::from(b.size.width).max(0.0),
+            height: f32::from(b.size.height).max(0.0),
             offscreen,
             enabled: n.enabled,
             clickable: n.clickable,
@@ -446,12 +450,11 @@ fn answer(query: Query) {
         // scroll bar (a click would change it): it gets the keyboard. A
         // tree's ids are its window's: by surface, else the window with
         // the keyboard.
-        Query::Focus(node) => {
+        Query::Focus(node, reply) => {
             let mut windows = olo_interface::ask_windows(WAIT, |cx| Some((cx.is_window_active(), cx.window_id())));
             windows.sort_by_key(|(active, _)| !*active);
-            if let Some((_, id)) = windows.first().copied() {
-                olo_interface::ask_windows(WAIT, move |cx| (cx.window_id() == id).then(|| focus_node(cx, node)));
-            }
+            let taken = windows.first().copied().is_some_and(|(_, id)| olo_interface::ask_windows(WAIT, move |cx| (cx.window_id() == id).then(|| focus_node(cx, node))).into_iter().any(|t| t));
+            let _ = reply.send(taken);
         }
         Query::FocusIn(ask, reply) => {
             let taken = olo_interface::ask_windows(WAIT, move |cx| (cx.surface_id() == Some(ask.surface)).then(|| focus_node(cx, ask.node)));
@@ -483,6 +486,10 @@ fn menus(surface: Option<u32>) -> Menus {
             return Some((cx.is_window_active(), Vec::new()));
         }
         let menus = crate::menu::window_menus(cx);
+        // A dynamic menu can switch the window to a private document.
+        if protected(cx) {
+            return Some((cx.is_window_active(), Vec::new()));
+        }
         (!menus.is_empty()).then(|| (cx.is_window_active(), menus))
     });
     found.sort_by_key(|(active, _)| !*active);
@@ -934,6 +941,16 @@ mod tests {
         .unwrap();
         assert_eq!(invoke("review".into(), None, Some("menu-selection".into())), Some(InvocationResult::Handled(true)));
         assert_eq!(invoke("copy".into(), None, Some("bad\0token".into())), Some(InvocationResult::Handled(true)));
+        on(&window, |cx| {
+            protect(cx, false);
+            crate::menu::offer_asked(cx, offered(), |cx| {
+                protect(cx, true);
+                Some(offered())
+            });
+        })
+        .unwrap();
+        assert!(menus(None).entries.is_empty(), "a menu refresh made the document private");
+        assert!(on(&window, protected).unwrap());
         window.close();
     }
 
@@ -942,16 +959,13 @@ mod tests {
         use crate::moving::{MoveTo, Moved, ask};
 
         // The app id, language, listener and restart check belong to the process.
-        const CHILD: &str = "OLO_TEST_REFUSED_MOVE";
-        if std::env::var_os(CHILD).is_none() {
+        let thread = std::thread::current();
+        let test = thread.name().unwrap();
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_REFUSED_MOVE", test, args: &["--exact", test, "--nocapture"] };
+        if !invocation.is_child() {
             let dir = crate::test_dir::with_limit("move-", 80);
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
-                .env(CHILD, "1")
-                .env("XDG_RUNTIME_DIR", dir.path())
-                .status()
-                .unwrap();
-            assert!(status.success());
+            let result = invocation.prepare(&mut std::process::Command::new(std::env::current_exe().unwrap())).env("XDG_RUNTIME_DIR", dir.path()).output().unwrap();
+            assert!(result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"), "{result:?}");
             return;
         }
         olo_kit_base::keys::set_app_id("olo.pool");
@@ -959,6 +973,11 @@ mod tests {
         let _listener = commands::listen(answer).unwrap();
         let pid = std::process::id();
         assert_eq!(ask(pid, &MoveTo { surface: Some(42), ..Default::default() }), Moved::failed("Token Manager konnte dieses Fenster nicht finden."));
+        // Even if the busy check regresses, this process must never exec.
+        crate::on_upgrade_check(|_| Err(std::io::Error::other("unexpected restart")), || {});
+        crate::upgrade_waits_while(|| true);
+        assert_eq!(ask(pid, &MoveTo::default()), Moved::failed("Token Manager ist beschäftigt. Versuchen Sie später erneut, die Fenster zu verschieben."));
+        crate::upgrade_waits_while(|| false);
         for (error, suffix) in [("  Permission denied.\n", " Permission denied."), ("  ", "")] {
             crate::on_upgrade_check(move |_| Err(std::io::Error::other(error)), || {});
             assert_eq!(ask(pid, &MoveTo::default()), Moved::failed(format!("Token Manager konnte auf dem anderen Bildschirm nicht neu gestartet werden.{suffix}")));
@@ -989,14 +1008,25 @@ mod tests {
             }
         }
 
+        let home = crate::test_dir::with_limit("agent-focus-", 80);
+        let test = "agent::tests::an_open_menu_follows_its_window_off_the_commands_socket";
+        if crate::lint::own_program_with(test, |child| {
+            child.env_clear().env("HOME", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("TMPDIR", home.path());
+        })
+        .is_some()
+        {
+            return;
+        }
         let _program = Lint::new();
+        let _listener = commands::listen(answer).unwrap();
+        let pid = std::process::id();
         let window = crate::open_window(WindowOptions::new("Travel plans", 400., 280.), |cx| Form(text_field(cx, |f| f.name("Destination").with_text("Canberra"))));
         let visible = |title: &str| trees().iter().any(|t| t.title == title);
         on(&window, |cx| {
             cx.headless_active(true);
             tree_from(cx, |cx, mut reply| {
                 reply.nodes().push(UiNode { id: 100, role: "Label".into(), name: Some("Gate 3".to_owned()), ..Default::default() });
-                reply.nodes().push(UiNode { id: 101, role: "PasswordInput".into(), value: Some("secret field".to_owned()), ..Default::default() });
+                reply.nodes().push(UiNode { id: 101, role: "PasswordInput".into(), value: Some("secret field".to_owned()), detail: Some("secret hint".to_owned()), ..Default::default() });
                 reply.finish(cx);
             });
         })
@@ -1005,10 +1035,10 @@ mod tests {
         assert!(shown.nodes.iter().any(|n| n.name.as_deref() == Some("Gate 3")));
         let passwords: Vec<_> = shown.nodes.iter().filter(|n| n.role == "PasswordInput").collect();
         assert_eq!(passwords.len(), 2);
-        assert!(passwords.iter().all(|n| n.value.is_none()));
+        assert!(passwords.iter().all(|n| n.value.is_none() && n.detail.is_none()));
         assert!(on(&window, |cx| tree(cx).nodes.iter().all(|n| n.role != "PasswordInput" || n.value.is_none())).unwrap());
         let field = shown.nodes.iter().find(|n| n.name.as_deref() == Some("Destination")).unwrap().id;
-        assert_eq!(on(&window, move |cx| focus_node(cx, field)), Some(true));
+        assert!(commands::focus(pid, field));
         assert_eq!(invoke("show-ticket".into(), None, None), Some(InvocationResult::Handled(true)));
         assert!(!menus(None).entries.is_empty());
 
@@ -1028,7 +1058,7 @@ mod tests {
         assert!(menus(None).entries.is_empty());
         assert!(!reviews(true).iter().any(|r| matches!(r.title.as_str(), "Trip options" | "Travel plans")));
         assert!(!frames().iter().any(|f| matches!(f.title.as_str(), "Trip options" | "Travel plans")));
-        assert_eq!(on(&window, move |cx| focus_node(cx, field)), Some(false));
+        assert!(!commands::focus(pid, field));
         assert_eq!(invoke("show-ticket".into(), None, None), Some(InvocationResult::Handled(false)));
 
         olo_interface::ask_windows(WAIT, move |cx| (cx.window_id() == popup).then(|| cx.close_window()));
