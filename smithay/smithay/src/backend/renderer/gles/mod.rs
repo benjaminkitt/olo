@@ -4083,6 +4083,16 @@ mod context_activation_tests {
         let mut renderer = test_renderer();
         let size = Size::from((2, 2));
         let whole = Rectangle::from_size(size);
+        // One consumer still holds a picture while another copies and
+        // resizes its window. The held mapping must keep its own bytes.
+        let original = [81u8; 16];
+        let texture = renderer
+            .import_memory(&original, Fourcc::Abgr8888, size, false)
+            .unwrap();
+        let held = renderer.copy_texture(&texture, whole, Fourcc::Abgr8888).unwrap();
+        let first = renderer.map_texture(&held).unwrap();
+        assert_eq!(first, &original[..]);
+
         let mut buffers = std::collections::HashSet::new();
         for n in 0..12u8 {
             let picture = [n; 16];
@@ -4100,5 +4110,18 @@ mod context_activation_tests {
             .filter(|&&pbo| unsafe { renderer.gl.IsBuffer(pbo) } == ffi::TRUE)
             .count();
         assert!(kept <= 2, "{kept} read-back buffers kept after 12 read-backs");
+        // The second shape has the same byte count as the first.
+        for (w, h) in [(3, 2), (1, 6)] {
+            let size = Size::from((w, h));
+            let picture = std::array::from_fn::<_, 24, _>(|i| i as u8 + w as u8);
+            let texture = renderer
+                .import_memory(&picture, Fourcc::Abgr8888, size, false)
+                .unwrap();
+            let mapping = renderer
+                .copy_texture(&texture, Rectangle::from_size(size), Fourcc::Abgr8888)
+                .unwrap();
+            assert_eq!(renderer.map_texture(&mapping).unwrap(), &picture[..]);
+        }
+        assert_eq!(first, &original[..]);
     }
 }
