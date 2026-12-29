@@ -24,10 +24,17 @@ if "--version" in sys.argv:
     sys.exit(0)
 
 work = Path.cwd()
+
+# The test reads each marker as soon as its name appears.
+def write_atomic(path, text):
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
 run_file = work / "run-count"
 run_num = int(run_file.read_text()) + 1 if run_file.exists() else 1
-run_file.write_text(str(run_num))
-(work / f"argv-{run_num}.json").write_text(json.dumps({"argv": sys.argv[1:]}))
+write_atomic(run_file, str(run_num))
+write_atomic(work / f"argv-{run_num}.json", json.dumps({"argv": sys.argv[1:]}))
 
 resuming = "resume" in sys.argv
 cid = None
@@ -56,7 +63,7 @@ def write_rollout(obj):
 def on_term(_signum, _frame):
     if open_turn is not None:
         write_rollout({"type": "event_msg", "payload": {"type": "turn_aborted", "turn_id": open_turn}})
-        (work / f"aborted-{run_num}").write_text(open_turn)
+        write_atomic(work / f"aborted-{run_num}", open_turn)
     sys.exit(0)
 
 signal.signal(signal.SIGTERM, on_term)
@@ -119,7 +126,7 @@ while True:
         sys.exit(0)
     if b"\x03" in chunk and open_turn is not None:
         write_rollout({"type": "event_msg", "payload": {"type": "turn_aborted", "turn_id": open_turn}})
-        (work / f"aborted-{run_num}").write_text(open_turn)
+        write_atomic(work / f"aborted-{run_num}", open_turn)
         open_turn = None
         show("interrupted")
         continue
@@ -135,7 +142,7 @@ while True:
     if not cleaned:
         continue
     sub_count += 1
-    (work / f"submitted-{run_num}-{sub_count}.txt").write_text(cleaned)
+    write_atomic(work / f"submitted-{run_num}-{sub_count}.txt", cleaned)
     turn_seq += 1
     open_turn = f"t-{run_num}-{turn_seq}"
     write_rollout({"type": "event_msg", "payload": {"type": "user_message", "message": cleaned}})
