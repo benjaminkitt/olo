@@ -1224,20 +1224,36 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.space.map_element(window, want, true);
     }
 
-    /// Open an alert that names no parent (one asked from the desktop, a
-    /// menu or Deskbar, where no window of its app had the focus) in the
-    /// middle of the display the pointer is on, where the person is: not
-    /// in the next cascade slot, which may be on another display or under
-    /// other windows. In front, as a new window is, and kept over its
-    /// app's windows (`keep_children_above`).
-    pub fn place_alert(&mut self, surface: &WlSurface) {
-        let Some(window) = self.space.elements().find(|w| w.wl_surface().as_deref() == Some(surface)).cloned() else {
-            return;
-        };
-        if !crate::shell::groups::is_parentless_alert(&window) {
+    /// Place a parentless alert over the document that had the keyboard
+    /// when it opened, if both belong to the same app on the same
+    /// connection. This chooses a position only. An alert of the app
+    /// still outlives the document. A service or a desktop alert opens
+    /// in the middle of the display under the pointer.
+    pub(crate) fn place_alert(&mut self, window: &WindowElement, document: Option<&WindowElement>) {
+        use smithay::reexports::wayland_server::Resource as _;
+        if !crate::shell::groups::is_parentless_alert(window) {
             return;
         }
-        self.place_in_display_middle(&window);
+        if let Some(doc) = document
+            && !self.quiet(window)
+            && window.meta().born_in.get().is_none()
+            && window.meta().launch_place.borrow().is_none()
+            && crate::shell::live(doc)
+            && self.space.element_location(doc).is_some()
+            && !doc.tab_only()
+            && !crate::shell::groups::is_alert(doc)
+            && self.parent_window(doc).is_none()
+            && let Some(owner) = window.wl_surface().and_then(|s| s.client())
+            && doc.wl_surface().and_then(|s| s.client()).is_some_and(|client| client.id() == owner.id())
+            && window.app_id() == doc.app_id()
+        {
+            let g = smithay::desktop::space::SpaceElement::geometry(window);
+            if let Some(at) = self.child_frame(doc, g.size) {
+                self.space.map_element(window.clone(), at.frame.loc - g.loc, true);
+                return;
+            }
+        }
+        self.place_in_display_middle(window);
     }
 
     /// `window` in the middle of the display the pointer is on, kept off
@@ -1491,6 +1507,23 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.space.elements().any(names) || self.parked.0.borrow().iter().any(names) || self.waiting_for_parent.iter().any(names)
     }
 
+    /// The same position and display limits apply whether a dialog's
+    /// owner was named or an app alert opened over its current document.
+    fn child_frame(&self, parent: &WindowElement, size: smithay::utils::Size<i32, smithay::utils::Logical>) -> Option<Centred> {
+        let pg = self.parent_frame(parent)?;
+        let over = over_parent(pg, size);
+        let Point { mut x, mut y, .. } = over;
+        // Leave room for the screen margin so keep_on_screen won't
+        // move a newly centred child away from its anchor.
+        let centre = (pg.loc + Point::from((pg.size.w / 2, pg.size.h / 2))).to_f64();
+        if let Some(out) = self.space.output_under(centre).next().cloned().and_then(|o| self.usable_area(&o)) {
+            use crate::shell::ON_SCREEN_MARGIN as MARGIN;
+            x = x.min(out.loc.x + out.size.w - size.w - MARGIN).max(out.loc.x);
+            y = y.min(out.loc.y + out.size.h - size.h - MARGIN).max(out.loc.y);
+        }
+        Some(Centred::placed(Centre::Parent, smithay::utils::Rectangle::new((x, y).into(), size), over.x))
+    }
+
     /// Where `parent` is, or, put away, where it comes back: the frame its
     /// windows are placed over.
     fn parent_frame(&self, parent: &WindowElement) -> Option<smithay::utils::Rectangle<i32, smithay::utils::Logical>> {
@@ -1700,23 +1733,10 @@ impl<B: Backend + 'static> AnvilState<B> {
             return;
         };
         let Some(parent) = self.parent_window(&window) else { return };
-        let Some(pg) = self.parent_frame(&parent) else { return };
         let g = smithay::desktop::space::SpaceElement::geometry(&window);
-        let over = over_parent(pg, g.size);
-        let Point { mut x, mut y, .. } = over;
-        // A child bigger than its parent (Quick Look) mustn't hang off the
-        // screen or under Deskbar: it rises above the parent's top if it
-        // has to. Its right and bottom edges stay `ON_SCREEN_MARGIN` inside
-        // the area: `keep_on_screen` would move a child placed closer, and
-        // the moved child would lose its anchor.
-        let centre = (pg.loc + Point::from((pg.size.w / 2, pg.size.h / 2))).to_f64();
-        if let Some(out) = self.space.output_under(centre).next().cloned().and_then(|o| self.usable_area(&o)) {
-            use crate::shell::ON_SCREEN_MARGIN as MARGIN;
-            x = x.min(out.loc.x + out.size.w - g.size.w - MARGIN).max(out.loc.x);
-            y = y.min(out.loc.y + out.size.h - g.size.h - MARGIN).max(out.loc.y);
-        }
-        window.meta().centred.set(Some(Centred::placed(Centre::Parent, smithay::utils::Rectangle::new((x, y).into(), g.size), over.x)));
-        let to = Point::from((x, y)) - g.loc;
+        let Some(at) = self.child_frame(&parent, g.size) else { return };
+        let to = at.frame.loc - g.loc;
+        window.meta().centred.set(Some(at));
         let parent_shows = self.space.element_location(&parent).is_some();
         let quiet = self.quiet(&window);
         let takes_it = quiet && self.raise_groups.is_superseded(surface) && !window.meta().minimized.get() && self.focused_window().as_ref() == Some(&parent);

@@ -1743,8 +1743,18 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     pub(crate) fn place_first_content(&mut self, surface: &WlSurface, window: &WindowElement) {
         // (One that names a parent not placed yet waits for it, out of
         // sight: `hold_for_parent`.)
-        if surface_initial_mapped(surface) && !self.place_pip(surface) && self.restore_placement(surface) && !self.hold_for_parent(window) {
-            self.place_first_content_now(surface, window);
+        if surface_initial_mapped(surface) && !self.place_pip(surface) {
+            // A file panel can close and its app open an alert before
+            // the client hears which window got the keyboard back.
+            // restore_placement consumes this record of the previous focus.
+            let document = match &*window.meta().focus_before.borrow() {
+                (Some(KeyboardFocusTarget::Window(focused)), Some(active)) if *focused == active.0 => Some(active.clone()),
+                _ => None,
+            };
+            if self.restore_placement(surface) && !self.hold_for_parent(window) {
+                self.place_alert(window, document.as_ref());
+                self.place_first_content_now(surface, window);
+            }
         }
         self.move_asked_before(window);
     }
@@ -1754,7 +1764,6 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// (`layout::place_held`).
     pub(crate) fn place_first_content_now(&mut self, surface: &WlSurface, window: &WindowElement) {
         self.place_over_parent(surface);
-        self.place_alert(surface);
         self.place_under_pointer(surface);
         let launch = window.meta().launch_place.borrow_mut().take();
         let act = if launch.is_none() {

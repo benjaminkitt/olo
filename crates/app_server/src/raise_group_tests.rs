@@ -493,6 +493,45 @@ fn minimizing_an_unfocused_window_keeps_the_keyboard_below_an_on_top_window() {
 }
 
 #[test]
+fn an_app_alert_stays_over_its_document_as_the_file_panel_closes() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::an_app_alert_stays_over_its_document_as_the_file_panel_closes", || {
+        let mut rig = Rig::start();
+        let mut editor = Program::connect(&mut rig, "olo.test.editor", false);
+        let document = editor.surface();
+        let id = editor.make(&mut rig, document);
+        let size = frame(&rig, id).size;
+        rig.request_ok(Request::Place { id, frame: olo_protocol::Frame { x: 40, y: 41, width: size.w, height: size.h } });
+        let mut places = Vec::new();
+        for named in [true, false] {
+            let panel = editor.surface();
+            editor.begin_child(&mut rig, panel, Some(document));
+            let file = editor.drawn(&mut rig, panel);
+            assert_eq!(focused(&rig), Some(file));
+            editor.close(&mut rig, panel);
+            assert_eq!(focused(&rig), Some(id));
+            // An app alert names the document if the client's keyboard
+            // Enter has already arrived and names no parent otherwise.
+            let alert = editor.surface();
+            editor.heard.sizes.push((editor.heard.surfaces[alert].clone(), (168, 88)));
+            editor.begin_alert(&mut rig, alert, named.then_some(document));
+            let message = editor.drawn(&mut rig, alert);
+            let bounds = frame(&rig, message);
+            assert_eq!(rig.state.parent_window(&window(&rig, message)).is_some(), named);
+            places.push((bounds.loc, crate::layout::over_parent(frame(&rig, id), bounds.size)));
+            editor.close(&mut rig, alert);
+        }
+        let mut service = Program::connect(&mut rig, "olo.test.service", false);
+        let alert = service.surface();
+        service.heard.sizes.push((service.heard.surfaces[alert].clone(), (168, 88)));
+        service.begin_alert(&mut rig, alert, None);
+        let message = service.drawn(&mut rig, alert);
+        let bounds = frame(&rig, message);
+        assert_eq!(bounds.loc, ((WIDTH - bounds.size.w) / 2, (HEIGHT - bounds.size.h) / 2).into(), "an unrelated app used the document");
+        assert!(places.iter().all(|(at, wanted)| at == wanted), "after and before keyboard Enter, actual and expected positions {places:?}");
+    });
+}
+
+#[test]
 fn activating_a_parent_and_closing_a_sibling_keep_typing_in_the_front_alert() {
     isolated("input_handler::touch_input_tests::raise_group_tests::activating_a_parent_and_closing_a_sibling_keep_typing_in_the_front_alert", || {
         let mut rig = Rig::start();
