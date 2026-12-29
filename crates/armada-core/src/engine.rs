@@ -3278,7 +3278,10 @@ impl ArmadaEngine {
                 let mtime_ns = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
                 Some((m.dev(), m.ino(), m.len(), mtime_ns))
             }
-            type TurnRecordStamp = (std::path::PathBuf, Option<(u64, u64, u64, u128)>);
+            enum TurnRecordStamp {
+                File(PathBuf, Option<(u64, u64, u64, u128)>),
+                MissingRollout(PathBuf),
+            }
             // Per-agent memo enabling zero-scrape, zero-DB quiescent monitor ticks.
             struct WatchMemo {
                 pty_id: String,
@@ -3390,7 +3393,10 @@ impl ArmadaEngine {
                             && !memo.needs_conversation_lookup
                             && !memo.turn_record_busy
                             && !memo.turn_record_has_unread
-                            && memo.turn_record_stamp.as_ref().is_none_or(|(p, sig)| file_stat_sig(p) == *sig)
+                            && memo.turn_record_stamp.as_ref().is_none_or(|stamp| match stamp {
+                                TurnRecordStamp::File(path, sig) => file_stat_sig(path) == *sig,
+                                TurnRecordStamp::MissingRollout(path) => !crate::conversations::may_be_rollout(path),
+                            })
                             && !memo.keep_going
                             && (matches!(memo.state, AgentState::Idle | AgentState::Done)
                                 || (memo.cli == CliKind::Command && matches!(memo.state, AgentState::Working)))
@@ -3828,7 +3834,7 @@ impl ArmadaEngine {
                         if let Some(path) = eng.turn_record_path(&stored) {
                             // Capture transcript metadata BEFORE read_on so any append arriving
                             // during or after read_on invalidates the next tick's fast-skip.
-                            pre_turn_record_stamp = Some((path.clone(), file_stat_sig(&path)));
+                            pre_turn_record_stamp = Some(TurnRecordStamp::File(path.clone(), file_stat_sig(&path)));
                             let at_rest = matches!(next_state, AgentState::Idle);
                             let cli = stored.manifest.cli;
                             // (Read with no lock shared between agents held: the engine's `runs`,
@@ -3902,6 +3908,11 @@ impl ArmadaEngine {
                             record_turn_end = untold.is_some();
                             record_said = untold.flatten();
                         } else if stored.manifest.cli == CliKind::Codex {
+                            // Keep watching the path after dropping the reader. A new
+                            // turn can start in a restored file without a terminal redraw.
+                            if stored.lineage.conversation_id.is_some() {
+                                pre_turn_record_stamp = stored.lineage.transcript_path.as_deref().map(|path| TurnRecordStamp::MissingRollout(path.into()));
+                            }
                             // (It goes by its screen alone, and so does what asks whether it is at
                             // work: a turn read before is of a record that isn't its own by now.)
                             let read_before = eng.with_run(&key, |marks| marks.turn_record.take());

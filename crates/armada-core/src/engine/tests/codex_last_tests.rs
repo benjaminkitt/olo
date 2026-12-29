@@ -192,6 +192,14 @@ fn a_missing_or_replaced_rollout_cannot_correct_a_screen_end() {
         }
         rig.wait_for_redraw_check();
         writeln!(file, "{}", message(Some("final_answer"), "Unrelated answer.")).unwrap();
+        rig.wait_for_redraw_check();
+        assert_eq!(events_of(&rig.eng, EventKind::AgentIdle).len(), before + 1, "replace={replace}");
+
+        // With the terminal still at the prompt, the next turn can show
+        // up only in the restored transcript. One full scan should see it.
+        writeln!(file, "{}", json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"fresh"}})).unwrap();
+        rig.wait_for_redraw_check();
+        assert_eq!(rig.state(), AgentState::Working, "missed the new turn after replace={replace}");
         checked(&rig);
         assert_eq!(events_of(&rig.eng, EventKind::AgentIdle).len(), before + 1, "replace={replace}");
     }
