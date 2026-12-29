@@ -692,7 +692,7 @@ impl ArmadaApp {
             MessageFrom::Status => return self.status_addressed(),
             MessageFrom::Agent => self.current_agent_ref().map(|a| to(a, None)),
             // (The lead: it is about the pins as a whole, which the daemon names.)
-            MessageFrom::Pins => self.project_lead().map(|a| to(a, Some(olo_armada_proto::SentAbout::Pins))),
+            MessageFrom::Pins => self.lead_to_show().map(|a| to(a, Some(olo_armada_proto::SentAbout::Pins))),
         };
         StatusTo { to, not_here: None, command: false, selected: 0 }
     }
@@ -1678,12 +1678,12 @@ mod tests {
         assert!(shows(&window, "Standup"), "the pin isn't shown over the bar");
         write(&window, "Can the billing pin say what blocks it?");
         send(&window);
-        let sent = loop {
+        let sent = || loop {
             if let Request::Send { selector, text, about, place, .. } = asked.recv_timeout(WAIT).expect("a Send asked of the host") {
                 break (selector.handles, text, about, place);
             }
         };
-        assert_eq!(sent, (vec!["lead".to_owned()], "Can the billing pin say what blocks it?".to_owned(), Some(SentAbout::Pins), Some("Olo Agent Armada's Agent Pins tab".to_owned())));
+        assert_eq!(sent(), (vec!["lead".to_owned()], "Can the billing pin say what blocks it?".to_owned(), Some(SentAbout::Pins), Some("Olo Agent Armada's Agent Pins tab".to_owned())));
 
         // No lead: Send is off, and why is said as the person writes; a lead that is a
         // command, in the Status bar's words.
@@ -1716,6 +1716,30 @@ mod tests {
         let saved: SavedWindowState = serde_json::from_str(&saved).unwrap();
         let window = open(Some(saved), conn.clone(), 680.0, vec![pinned.clone()]);
         assert_eq!(ask(&window, |app, cx| app.pins_message.field.read(cx).text().to_owned()), "Kept for later");
+
+        // The daemon can name the only top-level agent. A newer listing
+        // may have added a second candidate or lost the one it named.
+        ask(&window, |app, cx| {
+            app.trees[0].owner_role_handle = None;
+            app.trees[0].lead = Some("lead".into());
+            cx.invalidate();
+        });
+        assert!(send_off(&window), "two agents could lead");
+        ask(&window, |app, cx| {
+            app.agents = vec![agent("a")];
+            cx.invalidate();
+        });
+        assert!(send_off(&window), "the named agent left");
+        ask(&window, |app, cx| {
+            app.trees[0].lead = Some("a".into());
+            cx.invalidate();
+        });
+        write(&window, "Which pins need review?");
+        assert!(!send_off(&window), "the daemon named the only eligible agent");
+        send(&window);
+        let (handles, _, about, _) = sent();
+        assert_eq!(handles, ["a"]);
+        assert_eq!(about, Some(SentAbout::Pins));
         window.close();
 
         // With the sidebar hidden the section picker takes a row. The pin stays.

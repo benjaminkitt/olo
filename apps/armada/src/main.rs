@@ -2835,16 +2835,22 @@ impl ArmadaApp {
         })
     }
 
-    /// Whose row is first among its siblings: the project's lead; else the agent the daemon
-    /// says leads it (the only one at the top, of no role), while it is here and can lead;
-    /// else the command that leads it.
-    fn first_in_tree(&self) -> Option<&AgentView> {
-        let said = || {
+    /// Show Lead and Agent Pins also use the sole agent the daemon names.
+    /// The agent list may have changed since the project list arrived.
+    /// Only a named owner or lead role bars launching a new lead.
+    fn lead_to_show(&self) -> Option<&AgentView> {
+        self.project_lead().or_else(|| {
             let project = self.shown_project()?;
             let lead = project.lead.as_deref()?;
-            self.agents.iter().find(|a| a.tree_id == project.tree_id && a.handle == lead && a.cli != CliKind::Command && !a.lineage.read_only_fork)
-        };
-        self.project_lead().or_else(said).or_else(|| self.project_command_lead())
+            let mut candidates = self.agents.iter().filter(|a| a.tree_id == project.tree_id && a.parent_handle.is_none() && a.cli != CliKind::Command && !a.lineage.is_fork);
+            let only = candidates.next()?;
+            (only.handle == lead && !only.lineage.read_only_fork && candidates.next().is_none()).then_some(only)
+        })
+    }
+
+    /// A command comes first in the tree when no agent leads the project.
+    fn first_in_tree(&self) -> Option<&AgentView> {
+        self.lead_to_show().or_else(|| self.project_command_lead())
     }
 
     /// An old list can omit the project chosen or one with a folder still open.
@@ -3366,28 +3372,13 @@ impl ArmadaApp {
     }
 
     fn sidebar_agents(agents: &[AgentView], lead: Option<&str>) -> Vec<(AgentView, usize)> {
-        let mut by_parent: HashMap<Option<String>, Vec<AgentView>> = HashMap::new();
-        let handles: std::collections::HashSet<&str> = agents.iter().map(|a| a.handle.as_str()).collect();
-        for a in agents {
-            let parent_key = a.parent_handle.as_ref().filter(|p| handles.contains(p.as_str())).cloned();
-            by_parent.entry(parent_key).or_default().push(a.clone());
-        }
-        for list in by_parent.values_mut() {
-            // (As the tree has them; names in natural order, as everywhere in Olo: w2 before w10.)
-            use crate::sidebar_filter::sibling_rank;
-            list.sort_by(|a, b| sibling_rank(a, lead).cmp(&sibling_rank(b, lead)).then_with(|| olo_kit_base::files::natural_cmp(&a.handle, &b.handle)));
-        }
-        fn walk(parent: Option<String>, depth: usize, map: &HashMap<Option<String>, Vec<AgentView>>, out: &mut Vec<(AgentView, usize)>) {
-            if let Some(children) = map.get(&parent) {
-                for c in children {
-                    out.push((c.clone(), depth));
-                    walk(Some(c.handle.clone()), depth + 1, map, out);
-                }
-            }
-        }
-        let mut out = Vec::with_capacity(agents.len());
-        walk(None, 0, &by_parent, &mut out);
-        out
+        use crate::sidebar_filter::{TreeLinks, sibling_rank};
+        let tree = TreeLinks::new(
+            agents,
+            |a| (&a.handle, a.parent_handle.as_ref()),
+            |a, b| sibling_rank(a, lead).cmp(&sibling_rank(b, lead)).then_with(|| olo_kit_base::files::natural_cmp(&a.handle, &b.handle)),
+        );
+        tree.ordered().map(|(i, depth)| (agents[i].clone(), depth)).collect()
     }
 
     /// Auto Approve's countdown over `view`'s box, as it was told.
@@ -4701,13 +4692,13 @@ impl ArmadaApp {
         // Project the unified row-kind tree through stopped-row hiding, search, and folding.
         let query = olo_kit::search::Query::parse(&self.sidebar_query, SIDEBAR_KEYS);
         let query_active = !query.is_empty();
-        let inputs = self.build_side_inputs(&query);
+        let mut inputs = self.build_side_inputs(&query);
         // Keep the shown agent visible in the tree when it stops so Stop doesn't make its row
         // vanish under the pointer, until the person picks another item or switches project.
         let kept_stopped = self.selected_side_key();
         let fold_key = self.active_fold_key();
         let folded = self.sidebar_folds.get(&fold_key).cloned().unwrap_or_default();
-        let view = build_tree_view(&inputs, query_active, self.sidebar_show_stopped, query_wants_stopped(&query), kept_stopped.as_ref(), &folded);
+        let view = build_tree_view(&mut inputs, query_active, self.sidebar_show_stopped, query_wants_stopped(&query), kept_stopped.as_ref(), &folded);
         let screen_ids = inputs
             .iter()
             .filter_map(|row| match &row.key {
@@ -5192,6 +5183,8 @@ impl ArmadaApp {
                 && meta.has_children
                 && in_latch_hit_zone(px(this.side_list_left.get()), pos.x, meta.depth.min(this.side_deepest))
             {
+                // A second press on the latch belongs to it, too.
+                this.agent_list.cancel_pending_open();
                 let key = meta.key.clone();
                 let recursive = cx.modifiers().alt;
                 this.message(Msg::ToggleFold(key, recursive), cx);
@@ -5595,7 +5588,7 @@ impl ArmadaApp {
                 compact,
             );
             // (One lead a project: where it has one, the way to it, never a second.)
-            let lead = match self.project_lead() {
+            let lead = match self.lead_to_show() {
                 Some(lead) => Button::new("Show Lead").default(self.page_default()).on_click(cx.msg(Msg::ShowAgent(lead.handle.clone()))),
                 None => Button::new("Launch Lead Agent…").default(self.page_default()).on_click(cx.msg(Msg::OpenLaunchLeadDialog(None))),
             };
@@ -7104,6 +7097,11 @@ impl ArmadaApp {
                 }
             }
             Msg::ToggleFold(key, recursive) => {
+                // Search keeps every matching path open. Leave the saved
+                // folds alone until the person clears the search.
+                if !olo_kit::search::Query::parse(&self.sidebar_query, crate::sidebar_filter::SIDEBAR_KEYS).is_empty() {
+                    return;
+                }
                 let fold_key = self.active_fold_key();
                 let set = self.sidebar_folds.entry(fold_key).or_default();
                 let fold_now = !set.contains(&key);

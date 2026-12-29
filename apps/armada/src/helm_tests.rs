@@ -1334,6 +1334,15 @@ fn a_full_watch_keeps_the_same_siblings_after_a_push_and_a_refresh() {
         (before, app.connections.watch_counts("Office"))
     });
     assert_eq!(before, after, "the refresh replaced a current watch");
+
+    // A bad parent link must not cost the first two agents their previews.
+    // Keep enough other terminals to fill the watch even if both are lost.
+    let mut listed: Vec<_> = (1..=MAX_TILES + 2).map(|n| sibling(&format!("w{n}"))).collect();
+    listed[0].parent_handle = Some("w2".into());
+    listed[1].parent_handle = Some("w1".into());
+    listed.reverse();
+    ask(&window, move |app, cx| app.apply_snapshot(listing(listed), false, cx));
+    assert_eq!(full_watch(), workers);
     window.close();
 }
 

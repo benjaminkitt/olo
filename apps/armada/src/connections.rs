@@ -110,37 +110,16 @@ struct ProjectTerminals {
 
 impl ProjectTerminals {
     fn matches(&self, a: &AgentView) -> bool {
-        self.members.get(&a.agent_id).is_some_and(|m| {
-            m.handle == a.handle && m.parent == a.parent_handle && m.pty == a.pty_id && m.live == a.state.is_live()
-        })
+        self.members.get(&a.agent_id).is_some_and(|m| m.handle == a.handle && m.parent == a.parent_handle && m.pty == a.pty_id && m.live == a.state.is_live())
     }
 
     fn new(agents: &[AgentView]) -> Self {
-        let handles: HashSet<_> = agents.iter().map(|a| a.handle.as_str()).collect();
-        let mut children = HashMap::<_, Vec<_>>::new();
-        let mut members = HashMap::new();
-        for a in agents {
-            let parent = a.parent_handle.as_deref().filter(|p| handles.contains(p));
-            children.entry(parent).or_default().push(a);
-            members.insert(a.agent_id.clone(), Member {
-                handle: a.handle.clone(), parent: a.parent_handle.clone(), pty: a.pty_id.clone(), live: a.state.is_live(),
-            });
-        }
         // Pushes can arrive in a different order from a fresh listing.
-        for siblings in children.values_mut() {
-            siblings.sort_unstable_by(|a, b| olo_kit_base::files::natural_cmp(&a.handle, &b.handle));
-        }
-        // Remove a branch as we visit it so a malformed tree cannot send us around a cycle.
-        let mut keys = Vec::new();
-        let mut stack = children.remove(&None).unwrap_or_default();
-        stack.reverse();
-        while let Some(a) = stack.pop() {
-            if let Some(tile) = terminal(a) {
-                keys.push(tile);
-            }
-            if let Some(branch) = children.remove(&Some(a.handle.as_str())) {
-                stack.extend(branch.into_iter().rev());
-            }
+        let tree = crate::sidebar_filter::TreeLinks::new(agents, |a| (&a.handle, a.parent_handle.as_ref()), |a, b| olo_kit_base::files::natural_cmp(&a.handle, &b.handle));
+        let keys = tree.ordered().filter_map(|(i, _)| terminal(&agents[i])).collect();
+        let mut members = HashMap::with_capacity(agents.len());
+        for a in agents {
+            members.insert(a.agent_id.clone(), Member { handle: a.handle.clone(), parent: a.parent_handle.clone(), pty: a.pty_id.clone(), live: a.state.is_live() });
         }
         Self { members, keys }
     }
