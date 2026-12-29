@@ -458,6 +458,40 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
         assert_eq!(fs::read_to_string(personal.join("SKILL.md")).unwrap(), "personal");
     }
 
+    #[test]
+    fn claude_only_gets_the_plugin_and_skills_armada_saved() {
+        let (eng, dir) = two_projects_in(utf8_dir());
+        let source = dir.join("source");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("SKILL.md"), "Read the draft").unwrap();
+        eng.db.update_tree("website", |t| t.root_cwd = dir.display().to_string()).unwrap();
+        let change = Skill::Import { name: "notes".into(), source: "source".into(), harnesses: vec![CliKind::Claude], preview: false };
+        let added = ask(&eng, &CallerContext::operator(), Request::Skill { tree_id: "website".into(), scope: Scope::Project, change });
+        assert!(added.ok, "{:?}", added.error);
+
+        let held = crate::folder_brings::Held::open(&dir).unwrap();
+        let mut agent = eng.db.get_agent("website", "qa").unwrap();
+        agent.manifest.cli = CliKind::Claude;
+        let launch = || {
+            let mut args = vec!["claude".into()];
+            eng.managed_skills(&agent, &held, [&dir, &dir], None, &dir.join("run"), &mut args).map(|_| PathBuf::from(&args[2]))
+        };
+        let plugin = launch().unwrap();
+        assert_eq!(launch().unwrap(), plugin);
+        let manifest = plugin.join(".claude-plugin/plugin.json");
+        let original = fs::read(&manifest).unwrap();
+        fs::write(&manifest, r#"{"name":"other"}"#).unwrap();
+        assert!(launch().is_err(), "passed a changed plugin to Claude");
+        fs::write(&manifest, original).unwrap();
+        fs::create_dir(plugin.join("hooks")).unwrap();
+        assert!(launch().is_err(), "passed extra files to Claude");
+        fs::remove_dir(plugin.join("hooks")).unwrap();
+        let skill = plugin.join("skills/notes");
+        fs::remove_file(&skill).unwrap();
+        symlink(&source, &skill).unwrap();
+        assert!(launch().is_err(), "passed the mutable source in place of the saved skill");
+    }
+
     /// A Codex agent of project `website`, and a skill of project `shop` alone, which it is to
     /// be told not to use where it finds it in its account.
     fn another_projects_skill(eng: &Arc<ArmadaEngine>, dir: &Path) -> crate::db::StoredAgent {

@@ -4361,19 +4361,9 @@ exit 1"#,
             }
         }
         StepAction::CleanTempByAge { target_user, as_dedicated, days } => {
-            // Confirm shows the same check we run after the daemon starts.
-            // A saved choice, including zero, skips the change.
+            // Only the daemon can check and save the default in one step.
             let oa = account_oa(target_user, *as_dedicated);
-            format!(
-                r#"if ! said=$({oa} status --json); then
-  printf '%s\n' "$said"
-  exit 1
-fi
-case "$said" in
-  *'"temp_clean_days":'*) {oa} temp ;;
-  *) {oa} temp clean --days {days} ;;
-esac"#
-            )
+            format!("{oa} temp clean --if-unset --days {days}")
         }
         StepAction::UpdateHelper { target_user, as_dedicated, arch } => {
             let helper_name = format!("olo-rex-link-{}-{}", sh_escape(olo_rex_link_carried::ID), sh_escape(arch));
@@ -6318,7 +6308,7 @@ mod tests {
         let (id, line, cmd) = &steps[0];
         assert_eq!(*id, "temp-clean");
         assert!(line.contains("~/tmp holds 3 files now, a person\u{2019}s perhaps. The oldest was last changed 41 days ago.") && line.contains("files unused for 30 days are removed from ~/tmp, whoever\u{2019}s they are"), "{line}");
-        assert!(cmd.contains("temp_clean_days") && cmd.contains("temp clean --days 30"), "{cmd}");
+        assert!(cmd.contains("temp clean --if-unset --days 30"), "{cmd}");
         assert!(said("missing", "")[0].1.contains("isn\u{2019}t there yet"));
         assert!(said("folder\t3\tNOW-41D", "30").is_empty(), "days chosen: nothing planned");
         assert!(said("folder\t3\tNOW-41D", "0").is_empty(), "everything kept, as chosen: nothing planned");
@@ -6967,7 +6957,16 @@ fi
             "usr/local/bin/oa",
             "oa",
             &format!(
-                "case \"$*\" in\n'status --json') if [ -e '{at}/down' ]; then echo '{{\"error\":\"no answer\"}}'; exit 1; fi; d=$(cat '{at}/days'); echo \"{{\\\"release_tag\\\": \\\"v2026.12.20\\\"${{d:+, \\\"temp_clean_days\\\": $d}}}}\" ;;\ntemp) echo kept ;;\n'temp clean --days '*) echo \"$4\" > '{at}/days' ;;\nesac"
+                r#"if [ -e '{at}/down' ]; then exit 1; fi
+d=$(cat '{at}/days')
+if [ -e '{at}/race' ]; then echo 0 > '{at}/days'; fi
+case "$*" in
+  'status --json') echo "{{\"release_tag\": \"v2026.12.20\"${{d:+, \"temp_clean_days\": $d}}}}" ;;
+  temp) echo kept ;;
+  'temp clean --days '*) echo "$4" > '{at}/days' ;;
+  'temp clean --if-unset --days '*) [ -n "$(cat '{at}/days')" ] || echo "$5" > '{at}/days' ;;
+  *) exit 2 ;;
+esac"#
             ),
         );
         for as_dedicated in [true, false] {
@@ -6978,6 +6977,9 @@ fi
                 (out.exit_code, std::fs::read_to_string(host.dir.join("days")).unwrap().trim().to_owned())
             };
             assert_eq!([after("0"), after("7"), after("")], [(0, "0".into()), (0, "7".into()), (0, TEMP_DAYS.to_string())], "as the agents' account: {as_dedicated}");
+            host.file("race", "");
+            assert_eq!(after(""), (0, "0".into()), "Set Up overwrote a choice made after the probe");
+            std::fs::remove_file(host.dir.join("race")).unwrap();
             host.file("down", "");
             assert_eq!([after("0"), after("")], [(1, "0".into()), (1, String::new())], "as the agents' account: {as_dedicated}");
             std::fs::remove_file(host.dir.join("down")).unwrap();

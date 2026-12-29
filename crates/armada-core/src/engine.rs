@@ -3063,6 +3063,9 @@ impl ArmadaEngine {
     fn try_save_look(&self, look: &StoredAgent, read: &mut LookRead) -> Result<Option<StoredAgent>, crate::db::DbError> {
         let mut belongs = false;
         let ended = matches!(look.state, AgentState::Exited { .. } | AgentState::Done);
+        // Watch reads the row and its Auto Approve decision together.
+        // Keep the previous decision if the write fails or another run wins.
+        let decision = read.box_decision.take().map(|id| (self.quiet_boxes.lock().unwrap_or_else(|e| e.into_inner()), id));
         let (mut now, _changed) = self.db.update_agent_if(&look.manifest.tree_id, &look.manifest.handle, |now| {
             if now.agent_id != look.agent_id || now.manifest.cli != look.manifest.cli || !read.matches_run(self, now) {
                 return false;
@@ -3161,6 +3164,16 @@ impl ArmadaEngine {
         })?;
         if !belongs {
             return Ok(None);
+        }
+        if let Some((mut boxes, id)) = decision
+            && now.state == look.state
+        {
+            let key = (now.manifest.tree_id.clone(), now.manifest.handle.clone());
+            if let Some(id) = id {
+                boxes.insert(key, id);
+            } else {
+                boxes.remove(&key);
+            }
         }
         now = self.record_stands(now, read.record.as_ref(), read.pty_id.as_deref());
         if !read.matches_run(self, &now) {
@@ -5300,12 +5313,7 @@ impl ArmadaEngine {
                             if told_before {
                                 payload["still"] = true.into();
                             }
-                            // (Kept quiet, or not, before its state is saved: `oa watch` never
-                            // reads the box before the watch's word on it.)
-                            match &quiet {
-                                Some(id) => eng.quiet_boxes.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), id.clone()),
-                                None => eng.quiet_boxes.lock().unwrap_or_else(|e| e.into_inner()).remove(&key),
-                            };
+                            read.box_decision = Some(quiet.clone());
                             stored.state = next_state.clone();
                             let Some(saved) = save(stored, &mut read) else { continue };
                             stored = saved;
@@ -5966,7 +5974,8 @@ impl ArmadaEngine {
         let dbe = |e: crate::db::DbError| e.refusal();
         match req {
             Request::TempUsage => Ok(ResponseData::Temp(self.temp_info(None))),
-            Request::TempClean { days } => self.temp_clean_asked(caller, days).map_err(dbe),
+            Request::TempClean { days } => self.temp_clean_asked(caller, days, false).map_err(dbe),
+            Request::TempCleanIfUnset { days } => self.temp_clean_asked(caller, days, true).map_err(dbe),
             Request::PathLimitsRemove => {
                 let named = self.remove_path_limits().map_err(dbe)?;
                 self.invalidate_status_probes();
@@ -6106,7 +6115,7 @@ impl ArmadaEngine {
                 if let Some(sl) = slot_name.as_deref() {
                     self.jobs.slot_known(Some(&tree_id), sl).map_err(|e| ("no_slot".to_owned(), e))?;
                 }
-                let path = caller_ag.as_ref().map_or_else(|| std::env::var("PATH").ok(), |ag| self.job_env(ag).get("PATH").cloned());
+                let path = caller_ag.as_ref().map_or_else(|| std::env::var_os("PATH"), |ag| self.job_env(ag).get("PATH").cloned());
                 // (A person's job runs in the daemon's environment, not their shell's: said so
                 // where its program isn't on that PATH.)
                 let whose = if caller_ag.is_some() { "its agent's" } else { "the daemon's" };
@@ -6418,7 +6427,7 @@ impl ArmadaEngine {
         if let Some(sl) = old.slot_name.as_deref() {
             self.jobs.slot_known(Some(&old.tree_id), sl).map_err(|e| ("no_slot".to_owned(), e))?;
         }
-        let path = agent.as_ref().map_or_else(|| std::env::var("PATH").ok(), |ag| self.job_env(ag).get("PATH").cloned());
+        let path = agent.as_ref().map_or_else(|| std::env::var_os("PATH"), |ag| self.job_env(ag).get("PATH").cloned());
         let whose = if agent.is_some() { "its agent's" } else { "the daemon's" };
         crate::jobs::start_check(&old.cwd, &old.command, path.as_deref(), whose).map_err(|e| ("job_cannot_start".to_owned(), format!("job `{}` can't start: {e}", old.name)))?;
         let (requested_by, agents, log_dir) = match agent.as_ref() {
@@ -7361,7 +7370,7 @@ impl ArmadaEngine {
                     .collect(),
             )),
 
-            req @ (Request::TempUsage | Request::TempClean { .. } | Request::PathLimitsRemove) => self.upkeep(caller, req),
+            req @ (Request::TempUsage | Request::TempClean { .. } | Request::TempCleanIfUnset { .. } | Request::PathLimitsRemove) => self.upkeep(caller, req),
 
             Request::DaemonHold { until_epoch_ms, reason } => {
                 self.require_lead_or_operator(None, caller, "daemon_hold")?;
@@ -7920,24 +7929,22 @@ impl ArmadaEngine {
                 // (Woken by the tree's events, not looking every 120 ms.)
                 let held = self.hold_watch(&tree_id);
                 loop {
+                    let quiet = self.quiet_boxes.lock().unwrap_or_else(|e| e.into_inner());
                     let mut agents = self.db.list_stored_agents(Some(&tree_id)).map_err(dbe)?;
-                    agents.retain(|a| handles.is_empty() || handles.contains(&a.manifest.handle));
-                    // Always surface agents standing on an approval/question/queued-q/auth box FIRST!
-                    // (Never a box the watch keeps quiet while Auto Approve counts down over it:
-                    // the boxes raised, as the watch judged them, until it raises it.)
-                    let counted = |a: &StoredAgent| {
-                        let key = (a.manifest.tree_id.clone(), a.manifest.handle.clone());
-                        match &a.state {
-                            AgentState::WaitingApproval(b) => self.kept_quiet(&key, &b.approval_id),
-                            AgentState::WaitingQuestion(q) => self.kept_quiet(&key, &q.question_id),
-                            _ => false,
+                    agents.retain(|a| {
+                        if !handles.is_empty() && !handles.contains(&a.manifest.handle) {
+                            return false;
                         }
-                    };
-                    let standing_boxes: Vec<AgentView> = agents
-                        .iter()
-                        .filter(|a| (a.state.on_box() && !counted(a)) || matches!(a.state, AgentState::AuthExpired { .. } | AgentState::ResumeMismatch { .. }))
-                        .map(|a| self.view_of(a))
-                        .collect();
+                        let id = match &a.state {
+                            AgentState::WaitingApproval(b) => &b.approval_id,
+                            AgentState::WaitingQuestion(q) => &q.question_id,
+                            _ => return true,
+                        };
+                        quiet.get(&(a.manifest.tree_id.clone(), a.manifest.handle.clone())) != Some(id)
+                    });
+                    drop(quiet);
+                    let standing_boxes: Vec<AgentView> =
+                        agents.iter().filter(|a| a.state.on_box() || matches!(a.state, AgentState::AuthExpired { .. } | AgentState::ResumeMismatch { .. })).map(|a| self.view_of(a)).collect();
                     let waiting_for_lead: Vec<AgentView> =
                         agents.iter().filter(|a| matches!(a.state, AgentState::Idle) && a.wait_state == WaitState::WaitingForLead).map(|a| self.view_of(a)).collect();
                     let mut events;
@@ -10489,9 +10496,12 @@ impl ArmadaEngine {
         for k in &stored.manifest.env_strip {
             env.remove(k);
         }
+        let mut native_path = None;
         env.entry("PATH".into()).or_insert_with(|| {
             let program = argv.first().filter(|_| stored.manifest.cli != CliKind::Command).map(std::path::Path::new);
-            crate::account_path::path(&self.home_dir, program, self.screens.bin_dir())
+            let (text, native) = crate::account_path::launch_path(&self.home_dir, program, self.screens.bin_dir());
+            native_path = native;
+            text
         });
         // (Its own sockets: the daemon's for it, which is how the daemon knows it, and its
         // SSH agent.)
@@ -10587,9 +10597,7 @@ impl ArmadaEngine {
         // (An agent's screens' own folder; the rest of its state folder is the account's,
         // and a person's shell's screens keep theirs where the account's do, as their other
         // shells' do.)
-        if !personal {
-            self.give_screens_state(&stored, &mut env);
-        }
+        let screens_env = if personal { Vec::new() } else { self.screens_state_env(&stored) };
         self.give_temp(&stored, personal, &mut env);
         // (The account's podman service, to every run, a person's terminal among them, as
         // to an agent's job: `runs::give_containers`. A person's job keeps the daemon's own
@@ -10662,6 +10670,10 @@ impl ArmadaEngine {
         };
 
         // Unix paths can contain bytes that a manifest's UTF-8 strings can't represent.
+        if let Some(path) = native_path {
+            cfg.env.insert("PATH".into(), path);
+        }
+        cfg.env.extend(screens_env.into_iter().map(|(key, value)| (std::ffi::OsString::from(key), value)));
         cfg.env.insert("HOME".into(), self.home_dir.as_os_str().to_owned());
         cfg.env.insert("XDG_RUNTIME_DIR".into(), ep.run.as_os_str().to_owned());
         cfg.env.insert(ENV_SOCK.into(), socket.into_os_string());
@@ -11530,6 +11542,12 @@ impl ArmadaEngine {
         // (At work: its next tool's end, or its turn's end, by its hooks.)
         if hooked && matches!(ag.state, AgentState::Working) {
             return Ok(receipt(DeliveryStatus::QueuedForStep, None, None));
+        }
+        // A picker can cover an earlier paste before the watcher sees
+        // it. This message is still behind that draft, even for a brief
+        // that has no inbox entry of its own.
+        if ag.manifest.cli == CliKind::Codex && self.with_run(&key, |m| m.typed.as_ref().is_some_and(|t| !t.is_submitted() && !t.ids.contains(&item.id))) {
+            return Ok(receipt(DeliveryStatus::StoredInInbox, None, Some(KeptBecause::BehindKept)));
         }
         // (The typed road, tried once now, the watch trying again at each look; taken, or
         // kept, seen within its time.)
@@ -13652,6 +13670,9 @@ impl StartRead {
 /// and the run (its session) it is of.
 struct LookRead {
     state: AgentState,
+    /// A decision for Watch, when this look has one. An id keeps that
+    /// approval quiet. No id ends the previous countdown.
+    box_decision: Option<Option<String>>,
     /// The input and Restore observed before reading a return to the prompt.
     working: Option<PromptProgress>,
     run: Option<String>,
@@ -13675,6 +13696,7 @@ impl LookRead {
     fn of(agent: &StoredAgent) -> Self {
         Self {
             state: agent.state.clone(),
+            box_decision: None,
             working: None,
             run: agent.lineage.cli_session_id.clone(),
             pty_id: None,
@@ -14671,7 +14693,7 @@ exec cat
         assert_eq!(run("walled", &|m| m.policy.sandbox = Some("read-only".into())).0, "", "given to an agent a person's sandbox walls");
         assert_eq!(run("own", &|m| { m.env.insert("CONTAINER_HOST".into(), "unix:///its/own.sock".into()); }).0, "unix:///its/own.sock");
         let job = eng.db.get_agent("website", "after").unwrap();
-        assert_eq!(eng.job_env(&job).get("CONTAINER_HOST"), Some(&host), "not given to an agent's job");
+        assert_eq!(eng.job_env(&job).get("CONTAINER_HOST").map(|v| v.as_os_str()), Some(std::ffi::OsStr::new(&host)), "not given to an agent's job");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -15829,6 +15851,7 @@ exec cat
             status: olo_armada_proto::JobStatus::Running,
             exit_code: None,
             output_path: None,
+            output_path_bytes: None,
             summary: None,
             retry_on_capacity: false,
             retries: 0,
@@ -15886,6 +15909,7 @@ exec cat
             status: olo_armada_proto::JobStatus::Succeeded,
             exit_code: Some(0),
             output_path: Some(format!("{cwd}/build.log")),
+            output_path_bytes: None,
             summary: Some("done".into()),
             retry_on_capacity: false,
             retries: 0,
@@ -26441,6 +26465,7 @@ done"#;
             status: olo_armada_proto::JobStatus::Running,
             exit_code: None,
             output_path: None,
+            output_path_bytes: None,
             summary: None,
             retry_on_capacity: false,
             retries: 0,
@@ -30857,6 +30882,43 @@ exec cat > "$PWD/keys""#;
         start("ag-2");
         until("its trust a person's", 30, &|| eng.persons_dialog(&eng.db.get_agent("site", "ag-2").unwrap()).is_some());
         assert_eq!(stopped("ag-2", &other_work), b"", "written into a person's dialog as it stopped");
+    }
+
+    #[test]
+    fn watch_keeps_an_approval_quiet_until_its_replacement_is_saved() {
+        let (eng, dir) = test_engine();
+        eng.hold_clock();
+        let work = with_fake_claude(&eng, &dir, SHOWS, olo_armada_proto::AgentPolicy { auto_approve: true, ..Default::default() }, Vec::new());
+        assert!(ask(&eng, &CallerContext::operator(), Request::AgentStart { tree_id: "site".into(), handle: "b-1".into() }).ok);
+        // A run started with the older five-second hook answers on screen.
+        eng.db.update_agent("site", "b-1", |a| a.lineage.started_with.as_mut().unwrap().hook_secs = 0).unwrap();
+        assert_eq!(hook(&eng, bash_asked("make check")), None);
+        show(&work, 0, &bash_box("make check"));
+        let view = || eng.view_of(&eng.db.get_agent("site", "b-1").unwrap());
+        until("Auto Approve counted down over the first box", 30, &|| view().state.on_box() && view().auto_answer.is_some());
+        assert_eq!(standing_boxes(&eng), 0);
+
+        // FAIL lets the trigger record the attempted write, while the row
+        // that Watch can read still describes the first approval.
+        let db = rusqlite::Connection::open(eng.db.path()).unwrap();
+        db.execute_batch(
+            "CREATE TABLE attempted(mark);
+             CREATE TRIGGER refuse_next BEFORE UPDATE OF state_json ON agents
+             WHEN NEW.state_json LIKE '%make publish%' BEGIN
+                INSERT INTO attempted VALUES(1);
+                SELECT RAISE(FAIL, 'approval write failed');
+             END;",
+        )
+        .unwrap();
+        show(&work, 1, &bash_box("make publish"));
+        until("the new approval could not be saved", 30, &|| db.query_row("SELECT 1 FROM attempted", [], |_| Ok(())).is_ok());
+        let during = standing_boxes(&eng);
+        db.execute_batch("DROP TRIGGER refuse_next").unwrap();
+        assert_eq!(during, 0, "Watch raised the old approval while its replacement was being saved");
+        turned_until(&eng, "Watch showed the new approval", &|| {
+            matches!(view().state, AgentState::WaitingApproval(b) if b.command.as_deref().is_some_and(|s| s.contains("make publish"))) && standing_boxes(&eng) == 1
+        });
+        let _ = ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false });
     }
 
     /// Auto Approve's answers typed on Claude Code's screen go only into a box whose words

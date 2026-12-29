@@ -251,8 +251,8 @@ fn digest(data: &[u8]) -> String {
 }
 
 impl Trusted {
-    // Setup records the two digests only after the operator approves
-    // this exact command. A settings receipt cannot approve itself.
+    // A settings receipt cannot approve a command. Only an approval
+    // recorded separately for this sign-in and command counts.
     fn key(program: CliKind, root: &Path, sign_in: u64) -> String {
         format!("quota-tail/{}/{}/{}", program.as_str(), digest(root.as_os_str().as_encoded_bytes()), sign_in)
     }
@@ -264,7 +264,7 @@ impl Trusted {
         (value == expected.0).then_some(expected)
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "The operator confirms the original command during setup."))]
+    #[cfg(test)]
     pub(crate) fn remember(&self, db: &crate::Db, program: CliKind, root: &Path, sign_in: u64) -> Result<(), crate::DbError> {
         db.set_meta(&Self::key(program, root, sign_in), Some(&self.0))
     }

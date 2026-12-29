@@ -762,6 +762,11 @@ impl Db {
         Ok(count as u64)
     }
 
+    pub(crate) fn set_meta_if_absent(&self, key: &str, value: &str) -> Result<bool, DbError> {
+        let c = self.conn.lock().unwrap();
+        Ok(c.execute("INSERT INTO daemon_meta(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO NOTHING", params![key, value])? == 1)
+    }
+
     pub fn set_meta(&self, key: &str, value: Option<&str>) -> Result<(), DbError> {
         let c = self.conn.lock().unwrap();
         match value {

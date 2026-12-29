@@ -53,7 +53,7 @@ fn pi_and_jobs_can_use_the_interactive_shells_node() {
     let mut agent = eng.db.get_agent("t", "lead").unwrap();
     let path = eng.job_env(&agent).remove("PATH").unwrap();
     assert!(std::env::split_paths(&path).any(|p| p == home.join("custom-node/bin")));
-    assert!(!path.contains("not-a-path"));
+    assert!(!std::env::split_paths(&path).any(|p| p == Path::new("/not-a-path")));
     agent.manifest.env.insert("PATH".into(), "/chosen".into());
     assert_eq!(eng.job_env(&agent)["PATH"], "/chosen");
 }

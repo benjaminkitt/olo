@@ -11717,6 +11717,7 @@ This host cannot run the installer.
 This host cannot update Agent Screens through Armada.
 Trust local project files
 Try Again…
+The saved Claude plugin has changed. Check the skills/bundles folder on the host.
 Updating Olo’s skills…
 Use literal arguments without shell commands or expansions.
 Use the Vault for secrets. Armada checks each name before saving.

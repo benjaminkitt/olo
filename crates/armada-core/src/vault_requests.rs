@@ -200,6 +200,9 @@ impl ArmadaEngine {
                 };
                 let summary = {
                     let backend = self.vault.backend.read().unwrap();
+                    if !self.db.has_tree(&tree_id).map_err(|e| e.refusal())? {
+                        return Err(("not_found".into(), format!("This host has no project `{tree_id}`.")));
+                    }
                     if let Backend::Legacy(crypto) = &*backend {
                         if options.is_some() {
                             return Err(("vault_setup_required".into(), "Set up the Vault service to save tags or choose Key Use.".into()));
@@ -213,9 +216,6 @@ impl ArmadaEngine {
                             summary.source_op_ref.as_deref(), &summary.field_keys, &sealed, (&summary.created_by, creator),
                         ).map_err(|e| e.refusal())?
                     } else {
-                        if !self.db.has_tree(&tree_id).map_err(|e| e.refusal())? {
-                            return Err(("not_found".into(), format!("This host has no project `{tree_id}`.")));
-                        }
                         let (headers, contents): (Vec<_>, Vec<_>) = files.into_iter().unzip();
                         let reply = if updating {
                             // (A service from the previous build knows no `PutWhole`. What it

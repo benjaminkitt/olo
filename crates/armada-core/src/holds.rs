@@ -98,8 +98,8 @@ pub fn serve_log(engine: &ArmadaEngine, said: &str, mut out: UnixStream, princip
     }
     // Open only this job's file, after the reader check. A resume must
     // still refer to that same open file and fit inside it.
-    let path = job.output_path.clone().unwrap_or_default();
-    let path = Path::new(&path);
+    let log_path = crate::jobs::log_file_of(&job).map(Path::to_owned).unwrap_or_default();
+    let path = log_path.as_path();
     let mut first = open_log(path);
     let end = first.as_ref().filter(|_| ask.follow).and_then(|file| {
         use std::os::unix::fs::MetadataExt as _;

@@ -292,8 +292,13 @@ pub(super) fn plain_id(id: &str) -> bool {
 /// it has ended.
 pub(super) fn asker_pid(asker: &Asker) -> Option<i32> {
     use std::os::fd::AsRawFd;
-    let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", asker.0.as_raw_fd())).ok()?;
-    info.lines().find_map(|l| l.strip_prefix("Pid:")).and_then(|p| p.trim().parse::<i32>().ok()).filter(|p| *p > 0)
+    let fd = asker.0.as_raw_fd();
+    let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{fd}")).ok()?;
+    let pid = info.lines().find_map(|l| l.strip_prefix("Pid:"))?.trim().parse::<i32>().ok()?;
+    // fdinfo can still give a PID after exit, until the parent reaps it.
+    let mut watched = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+    // SAFETY: the caller holds this pidfd, and poll sees one entry.
+    (pid > 0 && unsafe { libc::poll(&mut watched, 1, 0) } == 0).then_some(pid)
 }
 
 /// The process a hook's report came from: its pidfd's, or, only where the kernel gave none

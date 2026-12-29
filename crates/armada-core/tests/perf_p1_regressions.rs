@@ -62,6 +62,7 @@ fn make_job(id: &str, tree_id: &str, status: JobStatus, created_at: i64) -> JobR
         status,
         exit_code: matches!(status, JobStatus::Succeeded).then_some(0),
         output_path: None,
+        output_path_bytes: None,
         summary: None,
         retry_on_capacity: false,
         retries: 0,

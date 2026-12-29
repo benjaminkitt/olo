@@ -17,6 +17,20 @@ mod vault_service_tests {
     }
 
     #[test]
+    fn a_vault_add_cannot_leave_an_item_for_a_future_project() {
+        let (eng, _dir) = two_projects();
+        let person = CallerContext::operator();
+        for service in [false, true] {
+            let _service = service.then(|| Service::start(&eng, false));
+            let mut item = login(None);
+            item.tree_id = "not-created".into();
+            let refused = ask(&eng, &person, item.request(true));
+            assert_eq!(refused.error_code.as_deref(), Some("not_found"));
+            assert!(eng.db.list_vault_items("not-created").unwrap().is_empty());
+        }
+    }
+
+    #[test]
     fn managed_integration_stops_using_a_field_when_its_share_ends() {
         use olo_armada_proto::integrations::{Auth, Binding, Mcp, Scope, Transport};
         let (eng, dir) = two_projects();

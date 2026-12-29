@@ -616,6 +616,12 @@ fn verb_help(args: &[String]) -> Option<String> {
     (!usage.is_empty()).then(|| format!("Usage\n{usage}"))
 }
 
+/// The RPC commands take text. Report the position of an invalid
+/// argument without printing a message or credential it might hold.
+pub fn text_arguments(args: impl Iterator<Item = std::ffi::OsString>) -> Option<Vec<String>> {
+    args.enumerate().map(|(i, word)| word.into_string().map_err(|_| eprintln!("error: argument {} must be UTF-8", i + 1)).ok()).collect()
+}
+
 pub fn run_from_args(args: Vec<String>) -> i32 {
     if let [verb, socket, revision] = args.as_slice()
         && verb == "mcp-pipe"
@@ -1984,9 +1990,10 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
         Some("temp") => match a(1) {
             None => Ok(Request::TempUsage),
             Some("clean") => {
-                let given = options_of(&args[2..], &["--days"], &[])?;
+                let given = options_of(&args[2..], &["--days"], &["--if-unset"])?;
                 let days = given.get("--days").ok_or("usage: oa temp clean --days N (0 keeps everything)")?;
-                Ok(Request::TempClean { days: days.parse().map_err(|_| format!("--days needs a whole number of days, not `{days}`"))? })
+                let days = days.parse().map_err(|_| format!("--days needs a whole number of days, not `{days}`"))?;
+                Ok(if given.contains_key("--if-unset") { Request::TempCleanIfUnset { days } } else { Request::TempClean { days } })
             }
             _ => Err("usage: oa temp, or oa temp clean --days N".into()),
         },

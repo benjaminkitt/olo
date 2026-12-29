@@ -1692,10 +1692,7 @@ fn a_codex_picker_between_paste_and_return_keeps_the_brief_or_message_first() {
         } else {
             assert!(matches!(state, AgentState::Working), "{case}: {state:?}");
             assert_eq!(next.status, DeliveryStatus::StoredInInbox, "{case}");
-            // (Its reason isn't pinned: it is NotTaken today, given after the
-            // typed road waits out the first input's line still in flight,
-            // though this message is never typed. It is to be BehindKept, a
-            // fix of its own.)
+            assert_eq!(next.kept_because, Some(KeptBecause::BehindKept), "{case}");
         }
         let keys = rig.all_queued_bytes();
         let typed = String::from_utf8_lossy(&keys);

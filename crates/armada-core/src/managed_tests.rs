@@ -415,6 +415,22 @@ fn status_first_preserves_settings_across_upgrade_and_undo() {
         assert_eq!(approved(&peer, cli, &root, &consent.0).as_deref(), Some("studio"));
         assert!(approved(&peer, cli, &root, &Trusted::new(&root, "ana").0).is_none());
         assert!(approved(&peer, cli, &root, &Trusted::new(&dir, "studio").0).is_none());
+        if cli == CliKind::Claude {
+            use std::os::fd::AsRawFd as _;
+            let mut child = olo_armada_proto::fds::command("/bin/true").env_clear().spawn().unwrap();
+            let stopped = olo_armada_proto::Asker(Arc::new(process(child.id() as i32).unwrap()));
+            let mut watched = libc::pollfd { fd: stopped.0.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            // SAFETY: the descriptor and the one pollfd are ours. Leave
+            // the exit status pending until the approval check finishes.
+            let ready = unsafe { libc::poll(&mut watched, 1, 5_000) };
+            let accepted = approved(&stopped, cli, &root, &consent.0);
+            if ready != 1 {
+                let _ = child.kill();
+            }
+            child.wait().unwrap();
+            assert_eq!(ready, 1);
+            assert!(accepted.is_none(), "a daemon that had exited approved a command");
+        }
         let first = read();
         settings::verify(cli, &root, &daemon).unwrap();
         let line = &first["statusLine"];
@@ -728,6 +744,24 @@ print('{{"groups":[{{"name":"fictional private line","buckets":[{{"id":"studio",
             assert!(!String::from_utf8_lossy(&fs::read(entry.path()).unwrap()).contains("fictional private line"));
         }
     }
+}
+
+#[test]
+#[ignore = "private process with standard input closed"]
+fn a_quota_check_can_identify_the_program_with_standard_input_closed() {
+    let name = "a_quota_check_can_identify_the_program_with_standard_input_closed";
+    let Some(dir) = private_unreadable(name) else { return };
+    fs::write(dir.join("pool.accounts"), b"fixture").unwrap();
+    let bin = dir.join("agy");
+    install_program(&bin, b"1.5.21\n");
+    let pool = PoolAt::Named(dir.join("pool.sock"));
+    let stop = Cancel::new().unwrap();
+    // SAFETY: private_unreadable verified this single-test child's
+    // parent and arguments. No other test shares this input.
+    unsafe { libc::close(libc::STDIN_FILENO) };
+    let result = target().run(&pool, &dir, &bin, &stop, &|| Ok(Vec::new()), &|_, _| Duration::ZERO);
+    assert_eq!(result.err(), Some(Failure::Older([1, 5, 21])));
+    println!("{}", ran_unreadable(name));
 }
 
 #[test]

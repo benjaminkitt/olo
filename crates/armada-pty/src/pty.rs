@@ -410,6 +410,9 @@ impl SpawnedPty {
         if cfg.argv.is_empty() {
             return Err(PtyError::EmptyArgv);
         }
+        if cfg.env.keys().any(|key| key.as_bytes().contains(&b'=')) {
+            return Err(PtyError::Io(io::Error::new(io::ErrorKind::InvalidInput, "an environment variable name cannot contain '='")));
+        }
         if held.is_some() && (cfg.init.is_some() || cfg.gate.is_some() || cfg.supervise.is_some()) {
             return Err(PtyError::Io(io::Error::new(io::ErrorKind::InvalidInput, "a held program runs with no init, no gate and no supervisor's channel")));
         }
@@ -849,6 +852,16 @@ pub(crate) mod tests {
 
         cfg.env.insert("HOLDS_A_NUL".into(), "a\0b".into());
         assert!(matches!(SpawnedPty::spawn(&cfg), Err(PtyError::InvalidString)));
+    }
+
+    #[test]
+    fn a_variable_name_cannot_override_another_key_with_an_equals_sign() {
+        let mut cfg = run_of(&["/bin/true"]);
+        cfg.env.insert("TERM=wrong".into(), "ignored".into());
+        if let Ok(child) = SpawnedPty::spawn(&cfg) {
+            let _ = ended(&child);
+            panic!("spawn accepted TERM=wrong as a variable name");
+        }
     }
 
     /// A held program keeps nothing of the daemon's but its own file, and runs in the

@@ -209,7 +209,7 @@ impl ArmadaEngine {
         // where something is there: a log is a file, never a tree.)
         let own = agent_id.as_ref().map(|id| self.state_dir.join(AGENTS).join(id));
         let old_logs = self.state_dir.join(OLD_JOB_LOGS);
-        for log in jobs.iter().filter_map(|j| j.output_path.as_deref().map(Path::new)) {
+        for log in jobs.iter().filter_map(crate::jobs::log_file_of) {
             let named = log.is_absolute() && log.components().all(|c| matches!(c, Component::RootDir | Component::Normal(_)));
             if named && own.as_ref().is_some_and(|own| log.starts_with(own)) {
                 continue;
@@ -451,6 +451,33 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&linked).unwrap(), "linked\n");
         assert!(eng.db.jobs_of("website", "w").unwrap().is_empty(), "their records are gone");
         assert!(eng.db.get_agent("website", "w").is_err(), "its record is gone");
+    }
+
+    #[test]
+    fn a_prune_removes_read_only_test_folders_without_changing_a_links_target() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        let (eng, dir) = test_engine();
+        let id = two(&eng, &eng.home_dir);
+        let temp = eng.temp.agent_folder(&id).unwrap();
+        let inside = temp.join("fixtures");
+        let outside = dir.join("keep");
+        for path in [&inside, &outside] {
+            std::fs::create_dir(path).unwrap();
+            std::fs::write(path.join("notes"), "keep me").unwrap();
+        }
+        symlink(&outside, inside.join("other")).unwrap();
+        let mode = |path: &Path, bits| std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits)).unwrap();
+        mode(&inside, 0o500);
+        mode(&outside, 0o500);
+        let reply = ask(&eng, &CallerContext::operator(), Request::AgentPrune { tree_id: "website".into(), handle: "w".into(), agent_id: Some(id) });
+        let kept = std::fs::metadata(&outside).unwrap().permissions().mode() & 0o777;
+        mode(&outside, 0o700);
+        if inside.is_dir() {
+            mode(&inside, 0o700);
+        }
+        assert!(reply.ok && !temp.exists(), "{:?}", reply.error);
+        assert_eq!(kept, 0o500);
+        assert_eq!(std::fs::read_to_string(outside.join("notes")).unwrap(), "keep me");
     }
 
     #[test]

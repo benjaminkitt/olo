@@ -1309,6 +1309,11 @@ pub enum Request {
     TempClean {
         days: u32,
     },
+    /// Host Setup supplies a default only when no choice exists.
+    /// An older daemon must reject it instead of replacing a choice.
+    TempCleanIfUnset {
+        days: u32,
+    },
     /// Resolve which logical agent owns a live harness session ID (replaces stale env vars).
     WhoAmI {
         harness_session_id: Option<String>,

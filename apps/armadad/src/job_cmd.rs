@@ -762,7 +762,7 @@ fn job_run(args: &[String], json: bool) -> i32 {
         let waits = if waits.is_empty() { String::new() } else { format!(" (in turn for {})", waits.join(" and ")) };
         // (On a terminal, its file holds the terminal's bytes: `oa job log` is how it is read.)
         match job.output_path.as_deref() {
-            Some(_) if job.tty => println!("job {0} [{1}] started{waits}; its log: oa job log {0}", job.job_id, job.name),
+            _ if job.output_path_bytes.is_some() || job.tty && job.output_path.is_some() => println!("job {0} [{1}] started{waits}; its log: oa job log {0}", job.job_id, job.name),
             log => println!("job {} [{}] started{waits}; its log: {}", job.job_id, job.name, log.unwrap_or("-")),
         }
         println!("  oa job wait {0}    (or watch it: oa job log {0} --follow)", job.job_id);
@@ -852,7 +852,7 @@ fn job_wait(args: &[String], json: bool) -> i32 {
                 let (this, words) = how_it_stands(job, timeout);
                 if !json {
                     let log = match job.output_path.as_deref() {
-                        Some(_) if job.tty => format!("; its log: oa job log {}", job.job_id),
+                        _ if job.output_path_bytes.is_some() || job.tty && job.output_path.is_some() => format!("; its log: oa job log {}", job.job_id),
                         Some(p) => format!("; its log: {p}"),
                         None => String::new(),
                     };
@@ -982,6 +982,7 @@ fn print_job(data: &ResponseData) {
         println!("  command: {}", job.command.join(" "));
         println!("  folder: {}", job.cwd);
         match job.output_path.as_deref() {
+            None if job.output_path_bytes.is_some() => println!("  log: oa job log {}", job.job_id),
             Some(log) if job.tty => println!("  log: {log} (its terminal's bytes: oa job log {} gives its words)", job.job_id),
             log => println!("  log: {}", log.unwrap_or("-")),
         }

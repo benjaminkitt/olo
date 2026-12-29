@@ -120,15 +120,21 @@ pub fn unix_rpc(sock_path: &Path, env: &RpcEnvelope) -> Result<RpcReply, String>
 /// [`unix_rpc`] for a reader of wire `level`: a bridge's for its client, as the client said it.
 /// Its answer waited for as long as the request may take (`oa wait`'s time).
 pub fn unix_rpc_at(sock_path: &Path, env: &RpcEnvelope, level: u32) -> Result<RpcReply, String> {
-    unix_rpc_within(sock_path, env, level, env.request.answered_within())
+    unix_rpc_default(sock_path, env, level, env.request.answered_within())
+}
+
+fn unix_rpc_default(sock_path: &Path, env: &RpcEnvelope, level: u32, ordinary: Duration) -> Result<RpcReply, String> {
+    // A confirmed prune can spend much longer removing the agent's
+    // files than listing them. Only its reply gets the longer wait.
+    let cleanup = matches!(&env.request, olo_armada_proto::Request::AgentPrune { agent_id: Some(id), .. } if !id.is_empty());
+    let extra = if cleanup { Duration::from_secs(olo_armada_proto::holds::HOLD_WAIT_DEFAULT_SECS) } else { Duration::ZERO };
+    unix_rpc_wait(sock_path, env, level, ordinary, extra).map_err(RpcFailure::message)
 }
 
 /// [`unix_rpc_at`], its reply waited for as long as `wait` (a slot asked for, which the
 /// daemon may take an hour to give).
 pub fn unix_rpc_within(sock_path: &Path, env: &RpcEnvelope, level: u32, wait: Duration) -> Result<RpcReply, String> {
-    unix_rpc_tracked(sock_path, env, level, wait).map_err(|e| match e {
-        RpcFailure::BeforeRequest(message) | RpcFailure::AfterRequest(message) => message,
-    })
+    unix_rpc_tracked(sock_path, env, level, wait).map_err(RpcFailure::message)
 }
 
 pub(crate) enum RpcFailure {
@@ -136,7 +142,19 @@ pub(crate) enum RpcFailure {
     AfterRequest(String),
 }
 
+impl RpcFailure {
+    fn message(self) -> String {
+        match self {
+            Self::BeforeRequest(message) | Self::AfterRequest(message) => message,
+        }
+    }
+}
+
 pub(crate) fn unix_rpc_tracked(sock_path: &Path, env: &RpcEnvelope, level: u32, wait: Duration) -> Result<RpcReply, RpcFailure> {
+    unix_rpc_wait(sock_path, env, level, wait, Duration::ZERO)
+}
+
+fn unix_rpc_wait(sock_path: &Path, env: &RpcEnvelope, level: u32, wait: Duration, extra_reply: Duration) -> Result<RpcReply, RpcFailure> {
     use crate::stdio_bridge::{connect_unix_by_deadline, read_line_by_deadline, write_all_by_deadline};
     let before = |e: std::io::Error| RpcFailure::BeforeRequest(e.to_string());
     let after = |e: std::io::Error| RpcFailure::AfterRequest(e.to_string());
@@ -149,8 +167,47 @@ pub(crate) fn unix_rpc_tracked(sock_path: &Path, env: &RpcEnvelope, level: u32, 
     write_all_by_deadline(&mut stream, line.as_bytes(), deadline).map_err(before)?;
     let mut reader = BufReader::new(stream);
     let mut reply_line = String::new();
-    read_line_by_deadline(&mut reader, &mut reply_line, deadline).map_err(after)?;
+    read_line_by_deadline(&mut reader, &mut reply_line, deadline + extra_reply).map_err(after)?;
     serde_json::from_str(&reply_line).map_err(|e| RpcFailure::AfterRequest(format!("invalid reply from daemon: {e}")))
+}
+
+#[cfg(test)]
+mod prune_reply_tests {
+    use super::*;
+    use olo_armada_proto::{Request, ResponseData, WIRE_LEVEL};
+
+    #[test]
+    fn only_a_confirmed_prune_gets_longer_to_finish_after_the_request_is_sent() {
+        let dir = crate::test_dir::TestDir::new("prune-wait");
+        let prune = |agent_id| Request::AgentPrune { tree_id: "site".into(), handle: "worker".into(), agent_id };
+        let plan = Request::AgentPruneWhat { tree_id: "site".into(), handle: "worker".into() };
+        for (n, request) in [plan, prune(None), prune(Some("agent-id".into()))].into_iter().enumerate() {
+            let sock = dir.join(format!("{n}.sock"));
+            let listener = UnixListener::bind(&sock).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let peer = std::thread::spawn(move || {
+                let end = Instant::now() + Duration::from_secs(5);
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
+                        Err(e) => panic!("no prune request arrived: {e}"),
+                    }
+                };
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                let request: RpcEnvelope = serde_json::from_str(&line).unwrap();
+                std::thread::sleep(Duration::from_millis(400));
+                let answer = RpcReply::ok(request.id, ResponseData::Ok);
+                let _ = writeln!(stream, "{}", serde_json::to_string(&answer).unwrap());
+            });
+            let env = RpcEnvelope { id: 5, caller: CallerContext::operator(), request };
+            let got = unix_rpc_default(&sock, &env, WIRE_LEVEL, Duration::from_millis(200));
+            peer.join().unwrap();
+            assert_eq!(got.is_ok_and(|reply| reply.ok), n == 2, "{:?}", env.request);
+        }
+    }
 }
 
 /// This build's word that it takes the people's socket open from the build before it

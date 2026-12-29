@@ -224,6 +224,27 @@ fn set_asked(sock: &Path, args: &[String], rest: &[String], asked: Vec<(String, 
         eprintln!("error: olo-armadad here is older than a pin’s ask for the person (`oa status` says its version): update Olo on this host");
         return 1;
     }
+    // Only an agent can ask someone to look at a pin. Check before
+    // uploading pictures or saving a new title. Either role can say off.
+    if attention.as_deref().is_some_and(|why| why != "off") && matches!(req, Request::PinSet { .. } | Request::PinData { .. }) {
+        let caller = crate::cli::local_caller();
+        let who = Request::WhoAmI { harness_session_id: caller.harness_session_id, pid: caller.pid, agent_hint: caller.agent_hint };
+        match call(sock, who) {
+            Ok(RpcReply { ok: true, data: Some(ResponseData::WhoAmI { agent: Some(_), .. }), .. }) => {}
+            Ok(RpcReply { ok: true, data: Some(ResponseData::WhoAmI { agent: None, .. }), .. }) => {
+                eprintln!("error: only an agent can ask for attention on a pin. The pin is unchanged.");
+                return 1;
+            }
+            other => {
+                let why = match other {
+                    Err(why) => why,
+                    Ok(reply) => reply.error.unwrap_or_else(|| "the daemon didn’t identify the caller".into()),
+                };
+                eprintln!("error: {why}. The pin is unchanged.");
+                return 1;
+            }
+        }
+    }
     // (A daemon older than a pin's picture for its agent: the pins it answers, and that said.)
     let older = level < olo_armada_proto::PINS_FOLD;
     match &mut req {

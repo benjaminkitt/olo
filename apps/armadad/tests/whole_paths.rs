@@ -14,6 +14,35 @@ use olo_armada_proto::{AgentManifest, AuthLevel, CallerContext, CliKind, Request
 #[path = "../src/test_dir.rs"]
 mod test_dir;
 
+#[test]
+fn command_arguments_reject_invalid_text_without_a_panic_or_lossy_echo() {
+    use std::ffi::OsStr;
+    use std::os::unix::{ffi::OsStrExt as _, process::CommandExt as _};
+    let dir = test_dir::TestDir::new("oa-args");
+    for binary in [env!("CARGO_BIN_EXE_oa"), env!("CARGO_BIN_EXE_olo-armadad")] {
+        let run = |bad: bool| {
+            let mut cmd = Command::new(binary);
+            cmd.current_dir(&*dir)
+                .env_clear()
+                .env("HOME", &*dir)
+                .env("OLO_ARMADA_STATE_DIR", dir.join("state"))
+                .env("OLO_ARMADA_SOCK", dir.join("unused.sock"))
+                .arg0(OsStr::from_bytes(b"/private/\xff/oa"))
+                .arg("--version");
+            if bad {
+                cmd.arg(OsStr::from_bytes(b"private-token-\xfe"));
+            }
+            cmd.output().unwrap()
+        };
+        let bad = run(true);
+        assert_eq!(bad.status.code(), Some(2), "{binary} refused an invalid argument");
+        let why = String::from_utf8(bad.stderr).unwrap();
+        assert!(why.contains("UTF-8") && !why.contains("private-token"), "{why}");
+        let valid = run(false);
+        assert!(valid.status.success() && valid.stdout.starts_with(b"oa / olo-armadad"));
+    }
+}
+
 /// The daemon, ended with its test.
 struct Daemon(Child);
 
@@ -32,6 +61,75 @@ fn until<T>(what: &str, look: impl Fn() -> Option<T>) -> T {
         }
         assert!(Instant::now() < by, "{what}");
         std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn daemon_jobs_and_agent_jobs_keep_non_utf8_program_and_state_folders() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt as _;
+    let dir = test_dir::TestDir::new("job-env");
+    let [state, home, work, runtime] = ["state", "home", "work", "rt"].map(|name| dir.join(name));
+    let bin = dir.join(OsStr::from_bytes(b"bin-\xfe"));
+    let xdg = dir.join(OsStr::from_bytes(b"state-\xff"));
+    for folder in [&bin, &xdg, &home, &work, &state, &runtime] {
+        std::fs::DirBuilder::new().mode(0o700).create(folder).unwrap();
+    }
+    let script = bin.join("show-job-env");
+    std::fs::write(
+        &script,
+        r#"#!/bin/sh
+printf '%s\0%s\0' "$PATH" "$XDG_STATE_HOME" > "$1.tmp" && mv "$1.tmp" "$1"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let _daemon = Daemon(
+        Command::new(env!("CARGO_BIN_EXE_olo-armadad"))
+            .arg("daemon")
+            .current_dir(&*dir)
+            .env_clear()
+            .env("HOME", &home)
+            .env("USER", "olo-test")
+            .env("OLO_ARMADA_STATE_DIR", &state)
+            .env("XDG_RUNTIME_DIR", &runtime)
+            .env("XDG_STATE_HOME", &xdg)
+            .env("PATH", std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(dir.join("daemon.log")).unwrap())
+            .spawn()
+            .unwrap(),
+    );
+    let sock = state.join("armadad.sock");
+    until("the test daemon never opened its own socket", || sock.exists().then_some(()));
+    let done = |request| {
+        let reply = olo_armadad::server::unix_rpc(&sock, &RpcEnvelope { id: 1, caller: CallerContext::operator(), request }).unwrap();
+        assert!(reply.ok, "{:?}", reply.error);
+    };
+    let cwd = work.to_str().unwrap();
+    done(Request::ProjectCreate { name: "t".into(), root_cwd: cwd.into(), make_folder: false, accent: None });
+    done(Request::JobRun {
+        tree_id: "t".into(),
+        name: "check".into(),
+        command: vec!["show-job-env".into(), "person".into()],
+        cwd: cwd.into(),
+        lock_name: None,
+        slot_name: None,
+        output_path: None,
+        retry_on_capacity: false,
+        quiet: true,
+        no_tty: true,
+    });
+    let mut agent = AgentManifest::minimal("t", "check", CliKind::Command, cwd);
+    agent.policy.allow_token_pool = false;
+    agent.flags = vec!["/bin/sh".into(), "-c".into(), r#"show-job-env agent && "$1" job run t check --no-tty -- show-job-env job"#.into(), "sh".into(), env!("CARGO_BIN_EXE_oa").into()];
+    done(Request::AgentUpsert { manifest: agent, start_now: true });
+    for name in ["person", "agent", "job"] {
+        let data = until(&format!("{name} never ran"), || std::fs::read(work.join(name)).ok());
+        let mut values = data.split(|b| *b == 0);
+        assert!(values.next().unwrap().split(|b| *b == b':').any(|entry| entry == bin.as_os_str().as_bytes()), "{name} lost its program folder");
+        assert_eq!(values.next().unwrap(), xdg.as_os_str().as_bytes(), "{name} lost its state folder");
     }
 }
 

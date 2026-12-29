@@ -101,6 +101,32 @@ fn sum(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
+/// Claude loads more than skills from a plugin. Check its whole directory,
+/// including the absence of extra hooks, each time we reuse it.
+fn claude_plugin(bundle: &Path, state: &Path, manifest: &[u8], group: &[&Installed]) -> io::Result<bool> {
+    let root = HeldDir::open(bundle)?;
+    let Some(meta) = folder(&root, ".claude-plugin")? else { return Ok(false) };
+    let Some(skills) = folder(&root, "skills")? else { return Ok(false) };
+    if !root.each(|entry| matches!(entry.to_bytes(), b".claude-plugin" | b"skills")) || !meta.only_plain_files(1) || !is_of(&BTreeSet::from([sum(manifest)]), &meta, "plugin.json")? {
+        return Ok(false);
+    }
+    let mut count = 0;
+    if !skills.each(|_| {
+        count += 1;
+        count <= group.len()
+    }) || count != group.len()
+    {
+        return Ok(false);
+    }
+    let links = by_fd(&skills.0);
+    for row in group {
+        if fs::read_link(links.join(&row.name))?.as_os_str() != object(state, row).as_os_str() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// `name` in `dir` renamed out of use if it is `old`, asked of the name it
 /// has right before and right after. If it no longer is by then, it gets its
 /// name back, but never over a newer one.
@@ -533,16 +559,20 @@ impl ArmadaEngine {
                     // a relative path must never stand in for this one.
                     let hash = hex(Sha256::new().chain_update(state.as_os_str().as_bytes()).chain_update(serde_json::to_vec(&(plugin, key)).unwrap()).finalize());
                     let bundle = state.join("skills/bundles").join(&hash);
+                    let manifest = format!(r#"{{"name":"{plugin}"}}"#);
                     if !bundle.exists() {
                         publish(&bundle, |stage| {
                             fs::create_dir(stage.join(".claude-plugin"))?;
-                            fs::write(stage.join(".claude-plugin/plugin.json"), format!(r#"{{"name":"{plugin}"}}"#))?;
+                            fs::write(stage.join(".claude-plugin/plugin.json"), &manifest)?;
                             fs::create_dir(stage.join("skills"))?;
-                            for row in group {
+                            for row in &group {
                                 symlink(object(state, row), stage.join("skills").join(&row.name))?;
                             }
                             Ok(())
                         })?;
+                    }
+                    if !claude_plugin(&bundle, state, manifest.as_bytes(), &group).unwrap_or(false) {
+                        return Err(error("The saved Claude plugin has changed. Check the skills/bundles folder on the host."));
                     }
                     add(argv, "--plugin-dir", bundle.to_string_lossy().into_owned());
                 }

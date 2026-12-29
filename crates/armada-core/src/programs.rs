@@ -363,10 +363,18 @@ impl ArmadaEngine {
     }
 
     fn version(&self, path: &Path, args: &[String]) -> Option<String> {
+        use std::os::unix::fs::DirBuilderExt as _;
+        // Some programs write settings even for --version. Keep the
+        // account's search path, but give each check an empty home.
+        let root = self.state_dir.join(format!("version-{}", new_id()));
+        fs::DirBuilder::new().mode(0o700).create(&root).ok()?;
         let mut text = [0; 4096];
         let cmd = &mut self.command(path);
+        cmd.current_dir(&root).env("HOME", &root).env("TMPDIR", &root);
         cmd.args(args).arg("--version");
-        let (status, n) = crate::probe::run(cmd, &mut text, Duration::from_secs(5), &Instant::now).ok()??;
+        let result = crate::probe::run(cmd, &mut text, Duration::from_secs(5), &Instant::now);
+        let _ = fs::remove_dir_all(root);
+        let (status, n) = result.ok()??;
         if !status.success() || n == text.len() {
             return None;
         }
@@ -671,11 +679,14 @@ mod tests {
         let (engine, _dir) = test_engine();
         let pi = engine.home_dir.join(".local/bin/pi");
         engine.agy_auth.override_cli(CliKind::Pi, pi.clone());
-        script(&pi, "#!/bin/sh\necho 1.0.0\n");
+        script(&pi, "#!/bin/sh\nset -e\n: > \"$HOME/version-home\"\n: > version-cwd\necho 1.0.0\n");
         let mut status = engine.program_status_info(CliKind::Pi).unwrap();
         assert_eq!(status.version, None);
         engine.verify_program(&mut status);
         assert_eq!(engine.program_status_info(CliKind::Pi).unwrap().version.as_deref(), Some("1.0.0"));
+        for name in ["version-home", "version-cwd"] {
+            assert!(!engine.home_dir.join(name).exists(), "--version wrote {name} into the account");
+        }
         let broken = pi.with_file_name("pi.new");
         script(&broken, "#!/bin/sh\nexit 1\n");
         fs::rename(&broken, &pi).unwrap();
