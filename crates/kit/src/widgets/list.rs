@@ -408,6 +408,15 @@ impl ListModel {
         Bounds::from_corners(point(x0, px(row as f32 * m.row_height)), point(x1, px((row + 1) as f32 * m.row_height)))
     }
 
+    /// The cell in window coordinates at the current scroll position.
+    /// For [`ColumnListView::on_press`], use the row as shown and the
+    /// column's original index. The cell can extend past [`Self::rows_bounds`].
+    pub fn cell_window_bounds(&self, columns: &[Column], row: usize, column: usize) -> Bounds<Pixels> {
+        let cell = self.cell_bounds(columns, row, column);
+        let scroll = &self.0.borrow().scroll;
+        cell + (scroll.bounds().origin + scroll.offset())
+    }
+
     /// What's selected, and how it's sorted.
     pub fn state(&self) -> Ref<'_, ListState> {
         Ref::map(self.0.borrow(), |m| &m.state)

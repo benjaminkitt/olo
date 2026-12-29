@@ -8,7 +8,7 @@
 //! · Security Updates · Bug Fixes · Enhancements · Other Updates · None,
 //! and "Update 12 Packages…"); a row's own menu updates just it.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use olo_kit::{
     Bounds, Child, ClickEvent, Cx, Element, FontWeight, IntoElement as _, ParentElement as _, Pixels, Point, ScrollHandle, Styled as _, agent, chosen, div, menu, metrics as m, px,
@@ -94,8 +94,6 @@ pub struct State {
     pub list: ListModel,
     /// The updates shown, as indices into `updates`, in the order shown.
     rows: Rc<Vec<usize>>,
-    /// Each shown row's check box, where it was drawn.
-    checks: Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
     /// The update shown in the details ("name.arch").
     pub selected: Option<String>,
     details: HashMap<String, Result<Arc<Details>, String>>,
@@ -148,7 +146,6 @@ impl State {
             chosen,
             list: ListModel::new(true),
             rows: Rc::default(),
-            checks: Rc::default(),
             selected,
             details: HashMap::new(),
             changes_asked: Default::default(),
@@ -638,9 +635,8 @@ fn list_view(app: &mut OsUpdates, cx: &mut Cx<OsUpdates>) -> Element {
     }
     let columns: Rc<[Column]> = Rc::from(columns);
     let rows = app.u.rows.clone();
-    let checks = app.u.checks.clone();
+    let press_columns = columns.clone();
     let (cell_rows, key_rows, name_rows, menu_rows) = (rows.clone(), rows.clone(), rows.clone(), rows.clone());
-    let press_checks = checks.clone();
     ColumnListView::new(cx, "updates-list", &app.u.list, columns, rows.len(), move |v: &OsUpdates, cell, g| {
         let Some(u) = cell_rows.get(cell.row).and_then(|i| v.updates.updates.get(*i)) else { return };
         let a = &v.updates.advisories;
@@ -652,7 +648,6 @@ fn list_view(app: &mut OsUpdates, cx: &mut Cx<OsUpdates>) -> Element {
             let well = style::snap(g, Bounds::new(Point::new(c.x - s / 2.0, c.y - s / 2.0), olo_kit::size(s, s)));
             let on = v.u.is_chosen(u, &v.updates);
             check_box_look(g, well, &p, on);
-            checks.borrow_mut().insert(cell.row, cell.bounds);
             agent::record(g, agent::Node { role: "CheckBox", name: Some(u.new.name.clone().into()), bounds: well, enabled: true, clickable: true, checked: Some(on), ..Default::default() });
             return;
         }
@@ -687,7 +682,7 @@ fn list_view(app: &mut OsUpdates, cx: &mut Cx<OsUpdates>) -> Element {
         cx.invalidate();
     }))
     .on_press(cx.asks(move |v: &mut OsUpdates, &(row, at): &(usize, Point<Pixels>), cx| {
-        if !press_checks.borrow().get(&row).is_some_and(|b| b.contains(&at)) {
+        if !v.u.list.cell_window_bounds(&press_columns, row, 0).contains(&at) {
             return false;
         }
         message(v, Msg::Toggle(row), cx);
@@ -1008,4 +1003,51 @@ fn update_details(app: &mut OsUpdates, u: &Update, cx: &mut Cx<OsUpdates>) -> El
         _ => {}
     }
     col.into_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use olo_kit::{MouseButton, WindowOptions, lint, point};
+
+    #[test]
+    fn a_scrolled_check_box_toggles_the_package_under_it() {
+        let mut fixture = None;
+        if !lint::own_program_in_own_state("updates::tests::a_scrolled_check_box_toggles_the_package_under_it", |child| {
+            let root = fixture.insert(crate::test_dir::new("olo-update-checks-")).path();
+            let names: Vec<_> = (0..24).map(|i| format!("package-{i:02}")).collect();
+            let files: &[&str] = &[];
+            olo_pacman::fake::installed(root, &names.iter().map(|n| (n.as_str(), "1-1", files)).collect::<Vec<_>>());
+            olo_pacman::fake::repository(root, &names.iter().map(|n| (n.as_str(), "2-1", "", files)).collect::<Vec<_>>());
+            // A repository of our own keeps even a missed click from fetching Arch's changelog.
+            std::fs::rename(root.join("repo/core.db"), root.join("repo/test.db")).unwrap();
+            std::fs::write(root.join("etc/pacman.conf"), format!("[options]\nArchitecture = x86_64\n[test]\nServer = file://{}/repo\n", root.display())).unwrap();
+            child.env("OLO_PACMAN_ROOT", root).env("OLO_UPDATES_HELPER", "off").env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}/bus", root.display()));
+        }) {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new("OS Updates", 1080., 420.), |cx| {
+            let app = OsUpdates::new(cx);
+            app.u.list.state_mut().sort = Some((1, false));
+            app
+        });
+        lint::until_drawn(&window, "the test packages", |app, _| app.loading.is_none());
+        let check = || {
+            lint::drawn(&window, |cx| {
+                let node = agent::tree(cx).nodes.into_iter().find(|n| n.role == "CheckBox" && n.name.as_deref() == Some("package-19")).unwrap();
+                (point(px(node.x + node.width / 2.), px(node.y + node.height / 2.)), node.checked)
+            })
+        };
+        let (before, checked) = check();
+        lint::drawn(&window, move |cx| cx.headless_wheel(before, point(px(0.), px(48.)))).recv_timeout(lint::HANG_GUARD).unwrap();
+        let (at, _) = check();
+        assert!(at.y < before.y);
+        for down in [true, false] {
+            lint::drawn(&window, move |cx| cx.headless_button(at, MouseButton::Left, down)).recv_timeout(lint::HANG_GUARD).unwrap();
+        }
+        let (_, after) = check();
+        window.close();
+        assert_eq!((checked, after), (Some(true), Some(false)));
+    }
 }

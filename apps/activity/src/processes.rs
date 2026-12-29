@@ -647,13 +647,10 @@ fn list(app: &mut Activity, rows: Rc<Rows>, cx: &mut Cx<Activity>) -> Element {
         drop(state);
         cx.invalidate();
     }))
-    // A press on a tree row's triangle opens or closes it. (Where the
-    // triangle is comes from the list as it is now: a row that scrolls is
-    // moved without its cells being drawn again.)
+    // A row can scroll without repainting. Locate its triangle at the press.
     .on_press(cx.asks(move |a: &mut Activity, &(row, at): &(usize, Point<Pixels>), cx| {
         let Some(r) = press_rows.refs.get(row).filter(|r| a.settings.tree && r.children) else { return false };
-        let rows_left = a.list.rows_bounds().left() + a.list.scroll().offset().x;
-        let x = triangle_left(rows_left + a.list.cell_bounds(&press_columns, row, 0).left(), r.depth);
+        let x = triangle_left(a.list.cell_window_bounds(&press_columns, row, 0).left(), r.depth);
         let hit = (x - px(2.0)..x + px(TRIANGLE + 2.0)).contains(&at.x);
         let Some(&id) = press_rows.ids.get(row).filter(|_| hit) else { return false };
         if !a.collapsed.remove(&id) {

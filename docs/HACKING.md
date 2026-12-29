@@ -6246,6 +6246,10 @@ it.
   arranged the columns: keep it inside, a longer name scrolling in its
   field): a name edited in place, or a row's own button (an IMAP
   account that can't sign in has Edit Account… over its Status cell).
+  For a button or check box drawn inside a cell, use
+  `ListModel::cell_window_bounds(columns, row, column)` on press. A
+  scroll can move a cell without redrawing it. Use the displayed row
+  and the original column number.
   Called again, another cell gets one too. A press anywhere on such a
   cell is its, not the list's (a click in the field puts the caret
   there and the keyboard stays in it). A row of two lines, a name over
