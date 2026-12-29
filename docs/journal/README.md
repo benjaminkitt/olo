@@ -6,6 +6,38 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Viewer shows how much of a large table it can search
+
+*07:28*
+
+The file has 6,900 rows. Viewer says which 4,999 rows it displays and searches. A short table needs no notice.
+
+![Viewer shows how much of a large table it can search](2026-12-29/072851-viewer-shows-how-much-of-a-large-table-it-can-se.png)
+
+### Choosing a Chrome window for a link
+
+*07:28*
+
+The two window previews show the profile or tab title that Chrome reported. Either can be chosen by its letter.
+
+![Choosing a Chrome window for a link](2026-12-29/072851-choosing-a-chrome-window-for-a-link.png)
+
+### Backup lines up file counts at 1.5×
+
+*07:28*
+
+In the German export list, the part name, file count and protection status now share a baseline.
+
+![Backup lines up file counts at 1.5×](2026-12-29/072850-backup-lines-up-file-counts-at-1-5.png)
+
+### StyledEdit’s German header and footer panel
+
+*07:28*
+
+The six fields have separate names. The note below them explains how to insert a page number and a total page count.
+
+![StyledEdit’s German header and footer panel](2026-12-29/072850-stylededit-s-german-header-and-footer-panel.png)
+
 ### StyledEdit checks the export extension
 
 *06:19*
