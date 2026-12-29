@@ -205,6 +205,24 @@ mod vault_service_tests {
     }
 
     #[test]
+    fn a_legacy_vault_explains_which_edits_need_the_service() {
+        use olo_armada_proto::{VaultKeyUse, VaultOptions};
+
+        let (eng, _dir) = two_projects();
+        let person = person("sam");
+        for (options, field) in [
+            (VaultOptions { key_use: Some(VaultKeyUse::Ssh), ..Default::default() }, "Key Use"),
+            (VaultOptions { tags: Some(vec![]), ..Default::default() }, "tags"),
+            (VaultOptions { ask_before_signing: Some(false), ..Default::default() }, "Ask Before Signing"),
+        ] {
+            let reply = ask(&eng, &person, Request::VaultEdit { tree_id: "website".into(), item_ids: vec!["key".into()], options });
+            assert_eq!(reply.error_code.as_deref(), Some("vault_setup_required"));
+            let why = reply.error.unwrap();
+            assert!(why.contains("Vault service") && why.contains(field), "{why}");
+        }
+    }
+
+    #[test]
     fn an_hour_still_shares_a_password_while_the_vault_service_needs_an_update() {
         use olo_armada_proto::{VaultOptions, VaultSharing};
 

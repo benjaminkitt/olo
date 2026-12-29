@@ -4069,7 +4069,7 @@ fn vault_options(verb: &str, flags: &[String]) -> Result<VaultOptions, String> {
                 options.key_use = Some(match value()?.as_str() {
                     "inactive" => VaultKeyUse::Inactive,
                     "ssh" => VaultKeyUse::Ssh,
-                    name => VaultKeyUse::Signing(release_role(name)?),
+                    name => VaultKeyUse::Signing(release_role(name).map_err(|_| "For --use, choose inactive, ssh, crx, ed25519 or ml-dsa-87.")?),
                 });
             }
             "--private" if verb != "edit" => options.sharing = Some(VaultSharing::Off),
@@ -4552,6 +4552,19 @@ mod tests {
         assert!(parse(&["vault", "add", "web", "Build", "--use"]).is_err());
         assert!(parse(&["vault", "edit", "web", "key", "--use", "ssh", "--use", "crx"]).is_err());
         assert!(parse(&["vault", "answer", "web", "question", "yes"]).is_err());
+    }
+
+    #[test]
+    fn vault_edit_lists_every_key_use_without_offering_ssh_for_release_signing() {
+        let edit = |key_use: &str| parse(&["vault", "edit", "web", "key", "--use", key_use]);
+        let why = edit("other").unwrap_err();
+        for key_use in ["inactive", "ssh", "crx", "ed25519", "ml-dsa-87"] {
+            assert!(edit(key_use).is_ok() && why.contains(key_use), "{key_use}: {why}");
+        }
+        for key_use in ["inactive", "ssh"] {
+            let why = parse(&["vault", "reserve", "web", "key", key_use]).unwrap_err();
+            assert!(!why.contains(key_use), "{why}");
+        }
     }
 
     #[test]
