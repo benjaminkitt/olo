@@ -26,27 +26,15 @@ release candidate's layouts before publication.
 
 ## Working on now
 
-- **Work on an Agent Screen replaces desktop work
-  ([#319](https://github.com/benmyles/olo/issues/319)).**
-  Terminal and DeskCalc open saved work from the desktop. Keep their
-  settings and separate their work. Keep the Trash shared so a file
-  can be recovered. Only the desktop can empty it.
-- **GTK and Qt controls on Agent Screens
+- **GTK 4 menu names and digit keys
   ([#320](https://github.com/benmyles/olo/issues/320)).**
-  A shadow can shift the click to a neighbouring control or hide
-  the whole tree. Check menu items that have no name, popups that
-  extend below the window, focus with a menu open and digit keys.
-- **Chrome page trees on Agent Screens
-  ([#321](https://github.com/benmyles/olo/issues/321)).**
-  One failing frame can hide the whole page. Links lack addresses,
-  and visible results include content under the toolbar.
-- **Visible tree and click disagree about the index
-  ([#322](https://github.com/benmyles/olo/issues/322)).**
-  An earlier copy of the same name can be off screen. The next
-  click can reach the wrong copy. Check why a focus update reads
-  the entire tree.
-- **Clicking an Activity icon can fold the row.** The first six
-  points of the icon overlap the arrow’s click target.
+  GNOME Calculator 51.1 with GTK 4.24.2 gave all ten menu items
+  names. `key 8` followed by `type 8` showed 88. Compare with the
+  affected build. Reading and invoking a foreign app’s whole menu
+  bar is a separate request.
+- **A missing Wayland proxy leaves clients waiting.** When a private
+  session cannot start or replace the proxy, a program can connect
+  to the public socket without anyone accepting the connection.
 
 - **Activity Monitor's last minute of touches.** A quiet touchpad
   leaves old counts on screen. The totals also survive a trip to
@@ -18220,7 +18208,10 @@ spaces when another filter changes. Four tests, each failing on main
   1a05915. [x] **BUG-44** (done 2026-12-01, bundle 2): a stopped screen isn't listed in Activity, under its agent or alone; it is in Agent Screens.
   1a059155. [x] **BUG-46: sharing a window from Chrome doesn't work** (Ben, 2026-12-01: "screen sharing from chrome is all broken. i tried to share a window and it wouldn't work. i could share a chrome tab but that's it. i need screen sharing to be rock solid"; "it gave me the option to share the window but it didn't share"). **Done 2026-12-01.** His desktop's log had the answer: `portal: can't share: PipeWire gave the stream no node`, ten seconds after each `sources selected … cursor=4`, five times. Chrome asks for the pointer apart from the picture (cursor mode 4, metadata); app_server follows the pointer on screens only and ends a window's cursor session as it is made; `olo_capture::Capture::follow_cursor` never read that end and waited for good for the cursor's size, so the stream's thread never reached PipeWire and Start failed after its ten seconds, every time, since the cursor as metadata went in (2026-11-06). Reproduced headless (`olo-portal stream-test window:1 5 --cursor metadata`). Fixed: the capture reads the end (an error, never a wait; a cursor session that ends later isn't asked again), and the portal has the pointer drawn into the picture where it can't go apart, so the window is shared with its pointer. Found on the way and fixed: a second reader of a share of something still had no picture (a session's frames after its first wait for a change: `Capture::anew` begins the capture again whenever the stream starts streaming anew); the portal's "the one chosen moments ago" answered a request for a screen with the window just shared (it is of the kind asked for now, and still there, or the picker asks). `olo-portal share-test` asks as Chrome does now (it asked for the pointer drawn in, which is why it never saw this), and **`tools/dev/share-check`** shares a window and a screen with each pointer mode, to two readers, and through xdg-desktop-portal with the picker: 26 cases, each with a deadline. **Not tried here:** Chrome itself and the dmabuf path (no Chrome and no GPU on this host): to confirm on the desktop once it has the release. **Left:** a window's pointer as metadata (app_server serving cursor sessions for windows), which nothing needs while it is drawn in.
   1a05919. [x] **BUG-49: an `olo agent run` that spans the service's replacement ends "unanswered"** (ShiftUp's lead, 2026-12-01: a reading started at 10:34 UTC, the service replaced at 10:41, the agent's answer written at 10:49; `run` returned exit 1, `ended_as: unanswered`, and their launcher reported a failed reading). **Done 2026-12-01 (bundle 5).** The run's own watch survived the replacement; but which turn a child is in (`Live::answers`: the cursor its turn answers) was kept only in the service's memory, so the new service told that turn's end as answering nothing, and `run` (and `send --wait`) read a rest that didn't answer its start as the prompt never taken up. The service that takes over restores it from the child's last event, which carries it. Test: `a_turn_that_spans_a_handover_still_answers_what_it_was_given`. **And again, the same day (ShiftUp's lead: a run across the 11:42 replacement still ended `unanswered`):** a child at work logs no event until it rests, so a run's child had no event to restore from. Each live child's turn is written with the registry now (`SubagentRegistry::turns`) and read back first; for the children of a service that wrote none, the cursor as it stood when the child was started (`SubagentEventLog::cursor_at`), which is what its `start` was answered with. **Left:** a prompt given moments before a replacement and not yet seen at work (`Live::expects`) is still forgotten: its turn's end answers nothing.
-  1a05918. [~] **BUG-48: `olo agent status` says the model a child was started with, not the one it runs** (ShiftUp's lead, 2026-12-01: a Codex builder started with `--model gpt-6.2-astra --effort high` was running `gpt-6.2-sol` at `max` by Codex's own record, changed between turns with no command from its lead; `status --json` still said astra, high). Nothing in Olo sets a Codex thread's model after start (the command line at start and resume; the service never types `/model`, the Token Pool passes a request's model through), so the change was made in that tab's Codex. **Done 2026-12-01 (bundle 5):** a Codex child's `status` has `model_now` and `effort_now`, read off its own foot (`olo_agent_screen::codex_model_now`), and `model_changed`; and whoever looks after it is told once each change, as an escalation ("Model changed: `ID` now runs … ; it was started as …"). Test: `a_child_on_another_model_than_it_was_started_with_is_seen`. **Left:** Codex's "Selected model is at capacity" picker as a chooser nothing is typed into, once a screen of it is in hand (ShiftUp saves unread boxes to `/var/tmp/shiftup/olo-boxes`); Claude Code's model, which its screen doesn't show by default.
+  1a05918. [~] **BUG-48: Model changes in agent tabs.** Capture
+     Codex's “Selected model is at capacity” picker and verify that
+     a message cannot choose an answer. Find a reliable source for
+     Claude Code's current model when its footer omits it.
   1a05917. [x] **BUG-47: a message's Return chooses from Codex's menu over a slow response** (ShiftUp's lead, 2026-12-01: builder 6 showed "Giving this request a little extra thought. If you'd rather not wait, retry with a faster model." with `› 1. Retry with a faster model`, `2. Dismiss and keep waiting`, `3. Learn more`; Olo said `working`, and `olo agent send ID --text … --paste --enter` would have chosen answer 1 and changed the agent's model). **Done 2026-12-01 (bundle 4).** The menu has none of a chooser's footers and asks no question, so it wasn't one to Olo. `olo_agent_screen::codex_wait_menu` knows it (numbered answers, the mark on one, one that keeps waiting): the child is `waiting_question`, its summary the menu's own words and what Return would choose, so `send` with text refuses as into any chooser (a bare `--key` with `--force` answers it), and it is in `status` and events. Tests: `codexs_wait_menu_is_a_chooser_not_work` (the screen reader; a reply's numbered list over the prompt is not one), `a_message_is_not_typed_into_codexs_wait_menu` (through the service: nothing reaches the terminal). Left open: whether Olo should dismiss it itself (answer 2) before a message; for now it says so and refuses.
   1a05916. [x] **BUG-45: a Codex approval box Olo doesn't recognise, and what an unrecognised box says** (ShiftUp's lead, 2026-12-01, at Ben's word: four reviewers stood on one for up to seven minutes before anyone was told). The box is Codex's for a command that must leave its sandbox ("Would you like to run the following command?", "Environment: local", "Reason: … May it open the requested live dashboard pane?", "$ python3 -I …", three answers). **(1) done 2026-12-01:** root cause in `olo-agent-screen`: the reason is prose ending in a question, and in a pane narrower than it the row it ends on doesn't begin "Reason:", so it was read as a second question in the box and the box as no approval (`parse_approval` and `approvable` both; reproduced at 120, 100 and 80 columns, right at 200). `reason_rows` marks a reason's wrapped rows; `status` then has the approval with its command and choices, `approve --once` works and `--approve-all-but` applies. **(2) to (4) done 2026-12-01, for any box Olo still can't read (`waiting_question`, `approval: null`):** its summary says what it asks ("a box Olo can't read: Would you like to run the following command?"; it was "dialog redrawing" for as long as it stood); `status`'s and an event's `tail` hold the whole box where a chooser stands at the bottom (from 14 rows over its first answer, 40 at most: the last 8 and 10 cut the command off); its event carries no `last_message` (the agent's words from before the box read as progress). `quiet_secs` is unchanged and said plainly in the skill: it is the time since the terminal last wrote, and a screen draws on under a box, so `state_age_secs` is how long a box has stood. Test: `a_box_is_told_whole_and_an_unread_one_says_what_it_asks` (through the service's `status`).
   1a0592. [x] **NAME-1** (done 2026-12-01, bundle 2; Ben: "rename the user visible name of \"Rex\" app everywhere to be \"Olo Rex Client\""): the app's name wherever a person reads it — window, menu, Deskbar, alerts, notifications, Preferences, Passwords, the palette, 34 catalog entries in 13 languages, README, website, manual — with the rule in HACKING ("Olo Rex Client (apps/rex…)"). Rex's own things keep their name; so do `olo-rex`, `olo.rex`, Downloads ▸ Rex and the marker in a host's shell files.
@@ -23850,17 +23841,24 @@ spaces when another filter changes. Four tests, each failing on main
   - Opus visual #15: "History rows repeat one app icon and show no picture. In screenshot and recording rows, put a 32×20pt thumbnail in the icon column (a 16:10 slot with the picture fitted inside and a 1pt frame), and move the text column right to clear it. Keep app icons for other apps' rows."
   - Opus visual #17 (before this change): "Text used as buttons, in two colours: 'Mark All Read' (grey text in the Unread band) and 'Cleared (0)' (blue text in the status bar). Olo's controls are bevelled buttons and menus; these are web links, and they don't even share a colour role. Move them to Edit ▸ Mark All Read and View ▸ Show Cleared, or make them small bevelled buttons." (With nothing cleared the link is gone now; the kit's `LinkButton` drawn disabled is still a link's blue.)
   - Opus visual #10: "Three button heights for the same actions: toast 19.5pt; Cards 19pt; History row and 'Clear All' 23.5pt. Use one height everywhere: the house 23pt." (Toast and cards keep `Button::small`, the same height in both; a toast of regular buttons doesn't fit two of Screenshot's.)
-- **Update 11 `agentd` non-critical follow-ups (Round 2/3 code reviews `astra-03bf4977fe`, `astra-1579848924` & `agyrev-e8cd352778`, 2026-11-28; reviewers' words):**
-  - "Require a positive receipt from a daemon implementing durable adoption before the helper prints the success phrase, including for duplicates" (protocol v2 `adopt` receipt handshake against legacy pre-Update-11 incumbents, Astra #2).
-  - "Require a checked PID and evidence of a common PID namespace, or obtain the verified foreground cwd from Rex" (cross-PID-namespace pathless trust when Rex runs in a different PID namespace from `agentd`, Astra Add'l #2).
-  - "Drain admitted mutations to a safe point on every shutdown reason, or persist enough of each in-flight operation to finish or roll it back" (persistent in-flight start journal beyond the 65 s `SIGTERM` drain budget, Astra #12).
-  - ~~*Standing-prompt watch socket-drop receipt & Round 3 follow-ups*~~ Done in Wave 1D (`CAP_RECEIPT`/`CAP_STANDING`, `pending_receipts` + `ack TOKEN` held until `write_now()` finishes, `PendingToolInfo::id`, persisted `SubagentRegistry::boxes`, transcript question summary, isolated `Request::watcher` for `turn_end`).
-  - *Wave 1D (`rex-agentd-backend`) Round 3 deferrals & non-critical residuals (`astra-ed5785bf17`, `agyrev-8db80ec720`, 2026-11-29):*
-    - *Desktop end-to-end receipt ACK (Astra R3 #7, Wave 2A):* the host proxy acks once its stdout pipe takes the reply; an SSH drop while buffered on the host can lose a standing delivery already marked seen. Have the desktop (`apps/rex/src/hub.rs`) ack its parsed reply, or keep proxy deliveries replayable until a later request confirms them.
-    - *Backward cursor movement during approve arrows (Astra R3 #31):* if a person moves the selection mark backward between arrows before the service samples the forward step, the next arrow moves their selection; waiting for positive movement before each arrow breaks CLIs that coalesce redraws and needs a per-CLI policy decision.
-    - *Minor residuals left stated:* `context` check-to-`rmdir` window / reused inode (no `rmdir`-by-identity on Linux); a forwarded agent channel or QUIC `Down` marker created in the instant between `on_network_change`'s two steps (`Down` is untagged so QUIC retries immediately); Carry no longer follows symlinks out of carried roots (a whole symlinked root still works); pre-existing load flake in `ssh::round3_mock_server_tests::final_f9_f10_f11_f15_public_pty_and_bounded_stderr` (`crates/rex/src/ssh.rs:5630`, first poll came back ready under 32-binary parallel load, passes 5/5 alone).
-    - *Jato stale test binary investigation (`~/src/jato`):* swapping a source file, running `jato test`, and restoring the original source caused a subsequent `jato` run to touch Cargo fingerprint files forward and serve the stale `olo-agent-context` test binary until `touch` + `JATO_WHOLE_BUILDS=0` forced a rebuild.
-  - Lead-deferred architectural items from Round 2 (A19/A20/A33): move `events.jsonl` journal I/O off the single-thread Tokio runtime, add durable journal write-failure escalation, and bound/backoff repeated startup-save recovery loops.
+- **Agents service follow-ups from the Update 11 reviews.**
+  - Before trusting a working folder by PID, verify that the service
+    and Rex share a PID namespace, or ask Rex for the verified folder.
+  - Test what happens to an admitted start if SIGTERM outlasts the
+    65-second drain. Complete it or keep enough information to recover.
+  - A proxy can acknowledge a standing question after writing to its
+    output pipe, before the desktop receives the reply over SSH. Keep
+    the delivery replayable until the desktop confirms receipt.
+  - Decide how to handle a person moving the selection back between
+    approval arrows on a CLI that combines redraws.
+  - Move event journal writes off the service loop, report failed
+    writes and bound repeated startup saves after a failure.
+  - Check directory replacement between the context cleanup check and
+    `rmdir`, and a new forwarded channel or QUIC disconnect arriving
+    during a network change.
+  - Recheck the SSH test that assumes the first poll of a PTY open is
+    pending under load (`final_f9_f10_f11_f15_public_pty_and_bounded_stderr`).
+    Keep the Jato stale test binary report with the Jato maintainer.
 - **Rex minded-subagent notifications non-critical follow-ups (Round 2 reviews `astra-51c1ceff75`, `opus-look`, `agy-look`, 2026-11-28; reviewers' words):**
   - *Shared-minder escalation forwarding (Astra R2 #3):* backend done in Wave 1D (`wire::Told::Escalation`, `olo-rex-link agent follow --escalations` / `CAP_ESCALATION`); desktop UI display in `apps/rex` left for Wave 2A (`rex-ui-screens`).
   - *Pre-existing Preferences / kit visual polish (Opus R2 #2–#6, Neon-look R2 #2–#3):* (1) Disabled `CheckBox` contrast in dark mode and 1× light mode ("Draw the disabled checkbox frame in the disabled-text colour … In dark, move the disabled-text role one more step toward the panel colour so it's clearly below the secondary-text role, as it already is in light"; Neon-look: "Match the disabled checkbox text contrast to the window's disabled button text (`Use Default`, `Defaults`, `Revert`)"). (2) Two different reset idioms in neighbouring boxes (`Use Default` button in `Keep It Going` vs. frame `Reset` link in `Notifications`; aligning `Reset`'s right ink edge by ~1 pt). (3) Narrow editable `TextField` draws a trailing `…` ellipsis instead of clipping at the inner right padding (`rex-narrow-*-2x.png`). (4) Narrow `General` tab pane right gutter slightly wider than left gutter (`rex-narrow-*-2x.png`).
@@ -23899,138 +23897,14 @@ spaces when another filter changes. Four tests, each failing on main
   The bell counts unread notifications. The Inbox also counts items
   that still need an answer in an app.
 
-- **Left by the confirming code review of the Antigravity readers**
-  (Astra 6.2, 2026-11-27, `/var/tmp/olo-reviews/astra-1f36a75310/
-  astra-review.md`, 12 findings, "hold the release"; fixed after it,
-  with no further review: its 1, 3, 4, 5, 6, 7, 8, 9, 10, 12; its
-  words for the rest):
-  - 2 (of every agent's field, from before this work): "In a tab where
-    Keep It Going has its hourly send available and Auto Approve is
-    off, type [a draft] between the two real rules and leave it for the
-    two-minute quiet interval … `at_prompt` accepts every one-line `> …`
-    field between rules. Both apps write `Please continue` at the
-    cursor and then Return, submitting the combined text. Give
-    automatic typing its own empty-field check that accepts agy's blank
-    field and its mode placeholders."
-  - 11: "During generation, enter `> Draft for later`, a continuation
-    of twenty `─` characters, and another text row … `doing_line` still
-    uses the last two rows with at least twenty dashes … Its last line
-    above them is `> Draft for later`, which `status` and `list` can
-    display as what the agent is doing. Pass the recognized upper edge
-    to the agy summary reader."
-- **Left by the code review of "Antigravity signing in is not a turn"**
-  (Astra 6.2, 2026-11-27, `/var/tmp/olo-reviews/astra-7b8cd76428/
-  astra-review.md`, 10 findings; fixed: its 1, 2, 3, 4's field marks,
-  5, 6's "Designing interfaces", 8's queue hint, 9, 10; its words for
-  the rest):
-  - 4, the rest: "It also returns idle when a short pane shows only
-    the lower rule and `esc to cancel`, or when a two- or three-column
-    pane cannot show four consecutive dashes. Rex reads 16 physical
-    rows for its activity fallback, Terminal 30."
-  - 6, the rest: "If a fresh start stalls on the captured auth frame,
-    every reading yields `Working/starting`. The start prompt's
-    120-second expiry is checked on a rest. A working reading arms no
-    rest confirmation, and a default `run` renews its watch every 90
-    seconds indefinitely … arm one deadline on entry to the splash. If
-    it is still blocked at expiry, surface the auth question with the
-    tab available." (An empty screen is "starting" without an end in
-    the same way, from before this.)
-  - 7: "Given the physical rows `⣷  Signing` and `in...`, neither row
-    satisfies the predicate. If OSC auth stays blocked for the
-    confirmation interval, `run` exits 3 during automatic sign-in."
-  - 8, the rest: "Put four checklist rows between the spinner and the
-    upper rule, followed by the one-line field and lower rule. With the
-    footer absent, the spinner is … fifth above the field, which this
-    commit misses. agy can show up to seven checklist steps."
-- **Left by the confirming code review of the feedback-draft box and of
-  "why a turn failed"** (Astra 6.2, 2026-11-27, `/var/tmp/olo-reviews/
-  astra-296aa23a9d/astra-review.md`, 19 findings, "hold the release";
-  fixed after it, with no further review: its 1, 3, 9's failed check,
-  11, 12, 13, 15, 16, 17; its words for the rest):
-  - 2: "On a tall Claude screen, put the single-line legend above the
-    opening rule and `❯`, with exactly 30 rows below the legend … Rex
-    and Terminal pass only those 30 rows to `at_prompt`. Both see an
-    idle field. Keep It Going writes a message beginning with `2`
-    directly to the draft. At 40 rows below the legend, the service's
-    own reader misses it."
-  - 4: "The last reason check reads a clear field, then awaits the
-    terminal's paste mode. If the draft opens during that call and
-    bracketed paste is off, the first byte of `2 checks remain` is
-    written to it … Rex and Terminal each send their Keep It Going
-    Return after 150 ms without reading again."
-  - 5: "Let an answer quote the legend on its own unbulleted line,
-    followed by a `╭`-headed example box, more prose, and finally the
-    real idle field. The reader treats any `╭` line as the field. It
-    also accepts any line containing twenty `─` characters … every
-    ordinary send is refused."
-  - 6: "A project launcher started with `--command` can exec Claude
-    and show the exact tested draft. The registry still says `Command`,
-    so `send` skips the guard."
-  - 7: "A successful `format` reply missing `content` becomes an empty
-    screen. With a chunked reply, eight nonfinal chunks also produce
-    `Ok` … `look(true)` marks either result live."
-  - 8: "Add the recognized draft to the existing Claude fixture with a
-    finished turn and one background shell. The pane still reports
-    `Working` … Now `at_prompt` is false, so the service reports
-    `Working`, suppresses a transcript error, and a watch for
-    completion or failure can time out while the draft stays up … Keep
-    the input veto and use a separate test for whether" the field is
-    there.
-  - 9, the rest: "After `list` sees an error, let the child start
-    working before `status`. If that screen read fails, `status` can
-    reuse the old error. The subsequent `send` can read the working
-    screen successfully and still type."
-  - 10: "Without a readable rollout, `■ Conversation interrupted` still
-    becomes a screen error and bulk can resume the stopped turn …
-    start a new turn by hand after an abort. If the screen already
-    shows a genuine `■ unexpected status 503` while the file still
-    ends in the prior" abort, it is hidden.
-  - 14: "Start with a confirmed idle child and a visible draft. The
-    early `0` return omits the usual event-deduplication reset. On
-    dismissal the raw state is still idle and its dedupe key is still
-    empty, so a watch from the send cursor can time out."
-  - 18: "A healthy Claude can be bulk-retried after answering `❯ Ask
-    the maintainer`. With the preceding turn's 401 still visible, the
-    strict reader exempts all messages beginning with `ask ` as
-    placeholders … With a bare transcript error, place the current 529
-    above `❯ next question` in the editable field. Both screen readers
-    stop at that unsent text, losing the 529."
-  - 19: "A minder has a bare transcript `API Error` and a current 529
-    found only by the fallback. Its recorded event gets the 529, but
-    each worker's escalation uses the copy made before the fallback.
-    Rex followers also receive the old screen summary."
-- **Left by the code review of the feedback-draft box and of "why a turn
-  failed"** (Astra 6.2, 2026-11-27, `/var/tmp/olo-reviews/
-  astra-76c32cf0da/astra-review.md`, 20 findings, "hold both"; fixed:
-  its 1, 2, 3, 5, 6, 7, 9, 10's check, 11, 13, 14, 15, 16, 17's first
-  half, 18, 19, 20; its words for the rest):
-  - 4: "Even a successful read covers only the start of the request.
-    If the draft appears between two requested keys, the second key
-    still goes through. The paste verifier can also see the draft over
-    text still in the field and generate its own retry Return."
-  - 8: "Leave a draft open through a service restart. Each new `Live`
-    starts with `draft_told = false` and records another escalation …
-    Conversely, dismiss a draft, let `status` observe the clear field,
-    and show another before the debounced watcher reads the clear
-    frame. Only `transition` updates the flag, so the second showing
-    gets no event."
-  - 10, what is left: "Make the service condition the write on the
-    same child, owner and still-current failed turn. Reserve that
-    failure once" (two askings at once can both tell one child).
-  - 12: "A new helper can bulk-send through a service with no draft
-    protection … the desktop bridge's `agent request` entry point
-    forwards `--all-errored` untouched and even the new service rejects
-    it as an unknown send option. Give bulk recovery a service
-    operation."
-  - 17, its second half: "a Codex `task_failed` record without a
-    message yields `transcript_state=error` and no error string. An
-    idle screen then stays idle, so the fallback and the bulk retry
-    both miss it. A program-status error carrying its own 401 message
-    is also lost when a nonempty screen footer already supplied
-    `cls.summary`."
-  - And of the box itself: it is read from the words another lead
-    quoted; "a legend rendered across two rows also fails the one-line
-    match". To check against a capture of the real box.
+- **A blank agent screen can stay at “starting” after the startup
+  deadline.** Decide how to report a tab that never draws anything
+  while leaving it available for inspection. A visible Antigravity
+  sign-in screen already has a deadline.
+- **Check Claude Code's feedback draft against a real capture.**
+  The private examples cover wrapped keys, tall panes and quoted
+  legends. Compare the actual box with those examples when a capture
+  is available.
 
 - **Rex `files_sock` / `russh` non-critical follow-ups (`astra-fb9dc7fe83` & `astra-27ff885900`, 2026-11-27/28; reviewer's words / Lead-deferred):**
   - "Close an abandoned open when confirmation arrives" (`vendor/russh/src/client/encrypted.rs:503` channel open leak on cancellation before confirmation; defer until Agent Screens `vendor/russh` lands — pre-`exec` `CloseWhenLetGo` guard arming in `crates/rex/src/ssh.rs` is already done).
@@ -24177,67 +24051,15 @@ spaces when another filter changes. Four tests, each failing on main
     (the host's): what each says is not done is to be read there before
     the steps above are called finished.
 
-- **Left by the confirming review of the Codex fix** (Astra 6.2,
-  2026-11-27, `/var/tmp/olo-reviews/astra-0123b09798/astra-review.md`,
-  16 findings and five on cost and tests; fixed after it, with no
-  further review: its 2, 4, 5, 6, 8, 9's first half, 10, 12, 15, 16,
-  the blocking stat and the test's folder; its words for the rest):
-  - 1: "A queued turn can replace the answer that `run` requested …
-    The queued turn … started 61 ms later … The new file reader selects
-    the latest start and completion, and the final event still carries
-    the original `answers` cursor … Bind the given prompt to the first
-    new rollout `turn_id` and deliver that ID's
-    `task_complete.last_agent_message` even if a later turn has
-    started."
-  - 3 (a Codex that says nothing of itself, by its file): "The agent
-    writes its first commentary, loses its status row while streaming,
-    then receives no next chunk and writes no bytes for eleven seconds.
-    The next check drops the hold … Conversely … let an idle footer
-    redraw once per second. Every redraw extends the hold."
-  - 7: "The Claude and Codex readers seek to the last 512 KiB … a large
-    completed tool result followed by commentary can displace the
-    start, user input and function call … On resume the reverse happens
-    when the tail contains A's completion but its start has fallen
-    out."
-  - 9, its second half: "A long-lived launcher can keep a named Working
-    record while Codex's own record says Done. The highest-ranked record
-    wins. Even an unrelated Idle record disables the rollout fallback
-    for a nonreporting Codex."
-  - 10, its second half: "streamed prose beginning `• API Error:
-    investigating the retry` on the investigator's statusless screen
-    can hold long enough to be classified Error before OSC Working is
-    consulted."
-  - 11: "Run `watch NAME --on done` without a cursor during the
-    pre-prompt rest of a resumed child … It finds the previous Done in
-    the file and synthesizes an event without consulting `live.expects`
-    or `rest_now` … A minder similarly accepts its last unread Done as
-    still standing … Followers can also receive raw Done before
-    confirmation because only raw Idle is withheld."
-  - 13: "During a file-confirmed no-OSC turn, `send --enter --wait` can
-    install a fresh expectation because `began_turn` tests only
-    `before.cls.state` … A turn begun by typing directly in the tab can
-    also be invisible to `watch --since`."
-  - 14: "Two Codex tabs share a checkout. While A's own rollout is
-    unavailable, the resolver accepts the first unclaimed loaded thread
-    in that directory … If B keeps writing an open turn, its mtime
-    sustains A's hold."
-  - Cost: "The half-second retry repeatedly inspects the whole child
-    and the account's rollout directories … Observe the known rollout's
-    writes, keep one timer per deadline, and update state age only on
-    an effective transition" (the same of the new look each second at
-    a rest kept back: an inotify watch on the one file would be the
-    thing); "Repeated identical screens can prevent the first file
-    confirmation … let the terminal repaint its idle-looking screen
-    every 180 ms … Each repaint … increments `check_gen` before the
-    preceding 250 ms confirmation wakes."
-  - The investigator's live tests: "Both sends discard their exit
-    status. A failed paste or Tab leaves a perfectly ordinary running
-    command that passes both Working assertions … The kill case waits
-    only for a path, then accepts Error or Exited after a fixed 2.5 s
-    wait."
-  - Of the first review's, still partly open by its count: its 3 (done
-    since: a giving's own number), its 4 ("a different short-lived
-    sibling can exit during each read of `children`").
+- **Codex turns without a program status report.** Follow up on
+  `astra-0123b09798` and the first review's child-process race.
+  - Check a long-running child when a different short-lived sibling
+    exits during each of the two reads of the process tree.
+  - Measure repeat scans while confirming a prompt if the file watch
+    is unavailable. Check the first confirmation under repeated redraws.
+  - Run the revised private Codex client test for queueing and resume
+    after a kill. It now checks both sends, the requested turn and
+    the final state of the same conversation.
 
 - **Agent work that can escape a status check.** The review of the
   missed shell and the working Codex (Astra 6.2, 2026-11-27,
@@ -24260,66 +24082,16 @@ spaces when another filter changes. Four tests, each failing on main
     still streaming with a prompt on screen. An older Codex can also
     look busy after a killed turn if its file still says `working`
     and the goal clock keeps redrawing.
-- **Minders, after their two code reviews** (Astra 6.2, 2026-11-27:
-  `/var/tmp/olo-reviews/astra-f26f167d2d/` and its confirming
-  `astra-1e7b7e0aeb/astra-review.md`; what touched a lead's agents was
-  fixed in three passes, each with a test; left, in the reviewer's
-  words):
-  - **In Rex, a minder's row says "Stop Subagent" and "Stop Subagent &
-    Children"**: its own words ("Stop Minder", "Stop Minder & Its
-    Agents") wait for a minder with agents in the demo
-    (`apps/rex/src/hub.rs`), pictures at every scale and both
-    reviewers' look. And of the filtered list: "Filtering only for the
-    first minder can instead leave all of its own workers running"
-    (fixed: by who minds each) but "even without a filter, an unminded
-    grandchild can become a direct child of the minder when its parent
-    exits".
-  - "A request can arrive before its caller is registered … a new
-    minder's first watch can take the ordinary watch path, which
-    filters out its roster additions and its worker's approvals."
-  - "If the lead detaches a worker after the text is pasted but before
-    the delayed Enter, its former minder still submits the text … the
-    text watch checks ownership and then awaits another screen read
-    before returning its tail."
-  - "The legacy script contains the absolute path of the helper that
-    wrote it … The old client strips its wait/output options before
-    sending an ordinary request and writes the reply locally."
-  - Assignment and shutdown: "Start can publish an addition after the
-    lead already detached the worker"; "A recursive stop leaves its
-    branch open to new starts"; "A refused move can still replace the
-    current rules"; "A queued move keeps the caller's former subtree
-    rights"; "Releasing the final reservation can still strand a failed
-    minder"; "An unhealthy minder becomes eligible immediately after
-    handover"; "Superseded empty timers still wake the service" (each
-    detach and reattach leaves a sleeper to its old deadline);
-    "Overlapping stops can clear each other's marks"; "A move can
-    introduce a duplicate in the lead's name scope".
-  - Questions and reports: "Startup and working-screen cases still hide
-    standing questions" (after a handover and 2,000 later events; and
-    "a raw working screen with a transcript waiting for input yields
-    `WaitingQuestion` in status, but the transition returns before
-    inspecting that transcript"); "The frozen exit record drops the
-    worker's final answer and can itself be evicted"; "Recovery replays
-    an obsolete roster"; "A delivered cursor can move backwards on
-    disk"; "A lagged follower replays old frames after the replacement
-    snapshot".
-  - Its tests: "The launch and watch tests do not establish their
-    advertised interleaving"; "Several assertions pass with the
-    original implementation defect"; "The idle measurement can report
-    zero despite service wakeups".
-  - **`round2_24_25_26_standing_questions_per_agent_cursors_and_detach_
-    handoff` failed once in a whole-suite run** ("handover replayed
-    already-delivered minding events"; passes alone): the review's "a
-    delivered cursor can move backwards on disk", above, met for real.
-    A minder told twice of an agent it already minds reads its rules
-    again and no more; to fix with one writer for the registry and the
-    minders' delivery state.
-  - **A folder's trust answered with one arrow too many, once, under
-    the whole suite's load** (the minders builder, of
-    `a_childs_own_folder_is_trusted_at_its_start`: "`\x1b[B\x1b[B\r`
-    vs `\x1b[B\r` when stand-in redraw lagged"; passes alone). An
-    answer given by where the mark stands must not press twice where a
-    screen is slow to redraw: to make happen and fix.
+- **Minder recovery and compatibility.** Follow up on
+  `astra-f26f167d2d` and `astra-1e7b7e0aeb`.
+  - Check older minder scripts that name the helper by absolute path.
+    Older clients consume their own wait and output options.
+  - Exercise launch and watch interleavings with explicit signals.
+    Verify that the idle test counts service wakeups. Repeat
+    `round2_24_25_26_standing_questions_per_agent_cursors_and_detach_handoff`
+    under load to check for duplicate roster deliveries.
+  - Check the minder Stop labels and the listed workers in the
+    Activity demo at each scale.
 
 
 - **Auto Approve on another desktop and pointer input in a chooser.**
@@ -24330,51 +24102,11 @@ spaces when another filter changes. Four tests, each failing on main
   Make the test programs reproduce the moves that affect the answer
   (Astra, 2026-11-27, `astra-e95bcee5e0`).
 
-- **Rex input while Auto Approve counts down** (Astra, 2026-11-27,
-  `astra-3bb707db3e`, findings 25, 37 and 39).
-  - The server inserts paths after remote file drops and picture
-    uploads. Make sure the person's input stops Auto Approve for
-    the question it reaches, including after a slow upload.
-  - A Paste request through the commands socket can still count as
-    the person typing. Keep the two sources of input distinct.
-  - The CLI stand-ins log mouse reports but leave the selected row
-    fixed. Record the input order and the row selected on Return
-    for each question. Match the real programs' bracketed paste mode.
-
-- **Left from Astra's second code review** (2026-11-27,
-  `/var/tmp/olo-reviews/astra-0ea13780e6/astra-review.md`, 27 findings;
-  what was fixed is in the commits of that day). Each is a claim until
-  made to happen:
-  - *Auto Approve loses a tall question* (its 19): "Terminal captures
-    just the bottom 30 rows at `apps/terminal/src/agent.rs:52`, and Rex
-    does the same at `apps/rex/src/hub.rs:2485`. In a 60-row pane, two
-    wrapped quoted labels can put the question 35 rows above the footer.
-    Both desktop Auto Approve paths lose the question even though the
-    person can see it. Read back to the question within the visible
-    viewport and use the actual footer as the end." Measured cost first:
-    the screen is read at each change.
-  - *The helpers' tool*: a helper's record is in a folder it can write
-    (its 5: "keep the authoritative destinations in a parent-owned
-    record outside the helper workspace"; what it names is now believed
-    only as far as its own folder and a place outside the repository);
-    a reviewer of the same name in another Rex session reads as "gone"
-    (its 7: "distinguish unknown or inaccessible status from confirmed
-    exit; verify the job type, full input identity and immutable child
-    ID before attaching, stopping or reusing its directory"; the lock
-    now keeps two askings on this computer apart); a staged edit put
-    back on disk alone is left out of a `--working` review (its 15:
-    "distinguish the index from the working tree"); an older service
-    with Codex's helper and a dev server reads as busy for 20 minutes
-    (its 17); the diff is held in memory (its 22: bounded at 16 MiB
-    now, not streamed); "every quiet review repeatedly rereads its
-    screen and history" (its 25: the watch wakes every ten seconds
-    without an event and reads state, screen and history again; to make
-    it wait on the service's events alone).
-  - *The suite* (its 27): "the new 12-second assertion still measures
-    scheduler delay and cannot bound the join … bound the key
-    observation and FIFO operation themselves. Assert the recorded
-    Return and the existing 'answered by list' record."
-
+- **Exercise chooser changes in the CLI stand-ins** (Astra,
+  2026-11-27, `astra-3bb707db3e`, finding 39). The stand-ins log
+  mouse reports but leave the selected row fixed. Record the input
+  order and the row selected on Return for each question. Match
+  the real programs' bracketed paste mode.
 
 - **Agent Screens on the Rex host itself: what is left** (Ben,
   2026-11-26: "there should be an option for agents on a rex host to use
@@ -26709,23 +26441,11 @@ spaces when another filter changes. Four tests, each failing on main
   selection to match"; and its rows (a field's, a file's) take no
   keyboard focus, though a click on one acts.
 
-- **The helpers' tool, from the minders' reports** (2026-11-23), what's
-  left: its lines didn't name an Astra look while it ran (the look's own
-  front door said its end: to see again once Codex is signed in here).
-  And (2026-11-24) an agy that ends its turn to wait for commands it ran
-  in the background ("am waiting for the test and expanded reproduction
-  runs to finish"), which it goes on from by itself when they end, is
-  said by `watch` as "finished a turn (a question, or waiting)", and a
-  minder takes it for a question: find what agy's screen shows while its
-  background commands run (a specimen in the tool's own tmux, given a
-  `sleep` to run in the background) and count that as working.
-  (Done 2026-11-24: `watch --only` keeps a minder to its own agents;
-  agents are told to put a script of more than a line in a file, as a
-  folded command can't be judged; `list` says "starting" for an agent's
-  first moments; agy-help's 3 says it isn't a failure; `watch --for`
-  looks at the agents before saying its time is up; `approve` says
-  whether the agent's screen moved on, and a second asking of the same
-  question as such.)
+- **Antigravity background tasks after a turn.** Status reports
+  `waiting_on: own_run` when the footer lists running tasks. Decide
+  whether `watch` and `run` should wait for those tasks before telling
+  a minder the turn has ended. Include this case in the existing
+  decision about background work that outlives an agent's turn.
 - **SSH sessions that don't stall under load; Terminal and Rex first in
   line** (Ben, 2026-11-22: "look into whether there's a way to prioritize
   ssh sessions and traffic on olo desktop, like maybe under prefs ->
@@ -35578,6 +35298,94 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**DeskCalc and Terminal on Agent Screens
+  ([#319](https://github.com/benmyles/olo/issues/319)).**~~ Each
+  screen keeps its own calculations, saved windows and shell output
+  (`1811feccf`). Two private screens restored different sums, keypad
+  choices and folders, including after both screens restarted. The
+  desktop files stayed byte for byte unchanged. A screen can put a
+  file in the shared Trash. Only the desktop can empty it
+  (`a0263c00a`).
+- ~~**GTK positions, menu focus and Qt popups
+  ([#320](https://github.com/benmyles/olo/issues/320)).**~~
+  GTK’s shadow used to move a click on Assistant down to Benchmark.
+  The same click now opens Assistant and Source selects the right
+  tab. The widget factory has a tree even with an untitled frame.
+  Clicking File Actions opened its submenu below a 400-point KWrite
+  window. A menu with the keyboard keeps its window focused in the
+  window list (`3a0c0426d`).
+- ~~**Chrome trees, link addresses and toolbar clipping
+  ([#321](https://github.com/benmyles/olo/issues/321)).**~~ A
+  detached node or unreadable child frame no longer takes the
+  whole page with it. Extension 1.18.3 clips the page at the toolbar.
+  Chromium 159 returned all 24 visible destinations from a page of
+  1,100 long links within the native reply limit (`3ef8f367d`).
+- ~~**The same target in the tree and at the click
+  ([#322](https://github.com/benmyles/olo/issues/322)).**~~
+  `tree --visible-only` includes the index for the full window,
+  role and name. Quick answers ask for the focused control. An
+  older app can still give the whole tree (`3ef8f367d`).
+- ~~**Activity icons at the disclosure arrow.**~~ Clicking the
+  first six points of the icon selects the pane. Only the arrow
+  folds the row (`899a71207`).
+- ~~**File drops and pasted pictures during Auto Approve.**~~ Rex
+  stops the countdown when the person drops a file and checks the
+  question again before the server inserts the paths. A program's
+  Paste gives the chooser time to redraw and leaves Auto Approve on.
+  The private upload and clipboard tests covered both cases
+  (`899a71207`).
+- ~~**Agent drafts and failed turns.**~~ Keep It Going checks the
+  visible input field in Rex and Terminal before typing. Antigravity's
+  activity summary skips a draft with its own row of dashes
+  (`ff91be384`). The service checks for a feedback draft between
+  keystrokes, even in a command tab. It remembers which reports it has
+  already announced across a restart. `send --all-errored` checks each
+  failure again and reserves it once. An interrupted turn stays
+  stopped (`bfcf03034`).
+- ~~**Rex child records and replies.**~~ Rex keeps its local records
+  until the service confirms saving every requested ID, including
+  duplicates. A queued Codex turn can no longer replace the requested
+  answer. A minder can retrieve a worker's last confirmed reply after
+  its tab closes and the event log rolls over. A follower that catches
+  up from a snapshot no longer replays older frames (`bfcf03034`).
+- ~~**Antigravity startup and Codex model changes.**~~ A narrow
+  Antigravity pane still shows work in progress. A sign-in screen
+  that outlasts the startup deadline reaches the watch as a question
+  (`bfcf03034`). Plain `olo agent status` shows the current Codex model
+  and effort. The service checks a changed footer again after 30 seconds
+  even if the tab goes quiet. It distinguishes `high` from `xhigh`
+  and ignores a change that reverted (`1b9b85748`).
+- ~~**Keep It Going and Auto Approve.**~~ Rex and Terminal check the
+  input field again before pressing Return. A new dialog or a key
+  from the person cancels the scheduled Return. Auto Approve can read
+  a question more than 30 lines above its footer in a tall pane
+  (`899a71207`).
+  Olo has retired the old review launcher. The approval test limits
+  the waits for input and checks what answer was sent.
+- ~~**Codex turns in Rex.**~~ When Codex shows the prompt during an
+  answer, the service watches the known conversation file. A pause
+  after the first words no longer ends the turn. Repainting the prompt
+  cannot keep a silent start alive. `send --enter --wait` recognizes an
+  open turn. `watch --since` also sees turns typed in the tab, including
+  two turns with the same answer or no answer at all (`96a846287`).
+- ~~**A minder catching up after a move.**~~ The service checks the
+  current assignment and rules before it records a new worker and
+  when it replays the journal. A minder that missed a detach receives
+  the removal. If it gets the worker back, it sees the new assignment
+  (`5d9d78f79`).
+- ~~**Replies and questions in a quiet tab.**~~ Rex starts watching
+  the conversation file when it discovers it, before the first read.
+  A minder can recover a question even when the screen says Working
+  and 2,000 later events have replaced the old one in the journal
+  (`76fd5aa41`).
+- ~~**The right conversation and turn.**~~ A large tool result can
+  push the start of a turn out of the last 512 KiB. Rex looks back for
+  it before reporting the answer or deciding a resumed turn is done.
+  A Codex child can no longer pick up another tab's conversation by
+  sharing its working folder. On upgrade Rex forgets folder guesses,
+  keeps explicit resume IDs and leaves the conversations on disk
+  (`3dbc8ced0`).
 
 - ~~**Repeated window placement.**~~ After a scale change, Quick
   Look could grow to fit its contents and ignore its previous size.
