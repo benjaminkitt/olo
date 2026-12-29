@@ -8,6 +8,7 @@
 
 use std::{
     cell::RefCell,
+    collections::BTreeSet,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -169,16 +170,53 @@ enum SubmitOutcome {
     Coalesced,
 }
 
+/// One Open With lookup at a time per window. Newer locations replace
+/// the remaining kinds. No work waits behind these lookups on the path
+/// resolver, and closing the window drops the queue.
+#[derive(Default)]
+struct OpenWithQueue(Mutex<Option<BTreeSet<String>>>);
+
+impl OpenWithQueue {
+    fn start(self: &Arc<Self>, kinds: BTreeSet<String>) {
+        if self.0.lock().unwrap_or_else(|e| e.into_inner()).replace(kinds).is_some() {
+            return;
+        }
+        let queue = Arc::downgrade(self);
+        olo_kit::pool::run(move || {
+            while let Some(queue) = queue.upgrade() {
+                let kind = {
+                    let mut pending = queue.0.lock().unwrap_or_else(|e| e.into_inner());
+                    let Some(kind) = pending.as_mut().and_then(BTreeSet::pop_first) else {
+                        *pending = None;
+                        return;
+                    };
+                    kind
+                };
+                drop(queue);
+                #[cfg(test)]
+                tests::pause(&tests::LOOKING_UP_APPS);
+                olo_xdg::open::warm([kind]);
+            }
+        })
+        .detach();
+    }
+}
+
 impl PathResolver {
     fn new(to: Messenger<FolderMsg>) -> Self {
+        let apps = Arc::new(OpenWithQueue::default());
         Self::with_runner(move |job, cancel, wake| {
+            let apps = apps.clone();
+            if let Some(kinds) = apps.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                kinds.clear();
+            }
             let (outcome, warm_kinds) = resolve_and_verify(&job, &cancel, &wake);
             let to = to.clone();
             let cancel_post = cancel.clone();
             Some(Box::new(move |has_queued: bool| {
                 to.send(FolderMsg::AddressResolved { edit_gen: job.edit_gen, hidden: job.hidden, outcome });
                 if !has_queued && !warm_kinds.is_empty() && !cancel_post.load(Ordering::Acquire) {
-                    olo_xdg::open::warm(warm_kinds);
+                    apps.start(warm_kinds);
                 }
             }))
         })
@@ -1279,12 +1317,29 @@ impl FolderWin {
     /// Transition cleanly to a destination folder that was already listed on the
     /// address resolver worker (avoiding a duplicate `list` / `readdir`).
     fn apply_verified_listing(&mut self, mut v: VerifiedListing, cx: &mut Cx<Self>) {
-        let dir = v.dir;
-        let same_loc = dir == self.location();
+        let same_loc = v.dir == self.location();
         if same_loc && self.error.is_none() && v.select.is_none() {
             self.end_path_edit(cx);
             return;
         }
+        let order = crate::sorts::of(&v.dir);
+        if fs::refresh_launchers(&mut v.entries) || v.sorted_order != order {
+            // Another window changed the order since the listing. Keep
+            // the old location until the sorted result is still current.
+            let (edit_gen, hidden) = (self.path_edit_gen, self.hidden);
+            cx.work(
+                move || {
+                    #[cfg(test)]
+                    tests::pause(&tests::REORDERING);
+                    crate::model::sort_entries(&mut v.entries, order);
+                    v.sorted_order = order;
+                    AddressOutcome::Ready(v)
+                },
+                move |outcome| FolderMsg::AddressResolved { edit_gen, hidden, outcome },
+            );
+            return;
+        }
+        let dir = v.dir;
         if !same_loc {
             self.record_location();
             self.history.truncate(self.at + 1);
@@ -1295,10 +1350,7 @@ impl FolderWin {
             let places = dir.clone();
             std::thread::spawn(move || crate::visited(&places));
         }
-        self.sort = crate::sorts::of(&dir);
-        if fs::refresh_launchers(&mut v.entries) || v.sorted_order != self.sort {
-            crate::model::sort_entries(&mut v.entries, self.sort);
-        }
+        self.sort = order;
         self.path = dir;
         self.stamp += 1;
         self.generation += 1;
@@ -2388,6 +2440,7 @@ impl FolderWin {
                 _ => cell.text(g, e.shown().kind.clone()),
             }
         })
+        .fit_columns()
         // (A row is drawn again only when what it shows changes: a step
         // of the selection draws two rows, not every one showing.)
         .row_key(|f: &FolderWin, row| f.entries.get(row).map_or(0, |e| style::key((dated_row_key(e), f.editing.as_ref().is_some_and(|r| r.path == e.path)))))
@@ -4493,7 +4546,20 @@ pub fn open_with_kind(entries: &[Entry]) -> Option<String> {
 pub fn list_columns() -> [Column; 4] {
     let modified = olo_kit::file_panel::modified_width();
     let size = olo_kit::file_panel::size_width().max(74.0);
-    [Column::new("Name", 412.0 - modified - size), Column::new("Size", size).right(), Column::new("Modified", modified), Column::new("Kind", 126.0)]
+    // A narrow list shortens the date inside its cell. Keep each
+    // heading and its sort arrow whole before scrolling sideways.
+    let column = |title: &'static str, width: f32| {
+        let mut column = Column::new(title, 0.0).fits_title();
+        column.min_width = column.width;
+        column.width = width.max(column.min_width);
+        column
+    };
+    // A translated heading can be wider than the values in its column.
+    // Reserve that space before giving the rest to Name.
+    let size = column("Size", size).right();
+    let modified = column("Modified", modified);
+    let kind = column("Kind", 126.0);
+    [column("Name", 538.0 - size.width - modified.width - kind.width), size, modified, kind]
 }
 
 #[cfg(test)]
@@ -4501,6 +4567,82 @@ mod tests {
     use olo_kit::{FontWeight, metrics as m, style, widgets::scroll::SCROLL_BAR};
 
     use super::list_columns;
+
+    type Pause = std::sync::OnceLock<std::sync::mpsc::Sender<std::sync::mpsc::Sender<()>>>;
+    pub(super) static LOOKING_UP_APPS: Pause = Pause::new();
+    pub(super) static REORDERING: Pause = Pause::new();
+
+    pub(super) fn pause(at: &Pause) {
+        if let Some(entered) = at.get() {
+            let (release, wait) = std::sync::mpsc::channel();
+            if entered.send(release).is_ok() {
+                let _ = wait.recv_timeout(std::time::Duration::from_secs(10));
+            }
+        }
+    }
+
+    #[test]
+    fn the_next_location_opens_while_open_with_checks_the_previous_folder() {
+        change_location(false);
+    }
+
+    #[test]
+    fn changing_the_sort_in_another_window_cannot_hold_the_location_field() {
+        change_location(true);
+    }
+
+    fn change_location(reordering: bool) {
+        use super::{AddressOutcome, FolderMsg, FolderWin, SortKey, VerifiedListing, ViewMode};
+        use olo_kit::{View as _, lint};
+
+        let mut scratch = None;
+        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let home = scratch.insert(crate::test_dir::new("tracker-address-")).path();
+            child.env_clear().env("HOME", home).env("XDG_RUNTIME_DIR", home).current_dir(home);
+        })
+        .is_some()
+        {
+            return;
+        }
+        let (entered, held) = std::sync::mpsc::channel();
+        let at = if reordering { &REORDERING } else { &LOOKING_UP_APPS };
+        at.set(entered).unwrap();
+        let _lint = lint::Lint::new();
+        let root = std::env::current_dir().unwrap();
+        let first = root.join("Before");
+        let next = root.join("After");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&next).unwrap();
+        std::fs::write(first.join("First.txt"), "First").unwrap();
+        std::fs::write(first.join("Second.txt"), "Second").unwrap();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Files", 640., 420.), move |cx| FolderWin::new(1, root, ViewMode::List, false, cx));
+        lint::until_drawn(&window, "the original folder", |v, _| !v.loading);
+        let go = |target: std::path::PathBuf| {
+            window.update(move |v, cx| {
+                v.begin_path_edit(cx);
+                v.path_edit.as_ref().unwrap().field.update(cx, |f, cx| f.set_text(target.to_string_lossy().into_owned(), cx));
+                v.commit_path_edit(cx);
+            });
+        };
+        if reordering {
+            // The other window restored the default order after the
+            // listing worker had sorted by name.
+            let entries = crate::fs::list(&first, false).unwrap();
+            window.update(move |v, cx| {
+                v.begin_path_edit(cx);
+                let listing = VerifiedListing { dir: first, entries, sorted_order: Some((SortKey::Name, true)), free_bytes: None, host_state: None, select: None };
+                v.message(FolderMsg::AddressResolved { edit_gen: v.path_edit_gen, hidden: false, outcome: AddressOutcome::Ready(listing) }, cx);
+            });
+        } else {
+            go(first.clone());
+            lint::until_drawn(&window, "the first location", move |v, _| v.path == first);
+        }
+        let release = held.recv_timeout(lint::DRAWN_GUARD).expect("the first folder's work");
+        go(next.clone());
+        lint::until_drawn(&window, "the next location", move |v, _| v.path == next && !v.loading);
+        release.send(()).expect("navigation had to wait for work on the previous location");
+        window.close();
+    }
 
     #[test]
     fn folder_history_review_uses_the_command_name_in_both_languages() {
@@ -4542,6 +4684,31 @@ mod tests {
         assert_eq!(super::header_sort(Some((SortKey::Modified, false))), Some((2, false)));
         assert_eq!(super::header_sort(Some((SortKey::Name, true))), Some((0, true)));
         assert_eq!(super::header_sort(Some((SortKey::Kind, false))), Some((3, false)));
+    }
+
+    #[test]
+    fn a_narrow_folder_list_ends_the_date_before_the_scroll_bar() {
+        use olo_kit::{lint, px, size};
+        crate::test_language::in_language("en", || {
+            let _lint = lint::Lint::new();
+            let scratch = crate::test_dir::new("modified-date-");
+            let dir = scratch.path().to_owned();
+            let file = dir.join("Notes.txt");
+            // November 28, 2026 at 22:58 UTC.
+            let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_795_906_680);
+            std::fs::File::create(&file).unwrap().set_modified(when).unwrap();
+            let date = crate::fs::format_time(Some(when));
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Files", 560., 320.), move |cx| super::FolderWin::new(1, dir, crate::ViewMode::List, false, cx));
+            lint::until_drawn(&window, "the dated file", |v, _| !v.loading && v.entries.len() == 1);
+            for width in [420., 560.] {
+                lint::drawn(&window, move |cx| cx.resize_window(size(px(width), px(320.))));
+                lint::until_drawn(&window, "the resized folder", move |_, cx| !cx.resize_pending() && cx.viewport_size().width == px(width));
+                // The recorder omits text cut by the viewport.
+                let words = lint::drawn(&window, olo_kit::review::drawn_text).into_iter().map(|text| text.label).collect::<Vec<_>>();
+                assert!(words.iter().any(|s| s == &date || (width < 560. && s.starts_with("Nov") && s.ends_with('…'))), "{date} at {width} pt: {words:?}");
+            }
+            window.close();
+        });
     }
 
     /// A new window's list (560 points wide, less its sunken frame's

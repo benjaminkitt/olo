@@ -579,9 +579,8 @@ impl FolderWin {
         let x = icon.right() + px(m::MARK_GAP);
         let right = r.right() - px(if e.is_dir { DISCLOSURE_ROOM } else { m::CELL_INSET });
         if !(active && self.editing.as_ref().is_some_and(|r| r.path == e.path)) {
-            // (Cut in its middle: the number and the extension that tell
-            // two long names apart stay.)
-            style::label_fit_middle(g, x, r.center().y, Align::Left, e.shown().name.clone(), style::PLAIN_SIZE, items::name_font(e.is_link), text_color, (right - x).max(px(0.0)));
+            // Keep the number before the extension, as in List View.
+            style::label_fit_name(g, x, r.center().y, Align::Left, e.shown().name.clone(), style::PLAIN_SIZE, items::name_font(e.is_link), text_color, (right - x).max(px(0.0)));
         }
         // Something dragged over it that would go into it.
         if self.dropping == Some((k, Some(i))) {
@@ -1116,6 +1115,30 @@ mod tests {
             assert_eq!((column * scale).round(), column * scale);
             assert_eq!(paired_width(279., scale), None);
         }
+    }
+
+    #[test]
+    fn a_narrow_column_keeps_the_number_before_the_extension() {
+        crate::test_language::in_language("en", || {
+            use olo_kit::lint;
+            let scratch = crate::test_dir::new("numbered-files-");
+            let root = scratch.path().to_owned();
+            for i in 1..=2 {
+                std::fs::write(root.join(format!("Quarterly budget for the team {i}.backup")), "").unwrap();
+            }
+            let _lint = lint::Lint::new();
+            crate::widths::set(&root, Some(TrackerSettings::COLUMN_WIDTH_LEAST), false);
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Files", 420., 360.), move |cx| FolderWin::new(1, root, crate::ViewMode::Columns, false, cx));
+            lint::until_drawn(&window, "both files", |v, _| v.entries.len() == 2);
+            for scale in [1., 1.25, 1.5, 1.75, 2.] {
+                lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+                let words = lint::drawn(&window, olo_kit::review::drawn_text).into_iter().map(|text| text.label).collect::<Vec<_>>();
+                for suffix in ["1.backup", "2.backup"] {
+                    assert!(words.iter().any(|name| name.ends_with(suffix)), "{suffix} at {scale}×: {words:?}");
+                }
+            }
+            window.close();
+        });
     }
 
     #[test]
