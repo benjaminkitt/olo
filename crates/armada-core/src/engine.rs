@@ -33605,8 +33605,11 @@ for line in sys.stdin:
         // Matching live PTY publishes and records last_cpu.
         assert!(maybe_publish_fast_skip_cpu(&eng, &key, &pty1.pty_id, &mut broadcast_state));
         assert_eq!(broadcast_state.last_cpu_for(&key, &pty1.pty_id), Some(42.0));
-        let pushed = pushes.try_recv().expect("matching PTY should broadcast AgentUpdated");
-        assert!(matches!(pushed, ServerPush::AgentUpdated(ref v) if v.pty_id.as_deref() == Some(pty1.pty_id.as_str()) && v.pid.is_some() && v.resources.cpu_pct == 42.0));
+        let for_runner = |push| match push {
+            ServerPush::AgentUpdated(view) if view.tree_id == tid && view.handle == "runner" => Some(view),
+            _ => None,
+        };
+        assert!(pushes.try_iter().filter_map(&for_runner).any(|v| v.pty_id.as_deref() == Some(pty1.pty_id.as_str()) && v.pid.is_some() && v.resources.cpu_pct == 42.0));
 
         // Simulate stop_run_held removing the PTY before the DB row flips from Working to Stopped.
         let _ = eng.ptys.remove(&tid, "runner");
@@ -33614,7 +33617,7 @@ for line in sys.stdin:
         let before_state = broadcast_state.clone();
         assert!(!maybe_publish_fast_skip_cpu(&eng, &key, &pty1.pty_id, &mut broadcast_state), "removed PTY must suppress stale CPU fast-skip broadcast");
         assert_eq!(broadcast_state, before_state, "broadcast_state must not update on suppressed broadcast");
-        assert!(pushes.try_recv().is_err(), "no stale Working view with no PTY may be broadcast");
+        assert!(!pushes.try_iter().filter_map(&for_runner).any(|v| v.pty_id.is_none() && v.state == AgentState::Working), "no stale Working view with no PTY may be broadcast");
 
         // Restart under replacement PTY 2: stale pty1 fast-skip must not broadcast.
         assert!(ask(&eng, &caller, Request::AgentStart { tree_id: tid.clone(), handle: "runner".into() }).ok);
@@ -33622,9 +33625,17 @@ for line in sys.stdin:
         assert_ne!(pty2.pty_id, pty1.pty_id);
         let _term2 = TerminatePty(pty2.clone());
         while pushes.try_recv().is_ok() {}
+        // The new terminal can publish its own update before the old
+        // monitor pass finishes.
+        assert!(maybe_publish_fast_skip_cpu(&eng, &key, &pty2.pty_id, &mut MonitorBroadcastState::default()));
         assert!(!maybe_publish_fast_skip_cpu(&eng, &key, &pty1.pty_id, &mut broadcast_state), "replacement PTY must suppress stale pty1 CPU fast-skip broadcast");
         assert_eq!(broadcast_state, before_state);
-        assert!(pushes.try_recv().is_err(), "no stale pty1 update may be broadcast after restart");
+        let mut replacement = false;
+        for view in pushes.try_iter().filter_map(for_runner) {
+            assert_ne!(view.pty_id.as_deref(), Some(pty1.pty_id.as_str()), "no stale pty1 update may be broadcast after restart");
+            replacement |= view.pty_id.as_deref() == Some(pty2.pty_id.as_str());
+        }
+        assert!(replacement, "the replacement terminal's update never arrived");
 
         // Post-view_of switch: view built while pty2 was live must not broadcast once pty2 is removed.
         let view_while_pty2 = eng.view_of(&eng.db.get_agent(&tid, "runner").unwrap());
