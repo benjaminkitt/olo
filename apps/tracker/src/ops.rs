@@ -2827,10 +2827,11 @@ fn put_back_but(
                         done = true;
                         break;
                     }
-                    Err(_) => {
-                        // Rename succeeded, so the item is at `to`: preserve the reserved live
-                        // record (do not unlink or roll it back) and leave the stage link for the
-                        // next recovery to reconcile once the filesystem lookup recovers.
+                    Err(error) => {
+                        // The rename succeeded but Tracker can't verify
+                        // the destination. Report it and keep both record
+                        // names for the next recovery.
+                        kept.unreadable(files, error);
                         done = !identity.matches(&from);
                         break;
                     }
@@ -3104,6 +3105,7 @@ fn trash_turn(trash: &Path, wait: &mut dyn FnMut() -> io::Result<()>) -> io::Res
             Err(e) => return Err(e),
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
+        wait()?;
     }
 }
 
@@ -3375,7 +3377,6 @@ mod tests {
         Record { rollback: bool },
         RecordWithContender,
         RecordForItem,
-        RestoreRecordWithContender,
         RestoreRecordAndRollbackRefused,
         CancelDuringStaging { refuse: bool },
         CurrentStageRollback,
@@ -3418,15 +3419,6 @@ mod tests {
             RenameRefusal::RecordForItem => {
                 let staged = from.parent().and_then(Path::parent).and_then(Path::file_name).is_some_and(is_stage);
                 from.file_name().is_some_and(|n| n == "retain.trashinfo" || staged && n == "retain").then_some(libc::EOPNOTSUPP)
-            }
-            RenameRefusal::RestoreRecordWithContender => {
-                if from.file_name().is_some_and(|name| name == "notes.trashinfo") {
-                    let peer = from.parent().unwrap().parent().unwrap().join("files/notes");
-                    sfs::OpenOptions::new().create_new(true).write(true).open(peer).unwrap().write_all(b"contender").unwrap();
-                    Some(libc::EOPNOTSUPP)
-                } else {
-                    None
-                }
             }
             RenameRefusal::RestoreRecordAndRollbackRefused => {
                 let staged = from.parent().and_then(Path::parent).and_then(Path::file_name).is_some_and(is_stage);
@@ -4543,9 +4535,11 @@ mod tests {
             sfs::write(stage.join("info/note.trashinfo"), "[Trash Info]").unwrap();
             ONE_NAME.set(one_name);
             UNSEEN.set(Some(files.join("note")));
-            let _ = recover_trash(trash);
+            let (back, uncertain) = recover_trash(trash);
             UNSEEN.set(None);
             ONE_NAME.set(false);
+            assert_eq!(back, 0);
+            assert!(uncertain.unreadable.contains_key(&files), "the destination could not be verified: {uncertain:?}");
             assert_eq!(sfs::read_to_string(files.join("note")).unwrap(), "left", "one_name={one_name}: item is in live Trash");
             assert_eq!(sfs::read_to_string(info.join("note.trashinfo")).unwrap(), "[Trash Info]", "one_name={one_name}: live record preserved");
             let (back, kept) = recover_trash(trash);
@@ -5786,6 +5780,17 @@ mod tests {
             assert_eq!((texts, entries(&trash.join("info"))), (["NEW", "note"].map(str::to_owned), vec!["edited.trashinfo".into(), "note.trashinfo".into()]), "swaps {swaps}");
             assert!(receipt.claim().unwrap().is_some(), "swaps {swaps}: Undo finds it");
         }
+    }
+
+    #[test]
+    fn a_stop_as_the_other_emptying_finishes_does_not_take_its_turn() {
+        let scratch = crate::test_dir::new("empty-stopped-");
+        let trash = scratch.path();
+        let mut other = Some(olo_files::kept::Locked::new(File::open(trash).unwrap()).unwrap());
+        // The other emptying ends and the person presses Stop while
+        // Tracker is waiting to try the lock again.
+        let turn = trash_turn(trash, &mut || if other.take().is_some() { Ok(()) } else { Err(cancelled()) });
+        assert!(turn.is_err_and(|e| e.kind() == io::ErrorKind::Interrupted));
     }
 
     /// Till what came since Empty Trash looked is back in the Trash, no daemon

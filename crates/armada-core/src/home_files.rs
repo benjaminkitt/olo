@@ -375,11 +375,20 @@ fn read_names(dir: &OwnedFd) -> std::io::Result<Vec<OsString>> {
 
 /// [`read_names`], for as long as `goes_on` says so before each: `Interrupted` where it ended.
 fn read_names_while(dir: &OwnedFd, goes_on: &dyn Fn() -> bool) -> std::io::Result<Vec<OsString>> {
-    let mut entries = Entries::of(open_at(dir.as_raw_fd(), c".", libc::O_RDONLY | libc::O_DIRECTORY)?)?;
     let mut names = Vec::new();
-    while goes_on() {
-        let Some(name) = entries.next()? else { return Ok(names) };
+    each_name(dir, goes_on, |name| {
         names.push(name.to_owned());
+        Ok(())
+    })?;
+    Ok(names)
+}
+
+/// Read one name at a time when a caller doesn't need the whole list.
+fn each_name(dir: &OwnedFd, goes_on: &dyn Fn() -> bool, mut visit: impl FnMut(&OsStr) -> std::io::Result<()>) -> std::io::Result<()> {
+    let mut entries = Entries::of(open_at(dir.as_raw_fd(), c".", libc::O_RDONLY | libc::O_DIRECTORY)?)?;
+    while goes_on() {
+        let Some(name) = entries.next()? else { return Ok(()) };
+        visit(name)?;
     }
     Err(std::io::ErrorKind::Interrupted.into())
 }
@@ -642,6 +651,11 @@ impl Home {
         let mut trash = None;
         if self.is_trash_files(&found) {
             let opened = trash::Trash::open(self, false).ok().flatten();
+            // Empty Trash asks for the whole listing, including hidden
+            // items, before it asks the person what to remove.
+            if hidden && let Some(trash) = &opened {
+                trash.recover_for_listing(cancel).map_err(Unfound::of)?;
+            }
             let kept = opened.as_ref().and_then(|trash| trash.kept(&trash::until(cancel)).ok());
             found = self.find(path, true)?;
             // (With an `info` that can be opened but not listed nothing is kept: each item's record is
@@ -706,19 +720,25 @@ impl Home {
         details.owner = Some(user_name(found.st.st_uid));
         details.group = Some(group_name(found.st.st_gid));
         if found.is_folder()
-            && let Ok(dir) = open_at(fd, c".", libc::O_RDONLY | libc::O_DIRECTORY)
+            && let Ok(mut entries) = open_at(fd, c".", libc::O_RDONLY | libc::O_DIRECTORY).and_then(Entries::of)
         {
             let mut count = 0u64;
-            for name in read_names_while(&dir, &|| !stop.load(Ordering::Relaxed)).unwrap_or_default() {
-                if stop.load(Ordering::Relaxed) || count >= fo::MAX_COUNTED {
-                    details.more = count >= fo::MAX_COUNTED;
+            // Read one extra entry to tell whether the count is complete.
+            // A failed read leaves the count unknown.
+            for read in 0..=fo::MAX_COUNTED {
+                if stop.load(Ordering::Relaxed) {
                     break;
                 }
-                if !upload::staging_name(name.as_bytes()) {
-                    count += 1;
+                match entries.next() {
+                    Ok(Some(name)) if read < fo::MAX_COUNTED => count += u64::from(!upload::staging_name(name.as_bytes())),
+                    Ok(next) => {
+                        details.items = Some(count);
+                        details.more = next.is_some();
+                        break;
+                    }
+                    Err(_) => break,
                 }
             }
-            details.items = Some(count);
         }
         // (An item at the top of the Trash, a link as itself: where its record says it came
         // from.)
