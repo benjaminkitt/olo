@@ -239,6 +239,9 @@ pub(crate) struct ViewSlot {
     pub(crate) root: Option<crate::tree::NodeId>,
     /// Its `body` is to run again.
     pub(crate) dirty: bool,
+    /// Its `body` was to run while the view was out of the window: it does
+    /// once the view, or one it is in, is placed again.
+    pub(crate) missed: bool,
     /// Its `body` asked the window's size: it runs again when that
     /// changes.
     pub(crate) reads_size: bool,

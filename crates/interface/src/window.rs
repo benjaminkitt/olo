@@ -1968,9 +1968,11 @@ impl<'a> WindowCx<'a> {
                 let Some(slot) = self.core.views.get_mut(view) else { continue };
                 slot.dirty = false;
                 let Some(root) = slot.root else { continue };
-                if !self.core.is_attached(root) {
+                let attached = self.core.is_attached(root);
+                self.core.views[view].missed = !attached;
+                if !attached {
                     // (Not shown now: it says what it shows when it's
-                    // placed again, `place_view`.)
+                    // placed again, or what it's in is, `place_view`.)
                     continue;
                 }
                 let Some(mut boxed) = self.core.views[view].view.take() else { continue };
@@ -2324,7 +2326,8 @@ impl<'a> WindowCx<'a> {
 
     /// Makes a view in this window; whoever keeps the [`Child`] owns it.
     pub fn new_view<T: View>(&mut self, build: impl FnOnce(&mut Cx<T>) -> T) -> Child<T> {
-        let id = self.core.views.insert(ViewSlot { view: None, root: None, dirty: false, reads_size: false, reads_active: false, subscribers: Vec::new(), timers: Vec::new(), wakes: None });
+        let id =
+            self.core.views.insert(ViewSlot { view: None, root: None, dirty: false, missed: false, reads_size: false, reads_active: false, subscribers: Vec::new(), timers: Vec::new(), wakes: None });
         let view = build(&mut Cx::new(self, id));
         if let Some(slot) = self.core.views.get_mut(id) {
             slot.view = Some(Box::new(view));

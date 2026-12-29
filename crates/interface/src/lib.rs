@@ -13,6 +13,8 @@ pub mod clipboard;
 #[cfg(test)]
 mod clock_tests;
 mod color;
+#[cfg(test)]
+mod detached_tests;
 mod dispatch;
 mod display;
 pub use display::refuse_headless_window;

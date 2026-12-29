@@ -300,8 +300,10 @@ impl WindowCore {
                 }
                 self.nodes[root].parent = parent;
                 self.mark_subtree(root, true);
-                // (It may have changed while it wasn't shown.)
+                // (It may have changed while it wasn't shown, and so may
+                // the views in it.)
                 self.invalidate_view(view);
+                self.invalidate_missed(root);
             }
             return root;
         }
@@ -341,6 +343,22 @@ impl WindowCore {
         }
         self.invalidate_view(view);
         root
+    }
+
+    /// The views under `id` that changed while they were out of the window
+    /// say what they show now.
+    fn invalidate_missed(&mut self, id: NodeId) {
+        let mut stack: SmallVec<[NodeId; 32]> = SmallVec::new();
+        stack.push(id);
+        while let Some(id) = stack.pop() {
+            let Some(node) = self.nodes.get(id) else { continue };
+            stack.extend(node.children.iter().copied());
+            if let Some(view) = node.view_root
+                && self.views.get(view).is_some_and(|slot| slot.missed)
+            {
+                self.invalidate_view(view);
+            }
+        }
     }
 
     /// Takes a node and all it holds out of the tree. (A view placed in
