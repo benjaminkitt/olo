@@ -123,7 +123,7 @@ pub(super) struct Failure {
 
 impl Failure {
     fn current(entry: &NativeSubagent, looked: &super::service::Looked, info: Option<&Value>) -> Option<Self> {
-        let (state, error, _) = super::service::standing(entry, &looked.cls, info, true, (looked.last_output_at, looked.reports, looked.expects));
+        let (state, error, _) = super::service::standing(entry, &looked.cls, info, true, (looked.reports, looked.expects));
         (state == SubagentLiveState::Error)
             .then(|| Self { began: info.and_then(|v| v["turn_started_ms"].as_u64()), why: error_words(state, error, &looked.screen).or_else(|| looked.cls.summary.clone()) })
     }
@@ -2706,7 +2706,7 @@ impl Service {
         let mut text = String::new();
         for row in &rows {
             let looked = self.look(&row.entry, false).await;
-            let (cls, how) = (looked.cls, (looked.last_output_at, looked.reports, looked.expects));
+            let (cls, how) = (looked.cls, (looked.reports, looked.expects));
             let info = inspected.get(&row.entry.id);
             let (state, _, _) = super::service::standing(&row.entry, &cls, info, true, how);
             // (Its question by what it asks, where the conversation's file alone
@@ -2878,7 +2878,7 @@ impl Service {
         // showed before does not make it "running" beside its own
         // `exited_at`. A code review, 2026-11-27.)
         let alive = cls.state != SubagentLiveState::Exited && entry.exited_at.is_none();
-        let (state, error, aborted) = super::service::standing(&entry, &cls, info, alive, (looked.last_output_at, looked.reports, looked.expects));
+        let (state, error, aborted) = super::service::standing(&entry, &cls, info, alive, (looked.reports, looked.expects));
         let tail = tail_of(&screen, 8);
 
         let said = super::service::summary_of(state, &cls, info);
@@ -4399,7 +4399,7 @@ impl Service {
                                     }
                                 }
                                 let info = inspected_now.as_ref().and_then(|m| m.get(&entry.id));
-                                let (eff, _, _) = super::service::standing(entry, &cls, info, true, (looked.last_output_at, looked.reports, looked.expects));
+                                let (eff, _, _) = super::service::standing(entry, &cls, info, true, (looked.reports, looked.expects));
                                 let suppressed = {
                                     let st = self.lock();
                                     Self::question_suppressed_locked(&st, &entry.id, &cls, looked.boxed.as_ref()) || Self::minders_own(&st.reg, caller, &entry.id, eff)
@@ -4478,7 +4478,7 @@ impl Service {
                                 continue 'scan;
                             }
                             let pending = Self::pending_tools(info);
-                            let (state, error, _) = super::service::standing(&entry, &now.cls, info, now.cls.state != SubagentLiveState::Exited, (now.last_output_at, now.reports, now.expects));
+                            let (state, error, _) = super::service::standing(&entry, &now.cls, info, now.cls.state != SubagentLiveState::Exited, (now.reports, now.expects));
                             let in_turn_yet = !is_text && first.state == SubagentLiveState::Idle && state == SubagentLiveState::Working;
                             let not_asked = !is_text && !spec.matches_state(state);
                             if !in_turn_yet && !not_asked {
@@ -5028,6 +5028,15 @@ impl Service {
             }
             Ok(())
         };
+        // A Codex prompt can stay visible between chunks of one answer.
+        // Check the same evidence as status before assigning a new cursor.
+        let mut began_turn = entry.cli.is_agent() && !spec.body.is_empty() && spec.enter && matches!(before.cls.state, SubagentLiveState::Idle | SubagentLiveState::Done);
+        if began_turn && entry.cli == AgentCli::Codex && !before.reports {
+            let inspected = self.inspect(std::slice::from_ref(&entry)).await;
+            had_intervening_await = true;
+            let (state, _, _) = super::service::standing(&entry, &before.cls, inspected.get(&entry.id), true, (before.reports, before.expects));
+            began_turn = matches!(state, SubagentLiveState::Idle | SubagentLiveState::Done);
+        }
         let guard_foreground = entry.cli.is_agent() && !spec.force && (!only_its_zero || as_minder.is_some());
         // Recheck survey ownership and screen right before dispatching if an
         // intervening await ran (e.g., minder `inspect`) or output arrived
@@ -5038,6 +5047,7 @@ impl Service {
             }
             if had_intervening_await || self.out_seq(&entry.id) != out_at_before {
                 let recheck = self.look_ordered(&entry, None).await;
+                began_turn &= matches!(recheck.cls.state, SubagentLiveState::Idle | SubagentLiveState::Done) && recheck.expects == before.expects;
                 if guard_foreground {
                     if let Err(msg) = check_foreground(&recheck, "before dispatch") {
                         return err(msg, 1);
@@ -5087,7 +5097,6 @@ impl Service {
         // and the turn's end says which message it answers (`answers`:
         // this cursor). Sent into a turn already going, it is that
         // turn's, and nothing is told apart.
-        let began_turn = entry.cli.is_agent() && !spec.body.is_empty() && spec.enter && matches!(before.cls.state, SubagentLiveState::Idle | SubagentLiveState::Done);
         if began_turn {
             self.expect_work(&entry, pre_cursor, super::service::taken_up(), true);
         }

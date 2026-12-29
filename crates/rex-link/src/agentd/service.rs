@@ -311,6 +311,9 @@ pub struct Live {
     rows: u16,
     pub last_state: Option<SubagentLiveState>,
     pub(super) last_key: Option<String>,
+    /// A complete turn typed in a tab can fit between two idle reads.
+    turn_screen: Option<u64>,
+    rollout_watch: Option<RolloutWatch>,
     check_gen: u64,
     /// Monotonic generation advanced whenever an answer is committed (`approve`
     /// or `send`): tags `latest_event` outside the 2,000-event log ring so
@@ -859,6 +862,8 @@ impl Live {
             rows: 0,
             last_state: None,
             last_key: None,
+            turn_screen: None,
+            rollout_watch: None,
             check_gen: 0,
             event_gen: 0,
             seen_working: false,
@@ -1098,6 +1103,72 @@ pub fn minder_reports() -> Duration {
     std::env::var("OLO_REX_AGENTS_MINDER_REPORTS_MS").ok().and_then(|v| v.parse().ok()).map_or(MINDER_REPORTS, Duration::from_millis)
 }
 
+/// A Codex that doesn't report its state can finish a turn without
+/// writing to its terminal. Watch just its current rollout and stop
+/// listening as soon as the tab closes or another watch takes over.
+struct RolloutWatch(tokio::task::AbortHandle);
+
+impl Drop for RolloutWatch {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+type RolloutFile = tokio::io::unix::AsyncFd<std::os::fd::OwnedFd>;
+
+impl RolloutWatch {
+    /// Arm before reading the file so a completion arriving during
+    /// inspection is either in the reading or wakes the next one.
+    async fn arm(path: &str) -> Option<RolloutFile> {
+        use std::os::fd::FromRawFd as _;
+        let path = std::ffi::CString::new(path).ok()?;
+        let fd = tokio::task::spawn_blocking(move || {
+            // SAFETY: inotify returns a new descriptor or -1. The owned
+            // descriptor and the path both outlive inotify_add_watch.
+            unsafe {
+                let raw = libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK);
+                if raw < 0 {
+                    return None;
+                }
+                let fd = std::os::fd::OwnedFd::from_raw_fd(raw);
+                let mask = libc::IN_ONESHOT | libc::IN_MODIFY | libc::IN_CLOSE_WRITE | libc::IN_DELETE_SELF | libc::IN_MOVE_SELF;
+                (libc::inotify_add_watch(raw, path.as_ptr(), mask) >= 0).then_some(fd)
+            }
+        })
+        .await
+        .ok()
+        .flatten()?;
+        // SAFETY: the reactor owns this nonblocking descriptor until
+        // the one-shot watch fires or the waiting task is dropped.
+        unsafe { RolloutFile::register_with_interest(fd, tokio::io::Interest::READABLE) }.ok()
+    }
+
+    fn new(service: &Arc<Service>, id: &str, file: RolloutFile, deadline: Option<u64>) -> Self {
+        let service = Arc::downgrade(service);
+        let id = id.to_owned();
+        let task = tokio::spawn(async move {
+            if let Some(at) = deadline {
+                let _ = tokio::time::timeout(Duration::from_millis(at.saturating_sub(now_unix_ms())), file.readable()).await;
+            } else {
+                let _ = file.readable().await;
+            }
+            let Some(service) = service.upgrade() else { return };
+            let mut st = service.lock();
+            if st.frozen {
+                return;
+            }
+            if let Some(live) = st.live.get_mut(&id)
+                && live.rollout_watch.as_ref().is_some_and(|watch| watch.0.id() == tokio::task::id())
+            {
+                live.rollout_watch = None;
+                live.last_key = None;
+                live.poke.notify_one();
+            }
+        });
+        Self(task.abort_handle())
+    }
+}
+
 /// How long a conversation file's word that a turn is on is believed
 /// of an agent that shows no life (`state::TURN_ON_MS`; a test's own:
 /// `OLO_REX_AGENTS_TURN_ON_MS`).
@@ -1129,18 +1200,24 @@ fn written_turn(entry: &NativeSubagent, info: Option<&Value>) -> Option<state::W
     })
 }
 
+/// Codex clears the previous answer at task_started. A message in
+/// an open turn belongs to that turn even during a quiet stream.
+fn file_turn_on(entry: &NativeSubagent, info: Option<&Value>, tx: Option<&str>, turn_ms: Option<u64>) -> bool {
+    let spoke = info.is_some_and(|v| v["last_message"].is_string());
+    state::turn_on(entry.cli, tx, turn_ms, to_unix_ms(entry.started_at).max(0) as u64, transcript_written_ms(entry, info), spoke, now_unix_ms(), turn_on_ms())
+}
+
 /// How a child stands, by its screen (`cls`) settled with its
 /// conversation's file (`info`: `effective_state`), and, where the screen
 /// reads as at rest, by whether the file says a turn is on all the same
-/// (`state::turn_on`: then it is at work). `output_ms`: when its screen
-/// was last written. One rule for `list`, `status`, `watch` and the
+/// (`state::turn_on`: then it is at work). One rule for `list`, `status`, `watch` and the
 /// events, so that none calls at rest what another calls at work.
 pub(super) fn standing(
     entry: &NativeSubagent,
     cls: &ScreenClassification,
     info: Option<&Value>,
     alive: bool,
-    (output_ms, reports, expects): (u64, bool, Option<state::Expected>),
+    (reports, expects): (bool, Option<state::Expected>),
 ) -> (SubagentLiveState, Option<String>, bool) {
     let turn_ms = info.and_then(|v| v["turn_started_ms"].as_u64());
     // (What the file says of a turn before the one it was given is not
@@ -1160,13 +1237,7 @@ pub(super) fn standing(
     }
     // (The file's own times last, and only where they are asked for: a
     // file is looked up for nobody else.)
-    if state == SubagentLiveState::Idle
-        && !aborted
-        && !reports
-        && entry.cli == olo_rex_link::agents::AgentCli::Codex
-        && tx == Some("working")
-        && state::turn_on(entry.cli, tx, turn_ms, to_unix_ms(entry.started_at).max(0) as u64, transcript_written_ms(entry, info), output_ms, now_unix_ms(), turn_on_ms())
-    {
+    if state == SubagentLiveState::Idle && !aborted && !reports && entry.cli == olo_rex_link::agents::AgentCli::Codex && tx == Some("working") && file_turn_on(entry, info, tx, turn_ms) {
         return (SubagentLiveState::Working, None, false);
     }
     (state, error, aborted)
@@ -3281,7 +3352,10 @@ impl Service {
         {
             let mut st = self.lock();
             for item in found {
-                let Ok(v) = serde_json::to_value(&item) else { continue };
+                let Ok(mut v) = serde_json::to_value(&item) else { continue };
+                if let Some(turn) = item.codex_turn {
+                    v["codex_turn"] = Value::String(turn);
+                }
                 let Some(id) = v["id"].as_str().map(str::to_owned) else { continue };
                 if !st.frozen {
                     changed |= st.reg.update_discovered(&id, v["cli_session_id"].as_str(), v["session_confidence"].as_str(), v["transcript_path"].as_str(), v["pid"].as_i64().map(|p| p as i32));
@@ -3505,6 +3579,9 @@ impl Service {
         if live.told.as_ref().is_some_and(|(s, m)| *s == state && *m == summary) {
             return;
         }
+        if live.told.as_ref().is_none_or(|(old, _)| *old != state) {
+            live.last_state_change_at = now_unix_ms();
+        }
         live.told = Some((state, summary.clone()));
         // Suppress public follower frames while `begin_attached` is still
         // awaiting durable registry persistence so a rollback never leaks.
@@ -3603,6 +3680,7 @@ impl Service {
                 if let Some(code) = code {
                     live.exit_code = Some(code);
                 }
+                live.rollout_watch = None;
                 if let Some((_, timer)) = live.model_check.take() {
                     timer.abort();
                 }
@@ -4212,6 +4290,7 @@ impl Service {
             }
             return;
         }
+        let turn_screen = (entry.cli == olo_rex_link::agents::AgentCli::Codex && !looked.reports && looked.cls.state == SubagentLiveState::Idle).then(|| olo_agent_screen::fingerprint(&looked.screen));
         let read_expecting = looked.expected;
         self.model_seen(&entry, &looked);
         let cls = looked.cls;
@@ -4339,12 +4418,14 @@ impl Service {
             // the same screen was passed over, the question told for the rest
             // of the turn.)
             let needs_confirm_retry = (live.unconfirmed || live.pending_handoff || asked_still) && live.confirm_in_flight.is_none();
-            if live.last_state == Some(cls.state) && live.last_key.as_deref() == Some(key.as_str()) && !was_kept && kept.is_none() && live.expects.is_none() && !needs_confirm_retry {
+            let same = live.last_state == Some(cls.state) && live.last_key.as_deref() == Some(key.as_str()) && live.turn_screen == turn_screen;
+            if same && ((!was_kept && kept.is_none() && live.expects.is_none() && !needs_confirm_retry) || (turn_screen.is_some() && live.confirm_in_flight.is_some())) {
                 return;
             }
+            live.turn_screen = turn_screen;
+            live.rollout_watch = None;
             live.last_state = Some(cls.state);
             live.last_key = Some(key.clone());
-            live.last_state_change_at = now_unix_ms();
             live.check_gen = live.check_gen.wrapping_add(1);
             if ((kept.is_some() && live.expects.is_none()) || cls.state == SubagentLiveState::Working) && !asked_still {
                 live.unconfirmed = false;
@@ -4448,6 +4529,18 @@ impl Service {
                 service.poke(&id);
                 return;
             }
+            let rollout = if turn_screen.is_some()
+                && !again.reports
+                && let Some(path) = &entry.transcript_path
+            {
+                #[cfg(test)]
+                let allowed = std::path::Path::new(path).starts_with(&service.paths.dir);
+                #[cfg(not(test))]
+                let allowed = true;
+                if allowed { RolloutWatch::arm(path).await.map(|file| (path.clone(), file)) } else { None }
+            } else {
+                None
+            };
             let inspected = service.inspect(std::slice::from_ref(&entry)).await;
             // (What took a while to read may have been overtaken.)
             if !current(&service) {
@@ -4502,12 +4595,24 @@ impl Service {
                 service.changed.notify_waiters();
                 return;
             }
-            if state == SubagentLiveState::Idle
-                && !again.reports
-                && entry.cli == olo_rex_link::agents::AgentCli::Codex
-                && tx == Some("working")
-                && state::turn_on(entry.cli, tx, turn_ms, to_unix_ms(entry.started_at).max(0) as u64, transcript_written_ms(&entry, info), again.last_output_at, now_unix_ms(), turn_on_ms())
+            let file_turn =
+                state == SubagentLiveState::Idle && !again.reports && entry.cli == olo_rex_link::agents::AgentCli::Codex && tx == Some("working") && file_turn_on(&entry, info, tx, turn_ms);
+            let watched = if let Some((path, file)) = rollout
+                && info.and_then(|v| v["transcript_path"].as_str()) == Some(path.as_str())
+                && matches!(state, SubagentLiveState::Idle | SubagentLiveState::Done)
             {
+                let deadline = (file_turn && last_message.is_none()).then(|| transcript_written_ms(&entry, info).saturating_add(turn_on_ms()));
+                let mut st = service.lock();
+                if st.frozen {
+                    return;
+                }
+                let Some(live) = st.live.get_mut(&id).filter(|l| l.check_gen == generation && l.event_gen == confirm_event_gen && l.exit_code.is_none()) else { return };
+                live.rollout_watch = Some(RolloutWatch::new(&service, &id, file, deadline));
+                true
+            } else {
+                false
+            };
+            if file_turn {
                 {
                     let mut st = service.lock();
                     if st.frozen {
@@ -4517,14 +4622,22 @@ impl Service {
                     if live.check_gen != generation || live.event_gen != confirm_event_gen {
                         return;
                     }
-                    live.held_until = Some(now_unix_ms() + state::TURN_ON_LOOK_MS);
+                    live.held_until = (!watched).then(|| now_unix_ms() + state::TURN_ON_LOOK_MS);
                     live.seen_working = true;
+                    live.unconfirmed = false;
+                    if let Some(given) = live.expects.filter(|x| again.expected == Some(x.seq)) {
+                        live.answers = Some(given.cursor);
+                        live.expects = None;
+                    }
                 }
                 service.tell(&id, SubagentLiveState::Working, None);
-                tokio::time::sleep(Duration::from_millis(state::TURN_ON_LOOK_MS)).await;
-                if !service.lock().frozen {
-                    drop(confirm_guard);
-                    service.poke(&id);
+                if !watched {
+                    // No known path yet or no inotify slot available.
+                    tokio::time::sleep(Duration::from_millis(state::TURN_ON_LOOK_MS)).await;
+                    if !service.lock().frozen {
+                        drop(confirm_guard);
+                        service.poke(&id);
+                    }
                 }
                 return;
             }
@@ -4631,6 +4744,14 @@ impl Service {
                 // still uniquely binds every `--box` / `ToldGrant` token to
                 // this service generation!
                 lb.dedupe_key()
+            } else if state == SubagentLiveState::Done
+                && tx == Some("done")
+                && entry.cli == olo_rex_link::agents::AgentCli::Codex
+                && let Some(turn) = info.and_then(|v| v["codex_turn"].as_str())
+            {
+                // Two manual turns can give the same answer or both
+                // finish silently, without a new send cursor.
+                format!("codex:{turn}")
             } else if !key.is_empty() {
                 key
             } else if state == SubagentLiveState::WaitingQuestion {
@@ -8895,7 +9016,7 @@ mod box_tests {
         let info = |id: &str| json!({ "transcript_state": "waiting", "pending_tools": [{ "id": id, "tool": "AskUserQuestion", "arguments": { "questions": [{ "question": "Ship it to staging first?", "header": "Ship" }] } }] });
         let entry = test_entry("sa-ask", "asker");
         let (a, b) = (info("toolu_a"), info("toolu_b"));
-        let (st, ..) = standing(&entry, &cls, Some(&a), true, (0, false, None));
+        let (st, ..) = standing(&entry, &cls, Some(&a), true, (false, None));
         assert_eq!(st, SubagentLiveState::WaitingQuestion);
         assert_eq!(summary_of(st, &cls, Some(&a)).as_deref(), Some("Ship it to staging first?"));
         // (Shown on the screen, the screen's words: what is drawn is what is asked.)
@@ -9526,6 +9647,87 @@ mod box_tests {
         }
         let read = service.look(&entry, false).await;
         assert_eq!(read.cls.state, SubagentLiveState::Done);
+    }
+
+    const CODEX_START: &str = r#"{"timestamp":"2026-01-01T00:00:00Z","type":"event_msg","payload":{"type":"task_started","turn_id":"one"}}"#;
+    const CODEX_COMMENT: &str = r#"{"type":"event_msg","payload":{"type":"agent_message","phase":"commentary","message":"I will check."}}"#;
+
+    fn private_codex_rollout(target: &MessageTarget, rows: &str) -> PathBuf {
+        let path = target.mock.service.paths.dir.join("private-turn.jsonl");
+        std::fs::write(&path, rows).unwrap();
+        *target.screen.lock().unwrap() = json!({"content":"• I will check.\n\n› Ask Codex to do anything\n"});
+        let mut st = target.mock.service.lock();
+        st.reg.entries[0].transcript_path = Some(path.display().to_string());
+        st.reg.entries[0].started_at = 1_700_000_000_000;
+        path
+    }
+
+    #[tokio::test]
+    async fn a_quiet_codex_stream_and_an_idle_redraw_have_different_turns() {
+        let mut states = Vec::new();
+        for commentary in [true, false] {
+            let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Codex, None).await;
+            let rows = if commentary { format!("{CODEX_START}\n{CODEX_COMMENT}\n") } else { format!("{CODEX_START}\n") };
+            let path = private_codex_rollout(&target, &rows);
+            let quiet = std::time::SystemTime::now() - Duration::from_secs(12);
+            std::fs::File::open(&path).unwrap().set_modified(quiet).unwrap();
+            target.mock.service.lock().live.get_mut("sa-w").unwrap().last_output_at = if commentary { now_unix_ms() - 12_000 } else { now_unix_ms() };
+            let status = target.ask("status", &["worker", "--json"]).await;
+            assert!(status.ok, "{status:?}");
+            states.push(status.data["state"].clone());
+        }
+        assert_eq!(states, [json!("working"), json!("idle")]);
+    }
+
+    #[tokio::test]
+    async fn a_message_in_an_open_codex_turn_does_not_start_a_second_wait() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Codex, Some("• Working (2s • esc to interrupt)\n\n› Ask Codex to do anything\n")).await;
+        private_codex_rollout(&target, &format!("{CODEX_START}\n{CODEX_COMMENT}\n"));
+        let status = target.ask("status", &["worker", "--json"]).await;
+        assert_eq!(status.data["state"], "working", "{status:?}");
+        let result = target.ask("send", &["worker", "Check the UI too", "--enter", "--wait", "--json"]).await;
+        assert!(result.ok && result.data["began_turn"] == false, "{result:?}");
+        assert_eq!(*target.writes.lock().unwrap(), ["Check the UI too", "\r"]);
+    }
+
+    #[tokio::test]
+    async fn a_watch_since_the_first_answer_receives_a_turn_typed_in_the_codex_tab() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Codex, None).await;
+        let service = &target.mock.service;
+        let finished = |text: &str| json!({"type":"event_msg","payload":{"type":"task_complete","last_agent_message":text}}).to_string();
+        let first = format!("{CODEX_START}\n{}\n", finished("First answer"));
+        let path = private_codex_rollout(&target, &first);
+        let entry = service.lock().reg.entries[0].clone();
+        service.watch_child(&entry);
+        service.poke(&entry.id);
+        let previous = target.ask("watch", &["worker", "--since", "0", "--on", "done", "--timeout", "3", "--json"]).await;
+        assert!(previous.ok && previous.data["last_message"] == "First answer", "{previous:?}");
+        // The person types directly in the tab. The prompt looks idle
+        // again before the next screen read, without a program report.
+        let second = CODEX_START.replace("one", "two").replace("00:00:00", "00:01:00");
+        let both = format!("{first}{second}\n{}\n", finished("New answer"));
+        std::fs::write(&path, &both).unwrap();
+        *target.screen.lock().unwrap() = json!({"content":"• New answer\n\n› Ask Codex to do anything\n"});
+        service.lock().live.get_mut("sa-w").unwrap().out_seq += 1;
+        service.transition("sa-w").await;
+        let next = target.ask("watch", &["worker", "--since", &previous.data["cursor"].to_string(), "--on", "done", "--timeout", "3", "--json"]).await;
+        assert!(next.ok && next.data["last_message"] == "New answer", "{next:?}");
+
+        // The next turn says exactly the same thing. No new terminal
+        // output or send cursor distinguishes the two answers.
+        let mut cursor = next.data["cursor"].as_u64().unwrap();
+        let mut rows = both;
+        for (id, message) in [("three", Some("New answer")), ("four", None), ("five", None)] {
+            rows.push_str(&second.replace("two", id));
+            rows.push('\n');
+            rows.push_str(&json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":id,"last_agent_message":message}}).to_string());
+            rows.push('\n');
+            std::fs::write(&path, &rows).unwrap();
+            let last = target.ask("watch", &["worker", "--since", &cursor.to_string(), "--on", "done", "--timeout", "3", "--json"]).await;
+            assert!(last.ok && last.data["last_message"].as_str() == message && last.data["cursor"].as_u64() > Some(cursor), "{last:?}");
+            cursor = last.data["cursor"].as_u64().unwrap();
+        }
+        service.exit(&entry.id, None);
     }
 
     #[tokio::test]

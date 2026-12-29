@@ -443,47 +443,20 @@ pub fn of_the_turn_given(turn_ms: Option<u64>, expected: Option<Expected>) -> bo
     }
 }
 
-/// How long an agent's conversation file is believed that a turn is on
-/// while its screen reads as at rest, counted from its last sign of life
-/// (the screen written, the file written): [`turn_on`].
+/// Grace for a Codex task start with no words yet. A redraw of the
+/// same idle prompt cannot extend this deadline.
 pub const TURN_ON_MS: u64 = 10_000;
-/// And how soon such a screen and file are read again.
+/// Retry interval when a file watch is unavailable.
 pub const TURN_ON_LOOK_MS: u64 = 500;
 
-/// Whether an agent whose screen reads as at rest is in a turn all the
-/// same, by its conversation's file: asked only of a Codex that gives no
-/// word of its own of what it is doing (no OSC 7501 record: an older
-/// Codex, or a service that has not been told yet). One that does is
-/// believed (`classify_screen_rich`), at work and at rest alike: its
-/// file can say "working" for ever of a turn that was killed, where its
-/// own word is "idle". For Codex, whose file says so in
-/// so many words (a `task_started` with no `task_complete` or
-/// `turn_aborted` after it: `transcript_state` "working") and whose
-/// screen has no word of it at times within a turn: the service went by
-/// the screen alone, and a rest that held a quarter of a second was
-/// told as the turn's end, with the agent's first words as its answer
-/// (the ShiftUp lead's items 50 and 51, 2026-11-27: "`olo agent run
-/// codex` returns at Codex's first message as if the turn had ended";
-/// "a Codex tab that is working is listed as `idle` … `quiet_secs: 0`").
-/// Believed only while the agent shows life: its screen written or its
-/// file written within [`TURN_ON_MS`] (a Codex at work writes one or
-/// the other all the time: its clock ticks each second). A file left
-/// saying "working" by a turn that was killed says nothing of an agent
-/// that has been still that long: that one is at rest, and told so.
-/// (`believed_ms`: [`TURN_ON_MS`], or a test's own.)
-///
-/// And only of a turn that began in this child's own life (`turn_ms`,
-/// the time on the file's last `task_started`, against `started_ms`,
-/// when the service asked for the child's tab): a conversation taken
-/// up again brings its file with it, and a turn that was killed in its
-/// life before says "working" there still. Started again with nothing
-/// to do, and slow to say so itself on a loaded host, such a Codex was
-/// "at work" two and a half seconds after its start (the live suite,
-/// 2026-11-27: "resumed-after-kill Codex at rest must NEVER be stuck
-/// working").
+/// A Codex without its own status report can show its prompt while an
+/// answer is streaming. Once it has spoken in this turn, wait for the
+/// rollout to close the turn even if no more bytes arrive for a while.
+/// The reader clears earlier messages at each task start. A task left
+/// open in a previous process cannot keep a resumed tab busy.
 #[allow(clippy::too_many_arguments)]
-pub fn turn_on(cli: AgentCli, transcript_state: Option<&str>, turn_ms: Option<u64>, started_ms: u64, written_ms: u64, output_ms: u64, now_ms: u64, believed_ms: u64) -> bool {
-    cli == AgentCli::Codex && transcript_state == Some("working") && turn_ms.is_some_and(|began| began >= started_ms) && now_ms < written_ms.max(output_ms).saturating_add(believed_ms)
+pub fn turn_on(cli: AgentCli, transcript_state: Option<&str>, turn_ms: Option<u64>, started_ms: u64, written_ms: u64, spoke: bool, now_ms: u64, believed_ms: u64) -> bool {
+    cli == AgentCli::Codex && transcript_state == Some("working") && turn_ms.is_some_and(|began| began >= started_ms) && (spoke || now_ms < written_ms.saturating_add(believed_ms))
 }
 
 /// A child's conversation's file as it stands at a rest: how long it

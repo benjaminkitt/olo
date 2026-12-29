@@ -392,6 +392,9 @@ pub(crate) struct InspectItemResult {
     /// When the last turn in its conversation's file began ([`TranscriptInspection`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     turn_started_ms: Option<u64>,
+    /// Only the host's event log uses the turn identity.
+    #[serde(skip)]
+    pub(crate) codex_turn: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     transcript_error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -879,6 +882,7 @@ struct TranscriptInspection {
     /// doesn't say, or the turn's beginning is further back than what
     /// is read of the file.
     turn_started_ms: Option<u64>,
+    codex_turn: Option<String>,
 }
 
 /// A time as the agents write it in their files ("2026-11-27T13:04:34.832Z",
@@ -1102,7 +1106,7 @@ fn inspect_claude_transcript(path: &Path) -> TranscriptInspection {
     let last_message = (!parts.is_empty()).then(|| parts.join("\n"));
 
     let pending_tool = pending_tools.first().cloned();
-    TranscriptInspection { state, last_message, error, pending_tool, pending_tools, turn_started_ms }
+    TranscriptInspection { state, last_message, error, pending_tool, pending_tools, turn_started_ms, codex_turn: None }
 }
 
 fn extract_claude_text(v: &Value) -> Option<String> {
@@ -1229,7 +1233,7 @@ fn inspect_agy_transcript(path: &Path) -> TranscriptInspection {
     }
 
     let pending_tool = pending_tools.first().cloned();
-    TranscriptInspection { state, last_message, error, pending_tool, pending_tools, turn_started_ms: None }
+    TranscriptInspection { state, last_message, error, pending_tool, pending_tools, turn_started_ms: None, codex_turn: None }
 }
 
 /// A queued prompt can begin before Rex sees the preceding turn rest.
@@ -1384,8 +1388,9 @@ fn inspect_codex_transcript(path: &Path) -> TranscriptInspection {
     }
 
     // When the last turn began: the time on its last `task_started`.
-    let turn_started_ms =
-        parsed.iter().rev().find(|v| v["type"].as_str() == Some("event_msg") && v["payload"]["type"].as_str() == Some("task_started")).and_then(|v| v["timestamp"].as_str()).and_then(iso_ms);
+    let start = parsed.iter().rev().find(|v| v["type"].as_str() == Some("event_msg") && v["payload"]["type"].as_str() == Some("task_started"));
+    let turn_started_ms = start.and_then(|v| v["timestamp"].as_str()).and_then(iso_ms);
+    let mut codex_turn = start.and_then(|v| v["payload"]["turn_id"].as_str());
 
     // Collect all uncompleted function calls in order for H14 screen-matching.
     for v in &parsed {
@@ -1418,6 +1423,8 @@ fn inspect_codex_transcript(path: &Path) -> TranscriptInspection {
                         break;
                     }
                     "task_complete" => {
+                        // A long tool result can push the start out of the tail.
+                        codex_turn = p["turn_id"].as_str().or(codex_turn);
                         // (Codex 0.172 ends a turn that failed, a refused
                         // request or a stream cut short past its retries,
                         // with `task_complete` too, the error in it: read
@@ -1464,7 +1471,8 @@ fn inspect_codex_transcript(path: &Path) -> TranscriptInspection {
     }
 
     let pending_tool = pending_tools.first().cloned();
-    TranscriptInspection { state, last_message, error, pending_tool, pending_tools, turn_started_ms }
+    let codex_turn = codex_turn.filter(|id| !id.is_empty() && id.len() <= 256).map(str::to_owned);
+    TranscriptInspection { state, last_message, error, pending_tool, pending_tools, turn_started_ms, codex_turn }
 }
 
 fn run_inspect() -> i32 {
@@ -1511,7 +1519,7 @@ fn read_transcript(cli: &str, path: Option<&Path>) -> TranscriptInspection {
         ("claude", Some(p)) => inspect_claude_transcript(p),
         ("agy", Some(p)) => inspect_agy_transcript(p),
         ("codex", Some(p)) => inspect_codex_transcript(p),
-        _ => TranscriptInspection { state: "unknown", last_message: None, error: None, pending_tool: None, pending_tools: Vec::new(), turn_started_ms: None },
+        _ => TranscriptInspection { state: "unknown", last_message: None, error: None, pending_tool: None, pending_tools: Vec::new(), turn_started_ms: None, codex_turn: None },
     }
 }
 
@@ -1632,6 +1640,7 @@ fn inspect_items_with(items: &[InspectItemRequest], places: Places, mut read: im
             last_message: p_item.inspected.last_message,
             transcript_state: p_item.inspected.state,
             turn_started_ms: p_item.inspected.turn_started_ms,
+            codex_turn: p_item.inspected.codex_turn,
             transcript_error: p_item.inspected.error,
             pending_tool: p_item.inspected.pending_tool,
             pending_tools: p_item.inspected.pending_tools,
