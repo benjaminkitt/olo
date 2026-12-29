@@ -1490,7 +1490,7 @@ impl Controls {
                     scroller.handle.wheel_row_pitch(page.map_or(0, |p| p.pitch));
                 }
                 let scroll = if let Some(p) = page { scroll.margin(p.margin.0, p.margin.1) } else { scroll };
-                let mut previous_text = false;
+                let mut next_text_gap = row_gap;
                 let items = children(n).enumerate().map(|(index, c)| {
                     let mut row = inside;
                     if scroller.form.is_some() && matches!(c.kind.as_str(), "Form" | "Labeled") {
@@ -1504,8 +1504,16 @@ impl Controls {
                     } else {
                         gutter
                     };
-                    let adjacent = previous_text && lines.is_some();
-                    previous_text = lines.is_some();
+                    let space = if lines.is_some() { next_text_gap } else { row_gap };
+                    next_text_gap = if lines.is_some() {
+                        0.
+                    } else if compact_list && plain_list && lists::heading(c) && groups::text(c) && font_size(c) == style::PLAIN_SIZE && c.string("subject").is_empty() {
+                        // A heading centres the same text in a control. The
+                        // first clickable row already pads its own line.
+                        (row_gap - (m::CONTROL_HEIGHT - plain) * 0.5).max(0.)
+                    } else {
+                        row_gap
+                    };
                     let compact = match &lines {
                         Some(text) => line.filter(|h| !text.caption && text.pitch <= *h),
                         None => line.filter(|_| fits_row(c)),
@@ -1516,7 +1524,6 @@ impl Controls {
                         row.empty_height = height.map(|h| (h - 2. * edge).max(0.));
                     }
                     let edge = if row.line_height.is_some() { 0. } else { edge };
-                    let space = if adjacent { 0. } else { row_gap };
                     let mut item = self.element(c, false, selected, gestures, row, cx);
                     if compact_list {
                         item = groups::measure_wrapping(item, c, &n.key, keep, cx);
@@ -1589,13 +1596,23 @@ impl Controls {
             "ListItem" => {
                 let first = usize::from(n.flag("lead"));
                 let mut fills = false;
-                let mut digits = children(n).rev().take_while(|c| numeric(c)).count();
+                let mut values = children(n).rev().take_while(|c| numeric(c)).count();
+                // A short status can replace a date in the last column.
+                // Keep its caption aligned and the status in its own font.
+                if values == 0
+                    && count >= 3
+                    && let Some(&width) = flow.columns.and_then(|cols| cols.values.first())
+                    && children(n).nth(count - 2).is_some_and(|c| c.string("style") == "caption")
+                    && children(n).next_back().is_some_and(|c| groups::text(c) && c.string("align").is_empty() && natural(c) + 1. <= width)
+                {
+                    values = 1;
+                }
                 if flow.grouped {
                     // A timestamp can label a reading. Keep the first
                     // column flexible even when both use tabular digits.
-                    digits = digits.min(count.saturating_sub(1));
+                    values = values.min(count.saturating_sub(1));
                 }
-                let value_start = count - digits;
+                let value_start = count - values;
                 root = root.items_center().min_h(px(flow.line_height.unwrap_or(m::LIST_ROW))).flex_shrink_0();
                 let timed = children(n).any(|c| c.kind == "DayTrack");
                 let title = children(n).next().is_some_and(|c| c.string("style") == "heading");
@@ -1680,8 +1697,8 @@ impl Controls {
                     } else if heading {
                         item = item.w(px(natural(c) + 1.)).flex_shrink_0();
                     } else if cell.right {
-                        digits -= 1;
-                        if let Some(&w) = flow.columns.and_then(|cols| cols.values.get(digits)) {
+                        values -= 1;
+                        if let Some(&w) = flow.columns.and_then(|cols| cols.values.get(values)) {
                             item = item.w(px(w)).flex_shrink_0();
                         }
                     }

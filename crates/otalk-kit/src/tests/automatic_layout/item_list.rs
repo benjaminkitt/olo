@@ -92,6 +92,70 @@ fn list_selection_reaches_the_well_and_keeps_text_inset() {
 }
 
 #[test]
+fn a_compact_heading_and_its_clickable_rows_share_one_pitch() {
+    let _lint = Lint::new();
+    let hub = open_source(
+        r#"app Distance {
+            state amount = 0
+            view { Panel(density:.compact) {
+                ItemList(name:"Distances") {
+                    Text("Choose an amount", style:.heading)
+                    for i in 1..<5 {
+                        ListItem(name:"Pick {i}", press:()=>amount=i) { Text("{i} km"); Text("{i * 1000} m", digits:true) }
+                    }
+                }
+            } }
+        }"#,
+    );
+    let w = &hub.windows[&1];
+    for scale in SCALES {
+        let nodes = room(w, 360, 320, scale);
+        let lines = lint::drawn(w, review::drawn_lines);
+        let pitch = named(&nodes, "Pick 2").height;
+        let mut last = baseline(&lines, "Choose an amount");
+        for i in 1..=4 {
+            let current = baseline(&lines, &format!("{i} km"));
+            near(current - last, pitch, "heading and amounts");
+            last = current;
+        }
+    }
+    w.close();
+}
+
+#[test]
+fn a_short_status_shares_the_date_column_after_a_caption() {
+    let _lint = Lint::new();
+    let hub = open_source(
+        r#"app Jobs {
+            view { Panel(density:.compact) {
+                ItemList(name:"Jobs") {
+                    ListItem(state:.warning) { Text("Filter"); Text("Sample", style:.caption); Text("3 days late") }
+                    ListItem(state:.normal) { Text("Alarm"); Text("Sample", style:.caption); Text("Today") }
+                    ListItem(state:.normal) { Text("Dryer"); Text("Sample", style:.caption); Text("15 Feb 2027", digits:true) }
+                    ListItem(state:.normal) { Text("Fan"); Text("Demo", style:.caption); Text("Waiting for service") }
+                }
+            } }
+        }"#,
+    );
+    let w = &hub.windows[&1];
+    for scale in SCALES {
+        for width in [330, 720] {
+            room(w, width, 320, scale);
+            let ink = lint::drawn(w, review::drawn_text);
+            let captions: Vec<_> = ink.iter().filter(|t| t.label == "Sample").map(|t| t.left).collect();
+            assert_eq!(captions.len(), 3);
+            near(captions[0], captions[2], "late caption");
+            near(captions[1], captions[2], "today caption");
+            let end = |label: &str| ink.iter().find(|t| t.label == label).unwrap().rect.right();
+            near(end("3 days late"), end("15 Feb 2027"), "late status");
+            near(end("Today"), end("15 Feb 2027"), "today status");
+            assert!(ink.iter().any(|t| t.label == "Waiting for service"), "longer status was cut at {scale}×");
+        }
+    }
+    w.close();
+}
+
+#[test]
 fn plain_list_headings_follow_the_first_and_last_text_edges() {
     let _lint = Lint::new();
     check_headings("", "");
