@@ -7,84 +7,139 @@
 use std::{
     collections::VecDeque,
     future::Future,
-    sync::{
-        Arc, OnceLock,
-        atomic::{AtomicUsize, Ordering},
-    },
-    time::Duration,
+    sync::LazyLock,
+    time::{Duration, Instant},
 };
 
-use olo_sync::{Condvar, Mutex};
+use olo_sync::{Condvar, Mutex, MutexGuard};
 
-use crate::Task;
+use crate::{LooperHandle, Task};
 
 const LINGER: Duration = Duration::from_secs(10);
+const FIRST_RETRY: Duration = Duration::from_millis(25);
+const MAX_RETRY: Duration = Duration::from_secs(2);
+static LIMIT: LazyLock<usize> = LazyLock::new(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).max(2));
 
-struct Pool {
-    queue: Mutex<VecDeque<async_task::Runnable>>,
-    work: Condvar,
-    max: usize,
-    running: AtomicUsize,
-    idle: AtomicUsize,
-    next: AtomicUsize,
+#[cfg(test)]
+mod tests;
+
+#[derive(Default)]
+struct Queue {
+    jobs: VecDeque<async_task::Runnable>,
+    running: usize,
+    idle: usize,
+    next: usize,
+    loopers: Vec<LooperHandle>,
+    retry: Option<(Instant, Duration)>,
 }
 
-fn pool() -> &'static Arc<Pool> {
-    static POOL: OnceLock<Arc<Pool>> = OnceLock::new();
-    POOL.get_or_init(|| {
-        let max = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).max(2);
-        Arc::new(Pool { queue: Mutex::new(VecDeque::new()), work: Condvar::new(), max, running: AtomicUsize::new(0), idle: AtomicUsize::new(0), next: AtomicUsize::new(0) })
-    })
+static QUEUE: LazyLock<Mutex<Queue>> = LazyLock::new(|| Mutex::new(Queue::default()));
+static WORK: LazyLock<Condvar> = LazyLock::new(Condvar::new);
+
+fn queue() -> MutexGuard<'static, Queue> {
+    QUEUE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-impl Pool {
-    fn dispatch(self: &Arc<Self>, runnable: async_task::Runnable) {
-        self.queue.lock().unwrap_or_else(|e| e.into_inner()).push_back(runnable);
-        if self.idle.load(Ordering::Acquire) > 0 {
-            self.work.notify_one();
-            return;
-        }
-        // Nobody is free: another thread, unless there's one a core
-        // already (then the work waits its turn).
-        if self.running.try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < self.max).then_some(n + 1)).is_ok() {
-            let pool = self.clone();
-            let i = self.next.fetch_add(1, Ordering::Relaxed);
-            if std::thread::Builder::new().name(format!("worker-{i}")).spawn(move || pool.work()).is_err() {
-                self.running.fetch_sub(1, Ordering::AcqRel);
-            }
-        } else {
-            self.work.notify_one();
+/// The oldest running looper keeps the retry timer. Work can arrive
+/// before the first looper starts, or outlive the window that sent it.
+pub(crate) fn listen(handle: &LooperHandle) {
+    {
+        let mut q = queue();
+        q.loopers.push(handle.clone());
+        if q.loopers.len() == 1 {
+            q.arm();
         }
     }
+    handle.on_end(|| {
+        let mut q = queue();
+        // Another looper can finish while we remove this one. Check the
+        // former timer owner after removing every looper marked gone.
+        let owner = q.loopers.first().cloned();
+        q.loopers.retain(|h| !h.is_gone());
+        if owner.as_ref().is_some_and(LooperHandle::is_gone) {
+            q.arm();
+        }
+    });
+}
 
-    fn work(self: Arc<Self>) {
-        loop {
-            let runnable = {
-                let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
-                loop {
-                    if let Some(r) = queue.pop_front() {
-                        break Some(r);
-                    }
-                    self.idle.fetch_add(1, Ordering::AcqRel);
-                    let (q, timed_out) = self.work.wait_timeout(queue, LINGER).unwrap_or_else(|e| e.into_inner());
-                    queue = q;
-                    self.idle.fetch_sub(1, Ordering::AcqRel);
-                    if timed_out.timed_out() && queue.is_empty() {
-                        // (Leaving is decided with the queue held, so
-                        // work put now finds either this thread or none
-                        // counted.)
-                        self.running.fetch_sub(1, Ordering::AcqRel);
-                        break None;
-                    }
+impl Queue {
+    fn arm(&self) {
+        let (Some(handle), Some((due, delay))) = (self.loopers.first(), self.retry) else { return };
+        handle.post(move |looper| {
+            looper.after(due.saturating_duration_since(Instant::now()), move |_| {
+                let mut q = queue();
+                if q.retry == Some((due, delay)) {
+                    q.retry = None;
+                    start(q, (delay * 2).min(MAX_RETRY));
                 }
-            };
-            match runnable {
-                Some(r) => {
-                    r.run();
-                }
-                None => return,
+            });
+        });
+    }
+}
+
+fn dispatch(runnable: async_task::Runnable) {
+    let limit = *LIMIT;
+    let mut q = queue();
+    q.jobs.push_back(runnable);
+    if q.retry.is_some() && !q.loopers.is_empty() {
+        return;
+    }
+    // A program without a looper can still try on the next submission.
+    q.retry = None;
+    if q.idle > 0 || q.running >= limit {
+        drop(q);
+        WORK.notify_one();
+        return;
+    }
+    start(q, FIRST_RETRY);
+}
+
+/// Count the starting thread before releasing the queue. If the last
+/// start fails, arrange another attempt without running a job here.
+fn start(mut q: MutexGuard<'_, Queue>, delay: Duration) {
+    q.running += 1;
+    let i = q.next;
+    q.next += 1;
+    drop(q);
+    let launch = || {
+        #[cfg(test)]
+        tests::allow_worker()?;
+        std::thread::Builder::new().name(format!("worker-{i}")).spawn(work)
+    };
+    if let Err(error) = launch() {
+        let mut q = queue();
+        q.running -= 1;
+        if q.running == 0 && !q.jobs.is_empty() {
+            q.retry = Some((Instant::now() + delay, delay));
+            q.arm();
+            drop(q);
+            if delay == FIRST_RETRY {
+                tracing::warn!("could not start a worker for queued jobs: {error}");
             }
         }
+    }
+}
+
+fn work() {
+    loop {
+        let runnable = {
+            let mut q = queue();
+            loop {
+                if let Some(job) = q.jobs.pop_front() {
+                    break job;
+                }
+                q.idle += 1;
+                let (woken, timeout) = WORK.wait_timeout(q, LINGER).unwrap_or_else(|e| e.into_inner());
+                q = woken;
+                q.idle -= 1;
+                if timeout.timed_out() && q.jobs.is_empty() {
+                    // A new job must find either this worker or a free slot.
+                    q.running -= 1;
+                    return;
+                }
+            }
+        };
+        runnable.run();
     }
 }
 
@@ -92,8 +147,7 @@ impl Pool {
 /// looper's task for its result, or have the future send a message when
 /// it's done and `detach` it.
 pub fn spawn<T: Send + 'static>(future: impl Future<Output = T> + Send + 'static) -> Task<T> {
-    let pool = pool().clone();
-    let (runnable, task) = async_task::spawn(future, move |runnable| pool.dispatch(runnable));
+    let (runnable, task) = async_task::spawn(future, dispatch);
     runnable.schedule();
     Task::new(task)
 }
@@ -107,5 +161,5 @@ pub fn run<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Task<T>
 
 /// How many pool threads there are now (for tests and the curious).
 pub fn threads() -> usize {
-    pool().running.load(Ordering::Acquire)
+    queue().running
 }
