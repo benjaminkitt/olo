@@ -5493,6 +5493,9 @@ Scambio del codice di autorizzazione con {}…
 Existing {} account was left untouched.
 L’account {} attuale è rimasto invariato.
 
+A new sign-in replaced this one.
+Un nuovo accesso ha sostituito questo.
+
 Sign-in cancelled. Existing {} account unchanged.
 Accesso annullato. L’account {} attuale è rimasto invariato.
 

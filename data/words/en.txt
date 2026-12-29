@@ -1817,6 +1817,7 @@ Open the URL in your browser, sign in, and paste the authorization code below.
 Open the URL in your browser and enter the one-time code shown above. Sign-in finishes automatically.
 Exchanging authorization code with {}…
 Existing {} account was left untouched.
+A new sign-in replaced this one.
 Sign-in cancelled. Existing {} account unchanged.
 {} sign-in timed out after 10 minutes.
 {} sign-in exited before completing (exit {}).

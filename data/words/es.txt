@@ -5493,6 +5493,9 @@ Canjeando el código de autorización en {}…
 Existing {} account was left untouched.
 La cuenta actual de {} no ha cambiado.
 
+A new sign-in replaced this one.
+Otro inicio de sesión ha sustituido a este.
+
 Sign-in cancelled. Existing {} account unchanged.
 Inicio de sesión cancelado. La cuenta actual de {} no ha cambiado.
 

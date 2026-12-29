@@ -5458,6 +5458,9 @@ Exchanging authorization code with {}…
 Existing {} account was left untouched.
 原有的 {} 账号未更改。
 
+A new sign-in replaced this one.
+新的登录已取代本次登录。
+
 Sign-in cancelled. Existing {} account unchanged.
 已取消登录。原有的 {} 账号未更改。
 

@@ -5458,6 +5458,9 @@ Exchanging authorization code with {}…
 Existing {} account was left untouched.
 現在の {} アカウントに変更はありません。
 
+A new sign-in replaced this one.
+新しいサインインが始まったため、このサインインは終了しました。
+
 Sign-in cancelled. Existing {} account unchanged.
 サインインをキャンセルしました。現在の {} アカウントに変更はありません。
 

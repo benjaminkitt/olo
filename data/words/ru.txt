@@ -5563,6 +5563,9 @@ Exchanging authorization code with {}…
 Existing {} account was left untouched.
 Текущая учётная запись {} не изменилась.
 
+A new sign-in replaced this one.
+Эта попытка входа завершена, так как началась новая.
+
 Sign-in cancelled. Existing {} account unchanged.
 Вход отменён. Текущая учётная запись {} не изменилась.
 

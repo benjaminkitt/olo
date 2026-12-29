@@ -53,6 +53,12 @@ impl Warned {
     }
 }
 
+#[derive(PartialEq)]
+enum CopyButton {
+    Url,
+    DeviceCode,
+}
+
 pub struct ProviderLoginDialog {
     cli: CliKind,
     host_label: String,
@@ -63,8 +69,8 @@ pub struct ProviderLoginDialog {
     url_field: Child<TextField>,
     code_field: Child<TextField>,
     busy: bool,
-    copied_hint: bool,
-    copied_device_code: bool,
+    pending_copy: Option<Arc<()>>,
+    copied: Option<CopyButton>,
     error: Option<String>,
     on_complete: OnProviderSignedIn,
     /// The sign-in the dialog has on the host, shared with its follows ([`Self::follow`]).
@@ -276,8 +282,7 @@ impl ProviderLoginDialog {
     }
 
     fn new(cli: CliKind, host_label: String, is_local: bool, conn: Arc<ArmadaConn>, current_status: AgyAuthStatus, on_complete: OnProviderSignedIn, cx: &mut Cx<Self>) -> Self {
-        let name = provider_name(cli);
-        let url_field = cx.new_view(|_| TextField::new().name("Sign-In URL").hint(olo_kit::tr!("Waiting for {} sign-in URL from host…", name)));
+        let url_field = cx.new_view(|_| TextField::new().name("Sign-In URL"));
         let code_field = cx.new_view(|_| TextField::new().name("Authorization Code").hint("Paste the authorization code returned by the browser…"));
 
         cx.subscribe(&code_field, |this, ev: &TextFieldEvent, cx| match ev {
@@ -295,8 +300,8 @@ impl ProviderLoginDialog {
             url_field,
             code_field,
             busy: true,
-            copied_hint: false,
-            copied_device_code: false,
+            pending_copy: None,
+            copied: None,
             error: None,
             on_complete,
             owned: Arc::default(),
@@ -311,8 +316,8 @@ impl ProviderLoginDialog {
         self.session = None;
         self.busy = true;
         self.error = None;
-        self.copied_hint = false;
-        self.copied_device_code = false;
+        self.pending_copy = None;
+        self.copied = None;
         for field in [&self.url_field, &self.code_field] {
             field.update(cx, |f, cx| {
                 f.set_text(String::new(), cx);
@@ -462,6 +467,10 @@ impl ProviderLoginDialog {
     }
 
     fn apply_session(&mut self, sess: AgyLoginSession, cx: &mut Cx<Self>) {
+        if finished(&sess) || self.session.as_ref().is_none_or(|old| old.login_id != sess.login_id || old.auth_url != sess.auth_url || old.device_code != sess.device_code) {
+            self.pending_copy = None;
+            self.copied = None;
+        }
         self.busy = waiting(&sess, self.cli == CliKind::Codex);
         if let Some(ref url) = sess.auth_url {
             let shown = middle_ellipsize(url, 60);
@@ -492,6 +501,28 @@ impl ProviderLoginDialog {
             self.wait_for_browser(sess.login_id.clone(), cx);
         }
         self.session = Some(sess);
+        cx.invalidate();
+    }
+
+    fn copy(&mut self, button: CopyButton, cx: &mut Cx<Self>) {
+        let Some(session) = self.session.as_ref().filter(|s| !finished(s)) else { return };
+        let text = match button {
+            CopyButton::Url => session.auth_url.as_ref(),
+            CopyButton::DeviceCode => session.device_code.as_ref(),
+        };
+        let Some(text) = text else { return };
+        let pending = Arc::new(());
+        self.pending_copy = Some(pending.clone());
+        self.copied = None;
+        let dialog = cx.view_handle();
+        clipboard::write_then(ClipboardItem::new_string(text.clone()), move |accepted| {
+            dialog.update(move |d, cx| {
+                if d.pending_copy.take_if(|p| Arc::ptr_eq(p, &pending)).is_some() && accepted {
+                    d.copied = Some(button);
+                    cx.invalidate();
+                }
+            });
+        });
         cx.invalidate();
     }
 
@@ -550,20 +581,8 @@ impl View for ProviderLoginDialog {
                     open_url_in_browser(url);
                 }
             }
-            ProviderLoginMsg::CopyUrl => {
-                if let Some(url) = self.session.as_ref().and_then(|s| s.auth_url.clone()) {
-                    clipboard::write(ClipboardItem::new_string(url));
-                    self.copied_hint = true;
-                    cx.invalidate();
-                }
-            }
-            ProviderLoginMsg::CopyDeviceCode => {
-                if let Some(code) = self.session.as_ref().and_then(|s| s.device_code.clone()) {
-                    clipboard::write(ClipboardItem::new_string(code));
-                    self.copied_device_code = true;
-                    cx.invalidate();
-                }
-            }
+            ProviderLoginMsg::CopyUrl => self.copy(CopyButton::Url, cx),
+            ProviderLoginMsg::CopyDeviceCode => self.copy(CopyButton::DeviceCode, cx),
             ProviderLoginMsg::SubmitCode => self.submit_code(cx),
             ProviderLoginMsg::Restart => self.start_session(cx),
             // (Closing ends the sign-in on the host: the dialog's Drop.)
@@ -627,7 +646,7 @@ impl View for ProviderLoginDialog {
             .items_center()
             .gap(px(m::TIGHT))
             .child(Button::new("Open in Browser").enabled(has_url && !ended).on_click(cx.msg(ProviderLoginMsg::OpenUrl)))
-            .child(Button::new(if self.copied_hint { "Copied!" } else { "Copy URL" }).enabled(has_url && !ended).on_click(cx.msg(ProviderLoginMsg::CopyUrl)))
+            .child(Button::new(if self.copied == Some(CopyButton::Url) { "Copied!" } else { "Copy URL" }).enabled(has_url && !ended).on_click(cx.msg(ProviderLoginMsg::CopyUrl)))
             .child(Button::new("New Sign-In Link").enabled(!self.busy).on_click(cx.msg(ProviderLoginMsg::Restart)));
 
         let step1_box = BBox::new(olo_kit::tr!("1. Authenticate with {}", name)).child(TextControl::new(cx, &self.url_field).label("Sign-In URL:").divider(div_x)).child(url_actions);
@@ -645,17 +664,9 @@ impl View for ProviderLoginDialog {
                 shown = shown.color(style::disabled_text(&olo_kit::theme::palette()));
             }
             BBox::new("2. Enter Device Code in Browser")
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(m::SPACING))
-                        .w_full()
-                        .child(shown)
-                        .child(Button::new(if self.copied_device_code { "Copied!" } else { "Copy Code" }).enabled(has_code && !ended).on_click(cx.msg(ProviderLoginMsg::CopyDeviceCode))),
-                )
+                .child(div().flex().flex_row().items_center().justify_between().gap(px(m::SPACING)).w_full().child(shown).child(
+                    Button::new(if self.copied == Some(CopyButton::DeviceCode) { "Copied!" } else { "Copy Code" }).enabled(has_code && !ended).on_click(cx.msg(ProviderLoginMsg::CopyDeviceCode)),
+                ))
                 .child(StringView::new(step2_status).size(style::SMALL_SIZE).dim(true).wrap(true))
         } else {
             BBox::new("2. Paste Authorization Code")
@@ -861,7 +872,11 @@ mod tests {
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("sign-in-words");
         let sock = dir.join("d.sock");
-        let _asked = serve(&sock, |request| match request {
+        let started = AtomicBool::new(false);
+        let _asked = serve(&sock, move |request| match request {
+            Request::ProviderLoginStart { .. } if started.swap(true, Ordering::SeqCst) => {
+                Ok(ResponseData::AgyLoginSession(AgyLoginSession { detail: Some("A new sign-in replaced this one.".into()), ..session_of("replaced", CliKind::Antigravity, AgyLoginState::Cancelled) }))
+            }
             Request::ProviderLoginStart { .. } => Ok(ResponseData::AgyLoginSession(AgyLoginSession {
                 detail: Some("Existing Antigravity account was left untouched.".into()),
                 error: Some("Google did not accept that authorization code. It may have expired or been used already. Start a new sign-in and try again.".into()),
@@ -873,6 +888,8 @@ mod tests {
         olo_kit::lint::until_drawn(&window, "the refusal", |d, _| d.error.is_some());
         assert!(shows(&window, "Das bisherige Antigravity-Konto bleibt unverändert."));
         assert!(shows(&window, "Google hat den Code abgelehnt. Er ist vielleicht abgelaufen oder wurde bereits verwendet. Melden Sie sich erneut an."));
+        ask(&window, |d, cx| d.message(ProviderLoginMsg::Restart, cx));
+        assert!(comes_to_show(&window, "Diese Anmeldung wurde durch eine neue ersetzt."));
         window.close();
     }
 
@@ -968,6 +985,15 @@ mod tests {
         let (window, signed_in) = dialog(&sock, CliKind::Codex);
         assert!(comes_to_show(&window, "CODE-first"), "the code that came after the link");
         assert!(!shows(&window, olo_kit::words::tr("Complete Sign-In")), "the device-code form offers Complete Sign-In");
+        crate::tree_rows::refused_copy(|| {
+            ask(&window, |d, cx| {
+                d.message(ProviderLoginMsg::CopyUrl, cx);
+                d.message(ProviderLoginMsg::CopyDeviceCode, cx);
+            })
+        });
+        assert!(enabled(&window, "Button", "Copy URL") && enabled(&window, "Button", "Copy Code"), "the clipboard refused both copies");
+        ask(&window, |d, cx| d.message(ProviderLoginMsg::CopyDeviceCode, cx));
+        assert!(comes_to_show(&window, "Copied!"));
         ask(&window, |d, cx| d.message(ProviderLoginMsg::Restart, cx));
         assert_eq!(signed_in.recv_timeout(WAIT), Ok((Some("second@example.com".to_owned()), None)), "the new code was not followed");
         assert!(asked.try_iter().all(|r| !matches!(r, Request::AgyLoginSubmitCode { .. })), "a device-code sign-in sent a code");
@@ -1333,6 +1359,8 @@ mod tests {
         reaches(&polls, 20);
         let asking = olo_kit::tr!("Requesting {} sign-in URL from host {}…", "Codex", "build-box");
         assert!(shows(&window, &asking), "step 2 stopped asking the host");
+        let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_text);
+        assert!(!lines.iter().any(|line| line.label.starts_with("Waiting for Codex")), "the URL field repeats the request");
         assert!(!shows(&window, paste), "the line for pasting a code showed");
         for name in ["Open in Browser", "Copy URL", "Copy Code"] {
             assert!(!enabled(&window, "Button", name), "{name} was on before the code came");

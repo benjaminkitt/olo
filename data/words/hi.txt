@@ -5493,6 +5493,9 @@ Exchanging authorization code with {}…
 Existing {} account was left untouched.
 {} का मौजूदा खाता नहीं बदला।
 
+A new sign-in replaced this one.
+नया लॉगिन शुरू होने से यह लॉगिन रुक गया।
+
 Sign-in cancelled. Existing {} account unchanged.
 लॉगिन रद्द हो गया। {} का मौजूदा खाता नहीं बदला।
 

@@ -397,7 +397,7 @@ impl AgyAuthManager {
                 cleanup_session(&active);
                 let mut snap = active.snapshot.lock().unwrap().clone();
                 snap.state = AgyLoginState::Cancelled;
-                snap.detail = Some(cancelled_detail(cli));
+                snap.detail = Some(SIGN_IN_REPLACED.into());
                 return Ok(snap);
             }
             self.sessions.lock().unwrap().insert(login_id.clone(), active.clone());
@@ -502,13 +502,13 @@ impl AgyAuthManager {
         let snap = {
             // (Under the lock an install holds: a cancel that comes first rules the install
             // out, and one that comes after leaves it Completed.)
-            let _current = self.current.lock().unwrap();
+            let current = self.current.lock().unwrap();
             active.cancelled.store(true, Ordering::SeqCst);
             let mut snap = active.snapshot.lock().unwrap();
             // (A finished sign-in keeps its outcome.)
             if !finished(snap.state) {
                 snap.state = AgyLoginState::Cancelled;
-                snap.detail = Some(cancelled_detail(active.cli));
+                snap.detail = Some(if current.as_deref() == Some(login_id) { cancelled_detail(active.cli) } else { SIGN_IN_REPLACED.into() });
             }
             snap.clone()
         };
@@ -576,9 +576,13 @@ impl AgyAuthManager {
             }
             let mut snap = active.snapshot.lock().unwrap();
             let name = cli_display_name(active.cli);
-            if active.cancelled.load(Ordering::SeqCst) || current.as_deref() != Some(snap.login_id.as_str()) {
+            if active.cancelled.load(Ordering::SeqCst) {
+                // Cancel recorded why this sign-in ended under the same lock.
+                return;
+            }
+            if current.as_deref() != Some(snap.login_id.as_str()) {
                 snap.state = AgyLoginState::Cancelled;
-                snap.detail = Some(cancelled_detail(active.cli));
+                snap.detail = Some(SIGN_IN_REPLACED.into());
                 return;
             }
             // (The admission is held until what the program reads has been checked below.)
@@ -1514,7 +1518,8 @@ fn remove_stale(home: &Path, rel: &'static str) -> Result<(), Missed> {
     }
 }
 
-/// What a sign-in says when it was cancelled, by a person or by a newer sign-in.
+const SIGN_IN_REPLACED: &str = "A new sign-in replaced this one.";
+
 fn cancelled_detail(cli: CliKind) -> String {
     format!("Sign-in cancelled. Existing {} account unchanged.", cli_display_name(cli))
 }
@@ -2076,5 +2081,16 @@ esac
         mgr.submit_code(&second.login_id, "unified:second@example.com").unwrap();
         assert_eq!(settled(&mgr, &second.login_id).state, AgyLoginState::Completed);
         assert_eq!(mgr.status().email.as_deref(), Some("second@example.com"));
+
+        // A replacement must also be explained when the older dialog already has its link.
+        let linked = settled(&mgr, &mgr.start_login().unwrap().login_id);
+        assert_eq!(linked.state, AgyLoginState::AwaitingCode);
+        let last = mgr.start_login().unwrap();
+        let cancelled = mgr.cancel_login(&last.login_id).unwrap();
+        let replaced = mgr.poll_login(&linked.login_id).unwrap();
+        assert_eq!(replaced.state, AgyLoginState::Cancelled);
+        assert_eq!(first.detail.as_deref(), Some("A new sign-in replaced this one."));
+        assert_eq!(replaced.detail, first.detail);
+        assert_eq!(cancelled.detail.as_deref(), Some("Sign-in cancelled. Existing Antigravity account unchanged."));
     }
 }

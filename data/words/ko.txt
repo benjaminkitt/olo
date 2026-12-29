@@ -5458,6 +5458,9 @@ Exchanging authorization code with {}…
 Existing {} account was left untouched.
 기존 {} 계정은 변경되지 않았습니다.
 
+A new sign-in replaced this one.
+새 로그인이 시작되어 이 로그인이 종료되었습니다.
+
 Sign-in cancelled. Existing {} account unchanged.
 로그인을 취소했습니다. 기존 {} 계정은 변경되지 않았습니다.
 

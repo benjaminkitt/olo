@@ -5493,6 +5493,9 @@ Autorisatiecode uitwisselen met {}…
 Existing {} account was left untouched.
 Het huidige account voor {} is ongewijzigd.
 
+A new sign-in replaced this one.
+Een nieuwe aanmelding heeft deze vervangen.
+
 Sign-in cancelled. Existing {} account unchanged.
 Aanmelding geannuleerd. Het huidige account voor {} is ongewijzigd.
 

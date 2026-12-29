@@ -5493,6 +5493,9 @@ Autorisierungscode wird bei {} eingelöst…
 Existing {} account was left untouched.
 Das bisherige {}-Konto bleibt unverändert.
 
+A new sign-in replaced this one.
+Diese Anmeldung wurde durch eine neue ersetzt.
+
 Sign-in cancelled. Existing {} account unchanged.
 Anmeldung abgebrochen. Das bisherige {}-Konto bleibt unverändert.
 

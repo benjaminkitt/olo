@@ -5493,6 +5493,9 @@ Exchanging authorization code with {}…
 Existing {} account was left untouched.
 Le compte {} actuel n’a pas changé.
 
+A new sign-in replaced this one.
+Une nouvelle connexion a remplacé celle-ci.
+
 Sign-in cancelled. Existing {} account unchanged.
 Connexion annulée. Le compte {} actuel n’a pas changé.
 
