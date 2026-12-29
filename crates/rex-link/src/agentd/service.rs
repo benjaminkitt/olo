@@ -11346,7 +11346,7 @@ mod box_tests {
                     match method.as_str() {
                         "session.list" => Ok(json!({ "sessions": [{ "session_id": "sess-1" }] })),
                         "session.view" => Ok(json!({ "session_id": "sess-1", "windows": [
-                            { "window_id": "win-lead", "layers": [{ "blocks": [{ "block_id": "blk-lead" }] }] },
+                            { "window_id": "win-lead", "layers": [{ "blocks": [{ "block_id": "block:blk-lead" }] }] },
                             { "window_id": "win-other", "layers": [{ "blocks": [{ "block_id": "blk-other" }] }] },
                         ] })),
                         // (A window, and no pane of it.)
