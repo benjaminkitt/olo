@@ -219,6 +219,12 @@ impl Destination {
     }
 }
 
+enum Visit {
+    Draw,
+    Leaving,
+    BackOrForward,
+}
+
 impl ArmadaApp {
     pub(super) fn navigation_blocked(&self) -> bool {
         self.settings_unread.is_some() || self.question_open()
@@ -372,9 +378,14 @@ impl ArmadaApp {
     // A redraw can complete a visit begun by a click, an arrival or a
     // connection. Keep scroll and filter changes on the current entry.
     pub(super) fn note_place(&mut self, cx: &Cx<Self>, leaving: bool) {
+        self.record_place(cx, if leaving { Visit::Leaving } else { Visit::Draw });
+    }
+
+    fn record_place(&mut self, cx: &Cx<Self>, when: Visit) {
         if self.settings_unread.is_some() || self.navigation.restoring || self.navigation.installing.is_some() {
             return;
         }
+        let leaving = !matches!(when, Visit::Draw);
         if self.helm.active {
             self.remember_helm(cx, leaving);
             return;
@@ -384,9 +395,10 @@ impl ArmadaApp {
         }
         let Some(to) = self.remember_destination(leaving) else { return };
         let same = self.navigation.visits.as_ref().is_some_and(|v| v.here().to == to);
-        // A command can change the selected agent and then select its
-        // tab. Only the completed view belongs in history.
-        if leaving && !same && self.navigation.visits.is_some() {
+        // A command can select an agent and then its tab. Skip that
+        // intermediate view. Back and Forward start a new command, so
+        // the preceding choice is complete even before its first draw.
+        if matches!(when, Visit::Leaving) && !same && self.navigation.visits.is_some() {
             return;
         }
         let place = self.here(to, cx);
@@ -494,7 +506,7 @@ impl ArmadaApp {
         if self.navigation_blocked() {
             return;
         }
-        self.note_place(cx, true);
+        self.record_place(cx, Visit::BackOrForward);
         self.navigation.pending = None;
         let Some(h) = self.navigation.visits.clone() else { return };
         self.try_step(h, by, cx);

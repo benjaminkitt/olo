@@ -22,7 +22,28 @@ pub struct PinOf {
 /// A control of a pin's: a field, a check box or a select, by its id.
 pub(super) type ControlOf = (PinOf, String);
 
+/// The pin may be folded when Send is pressed. Keep the grids that
+/// skipped blank cells while it was open at this width and revision.
+#[derive(Default)]
+pub(super) struct Drawn {
+    pub(super) controls: Controls,
+    pub(super) narrow: std::collections::HashSet<Vec<usize>>,
+    width: f32,
+    revision: (i64, i64, u64),
+}
+
+impl Drawn {
+    pub(super) fn begin(last: Option<Self>, revision: (i64, i64, u64), width: f32) -> Self {
+        let narrow = last.filter(|old| old.width == width && old.revision == revision).map(|old| old.narrow).unwrap_or_default();
+        Self { width, revision, narrow, controls: Controls::default() }
+    }
+}
+
 impl PinsPane {
+    pub(super) fn controls_revision(&self, pin: &PinInfo) -> (i64, i64, u64) {
+        (pin.updated_at, pin.data_updated_at, self.changes.get(&pin.name).copied().unwrap_or_default())
+    }
+
     /// `pin`, one of the project shown, as what is kept for it is kept.
     pub(super) fn of(&self, pin: &PinInfo) -> PinOf {
         PinOf { host: self.host.clone(), tree: self.tree.clone().unwrap_or_default(), name: pin.name.clone(), made: pin.created_at }
@@ -42,8 +63,15 @@ impl PinsPane {
     /// sections folded then, where it has them still. (Taken from the drawing: a count of its
     /// blocks made again can come to more than were drawn, and it left out a field on screen.)
     pub(super) fn controls(&self, pin: &PinInfo) -> Controls {
-        let mut controls = self.drawn.get(&self.of(pin)).cloned().unwrap_or_default();
-        controls.keep_those_of(pin);
+        let Some(last) = self.drawn.get(&self.of(pin)) else { return Controls::default() };
+        let mut controls = last.controls.clone();
+        let same = last.revision == self.controls_revision(pin);
+        controls.keep_those_of(
+            pin,
+            &|section, cell| self.has_folded(pin, section, cell),
+            &|row| self.row_block_press(pin, row.iter().copied()).map(|(_, stands, words)| stands && words.is_some()),
+            &|path| same && last.narrow.contains(path),
+        );
         controls
     }
 
@@ -475,7 +503,17 @@ mod tests {
         let conn = conn_to(&sock);
         let canary = serde_json::json!({ "type": "select", "id": "place", "label": "Or", "options": ["Canary"] });
         let start = plan("t", "Plan", &[place("Staging"), canary], 1);
-        let window = open(move |cx| on_pins(vec![start], Some(conn), cx));
+        let window = open(move |cx| on_pins(Vec::new(), Some(conn), cx));
+        // Send on the first preview. A second draw already remembers Staging.
+        ask(&window, move |app, cx| {
+            app.pins_came(vec![start.clone()], cx);
+            let _ = app.preview_pin_box(cx, &start, 480.0);
+            let pin = app.pins_pane.of(&start);
+            app.message(Msg::Pins(super::super::PinsMsg::Press { pin, action: "send".into(), row: None, button: "send".into() }), cx);
+            cx.invalidate();
+        });
+        assert_eq!(sent(&asked).1, serde_json::json!({ "place": "Staging" }));
+        answered(&window);
         choose_place(&window, "Staging", "1", "Production");
         assert_eq!(send(&window, &asked).1, serde_json::json!({ "place": "Production" }));
         window.close();
@@ -839,6 +877,29 @@ mod tests {
         set_open(&window, long(false, later + 120_000));
         until_nodes(&window, "the pin without room for its field", |nodes| named(nodes, "TextInput", "note").is_empty());
         assert_eq!(send(&window, &asked).1, serde_json::json!({}), "not drawn any more, and sent");
+
+        // A wide grid keeps even empty cells. At the wider size those
+        // cells put the field past the end, even with More folded.
+        let grid = |points: f32, stamp| {
+            let mut pin = long(true, stamp);
+            pin.wide = true;
+            for column in pin.view["children"][1]["children"][0]["columns"].as_array_mut().unwrap() {
+                column["width"] = serde_json::json!(points);
+            }
+            pin
+        };
+        set_open(&window, grid(140.0, later + 180_000));
+        set_note(&window, "only on a narrow grid");
+        fold_more(&window, true);
+        until_nodes(&window, "More folded", |nodes| named(nodes, "TextInput", "note").is_empty());
+        crate::projects::test_host::drawn_sized(&window, 1800.0, 760.0, |_| true);
+        let resized = send(&window, &asked).1;
+        answered(&window);
+        crate::projects::test_host::drawn_sized(&window, 1060.0, 760.0, |_| true);
+        set_open(&window, grid(140.0, later + 240_000));
+        set_note(&window, "before a change of columns");
+        send_as_it_comes(&window, grid(32.0, later + 300_000));
+        assert_eq!([resized, sent(&asked).1], [serde_json::json!({}), serde_json::json!({})], "an earlier layout sent a hidden field");
         window.close();
     }
 
@@ -969,6 +1030,27 @@ mod tests {
         let window = open(move |cx| on_pins(vec![start], Some(conn), cx));
         set_note(&window, "ship it");
         assert_eq!(sent_folded(&window, &asked), serde_json::json!({ "note": "ship it" }), "drawn, folded with its section, and not sent");
+
+        // Eleven folded sections use the same grid. Cells beyond the
+        // draw limit of one section cannot use up the next one's budget.
+        let mut children: Vec<Value> = (0..11)
+            .map(|n| {
+                serde_json::json!({
+                    "type": "section", "id": format!("log{n}"), "title": "Log", "collapsed": true,
+                    "children": [{ "type": "grid", "columns": ["A","B","C","D","E","F","G","H"], "rows": "{{rows}}" }]
+                })
+            })
+            .collect();
+        children.extend([
+            field("note"),
+            serde_json::json!({"type": "select", "id": "from", "options": "{{places}}", "value": "Staging"}),
+            serde_json::json!({"type": "select", "id": "to", "options": "{{places}}", "value": "Production"}),
+        ]);
+        let mut pin = in_more(children, olo_armada_proto::now_ms() + 60_000);
+        pin.data = serde_json::json!({"rows":vec![vec![vec!["x"; 8]; 8]; 50], "places":["Staging","Production"]});
+        set_open(&window, pin);
+        set_note(&window, "both choices");
+        assert_eq!(sent_folded(&window, &asked), serde_json::json!({"note":"both choices", "from":"Staging", "to":"Production"}));
         window.close();
     }
 
@@ -1000,6 +1082,24 @@ mod tests {
         set_open(&window, PinInfo { presses: vec![press], ..in_more([vec![row], lines(395), vec![field("note")]].concat(), stamp) });
         set_note(&window, "ship it");
         assert_eq!(sent_folded(&window, &asked), serde_json::json!({ "note": "ship it" }), "drawn after the pressed row, and not sent");
+
+        // An unpressed row still has a button. Its field is block 401
+        // even if Send arrives before the next draw.
+        set_open(&window, in_more(vec![field("note")], stamp + 2));
+        set_note(&window, "unsent");
+        let plain = serde_json::json!({ "type": "row", "children": [{ "type": "button", "label": "Test", "action": "test" }] });
+        send_as_it_comes(&window, in_more([vec![plain], lines(395), vec![field("note")]].concat(), stamp + 3));
+        let before_draw = sent(&asked).1;
+
+        // A nested row still belongs to the pressed outer row. Its
+        // inner button stays in view and counts towards the limit.
+        let row = serde_json::json!({"type":"row", "children":[button("outer"), {"type":"row", "children":[{"type":"row", "children":[button("inner")]}]}]});
+        let mut pin = in_more([vec![row], lines(392), vec![field("note")]].concat(), stamp + 4);
+        pin.presses = ["outer", "inner"].map(|name| olo_armada_proto::PinPress { id: name.into(), action: name.into(), at: stamp + 5, ..Default::default() }).into();
+        set_open(&window, pin);
+        let drawn = until_nodes(&window, "the nested row", |nodes| !named(nodes, "Button", "outer").is_empty());
+        let after_fold = sent_folded(&window, &asked);
+        assert_eq!((before_draw, named(&drawn, "Button", "inner").len(), after_fold), (serde_json::json!({}), 1, serde_json::json!({})));
         window.close();
     }
 }

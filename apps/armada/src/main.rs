@@ -18867,6 +18867,14 @@ mod projects_shown {
         press_row(&window, olo_kit::words::tr("Vault"));
         ask(&window, |app, cx| app.message(Msg::SidebarFiltered(String::new()), cx));
         assert_eq!(here(), (MainTab::Vault, String::new()));
+        // Two commands can arrive before the window draws Agent Pins.
+        ask(&window, |app, cx| {
+            app.message(Msg::SelectTab(MainTab::Pins.index()), cx);
+            assert_eq!(app.tab, MainTab::Pins);
+            assert!(app.command("back", cx));
+        });
+        olo_kit::lint::until_drawn(&window, "Back from Agent Pins", |app, _| app.tab != MainTab::Pins);
+        assert_eq!(here(), (MainTab::Vault, String::new()), "Back skipped Vault");
         back_to(&window, MainTab::Board);
         assert_eq!(here().1, "build", "Back from Vault brought the filter Status was come to with");
         window.close();

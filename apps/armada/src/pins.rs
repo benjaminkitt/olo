@@ -43,7 +43,6 @@ use std::sync::Arc;
 use olo_armada_proto::PinInfo;
 use olo_armada_proto::activity::{PinCounted, PinNew};
 use olo_armada_proto::pin_source::{PinSource, SourceAsk};
-use olo_armada_proto::pin_view::controls::Controls;
 use olo_kit::{
     ClipboardItem, MouseDownEvent, Pixels, Point, ScrollHandle,
     widgets::{BBox, Graph, ScrollView, Series, WrapColumn, WrapTable, separator},
@@ -106,8 +105,8 @@ pub struct PinsPane {
     show_choice: HashSet<String>,
     tables: HashMap<(PinOf, usize), ListModel>,
     /// The controls each pin was last drawn with, and those of the pin being drawn.
-    drawn: HashMap<PinOf, Controls>,
-    asks: Controls,
+    drawn: HashMap<PinOf, forms::Drawn>,
+    asks: forms::Drawn,
     /// The pins may not be those the host has: its list of them failed, or they are from a
     /// connection since lost. None of their buttons is pressed till it says.
     pub(crate) unsure: bool,
@@ -286,7 +285,7 @@ pub struct PinsPane {
     attach_why: Option<String>,
     /// What goes with a press on its way, by its serial, and by block: taken out of the block
     /// while it goes, as the bar's files are, and back on it where the press doesn't go.
-    pressing: HashMap<u64, Vec<(crate::attachments::PinSlot, pin_attach::Held)>>,
+    pressing: HashMap<u64, pin_attach::PressedFiles>,
     /// How far putting a press's files in its owner's folder is, by block.
     attach_progress: HashMap<crate::attachments::PinSlot, crate::transfers::Progress>,
     /// Why a press with a block's files didn't go, said on the block till it changes.
@@ -1093,7 +1092,7 @@ impl ArmadaApp {
                     // pin as it is shown now: what was held for another owner goes to nobody.)
                     let Ok(held) = self.press_files(&of, cx) else { return };
                     let serial = self.pins_pane.local_press(&info, &action, None, button, None, empties);
-                    let files = self.pins_pane.files_pressed(serial, held);
+                    let files = self.files_pressed(serial, held);
                     let told = cx.messenger();
                     let request = Request::PinAction { tree_id: tree_id.clone(), name: pin.clone(), action, values: Value::Object(values), attached: None, grid: None, ticked: None };
                     cx.work(
@@ -2253,7 +2252,7 @@ impl PinsPane {
             return boxed.child(foot);
         }
         let mut count = 0usize;
-        self.asks = Default::default();
+        self.asks = forms::Drawn::begin(self.drawn.remove(&of), self.controls_revision(pin), width);
         self.show_choice.clear();
         self.grids = 0;
         self.path.clear();
@@ -2506,7 +2505,8 @@ impl PinsPane {
                 {
                     return self.pressed_in_place(pin, words.clone(), at, true, width);
                 }
-                let outer = std::mem::replace(&mut self.in_row_block, press.is_some());
+                let outer = self.in_row_block;
+                self.in_row_block |= press.is_some();
                 let row = self.pin_row(cx, pin, block, (&nths, &children), width, count, depth, at);
                 self.in_row_block = outer;
                 match press.and_then(|(at, stands, _)| self.press_said(pin, &at, stands, width)) {
@@ -2782,7 +2782,7 @@ impl PinsPane {
                     .into_element()
             }
             "field" => {
-                self.asks.add(block, data);
+                self.asks.controls.add(block, data);
                 let id = block.get("id").and_then(Value::as_str).unwrap_or("field").to_owned();
                 let key = self.pin_field(pin, &id, clean(&prop_text(block, data, "placeholder"), MOST_LABEL), prop_text(block, data, "value"), cx);
                 let label = clean(&prop_text(block, data, "label"), MOST_LABEL);
@@ -2810,7 +2810,7 @@ impl PinsPane {
                 col.into_element()
             }
             "checkbox" => {
-                self.asks.add(block, data);
+                self.asks.controls.add(block, data);
                 let id = block.get("id").and_then(Value::as_str).unwrap_or("checkbox").to_owned();
                 let of = self.of(pin);
                 let on = *self.checks.entry((of.clone(), id.clone())).or_insert_with(|| prop(block, data, "value").as_bool().unwrap_or(false));
@@ -2820,7 +2820,7 @@ impl PinsPane {
                 )
             }
             "select" => {
-                self.asks.add(block, data);
+                self.asks.controls.add(block, data);
                 let id = block.get("id").and_then(Value::as_str).unwrap_or("select").to_owned();
                 let says: Vec<String> = match prop(block, data, "options") {
                     Value::Array(options) => options.iter().map(said).collect(),
@@ -2834,16 +2834,19 @@ impl PinsPane {
                 let key = (of.clone(), id.clone());
                 // (What the person chose, wherever it is among them now; while it isn't, what
                 // the select starts as.)
-                let kept = self.choices.get(&key).and_then(|chosen| says.iter().position(|o| o == chosen));
+                let choice = self.choices.get(&key);
+                let kept = choice.and_then(|chosen| says.iter().position(|o| o == chosen));
                 let chosen = kept.unwrap_or_else(|| {
                     let starts = prop_text(block, data, "value");
                     says.iter().position(|o| *o == starts).unwrap_or(0)
                 });
-                if kept.is_some() {
+                // The first select sets the initial choice. A second select
+                // with the same ID may have different options.
+                let shows_choice = choice.is_none() || kept.is_some();
+                if shows_choice {
                     self.show_choice.insert(id.clone());
                 }
-                // (Of two selects with one id, the one that shows the person's choice is heard.)
-                if kept.is_some() || !self.show_choice.contains(&id) {
+                if shows_choice || !self.show_choice.contains(&id) {
                     self.seen.insert(key.clone(), says[chosen].clone());
                 }
                 self.choices.entry(key).or_insert_with(|| says[chosen].clone());
@@ -3003,6 +3006,11 @@ impl PinsPane {
         let mut table = WrapTable::new(if named.is_empty() { pin.title.clone() } else { named }, columns, width);
         let widths: Vec<f32> = (0..across).map(|c| table.cell_width(c)).collect();
         let folds = table.folds();
+        if folds {
+            self.asks.narrow.insert(self.path.clone());
+        } else {
+            self.asks.narrow.remove(&self.path);
+        }
         // (What Find marks in it: a row's words, in whichever cells they are. Asked while its
         // rows still read from the data: with `literal` set, one that takes them from there
         // had none.)

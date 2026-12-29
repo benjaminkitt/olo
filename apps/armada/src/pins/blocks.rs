@@ -559,7 +559,7 @@ impl PinsPane {
             let mut asks = std::mem::take(&mut self.asks);
             let stands = Stands { before: at - 1 - held_blocks, depth, path: &self.path, cell: self.row.is_some() };
             let pressed = |row: &[&Value]| self.row_block_press(pin, row.iter().copied()).filter(|_| !self.in_row_block).map(|(_, stands, words)| stands && words.is_some());
-            asks.add_folded(block, data, stands, &|section, cell| self.has_folded(pin, section, cell), &pressed);
+            asks.controls.add_folded(block, data, stands, &|section, cell| self.has_folded(pin, section, cell), &pressed, &|path| asks.narrow.contains(path));
             self.asks = asks;
             self.left = left.unwrap_or(self.left);
             return col.into_element();

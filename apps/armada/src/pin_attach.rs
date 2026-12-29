@@ -57,20 +57,30 @@ pub(crate) struct Held {
     files: Attachments,
 }
 
-impl PinsPane {
-    /// How many of `slot`'s files are on their way with presses.
-    fn going(&self, slot: &PinSlot) -> usize {
-        self.pressing.values().flatten().filter(|(of, _)| of == slot).map(|(_, held)| held.files.files().len()).sum()
-    }
+/// Files travel with the press. Only the visit that sent them can
+/// put a notice on the window's status line when the reply arrives.
+pub(super) struct PressedFiles {
+    connection: u64,
+    project: u64,
+    blocks: Vec<(PinSlot, Held)>,
+}
 
+impl ArmadaApp {
     /// What [`ArmadaApp::press_files`] took out of a pin's blocks goes with press `serial`: the
     /// files, by block.
     pub(super) fn files_pressed(&mut self, serial: u64, held: Vec<(PinSlot, Held)>) -> Vec<(PinSlot, Vec<Attached>)> {
         let files = held.iter().map(|(slot, held)| (slot.clone(), held.files.files().to_vec())).collect();
         if !held.is_empty() {
-            self.pressing.insert(serial, held);
+            self.pins_pane.pressing.insert(serial, PressedFiles { connection: self.connect_generation, project: self.project_generation, blocks: held });
         }
         files
+    }
+}
+
+impl PinsPane {
+    /// How many of `slot`'s files are on their way with presses.
+    fn going(&self, slot: &PinSlot) -> usize {
+        self.pressing.values().flat_map(|press| &press.blocks).filter(|(of, _)| of == slot).map(|(_, held)| held.files.files().len()).sum()
     }
 
     /// Attach block `block` of pin `pin` (`at` its place among the pin's blocks), `width`
@@ -312,6 +322,13 @@ impl ArmadaApp {
     /// What is held for this project's attach blocks kept only where its pin is still
     /// shown with that block and that owner: the rest emptied, said, and sent to nobody.
     pub(super) fn attached_kept(&mut self, cx: &mut Cx<Self>) {
+        self.check_attachments(true, cx);
+    }
+
+    fn check_attachments(&mut self, report: bool, cx: &mut Cx<Self>) {
+        if !self.pins_confirmed() {
+            return;
+        }
         let pins = &self.pins;
         let mut emptied = Vec::new();
         let mut attached = std::mem::take(&mut self.pins_pane.attached);
@@ -330,7 +347,9 @@ impl ArmadaApp {
                     return true;
                 }
             };
-            emptied.push(said);
+            if report {
+                emptied.push(said);
+            }
             false
         });
         self.pins_pane.attached = attached;
@@ -349,7 +368,7 @@ impl ArmadaApp {
     /// What is attached to pin `of`'s blocks, to go with a press of it, by block: checked
     /// again against the pin as it is shown now ([`Self::attached_kept`]: what was held for
     /// another owner, or a block it no longer has, emptied, said and sent to nobody), and
-    /// taken out of the blocks while it goes ([`PinsPane::files_pressed`]). Err where the pin
+    /// taken out of the blocks while it goes ([`Self::files_pressed`]). Err where the pin
     /// can't take them now (a host older, its owner a program or gone): said on each block, and
     /// nothing of the press sent.
     pub(super) fn press_files(&mut self, of: &PinOf, cx: &mut Cx<Self>) -> Result<Vec<(PinSlot, Held)>, ()> {
@@ -391,11 +410,12 @@ impl ArmadaApp {
     /// Whether it was said there.
     pub(super) fn press_files_ended(&mut self, serial: u64, sent: &Result<(), Option<(String, String)>>, mut left: FilesByBlock, cx: &mut Cx<Self>) -> bool {
         let Some(pressed) = self.pins_pane.pressing.remove(&serial) else { return false };
+        let here = pressed.connection == self.connect_generation && pressed.project == self.project_generation && !self.leaving_host();
         // (Where any of its files may be on the host, no block says that nothing was sent.)
         let nothing = left.values().all(Vec::is_empty);
         let mut said_there = false;
         let mut stay = Vec::new();
-        for (slot, pressed) in pressed {
+        for (slot, pressed) in pressed.blocks {
             if self.pins_pane.going(&slot) == 0 {
                 self.pins_pane.attach_progress.remove(&slot);
             }
@@ -407,8 +427,10 @@ impl ArmadaApp {
                 Some(since) if since.owner == pressed.owner => since.files.give_back(pressed.files),
                 // (The pin is another's since, and has files for them: these were not.)
                 Some(since) => {
-                    let said = olo_kit::tr!("What you attached to “{}” was taken off and sent to nobody: it is {}’s now.", since.title, since.owner);
-                    self.say(left.iter().fold(said, |said, left| format!("{said} {left}")), true, cx);
+                    if here {
+                        let said = olo_kit::tr!("What you attached to “{}” was taken off and sent to nobody: it is {}’s now.", since.title, since.owner);
+                        self.say(left.iter().fold(said, |said, left| format!("{said} {left}")), true, cx);
+                    }
                     continue;
                 }
                 None => {
@@ -438,10 +460,10 @@ impl ArmadaApp {
             stay.extend(left.map(|left| (slot, left)));
         }
         // (Back on a pin that is another's now, or gone: emptied, said, sent to nobody.)
-        self.attached_kept(cx);
+        self.check_attachments(here, cx);
         // (What stays in a folder is said, though its block is gone.)
         for (slot, left) in stay {
-            if !self.pins_pane.attach_said.contains_key(&slot) {
+            if here && !self.pins_pane.attach_said.contains_key(&slot) {
                 self.say(left, true, cx);
             }
         }
@@ -685,8 +707,8 @@ mod tests {
     /// its block, taken as not sent, while it was on its way.
     #[test]
     fn a_press_refused_after_its_pin_was_made_again_leaves_the_new_pins_files_alone() {
-        static ANSWERS: [Gate; 4] = [Gate::new(), Gate::new(), Gate::new(), Gate::new()];
-        const NAMES: [&str; 4] = ["first.png", "second.png", "third.png", "fourth.png"];
+        static ANSWERS: [Gate; 6] = [const { Gate::new() }; 6];
+        const NAMES: [&str; 6] = ["first.png", "second.png", "third.png", "fourth.png", "fifth.png", "sixth.png"];
         // (By the file it brings, each once the test says: the fourth taken, the rest refused.)
         fn says(request: &Request) -> Option<Result<ResponseData, &'static str>> {
             let Request::PinAction { attached: Some(attached), .. } = request else { return None };
@@ -747,11 +769,42 @@ mod tests {
         ANSWERS[3].open();
         until_nodes(&window, "the last press's end", |_| ask(&window, |app, _| !app.pins_pane.locals.values().any(|own| own.asking)));
         assert_eq!(attached(&window), Vec::<String>::new(), "sent, still on the block");
+
+        // A refused listing cannot tell us whether the pin was removed.
+        made_again(&window, "b-x", 10);
+        choose(10, "b-x", 4);
+        assert_eq!(go(), "put b-x/fifth.png");
+        ask(&window, |app, cx| app.pins_replaced(Vec::new(), cx));
+        ANSWERS[4].open();
+        let settled = || olo_kit::lint::until_drawn(&window, "the press to return its files", |app, _| app.pins_pane.pressing.is_empty());
+        settled();
+        made_again(&window, "b-x", 10);
+        let returned = attached(&window);
+
+        // Another owner has a file on the same block. A refusal from
+        // this visit must leave the next visit's status line alone.
+        made_again(&window, "b-x", 11);
+        choose(11, "b-x", 5);
+        assert_eq!(go(), "put b-x/sixth.png");
+        made_again(&window, "b-2", 11);
+        choose(11, "b-2", 3);
+        ask(&window, |app, cx| {
+            app.set_active_tree(Some("other".into()), cx);
+            app.pins_came(Vec::new(), cx);
+            app.set_active_tree(Some("t".into()), cx);
+            app.pins_came(vec![PinInfo { created_at: 11, ..asking("b-2", 2, 11) }], cx);
+            app.toast = None;
+        });
+        ANSWERS[5].open();
+        settled();
+        assert_eq!((returned, said(&window)), (vec![String::from("fifth.png")], None));
+        assert_eq!(attached(&window), ["fourth.png"]);
+
         let went = asked.try_iter().filter_map(|request| match request {
             Request::PinAction { attached: Some(attached), .. } => Some(format!("{}: {}", attached.owner, attached.files.into_values().flatten().collect::<Vec<_>>().join(", "))),
             _ => None,
         });
-        assert_eq!(went.collect::<Vec<_>>(), ["b-x: first.png", "b-x: second.png", "b-x: third.png", "b-2: fourth.png"]);
+        assert_eq!(went.collect::<Vec<_>>(), ["b-x: first.png", "b-x: second.png", "b-x: third.png", "b-2: fourth.png", "b-x: fifth.png", "b-x: sixth.png"]);
         window.close();
     }
 
