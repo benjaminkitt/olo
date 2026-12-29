@@ -16,6 +16,10 @@ mod test_language;
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
 pub mod agent;
 pub mod ago;
 mod app;

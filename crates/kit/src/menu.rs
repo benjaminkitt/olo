@@ -2835,8 +2835,12 @@ pub fn on_quit_shortcut(quit: fn()) {
 }
 
 pub(crate) fn quit_from_shortcut() {
-    let quit = QUIT_SHORTCUT.get().copied().unwrap_or(olo_interface::quit);
-    quit();
+    if let Some(quit) = QUIT_SHORTCUT.get() {
+        quit();
+    } else {
+        // Ask as Deskbar does so a document can still refuse to close.
+        crate::proxy().send(crate::roster::QuitAsked);
+    }
 }
 
 /// The command of the window's menu bar that keystroke `k` chooses, if

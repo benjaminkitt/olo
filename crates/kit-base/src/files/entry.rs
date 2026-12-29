@@ -638,6 +638,7 @@ impl Entry {
             Err(e) => return Err(e.into()),
         }
         // (Looked at again: the move refused may have taken a while.)
+        self.in_its_folder()?;
         self.unchanged(&mut draft)?;
         match calls.link(self.fd(), &draft.name, &self.name) {
             Ok(()) => {
@@ -677,6 +678,7 @@ impl Entry {
                     Err(e) if unsupported(&e) => moves = false,
                     Err(e) => return Err(e.into()),
                 }
+                self.in_its_folder()?;
                 self.unchanged(&mut draft)?;
             }
             match calls.link(self.fd(), &draft.name, &name) {
@@ -729,6 +731,7 @@ impl Entry {
                 // (The mode first, as its sync can take a while: nothing
                 // that waits comes between the last look and the move.)
                 self.follow_mode(&mut draft, Some(asked), calls)?;
+                self.in_its_folder()?;
                 self.unchanged(&mut draft)?;
                 if !holds(&self.name) {
                     return Err(Refused::Changed { kept: None });
@@ -1299,15 +1302,18 @@ mod tests {
     #[test]
     fn a_folder_moved_away_during_a_save_gets_nothing() {
         type Road = fn(&Entry, Draft<'_>, &Identity, &Test) -> Result<Saved, Refused>;
-        let roads: [(&str, bool, Step, Road, &[&str]); 6] = [
-            ("road a", true, Step::Put, |e, d, _, t| e.put_new(d, t), &[]),
-            ("road a, several names", true, Step::Put, |e, d, _, t| e.put_new_first(d, [OsString::from("New 2.txt")], t).map(|_| Saved::Done), &[]),
-            ("road b", false, Step::Put, |e, d, was, t| e.replace(d, was, t), &[]),
-            ("in place", false, Step::Put, |e, d, _, t| e.put_in_place(d, t), &[]),
-            ("road c", false, Step::SecondName, |e, d, was, t| e.replace_keeping(d, was, OsStr::new("Notes (original).txt"), &mut std::iter::empty(), t), &[]),
-            ("road c", false, Step::Put, |e, d, was, t| e.replace_keeping(d, was, OsStr::new("Notes (original).txt"), &mut std::iter::empty(), t), &["Notes (original).txt"]),
+        let roads: [(&str, bool, Step, Option<How>, Road, &[&str]); 9] = [
+            ("road a", true, Step::Put, None, |e, d, _, t| e.put_new(d, t), &[]),
+            ("road a, several names", true, Step::Put, None, |e, d, _, t| e.put_new_first(d, [OsString::from("New 2.txt")], t).map(|_| Saved::Done), &[]),
+            ("road b", false, Step::Put, None, |e, d, was, t| e.replace(d, was, t), &[]),
+            ("road a, fallback", true, Step::Put, Some(How::NoReplace), |e, d, _, t| e.put_new(d, t), &[]),
+            ("road a, several names, fallback", true, Step::Put, Some(How::NoReplace), |e, d, _, t| e.put_new_first(d, [OsString::from("New 2.txt")], t).map(|_| Saved::Done), &[]),
+            ("road b, fallback", false, Step::Put, Some(How::Exchange), |e, d, was, t| e.replace(d, was, t), &[]),
+            ("in place", false, Step::Put, None, |e, d, _, t| e.put_in_place(d, t), &[]),
+            ("road c", false, Step::SecondName, None, |e, d, was, t| e.replace_keeping(d, was, OsStr::new("Notes (original).txt"), &mut std::iter::empty(), t), &[]),
+            ("road c", false, Step::Put, None, |e, d, was, t| e.replace_keeping(d, was, OsStr::new("Notes (original).txt"), &mut std::iter::empty(), t), &["Notes (original).txt"]),
         ];
-        for (road, new, step, go, kept) in roads {
+        for (road, new, step, fallback, go, kept) in roads {
             let scratch = tempfile::tempdir().unwrap();
             let (out, moved) = (scratch.path().join("out"), scratch.path().join("moved"));
             std::fs::create_dir(&out).unwrap();
@@ -1318,10 +1324,14 @@ mod tests {
             draft.write(b"mine").unwrap();
             draft.seal(None).unwrap();
             let (o, m) = (out.clone(), moved.clone());
-            let test = Test::default().before(step, move || {
+            let move_folder = move || {
                 std::fs::rename(&o, &m).unwrap();
                 std::fs::create_dir(&o).unwrap();
-            });
+            };
+            let test = match fallback {
+                None => Test::default().before(step, move_folder),
+                Some(how) => Test { no: vec![how], ..Test::default() }.after_move(move_folder),
+            };
             let saved = go(&entry, draft, &was, &test);
             assert!(matches!(&saved, Err(Refused::Failed { error, .. }) if error.kind() == io::ErrorKind::NotFound), "{road}, before {step:?}: {saved:?}");
             let mut left: Vec<String> = kept.iter().map(|n| n.to_string()).chain(["Notes.txt".into()]).collect();

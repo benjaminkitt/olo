@@ -59,6 +59,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use olo_protocol::UnixDeadlineStream;
 use serde::{Deserialize, Serialize};
 
 /// One menu item.
@@ -383,9 +384,9 @@ pub enum Query {
     FieldLabels(u32, mpsc::Sender<Option<Vec<FieldLabel>>>),
     /// The trees of the surfaces with these protocol ids, pickable only.
     Hints(Vec<u32>, mpsc::Sender<Vec<WindowTree>>),
-    /// Give the keyboard to the widget with this tree id (in the window
-    /// with the keyboard, else the first that has it).
-    Focus(u64),
+    /// Give the keyboard to this widget in the active window and report
+    /// whether it took focus.
+    Focus(u64, mpsc::Sender<bool>),
     /// The same in the window with this surface; whether it took it.
     FocusIn(FocusIn, mpsc::Sender<bool>),
     Frames(mpsc::Sender<Vec<FrameTimes>>),
@@ -410,12 +411,10 @@ pub struct MoveReply(UnixStream);
 
 impl MoveReply {
     /// Send one complete line and close the connection before exec.
-    pub fn send(mut self, answer: crate::moving::Moved) -> std::io::Result<()> {
+    pub fn send(self, answer: crate::moving::Moved) -> std::io::Result<()> {
         let mut line = serde_json::to_vec(&answer)?;
         line.push(b'\n');
-        self.0.set_write_timeout(Some(WAIT))?;
-        self.0.write_all(&line)?;
-        self.0.flush()
+        UnixDeadlineStream::from_stream_until(self.0, Instant::now() + WAIT).write_all(&line)
     }
 }
 
@@ -425,8 +424,14 @@ const TREE_WAIT: Duration = Duration::from_millis(1500);
 /// The lint's opt-in tree request waits for its display and window loopers.
 pub const INPUT_TREE_HANG_GUARD: Duration = Duration::from_secs(60);
 
-/// How long the app has to answer (it may be busy drawing).
-const WAIT: Duration = Duration::from_millis(400);
+/// One pass over the windows, and the longer pass for a layout review.
+pub const WINDOW_WAIT: Duration = Duration::from_secs(1);
+pub const REVIEW_WAIT: Duration = Duration::from_secs(3);
+
+// Menus and trees wait on the same window loopers. Leave time for the
+// reply to reach the caller after the app has finished answering.
+const WAIT: Duration = TREE_WAIT;
+const REPLY_GRACE: Duration = Duration::from_millis(400);
 
 /// A page may have to check several enclosing frames before it can
 /// deliver an action. The caller allows extra time to find the window.
@@ -452,7 +457,7 @@ fn invocation_result(page: bool, reply: mpsc::Receiver<InvocationResult>) -> ser
 
 /// How long a move may take to be under way (its state saved, a copy
 /// started).
-pub(crate) const MOVE_REQUEST_LIMIT: Duration = Duration::from_secs(4).saturating_add(WAIT);
+pub(crate) const MOVE_REQUEST_LIMIT: Duration = Duration::from_secs(4).saturating_add(REPLY_GRACE);
 
 fn socket_path(pid: u32) -> PathBuf {
     let rt = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
@@ -496,10 +501,29 @@ fn sweep(ours: &std::path::Path) {
         let name = e.file_name();
         let Some(name) = name.to_str() else { continue };
         let pid = name.strip_prefix("olo-menus-").and_then(|n| n.strip_suffix(".sock")).or_else(|| name.strip_prefix("olo-restore-").and_then(|n| n.strip_suffix(".json")));
-        let Some(pid) = pid else { continue };
-        if pid.parse::<u32>().is_ok() && !std::path::Path::new("/proc").join(pid).exists() {
+        let Some(pid) = pid.and_then(|s| s.parse::<libc::pid_t>().ok()).filter(|pid| *pid > 0) else { continue };
+        // SAFETY: signal zero checks a single process without signalling
+        // it. Only ESRCH means it is gone. EPERM can mean a live app.
+        if unsafe { libc::kill(pid, 0) } == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
             let _ = std::fs::remove_file(e.path());
         }
+    }
+}
+
+// Both listeners serve one connection at a time. A partial line or a
+// caller that never reads its reply must let the next question through.
+fn read_request(socket: UnixStream) -> Option<(UnixStream, String)> {
+    let mut reader = BufReader::new(UnixDeadlineStream::from_stream_until(socket, Instant::now() + WAIT));
+    let mut line = String::new();
+    reader.read_line(&mut line).ok()?;
+    reader.get_ref().check_deadline().ok()?;
+    Some((reader.into_inner().into_stream(), line))
+}
+
+fn send_answer(socket: UnixStream, answer: serde_json::Result<String>) {
+    if let Ok(mut line) = answer {
+        line.push('\n');
+        let _ = UnixDeadlineStream::from_stream_until(socket, Instant::now() + WAIT).write_all(line.as_bytes());
     }
 }
 
@@ -513,12 +537,7 @@ pub fn listen(to: impl Fn(Query) + Send + 'static) -> Option<Listening> {
         .name("menus".into())
         .spawn(move || {
             for s in listener.incoming().flatten() {
-                let _ = s.set_read_timeout(Some(WAIT));
-                let mut line = String::new();
-                let mut reader = BufReader::new(&s);
-                if reader.read_line(&mut line).is_err() {
-                    continue;
-                }
+                let Some((s, line)) = read_request(s) else { continue };
                 let answer = match serde_json::from_str::<Ask>(&line) {
                     Ok(Ask::Menus(_)) => {
                         let (tx, rx) = mpsc::channel();
@@ -548,8 +567,9 @@ pub fn listen(to: impl Fn(Query) + Send + 'static) -> Option<Listening> {
                         invocation_result(page, rx)
                     }
                     Ok(Ask::Focus(id)) => {
-                        to(Query::Focus(id));
-                        serde_json::to_string(&serde_json::json!({ "ok": true }))
+                        let (tx, rx) = mpsc::channel();
+                        to(Query::Focus(id, tx));
+                        serde_json::to_string(&serde_json::json!({ "ok": rx.recv_timeout(WAIT).unwrap_or(false) }))
                     }
                     Ok(Ask::FocusIn(ask)) => {
                         let (tx, rx) = mpsc::channel();
@@ -633,10 +653,7 @@ pub fn listen(to: impl Fn(Query) + Send + 'static) -> Option<Listening> {
                     }
                     Err(_) => continue,
                 };
-                if let Ok(answer) = answer {
-                    let _ = (&s).write_all(answer.as_bytes());
-                    let _ = (&s).write_all(b"\n");
-                }
+                send_answer(s, answer);
             }
         })
         .ok()?;
@@ -704,11 +721,7 @@ pub fn serve(pid: u32, served: Served) -> std::io::Result<Serving> {
                 }
                 continue;
             };
-            let _ = s.set_read_timeout(Some(WAIT));
-            let mut line = String::new();
-            if BufReader::new(&s).read_line(&mut line).is_err() {
-                continue;
-            }
+            let Some((s, line)) = read_request(s) else { continue };
             let answer = match serde_json::from_str::<Ask>(&line) {
                 Ok(Ask::Menus(_)) => serde_json::to_string(&Menus { app_id: served.app_id.clone(), entries: (served.menus)() }),
                 Ok(Ask::Invoke(cmd)) => {
@@ -735,10 +748,7 @@ pub fn serve(pid: u32, served: Served) -> std::io::Result<Serving> {
                 Ok(Ask::FieldLabels(_)) => Ok("null".into()),
                 Err(_) => continue,
             };
-            if let Ok(answer) = answer {
-                let _ = (&s).write_all(answer.as_bytes());
-                let _ = (&s).write_all(b"\n");
-            }
+            send_answer(s, answer);
         }
     })?;
     Ok(serving)
@@ -751,28 +761,31 @@ pub const TREE_WAIT_FOR: Duration = TREE_WAIT;
 /// ([`serve`]'s, or a kit app's): for a program whose socket one of
 /// several helpers answers, to know when the one that did has gone.
 pub fn answered(pid: u32) -> bool {
-    UnixStream::connect(socket_path(pid)).is_ok()
+    UnixDeadlineStream::connect_until(&socket_path(pid), Instant::now() + WAIT).is_ok()
 }
 
 fn ask(pid: u32, ask: &Ask) -> Option<String> {
-    let s = UnixStream::connect(socket_path(pid)).ok()?;
-    if matches!(ask, Ask::FieldLabels(_)) && peer_pid(&s).and_then(|p| u32::try_from(p).ok()) != Some(pid) {
+    let budget = match ask {
+        Ask::TreeAfterInput(_) => INPUT_TREE_HANG_GUARD + REPLY_GRACE,
+        Ask::Review(_) | Ask::ReviewMenus(_) => REVIEW_WAIT + REPLY_GRACE,
+        Ask::Invoke(command) | Ask::InvokeIn(InvokeIn { command, .. }) | Ask::InvokeWindow(InvokeIn { command, .. }) if page_key(command).is_some() => PAGE_ACTION_WAIT + TREE_WAIT,
+        // These first find the window, then ask it to act.
+        Ask::Invoke(_) | Ask::InvokeIn(_) | Ask::InvokeWindow(_) | Ask::Focus(_) => WINDOW_WAIT * 2 + REPLY_GRACE,
+        _ => WAIT + REPLY_GRACE,
+    };
+    let deadline = Instant::now() + budget;
+    let socket = UnixDeadlineStream::connect_until(&socket_path(pid), deadline).ok()?.into_stream();
+    if matches!(ask, Ask::FieldLabels(_)) && peer_pid(&socket).and_then(|p| u32::try_from(p).ok()) != Some(pid) {
         return None;
     }
-    s.set_read_timeout(Some(match ask {
-        Ask::TreeAfterInput(_) => INPUT_TREE_HANG_GUARD + WAIT,
-        Ask::WindowPicture(_) => TREE_WAIT + WAIT,
-        Ask::Tree(_) | Ask::FieldLabels(_) | Ask::Review(_) | Ask::ReviewMenus(_) => TREE_WAIT + WAIT,
-        Ask::Invoke(command) | Ask::InvokeIn(InvokeIn { command, .. }) | Ask::InvokeWindow(InvokeIn { command, .. }) if page_key(command).is_some() => PAGE_ACTION_WAIT + TREE_WAIT,
-        _ => WAIT * 2,
-    }))
-    .ok()?;
-    s.set_write_timeout(Some(WAIT)).ok()?;
+    let mut stream = UnixDeadlineStream::from_stream_until(socket, deadline);
     let mut line = serde_json::to_string(ask).ok()?;
     line.push('\n');
-    (&s).write_all(line.as_bytes()).ok()?;
+    stream.write_all(line.as_bytes()).ok()?;
     let mut answer = String::new();
-    BufReader::new(&s).read_line(&mut answer).ok()?;
+    let mut reader = BufReader::new(stream);
+    reader.read_line(&mut answer).ok()?;
+    reader.get_ref().check_deadline().ok()?;
     Some(answer)
 }
 
@@ -840,8 +853,8 @@ pub fn menus_window(pid: u32, surface: u32) -> InWindow<Menus> {
     serde_json::from_value(answer).map_or(InWindow::Unanswered, InWindow::Done)
 }
 
-/// Give the keyboard to the widget with tree id `node` in the kit app
-/// with process id `pid`. Blocks briefly: call it off the UI thread.
+/// Ask the app with process id `pid` to focus widget `node`. Returns
+/// true if the widget took focus. Call it off the UI thread.
 pub fn focus(pid: u32, node: u64) -> bool {
     ask(pid, &Ask::Focus(node)).and_then(|a| serde_json::from_str::<serde_json::Value>(&a).ok()).is_some_and(|v| v["ok"] == true)
 }
@@ -907,29 +920,69 @@ pub(crate) fn ask_move(pid: u32, to: &crate::moving::MoveTo, deadline: Instant) 
 
 /// The layout review of each window of the kit app with process id
 /// `pid` (None if it isn't one, or doesn't answer in time). Blocks for
-/// up to two seconds: call it off the UI thread.
+/// the review and its reply. Call it off the UI thread.
 pub fn review(pid: u32) -> Option<Vec<WindowReview>> {
     serde_json::from_str(&ask(pid, &Ask::Review(true))?).ok()
 }
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::{Child, Command, Stdio};
+
+    #[cfg(target_os = "linux")]
+    use super::test_child::wait;
+
+    #[cfg(not(target_os = "linux"))]
+    fn wait(app: &mut Child, deadline: Instant) -> std::process::ExitStatus {
+        while Instant::now() < deadline {
+            if let Some(status) = app.try_wait().unwrap() {
+                return status;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = app.kill();
+        let _ = app.wait();
+        panic!("the command server did not exit");
+    }
+
+    // listen() sweeps the app's runtime folder. Give each test a private
+    // one with room for the socket name, even under a long TMPDIR.
+    fn socket_child(piped: bool) -> Option<(tempfile::TempDir, Child)> {
+        let thread = std::thread::current();
+        let test = thread.name().unwrap();
+        let invocation = test_invocation::Invocation { marker: "OLO_TEST_MENUS", test, args: &["--exact", test, "--nocapture"] };
+        if invocation.is_child() {
+            return None;
+        }
+        let dir = crate::test_dir::with_limit("menus-", 107 - "/olo-menus-4294967295.sock".len());
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.env_clear().env("HOME", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env("TMPDIR", dir.path());
+        if piped {
+            command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        }
+        let child = invocation.prepare(&mut command).spawn().unwrap();
+        Some((dir, child))
+    }
+
+    fn private_runtime() -> bool {
+        let Some((_dir, mut child)) = socket_child(false) else { return true };
+        assert!(wait(&mut child, Instant::now() + Duration::from_secs(60)).success());
+        false
+    }
 
     #[test]
     fn invocation_replies_keep_their_wire_meaning() {
         use serde_json::{Value, json};
 
-        const CHILD: &str = "OLO_TEST_INVOKE_REPLIES";
-        if std::env::var_os(CHILD).is_none() {
-            let dir = crate::test_dir::with_limit("invoke-", 107 - "/olo-menus-4294967295.sock".len());
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
-                .env(CHILD, "1")
-                .env("XDG_RUNTIME_DIR", dir.path())
-                .status()
-                .unwrap();
-            assert!(status.success());
+        if !private_runtime() {
             return;
         }
 
@@ -944,6 +997,13 @@ mod tests {
             };
             let result = match command.as_str() {
                 "save" => InvocationResult::Handled(true),
+                "save-after-redraw" => {
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(600));
+                        let _ = reply.send(InvocationResult::Handled(true));
+                    });
+                    return;
+                }
                 "unknown" => InvocationResult::Handled(false),
                 "copy" => InvocationResult::Disabled,
                 "print" => InvocationResult::MenusUnavailable,
@@ -967,6 +1027,19 @@ mod tests {
                 assert_eq!(serde_json::from_str::<Value>(&reply).unwrap(), expected, "{command}");
             }
         }
+        assert!(invoke(pid, "save-after-redraw"), "a busy app handled Save but the caller heard it failed");
+    }
+
+    #[test]
+    fn a_sweep_keeps_live_state_and_names_without_a_process_id() {
+        let dir = crate::test_dir::with_limit("sweep-", 107 - "/olo-menus-4294967295.sock".len());
+        let state = dir.path().join(format!("olo-restore-{}.json", std::process::id()));
+        std::fs::write(&state, "draft").unwrap();
+        let unrelated = dir.path().join("olo-menus-4294967295.sock");
+        let _listener = UnixListener::bind(&unrelated).unwrap();
+        sweep(&state);
+        assert_eq!(std::fs::read(&state).unwrap(), b"draft");
+        assert!(UnixStream::connect(unrelated).is_ok());
     }
 
     /// An app moving whole replaces its process image before its move
@@ -974,10 +1047,7 @@ mod tests {
     #[test]
     fn a_whole_app_replies_before_it_leaves() {
         use crate::moving::Moved;
-        use std::process::{Command, Stdio};
-
-        const CHILD: &str = "OLO_TEST_MOVING_APP";
-        if std::env::var_os(CHILD).is_some() {
+        let Some((dir, mut app)) = socket_child(true) else {
             let _listener = listen(|query| {
                 if let Query::Move(_, reply) = query {
                     reply.send(Moved { ok: true, error: None, pid: Some(std::process::id()) }).unwrap();
@@ -986,30 +1056,33 @@ mod tests {
             })
             .unwrap();
             println!("listening");
-            // The parent keeps stdin open until it gets the answer.
+            // The parent keeps stdin open until the listener exits.
             std::io::stdin().read_line(&mut String::new()).unwrap();
             panic!("the caller left without a reply");
-        }
+        };
 
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
-            .env(CHILD, "1")
-            .env("XDG_RUNTIME_DIR", dir.path())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
         let pid = app.id();
-        assert!(BufReader::new(app.stdout.take().unwrap()).lines().any(|l| l.unwrap().ends_with("listening")));
-        let mut socket = UnixStream::connect(dir.path().join(format!("olo-menus-{pid}.sock"))).unwrap();
-        socket.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+        let stdout = app.stdout.take().unwrap();
+        let (ready, started) = mpsc::channel();
+        std::thread::spawn(move || {
+            if BufReader::new(stdout).lines().any(|l| l.unwrap().ends_with("listening")) {
+                let _ = ready.send(());
+            }
+        });
+        started.recv_timeout(deadline.saturating_duration_since(Instant::now())).expect("the moving app did not start listening");
+        let path = dir.path().join(format!("olo-menus-{pid}.sock"));
+        let mut socket = UnixDeadlineStream::connect_until(&path, deadline).unwrap();
         socket.write_all(b"{\"move\":{}}\n").unwrap();
         let mut line = String::new();
         BufReader::new(socket).read_line(&mut line).unwrap();
-        assert!(app.wait().unwrap().success());
+        // Child::wait closes stdin before reaping the process.
+        let _stdin = app.stdin.take().unwrap();
+        assert!(wait(&mut app, deadline).success());
         assert!(line.ends_with('\n'), "the app left without a complete line: {line:?}");
         assert_eq!(serde_json::from_str::<Moved>(&line).unwrap(), Moved { ok: true, error: None, pid: Some(pid) });
+        sweep(&path);
+        assert!(!path.exists(), "the old menu socket survived the sweep");
     }
 
     /// A socket answered for another program stops being answered when
@@ -1017,6 +1090,9 @@ mod tests {
     /// of its own behind, and the socket can be answered anew.
     #[test]
     fn a_served_socket_stops_when_told() {
+        if !private_runtime() {
+            return;
+        }
         // (No process has this number: beyond the kernel's most.)
         let pid = 4_100_000_000 + std::process::id() % 100_000;
         let served = || Served { app_id: "test".into(), trees: Box::new(Vec::new), menus: Box::new(Vec::new), invoke: Box::new(|_| false) };
@@ -1041,6 +1117,9 @@ mod tests {
     /// declines one window's, saying so: never done in whichever window.
     #[test]
     fn a_served_program_declines_one_windows_command() {
+        if !private_runtime() {
+            return;
+        }
         let pid = 4_100_100_000 + std::process::id() % 100_000;
         let done = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counted = done.clone();
@@ -1074,6 +1153,9 @@ mod tests {
     #[test]
     fn an_older_program_never_takes_a_windows_command() {
         use std::io::{BufRead as _, Write as _};
+        if !private_runtime() {
+            return;
+        }
         let pid = 4_100_200_000 + std::process::id() % 100_000;
         let path = socket_path(pid);
         let _ = std::fs::remove_file(&path);

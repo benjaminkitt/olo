@@ -1,6 +1,53 @@
 use super::*;
 use crate::widgets::SCROLL_BAR;
 
+#[cfg(feature = "lint")]
+#[test]
+fn quit_in_a_dialog_asks_the_app_before_closing() {
+    use crate::lint::{DRAWN_GUARD, drawn};
+    use olo_interface::{IntoElement as _, ParentElement as _};
+
+    let home = crate::test_dir::new("dialog-quit-");
+    let test = "app::tests::quit_in_a_dialog_asks_the_app_before_closing";
+    if crate::lint::own_program_with(test, |child| {
+        child.env_clear().env("HOME", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("TMPDIR", home.path());
+    })
+    .is_some()
+    {
+        return;
+    }
+
+    struct Editor {
+        menu: bool,
+    }
+    impl View for Editor {
+        type Message = ();
+
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            let mut view = div();
+            if self.menu {
+                view = view.child(crate::MenuBar::fixed(cx, vec![crate::Menu::new("File").item("Quit", "quit")]));
+            }
+            view.into_element()
+        }
+    }
+
+    let asked = Arc::new(AtomicBool::new(false));
+    let answer = asked.clone();
+    let ended = crate::lint::program_that_ends(move |app| {
+        crate::on_quit_requested(app, move |_| {
+            answer.store(true, Ordering::Release);
+            crate::quit();
+        });
+    });
+    let document = open_window(WindowOptions::new("Draft", 320., 200.), |_| Editor { menu: true });
+    drawn(&document, |_| ());
+    let dialog = open_window(WindowOptions::new("Save", 240., 100.).dialog(), |_| Editor { menu: false });
+    drawn(&dialog, |cx| cx.headless_key("ctrl-q")).recv_timeout(DRAWN_GUARD).unwrap();
+    ended.recv_timeout(DRAWN_GUARD).expect("the dialog never passed Quit to the app");
+    assert!(asked.load(Ordering::Acquire), "Quit bypassed the app's handler");
+}
+
 #[test]
 fn only_an_independent_floating_panel_can_keep_its_position() {
     let panel = || WindowOptions::new("Settings", 400., 300.).floating();
