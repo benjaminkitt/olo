@@ -6,6 +6,46 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### StyledEdit checks the export extension
+
+*06:19*
+
+After an HTML export was given a Word filename, the panel proposed the matching extension and kept the name selected.
+
+![StyledEdit checks the export extension](2026-12-29/061909-stylededit-checks-the-export-extension.png)
+
+### StyledEdit explains why a document could not open
+
+*06:19*
+
+The alert names the file and explains in German why its contents do not match its Rich Text extension.
+
+![StyledEdit explains why a document could not open](2026-12-29/061909-stylededit-explains-why-a-document-could-not-ope.png)
+
+### Greeter checks the label against the desktop
+
+*06:19*
+
+The account name stays legible in the dark panel. The session label uses the blue desktop behind it.
+
+![Greeter checks the label against the desktop](2026-12-29/061909-greeter-checks-the-label-against-the-desktop.png)
+
+### Terminal Daemon reports one running shell
+
+*06:19*
+
+The German panel shows how long the daemon has been running and where the shell is open.
+
+![Terminal Daemon reports one running shell](2026-12-29/061909-terminal-daemon-reports-one-running-shell.png)
+
+### Agent Screens in a short German window
+
+*06:19*
+
+The command and the button fit together. The note below the command points to project screens in Armada.
+
+![Agent Screens in a short German window](2026-12-29/061909-agent-screens-in-a-short-german-window.png)
+
 ### StyledEdit keeps the line and word counts together
 
 *05:34*
