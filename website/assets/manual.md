@@ -415,7 +415,7 @@ Six icon sets come built in: Classic, Platinum, BeOS, AmigaOS, Aqua and Flat, wh
 - [Classic](img/look-classic-1to1-2x.webp): After BeOS, Olo’s own
 - [Platinum](img/look-platinum-1to1-2x.webp): After Mac OS 9
 - [BeOS](img/look-beos-1to1-2x.webp): R5’s palette and icons
-- [AmigaOS](img/look-amigaos-1to1-2x.webp): Workbench 3 flat chrome
+- [AmigaOS](img/look-amigaos-1to1-2x.webp): Workbench 3
 - [Aqua](img/look-aqua-1to1-2x.webp): Early Mac OS X gel
 - [Tokyo Night](img/look-tokyo-night-1to1-2x.webp): One of 23 schemes
 
