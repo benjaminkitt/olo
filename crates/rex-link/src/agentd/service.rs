@@ -4441,8 +4441,14 @@ impl Service {
             // the same screen was passed over, the question told for the rest
             // of the turn.)
             let needs_confirm_retry = (live.unconfirmed || live.pending_handoff || (asked_still && live.rollout_watch.is_none())) && live.confirm_in_flight.is_none();
-            let same = live.last_state == Some(cls.state) && live.last_key.as_deref() == Some(key.as_str()) && live.turn_screen == turn_screen;
-            if same && ((!was_kept && kept.is_none() && live.expects.is_none() && !needs_confirm_retry) || ((turn_screen.is_some() || watch_questions) && live.confirm_in_flight.is_some())) {
+            let same = live.last_state == Some(cls.state) && live.last_key.as_deref() == Some(key.as_str());
+            // A clock can change every reading of the same Codex prompt.
+            // The confirmation rereads the screen and the file. Let it
+            // finish unless the prompt or this turn has changed.
+            if same && live.turn_screen.is_some() && turn_screen.is_some() && live.confirm_in_flight == Some(live.check_gen) {
+                return;
+            }
+            if same && live.turn_screen == turn_screen && ((!was_kept && kept.is_none() && live.expects.is_none() && !needs_confirm_retry) || (watch_questions && live.confirm_in_flight.is_some())) {
                 return;
             }
             live.turn_screen = turn_screen;
@@ -9897,6 +9903,39 @@ mod box_tests {
             states.push(status.data["state"].clone());
         }
         assert_eq!(states, [json!("working"), json!("idle")]);
+    }
+
+    #[tokio::test]
+    async fn a_moving_idle_footer_cannot_postpone_confirmation_of_a_codex_reply() {
+        for ticking in [false, true] {
+            let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Codex, None).await;
+            let service = &target.mock.service;
+            let done = json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":"one","last_agent_message":"Ready."}});
+            private_codex_rollout(&target, &format!("{CODEX_START}\n{done}\n"));
+            let entry = service.lock().reg.entries[0].clone();
+            service.expect_work(&entry, 0, Duration::from_secs(90), false);
+            // Keep repainting faster than the quarter-second confirmation.
+            // A repeated frame and a ticking footer both leave the same
+            // prompt in place. The watch itself bounds the repaint loop.
+            let repaint = async {
+                let mut tick = 0;
+                loop {
+                    *target.screen.lock().unwrap() = json!({"content":format!("• Ready.\n\n› Ask Codex to do anything\n  gpt-5.4 high · /work · 00:{tick:02}\n")});
+                    service.lock().live.get_mut(&entry.id).unwrap().out_seq += 1;
+                    service.transition(&entry.id).await;
+                    if ticking {
+                        tick += 1;
+                    }
+                    tokio::time::sleep(Duration::from_millis(90)).await;
+                }
+            };
+            let answer = tokio::select! {
+                reply = target.ask("watch", &["worker", "--since", "0", "--on", "done", "--timeout", "3", "--json"]) => reply,
+                () = repaint => unreachable!(),
+            };
+            assert!(answer.ok && answer.data["last_message"] == "Ready." && answer.data["answers"] == 0, "ticking={ticking} {answer:?}");
+            service.exit(&entry.id, None);
+        }
     }
 
     #[tokio::test]
