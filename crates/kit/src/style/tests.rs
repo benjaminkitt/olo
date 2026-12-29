@@ -496,6 +496,57 @@ fn cut_short_at_a_word() {
     assert_eq!(cut_short("— x", "—".len()), "—…");
 }
 
+#[test]
+#[cfg(feature = "lint")]
+fn the_counts_and_segmented_labels_keep_their_column_at_fractional_scales() {
+    use crate::{Cx, Element, ParentElement as _, Styled as _, View, WindowOptions, div, lint, metrics as m, open_window, review, widgets::StringView};
+    const LABELS: [&str; 15] = [
+        "Beside a name", "In a segment", "In a menu field", "On an icon", "Beside buttons", "Beside small ones",
+        "Marks and a count", "The other chosen", "In a 224-point sidebar", "In a 204-point one", "Names only", "Three", "Three, the middle", "Four", "Not enabled",
+    ];
+    struct Labels;
+    impl View for Labels {
+        type Message = ();
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            div().size_full().p(px(m::WINDOW_INSET)).flex().flex_col().children(LABELS.map(|name| div().w(px(120.)).child(StringView::new(name).dim(true))))
+        }
+    }
+    let _lint = lint::Lint::new();
+    let window = open_window(WindowOptions::new("Labels", 300., 420.), |_| Labels);
+    let mut shifted = Vec::new();
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+        lint::until_drawn(&window, "the scaled labels", move |_, cx| cx.scale_factor() == scale);
+        let lines = lint::drawn(&window, review::drawn_text);
+        assert_eq!(lines.len(), LABELS.len(), "a clipped label at {scale}×");
+        for line in lines {
+            if (line.left * scale).round() != (m::WINDOW_INSET * scale).round() {
+                shifted.push((scale, line.label, line.left));
+            }
+        }
+    }
+    window.close();
+    assert!(shifted.is_empty(), "labels off the left edge of their column {shifted:?}");
+}
+
+#[test]
+fn mixed_language_sentences_keep_the_words_that_fit_before_the_ellipsis() {
+    let ts = crate::thread_text_system();
+    let font = ui_font(FontWeight::NORMAL);
+    let width = |line: &str| text_width(line.to_owned(), PLAIN_SIZE, font.clone());
+    let check = |message: &str, through: &str, expected: &str| {
+        let room = width(&format!("{through}…")) + px(0.25);
+        let shown = fit_words_with(&ts, message.to_owned().into(), PLAIN_SIZE, &font, room);
+        assert_eq!(shown.as_ref(), expected, "{message}");
+        assert!(width(&shown) <= room);
+    };
+    check("Token Managerがアップロードしたファイルは開けません。", "Token Managerがアップロードした", "Token Managerがアップロードした…");
+    check("Token Manager上传的文件已损坏，请重新下载。", "Token Manager上传的文件已损坏，", "Token Manager上传的文件已损坏…");
+    check("Token Managerは「請求書」をアップロードできません。", "Token Managerは「", "Token Managerは…");
+    check("Token Managerの残りは12\u{202f}345\u{a0}MBです。", "Token Managerの残りは12\u{202f}3", "Token Managerの残りは…");
+    check("Der Upload von „Rechnung“ ist fehlgeschlagen.", "Der Upload von „Rechnung“ ist fehlge", "Der Upload von „Rechnung“ ist…");
+}
+
 /// A sentence cut where there is no painter is whole where it fits,
 /// else ends with the last word that fits, and before a bracket the
 /// cut would leave open. Token Manager's footer cuts its notes with

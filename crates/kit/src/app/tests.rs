@@ -3,6 +3,60 @@ use crate::widgets::SCROLL_BAR;
 
 #[cfg(feature = "lint")]
 #[test]
+fn a_fitted_row_counts_its_padding_once_with_a_spacer() {
+    use crate::metrics as m;
+    struct Row(std::sync::mpsc::Sender<Pixels>);
+    impl View for Row {
+        type Message = ();
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            let width = self.0.clone();
+            let control = || div().size(px(m::CONTROL_HEIGHT)).flex_shrink_0();
+            let row = div().flex().flex_shrink_0().p(px(m::WINDOW_INSET)).child(control()).child(div().flex_1()).child(control()).on_bounds_changed(move |b, _| {
+                let _ = width.send(b.size.width);
+            });
+            div().size_full().flex().child(row)
+        }
+    }
+    let _lint = crate::lint::Lint::new();
+    let (width, widths) = std::sync::mpsc::channel();
+    let window = open_window(WindowOptions::new("Form", 300.0, 120.0), move |_| Row(width));
+    let width = widths.recv_timeout(crate::lint::DRAWN_GUARD).expect("the form didn't draw its row");
+    window.close();
+    assert_eq!(width, px(2.0 * (m::WINDOW_INSET + m::CONTROL_HEIGHT)));
+}
+
+#[cfg(feature = "lint")]
+#[test]
+fn a_fitted_column_counts_its_padding_once_with_a_spacer() {
+    use crate::metrics as m;
+    struct Form(bool);
+    impl View for Form {
+        type Message = ();
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            let row = || div().h(px(m::CONTROL_HEIGHT)).flex_shrink_0();
+            let mut column = div().size_full().p(px(m::WINDOW_INSET)).flex().flex_col().child(row());
+            if self.0 {
+                column = column.child(div().flex_1());
+            }
+            column.child(row())
+        }
+    }
+    let _lint = crate::lint::Lint::new();
+    let content = 2.0 * (m::WINDOW_INSET + m::CONTROL_HEIGHT);
+    for spacer in [false, true] {
+        for design in [content - 8.0, content, content + 8.0] {
+            let options = WindowOptions { fixed: true, ..WindowOptions::new("Form", 300.0, design).fits_content() };
+            let window = open_window(options, move |_| Form(spacer));
+            crate::lint::settle(&window);
+            let height = crate::lint::drawn(&window, |cx| cx.viewport_size().height);
+            window.close();
+            assert_eq!(height, px(design.max(content)), "spacer {spacer}, design {design}");
+        }
+    }
+}
+
+#[cfg(feature = "lint")]
+#[test]
 fn quit_in_a_dialog_asks_the_app_before_closing() {
     use crate::lint::{DRAWN_GUARD, drawn};
     use olo_interface::{IntoElement as _, ParentElement as _};

@@ -908,9 +908,8 @@ pub fn fit_words_with(text_system: &olo_interface::WindowTextSystem, text: Share
     // came to and the "…" it put.)
     let kept = cut.strip_suffix('…').unwrap_or(&cut).len().min(text.len());
     let start = &text[..kept];
-    if let Some(open) = start.rfind('“')
-        && !start[open..].contains('”')
-        && text[kept..].contains('”')
+    if let Some((open, close)) = open_quote(start)
+        && text[kept..].contains(close)
         && ![('(', ')'), ('[', ']')].into_iter().any(|(left, right)| start.rfind(left).is_some_and(|at| !start[at..].contains(right)))
     {
         use unicode_segmentation::UnicodeSegmentation as _;
@@ -931,7 +930,7 @@ pub fn fit_words_with(text_system: &olo_interface::WindowTextSystem, text: Share
                 break;
             }
             if letter.chars().any(char::is_alphanumeric) {
-                let shown: SharedString = format!("{}…”", &text[..from + at + letter.len()]).into();
+                let shown: SharedString = format!("{}…{close}", &text[..from + at + letter.len()]).into();
                 let run = TextRun { len: shown.len(), font: font.clone(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
                 if text_system.shape_line(shown.clone(), px(font_size), &[run], None).width <= max_width {
                     return shown;
@@ -946,6 +945,19 @@ pub fn fit_words_with(text_system: &olo_interface::WindowTextSystem, text: Share
     cut_short(&text, end_at_a_word(&text, kept)).into()
 }
 
+/// The same mark that opens an English quotation closes a German one.
+fn open_quote(text: &str) -> Option<(usize, char)> {
+    let mut quoted = None;
+    for (at, mark) in text.match_indices(['„', '“', '”']) {
+        quoted = match mark {
+            "„" => Some((at, '“')),
+            "“" if !matches!(quoted, Some((_, '“'))) => Some((at, '”')),
+            _ => None,
+        };
+    }
+    quoted
+}
+
 /// Where a sentence cut at byte `end` is cut instead: at the end of
 /// the last whole word before it, and before a bracket opened and not
 /// closed by then. `end` itself where that would leave nothing (one
@@ -955,22 +967,28 @@ fn end_at_a_word(text: &str, end: usize) -> usize {
     while !text.is_char_boundary(at) {
         at -= 1;
     }
-    // (Inside a word: what follows the cut is more of it.)
-    let inside = text[at..].chars().next().is_some_and(|c| !c.is_whitespace()) && text[..at].chars().next_back().is_some_and(|c| !c.is_whitespace());
-    if inside {
-        match text[..at].rfind(char::is_whitespace) {
-            Some(space) => at = space,
-            None => return end,
-        }
+    if let Some(mut after) = text[at..].chars().next() {
+        use unicode_segmentation::UnicodeSegmentation as _;
+        let Some(boundary) = text[..at].grapheme_indices(true).rev().find_map(|(index, letter)| {
+            let before = letter.chars().next()?;
+            let fits = olo_interface::LineWrapper::can_end_before(before, after);
+            after = before;
+            fits.then_some(if before.is_whitespace() { index } else { index + letter.len() })
+        }) else { return at };
+        at = boundary;
     }
-    for (open, close) in [('(', ')'), ('[', ']'), ('“', '”')] {
+    for (open, close) in [('(', ')'), ('[', ']')] {
         if let Some(opened) = text[..at].rfind(open)
             && !text[opened..at].contains(close)
         {
             at = opened;
         }
     }
-    if text[..at].trim().is_empty() { end } else { at }
+    if let Some((open, _)) = open_quote(&text[..at]) {
+        at = open;
+    }
+    let kept = text[..at].trim_end_matches(['、', '。', '，', '：', '；']);
+    if kept.trim().is_empty() { end } else { kept.len() }
 }
 
 /// `text` cut at byte `end` with "…": without the space, or the dash or

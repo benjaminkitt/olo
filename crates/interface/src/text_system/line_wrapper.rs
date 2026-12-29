@@ -318,6 +318,17 @@ impl LineWrapper {
         before != '▸' && after != '▸'
     }
 
+    /// Can a single-line label end between these two characters?
+    /// An ellipsis can follow a word or an ideograph, but an opening
+    /// bracket stays with its text and a nonbreaking space joins a unit.
+    pub fn can_end_before(before: char, after: char) -> bool {
+        (!Self::is_word_char(before) || !Self::is_word_char(after))
+            && !Self::joins(before)
+            && !Self::joins(after)
+            && Self::breaks_between(before, after)
+            && !Self::kinsoku(before, after)
+    }
+
     // UAX #14, LB13, LB14 and LB21, for the CJK ranges where we allow
     // breaks between characters. Use the strict Japanese rule (CJ as NS).
     // Check only punctuation and kana blocks, leaving ideographs alone.

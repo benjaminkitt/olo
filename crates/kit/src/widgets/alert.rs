@@ -95,8 +95,8 @@ impl IntoElement for AlertFrame {
         // frame is as tall as it needs: a window that follows what it
         // shows, `WindowOptions::fits_content`, grows with a form's
         // fields. In a taller window it fills it.)
-        // (Its margins are boxes of their own, not padding: taffy counts
-        // a flex item's padding twice in the least it may be.)
+        // Keep the stripe behind the icon and the text in its own
+        // column, including when this frame starts lower on a page.
         let gap = |w: f32, h: f32| div().w(px(w)).h(px(h)).flex_shrink_0();
         let column = div().flex_1().min_w_0().flex().flex_col().child(gap(0.0, m::WINDOW_INSET + lower)).children(self.children).child(gap(0.0, m::WINDOW_INSET));
         div().relative().size_full().flex().child(backdrop).child(gap(ALERT_TEXT_X, 0.0)).child(column).child(gap(m::WINDOW_INSET, 0.0))
@@ -121,9 +121,10 @@ pub fn button_row() -> Element {
     div().flex().flex_row().justify_end().items_center().gap(px(m::SPACING + 2.0))
 }
 
-/// An alert's title: one line, bold.
+/// A bold title with the capitals level with the icon's first visible
+/// row, as in an ordinary alert. A wrapped heading starts there too.
 pub fn alert_title(text: impl Into<SharedString>) -> super::StringView {
-    super::StringView::new(text).bold(true).height(m::LABEL_ROW)
+    super::StringView::new(text).bold(true).height(m::LABEL_ROW).raised(MESSAGE_RISE)
 }
 
 /// What a password alert can be answered with besides typing, said under
@@ -1267,6 +1268,35 @@ pub fn ask_to_save(cx: &mut WindowCx, app: &str, name: &str, leaving: Leaving, t
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "lint")]
+    #[test]
+    fn a_titled_alert_starts_its_capitals_level_with_the_icon_art() {
+        use super::{AlertFrame, Cx, Element, IntoElement as _, ParentElement as _, View, alert_title, m, style};
+        use crate::{WindowOptions, lint, open_window, review};
+
+        struct Approval;
+        impl View for Approval {
+            type Message = ();
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                AlertFrame::new("warning").child(alert_title("Approve access")).into_element()
+            }
+        }
+        let _lint = lint::Lint::new();
+        let window = open_window(WindowOptions::alert("Approval", 380., 120.), |_| Approval);
+        let mut gaps = Vec::new();
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+            lint::until_drawn(&window, "the scaled alert", move |_, cx| cx.scale_factor() == scale);
+            let lines = lint::drawn(&window, review::drawn_text);
+            let title = lines.first().expect("the heading was clipped");
+            let top = title.baseline - title.size * style::CAP_HEIGHT;
+            // AlertFrame aligns the icon's first visible row with the window inset.
+            gaps.push((scale, top - m::WINDOW_INSET));
+        }
+        window.close();
+        assert!(gaps.iter().all(|(_, gap)| gap.abs() <= 1.), "capitals below icon art in points at each scale: {gaps:?}");
+    }
+
     /// The stripe is darker than the panel in both looks, by about as
     /// much contrast in each (Opus's look, 2026-11-29: by night it was
     /// lighter, and nearly gone).
