@@ -374,14 +374,16 @@ enum AttachAnswer {
     Denied(String),
     /// No terminal to show: what is said in its place.
     Said(String),
-    /// The agent has no terminal, `why` in the host's words. The run shown keeps its last
-    /// screen where this asked for what was missed of it; otherwise `instead` is said in its
-    /// place, known as it was asked for an agent that wasn't running.
-    Gone { instead: Option<String>, why: String },
+    /// The host has no terminal for this agent. Keep the last screen if we have one.
+    Gone,
     /// The request went out, but we cannot tell which visit the host kept.
     Uncertain,
     /// The stream did not open or the host reported a fault.
     Failed,
+}
+
+fn stopped_terminal(handle: &str) -> String {
+    format!("{}\r\n\x1b[?25l", olo_kit::tr!("{} isn't running. Start it to see its terminal.", handle))
 }
 
 struct TerminalColors {
@@ -3714,7 +3716,7 @@ impl ArmadaApp {
         // Reconcile the visit without repeating a resize. The confirmed
         // screen will send the latest settings.
         let (cols, rows) = if self.terminal_visit.uncertain { (0, 0) } else { self.terminal.read(cx).attach_grid() };
-        let not_running = (!agent.state.is_live()).then(|| format!("{}\r\n\x1b[?25l", olo_kit::tr!("{} isn't running. Start it to see its terminal.", handle)));
+        let not_running = (!agent.state.is_live()).then(|| stopped_terminal(&handle));
         // (A start waiting for Codex has no terminal yet: said where it will be, with when
         // and why, never the daemon's "no live PTY" in red.)
         let waits = agent.start_waits.as_ref().map(|wait| format!("{}\r\n\x1b[?25l", olo_kit::tr!("{} starts at {}: {}.", handle, start_wait_time(wait), wait.why)));
@@ -3751,11 +3753,8 @@ impl ArmadaApp {
                     (answer, over)
                 }
                 Ok(Err((code, why))) if matches!(code.as_str(), "forbidden" | "denied" | "unauthorized" | "no_channel") => (AttachAnswer::Denied(why), None),
-                // (One that has never run, or whose terminal went with a restart of its
-                // host, has no screen to show: said where its screen would be. It was
-                // the daemon's "agent `big/w1` has no live PTY", in red in the status
-                // line, for choosing a tree whose first agent wasn't running.)
-                Ok(Err((code, why))) if !starts && code == "no_live_pty" => (AttachAnswer::Gone { instead, why }, None),
+                // The host can stop the program before its updated agent list reaches us.
+                Ok(Err((code, _))) if !starts && code == "no_live_pty" => (AttachAnswer::Gone, None),
                 Ok(Err(_)) if instead.is_some() => (AttachAnswer::Said(instead.unwrap_or_default()), None),
                 // (Its program in the middle of drawing past the host's wait: shown when it
                 // next writes, said quietly over the pane, never "invalid value" in red.)
@@ -8045,7 +8044,7 @@ impl ArmadaApp {
                 // (Ended, as the answer or the agent's record says, whichever came first: the
                 // answer is the run's last screen.)
                 let ended = over.is_some()
-                    || (matches!(answer, AttachAnswer::Gone { .. }) && self.term_sync.missed().is_some())
+                    || (matches!(answer, AttachAnswer::Gone) && self.term_sync.missed().is_some())
                     || self.agents.iter().any(|a| a.tree_id == tree && a.handle == handle && !a.state.is_live())
                     || matches!(&answer, AttachAnswer::Snapshot { pty_id, .. } if self.run_over(pty_id));
                 // (Known before the answer is taken: its last screen is shown, and nothing
@@ -8054,18 +8053,12 @@ impl ArmadaApp {
                     self.pty_ended(pty, cx);
                 }
                 let answer = match answer {
-                    AttachAnswer::Gone { instead, why } => match (self.term_sync.gone(), instead) {
-                        // (Stopped while this app was behind on it. Said to be not running,
-                        // those words took its last screen's place.)
-                        (Some(run), _) => {
+                    AttachAnswer::Gone => match self.term_sync.gone() {
+                        Some(run) => {
                             self.pty_ended(run, cx);
                             AttachAnswer::Failed
                         }
-                        (None, Some(words)) => AttachAnswer::Said(words),
-                        (None, None) => {
-                            self.say(why, true, cx);
-                            AttachAnswer::Failed
-                        }
+                        None => AttachAnswer::Said(stopped_terminal(&handle)),
                     },
                     answer => answer,
                 };
@@ -8105,7 +8098,7 @@ impl ArmadaApp {
                         });
                         term_sync::Answer::Failed
                     }
-                    AttachAnswer::Gone { .. } | AttachAnswer::Failed => term_sync::Answer::Failed,
+                    AttachAnswer::Gone | AttachAnswer::Failed => term_sync::Answer::Failed,
                 };
                 let numbered = matches!(answer, term_sync::Answer::Snapshot { seq: Some(_), .. });
                 let denied = self.term_sync.denied();

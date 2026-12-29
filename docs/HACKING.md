@@ -3547,11 +3547,12 @@ the thing or else above it, slid to stay on the screen; it comes after
 a rest, at once if another showed a moment ago, and not after a click
 (`tip::pressed`). As a drag begins in the window, `tip::cancel(cx)` puts
 the tip away with any still waiting to show, which `tip::hide` keeps. A
-text tip says at most 12 lines and 600 characters,
-cut short with "…" past them: a tip is a glance, and a cut text's whole
-(a file's line) can be any length. `tip::retext(cx, key, text)` changes what a
-tip showing says (a live value: Deskbar's widgets' tips), resized and
-placed again for it: a popup that changes size is placed again
+text tip shows up to 12 lines and 600 characters. It adds "…" when
+there is more. Use `tip::would_clip(text)` if the reader needs every
+line. For example, Armada opens a dialog for uploaded paths that
+would not fit in the tip. `tip::retext(cx, key, text)` updates a tip
+that is already visible, as Deskbar does for live values. When a
+popup changes size the kit places it again
 (`xdg_popup.reposition`, version 3; one resized before its first
 configure, as a tip opened at once and given its words straight after,
 once that comes), so a tip that grows at the screen's edge stays on it.

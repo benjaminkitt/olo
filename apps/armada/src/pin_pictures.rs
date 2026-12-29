@@ -513,7 +513,7 @@ pub(crate) const TALLEST: f32 = 480.0;
 
 /// (A word for its tip, for agents.)
 pub(crate) fn said_of(name: &str, width: u32, height: u32, size: u64, sha256: &str) -> SharedString {
-    SharedString::from(format!("{name} · {width} × {height} · {} · SHA-256 {sha256}", olo_armada_proto::files::size_said(size)))
+    SharedString::from(format!("{name} · {width} × {height} · {} · SHA-256 {sha256}", olo_kit_base::files::format_size(size)))
 }
 
 #[cfg(test)]

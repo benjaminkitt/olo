@@ -1593,6 +1593,27 @@ fn an_ended_agents_last_words_show_no_cursor() {
     }
 }
 
+#[test]
+fn an_agent_stopped_during_the_first_attach_says_so_in_its_pane() {
+    let _lint = olo_kit::lint::Lint::new();
+    let (window, mut host, _dir) = window("stopped-on-attach", &["a"]);
+    show(&window, "a");
+    assert_eq!(host.attaches(1), 1);
+    let before = ask(&window, |app, _| app.toast.clone());
+    // The host has already stopped the program. Its updated listing is still on the way.
+    host.answer(true, 0, Err("no_live_pty"));
+    answered_all(&window);
+    assert_eq!(copy(&window).0, olo_kit::tr!("{} isn't running. Start it to see its terminal.", "a"));
+    assert_eq!(ask(&window, |app, _| app.toast.clone()), before);
+    let mut next = agent("a", AgentState::Working);
+    next.pty_id = Some("p2".into());
+    push(&window, ServerPush::AgentUpdated(next));
+    assert_eq!(host.attaches(2), 2);
+    host.snapshot(1, "p2", "Ready", 1);
+    assert_eq!(copy_comes_to(&window, "Ready"), "Ready");
+    window.close();
+}
+
 /// An agent stopped while its app was behind on its terminal: what the app missed is gone
 /// with the run, and its last whole screen stays, with no cursor and nothing sent to it.
 /// Whether the stop is news by the time the app asks for what it missed or not, and whether
@@ -2245,13 +2266,14 @@ mod clipboard {
         let _lint = olo_kit::lint::Lint::new();
         let (w, mut host, _dir) = window("paths", &["a", "b"]);
         let writer = start(&w);
-        let done = |partial, stopped| {
+        let uploaded = |partial, stopped, other_host, tree: &'static str, paths: Vec<String>| {
             ask(&w, move |app, cx| {
-                let target = Target { host: app.host_key(), tree_id: "t".into(), handle: "a".into(), agent_id: None, pty_id: Some("a".into()), into: Dest::Terminal };
+                let host = if other_host { "previous".to_owned() } else { app.host_key() };
+                let target = Target { host, tree_id: tree.into(), handle: "a".into(), agent_id: None, pty_id: Some("a".into()), into: Dest::Terminal };
                 let mut result = Uploaded::default();
                 result.stopped = stopped;
                 if !stopped {
-                    result.paths.push("/a/picture.png".into());
+                    result.paths = paths;
                 }
                 if partial {
                     result.failed = Some("second.png.".into());
@@ -2266,6 +2288,7 @@ mod clipboard {
                 app.toast.clone()
             })
         };
+        let done = |partial, stopped| uploaded(partial, stopped, false, "t", vec!["/a/picture.png".into()]);
         assert_eq!(host.attaches(1), 1);
         let (pending, error) = done(false, false).unwrap();
         assert!(!error && pending.contains("/a/picture.png"));
@@ -2291,6 +2314,35 @@ mod clipboard {
         assert_eq!(host.attaches(2), 2);
         host.snapshot(1, "b", "other", 1);
         answered_all(&w);
+        // An upload can finish after the person switches agents.
+        // Its full list must still be readable after the toast expires.
+        let outer = ask(&w, |_, cx| cx.window_id());
+        let paths: Vec<_> = (1..=4).map(|i| format!("/a/upload-21141/{}picture-{i}.png", "release/".repeat(18))).collect();
+        for (other, tree, details) in [(true, "t", false), (false, "elsewhere", false), (false, "t", true)] {
+            let _ = uploaded(false, false, other, tree, paths.clone());
+            ask(&w, |app, cx| {
+                app.toast = None;
+                cx.invalidate();
+            });
+            let windows = olo_kit::ask_windows(WAIT, move |cx| {
+                if cx.window_id() == outer {
+                    return None;
+                }
+                let words = olo_kit::agent::tree(cx).nodes.into_iter().filter_map(|n| n.name).collect::<Vec<_>>();
+                if !words.iter().any(|s| s.contains("/a/upload-21141/")) {
+                    return None;
+                }
+                cx.close_window();
+                Some(words)
+            });
+            assert_eq!(windows.len(), usize::from(details), "wrong upload details for {tree}, other host {other}");
+            if details {
+                let lines = &windows[0];
+                assert!(paths.iter().all(|path| lines.iter().any(|s| s.contains(path.as_str()))), "{lines:?}");
+                assert!(lines.iter().any(|s| s == olo_kit::words::tr("OK")));
+            }
+        }
+        assert!(writer.try_recv().is_err());
         show(&w, "a");
         assert_eq!(host.attaches(3), 3);
         host.snapshot(2, "a", "back", 2);
