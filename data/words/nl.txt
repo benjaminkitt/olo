@@ -42713,3 +42713,18 @@ Wacht tot de laatste wijziging is verwerkt en probeer het opnieuw.
 
 This reply is too large. Shorten it and try again.
 Dit antwoord is te lang. Kort het in en probeer het opnieuw.
+
+Open the Link in a New Window?
+De link in een nieuw venster openen?
+
+Which Window Should Open the Link?
+In welk venster wilt u de link openen?
+
+Chrome has no open windows. “{}” will open in a new one.
+Er zijn geen Chrome-vensters open. ‘{}’ wordt in een nieuw venster geopend.
+
+Chrome has one window left. To open “{}” there, press A or click the preview.
+Er is nog één Chrome-venster open. Druk op A of klik op het voorbeeld om ‘{}’ daarin te openen.
+
+Chrome has {} windows. To open “{}”, click a preview or press its letter.
+Er zijn {} Chrome-vensters open. Klik op een voorbeeld of druk op de bijbehorende letter om ‘{}’ te openen.

@@ -42339,3 +42339,18 @@ Wait for the last change to finish, then try again.
 
 This reply is too large. Shorten it and try again.
 回答が長すぎます。短くしてからもう一度お試しください。
+
+Open the Link in a New Window?
+リンクを新しいウィンドウで開きますか？
+
+Which Window Should Open the Link?
+どのウィンドウでリンクを開きますか？
+
+Chrome has no open windows. “{}” will open in a new one.
+Chrome のウィンドウはすべて閉じています。「{}」は新しいウィンドウで開きます。
+
+Chrome has one window left. To open “{}” there, press A or click the preview.
+Chrome のウィンドウが 1 つだけ開いています。「{}」をそこで開くには、A キーを押すか、プレビューをクリックしてください。
+
+Chrome has {} windows. To open “{}”, click a preview or press its letter.
+Chrome のウィンドウが {} 個開いています。「{}」を開くには、プレビューをクリックするか、表示された文字のキーを押してください。

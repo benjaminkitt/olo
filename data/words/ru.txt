@@ -43464,3 +43464,18 @@ Wait for the last change to finish, then try again.
 
 This reply is too large. Shorten it and try again.
 Ответ слишком длинный. Сократите его и повторите попытку.
+
+Open the Link in a New Window?
+Открыть ссылку в новом окне?
+
+Which Window Should Open the Link?
+В каком окне открыть ссылку?
+
+Chrome has no open windows. “{}” will open in a new one.
+В Chrome нет открытых окон. Ссылка «{}» откроется в новом окне.
+
+Chrome has one window left. To open “{}” there, press A or click the preview.
+В Chrome осталось одно окно. Чтобы открыть в нём ссылку «{}», нажмите A или щёлкните по миниатюре.
+
+Chrome has {} windows. To open “{}”, click a preview or press its letter.
+В одном из {} окон Chrome можно открыть ссылку «{}». Щёлкните по миниатюре или нажмите указанную на ней букву.

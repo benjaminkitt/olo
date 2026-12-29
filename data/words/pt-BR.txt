@@ -42718,3 +42718,18 @@ Aguarde a aplicação da última alteração e tente novamente.
 
 This reply is too large. Shorten it and try again.
 Esta resposta é muito longa. Encurte o texto e tente novamente.
+
+Open the Link in a New Window?
+Abrir o link em uma nova janela?
+
+Which Window Should Open the Link?
+Em qual janela abrir o link?
+
+Chrome has no open windows. “{}” will open in a new one.
+Não há janelas do Chrome abertas. “{}” será aberto em uma nova janela.
+
+Chrome has one window left. To open “{}” there, press A or click the preview.
+Só resta uma janela do Chrome. Para abrir “{}” nela, pressione A ou clique na prévia.
+
+Chrome has {} windows. To open “{}”, click a preview or press its letter.
+O Chrome tem {} janelas abertas. Para abrir “{}”, clique em uma prévia ou pressione a letra indicada.

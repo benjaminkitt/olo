@@ -42714,3 +42714,18 @@ Wait for the last change to finish, then try again.
 
 This reply is too large. Shorten it and try again.
 यह जवाब बहुत लंबा है। इसे छोटा करके फिर कोशिश करें।
+
+Open the Link in a New Window?
+लिंक नई विंडो में खोलें?
+
+Which Window Should Open the Link?
+लिंक किस विंडो में खोलें?
+
+Chrome has no open windows. “{}” will open in a new one.
+Chrome की कोई विंडो खुली नहीं है। “{}” नई विंडो में खुलेगा।
+
+Chrome has one window left. To open “{}” there, press A or click the preview.
+Chrome की एक ही विंडो खुली है। उसमें “{}” खोलने के लिए A दबाएँ या प्रीव्यू पर क्लिक करें।
+
+Chrome has {} windows. To open “{}”, click a preview or press its letter.
+Chrome की {} विंडो खुली हैं। “{}” खोलने के लिए किसी प्रीव्यू पर क्लिक करें या उस पर दिख रहा अक्षर दबाएँ।

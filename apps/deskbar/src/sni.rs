@@ -47,8 +47,11 @@ const LAUNCHER: &str = "com.canonical.Unity.LauncherEntry";
 pub struct Badge {
     /// The desktop entry it is for (`slack`, from `application://slack.desktop`).
     pub app: String,
-    /// Its unread count, if it shows one.
+    /// The count may be active downloads or items waiting for attention.
     pub count: Option<i64>,
+    /// Older saved badges don't say which signal supplied their count.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    download_count: Option<bool>,
     /// How far along what it is doing is (0–1), if it shows that.
     pub progress: Option<f64>,
     pub urgent: bool,
@@ -233,6 +236,7 @@ enum Event {
         at: Sequence,
         sender: String,
         app: String,
+        downloads: bool,
         props: HashMap<String, OwnedValue>,
     },
 }
@@ -524,7 +528,14 @@ fn listen_badges(conn: &Connection, tx: mpsc::Sender<Event>) -> zbus::Result<Bad
             } else if updates.matches(&m).unwrap_or(false)
                 && let Ok((app, props)) = m.body().deserialize::<(String, HashMap<String, OwnedValue>)>()
             {
-                let _ = tx.send(Event::Badge { at: m.recv_position(), sender: sender.to_string(), app, props });
+                // Slack shares Chrome's download path but keeps its own
+                // unread count. Other publishers can use these app IDs too.
+                let downloads = header.path().is_some_and(|path| match path.as_str() {
+                    "/com/olodesktop/chrome/downloads" => badge_app(&app).eq_ignore_ascii_case("google-chrome"),
+                    "/com/olodesktop/browser/downloads" => badge_app(&app).eq_ignore_ascii_case("olo-browser"),
+                    _ => false,
+                });
+                let _ = tx.send(Event::Badge { at: m.recv_position(), sender: sender.to_string(), app, downloads, props });
             }
         }
         let _ = tx.send(Event::Disconnected);
@@ -589,10 +600,11 @@ fn badge_app(uri: &str) -> &str {
 }
 
 impl Badge {
-    /// Browser's progress badge counts active transfers. Its urgent
-    /// flag and explicit waiting items still call for attention.
+    /// Keep the old Browser rule for badges restored from an earlier
+    /// Deskbar. New download counts stay quiet even without a known size.
     pub fn unread_count(&self) -> Option<i64> {
-        self.count.filter(|_| self.app != "olo-browser" || self.progress.is_none() || !self.waits.is_empty())
+        let downloads = self.download_count.unwrap_or_else(|| self.app == "olo-browser" && self.progress.is_some());
+        self.count.filter(|_| !downloads || !self.waits.is_empty())
     }
 
     fn active(&self) -> bool {
@@ -680,7 +692,7 @@ fn run(
         let now: Vec<Attention> = badges
             .iter()
             .filter_map(|b| {
-                let count = b.count.unwrap_or(0).max(0) as u64;
+                let count = b.unread_count().unwrap_or(0).max(0) as u64;
                 if count == 0 && !b.urgent {
                     return None;
                 }
@@ -843,8 +855,8 @@ fn run(
                     publish(&known, &badges, true);
                 }
             }
-            Event::Badge { at, sender, app, props } => {
-                if since.is_some_and(|first| at > first) && receive_badge(&mut badges, sender, &app, &props) {
+            Event::Badge { at, sender, app, downloads, props } => {
+                if since.is_some_and(|first| at > first) && receive_badge(&mut badges, sender, &app, downloads, &props) {
                     save_badges(bus, &badges);
                     tell_waiting(&badges, &known, &positions);
                     publish(&known, &badges, false);
@@ -901,7 +913,7 @@ fn run(
 
 /// A desktop entry identifies a row. Only the connection that posted an
 /// active badge may change it or the waiting items it contains.
-fn receive_badge(badges: &mut Vec<Badge>, sender: String, app: &str, props: &HashMap<String, OwnedValue>) -> bool {
+fn receive_badge(badges: &mut Vec<Badge>, sender: String, app: &str, downloads: bool, props: &HashMap<String, OwnedValue>) -> bool {
     let app = badge_app(app);
     if app.is_empty() || !sender.starts_with(':') {
         return false;
@@ -911,7 +923,7 @@ fn receive_badge(badges: &mut Vec<Badge>, sender: String, app: &str, props: &Has
             return false;
         }
         let before = badges[i].clone();
-        update_badge(&mut badges[i], props);
+        update_badge(&mut badges[i], downloads, props);
         if badges[i] == before {
             return false;
         }
@@ -920,7 +932,7 @@ fn receive_badge(badges: &mut Vec<Badge>, sender: String, app: &str, props: &Has
         }
     } else {
         let mut b = Badge { app: app.to_owned(), sender, ..Default::default() };
-        update_badge(&mut b, props);
+        update_badge(&mut b, downloads, props);
         if !b.active() {
             return false;
         }
@@ -938,7 +950,7 @@ fn remove_badges(badges: &mut Vec<Badge>, sender: &str) -> bool {
 /// Apply a launcher Update's properties to `b`: each only changes what it
 /// names (`count` with `count-visible`, `progress` with
 /// `progress-visible`, `urgent`, an Olo app's what-waits-where).
-fn update_badge(b: &mut Badge, props: &HashMap<String, OwnedValue>) {
+fn update_badge(b: &mut Badge, downloads: bool, props: &HashMap<String, OwnedValue>) {
     let get = |key: &str| props.get(key).and_then(|v| v.try_clone().ok());
     let visible = |key: &str| get(key).and_then(|v| bool::try_from(v).ok());
     let count = get("count").and_then(|v| i64::try_from(v.try_clone().ok()?).ok().or_else(|| i32::try_from(v).ok().map(i64::from)));
@@ -946,6 +958,9 @@ fn update_badge(b: &mut Badge, props: &HashMap<String, OwnedValue>) {
     // A count or progress kept from before stays unless it is hidden.
     let shown_count = visible("count-visible").unwrap_or(b.count.is_some() || count.is_some());
     b.count = if shown_count { count.or(b.count).filter(|n| *n > 0) } else { None };
+    if count.is_some() {
+        b.download_count = Some(downloads);
+    }
     let shown_progress = visible("progress-visible").unwrap_or(b.progress.is_some() || progress.is_some());
     b.progress = if shown_progress { progress.or(b.progress).map(|p| p.clamp(0.0, 1.0)) } else { None };
     if let Some(u) = visible("urgent") {
@@ -1415,24 +1430,24 @@ mod tests {
         let props = |count: i64, waits: &'static str| HashMap::from([("count".into(), OwnedValue::from(count)), ("olo-waits".into(), OwnedValue::try_from(Value::from(waits)).unwrap())]);
         let mut badges = Vec::new();
         let uri = "application://notes.desktop";
-        receive_badge(&mut badges, ":1.5".into(), uri, &props(1, r#"[{"what":"Unread","place":"Inbox","shows":[]}]"#));
+        receive_badge(&mut badges, ":1.5".into(), uri, false, &props(1, r#"[{"what":"Unread","place":"Inbox","shows":[]}]"#));
         assert_eq!(badges[0].waits.len(), 1);
         let original = badges.clone();
-        receive_badge(&mut badges, ":1.6".into(), uri, &props(3, "[]"));
+        receive_badge(&mut badges, ":1.6".into(), uri, false, &props(3, "[]"));
         assert_eq!(badges, original, "another sender replaced the badge and its waiting rows");
-        receive_badge(&mut badges, ":1.6".into(), "Notes", &props(0, "[]"));
+        receive_badge(&mut badges, ":1.6".into(), "Notes", false, &props(0, "[]"));
         assert_eq!(badges, original, "another sender cleared the badge");
         for app in [" application://notes.desktop ", "application://notes .desktop", "APPLICATION://Notes.DESKTOP"] {
-            receive_badge(&mut badges, ":1.6".into(), app, &props(2, "[]"));
+            receive_badge(&mut badges, ":1.6".into(), app, false, &props(2, "[]"));
             assert_eq!(badges, original, "another spelling created a second badge for {app}");
         }
         remove_badges(&mut badges, ":1.6");
         assert_eq!(badges, original, "an unrelated exit cleared the badge");
-        receive_badge(&mut badges, ":1.5".into(), uri, &props(2, "[]"));
+        receive_badge(&mut badges, ":1.5".into(), uri, false, &props(2, "[]"));
         assert_eq!(badges[0].count, Some(2));
         remove_badges(&mut badges, ":1.5");
         assert!(badges.is_empty());
-        receive_badge(&mut badges, ":1.7".into(), uri, &props(4, "[]"));
+        receive_badge(&mut badges, ":1.7".into(), uri, false, &props(4, "[]"));
         assert_eq!(badges[0].count, Some(4));
         assert!(badges[0].waits.is_empty());
     }
@@ -1649,6 +1664,45 @@ mod tests {
             peer.forward_through_exit(":1.5");
             peer.worker.send(late).unwrap();
             assert!(peer.finish().iter().all(|t| t.items.is_empty()));
+        });
+    }
+
+    #[test]
+    fn browser_and_chrome_downloads_never_count_as_waiting_messages() {
+        use olo_protocol::notifications::Attention;
+        private_tray(|| {
+            let peer = Peer::start();
+            peer.ready();
+            let update = |app: &str, path: &str, progress: bool, urgent: bool, waits: &'static str| {
+                let props = HashMap::from([
+                    ("count", Value::from(3i64)),
+                    ("count-visible", Value::from(true)),
+                    ("progress", Value::from(0.5f64)),
+                    ("progress-visible", Value::from(progress)),
+                    ("urgent", Value::from(urgent)),
+                    ("olo-waits", Value::from(waits)),
+                ]);
+                let body = (format!("application://{app}.desktop"), props);
+                let signal = zbus::Message::signal(path, LAUNCHER, "Update").unwrap().sender(":1.5").unwrap().destination(":1.1").unwrap().build(&body).unwrap();
+                peer.conn.send(&signal).unwrap();
+                peer.worker.send(peer.events.recv_timeout(GUARD).unwrap()).unwrap();
+                let tray = peer.trays.recv_timeout(GUARD).unwrap();
+                let badge = tray.badges.iter().find(|b| b.app == app).unwrap();
+                assert_eq!((badge.count, badge.progress), (Some(3), progress.then_some(0.5)));
+                olo_kit::store::flush();
+                let rows: Vec<Attention> = olo_kit::store::load(&Attention::path()).unwrap_or_default();
+                (badge.unread_count(), rows.into_iter().find(|r| r.app == app).map(|r| (r.count, r.urgent)))
+            };
+            for (app, path) in [("google-chrome", "/com/olodesktop/chrome/downloads"), ("olo-browser", "/com/olodesktop/browser/downloads")] {
+                assert_eq!(update(app, path, true, false, "[]"), (None, None));
+                assert_eq!(update(app, path, false, false, "[]"), (None, None));
+                assert_eq!(update(app, path, true, true, "[]"), (None, Some((0, true))));
+                let waiting = r#"[{"what":"Unread","place":"Inbox","shows":[]}]"#;
+                assert_eq!(update(app, path, true, false, waiting), (Some(3), Some((3, false))));
+                assert_eq!(update(app, "/inbox", true, false, "[]"), (Some(3), Some((3, false))));
+            }
+            assert_eq!(update("olo-slack", "/com/olodesktop/chrome/downloads", true, false, "[]"), (Some(3), Some((3, false))));
+            peer.finish();
         });
     }
 
@@ -2030,10 +2084,10 @@ mod tests {
             let restored = badges.clone();
 
             let count = |n: i64| HashMap::from([("count".into(), OwnedValue::from(n))]);
-            receive_badge(&mut badges, second.sender, "application://Notes.desktop", &count(0));
+            receive_badge(&mut badges, second.sender, "application://Notes.desktop", false, &count(0));
             remove_badges(&mut badges, &first.sender);
             let next = saved_badge(&c, "notes", 3);
-            assert!(receive_badge(&mut badges, next.sender.clone(), "application://notes.desktop", &count(3)), "a cleared duplicate blocked the next owner");
+            assert!(receive_badge(&mut badges, next.sender.clone(), "application://notes.desktop", false, &count(3)), "a cleared duplicate blocked the next owner");
             assert_eq!(badges[0].sender, next.sender);
             assert!(badges[0].waits.is_empty());
             assert_eq!(restored, [first]);
@@ -2072,8 +2126,8 @@ mod tests {
             let mut badges = kept_badges(desk.server_guid(), &owners);
             for event in [competing, exit, handoff] {
                 match event {
-                    Event::Badge { sender, app, props, .. } => {
-                        receive_badge(&mut badges, sender, &app, &props);
+                    Event::Badge { sender, app, downloads, props, .. } => {
+                        receive_badge(&mut badges, sender, &app, downloads, &props);
                     }
                     Event::Gone { name: sender, .. } => {
                         remove_badges(&mut badges, &sender);
@@ -2091,23 +2145,23 @@ mod tests {
     fn badges_follow_updates() {
         let props = |pairs: &[(&str, Value<'static>)]| pairs.iter().map(|(k, v)| ((*k).to_owned(), OwnedValue::try_from(v.clone()).unwrap())).collect::<HashMap<_, _>>();
         let mut b = Badge { app: "slack".into(), ..Default::default() };
-        update_badge(&mut b, &props(&[("count", Value::from(3i64)), ("count-visible", Value::from(true))]));
+        update_badge(&mut b, false, &props(&[("count", Value::from(3i64)), ("count-visible", Value::from(true))]));
         assert_eq!(b.count, Some(3));
         // A progress alone keeps the count.
-        update_badge(&mut b, &props(&[("progress", Value::from(0.4f64)), ("progress-visible", Value::from(true))]));
+        update_badge(&mut b, false, &props(&[("progress", Value::from(0.4f64)), ("progress-visible", Value::from(true))]));
         assert_eq!((b.count, b.progress), (Some(3), Some(0.4)));
-        update_badge(&mut b, &props(&[("count-visible", Value::from(false)), ("urgent", Value::from(true))]));
+        update_badge(&mut b, false, &props(&[("count-visible", Value::from(false)), ("urgent", Value::from(true))]));
         assert_eq!((b.count, b.urgent), (None, true));
         // Zero unread is no count.
-        update_badge(&mut b, &props(&[("count", Value::from(0i64)), ("count-visible", Value::from(true))]));
+        update_badge(&mut b, false, &props(&[("count", Value::from(0i64)), ("count-visible", Value::from(true))]));
         assert_eq!(b.count, None);
         // An Olo app's what-waits-where, kept until it says again.
         let w = r#"[{"what":"Claude Code needs your answer","place":"Fix login","shows":["--show-shell","9"]}]"#;
-        update_badge(&mut b, &props(&[("count", Value::from(1i64)), ("olo-waits", Value::from(w))]));
+        update_badge(&mut b, false, &props(&[("count", Value::from(1i64)), ("olo-waits", Value::from(w))]));
         assert_eq!(b.waits.iter().map(|w| (w.place.as_str(), w.shows.clone())).collect::<Vec<_>>(), [("Fix login", vec!["--show-shell".to_owned(), "9".to_owned()])]);
-        update_badge(&mut b, &props(&[("urgent", Value::from(false))]));
+        update_badge(&mut b, false, &props(&[("urgent", Value::from(false))]));
         assert_eq!(b.waits.len(), 1);
-        update_badge(&mut b, &props(&[("count", Value::from(0i64)), ("olo-waits", Value::from("[]"))]));
+        update_badge(&mut b, false, &props(&[("count", Value::from(0i64)), ("olo-waits", Value::from("[]"))]));
         assert!(b.waits.is_empty());
     }
 

@@ -501,12 +501,13 @@ pub fn label(g: &mut Painter, x: Pixels, center_y: Pixels, align: Align, text: i
 /// `at`. Returns where it was drawn.
 pub fn key_cap(g: &mut Painter, at: Point<Pixels>, key: &str, palette: &Palette) -> Bounds<Pixels> {
     const HEIGHT: f32 = 16.0;
-    const PAD: f32 = 4.0;
+    const PAD: f32 = 3.5;
     const FONT: f32 = 11.0;
     let font = ui_font(FontWeight::BOLD);
-    let width = (f32::from(text_width(key.to_owned(), FONT, font.clone())) + 2.0 * PAD).max(HEIGHT).ceil();
-    let b = snap(g, Bounds { origin: at, size: size(px(width), px(HEIGHT)) });
     let w = hairline(g);
+    // Reserve the padding inside the frame on both sides of the letter.
+    let width = (f32::from(text_width(key.to_owned(), FONT, font.clone())) + 2.0 * (PAD + f32::from(w))).max(HEIGHT).ceil();
+    let b = snap(g, Bounds { origin: at, size: size(px(width), px(HEIGHT)) });
     rect(g, b.origin, b.bottom_right(), c(palette.frame_focused[0]));
     let inner = Bounds::from_corners(point(b.origin.x + w, b.origin.y + w), point(b.right() - w, b.bottom() - w));
     rect(g, inner.origin, inner.bottom_right(), c(palette.tab_focused));

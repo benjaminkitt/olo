@@ -42339,3 +42339,18 @@ Wait for the last change to finish, then try again.
 
 This reply is too large. Shorten it and try again.
 回答过长。请缩短内容后重试。
+
+Open the Link in a New Window?
+要在新窗口中打开链接吗？
+
+Which Window Should Open the Link?
+要在哪个窗口中打开链接？
+
+Chrome has no open windows. “{}” will open in a new one.
+Chrome 没有打开的窗口。将在新窗口中打开“{}”。
+
+Chrome has one window left. To open “{}” there, press A or click the preview.
+Chrome 只剩一个窗口。要在此窗口中打开“{}”，请按 A 键或点按预览。
+
+Chrome has {} windows. To open “{}”, click a preview or press its letter.
+Chrome 打开了 {} 个窗口。要打开“{}”，请点按预览或按预览上标明的字母键。
