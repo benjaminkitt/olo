@@ -281,6 +281,7 @@ Undo history and runs on its own.
 | `quick` | Launch from the keyboard, change layouts, check a shortcut conflict, remove a virtual display and open a link to a panel over a different workspace. |
 | `quick-remote` | Pin a running job on a second server. Refuse a connection, reconnect and remove the saved host. |
 | `quick-reload` | Dismiss settings, check focus, reload both windows and compare the frames and original shells. |
+| `reload-hosts` | Leave one host disconnected through three desktop reloads. Check that one forward keeps its port, moves to the remaining session when its first session ends and stays closed after removal. |
 | `workspace` | Quick Terminal placement, visibility and size while the attached shell keeps running |
 | `activity` | A waiting child, a separate window, returning to the sidebar, the exact pane selected and Deskbar state |
 | `notifications` | Compare the banner, activation target and private speaker samples. Change Do Not Disturb, sound levels and desktop permissions. |
@@ -327,7 +328,7 @@ Undo history and runs on its own.
 The driver lists the cases that need a fresh desktop in `STANDALONE`.
 Run each of those by itself. Include `olo-tracker` for drag and remote-drag,
 `olo-preferences` for hosts, quick, setup or restart and `olo-session` for sessions,
-tab-return, quick-reload or reload. The remote-files case needs `olo-pbcopy`. The notifications
+tab-return, quick-reload, reload-hosts or reload. The remote-files case needs `olo-pbcopy`. The notifications
 case needs `olo-notifications` and `olo-fakesound`.
 The SSH case uses the OpenSSH test tools in an isolated network
 with its own account, socket, home and keys.
@@ -633,6 +634,7 @@ until you finish. Run the same case with each helper build.
 tools/dev/otalk-rex-replay --test-bin "$test_bin" --server-bin "$server"
 tools/dev/otalk-rex-replay --test-bin "$test_bin" --server-bin "$server" --helper "$helper"
 tools/dev/otalk-rex-replay --test-bin "$test_bin" --server-bin "$server" --existing input_during_disconnect
+tools/dev/otalk-rex-replay --test-bin "$test_bin" --server-bin "$server" --existing forward_restoration
 ```
 
 Each invocation creates a private home under `/var/tmp` and isolates

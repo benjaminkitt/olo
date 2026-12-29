@@ -31,6 +31,7 @@ class PrivateDesktop(unittest.TestCase):
         self.assertEqual(selected("activity"), {"activity"})
         self.assertEqual(selected("tab-edges"), {"tab-edges", "split-input"})
         self.assertEqual(selected("host-states"), {"hosts", "host-states"})
+        self.assertEqual(selected("reload-hosts"), {"hosts", "open-url", "reload-hosts"})
         self.assertEqual(selected("browser-keys"), {"browser-keys"})
         self.assertEqual(selected("tree-drag"), {"drag"})
         self.assertEqual(selected("tree-stop"), {"drag"})

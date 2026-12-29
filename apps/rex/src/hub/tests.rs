@@ -119,6 +119,58 @@ fn what_a_host_is_offered_of_the_keys_is_said() {
 
 use super::*;
 
+fn saved_port() -> SavedForward {
+    SavedForward {
+        host_key: "meridian".into(),
+        session_id: "books".into(),
+        block_id: "block:forward".into(),
+        remote_host: "127.0.0.1".into(),
+        remote_port: 8080,
+        local_port: 40767,
+        made: crate::forwards::Made::Person,
+        kept: true,
+    }
+}
+
+#[test]
+fn saved_forward_reserves_a_dynamic_port_until_the_request_is_removed() {
+    use olo_protocol::RexKeptForward;
+
+    let saved = saved_port();
+    let any = RexKeptForward { host: saved.host_key.clone(), remote_host: saved.remote_host.clone(), remote_port: saved.remote_port, ..Default::default() };
+    let fixed = RexKeptForward { local_port: saved.local_port, ..any.clone() };
+    assert!(saved.matches(&any) && saved.matches(&fixed));
+    assert!(!saved.removed(&[], &[]));
+    assert!(!saved.removed(std::slice::from_ref(&any), std::slice::from_ref(&fixed)));
+    for changed in [
+        RexKeptForward { host: "cove".into(), ..any.clone() },
+        RexKeptForward { remote_host: "localhost".into(), ..any.clone() },
+        RexKeptForward { remote_port: 8081, ..any.clone() },
+        RexKeptForward { local_port: 40768, ..any.clone() },
+    ] {
+        assert!(!saved.matches(&changed));
+        assert!(saved.removed(std::slice::from_ref(&any), &[changed]));
+    }
+    assert!(saved.removed(std::slice::from_ref(&any), &[]));
+    assert!(!SavedForward { kept: false, ..saved }.removed(&[any], &[]));
+}
+
+#[test]
+fn saved_forward_can_outlive_its_session_only_when_kept() {
+    use olo_rex_client::{ApiError, RexError};
+
+    let api = |status, code: &str| RexError::Api(ApiError { code: code.into(), message: "response".into(), status });
+    for kept in [true, false] {
+        let saved = SavedForward { kept, ..saved_port() };
+        assert!(saved.can_replace(&api(404, "not_found")));
+        assert_eq!(saved.can_replace(&api(404, "session_not_found")), kept);
+        assert!(!saved.can_replace(&api(403, "not_found")));
+        assert!(!saved.can_replace(&api(404, "permission_denied")));
+        assert!(!saved.can_replace(&RexError::Protocol("another owner".into())));
+        assert!(!saved.can_replace(&RexError::Timeout));
+    }
+}
+
 mod alert_focus;
 mod program_panels;
 

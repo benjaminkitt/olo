@@ -52,6 +52,8 @@ a pending terminal alert while a private Rex server restores the same tabs.
 Use --client-case pinned-restart to restart a private Rex server with
 a detached tab and Quick Terminal open. Check session links during a
 restart, from each pinned shell and after closing the detached window.
+Use --client-case reload-hosts with olo-session to reload the desktop
+with one active port forward and a second host left disconnected.
 Use --client-case server-restart-host with a second host selected. The
 local restart must leave that host's client and program running.
 Use --client-case server-restart alone to cancel and retry a restart on a
@@ -4820,7 +4822,7 @@ def workspace(args):
         session.cli("demo", "rex", "--no-open")
     try:
         reload_case = "reload" in (args.client_case or ())
-        private_session = update is not None or reload_case or args.client_case in (["sessions"], ["tab-return"], ["quick-reload"])
+        private_session = update is not None or reload_case or args.client_case in (["sessions"], ["tab-return"], ["quick-reload"], ["reload-hosts"])
         if private_session:
             # Force the kit's handoff when app_server closes the direct connection.
             session.env["OLO_NO_WAYLAND_PROXY"] = "1"
@@ -5026,6 +5028,10 @@ def workspace(args):
             exercise_links(session, title, target, intent, invoke("keymap")["config"]["instance_id"])
         if reload_case:
             exercise_reload(session, title, target, intent, sample)
+        if args.client_case == ["reload-hosts"]:
+            hosts = runpy.run_path(str(Path(__file__).with_name("otalk-rex-reload-hosts")))
+            hosts["exercise"](session, title, intent, invoke, check=check, wait_for=wait_for, save_report=save_report,
+                              rpc=rpc, reload_desktop=lambda: exercise_reload(session, title, target, intent, sample))
         if args.client_case == ["sessions"]:
             cases = runpy.run_path(str(Path(__file__).with_name("otalk-rex-sessions")))
             cases["exercise_sessions"](session, title, target, intent, sample, identifier,
@@ -5241,6 +5247,7 @@ def exercise():
 # Each case lists only the extra drivers mounted in the test desktop.
 # The default workspace run uses the drivers for commands, files and activity.
 STANDALONE = {
+    "reload-hosts": ("hosts", "open-url", "reload-hosts"),
     "browser-keys": ("browser-keys",),
     "files-unlisted": ("files",),
     "share-window": ("share-window",),
@@ -5532,7 +5539,7 @@ def sandbox(scratch, out, args, *, serve=False, files=None, worklist=None):
                 programs.append("olo-viewer")
             if args.client_case in (["hosts"], ["host-states"], ["restart"], ["quick"], ["setup"], ["open-url"], ["program-panels"]):
                 programs.append("olo-preferences")
-            if "reload" in (args.client_case or ()) or args.client_case in (["sessions"], ["tab-return"], ["quick-reload"]):
+            if "reload" in (args.client_case or ()) or args.client_case in (["sessions"], ["tab-return"], ["quick-reload"], ["reload-hosts"]):
                 programs.append("olo-session")
         candidate = set()
         if args.client_case in UPDATE_CASES:
