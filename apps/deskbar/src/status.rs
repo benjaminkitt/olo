@@ -1116,9 +1116,11 @@ pub fn draw_battery(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, percent: u3
     round_rect(g, Bounds { origin: inner.origin, size: size(px(w), inner.size.height) }, 0.5, fill);
     if charging {
         let (cx, cy) = ((bl + br) / 2.0, (bt + bb) / 2.0);
-        let bolt = [(cx + 1.0, cy - 5.0), (cx - 2.5, cy + 0.5), (cx - 0.2, cy + 0.5), (cx - 1.0, cy + 5.0), (cx + 2.5, cy - 0.5), (cx + 0.2, cy - 0.5)];
-        polygon(g, &bolt, c(p.hue(Hue::Yellow)));
-        polyline(g, &bolt, 0.8, true, ink(p));
+        let bolt = [(cx + 1.5, cy - 6.0), (cx - 3.5, cy + 1.0), (cx - 0.7, cy + 1.0), (cx - 1.5, cy + 6.0), (cx + 3.5, cy - 1.0), (cx + 0.7, cy - 1.0)];
+        let yellow = p.hue(Hue::Yellow);
+        // Paint the rim first so it leaves the bolt's narrow tips visible at 1×.
+        polyline(g, &bolt, 1.5, true, c(olo_kit::palette::readable(p.panel_text, yellow, 4.5)));
+        polygon(g, &bolt, c(yellow));
     }
 }
 
