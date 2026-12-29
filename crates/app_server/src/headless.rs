@@ -12,7 +12,7 @@
 //! With `OLO_HEADLESS_RESIZE=1`, ConfigureOutput can also give a screen
 //! the size of the window showing it and a refresh rate from 60 to 240 Hz.
 
-use std::{fs::OpenOptions, sync::atomic::Ordering, time::Duration};
+use std::{fs::OpenOptions, process::ExitCode, sync::atomic::Ordering, time::Duration};
 
 use smithay::{
     backend::{
@@ -553,7 +553,7 @@ fn headless_display() -> Result<(EGLDisplay, Option<std::path::PathBuf>), String
     Ok((egl, Some(node)))
 }
 
-pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitCode {
     // The timings count each picture drawn, a display's or a share's.
     let _ = smithay::backend::renderer::PHASE_HOOK.set(crate::render::add_part);
     let sizes = parse_sizes(size_arg);
@@ -571,7 +571,7 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
         Ok(found) => found,
         Err(why) => {
             error!("{why}");
-            return;
+            return ExitCode::FAILURE;
         }
     };
     // A headless app_server (an agent's screen, a test session) draws at
@@ -590,7 +590,7 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
     // believing it doesn't.)
     if node.is_none() != renderer.is_software() {
         error!(software = renderer.is_software(), "the headless renderer isn't the kind asked for ({RENDERER_ENV})");
-        return;
+        return ExitCode::FAILURE;
     }
     info!(?node, software = renderer.is_software(), "headless renderer ready");
 
@@ -697,7 +697,7 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
         Ok(state) => state,
         Err(why) => {
             error!("{why}");
-            return;
+            return ExitCode::FAILURE;
         }
     };
     state.sensors = crate::sensors::Sensors::stand_in();
@@ -768,10 +768,14 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
     schedule_frames(&mut state.backend_data, std::time::Instant::now());
 
     info!("Initialization completed, starting the main loop.");
+    let mut status = ExitCode::SUCCESS;
     while state.running.load(Ordering::SeqCst) {
         // (As udev's: the timeout only for what looks now and then.)
-        if event_loop.dispatch(Some(state.loop_timeout()), &mut state).is_err() {
-            state.running.store(false, Ordering::SeqCst);
+        if let Err(err) = event_loop.dispatch(Some(state.loop_timeout()), &mut state) {
+            if state.running.swap(false, Ordering::SeqCst) {
+                error!(%err, "the headless event loop failed");
+                status = ExitCode::FAILURE;
+            }
             break;
         }
         let start = std::time::Instant::now();
@@ -908,6 +912,7 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
     if let Some(checks) = state.backend_data.dmabuf_checks.as_mut() {
         checks.stop();
     }
+    status
 }
 
 /// Keyboard hints and Twitcher, if they are up, as elements for `output`

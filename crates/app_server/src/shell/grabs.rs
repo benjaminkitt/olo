@@ -1069,6 +1069,8 @@ pub struct PointerResizeSurfaceGrab<BackendData: Backend + 'static> {
     pub start_data: PointerGrabStartData<AnvilState<BackendData>>,
     pub window: WindowElement,
     pub edges: ResizeEdge,
+    /// The drag key and right button took an edge from inside the window.
+    pub inside: bool,
     pub initial_window_location: Point<i32, Logical>,
     pub initial_window_size: Size<i32, Logical>,
     pub last_window_size: Size<i32, Logical>,
@@ -1147,7 +1149,15 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerResiz
 
         if self.edges.intersects(top_bottom) {
             if self.edges.intersects(ResizeEdge::TOP) {
-                dy = -dy;
+                // The pointer can travel farther than the tab. Limit the
+                // requested height so the opposite edge stays anchored.
+                dy = if self.inside {
+                    let start = self.initial_window_location.to_f64();
+                    let moved = start + (event.location - self.start_data.location);
+                    start.y - data.below_display_top(moved, event.location).y
+                } else {
+                    -dy
+                };
             }
 
             new_window_height = (self.initial_window_size.h as f64 + dy) as i32;

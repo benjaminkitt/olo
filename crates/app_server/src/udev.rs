@@ -4,6 +4,7 @@ use std::{
     collections::hash_map::HashMap,
     ops::Not,
     path::Path,
+    process::ExitCode,
     sync::{Once, atomic::Ordering},
     time::{Duration, Instant},
 };
@@ -1597,7 +1598,7 @@ impl CaptureFences {
     }
 }
 
-pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitCode {
     // Where each frame's time goes inside Smithay's compositor, for the
     // timings and the record of dropped frames (frames.rs).
     let _ = smithay::backend::renderer::PHASE_HOOK.set(crate::render::add_part);
@@ -1612,7 +1613,7 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         Ok(ret) => ret,
         Err(err) => {
             error!("Could not initialize a session: {}", err);
-            return;
+            return ExitCode::FAILURE;
         }
     };
 
@@ -1973,13 +1974,13 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         Ok(state) => state,
         Err(SeatStartError::Activation(SeatActivationError::TimedOut)) => {
             error!("the login session wasn't activated within 10 seconds; not opening DRM devices");
-            return;
+            return ExitCode::FAILURE;
         }
         Err(SeatStartError::Activation(SeatActivationError::Loop(err))) => {
             error!("couldn't wait for login session activation: {err}");
-            return;
+            return ExitCode::FAILURE;
         }
-        Err(SeatStartError::Init(())) => return,
+        Err(SeatStartError::Init(())) => return ExitCode::FAILURE,
     };
 
     /*
@@ -1987,12 +1988,16 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
      */
 
     let mut fences = CaptureFences::default();
+    let mut status = ExitCode::SUCCESS;
     while state.running.load(Ordering::SeqCst) {
         // A capture shortens the usual timeout only while the GPU has
         // work outstanding without a pollable fence.
         let result = event_loop.dispatch(Some(fences.timeout(state.loop_timeout())), &mut state);
-        if result.is_err() {
-            state.running.store(false, Ordering::SeqCst);
+        if let Err(err) = result {
+            if state.running.swap(false, Ordering::SeqCst) {
+                error!(%err, "the desktop event loop failed");
+                status = ExitCode::FAILURE;
+            }
         } else {
             let start = Instant::now();
             state.space.refresh();
@@ -2030,6 +2035,7 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
     for backend in state.backend_data.backends.values_mut() {
         backend.drm_output_manager.pause();
     }
+    status
 }
 
 impl DrmLeaseHandler for AnvilState<UdevData> {
@@ -2160,6 +2166,23 @@ fn mirror_mode_change(output: &Output, last: &mut Option<OutputModeSource>, scal
     }
     *last = next.clone();
     Some(next.unwrap_or_else(|| output.into()))
+}
+
+/// A page flip reached the display. Finish timing the input it showed
+/// and use that display's refresh period to schedule its next frame.
+fn frame_arrived(
+    space: &Space<WindowElement>,
+    mirrors: &[Output],
+    hidden: &[Output],
+    felt: &mut crate::felt::Felt<smithay::reexports::wayland_server::backend::ClientId>,
+    flipped: impl Fn(&Output) -> bool,
+) -> Option<(Output, Duration)> {
+    // A mirror has a scanout of its own even though its windows live
+    // on the source. Finish its flip before asking for the next frame.
+    let output = space.outputs().chain(mirrors).chain(hidden).find(|o| flipped(o))?;
+    let mode = output.current_mode()?;
+    crate::state::felt_shown(felt, output);
+    Some((output.clone(), Duration::from_secs_f64(1_000f64 / mode.refresh as f64)))
 }
 
 /// If the driver refuses the queued frame, no flip may be left to wake us.
@@ -3634,16 +3657,8 @@ impl AnvilState<UdevData> {
 
         // (A display out of the layout for a remote session shows the
         // curtain: its frames are finished too.)
-        let output = if let Some(output) =
-            self.space.outputs().chain(self.remote_desktop.hidden.iter()).find(|o| o.user_data().get::<UdevOutputId>() == Some(&UdevOutputId { device_id: surface.device_id, crtc }))
-        {
-            output.clone()
-        } else {
-            // somehow we got called with an invalid output
-            return;
-        };
-
-        let Some(frame_duration) = output.current_mode().map(|mode| Duration::from_secs_f64(1_000f64 / mode.refresh as f64)) else {
+        let id = UdevOutputId { device_id: surface.device_id, crtc };
+        let Some((output, frame_duration)) = frame_arrived(&self.space, &self.mirrors, &self.remote_desktop.hidden, &mut self.felt, |o| o.user_data().get::<UdevOutputId>() == Some(&id)) else {
             return;
         };
 
@@ -3653,9 +3668,6 @@ impl AnvilState<UdevData> {
         });
 
         let seq = metadata.as_ref().map(|metadata| metadata.sequence).unwrap_or(0);
-
-        // (A key or a click followed to the display: here it is.)
-        crate::state::felt_shown(&mut self.felt, &output);
 
         let (clock, flags) = if let Some(tp) = tp {
             (tp.into(), wp_presentation_feedback::Kind::Vsync | wp_presentation_feedback::Kind::HwClock | wp_presentation_feedback::Kind::HwCompletion)
@@ -4946,6 +4958,34 @@ mod tests {
             assert!(rig.state.ipc.pending_screenshots.is_empty());
             assert!(!rig.state.mirrors.contains(mirror));
             assert!(crate::render::mirror_source(mirror).is_none());
+        });
+    }
+
+    #[test]
+    fn a_flip_still_completes_after_the_display_becomes_a_mirror() {
+        use crate::input_handler::touch_input_tests::Window;
+        use crate::test_panels::{Rig, isolated};
+
+        isolated("udev::tests::a_flip_still_completes_after_the_display_becomes_a_mirror", || {
+            let mut rig = Rig::start();
+            let _app = Window::framed(&mut rig, 1);
+            let client = rig.state.all_windows()[0].meta().owner.borrow().as_ref().unwrap().1.clone();
+            let state = &mut rig.state;
+            let [source, mirror] = &rig.panels;
+            // Publish the window's new output after the fixture moved it.
+            state.space.refresh();
+            let now = std::time::Instant::now();
+            state.felt.pressed(crate::felt::What::Key, client.clone(), || "test".into(), None, now);
+            state.felt.drew(&client, now);
+            crate::state::felt_framed(&mut state.felt, &state.space, mirror);
+            assert!(state.felt.awaits_show());
+
+            state.space.unmap_output(mirror);
+            state.mirrors.push(mirror.clone());
+            crate::render::set_mirror_source(mirror, Some(source.clone()));
+            let arrived = super::frame_arrived(&state.space, &state.mirrors, &state.remote_desktop.hidden, &mut state.felt, |o| o == mirror);
+            assert_eq!(state.felt.kept().count(), 1, "the key is still waiting for the frame that showed it");
+            assert_eq!(arrived.unwrap().0, *mirror);
         });
     }
 

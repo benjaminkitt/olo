@@ -35,6 +35,7 @@ use wayland_protocols::xdg::decoration::zv1::client::{
 use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols::xdg::toplevel_icon::v1::client::{xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1, xdg_toplevel_icon_v1::XdgToplevelIconV1};
 use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1::ZxdgOutputManagerV1, zxdg_output_v1};
+use wayland_protocols_misc::server_decoration::client::{org_kde_kwin_server_decoration::OrgKdeKwinServerDecoration, org_kde_kwin_server_decoration_manager::OrgKdeKwinServerDecorationManager};
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1, zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
@@ -152,6 +153,7 @@ struct Client {
     wants_touch: bool,
     frame: bool,
     manager: Option<ZxdgDecorationManagerV1>,
+    kde: Option<OrgKdeKwinServerDecorationManager>,
     decoration: Option<ZxdgToplevelDecorationV1>,
     touch: Option<wl_touch::WlTouch>,
     pointer: Option<wl_pointer::WlPointer>,
@@ -238,6 +240,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 "zwp_keyboard_shortcuts_inhibit_manager_v1" => c.inhibits = Some(registry.bind(name, 1, qh, ())),
                 "zwp_virtual_keyboard_manager_v1" => c.virtual_keyboards = Some(registry.bind(name, 1, qh, ())),
                 "zxdg_decoration_manager_v1" if c.frame => c.manager = Some(registry.bind(name, 1, qh, ())),
+                "org_kde_kwin_server_decoration_manager" => c.kde = Some(registry.bind(name, 1, qh, ())),
                 "wl_seat" => c.seat = Some(registry.bind(name, version.min(5), qh, ())),
                 "zwp_pointer_constraints_v1" => c.constraints = Some(registry.bind(name, 1, qh, ())),
                 "zwp_pointer_gestures_v1" => c.gestures = Some(registry.bind(name, 1, qh, ())),
@@ -429,6 +432,8 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, wl_surface::WlSurface> 
 
 delegate_noop!(Client: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
 delegate_noop!(Client: ignore ZwpKeyboardShortcutsInhibitManagerV1);
+delegate_noop!(Client: ignore OrgKdeKwinServerDecorationManager);
+delegate_noop!(Client: ignore OrgKdeKwinServerDecoration);
 
 impl Dispatch<ZwpKeyboardShortcutsInhibitorV1, ()> for Client {
     fn event(c: &mut Self, _: &ZwpKeyboardShortcutsInhibitorV1, event: zwp_keyboard_shortcuts_inhibitor_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
@@ -513,6 +518,28 @@ pub(crate) struct Window {
     _surface: wl_surface::WlSurface,
     _xdg: xdg_surface::XdgSurface,
     _toplevel: xdg_toplevel::XdgToplevel,
+}
+
+#[test]
+fn releasing_a_kde_frame_keeps_only_the_frame_xdg_still_asks_for() {
+    isolated("input_handler::touch_input_tests::releasing_a_kde_frame_keeps_only_the_frame_xdg_still_asks_for", || {
+        let mut rig = Rig::start();
+        let mut frames = Vec::new();
+        for xdg in [false, true] {
+            let mut app = if xdg { Window::framed(&mut rig, 1) } else { Window::on_panel(&mut rig, 0, false) };
+            let window = rig.state.space.elements().find(|w| w.app_id() == format!("olo.test.touch-{}", u8::from(xdg))).unwrap().clone();
+            let kde = app.client.kde.as_ref().unwrap().create(&app._surface, &app.queue.handle(), ());
+            app.sync(&mut rig);
+            assert!(window.decorated());
+            if !xdg {
+                rig.request_ok(Request::Minimize { id: window.id() });
+            }
+            kde.release();
+            app.sync(&mut rig);
+            frames.push(window.decorated());
+        }
+        assert_eq!(frames, [false, true], "a minimized window dropped its frame and the other kept its XDG frame");
+    });
 }
 
 #[test]

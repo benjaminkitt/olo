@@ -1062,10 +1062,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             return;
         }
 
-        self.begin_pointer_resize(&pointer, window, start_data, serial, edges);
+        self.begin_pointer_resize(&pointer, window, start_data, serial, edges, false);
     }
 
-    pub(super) fn begin_pointer_resize(&mut self, pointer: &PointerHandle<Self>, window: WindowElement, start_data: PointerGrabStartData<Self>, serial: Serial, edges: ResizeEdge) {
+    pub(super) fn begin_pointer_resize(&mut self, pointer: &PointerHandle<Self>, window: WindowElement, start_data: PointerGrabStartData<Self>, serial: Serial, edges: ResizeEdge, inside: bool) {
         let Some(surface) = window.0.toplevel() else { return };
         // A finger, or another press, resizing it or another window
         // already, or moving it: one resize at a time (`may_resize`).
@@ -1101,7 +1101,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // app closing it puts it down, `toplevel_destroyed`, and the grab
         // holds the press till it's let go.)
         let start_data = PointerGrabStartData { focus: None, ..start_data };
-        let grab = PointerResizeSurfaceGrab { start_data, window, edges, initial_window_location, initial_window_size, last_window_size: initial_window_size, finished: false, parkings };
+        let grab = PointerResizeSurfaceGrab { start_data, window, edges, inside, initial_window_location, initial_window_size, last_window_size: initial_window_size, finished: false, parkings };
 
         pointer.set_grab(self, grab, serial, Focus::Clear);
     }

@@ -292,7 +292,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             self.begin_pointer_move(&pointer, window, start_data, serial, Taken { inside: true, finger, ..Taken::default() });
         } else {
             let edges = nearest_edges(geometry, location);
-            self.begin_pointer_resize(&pointer, window, start_data, serial, edges);
+            self.begin_pointer_resize(&pointer, window, start_data, serial, edges, true);
         }
     }
 

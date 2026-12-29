@@ -535,8 +535,13 @@ pub fn config_path() -> PathBuf {
     if let Some(path) = std::env::var_os("OLO_APP_SERVER_SETTINGS") {
         return PathBuf::from(path);
     }
-    let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config"))).unwrap_or_else(|| PathBuf::from("/tmp"));
-    base.join("olo").join("app_server.json")
+    olo_xdg::config_dir().join("app_server.json")
+}
+
+/// Settings can be links. Check the file they lead to before opening it
+/// for reading so a pipe cannot hold up the desktop at startup.
+fn read_config(path: &std::path::Path) -> std::io::Result<String> {
+    std::io::read_to_string(olo_xdg::file::open_regular(path)?)
 }
 
 /// Where the person's command shortcuts are kept, read and written by
@@ -607,10 +612,10 @@ fn commands_text() -> Result<Option<String>, String> {
 /// What the file at `path` says. None: there is no such file. (A folder in its
 /// place says nothing either. A link does, on a disk that isn't there.)
 fn text_in(path: &std::path::Path) -> std::io::Result<Option<String>> {
-    use std::io::ErrorKind::{IsADirectory, NotFound};
-    match std::fs::read_to_string(path) {
+    use std::io::ErrorKind::{InvalidInput, NotFound};
+    match read_config(path) {
         Ok(text) => Ok(Some(text)),
-        Err(e) if matches!(e.kind(), NotFound | IsADirectory) && !path.is_symlink() => Ok(None),
+        Err(e) if (e.kind() == NotFound || e.kind() == InvalidInput && path.is_dir()) && !path.is_symlink() => Ok(None),
         Err(e) => Err(e),
     }
 }
@@ -776,7 +781,7 @@ impl SettingsThere {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && !name.is_symlink() => return Ok(None),
             path => path?,
         };
-        let (mut file, mut text) = (std::fs::File::open(&path)?, String::new());
+        let (mut file, mut text) = (olo_xdg::file::open_regular(&path)?, String::new());
         file.read_to_string(&mut text)?;
         Ok(Some(SettingsThere { mode: file.metadata()?.permissions().mode(), path, text }))
     }
@@ -1486,8 +1491,8 @@ fn read_pagers() -> Option<olo_protocol::deskbar::Pagers> {
     if std::env::var_os("OLO_SCREEN").is_some_and(|s| !s.is_empty()) || greeter_session() {
         return None;
     }
-    match std::fs::read(pager_path()) {
-        Ok(bytes) => match serde_json::from_slice(&bytes) {
+    match read_config(&pager_path()) {
+        Ok(text) => match serde_json::from_str(&text) {
             Ok(layout) => Some(layout),
             Err(error) => {
                 warn!(%error, "leaving an unreadable Deskbar widget file alone");
@@ -1504,9 +1509,9 @@ fn read_pagers() -> Option<olo_protocol::deskbar::Pagers> {
 
 fn write_pagers(next: &olo_protocol::deskbar::Pagers) -> std::io::Result<()> {
     let path = pager_path();
-    let mut saved = match std::fs::read(&path) {
-        Ok(bytes) => {
-            let saved: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let mut saved = match read_config(&path) {
+        Ok(text) => {
+            let saved: serde_json::Value = serde_json::from_str(&text)?;
             if saved["version"] != 1 {
                 return Err(std::io::ErrorKind::InvalidData.into());
             }
@@ -1534,7 +1539,7 @@ pub(crate) fn read_settings() -> (Settings, String) {
         s.keyboard.layout_from_computer = Some(true);
         s
     };
-    let text = std::fs::read_to_string(config_path());
+    let text = read_config(&config_path());
     let raw = text.as_ref().ok().and_then(|text| fields(text).ok()).and_then(|mut all| all.remove("keyboard"));
     let mut settings = match text {
         Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {

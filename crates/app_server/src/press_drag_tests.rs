@@ -138,6 +138,28 @@ fn a_drag_from_inside_keeps_the_window_top_on_the_display() {
     });
 }
 
+#[test]
+fn resizing_from_inside_keeps_the_top_in_reach_and_the_bottom_fixed() {
+    isolated("input_handler::press_drag_tests::resizing_from_inside_keeps_the_top_in_reach_and_the_bottom_fixed", || {
+        let mut rig = Rig::start();
+        let (mut app, window) = framed_at(&mut rig, Frame { x: 100, y: 60, width: 300, height: 200 });
+        let before = frame(&rig, &window);
+        rig.state.settings.keyboard.drag_windows = Some(DragKey::Super);
+        input(&mut rig, Input::Key { key: COMMAND, pressed: true });
+        to(&mut rig, 250.0, 110.0);
+        button(&mut rig, BTN_RIGHT, true);
+        assert!(resizing_by_pointer(&rig));
+        for (y, top) in [(0.0, 0), (50.0, 0), (80.0, 30)] {
+            to(&mut rig, 250.0, y);
+            drawn(&mut rig, &mut app, &window);
+            let now = frame(&rig, &window);
+            assert_eq!((now.loc.y, now.loc.y + now.size.h), (top, before.loc.y + before.size.h));
+        }
+        button(&mut rig, BTN_RIGHT, false);
+        input(&mut rig, Input::Key { key: COMMAND, pressed: false });
+    });
+}
+
 /// The pointer at `at` is as far across and down `frame` as `share` says,
 /// to the point.
 fn keeps_share(frame: Rectangle<i32, Logical>, at: (f64, f64), share: (f64, f64), what: &str) {

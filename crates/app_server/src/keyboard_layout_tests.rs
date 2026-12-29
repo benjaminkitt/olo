@@ -188,6 +188,15 @@ fn the_persons_keymap_comes_back_whatever_became_of_either() {
             app.take_keys(&mut rig);
             assert!(typed(&mut rig) == on_german, "it brought {since:?} before it went");
         }
+        // The program can also exit without destroying its keyboard.
+        let screens = app.virtual_keyboard(&mut rig, &french);
+        screens.key(0, Y, 1);
+        app.take_keys(&mut rig);
+        assert!(typed(&mut rig) == on_french);
+        drop(screens);
+        drop(app);
+        rig.until("the virtual keyboard's window did not close", |rig| rig.state.all_windows().is_empty());
+        assert!(typed(&mut rig) == on_german, "the disconnected keyboard kept its layout");
     });
 }
 

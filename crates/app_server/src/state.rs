@@ -1557,9 +1557,15 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 k.0.store(server, std::sync::atomic::Ordering::Relaxed);
             }
         });
-        // A window already up changes its frame now.
-        if let Some(window) = self.space.elements().find(|w| w.wl_surface().as_deref() == Some(surface)).cloned() {
-            window.set_ssd(server);
+        // The two decoration protocols are independent. A minimized
+        // window can change its mind without another configure.
+        if let Some(window) = self.window_for_surface(surface).or_else(|| self.parked.0.borrow().iter().find(|w| w.wl_surface().as_deref() == Some(surface)).cloned()) {
+            use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
+            let xdg = window.0.toplevel().is_some_and(|t| t.has_decoration() && t.with_committed_state(|s| s.is_some_and(|s| s.decoration_mode == Some(Mode::ServerSide))));
+            if window.has_ssd() != (server || xdg) {
+                window.set_ssd(server || xdg);
+                self.backend_data.wake(None);
+            }
         }
     }
 }
