@@ -6,6 +6,38 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Six and twelve hours of Kache builds
+
+*15:48*
+
+The twelve-hour widget uses two rows. Each count sits above its own bar, with the earliest hour at the top left. The hit rate and title share a baseline.
+
+![Six and twelve hours of Kache builds](2026-12-29/154822-six-and-twelve-hours-of-kache-builds.png)
+
+### Network limits in French
+
+*15:48*
+
+The Network panel labels incoming and outgoing traffic separately. Each row names the limit and its unit without a trailing separator.
+
+![Network limits in French](2026-12-29/154822-network-limits-in-french.png)
+
+### An empty project name in Armada
+
+*15:48*
+
+The German dialog keeps the name field in focus and explains why Armada needs a name. The folder field and both buttons stay visible.
+
+![An empty project name in Armada](2026-12-29/154822-an-empty-project-name-in-armada.png)
+
+### Delete two stopped Agent Screens
+
+*15:48*
+
+Armada shows the same selection count in the panel and the footer. Stop stays disabled because both screens have already stopped.
+
+![Delete two stopped Agent Screens](2026-12-29/154822-delete-two-stopped-agent-screens.png)
+
 ### The dialog shrinks when the list goes away
 
 *15:03*
