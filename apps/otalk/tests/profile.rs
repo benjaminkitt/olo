@@ -147,6 +147,59 @@ fn client_refuses_grants_and_stale_requests_even_after_restart() {
 }
 
 #[test]
+fn duplicate_app_declarations_leave_the_installed_source_and_agent_draft_intact() -> anyhow::Result<()> {
+    let p = Pilot::new();
+    let package = |dir: &str, id: &str, title: &str, source: &str, version| {
+        let mut package = otalk_package::Package::create(source, title, "local")?;
+        package.manifest.id = id.into();
+        package.manifest.version = version;
+        package.write_dir(p.0.path().join(dir))
+    };
+    package("first", "original", "Counter", "meter", 1)?;
+    package("another", "second", "Other", "meter", 1)?;
+    package("same-title", "third", "Counter", "counter", 1)?;
+    package("upgrade", "third", "Counter", "meter", 2)?;
+    let first = p.ok("atlas", &["install", "first"]);
+    let refused = |action, dir| {
+        let output = p.run("atlas", &[action, dir], None);
+        assert!(!output.status.success(), "{action} {dir}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    for action in ["check-source", "install"] {
+        let error = refused(action, "another");
+        assert!(["original", "second", "app Meter", "app.otalk"].iter().all(|s| error.contains(*s)), "{error}");
+    }
+    assert_eq!(p.ok("atlas", &["list"]), json!([first]));
+    p.ok("atlas", &["probe", "original"]);
+    let third = p.ok("atlas", &["install", "same-title"]);
+    p.ok("atlas", &["probe", "third"]);
+    let base = &third["revision"];
+    let batch = p.request(json!({"id":"rename","op":"batch","version":1,"app":"third","base":base,
+        "edits":[{"edit":"replace","path":"app.otalk","old":"app Counter","new":"app Meter"}]}));
+    let draft = &batch["result"]["draft"];
+    assert_eq!(batch["result"]["valid"], false, "{batch}");
+    assert!(batch["result"]["diagnostics"].to_string().contains("original"));
+    let apply = p.request(json!({"id":"apply","op":"apply","version":1,"app":"third","base":base,"draft":draft}));
+    assert_eq!(apply["ok"], false, "{apply}");
+    assert!(refused("update", "upgrade").contains("app Meter"));
+    let saved = p.request(json!({"id":"read","op":"read","version":1,"app":"third","draft":draft,"path":"app.otalk"}));
+    assert!(saved["result"]["text"].as_str().unwrap().contains("app Meter"));
+    assert_eq!(p.ok("atlas", &["status", "third"]), third);
+    assert_eq!(p.ok("atlas", &["status", "original"]), first);
+    p.ok("atlas", &["probe", "third"]);
+
+    // The update changes the receipt immediately. The record store still
+    // has the old name until the next launch.
+    package("renamed", "original", "Counter", "tally", 2)?;
+    p.ok("atlas", &["update", "renamed"]);
+    assert!(refused("install", "another").contains("original"));
+    p.ok("atlas", &["probe", "original"]);
+    p.ok("atlas", &["install", "another"]);
+    p.ok("atlas", &["probe", "second"]);
+    Ok(())
+}
+
+#[test]
 fn exported_package_installs_offline_and_removal_keeps_its_identity() {
     let p = Pilot::new();
     p.ok("sender", &["init", "blank"]);

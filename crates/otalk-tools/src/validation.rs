@@ -111,6 +111,7 @@ pub fn prepare_preview(registry: &Registry, draft: &Draft, fixture: &mut otalk_c
     let imports = Imports::resolve(registry, draft)?;
     let effective = draft.effective()?;
     let program = Arc::new(effective.compile(&imports.interfaces)?);
+    registry.check_source_name(&draft.base.manifest.id, &program.name)?;
     fixture.settings.extend(effective.settings);
     Ok((program, imports.programs))
 }
@@ -196,7 +197,9 @@ impl Checking {
 pub fn validate(registry: &Registry, draft: &Draft) -> Result<Validation> {
     // An unpacked source check has no installation to observe.
     let observed = if draft.expected.is_some() { registry.observe(&draft.base.manifest.id)? } else { None };
-    Ok(submit(registry, draft, &draft.effective()?, observed.as_ref(), false)?.finish(None, None))
+    let checking = submit(registry, draft, &draft.effective()?, observed.as_ref(), false)?;
+    registry.check_source_name(&draft.base.manifest.id, &checking.program.name)?;
+    Ok(checking.finish(None, None))
 }
 
 pub(crate) fn require_pass(report: &Report) -> Result<()> {

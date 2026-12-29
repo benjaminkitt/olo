@@ -549,6 +549,7 @@ pub fn review_with_cancel(profile: &Profile, id: &str, cancel: StopFlag) -> Resu
 }
 
 fn checked_review(profile: &Profile, package: &Package, sha256: String, checked: Checked, cancel: &AtomicBool) -> Result<Review> {
+    profile.registry().check_source_name(&package.manifest.id, &checked.program.name)?;
     let (plan, digest) = plan(profile, &sha256, package, &checked.program)?;
     let summary = summary(package, &checked, &plan)?;
     verify_current(profile, package, &checked.program, &sha256, &digest, cancel)?;
@@ -748,6 +749,24 @@ mod tests {
             profile::replace(&stage.submission(), b"same package")?;
             changed(what)?;
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_name_taken_after_new_app_review_keeps_the_submission_for_repair() -> Result<()> {
+        let (_home, owner, stage, editor) = setup()?;
+        let id = &stage.id;
+        let submitted = submit(&editor, id)?;
+        let approved = review(&owner, id)?.unwrap();
+        let mut other = Package::open(stage.root.join("source"))?;
+        other.manifest.id = "earlier".into();
+        let registry = owner.registry();
+        let original = registry.activate(&registry.propose(other)?, "owner", |e| Ok(Proof::new(&e.compile(&[])?)))?;
+        assert!(review(&owner, id).unwrap_err().to_string().contains("earlier"));
+        assert!(install(&owner, id, &approved.digest).is_err());
+        assert_eq!(registry.list()?, [original]);
+        assert_eq!(submission(&stage)?.as_deref(), submitted["sha256"].as_str());
+        assert_eq!(load(&owner, id)?, stage);
         Ok(())
     }
 

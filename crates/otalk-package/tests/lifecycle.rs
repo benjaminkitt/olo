@@ -116,6 +116,29 @@ fn layers_follow_dependencies_and_reject_ambiguous_or_recursive_replacements() -
 }
 
 #[test]
+fn an_app_name_taken_during_review_cannot_be_published_or_enabled_twice() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let reg = Registry::new(tmp.path());
+    let first = counter()?;
+    let mut copy = first.clone();
+    copy.manifest.id = "copy".into();
+    let draft = reg.propose(copy)?;
+    let candidate = reg.prepare(&draft, "author", check)?;
+    let active = reg.activate(&reg.propose(first)?, "other editor", check)?;
+    assert!(reg.commit(&candidate, candidate.inputs()).is_err());
+    assert_eq!(reg.list()?, [active]);
+    assert_eq!(reg.load("copy", &draft.id)?.base, draft.base);
+
+    reg.enable("counter", false)?;
+    reg.activate(&reg.resume("copy", &draft.id)?, "author", check)?;
+    assert!(reg.enable("counter", true).is_err());
+    assert!(!reg.status("counter")?.enabled);
+    reg.remove("copy")?;
+    assert!(reg.enable("counter", true)?.enabled);
+    Ok(())
+}
+
+#[test]
 fn stale_edits_authorization_changes_and_failed_checks_preserve_active_work() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let reg = Registry::new(tmp.path());

@@ -33,10 +33,10 @@ pub struct Plan {
 
 /// SQLite can create WAL files even when the main database is read-only.
 /// With no writer, hold its lock and read a clean checkpoint directly.
-fn catalog<T>(folder: &Path, empty: &Store, read: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+fn catalog<T>(folder: &Path, empty: impl FnOnce() -> Result<T>, read: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
     let file = folder.join("records.sqlite3");
     if !file.try_exists()? {
-        return empty.read(read);
+        return empty();
     }
     let lock = File::open(folder.join("writer.lock"))?;
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW;
@@ -127,11 +127,18 @@ fn resolve(db: &Connection, id: &str, feature: bool, program: Arc<Program>) -> R
 }
 
 impl Store {
+    /// Look up the last binding, including an earlier revision that the
+    /// profile has replaced since the last time the app opened.
+    pub fn source_owner(folder: &Path, name: &str) -> Result<Option<String>> {
+        catalog(folder, || Ok(None), |db| Ok(db.query_row("select case when private=0 then origin else '' end from apps where name=? and removed is null", [name], |row| row.get(0)).optional()?))
+    }
+
     /// Resolve only the candidate's schemas and run the normal lens laws on
     /// generated records after closing the read transaction. No grants apply.
     pub fn match_kinds(folder: &Path, id: &str, feature: bool, program: Arc<Program>) -> Result<Plan> {
         let empty = Self::sandbox(1)?;
-        let (ready, plan) = catalog(folder, &empty, |db| resolve(db, id, feature, program))?;
+        let read = |db: &Connection| resolve(db, id, feature, program.clone());
+        let (ready, plan) = catalog(folder, || empty.read(read), read)?;
         if !ready.program.lenses.is_empty() {
             empty.read(|db| crate::fit::try_all(db, Space::EMPTY, &empty.zone(), &ready, true))?;
         }

@@ -207,6 +207,7 @@ fn check(trial: &Trial<'_>, live: &Draft, draft: &Draft, incoming: &Package, exa
     let after = draft.effective()?;
     let imports = Imports::resolve(trial.registry, draft)?;
     let program = Arc::new(after.compile(&imports.interfaces)?);
+    trial.registry.check_source_name(&draft.base.manifest.id, &program.name)?;
     let locations = inspect::map(&draft.base.manifest.id, &draft.id, &program.source, program.ends, &after);
     validation::require_spec(&SourceIndex::new(&program, &locations), &after)?;
     let added = validation::new_access(&old, &before, &program, &after);

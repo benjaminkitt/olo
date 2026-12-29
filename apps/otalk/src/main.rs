@@ -116,6 +116,13 @@ fn main() {
     olo_crash::install();
     art::register();
     otalk_sandbox::enable();
+    otalk_package::Registry::observe_source_owner(|root, name| {
+        let records = root.join(".records");
+        if records.try_exists()? {
+            profile::private(&records)?;
+        }
+        otalk_store::Store::source_owner(&records, name)
+    });
     if let Err(e) = arguments().and_then(|args| run(terminal::app_arguments(args))) {
         eprintln!("{}", json!({"ok":false,"error":format!("{e:#}")}));
         std::process::exit(1);

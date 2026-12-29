@@ -82,6 +82,7 @@ impl Trial<'_> {
             let Some(issue) = error.downcast_ref::<otalk_package::LayerProblem>() else { return Err(error) };
             return Ok(ResultSet::invalid(json!([issue.problem.diagnostic(&locations)])));
         }
+        self.registry.check_source_name(app, &program.name)?;
         let index = SourceIndex::new(&program, &locations);
         let mut diagnostics = crate::inspect::spec_diagnostics(&index, effective);
         if diagnostics.iter().any(|d| d.severity == "error") {
