@@ -18,7 +18,7 @@ use olo_kit::{
     Bounds, Cx, Element, InteractiveElement as _, IntoElement as _, KeyDownEvent, LocalWindow, Menu, MenuBar, ParentElement as _, RenderImage, Styled as _, View, div, hsla, metrics as m, point, px,
     size, style, theme, tr, words,
 };
-use olo_kit::{SightEvent, SightWatch};
+use olo_kit::{SessionEnd, SessionEndAnswer, SessionEndEvent, SessionEnding, SightEvent, SightWatch};
 use olo_protocol::{CameraSettings, Hidden};
 use olo_system::recording::CaptureStart;
 use serde::{Deserialize, Serialize};
@@ -312,6 +312,8 @@ struct Starting {
 
 #[derive(Clone)]
 pub enum Msg {
+    Session(SessionEndEvent),
+    StopForSession(SessionEnding, u64, bool),
     Stream(u64, Event),
     /// A camera was connected or removed.
     Changed,
@@ -403,6 +405,12 @@ pub struct Camera {
     /// Closing, or quitting, once what is being saved is saved.
     closing: bool,
     quitting: bool,
+    /// The session waits for an answer while the question is up and
+    /// until the recorder has named the finished video.
+    session: Option<(SessionEnding, SessionEndAnswer)>,
+    session_question: Option<LocalWindow<Alert>>,
+    #[cfg(test)]
+    pub(super) session_answers: Option<std::sync::mpsc::Sender<(u32, SessionEndAnswer)>>,
     last: Option<Last>,
     /// Said once over the preview: a video saved when its camera went.
     note: Option<String>,
@@ -493,6 +501,10 @@ impl Camera {
             photo_saving: None,
             closing: false,
             quitting: false,
+            session: None,
+            session_question: None,
+            #[cfg(test)]
+            session_answers: None,
             last: None,
             note: None,
             shown: true,
@@ -1511,6 +1523,16 @@ impl Camera {
 
     fn handle(&mut self, message: Msg, cx: &mut Cx<Self>) {
         match message {
+            Msg::Session(event) => self.session_event(event, cx),
+            Msg::StopForSession(ending, recording, stop) => {
+                if self.session == Some((ending, SessionEndAnswer::Asking)) && self.recorded == recording && self.session_question.take().is_some() {
+                    if stop {
+                        self.stop_recording(cx);
+                    } else {
+                        self.answer_session(ending, SessionEndAnswer::Refused);
+                    }
+                }
+            }
             Msg::Stream(n, e) => self.stream_event(n, e, cx),
             Msg::Changed => self.list(cx),
             Msg::Listed(list) => {
@@ -1547,6 +1569,7 @@ impl Camera {
             Msg::FlashOff => self.flash = false,
             Msg::PhotoSaved(taken) => {
                 self.photo_saving = None;
+                self.saved_for_session(taken.is_ok(), cx);
                 if self.asked.is_some() {
                     return print_answer(self.photo_answer(taken));
                 }
@@ -1558,6 +1581,7 @@ impl Camera {
             }
             Msg::VideoSaved(saved) => {
                 self.saving = None;
+                self.saved_for_session(saved.is_ok(), cx);
                 if self.asked.is_some() {
                     return print_answer(self.video_answer(saved));
                 }
@@ -1677,6 +1701,81 @@ impl Camera {
         }
     }
 
+    fn answer_session(&mut self, ending: SessionEnding, answer: SessionEndAnswer) {
+        self.session = matches!(answer, SessionEndAnswer::Asking | SessionEndAnswer::Agreed).then_some((ending, answer));
+        #[cfg(test)]
+        if let Some(to) = &self.session_answers {
+            let _ = to.send((ending.serial(), answer));
+            return;
+        }
+        ending.answer(answer);
+    }
+
+    fn dismiss_session_question(&mut self, cx: &mut Cx<Self>) {
+        if let Some(question) = self.session_question.take() {
+            question.close(cx);
+        }
+    }
+
+    fn session_event(&mut self, event: SessionEndEvent, cx: &mut Cx<Self>) {
+        match event {
+            SessionEndEvent::Cancelled { serial } => {
+                if self.session.is_some_and(|(end, _)| end.serial() == serial) {
+                    self.session = None;
+                    self.dismiss_session_question(cx);
+                }
+            }
+            SessionEndEvent::Ending { serial, why } => {
+                let ending = SessionEnding::new(serial, why);
+                if self.session.is_some_and(|(end, _)| end != ending) {
+                    self.dismiss_session_question(cx);
+                }
+                let waiting = self.recording.is_some() || self.saving_any();
+                self.answer_session(ending, if waiting { SessionEndAnswer::Asking } else { SessionEndAnswer::Agreed });
+            }
+        }
+    }
+
+    fn saved_for_session(&mut self, saved: bool, cx: &mut Cx<Self>) {
+        if let Some((ending, SessionEndAnswer::Asking)) = self.session {
+            self.dismiss_session_question(cx);
+            self.answer_session(ending, if saved { SessionEndAnswer::Agreed } else { SessionEndAnswer::Refused });
+        }
+    }
+
+    /// A capture can start after Camera agreed to log out. A recorder
+    /// can also finish by itself while the question is on screen.
+    fn check_session(&mut self, cx: &mut Cx<Self>) {
+        let Some((ending, answer)) = self.session else { return };
+        if answer == SessionEndAnswer::Agreed {
+            if self.recording.is_some() || self.saving_any() {
+                self.answer_session(ending, SessionEndAnswer::Withdrew);
+            }
+            return;
+        }
+        if self.recording.is_none() {
+            self.dismiss_session_question(cx);
+            if !self.saving_any() {
+                self.answer_session(ending, SessionEndAnswer::Agreed);
+            }
+            return;
+        }
+        if self.session_question.is_some() {
+            return;
+        }
+        let question = match ending.why() {
+            SessionEnd::LogOut => tr!("Stop recording and save the video before logging out?"),
+            SessionEnd::Restart => tr!("Stop recording and save the video before restarting?"),
+            SessionEnd::ShutDown => tr!("Stop recording and save the video before shutting down?"),
+        };
+        let number = self.recorded;
+        let answered = cx.msg_with(move |choice: &Option<usize>| Msg::StopForSession(ending, number, *choice == Some(1)));
+        self.session_question = open_alert(cx, "Camera", "camera", question, &["Cancel", "Stop Recording"], answered);
+        if self.session_question.is_none() {
+            self.answer_session(ending, SessionEndAnswer::Refused);
+        }
+    }
+
     /// A capture saved: kept in mind, and the window closed or the
     /// program ended if that waited for it.
     fn after_saving(&mut self, cx: &mut Cx<Self>) {
@@ -1705,12 +1804,14 @@ impl View for Camera {
 
     fn message(&mut self, message: Msg, cx: &mut Cx<Self>) {
         self.handle(message, cx);
+        self.check_session(cx);
         self.mark_busy();
         cx.invalidate();
     }
 
     fn command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
         let taken = self.run_command(command, cx);
+        self.check_session(cx);
         self.mark_busy();
         taken
     }
@@ -1725,16 +1826,17 @@ impl View for Camera {
             .flex()
             .flex_col()
             .bg(style::c(p.panel_background))
-            .on_key_down(cx.listener(|v: &mut Camera, e: &KeyDownEvent, cx| {
+            .on_window_key_down(cx.listener(|v: &mut Camera, e: &KeyDownEvent, cx| {
                 if e.keystroke.modifiers.modified() {
                     return;
                 }
                 match e.keystroke.key.as_str() {
-                    "space" | "enter" => v.shutter(cx),
+                    "space" | "enter" if !e.is_held => v.shutter(cx),
                     "escape" if v.pending() => v.cancel(cx),
                     _ => return,
                 }
                 cx.stop_propagation();
+                v.check_session(cx);
                 v.mark_busy();
             }))
             .child(bar)
@@ -1779,6 +1881,7 @@ impl View for Camera {
         self.cancel_start();
         if self.saving_any() {
             self.closing = true;
+            self.check_session(cx);
             self.mark_busy();
             cx.invalidate();
             return false;

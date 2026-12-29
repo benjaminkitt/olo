@@ -37648,6 +37648,15 @@ Save changes to “{}” before reverting?
 Save changes to “{}” before moving on?
 Änderungen an „{}“ sichern, bevor es weitergeht?
 
+Stop recording and save the video before logging out?
+Vor dem Abmelden die Aufnahme beenden und das Video sichern?
+
+Stop recording and save the video before restarting?
+Vor dem Neustart die Aufnahme beenden und das Video sichern?
+
+Stop recording and save the video before shutting down?
+Vor dem Ausschalten die Aufnahme beenden und das Video sichern?
+
 Save changes to “{}” before logging out?
 Änderungen an „{}“ vor dem Abmelden sichern?
 
