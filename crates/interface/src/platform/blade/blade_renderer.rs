@@ -1988,6 +1988,7 @@ mod tests {
     #[ignore = "live: rendering, a Vulkan device (lavapipe will do)"]
     fn a_refused_offscreen_frame_spoils_nothing() {
         alone("platform::blade::blade_renderer::tests::a_refused_offscreen_frame_spoils_nothing", |gpu| {
+            count();
             let mut renderer = OffscreenRenderer::new(&context(gpu));
             draw(&mut renderer).expect("drawn, its picture in the atlas");
 
@@ -1998,8 +1999,18 @@ mod tests {
             // (Root is refused no thread.)
             // SAFETY: only reads who runs this.
             if unsafe { libc::geteuid() } != 0 {
+                // A previous frame is still on the GPU when a second
+                // picture cannot get a reader. Keep the window open.
+                let held = gpu.hold_queue();
+                let pending = renderer.record(&Scene::default(), 8, 8);
+                let before = (made(), destroyed());
                 let refused = with_no_more_threads(|| draw(&mut renderer));
+                let after = (made(), destroyed());
+                gpu.release_queue(held);
+                read_back(gpu, pending).expect("the earlier picture still reads back");
                 assert!(refused.unwrap_err().starts_with("no thread could be started"));
+                assert_eq!(after.1, before.1, "nothing the GPU is drawing with can be freed");
+                assert_eq!(after.0, before.0, "the refused picture left memory on the GPU");
             }
 
             let drawn = draw(&mut renderer).expect("drawn after both");
@@ -2044,8 +2055,6 @@ pub struct OffscreenRenderer {
     /// The last frame submitted: what it's drawn with is given back once
     /// it's done.
     last: Option<gpu::SyncPoint>,
-    /// Frames no thread could be started to read, given back with it.
-    unread: Vec<OffscreenFrame>,
 }
 
 /// A frame recorded and submitted, for a worker to read back.
@@ -2093,7 +2102,6 @@ impl OffscreenRenderer {
             atlas_sampler,
             rendering_parameters,
             last: None,
-            unread: Vec::new(),
         }
     }
 
@@ -2107,10 +2115,25 @@ impl OffscreenRenderer {
             done(Err("the GPU was lost".into()));
             return;
         }
+        // Get a reader before submitting anything. If the system refuses
+        // the thread, no frame needs to wait on the GPU to be freed.
+        let gpu = Arc::clone(&self.gpu);
+        let (hand, handed) = std::sync::mpsc::channel::<(OffscreenFrame, Box<dyn FnOnce(_) + Send>)>();
+        let reader = std::thread::Builder::new().name("olo-offscreen".into()).spawn(move || {
+            if let Ok((frame, done)) = handed.recv() {
+                done(read_back(&gpu, frame));
+            }
+        });
+        if let Err(e) = reader {
+            log::warn!("an offscreen frame's reader couldn't start: {e}");
+            done(Err(format!("no thread could be started to read it back: {e}")));
+            return;
+        }
         let (width, height) = ((size.width.0.max(1) as u32).min(OFFSCREEN_MOST), (size.height.0.max(1) as u32).min(OFFSCREEN_MOST));
         let frame = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.record(scene, width, height))) {
             Ok(frame) => frame,
             Err(_) => {
+                drop(hand);
                 self.atlas.cancel_frame();
                 // The discarded encoder may have initialized new picture
                 // targets. Older ones may still be in use by the last frame.
@@ -2125,23 +2148,7 @@ impl OffscreenRenderer {
             }
         };
         self.last = Some(frame.sync.clone());
-        // (The reader is handed the frame and `done` once it runs: one that
-        // couldn't be started would have dropped both.)
-        let gpu = Arc::clone(&self.gpu);
-        let (hand, handed) = std::sync::mpsc::channel::<(OffscreenFrame, Box<dyn FnOnce(_) + Send>)>();
-        let reader = std::thread::Builder::new().name("olo-offscreen".into()).spawn(move || {
-            if let Ok((frame, done)) = handed.recv() {
-                done(read_back(&gpu, frame));
-            }
-        });
-        match reader {
-            Ok(_) => drop(hand.send((frame, done))),
-            Err(e) => {
-                log::warn!("an offscreen frame's reader couldn't start: {e}");
-                self.unread.push(frame);
-                done(Err(format!("no thread could be started to read it back: {e}")));
-            }
-        }
+        drop(hand.send((frame, done)));
     }
 
     fn record(&mut self, scene: &Scene, width: u32, height: u32) -> OffscreenFrame {
@@ -2374,11 +2381,8 @@ impl Drop for OffscreenRenderer {
     fn drop(&mut self) {
         // (Its last frame was most often read back before its window
         // closed. One the GPU is late with is drawn with all of these.)
-        let (mut pictures, mut belt, sampler, unread) = (std::mem::take(&mut self.pictures), self.instance_belt.take(), self.atlas_sampler, std::mem::take(&mut self.unread));
+        let (mut pictures, mut belt, sampler) = (std::mem::take(&mut self.pictures), self.instance_belt.take(), self.atlas_sampler);
         once_drawn(&self.gpu, self.last.take(), move |gpu| {
-            for frame in unread {
-                frame.destroy(gpu);
-            }
             pictures.destroy(gpu);
             belt.destroy(gpu);
             gpu.destroy_sampler(sampler);
