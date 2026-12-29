@@ -177,7 +177,8 @@ def ident(path):
 
 def load_env(name, check=True):
     try:
-        e = json.load(open(os.path.join(sdir(name), "env.json")))
+        with open(os.path.join(sdir(name), "env.json")) as record:
+            e = json.load(record)
     except FileNotFoundError:
         sys.exit(f"no session {name!r}; run: tsession start {name}")
     # Started before the rename.

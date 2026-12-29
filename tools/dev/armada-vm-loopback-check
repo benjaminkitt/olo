@@ -32,13 +32,14 @@ import secrets
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 VM = [sys.executable, sys.argv[1] if len(sys.argv) > 1 else str(HERE / "armada-vm")]
-NAME = f"loopback-check-{os.getpid()}"
+NAME = f"loopback-check-{secrets.token_hex(6)}"
 
 
 class Listener:
@@ -161,13 +162,14 @@ def main() -> int:
             failed.append(f"the guest couldn't install a package: {install.stderr.strip()[-200:]}")
 
         token = secrets.token_hex(16)
-        here = Path(f"/var/tmp/{NAME}.txt")
-        here.write_text(token + "\n")
-        try:
+        base = Path(os.environ.get("TMPDIR") or "/var/tmp").resolve()
+        if base.is_relative_to("/tmp") or not base.is_dir():
+            base = Path("/var/tmp")
+        with tempfile.TemporaryDirectory(prefix="loopback-check-", dir=base) as folder:
+            here = Path(folder) / "token.txt"
+            here.write_text(token + "\n")
             copied = vm("copy", NAME, str(here), "/tmp/copied.txt", capture_output=True, timeout=120)
             back = guest("cat /tmp/copied.txt", timeout=120).stdout.strip()
-        finally:
-            here.unlink(missing_ok=True)
         if copied.returncode == 0 and back == token:
             print("PASS copy and ssh: a file copied in and read back")
         else:
