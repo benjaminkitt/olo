@@ -4004,6 +4004,19 @@ mod context_activation_tests {
     use super::*;
     use crate::backend::egl::EGLDisplay;
 
+    // Mesa writes a disk cache even for software EGL. Disable it before
+    // the test runner starts any threads or opens the first display.
+    #[cfg(target_os = "linux")]
+    #[used]
+    #[unsafe(link_section = ".init_array")]
+    static NO_SHADER_CACHE: extern "C" fn() = {
+        extern "C" fn disable() {
+            // SAFETY: startup is single-threaded and setenv copies both C strings.
+            unsafe { libc::setenv(c"MESA_SHADER_CACHE_DISABLE".as_ptr(), c"true".as_ptr(), 1) };
+        }
+        disable
+    };
+
     // Prefer software rendering so the tests can run without a GPU: Mesa offers a software
     // device even on a machine with no DRM node.
     fn test_renderer() -> GlesRenderer {

@@ -28,18 +28,16 @@ back on it exactly as it was (tiles and their sizes too).
 
 import json
 import os
+import runpy
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 TSESSION = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tsession")
-BASE = "/var/tmp/olo-dev"
-
-
-def env_of(name):
-    with open(os.path.join(BASE, name, "env.json")) as f:
-        return json.load(f)
+SESSION = runpy.run_path(TSESSION)
+env_of = SESSION["load_env"]
 
 
 def ipc(name, request, timeout=5.0):
@@ -113,6 +111,12 @@ def main():
     if not args:
         sys.exit(__doc__)
     name = args[0]
+    home = SESSION["scratch_home"](SESSION["client_env"](name)["HOME"])
+    with tempfile.TemporaryDirectory(prefix="layout-check-", dir=home) as samples:
+        check_layout(name, samples)
+
+
+def check_layout(name, samples):
     auto = "--auto" in sys.argv
     outs = outputs(name)
     names = list(outs)
@@ -128,10 +132,9 @@ def main():
     outs = outputs(name)
     # Windows: a few on every screen, one on another workspace.
     # (Each with a title of its own, so each is told from the rest.)
-    home = env_of(name).get("HOME", os.path.expanduser("~"))
     docs = []
     for word in ("one", "two", "three", "four"):
-        path = os.path.join(home, f"layout-check-{word}.txt")
+        path = os.path.join(samples, f"layout-check-{word}.txt")
         with open(path, "w") as f:
             f.write(f"{word}\n")
         docs.append(path)

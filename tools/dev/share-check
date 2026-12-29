@@ -38,9 +38,8 @@ node", ten seconds on, each time). And a second reader of something still
 had no picture: a session's frames after its first wait for a change.
 
 Needs `tools/dev/dev-build -p app_server -p olo-session -p olo-portal -p olo-bus -p olo-terminal`
-(dev), PipeWire, WirePlumber, dbus-python and xdg-desktop-portal. --keep leaves the
-session and its files in olo-share-check-PID under TMPDIR, which defaults
-to /var/tmp for this check.
+(dev), PipeWire, WirePlumber, dbus-python and xdg-desktop-portal. With
+--keep, the session stays up and the check prints its folder.
 """
 import runpy
 import json, os, select, shlex, shutil, socket, subprocess, sys, time
@@ -51,10 +50,6 @@ import dbus
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 N = "share-check"
-_root = os.environ.get("TMPDIR", "/var/tmp")
-if _root == "/tmp" or _root.startswith("/tmp/"):
-    _root = "/var/tmp"
-SCRATCH = os.path.join(_root, f"olo-share-check-{os.getpid()}")
 SCREEN = (1280, 800)
 TSESSION = [sys.executable, os.path.join(ROOT, "tools/dev/tsession")]
 PW = os.path.join(ROOT, "tools/dev/pw-sandbox")
@@ -63,7 +58,6 @@ PORTAL = os.path.join(BIN, "olo-portal")
 FRONTEND = next((p for p in ("/usr/libexec/xdg-desktop-portal", "/usr/lib/xdg-desktop-portal") if os.path.exists(p)), None)
 BASE = dict(os.environ)
 # Never the person's display, PipeWire or bus.
-BASE["TSESSION_DIR"] = f"{SCRATCH}/session"
 for k in ("WAYLAND_DISPLAY", "PIPEWIRE_REMOTE", "DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "OLO_HOME", "OLO_SCREENS_STATE", "OLO_SCREENS_STATE_FOR"):
     BASE.pop(k, None)
 
@@ -317,8 +311,7 @@ def main():
         sys.exit(f"share-check: missing {', '.join(missing)} (tools/dev/dev-build -p app_server -p olo-session -p olo-portal -p olo-bus -p olo-terminal)")
     os.makedirs(SCRATCH, exist_ok=True)
     try:
-        tsession("stop", N, check=False)
-        print(tsession("start", N, f"{SCREEN[0]}x{SCREEN[1]}", "--session", "--owner", str(os.getpid())).strip(), flush=True)
+        print(tsession("start", N, f"{SCREEN[0]}x{SCREEN[1]}", "--session", "--owner", "none" if keep else str(os.getpid())).strip(), flush=True)
         subprocess.run([PW, f"{SCRATCH}/pw", "start"], env=BASE, check=True, stdout=subprocess.DEVNULL)
         env = session_env()
         spawn([os.path.join(BIN, "olo-terminal")], env, f"{SCRATCH}/terminal.log")
@@ -372,7 +365,6 @@ def main():
         else:
             subprocess.run([PW, f"{SCRATCH}/pw", "stop"], env=BASE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             tsession("stop", N, check=False)
-            shutil.rmtree(SCRATCH, ignore_errors=True)
     if failed:
         print(f"\nshare-check: {len(failed)} failed")
         sys.exit(1)
@@ -380,4 +372,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["check_folders"](N, keep="--keep" in sys.argv[1:]) as folders:
+        SCRATCH = folders.work
+        BASE.update(TSESSION_DIR=os.environ["TSESSION_DIR"], XDG_RUNTIME_DIR=folders.runtime)
+        main()

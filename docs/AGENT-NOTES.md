@@ -2092,17 +2092,10 @@ build and check that each picture shows its intended window.
 
 ### Historical Jato diagnostics (2026-12-01 to 2026-12-22)
 
-These notes record the earlier `jato diag` and analyzer behavior. For
-current checks use `jato dev check -p PKG` and include `--all-targets`
-for tests and examples.
-
-Between edits `jato diag --errors-only FILE` is the quick check, but its
-compiler-made findings (the ones with an error code from rustc, as
-against rust-analyzer's own) are those of the last check the daemon ran,
-with that run's line numbers: after a run of edits it named two errors
-at lines that no longer held that code, twice over. Where its lines
-don't match the file, it is stale: `jato dev check -p PKG` is the answer
-that counts, once, when the editing is done.
+Jato 0.23 removed `jato diag`. Use `jato dev check -p PKG` and
+include `--all-targets` for tests and examples. The earlier daemon
+could report errors with line numbers from before an edit. The notes
+below describe that older command.
 
 **A test module needs `--all-targets`** (`jato diag --all-targets
 FILE…`, 2026-12-08): without it a `#[cfg(test)]` module, or a file of

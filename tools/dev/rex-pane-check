@@ -286,7 +286,7 @@ def exercise():
     shot(hosts, "e2e-6f-hosts")
     staging = open_host(hosts, "staging")
     check("The failed host has a retry and explains what Rex cannot check", wait(lambda:
-          node(staging, "Button", "Try Again", enabled=True) and any("isn’t known until it connects" in s for s in names(staging))))
+          node(staging, "Button", "Try Again", enabled=True) and "What’s installed on staging isn’t known until it’s connected." in names(staging)))
     check("Connection shows the failure reason once", wait(lambda: sum("Permission denied" in s for s in names(staging)) == 1))
     shot(staging, "e2e-7-staging-settings")
     section(staging, "Olo Integration", "Bridge", "Try Again")

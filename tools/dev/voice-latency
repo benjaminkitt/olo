@@ -29,14 +29,12 @@ full scale), the gain between them, and what the service measured
 (`speech_db`, before any boost) and would suggest.
 Release builds (jato dev build --release -p olo-voice-service). Nothing of
 the person's session is touched: every program runs with the private
-folders, and they're removed after (--keep keeps them, in
-/var/tmp/olo-pw)."""
+folders. Use --keep to keep them and print their location."""
 
-import json, math, os, shutil, signal, struct, subprocess, sys, time, wave
+import json, math, os, runpy, shutil, signal, struct, subprocess, sys, time, wave
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
-BASE = "/var/tmp/olo-pw"
 RATE = 48000
 
 PIPEWIRE_CONF = """
@@ -239,12 +237,10 @@ def main():
     # Another virtual source to measure instead (PipeWire's own loopback,
     # as a floor): `loopback`.
     other = opt("--other", None)
-    keep = "--keep" in a
     sync = opt("--probe", "sync") == "sync"
     signal_kind = opt("--signal", "speech")
     quieter = float(opt("--level", "0"))
     boost = float(opt("--boost", "0"))
-    shutil.rmtree(BASE, ignore_errors=True)
     for d in ("run", "conf/pipewire", "conf/wireplumber/wireplumber.conf.d", "state", "data", "home", "voice"):
         os.makedirs(f"{BASE}/{d}", exist_ok=True)
     os.chmod(f"{BASE}/run", 0o700)
@@ -367,12 +363,17 @@ def main():
                 p.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 os.killpg(p.pid, signal.SIGKILL)
-        if not keep:
-            shutil.rmtree(BASE, ignore_errors=True)
 
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--probe-run"]:
         probe_run(sys.argv[2])
     else:
-        main()
+        BASE = runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["check_root"]("voice")
+        try:
+            main()
+        finally:
+            if "--keep" in sys.argv[1:]:
+                print(f"Voice files and logs kept in {BASE}")
+            else:
+                shutil.rmtree(BASE)

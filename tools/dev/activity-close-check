@@ -47,8 +47,6 @@ the check exits 0 when it sees that (and fails on a fixed build).
 PATH-TO-olo-rex defaults to the dev build of olo-rex.
 """
 import runpy
-import importlib.machinery
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -56,7 +54,6 @@ import socket
 import statistics
 import subprocess
 import sys
-import tempfile
 import time
 
 repo = Path(__file__).resolve().parent.parent.parent
@@ -84,10 +81,6 @@ name = f"bug1-cut-{mode}-{os.getpid()}"
 tsession = repo / "tools/dev/tsession"
 label = "Isolated preview"
 shell = "com.superlogical.terminal.shell"
-
-loader = importlib.machinery.SourceFileLoader("scratch_tsession", str(tsession))
-ts_api = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-loader.exec_module(ts_api)
 
 MOCK_HELPER = """#!/usr/bin/python3
 import json, pathlib, sys, time
@@ -129,8 +122,9 @@ def until(what, read, period=0.025, seconds=10):
     raise AssertionError(f"timed out waiting for {what}")
 
 def run(root):
+    load_env = runpy.run_path(tsession)["load_env"]
     runtime = root / "run"
-    runtime.mkdir(mode=0o700)
+    runtime.mkdir(mode=0o700, parents=True)
     sock = root / "rex.sock"
     endpoint = f"unix://{sock}"
     rex_args = ["/usr/bin/rex", f"--server={endpoint}", "--autostart=false"]
@@ -143,7 +137,7 @@ def run(root):
     }
     # Use the normal follow wire and refuse every service-side stop. The
     # Activity popup must send the ordinary Rex RPC for the visible child.
-    subprocess.run(["cp", "--reflink=always", program, root / "olo-rex"], timeout=20, check=True)
+    subprocess.run(["cp", "--reflink=auto", program, root / "olo-rex"], timeout=20, check=True)
     # (What a release ships, or a mock of this check's own: named by the
     # override, never taken by being a file beside Rex.)
     if layout:
@@ -215,7 +209,7 @@ def run(root):
 
     def fast_ipc(data):
         try:
-            line = ipc_line(ts_api.load_env(name)["OLO_SOCKET"], data)
+            line = ipc_line(load_env(name)["OLO_SOCKET"], data)
             return json.loads(line) if line else None
         except (OSError, ValueError, TimeoutError):
             return None
@@ -258,12 +252,11 @@ def run(root):
         # private bus and then fails still has one to stop.)
         started = True
         print(ts("start", "1600x1200", "--scale", "1", "--light").strip(), flush=True)
-        metadata = json.loads((Path("/var/tmp/olo-dev") / name / "env.json").read_text())
+        metadata = load_env(name)
         config = Path(metadata["XDG_CONFIG_HOME"]) / "olo"
         (config / "rex.json").write_text(json.dumps({"sidebar_mode": "Activity", "activity_include_idle": True}))
         display = metadata["WAYLAND_DISPLAY"]
         (runtime / display).symlink_to(Path(metadata["XDG_RUNTIME_DIR"]) / display)
-        ts_api.RUNTIME = str(runtime)
         launch = {key: value for key, value in env.items() if key not in ("PATH", "XDG_CONFIG_HOME")}
         # (`tsession run` starts with this shell's environment and adds to
         # it: what is empty here is what this run must not inherit — a
@@ -440,9 +433,9 @@ def run(root):
                 server.wait(timeout=5)
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="olo-activity-close-", dir="/var/tmp") as scratch:
-        with tempfile.TemporaryDirectory(prefix="gui-", dir=scratch) as folder:
-            run(Path(folder))
+    with runpy.run_path(repo / "tools/dev/tsession-paths")["check_folders"](name) as folders:
+        run(Path(folders.work))
+
 
 if __name__ == "__main__":
     main()

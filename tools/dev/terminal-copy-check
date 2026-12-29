@@ -5,8 +5,8 @@
 
 (TERMINAL: the program to try, target/release/olo-terminal if not said.)
 
-Starts a headless session of its own ("tmcopy", HOME a folder of its own
-under /var/tmp) with Terminal in it, and does what a person does:
+The check opens Terminal in a headless session named "tmcopy"
+with its own HOME. It then
 
   echoes a word, double-clicks it, presses ⌘C;
   runs `cat > FILE`, presses ⌘V, ends it: the file holds the word;
@@ -24,14 +24,12 @@ so Copy was still off. And whether ⌘ was held was read when the key was
 handled, not as it was when pressed: let go first (quick fingers, or a
 Terminal busy drawing), it wasn't ⌘C any more.
 """
-import json, os, shutil, subprocess, sys, time
+import json, os, runpy, shlex, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 TS = [sys.executable, os.path.join(ROOT, "tools/dev/tsession")]
 N = "tmcopy"
-SCRATCH = f"/var/tmp/olo-terminal-copy-{os.getpid()}"
-HOME = os.path.join(SCRATCH, "home")
 BIN = sys.argv[1] if len(sys.argv) > 1 else os.path.join(TARGET, "release/olo-terminal")
 WORD = "copyme-123"
 BURST = "burst-456"
@@ -105,7 +103,7 @@ def main():
             return
         time.sleep(1.5)
         ready = os.path.join(SCRATCH, "ready")
-        line(f"touch {ready}")
+        line(f"touch {shlex.quote(ready)}")
         check(wait_for(ready), "its shell takes what's typed")
 
         def copied(word, burst):
@@ -129,7 +127,7 @@ def main():
                 ts("key", N, CMD, C)
             time.sleep(0.5)
             out = os.path.join(SCRATCH, f"pasted-{word}")
-            line(f"cat > {out}")
+            line(f"cat > {shlex.quote(out)}")
             time.sleep(0.5)
             ts("key", N, CMD, V)
             time.sleep(0.6)
@@ -159,22 +157,24 @@ def main():
         after = os.path.join(SCRATCH, "after")
         # (`&&`: a shell that goes on with a list after its command is
         # interrupted, as brush does with `;`, leaves no mark either.)
-        line(f"sleep 30 && touch {after}.slept")
+        line(f"sleep 30 && touch {shlex.quote(after)}.slept")
         time.sleep(0.6)
         ts("key", N, CMD, C)
         time.sleep(0.4)
-        line(f"touch {after}")
+        line(f"touch {shlex.quote(after)}")
         check(wait_for(after, 4.0) and not os.path.exists(after + ".slept"), "the sleep was interrupted, as by Ctrl+C")
         # (A picture of how it ended, for whoever is finding out why.)
         if failures and os.environ.get("OLO_CHECK_SHOT"):
             ts("shot", N, os.environ["OLO_CHECK_SHOT"])
     finally:
         ts("stop", N)
-        shutil.rmtree(SCRATCH, ignore_errors=True)
     if failures:
         sys.exit(f"{len(failures)} failed")
     print("all as they should be")
 
 
 if __name__ == "__main__":
-    main()
+    with runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["check_folders"](N) as folders:
+        SCRATCH = folders.work
+        HOME = os.path.join(SCRATCH, "home")
+        main()

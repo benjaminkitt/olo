@@ -5,9 +5,9 @@ and `shell::glide`): every way a drag can end, in a headless session.
   snap-check [--release] [--keep]
 
 Dev builds (`tools/dev/dev-build -p app_server -p olo-kache -p olo-weather`), or
-with --release the release ones. In a session of its own (a new name each
-run, a scratch home under $TMPDIR or /var/tmp, removed after; --keep
-leaves both for a look), Kache and Weather with made-up data. A window
+with --release the release ones. Kache and Weather show made-up data on a
+private desktop under $TMPDIR or /var/tmp. --keep leaves the desktop
+running and prints the command to stop it. A window
 is dragged by its tab with synthetic pointer events, and after each step
 the windows' frames and tiles are read back:
 
@@ -34,32 +34,20 @@ Exits 1 on a mismatch.
 import runpy
 import json
 import os
-import random
-import shutil
-import subprocess
 import sys
 import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-TSESSION = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/tsession")]
-NAME = f"snapc{random.randrange(10000)}"
-HOME = os.path.join(os.environ.get("TMPDIR", "/var/tmp"), f"olo-snap-check-{NAME}")
 BUILT = runpy.run_path(os.path.join(ROOT, "tools/dev/dev-build"))["bin_dir"]()
 PROFILE = "release" if "--release" in sys.argv else BUILT.name
 FAILED = []
 SETTLING_HANG_GUARD = 60
-TSESSION_HANG_GUARD = 90
+ts = runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["CheckDesktop"]("snap", PROFILE)
 
-
-def ts(*args, env=None):
-    e = dict(os.environ, TSESSION_PROFILE=PROFILE)
-    for k in ("WAYLAND_DISPLAY", "OLO_SOCKET", "OLO_SESSION", "OLO_SESSION_PID"):
-        e.pop(k, None)
-    return subprocess.run(TSESSION + [str(a) for a in args], capture_output=True, text=True, env=e, timeout=TSESSION_HANG_GUARD).stdout
 
 
 def ipc(req):
-    out = ts("ipc", NAME, json.dumps(req))
+    out = ts("ipc", json.dumps(req))
     try:
         return json.loads(out[out.index("{"):])
     except ValueError:
@@ -119,22 +107,22 @@ def take(i):
     the pointer is then."""
     x, y, _, _ = tab(i)
     px, py = x + 40, y + 10
-    ts("down", NAME, px, py)
-    ts("move", NAME, px + 6, py + 6)
-    ts("move", NAME, px + 12, py + 12)
+    ts("down", px, py)
+    ts("move", px + 6, py + 6)
+    ts("move", px + 12, py + 12)
     return px + 12, py + 12
 
 
 def move(x, y):
-    ts("move", NAME, x, y)
+    ts("move", x, y)
 
 
 def up():
-    ts("up", NAME)
+    ts("up")
 
 
 def key(code):
-    ts("key", NAME, code)
+    ts("key", code)
 
 
 def check(what, ok, got=None):
@@ -144,11 +132,9 @@ def check(what, ok, got=None):
 
 
 def main():
-    os.makedirs(HOME, exist_ok=True)
-    try:
-        print(ts("start", NAME, "2560x1600", "--home", HOME, "--owner", os.getpid()).strip().splitlines()[-1])
+    with ts.running("2560x1600", keep="--keep" in sys.argv):
         for app, var in (("olo-kache", "OLO_KACHE_DEMO"), ("olo-weather", "OLO_WEATHER_DEMO")):
-            ts("run", NAME, f"{var}=1", str(BUILT.parent / PROFILE / app))
+            ts("run", f"{var}=1", str(BUILT.parent / PROFILE / app))
         end = time.time() + 30
         while len(wins()) < 2 and time.time() < end:
             time.sleep(0.3)
@@ -340,12 +326,6 @@ def main():
             check("and Q does not tile while dragged", f[2:] == there[2:] and arranged(w) == (None, False), (f, arranged(w)))
         else:
             check("the settings could be read", False, s)
-    finally:
-        if "--keep" not in sys.argv:
-            ts("stop", NAME)
-            shutil.rmtree(HOME, ignore_errors=True)
-        else:
-            print(f"kept: session {NAME}, home {HOME}")
     print(f"snap-check: {len(FAILED)} failed" if FAILED else "snap-check: all as it should be")
     return 1 if FAILED else 0
 

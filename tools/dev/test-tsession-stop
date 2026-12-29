@@ -683,6 +683,31 @@ def non_utf8_environ():
         child.wait()
 
 
+def same_name_checks():
+    """Two checks can have the same name and PID in separate namespaces."""
+    import runpy
+    from unittest.mock import patch
+
+    def record(folders, display):
+        desktop = Path(folders.desks) / name
+        desktop.mkdir()
+        (desktop / "env.json").write_text(json.dumps({"WAYLAND_DISPLAY": display}))
+        menu = Path(os.environ["XDG_RUNTIME_DIR"]) / "olo-menus-123.sock"
+        menu.touch(exist_ok=False)
+        return menu
+
+    with patch.dict(os.environ, TSESSION_DIR=str(scratch)):
+        check = runpy.run_path(TSESSION.parent / "tsession-paths")["check_folders"]
+        with check(name) as first:
+            kept = record(first, "first")
+            with check(name) as second:
+                removed = record(second, "second")
+                assert runpy.run_path(TSESSION)["load_env"](name)["WAYLAND_DISPLAY"] == "second"
+            assert runpy.run_path(TSESSION)["load_env"](name)["WAYLAND_DISPLAY"] == "first"
+            assert kept.exists() and not removed.exists()
+        assert not kept.exists() and scratch.is_dir()
+
+
 def main():
     if sys.argv[1:] == ["--non-utf8-environ"]:
         try:
@@ -699,6 +724,7 @@ def main():
     # A private path is literal, including when stop looks for pid files.
     a, b = scratch / "a[1]", scratch / "a1"
     try:
+        same_name_checks()
         non_utf8_environ()
         # An empty setting uses the defaults. Help checks it without touching shared desktops.
         subprocess.run([sys.executable, TSESSION, "--help"], env={"TSESSION_DIR": ""}, stdout=subprocess.DEVNULL, check=True)

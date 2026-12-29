@@ -50,8 +50,9 @@ had its jobs time out and the GPU reset under them, 2026-11-20), each
 at idle priority. On a busy machine the run can wait up to 15 seconds
 in total. The push hook starts the sessions without this wait.
 
-Set TSESSION_DIR to a private absolute path for the lint's desktops,
-sockets and work folders. UI_LINT_WORK_IN still overrides the work folder.
+Each run has its own desktops and sockets. Set TSESSION_DIR to keep
+them in a private folder of your choice. UI_LINT_WORK_IN still overrides
+the work folder.
 
 Results are kept (~/.cache/olo-dev/ui-lint.json, one for each app and
 way of running it: each screen, scales, --tiles, --review and build
@@ -2689,7 +2690,7 @@ def end_started(signum, _frame):
     os._exit(128 + signum)
 
 
-def watch(lint, work, keep=False):
+def watch(lint, work, keep=False, desktops=None):
     """`main`'s watcher: once lint `lint` has ended (waited for with no timer), however it
     ended, the fake servers it started that are still there ended (each by the pid and
     start time in its file there), each seed still seeding stopped (and waited for), and its
@@ -2756,6 +2757,8 @@ def watch(lint, work, keep=False):
             os.close(fd)
     if not keep:
         shutil.rmtree(work, ignore_errors=True)
+        if desktops:
+            shutil.rmtree(desktops, ignore_errors=True)
 
 
 # The place control for self_test: loads the lint given as its first argument as a module and
@@ -2852,6 +2855,7 @@ code = 1
 try:
     code = m.main()
 finally:
+    seen["runtime"] = m.RUNTIME
     with open(os.environ["UI_LINT_PLACE_RECORD"], "w") as f:
         json.dump(seen, f)
 sys.exit(code)
@@ -3744,7 +3748,7 @@ def looks_self_test(scratch, missing):
     control, record = os.path.join(scratch, "place_control.py"), os.path.join(scratch, "place-control.json")
     with open(control, "w") as f:
         f.write(PLACE_CONTROL)
-    work_in, run = lint_in("p", ["Armada's Hosts"], {"UI_LINT_PLACE_RECORD": record}, via=control)
+    work_in, run = lint_in("p", ["Armada's Hosts"], {"UI_LINT_PLACE_RECORD": record, "TSESSION_DIR": "", "TMPDIR": scratch}, via=control)
     out = run.communicate(timeout=600)[0].splitlines()
     try:
         with open(record) as f:
@@ -3754,7 +3758,10 @@ def looks_self_test(scratch, missing):
     checks.append((f"Manage Hosts' place read across its change of size, the dialog moved after each press: {out[-3:]}, exit {run.returncode}, the control saw {seen}",
                    run.returncode == 0 and any(l.startswith("Armada's Hosts: 0 errors") for l in out) and out[-1].startswith("ui-lint: 0 errors")
                    and seen is not None and seen["presses"] >= 2 and seen["refused"] == seen["missed"] == 0 and seen["moved"] == seen["presses"] and seen["held"] == 3 * seen["presses"]))
-    gone_within(work_in, 60)
+    after = gone_within(work_in, 60)
+    runtime = seen and seen.get("runtime")
+    checks.append((f"the lint removed its menu sockets and work folder after Manage Hosts: {runtime}, left {after}",
+                   runtime and not os.path.exists(runtime) and after == ([], [])))
     # (Homes too deep for their seeds' sockets, as under an agent's TMPDIR (2026-12-10: every
     # seed stopped, "29 errors"): the seed puts them in a short folder of its own, TMPDIR's
     # here, and the window is linted; that folder goes with its daemon. The work folder deep
@@ -3986,7 +3993,9 @@ def looks_self_test(scratch, missing):
     line = next((l for l in out if l.startswith("Armada's Fleet: not linted: Olo Agent Armada can't reach its daemon: ")), None)
     after = gone_within(work_in, 60)
     checks.append((f"an app that can't reach its seeded daemon: {line or out[-4:]}, exit {run.returncode}, left {after}",
-                   line is not None and "missing.sock" in line and run.returncode == 1 and after == ([], [])))
+                   # The card names the local host. Only Manage Hosts shows the socket path.
+                   line is not None and "This Computer" in line and "(os error 2)" in line and "missing.sock" not in line
+                   and "Try Again pressed 2 times" in line and run.returncode == 1 and after == ([], [])))
     # (A seeded daemon that answers nothing for 45 s once its seed has ended, a stand-in's
     # that stops it (as a host whose processors are all taken holds one at the lint's idle
     # priority): the app gives up by its own clock, 30 s, while its daemon lives; Try Again
@@ -4089,9 +4098,10 @@ print(json.dumps({s[0]: [m.cache_key(s[0], *run, False, False), m.signature(s, *
 
 
 def main():
+    global BASE, RUNTIME
     a = sys.argv[1:]
     if a[:1] == ["_watch"]:
-        watch(int(a[1]), a[2], a[3:4] == ["keep"])
+        watch(int(a[1]), a[2], "keep" in a[3:], PATHS["PRIVATE"] if "private" in a[3:] else None)
         return 0
     if "--self-test" in a:
         # Child cases can substitute an empty target or a stand-in daemon.
@@ -4279,8 +4289,28 @@ def main():
     # 2026-12-08. Its sessions end with it by tsession's --owner, its Armada daemons
     # by armada-lint's follow, its fake servers and its folder by this watcher; with
     # --keep, the folder stays.)
-    subprocess.Popen([sys.executable, os.path.abspath(__file__), "_watch", str(os.getpid()), work, *(["keep"] if keep else [])],
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    watcher = [sys.executable, os.path.abspath(__file__), "_watch", str(os.getpid()), work]
+    desktops = None
+    try:
+        # Each app writes olo-menus-PID.sock to its runtime folder. A stopped
+        # job can leave those sockets behind even after its home is gone.
+        if not PATHS["PRIVATE"]:
+            desktops = PATHS["check_root"](f"uilint{RUN}s{len(todo) - 1}")
+            os.environ["TSESSION_DIR"] = desktops
+            PATHS["prepare"](desktops)
+            BASE, RUNTIME = PATHS["paths"](os.getuid(), desktops)
+            watcher.append("private")
+            if keep:
+                print(f"ui-lint: keeping the test desktops in {desktops}", flush=True)
+        if keep:
+            watcher.append("keep")
+        subprocess.Popen(watcher, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except BaseException:
+        import shutil
+        shutil.rmtree(work, ignore_errors=True)
+        if desktops:
+            shutil.rmtree(desktops, ignore_errors=True)
+        raise
     # (Stopped, it ends what it started before it goes: end_started.)
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, end_started)
