@@ -20241,7 +20241,6 @@ spaces when another filter changes. Four tests, each failing on main
   `ScreenNow::read()` before registering watches and evaluates
   `ScreenNow::read()` outside the lock so an older read can overwrite a
   newer quiet transition.
-- **`kit-base` and Tracker: `uri_list_paths` accepts malformed `%` escapes, unescaped `?`/`#`, and `%00` (P2, narrowed after `126b851b9`).** `126b851b9` restricted `file://` authorities to local hosts and fixed raw byte decoding; also reject malformed `%` escapes, unescaped `?`/`#`, and `%00`.
 - **Backup: `write_backup` reads file bytes and permissions in two
   separate path lookups (P2, pre-existing).**
   `apps/preferences/src/backup.rs:995-1014,1158-1168` collects regular
@@ -20923,9 +20922,6 @@ spaces when another filter changes. Four tests, each failing on main
   shortcut holds Home down. The second counts another press but
   sends no Control+Home. Losing Shift+Home before a deletion can
   join two lines instead of deleting to the start of the line.
-- **Copy in a terminal can shift the next letter (P2).** With the
-  Mac keymap, press Command+C, release Command and press A before
-  releasing C. The Shift sent for Copy can turn A into Shift+A.
 - **A shortcut can stay half entered after another command (P2).**
   Press Command+D in Armada, then a key the desktop handles, then
   H within five seconds. Choose Host still opens. Check a tiling
@@ -37476,6 +37472,19 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Dual-stack downloads and proxy connections (PR #294,
+  `6602172c0`, `a09db591c`).**~~ A stalled route no longer blocks
+  Chrome and Olo downloads or Token Manager’s connection to the
+  working address. Both failures reproduced with full loopback
+  queues. A proxy that refused the tunnel received one request.
+  The destination received none. Thanks to donsequitur.
+- ~~**Terminal shortcuts and file drops (`dbe67a642`).**~~ Releasing Command
+  before C in Terminal no longer shifts the next letter. The
+  overlapping shortcut cases passed with the keymap tests.
+  The four local and remote file URI tests also passed. They
+  cover invalid escapes, reserved characters and filenames that
+  contain non-UTF-8 bytes (`b51114d37`, `faba9f0af`).
 
 - ~~**Revealing several folders (`f8c156537`).**~~ The first
   folder has the keyboard and every new folder behind it has a
