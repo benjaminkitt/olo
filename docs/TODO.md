@@ -19829,9 +19829,7 @@ spaces when another filter changes. Four tests, each failing on main
   Retain ordinary directories on other filesystems.
 
 - **P2 · Armada busy-terminal follow-ups and pre-existing presence/board races (`crates/armada-core/src/{engine.rs:6398-6440,6494-6507,6631-6641,presence.rs:490-587}`, `apps/armada/src/{terminal_view/picture.rs:90-94,163-186,term_sync.rs:66-69,312-341,421-431}`):** (a) Move scoped terminal output onto a dedicated QUIC stream (or trim per-stream buffering) so control pushes bypass in-flight 8 MiB QUIC stream buffers; (b) allow interrupting a continuously flooding terminal (`Ctrl+C`) instead of dropping held input after 2 s while `attached_pty` stays `None`; (c) bound manifest project IDs in `tree_create` to 160 bytes so `PresenceSays` never exceeds `SAYS_LINE_MOST`; (d) handle >8 MiB post-snapshot contiguous output in `TermSync::keep` without evicting the first post-snapshot change; (`JobsPane` `view_seq` landed in `97d6581a9`); (f) recompute and republish `PresenceUpdated` to surviving peers after evicting a full-queue peer; (g) serialize `BoardAdd`/`BoardRemove`/`BoardMove` read+publish (or tag snapshots with a monotonic revision).
-- **P2 · Browser session.** Save and reopen local `file://` tabs through `session::reopen` across restarts/upgrades (keeping History and Bookmarks excluding local pages).
 - **P2 · Agent Pins submission, source-revision, and attachment pre-existing races (`apps/armada/src/{pins.rs:1012-1027,1257-1288,1327-1342,1421,1462,1564,2754-2760,2787,pins/forms.rs:12-19,37-38,pin_attach.rs:304-309}`, `crates/armada-core/src/{engine.rs:7685,10045,pin_source.rs:658-661,709-733}`, `crates/armada-proto/src/pin_view.rs:594-611`):** (a) Compare submitted field revision before clearing a non-keep field on Send success so edits typed during a slow Send are not wiped; (b) guard duplicate field/select IDs and reserve `"row"` cleanly; (c) bind pin source Update Now and Stop Updating alerts to `source.set_at` (not `PinOf` alone, since replacing a pin's source command keeps the same pin `created_at`; pin-creation identity checks landed in `53021ad10`, `069f3838e`); (d) skip attachment pruning on failed/unknown `PinList` replies and include grid cell counts when checking attach-block visibility in `pin_view.rs`.
-- **P2 · Passwords does not register `on_session_ending` (`apps/passwords`, `crates/interface/src/app.rs:889`):** Log Out, Restart, and Shut Down close Passwords without asking about an unsaved draft (needs design).
 - **Armada heartbeat under load (P2).** Investigate why
   `monitor_hb` in `olo-armadad` fell over 110 seconds behind during
   `oa start` with heavy Btrfs and CPU activity. Check for blocking
@@ -19901,11 +19899,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P2 (non-Linux / macOS) · `display.rs:382,394` and `platform/macos/mod.rs:78,81` disagree on `session_lock` callback arguments:** Pre-existing macOS compile mismatch outside the Linux release.
 - **P2 (non-Linux / macOS, pre-existing, code review) · `crates/interface/src/app.rs:412` & `window.rs:1507` call `client.after_input` which `MacClient` (`platform/macos/mod.rs:378-405`) lacks:** Gate on Linux or add a no-op on `MacClient` so macOS compiles cleanly.
 - **P2 (pre-existing pin Return handling, live QA FINDING 098, `apps/armada/src/pins.rs:2125`) · On Agent Pins, pressing Return with focus on another pin's button or disclosure triangle triggers whichever pin has a `.default(true)` button:** Because `Button::default(true)` registers a window-wide Return handler, pressing Return while focused on the Decisions pin's Decline button or a disclosure triangle fires Standup's `Send Note` instead, sending an empty note to `b-api` (4/4); scope pin default-button Return to focus within that pin (or its input field) and let Return on a focused button/disclosure act on the focused control (needs Fable ruling).
-- **Armada windowless after Quit (live finding 104).** Token
-  Manager's child is now reaped. Verify whether the main process
-  can still linger with no windows after a long session and a
-  refused clipboard offer. The two-client test covers an accepted
-  paste across Quit and a stalled pipe.
 
 - P3 (enhancement, `crates/kit-base/src/files.rs`): Tracker and the file panel label `.md` files as “Text”; now that Markdown is StyledEdit’s default document, consider a dedicated “Markdown Document” Kind name (checked against Tracker’s Kind column width).
 - P3 (pre-existing, `crates/preview/src/kit/mod.rs` `text_view`, live QA `FINDING 077` on `3a4182b52`): In Viewer/Quick Look text previews, the line-number gutter is painted inside the horizontally scrolled content so pressing `→` scrolls line numbers and gutter tint out of view instead of pinning them at the left edge (needs design call).
@@ -19930,7 +19923,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (pre-existing, review) · 53 pre-existing clippy warnings in `crates/kit` lib tests and Armada `tsession review` near-level findings:** Clean up old kit test clippy warnings and audit Armada near-level findings (`"With open requests"` / `"Projects (3)"`, `"Cedar Market"` / `"lead"` at 1.25×/1.75×, `"Manage Hosts…"` / `"Billing on This Computer"`, tile head `"Starting"` / `"Open"`, `"Agent (1)"` / `"lead"` in folded window).
 - **P3 (pre-existing, code review & design review, base `7ec5119ff`) · `apps/armada/src/main.rs:1945,5315,5443,6361` `say()` status messages hidden below 270 pt and in horizontal-third tiling (`1280×800`), plus late folder-change failure (`ProjectMoved`) shown on wrong project:** Below 270 pt and in standard horizontal-third layout (`273 pt`), there is no status strip so every `say()` refusal/error goes unseen (needs design); and a late `ProjectMoved` error displays after switching projects without naming the project. Also audit Armada's `Agent` menu when the selected agent changes underneath an open menu inside one project.
 - **P3 (pre-existing, code review, base `7ec5119ff`) · Polling test helpers in `apps/armada/src/projects.rs:200,249,407` and `crates/kit/src/lint.rs:218-227`:** Existing helpers poll with sleeps or treat 100 ms silence as no request; migrate to event-driven waits.
-- **P3 (pre-existing hygiene, live QA) · `olo-screen delete` leaves 3 zero-byte lock files per screen name in the runtime `olo-screens` folder:** Clean up the per-screen lock files on `delete` so unique screen names don't accumulate stale lock files.
 - **P3 (pre-existing layout, design review, base `main`) · `apps/armada/src/helm_table.rs:528,590` Latest activity cell's first line starts 3 pt right of heading and second line:** At 2× `"pinned"` starts at `x 1744` while `"Latest activity"` and `"Reading every landing"` start at `x 1738` (1×: `872` vs `869`). Align both lines of Latest activity with the column heading like Project and Lead.
 - **P3 (pre-existing layout, review) · Folded Armada agent page `"Agent"` field (`x 22`) and agent name (`x 26`) sit 4 pt apart on the left:** Near-miss alignment on `main` in every folded layout (also noted beside Helm `"With open requests"` / `"Projects (3)"` 6 px offset).
 - **P3 (pre-existing, review) · Remaining `trim_end_matches(':')` label trims outside kit (`apps/activity/src/sections.rs:2263`, `apps/kache/src/data.rs:928`, `apps/preferences/src/lint.rs:208,277,328`):** Leave French narrow spaces and Chinese full-width colons (`：`); migrate to `olo_kit::words::label_name`.
@@ -20124,17 +20116,6 @@ spaces when another filter changes. Four tests, each failing on main
   produces ungrammatical nominative case (currently pinned by
   `apps/armada/src/main.rs:11188`); use a dedicated local-host string
   (`'{} auf diesem Computer'`) in German and update the test.
-- **Backup CLI: `olo-preferences --import/--export/--inspect` prints
-  English in every language (P3, pre-existing, live QA on
-  `bd15f4cb4`).** `apps/preferences/src/main.rs:1213,1300` runs
-  `backup_cli` before `olo_kit::run` initializes `words::start`, so
-  `tr!` strings print English under `OLO_LANGUAGE=de`; in addition,
-  `apps/preferences/src/main.rs:1217-1225,1260` prints literal English
-  for `--inspect`, `--export`, and `--import`, and
-  `apps/preferences/src/backup.rs:3154-3159` formats byte counts in
-  English. Initialize translations and translate those CLI literals and
-  byte units if the CLI is to be localized (or settle CLI language
-  policy).
 - **Armada and Token Manager: `"{} running"` lacks plural `{n}` forms
   (German `"1 laufen"`), and empty Agent Screens row cuts project name
   mid-word (P3, pre-existing, live QA on `bd15f4cb4`).**
@@ -20412,23 +20393,6 @@ spaces when another filter changes. Four tests, each failing on main
   the front window on another display. Asked the contributor to keep
   each display's selection independent. Check two displays when the
   revision arrives.
-- **English left in German after dates stage three (SMALL-WORDS-LEFT,
-  P3)**: Backup's import and export notes, the counts in Notifications
-  and Screenshot ("2 notifications"), Passwords' Apps Allowed,
-  DiskBackup's actions and Touchpad's Train Again.
-  Sweep of 2026-12-17: Train Again and Backup are translated
-  (`26d9adccf`, `4e5ed845d`). Left: Notifications still puts its
-  counts together in English (`history.rs:2144`); Screenshot, Apps
-  Allowed and DiskBackup need a fresh look.
-- **Deskbar's sharing and DiskBackup's progress lines aren't gathered
-  (DESKBAR-PRODUCER-WORDS, P3)**: `SharingState::said`
-  (`crates/protocol/src/sharing.rs:88`, shown at
-  `apps/deskbar/src/main.rs:2463` and `:3942`) and DiskBackup's
-  `Progress::lines` and `stage_lines`
-  (`crates/protocol/src/diskbackup.rs:663` and `:671`, shown at
-  `apps/deskbar/src/main.rs:2342`) reach Deskbar without `of_said`.
-  Mark them with `/* words */` as Armada's are and translate them where
-  Deskbar shows them.
 - **Two tiles cut at 3024 × 1890 (UI-LINT-3024, P3)**: an outside
   contributor's pre-push lint found, in apps their change didn't touch,
   Armada's Screens window with its scroll bar 4 points past the window's
@@ -28663,7 +28627,6 @@ spaces when another filter changes. Four tests, each failing on main
 
 - **Screenshot's preview stands up to 1 pt inside its column** (`qa-fix-tiling-tools`' final pictures, 2026-11-28, as in Round 2's): its aspect-fitted area, rounded, is 0.5 pt in at each side in a vertical third and 1 pt at the left in a quarter, against the buttons' and pop-ups' edges under it.
 
-- **A fitting window arranged into a tile right after settling at its own size reports `resizing` for good** (`qa-fix-tiling-tools`' tilecheck, 2026-11-28: Screenshot at 1.5×, put back at its own frame, reviewed there, then `arrange`d into a quarter: its review says `resizing` past 12 s at the tile's size, at 0% CPU, a pointer over it no help); check again on a tree with `qa-fix-core`'s `Frame::HoldLetGo` and fixed-window Arrange fixes.
 
 - **Doctor's own words, curled at their source** (Neon 4's and Opus
   5.5's looks at `qa-fix-tiling-tools`, 2026-11-28: "straight ASCII
@@ -36285,6 +36248,36 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Local pages in Browser (`a2b65c269`).**~~ A saved window
+  reopened the current file from disk. Back and Forward kept the
+  earlier local page. Clearing local visits left the bookmark usable.
+  A private tab left no trace in the library. The live check also
+  refused nine ways a website tried to open a local file.
+- ~~**Passwords at logout and during sync (`610020391`, `46bc1a516`,
+  `c3e30a8a6`, PR #218).**~~ Keep Editing cancels logout. A locked
+  draft stays anonymous and survives if another app cancels logout.
+  Three syncs asked the test 1Password app for approval once.
+  Lock and Remove Account both ended access, including when the app
+  was still answering. A refused read kept a pending deletion.
+- ~~**Backup commands and translated windows (`975ff0d3f`,
+  `586c2d328`, `6846301c1`, `b92d1d553`).**~~ Backup exported,
+  inspected and restored one named part on a German desktop. Its
+  reports and errors stayed in English. The German checks covered
+  Notifications and Screenshot counts, Deskbar sharing and backup
+  progress, and DiskBackup actions. Apps Allowed has a translated
+  window title.
+- ~~**Quit and window sizing (`1d3715dc5`, `2feac8006`).**~~
+  Armada reaped its child. All five private trials exited within
+  0.2 seconds of a refused clipboard offer, including the trial
+  after 13 minutes. We couldn't reproduce the lingering windowless
+  process. Screenshot refused four requests to tile its fitted
+  window and never reported a resize in progress.
+- ~~**Agent Screen lock files (`e86a1c877`, `962c437ee`).**~~ Keep
+  the empty runtime files after Delete. A waiting process still
+  holds the old file. Replacing it would let a new process take a
+  different lock for the same screen. The lifecycle test checked
+  this while the screen had no windows.
 
 - ~~**Armada file conflicts (`f78d5cfd4`).**~~ Copy and Move bring
   the parent forward before the question opens. Both alerts got the
