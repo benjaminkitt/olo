@@ -333,17 +333,33 @@ impl Banner {
 /// read it as an "Alert" named by its title, the whole of `detail` its
 /// value.
 pub fn alert_card(tone: Tone, title: impl Into<SharedString>, detail: impl Into<SharedString>, actions: Element) -> Element {
-    card(tone, title.into(), detail.into(), Some(actions))
+    card(tone, title.into(), detail.into(), Some(actions), None)
+}
+
+/// Keep the Save panel's buttons in view. A question may contain a
+/// whole path, longer than a tip can show. Let the text scroll then.
+pub(crate) fn panel_card(tone: Tone, title: SharedString, detail: SharedString, actions: Element, room: (f32, f32), scroll: &mut Option<olo_interface::ScrollHandle>) -> Element {
+    let width = (room.0 - 3.0 * m::SPACING - MARK).max(1.0);
+    let height = (room.1 - 2.0 * m::SPACING - 2.0 * m::TIGHT - m::CONTROL_HEIGHT).max(MARK);
+    let heading = StringView::new(title.clone()).bold(true).lines_at(width);
+    let paragraphs: f32 = detail.split("\n\n").map(|text| m::TIGHT + crate::tip::paragraph_height(text, width)).sum();
+    let overflow = if (heading as f32 * style::PLAIN_SIZE * style::LINE_HEIGHT).ceil() + paragraphs > height {
+        Some((scroll.get_or_insert_default().clone(), height))
+    } else {
+        *scroll = None;
+        None
+    };
+    card(tone, title, detail, Some(actions), overflow)
 }
 
 /// [`alert_card`] with nothing to press (an import stopped part-way, with
 /// no undo backup to show): no button row, its words ending a margin
 /// (`m::SPACING`) above its lower edge.
 pub fn alert_card_plain(tone: Tone, title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Element {
-    card(tone, title.into(), detail.into(), None)
+    card(tone, title.into(), detail.into(), None, None)
 }
 
-fn card(tone: Tone, title: SharedString, detail: SharedString, actions: Option<Element>) -> Element {
+fn card(tone: Tone, title: SharedString, detail: SharedString, actions: Option<Element>, overflow: Option<(olo_interface::ScrollHandle, f32)>) -> Element {
     let (name, value) = (title.clone(), detail.clone());
     let back = canvas(move |g, b| {
         let p = theme::palette();
@@ -365,7 +381,8 @@ fn card(tone: Tone, title: SharedString, detail: SharedString, actions: Option<E
     .flex_shrink_0();
     let p = theme::palette();
     let ink = style::c(tone.words_ink(&p));
-    let mut words = div().flex().flex_col().gap(px(m::TIGHT)).flex_1().min_w_0().child(StringView::new(title).bold(true).wrap(true).color(style::c(tone.title_ink(&p))));
+    let column = || div().flex().flex_col().gap(px(m::TIGHT)).min_w_0();
+    let mut words = column().child(StringView::new(title).bold(true).wrap(true).color(style::c(tone.title_ink(&p))));
     if detail.contains("\n\n") {
         for paragraph in detail.split("\n\n") {
             words = words.child(StringView::new(paragraph.to_string()).wrap(true).color(ink));
@@ -373,6 +390,11 @@ fn card(tone: Tone, title: SharedString, detail: SharedString, actions: Option<E
     } else {
         words = words.child(StringView::new(detail).wrap(true).color(ink));
     }
+    if let Some((scroll, height)) = overflow {
+        let text = super::ScrollView::new(&scroll).border(false).vertical_bar_gap(m::TIGHT).child(words.w_full());
+        words = column().child(div().w_full().h(px(height)).child(text));
+    }
+    words = words.flex_1();
     if let Some(actions) = actions {
         words = words.child(div().pt(px(m::TIGHT)).w_full().child(actions));
     }

@@ -878,6 +878,8 @@ pub struct PanelView {
     /// The app's question up, about this path, and whether it is the one
     /// the panel opened again with.
     card: Option<(Card, PathBuf, bool)>,
+    card_scroll: Option<olo_interface::ScrollHandle>,
+    card_focus: olo_interface::FocusHandle,
     /// Why the name last checked can't be saved at: shown in place of
     /// the reason the panel opened with, until the name, the folder, the
     /// choices or the row chosen change, or a question is asked.
@@ -1029,6 +1031,8 @@ impl PanelView {
             row_name,
             confirm: None,
             card: None,
+            card_scroll: None,
+            card_focus: olo_interface::FocusHandle::new(),
             refused: None,
             reopening: None,
             watch: None,
@@ -1190,7 +1194,10 @@ impl PanelView {
             }
             Checked::Asked(card) => {
                 self.refused = None;
+                self.card_scroll = None;
                 self.card = Some((card, path, again));
+                // The name field leaves the window while the question is up.
+                self.card_focus.focus(cx);
             }
             Checked::Exists(replacing) => {
                 self.refused = None;
@@ -2609,8 +2616,11 @@ impl View for PanelView {
             let actions = crate::widgets::button_row()
                 .child(Button::new("Cancel").on_click(cx.msg::<ClickEvent>(PanelMsg::Replace(false))))
                 .child(Button::new(card.action.clone()).default(true).enabled(!self.checking()).on_click(cx.msg::<ClickEvent>(PanelMsg::Replace(true))));
-            panel = panel.child(crate::widgets::alert_card(tone, card.title.clone(), card.detail.clone(), actions));
-            return self.keys(panel, cx);
+            // Keep the folder menu and at least two file rows above the question.
+            let above = 2.0 * (m::WINDOW_INSET + m::SPACING) + m::CONTROL_HEIGHT + crate::widgets::list_height(2, m::LIST_ROW, true);
+            let room = (width, f32::from(cx.viewport_size().height) - above);
+            panel = panel.child(crate::widgets::banner::panel_card(tone, card.title.clone(), card.detail.clone(), actions, room, &mut self.card_scroll));
+            return self.keys(panel.track_focus(&self.card_focus), cx);
         }
 
         // Bottom: why it opened, the name (Save), the format and its note,
@@ -2761,6 +2771,22 @@ impl PanelView {
                 if v.sending_to_go_to && v.go_to.is_some_and(|w| w.take_key(cx, e.clone())) {
                     return;
                 }
+                if v.card.is_some()
+                    && let Some(scroll) = &v.card_scroll
+                    && !e.keystroke.modifiers.modified()
+                {
+                    let page = scroll.bounds().size.height - px(style::line_row(style::PLAIN_SIZE));
+                    let y = match e.keystroke.key.as_str() {
+                        "pageup" => scroll.offset().y + page,
+                        "pagedown" => scroll.offset().y - page,
+                        "home" => px(0.0),
+                        "end" => -scroll.max_offset().height,
+                        _ => return,
+                    };
+                    scroll.set_offset(cx, point(px(0.0), y));
+                    cx.capture_press(e);
+                    return;
+                }
                 if v.confirm.is_some() || v.card.is_some() || v.naming.as_ref().is_some_and(|n| n.field.is_focused(cx)) {
                     return;
                 }
@@ -2795,8 +2821,8 @@ impl PanelView {
                     cx.stop_propagation();
                 }
                 "escape" if !e.keystroke.modifiers.modified() => {
-                    if v.card.take().is_some() || v.confirm.take().is_some() {
-                        cx.invalidate();
+                    if v.card.is_some() || v.confirm.is_some() {
+                        v.replace(false, cx);
                     } else {
                         v.finish(PanelResult::Cancelled, cx);
                     }

@@ -7733,11 +7733,12 @@ mod tests {
     #[test]
     fn an_old_document_through_a_link_to_another_folder_says_where_its_original_goes() {
         let Some(_lint) = panel_lint() else { return };
-        let scratch = tempfile::tempdir().unwrap();
+        let scratch = crate::test_dir::new("linked-document-");
         let dir = scratch.path();
-        let (links, archive, other) = (dir.join("links"), dir.join("Archive 2026"), dir.join("other"));
+        let deep = (0..16).fold(dir.to_owned(), |folder, _| folder.join("Archive ".repeat(12)));
+        let (links, archive, other) = (dir.join("links"), deep.join("Archive 2026"), dir.join("other"));
         for folder in [&links, &archive, &other] {
-            std::fs::create_dir(folder).unwrap();
+            std::fs::create_dir_all(folder).unwrap();
         }
         let minutes = styled(&archive, "Minutes.txt");
         let same = other.join("Minutes.txt");
@@ -7765,6 +7766,31 @@ mod tests {
         let real = olo_kit::go_to::shown(&std::fs::canonicalize(&archive).unwrap());
         let panel = save_as();
         shown(&window, &olo_kit::tr!("The original file will be kept in “{}” as “{}”.", real, names[0]));
+        let nodes = olo_kit::lint::drawn(&panel, |cx| olo_kit::agent::tree(cx).nodes);
+        let bounds = &nodes[0];
+        let question = nodes.iter().find(|node| node.role == "Alert").unwrap();
+        assert!(question.value.as_deref().is_some_and(|s| s.contains(&real)));
+        let row = nodes.iter().find(|node| node.role == "Row" && node.name.as_deref().is_some_and(|s| s.contains("Notes.txt")));
+        assert!(
+            bounds.height <= file_panel::PANEL_SIZE.1 && row.is_some_and(|r| !r.offscreen && r.height >= olo_kit::metrics::LIST_ROW && r.y + r.height <= question.y),
+            "panel {} × {}, question at {} high {}, file row {row:?}",
+            bounds.width,
+            bounds.height,
+            question.y,
+            question.height
+        );
+        for name in [olo_kit::tr!("Cancel"), olo_kit::tr!("Replace")] {
+            let button = nodes.iter().find(|node| node.role == "Button" && node.name.as_deref() == Some(name)).unwrap();
+            assert!(!button.offscreen && button.clickable && button.y + button.height <= bounds.height && button.height >= 20.0, "{name} at {button:?} in {bounds:?}");
+        }
+        olo_kit::lint::drawn(&panel, |cx| cx.headless_key("end")).recv_timeout(HANG_GUARD).unwrap();
+        let after = olo_kit::lint::drawn(&panel, |cx| olo_kit::agent::tree(cx).nodes);
+        assert!(
+            after.iter().any(|n| n.role == "ScrollBar" && n.y > question.y && n.enabled && n.value.as_deref() == Some("1.00")),
+            "End should reveal the original’s name. Question at {}, controls after End: {:?}",
+            question.y,
+            after.iter().filter(|n| n.role == "ScrollBar" || n.focused).collect::<Vec<_>>()
+        );
         // The link pointed at the same file's other name in another folder.
         relink(&same);
         // (Return: Replace.)
