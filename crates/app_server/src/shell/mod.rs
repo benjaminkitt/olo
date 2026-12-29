@@ -196,6 +196,17 @@ pub fn shown_fullscreen(space: &Space<WindowElement>, output: &Output) -> Option
     (w.meta().fullscreen.get() && space.element_location(&w).is_some() && !crate::rescue::active() && space.outputs_for_element(&w).contains(output)).then_some(w)
 }
 
+/// Smithay clears the xdg role's fullscreen state when the program
+/// commits a null buffer. If a fence holds that commit, a later request
+/// can set the state again before we process the unmap.
+fn end_fullscreen_on_unmap(window: &WindowElement) -> bool {
+    if !window.meta().fullscreen.get() || autotile::fullscreen(window) {
+        return false;
+    }
+    window.meta().fullscreen.set(false);
+    true
+}
+
 /// The windows in front of `full`, the window filling `output`, that
 /// show on it, the front one first. A new window comes up in front
 /// (`new_toplevel`), and a display filled by one window drew that one
@@ -416,10 +427,6 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     // Come on screen: if under the pointer, it has it
                     // (its cursor) without waiting for the pointer to move;
                     // fitted to displays that changed before it drew.
-                    // Gone off screen via a null-buffer unmap: Smithay
-                    // resets the xdg role and its Fullscreen state without
-                    // calling unfullscreen_request, so drop our fullscreen
-                    // flag and output slot too.
                     if unmapped {
                         self.screen_fill_surface_gone(surface);
                     }
@@ -434,7 +441,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                         // again, its app asked for the whole of it or for
                         // it less the frame.
                         self.refit(&window);
-                    } else if unmapped && window.meta().fullscreen.replace(false) {
+                    } else if unmapped && end_fullscreen_on_unmap(&window) {
                         if let Some(before) = window.meta().before_fullscreen.take() {
                             self.space.relocate_element(&window, before.loc);
                         }
@@ -470,7 +477,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                 window.0.on_commit();
                 if &root == surface {
                     let (_, unmapped, _) = shown_transition(surface, &window);
-                    if unmapped && window.meta().fullscreen.replace(false) {
+                    if unmapped && end_fullscreen_on_unmap(&window) {
                         if let Some(before) = window.meta().before_fullscreen.take() {
                             window.meta().saved_location.set(before.loc);
                         }

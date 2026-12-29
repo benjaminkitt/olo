@@ -2474,6 +2474,58 @@ mod raise_group_tests;
 #[path = "icon_tests.rs"]
 mod icon_tests;
 
+#[test]
+fn a_delayed_unmap_keeps_a_newer_request_for_full_screen() {
+    isolated("input_handler::touch_input_tests::a_delayed_unmap_keeps_a_newer_request_for_full_screen", || {
+        use smithay::{
+            reexports::wayland_server::Resource as _,
+            wayland::compositor::{Barrier, CompositorHandler as _, add_blocker},
+        };
+        let mut outcomes = Vec::new();
+        for parked in [false, true] {
+            let mut rig = Rig::start();
+            let mut app = Window::framed(&mut rig, 0);
+            let window = rig.state.space.elements().find(|w| w.app_id() == "olo.test.touch-0").cloned().unwrap();
+            let panel = rig.state.display_of(&window).unwrap();
+            if parked {
+                rig.state.minimize(&window);
+            }
+            app.follow_sizes(&mut rig);
+
+            // The null commit waits behind the previous picture's fence.
+            // The program asks to come back full screen in the meantime.
+            let surface = window.wl_surface().unwrap().into_owned();
+            let fence = Barrier::new(false);
+            add_blocker(&surface, fence.clone());
+            app._surface.commit();
+            app.unmap(&mut rig);
+            app.go_fullscreen(&mut rig);
+            fence.signal();
+            let display = rig.state.display_handle.clone();
+            rig.state.client_compositor_state(&surface.client().unwrap()).blocker_cleared(&mut rig.state, &display);
+            app.sync(&mut rig);
+            app.sync(&mut rig);
+            if parked {
+                rig.state.restore(&window);
+            }
+            let told = app.told(&mut rig).1;
+            // The backend refreshes output membership before it draws.
+            rig.state.space.refresh();
+            assert!(rig.state.space.outputs_for_element(&window).contains(&panel), "the remapped window is absent from its display");
+            let shown = crate::shell::shown_fullscreen(&rig.state.space, &panel).as_ref() == Some(&window);
+
+            // An ordinary unmap still gives the display back.
+            app.unmap(&mut rig);
+            app.sync(&mut rig);
+            rig.state.space.refresh();
+            assert!(rig.state.space.outputs_for_element(&window).contains(&panel), "the window did not return after the ordinary unmap");
+            let cleared = crate::shell::shown_fullscreen(&rig.state.space, &panel).is_none();
+            outcomes.push((told, shown, cleared));
+        }
+        assert_eq!(outcomes, [(true, true, true); 2], "the app and its display should agree before and after an ordinary unmap");
+    });
+}
+
 /// A framed window that its app takes from the screen (a null buffer)
 /// and shows again keeps its frame.
 #[test]
