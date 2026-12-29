@@ -69,6 +69,8 @@ pub enum Kind {
 pub enum Goes {
     /// To the file it has. Its row shows that file's folder.
     InPlace(PathBuf),
+    /// The same file and folder, with a warning before the save starts.
+    InPlaceWarning { path: PathBuf, reason: SharedString },
     /// To a new file in the app's folder for new documents. Its row
     /// shows the file's name after an arrow, and the folder sentence
     /// counts it.
@@ -87,7 +89,7 @@ impl Goes {
     /// The file it goes to, if it is a file.
     fn path(&self) -> Option<&Path> {
         match self {
-            Goes::InPlace(p) | Goes::NewFile(p) | Goes::Beside(p) => Some(p),
+            Goes::InPlace(p) | Goes::InPlaceWarning { path: p, .. } | Goes::NewFile(p) | Goes::Beside(p) => Some(p),
             Goes::To(_) => None,
         }
     }
@@ -657,13 +659,13 @@ impl Asked {
         let each = alert_button_width(&buttons);
         let width = row_width(buttons.iter().map(|_| each)).max(WIDTH);
         // Mail's drafts and copies beside the original show no folder.
-        let usual = if ask.docs.iter().any(|d| matches!(d.goes, Goes::NewFile(_) | Goes::InPlace(_))) { save_folder::Usual::read() } else { save_folder::Usual::default() };
+        let usual = if ask.docs.iter().any(|d| matches!(d.goes, Goes::NewFile(_) | Goes::InPlace(_) | Goes::InPlaceWarning { .. })) { save_folder::Usual::read() } else { save_folder::Usual::default() };
         let words = asking_words(&ask, &usual);
         let goes = ask
             .docs
             .iter()
             .map(|doc| match &doc.goes {
-                Goes::InPlace(path) => usual.name(path.parent().unwrap_or(path)),
+                Goes::InPlace(path) | Goes::InPlaceWarning { path, .. } => usual.name(path.parent().unwrap_or(path)),
                 Goes::NewFile(path) | Goes::Beside(path) => fill(ARROW, &[&label(path)]),
                 Goes::To(words) => style::one_line(words).into_owned(),
             })
@@ -956,6 +958,16 @@ impl SaveAllQuestion {
         let failure = style::c(olo_theme::readable(p.failure, p.list_background, 4.5));
         match (self.stage, &row.fate) {
             (Stage::Asking | Stage::Saving(false), _) => match &row.doc.goes {
+                Goes::InPlaceWarning { reason, .. } => {
+                    let warning = style::one_line(reason).into_owned();
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .child(two(quiet(goes.to_owned()), format!("{goes}\n{warning}")))
+                        .child(div().w_full().pb(px(m::TIGHT - 2.0)).child(StringView::new(warning).wrap(true).color(failure).unlabelled()))
+                        .into_element()
+                }
                 Goes::NewFile(path) | Goes::Beside(path) => two(with_name(ARROW, &label(path), dim), goes.to_owned()),
                 Goes::InPlace(_) | Goes::To(_) => two(quiet(goes.to_owned()), goes.to_owned()),
             },

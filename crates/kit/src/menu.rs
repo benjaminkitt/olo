@@ -1392,6 +1392,8 @@ enum Parent {
 /// Opens a menu over `cx`. Commands go to the original window even
 /// when the menu hangs from another menu.
 fn open(cx: &mut WindowCx, menu: Menu, place: Place, on_choose: OnChoose, parent: Parent, origin: WindowId, on_close: Option<OnClose>) -> Option<LocalWindow<MenuPopup>> {
+    // A shortcut opens the menu without moving the pointer off its tip.
+    crate::tip::cancel(cx);
     // (A menu field's items stay as counted: one of them lies over it.)
     let menu = if place.selected.is_none() { menu.tidied() } else { menu };
     // (On the pixels of the window it opens over, as it will be.)

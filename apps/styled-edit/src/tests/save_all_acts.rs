@@ -492,7 +492,7 @@ fn a_file_changed_outside_is_never_written_over() {
     let notes = app.file("Notes.md", "Notes");
     let window = opened(&notes);
     on(&window, |d, _| typed(d, " for today"));
-    new_document("Ideas");
+    let ideas = new_document("Ideas");
     put_theirs(&notes, "Their notes")();
 
     to_hub(ToHub::Quit);
@@ -505,6 +505,23 @@ fn a_file_changed_outside_is_never_written_over() {
     assert!(on(&window, |d, _| d.doc.edited()), "the window over the changed file was marked saved");
     assert_eq!(documents().len(), 2, "a window closed");
     press(&question, "OK");
+    assert_eq!(app.act_ended(), "ended");
+
+    // The next question should warn about the conflict before we press
+    // Save All. Once the other file moves away, the name is free again.
+    on(&ideas, |d, _| typed(d, " for June"));
+    let warning = olo_kit::tr!("“{}” changed outside this window.", "Notes.md");
+    to_hub(ToHub::Quit);
+    let again = app.question();
+    assert!(shows(&again, &warning), "{:?}", shown(&again));
+    press(&again, "Cancel");
+    assert_eq!(app.act_ended(), "ended");
+
+    std::fs::rename(&notes, app.dir.join("Theirs.md")).unwrap();
+    to_hub(ToHub::Quit);
+    let free = app.question();
+    assert!(!shows(&free, &warning), "{:?}", shown(&free));
+    press(&free, "Cancel");
     assert_eq!(app.act_ended(), "ended");
     close_what_is_left();
     app.quit_done();
@@ -1230,6 +1247,9 @@ fn a_window_that_read_no_file_writes_nothing_at_its_name() {
     to_hub(ToHub::Quit);
     let question = app.question();
     assert!(!shows(&question, "→ "), "a row goes to a new file: {:?}", shown(&question));
+    for name in ["Report.rtf", "Letter.rtf"] {
+        assert!(shows(&question, &olo_kit::tr!("StyledEdit can’t tell whether “{}” changed outside this window.", name)), "{:?}", shown(&question));
+    }
     press(&question, "Save All");
     app.reported();
     for name in ["Report.rtf", "Letter.rtf"] {

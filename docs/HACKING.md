@@ -25324,10 +25324,13 @@ window open and says why (`DocView::cant_read`). After a read of a
 file another program changed, the window keeps its text and the header
 and footer; after a reload it comes back empty, with the header and
 footer only. Either way it has no right to write over what is at that
-name (`DocView::unread`, kept over a reload): its own Save asks in the
-Save panel, which says StyledEdit can't tell whether the file changed,
-and so does its Save All row, until it reads the file or a save of its
-own writes one. The window says one alert at a time
+name (`DocView::unread`, kept over a reload). Its own Save opens
+the Save panel. If the file exists and StyledEdit has no record of
+what it read or saved there, the Save All row says it can't tell
+whether the file changed. A known change gets its own warning on
+that row. StyledEdit checks again before replacing a file. It can
+create a file at a free name and still saves a copy beside the
+original when the row says so. The window shows one alert at a time
 (`DocView::next_alert`). The alert about the header and footer waits
 for a read still under way and for the read error's OK, and a read
 error waits while that alert is up. After a reload it is due at once;
