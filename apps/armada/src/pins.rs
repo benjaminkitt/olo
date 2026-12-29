@@ -590,7 +590,7 @@ impl ArmadaApp {
     pub(super) fn pin_actions(&self, menu: Menu, cx: &Cx<Self>) -> Menu {
         let t = self.pin_target(cx);
         let files = &self.pins_pane.files;
-        let can_save = self.conn.is_some() && files.saving.is_none();
+        let can_save = self.conn.is_some() && t.pin.is_some_and(|p| self.pins_pane.saving_of(p).is_none());
         let saved = t.file.is_some_and(|id| files.saved.contains_key(id));
         let source = t.pin.and_then(|p| p.source.as_ref());
         let paused = source.is_some_and(|s| s.paused_by.is_some());
@@ -639,7 +639,7 @@ impl ArmadaApp {
             .item("Show File in Folder", "pins.show")
             .enabled(saved)
             .item("Stop Saving", "pins.stop_save")
-            .enabled(self.pin_save_stops_here())
+            .enabled(self.pin_save_to_stop(cx).is_some())
             .separator()
             .item("Update Now", "pins.update")
             .enabled(source.is_some() && t.pin.is_some_and(|p| !self.pins_pane.is_updating(p)))
@@ -667,7 +667,9 @@ impl ArmadaApp {
             return true;
         }
         if command == "pins.stop_save" {
-            self.pins_message(PinsMsg::Files(FilesMsg::Stop), cx);
+            if let Some(token) = self.pin_save_to_stop(cx) {
+                self.pins_message(PinsMsg::Files(FilesMsg::Stop(token)), cx);
+            }
             return true;
         }
         let Some(pin) = t.pin else { return false };
@@ -1656,7 +1658,7 @@ impl ArmadaApp {
             let nth = self.pins_pane.tellings;
             let to: Vec<PinCounted> = self.pins.iter().filter(|p| names.contains(&p.name)).filter_map(|p| Some(PinCounted { name: p.name.clone(), to: p.counted_to? })).collect();
             self.pins_pane.told_seen.push(Told { nth, pins, to: to.clone(), heard: None });
-            self.activity_mark_seen(seqs, to, Some(nth), under_way, cx);
+            self.activity_mark_seen(seqs, to, Some(crate::activity_tab::PinsSeen::AgentPins(nth)), under_way, cx);
             cx.invalidate();
         }
     }
@@ -8724,8 +8726,8 @@ mod tests {
             let mut answer = activity_answer(request, rows).unwrap_or(ResponseData::Ok);
             let row = &rows[1];
             match (request, &mut answer) {
-                (Request::ActivityMark { seqs, unread, .. }, _) if seqs.contains(&1) => *looked = unread.is_none() && row.kept_unread,
-                (_, ResponseData::Activity(page)) if !row.seen && !row.archived && !*looked => page.pins_new = vec![unseen("build", false, 1).1],
+                (Request::ActivityMark { seqs, unread, .. }, _) if seqs.contains(&row.seq) => *looked = unread.is_none() && row.kept_unread,
+                (_, ResponseData::Activity(page)) if !row.seen && !row.archived && !*looked => page.pins_new = vec![unseen("build", false, row.seq).1],
                 _ => {}
             }
             Ok(answer)
@@ -8760,6 +8762,60 @@ mod tests {
     }
 
     const ONE_CHANGED: Option<&str> = Some("1 pin changed since you last looked");
+
+    #[test]
+    fn a_pin_seen_on_activity_loses_its_dot_until_the_next_change() {
+        use crate::activity_tab::tests::hold;
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, asked, host, _dir) = build_in_activity("pin-row-seen");
+        hold(&host.marks, true);
+        host.rows.lock().unwrap().0[1].seen = false;
+        ask(&window, |app, cx| app.message(Msg::Activity(crate::activity_tab::ActivityMsg::Ask), cx));
+        olo_kit::lint::until_drawn(&window, "Build on the Activity page", |app, _| app.activity.items.iter().any(|i| i.seq == 1 && app.activity_drawn_new(i)));
+        ask(&window, |app, cx| {
+            assert_eq!(app.activity_unseen(), 0);
+            app.message(Msg::SelectTab(MainTab::Board.index()), cx);
+        });
+        hold(&host.marks, false);
+        let deadline = std::time::Instant::now() + WAIT;
+        loop {
+            if let Request::ActivityMark { seqs, seen, unread, .. } = asked.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).unwrap() {
+                assert_eq!((seqs, seen, unread), (vec![1], Some(true), None));
+                break;
+            }
+        }
+        sidebar_says(&window, None, "Activity marked the pin seen");
+        {
+            let mut state = host.rows.lock().unwrap();
+            let build = &mut state.0[1];
+            build.line = "Build changed again".into();
+            build.seen = false;
+        }
+        ask(&window, |app, cx| app.message(Msg::Push(Box::new(olo_armada_proto::ServerPush::PinNews { tree_id: "t".into(), name: "build".into() })), cx));
+        sidebar_says(&window, ONE_CHANGED, "a later change needs its dot");
+        let listed = ask(&window, |app, _| (app.activity_unseen(), app.activity.items.iter().any(|i| i.line == "Build changed again" && !i.seen)));
+        assert_eq!(listed, (1, true));
+        // A later change can also arrive while the earlier mark waits.
+        // Here the host has already replaced the row before it hears the mark.
+        hold(&host.marks, true);
+        ask(&window, |app, cx| {
+            app.message(Msg::SelectTab(MainTab::Activity.index()), cx);
+            assert_eq!(app.activity_unseen(), 0);
+            app.message(Msg::SelectTab(MainTab::Board.index()), cx);
+        });
+        {
+            let mut state = host.rows.lock().unwrap();
+            let build = &mut state.0[1];
+            build.seq = 3;
+            build.seqs = vec![3];
+            build.line = "A second build".into();
+            build.seen = false;
+        }
+        hold(&host.marks, false);
+        olo_kit::lint::until_drawn(&window, "the new change after the earlier mark", |app, _| app.activity_unseen() == 1 && app.activity.items.iter().any(|i| i.seq == 3 && !i.seen));
+        sidebar_says(&window, ONE_CHANGED, "a later change survived the earlier mark");
+        window.close();
+    }
 
     /// Mark as Unread of a pin's row in Activity brings the pin's dot and the sidebar's count,
     /// with a search typed or none, though the person has gone to Agent Pins before the host

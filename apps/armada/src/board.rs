@@ -310,8 +310,8 @@ impl ArmadaApp {
     }
 
     /// The board's entries as the list view has them: by section, the latest first in each.
-    fn board_rows(&self) -> Vec<&BoardEntry> {
-        let mut rows: Vec<&BoardEntry> = self.board.iter().collect();
+    fn board_rows(&self, include: impl Fn(&BoardEntry) -> bool) -> Vec<&BoardEntry> {
+        let mut rows: Vec<&BoardEntry> = self.board.iter().filter(|entry| include(entry)).collect();
         rows.sort_by_key(|e| (SECTIONS.iter().position(|s| *s == e.section).unwrap_or(SECTIONS.len()), std::cmp::Reverse(e.updated_at)));
         rows
     }
@@ -326,7 +326,11 @@ impl ArmadaApp {
 
     /// The selected entries, in the List's order (the Board's too, within a column).
     pub(crate) fn selected_board_items(&self) -> Vec<&BoardEntry> {
-        self.board_rows().into_iter().filter(|e| self.selected_board_entries.contains(&e.id)).collect()
+        if self.selected_board_entries.is_empty() {
+            return Vec::new();
+        }
+        let selected: std::collections::HashSet<_> = self.selected_board_entries.iter().collect();
+        self.board_rows(|entry| selected.contains(&entry.id))
     }
 
     /// Whether the window shows the selected entries: Status has its List or its Board up,
@@ -353,7 +357,11 @@ impl ArmadaApp {
     /// selected is what a message from Status's bar is said to be about.
     pub(crate) fn keep_board_selection(&mut self) {
         self.sync_board_orders();
-        let still = self.selected_board_entries.iter().filter(|id| self.board.iter().any(|e| &e.id == *id)).cloned().collect();
+        if self.selected_board_entries.is_empty() {
+            return;
+        }
+        let present: std::collections::HashSet<_> = self.board.iter().map(|e| &e.id).collect();
+        let still = self.selected_board_entries.iter().filter(|id| present.contains(*id)).cloned().collect();
         self.select_board_entries(still);
     }
 
@@ -405,14 +413,14 @@ impl ArmadaApp {
     /// stale indices after `self.board` mutates.
     fn sync_board_selection(&mut self) {
         self.sync_board_orders();
-        let selected = &self.selected_board_entries;
+        let selected: std::collections::HashSet<_> = self.selected_board_entries.iter().collect();
         let at_order = |model: &ListModel, order: &[usize]| {
-            order
-                .iter()
-                .enumerate()
-                .filter(|(_, idx)| self.board.get(**idx).is_some_and(|e| selected.contains(&e.id)))
-                .filter_map(|(i, _)| model.shown_row(i))
-                .collect::<std::collections::BTreeSet<usize>>()
+            if selected.is_empty() {
+                return std::collections::BTreeSet::new();
+            }
+            // Walk the sorted rows once. Looking up the shown row of each
+            // selected item scans the sort order again for every item.
+            (0..order.len()).filter(|&row| order.get(model.app_row(row)).is_some_and(|&i| selected.contains(&self.board[i].id))).collect::<std::collections::BTreeSet<usize>>()
         };
         let set = |model: &ListModel, rows: std::collections::BTreeSet<usize>| {
             let mut state = model.state_mut();
@@ -1486,6 +1494,24 @@ mod tests {
     }
 
     #[test]
+    fn a_board_update_that_closes_a_question_leaves_the_keyboard_in_the_sidebar() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = TestDir::new("board-focus");
+        let window = status_window(&local_conn(dir.join("d.sock")), 1060.0);
+        select_rows(&window, &[0, 2]);
+        let kept = ask(&window, |app, cx| {
+            app.message(Msg::DismissSelectedBoardEntries, cx);
+            assert!(dismiss_asked(app).is_some());
+            app.agent_list.focus(cx);
+            assert!(app.agent_list.is_focused(cx));
+            board_news(app, three_entries().split_off(1), cx);
+            (dismiss_asked(app).is_none(), app.agent_list.is_focused(cx))
+        });
+        window.close();
+        assert_eq!(kept, (true, true));
+    }
+
+    #[test]
     fn a_sidebar_covering_the_page_blocks_job_screen_and_vault_commands() {
         let _lint = olo_kit::lint::Lint::new();
         let dir = TestDir::new("hidden-page-menus");
@@ -2025,7 +2051,7 @@ mod tests {
             ];
             app.sync_board_orders();
             let cached_list: Vec<&str> = app.board_pane.list_order.iter().map(|&i| app.board[i].id.as_str()).collect();
-            let direct_list: Vec<&str> = app.board_rows().into_iter().map(|e| e.id.as_str()).collect();
+            let direct_list: Vec<&str> = app.board_rows(|_| true).into_iter().map(|e| e.id.as_str()).collect();
             assert_eq!(cached_list, direct_list);
             for (col, section) in SECTIONS.iter().copied().enumerate() {
                 let cached_col: Vec<&str> = app.board_pane.col_orders[col].iter().map(|&i| app.board[i].id.as_str()).collect();

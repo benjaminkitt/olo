@@ -646,9 +646,8 @@ enum Msg {
     /// A snapshot read on a connection: applied only while it is still the app's (one read
     /// on the host before, answered after a switch, was laid over the new host's).
     Refreshed(std::sync::Weak<ArmadaConn>, Result<Box<FullSnapshot>, String>),
-    /// A read of the host for the project chosen while the window's list lacked it, with that
-    /// read's number ([`ArmadaApp::read_for_chosen`]). It ends the window's wait for that
-    /// read, then is taken as [`Msg::Refreshed`] is.
+    /// A host or project listing, numbered when requested. The number
+    /// travels with failures too, which have no snapshot or project ID.
     ReadFor(std::sync::Weak<ArmadaConn>, u64, Result<Box<FullSnapshot>, String>),
     /// The daemon's status and its trees, asked again after an agent started or ended,
     /// with the host they were asked of (its id).
@@ -1138,8 +1137,8 @@ struct ArmadaApp {
     /// list in an answer or a status that lacks the project leaves it chosen and starts no
     /// other read; the host's news still decides ([`Self::read_for_chosen`]).
     reading_for: Option<(String, u64)>,
-    /// How many reads for a project chosen the window has asked ([`Self::reading_for`]).
-    reads_for: u64,
+    /// The latest listing applied or the start of this project visit.
+    refreshed_through: u64,
     /// A test's watch on the calls one turn makes to the host, set by the test for that turn
     /// alone. Each read of the host that the turn starts holds a copy until the read ends,
     /// and each accent colour the turn asks for holds one until the window has taken the
@@ -1606,7 +1605,7 @@ impl ArmadaApp {
             quick: Default::default(),
             pushed: pushed::Pushed::default(),
             reading_for: None,
-            reads_for: 0,
+            refreshed_through: 0,
             #[cfg(test)]
             turn_calls: None,
             place_said: None,
@@ -2194,31 +2193,30 @@ impl ArmadaApp {
     }
 
     fn refresh_live(&mut self, cx: &mut Cx<Self>) {
-        self.read_host(Msg::Refreshed, cx);
+        self.read_host(Msg::ReadFor, cx);
     }
 
     /// Reads the host again, its projects and the project chosen, and gives the answer to the
-    /// window as the message `then` makes of it. False where there is no connection to read
-    /// it on.
-    fn read_host(&mut self, then: impl FnOnce(std::sync::Weak<ArmadaConn>, Result<Box<FullSnapshot>, String>) -> Msg + Send + 'static, cx: &mut Cx<Self>) -> bool {
+    /// window as the message `then` makes of it. Returns the request number while connected.
+    fn read_host(&mut self, then: impl FnOnce(std::sync::Weak<ArmadaConn>, u64, Result<Box<FullSnapshot>, String>) -> Msg + Send + 'static, cx: &mut Cx<Self>) -> Option<u64> {
         self.clear_message_history_asked();
-        let Some(conn) = self.conn.clone() else { return false };
+        let conn = self.conn.clone()?;
         let tree = self.active_tree.clone();
-        let asked = Some(self.pushed.ask());
+        let asked = self.pushed.ask();
         let from = Arc::downgrade(&conn);
         let watch = self.call_watch();
         let helper_revision = self.screens_pane.account_revision();
         cx.work(
             move || {
                 let _watch = watch;
-                fetch_snapshot(&conn, tree, asked).map(|mut snapshot| {
+                fetch_snapshot(&conn, tree, Some(asked)).map(|mut snapshot| {
                     snapshot.screens_inventory_revision = Some(helper_revision);
                     Box::new(snapshot)
                 })
             },
-            move |read| then(from, read),
+            move |read| then(from, asked, read),
         );
-        true
+        Some(asked)
     }
 
     /// Reads the host for the project chosen, which the window's list lacks (one just made
@@ -2230,9 +2228,7 @@ impl ArmadaApp {
         if self.reading_chosen() {
             return;
         }
-        self.reads_for += 1;
-        let read = self.reads_for;
-        if self.read_host(move |from, res| Msg::ReadFor(from, read, res), cx) {
+        if let Some(read) = self.read_host(Msg::ReadFor, cx) {
             self.reading_for = Some((tree, read));
         }
     }
@@ -2457,6 +2453,7 @@ impl ArmadaApp {
         }
         self.board_pane.fleet.tree_changed();
         self.pushed.project_left();
+        self.refreshed_through = self.pushed.count();
         // (What was said was of the last tree: "Shared “Sam’s key” with helper" stood
         // under a tree with neither. So was a question open: confirmed, it sent the last
         // tree's share with this one's name.)
@@ -2598,15 +2595,15 @@ impl ArmadaApp {
             self.refresh_live(cx);
             return;
         };
-        let asked = Some(self.pushed.ask());
+        let asked = self.pushed.ask();
         let from = Arc::downgrade(&conn);
         let watch = self.call_watch();
         cx.work(
             move || {
                 let _watch = watch;
-                fetch_project(&conn, tree, asked).map(Box::new)
+                fetch_project(&conn, tree, Some(asked)).map(Box::new)
             },
-            move |read| Msg::Refreshed(from, read),
+            move |read| Msg::ReadFor(from, asked, read),
         );
     }
 
@@ -8216,9 +8213,17 @@ impl ArmadaApp {
             // (Only its own read ends the wait for the project chosen. Any other read, an
             // earlier one too, leaves it waiting.)
             Msg::ReadFor(from, read, res) => {
+                // A new host can reuse the previous host's read numbers.
+                if !self.still_connected_by(&from) {
+                    return;
+                }
                 if self.reading_for.as_ref().is_some_and(|(_, r)| *r == read) {
                     self.reading_for = None;
                 }
+                if read <= self.refreshed_through {
+                    return;
+                }
+                self.refreshed_through = read;
                 self.message(Msg::Refreshed(from, res), cx);
             }
             Msg::Refreshed(from, _) if !self.still_connected_by(&from) => {}
@@ -13006,9 +13011,23 @@ mod tree_rows {
         ask(&window, |_, _| ());
         assert!(!shows(&window, "make publish"), "another project's job was shown in this one's Jobs");
         assert_eq!(ask(&window, |app, _| app.jobs_pane.chosen.clone()), None, "another project's job was chosen");
-        // (The job looked up, then another project shown: let go, chosen no more.)
+        // A first JobList can fail even though JobShow can still open
+        // the exact job named by an Activity row.
+        ask(&window, |app, cx| {
+            app.jobs.clear();
+            app.message(Msg::JobsLoaded(app.connect_generation, "t".into(), None, Some(Vec::new()), Some(Vec::new())), cx);
+        });
         show("j-old");
-        assert!(comes_to_show(&window, "make nightly"), "the job of that id isn't shown the second time");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            match asked.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+                Ok(Request::JobShow { job_id }) if job_id == "j-old" => break,
+                Ok(_) if std::time::Instant::now() < until => {}
+                _ => panic!("an empty list kept Activity from looking up the job"),
+            }
+        }
+        assert!(comes_to_show(&window, "make nightly"), "the job of that id isn't shown after a failed JobList");
+        // Changing projects lets go of the job looked up.
         ask(&window, |app, cx| {
             app.set_active_tree(Some("u".into()), cx);
             cx.invalidate();
@@ -19081,6 +19100,52 @@ mod projects_shown {
         window.close();
     }
 
+    #[test]
+    fn a_late_project_listing_and_error_leave_the_newer_listing_in_place() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("project-read-order");
+        let sock = dir.join("d.sock");
+        let _host = two_projects(&sock);
+        let empty = dir.join("empty.sock");
+        let projects = Arc::new(Mutex::new(Vec::new()));
+        let _other = host(&empty, projects.clone(), true, None);
+        let window = window_on(vec![local_host("box", &sock), local_host("empty", &empty)], None);
+        assert!(comes_to_rows(&window, &["site-lead", "site-builder"], false, Some("site-lead")));
+        let result = ask(&window, |app, cx| {
+            let from = Arc::downgrade(app.conn.as_ref().unwrap());
+            let (early, refused, latest) = (app.pushed.ask(), app.pushed.ask(), app.pushed.ask());
+            let listed = |asked, handle| {
+                Box::new(FullSnapshot {
+                    active_tree: Some("website".into()),
+                    asked_for: Some("website".into()),
+                    asked: Some(asked),
+                    project_only: true,
+                    agents: vec![in_project("website", handle, None, AgentState::Idle, 1)],
+                    ..FullSnapshot::default()
+                })
+            };
+            app.message(Msg::ReadFor(from.clone(), latest, Ok(listed(latest, "new-lead"))), cx);
+            app.message(Msg::ReadFor(from.clone(), early, Ok(listed(early, "former-lead"))), cx);
+            app.message(Msg::ReadFor(from.clone(), refused, Err("older read failed".into())), cx);
+            let rows: Vec<_> = app.agents.iter().map(|agent| agent.handle.clone()).collect();
+            let trouble = app.call_trouble.clone();
+
+            let prior = app.pushed.ask();
+            app.message(Msg::SelectTree(1), cx);
+            app.message(Msg::ReadFor(from, prior, Err("previous project failed".into())), cx);
+            (rows, trouble, app.active_tree.clone(), app.project_unread.clone(), app.call_trouble.clone())
+        });
+        assert_eq!(result, (vec!["new-lead".to_owned()], None, Some("shop".into()), None, None));
+
+        // On a host without projects, the first read may find its first project.
+        ask(&window, |app, cx| app.message(Msg::SelectHost(1), cx));
+        assert!(comes_to(&window, "empty", None));
+        projects.lock().unwrap().push(project("first", "First", 0));
+        ask(&window, |app, cx| app.refresh_live(cx));
+        assert!(comes_to(&window, "empty", Some("first")), "the new host's first read went missing");
+        window.close();
+    }
+
     /// A project whose read fails says so, with Try Again, which reads it. (Its ring turned
     /// on, with nothing to press, till the host was changed.)
     #[test]
@@ -22160,7 +22225,7 @@ mod heard_while_listed {
             *screens.gate.lock().unwrap() = Some(ScreenReadGate { number: 4, began, resume: resume_read });
             ask(&window, move |app, cx| {
                 app.read_host(
-                    move |from, snap| {
+                    move |from, _, snap| {
                         let _ = done.send((from, snap));
                         Msg::HostSyncRetried
                     },

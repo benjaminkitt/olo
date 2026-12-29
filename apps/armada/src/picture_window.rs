@@ -70,7 +70,7 @@ impl ArmadaApp {
 
     fn picture_state(&self, key: &Key, activity: bool) -> State {
         let saved = self.activity.saved.get(&key.host, &key.tree, &key.item).cloned();
-        let source_busy = if activity { self.activity_save_busy() } else { self.checking_activity_picture(key) || self.pictures.writing.contains(key) };
+        let source_busy = if activity { self.activity_save_busy_on(&key.host) } else { self.checking_activity_picture(key) || self.pictures.writing.contains(key) };
         let busy = self.pictures.checking_pins.contains(key) || source_busy;
         State { saved, busy, revision: self.activity.saved.revision(key), missing: self.activity.saved.missing(key) }
     }
@@ -189,7 +189,7 @@ impl ArmadaApp {
                     return;
                 }
                 self.activity_save(vec![file.as_ref().clone()], cx);
-                if let Some(saving) = &mut self.activity.saving {
+                if let Some(saving) = self.activity.saving.iter_mut().find(|saving| saving.host == key.host) {
                     saving.picture = Some(reply);
                 } else {
                     self.update_picture_windows();

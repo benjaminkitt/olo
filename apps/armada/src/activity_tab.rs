@@ -198,7 +198,8 @@ pub struct ActivityPane {
     pub(super) want: Option<PendingItem>,
     /// Remove File… asked of these files (their ids), waiting for the person's word.
     pub confirm: Option<Vec<String>>,
-    pub saving: Option<Saving>,
+    /// A transfer can outlive the visit that started it. Each host has its own.
+    pub saving: Vec<Saving>,
     save_check: Option<SaveCheck>,
     presence_pending: BTreeMap<(SavedKey, u64), bool>,
     pub saved: Saved,
@@ -280,7 +281,7 @@ impl ActivityPane {
             opening: Vec::new(),
             want: None,
             confirm: None,
-            saving: None,
+            saving: Vec::new(),
             save_check: None,
             presence_pending: BTreeMap::new(),
             saved: Saved::load_at(saved_at),
@@ -460,6 +461,7 @@ pub(crate) enum ItemPlace {
 
 /// Items being saved: how far, and the way to stop.
 pub struct Saving {
+    pub(crate) host: String,
     pub(crate) picture: Option<olo_kit::Messenger<crate::picture_window::PictureMsg>>,
     pub stop: Arc<AtomicBool>,
     pub progress: Progress,
@@ -518,6 +520,12 @@ pub(crate) enum SavingEnd {
     Failed(String),
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PinsSeen {
+    Activity,
+    AgentPins(u64),
+}
+
 #[derive(Clone, Debug)]
 pub enum ActivityMsg {
     /// The list asked for again now (its gathering's moment up).
@@ -554,15 +562,15 @@ pub enum ActivityMsg {
     RemoveFiles,
     ConfirmRemove,
     CancelRemove,
-    Progress(Progress),
-    Stop,
+    Progress(Arc<AtomicBool>, Progress),
+    Stop(Arc<AtomicBool>),
     /// One file saved and recorded, as the rest go on.
     Saved(SavedReceipt),
     /// Saving ended, with the actual folder used or why it stopped short.
-    SavingEnded(SavingEnd),
+    SavingEnded(Arc<AtomicBool>, SavingEnd),
     /// The host's answer to a removal or to marks put on as the person looks, what to say of
     /// it, and which telling of pins seen it answers ([`ArmadaApp::pins_told`]).
-    Done(u64, Result<(), String>, String, Option<u64>),
+    Done(u64, Result<(), String>, String, Option<PinsSeen>),
     /// A host's answer to the first of a project's marks on their way.
     Marked((String, String), Result<(), String>),
     /// The preview split divider was dragged or double-clicked.
@@ -1241,8 +1249,19 @@ impl ArmadaApp {
         visit.project == self.project_generation && visit.host == self.activity.host && visit.host == self.host_key() && !self.leaving_host()
     }
 
+    fn saving_here(&self) -> Option<&Saving> {
+        if self.leaving_host() {
+            return None;
+        }
+        self.activity.saving.iter().find(|s| s.host == self.activity.host)
+    }
+
+    pub(crate) fn activity_save_busy_on(&self, host: &str) -> bool {
+        self.activity.saving.iter().any(|s| s.host == host) || (host == self.activity.host && self.activity.save_check.is_some())
+    }
+
     pub(crate) fn activity_save_busy(&self) -> bool {
-        self.activity.saving.is_some() || self.activity.save_check.is_some()
+        self.activity_save_busy_on(&self.activity.host)
     }
 
     pub(crate) fn checking_activity_picture(&self, key: &SavedKey) -> bool {
@@ -1332,7 +1351,8 @@ impl ArmadaApp {
     pub(crate) fn activity_item_menu(&self, menu: Menu, place: ItemPlace) -> Menu {
         let a = &self.activity;
         let ready = a.confirm.is_none() && self.conn.is_some();
-        let idle = a.saving.is_none() && ready;
+        let saving = self.saving_here().is_some();
+        let idle = !saving && ready;
         let can_save = !self.activity_save_busy() && ready;
         let mut files = 0;
         let mut saved = 0;
@@ -1371,8 +1391,8 @@ impl ArmadaApp {
             .enabled(idle && saved > 0)
             .item("Show File in Folder", "activity.show")
             .enabled(idle && saved > 0);
-        if place == ItemPlace::Bar || a.saving.is_some() {
-            menu = menu.item("Stop Saving", "activity.stop").enabled(a.saving.is_some());
+        if place == ItemPlace::Bar || saving {
+            menu = menu.item("Stop Saving", "activity.stop").enabled(saving);
         }
         menu = menu.separator().item(if new { "Mark as Read" } else { "Mark as Unread" }, "activity.read").enabled(marks && ready && !a.older && (new || unreadable));
         if !marks && self.status.is_some() {
@@ -1429,7 +1449,10 @@ impl ArmadaApp {
             "activity.save_all" => ActivityMsg::SaveAll,
             "activity.open" => ActivityMsg::Open,
             "activity.show" => ActivityMsg::ShowInFolder,
-            "activity.stop" => ActivityMsg::Stop,
+            "activity.stop" => {
+                let Some(saving) = self.saving_here() else { return false };
+                ActivityMsg::Stop(saving.stop.clone())
+            }
             "activity.archive" => ActivityMsg::Archive(self.activity_to_archive()),
             "activity.remove" => ActivityMsg::RemoveFiles,
             "activity.read" => {
@@ -1918,10 +1941,11 @@ impl ArmadaApp {
         {
             let seqs: Vec<u64> = unseen.iter().flat_map(|i| i.seqs.iter().copied()).collect();
             let to = counted_in(unseen.iter().copied());
+            let pins = unseen.iter().any(|item| item.kind == ActivityKind::Pin).then_some(PinsSeen::Activity);
             let n = unseen.iter().filter(|i| counted(i)).count() as u32;
             self.activity.items.iter_mut().filter(|i| looked(i)).for_each(|i| i.seen = true);
             self.activity.unseen = self.activity.unseen.saturating_sub(n);
-            self.activity_mark_seen(seqs, to, None, under_way, cx);
+            self.activity_mark_seen(seqs, to, pins, under_way, cx);
         }
         self.arrivals_seen(MainTab::Activity, cx);
     }
@@ -1952,7 +1976,7 @@ impl ArmadaApp {
     /// else is on its way, as the host leaves what they keep unread as it is. They are of the
     /// pins' counted changes as far as `counted_to`: those the person was shown, in the items
     /// listed or in the pins drawn (`told`: which telling of pins seen, [`Self::pins_told`]).
-    pub(crate) fn activity_mark_seen(&mut self, seqs: Vec<u64>, counted_to: Vec<PinCounted>, told: Option<u64>, under_way: activity_marks::UnderWay, cx: &mut Cx<Self>) {
+    pub(crate) fn activity_mark_seen(&mut self, seqs: Vec<u64>, counted_to: Vec<PinCounted>, told: Option<PinsSeen>, under_way: activity_marks::UnderWay, cx: &mut Cx<Self>) {
         let (Some(conn), Some(tree)) = (self.conn.clone(), self.activity.tree_id.clone()) else { return };
         let project = self.project_generation;
         cx.work(move || activity_marks::looked(conn, &tree, seqs, counted_to, under_way), move |answer| Msg::Activity(ActivityMsg::Done(project, answer, String::new(), told)));
@@ -2673,15 +2697,17 @@ impl ArmadaApp {
                 );
                 cx.invalidate();
             }
-            ActivityMsg::Stop => {
-                if let Some(saving) = &self.activity.saving {
-                    saving.stop.store(true, Ordering::Relaxed);
+            ActivityMsg::Stop(token) => {
+                if self.saving_here().is_some_and(|saving| Arc::ptr_eq(&saving.stop, &token) && saving.host == self.host_key()) {
+                    token.store(true, Ordering::Relaxed);
                 }
             }
-            ActivityMsg::Progress(progress) => {
-                if let Some(saving) = &mut self.activity.saving {
+            ActivityMsg::Progress(token, progress) => {
+                if let Some(saving) = self.activity.saving.iter_mut().find(|saving| Arc::ptr_eq(&saving.stop, &token)) {
                     saving.progress = progress;
-                    cx.invalidate();
+                    if saving.host == self.activity.host {
+                        cx.invalidate();
+                    }
                 }
             }
             ActivityMsg::Saved(receipt) => {
@@ -2689,29 +2715,31 @@ impl ArmadaApp {
                 self.update_picture_windows();
                 cx.invalidate();
             }
-            ActivityMsg::SavingEnded(ended) => {
-                let picture = self.activity.saving.take().and_then(|s| s.picture);
+            ActivityMsg::SavingEnded(token, ended) => {
+                let Some(index) = self.activity.saving.iter().position(|saving| Arc::ptr_eq(&saving.stop, &token)) else { return };
+                let saving = self.activity.saving.swap_remove(index);
                 self.update_picture_windows();
-                match ended {
-                    SavingEnd::Failed(why) => {
-                        if let Some(window) = picture {
-                            window.send(crate::picture_window::PictureMsg::Failed(why));
-                            cx.invalidate();
-                        } else {
-                            self.say(why, true, cx);
-                        }
+                match (ended, saving.picture) {
+                    (SavingEnd::Failed(why), Some(window)) => {
+                        window.send(crate::picture_window::PictureMsg::Failed(why));
+                        cx.invalidate();
                     }
-                    SavingEnd::Stopped => self.say(olo_kit::tr!("Saving stopped: what was saved before is kept.").to_owned(), false, cx),
-                    SavingEnd::Saved(folder) => self.say(olo_kit::tr!("Saved in {}.", folder.display()), false, cx),
+                    _ if self.leaving_host() || saving.host != self.activity.host || saving.host != self.host_key() => {}
+                    (SavingEnd::Failed(why), None) => self.say(why, true, cx),
+                    (SavingEnd::Stopped, _) => self.say(olo_kit::tr!("Saving stopped: what was saved before is kept.").to_owned(), false, cx),
+                    (SavingEnd::Saved(folder), _) => self.say(olo_kit::tr!("Saved in {}.", folder.display()), false, cx),
                 }
             }
             ActivityMsg::Marked(of, answer) => self.activity_marked(of, answer, cx),
             ActivityMsg::Done(project, answer, said, told) => {
-                if let Some(nth) = told {
+                if let Some(PinsSeen::AgentPins(nth)) = told {
                     self.pins_told(nth, answer.is_ok(), cx);
                 }
                 match answer {
                     _ if project != self.project_generation => {}
+                    // The pin may already have changed again. Ask for its current
+                    // dot and count instead of clearing the one we drew earlier.
+                    Ok(()) if matches!(told, Some(PinsSeen::Activity)) => self.activity_ask(false, cx),
                     Ok(()) if said.is_empty() => {}
                     Ok(()) => self.say(said, false, cx),
                     Err(why) if !said.is_empty() || self.toast.is_none() => self.say(why, true, cx),
@@ -2792,9 +2820,9 @@ impl ArmadaApp {
         self.say(olo_kit::words::count(n, "Copied a reference to 1 item.", "Copied references to {n} items."), false, cx);
     }
 
-    /// `files` saved from the host, one after another, on a thread of their own.
+    /// Save the selected files in order on one worker for this host.
     pub(crate) fn activity_save(&mut self, files: Vec<Delivery>, cx: &mut Cx<Self>) {
-        if self.activity_save_busy() {
+        if self.activity_save_busy() || self.leaving_host() || self.activity.host != self.host_key() {
             return;
         }
         let files: Vec<Delivery> = files.into_iter().filter(|f| f.kind == DeliveryKind::File).collect();
@@ -2806,36 +2834,47 @@ impl ArmadaApp {
         let first = files[0].name.clone();
         let host = self.activity.host.clone();
         let writer = self.activity.saved.writer();
-        self.activity.saving = Some(Saving { picture: None, stop: stop.clone(), progress: Progress { name: first, index: 1, count: files.len(), done: 0, total: files.iter().map(|f| f.size).sum() } });
+        self.activity.saving.push(Saving {
+            host: host.clone(),
+            picture: None,
+            stop: stop.clone(),
+            progress: Progress { name: first, index: 1, count: files.len(), done: 0, total: files.iter().map(|f| f.size).sum() },
+        });
         let label = self.saves_under();
         let to = cx.messenger();
         self.update_picture_windows();
-        let worker = std::thread::Builder::new().name("armada-save".into()).spawn(move || {
-            let folder = save_folder(&label);
-            let (told, saved_to) = (to.clone(), to.clone());
-            let failed = save_items(
-                &conn,
-                &files,
-                &folder,
-                &stop,
-                &mut |file, path| {
-                    let key = SavedKey { host: host.clone(), tree: file.tree_id.clone(), item: file.item_id.clone() };
-                    saved_to.send(Msg::Activity(ActivityMsg::Saved(writer.record(key, path))));
-                },
-                &mut |p| {
-                    told.send(Msg::Activity(ActivityMsg::Progress(p)));
-                },
-            );
-            let ended = match failed {
-                Some(why) => SavingEnd::Failed(why),
-                None if stop.load(Ordering::Relaxed) => SavingEnd::Stopped,
-                None => SavingEnd::Saved(folder),
-            };
-            to.send(Msg::Activity(ActivityMsg::SavingEnded(ended)));
-        });
-        if let Err(e) = worker {
-            cx.send(Msg::Activity(ActivityMsg::SavingEnded(SavingEnd::Failed(e.to_string()))));
-        }
+        let token = stop.clone();
+        cx.work(
+            move || {
+                if stop.load(Ordering::Relaxed) {
+                    return SavingEnd::Stopped;
+                }
+                let folder = save_folder(&label);
+                if stop.load(Ordering::Relaxed) {
+                    return SavingEnd::Stopped;
+                }
+                let (told, saved_to) = (to.clone(), to.clone());
+                let failed = save_items(
+                    &conn,
+                    &files,
+                    &folder,
+                    &stop,
+                    &mut |file, path| {
+                        let key = SavedKey { host: host.clone(), tree: file.tree_id.clone(), item: file.item_id.clone() };
+                        saved_to.send(Msg::Activity(ActivityMsg::Saved(writer.record(key, path))));
+                    },
+                    &mut |p| {
+                        told.send(Msg::Activity(ActivityMsg::Progress(stop.clone(), p)));
+                    },
+                );
+                match failed {
+                    Some(why) => SavingEnd::Failed(why),
+                    None if stop.load(Ordering::Relaxed) => SavingEnd::Stopped,
+                    None => SavingEnd::Saved(folder),
+                }
+            },
+            move |ended| Msg::Activity(ActivityMsg::SavingEnded(token, ended)),
+        );
         cx.invalidate();
     }
 
@@ -3020,7 +3059,7 @@ impl ArmadaApp {
             + bar_h
             + if requests.is_some() { m::CONTROL_HEIGHT + self.signing_gap(cx) } else { 0. }
             + if self.activity.older { 2.0 * m::LABEL_ROW + m::STACK } else { 0.0 }
-            + if self.activity.saving.is_some() { m::CONTROL_HEIGHT + 16.0 + m::STACK } else { 0.0 }
+            + if self.saving_here().is_some() { m::CONTROL_HEIGHT + 16.0 + m::STACK } else { 0.0 }
             + if self.activity.confirm.is_some() { 116.0 + m::STACK } else { 0.0 };
         let middle_h = (avail_h - chrome_h).max(0.0);
         let rest = olo_kit::widgets::list_height(3, m::LIST_ROW, true);
@@ -3086,12 +3125,12 @@ impl ArmadaApp {
                 .wrap(true),
             );
         }
-        if let Some(saving) = &self.activity.saving {
+        if let Some(saving) = self.saving_here() {
             let pr = &saving.progress;
             let label = if pr.count > 1 { olo_kit::tr!("Saving {} of {}: {}…", pr.index, pr.count, pr.name) } else { olo_kit::tr!("Saving {}…", pr.name) };
             let fraction = if pr.total > 0 { pr.done as f32 / pr.total as f32 } else { 0.0 };
             let bar = olo_kit::widgets::StatusBar::new(fraction).label(label).trailing(olo_kit::tr!("{} of {}", size_said(pr.done), size_said(pr.total))).color(style::neutral_bar(&p)).bar_height(8.0);
-            let stop = Button::new("Stop").small().tip("Stop saving: what was saved is kept, the file being saved isn’t.").on_click(cx.msg(Msg::Activity(ActivityMsg::Stop)));
+            let stop = Button::new("Stop").small().tip("Stop saving: what was saved is kept, the file being saved isn’t.").on_click(cx.msg(Msg::Activity(ActivityMsg::Stop(saving.stop.clone()))));
             page = page.child(div().flex().flex_row().items_end().gap(px(m::SPACING)).w_full().flex_shrink_0().child(div().flex_1().min_w_0().child(bar)).child(div().flex_shrink_0().child(stop)));
         }
         if let Some(ids) = &self.activity.confirm {
@@ -3985,10 +4024,10 @@ pub(crate) mod tests {
         let on = |app: &ArmadaApp| said(&app.activity_show_menu()).iter().all(|(_, _, on)| *on);
         let saving = ask(&window, move |app, cx| {
             let progress = Progress { name: "a.txt".into(), index: 1, count: 2, done: 0, total: 2 };
-            app.activity.saving = Some(Saving { picture: None, stop: Arc::default(), progress });
+            app.activity.saving.push(Saving { host: app.activity.host.clone(), picture: None, stop: Arc::default(), progress });
             let on = on(app);
             app.command("activity.files", cx);
-            (on, app.activity.query.clone(), app.activity.saving.take().is_some())
+            (on, app.activity.query.clone(), app.activity.saving.pop().is_some())
         });
         assert_eq!(saving, (true, "deploy by:b-1 kind:files".to_owned(), true), "while files are saved");
         let asking = ask(&window, move |app, cx| {
@@ -5435,6 +5474,76 @@ pub(crate) mod tests {
             app.activity_sync_rows();
             app
         })
+    }
+
+    #[test]
+    fn activity_saves_show_progress_and_accept_stop_only_on_their_own_host() {
+        use crate::projects::test_host::{WAIT, ask};
+        let Some(home) = crate::pins::pin_files::tests::in_a_home_of_its_own("activity_tab::tests::activity_saves_show_progress_and_accept_stop_only_on_their_own_host") else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        let host = |name: &str| {
+            let socket = home.join(format!("{name}.sock"));
+            let (go, wait) = std::sync::mpsc::channel();
+            let wait = Mutex::new(wait);
+            let gets = serve_activity_host_checking_gets(
+                &socket,
+                |_| Ok(ResponseData::Ok),
+                [("report".into(), name.as_bytes().to_vec())].into_iter().collect(),
+                Default::default(),
+                move |_| wait.lock().unwrap().recv_timeout(WAIT).is_ok(),
+            );
+            (file_control_conn(socket), gets, go)
+        };
+        let (alpha, started, finish) = host("Alpha");
+        let (beta, second, resume) = host("Beta");
+        let app = file_control_window(Vec::new(), alpha.clone(), &Saved::default().writer(), &[]);
+        let switch = |name: &'static str, conn| {
+            let socket = home.join(format!("{name}.sock"));
+            ask(&app, move |app, cx| {
+                let host: crate::config::HostEntry = serde_json::from_value(serde_json::json!({"id":name,"label":name,"address":"local","socket_path":socket})).unwrap();
+                app.config.hosts = vec![host.clone()];
+                app.config.active_host_id = Some(host.id.clone());
+                app.connected_host_id = Some(host.id.clone());
+                app.connected_host = Some(host);
+                app.conn = Some(conn);
+                app.tab = MainTab::Activity;
+                app.activity.host = app.host_key();
+                app.activity.items = vec![file_control_row(1, "report", &format!("{name}.txt"), name.as_bytes())];
+                app.activity_sync_rows();
+                cx.invalidate();
+                app.activity.host.clone()
+            })
+        };
+        let begin = |app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>| app.activity_save(vec![app.activity.items[0].file.clone().unwrap()], cx);
+        let first = switch("Alpha", alpha);
+        ask(&app, begin);
+        assert_eq!(started.recv_timeout(WAIT).unwrap(), "report");
+        switch("Beta", beta);
+        let state = ask(&app, |app, _| {
+            let stop = app.activity_item_menu(Menu::new("Item"), ItemPlace::Bar).find_action("activity.stop").unwrap().enabled;
+            (app.activity_save_busy(), stop)
+        });
+        assert_eq!(state, (false, false), "Beta inherited Alpha's transfer");
+        assert!(!olo_kit::lint::nodes(&app).iter().any(|n| n.name.as_deref().is_some_and(|s| s.contains("Alpha.txt"))));
+        ask(&app, begin);
+        assert_eq!(second.recv_timeout(WAIT).unwrap(), "report");
+        finish.send(()).unwrap();
+        let origin = first.clone();
+        olo_kit::lint::until_drawn(&app, "Alpha's receipt", move |app, _| app.activity.saved.get(&origin, "t", "report").is_some() && !app.activity_save_busy_on(&origin));
+        let saved = ask(&app, move |app, cx| {
+            assert!(app.activity_save_busy(), "Alpha's completion ended Beta's transfer");
+            assert!(app.activity_saved_path("report").is_none());
+            assert!(app.toast.is_none(), "Alpha's folder appeared on Beta");
+            assert!(app.activity_command("activity.stop", cx));
+            app.activity.saved.get(&first, "t", "report").unwrap().clone()
+        });
+        assert!(saved.starts_with(&home));
+        assert!(saved.ends_with("Olo Agent Armada/Alpha/Alpha.txt"));
+        assert_eq!(std::fs::read(saved).unwrap(), b"Alpha");
+        let _ = resume.send(());
+        olo_kit::lint::until_drawn(&app, "Beta to stop", |app, _| !app.activity_save_busy());
+        assert!(ask(&app, |app, _| app.activity_saved_path("report").is_none()));
+        app.close();
     }
 
     #[test]

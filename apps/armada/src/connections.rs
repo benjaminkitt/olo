@@ -1216,6 +1216,7 @@ impl ArmadaApp {
         self.place_said = None;
         self.people = Default::default();
         self.pushed = Default::default();
+        self.refreshed_through = 0;
         self.reading_for = None;
         self.forget_accounts(cx);
         self.ports = Default::default();

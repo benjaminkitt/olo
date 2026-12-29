@@ -73,6 +73,11 @@ impl ArmadaApp {
     /// the first Down, and the second Down chose in that list instead of the next page.)
     pub(crate) fn keyboard_after(&mut self, asked_before: bool, tab_before: MainTab, cx: &mut Cx<Self>) {
         if asked_before && !self.asking_in_page() && self.tab == tab_before {
+            // A host update can put away a Status question while someone
+            // is walking the sidebar with the arrow keys.
+            if self.tab == MainTab::Board && (self.agent_list.is_focused(cx) || self.pages_keys.contains_focused(cx)) {
+                return;
+            }
             self.keyboard_back(cx);
         }
     }
