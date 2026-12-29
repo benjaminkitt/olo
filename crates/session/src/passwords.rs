@@ -496,6 +496,13 @@ mod tests {
         (links, server, passwords)
     }
 
+    // A different test may have forked and still hold a copy of the
+    // socket until exec. End writes before the nonblocking peer reads.
+    fn end_control(peer: Link) {
+        // SAFETY: peer owns this end of the test socket.
+        assert_eq!(unsafe { libc::shutdown(peer.as_fd().as_raw_fd(), libc::SHUT_WR) }, 0);
+    }
+
     // Only the decision runs here. The process id identifies our local
     // sockets across save and restore. No program is started or signalled.
     fn with_server(check: impl FnOnce(&mut crate::Session, Link, Instant)) {
@@ -513,7 +520,7 @@ mod tests {
     fn server_control_loss_leaves_log_out_and_crashes_to_the_reaper() {
         for status in [0, 1 << 8, libc::SIGABRT] {
             with_server(|session, server, now| {
-                drop(server);
+                end_control(server);
                 session.links.requests_at(|| now);
                 assert!(session.links.needs_server());
                 assert!(!session.take_server_reload(now));
@@ -536,7 +543,7 @@ mod tests {
     #[test]
     fn server_control_loss_waits_for_an_agent_and_reloads_only_once() {
         with_server(|session, server, now| {
-            drop(server);
+            end_control(server);
             session.links.requests_at(|| now);
             session.shell[0].held = Some(crate::Held::Stopped);
             assert!(!session.take_server_reload(now + Duration::from_secs(5)));
@@ -549,7 +556,7 @@ mod tests {
     #[test]
     fn server_control_loss_never_reloads_during_shutdown() {
         with_server(|session, server, now| {
-            drop(server);
+            end_control(server);
             session.links.requests_at(|| now);
             assert!(session.passwords_agent().is_some());
             session.stopping = true;
@@ -560,13 +567,13 @@ mod tests {
     #[test]
     fn server_control_loss_is_cancelled_by_a_new_control() {
         with_server(|session, server, now| {
-            drop(server);
+            end_control(server);
             session.links.requests_at(|| now);
             let (control, new_server) = Link::local_pair().unwrap();
             session.links.server = Some(control);
             assert!(!session.take_server_reload(now + Duration::from_secs(5)));
             // The new control never announced Ready.
-            drop(new_server);
+            end_control(new_server);
             session.links.requests_at(|| now + Duration::from_secs(5));
             assert!(!session.take_server_reload(now + Duration::from_secs(10)));
         });
@@ -576,7 +583,7 @@ mod tests {
     fn server_control_loss_on_either_side_of_exec_allows_time_to_exit() {
         for before in [true, false] {
             with_server(|session, server, now| {
-                drop(server);
+                end_control(server);
                 if before {
                     session.links.requests_at(|| now);
                 }
@@ -715,12 +722,8 @@ mod tests {
             server
         });
         let transfer = links.begin(Role::Server, std::process::id() as i32).unwrap();
-        // Keep the server alive until the session has read Prepared. Another
-        // test may have forked and still hold a copy of the socket until exec.
-        let old = old.join().unwrap();
-        // SAFETY: old owns the socket. End its writes even if a copy is open.
-        assert_eq!(unsafe { libc::shutdown(old.as_fd().as_raw_fd(), libc::SHUT_WR) }, 0);
-        drop(old);
+        // Keep the server alive until the session has read Prepared.
+        end_control(old.join().unwrap());
         assert!(links.server_finished());
         let (new, server) = Link::local_pair().unwrap();
         links.server = Some(new);
