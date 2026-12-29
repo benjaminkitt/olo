@@ -645,6 +645,9 @@ impl Worker<'_> {
     /// here, for an alert); what can't even be put back stays in the stage
     /// it was moved to, named with where it is.
     fn empty_trash_at(&self, trash: &Path, warning: &mut Option<Leftovers>) -> io::Result<()> {
+        if !olo_kit::tracker::can_empty_trash() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         self.empty_trash_at_with(trash, &mut |p, gone| self.remove(p, gone), warning)
     }
 

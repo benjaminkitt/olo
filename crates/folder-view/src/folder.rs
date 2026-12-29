@@ -810,7 +810,7 @@ impl FolderWin {
             .enabled(changes && has_sel && !in_trash)
             .separator();
         menu = if in_trash {
-            menu.item("Restore", c("restore")).enabled(changes && has_sel && trash_top).item("Empty Trash…", c("empty-trash")).enabled(changes)
+            menu.item("Restore", c("restore")).enabled(changes && has_sel && trash_top).item("Empty Trash…", c("empty-trash")).enabled(changes && olo_kit::tracker::can_empty_trash())
         } else {
             menu.item("Move to Trash", c("trash")).enabled(changes && has_sel)
         };
@@ -1615,7 +1615,11 @@ impl FolderWin {
             file.separator().item("Move to Trash", "trash").key("t").enabled(has_sel && !in_trash && editing_path.is_none())
         };
         if in_trash {
-            file = file.item("Restore", "restore").enabled(has_sel && dir == fs::trash_files() && editing_path.is_none()).item("Empty Trash", "empty-trash").enabled(!fs::trash_is_empty());
+            file = file
+                .item("Restore", "restore")
+                .enabled(has_sel && dir == fs::trash_files() && editing_path.is_none())
+                .item("Empty Trash", "empty-trash")
+                .enabled(olo_kit::tracker::can_empty_trash() && !fs::trash_is_empty());
         }
         let file = file.close_quit();
         let edit = if let Some(pe) = editing_path {
@@ -1818,7 +1822,7 @@ impl FolderWin {
             .keyed_as("files:view-columns")
             .checked(self.view == ViewMode::Columns)
             .separator();
-        if in_trash { menu.item("Empty Trash…", "empty-trash") } else { menu.item("Upload…", "upload").keyed_as("files.upload") }
+        if in_trash { menu.item("Empty Trash…", "empty-trash").enabled(olo_kit::tracker::can_empty_trash()) } else { menu.item("Upload…", "upload").keyed_as("files.upload") }
     }
 
     /// What a pane that changes nothing offers on a right click: opening what is selected,
@@ -3300,6 +3304,9 @@ impl FolderWin {
 
     /// A command from the menus, a context menu, a key, an agent.
     pub fn run(&mut self, cmd: &str, cx: &mut Cx<Self>) {
+        if cmd == "empty-trash" && !olo_kit::tracker::can_empty_trash() {
+            return;
+        }
         // While editing the inline Navigator address bar, route Edit commands
         // to the address TextField so clicking Edit ▸ Copy/Paste/Undo/Select All
         // operates on the path text instead of folder files.

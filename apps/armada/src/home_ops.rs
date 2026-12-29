@@ -1049,7 +1049,7 @@ impl ArmadaApp {
     /// Empty Trash on a host, asked first (Cancel the default, last), of what is `listed`
     /// there. An empty one is said so, and nothing asked.
     pub(crate) fn confirm_empty_host_trash(&mut self, win: u64, scope: Scope, listed: Result<InTrash, String>, cx: &mut Cx<Self>) {
-        if !scope.is_current() {
+        if !olo_kit::tracker::can_empty_trash() || !scope.is_current() {
             return;
         }
         let listed = match listed {
@@ -1077,7 +1077,7 @@ impl ArmadaApp {
     /// Empty Trash confirmed: of the Trash the question named, and of what was asked about in
     /// it.
     pub(crate) fn empty_host_trash(&mut self, win: u64, scope: Scope, listed: InTrash, cx: &mut Cx<Self>) {
-        if scope.is_current() && self.files_can_change(&scope.host) {
+        if olo_kit::tracker::can_empty_trash() && scope.is_current() && self.files_can_change(&scope.host) {
             self.start_op(win, scope, Act::EmptyTrash(listed), Why::Plain, cx);
         }
     }

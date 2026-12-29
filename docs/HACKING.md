@@ -2470,6 +2470,11 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
     Tracker reports the error and stops. Edit ▸ Undo restores the items
     that moved in one step. A copy left on another volume follows the
     same rules as a move from the File menu.
+  - Agent Screens share the desktop’s Trash. A file moved there on
+    a screen can still be restored on the desktop. Only the desktop
+    can empty it. Check `olo_kit::tracker::can_empty_trash()` when
+    offering the command. Tracker checks the request on both sides
+    of its Trash socket. Armada applies the same rule to host folders.
   - `olo-tracker --empty-trash` takes no arguments. Tracker opens the
     Trash and asks before removing anything. Cancel, Escape and closing
     the alert leave everything in place. An empty Trash opens without

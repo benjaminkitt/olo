@@ -418,6 +418,12 @@ pub fn trash(paths: &[PathBuf]) -> io::Result<Delivery> {
     send_trash(&args)
 }
 
+/// Agent Screens share the desktop's Trash so the person can recover
+/// files. A confirmation on that screen could be answered by the agent.
+pub fn can_empty_trash() -> bool {
+    std::env::var_os("OLO_SCREEN").is_none()
+}
+
 /// Ask before emptying the Trash, even if Tracker has to start first.
 /// Like [`trash`], this belongs on a worker.
 pub fn empty_trash() -> io::Result<Delivery> {
@@ -437,7 +443,12 @@ pub enum TrashRequest {
 
 fn parse_trash(args: &[String]) -> io::Result<TrashRequest> {
     match args {
-        [only] if only == "--empty-trash" => Ok(TrashRequest::Empty),
+        [only] if only == "--empty-trash" => {
+            if !can_empty_trash() {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Only the desktop can empty the Trash. Agent Screens share it."));
+            }
+            Ok(TrashRequest::Empty)
+        }
         [first, rest @ ..] if first == "--trash" && !rest.is_empty() => {
             let mut paths = Vec::with_capacity(rest.len());
             for arg in rest {

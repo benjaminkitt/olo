@@ -1353,7 +1353,7 @@ impl Desktop {
     /// Clean Up, as Tracker's does.
     fn menu(&self, hit: Option<usize>, shift: bool) -> Menu {
         match hit {
-            Some(i) if i == self.items.len() => Menu::new("").item("Open", "open").key("o").item("Empty Trash", "empty-trash").enabled(!fs::trash_is_empty()),
+            Some(i) if i == self.items.len() => Menu::new("").item("Open", "open").key("o").item("Empty Trash", "empty-trash").enabled(olo_kit::tracker::can_empty_trash() && !fs::trash_is_empty()),
             Some(i) => {
                 let mut m = launchers::action_items(Menu::new("").item("Open", "open").key("o"), &self.selected_entries());
                 // A running app of ours can open another window.
