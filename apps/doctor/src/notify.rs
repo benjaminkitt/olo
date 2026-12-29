@@ -434,8 +434,12 @@ pub fn watch() -> ! {
     // watched before the first: private, as the first would make it).
     let crashes_dir = olo_crash::dir();
     let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&crashes_dir);
+    let _crash_watch = olo_crash::open_report_dir(&crashes_dir).and_then(|_folder| {
+        let notes = crash_notes.clone();
+        let visible = shown.clone();
+        olo_kit_base::watch::watch([crashes_dir], move |_| tell_crashes(&notes, &visible))
+    });
     tell_crashes(&crash_notes, &shown);
-    let _crash_watch = olo_kit_base::watch::watch([crashes_dir], move |_| tell_crashes(&crash_notes, &shown));
     let watching = notes.clone();
     let _watch = olo_kit_base::watch::watch([PathBuf::from(HEAL_REPORT)], move |_| tell_heals(&watching));
     // Then again every quarter of an hour: a problem that came since is
