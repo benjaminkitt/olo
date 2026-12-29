@@ -9137,6 +9137,15 @@ a retained drawing without repainting it.
   every terminal on a VM, and the app showed nothing (a terminal whose
   shell ended was taken away; one that fails as it starts is now kept,
   saying why). `armada-pty`'s `mount_point()` follows links first.
+- **SSH to an Armada test guest under Jato (2026-12-29).** The
+  guest can finish booting while the readiness check keeps waiting.
+  Jato maps the caller's UID in a user namespace. On Fedora, OpenSSH
+  then sees the owner of the system config includes as nobody and
+  refuses to start. `tools/dev/armada-vm` uses `-F /dev/null` for
+  its private SSH and SCP commands, with the test key and no agent.
+  Direct QEMU guests still require the host key from their seed.
+  Test the login with `unshare --user --map-current-user --mount --
+  tools/dev/armada-vm ssh NAME hostname`.
 - **Armada's live tests on real hosts (2026-12-06).** `tools/dev/armada-vm`
   boots Fedora 44 and Debian 13 cloud images under QEMU, run directly
   where one is installed (or named by `OLO_QEMU`), else in a podman
