@@ -265,13 +265,21 @@ fn the_small_month_stays_inside_the_sidebar_after_a_resize() {
     });
     lint::drawn(&view, |cx| cx.update_main_view(|v: &mut Calendar, cx| v.calendars_scroll.scroll_to_bottom(cx)));
     lint::settle(&view);
-    lint::drawn(&view, |cx| cx.resize_window(size(px(860.0), px(232.0))));
-    lint::settle(&view);
-    let heading = lint::drawn(&view, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "Heading" && n.name.as_ref().is_some_and(|s| s.as_str() == "November 2026")));
+    // The whole sidebar starts scrolling, then the weeks get shorter.
+    let date = words::long_day(jiff::civil::date(2026, 11, 18));
+    for height in [329., 328., 247., 246., 247., 232.] {
+        lint::drawn(&view, move |cx| cx.resize_window(size(px(860.), px(height))));
+        lint::settle(&view);
+        let nodes = lint::drawn(&view, |cx| cx.agent_nodes());
+        for (role, name) in [("Heading", "November 2026"), ("Button", date.as_str())] {
+            let part = nodes.iter().find(|n| n.bounds.left() < px(crate::view::SIDEBAR) && n.role == role && n.name.as_ref().is_some_and(|s| s.as_str() == name));
+            let part = part.unwrap_or_else(|| panic!("missing {name} at {height} pt"));
+            let clip = part.clip.unwrap();
+            let b = part.bounds;
+            assert!(b.top() >= clip.top() && b.bottom() <= clip.bottom() && b.left() >= clip.left() + px(4.) && b.right() <= clip.right(), "{height} pt: {part:?}");
+        }
+    }
     view.close();
-    let heading = heading.unwrap();
-    let clip = heading.clip.unwrap();
-    assert!(heading.bounds.top() >= clip.top() && heading.bounds.left() >= clip.left() + px(4.0), "{heading:?}");
 }
 
 #[test]

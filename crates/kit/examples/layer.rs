@@ -42,8 +42,8 @@ impl View for Bar {
             .items_center()
             .gap(px(m::SPACING))
             .px(px(m::TIGHT))
-            .child(Button::new("Menu").small().on_click(cx.msg(Msg::Menu)))
-            .child(StringView::new(format!("Chosen: {}", self.chosen)))
+            .child(Button::new("Menu").small().beside(olo_kit::style::PLAIN_SIZE).on_click(cx.msg(Msg::Menu)))
+            .child(StringView::new(format!("Chosen: {}", self.chosen)).height(m::SMALL_BUTTON_HEIGHT))
     }
 }
 

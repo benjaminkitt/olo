@@ -89,7 +89,13 @@ fn controls(v: &Polish, cx: &mut Cx<Polish>) -> Element {
                 }))
                 .child(Button::new("Save").default(true)),
         )
-        .child(row().child(Button::new("Off Default").default(true).enabled(false)).child(Button::new("Small").small()).child(Button::new("Open…")))
+        .child(
+            row()
+                .mt(px(m::SECTION - m::SPACING))
+                .child(Button::new("Off Default").default(true).enabled(false))
+                .child(Button::new("Small").small().height(m::CONTROL_HEIGHT).beside(style::PLAIN_SIZE))
+                .child(Button::new("Open…")),
+        )
         .child(boxes)
         .child(row().child(TextButton::new("Reset")).child(TextButton::new("Select None").enabled(false)))
         .child(

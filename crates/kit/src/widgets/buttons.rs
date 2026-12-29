@@ -1289,7 +1289,7 @@ fn paint_button(
 /// label centred over it, in the control's text colour, and over what's
 /// filled in white or black, whichever reads better over all of the fill
 /// (its top and its darker bottom).
-fn paint_working(g: &mut Painter, r: Bounds<Pixels>, label: &str, done: Option<f32>, font_size: f32) {
+fn paint_working(g: &mut Painter, r: Bounds<Pixels>, label: &SharedString, done: Option<f32>, font_size: f32) {
     let p = theme::palette();
     let filled = match done {
         Some(f) => super::status::level_bar(g, r, f, None, &p),
@@ -1316,15 +1316,27 @@ fn paint_working(g: &mut Painter, r: Bounds<Pixels>, label: &str, done: Option<f
     let on_fill = ink_over_fill(p.status_bar);
     let c = r.center();
     let font = style::ui_font(FontWeight::NORMAL);
-    let rest = [Bounds::from_corners(r.origin, point(filled.left(), r.bottom())), Bounds::from_corners(point(filled.right(), r.top()), r.bottom_right())];
-    for part in rest.into_iter().filter(|b| b.size.width > px(0.0)) {
-        g.with_content_mask(Some(olo_interface::ContentMask { bounds: part }), |g| {
-            style::label(g, c.x, c.y, style::Align::Center, label.to_string(), font_size, font.clone(), style::c(p.control_text));
+    let left = Bounds::from_corners(r.origin, point(filled.left(), r.bottom()));
+    let right = Bounds::from_corners(point(filled.right(), r.top()), r.bottom_right());
+    // The progress boundary changes the ink halfway through one label.
+    // Check the whole label against the button and its parent's clip.
+    let mut caption = None;
+    crate::review::unrecorded(g, |g| {
+        g.without_cut_notes(|g| {
+            for (part, color) in [(left, p.control_text), (right, p.control_text), (filled, on_fill)] {
+                if part.size.width > px(0.) {
+                    caption = Some(g.with_content_mask(Some(olo_interface::ContentMask { bounds: part }), |g| {
+                        style::label(g, c.x, c.y, style::Align::Center, label.clone(), font_size, font.clone(), style::c(color))
+                    }));
+                }
+            }
         });
-    }
-    if filled.size.width > px(0.0) {
-        g.with_content_mask(Some(olo_interface::ContentMask { bounds: filled }), |g| {
-            style::label(g, c.x, c.y, style::Align::Center, label.to_string(), font_size, font.clone(), style::c(on_fill));
+    });
+    if let Some(bounds) = caption {
+        g.with_content_mask(Some(olo_interface::ContentMask { bounds: r }), |g| {
+            let baseline = style::baseline_at(g, c.y, font_size);
+            crate::review::text(g, bounds, baseline, label, font_size);
+            style::note_if_clipped(g, label.clone(), bounds);
         });
     }
 }
@@ -1960,6 +1972,28 @@ impl IntoElement for RadioButton {
 mod ring_tests {
     use super::Button;
     use crate::{Cx, Element, ParentElement as _, Styled as _, View, WindowOptions, div, lint, px};
+
+    #[test]
+    fn a_working_button_reports_its_whole_label_unless_the_row_clips_it() {
+        struct Rows;
+        impl View for Rows {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let row = |width, name| div().flex().w(px(width)).overflow_hidden().child(Button::new(name).working(Some(0.42)));
+                div().size_full().flex().flex_col().child(row(180., "Export Video…")).child(row(50., "Export Audio…"))
+            }
+        }
+
+        let _lint = lint::Lint::new();
+        let window = crate::open_window(WindowOptions::new("Export", 200., 80.), |_| Rows);
+        let parts = lint::drawn(&window, crate::review::drawn_parts);
+        window.close();
+        let captions: Vec<_> = parts.texts.iter().map(|text| text.label.as_str()).collect();
+        assert_eq!(captions, ["Export Video…"]);
+        let clipped: Vec<_> = parts.cut_texts.iter().map(|text| text.label.as_str()).collect();
+        assert_eq!(clipped, ["Export Audio…"]);
+    }
 
     #[test]
     fn a_default_button_keeps_its_whole_ring_at_the_edge_of_a_row() {

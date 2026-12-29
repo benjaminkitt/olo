@@ -207,6 +207,9 @@ pub const APP_KEYS: &[AppKey] = &[
     // ⌘], Explorer's Alt+← and Alt+→), as Tracker's and Logs' have been.
     k("app.back", None, "back", "Back", &["Cmd+BracketLeft"], &["Alt+Left"], &["Alt+BracketLeft"]),
     k("app.forward", None, "forward", "Forward", &["Cmd+BracketRight"], &["Alt+Right"], &["Alt+BracketRight"]),
+    // The Controls example uses a profile shortcut without adding a
+    // demonstration app to Preferences' list.
+    k("controls.count", Some("olo.controls"), "count", "Count", &["Cmd+K"], &["Ctrl+K"], &["Alt+K"]),
     // Tracker: Finder's on a Mac, Explorer's on Windows, Tracker's on BeOS.
     // (A new window: ⌘N as Finder's, Ctrl+N as Explorer's; BeOS's Tracker
     // had none, Alt+N its New Folder.)
