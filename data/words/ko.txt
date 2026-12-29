@@ -18115,6 +18115,9 @@ Stop {} before updating Agent Screens.
 Stop {} of {} Screens
 화면 {}개 중지(전체 {}개 중)
 
+{} wasn’t started. Choose its conversation first.
+{}을(를) 시작하지 않았습니다. 먼저 대화를 선택하세요.
+
 Stop {} to choose its conversation.
 대화를 선택하려면 {}을(를) 중지하세요.
 
@@ -27181,6 +27184,9 @@ Tracker에서 ‘{}’ 항목을 표시할 수 없습니다. {}
 “{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
 ‘{}’은(는) 삭제하지 않았지만, 원래 자리로 되돌리지 못했습니다: {}. {}에 보관되어 있습니다.
 
+“{}” wasn’t deleted. It’s now named “{}” in the backups folder.
+‘{}’은(는) 삭제되지 않았습니다. 백업 폴더에 ‘{}’ 이름으로 남아 있습니다.
+
 “{}” wasn’t deleted; it is now named “{}” in the same folder.
 ‘{}’은(는) 삭제하지 않았습니다. 이제 같은 폴더에서 이름이 ‘{}’입니다.
 
@@ -34938,6 +34944,63 @@ No {} accounts
 
 Add an account to choose what Olo can use.
 계정을 추가하고 Olo에서 사용할 항목을 선택하세요.
+
+Olo uses a separate Google Cloud project for each account.
+Olo는 계정마다 별도의 Google Cloud 프로젝트를 사용합니다.
+
+Set Up with an Agent…
+에이전트로 설정…
+
+The setup agent needs Olo Passwords. With 1Password selected, set up the account by hand.
+설정 에이전트에는 Olo Passwords가 필요합니다. 1Password를 선택한 경우 계정을 수동으로 설정하세요.
+
+Claude Code sets up Google Cloud on its own screen. Olo Passwords fills in the login you choose without showing the agent your password.
+Claude Code가 별도 화면에서 Google Cloud를 설정합니다. Olo Passwords가 선택한 로그인 정보를 입력하므로 에이전트에게 비밀번호가 보이지 않습니다.
+
+Reading logins from Olo Passwords…
+Olo Passwords에서 로그인 정보 읽는 중…
+
+Olo Passwords couldn’t list your logins. {}
+Olo Passwords가 로그인 목록을 표시하지 못했습니다. {}
+
+Olo Passwords has no logins. Add a Google login there or set up the account by hand.
+Olo Passwords에 로그인 정보가 없습니다. Google 로그인 정보를 추가하거나 계정을 수동으로 설정하세요.
+
+Enter the client ID and secret from the Google Cloud project for {}.
+{} 계정의 Google Cloud 프로젝트에서 클라이언트 ID와 클라이언트 비밀 키를 가져와 입력하세요.
+
+Sign in as {} to use this Google Cloud project.
+이 Google Cloud 프로젝트를 사용하려면 {} 계정으로 로그인하세요.
+
+Use DiskBackup’s Google Cloud project for {}. Keep the same client so DiskBackup can still see its backups.
+{} 계정에는 DiskBackup의 Google Cloud 프로젝트를 사용하세요. DiskBackup이 기존 백업을 계속 볼 수 있도록 같은 클라이언트를 유지하세요.
+
+Enable the Gmail and CalDAV APIs. In Data Access, keep the Drive scope and add these two scopes.
+Gmail API와 CalDAV API를 사용 설정하세요. ‘데이터 액세스’에서 Drive 범위를 그대로 두고 다음 두 범위를 추가하세요.
+
+Olo couldn’t load DiskBackup’s Google Drive client. Cancel and check the account again.
+Olo가 DiskBackup의 Google Drive 클라이언트를 불러오지 못했습니다. 취소하고 계정을 다시 확인하세요.
+
+Claude Code is working on the “{}” agent screen. You can follow along in Terminal. The account will appear here when setup finishes.
+Claude Code가 ‘{}’ 에이전트 화면에서 작업 중입니다. 터미널에서 진행 상황을 볼 수 있습니다. 설정이 끝나면 여기에 계정이 표시됩니다.
+
+Make a project
+프로젝트 만들기
+
+Turn on its APIs
+API 사용 설정
+
+Set up its sign-in
+로그인 설정
+
+Say what it may ask for
+앱에서 요청할 권한 선택
+
+Publish it (External only)
+앱 게시(외부 전용)
+
+Make its desktop client
+데스크톱 클라이언트 만들기
 
 An agent sets up one Google Cloud project per account.
 에이전트가 계정마다 Google Cloud 프로젝트를 설정합니다.

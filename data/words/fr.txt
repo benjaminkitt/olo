@@ -18202,6 +18202,9 @@ Arrêtez {} avant de mettre à jour Écrans d’agents.
 Stop {} of {} Screens
 Arrêter {} écrans sur {}
 
+{} wasn’t started. Choose its conversation first.
+{} n’a pas démarré. Choisissez d’abord sa conversation.
+
 Stop {} to choose its conversation.
 Arrêtez {} pour choisir sa conversation.
 
@@ -27454,6 +27457,9 @@ Heure « {} » non reconnue. Essayez 14:30 ou 2:30 PM.
 “{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
 « {} » n’a pas été supprimé, mais il n’a pas pu être remis à sa place : {}. Il est conservé à l’emplacement {}.
 
+“{}” wasn’t deleted. It’s now named “{}” in the backups folder.
+« {} » n’a pas été supprimé. Il s’appelle maintenant « {} » dans le dossier des sauvegardes.
+
 “{}” wasn’t deleted; it is now named “{}” in the same folder.
 « {} » n’a pas été supprimé ; il s’appelle maintenant « {} » dans le même dossier.
 
@@ -35266,6 +35272,63 @@ Aucun compte {}
 
 Add an account to choose what Olo can use.
 Ajoutez un compte et choisissez ce qu’Olo peut utiliser.
+
+Olo uses a separate Google Cloud project for each account.
+Olo utilise un projet Google Cloud distinct pour chaque compte.
+
+Set Up with an Agent…
+Configurer avec un agent…
+
+The setup agent needs Olo Passwords. With 1Password selected, set up the account by hand.
+L’agent a besoin d’Olo Passwords. Si 1Password est sélectionné, configurez le compte à la main.
+
+Claude Code sets up Google Cloud on its own screen. Olo Passwords fills in the login you choose without showing the agent your password.
+Claude Code configure Google Cloud sur son propre écran. Olo Passwords saisit les identifiants de votre choix sans montrer votre mot de passe à l’agent.
+
+Reading logins from Olo Passwords…
+Lecture des identifiants dans Olo Passwords…
+
+Olo Passwords couldn’t list your logins. {}
+Olo Passwords n’a pas pu afficher vos identifiants. {}
+
+Olo Passwords has no logins. Add a Google login there or set up the account by hand.
+Olo Passwords ne contient aucun identifiant. Ajoutez-y vos identifiants Google ou configurez le compte à la main.
+
+Enter the client ID and secret from the Google Cloud project for {}.
+Saisissez l’ID et le secret client du projet Google Cloud de {}.
+
+Sign in as {} to use this Google Cloud project.
+Connectez-vous avec le compte {} pour utiliser ce projet Google Cloud.
+
+Use DiskBackup’s Google Cloud project for {}. Keep the same client so DiskBackup can still see its backups.
+Utilisez le projet Google Cloud de DiskBackup pour {}. Gardez le même client pour que DiskBackup puisse toujours voir ses sauvegardes.
+
+Enable the Gmail and CalDAV APIs. In Data Access, keep the Drive scope and add these two scopes.
+Activez les API Gmail et CalDAV. Dans « Accès aux données », conservez le champ d’application de Drive et ajoutez ces deux champs d’application.
+
+Olo couldn’t load DiskBackup’s Google Drive client. Cancel and check the account again.
+Olo n’a pas pu charger le client Google Drive de DiskBackup. Annulez et vérifiez à nouveau le compte.
+
+Claude Code is working on the “{}” agent screen. You can follow along in Terminal. The account will appear here when setup finishes.
+Claude Code travaille sur l’écran d’agent « {} ». Vous pouvez suivre son travail dans Terminal. Le compte apparaîtra ici à la fin de la configuration.
+
+Make a project
+Créer un projet
+
+Turn on its APIs
+Activer ses API
+
+Set up its sign-in
+Configurer la connexion
+
+Say what it may ask for
+Choisir les autorisations à demander
+
+Publish it (External only)
+Publier l’application (externe uniquement)
+
+Make its desktop client
+Créer le client de bureau
 
 An agent sets up one Google Cloud project per account.
 Un agent configure un projet Google Cloud par compte.

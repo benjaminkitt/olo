@@ -18115,6 +18115,9 @@ Stop {} before updating Agent Screens.
 Stop {} of {} Screens
 停止 {} 個螢幕（共 {} 個）
 
+{} wasn’t started. Choose its conversation first.
+未啟動 {}。請先選擇它的對話。
+
 Stop {} to choose its conversation.
 停止 {} 以選擇它的對話。
 
@@ -27181,6 +27184,9 @@ other: 「{}」和另外 {n} 個程式仍在此視窗中執行。仍要關閉嗎
 “{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
 「{}」未被刪除，但無法放回原處：{}。它保存在 {}。
 
+“{}” wasn’t deleted. It’s now named “{}” in the backups folder.
+未刪除「{}」。它在備份資料夾中，現在名為「{}」。
+
 “{}” wasn’t deleted; it is now named “{}” in the same folder.
 「{}」未被刪除；它現在在同一資料夾中名為「{}」。
 
@@ -34938,6 +34944,63 @@ No {} accounts
 
 Add an account to choose what Olo can use.
 加入帳號並選擇 Olo 可用的內容。
+
+Olo uses a separate Google Cloud project for each account.
+Olo 為每個帳號使用獨立的 Google Cloud 專案。
+
+Set Up with an Agent…
+使用代理程式設定…
+
+The setup agent needs Olo Passwords. With 1Password selected, set up the account by hand.
+設定代理程式需要 Olo Passwords。選用 1Password 時，請手動設定帳號。
+
+Claude Code sets up Google Cloud on its own screen. Olo Passwords fills in the login you choose without showing the agent your password.
+Claude Code 會在自己的螢幕上設定 Google Cloud。Olo Passwords 會填入你選取的登入項目，代理程式看不到密碼。
+
+Reading logins from Olo Passwords…
+正在從 Olo Passwords 讀取登入項目…
+
+Olo Passwords couldn’t list your logins. {}
+Olo Passwords 無法列出你的登入項目。{}
+
+Olo Passwords has no logins. Add a Google login there or set up the account by hand.
+Olo Passwords 中沒有登入項目。請在其中加入 Google 登入項目，或手動設定帳號。
+
+Enter the client ID and secret from the Google Cloud project for {}.
+請輸入 {} 的 Google Cloud 專案中的用戶端 ID 和用戶端金鑰。
+
+Sign in as {} to use this Google Cloud project.
+請以 {} 的身分登入，才能使用這個 Google Cloud 專案。
+
+Use DiskBackup’s Google Cloud project for {}. Keep the same client so DiskBackup can still see its backups.
+請使用 DiskBackup 為 {} 設定的 Google Cloud 專案。請保留原來的用戶端，讓 DiskBackup 仍能查看備份。
+
+Enable the Gmail and CalDAV APIs. In Data Access, keep the Drive scope and add these two scopes.
+啟用 Gmail 和 CalDAV API。在「資料存取權」中，保留雲端硬碟的範圍並加入以下兩個範圍。
+
+Olo couldn’t load DiskBackup’s Google Drive client. Cancel and check the account again.
+Olo 無法載入 DiskBackup 的 Google 雲端硬碟用戶端。請取消操作並重新檢查帳號。
+
+Claude Code is working on the “{}” agent screen. You can follow along in Terminal. The account will appear here when setup finishes.
+Claude Code 正在代理程式螢幕「{}」上工作。你可以在終端機中查看進度。設定完成後，帳號會顯示在這裡。
+
+Make a project
+建立專案
+
+Turn on its APIs
+啟用 API
+
+Set up its sign-in
+設定登入
+
+Say what it may ask for
+選擇應用程式可以要求的權限
+
+Publish it (External only)
+發布應用程式（僅限外部應用程式）
+
+Make its desktop client
+建立電腦版用戶端
 
 An agent sets up one Google Cloud project per account.
 代理程式會為每個帳號設定一個 Google Cloud 專案。

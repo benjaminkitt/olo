@@ -18115,6 +18115,9 @@ Stop {} before updating Agent Screens.
 Stop {} of {} Screens
 停止 {} 个屏幕（共 {} 个）
 
+{} wasn’t started. Choose its conversation first.
+未启动 {}。请先选择它的对话。
+
 Stop {} to choose its conversation.
 停止 {} 以选择它的对话。
 
@@ -27181,6 +27184,9 @@ other: “{}”和另外 {n} 个程序仍在此窗口中运行。仍要关闭吗
 “{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
 “{}”未被删除，但无法放回原处：{}。它保存在 {}。
 
+“{}” wasn’t deleted. It’s now named “{}” in the backups folder.
+未删除“{}”。它在备份文件夹中，现已改名为“{}”。
+
 “{}” wasn’t deleted; it is now named “{}” in the same folder.
 “{}”未被删除；它现在在同一文件夹中名为“{}”。
 
@@ -34938,6 +34944,63 @@ No {} accounts
 
 Add an account to choose what Olo can use.
 添加账户并选择 Olo 可用的内容。
+
+Olo uses a separate Google Cloud project for each account.
+Olo 为每个账户使用单独的 Google Cloud 项目。
+
+Set Up with an Agent…
+用智能体设置…
+
+The setup agent needs Olo Passwords. With 1Password selected, set up the account by hand.
+设置智能体需要 Olo Passwords。选用 1Password 时，请手动设置账户。
+
+Claude Code sets up Google Cloud on its own screen. Olo Passwords fills in the login you choose without showing the agent your password.
+Claude Code 会在自己的屏幕上设置 Google Cloud。Olo Passwords 会填入你选择的登录项，智能体看不到密码。
+
+Reading logins from Olo Passwords…
+正在从 Olo Passwords 读取登录项…
+
+Olo Passwords couldn’t list your logins. {}
+Olo Passwords 无法列出你的登录项。{}
+
+Olo Passwords has no logins. Add a Google login there or set up the account by hand.
+Olo Passwords 中没有登录项。请在其中添加 Google 登录项，或手动设置账户。
+
+Enter the client ID and secret from the Google Cloud project for {}.
+请输入 {} 的 Google Cloud 项目中的客户端 ID 和客户端密钥。
+
+Sign in as {} to use this Google Cloud project.
+请以 {} 身份登录，才能使用此 Google Cloud 项目。
+
+Use DiskBackup’s Google Cloud project for {}. Keep the same client so DiskBackup can still see its backups.
+请使用 DiskBackup 为 {} 设置的 Google Cloud 项目。保留原来的客户端，以便 DiskBackup 继续查看备份。
+
+Enable the Gmail and CalDAV APIs. In Data Access, keep the Drive scope and add these two scopes.
+启用 Gmail 和 CalDAV API。在“数据访问权限”中，保留云端硬盘的范围并添加以下两个范围。
+
+Olo couldn’t load DiskBackup’s Google Drive client. Cancel and check the account again.
+Olo 无法载入 DiskBackup 的 Google 云端硬盘客户端。请取消操作并重新检查账户。
+
+Claude Code is working on the “{}” agent screen. You can follow along in Terminal. The account will appear here when setup finishes.
+Claude Code 正在智能体屏幕“{}”上工作。你可以在终端中查看进度。设置完成后，账户会显示在这里。
+
+Make a project
+创建项目
+
+Turn on its APIs
+启用 API
+
+Set up its sign-in
+设置登录
+
+Say what it may ask for
+选择应用可以请求的权限
+
+Publish it (External only)
+发布应用（仅限外部应用）
+
+Make its desktop client
+创建桌面客户端
 
 An agent sets up one Google Cloud project per account.
 代理会为每个账户设置一个 Google Cloud 项目。

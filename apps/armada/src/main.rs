@@ -696,6 +696,7 @@ enum Msg {
     /// A second of a countdown gone.
     CountdownTick,
     StartAgent,
+    ChooseStartConversation(u64, agent_head::Run),
     StopAgent,
     ForkAgent,
     CompactAgent,
@@ -4124,8 +4125,8 @@ impl ArmadaApp {
         self.run_daemon_actions(vec![req], ok_msg, cx);
     }
 
-    /// `reqs` asked of the daemon one after another, on a worker, until one is refused
-    /// (said in its words): what is said once all went (`ok_msg`), from the last's answer.
+    /// A worker sends the requests in order until the host refuses one.
+    /// On success, `ok_msg` describes the last reply.
     fn run_daemon_actions(&mut self, reqs: Vec<Request>, ok_msg: impl Into<ActionSaid>, cx: &mut Cx<Self>) {
         let ok_msg: ActionSaid = ok_msg.into();
         let Some(conn) = self.conn.clone() else {
@@ -4185,9 +4186,11 @@ impl ArmadaApp {
             Request::AgentStart { tree_id, handle } | Request::AgentStop { tree_id, handle, .. } => Some((Arc::as_ptr(conn.calls()) as usize, tree_id.clone(), handle.clone())),
             _ => None,
         });
+        let starting = match reqs.as_slice() {
+            [Request::AgentStart { tree_id, handle }] => self.current_agent_ref().filter(|a| a.tree_id == *tree_id && a.handle == *handle).and_then(|a| agent_head::Run::new(self, a)),
+            _ => None,
+        };
         let action = move || {
-            // (The daemon's refusal is said as it is, in its words; an answer that never
-            // came is the connection's trouble, said on the status line.)
             let mut answer = ResponseData::Ok;
             for req in reqs {
                 // An action held behind Stop belongs to this session.
@@ -4206,6 +4209,14 @@ impl ArmadaApp {
                     }
                 };
                 if !reply.ok {
+                    // The host can discover a new conversation during Start.
+                    if reply.error_code.as_deref() == Some("conversation_to_choose")
+                        && let Some(target) = starting
+                    {
+                        let text = olo_kit::tr!("{} wasn’t started. Choose its conversation first.", target.handle);
+                        messenger.send(Msg::ChooseStartConversation(project, target));
+                        return Ok(text);
+                    }
                     return Err(reply.error.unwrap_or_else(|| olo_kit::words::tr("daemon error").into()));
                 }
                 answer = reply.data.unwrap_or(ResponseData::Ok);
@@ -8586,14 +8597,29 @@ impl ArmadaApp {
                     self.run_daemon_action(Request::AgentStart { tree_id: a.tree_id, handle: a.handle }, said, cx);
                 }
             }
+            Msg::ChooseStartConversation(project, target) => {
+                // A late refusal must never open another agent's conversations.
+                if project == self.project_generation && self.current_agent_ref().is_some_and(|a| target.matches(self, a)) {
+                    self.open_advanced(cx);
+                    self.tell_advanced(&target.tree, &target.handle, advanced::AdvancedMsg::Conversation(advanced::ConversationMsg::Show));
+                }
+            }
             Msg::StopAgent => {
                 if let Some(a) = self.current_agent() {
-                    self.run_daemon_action(Request::AgentStop { tree_id: a.tree_id, handle: a.handle, tree_subtree: false }, ActionSaid::Daemons { otherwise: olo_kit::words::tr("Agent stopped.").into() }, cx);
+                    self.run_daemon_action(
+                        Request::AgentStop { tree_id: a.tree_id, handle: a.handle, tree_subtree: false },
+                        ActionSaid::Daemons { otherwise: olo_kit::words::tr("Agent stopped.").into() },
+                        cx,
+                    );
                 }
             }
             Msg::ForkAgent => {
                 if let Some(a) = self.current_agent() {
-                    self.run_daemon_action(Request::AgentFork { tree_id: a.tree_id, handle: a.handle, new_handle: None }, ActionSaid::Daemons { otherwise: olo_kit::words::tr("Fork created in new read-only pane.").into() }, cx);
+                    self.run_daemon_action(
+                        Request::AgentFork { tree_id: a.tree_id, handle: a.handle, new_handle: None },
+                        ActionSaid::Daemons { otherwise: olo_kit::words::tr("Fork created in new read-only pane.").into() },
+                        cx,
+                    );
                 }
             }
             Msg::Terminal(TerminalEvent::Redirected(text)) => {
@@ -9112,7 +9138,9 @@ impl ArmadaApp {
         // (The connection's words, kept in English where they are matched and read back (a
         // host's key in them): in the person's language on the card, measured as drawn.)
         let error_said = self.connection_error.as_deref().map(olo_kit::words::of_said);
-        let measure = |width: f32| DisconnectedCard::measure(&shown_title, &said, error_said.as_deref(), width);
+        let default = self.page_default();
+        let ring = if default { olo_kit::widgets::DEFAULT_RING } else { 0.0 };
+        let measure = |width: f32| DisconnectedCard::measure(&shown_title, &said, error_said.as_deref(), width, ring);
         let mut width = least;
         let mut card = measure(width);
         while card.height(usize::MAX) > page_h && width < widest {
@@ -9136,24 +9164,19 @@ impl ArmadaApp {
         let active_is_local = self.config.active_host_id.as_deref().and_then(|id| self.config.hosts.iter().find(|h| h.id == id)).is_some_and(HostEntry::is_local);
         let manage = Button::new("Manage Hosts…").on_click(cx.msg(Msg::OpenManageHosts));
         let retry = Button::new("Try Again").on_click(cx.msg(Msg::RetryConnect));
-        let setup = Button::new("Set Up Host…").default(self.page_default()).on_click(cx.msg(Msg::OpenSetupWizard(active_is_local)));
+        let setup = Button::new("Set Up Host…").default(default).on_click(cx.msg(Msg::OpenSetupWizard(active_is_local)));
         let actions = match card.actions {
             DisconnectedActions::Row => div().w_full().flex().flex_row().items_center().justify_between().child(self.notice_target(manage)).child(button_row().child(retry).child(setup)),
-            DisconnectedActions::Pair => {
-                div().w_full().flex().flex_col().gap(px(m::TIGHT)).child(div().w_full().flex().flex_row().child(self.notice_target(manage))).child(button_row().w_full().child(retry).child(setup))
-            }
-            DisconnectedActions::Column(width) => {
-                // The default button reserves the ring on both sides.
-                let ring = px(if self.page_default() { olo_kit::widgets::DEFAULT_RING } else { 0.0 });
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .items_end()
-                    .gap(px(m::TIGHT))
-                    .child(div().pr(ring).child(self.notice_target(manage.min_width(width))))
-                    .child(div().pr(ring).child(retry.min_width(width)))
-                    .child(setup.min_width(width))
+            DisconnectedActions::Pair(width) | DisconnectedActions::Column(width) => {
+                // Align the button faces inside the default ring.
+                let actions =
+                    div().w_full().flex().flex_col().items_end().pt(px(DisconnectedCard::WRAPPED_PAD)).gap(px(m::STACK)).child(div().pr(px(ring)).child(self.notice_target(manage.min_width(width))));
+                let setup = setup.min_width(width);
+                if matches!(card.actions, DisconnectedActions::Pair(_)) {
+                    actions.child(button_row().w_full().child(retry).child(setup))
+                } else {
+                    actions.child(div().pr(px(ring)).child(retry.min_width(width))).child(setup)
+                }
             }
         };
 
@@ -10522,7 +10545,7 @@ fn call_well(key: &'static str, rows: Vec<Element>) -> Element {
 enum DisconnectedActions {
     Row,
     /// Manage Hosts sits above Try Again and Set Up Host.
-    Pair,
+    Pair(f32),
     /// A vertical third can be too narrow for even the pair in German.
     Column(f32),
 }
@@ -10535,11 +10558,14 @@ struct DisconnectedCard {
 }
 
 impl DisconnectedCard {
+    // The alert already gives the buttons a tight gap and two points of padding.
+    const WRAPPED_PAD: f32 = m::SPACING - m::TIGHT - 2.0;
+
     /// `title`, `said` and `error` (as shown, in the person's language) in a card `width`
     /// wide: its insets, each paragraph's lines as the text system breaks them a line's
     /// height each, a gap between each, and its buttons (in one to three rows, each as wide as
     /// in the person's language) with the room under the default's ring.
-    fn measure(title: &str, said: &str, error: Option<&str>, width: f32) -> Self {
+    fn measure(title: &str, said: &str, error: Option<&str>, width: f32, ring: f32) -> Self {
         // (The words' column: the card less its insets, the icon and the gap beside it.)
         let column = (width - (m::CARD_INSET + 2.0) - m::CARD_INSET - 32.0 - m::SPACING).max(1.0);
         let rows = |text: &str, size: f32, font: olo_kit::Font| -> usize {
@@ -10549,15 +10575,17 @@ impl DisconnectedCard {
         let title_h = (rows(title, style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD)) as f32 * style::PLAIN_SIZE * style::LINE_HEIGHT).ceil();
         let said_h = (rows(said, style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL)) as f32 * style::SMALL_SIZE * style::LINE_HEIGHT).ceil();
         let [manage, retry, setup] = ["Manage Hosts…", "Try Again", "Set Up Host…"].map(|label| olo_kit::widgets::button_width(label, false));
-        let pair = retry + setup + 2.0 * olo_kit::widgets::DEFAULT_RING + m::SPACING + 2.0;
-        let (actions, rows_below) = if column >= manage + m::SECTION + pair {
+        let pair = |right| retry + right + 2.0 * ring + m::SPACING + 2.0;
+        let right = manage.max(setup);
+        let (actions, rows_below) = if column >= manage + m::SECTION + pair(setup) {
             (DisconnectedActions::Row, 0.0)
-        } else if column >= pair + m::TIGHT {
-            (DisconnectedActions::Pair, 1.0)
+        } else if column >= pair(right) + m::TIGHT {
+            (DisconnectedActions::Pair(right), 1.0)
         } else {
-            (DisconnectedActions::Column(manage.max(retry).max(setup)), 2.0)
+            (DisconnectedActions::Column(right.max(retry)), 2.0)
         };
-        let buttons = m::TIGHT + 2.0 + m::CONTROL_HEIGHT + rows_below * (m::TIGHT + m::CONTROL_HEIGHT) + m::CARD_INSET - m::STACK + olo_kit::widgets::DEFAULT_RING;
+        let above = m::TIGHT + 2.0 + if rows_below > 0.0 { Self::WRAPPED_PAD } else { 0.0 };
+        let buttons = above + m::CONTROL_HEIGHT + rows_below * (m::STACK + m::CONTROL_HEIGHT) + m::CARD_INSET - m::STACK + ring;
         DisconnectedCard {
             actions,
             without_error: 2.0 * m::STACK + title_h + m::TIGHT + said_h + buttons,
@@ -15228,7 +15256,7 @@ mod tree_rows {
     }
 
     #[test]
-    fn harness_change_conversation_pane_can_confirm_the_recorded_one() {
+    fn start_opens_conversation_to_confirm_the_recorded_one() {
         let _lint = olo_kit::lint::Lint::new();
         let mut shown = agent("a", AgentState::Stopped);
         shown.lineage.conversation_id = Some("recorded".into());
@@ -15237,6 +15265,7 @@ mod tree_rows {
         let sock = dir.join("d.sock");
         let host_agent = shown.clone();
         let asked = crate::projects::test_host::serve(&sock, move |req| match req {
+            Request::AgentStart { .. } => Err(("conversation_to_choose".into(), "Choose with `oa session use t a recorded`.".into())),
             Request::AgentSetAdvanced { .. } => Ok(ResponseData::Agent(host_agent.clone())),
             Request::InboxList { .. } => Ok(ResponseData::Inbox(Vec::new())),
             Request::SessionList { .. } => Ok(ResponseData::Conversations(vec![
@@ -15248,7 +15277,18 @@ mod tree_rows {
         });
         let user = UserIdentity { handle: "zoe".into(), display_name: String::new(), email: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
         let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: ADVANCED_HANG_GUARD });
-        let advanced = advanced::AdvancedWindow::open(conn, HostName::Here, shown, PoolStatus::default(), Vec::new());
+        let window = files_window();
+        ask(&window, move |app, cx| {
+            app.conn = Some(conn);
+            app.active_tree = Some(shown.tree_id.clone());
+            app.selected_agent = Some(shown.handle.clone());
+            app.agents = vec![shown];
+            app.command("agent.start", cx);
+        });
+        olo_kit::lint::until_drawn(&window, "the host's answer to Start", |app, _| app.actions_out == 0);
+        let (said, advanced) = ask(&window, |app, _| (app.toast.clone(), app.advanced_windows.values().next().cloned()));
+        assert_eq!(said, Some(("a wasn’t started. Choose its conversation first.".into(), false)));
+        let advanced = advanced.expect("Start opens Advanced at Conversation");
         let applied = ask_with_guard(&advanced, ADVANCED_HANG_GUARD, |w, _| w.opening.1.take().unwrap());
         let (mut probe, mut reminders) = (false, false);
         while !probe || !reminders {
@@ -15258,7 +15298,6 @@ mod tree_rows {
                 _ => unreachable!(),
             }
         }
-        ask(&advanced, |w, cx| w.message(advanced::AdvancedMsg::Conversation(advanced::ConversationMsg::Show), cx));
         let until = std::time::Instant::now() + ADVANCED_HANG_GUARD;
         loop {
             if olo_kit::lint::nodes(&advanced).iter().any(|node| node.role == "Row" && node.name.as_deref().is_some_and(|name| name.contains("Recorded work"))) {
@@ -15289,6 +15328,7 @@ mod tree_rows {
             }
         }
         advanced.close();
+        window.close();
     }
 
     #[test]
@@ -22378,6 +22418,33 @@ mod heard_while_listed {
 #[cfg(test)]
 mod cant_reach {
     use super::*;
+
+    #[test]
+    fn wrapped_host_buttons_line_up_with_set_up_host() {
+        let german = crate::projects::test_host::alone_in("de", "cant_reach::wrapped_host_buttons_line_up_with_set_up_host");
+        let mut lint = olo_kit::lint::Lint::new();
+        let width = if german { 406.0 } else { 440.0 };
+        let nodes = lint.tree_after(
+            &WindowOptions::new("Olo Agent Armada", width, 520.0),
+            |cx| {
+                let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+                let mut app = ArmadaApp::with_config(None, config, cx);
+                app.connection_error = Some("Connection refused".into());
+                app
+            },
+            |_, _| {},
+        );
+        let button = |label| nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr(label))).unwrap_or_else(|| panic!("missing {label}"));
+        let (manage, retry, setup) = (button("Manage Hosts…"), button("Try Again"), button("Set Up Host…"));
+        assert_eq!((manage.x, manage.width), (setup.x, setup.width));
+        assert_eq!(retry.y - (manage.y + manage.height), m::STACK);
+        if german {
+            assert_eq!((retry.x, retry.width), (setup.x, setup.width));
+            assert_eq!(setup.y - (retry.y + retry.height), m::STACK);
+        } else {
+            assert_eq!(retry.y, setup.y);
+        }
+    }
 
     /// The card saying the host can't be reached fits its page in every tile, on the
     /// smallest screen and on the layout lint's own, in every look at every scale, with the

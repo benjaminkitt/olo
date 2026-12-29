@@ -18115,6 +18115,9 @@ Stop {} before updating Agent Screens.
 Stop {} of {} Screens
 画面 {} 個を停止（全 {} 個中）
 
+{} wasn’t started. Choose its conversation first.
+{} を起動しませんでした。先に会話を選んでください。
+
 Stop {} to choose its conversation.
 会話を選ぶには{}を停止してください。
 
@@ -27181,6 +27184,9 @@ other: このウィンドウで「{}」とほか{n}個のプログラムが実�
 “{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
 「{}」は削除していませんが、元の場所に戻せませんでした：{}。{} に保管されています。
 
+“{}” wasn’t deleted. It’s now named “{}” in the backups folder.
+「{}」は削除していません。バックアップフォルダーに「{}」という名前で残っています。
+
 “{}” wasn’t deleted; it is now named “{}” in the same folder.
 「{}」は削除していません。同じフォルダー内で「{}」という名前になっています。
 
@@ -34938,6 +34944,63 @@ No {} accounts
 
 Add an account to choose what Olo can use.
 アカウントを追加し、Olo が使えるものを選びます。
+
+Olo uses a separate Google Cloud project for each account.
+Olo はアカウントごとに別の Google Cloud プロジェクトを使用します。
+
+Set Up with an Agent…
+エージェントで設定…
+
+The setup agent needs Olo Passwords. With 1Password selected, set up the account by hand.
+設定エージェントには Olo Passwords が必要です。1Password を選択している場合は、アカウントを手動で設定してください。
+
+Claude Code sets up Google Cloud on its own screen. Olo Passwords fills in the login you choose without showing the agent your password.
+Claude Code は専用の画面で Google Cloud を設定します。Olo Passwords が選択したログイン情報を入力するため、エージェントにパスワードは表示されません。
+
+Reading logins from Olo Passwords…
+Olo Passwords からログイン情報を読み込み中…
+
+Olo Passwords couldn’t list your logins. {}
+Olo Passwords でログイン情報を一覧表示できませんでした。{}
+
+Olo Passwords has no logins. Add a Google login there or set up the account by hand.
+Olo Passwords にログイン情報がありません。Google のログイン情報を追加するか、アカウントを手動で設定してください。
+
+Enter the client ID and secret from the Google Cloud project for {}.
+{} の Google Cloud プロジェクトのクライアント ID とクライアントシークレットを入力してください。
+
+Sign in as {} to use this Google Cloud project.
+この Google Cloud プロジェクトを使用するには、{} としてサインインしてください。
+
+Use DiskBackup’s Google Cloud project for {}. Keep the same client so DiskBackup can still see its backups.
+{} の設定には DiskBackup の Google Cloud プロジェクトを使用してください。DiskBackup が引き続きバックアップを参照できるように、同じクライアントを使用してください。
+
+Enable the Gmail and CalDAV APIs. In Data Access, keep the Drive scope and add these two scopes.
+Gmail API と CalDAV API を有効にします。「データアクセス」で Drive のスコープを残し、次の 2 つのスコープを追加します。
+
+Olo couldn’t load DiskBackup’s Google Drive client. Cancel and check the account again.
+DiskBackup の Google Drive クライアントを読み込めませんでした。キャンセルして、もう一度アカウントを確認してください。
+
+Claude Code is working on the “{}” agent screen. You can follow along in Terminal. The account will appear here when setup finishes.
+Claude Code がエージェント画面「{}」で作業中です。ターミナルで進行状況を確認できます。設定が完了すると、ここにアカウントが表示されます。
+
+Make a project
+プロジェクトを作成する
+
+Turn on its APIs
+API を有効にする
+
+Set up its sign-in
+ログインを設定する
+
+Say what it may ask for
+アプリがリクエストできる権限を選択する
+
+Publish it (External only)
+アプリを公開する（外部のみ）
+
+Make its desktop client
+デスクトップクライアントを作成する
 
 An agent sets up one Google Cloud project per account.
 エージェントがアカウントごとに Google Cloud プロジェクトを設定します。

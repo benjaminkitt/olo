@@ -6036,6 +6036,7 @@ Stop the upload: what came of it is taken away on the host.
 Stop {n} Screens
 Stop {} before updating Agent Screens.
 Stop {} of {} Screens
+{} wasn’t started. Choose its conversation first.
 Stop {} to choose its conversation.
 Stop {} to update Agent Screens without interrupting running sessions.
 Stop “{}” updating itself?
@@ -9058,6 +9059,7 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 “{}” wasn’t closed: the list changed since you opened the menu. Try again.
 “{}” wasn’t closed: {}.
 “{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
+“{}” wasn’t deleted. It’s now named “{}” in the backups folder.
 “{}” wasn’t deleted; it is now named “{}” in the same folder.
 “{}”, made {}{}. What's checked comes back:
 “{}”’s folder is now {}. Agents already running stay where they are.
@@ -11644,6 +11646,25 @@ Used by
 No matching accounts
 No {} accounts
 Add an account to choose what Olo can use.
+Olo uses a separate Google Cloud project for each account.
+Set Up with an Agent…
+The setup agent needs Olo Passwords. With 1Password selected, set up the account by hand.
+Claude Code sets up Google Cloud on its own screen. Olo Passwords fills in the login you choose without showing the agent your password.
+Reading logins from Olo Passwords…
+Olo Passwords couldn’t list your logins. {}
+Olo Passwords has no logins. Add a Google login there or set up the account by hand.
+Enter the client ID and secret from the Google Cloud project for {}.
+Sign in as {} to use this Google Cloud project.
+Use DiskBackup’s Google Cloud project for {}. Keep the same client so DiskBackup can still see its backups.
+Enable the Gmail and CalDAV APIs. In Data Access, keep the Drive scope and add these two scopes.
+Olo couldn’t load DiskBackup’s Google Drive client. Cancel and check the account again.
+Claude Code is working on the “{}” agent screen. You can follow along in Terminal. The account will appear here when setup finishes.
+Make a project
+Turn on its APIs
+Set up its sign-in
+Say what it may ask for
+Publish it (External only)
+Make its desktop client
 An agent sets up one Google Cloud project per account.
 Use an app password with mail and calendar access.
 Edits sync back to your CalDAV server.

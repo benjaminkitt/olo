@@ -18376,6 +18376,9 @@ Stop {} before updating Agent Screens.
 Stop {} of {} Screens
 Остановить {} из {} экранов
 
+{} wasn’t started. Choose its conversation first.
+Агент {} не запущен. Сначала выберите его беседу.
+
 Stop {} to choose its conversation.
 Остановите {}, чтобы выбрать его беседу.
 
@@ -28003,6 +28006,9 @@ StyledEdit не может прочитать изображение «{}».
 “{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
 Файл «{}» не удалён, но вернуть его на место не удалось: {}. Он хранится в {}.
 
+“{}” wasn’t deleted. It’s now named “{}” in the backups folder.
+Файл «{}» не удалён. Теперь он называется «{}» и находится в папке резервных копий.
+
 “{}” wasn’t deleted; it is now named “{}” in the same folder.
 Файл «{}» не удалён; теперь он называется «{}» в той же папке.
 
@@ -35913,6 +35919,63 @@ No {} accounts
 
 Add an account to choose what Olo can use.
 Добавьте учётную запись и выберите, что разрешить Olo.
+
+Olo uses a separate Google Cloud project for each account.
+Для каждой учётной записи Olo использует отдельный проект Google Cloud.
+
+Set Up with an Agent…
+Настроить с агентом…
+
+The setup agent needs Olo Passwords. With 1Password selected, set up the account by hand.
+Для работы агента нужен Olo Passwords. Пока выбран 1Password, настройте учётную запись вручную.
+
+Claude Code sets up Google Cloud on its own screen. Olo Passwords fills in the login you choose without showing the agent your password.
+Claude Code настраивает Google Cloud на отдельном экране. Olo Passwords подставляет выбранные данные для входа и не показывает пароль агенту.
+
+Reading logins from Olo Passwords…
+Чтение данных для входа из Olo Passwords…
+
+Olo Passwords couldn’t list your logins. {}
+Olo Passwords не удалось показать список логинов. {}
+
+Olo Passwords has no logins. Add a Google login there or set up the account by hand.
+В Olo Passwords нет логинов. Добавьте туда логин Google или настройте учётную запись вручную.
+
+Enter the client ID and secret from the Google Cloud project for {}.
+Введите ID и секрет клиента из проекта Google Cloud для {}.
+
+Sign in as {} to use this Google Cloud project.
+Чтобы использовать этот проект Google Cloud, войдите как {}.
+
+Use DiskBackup’s Google Cloud project for {}. Keep the same client so DiskBackup can still see its backups.
+Используйте проект DiskBackup в Google Cloud для {}. Сохраните прежний клиент, чтобы DiskBackup по-прежнему видел свои резервные копии.
+
+Enable the Gmail and CalDAV APIs. In Data Access, keep the Drive scope and add these two scopes.
+Включите API Gmail и CalDAV. В разделе «Доступ к данным» оставьте разрешение для Диска и добавьте эти два разрешения.
+
+Olo couldn’t load DiskBackup’s Google Drive client. Cancel and check the account again.
+Olo не удалось загрузить клиент Google Диска для DiskBackup. Отмените настройку и проверьте учётную запись ещё раз.
+
+Claude Code is working on the “{}” agent screen. You can follow along in Terminal. The account will appear here when setup finishes.
+Claude Code работает на экране агента «{}». Следить за ходом работы можно в Терминале. После настройки учётная запись появится здесь.
+
+Make a project
+Создайте проект
+
+Turn on its APIs
+Включите API
+
+Set up its sign-in
+Настройте вход
+
+Say what it may ask for
+Выберите разрешения, которые может запрашивать приложение
+
+Publish it (External only)
+Опубликуйте приложение (только для внешних пользователей)
+
+Make its desktop client
+Создайте клиент для компьютера
 
 An agent sets up one Google Cloud project per account.
 Агент настраивает отдельный проект Google Cloud для каждой учётной записи.

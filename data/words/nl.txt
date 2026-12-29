@@ -18202,6 +18202,9 @@ Stop {} voordat je Agentschermen bijwerkt.
 Stop {} of {} Screens
 {} van {} schermen stoppen
 
+{} wasn’t started. Choose its conversation first.
+{} is niet gestart. Kies eerst het gesprek.
+
 Stop {} to choose its conversation.
 Stop {} om het gesprek te kiezen.
 
@@ -27454,6 +27457,9 @@ Misschien staat ‘{}’ nog in de map van {}. Open {} en kies {} om alle daar g
 “{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
 ‘{}’ is niet verwijderd, maar kon daar niet worden teruggezet: {}. Het staat nu in {}.
 
+“{}” wasn’t deleted. It’s now named “{}” in the backups folder.
+‘{}’ is niet verwijderd. Het staat nu als ‘{}’ in de map met back-ups.
+
 “{}” wasn’t deleted; it is now named “{}” in the same folder.
 ‘{}’ is niet verwijderd; het heet nu ‘{}’ in dezelfde map.
 
@@ -35262,6 +35268,63 @@ Geen accounts voor {}
 
 Add an account to choose what Olo can use.
 Voeg een account toe en kies wat Olo mag gebruiken.
+
+Olo uses a separate Google Cloud project for each account.
+Olo gebruikt voor elk account een apart Google Cloud-project.
+
+Set Up with an Agent…
+Met een agent instellen…
+
+The setup agent needs Olo Passwords. With 1Password selected, set up the account by hand.
+De agent heeft Olo Passwords nodig. Als 1Password is geselecteerd, stelt u het account handmatig in.
+
+Claude Code sets up Google Cloud on its own screen. Olo Passwords fills in the login you choose without showing the agent your password.
+Claude Code stelt Google Cloud in op een eigen scherm. Olo Passwords vult de gekozen inloggegevens in zonder uw wachtwoord aan de agent te tonen.
+
+Reading logins from Olo Passwords…
+Inloggegevens uit Olo Passwords lezen…
+
+Olo Passwords couldn’t list your logins. {}
+Olo Passwords kon uw inloggegevens niet weergeven. {}
+
+Olo Passwords has no logins. Add a Google login there or set up the account by hand.
+Olo Passwords bevat geen inloggegevens. Voeg daar uw Google-inloggegevens toe of stel het account handmatig in.
+
+Enter the client ID and secret from the Google Cloud project for {}.
+Vul de client-ID en het clientgeheim van het Google Cloud-project voor {} in.
+
+Sign in as {} to use this Google Cloud project.
+Meld u aan als {} om dit Google Cloud-project te gebruiken.
+
+Use DiskBackup’s Google Cloud project for {}. Keep the same client so DiskBackup can still see its backups.
+Gebruik het Google Cloud-project van DiskBackup voor {}. Houd dezelfde client zodat DiskBackup de back-ups kan blijven zien.
+
+Enable the Gmail and CalDAV APIs. In Data Access, keep the Drive scope and add these two scopes.
+Schakel de Gmail- en CalDAV-API’s in. Behoud bij ‘Gegevenstoegang’ het bereik van Drive en voeg deze twee bereiken toe.
+
+Olo couldn’t load DiskBackup’s Google Drive client. Cancel and check the account again.
+Olo kon de Google Drive-client van DiskBackup niet laden. Annuleer en controleer het account opnieuw.
+
+Claude Code is working on the “{}” agent screen. You can follow along in Terminal. The account will appear here when setup finishes.
+Claude Code werkt op agentscherm ‘{}’. U kunt meekijken in Terminal. Het account verschijnt hier zodra het instellen is voltooid.
+
+Make a project
+Maak een project
+
+Turn on its APIs
+Schakel de API’s in
+
+Set up its sign-in
+Stel het aanmelden in
+
+Say what it may ask for
+Kies welke rechten de app mag vragen
+
+Publish it (External only)
+Publiceer de app (alleen extern)
+
+Make its desktop client
+Maak de desktopclient
 
 An agent sets up one Google Cloud project per account.
 Een agent stelt per account een Google Cloud-project in.

@@ -1308,10 +1308,11 @@ fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec
         "--import" if !sealed => (|| -> Result<(), backup::ImportError> {
             let roots = backup::roots();
             backup::check_roots(&roots)?;
-            let manifest = backup::inspect(file)?;
+            let selected = backup::inspect_found(file)?;
+            let manifest = &selected.manifest;
             let choice = choose(manifest.parts())?;
             let words = if manifest.needs_passphrase() { Some(passphrase()?) } else { None };
-            backup::import_only(&roots, file, words.as_deref().map(|w| w.as_str()), &backup::Here::this(), &choice, &|_, _| {}, &no).map(|i| {
+            backup::import_selected(&roots, &selected, words.as_deref().map(|w| w.as_str()), &backup::Here::this(), &choice, &|_, _| {}, &no).map(|i| {
                 show(&i.manifest);
                 println!("imported {} {}, {} {}", i.files, if i.files == 1 { "file" } else { "files" }, i.secrets, if i.secrets == 1 { "password or sign-in" } else { "passwords and sign-ins" });
                 for note in &i.notes {

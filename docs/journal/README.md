@@ -6,6 +6,46 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Armada’s disconnected host
+
+*01:11*
+
+At 440 points wide, Manage Hosts lines up with Set Up Host and leaves a gap above Try Again.
+
+![Armada’s disconnected host](2026-12-29/011123-armada-s-disconnected-host.png)
+
+### Armada’s disconnected host before the fix
+
+*01:11*
+
+Manage Hosts sat on the left above two buttons on the right.
+
+![Armada’s disconnected host before the fix](2026-12-29/011123-armada-s-disconnected-host-before-the-fix.png)
+
+### Backup remembers a stopped import
+
+*01:11*
+
+The Import tab shows the reason and keeps the undo backup within reach after the window closes. This example uses a saved report in a test home.
+
+![Backup remembers a stopped import](2026-12-29/011122-backup-remembers-a-stopped-import.png)
+
+### Google setup waits for a choice
+
+*01:11*
+
+Set Up by Hand opens the form directly. Only Set Up with an Agent can ask Olo Passwords for a login.
+
+![Google setup waits for a choice](2026-12-29/011122-google-setup-waits-for-a-choice.png)
+
+### Google setup before the fix
+
+*01:11*
+
+Choosing Add Account opened Olo Passwords before the person could choose manual setup.
+
+![Google setup before the fix](2026-12-29/011122-google-setup-before-the-fix.png)
+
 ### Trash stays within reach
 
 *01:09*

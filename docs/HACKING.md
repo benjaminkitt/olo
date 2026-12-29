@@ -13208,6 +13208,10 @@ lint at a time).
   replace that entry because the undo backup has no copy of it. If a
   link takes the final name after capture, the atomic rename replaces
   the link entry and leaves its target untouched.
+  The preview and import share one open file. If a link points to
+  another archive while the password prompt is open, Import still
+  reads and protects the archive shown in the preview. It checks the
+  file for changes and reads through the end of the compressed frame.
   After opening the backup (a wrong password changes nothing), import
   saves what is there to `state_dir()/backups` (sealed
   with a key kept in the login keyring, `Seal::Keyring`, secrets and
@@ -13216,7 +13220,13 @@ lint at a time).
   imports in the same second use numbered names. Pruning runs only once
   an import has finished, and one that stops part-way prunes nothing, so
   retries can't push out the undo backup holding what an earlier,
-  stopped import replaced. An import that is refused (nothing here
+  stopped import replaced. Before showing a stopped import, Backup
+  saves the report and part choices in `backups/.preferences/import.json`
+  under Olo's state folder (mode 0600, at most 256 KiB). It carries the
+  undo path and the archive's identity. The password stays out of it.
+  Reopening the panel restores the report. Choosing the same file
+  brings back the part choices.
+  An import that is refused (nothing here
   changed) takes away the automatic backup it made (`discard_undo`).
   Backup reads that file's device, inode, length and SHA-256 in its
   private folder before publishing it. Whatever has its name later is
@@ -26770,12 +26780,14 @@ by-hand form, saying where its client is) and Remove (what signs it
 in forgotten; DiskBackup stopped first if it backs up there). The list
 is followed: an agent's finished account shows at once.
 
-- **Add a Google Account…** (the agent; it was DiskBackup's Agent
-  Setup, moved here and made the account's: `olo_google::setup`): the
-  account's login chosen from Passwords (its `Shares`: those that say
-  Google, else every login; no secret read), an agent screen of its own
-  (`google-setup`) started and the login shared with it, and Claude
-  Code opened in a Terminal window (Preferences ▸ AI's model and
+- **Add Account…** offers both setup methods before asking for a
+  login. **Set Up by Hand…** goes straight to the instructions,
+  client ID and secret. **Set Up with an Agent…** is available only
+  with Olo Passwords selected. It asks for logins through `Shares`,
+  showing those that mention Google or the full list if none do.
+  Olo starts an agent screen for the chosen login
+  (`google-setup`), shares the login with it and opens Claude
+  Code in a Terminal window (Preferences ▸ AI's model and
   effort; `--allowedTools` olo-screen and the done command, `--add-dir`
   the screens' pictures and ~/Downloads, `--no-chrome`; it works in
   `~/.local/state/olo/google-agent-setup`, the task kept there as
@@ -26794,11 +26806,10 @@ is followed: an agent's finished account shows at once.
   went for the agent to read (Mail: its inbox opened; Calendar: how
   many calendars; DiskBackup: whether the app sees the backups there,
   `accounts::sees_drive_file`). The person follows along in Terminal.
-  Or **Set Up by Hand…**: the steps, the client's ID and secret, Sign
-  In with Google in the person's browser.
 - **Bring It Into Olo…** (shown while DiskBackup backs up to an
   account's Drive with its own app from before, and that account isn't
-  connected): the agent brings **that** app up to date instead of
+  connected) offers the same choice. Both methods keep DiskBackup's
+  existing client. The agent brings **that** app up to date instead of
   making another (`setup::Task::Extend`: rename its consent screen
   "Olo (its address)", turn on the Gmail and CalDAV APIs, add their
   scopes; told never to make another project or client), then
