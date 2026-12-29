@@ -36908,8 +36908,11 @@ them, never copied (`olo_screen_pane::local::stream_live`, `olo_capture::live`):
 
 The window draws nothing for a frame, and nothing is read back. Dragging
 a window on the screen for 5 s: the viewer used 0.6% of a core for
-~60 frames a second (120 at 120 Hz). Picture by picture it used 30% for
-8 a second and missed pointer-only changes.
+~60 frames a second (120 at 120 Hz). The older fallback used 30% for
+eight pictures a second and missed pointer-only changes. A headless
+screen now sends `Painted` when another client moves the visible
+pointer to a new device pixel or changes its icon. It checks the
+pointer only while a client is watching.
 
 The picture's corners sit at whole points (subsurfaces can't be placed
 finer). `Painter::external_bounds` gives the device pixels the compositor
