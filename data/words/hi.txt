@@ -25363,6 +25363,28 @@ other: गतिविधि में {n} नए आइटम
 one: एजेंट पिन में {n} नया आइटम
 other: एजेंट पिन में {n} नए आइटम
 
+{n} notifications
+one: {n} सूचना
+other: {n} सूचनाएँ
+
+{n} snoozed
+one: {n} बाद के लिए
+other: {n} बाद के लिए
+
+Quiet by schedule
+तय समय पर मौन
+
+{n} recordings
+one: {n} रिकॉर्डिंग
+other: {n} रिकॉर्डिंग
+
+{} of {n} recordings
+one: {n} रिकॉर्डिंग में से {}
+other: {n} रिकॉर्डिंग में से {}
+
+{} × {} pixels
+{} × {} पिक्सेल
+
 {n} new notifications
 one: {n} नई सूचना
 other: {n} नई सूचनाएँ

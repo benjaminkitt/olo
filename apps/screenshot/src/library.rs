@@ -136,7 +136,7 @@ fn bytes(n: u64) -> String {
         n if n >= 1 << 30 => format!("{:.1} GB", n as f64 / f64::from(1u32 << 30)),
         n if n >= 1 << 20 => format!("{:.1} MB", n as f64 / f64::from(1u32 << 20)),
         n if n >= 1 << 10 => format!("{} KB", n >> 10),
-        n => format!("{n} bytes"),
+        n => olo_kit::words::count(n, "1 byte", "{n} bytes"),
     }
 }
 
@@ -466,8 +466,8 @@ impl View for Library {
                     }
                     style::frame_rect(g, frame, style::tint(p.panel_background, 1.4));
                     cell.say(match r.pixels {
-                        Some((w, h)) => format!("Picture, {w} × {h}"),
-                        None => "Picture".to_owned(),
+                        Some((w, h)) => olo_kit::tr!("{}, {}", olo_kit::words::tr("Picture"), olo_kit::tr!("{} × {}", w, h)),
+                        None => olo_kit::words::tr("Picture").to_owned(),
                     });
                 }
                 1 => cell.text(g, r.name.clone()),
@@ -489,8 +489,8 @@ impl View for Library {
         let can_change = chosen && !self.changing;
         let cmd = |c: &'static str| cx.listener(move |l: &mut Library, _: &ClickEvent, cx| l.act(c, cx));
         let count = match (self.shown.len(), self.all.len()) {
-            (n, t) if n == t => format!("{n} recording{}", if n == 1 { "" } else { "s" }),
-            (n, t) => format!("{n} of {t} recordings"),
+            (n, t) if n == t => olo_kit::words::count(n as u64, "1 recording", "{n} recordings"),
+            (n, t) => olo_kit::words::fill(&olo_kit::words::count(t as u64, "{} of 1 recording", "{} of {n} recordings"), &[&n]),
         };
         div()
             .size_full()
@@ -664,13 +664,14 @@ mod tests {
         let mut scratch = None;
         if own_program_with(std::thread::current().name().unwrap(), |child| {
             let home = scratch.insert(crate::test_dir::new("recordings.")).path();
-            child.env_clear().env("HOME", home).env("TMPDIR", home).env("XDG_RUNTIME_DIR", home).env("OLO_LANGUAGE", "en");
+            child.env_clear().env("HOME", home).env("TMPDIR", home).env("XDG_RUNTIME_DIR", home).env("OLO_LANGUAGE", "de").env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
         })
         .is_some()
         {
             return;
         }
         let _lint = Lint::new();
+        olo_kit::words::set("de");
         let dir = folder();
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("Screen Recording 1.gif");
@@ -678,6 +679,7 @@ mod tests {
         let original = std::fs::read(&path).unwrap();
         let window = olo_kit::open_window(WindowOptions::new("Recordings", 760.0, 520.0), Library::new);
         until_drawn(&window, "the first recording", |l, _| l.shown.len() == 1);
+        assert!(olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes.iter().any(|n| n.name.as_deref() == Some("1 Aufnahme"))));
         window.update(|l, cx| {
             l.list.state_mut().select(0);
             l.act("delete", cx);

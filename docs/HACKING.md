@@ -23127,34 +23127,21 @@ Screens' Export Video uses too).
   own and put in place whole; not written, no recording. The card of
   before's layer (`screenshot-after`) is kept out of every capture and
   every screenshot (app_server's `render::left_out`), for one from
-  before an upgrade. **Never in a
-  picture** (`saved::put_away`): a screenshot is the screen as it is,
-  so the banner of the shot before would be in the next one. Whatever
-  is about to take a picture of the screen (`capture::take`, again
-  after a delayed shot's wait; the region picker's freeze; a
-  recording's start, before it looks whether one is going) has
-  Screenshot's banners put away first (`olo_kit::notify::put_away`, the
-  centre's `PutAway`: off the screen as if their time had run out,
-  still in the list, unread, their actions as they were) and waits
-  until the screen no longer shows them, a second and a half at most
-  (all of it given up with it: the bus's socket, opened by its own
-  thread, is shut as the caller stops waiting, its handshake and its
-  call with it; a bus that took the socket and said nothing kept the
-  thread and the socket for good). The centre answers once the banners are
-  drawn without them and that drawing is on the screen: the second
-  frame after it, asked for as the drawing is sent (from `after_flush`,
-  the drawing went without asking for a frame, and with nothing to
-  draw again, a card of the same height in its place, none came). Every
-  banner that leaves is waited off the screen so (two frames), so one
-  that asks while any wait is under way waits too; after it, that app's
-  new banners wait 400 ms before they show (`HOLD`: its picture is
-  being taken, and another Screenshot's, saved a moment before, would
-  be in it). The banners' surface closes only once the screen has shown
-  it empty, and a wait that no frame ends (the display asleep) is given
-  up after a second, its asker told it failed (one timer for all the
-  waits). Other apps' banners stay where they
-  are, in the next picture as on the screen: a picture of one may be
-  what's wanted. Tried headless by `tools/dev/shot-note-check` (its own
+  before an upgrade.
+- **Keeping banners out of a picture.** After the delay, Screenshot
+  calls `olo_kit::notify::begin_capture` before it asks for a frame.
+  The region picker does the same before freezing the screen.
+  Notifications takes Screenshot's own banners off the screen and
+  leaves the notes and their actions in the list. Other apps' banners
+  stay visible. Each shot holds a separate connection through the
+  compositor's reply. The last connection to close lets the next
+  banner appear, subject to the current Do Not Disturb settings.
+  A hold expires after ten seconds if its caller stalls.
+  Screenshot waits at most 1.5 seconds for an answer. On an older
+  service it uses the shorter `PutAway` interval. The notifications
+  client checks for `x-olo-capture-hold` before announcing a new
+  capture, including after an upgrade.
+  Tried headless by `tools/dev/shot-note-check` (its own
   desktop, the notifications service on that desktop's own bus, its
   programs' state, caches and data in a home of its own, in a folder
   of its own it alone removes): a shot told of in the lower right,
@@ -34769,8 +34756,22 @@ or fitted whole), kept, and the windows drawn again as each comes.
   `UndoClear(batch: String) -> Vec<u32>`, `SetRead(id, read)`, `MarkAllRead`,
   `SetPinned(id, pinned)`, `Snooze(id, minutes)`, `ClearHistory`,
   `ShowHistory`, `SetDoNotDisturb`, `VisitedSite(host)`, `ListArchived`,
-  `PutAway(desktop_entry)`;
-  the names are `olo_protocol::notifications::CONTROL`, `CONTROL_PATH`).
+  `PutAway(desktop_entry)`, `BeginCapture(desktop_entry)` and
+  `BeforeSharing()`. See `olo_protocol::notifications::CONTROL`
+  and `CONTROL_PATH`).
+  `BeginCapture` holds new banners for that app until the caller
+  disconnects or the ten-second deadline expires. A recorder,
+  desktop AirPlay stream or portal share publishes its status before
+  calling `BeforeSharing` on a worker. Notifications reads that status
+  and waits for any banners that need hiding before the first frame.
+  A refusal or timeout stops the share. An older desktop without the
+  method, or one without Notifications, can still share.
+  Both notification interfaces queue requests by sender. A slow
+  picture leaves the bus free to dispatch another app's calls. The
+  service allows 64 pending requests, with up to 16 queued per sender.
+  Notifications, Deskbar, Preferences and the quiet shortcut use
+  `notify::settings::edit` to change the latest settings on a worker.
+  A failed read leaves the file untouched.
   `PutAway` takes that app's banners off the screen as if their time had
   run out and returns once the screen no longer shows them: the banners
   drawn again without them and that drawing on the screen (the second

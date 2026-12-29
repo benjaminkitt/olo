@@ -27,7 +27,7 @@ use olo_protocol::notifications::shown_sender;
 use crate::{
     Card, GAP, SHOWN, Shared, WIDTH, look,
     markup::Span,
-    note_menu, paint_mark, pictures, raise_app,
+    note_menu, paint_mark, pictures,
     server::{Kind, Reason},
     web, with,
 };
@@ -527,7 +527,7 @@ impl Banners {
                 for c in &mut g.cards {
                     let mut h = TOP + c.laid.height;
                     if c.reply.is_some() {
-                        h += BUTTON_GAP + m::CONTROL_HEIGHT;
+                        h += 2.0 * (BUTTON_GAP + m::CONTROL_HEIGHT);
                     }
                     h += buttons_height(&c.row) + INSET;
                     c.rect = Bounds::new(point(px(0.0), px(y)), size(px(WIDTH), px(h.ceil())));
@@ -559,10 +559,8 @@ impl Banners {
                 if n.cards.iter().any(|c| c.note.id == id && c.note.no_close) {
                     return;
                 }
-                if let Some(card) = n.cards.iter().find(|c| c.note.id == id)
-                    && !crate::show_what(card.note.desktop_entry.as_deref(), &card.note.show)
-                {
-                    raise_app(card.note.desktop_entry.as_deref(), &card.note.app_name);
+                if let Some(card) = n.cards.iter().find(|c| c.note.id == id) {
+                    crate::act_or_raise(card.note.desktop_entry.as_deref(), &card.note.app_name, "default", &card.note.show);
                 }
                 n.remove(id, Reason::Dismissed);
             }
@@ -1024,11 +1022,12 @@ impl View for Banners {
                     self.ensure_reply(id, hint, cx);
                     let Some(field) = self.replies.get(&id) else { continue };
                     let x = c.rect.left() + px(INSET);
-                    let send_w = m::BUTTON_MIN_WIDTH;
-                    let field_w = f32::from(c.rect.right() - x) - INSET - send_w - m::SPACING;
+                    let send_w = button_width("Send", false);
+                    let field_w = f32::from(c.rect.size.width) - 2.0 * INSET;
+                    let field_y = by - px(m::CONTROL_HEIGHT + BUTTON_GAP);
                     let typed = !field.read(cx).text().trim().is_empty();
                     // (Controls keep the card under them from the pointer.)
-                    root = root.child(div().absolute().left(x).top(by).occlude().child(TextControl::new(cx, field).width(field_w)));
+                    root = root.child(div().absolute().left(x).top(field_y).occlude().child(TextControl::new(cx, field).width(field_w)));
                     let send = Button::new("Send").id(format!("send-{id}")).min_width(send_w).enabled(typed).on_click(cx.listener(move |b: &mut Banners, e: &ClickEvent, cx| {
                         if !e.standard_click() {
                             return;

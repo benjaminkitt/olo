@@ -156,6 +156,7 @@ fn test_shared() -> Shared {
         as_of: 0,
         started: 0,
         live: true,
+        source: Some(olo_protocol::airplay::LiveSource::Desktop),
     }];
     Shared { found: Some(vec![front, tv, old, study, kitchen]), paired, plays, ..Default::default() }
 }

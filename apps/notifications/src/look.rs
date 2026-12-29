@@ -117,35 +117,6 @@ const WELL_IN: f32 = 8.0;
 /// seen, from the words' lowest letters to the picture, is 8 points).
 const IMAGE_GAP: f32 = 4.0;
 
-/// `s` as wide as `width` at most (`size`, `font`): whole if it fits, else
-/// cut in its middle, its start and its end kept (a file's name its
-/// extension and the end of its stem: "Screen Rec…demo.gif"); and
-/// whether it was cut.
-pub fn middle_cut(s: &str, size: f32, font: &Font, width: f32) -> (String, bool) {
-    let fits = |t: &str| f32::from(style::text_width(t.to_owned(), size, font.clone())) <= width;
-    if fits(s) {
-        return (s.to_owned(), false);
-    }
-    let chars: Vec<char> = s.chars().collect();
-    let n = chars.len();
-    // (The end kept: its extension and a few of the stem's last letters.)
-    let ext = s.rfind('.').map(|i| s[i..].chars().count()).filter(|&e| e > 1 && e <= 8 && e < n).unwrap_or(0);
-    for tail in [(ext + 4).min(n / 2), ext.min(n / 2), 0] {
-        // The most of its start that fits beside that end.
-        let end: String = chars[n - tail..].iter().collect();
-        let (mut lo, mut hi) = (0usize, n - tail);
-        while lo < hi {
-            let mid = (lo + hi).div_ceil(2);
-            let t: String = chars[..mid].iter().collect::<String>() + "…" + &end;
-            if fits(&t) { lo = mid } else { hi = mid - 1 }
-        }
-        if lo > 0 {
-            return (chars[..lo].iter().collect::<String>() + "…" + &end, true);
-        }
-    }
-    ("…".to_owned(), true)
-}
-
 /// Text wraps at a width rounded down to a multiple of this: as a window
 /// is resized live, text then breaks into lines again (laid out anew)
 /// every few points rather than every frame. It is left-aligned, so where
@@ -518,12 +489,16 @@ pub fn lay(cx: &WindowCx, face: &Face, ink: &Ink, room: &Room) -> Laid {
     // (One about a file, its picture shown large: what's said under its
     // name is the file's details, quieter than the name.)
     let about_file = look.file.is_some() && look.image.is_some() && look.style == NoteStyle::Standard;
-    // A file's name on one line, cut in its middle if it must be (its
-    // start and its extension kept; the whole of it a tip over it): wrapped,
-    // a recording's took two bold lines, its card taller than the rest.
-    let (title_s, title_cut) =
-        if about_file { middle_cut(face.title, style::PLAIN_SIZE, &bold, text_w - room.title_reserve - if face.failed { MARK_ROOM } else { 0.0 }) } else { (face.title.to_owned(), false) };
-    let title = title(cx, &title_s, face.failed, style::PLAIN_SIZE, bold, ink.text, text_w - room.title_reserve, if about_file { 1 } else { room.title_rows });
+    // Use the width the first row will actually get. If we fit the
+    // name before rounding down, the wrapper can drop its extension.
+    let title_width = text_w - room.title_reserve;
+    let name = about_file.then(|| {
+        let line = wrap_width(title_width - if face.failed { MARK_ROOM } else { 0.0 });
+        style::fit_name_width(&style::one_line(face.title), style::PLAIN_SIZE, bold.clone(), line).0
+    });
+    let shown = name.as_ref().map_or(face.title, SharedString::as_str);
+    let title_cut = shown != face.title;
+    let title = title(cx, shown, face.failed, style::PLAIN_SIZE, bold, ink.text, title_width, if about_file { 1 } else { room.title_rows });
     let badge = look.badge.as_deref().filter(|b| !b.trim().is_empty()).map(|b| style::pill_width(b, style::DETAIL_SIZE, &small).min(text_w));
     let subtitle_w = text_w - badge.map_or(0.0, |w| w + 5.0);
     let subtitle = look.subtitle.as_deref().filter(|s| !s.trim().is_empty()).map(|s| text(cx, s, style::DETAIL_SIZE, small.clone(), ink.dim, subtitle_w, 1));
@@ -895,4 +870,42 @@ pub fn paint(g: &mut Painter, face: &Face, laid: &Laid, ink: &Ink, at: Point<Pix
         painted.image = dragged.map(|_| frame);
     }
     painted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_titles_keep_the_extension_in_banners_and_resized_history_cards() {
+        use olo_kit::lint::{Lint, drawn};
+        crate::tests::with_banners(|_| {
+            let _program = Lint::new();
+            let n = crate::Notifications::load(olo_kit::Proxy::new(|_| {}));
+            let shared = std::sync::Arc::new(olo_sync::Mutex::new(n));
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Banner", crate::WIDTH, 280.), move |cx| crate::banners::Banners::new(shared, cx));
+            let lost = drawn(&window, |cx| {
+                let c = style::c(theme::palette().panel_text);
+                let ink = Ink { text: c, soft: c, dim: c, link: c, balloon: c, balloon_edge: c, accent: None, paper: c };
+                let mut lost = Vec::new();
+                for name in ["Screen Recording 2026-11-30 19.47.22.mp4", "Screenshot of the December meeting.png", "Presentation\nrecording with captions.gif"] {
+                    let look = NoteLook { file: Some(name.into()), image: Some(name.into()), ..Default::default() };
+                    let face = Face { title: name, body: &[], look: &look, progress: None, picture: None, failed: false, lit: false };
+                    // Include the banner's 152 pt line, a group with a
+                    // close box and the widths between as History resizes.
+                    for width in 136..=152 {
+                        let room = Room { width: width as f32, title_rows: 2, body_rows: 1, title_reserve: 0., picture: 24., image_max: 120., fields_max: 4, image_start: false, well: false };
+                        let laid = lay(cx, &face, &ink, &room);
+                        let shown = &laid.title.text;
+                        if !shown.ends_with(&name[name.rfind('.').unwrap()..]) || shown.matches('…').count() != 1 {
+                            lost.push((width, shown.to_string()));
+                        }
+                    }
+                }
+                lost
+            });
+            window.close();
+            assert!(lost.is_empty(), "A second cut hid the extension at {lost:?}");
+        });
+    }
 }

@@ -196,7 +196,10 @@ pub enum In {
     Control(Control, Option<Done>),
     /// An app's banners (by its desktop entry) off the screen as if their
     /// time had run out; `Done` once the screen no longer shows them.
-    PutAway(String, Done),
+    PutAway(String, Option<String>, Done),
+    /// The producer has published its sharing status and is waiting to
+    /// request its first frame.
+    BeforeSharing(Done),
     /// A named notification sound for an app, with no card or history entry.
     Cue(String, Sound),
     /// Clear matching notification targets `(id, instance)` in one batch and
@@ -337,6 +340,7 @@ struct Service {
     /// progress): each sender's own (two senders of one app and tag each
     /// took the other's place in turn, and a new note came each time).
     tags: olo_sync::Mutex<HashMap<(Option<String>, String, String), u32>>,
+    prepare: std::sync::Arc<dyn Fn(&Note) + Send + Sync>,
     to_ui: Box<dyn Fn(In) + Send + Sync>,
     /// The bus the service is on (None: the session's), for `checks`.
     address: Option<String>,
@@ -351,17 +355,86 @@ struct Service {
 }
 
 /// What we can do, for GetCapabilities.
-pub const CAPABILITIES: &[&str] =
-    &["actions", "body", "body-hyperlinks", "body-markup", "icon-static", "inline-reply", "persistence", "sound", "x-canonical-private-synchronous", "x-olo-progress", "x-olo-look"];
+pub const CAPABILITIES: &[&str] = &[
+    "actions",
+    "body",
+    "body-hyperlinks",
+    "body-markup",
+    "icon-static",
+    "inline-reply",
+    "persistence",
+    "sound",
+    "x-canonical-private-synchronous",
+    "x-olo-progress",
+    "x-olo-look",
+    olo_protocol::notifications::CAPTURE_HOLD,
+];
+
+type Work = Box<dyn FnOnce() + Send>;
+
+#[derive(Default)]
+struct Pending {
+    count: usize,
+    senders: HashMap<Option<String>, std::collections::VecDeque<Work>>,
+}
+
+/// Both notification interfaces share a bus connection. A slow picture
+/// must leave it free to deliver a disconnect and other apps' calls.
+/// Keep each connection's replacements and closes in order.
+#[derive(Clone, Default)]
+pub(crate) struct Requests(std::sync::Arc<olo_sync::Mutex<Pending>>);
+
+impl Requests {
+    pub(crate) async fn run<T: Send + 'static>(&self, header: zbus::message::Header<'_>, work: impl FnOnce(Option<String>) -> T + Send + 'static) -> zbus::fdo::Result<T> {
+        let sender = header.sender().map(ToString::to_string);
+        let (reply, answer) = futures_channel::oneshot::channel();
+        let start = {
+            let mut pending = self.0.lock().unwrap();
+            // Bound the number of image payloads we keep, and leave
+            // room for other apps when one floods the bus.
+            if pending.count >= 64 || pending.senders.get(&sender).is_some_and(|q| q.len() >= 16) {
+                return Err(zbus::fdo::Error::LimitsExceeded("Too many notifications pending".into()));
+            }
+            pending.count += 1;
+            let first = !pending.senders.contains_key(&sender);
+            let from = sender.clone();
+            pending.senders.entry(sender.clone()).or_default().push_back(Box::new(move || {
+                let _ = reply.send(work(from));
+            }));
+            first
+        };
+        if start {
+            let requests = self.clone();
+            olo_kit::app_kit::pool::run(move || requests.deliver(sender)).detach();
+        }
+        answer.await.map_err(|_| zbus::fdo::Error::Failed("Notification delivery stopped".into()))
+    }
+
+    fn deliver(&self, sender: Option<String>) {
+        let mut pending = self.0.lock().unwrap();
+        while let Some(job) = pending.senders.get_mut(&sender).and_then(|q| q.pop_front()) {
+            drop(pending);
+            job();
+            pending = self.0.lock().unwrap();
+            pending.count -= 1;
+        }
+        pending.senders.remove(&sender);
+    }
+}
+
+struct Standard {
+    requests: Requests,
+    service: std::sync::Arc<Service>,
+}
 
 #[zbus::interface(name = "org.freedesktop.Notifications")]
-impl Service {
+impl Standard {
     fn get_capabilities(&self) -> Vec<&'static str> {
         CAPABILITIES.to_vec()
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn notify(
+    async fn notify(
         &self,
         #[zbus(header)] header: zbus::message::Header<'_>,
         app_name: String,
@@ -372,16 +445,22 @@ impl Service {
         actions: Vec<String>,
         hints: HashMap<String, OwnedValue>,
         expire_timeout: i32,
-    ) -> u32 {
-        self.notify_from(header.sender().map(|s| s.to_string()), app_name, replaces_id, app_icon, summary, body, actions, hints, expire_timeout)
+    ) -> zbus::fdo::Result<u32> {
+        let service = self.service.clone();
+        self.requests.run(header, move |sender| service.notify_from(sender, app_name, replaces_id, app_icon, summary, body, actions, hints, expire_timeout)).await
     }
 
     /// Closes note `id` if it's the asker's (another's, or one nobody owns
     /// now, is left alone).
-    fn close_notification(&self, #[zbus(header)] header: zbus::message::Header<'_>, id: u32) {
-        if self.owners.lock().unwrap().may(id, header.sender().map(|s| s.as_str())) {
-            (self.to_ui)(In::Close(id));
-        }
+    async fn close_notification(&self, #[zbus(header)] header: zbus::message::Header<'_>, id: u32) -> zbus::fdo::Result<()> {
+        let service = self.service.clone();
+        self.requests
+            .run(header, move |sender| {
+                if service.owners.lock().unwrap().may(id, sender.as_deref()) {
+                    (service.to_ui)(In::Close(id));
+                }
+            })
+            .await
     }
 
     fn get_server_information(&self) -> (&'static str, &'static str, &'static str, &'static str) {
@@ -433,6 +512,9 @@ impl Service {
         if on_bus == OnBus::Unknown && !note.own {
             note.no_close = false;
         }
+        // A slow read of the sharing state must leave other senders
+        // free to disconnect. Recheck this sender after the read.
+        (self.prepare)(&note);
         // (Under the senders' lock, as their leaving is told: the UI hears
         // of the note before its sender's leaving, or as a note whose
         // sender has gone. Before, a note read as its sender left was
@@ -636,6 +718,7 @@ fn is_deskbar(pidfd: &zbus::zvariant::OwnedFd) -> Option<bool> {
 /// `com.olodesktop.Notifications1`: what is on screen and in the history, and
 /// acting on it.
 pub(crate) struct Controls {
+    senders: Senders,
     /// `List`'s answer, kept current by the UI.
     snapshot: std::sync::Arc<olo_sync::Mutex<String>>,
     /// `ListArchived`'s.
@@ -645,7 +728,7 @@ pub(crate) struct Controls {
 
 impl Controls {
     pub(crate) fn new(snapshot: std::sync::Arc<olo_sync::Mutex<String>>, archived: std::sync::Arc<olo_sync::Mutex<String>>, to_ui: std::sync::Arc<dyn Fn(In) + Send + Sync>) -> Self {
-        Controls { snapshot, archived, to_ui }
+        Controls { snapshot, archived, to_ui, senders: Default::default() }
     }
 }
 
@@ -737,8 +820,38 @@ impl Controls {
             return Err(zbus::fdo::Error::InvalidArgs("no such app".into()));
         }
         let (done, applied) = futures_channel::oneshot::channel();
-        (self.to_ui)(In::PutAway(desktop_entry, done));
+        (self.to_ui)(In::PutAway(desktop_entry, None, done));
         applied.await.map_err(|_| zbus::fdo::Error::Failed("its banners weren't seen off the screen".into()))
+    }
+
+    /// The caller keeps this connection open while the compositor
+    /// takes the picture. A disconnect releases only this capture.
+    async fn begin_capture(&self, desktop_entry: String, #[zbus(header)] header: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection) -> zbus::fdo::Result<()> {
+        if desktop_entry.is_empty() || desktop_entry.len() > 256 {
+            return Err(zbus::fdo::Error::InvalidArgs("no such app".into()));
+        }
+        let sender = header.sender().ok_or_else(|| zbus::fdo::Error::Failed("no capture connection".into()))?;
+        let bus = zbus::fdo::DBusProxy::new(conn).await?;
+        self.senders.lock().unwrap().entry(sender.to_string()).or_insert(false);
+        let present = bus.name_has_owner(sender.clone().into()).await;
+        let (done, applied) = futures_channel::oneshot::channel();
+        {
+            // The caller can leave before this method runs. Subscribe
+            // before checking, then post in order with SenderGone.
+            let mut senders = self.senders.lock().unwrap();
+            if !present? || !senders.contains_key(sender.as_str()) {
+                senders.remove(sender.as_str());
+                return Err(zbus::fdo::Error::Failed("capture connection closed".into()));
+            }
+            (self.to_ui)(In::PutAway(desktop_entry, Some(sender.to_string()), done));
+        }
+        applied.await.map_err(|_| zbus::fdo::Error::Failed("its banners weren't seen off the screen".into()))
+    }
+
+    async fn before_sharing(&self) -> zbus::fdo::Result<()> {
+        let (done, applied) = futures_channel::oneshot::channel();
+        (self.to_ui)(In::BeforeSharing(done));
+        applied.await.map_err(|_| zbus::fdo::Error::Failed("could not confirm a quiet screen for sharing".into()))
     }
 
     fn play_cue(&self, app: String, name: String, volume: u8) -> zbus::fdo::Result<()> {
@@ -884,16 +997,26 @@ pub fn note(id: u32, replaces: bool, app_name: String, app_icon: String, summary
     // file only if it's what its sender says it wrote (`x-olo-file-id`:
     // another given its name between the save and the note isn't it).
     let own = |p: &str| std::fs::symlink_metadata(p).ok().filter(|m| m.file_type().is_file()).map(|m| FileId::of_meta(&m));
-    let image = text(hint::IMAGE).as_deref().and_then(local_path);
-    let opened = image.as_deref().and_then(|p| crate::pictures::open_file(p, None));
-    let image_id = opened.as_ref().and_then(FileId::of_file).filter(|id| image.as_deref().and_then(own) == Some(*id));
-    let image_size = opened.as_ref().and_then(|f| f.try_clone().ok()).and_then(crate::pictures::file_size);
-    let image = image.filter(|_| opened.is_some());
     let file = text(hint::FILE).as_deref().and_then(local_path);
     // (Said, it must be read: one said but not readable matches nothing,
     // rather than taken as never said.)
     let said = hint(hint::FILE_ID).map(|_| text(hint::FILE_ID).as_deref().and_then(FileId::parse));
     let file_id = file.as_deref().and_then(own).filter(|id| said.is_none_or(|said| said == Some(*id)));
+    // For a screenshot, the receipt also identifies the preview. A
+    // recording's poster has a different path and its own identity.
+    let (image, image_id, image_size) = text(hint::IMAGE)
+        .as_deref()
+        .and_then(local_path)
+        .and_then(|path| {
+            let required = if file.as_ref() == Some(&path) && said.is_some() { Some(file_id?) } else { None };
+            let opened = crate::pictures::open_file(&path, required)?;
+            let id = FileId::of_file(&opened).filter(|id| own(&path) == Some(*id));
+            if required.is_some() && id != required {
+                return None;
+            }
+            Some((Some(path), id, crate::pictures::file_size(opened)))
+        })
+        .unwrap_or_default();
     // (Its file known as it came, a file of its own: the first drag of its
     // picture needn't look again, `pictures::checked_file`.)
     if let (Some(path), Some(id)) = (file.as_deref(), file_id) {
@@ -910,6 +1033,7 @@ pub fn note(id: u32, replaces: bool, app_name: String, app_icon: String, summary
         image_size,
         image_id,
         file_id,
+        recording: None,
         file,
         image,
         length: hint(hint::LENGTH).and_then(|v| u32::try_from(v).ok()),
@@ -981,6 +1105,14 @@ pub fn note(id: u32, replaces: bool, app_name: String, app_icon: String, summary
     // (Screenshot's actions said as what they do, whatever a note that
     // says it's Screenshot's calls them: Delete is never shown as Open.)
     if crate::own_program(entry) == Some("olo-screenshot") {
+        if !note.show.is_empty()
+            && !note.look.shown_only
+            && note.look.image_id.is_some()
+            && let (Some(path), Some(id), Some(Some(_))) = (file.as_deref(), file_id, said)
+            && !olo_protocol::notifications::shows_as_media(std::path::Path::new(path))
+        {
+            note.look.recording = saved_recording(path, id);
+        }
         let runs: Vec<String> = note.runs.iter().map(|(k, _)| k.clone()).collect();
         for (key, label) in note.actions.iter_mut() {
             if let Some(said) = runs.contains(key).then(|| crate::screenshot_label(key)).flatten() {
@@ -991,6 +1123,26 @@ pub fn note(id: u32, replaces: bool, app_name: String, app_icon: String, summary
     // A website's, through a browser: the site's own.
     crate::web::adopt(&mut note);
     note
+}
+
+/// A sender can supply both a poster and a duration for any path.
+/// Check the recording itself through the descriptor matching the receipt.
+fn saved_recording(path: &str, id: FileId) -> Option<olo_protocol::notifications::SavedRecording> {
+    use olo_protocol::notifications::SavedRecording;
+    use std::os::{fd::AsRawFd as _, unix::fs::FileExt as _};
+    let file = crate::pictures::open_file(path, Some(id))?;
+    let mut header = [0; 12];
+    file.read_exact_at(&mut header, 0).ok()?;
+    if matches!(&header[..6], b"GIF87a" | b"GIF89a") {
+        let (w, h) = crate::pictures::file_size(file)?;
+        return (w > 0 && h > 0).then_some(SavedRecording::Gif);
+    }
+    if &header[4..8] != b"ftyp" {
+        return None;
+    }
+    let held = std::path::PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
+    let video = olo_preview::video::probe(&olo_preview::input::Input::file(&held)).ok()?;
+    (video.picture && video.width > 0 && video.height > 0).then_some(SavedRecording::Mp4)
 }
 
 /// `x-olo-runs` (`a{sas}`): what each of its actions does once it's no
@@ -1207,6 +1359,7 @@ impl Bus {
         (snapshot, archived): (std::sync::Arc<olo_sync::Mutex<String>>, std::sync::Arc<olo_sync::Mutex<String>>),
         handoff: &Handoff,
         slot: &std::sync::Arc<olo_sync::Mutex<Option<Bus>>>,
+        prepare: impl Fn(&Note) + Send + Sync + 'static,
         to_ui: impl Fn(In) + Send + Sync + 'static,
     ) -> zbus::Result<()> {
         let builder = match address {
@@ -1223,6 +1376,7 @@ impl Bus {
                 post(event);
             }
         });
+        let prepare = std::sync::Arc::new(prepare);
         let ui = to_ui.clone();
         let senders: Senders = Default::default();
         let owners: SharedOwners = Default::default();
@@ -1232,6 +1386,7 @@ impl Bus {
             senders: senders.clone(),
             owners: owners.clone(),
             tags: Default::default(),
+            prepare: prepare.clone(),
             to_ui: Box::new(move |m| ui(m)),
             address: address.map(str::to_owned),
             checks: Default::default(),
@@ -1239,9 +1394,22 @@ impl Bus {
         };
         let gtk: crate::gtk::Shared = Default::default();
         let ui = to_ui.clone();
-        let gtk_service = crate::gtk::Service { next: next.clone(), registry: gtk.clone(), to_ui: Box::new(move |m| ui(m)) };
+        let gtk_service = crate::gtk::Service {
+            next: next.clone(),
+            registry: gtk.clone(),
+            to_ui: Box::new(move |m| {
+                if let In::Show(note) = &m {
+                    prepare(note);
+                }
+                ui(m)
+            }),
+        };
+        let requests = Requests::default();
+        let service = Standard { requests: requests.clone(), service: std::sync::Arc::new(service) };
+        let gtk_service = crate::gtk::Interface { requests, service: std::sync::Arc::new(gtk_service) };
         let to_ui_gone = to_ui.clone();
-        let controls = Controls::new(snapshot, archived, to_ui);
+        let mut controls = Controls::new(snapshot, archived, to_ui);
+        controls.senders = senders.clone();
         let conn = builder.method_timeout(CALL_TIMEOUT).serve_at(PATH, service)?.serve_at(crate::gtk::PATH, gtk_service)?.serve_at(CONTROL_PATH, controls)?.build()?;
         if conn.server_guid() == handoff.bus {
             next.fetch_max(handoff.next, Ordering::Relaxed);
@@ -1436,14 +1604,162 @@ mod tests {
     fn start_service(n: &mut crate::Notifications, address: &str, state: Option<&str>) -> std::sync::mpsc::Receiver<In> {
         let (post, incoming) = std::sync::mpsc::channel();
         let handoff = n.handoff(state.map(|s| serde_json::from_str(s).unwrap()).as_ref());
-        Bus::serve(Some(address), n.next_id.clone(), (n.snapshot.clone(), n.archived_snapshot.clone()), &handoff, &n.bus, move |event| {
-            let _ = post.send(event);
-        })
+        Bus::serve(
+            Some(address),
+            n.next_id.clone(),
+            (n.snapshot.clone(), n.archived_snapshot.clone()),
+            &handoff,
+            &n.bus,
+            |_| {},
+            move |event| {
+                let _ = post.send(event);
+            },
+        )
         .unwrap();
         for event in incoming.try_iter() {
             n.message(crate::Msg::In(event));
         }
         incoming
+    }
+
+    #[test]
+    fn a_slow_banner_does_not_hold_another_senders_disconnect_or_note() {
+        slow_banner(false);
+    }
+
+    #[test]
+    fn a_slow_banner_from_gtk_leaves_the_other_senders_free() {
+        slow_banner(true);
+    }
+
+    fn slow_banner(from_gtk: bool) {
+        use crate::gtk;
+        use std::sync::mpsc;
+        use zbus::blocking::{Connection, connection::Builder};
+
+        crate::tests::with_banners(|n| {
+            let (_dir, address) = private_bus();
+            let (started, reading) = mpsc::channel();
+            let (resume, wait) = mpsc::channel();
+            let wait = std::sync::Mutex::new(wait);
+            let (post, events) = mpsc::channel();
+            let prepare = move |note: &Note| {
+                if note.app_name == "Archive" {
+                    started.send(()).unwrap();
+                    wait.lock().unwrap().recv_timeout(CALL_TIMEOUT).unwrap();
+                }
+            };
+            Bus::serve(Some(&address), n.next_id.clone(), (n.snapshot.clone(), n.archived_snapshot.clone()), &Handoff::default(), &n.bus, prepare, move |event| {
+                let _ = post.send(event);
+            })
+            .unwrap();
+            let connect = || Builder::address(address.as_str()).unwrap().method_timeout(CALL_TIMEOUT).build().unwrap();
+            let notify = |app: &Connection, name: &str, gtk: bool| {
+                let hints = HashMap::<String, OwnedValue>::new();
+                if gtk {
+                    let body = (format!("org.olo.tests.{name}"), "first", hints);
+                    app.call_method(Some(gtk::NAME), gtk::PATH, Some(gtk::NAME), "AddNotification", &body).unwrap();
+                } else {
+                    let body = (name, 0u32, "", "Ready", "", Vec::<String>::new(), hints, 0i32);
+                    app.call_method(Some(NAME), PATH, Some(NAME), "Notify", &body).unwrap();
+                }
+            };
+            let (leaving, archive, mail) = (connect(), connect(), connect());
+            let sender = leaving.unique_name().unwrap().to_string();
+            notify(&leaving, "Files", false);
+            assert!(matches!(events.recv_timeout(CALL_TIMEOUT).unwrap(), In::Show(note) if note.app_name == "Files"));
+            notify(&archive, "Earlier", false);
+            let In::Show(earlier) = events.recv_timeout(CALL_TIMEOUT).unwrap() else { panic!("missing earlier note") };
+            std::thread::scope(|scope| {
+                scope.spawn(|| notify(&archive, "Archive", from_gtk));
+                reading.recv_timeout(CALL_TIMEOUT).unwrap();
+                // The close from this same connection must follow the
+                // delayed call, even when it used the GTK interface.
+                let close = zbus::Message::method_call(PATH, "CloseNotification").unwrap().destination(NAME).unwrap().interface(NAME).unwrap().build(&(earlier.id,)).unwrap();
+                archive.send(&close).unwrap();
+                leaving.close().unwrap();
+                scope.spawn(|| notify(&mail, "Mail", false));
+                let (mut gone, mut shown) = (false, false);
+                for _ in 0..2 {
+                    match events.recv_timeout(Duration::from_secs(3)) {
+                        Ok(In::SenderGone(s)) if s == sender => gone = true,
+                        Ok(In::Show(note)) if note.app_name == "Mail" => shown = true,
+                        _ => break,
+                    }
+                }
+                resume.send(()).unwrap();
+                assert!(gone && shown, "while Archive waited, Files disconnected: {gone}, Mail delivered: {shown}");
+            });
+            assert!(matches!(events.recv_timeout(CALL_TIMEOUT).unwrap(), In::Show(note) if note.app_name == "Archive"));
+            assert!(matches!(events.recv_timeout(CALL_TIMEOUT).unwrap(), In::Close(id) if id == earlier.id));
+        });
+    }
+
+    #[test]
+    fn a_share_needs_published_status_and_waits_for_earlier_banners() {
+        crate::tests::with_banners(|n| {
+            let (_dir, address) = private_bus();
+            let events = start_service(n, &address, None);
+            let ask = |n: &mut crate::Notifications| {
+                let client = zbus::blocking::connection::Builder::address(address.as_str()).unwrap().method_timeout(CALL_TIMEOUT).build().unwrap();
+                let request = std::thread::spawn(move || call_on(&client, Some(NAME), "BeforeSharing", &()));
+                n.message(crate::Msg::In(events.recv_timeout(CALL_TIMEOUT).unwrap()));
+                request.join().unwrap()
+            };
+            let note = |id| crate::Entry { id, app: "Mail".into(), summary: format!("Message {id}"), unread: true, live: true, shown: true, ..Default::default() }.to_note(None);
+            n.show(note(1));
+            assert!(ask(n).is_err(), "a bus call alone claimed a share");
+            assert_eq!(n.cards.len(), 1);
+            n.screen.lock().unwrap().shared = true;
+            ask(n).unwrap();
+            n.show(note(2));
+            assert!(n.cards.is_empty());
+            assert_eq!(n.history.unread(), 2);
+        });
+    }
+
+    #[test]
+    fn capture_hides_only_its_app_until_the_last_frame_or_timeout() {
+        use crate::{CAPTURE_MOST, Entry, HOLD, Msg, Notifications};
+        use std::time::Instant;
+        crate::tests::with_banners(|n| {
+            let (_dir, address) = private_bus();
+            let events = start_service(n, &address, None);
+            let receive = |n: &mut Notifications| n.message(Msg::In(events.recv_timeout(CALL_TIMEOUT).unwrap()));
+            let begin = |n: &mut Notifications, method: &'static str| {
+                let client = zbus::blocking::connection::Builder::address(address.as_str()).unwrap().method_timeout(CALL_TIMEOUT).build().unwrap();
+                let request = std::thread::spawn(move || {
+                    call_on(&client, Some(NAME), method, &("olo-screenshot",)).unwrap();
+                    client
+                });
+                receive(n);
+                request.join().unwrap()
+            };
+            let note = |id, app: &str| Entry { id, desktop_entry: Some(app.into()), app: app.into(), unread: true, live: true, shown: true, ..Default::default() }.to_note(None);
+            let first = begin(n, "BeginCapture");
+            let second = begin(n, "BeginCapture");
+            n.show(note(1, "olo-screenshot"));
+            n.show(note(2, "olo-mail"));
+            n.release_held(Instant::now() + HOLD);
+            assert_eq!(n.cards.iter().map(|c| c.note.id).collect::<Vec<_>>(), [2]);
+            first.close().unwrap();
+            receive(n);
+            assert_eq!(n.cards.len(), 1);
+            second.close().unwrap();
+            receive(n);
+            assert_eq!(n.cards.len(), 2);
+
+            let _stalled = begin(n, "BeginCapture");
+            n.show(note(3, "olo-screenshot"));
+            n.release_held(Instant::now() + CAPTURE_MOST);
+            assert!(n.cards.iter().any(|c| c.note.id == 3));
+            let legacy = begin(n, "PutAway");
+            legacy.close().unwrap();
+            n.show(note(4, "olo-screenshot"));
+            assert_eq!(n.cards.iter().map(|c| c.note.id).collect::<Vec<_>>(), [2]);
+            n.release_held(Instant::now() + crate::AWAY_MOST + HOLD);
+            assert!(n.cards.iter().any(|c| c.note.id == 4));
+        });
     }
 
     #[test]
@@ -1458,13 +1774,17 @@ mod tests {
             let owner = zbus::blocking::connection::Builder::address(address.as_str()).unwrap().method_timeout(CALL_TIMEOUT).build().unwrap();
             let proxy = zbus::blocking::Proxy::new(&owner, NAME, PATH, NAME).unwrap();
             let hints = HashMap::from([("suppress-sound", OwnedValue::from(true))]);
-            let actions: Vec<_> = (1..=9).flat_map(|i| [format!("sheet:{i}"), format!("Go to sheet {i}")]).collect();
+            let mut actions: Vec<_> = (1..=9).flat_map(|i| [format!("sheet:{i}"), format!("Go to sheet {i}")]).collect();
+            actions.extend(["inline-reply".into(), "Reply".into()]);
             let id: u32 = proxy.call("Notify", &("Sketch", 0u32, "", "Drawing", "", actions, hints, 0i32)).unwrap();
             n.message(crate::Msg::In(events.recv_timeout(CALL_TIMEOUT).unwrap()));
             let shared = std::sync::Arc::new(olo_sync::Mutex::new(n));
             let model = shared.clone();
             let window = olo_kit::open_window(olo_kit::WindowOptions::new("Banner", crate::WIDTH, 280.), move |cx| crate::banners::Banners::new(model, cx));
             let nodes = drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+            let reply = nodes.iter().find(|node| node.name.as_deref() == Some("Reply")).expect("reply field");
+            let send = nodes.iter().find(|node| node.name.as_deref() == Some("Send")).expect("Send button");
+            assert!(reply.width > send.width && reply.y + reply.height <= send.y, "Reply {reply:?}, Send {send:?}");
             let last = nodes.iter().find(|node| node.name.as_deref() == Some("Go to sheet 9")).expect("the tree lost a menu action");
             assert!(last.role == "MenuItem" && !last.clickable);
             let value: serde_json::Value = serde_json::from_str(last.value.as_deref().unwrap()).unwrap();
@@ -1758,6 +2078,40 @@ mod tests {
         assert!(!crate::show_what(Some("olo-terminal"), &[]));
     }
 
+    #[test]
+    fn a_recording_with_a_custom_name_drags_only_with_its_receipt_and_media() {
+        let dir = crate::test_dir::new("notes-recording-");
+        let movie = dir.path().join("demo.custom");
+        let path = movie.to_str().unwrap();
+        let poster = dir.path().join("poster.png");
+        let pixels = image::RgbaImage::from_pixel(8, 5, image::Rgba([1, 2, 3, 255]));
+        pixels.save(&poster).unwrap();
+        pixels.save_with_format(&movie, image::ImageFormat::Gif).unwrap();
+        let saved = |id: FileId, receipt: bool| {
+            let mut hints = HashMap::from([
+                ("desktop-entry".to_owned(), s("olo-screenshot")),
+                (hint::FILE.to_owned(), s(path)),
+                (hint::IMAGE.to_owned(), s(poster.to_str().unwrap())),
+                (hint::LENGTH.to_owned(), OwnedValue::from(4u32)),
+                (hint::SHOW.to_owned(), OwnedValue::try_from(zbus::zvariant::Value::from(vec!["--saved".to_string(), "open".into(), path.into(), id.to_string()])).unwrap()),
+            ]);
+            if receipt {
+                hints.insert(hint::FILE_ID.into(), s(&id.to_string()));
+            }
+            note(9, false, "Screenshot".into(), "".into(), "".into(), "".into(), vec!["default".into(), "Open".into()], &hints, -1).look
+        };
+        let id = FileId::of(&movie).unwrap();
+        assert_eq!(saved(id, false).dragged(), None);
+        let look = saved(id, true);
+        assert_eq!(look.dragged(), Some((path, id)));
+        assert_eq!(look.card_picture().unwrap().file, path);
+        std::fs::rename(&movie, dir.path().join("earlier")).unwrap();
+        std::fs::write(&movie, b"not a recording").unwrap();
+        assert!(crate::banners::draggable(&look).is_none());
+        assert_eq!(saved(id, true).dragged(), None);
+        assert_eq!(saved(FileId::of(&movie).unwrap(), true).dragged(), None);
+    }
+
     /// What its actions do once it's no longer open at its app (`x-olo-runs`), and the file it's about
     /// (`x-olo-file`): kept with it, through the history's file too; a click's said as what shows it.
     #[test]
@@ -1813,9 +2167,20 @@ mod tests {
         assert_eq!(again.actions.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["copy", "delete"]);
         // Another file given its name between the save and the note: not the file its sender wrote, so not
         // known as it, and none of Screenshot's actions offered on it.
-        hints.insert(hint::FILE_ID.into(), s("1-2-3"));
-        let n = note(9, false, "Screenshot".into(), "".into(), "".into(), "".into(), vec!["copy".into(), "Copy".into()], &hints, -1);
-        assert_eq!((n.look.file_id, n.runs.len(), n.show.len()), (None, 0, 0));
+        for stale in ["1-2-3", "broken"] {
+            hints.insert(hint::FILE_ID.into(), s(stale));
+            let n = note(9, false, "Screenshot".into(), "".into(), "".into(), "".into(), vec!["copy".into(), "Copy".into()], &hints, -1);
+            assert_eq!((n.look.file_id, n.runs.len(), n.show.len()), (None, 0, 0));
+            assert_eq!((n.look.image, n.look.image_id, n.look.image_size), (None, None, None), "a replacement picture was shown");
+        }
+        // A video has its own receipt. Its poster is a different file.
+        let movie = dir.path().join("video.mp4");
+        std::fs::write(&movie, b"recording").unwrap();
+        let movie_id = FileId::of(&movie).unwrap();
+        hints.insert(hint::FILE.into(), s(&movie.to_string_lossy()));
+        hints.insert(hint::FILE_ID.into(), s(&movie_id.to_string()));
+        let n = note(9, false, "Screenshot".into(), "".into(), "".into(), "".into(), vec![], &hints, -1);
+        assert_eq!((n.look.file_id, n.look.image_id, n.look.image_size), (Some(movie_id), Some(id), Some((8, 5))));
         hints.remove(hint::FILE_ID);
         // A link is shown, never known as the file it names (nothing's dragged out through it); shown only, too.
         let link = dir.path().join("latest.png");
@@ -1900,6 +2265,7 @@ mod tests {
             senders: Default::default(),
             owners: Default::default(),
             tags: Default::default(),
+            prepare: std::sync::Arc::new(|_| {}),
             to_ui: Box::new(move |m| {
                 let _ = tx.send(m);
             }),

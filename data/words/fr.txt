@@ -25364,6 +25364,28 @@ other: {n} nouveaux éléments dans Activité
 one: {n} nouvel élément dans Épingles des agents
 other: {n} nouveaux éléments dans Épingles des agents
 
+{n} notifications
+one: {n} notification
+other: {n} notifications
+
+{n} snoozed
+one: {n} en attente
+other: {n} en attente
+
+Quiet by schedule
+Silence programmé
+
+{n} recordings
+one: {n} enregistrement
+other: {n} enregistrements
+
+{} of {n} recordings
+one: {} sur {n} enregistrement
+other: {} sur {n} enregistrements
+
+{} × {} pixels
+{} × {} pixels
+
 {n} new notifications
 one: {n} nouvelle notification
 other: {n} nouvelles notifications

@@ -8381,6 +8381,12 @@ your own picture
 {n} need you
 {n} new items in Activity
 {n} new items on Agent Pins
+{n} notifications
+{n} snoozed
+Quiet by schedule
+{n} recordings
+{} of {n} recordings
+{} × {} pixels
 {n} new notifications
 {n} not installed
 {n} notifications cleared

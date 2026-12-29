@@ -110,7 +110,6 @@ impl Picture {
 
 pub(super) fn take(surface: u32, settings: Settings, closed: &AtomicBool) -> Result<Arc<Picture>> {
     running(closed)?;
-    saved::put_away();
     let dir = tempfile::Builder::new().prefix("otalk-shot-").permissions(Permissions::from_mode(0o700)).tempdir_in(olo_protocol::runtime_dir()).map_err(|_| CAPTURE)?;
     let path = dir.path().join("picture.png");
     aside(surface, closed, |client, list| {

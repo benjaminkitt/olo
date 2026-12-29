@@ -334,8 +334,8 @@ pub struct Power {
     pub keyboard_changed: Option<calloop::channel::Channel<u32>>,
     /// Simulated volume and mute (not the session), for the indicator.
     volume: Option<(f32, bool)>,
-    /// The volume after a key, from the worker (session only); taken by
-    /// state set-up.
+    /// Key indicators from the power and settings workers.
+    feedback: calloop::channel::Sender<crate::osd::Indicator>,
     pub volume_feedback: Option<calloop::channel::Channel<crate::osd::Indicator>>,
     /// The microphone key's muting, pretended (headless: no sound server).
     pub mic_muted: bool,
@@ -399,15 +399,16 @@ impl Power {
             (None, Some(0.5), None)
         };
         let lid_ok = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let (jobs, volume, volume_feedback, displays_found) = if is_session {
+        let (feedback, feedback_rx) = calloop::channel::channel();
+        let (jobs, volume, displays_found) = if is_session {
             let (tx, rx) = channel();
-            let (feedback, feedback_rx) = calloop::channel::channel();
+            let feedback = feedback.clone();
             let (found, found_rx) = calloop::channel::channel();
             let lid_ok = lid_ok.clone();
             std::thread::Builder::new().name("power".into()).spawn(move || worker(rx, feedback, found, LID_INHIBIT_RETRY, olo_system::power::LidSwitch::default(), lid_ok)).expect("thread");
-            (Some(tx), None, Some(feedback_rx), Some(found_rx))
+            (Some(tx), None, Some(found_rx))
         } else {
-            (None, Some((0.5, false)), None, None)
+            (None, Some((0.5, false)), None)
         };
         Power {
             policy: if is_session { Default::default() } else { crate::power_modes::simulated() },
@@ -441,7 +442,8 @@ impl Power {
             keyboard_was: 0.5,
             keyboard_changed,
             volume,
-            volume_feedback,
+            feedback,
+            volume_feedback: Some(feedback_rx),
             mic_muted: false,
             airplane: false,
             camera_off: false,
@@ -2038,23 +2040,22 @@ impl<B: Backend> AnvilState<B> {
         self.power.camera_watched
     }
 
-    /// Do Not Disturb on or off (the key of Apple's row), as Deskbar's
-    /// menu does it: in the notifications' settings, which
-    /// olo-notifications follows; written off the loop.
+    /// Toggle the manual setting under the same lock as Deskbar's menu.
+    /// A second key press sees the result of the first.
     pub fn toggle_do_not_disturb(&mut self) {
-        use olo_protocol::notifications::NotificationSettings;
-        let mut n = NotificationSettings::load();
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        // (By hand, as Deskbar's menu: a schedule's quiet hours stay.)
-        let on = !(n.dnd && n.dnd_until.is_none_or(|t| now < t));
-        n.dnd = on;
-        n.dnd_until = None;
-        std::thread::spawn(move || {
-            if let Err(e) = n.save() {
-                warn!("can't keep Do Not Disturb: {e}");
-            }
-        });
-        self.show_indicator(crate::osd::Indicator::DoNotDisturb { on });
+        let feedback = self.power.feedback.clone();
+        olo_kit_base::notify::settings::edit(
+            |n| {
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                n.dnd = !(n.dnd && n.dnd_until.is_none_or(|t| now < t));
+                n.dnd_until = None;
+            },
+            move |result| {
+                if let Ok(n) = result {
+                    let _ = feedback.send(crate::osd::Indicator::DoNotDisturb { on: n.dnd });
+                }
+            },
+        );
     }
 
     /// The brightness keys: the display under the pointer if we can set

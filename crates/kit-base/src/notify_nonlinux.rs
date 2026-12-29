@@ -1,5 +1,9 @@
 //! Cross-platform desktop notifications for non-Linux targets (macOS ARM64).
 
+#[cfg(not(target_os = "linux"))]
+#[path = "notify/settings.rs"]
+pub mod settings;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -153,6 +157,10 @@ impl Notifier {
     pub fn new_id(&self) -> NoteId {
         NoteId(self.next.fetch_add(1, Ordering::Relaxed))
     }
+    pub fn show_after_capture(&self, _note: Note) -> NoteId {
+        self.new_id()
+    }
+
     pub fn show(&self, id: Option<NoteId>, note: Note) -> NoteId {
         let nid = id.unwrap_or_else(|| self.new_id());
         if let Some(submit) = &self.submit {
@@ -267,6 +275,15 @@ fn sync_reports_native_replies_and_keeps_late_answers_out_of_the_next_batch() {
 
 pub fn put_away(_desktop_entry: &str, _within: Duration) -> bool {
     false
+}
+
+pub struct CaptureHold;
+pub fn begin_capture(_desktop_entry: &str, _within: Duration) -> Option<CaptureHold> {
+    None
+}
+
+pub fn before_sharing() -> Result<(), String> {
+    Ok(())
 }
 
 pub fn escape(s: &str) -> String {

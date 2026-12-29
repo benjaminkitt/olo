@@ -25150,6 +25150,24 @@ other: 「活動」中有 {n} 個新項目
 {n} new items on Agent Pins
 other: 「代理程式釘選」中有 {n} 個新項目
 
+{n} notifications
+other: {n} 則通知
+
+{n} snoozed
+other: 已延後 {n} 則
+
+Quiet by schedule
+排程勿擾
+
+{n} recordings
+other: {n} 個螢幕錄影
+
+{} of {n} recordings
+other: 共 {n} 個螢幕錄影，顯示 {} 個
+
+{} × {} pixels
+{} × {} 像素
+
 {n} new notifications
 other: {n} 則新通知
 

@@ -97,7 +97,24 @@ pub struct Service {
     pub to_ui: Box<dyn Fn(In) + Send + Sync>,
 }
 
+pub(crate) struct Interface {
+    pub requests: crate::server::Requests,
+    pub service: Arc<Service>,
+}
+
 #[zbus::interface(name = "org.gtk.Notifications")]
+impl Interface {
+    async fn add_notification(&self, #[zbus(header)] header: zbus::message::Header<'_>, app_id: String, id: String, notification: HashMap<String, OwnedValue>) -> zbus::fdo::Result<()> {
+        let service = self.service.clone();
+        self.requests.run(header, move |_| service.add_notification(app_id, id, notification)).await
+    }
+
+    async fn remove_notification(&self, #[zbus(header)] header: zbus::message::Header<'_>, app_id: String, id: String) -> zbus::fdo::Result<()> {
+        let service = self.service.clone();
+        self.requests.run(header, move |_| service.remove_notification(app_id, id)).await
+    }
+}
+
 impl Service {
     fn add_notification(&self, app_id: String, id: String, notification: HashMap<String, OwnedValue>) {
         if app_id.is_empty() {

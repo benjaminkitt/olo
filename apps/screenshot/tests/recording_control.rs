@@ -875,11 +875,16 @@ impl Desktop {
 
     /// `look` again and again, until it finds something.
     fn find<T>(&self, what: &str, look: impl Fn() -> Option<T>) -> T {
+        self.find_state(what, |_| look())
+    }
+
+    fn find_state<T>(&self, what: &str, mut look: impl FnMut(&mut Value) -> Option<T>) -> T {
+        let mut last = Value::Null;
         loop {
-            if let Some(found) = look() {
+            if let Some(found) = look(&mut last) {
                 return found;
             }
-            assert!(Instant::now() < self.deadline, "no {what} by the hang guard");
+            assert!(Instant::now() < self.deadline, "no {what} by the hang guard. Last state {last}. {}", text(&self.at("said")));
             std::thread::yield_now();
         }
     }
@@ -922,18 +927,27 @@ impl Desktop {
         self.command("home", &["--no-notification"]).stdout(Stdio::null()).stderr(File::create(self.at("said")).unwrap()).spawn().unwrap()
     }
 
-    /// Record… clicked in that window, until its menu is there.
+    /// Click once when the button is ready. Clicking again can close
+    /// the menu before its tree arrives.
     fn record_menu(&self, window: &Child) {
-        self.find("Record… menu", || {
-            let nodes = self.tree(window.id())?;
-            let button = nodes.iter().find(|n| n["role"] == "Button" && n["name"] == "Record…")?;
-            let listed: Value = serde_json::from_slice(&self.tsession(&["ipc", "s", r#"{"type":"list_windows"}"#]).stdout).ok()?;
-            let content = &listed["windows"].as_array()?.iter().find(|w| w["pid"] == window.id() && w["focused"] == true)?["content"];
-            if self.says(window.id(), "Record Screen").is_none() {
-                let middle = |at: &str, size: &str| (content[at].as_f64().unwrap() + button[at].as_f64().unwrap() + button[size].as_f64().unwrap() / 2.0).round().to_string();
-                self.click([middle("x", "width"), middle("y", "height")]);
-            }
-            self.says(window.id(), "Record Screen")
+        let at = self.find_state("Record… button ready for a click", |last| {
+            last["trees"] = self.trees(window.id())?;
+            let nodes = last["trees"][0]["nodes"].as_array()?;
+            let button = nodes.iter().find(|n| n["role"] == "Button" && n["name"] == "Record…" && n["enabled"] != false)?.clone();
+            last["desktop"] = said(&self.tsession(&["ipc", "s", r#"{"type":"list_windows"}"#]));
+            let owner = last["desktop"]["windows"].as_array()?.iter().find(|w| w["pid"] == window.id() && w["focused"] == true)?;
+            let id = owner["id"].as_u64()?;
+            let middle = |at: &str, size: &str| Some((owner["content"][at].as_f64()? + button[at].as_f64()? + button[size].as_f64()? / 2.).round());
+            let (x, y) = (middle("x", "width")?, middle("y", "height")?);
+            let hit = self.target(x, y);
+            let ready = hit.contains(&format!("over window {id} "));
+            last["press"] = json!([x, y, hit]);
+            ready.then(|| [x.to_string(), y.to_string()])
+        });
+        self.click(at);
+        self.find_state("Record… menu", |last| {
+            *last = self.trees(window.id())?;
+            last.to_string().contains("Record Screen").then_some(())
         });
     }
 
@@ -965,19 +979,26 @@ impl Desktop {
     /// The tree and the layer can both exist before the first frame
     /// accepts input. Ask app_server what a press would reach. ButtonOn
     /// names a window absent from this private desktop, so its refusal
-    /// reports the actual target without pressing a button. Click once.
+    /// reports the actual target without pressing a button.
+    fn target(&self, x: f64, y: f64) -> String {
+        let probe = json!({"type": "synthetic", "events": [
+            {"type": "move", "x": x, "y": y},
+            {"type": "button_on", "window": u64::MAX, "button": 0x110, "pressed": true}
+        ]});
+        let hit = said(&self.tsession(&["ipc", "s", &probe.to_string()]));
+        assert_eq!(hit["type"], "error", "the test desktop has no such window: {hit}");
+        hit["message"].as_str().unwrap().to_owned()
+    }
+
     /// A second click at Pause can hit Resume as the status changes.
     fn click_control(&self, button: &str) {
-        let at = self.find(&format!("{button} to receive a click"), || {
+        let at = self.find_state(&format!("{button} to receive a click"), |last| {
             let at = self.button(button)?;
             let [x, y] = at.each_ref().map(|v| v.parse::<f64>().unwrap());
-            let probe = json!({"type": "synthetic", "events": [
-                {"type": "move", "x": x, "y": y},
-                {"type": "button_on", "window": u64::MAX, "button": 0x110, "pressed": true}
-            ]});
-            let hit = said(&self.tsession(&["ipc", "s", &probe.to_string()]));
-            assert_eq!(hit["type"], "error", "the test desktop has no such window: {hit}");
-            hit["message"].as_str()?.contains(olo_protocol::recording::CONTROLS_NAMESPACE).then_some(at)
+            let hit = self.target(x, y);
+            let ready = hit.contains(olo_protocol::recording::CONTROLS_NAMESPACE);
+            *last = json!([x, y, hit]);
+            ready.then_some(at)
         });
         self.click(at);
     }
@@ -1471,8 +1492,26 @@ fn restart_keeps_the_display_when_the_pointer_moves() {
 fn restart_keeps_the_display_chosen_by_dragging() {
     let desk = Desktop::with_outputs("640x400,400x640");
     let first = desk.toggle(&["--display", "HEADLESS-1", "--region"]);
-    desk.find("both displays to drag on", || (desk.trees(first.id())?.as_array()?.len() == 2).then_some(()));
+    desk.find_state("the second display to receive a drag", |last| {
+        last["trees"] = desk.trees(first.id())?;
+        if last["trees"].as_array()?.len() != 2 {
+            return None;
+        }
+        let hit = desk.target(700., 150.);
+        let ready = hit.contains("screenshot-region");
+        last["target"] = Value::String(hit);
+        ready.then_some(())
+    });
     desk.session(&["drag", "s", "700", "150", "900", "350"]);
+    let display = &desk.env.iter().find(|(k, _)| k == "WAYLAND_DISPLAY").unwrap().1;
+    let status = desk.at("run/olo-state").join(format!("recording-{display}.json"));
+    desk.find_state("the recording after the drag", |last| {
+        if status.exists() {
+            return Some(());
+        }
+        *last = json!({"trees": desk.trees(first.id()), "target": desk.target(900., 350.)});
+        None
+    });
     desk.until_written("a", || {});
     assert_eq!(desk.going()["output"], "HEADLESS-2");
     desk.session(&["move", "s", "200", "200"]);
@@ -1533,6 +1572,27 @@ fn a_recording_outlives_its_terminal() {
     assert_eq!((status.code(), names(&desk.at("a"))), (Some(0), vec!["clip.mp4".to_owned()]), "{status}");
     assert!(olo_video::read::Video::open(&desk.at("a/clip.mp4")).is_ok(), "a whole video");
     assert_eq!(desk.going(), Value::Null, "nothing says that it goes on");
+}
+
+/// A bus that accepts a connection but never answers cannot confirm
+/// a quiet screen. No recording or reservation should survive the wait.
+#[test]
+#[ignore = "live: olo-screenshot on a private desktop, with app_server and olo-bus built"]
+fn a_recording_waits_for_quiet_before_its_first_frame() {
+    let desk = Desktop::new();
+    let scratch = test_dir::with_limit("quiet-", 103);
+    let path = scratch.path().join("bus");
+    let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let args = ["--record", "--sound", "none", "--encoder", "cpu", "--seconds", "1", "--to", "clip.mp4"];
+    let mut recorder = desk.command("a", &args).env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}", path.display())).spawn().unwrap();
+    assert_eq!(test_child::wait(&mut recorder, desk.deadline).code(), Some(1));
+    assert_eq!((names(&desk.at("a")), desk.going()), (vec![], Value::Null));
+
+    // On an older desktop with no Notifications service the same
+    // request can record. Its predecessor left the destination free.
+    let ran = desk.run("a", &args);
+    assert!(ran.status.success(), "{ran:?}");
+    assert_eq!(names(&desk.at("a")), ["clip.mp4"]);
 }
 
 /// Nothing but what was named is recorded. A region that isn't on the

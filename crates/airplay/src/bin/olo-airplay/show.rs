@@ -461,10 +461,22 @@ fn shown(args: &[String], receiver: &str, target: &Target<'_>) -> Result<(), Str
             as_of: airplay::now_ms(),
             started,
             live: true,
+            source: Some(if what.screen.is_some() { airplay::LiveSource::AgentScreen } else { airplay::LiveSource::Desktop }),
         };
-        let _ = p.write();
+        p.write().map_err(|e| format!("couldn't publish the live screen status: {e}"))
     };
     let mut conn = capture.fd()?;
+    struct Published(u32);
+    impl Drop for Published {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(airplay::path_of(self.0));
+        }
+    }
+    publish(false)?;
+    let published = Published(pid);
+    if what.screen.is_none() {
+        olo_kit_base::notify::before_sharing()?;
+    }
 
     // The encoder's worker, on the GPU that draws the frames if it can
     // (they're lent to it then, never copied).
@@ -492,7 +504,6 @@ fn shown(args: &[String], receiver: &str, target: &Target<'_>) -> Result<(), Str
     };
 
     // Anyone acting on the first line must be able to stop this showing.
-    publish(false);
     say("showing", None);
 
     // The sound, as it comes: on the TV only, else the computer's as it
@@ -584,7 +595,9 @@ fn shown(args: &[String], receiver: &str, target: &Target<'_>) -> Result<(), Str
                     if let Some(Heard::Tv(tv)) = &sound {
                         tv.pause(paused);
                     }
-                    publish(paused);
+                    if let Err(error) = publish(paused) {
+                        eprintln!("olo-airplay: {error}");
+                    }
                     say(if paused { "paused" } else { "showing" }, None);
                 }
                 // (What waits for the encoder is from before.)
@@ -668,7 +681,7 @@ fn shown(args: &[String], receiver: &str, target: &Target<'_>) -> Result<(), Str
     }
     drop(sound);
     let encoded = worker.join();
-    let _ = std::fs::remove_file(airplay::path_of(pid));
+    drop(published);
     let reason = mirror.end_reason();
     drop(mirror);
     match outcome(result, reason, encoded) {

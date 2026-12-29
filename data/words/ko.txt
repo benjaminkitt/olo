@@ -25150,6 +25150,24 @@ other: 활동에 새 항목 {n}개
 {n} new items on Agent Pins
 other: 에이전트 핀의 새 항목 {n}개
 
+{n} notifications
+other: 알림 {n}개
+
+{n} snoozed
+other: 다시 알림 {n}개
+
+Quiet by schedule
+예약된 방해 금지 모드
+
+{n} recordings
+other: 녹화 {n}개
+
+{} of {n} recordings
+other: 녹화 {n}개 중 {}개
+
+{} × {} pixels
+{} × {}픽셀
+
 {n} new notifications
 other: 새 알림 {n}개
 

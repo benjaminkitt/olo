@@ -25364,6 +25364,28 @@ other: {n} nieuwe items in Activiteit
 one: {n} nieuw item in Agentpins
 other: {n} nieuwe items in Agentpins
 
+{n} notifications
+one: {n} melding
+other: {n} meldingen
+
+{n} snoozed
+one: {n} uitgesteld
+other: {n} uitgesteld
+
+Quiet by schedule
+Stil volgens schema
+
+{n} recordings
+one: {n} opname
+other: {n} opnamen
+
+{} of {n} recordings
+one: {} van {n} opname
+other: {} van {n} opnamen
+
+{} × {} pixels
+{} × {} pixels
+
 {n} new notifications
 one: {n} nieuwe melding
 other: {n} nieuwe meldingen

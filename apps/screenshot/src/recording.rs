@@ -591,13 +591,37 @@ fn write_whole(path: &Path, what: &[u8]) -> std::io::Result<()> {
     written
 }
 
+struct RecorderLock(std::fs::File);
+
+impl Drop for RecorderLock {
+    fn drop(&mut self) {
+        // Release the lock before close wakes a waiting Restart.
+        let _ = self.0.unlock();
+    }
+}
+
 /// This display's recorder's lock (`lock_path_for`), taken: held from
 /// the look at whether a recording is going to the status gone, so that
 /// two started at once can't both find none. One whose recorder is
 /// finishing (its status gone, Restart's new one started) is waited for
 /// a moment; one that's recording, not.
-fn recorder_lock() -> Result<std::fs::File, String> {
-    recorder_lock_at(&olo_protocol::recording::lock_path_for(&olo_protocol::recording::this_display()), || going().is_some(), Duration::from_secs(2))
+fn recorder_lock() -> Result<RecorderLock, String> {
+    recorder_lock_at(&olo_protocol::recording::lock_path_for(&olo_protocol::recording::this_display()), || going().is_some(), Duration::from_secs(2)).map(RecorderLock)
+}
+
+/// A region picker can still need to change the environment. Wait on
+/// this thread without starting the kit's watch service.
+fn watch_lock(file: &std::fs::File) -> Option<std::os::fd::OwnedFd> {
+    let path = std::ffi::CString::new(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()?;
+    // SAFETY: take ownership of a fresh descriptor on success.
+    let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
+    if fd < 0 {
+        return None;
+    }
+    // SAFETY: the descriptor is ours and path is a live C string.
+    let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
+    let watch = unsafe { libc::inotify_add_watch(fd.as_raw_fd(), path.as_ptr(), libc::IN_CLOSE_WRITE | libc::IN_ONESHOT) };
+    (watch >= 0).then_some(fd)
 }
 
 fn recorder_lock_at(path: &Path, recording: impl Fn() -> bool, finishing: Duration) -> Result<std::fs::File, String> {
@@ -612,6 +636,7 @@ fn recorder_lock_at(path: &Path, recording: impl Fn() -> bool, finishing: Durati
         .open(path)
         .map_err(|e| format!("can't lock {}: {e}", path.display()))?;
     let deadline = Instant::now() + finishing;
+    let mut watch: Option<std::os::fd::OwnedFd> = None;
     loop {
         // SAFETY: flock on a descriptor of our own.
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
@@ -624,7 +649,21 @@ fn recorder_lock_at(path: &Path, recording: impl Fn() -> bool, finishing: Durati
         if recording() || Instant::now() >= deadline {
             return Err("this display is being recorded already (olo-screenshot --stop)".into());
         }
-        std::thread::sleep(Duration::from_millis(20));
+        if let Some(fd) = watch.take() {
+            let mut event = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            let left = deadline.saturating_duration_since(Instant::now());
+            let ms = left.as_millis().saturating_add(1).min(libc::c_int::MAX as u128) as libc::c_int;
+            // SAFETY: one writable pollfd, with its descriptor still open.
+            unsafe { libc::poll(&mut event, 1, ms) };
+        } else {
+            // Try the lock again after subscribing in case the previous
+            // recorder closed it between flock and inotify_add_watch.
+            watch = watch_lock(&file);
+            if watch.is_none() {
+                // As for status changes, the kernel can be out of watches.
+                std::thread::sleep(deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(200)));
+            }
+        }
     }
 }
 
@@ -1546,11 +1585,6 @@ pub(super) fn menu_start(args: &[String]) -> i32 {
 /// `controls`.
 fn record(args: &[String], asked: Asked, controls: bool) -> Result<Option<Made>, String> {
     let has = |name| args::has(args, name);
-    // The picker puts the banner away itself, after the kit has changed
-    // the environment. For a direct start do it before taking the lock.
-    if asked.region != Some(None) {
-        crate::saved::put_away();
-    }
     // (Locked from this look to the status gone, `_lock` going last: two
     // started at once can't both find none and record, one's status in
     // place of the other's, and either's end taking the other's away.)
@@ -1710,6 +1744,9 @@ fn record(args: &[String], asked: Asked, controls: bool) -> Result<Option<Made>,
     // The status says it goes until what it makes is in its place (or
     // nothing is kept, when discarded), however this ends.
     let _status = Status;
+    // Publish the reservation first. Notifications keeps later banners
+    // off the screen throughout the countdown and the recording.
+    drop(crate::saved::put_away());
     // (Moved to below the status: what was written is removed, however the
     // recording ends but in its place, before the status goes.)
     let (video, out) = written;
@@ -1971,13 +2008,15 @@ fn record_into(
         Ok(Ok(Some(gpu))) if whole && capture.render_device() == Some(gpu) => capture.lend_frames(Some(olo_video::vaapi::imports)),
         _ => {}
     }
-    let start = Instant::now();
     // Said where Deskbar and agents look: recording from now.
     let going = &Going { recording: true, recorded_ms: 0, as_of: now_ms(), ..going.clone() };
-    let stopping = STOP.load(Ordering::SeqCst);
-    if !stopping && let Err(e) = write_going(going) {
-        warn(format!("the recording's status not said as it began: {e}"));
-    }
+    let first_frame = if STOP.load(Ordering::SeqCst) {
+        Ok(())
+    } else {
+        write_going(going).map_err(|e| format!("can't publish recording status: {e}")).and_then(|()| if std::env::var_os("OLO_SCREEN").is_none() { olo_kit::notify::before_sharing() } else { Ok(()) })
+    };
+    let stopping = first_frame.is_err() || STOP.load(Ordering::SeqCst);
+    let start = Instant::now();
     // The sound from now, if any asked for and there's a way.
     let (sound, sound_note) = match which {
         _ if stopping => (None, None),
@@ -2001,6 +2040,7 @@ fn record_into(
     // it is recorded), kept for the next.
     let mut whole: Vec<u8> = Vec::new();
     let result: Result<(), String> = (|| {
+        first_frame?;
         loop {
             // Marks asked for, at this moment of the video.
             if MARK.swap(false, Ordering::SeqCst) {

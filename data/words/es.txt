@@ -25364,6 +25364,28 @@ other: {n} elementos nuevos en Actividad
 one: {n} elemento nuevo en Pines de agentes
 other: {n} elementos nuevos en Pines de agentes
 
+{n} notifications
+one: {n} notificación
+other: {n} notificaciones
+
+{n} snoozed
+one: {n} pospuesta
+other: {n} pospuestas
+
+Quiet by schedule
+Silencio programado
+
+{n} recordings
+one: {n} grabación
+other: {n} grabaciones
+
+{} of {n} recordings
+one: {} de {n} grabación
+other: {} de {n} grabaciones
+
+{} × {} pixels
+{} × {} píxeles
+
 {n} new notifications
 one: {n} notificación nueva
 other: {n} notificaciones nuevas

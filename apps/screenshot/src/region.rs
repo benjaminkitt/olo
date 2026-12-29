@@ -433,9 +433,6 @@ fn loupe(g: &mut Painter, b: Bounds<Pixels>, image: &image::RgbaImage, p: Point<
 /// colour (`pick`): runs until they're done.
 fn freeze(pick: Option<Arc<Mutex<Option<[u8; 3]>>>>) -> Result<Option<Cut>, String> {
     let (cut, answer) = std::sync::mpsc::sync_channel(1);
-    // Hide the last banner before freezing the screen. This starts a
-    // worker, so the kit must finish changing the environment first.
-    olo_kit::before_connecting(crate::saved::put_away);
     olo_kit::run(APP_ID, move |app| {
         let mut outputs: Vec<Option<String>> = olo_kit::display_names().into_iter().flatten().map(Some).collect();
         if outputs.is_empty() {
@@ -474,10 +471,17 @@ fn freeze(pick: Option<Arc<Mutex<Option<[u8; 3]>>>>) -> Result<Option<Cut>, Stri
                 });
             }
         });
+        // The first worker hides the banners. The last one releases
+        // them once every output has its picture.
+        let capture = Arc::new(std::sync::OnceLock::new());
         for output in outputs {
+            let hold = capture.clone();
             let proxy = olo_kit::proxy();
             std::thread::spawn(move || {
-                let image = capture::take_output(output.clone()).map_err(crate::recording::warn).ok().and_then(|image| drawn(&image).map(|d| (image, d)));
+                hold.get_or_init(crate::saved::put_away);
+                let image = capture::take_output(output.clone()).map_err(crate::recording::warn).ok();
+                drop(hold);
+                let image = image.and_then(|image| drawn(&image).map(|d| (image, d)));
                 proxy.send(Frozen(output, image));
             });
         }

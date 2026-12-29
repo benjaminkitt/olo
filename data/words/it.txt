@@ -25364,6 +25364,28 @@ other: {n} nuovi elementi in Attività
 one: {n} nuovo elemento in Pin degli agenti
 other: {n} nuovi elementi in Pin degli agenti
 
+{n} notifications
+one: {n} notifica
+other: {n} notifiche
+
+{n} snoozed
+one: {n} posticipata
+other: {n} posticipate
+
+Quiet by schedule
+Silenzio programmato
+
+{n} recordings
+one: {n} registrazione
+other: {n} registrazioni
+
+{} of {n} recordings
+one: {} di {n} registrazione
+other: {} di {n} registrazioni
+
+{} × {} pixels
+{} × {} pixel
+
 {n} new notifications
 one: {n} nuova notifica
 other: {n} nuove notifiche

@@ -2,7 +2,8 @@
 //! play`), or a window, a display, a workspace or an agent screen shown
 //! live on one (`olo-airplay show`, [`Shown`]): each is a process, and
 //! says how it goes in a file of its own,
-//! `$XDG_RUNTIME_DIR/olo-state/airplay/<pid>.json`, there while it plays and
+//! `$XDG_RUNTIME_DIR/olo-state/airplay/<pid>.json` (or `$OLO_AIRPLAY_DIR/<pid>.json`
+//! in a private session), there while it plays and
 //! written again when what it's doing changes: for Deskbar's tray (which
 //! follows the folder), `olo-airplay playing|stop|pause|resume`, and
 //! agents. A play is the session's, not a display's: the receiver is in
@@ -11,6 +12,14 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+/// Which screen's notifications could appear in a live show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LiveSource {
+    Desktop,
+    AgentScreen,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Playing {
@@ -52,9 +61,17 @@ pub struct Playing {
     /// it, nothing to seek.
     #[serde(default)]
     pub live: bool,
+    /// Earlier senders omitted this. A live show without it can include
+    /// the desktop, even if its title happens to name an Agent Screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<LiveSource>,
 }
 
 impl Playing {
+    pub fn shares_desktop(&self) -> bool {
+        self.live && self.source != Some(LiveSource::AgentScreen)
+    }
+
     pub fn paused(&self) -> bool {
         self.state == "paused"
     }
@@ -535,6 +552,7 @@ mod tests {
             as_of: now_ms() - 5000,
             started: 0,
             live: false,
+            source: None,
         };
         let at = p.position_now().unwrap();
         assert!((15.0..16.0).contains(&at), "{at}");

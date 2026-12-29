@@ -25150,6 +25150,24 @@ other: アクティビティに新しい項目が {n} 件
 {n} new items on Agent Pins
 other: エージェントのピンに新しい項目が {n} 件あります
 
+{n} notifications
+other: 通知{n}件
+
+{n} snoozed
+other: スヌーズ中{n}件
+
+Quiet by schedule
+設定時間中のため通知を一時停止
+
+{n} recordings
+other: 録画{n}件
+
+{} of {n} recordings
+other: 録画{n}件中{}件
+
+{} × {} pixels
+{} × {} ピクセル
+
 {n} new notifications
 other: 新着通知{n}件
 

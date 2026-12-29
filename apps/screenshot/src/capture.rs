@@ -171,9 +171,6 @@ pub(super) fn windows(client: &mut Client) -> Result<Vec<WindowInfo>, String> {
 /// minimized first (and brought back after), so they aren't in it and
 /// the active window is the one behind them.
 pub fn take(settings: &Settings, hide: bool) -> Result<Shot, String> {
-    // (The notification of the picture before is not in this one:
-    // saved.rs.)
-    crate::saved::put_away();
     let mut client = Client::connect().map_err(|e| e.to_string())?;
     let me = std::process::id() as i32;
     let mine: Vec<u64> = if hide { windows(&mut client)?.iter().filter(|w| w.pid == Some(me) && !w.minimized).map(|w| w.id).collect() } else { Vec::new() };
@@ -186,8 +183,6 @@ pub fn take(settings: &Settings, hide: bool) -> Result<Shot, String> {
     }
     if settings.delay > 0 {
         std::thread::sleep(Duration::from_secs(settings.delay.min(60) as u64));
-        // (And one that came up while this waited.)
-        crate::saved::put_away();
     }
     let result = (|| {
         let window = if let Some(id) = settings.window_id {
@@ -210,6 +205,8 @@ pub fn take(settings: &Settings, hide: bool) -> Result<Shot, String> {
 }
 
 pub(super) fn request_image(client: &mut Client, settings: &Settings, window: Option<u64>, png: &Path) -> Result<(), String> {
+    // After any delay, through the compositor's reply.
+    let _hold = crate::saved::put_away();
     request(client, &Request::Screenshot { path: png.display().to_string(), output: None, window, border: settings.border, pointer: settings.pointer, format: Default::default(), as_shown: false })?;
     Ok(())
 }

@@ -799,6 +799,7 @@ fn play_asked(args: &[String], film: Option<&Path>) -> Result<(), PlayError> {
             as_of: airplay::now_ms(),
             started,
             live: false,
+            source: None,
         };
         let same = written.as_ref().is_some_and(|old| {
             let near = match (old.position_now(), new.position) {
@@ -968,6 +969,7 @@ mod tests {
             as_of: 1,
             started: 0,
             live: false,
+            source: None,
         };
         assert_eq!(in_a_line(&p), "A film.mp4 on Front Room: paused, 2:03 of 1:32:10");
         p.duration = None;

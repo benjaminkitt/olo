@@ -126,14 +126,14 @@ pub fn shown_here() -> bool {
     std::env::var_os("OLO_SCREEN").is_none() && !std::env::args_os().any(|a| a == "--for-app" || a == "--no-card" || a == "--no-notification")
 }
 
-/// Screenshot's banners off the screen, and this returns once they are
-/// (`AWAY_WITHIN` at most: nothing waits on them for ever): before a
-/// picture of the screen is taken. They stay in the list, unread, their
-/// actions as they were.
-pub fn put_away() {
-    if !olo_kit::notify::put_away(ENTRY, AWAY_WITHIN) {
+/// Keep Screenshot's banners off the screen until the frame arrives.
+/// The notes stay in the list with their actions and read state intact.
+pub fn put_away() -> Option<olo_kit::notify::CaptureHold> {
+    let hold = olo_kit::notify::begin_capture(ENTRY, AWAY_WITHIN);
+    if hold.is_none() {
         tracing::debug!("screenshot: its banners weren't seen to go before the picture");
     }
+    hold
 }
 
 /// A picture's MIME type by its name: what Copy offers it as.
@@ -634,7 +634,9 @@ impl Saved<'_> {
             None => self.details.clone(),
         };
         let mut note = Note::new(name).body(body);
-        if let Some(picture) = &self.picture {
+        if let Some(picture) = &self.picture
+            && picture.to_str().is_some()
+        {
             note = note.image(picture);
         }
         if let Some(s) = self.length {
@@ -642,9 +644,10 @@ impl Saved<'_> {
         }
         // (One not known to be Screenshot's: shown, never handed on, and
         // nothing offered to do to it.)
+        // A replacement character in an action would name a different file.
+        let Some(p) = self.path.to_str() else { return note.shown_only() };
         let Some(receipt) = self.receipt else { return note.file(self.path).shown_only() };
-        let p = self.path.to_string_lossy().into_owned();
-        let args = |action: &str| ["--saved".to_owned(), action.to_owned(), p.clone(), receipt.to_string()];
+        let args = |action: &str| ["--saved".to_owned(), action.to_owned(), p.to_owned(), receipt.to_string()];
         note = note.file_as(self.path, receipt).action("default", "Open").shows(args("open")).action("copy", "Copy").runs("copy", args("copy"));
         // (A video's, in Viewer's editor: a GIF opens there as a picture.)
         if self.kind == Kind::Recording {
@@ -738,7 +741,7 @@ impl Prepared {
                 again(if key == "default" { "open" } else { &key }, &path, receipt);
             }
         });
-        notes.show(None, note);
+        notes.show_after_capture(note);
         notes
     }
 }
@@ -812,7 +815,7 @@ pub fn act(action: &str, path: &Path, receipt: FileId) -> Result<(), String> {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let note = Note::new(olo_kit::style::one_line(&name).into_owned()).body(olo_kit::tr!("Screenshot can’t find the original file. It may have moved or changed."));
         let notes = Notifier::with_events("Screenshot", ENTRY, |_| {});
-        notes.show(None, note);
+        notes.show_after_capture(note);
         sent(Some(&notes));
     })
 }
@@ -834,8 +837,10 @@ fn act_in(at: &Path, action: &str, path: &Path, receipt: FileId, trash: &Path, u
         "open" => olo_xdg::open::open(&olo_xdg::open::Target::Path(path.to_owned())).map_err(|e| format!("couldn't open {}: {e}", path.display())),
         "show" => olo_kit::tracker::open(path).map(|_| ()).map_err(|e| format!("couldn't show {} in Tracker: {e}", path.display())),
         "edit" if kind == Kind::Recording => {
+            let Some(path_text) = path.to_str() else { return Err(refused()) };
             let viewer = olo_xdg::find_program("olo-viewer").ok_or("no Viewer to edit it in")?;
-            olo_xdg::open::spawn(&[viewer.into_os_string(), "--edit".into(), path.as_os_str().to_owned()]).map_err(|e| format!("couldn't open the editor: {e}"))
+            // Older Viewers ignore extra -- options and still see exactly one file.
+            olo_xdg::open::spawn(&[viewer.into_os_string(), "--edit".into(), format!("--saved-recording={receipt}").into(), path_text.into()]).map_err(|e| format!("couldn't open the editor: {e}"))
         }
         // (In the Trash, which Tracker restores from.)
         "delete" => trash_saved(path, receipt, trash).map(|_| ()).map_err(|e| format!("couldn’t move {} to the Trash ({e})", path.display())),
@@ -987,6 +992,9 @@ mod tests {
         assert!(!gif.actions.iter().any(|(k, _)| k == "edit") && !gif.runs.iter().any(|(k, _)| k == "edit"));
         let named_gif = made(Path::new("/home/a/Videos/demo.gif"), Kind::Recording);
         assert!(named_gif.actions.iter().any(|(k, _)| k == "edit"));
+        use std::os::unix::ffi::OsStrExt as _;
+        let invalid = made(Path::new(std::ffi::OsStr::from_bytes(b"/home/a/Videos/demo\xff.mp4")), Kind::Recording);
+        assert!(invalid.actions.is_empty() && invalid.look.file.is_none(), "the lossy path names another possible recording");
     }
 
     /// Screenshot acts only on the very file a save made, while it's still that file: screenshot A deleted,

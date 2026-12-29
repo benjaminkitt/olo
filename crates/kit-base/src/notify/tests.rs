@@ -37,30 +37,61 @@ fn a_service_gone_from_the_bus_has_its_numbers_forgotten() {
     assert_eq!(known(&ids, NoteId(3)), (0, None));
 }
 
-/// A put-away given up on is given up on whole: a bus that takes the socket and then says nothing (in its
-/// handshake, before any call's time runs) keeps neither the caller past its time nor the thread and its
-/// socket after (they piled up, one a capture, while it said nothing).
+/// The caller can time out before connect returns. A full accept queue
+/// must let the worker go too, even if the bus never accepts anything.
+#[test]
+fn a_put_away_does_not_leave_a_worker_in_a_full_bus_queue() {
+    use std::os::{
+        fd::AsRawFd as _,
+        linux::net::SocketAddrExt as _,
+        unix::net::{SocketAddr, UnixListener, UnixStream},
+    };
+    let thread = std::thread::current();
+    let test = thread.name().unwrap();
+    let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_PUT_AWAY", test, args: &["--exact", test, "--nocapture"] };
+    if invocation.is_child() {
+        let (done, wait) = mpsc::channel();
+        let connect = move |deadline| {
+            let socket = session_stream(deadline);
+            let _ = done.send(());
+            socket
+        };
+        assert!(put_away_via(connect, "olo-screenshot", Duration::from_millis(200), false).is_none());
+        wait.recv_timeout(Duration::from_secs(3)).expect("the worker was still waiting for room on the bus");
+        return;
+    }
+    let dir = crate::test_dir::with_limit("notify-", 107 - "/bus".len());
+    let path = dir.path().join("bus");
+    let file = SocketAddr::from_pathname(&path).unwrap();
+    let abstract_name = SocketAddr::from_abstract_name(path.as_os_str().as_encoded_bytes()).unwrap();
+    for (kind, address) in [("path", file), ("abstract", abstract_name)] {
+        let listener = UnixListener::bind_addr(&address).unwrap();
+        // SAFETY: the listener stays open. Linux permits one pending
+        // connection with a backlog of zero.
+        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+        let _first = UnixStream::connect_addr(&address).unwrap();
+        let mut app = std::process::Command::new(std::env::current_exe().unwrap());
+        app.env_clear().env("HOME", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env("TMPDIR", dir.path()).env("DBUS_SESSION_BUS_ADDRESS", format!("unix:{kind}={}", path.display()));
+        let mut child = invocation.prepare(&mut app).spawn().unwrap();
+        assert!(crate::test_child::wait(&mut child, Instant::now() + Duration::from_secs(15)).success(), "{kind}");
+    }
+}
+
+/// Once the handshake begins, the caller's timeout must close the
+/// socket even if the bus never answers.
 #[test]
 fn a_put_away_given_up_on_keeps_nothing() {
     use std::io::Read as _;
-    let dir = crate::test_dir::with_limit("notify-", 107 - "/bus".len());
-    let path = dir.path().join("bus");
-    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
-    let started = std::time::Instant::now();
-    let to = path.clone();
-    assert!(!put_away_via(move || std::os::unix::net::UnixStream::connect(&to), "olo-screenshot", Duration::from_millis(200)));
-    assert!(started.elapsed() < Duration::from_secs(2), "the caller waited {:?}", started.elapsed());
-    // The bus's end: what the client said (its handshake's start), then the end of it, the socket let go of.
-    let (mut s, _) = listener.accept().unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    let mut said = Vec::new();
-    let read = s.read_to_end(&mut said);
-    assert!(read.is_ok(), "the socket was kept open: {read:?}");
-    // (Nothing read passes too: on a busy machine the caller's time can run out after the
-    // connect and before the handshake's first word, or before the connect was handed over.
-    // Either is a put-away given up on whole, which is what this test asks; that the client
-    // spoke first, 200 ms doesn't promise.)
-    assert!(said.is_empty() || said.starts_with(b"\0AUTH"), "{said:?}");
+    let (mut bus, client) = std::os::unix::net::UnixStream::pair().unwrap();
+    let guard = Duration::from_secs(10);
+    bus.set_read_timeout(Some(guard)).unwrap();
+    let (done, wait) = mpsc::channel();
+    std::thread::spawn(move || done.send(put_away_via(move |_| Ok(client), "olo-screenshot", Duration::from_secs(1), true).is_some()));
+    let mut greeting = [0; 5];
+    bus.read_exact(&mut greeting).unwrap();
+    assert_eq!(&greeting, b"\0AUTH");
+    assert!(!wait.recv_timeout(guard).unwrap());
+    bus.read_to_end(&mut Vec::new()).expect("the socket was kept open after the caller gave up");
 }
 
 #[test]

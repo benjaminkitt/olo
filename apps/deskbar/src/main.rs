@@ -2076,14 +2076,13 @@ impl Deskbar {
         if let Some(n) = &mut self.status.notifications {
             n.quiet = on;
         }
-        std::thread::spawn(move || {
-            let mut s = olo_protocol::NotificationSettings::load();
-            s.dnd = on;
-            s.dnd_until = until;
-            if let Err(e) = s.save() {
-                tracing::warn!("notification settings: {e}");
-            }
-        });
+        olo_kit::notify::settings::edit(
+            move |s| {
+                s.dnd = on;
+                s.dnd_until = until;
+            },
+            |_| {},
+        );
     }
 
     fn run_command(&mut self, cmd: &str) {

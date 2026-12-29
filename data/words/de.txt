@@ -25364,6 +25364,28 @@ other: {n} neue Einträge in der Aktivität
 one: {n} neuer Eintrag in Agenten-Pins
 other: {n} neue Einträge in Agenten-Pins
 
+{n} notifications
+one: {n} Mitteilung
+other: {n} Mitteilungen
+
+{n} snoozed
+one: {n} zurückgestellt
+other: {n} zurückgestellt
+
+Quiet by schedule
+Ruhezeit laut Zeitplan
+
+{n} recordings
+one: {n} Aufnahme
+other: {n} Aufnahmen
+
+{} of {n} recordings
+one: {} von {n} Aufnahme
+other: {} von {n} Aufnahmen
+
+{} × {} pixels
+{} × {} Pixel
+
 {n} new notifications
 one: {n} neue Mitteilung
 other: {n} neue Mitteilungen

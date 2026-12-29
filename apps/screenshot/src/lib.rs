@@ -1012,7 +1012,7 @@ impl View for Screenshot {
             (Some(Busy::Copying), _, _) => "Copying…".to_owned(),
             (None, Some(dir), _) => olo_kit::tr!("The folder “{}” can’t be found.", self.usual.name(dir)),
             (None, None, _) if !self.note.is_empty() => self.note.clone(),
-            (None, None, Some(s)) => format!("{} × {} pixels", s.image.width(), s.image.height()),
+            (None, None, Some(s)) => olo_kit::tr!("{} × {} pixels", s.image.width(), s.image.height()),
             (None, None, None) => String::new(),
         };
         // Almost level with a row of the form, it's lined up with it (a
