@@ -579,10 +579,19 @@ fn close_evicted(evicted: Vec<Conn>, extra_sockets: Vec<Arc<UnixStream>>) {
 /// because their push queue was full so the caller shuts down their sockets outside `reg`.
 fn push_now(shared: &Shared, reg: &mut Registry) -> (Vec<Conn>, Vec<Arc<UnixStream>>) {
     reg.pushed_at = Some(Instant::now());
-    let wire = Arc::new(WirePush::new(ServerPush::PresenceUpdated(entries_of(reg))));
-    // (With the registry still held: two changes are pushed in the order they were made.)
-    let (evict, extra_sockets) = crate::engine::queue_for_all(&shared.subs, &wire, |sub| matches!(sub.tx, super::PushSink::Stream(_)));
-    (evict.iter().filter_map(|id| reg.conns.remove(id)).collect(), extra_sockets)
+    let (mut removed, mut sockets) = (Vec::new(), Vec::new());
+    loop {
+        let wire = Arc::new(WirePush::new(ServerPush::PresenceUpdated(entries_of(reg))));
+        let (evict, extra) = crate::engine::queue_for_all(&shared.subs, &wire, |sub| matches!(sub.tx, super::PushSink::Stream(_)));
+        sockets.extend(extra);
+        // A full queue changes the list we sent. Keep the registry locked
+        // through each correction so a newer list can never overtake it.
+        let before = reg.conns.len();
+        removed.extend(evict.into_iter().filter_map(|id| reg.conns.remove(&id)));
+        if reg.conns.len() == before {
+            return (removed, sockets);
+        }
+    }
 }
 
 /// A place changed: pushed now, where none was pushed in the last
@@ -806,6 +815,23 @@ mod tests {
         assert_eq!(here.len(), 1, "one person");
         assert!(here[0].places.iter().any(|p| p.conn == other_app), "the other app was put out: {here:?}");
         assert_eq!(here[0].places.len(), 2);
+    }
+
+    #[test]
+    fn a_presence_update_leaves_the_remaining_app_with_the_current_list() {
+        let sam = UserIdentity { handle: "sam".into(), email: String::new(), display_name: "Sam".into(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        let people = People::new(Subs::default());
+        // The third app fills the second queue. Telling it that the
+        // first app left then costs the second one its connection too.
+        let (tx, _first) = mpsc::sync_channel(3);
+        people.join(sam.clone(), PresenceVia::Local, None, false, false, tx, None);
+        let (tx, _second) = mpsc::sync_channel(3);
+        people.join(sam.clone(), PresenceVia::Local, None, false, false, tx, None);
+        let (tx, updates) = mpsc::sync_channel(PUSH_QUEUE_CAP);
+        let current = people.join(sam, PresenceVia::Local, None, false, false, tx, None);
+        let Some(ServerPush::PresenceUpdated(entries)) = updates.try_iter().last() else { panic!("missing presence update") };
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].places.iter().map(|p| p.conn).collect::<Vec<_>>(), [current]);
     }
 
     #[test]
