@@ -5576,7 +5576,6 @@ impl ArmadaEngine {
             let mut last_proc_sample = None;
             while let Some(eng) = weak.upgrade() {
                 eng.monitor_heartbeat_ms.store(now_ms(), Ordering::Relaxed);
-                eng.tell_allowed(false);
                 eng.monitor_at_rest.store(false, Ordering::Relaxed);
                 let joined = eng.ptys.joined();
                 let recheck_paths = !eng.left_named.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
@@ -5592,7 +5591,9 @@ impl ArmadaEngine {
                 let outstanding = workers.dispatch(sessions, sample, joined, recheck_paths);
                 // A reader may have returned a path for retry while we
                 // were dispatching the last terminal.
-                if eng.retry_pin_writer() || outstanding || !eng.left_named.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+                let active = eng.retry_pin_writer() || outstanding || !eng.left_named.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+                let retry = eng.allowances_due(!active).is_some_and(|through| !workers.approvals(through));
+                if active || retry {
                     std::thread::park_timeout(Duration::from_millis(600));
                     continue;
                 }
@@ -5601,7 +5602,6 @@ impl ArmadaEngine {
                 // ("idle costs nothing": a host with no agents). The engine isn't held
                 // meanwhile; its going away wakes this too (`Drop`).
                 let ptys = eng.ptys.clone();
-                eng.tell_allowed(true);
                 eng.monitor_at_rest.store(true, Ordering::Relaxed);
                 drop(eng);
                 ptys.wait_for_another(joined);
@@ -22295,7 +22295,7 @@ esac
         let told = events_of(&eng, EventKind::ApprovalResolved);
         assert_eq!(told.len(), 1, "{told:?}");
         assert!(told[0].summary.contains("cargo test -p olo-armada-core"), "{}", told[0].summary);
-        eng.tell_allowed(true);
+        eng.tell_allowed(Instant::now());
         let told = events_of(&eng, EventKind::ApprovalResolved);
         assert_eq!(told.len(), 2);
         assert!(told[1].summary.contains("auto-approved 1 more") && told[1].summary.contains("ls -la"), "{}", told[1].summary);

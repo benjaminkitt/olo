@@ -502,6 +502,63 @@ fn a_codex_turn_between_idle_looks_survives_a_refused_save() {
 }
 
 #[test]
+fn a_held_approval_write_does_not_stop_the_monitor_heartbeat() {
+    monitor_during_approval_write(true);
+}
+
+#[test]
+fn a_held_approval_write_does_not_keep_an_idle_monitor_awake() {
+    monitor_during_approval_write(false);
+}
+
+fn monitor_during_approval_write(active: bool) {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let policy = olo_armada_proto::AgentPolicy { auto_approve: true, auto_approve_after_secs: 0, ..Default::default() };
+    let work = with_fake_claude(&eng, &dir, SHOWS, policy, vec![]);
+    until("the monitor to rest", 30, &|| eng.monitor_at_rest.load(Ordering::Relaxed));
+    if active {
+        show(&work, 0, CLAUDE_IDLE);
+        assert!(start(&eng, BUILDER).ok);
+        until("Claude prompt", 30, &|| state_of(&eng) == AgentState::Idle);
+    }
+    for command in ["pwd", "ls"] {
+        let ask = serde_json::json!({"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":command}});
+        assert!(hook(&eng, ask).is_some());
+    }
+    assert_eq!(events_of(&eng, EventKind::ApprovalResolved).len(), 1);
+    let moved = eng.db.with_conn(|_| {
+        // Hold the writer across the batch, as during a stalled commit.
+        // With no live terminal the monitor should flush even a fresh batch.
+        if active {
+            let mut windows = eng.auto_allowed.lock().unwrap();
+            let window = windows.get_mut(&key()).unwrap();
+            window.since = window.since.checked_sub(hooks::ALLOWED_WINDOW).unwrap();
+            wake_monitor(&eng);
+        } else {
+            eng.ptys.wake_watchers();
+        }
+        let by = Instant::now() + Duration::from_secs(5);
+        let mut consumed = None;
+        while Instant::now() < by {
+            if !eng.auto_allowed.lock().unwrap().contains_key(&key()) {
+                let tick = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
+                if active && tick != *consumed.get_or_insert(tick) || !active && eng.monitor_at_rest.load(Ordering::Relaxed) {
+                    return true;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    });
+    assert!(moved, "the monitor stalled behind the approval writer (live agent: {active})");
+    until("the deferred approval", 30, &|| events_of(&eng, EventKind::ApprovalResolved).len() >= 2);
+    let events = events_of(&eng, EventKind::ApprovalResolved);
+    assert_eq!(events.len(), 2);
+    assert!(events[0].summary.contains("pwd") && events[1].summary.contains("ls"));
+}
+
+#[test]
 fn watching_a_second_agent_continues_while_a_codex_record_is_held() {
     let (eng, dir) = test_engine();
     let _stop = StopFixture(&eng);

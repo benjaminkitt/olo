@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::thread;
+use std::time::Instant;
 
 use olo_armada_pty::{ProcTable, PtySession};
 
@@ -43,16 +44,27 @@ impl<S> Drop for Look<S> {
 enum Job<S> {
     Terminal(Look<S>),
     RecheckPaths,
+    Approvals,
 }
 
 pub(super) struct Queue<S> {
     pub engine: Weak<ArmadaEngine>,
     jobs: Mutex<Option<VecDeque<Job<S>>>>,
     checking_paths: AtomicBool,
+    // One queued or running writer. A later request can extend the
+    // cutoff while the database is busy without queuing another job.
+    approvals: Mutex<Option<Instant>>,
     ready: Condvar,
 }
 
 impl<S> Queue<S> {
+    fn queue_approvals(&self) {
+        if let Some(jobs) = self.jobs.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            jobs.push_back(Job::Approvals);
+            self.ready.notify_one();
+        }
+    }
+
     fn pop(&self) -> Option<Job<S>> {
         let jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
         let mut jobs = self.ready.wait_while(jobs, |jobs| jobs.as_ref().is_some_and(VecDeque::is_empty)).unwrap_or_else(|e| e.into_inner());
@@ -63,6 +75,19 @@ impl<S> Queue<S> {
         loop {
             match self.pop()? {
                 Job::Terminal(look) => return Some(look),
+                Job::Approvals => {
+                    let through = self.approvals.lock().unwrap_or_else(|e| e.into_inner()).unwrap();
+                    if let Some(engine) = self.engine.upgrade() {
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| engine.tell_allowed(through)));
+                    }
+                    let mut requested = self.approvals.lock().unwrap_or_else(|e| e.into_inner());
+                    if *requested == Some(through) {
+                        *requested = None;
+                    } else {
+                        drop(requested);
+                        self.queue_approvals();
+                    }
+                }
                 Job::RecheckPaths => {
                     // Rechecking a path after a refused database write
                     // can wait on the same disk as a terminal read.
@@ -85,16 +110,14 @@ pub(super) struct Pool<S> {
 
 impl<S: Default + Send + 'static> Pool<S> {
     pub fn new(engine: Weak<ArmadaEngine>, run: fn(&Queue<S>)) -> Self {
-        let queue = Arc::new(Queue { engine, jobs: Mutex::new(Some(VecDeque::new())), checking_paths: AtomicBool::new(false), ready: Condvar::new() });
+        let queue = Arc::new(Queue { engine, jobs: Mutex::new(Some(VecDeque::new())), checking_paths: AtomicBool::new(false), approvals: Mutex::new(None), ready: Condvar::new() });
         Self { queue, slots: HashMap::new(), run, readers: 0 }
     }
 
-    /// Keep the queue in arrival order. A busy terminal skips this
-    /// pass, so even a stalled reader cannot build a backlog of looks.
-    pub fn dispatch(&mut self, sessions: Vec<Arc<PtySession>>, sample: bool, joined: u64, recheck_paths: bool) -> bool {
+    fn start_readers(&mut self) {
         // One terminal can replace a blocked one. Its predecessor may
         // still occupy a reader after it leaves the manager's list.
-        while (!sessions.is_empty() || recheck_paths) && self.readers < READERS {
+        while self.readers < READERS {
             let (queue, run) = (self.queue.clone(), self.run);
             let reader = thread::Builder::new().name("armada-watch".into()).spawn(move || while std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&queue))).is_err() {});
             if let Err(why) = reader {
@@ -102,6 +125,34 @@ impl<S: Default + Send + 'static> Pool<S> {
                 break;
             }
             self.readers += 1;
+        }
+    }
+
+    /// A last approval can fall due as the monitor goes to sleep.
+    /// The writer finishes independently, without waking the monitor.
+    pub fn approvals(&mut self, through: Instant) -> bool {
+        if self.readers == 0 {
+            self.start_readers();
+            if self.readers == 0 {
+                return false;
+            }
+        }
+        let mut requested = self.queue.approvals.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(old) = requested.as_mut() {
+            *old = (*old).max(through);
+        } else {
+            *requested = Some(through);
+            drop(requested);
+            self.queue.queue_approvals();
+        }
+        true
+    }
+
+    /// Keep the queue in arrival order. A busy terminal skips this
+    /// pass, so even a stalled reader cannot build a backlog of looks.
+    pub fn dispatch(&mut self, sessions: Vec<Arc<PtySession>>, sample: bool, joined: u64, recheck_paths: bool) -> bool {
+        if !sessions.is_empty() || recheck_paths {
+            self.start_readers();
         }
         let present: HashSet<&str> = sessions.iter().map(|s| s.pty_id.as_str()).collect();
         self.slots.retain(|id, _| present.contains(id.as_str()));

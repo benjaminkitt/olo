@@ -1279,12 +1279,20 @@ impl ArmadaEngine {
         }
     }
 
-    /// Tells the allowances gathered in windows that have ended (all of them, with
-    /// `all`), one event an agent.
-    pub(super) fn tell_allowed(&self, all: bool) {
+    /// Limit a deferred flush to the windows due at this look. A new
+    /// window opened while the writer was busy gets its full minute.
+    pub(super) fn allowances_due(&self, resting: bool) -> Option<Instant> {
+        let now = Instant::now();
+        let through = if resting { now } else { now.checked_sub(ALLOWED_WINDOW)? };
+        let windows = self.auto_allowed.lock().unwrap_or_else(|e| e.into_inner());
+        windows.values().map(|window| window.since).filter(|since| *since <= through).max()
+    }
+
+    /// Tell each agent's allowances in one event, off the monitor thread.
+    pub(super) fn tell_allowed(&self, through: Instant) {
         let due: Vec<((String, String), Allowed)> = {
             let mut windows = self.auto_allowed.lock().unwrap_or_else(|e| e.into_inner());
-            let ended: Vec<(String, String)> = windows.iter().filter(|(_, w)| all || w.since.elapsed() >= ALLOWED_WINDOW).map(|(k, _)| k.clone()).collect();
+            let ended: Vec<(String, String)> = windows.iter().filter(|(_, w)| w.since <= through).map(|(k, _)| k.clone()).collect();
             ended.into_iter().filter_map(|k| windows.remove(&k).map(|w| (k, w))).collect()
         };
         for (key, window) in due {
