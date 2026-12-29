@@ -32,6 +32,7 @@ use std::{
 };
 
 use crate::fs;
+use olo_files::kept::Locked;
 use olo_files::trash::{Folders, GivesModes, MODES, OpenedUp, Receipt, Restored, Unshut, hold_folders};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -657,7 +658,7 @@ impl Worker<'_> {
         // (And no program is putting an item in these two folders, or taking
         // one out, as they go: a host's daemon does that from the folders it
         // opened. Waited for before the stage is made: a Stop leaves none.)
-        let held = hold_folders(&turn, Folders::Change, &mut || self.check())?;
+        let held = hold_folders(&*turn, Folders::Change, &mut || self.check())?;
         let mut stages = trash_stages(trash)?;
         let mut unrecovered = Unrecovered::default();
         let protected = protected_records(&stages, &files, &info, &mut unrecovered);
@@ -3086,23 +3087,16 @@ fn retire_empty_stage(stage: &Path) -> bool {
     close_stage(stage, &trash_files, &contents, unshut, restored);
     ["files", "info", STAGE_JOURNAL].iter().all(|name| sfs::symlink_metadata(stage.join(name)).is_err_and(|error| error.kind() == io::ErrorKind::NotFound))
 }
-/// One emptying of a Trash at a time, in whatever process: the turn is an
-/// exclusive lock on the Trash's own folder, let go when it is dropped — or
-/// when its process ends, however it ends, which is how a stage left by one
-/// that died is known (`recover_trash`). `wait` is asked while another
-/// holds it (a Stop ends the wait; an error is returned as it is).
-fn trash_turn(trash: &Path, wait: &mut dyn FnMut() -> io::Result<()>) -> io::Result<File> {
-    let dir = File::open(trash)?;
+/// Only one process may empty or recover this Trash at a time. `Locked`
+/// unlocks the folder before closing it. Otherwise a child between fork
+/// and exec can keep the lock and make startup recovery skip the Trash.
+fn trash_turn(trash: &Path, wait: &mut dyn FnMut() -> io::Result<()>) -> io::Result<Locked> {
     loop {
-        // SAFETY: `dir` is open for as long as the call.
-        if unsafe { libc::flock(dir.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Ok(dir);
+        match Locked::new(File::open(trash)?) {
+            Ok(turn) => return Ok(turn),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => wait()?,
+            Err(e) => return Err(e),
         }
-        let e = io::Error::last_os_error();
-        if e.kind() != io::ErrorKind::WouldBlock {
-            return Err(e);
-        }
-        wait()?;
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
@@ -3195,11 +3189,6 @@ fn recover_stages(
         unrecovered.extend(observed);
     }
     (recovered, unrecovered)
-}
-
-#[cfg(test)]
-fn put_back_stage(stage: &Path, files: &Path, info: &Path) -> (usize, Unrecovered) {
-    recover_stages(&[stage.to_path_buf()], files, info, &mut BTreeSet::new(), &mut BTreeSet::new(), &mut MissingClaims::default(), None)
 }
 
 fn keep_unverified_stage(stage: &Path, error: io::Error, kept: &mut Unrecovered, blocked: &mut BTreeSet<OsString>, claims: &mut MissingClaims) {
@@ -5261,8 +5250,12 @@ mod tests {
         let turn = trash_turn(trash, &mut || Ok(())).unwrap();
         assert_eq!(recover_trash(trash), (0, Unrecovered::default()), "nothing while an emptying has its turn");
         assert!(stage.join("files/plain.txt").exists());
+        // A child starting between fork and exec still holds the same
+        // open file description when the emptying finishes.
+        let inherited = turn.try_clone().unwrap();
         drop(turn);
         assert_eq!(recover_trash(trash), (2, Unrecovered::default()), "both items came back");
+        drop(inherited);
         let mode = |p: &Path| sfs::metadata(p).unwrap().permissions().mode() & 0o7777;
         let (modes, record) = (["Big", "Big/in%side", "Big/given"].map(|name| mode(&files.join(name))), info.join("Big.trashinfo").exists() && info.join("plain.txt.trashinfo").exists());
         let (whole, left) = (sfs::read_to_string(files.join("Big/in%side/a.txt")).ok(), entries(trash));
@@ -5348,9 +5341,7 @@ mod tests {
         let first = (recover_trash(trash).0, entries(&files), stage.join("info/Big.trashinfo").exists(), mode(stage.join("files/Big/shut")));
         let _ = sfs::set_permissions(stage.join("files/Big/shut"), sfs::Permissions::from_mode(0o755));
         REFUSED.set(None);
-        // (Its turn isn't asked for again: a program another test starts just then has a copy of
-        // the first one's lock till it runs.)
-        let then = (put_back_stage(&stage, &files, &info).0, mode(files.join("Big/stuck")), mode(files.join("Big/shut")), info.join("Big.trashinfo").exists(), entries(trash));
+        let then = (recover_trash(trash).0, mode(files.join("Big/stuck")), mode(files.join("Big/shut")), info.join("Big.trashinfo").exists(), entries(trash));
         let _ = std::process::Command::new("chmod").args(["-R", "u+rwx"]).arg(trash).status();
         assert_eq!(first, (1, vec!["plain.txt".into()], true, Some(0o555)));
         assert_eq!(then, (1, Some(0o555), Some(0o755), true, vec!["files".into(), "info".into()]));
@@ -5406,8 +5397,7 @@ mod tests {
             UNSEEN.set(Some(record.clone()));
             let first = (recover_trash(trash).0, entries(&files), stage.join("files/note").exists(), record.exists());
             UNSEEN.set(None);
-            // (Its turn isn't asked for again, as above.)
-            let then = (put_back_stage(&stage, &files, &info).0, entries(&files), entries(&info), entries(trash));
+            let then = (recover_trash(trash).0, entries(&files), entries(&info), entries(trash));
             assert_eq!(first, (0, Vec::new(), true, true), "beside it: {beside}");
             assert_eq!(then, (1, vec!["note".into()], vec!["note.trashinfo".into()], vec!["files".into(), "info".into()]));
         }
@@ -5427,8 +5417,7 @@ mod tests {
         ONE_NAME.set(true);
         let first = (recover_trash(trash).0, entries(&files), entries(&info), ["files/note", "info/note.trashinfo"].map(|left| stage.join(left).exists()));
         sfs::remove_file(files.join("note")).unwrap();
-        // (Its turn isn't asked for again, as above.)
-        let back = put_back_stage(&stage, &files, &info).0;
+        let back = recover_trash(trash).0;
         ONE_NAME.set(false);
         assert_eq!(first, (0, vec!["note".into()], Vec::new(), [true; 2]));
         assert_eq!((back, sfs::read_to_string(files.join("note")).ok().as_deref()), (1, Some("left")));
@@ -5494,8 +5483,7 @@ mod tests {
         assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
         assert_eq!((recover_trash(trash).0, entries(&files), stage.join(MODES).exists()), (0, Vec::new(), true));
         sfs::remove_file(stage.join(MODES)).unwrap();
-        // (Its turn isn't asked for again, as above.)
-        assert_eq!((put_back_stage(&stage, &files, &info).0, entries(&files), entries(trash)), (1, vec!["note".into()], vec!["files".into(), "info".into()]));
+        assert_eq!((recover_trash(trash).0, entries(&files), entries(trash)), (1, vec!["note".into()], vec!["files".into(), "info".into()]));
     }
 
     /// What an emptying must never touch, and what it must not lose
