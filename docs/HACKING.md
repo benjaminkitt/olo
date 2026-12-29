@@ -8872,10 +8872,13 @@ for a 3-second `sleep`.
   restart ends: pointer and keyboard leave, frame callbacks fire, popups
   are dismissed, selections are cancelled. The program's requests wait.
   On the next app_server the proxy remakes the objects with the same
-  ids, matches globals by interface and order, commits each window's
-  role and acknowledges its configure, then commits the contents. The
-  waiting requests go on after that. The program never notices, and the
-  window returns to its place and depth (same pid, new client;
+  ids. It matches displays by the connector names the program received.
+  A missing or duplicate name retires that display's old registry entry.
+  Other globals and unnamed displays follow their previous order.
+  The proxy waits for the seat to announce touch before it restores a
+  touch device. It commits each window's role and acknowledges its
+  configure, then commits the contents. The waiting requests follow.
+  The window returns to its place and depth (same pid, new client;
   `Placement::depth` keeps the stacking whatever order programs
   reconnect in: `layout.rs`). Objects app_server made (offers, buffers
   it sends: ids from 0xff000000) die with it; the program's ids for the

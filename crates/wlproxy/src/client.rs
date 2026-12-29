@@ -107,6 +107,11 @@ enum Extra {
         used: bool,
     },
     Region(Rects),
+    /// Contacts whose down reached the program on this connection.
+    Touch {
+        contacts: HashSet<i32>,
+        frame: bool,
+    },
     XdgSurface {
         surface: u32,
         role: Option<u32>,
@@ -152,6 +157,14 @@ struct Parent {
     global: Option<u32>,
 }
 
+/// The program still owns this object. A later registry announcement,
+/// seat capability or app_server can let us make it again.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Waiting {
+    Input,
+    Touch(u32),
+}
+
 struct Obj {
     iface: &'static Interface,
     version: u32,
@@ -167,6 +180,7 @@ struct Obj {
     /// Can't be made again: requests to it are dropped until the program
     /// destroys it.
     zombie: bool,
+    waiting: Option<Waiting>,
     /// Destroyed; the id is free again after wl_display.delete_id.
     destroyed: bool,
     /// Taken from this app_server by us (`split`: it is on another now,
@@ -181,27 +195,15 @@ struct Obj {
 
 impl Obj {
     fn new(iface: &'static Interface, version: u32, seq: u64) -> Obj {
-        Obj { iface, version, seq, create: None, parent: None, global: None, unsent: true, zombie: false, destroyed: false, left: false, slots: Vec::new(), x: Extra::None }
+        Obj { iface, version, seq, create: None, parent: None, global: None, unsent: true, zombie: false, waiting: None, destroyed: false, left: false, slots: Vec::new(), x: Extra::None }
     }
 
     fn live(&self) -> bool {
-        !self.zombie && !self.destroyed && !self.unsent && !self.left
+        !self.zombie && self.waiting.is_none() && !self.destroyed && !self.unsent && !self.left
     }
 
     fn binding(&self, id: u32) -> Parent {
         Parent { id, seq: self.seq, iface: self.iface, version: self.version, global: self.global }
-    }
-
-    /// A side can lack the manager the program knows from its main
-    /// connection. Keep the bind and its inhibitors for the next screen.
-    /// The inhibitor can outlive its manager, so use its saved binding.
-    fn waiting_for_shortcuts(&self, globals: &[Global]) -> bool {
-        let global = match self.iface.name {
-            SHORTCUT_MANAGER => self.global,
-            SHORTCUT_INHIBITOR => self.parent.and_then(|p| p.global),
-            _ => return false,
-        };
-        globals.iter().any(|g| Some(g.name) == global && g.up.is_none())
     }
 
     fn end_inhibition(&mut self, id: u32) -> Option<Msg> {
@@ -214,6 +216,8 @@ impl Obj {
 struct Global {
     /// The name the program knows it by.
     name: u32,
+    /// Connector from wl_output.name, if the program has heard it.
+    connector: Option<Vec<u8>>,
     iface: &'static Interface,
     /// Minimum version for a replacement. A side keeps the version from the split.
     version: u32,
@@ -227,6 +231,8 @@ struct Global {
 enum Temp {
     Filler,
     Barrier(Phase),
+    Output(u32),
+    OutputNames,
     /// Everything before it has been done by app_server, and said
     /// (`split::gate`).
     Gate,
@@ -268,8 +274,11 @@ pub struct Client {
     /// Requests waiting to be passed on.
     queue: VecDeque<Msg>,
     globals: Vec<Global>,
-    /// Globals the new app_server announced while replaying.
+    /// Globals the new app_server announced while replaying. A side keeps
+    /// these up to date for later binds to names from the main connection.
     fresh: Vec<(u32, &'static Interface, u32)>,
+    /// Connector names by the new app_server's registry number during replay.
+    output_names: HashMap<u32, Vec<u8>>,
     /// The program's ids for app_server's objects, and back.
     s_up: HashMap<u32, u32>,
     s_down: HashMap<u32, u32>,
@@ -300,9 +309,6 @@ pub struct Client {
     /// 0 for the surface (`unlink`), because `wl_data_device.leave` names
     /// no surface. Only devices the program still has are here.
     focus: HashMap<u32, u32>,
-    /// The program's touches, not made again on a new app_server until
-    /// its seat says it has touch (`replay_objects`): (wl_touch, wl_seat).
-    waiting_touch: Vec<(u32, u32)>,
     /// What the program was last told of a surface's scale, by object and
     /// event (`told_again`).
     told: HashMap<(u32, u16), u32>,
@@ -389,6 +395,7 @@ impl Client {
             queue: VecDeque::new(),
             globals: Vec::new(),
             fresh: Vec::new(),
+            output_names: HashMap::new(),
             s_up: HashMap::new(),
             s_down: HashMap::new(),
             graveyard: HashMap::new(),
@@ -400,7 +407,6 @@ impl Client {
             pending_toplevel_states: HashMap::new(),
             sent_toplevel_states: HashMap::new(),
             focus: HashMap::new(),
-            waiting_touch: Vec::new(),
             told: HashMap::new(),
             held: HashMap::new(),
             seen: HashMap::new(),
@@ -522,14 +528,20 @@ impl Client {
         let Some(obj) = self.objs.get(&msg.id) else { return };
         let iface = obj.iface;
         let desc = &iface.requests[msg.op as usize];
-        if desc.is_destructor && self.side.is_some() && obj.waiting_for_shortcuts(&self.globals) {
-            self.forget(msg.id, true);
+        let new = msg.new_id();
+        if obj.waiting.is_some() && new.is_none() {
+            if desc.is_destructor {
+                self.forget(msg.id, true);
+            }
             return;
         }
         let mut doomed = obj.zombie;
         for (i, t) in desc.signature.iter().enumerate() {
             if let ArgumentType::Object(null) = t {
                 let o = msg.uint(i);
+                if new.is_none() && self.objs.get(&o).is_some_and(|o| o.waiting.is_some()) {
+                    return;
+                }
                 if o != 0 && self.is_zombie(o) {
                     if *null == AllowNull::Yes {
                         msg.args[i] = Arg::Object(0);
@@ -542,7 +554,6 @@ impl Client {
         if !doomed && msg.id >= SERVER_START && !self.s_up.contains_key(&msg.id) {
             doomed = true;
         }
-        let new = msg.new_id();
         if let Some(new) = new
             && let Some(o) = self.objs.get_mut(&new)
         {
@@ -575,9 +586,9 @@ impl Client {
                     m
                 });
                 o.parent = parent;
-                if self.side.is_some() && o.waiting_for_shortcuts(&self.globals) {
-                    return;
-                }
+            }
+            if self.defer_input(new) {
+                return;
             }
         }
         // The scale held for a surface this shows is the program's now.
@@ -604,6 +615,7 @@ impl Client {
             let x = match self.objs[&new].iface.name {
                 "wl_surface" => Extra::Surface(Box::new(Surface { stack: vec![new], ..Default::default() })),
                 "wl_region" => Extra::Region(Vec::new()),
+                "wl_touch" => Extra::Touch { contacts: HashSet::new(), frame: false },
                 "wl_shm_pool" => Extra::Pool { size: msg.int(2) },
                 "zwp_linux_buffer_params_v1" => Extra::Params { adds: Vec::new(), used: false },
                 "xdg_surface" => {
@@ -662,10 +674,12 @@ impl Client {
                     o.global = Some(msg.uint(0));
                 }
                 let Some(g) = self.globals.iter().find(|g| g.name == msg.uint(0)) else { return false };
-                if g.iface.name.as_bytes() != msg.str(1) || msg.uint(2) > g.up_version {
+                if g.iface.name.as_bytes() != msg.str(1) {
                     return false;
                 }
-                let Some(up) = g.up else { return self.side.is_some() && g.iface.name == SHORTCUT_MANAGER };
+                let Some(up) = g.up.filter(|_| msg.uint(2) <= g.up_version) else {
+                    return self.side.is_some() && matches!(g.iface.name, "wl_seat" | SHORTCUT_MANAGER);
+                };
                 msg.args[0] = Arg::Uint(up);
             }
             ("wl_surface", _) => {
@@ -1100,14 +1114,16 @@ impl Client {
                 _ => id,
             };
             // Ours?
-            if let Some((iface, _)) = self.temps.get(&id) {
+            if let Some((iface, kind)) = self.temps.get(&id) {
                 let desc = iface.events.get(op as usize).ok_or("bad event")?;
-                decode(id, op, &body, desc.signature, &mut self.up.as_mut().unwrap().infds)?;
-                if desc.name == "done"
-                    && let Some((_, Temp::Barrier(phase))) = self.temps.get(&id)
-                {
-                    let phase = *phase;
-                    self.barrier(phase);
+                let msg = decode(id, op, &body, desc.signature, &mut self.up.as_mut().unwrap().infds)?;
+                match (desc.name, kind) {
+                    ("name", Temp::Output(up)) if !msg.str(0).is_empty() => {
+                        self.output_names.insert(*up, msg.str(0).to_vec());
+                    }
+                    ("done", Temp::OutputNames) => self.replay_objects(),
+                    ("done", Temp::Barrier(phase)) => self.barrier(*phase),
+                    _ => {}
                 }
                 continue;
             }
@@ -1241,7 +1257,7 @@ impl Client {
                     Some(g) => g.name,
                     None => {
                         let name = self.global_name(up);
-                        self.globals.push(Global { name, iface: known, version, up_version: version, up: Some(up) });
+                        self.globals.push(Global { name, connector: None, iface: known, version, up_version: version, up: Some(up) });
                         name
                     }
                 };
@@ -1251,6 +1267,12 @@ impl Client {
             ("wl_registry", "global_remove") => {
                 if matches!(self.phase, Phase::Globals) {
                     self.fresh.retain(|f| f.0 != msg.uint(0));
+                    self.output_names.remove(&msg.uint(0));
+                    for (_, kind) in self.temps.values_mut() {
+                        if matches!(kind, Temp::Output(up) if *up == msg.uint(0)) {
+                            *kind = Temp::Other;
+                        }
+                    }
                     return false;
                 }
                 let Some(g) = self.globals.iter_mut().find(|g| g.up == Some(msg.uint(0))) else { return false };
@@ -1262,9 +1284,39 @@ impl Client {
                     *busy = false;
                 }
             }
+            ("wl_output", "name") if !msg.str(0).is_empty() => {
+                if let Some(name) = self.objs.get(&msg.id).and_then(|o| o.global)
+                    && let Some(g) = self.globals.iter_mut().find(|g| g.name == name && g.up.is_some())
+                {
+                    g.connector = Some(msg.str(0).to_vec());
+                }
+            }
             // A destroy can cross an enter or leave in flight. Neither
             // event can name a null surface, even on a side connection.
             ("wl_pointer" | "wl_keyboard", "enter" | "leave") if !self.has_surface(msg.uint(1)) => return false,
+            // Only the down names a surface. If it crossed a destroy,
+            // drop the rest of that finger's events too. Other fingers
+            // in the same frame can still belong to a live surface.
+            ("wl_touch", _) => {
+                let valid = name != "down" || self.has_surface(msg.uint(2));
+                let Some(Extra::Touch { contacts, frame }) = self.objs.get_mut(&msg.id).map(|o| &mut o.x) else { return false };
+                let send = match name {
+                    "down" => valid && contacts.insert(msg.int(3)),
+                    "shape" | "orientation" => contacts.contains(&msg.int(0)),
+                    "motion" => contacts.contains(&msg.int(1)),
+                    "up" => contacts.remove(&msg.int(2)),
+                    "frame" => return std::mem::take(frame),
+                    "cancel" => {
+                        let had = !contacts.is_empty();
+                        contacts.clear();
+                        *frame = false;
+                        return had;
+                    }
+                    _ => false,
+                };
+                *frame |= send;
+                return send;
+            }
             // Nothing is noted for a device the program has released.
             // app_server sent these before it heard of the release, and
             // `unlink` forgot the device's input when it went.
@@ -1515,6 +1567,7 @@ impl Client {
         self.s_up.clear();
         self.s_down.clear();
         self.fresh.clear();
+        self.output_names.clear();
         self.highest_up = 1;
         if let Some(x) = self.xlate.as_mut() {
             x.reset();
@@ -1529,6 +1582,11 @@ impl Client {
         self.objs.retain(|_, o| !o.left || o.zombie);
         for o in self.objs.values_mut() {
             o.left = false;
+            o.waiting = None;
+            if let Extra::Touch { contacts, frame } = &mut o.x {
+                contacts.clear();
+                *frame = false;
+            }
         }
         if replaying {
             // The program already heard what ended on the old screen.
@@ -1673,6 +1731,7 @@ impl Client {
 
     fn barrier(&mut self, phase: Phase) {
         match phase {
+            Phase::Globals if self.probe_outputs() => {}
             Phase::Globals => self.replay_objects(),
             Phase::Configure => self.replay_contents(),
             _ => {}
@@ -1683,9 +1742,31 @@ impl Client {
         self.objs.iter().filter(|(_, o)| o.iface.name == "wl_registry" && o.live()).map(|(id, _)| *id).collect()
     }
 
-    /// Match the new app_server's globals to the ones the program knows
-    /// (same interface, in order), tell it of any that came or went, and
-    /// make every object again.
+    /// The registry gives us only numbers. Ask for connector names
+    /// before restoring bindings if the program knew any on this display.
+    /// A program using older wl_output versions needs no extra round trip.
+    fn probe_outputs(&mut self) -> bool {
+        if self.side.is_some() || !self.globals.iter().any(|g| g.up.is_some() && g.connector.is_some()) {
+            return false;
+        }
+        let Some(registry) = self.registries().into_iter().next() else { return false };
+        let bind = request(self.objs[&registry].iface, "bind");
+        let outputs: Vec<_> = self.fresh.iter().copied().filter(|(_, iface, version)| iface.name == "wl_output" && *version >= 4).collect();
+        if outputs.is_empty() {
+            return false;
+        }
+        for (up, iface, _) in outputs {
+            let id = self.temp(iface, Temp::Output(up));
+            self.send_up(Msg::new(registry, bind, vec![Arg::Uint(up), Arg::Str(Some(b"wl_output".to_vec())), Arg::Uint(4), Arg::NewId(id)]));
+            self.send_up(Msg::new(id, request(iface, "release"), vec![]));
+        }
+        let id = self.temp(Self::callback_iface(), Temp::OutputNames);
+        self.send_up(Msg::new(1, request(ifs::display(), "sync"), vec![Arg::NewId(id)]));
+        true
+    }
+
+    /// Match the new app_server's globals to the ones the program knows,
+    /// report any that came or went, and make every object again.
     fn replay_objects(&mut self) {
         let mut fresh = std::mem::take(&mut self.fresh);
         fresh.sort_by_key(|f| f.0);
@@ -1696,18 +1777,34 @@ impl Client {
         // split. Match what its last screen lacked after the survivors.
         let mut olds: Vec<usize> = (0..self.globals.len()).filter(|&i| self.side.is_some() || self.globals[i].up.is_some()).collect();
         olds.sort_by_key(|&i| (self.globals[i].up.is_none(), self.globals[i].up, self.globals[i].name));
+        // Reserve each named output for its connector before matching
+        // unnamed ones in order. Duplicate names on either side are
+        // ambiguous. Retire them and let the program bind fresh globals.
+        let names = std::mem::take(&mut self.output_names);
+        let mut displays = HashMap::new();
+        for (&up, name) in &names {
+            let mut old = olds.iter().copied().filter(|&i| self.globals[i].connector.as_ref() == Some(name));
+            if names.values().filter(|n| *n == name).count() > 1 {
+                displays.insert(up, None);
+            } else if let Some(i) = old.next() {
+                displays.insert(up, old.next().is_none().then_some(i));
+            }
+        }
         for g in &mut self.globals {
             g.up = None;
         }
         let registries = self.registries();
         let mut added = Vec::new();
-        for (up, iface, version) in fresh {
+        for &(up, iface, version) in &fresh {
             // Only reuse an existing client global when the replacement
             // advertises at least the previously advertised version; on a
             // downgrade, retire the old global via `global_remove` and
             // announce a fresh name at the lower version so the client
             // discovers the supported version.
-            match olds.iter().position(|&i| std::ptr::eq(self.globals[i].iface, iface) && version >= self.globals[i].version) {
+            match olds.iter().position(|&i| {
+                let g = &self.globals[i];
+                std::ptr::eq(g.iface, iface) && version >= g.version && displays.get(&up).map_or(g.connector.is_none(), |matched| *matched == Some(i))
+            }) {
                 Some(at) => {
                     let i = olds.remove(at);
                     self.globals[i].up = Some(up);
@@ -1724,6 +1821,8 @@ impl Client {
         // connection's; what this app_server lacks of them, the window
         // does without, and what it has besides is not the program's.)
         if self.side.is_some() {
+            self.fresh = fresh;
+            self.match_shared_globals();
             olds.clear();
             added.clear();
         }
@@ -1735,7 +1834,7 @@ impl Client {
         }
         for (up, iface, version) in added {
             let name = self.global_name(up);
-            self.globals.push(Global { name, iface, version, up_version: version, up: Some(up) });
+            self.globals.push(Global { name, connector: None, iface, version, up_version: version, up: Some(up) });
             for &r in &registries {
                 self.send_down(Msg::new(r, event(reg, "global"), vec![Arg::Uint(name), Arg::Str(Some(iface.name.as_bytes().to_vec())), Arg::Uint(version)]));
             }
@@ -1763,22 +1862,7 @@ impl Client {
         }
         let mut order: Vec<(u64, u32)> = self.objs.iter().filter(|(id, o)| **id > 1 && **id < SERVER_START && o.live() && o.iface.name != "wl_registry").map(|(id, o)| (o.seq, *id)).collect();
         order.sort_unstable();
-        self.waiting_touch.clear();
         for &(_, id) in &order {
-            // A touch waits for its seat to say it has touch: a new
-            // app_server's seat gets its touch screen only as libinput
-            // finds it (seconds after it starts, 2026-11-05), and asked for
-            // a touch before, it ends the program's connection ("missing
-            // touch capability": Chrome and Slack gone after an upgrade).
-            // Made again as soon as the seat has it (`event`); a program
-            // told it hasn't lets its touch go.
-            if let Some(seat) = self.touch_seat(id) {
-                if let Some(o) = self.objs.get_mut(&id) {
-                    o.zombie = true;
-                }
-                self.waiting_touch.push((id, seat));
-                continue;
-            }
             if self.objs.get(&id).is_some_and(|o| o.iface.name == "wl_surface") {
                 self.dodge_surface_id();
             }
@@ -1812,7 +1896,7 @@ impl Client {
     /// yet used.
     fn replay_setters(&mut self, id: u32) {
         let Some(o) = self.objs.get(&id) else { return };
-        if o.zombie {
+        if o.zombie || o.waiting.is_some() {
             return;
         }
         let mut msgs: Vec<(Msg, Option<u64>)> = o.slots.iter().filter_map(|(_, m, obj_seq, _)| m.dup().ok().map(|m| (m, Some(*obj_seq)))).collect();
@@ -1848,15 +1932,11 @@ impl Client {
         if caps & TOUCH == 0 {
             return;
         }
-        let (now, still) = std::mem::take(&mut self.waiting_touch).into_iter().partition(|&(_, s)| s == seat);
-        self.waiting_touch = still;
-        for (id, _) in now {
-            let Some(o) = self.objs.get_mut(&id) else { continue };
-            if o.destroyed || !o.zombie {
-                continue;
-            }
+        let now: Vec<_> = self.objs.iter().filter_map(|(&id, o)| (o.waiting == Some(Waiting::Touch(seat)) && !o.destroyed && !o.zombie && self.touch_seat(id) == Some(seat)).then_some(id)).collect();
+        for id in now {
+            let o = self.objs.get_mut(&id).unwrap();
             let Some(create) = o.create.as_ref().and_then(|m| m.dup().ok()) else { continue };
-            o.zombie = false;
+            o.waiting = None;
             if debug() {
                 eprintln!("olo-wlproxy: pid {}: wl_touch@{id} made again (its seat has touch now)", self.pid);
             }
@@ -1875,12 +1955,57 @@ impl Client {
         }
     }
 
+    /// A side can lack the seat version or shortcut manager advertised
+    /// on the main connection. Keep the bind and its children. A child
+    /// can outlive either binding and need a temporary one on replay.
+    fn defer_input(&mut self, id: u32) -> bool {
+        if self.side.is_none() {
+            return false;
+        }
+        let Some(o) = self.objs.get(&id) else { return false };
+        let missing = |p: Parent| {
+            matches!(p.iface.name, "wl_seat" | SHORTCUT_MANAGER)
+                && !self.globals.iter().any(|g| Some(g.name) == p.global && g.iface.name == p.iface.name && g.up.is_some() && g.up_version >= p.version)
+        };
+        // Removing a global does not retire its existing bindings.
+        let unavailable = |p: Parent| match self.objs.get(&p.id) {
+            Some(bound) if bound.seq == p.seq && !bound.destroyed && !bound.zombie && !bound.left => bound.waiting.is_some(),
+            _ => missing(p),
+        };
+        let wait = missing(o.binding(id))
+            || o.parent.is_some_and(unavailable)
+            || match o.x {
+                Extra::ShortcutInhibitor { seat, .. } | Extra::PointerShape { seat } => unavailable(seat),
+                _ => o.create.as_ref().is_some_and(|m| m.args.iter().any(|arg| matches!(arg, Arg::Object(n) if self.objs.get(n).is_some_and(|a| a.seq < o.seq && a.waiting.is_some())))),
+            };
+        if wait {
+            self.objs.get_mut(&id).unwrap().waiting = Some(Waiting::Input);
+        }
+        wait
+    }
+
+    fn resume_inputs(&mut self) {
+        let mut order: Vec<_> = self.objs.iter().filter_map(|(&id, o)| (o.waiting == Some(Waiting::Input) && !o.destroyed && !o.zombie && !o.left).then_some((o.seq, id))).collect();
+        order.sort_unstable();
+        for (_, id) in order {
+            self.objs.get_mut(&id).unwrap().waiting = None;
+            self.replay_create(id);
+            self.replay_setters(id);
+        }
+    }
+
     /// Make one object again (or give up on it).
     fn replay_create(&mut self, id: u32) {
-        let o = &self.objs[&id];
-        if self.side.is_some() && o.waiting_for_shortcuts(&self.globals) {
+        if self.defer_input(id) {
             return;
         }
+        // A new app_server can take seconds to find its touch screen.
+        // Asking for touch before then ends the program's connection.
+        if let Some(seat) = self.touch_seat(id) {
+            self.objs.get_mut(&id).unwrap().waiting = Some(Waiting::Touch(seat));
+            return;
+        }
+        let o = &self.objs[&id];
         let (mut recipe, parent): (Vec<Msg>, Option<Parent>) = match (&o.x, &o.create) {
             (Extra::Buffer { recipe, via, .. }, _) if !recipe.is_empty() => (recipe.iter().filter_map(|m| m.dup().ok()).collect(), via.or(o.parent)),
             (_, Some(create)) => (create.dup().into_iter().collect(), o.parent),
@@ -1998,7 +2123,7 @@ impl Client {
     /// whose id went to something else).
     fn prepare(&self, mut m: Msg, temps: &[u32], made: Option<u64>) -> Option<Msg> {
         let ours = |id: u32| temps.contains(&id);
-        let gone = |id: u32| self.is_zombie(id) || made.is_some_and(|made| self.objs.get(&id).is_some_and(|o| o.seq > made));
+        let gone = |id: u32| self.is_zombie(id) || self.objs.get(&id).is_some_and(|o| o.waiting.is_some() || made.is_some_and(|made| o.seq > made));
         if !ours(m.id) && self.is_zombie(m.id) {
             return None;
         }
@@ -2439,6 +2564,109 @@ mod tests {
         let bind_b = replay_msgs.iter().find(|m| m.new_id() == Some(4)).expect("rebind B");
         assert_eq!(bind_a.uint(0), 11, "monitor A must stay bound to first output");
         assert_eq!(bind_b.uint(0), 12, "monitor B must stay bound to second output");
+    }
+
+    /// The program binds the first displays at ids 3, 4, ... . Answer
+    /// every output bind on the next app_server as a monitor would.
+    fn replay_displays(before: &[Option<&str>], after: &[Option<&str>], expected: &[Option<u32>]) {
+        let (mut client, mut down, mut first, disp, reg) = setup_live_with_registry();
+        let output = ifs::global(b"wl_output").unwrap();
+        let iface = |id| match id {
+            1 => disp,
+            2 => reg,
+            _ => output,
+        };
+        let advertise = || Arg::Str(Some(b"wl_output".to_vec()));
+        let tell = |peer: &mut Conn, id, connector: Option<&str>| {
+            if let Some(name) = connector {
+                peer.send(Msg::new(id, event(output, "name"), vec![Arg::Str(Some(name.as_bytes().to_vec()))]));
+            }
+            peer.send(Msg::new(id, event(output, "done"), vec![]));
+        };
+        for (i, name) in before.iter().enumerate() {
+            let global = 20 + i as u32;
+            first.send(Msg::new(2, event(reg, "global"), vec![Arg::Uint(global), advertise(), Arg::Uint(4)]));
+            let version = if name.is_some() { 4 } else { 3 };
+            down.send(Msg::new(2, request(reg, "bind"), vec![Arg::Uint(global), advertise(), Arg::Uint(version), Arg::NewId(3 + i as u32)]));
+        }
+        first.flush().unwrap();
+        client.up.as_mut().unwrap().fill().unwrap();
+        client.read_server().unwrap();
+        down.flush().unwrap();
+        client.down.fill().unwrap();
+        client.read_client().unwrap();
+        client.up.as_mut().unwrap().flush().unwrap();
+        for m in drain_messages(&mut first, iface) {
+            tell(&mut first, m.new_id().unwrap(), before[(m.uint(0) - 20) as usize]);
+        }
+        first.flush().unwrap();
+        client.up.as_mut().unwrap().fill().unwrap();
+        client.read_server().unwrap();
+        client.down.flush().unwrap();
+        let _ = drain_events(&mut down, iface);
+
+        let globals: Vec<_> = (0..after.len()).map(|i| (7 + i as u32, &b"wl_output"[..], 4)).collect();
+        let mut next = restart_with_globals(&mut client, 202, disp, reg, &globals);
+        let mut replayed = vec![None; before.len()];
+        for _ in 0..4 {
+            let requests = drain_messages(&mut next, iface);
+            if requests.is_empty() {
+                break;
+            }
+            for m in requests {
+                match iface(m.id).requests[m.op as usize].name {
+                    "bind" => {
+                        let id = m.new_id().unwrap();
+                        if let Some(slot) = replayed.get_mut((id - 3) as usize) {
+                            assert!(slot.replace(m.uint(0)).is_none());
+                        }
+                        tell(&mut next, id, after[(m.uint(0) - 7) as usize]);
+                    }
+                    "release" => next.send(Msg::new(1, event(disp, "delete_id"), vec![Arg::Uint(m.id)])),
+                    "sync" => {
+                        let id = m.new_id().unwrap();
+                        next.send(Msg::new(id, event(Client::callback_iface(), "done"), vec![Arg::Uint(0)]));
+                        next.send(Msg::new(1, event(disp, "delete_id"), vec![Arg::Uint(id)]));
+                    }
+                    other => panic!("unexpected replay request {other}"),
+                }
+            }
+            next.flush().unwrap();
+            client.up.as_mut().unwrap().fill().unwrap();
+            client.read_server().unwrap();
+            client.up.as_mut().unwrap().flush().unwrap();
+        }
+        assert_eq!(replayed, expected);
+        client.down.flush().unwrap();
+        let events = drain_events(&mut down, iface);
+        assert!(events.iter().all(|m| m.id < 3 + before.len() as u32));
+        let mut gone: Vec<_> = events.iter().filter(|m| m.id == 2 && m.op == event(reg, "global_remove")).map(|m| m.uint(0)).collect();
+        gone.sort_unstable();
+        assert_eq!(gone, expected.iter().enumerate().filter_map(|(i, id)| id.is_none().then_some(20 + i as u32)).collect::<Vec<_>>());
+        let added = events.iter().filter(|m| m.id == 2 && m.op == event(reg, "global")).count();
+        assert_eq!(added, after.len() - expected.iter().flatten().count());
+    }
+
+    #[test]
+    fn replay_keeps_named_displays_when_their_order_changes() {
+        replay_displays(&[Some("eDP-1"), Some("DP-2")], &[Some("DP-2"), Some("eDP-1")], &[Some(8), Some(7)]);
+    }
+
+    #[test]
+    fn replay_never_gives_an_unplugged_display_the_remaining_connector() {
+        replay_displays(&[Some("eDP-1"), Some("DP-2")], &[Some("DP-2")], &[None, Some(7)]);
+    }
+
+    #[test]
+    fn replay_retires_ambiguous_display_names() {
+        replay_displays(&[Some("DP-2")], &[Some("DP-2"), Some("DP-2")], &[None]);
+        replay_displays(&[Some("DP-2"), Some("DP-2")], &[Some("DP-2")], &[None, None]);
+        replay_displays(&[Some("DP-2")], &[None], &[None]);
+    }
+
+    #[test]
+    fn replay_keeps_unnamed_displays_in_order_for_an_older_program() {
+        replay_displays(&[None, None], &[Some("DP-2"), Some("DP-1")], &[Some(7), Some(8)]);
     }
 
     #[test]
