@@ -396,6 +396,15 @@ fn read_key(file: &Path) -> std::io::Result<Zeroizing<Vec<u8>>> {
 
 /// Write `bytes` to `path` readable only by us, replacing it whole.
 pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    publish_private(path, bytes, |from, to| std::fs::rename(from, to))
+}
+
+/// Keep a repair copy that someone may already have moved into place.
+pub(crate) fn write_private_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    publish_private(path, bytes, rename_new)
+}
+
+fn publish_private(path: &Path, bytes: &[u8], publish: impl FnOnce(&Path, &Path) -> std::io::Result<()>) -> std::io::Result<()> {
     use std::{
         io::Write,
         os::unix::fs::OpenOptionsExt,
@@ -415,7 +424,7 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         return Err(e);
     }
     drop(f);
-    if let Err(e) = std::fs::rename(&tmp, path) {
+    if let Err(e) = publish(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
