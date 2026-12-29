@@ -22,6 +22,11 @@ pub const PROTO: u32 = 1;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Request {
     pub proto: u32,
+    /// The helper stamps its release when it sends this request. A
+    /// forwarded request must never supply the helper's own identity.
+    /// Older helpers and development builds send no release tag.
+    #[serde(default, skip_serializing)]
+    pub release_tag: Option<String>,
     /// `start`, `list`, `status`, `read`, `watch`, `send`, `approve`,
     /// `stop`, `prune`, `focus` (the `olo agent` commands); `follow`
     /// (the desktop's: everything, then each change), `adopt` (children

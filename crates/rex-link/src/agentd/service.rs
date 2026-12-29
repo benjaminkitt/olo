@@ -1939,34 +1939,70 @@ pub(super) fn expect_pid_refusal(args: &[String]) -> Option<Response> {
     }
 }
 
-/// Whether the process that asks runs another file of the helper than
-/// this service does, written later (a build put on the host since this
-/// one started). The same file, or an earlier one (a watcher from before
-/// an upgrade, still waiting), is not: the service is never handed back.
-fn asker_is_a_later_build(pid: i32) -> bool {
+/// The publisher uses vYYYY.MM.DD and appends .2, .3 and so on for
+/// further releases on the same day. A malformed tag proves no order.
+fn release_order(tag: &str) -> Option<(u32, u32, u32, u32)> {
+    fn number(s: &str, width: usize) -> Option<u32> {
+        if s.len() != width || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        s.parse().ok()
+    }
+    let mut parts = tag.strip_prefix('v')?.split('.');
+    let year = number(parts.next()?, 4)?;
+    let month = number(parts.next()?, 2)?;
+    let day = number(parts.next()?, 2)?;
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if year.is_multiple_of(400) || (year.is_multiple_of(4) && !year.is_multiple_of(100)) => 29,
+        2 => 28,
+        _ => return None,
+    };
+    let update = match parts.next() {
+        None => 1,
+        Some(n) if !n.starts_with('0') => number(n, n.len()).filter(|&n| n >= 2)?,
+        _ => return None,
+    };
+    (year > 0 && (1..=days).contains(&day) && parts.next().is_none()).then_some((year, month, day, update))
+}
+
+/// Pin the actual requesting helper before it can read the handover
+/// reply and exit. A release uses the helper's tag because Rex can
+/// extract an old helper again and give its file a new write time.
+fn later_helper(proc_root: &std::path::Path, pid: i32, release: Option<&str>, req: &Request) -> Option<(PathBuf, std::fs::File)> {
+    let release = release.filter(|s| !s.is_empty());
+    if req.proto <= PROTO
+        && let Some(current) = release
+    {
+        if req.proto < PROTO || release_order(req.release_tag.as_deref()?)? <= release_order(current)? {
+            return None;
+        }
+    }
+    let peer = proc_root.join(format!("{pid}/exe"));
+    let theirs_at = std::fs::read_link(&peer).ok()?;
+    let pinned = successor_pinned(&theirs_at, &peer).ok()?;
+    if req.proto > PROTO {
+        return Some((theirs_at, pinned));
+    }
+    // Only a different helper installed alongside this one can take
+    // over. A helper from a checkout or another installation cannot.
+    let own = proc_root.join("self/exe");
+    if std::fs::read_link(&own).ok()?.parent() != theirs_at.parent() {
+        return None;
+    }
     use std::os::unix::fs::MetadataExt as _;
-    // (The helper itself, by its file's name, as it is built and as it
-    // is put on a host: `olo-rex-link`, `olo-rex-link-ID-ARCH`. Another
-    // program that speaks to the socket is no build of this one, however
-    // new its file: a test's own request ended the service it was
-    // asking, 2026-11-26.)
-    let Ok(theirs_at) = std::fs::read_link(format!("/proc/{pid}/exe")) else { return false };
-    let name = theirs_at.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    if !name.trim_end_matches(" (deleted)").starts_with("olo-rex-link") {
-        return false;
+    let mine = std::fs::metadata(own).ok()?;
+    let theirs = pinned.metadata().ok()?;
+    if (mine.dev(), mine.ino()) == (theirs.dev(), theirs.ino()) {
+        return None;
     }
-    // (And put beside this one: an upgrade, in the folder a host's
-    // helpers are kept in. A build somewhere else is not one: the debug
-    // build of a source tree, asked through from a test session, was
-    // handed the live service of a host with agents at work, 2026-11-26.)
-    let Ok(mine_at) = std::fs::read_link("/proc/self/exe") else { return false };
-    if mine_at.parent() != theirs_at.parent() {
-        return false;
+    // Development builds have no release order. Keep their existing
+    // handover rule, including the first upgrade to a tagged release.
+    if release.is_none() && (theirs.mtime(), theirs.mtime_nsec()) <= (mine.mtime(), mine.mtime_nsec()) {
+        return None;
     }
-    // (Through /proc's own links: a file taken off the disk since, as an
-    // upgrade's tidying does, is still read.)
-    let (Ok(mine), Ok(theirs)) = (std::fs::metadata("/proc/self/exe"), std::fs::metadata(format!("/proc/{pid}/exe"))) else { return false };
-    (mine.dev(), mine.ino()) != (theirs.dev(), theirs.ino()) && (theirs.mtime(), theirs.mtime_nsec()) > (mine.mtime(), mine.mtime_nsec())
+    Some((theirs_at, pinned))
 }
 
 impl Service {
@@ -6916,6 +6952,10 @@ impl Service {
     /// One connection: a request, and its answer (or, for `follow`,
     /// everything and then each change until the asker goes).
     async fn serve_one(self: Arc<Self>, stream: UnixStream) {
+        self.serve_from(stream, std::path::Path::new("/proc"), option_env!("OLO_RELEASE_TAG")).await;
+    }
+
+    async fn serve_from(self: Arc<Self>, stream: UnixStream, proc_root: &std::path::Path, release: Option<&str>) {
         let peer_pid = stream.peer_cred().ok().and_then(|c| c.pid());
         // (The account's own alone: the socket's folder is too, and this says so again.)
         if stream.peer_cred().map(|c| c.uid()).ok() != Some(unsafe { libc::geteuid() }) {
@@ -6976,26 +7016,15 @@ impl Service {
             let _ = write.shutdown().await;
             return;
         }
-        // An asker of a later build: its own service takes over. This
-        // one finishes what it is doing, writes down what it knows and
-        // ends; the children are the server's and go on. Later by what
-        // it speaks, or by its file: a helper put on the host after this
-        // one was (an upgrade that speaks the same) is asked through at
-        // once, and a service that had no such word ran the old build for
-        // as long as anything kept it busy: on a host whose agents never
-        // rest, for good (2026-11-26). Not a retire: that is answered by
-        // its own word, which says how the handover went.
-        if req.op != "retire" && (req.proto > PROTO || peer_pid.is_some_and(asker_is_a_later_build)) {
+        // A new protocol still asks the old service to hand over.
+        // Explicit retirement has its own checks and named successor.
+        let next = if req.op == "retire" { None } else { peer_pid.and_then(|pid| later_helper(proc_root, pid, release, &req)) };
+        if req.op != "retire" && (req.proto > PROTO || next.is_some()) {
             match self.held() {
                 None => {
                     let _ = write.write_all(format!("\n{}", said(&Response { ok: false, stdout: String::new(), stderr: String::new(), code: 75, data: json!({ "handover": true }) })).as_bytes()).await;
-                    // (The asker's own helper is the one that takes over:
-                    // started by this service as it ends.)
-                    if let Some(pid) = peer_pid
-                        && let Ok(theirs) = std::fs::read_link(format!("/proc/{pid}/exe"))
-                        && let Ok(pinned) = successor_pinned(&theirs, std::path::Path::new(&format!("/proc/{pid}/exe")))
-                    {
-                        *self.successor.lock().unwrap_or_else(|e| e.into_inner()) = Some((theirs, pinned));
+                    if let Some(next) = next {
+                        *self.successor.lock().unwrap_or_else(|e| e.into_inner()) = Some(next);
                     }
                     self.retire.notify_one();
                     return;
@@ -9218,6 +9247,85 @@ mod box_tests {
             clear_serving_build: std::sync::atomic::AtomicBool::new(false),
         });
         MockRex { service, _task: task, _scratch: scratch }
+    }
+
+    #[tokio::test]
+    async fn a_reextracted_helper_cannot_take_an_agents_service_back() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        use std::time::UNIX_EPOCH;
+        let mut mock = spawn_mock_service("helper-order", Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) }))).await;
+        let root = mock._scratch.path();
+        // Keep the service's hold and both executable links in this test.
+        Arc::get_mut(&mut mock.service).unwrap().paths.dir = root.join("agents/local");
+        let proc = root.join("proc");
+        let peer = proc.join(std::process::id().to_string()).join("exe");
+        std::fs::create_dir_all(proc.join("self")).unwrap();
+        std::fs::create_dir_all(peer.parent().unwrap()).unwrap();
+        let file = |name: &str, when| {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let f = std::fs::File::create(&path).unwrap();
+            f.set_modified(UNIX_EPOCH + Duration::from_secs(when)).unwrap();
+            f.set_permissions(std::fs::Permissions::from_mode(0o700)).unwrap();
+            path
+        };
+        let ours = file("olo-rex-link-current", 200);
+        let before = file("olo-rex-link-before", 100);
+        let after = file("olo-rex-link-after", 300);
+        let outside = file("other/olo-rex-link-after", 300);
+        let different = file("some-program", 300);
+        symlink(&ours, proc.join("self/exe")).unwrap();
+        let ask = async |local: Option<&str>, path: &std::path::Path, release: Option<&str>, proto: u32| {
+            if peer.is_symlink() {
+                std::fs::remove_file(&peer).unwrap();
+            }
+            symlink(path, &peer).unwrap();
+            let mut req = json!({"op":"ping","proto":proto});
+            if let Some(tag) = release {
+                req["release_tag"] = json!(tag);
+            }
+            let (mut client, server) = UnixStream::pair().unwrap();
+            let send = async {
+                client.write_all((req.to_string() + "\n").as_bytes()).await.unwrap();
+                let mut line = String::new();
+                client.read_to_string(&mut line).await.unwrap();
+                serde_json::from_str::<Response>(line.trim()).unwrap()
+            };
+            let serve = mock.service.clone().serve_from(server, &proc, local);
+            let (reply, ()) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(send, serve) }).await.expect("private ping");
+            assert_eq!(reply.data["handover"] == true, reply.code == 75, "{reply:?}");
+            reply.code
+        };
+        let old = Some("v2026.12.29.9");
+        let new = Some("v2026.12.29.10");
+        let invalid = Some("v2026.12.29.bad");
+        let mut wrong = Vec::new();
+        for (why, local, path, release, proto, expected) in [
+            ("extracted old release", new, &after, old, PROTO, 0),
+            ("same release", new, &after, new, PROTO, 0),
+            ("legacy or dev helper", new, &after, None, PROTO, 0),
+            ("invalid peer stamp", new, &after, invalid, PROTO, 0),
+            ("invalid local stamp", invalid, &after, new, PROTO, 0),
+            ("update 10 after 9", old, &before, new, PROTO, 75),
+            ("next release day", new, &before, Some("v2026.12.30"), PROTO, 75),
+            ("same file", old, &ours, new, PROTO, 0),
+            ("outside folder", old, &outside, new, PROTO, 0),
+            ("other program", old, &different, new, PROTO, 0),
+            ("legacy incumbent", None, &after, new, PROTO, 75),
+            ("earlier dev helper", None, &before, None, PROTO, 0),
+            ("later dev helper", None, &after, None, PROTO, 75),
+            ("older protocol", new, &after, None, 0, 0),
+            ("new protocol", new, &before, None, PROTO + 1, 75),
+        ] {
+            let code = ask(local, path, release, proto).await;
+            if code != expected {
+                wrong.push(format!("{why} got {code}, expected {expected}"));
+            }
+        }
+        std::fs::write(root.join("host-upgrade.hold"), "active jobs").unwrap();
+        assert_eq!(ask(old, &after, new, PROTO).await, 0);
+        assert_eq!(ask(old, &after, new, PROTO + 1).await, 69);
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     struct MessageTarget {

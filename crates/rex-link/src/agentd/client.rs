@@ -950,8 +950,26 @@ fn answer_within(req: &Request) -> Duration {
     Duration::from_secs(named.unwrap_or(600).min(3600) + 30)
 }
 
-fn exchange_within(mut stream: UnixStream, req: &Request, within: Duration) -> Asked {
-    let Ok(mut line) = serde_json::to_string(req) else { return Asked::NotTaken };
+fn exchange_within(stream: UnixStream, req: &Request, within: Duration) -> Asked {
+    exchange_from(stream, req, within, option_env!("OLO_RELEASE_TAG"))
+}
+
+/// Stamp both ordinary requests and follow subscriptions here, after
+/// decoding any request forwarded by the desktop. The borrowed request
+/// can contain several MiB of prompt text.
+fn service_line(req: &Request, release: Option<&str>) -> serde_json::Result<String> {
+    #[derive(serde::Serialize)]
+    struct Outgoing<'a> {
+        #[serde(flatten)]
+        request: &'a Request,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        release_tag: Option<&'a str>,
+    }
+    serde_json::to_string(&Outgoing { request: req, release_tag: release })
+}
+
+fn exchange_from(mut stream: UnixStream, req: &Request, within: Duration, release: Option<&str>) -> Asked {
+    let Ok(mut line) = service_line(req, release) else { return Asked::NotTaken };
     line.push('\n');
     if stream.write_all(line.as_bytes()).is_err() {
         return Asked::NotTaken;
@@ -978,8 +996,11 @@ fn exchange_within(mut stream: UnixStream, req: &Request, within: Duration) -> A
         taken.as_str()
     };
     match serde_json::from_str::<Response>(said.trim()) {
-        Ok(answer) if req.op == "adopt" && answer.ok && (answer.code != 0 || !said.ends_with('\n')
-            || !req.obj.as_ref().is_some_and(|batch| olo_rex_link::agents::SubagentRegistry::adoption_confirmed(batch, &answer.data))) => {
+        Ok(answer)
+            if req.op == "adopt"
+                && answer.ok
+                && (answer.code != 0 || !said.ends_with('\n') || !req.obj.as_ref().is_some_and(|batch| olo_rex_link::agents::SubagentRegistry::adoption_confirmed(batch, &answer.data))) =>
+        {
             Asked::Answer(Response::err("adopt", "the host did not confirm saving every child. Keep the local records and retry after the service updates.", 69))
         }
         Ok(mut answer) => match answer.data["receipt"].as_u64() {
@@ -1397,7 +1418,7 @@ fn follow(server: &Path, paths: &Paths, escalations: bool, tabs: bool) -> i32 {
         caps.push(olo_rex_link::agents::wire::CAP_TABS.to_owned());
     }
     let req = Request { proto: PROTO, op: "follow".into(), block: env("REX_BLOCK"), session: env("REX_SESSION"), caps, ..Default::default() };
-    let Ok(mut line) = serde_json::to_string(&req) else { return 1 };
+    let Ok(mut line) = service_line(&req, option_env!("OLO_RELEASE_TAG")) else { return 1 };
     line.push('\n');
     for _ in 0..6 {
         let (stream, sock_id, peer) = match connected(server, paths) {
@@ -1472,6 +1493,20 @@ fn follow(server: &Path, paths: &Paths, escalations: bool, tabs: bool) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_forwarded_request_carries_the_running_helpers_release() {
+        let req: Request = serde_json::from_value(json!({"op":"ping","proto":PROTO,"release_tag":"v2099.12.31"})).unwrap();
+        for release in [Some("v2026.12.29.10"), None] {
+            let (ours, mut peer) = UnixStream::pair().unwrap();
+            writeln!(peer, "\n{}", serde_json::to_string(&Response::ok(String::new(), json!({}))).unwrap()).unwrap();
+            assert!(matches!(exchange_from(ours, &req, Duration::from_secs(2), release), Asked::Answer(_)));
+            let mut line = String::new();
+            BufReader::new(peer).read_line(&mut line).unwrap();
+            let sent: serde_json::Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(sent["release_tag"].as_str(), release);
+        }
+    }
 
     #[test]
     fn an_adoption_needs_a_durable_reply_even_for_duplicates() {
