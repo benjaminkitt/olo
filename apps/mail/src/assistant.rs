@@ -197,9 +197,25 @@ pub struct Given {
     pub book: Arc<Book>,
     pub place: Place,
     /// The conversation open: its key, and its messages' words read so far.
-    pub open: Option<(String, Vec<String>)>,
+    pub open: Option<(String, String)>,
     pub now: i64,
     pub h24: bool,
+}
+
+/// Take the same prefix sent to the model without cloning a whole
+/// conversation on the window thread.
+pub fn open_text<'a>(messages: impl Iterator<Item = &'a str>) -> String {
+    let mut text = String::new();
+    for (i, message) in messages.enumerate() {
+        for part in [if i == 0 { "" } else { "\n---\n" }, message] {
+            let end = part.floor_char_boundary(OPEN_MOST - text.len());
+            text.push_str(&part[..end]);
+            if end < part.len() || text.len() == OPEN_MOST {
+                return text;
+            }
+        }
+    }
+    text
 }
 
 /// The questions offered before any is asked.
@@ -454,18 +470,7 @@ pub fn ask(n: u64, question: String, given: Given, history: Vec<olo_ai::Turn>, c
     let _ = std::thread::Builder::new().name("mail-ask".into()).spawn(move || {
         let done = |r: Result<Answered, String>| send(Asked::Done(n, r));
         let (list, index) = listing(&given.book);
-        let open = given.open.as_ref().and_then(|(key, texts)| {
-            let n = index.iter().position(|k| k == key)? + 1;
-            let mut text = texts.join("\n---\n");
-            if text.len() > OPEN_MOST {
-                let mut at = OPEN_MOST;
-                while !text.is_char_boundary(at) {
-                    at -= 1;
-                }
-                text.truncate(at);
-            }
-            Some((n, text))
-        });
+        let open = given.open.and_then(|(key, text)| Some((index.iter().position(|k| k == &key)? + 1, text)));
         let system = system(&given.book, &given.place, &list, open, given.now, given.h24);
         let settings = match Client::connect().map_err(|e| e.to_string()).and_then(|mut c| c.request(&Request::GetSettings).map_err(|e| e.to_string())) {
             Ok(Reply::Settings { settings }) => settings,

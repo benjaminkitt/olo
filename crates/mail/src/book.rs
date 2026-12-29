@@ -635,17 +635,16 @@ impl Book {
     /// What `query` finds of `place`'s conversations (its words in a
     /// subject, a name, an address or the first words; its filters).
     pub fn find(&self, place: &Place, query: &Query) -> Vec<usize> {
-        let everywhere = query.anywhere;
-        // (Searched everywhere, the trash and the junk are left out: but
-        // not when they're what's asked for, `in:trash`, `in:junk`.)
-        let asked = |role: Role| query.within == Some(role);
         (0..self.threads.len())
             .filter(|&i| {
                 let t = &self.threads[i];
-                let left_out = !asked(Role::Trash) && self.in_role(t, Role::Trash) || !asked(Role::Junk) && self.only_junk(t);
-                (everywhere && !left_out || self.shows(t, place)) && self.matches(t, query)
+                self.searchable(t, place, query) && self.matches(t, query)
             })
             .collect()
+    }
+
+    fn searchable(&self, t: &Thread, place: &Place, query: &Query) -> bool {
+        self.shows(t, place) || query.anywhere && (query.within == Some(Role::Trash) || !self.in_role(t, Role::Trash)) && (query.within == Some(Role::Junk) || !self.only_junk(t))
     }
 
     /// Whether conversation `t`, found by a server for `query`'s words,
@@ -656,7 +655,7 @@ impl Book {
     pub fn found_belongs(&self, t: usize, place: &Place, query: &Query) -> bool {
         let Some(t) = self.threads.get(t) else { return false };
         let filters = Query { words: Vec::new(), ..query.clone() };
-        (query.anywhere || query.within.is_some() || self.shows(t, place)) && self.matches(t, &filters)
+        self.searchable(t, place, query) && self.matches(t, &filters)
     }
 
     fn matches(&self, t: &Thread, q: &Query) -> bool {
@@ -910,6 +909,11 @@ mod tests {
         assert_eq!(found("in:junk"), ["Prize"]);
         assert_eq!(found("in:archive"), ["Filed"]);
         assert!(found("thrown").is_empty(), "everywhere else, the trash left out");
+        for search in ["in:anywhere", "in:trash", "in:junk"] {
+            let query = Query::parse(search);
+            let server: Vec<usize> = (0..b.threads.len()).filter(|&i| b.found_belongs(i, &inboxes, &query)).collect();
+            assert_eq!(server, b.find(&inboxes, &query), "the server search included hidden mail for {search}");
+        }
         // (Gmail's archive with no Archive of its own: All Mail less what's
         // in the inbox, the trash or the junk: Neon's review.)
         let mut k = gmail();

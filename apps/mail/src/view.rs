@@ -432,8 +432,11 @@ fn list_column(v: &mut Mail, width: f32, no_sidebar: bool, cx: &mut Cx<Mail>) ->
         })
         .paint_key(key)
         .flex_1()
-        .min_w_0()
-        .h_full();
+        .min_w_0();
+        // Give both unread counts the same top and bottom edges. At
+        // fractional scales, centering one in the full header can put
+        // its baseline a device pixel below the first mailbox row.
+        let words = if no_sidebar { words.h_full() } else { words.h(px(crate::mailboxes::ROW)) };
         // (12 points from the Mailboxes button and before New: at the
         // buttons' own 6 the name ran on from the button's: Opus's look.)
         let words = if no_sidebar { words.ml(px(m::SPACING - m::TIGHT)).mr(px(m::SPACING - m::TIGHT)) } else { words.mr(px(m::SPACING - m::TIGHT)) };

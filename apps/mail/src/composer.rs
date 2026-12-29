@@ -41,7 +41,7 @@ use olo_mail::{
     Account,
     compose::{self, Attached, Outgoing},
     mime::{Mail, Person},
-    store::{Draft, OnServer, Role, Store},
+    store::{Draft, DraftError, OnServer, Role, Store},
     sync::Replacing,
 };
 use serde::{Deserialize, Serialize};
@@ -128,6 +128,7 @@ pub struct Opening {
     /// it was written from isn't set up any more: one is chosen in From
     /// before it can go.
     pub from: Option<usize>,
+    pub saved_account: String,
     pub to: String,
     pub cc: String,
     pub bcc: String,
@@ -137,7 +138,9 @@ pub struct Opening {
     pub references: Vec<String>,
     /// The letter it answers (its key: marked answered, in its own
     /// account, once it's sent).
-    pub answers: Option<String>,
+    pub answers: Option<OnServer>,
+    pub local_rev: Option<u64>,
+    pub(super) fresh_reply: bool,
     /// The message it forwards, whose attachments go with it.
     pub forwards: Option<OnServer>,
     pub forwarded: Vec<String>,
@@ -182,7 +185,8 @@ impl Opening {
                 o.subject = compose::reply_subject(&m.subject);
                 o.in_reply_to = m.id.clone();
                 o.references = compose::references_after(m);
-                o.answers = Some(answers);
+                o.answers = forwards.filter(|original| original.key == answers);
+                o.fresh_reply = true;
                 let said = if when.is_empty() { olo_kit::tr!("{} wrote:", m.from.shown()) } else { olo_kit::tr!("On {}, {} wrote:", when, m.from.shown()) };
                 o.text = compose::quoted(&m.text, &said);
             }
@@ -200,14 +204,10 @@ impl Opening {
     /// or, that one gone, from none until one's chosen (it went from the
     /// first, silently).
     pub fn draft(accounts: &[Account], d: &Draft) -> Opening {
-        // (By its account's id; a draft of before ids (an address alone),
-        // only where one account has that address: of two, it's chosen,
-        // not guessed: Astra's review.)
-        let by_address: Vec<usize> = accounts.iter().enumerate().filter(|(_, a)| a.address.eq_ignore_ascii_case(&d.account)).map(|(i, _)| i).collect();
-        let from = accounts.iter().position(|a| a.is(&d.account)).or(if by_address.len() == 1 { by_address.first().copied() } else { None });
         Opening {
             accounts: accounts.to_vec(),
-            from,
+            from: d.account_index(accounts.iter()),
+            saved_account: if d.account.is_empty() { d.server.as_ref().map(|s| s.account.clone()).unwrap_or_default() } else { d.account.clone() },
             to: d.to.clone(),
             cc: d.cc.clone(),
             bcc: d.bcc.clone(),
@@ -215,7 +215,9 @@ impl Opening {
             text: d.text.clone(),
             in_reply_to: d.in_reply_to.clone(),
             references: d.references.clone(),
-            answers: None,
+            answers: d.answers.clone(),
+            local_rev: Some(d.rev),
+            fresh_reply: false,
             forwards: d.forwards.clone(),
             forwarded: d.forwarded.clone(),
             attachments: d.attachments.clone(),
@@ -225,6 +227,35 @@ impl Opening {
             left: d.left.clone(),
             unsaved: None,
         }
+    }
+
+    /// A restored draft that lost a race with another window needs its
+    /// own Message-ID. Saving or sending it must leave every copy of the
+    /// other window's draft in place, including those on servers.
+    pub fn recovered(accounts: &[Account], d: &Draft, base: Option<u64>, error: &DraftError) -> Opening {
+        let mut opening = Self::draft(accounts, d);
+        if let DraftError::Io(e) = error {
+            opening.local_rev = base;
+            opening.unsaved = Some(e.to_string());
+        } else {
+            opening.id = compose::new_id(&opening.saved_account);
+            opening.local_rev = None;
+            opening.server = None;
+            opening.uploaded = 0;
+            opening.left.clear();
+            opening.unsaved = Some(draft_error(DraftError::Changed, &d.subject).to_string());
+        }
+        opening
+    }
+}
+
+pub fn draft_error(error: DraftError, subject: &str) -> std::io::Error {
+    match error {
+        DraftError::Changed => {
+            let name = if subject.is_empty() { olo_kit::words::tr("New Message") } else { subject };
+            std::io::Error::other(olo_kit::tr!("“{}” changed outside this window.", name))
+        }
+        DraftError::Io(e) => e,
     }
 }
 
@@ -236,6 +267,18 @@ pub fn addresses(typed: &str) -> Vec<Person> {
         out = typed.split([',', ';', ' ']).map(str::trim).filter(|w| w.contains('@')).map(|w| Person::new("", w)).collect();
     }
     out
+}
+
+/// The server can accept a message and lose the connection before its
+/// answer arrives. In that case a second send could deliver two copies.
+pub fn uncertain_send(error: &str) -> Option<String> {
+    if error.starts_with(olo_mail::smtp::MAYBE_SENT) {
+        Some(olo_kit::tr!("It {}.", error.trim_start_matches("it ")))
+    } else if error == olo_kit::words::tr("Mail went wrong while sending it: it may have been sent") {
+        Some(error.to_owned())
+    } else {
+        None
+    }
 }
 
 /// What filing a message sent still needs (it was sent; its filing went
@@ -253,7 +296,7 @@ pub struct Filing {
     pub left: Vec<OnServer>,
     /// Its draft here, to let go of (sent: kept, it would be sent again:
     /// Astra's review).
-    pub local: Option<String>,
+    pub local: Option<(String, u64)>,
     /// The saved version of the account it was sent through (its
     /// password's name in the keyring, [`olo_mail::Auth::Saved`]) and what
     /// that reached ([`olo_mail::servers::reach`]): it's put in Sent only
@@ -266,12 +309,9 @@ pub struct Filing {
 #[derive(Clone)]
 pub enum Said {
     From(usize),
-    /// Files to send with it: asked for, then read (their sizes, off the
-    /// window's thread).
+    /// Files to send with it. Their names are part of the draft at once.
     Attach(Vec<PathBuf>),
-    Attached(Vec<(PathBuf, Option<u64>)>),
-    /// The sizes of the files it opened with (a draft's), read: not a
-    /// change to it.
+    /// Sizes arrive separately and never add files to the message.
     Sized(Vec<(PathBuf, Option<u64>)>),
     Remove(usize),
     /// Sent (and what filing it still needs, and why), or not (why).
@@ -313,6 +353,7 @@ enum Busy {
 pub struct Composer {
     accounts: Vec<Account>,
     from: Option<usize>,
+    saved_account: String,
     to: olo_kit::Child<TextField>,
     cc: olo_kit::Child<TextField>,
     bcc: olo_kit::Child<TextField>,
@@ -329,15 +370,15 @@ pub struct Composer {
     forwarded: Vec<String>,
     in_reply_to: String,
     references: Vec<String>,
-    answers: Option<String>,
+    answers: Option<OnServer>,
+    local_rev: Option<u64>,
     id: String,
     server: Option<OnServer>,
     /// The revision of it the server has (`Draft::uploaded`), and copies
     /// in other accounts' Drafts still to let go of.
     uploaded: u64,
     left: Vec<OnServer>,
-    /// The sizes of the files it opened with are read.
-    sized: bool,
+    sizing: usize,
     store: Store,
     main: Messenger<Msg>,
     busy: Option<Busy>,
@@ -387,6 +428,9 @@ impl Composer {
             let subject = field(cx, "Subject", &o.subject);
             let text_scroll = ScrollHandle::new();
             let text = text_field(cx, |f| f.name("Message").multiline(false).with_text(o.text.clone()).scrolled_by(&text_scroll));
+            if o.fresh_reply {
+                text.update(cx, |f, cx| f.set_selection(0..0, cx));
+            }
             for f in [&to, &cc, &bcc, &subject, &text] {
                 cx.subscribe(f, |v: &mut Composer, e: &TextFieldEvent, cx| {
                     if matches!(e, TextFieldEvent::Changed) {
@@ -411,19 +455,21 @@ impl Composer {
                 text.focus(cx);
             }
             let copies = !o.cc.is_empty() || !o.bcc.is_empty();
-            let wrong = o.from.is_none().then(|| olo_kit::words::tr("The account this was written from isn’t set up any more: choose one in From.").to_owned());
+            let wrong = (o.from.is_none() && o.unsaved.is_none()).then(|| olo_kit::words::tr("The account this was written from isn’t set up any more: choose one in From.").to_owned());
             // (Carried across an upgrade, not kept here: its words opened
             // as they were, changed, to be saved: Astra's and Neon's
             // reviews.)
             let unsaved = o.unsaved.clone();
             // (The files' sizes, read off the window's thread.)
             let files = o.attachments.clone();
+            let sizing = usize::from(!files.is_empty());
             if !files.is_empty() {
                 cx.work(move || sizes(files), Said::Sized);
             }
             Composer {
                 accounts: o.accounts,
                 from: o.from,
+                saved_account: o.saved_account,
                 to,
                 cc,
                 bcc,
@@ -437,11 +483,12 @@ impl Composer {
                 in_reply_to: o.in_reply_to,
                 references: o.references,
                 answers: o.answers,
+                local_rev: o.local_rev,
                 id: o.id,
                 server: o.server,
                 uploaded: o.uploaded,
                 left: o.left,
-                sized: false,
+                sizing,
                 store,
                 main,
                 busy: None,
@@ -493,7 +540,7 @@ impl Composer {
     fn draft(&self, cx: &Cx<Self>) -> Draft {
         Draft {
             id: self.id.clone(),
-            account: self.account().map(Account::id).or_else(|| self.server.as_ref().map(|s| s.account.clone())).unwrap_or_default(),
+            account: self.account().map(Account::id).unwrap_or_else(|| self.saved_account.clone()),
             to: self.to.read(cx).text().to_owned(),
             cc: self.cc.read(cx).text().to_owned(),
             bcc: self.bcc.read(cx).text().to_owned(),
@@ -502,6 +549,7 @@ impl Composer {
             attachments: self.attachments.iter().map(|(p, _)| p.clone()).collect(),
             in_reply_to: self.in_reply_to.clone(),
             references: self.references.clone(),
+            answers: self.answers.clone(),
             forwards: self.forwards.clone(),
             forwarded: self.forwarded.clone(),
             saved: crate::now(),
@@ -518,7 +566,16 @@ impl Composer {
     fn outgoing(d: &Draft, account: &Account, store: &Store, whole: bool) -> Result<Outgoing, String> {
         let mut attachments = Vec::new();
         for path in &d.attachments {
-            let bytes = std::fs::read(path).map_err(|e| olo_kit::tr!("{} couldn’t be read ({})", path.display(), e))?;
+            use std::io::Read as _;
+            // Read the selected file even if its size is still pending.
+            // A pipe or folder in its place must not stall or lose the send.
+            let open = || {
+                let entry = olo_kit::files::entry::Entry::open_to_read(path)?.ok_or(std::io::ErrorKind::NotFound)?;
+                let mut bytes = Vec::new();
+                entry.read_file()?.read_to_end(&mut bytes)?;
+                Ok::<_, std::io::Error>(bytes)
+            };
+            let bytes = open().map_err(|e| olo_kit::tr!("{} couldn’t be read ({})", path.display(), e))?;
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Attachment".into());
             attachments.push(Attached { kind: compose::kind_of(&name).to_owned(), name, bytes });
         }
@@ -574,13 +631,6 @@ impl Composer {
             cx.invalidate();
             return;
         }
-        // (A file it opened with that can't be read: said now, not left
-        // out of what's sent.)
-        if let Some((p, _)) = self.attachments.iter().find(|(_, size)| size.is_none() && self.sized) {
-            self.wrong = Some(olo_kit::tr!("“{}” can’t be read: take it off, or put it back where it was.", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
-            cx.invalidate();
-            return;
-        }
         let Some(account) = self.account().cloned() else {
             self.wrong = Some(olo_kit::words::tr("Choose who it’s from in From.").into());
             cx.invalidate();
@@ -592,6 +642,7 @@ impl Composer {
         self.wrong = None;
         self.freeze(true, cx);
         let store = self.store.clone();
+        let local_rev = self.local_rev;
         cx.work(
             move || -> Result<Option<(Filing, String)>, String> {
                 let _held = held;
@@ -617,8 +668,10 @@ impl Composer {
                 // copy in Sent: Astra's and Neon's reviews) is done by the
                 // accounts' connections after.
                 let mut filing = Filing { account: account.id(), sent: (!account.provider.keeps_sent()).then_some(raw), draft: d.server.clone(), left: d.left.clone(), local: None, secret, reach };
-                if let Err(e) = store.remove_draft(&d.id) {
-                    filing.local = Some(d.id.clone());
+                if let Some(rev) = local_rev
+                    && let Err(e) = store.remove_sent_draft(&d.id, rev)
+                {
+                    filing.local = Some((d.id.clone(), rev));
                     return Ok(Some((filing, olo_kit::tr!("its draft here couldn’t be let go of ({})", e))));
                 }
                 Ok(file(&mut filing, &store).err().map(|e| (filing, e)))
@@ -638,6 +691,8 @@ impl Composer {
         let held = Held::new(&SAVING);
         let d = self.draft(cx);
         let revision = self.revision;
+        let local_rev = self.local_rev;
+        let name = self.name(cx);
         let rev = d.rev;
         let account = self.account().cloned();
         let store = self.store.clone();
@@ -648,7 +703,7 @@ impl Composer {
                 // Here first: without it, nothing's kept (the window stays
                 // open, its changes unsaved: it closed on the copy that
                 // wasn't made).
-                store.save_draft(&d).map_err(Arc::new)?;
+                store.save_draft_at(&d, local_rev).map_err(|e| Arc::new(draft_error(e, &name)))?;
                 Ok(upload(&d, account.as_ref(), &store))
             },
             move |r| Said::Saved(revision, rev, r),
@@ -657,6 +712,9 @@ impl Composer {
     }
 
     fn attach(&mut self, cx: &mut Cx<Self>) {
+        if self.busy == Some(Busy::Sending) {
+            return;
+        }
         let send = cx.messenger();
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         olo_kit::file_panel::show("Attach Files", olo_kit::file_panel::FilePanel::open(home).multiple(), move |answer| match answer.result {
@@ -866,11 +924,6 @@ impl Composer {
     }
 }
 
-/// Each file's size (or not a file: left out). Blocking.
-fn sized(paths: Vec<PathBuf>) -> Vec<(PathBuf, Option<u64>)> {
-    paths.into_iter().filter_map(|p| std::fs::metadata(&p).ok().filter(|md| md.is_file()).map(|md| (p, Some(md.len())))).collect()
-}
-
 /// Each file's size, every one kept (one that can't be read: None).
 /// Blocking.
 fn sizes(paths: Vec<PathBuf>) -> Vec<(PathBuf, Option<u64>)> {
@@ -920,7 +973,7 @@ fn upload(d: &Draft, account: Option<&Account>, store: &Store) -> Result<Uploade
     let rev = d.rev;
     // (Put there: what it's put as is the window's whatever its record
     // here says, which may not take it (a full disk): said beside.)
-    let unkept = store.save_draft(&Draft { server: put.clone(), uploaded: rev, left: left.clone(), ..d.clone() }).err().map(|e| e.to_string());
+    let unkept = store.save_draft_at(&Draft { server: put.clone(), uploaded: rev, left: left.clone(), ..d.clone() }, Some(d.rev)).err().map(|e| draft_error(e, &d.subject).to_string());
     Ok((put, left, unkept))
 }
 
@@ -991,8 +1044,8 @@ pub fn file(f: &mut Filing, store: &Store) -> Result<(), String> {
     if let Some(e) = wrong {
         return Err(e);
     }
-    if let Some(id) = &f.local {
-        store.remove_draft(id).map_err(|e| e.to_string())?;
+    if let Some((id, rev)) = &f.local {
+        store.remove_sent_draft(id, *rev).map_err(|e| e.to_string())?;
         f.local = None;
     }
     Ok(())
@@ -1047,7 +1100,7 @@ impl View for Composer {
     fn message(&mut self, said: Said, cx: &mut Cx<Self>) {
         match said {
             // (While it's being sent, nothing of it changes.)
-            Said::From(_) | Said::Attach(_) | Said::Attached(_) | Said::Remove(_) if self.busy == Some(Busy::Sending) => {}
+            Said::From(_) | Said::Attach(_) | Said::Remove(_) if self.busy == Some(Busy::Sending) => {}
             Said::From(i) => {
                 if self.from != Some(i) {
                     self.from = Some(i.min(self.accounts.len().saturating_sub(1)));
@@ -1057,16 +1110,19 @@ impl View for Composer {
                 }
             }
             Said::Attach(paths) => {
-                cx.work(move || sized(paths), Said::Attached);
-            }
-            Said::Attached(files) => {
-                for (p, size) in files {
-                    if !self.attachments.iter().any(|(x, _)| *x == p) {
-                        self.attachments.push((p, size));
-                        self.revision += 1;
+                let mut added = Vec::new();
+                for path in paths {
+                    if !self.attachments.iter().any(|(p, _)| *p == path) {
+                        self.attachments.push((path.clone(), None));
+                        added.push(path);
                     }
                 }
-                self.check_watch();
+                if !added.is_empty() {
+                    self.revision += 1;
+                    self.check_watch();
+                    self.sizing += 1;
+                    cx.work(move || sizes(added), Said::Sized);
+                }
             }
             Said::Sized(files) => {
                 for (p, size) in files {
@@ -1074,7 +1130,7 @@ impl View for Composer {
                         a.1 = size;
                     }
                 }
-                self.sized = true;
+                self.sizing = self.sizing.saturating_sub(1);
             }
             Said::Remove(i) => {
                 if i < self.attachments.len() {
@@ -1097,7 +1153,7 @@ impl View for Composer {
                         // (It may have gone: said so, not "it wasn't sent",
                         // and the Message-ID kept for a send again, so
                         // that one's seen as the same.)
-                        self.wrong = Some(if e.starts_with(olo_mail::smtp::MAYBE_SENT) { olo_kit::tr!("It {}.", e.trim_start_matches("it ")) } else { olo_kit::tr!("It wasn’t sent: {}", e) });
+                        self.wrong = Some(uncertain_send(&e).unwrap_or_else(|| olo_kit::tr!("It wasn’t sent: {}", e)));
                         self.note = None;
                         self.waits_note = false;
                         self.close_after = false;
@@ -1116,6 +1172,7 @@ impl View for Composer {
                         // (Kept as it was when saving began: a change made
                         // since is still a change.)
                         self.kept = revision;
+                        self.local_rev = Some(rev);
                         self.wrong = None;
                         self.note = match on_server {
                             Ok((server, left, unkept)) => {
@@ -1242,13 +1299,13 @@ impl View for Composer {
     /// Kept for an upgrade in place: the draft as it is, saved here, to be
     /// opened again by Mail after (its id).
     fn save_state(&mut self, cx: &mut Cx<Self>) -> Option<String> {
-        if !self.changed() && self.server.is_none() && self.store.drafts().iter().all(|d| d.id != self.id) {
-            return None;
+        if !self.changed() {
+            return self.local_rev.map(|_| serde_json::json!({ "composer": self.id }).to_string());
         }
         // (The draft as it is, whole, in what's kept for the new process:
         // written here, a full disk lost it and a slow one ran past the
         // upgrade's wait: Astra's review. The new process keeps it.)
-        serde_json::to_string(&serde_json::json!({ "composer": self.id, "draft": self.draft(cx) })).ok()
+        serde_json::to_string(&serde_json::json!({ "composer": self.id, "draft": self.draft(cx), "base": self.local_rev })).ok()
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
@@ -1266,19 +1323,24 @@ impl View for Composer {
                 .separator()
                 .item("Attach File…", "attach")
                 .shift_key("a")
+                .enabled(!sending)
                 .close_quit(),
             olo_kit::Menu::new("Edit")
                 .item("Undo", "undo")
                 .key("z")
+                .enabled(!sending)
                 .item("Redo", "redo")
                 .shift_key("z")
+                .enabled(!sending)
                 .separator()
                 .item("Cut", "cut")
                 .key("x")
+                .enabled(!sending)
                 .item("Copy", "copy")
                 .key("c")
                 .item("Paste", "paste")
-                .key("v"),
+                .key("v")
+                .enabled(!sending),
         ];
         let bar = olo_kit::MenuBar::fixed(cx, menus);
         let row = || div().w_full().flex().flex_row().items_center().gap(px(LABEL_GAP));
@@ -1296,7 +1358,11 @@ impl View for Composer {
             }
             let chosen = self.from.unwrap_or(0);
             col = col.child(
-                row().child(label("From:")).child(MenuField::new("from", names, chosen).on_change(cx.msg_with(move |i: &usize| if none { Said::From(i.saturating_sub(1)) } else { Said::From(*i) }))),
+                row().child(label("From:")).child(
+                    MenuField::new("from", names, chosen)
+                        .enabled(!sending && !self.accounts.is_empty())
+                        .on_change(cx.msg_with(move |i: &usize| if none { Said::From(i.saturating_sub(1)) } else { Said::From(*i) })),
+                ),
             );
         } else if let Some(a) = self.account() {
             col = col.child(row().h(px(m::CONTROL_HEIGHT)).child(label("From:")).child(StringView::new(a.address.clone()).cut(true)));
@@ -1304,7 +1370,7 @@ impl View for Composer {
         // To, and Cc beside it (Cc and Bcc, once wanted).
         let mut to = row().child(label("To:")).child(div().flex_1().min_w_0().child(TextControl::new(cx, &self.to)));
         if !self.copies {
-            to = to.child(Button::new("Cc").min_width(0.0).id("copies").on_click(cx.listener(|v: &mut Composer, _: &ClickEvent, cx| {
+            to = to.child(Button::new("Cc").min_width(0.0).id("copies").enabled(!sending).on_click(cx.listener(|v: &mut Composer, _: &ClickEvent, cx| {
                 v.copies = true;
                 v.cc.focus(cx);
                 cx.invalidate();
@@ -1321,17 +1387,30 @@ impl View for Composer {
         // and below its lines is the well's, not in what scrolls: a line scrolled up past
         // the top left its feet showing in it.)
         let focused = self.text.read(cx).is_focused();
-        col = col.child(div().flex_1().min_h(px(80.0)).child(
-            ScrollView::new(&self.text_scroll).auto_hide(true).focused(focused).background(p.document_background).margin(m::TIGHT / 2.0, m::TIGHT / 2.0).child(
-                div().min_h_full().flex().flex_col().px(px(m::TIGHT)).child(&self.text).child(div().flex_1().on_mouse_down(
+        // Only the well knows how much space is left below the text.
+        // The field and scroll bar take their own clicks first.
+        col = col.child(
+            div()
+                .flex_1()
+                .min_h(px(80.0))
+                .on_mouse_down(
                     olo_kit::MouseButton::Left,
                     cx.listener(|v: &mut Composer, _: &olo_kit::MouseDownEvent, cx| {
-                        v.text.focus(cx);
-                        v.text.update(cx, |f, cx| f.caret_to_end(cx));
+                        if v.busy != Some(Busy::Sending) {
+                            v.text.focus(cx);
+                            v.text.update(cx, |f, cx| f.caret_to_end(cx));
+                        }
                     }),
-                )),
-            ),
-        ));
+                )
+                .child(
+                    ScrollView::new(&self.text_scroll)
+                        .auto_hide(true)
+                        .focused(focused)
+                        .background(p.document_background)
+                        .margin(m::TIGHT / 2.0, m::TIGHT / 2.0)
+                        .child(div().w_full().px(px(m::TIGHT)).child(&self.text)),
+                ),
+        );
         // Its files (their sizes read when they were attached).
         if !self.attachments.is_empty() || !self.forwarded.is_empty() {
             let mut files = div().w_full().flex().flex_row().flex_wrap().gap(px(m::TIGHT)).items_center();
@@ -1342,7 +1421,7 @@ impl View for Composer {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let size = match size {
                     Some(n) => crate::words::size(*n as usize),
-                    None if self.sized => olo_kit::words::tr("can’t be read").to_owned(),
+                    None if self.sizing == 0 => olo_kit::words::tr("can’t be read").to_owned(),
                     None => "…".to_owned(),
                 };
                 files = files.child(
@@ -1352,7 +1431,7 @@ impl View for Composer {
                         .items_center()
                         .gap(px(4.0))
                         .child(StringView::new(format!("{name} ({size})")))
-                        .child(GlyphButton::new(olo_kit::tr!("Remove {}", name), olo_kit::widgets::Glyph::Close).id(format!("remove-{i}")).on_click(cx.msg(Said::Remove(i)))),
+                        .child(GlyphButton::new(olo_kit::tr!("Remove {}", name), olo_kit::widgets::Glyph::Close).id(format!("remove-{i}")).enabled(!sending).on_click(cx.msg(Said::Remove(i)))),
                 );
             }
             col = col.child(files);
@@ -1409,6 +1488,25 @@ impl View for Composer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filing_a_sent_message_leaves_a_replacement_draft_alone() {
+        let dir = crate::test_dir::new("mail-sent-copy-");
+        let store = Store::at(dir.path());
+        let sent = olo_mail::store::new_rev();
+        let newer = Draft { id: "trip@example.org".into(), text: "Take the later ferry.".into(), rev: olo_mail::store::new_rev(), ..Default::default() };
+        let mut filing = Filing { local: Some((newer.id.clone(), sent)), ..Default::default() };
+        // An existing file where Mail needs the lock directory is an I/O
+        // failure. The record of the cleanup must survive the failed try.
+        let locks = dir.path().join("locks");
+        std::fs::write(&locks, b"occupied").unwrap();
+        assert!(file(&mut filing, &store).is_err());
+        std::fs::remove_file(locks).unwrap();
+        store.save_draft(&newer).unwrap();
+        file(&mut filing, &store).expect("the revision we sent is already gone");
+        assert!(filing.local.is_none());
+        assert_eq!(store.drafts(), [newer]);
+    }
 
     /// A reply starts as it should: to whom, "Re:", the conversation's
     /// ids, the message quoted; a forward with its subject and the
