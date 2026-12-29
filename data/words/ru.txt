@@ -577,6 +577,9 @@ A letter goes on everything you can pick: controls, menu items, windows, Deskbar
 A little room
 Небольшой отступ
 
+A login server gives each person a Rex server of their own account. Setting it up needs root.
+Сервер входа предоставляет каждой учётной записи отдельный сервер Rex. Для настройки нужны права root.
+
 A look at the infrared camera can stand for your password: sudo in Terminal, administrator requests, Passwords and the lock screen. Only infrared counts, so a photo on a screen can’t pass it.
 Вместо ввода пароля для sudo в Terminal, запросов администратора, Passwords и разблокировки экрана можно посмотреть в инфракрасную камеру. Она распознаёт только инфракрасное изображение: фотография на экране не подойдёт.
 
@@ -1051,6 +1054,9 @@ Add to the Vault
 Add to the Vault…
 Добавить в Сейф…
 
+Add {} to the rex group
+Добавить {} в группу rex
+
 Add “{}” to Favorites
 Добавить «{}» в избранное
 
@@ -1456,8 +1462,14 @@ Allow {} to move “{}” from {} to {}?
 Allow {} to move “{}” to the Archive?
 Разрешить {} перенести «{}» в архив?
 
+Allow {} to sign in
+Разрешить вход для {}
+
 Allow {} to sign in to your hosts with your SSH keys?
 Разрешить {} входить на ваши узлы с вашими ключами SSH?
+
+Allow {}’s programs to keep running
+Разрешить программам {} продолжать работу
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 Разрешить приложению «{0}» доступ к {1}{2}? Если выбрать «Всегда», доступ будет предоставляться при каждом запросе. Отозвать его можно в меню «Файл ▸ Приложения с доступом…».
@@ -4219,6 +4231,12 @@ Connect Remote Host…
 Connect a camera, and it shows here.
 Подключите камеру, и она появится здесь.
 
+Connect as an account of your own, not as root: root is asked for only to set the server up.
+Подключитесь под своей учётной записью. Rex запрашивает права root только для настройки сервера.
+
+Connect as your own account, not as root.
+Подключитесь под своей учётной записью вместо root.
+
 Connect automatically when you put them in near this computer
 Подключать при надевании рядом с компьютером
 
@@ -5572,6 +5590,12 @@ Antigravity предлагает выбрать тариф для этой уч�
 The host couldn’t start sign-in. Try again in a moment.
 Хост не смог начать вход. Повторите попытку чуть позже.
 
+This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
+Здесь можно настроить Rex для Linux. На этом компьютере работает другая система. См. документацию Rex.
+
+This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
+Здесь можно настроить Rex для Linux. На этом компьютере работает {}. См. документацию Rex для этой системы.
+
 This sign-in is no longer available. Start a new sign-in.
 Этот сеанс входа больше недоступен. Войдите снова.
 
@@ -6529,6 +6553,12 @@ Even Out the Voice's Level
 Even With the Lid Closed
 Даже при закрытой крышке
 
+Even after {} logs out, which {} couldn’t allow alone here.
+Программы продолжат работу после выхода {} из системы. У {} не хватило прав, чтобы разрешить это самостоятельно.
+
+Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
+Программы продолжат работу после выхода {} из системы. На этом компьютере нет polkit, поэтому {} не может разрешить это самостоятельно.
+
 Even out the tiles
 Выровнять плитки
 
@@ -6630,6 +6660,9 @@ Every program Olo Agent Armada starts has ~/tmp as its temporary folder (TMPDIR)
 
 Every regular account
 Все обычные учётные записи
+
+Every session open on the shared server ends.
+Все открытые сеансы на общем сервере завершатся.
 
 Every step ran, and it still needs: {}.
 Все шаги выполнены, но ещё требуется: {}.
@@ -7705,6 +7738,9 @@ Give the Vault its own account to protect the files that hold its passwords and 
 Give the item a title.
 Дайте элементу название.
 
+Give the rex account a shell
+Назначить оболочку учётной записи rex
+
 Give your SSH keys and clipboard only to\na host you trust as much as this computer.
 Предоставляйте ключи SSH и буфер обмена только\nузлу, которому доверяете так же, как этому компьютеру.
 
@@ -7995,6 +8031,9 @@ Hasn’t answered for over {} minutes
 
 Hasn’t answered for {} seconds
 Не отвечает {} с
+
+Have {}’s Rex server start by itself
+Автоматически запускать сервер Rex для {}
 
 Header & Footer…
 Колонтитулы…
@@ -8734,6 +8773,12 @@ Install Olo’s Bridge
 Install Olo’s Skill for Agents
 Установить навык Olo для агентов
 
+Install Rex for your account
+Установить Rex для вашей учётной записи
+
+Install Rex’s package
+Установить пакет Rex
+
 Install Skills
 Установить навыки
 
@@ -9010,14 +9055,23 @@ It needs at least three palms and three fingers among the touches it learns from
 It plays at a quarter of full volume, whatever yours is set to, and not while the sound is muted.
 Всегда звучит на 25% громкости, кроме беззвучного режима.
 
+It reads its accounts again.
+Сервер заново прочитает список учётных записей.
+
 It replaces {}. Olo will download it (about {} MB), install it and reload in place. Your settings are kept; what Olo gained since then is gone until you upgrade again.
 Этот выпуск заменит {}. Olo загрузит его (около {} МБ), установит и перезапустится на месте. Настройки сохранятся; всё, что появилось в Olo позже, будет недоступно до следующего обновления.
+
+It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+Rex не распознал дистрибутив Linux. Rex настраивается автоматически в Ubuntu и Fedora. Документация Rex описывает ручную настройку в других системах.
 
 It runs this computer’s Rex server. Open it to let your other devices reach these sessions.
 Он запускает сервер Rex этого компьютера. Откройте его, чтобы другие ваши устройства могли подключаться к этим сеансам.
 
 It runs with no terminal: nothing reads what is typed.
 Оно работает без терминала: набранное никто не читает.
+
+It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+На этом компьютере работает {}. Rex настраивается автоматически в Ubuntu и Fedora. Документация Rex описывает ручную настройку в других системах.
 
 It sends {}. Camera reads MJPEG, YUYV and NV12.
 Она передаёт {}. Камера читает MJPEG, YUYV и NV12.
@@ -9030,6 +9084,12 @@ It sits in the columns now.
 
 It starts when {} starts.
 Запускается при старте {}.
+
+It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
+Сервер запускается при включении компьютера или при первом подключении Rex и продолжает работать после выхода {} из системы.
+
+It starts with the machine, or when Rex first connects.
+Сервер запускается при включении компьютера или при первом подключении Rex.
 
 It stopped before it was done.
 Загрузка прервалась до завершения.
@@ -9517,6 +9577,9 @@ Tapped alone:
 That camera isn’t connected.
 Эта камера не подключена.
 
+That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
+На этом компьютере нет ни curl, ни wget. Сначала установите одну из этих программ, чтобы скачать установщик Rex.
+
 That message is archived, or the host no longer has it.
 Это сообщение в архиве, или его больше нет на хосте.
 
@@ -9640,6 +9703,9 @@ Vault Details
 Video
 Видео
 
+Remove the other copy of Rex
+Удалить другую копию Rex
+
 Remove the partial files from {n} interrupted downloads.
 one: Удаляется то, что оставила {n} прерванная загрузка.
 few: Удаляется то, что оставили {n} прерванные загрузки.
@@ -9666,6 +9732,9 @@ Write a comment…
 
 Your account can’t read {}.
 Ваша учётная запись не может прочитать {}.
+
+Your own Rex server there, as your account. No root needed.
+Ваш сервер Rex работает под вашей учётной записью. Права root не нужны.
 
 another app was in use
 использовалось другое приложение
@@ -11620,6 +11689,9 @@ Medical Record
 Medium
 Средний
 
+Members of the rex group may use the shared server.
+Участники группы rex могут пользоваться общим сервером.
+
 Members of the rex group use the shared server, where every terminal runs as the rex account. Changes take effect the next time they sign in.
 Участники группы rex пользуются общим сервером, где каждый терминал работает от учётной записи rex. Изменения вступят в силу при следующем входе.
 
@@ -12162,6 +12234,9 @@ Name or contents
 
 Name or text
 Имя или текст
+
+Name the account to connect as: ssh://you@host
+Укажите учётную запись для подключения, например ssh://you@host.
 
 Name, vault, username or address
 Имя, хранилище, имя пользователя или адрес
@@ -13564,6 +13639,9 @@ Now point or tap with a finger of your other hand: {} more.
 Now {}{}: the processors {} at up to {}%, {}.
 Сейчас {0}{1}: процессоры — {2}, до {3}%, {4}.
 
+Now, and whenever the machine starts.
+Сейчас и при каждом включении компьютера.
+
 Now:
 Сейчас:
 
@@ -13743,6 +13821,9 @@ Olo Rex Client Preferences…
 
 Olo Rex Client Settings…
 Настройки Olo Rex Client…
+
+Only a host reached over SSH (ssh://you@host) is set up from here.
+Здесь можно настроить только узлы, доступные по SSH (ssh://you@host).
 
 Only accounts in {} can sign in. Rex keeps any existing default account.
 Войти могут только пользователи с учётной записью из {}. Если учётная запись по умолчанию уже задана, Rex сохраняет её.
@@ -14160,6 +14241,9 @@ On: packages come from it
 
 Once set up, each of these can stand for your password wherever it’s asked: in Passwords, sudo in Terminal and administrator requests, and with a face or a finger, at the lock and login screens too. Whichever you use first counts.
 После настройки каждый способ может заменять пароль везде, где его спрашивают: в Passwords, при sudo в Terminal и при запросах администратора, а лицо или палец — ещё и на экранах блокировки и входа. Сработает тот, которым вы воспользуетесь первым.
+
+One Rex server run as the rex account, for the people in its group. Setting it up needs root.
+Участники группы rex пользуются одним сервером Rex, который работает под учётной записью rex. Для настройки нужны права root.
 
 One a day for:
 Ежедневные хранить:
@@ -16030,6 +16114,9 @@ Reload Server Configuration
 Reload Without the Cache
 Обновить без кеша
 
+Reload the login server
+Перечитать настройки сервера входа
+
 Reloading…
 Перезапуск…
 
@@ -16263,6 +16350,9 @@ Removes /etc/sudoers.d/olo-agent-armada where a Set Up wrote it, and nothing els
 
 Removes the QUIC bridge wrapper and “oa” symlink while leaving ~/.local/bin/olo untouched.
 Удаляет обёртку QUIC-моста и символическую ссылку «oa», не затрагивая ~/.local/bin/olo.
+
+Removes the copy in /usr/local/bin, so only the package’s Rex runs.
+Удаляет копию из /usr/local/bin, чтобы запускалась только версия Rex из пакета.
 
 Removes the dedicated Olo Agent Armada sudoers drop-in.
 Удаляет отдельный файл sudoers Olo Agent Armada.
@@ -16644,6 +16734,12 @@ Rex не установлен
 
 Rex server
 Сервер Rex
+
+Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
+Установщик добавляет репозиторий Rex в менеджер пакетов и устанавливает пакет rex. Так Rex получает обновления вместе с системой.
+
+Rex’s own installer puts it in ~/.local/bin.
+Установщик Rex помещает программу в ~/.local/bin.
 
 Rex’s own server. It can’t be disconnected or removed.
 Собственный сервер Rex. Его нельзя отключить или удалить.
@@ -18514,6 +18610,12 @@ Start the Agent
 Start the agent before elevating it.
 Запустите агента, прежде чем повышать его права.
 
+Start the login server
+Запустить сервер входа
+
+Start the shared server
+Запустить общий сервер
+
 Start this step over
 Повторить этот шаг
 
@@ -18712,6 +18814,9 @@ Stop Saving
 Stop Scanning
 Остановить сканирование
 
+Stop Server and Set Up
+Остановить сервер и настроить
+
 Stop Screen
 Остановить экран
 
@@ -18757,6 +18862,9 @@ Stop syncing with {}? Its items are removed from this computer, along with chang
 Stop syncing with {}? Their items are removed from this computer, along with changes made here and not yet sent. Nothing in 1Password changes.
 Отключить синхронизацию с {}? Записи этих аккаунтов и ещё не отправленные изменения будут удалены с этого компьютера. Данные в 1Password сохранятся.
 
+Stop the shared server
+Остановить общий сервер
+
 Stop the upload: what came of it is taken away on the host.
 Остановить отправку: то, что уже пришло, удаляется с хоста.
 
@@ -18783,6 +18891,9 @@ Stop {} to update Agent Screens without interrupting running sessions.
 
 Stop “{}” updating itself?
 Прекратить автообновление «{}»?
+
+Stop the login server
+Остановить сервер входа
 
 Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
 Остановить «{}»{}? Программы агента закроются, а несохранённая работа будет потеряна. Кнопка «Запустить экран» снова открывает экран с его историей.
@@ -19327,6 +19438,9 @@ Terminal показывает запрос на слияние текущей в
 Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep
 Оболочки Terminal на этом экране закроются вместе с ним. Для работы, которую нужно продолжить позже, откройте Terminal в своём сеансе
 
+Terminals on the shared server run as rex, which the package makes without one.
+Терминалы на общем сервере работают под учётной записью rex. Пакет создаёт её без оболочки.
+
 Terra 6.1
 Terra 6.1
 
@@ -19398,6 +19512,9 @@ That isn't a value.
 
 That isn't one of the repository's worktrees.
 Это не рабочее дерево данного репозитория.
+
+That isn’t an SSH address: ssh://you@host
+Неверный адрес SSH. Используйте формат ssh://you@host.
 
 That isn’t the backup’s password.
 Пароль не подходит к этой копии.
@@ -19960,6 +20077,12 @@ The login keyring couldn't be read: {}
 The login server isn’t running.
 Сервер входа не запущен.
 
+The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+Для сервера входа нужен systemd, но на этом компьютере он не запущен. Документация Rex описывает настройку с OpenRC.
+
+The login server takes its place.
+Его заменит сервер входа.
+
 The look of every icon, window and control, in every app, and a wallpaper to match.
 Оформление значков, окон и элементов управления во всех приложениях, а также подходящие обои.
 
@@ -20238,6 +20361,12 @@ The session didn’t answer: {}
 
 The shared server isn’t running.
 Общий сервер не запущен.
+
+The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+Для общего сервера нужен systemd, но на этом компьютере он не запущен. Документация Rex описывает настройку с OpenRC.
+
+The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
+Rex удалит из /run/rex файлы сервера входа и запустит вместо него общий сервер. Серверы отдельных учётных записей продолжат работу.
 
 The shell has ended.
 Работа оболочки завершена.

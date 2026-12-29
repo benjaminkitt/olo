@@ -664,6 +664,7 @@ pub enum AddHostMsg {
 pub struct AddHostWindow {
     name: Child<TextField>,
     address: Child<TextField>,
+    steps_scroll: ScrollHandle,
     /// How Rex runs on the host, and whether to set it up.
     mode: olo_rex_client::ServerMode,
     set_up: bool,
@@ -717,7 +718,7 @@ impl AddHostWindow {
         });
         // (Told as a change is: a stage that waits moves its bar.)
         cx.send(AddHostMsg::Changed);
-        AddHostWindow { name, address, mode: Default::default(), set_up: true, saved_only: false, added: false, phase: 0.0, tick: None }
+        AddHostWindow { name, address, steps_scroll: ScrollHandle::new(), mode: Default::default(), set_up: true, saved_only: false, added: false, phase: 0.0, tick: None }
     }
 
     #[cfg(test)]
@@ -790,6 +791,7 @@ impl View for AddHostWindow {
                 if matches!(kind, setup::Address::Ssh(_) | setup::Address::Other) && !self.added {
                     let text = |field: &Child<TextField>| field.read(cx).text().trim().to_owned();
                     let over_ssh = matches!(kind, setup::Address::Ssh(_));
+                    self.steps_scroll = ScrollHandle::new();
                     rex_live::setup_ask(&SetupAsk::Begin { name: text(&self.name), address: text(&self.address), mode: self.mode, set_up: self.set_up && over_ssh });
                     // (One set up first stays, and shows how it goes.)
                     self.added = !(over_ssh && self.set_up);
@@ -817,7 +819,9 @@ impl View for AddHostWindow {
         // (It fills its window: an alert shorter than the window's least
         // height has its stripe to the window's foot, not to its own.)
         let page = match &said {
-            Of::Said(setup) => setup_panel::render_setup_panel(setup, self.phase, cx.msg_with(|what: &SetupDo| AddHostMsg::Do(*what)), cx.msg_with(|i: &usize| AddHostMsg::Key(*i))),
+            Of::Said(setup) => {
+                setup_panel::render_setup_panel(setup, self.phase, &self.steps_scroll, cx.msg_with(|what: &SetupDo| AddHostMsg::Do(*what)), cx.msg_with(|i: &usize| AddHostMsg::Key(*i)))
+            }
             _ => {
                 let form = setup_panel::render_add_host_panel(
                     cx,

@@ -187,6 +187,7 @@ A job is a command the host runs for an agent or for you, which outlives a turn.
 A key with no name
 A letter goes on everything you can pick: controls, menu items, windows, Deskbar. Type one to pick it, or to letter what’s inside; Backspace goes back, Esc puts them away.
 A little room
+A login server gives each person a Rex server of their own account. Setting it up needs root.
 A look at the infrared camera can stand for your password: sudo in Terminal, administrator requests, Passwords and the lock screen. Only infrared counts, so a photo on a screen can’t pass it.
 A lot of room
 A message won’t let it go on. Type the go-ahead in its terminal.
@@ -343,6 +344,7 @@ Add the one-time code this page shows to your login {}?
 Add to Collector
 Add to the Vault
 Add to the Vault…
+Add {} to the rex group
 Add “{}” to Favorites
 Added
 Added By
@@ -476,7 +478,9 @@ Allow {} to control this computer?
 Allow {} to delete “{}” from {}?
 Allow {} to move “{}” from {} to {}?
 Allow {} to move “{}” to the Archive?
+Allow {} to sign in
 Allow {} to sign in to your hosts with your SSH keys?
+Allow {}’s programs to keep running
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 Allowed with {}
 Along the Bottom
@@ -1380,6 +1384,8 @@ Connect GitHub for Pull Requests…
 Connect Google Drive…
 Connect Remote Host…
 Connect a camera, and it shows here.
+Connect as an account of your own, not as root: root is asked for only to set the server up.
+Connect as your own account, not as root.
 Connect automatically when you put them in near this computer
 Connect it again, or choose another in the Camera menu.
 Connect it again, or use another camera.
@@ -1820,6 +1826,8 @@ Antigravity could not reach Google to finish signing in. Check this host’s net
 Antigravity could not finish signing in. Start a new sign-in, or run “agy login” in a terminal on this host to see Antigravity’s own error.
 Antigravity asks which plan to use for this Google account, and this sign-in cannot ask you yet. Run “agy login” in a terminal on this host to sign in and choose a plan.
 The host couldn’t start sign-in. Try again in a moment.
+This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
+This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
 This sign-in is no longer available. Start a new sign-in.
 The host couldn’t send the code to the sign-in program. Start a new sign-in.
 The host couldn’t create a private sign-in folder. Check the folder’s permissions and free space.
@@ -2134,6 +2142,8 @@ Ethernet
 Even Columns
 Even Out the Voice's Level
 Even With the Lid Closed
+Even after {} logs out, which {} couldn’t allow alone here.
+Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
 Even out the tiles
 Even out the voice's level
 Events:
@@ -2168,6 +2178,7 @@ Every list's to-dos show here.
 Every month
 Every program Olo Agent Armada starts has ~/tmp as its temporary folder (TMPDIR), each agent a folder of its own in it.
 Every regular account
+Every session open on the shared server ends.
 Every step ran, and it still needs: {}.
 Every step ran.
 Every terminal on this computer will keep its newest {n} lines. Older lines are removed for everyone who uses it.
@@ -2517,6 +2528,7 @@ Background programs give up their memory first
 Give it a name.
 Give the Vault its own account to protect the files that hold its passwords and keys.
 Give the item a title.
+Give the rex account a shell
 Give your SSH keys and clipboard only to\na host you trust as much as this computer.
 Give your SSH keys only to a host you trust as much as this computer.
 Give your SSH keys only to a host\nyou trust as much as this computer.
@@ -2614,6 +2626,7 @@ Haskell
 Hasn’t answered for over a minute
 Hasn’t answered for over {} minutes
 Hasn’t answered for {} seconds
+Have {}’s Rex server start by itself
 Header & Footer…
 Header Row
 Heading 1
@@ -2854,6 +2867,8 @@ Install It
 Install Now
 Install Olo’s Bridge
 Install Olo’s Skill for Agents
+Install Rex for your account
+Install Rex’s package
 Install Skills
 Install Them
 Install When Restarting
@@ -2946,13 +2961,18 @@ It looks like name@example.org.
 It may be in another conversation than the one recorded, and that couldn’t be proven: {}.
 It needs at least three palms and three fingers among the touches it learns from. Train again and do each exercise as its film shows.
 It plays at a quarter of full volume, whatever yours is set to, and not while the sound is muted.
+It reads its accounts again.
 It replaces {}. Olo will download it (about {} MB), install it and reload in place. Your settings are kept; what Olo gained since then is gone until you upgrade again.
+It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
 It runs this computer’s Rex server. Open it to let your other devices reach these sessions.
 It runs with no terminal: nothing reads what is typed.
+It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
 It sends {}. Camera reads MJPEG, YUYV and NV12.
 It sits across the whole tab now.
 It sits in the columns now.
 It starts when {} starts.
+It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
+It starts with the machine, or when Rex first connects.
 It stopped before it was done.
 It takes only what nothing else wants, the processor’s time and the disk’s: never in your way, though slower while you work.
 It takes {} at most: take one off to attach another.
@@ -3111,6 +3131,7 @@ Start Recording
 Take Photo
 Tapped alone:
 That camera isn’t connected.
+That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
 That message is archived, or the host no longer has it.
 The Hyper key (✦) includes Shift
 The Hyper key (✦) includes ⇧ Shift
@@ -3152,6 +3173,7 @@ Update Olo on {} to see this item’s other fields here.
 Use Saved
 Vault Details
 Video
+Remove the other copy of Rex
 Remove the partial files from {n} interrupted downloads.
 Clean pacman’s package cache?
 Websites
@@ -3160,6 +3182,7 @@ While “{}” is in front, the keys you press go to it, so Olo’s shortcuts wo
 Write a comment
 Write a comment…
 Your account can’t read {}.
+Your own Rex server there, as your account. No root needed.
 another app was in use
 attachments
 attachments and sections
@@ -3788,6 +3811,7 @@ Measuring {}’s home
 Media errors
 Medical Record
 Medium
+Members of the rex group may use the shared server.
 Members of the rex group use the shared server, where every terminal runs as the rex account. Changes take effect the next time they sign in.
 Membership
 Memory
@@ -3969,6 +3993,7 @@ Name
 Name looked up in
 Name or contents
 Name or text
+Name the account to connect as: ssh://you@host
 Name, vault, username or address
 Name:
 Named, it's a heading: its name at the left, the line going on from it.
@@ -4436,6 +4461,7 @@ Now lift your hands, and rest them again as you type.
 Now point or tap with a finger above it: {} more.
 Now point or tap with a finger of your other hand: {} more.
 Now {}{}: the processors {} at up to {}%, {}.
+Now, and whenever the machine starts.
 Now:
 Now: kept in Passwords as “{}”.
 Now: {}
@@ -4496,6 +4522,7 @@ Olo Programs
 Olo Rex Client
 Olo Rex Client Preferences…
 Olo Rex Client Settings…
+Only a host reached over SSH (ssh://you@host) is set up from here.
 Only accounts in {} can sign in. Rex keeps any existing default account.
 Sessions run as {}, with that account’s files and permissions. Rex keeps any existing default account.
 Olo Rex Client adds these entries to {} as {}:
@@ -4635,6 +4662,7 @@ On “{}”: allow this computer to see your messages and contacts when it asks 
 On: brush starts olo-complete as you next type in it.
 On: packages come from it
 Once set up, each of these can stand for your password wherever it’s asked: in Passwords, sudo in Terminal and administrator requests, and with a face or a finger, at the lock and login screens too. Whichever you use first counts.
+One Rex server run as the rex account, for the people in its group. Setting it up needs root.
 One a day for:
 One a month for:
 One a week for:
@@ -5255,6 +5283,7 @@ Reload
 Reload Olo
 Reload Server Configuration
 Reload Without the Cache
+Reload the login server
 Reloading…
 Reloads olo-armadad.service: the daemon re-executes itself and keeps every agent and terminal running. (A daemon from before in-place updates is restarted instead; its agents can be resumed.)
 Remind:
@@ -5332,6 +5361,7 @@ Removed.
 Removes /etc/olo-agent-armada now that all Olo Agent Armada components are gone.
 Removes /etc/sudoers.d/olo-agent-armada where a Set Up wrote it, and nothing else: one written by hand is left, and named. Agents here then run nothing as root; what they started as root runs on till it ends.
 Removes the QUIC bridge wrapper and “oa” symlink while leaving ~/.local/bin/olo untouched.
+Removes the copy in /usr/local/bin, so only the package’s Rex runs.
 Removes the dedicated Olo Agent Armada sudoers drop-in.
 Removes the installed Olo Agent Armada binaries from /usr/local/bin.
 Remove…
@@ -5459,6 +5489,8 @@ Rex and Olo on this host.
 Rex and Olo there:
 Rex isn’t installed
 Rex server
+Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
+Rex’s own installer puts it in ~/.local/bin.
 Rex’s own server. It can’t be disconnected or removed.
 Rich Text (RTF)…
 Right
@@ -6077,6 +6109,8 @@ Start or end of the document
 Start or end of the line
 Start the Agent
 Start the agent before elevating it.
+Start the login server
+Start the shared server
 Start this step over
 Start typing
 Start with To Do and Doing
@@ -6141,6 +6175,7 @@ Sharing {} with {}
 Stop Remote Control
 Stop Saving
 Stop Scanning
+Stop Server and Set Up
 Stop Screen
 Stop Screen…
 Stop Sharing
@@ -6156,6 +6191,7 @@ Stop charging at {}% (and start again below {}%)
 Stop saving: what was saved is kept, the file being saved isn’t.
 Stop syncing with {}? Its items are removed from this computer, along with changes made here and not yet sent. Nothing in 1Password changes.
 Stop syncing with {}? Their items are removed from this computer, along with changes made here and not yet sent. Nothing in 1Password changes.
+Stop the shared server
 Stop the upload: what came of it is taken away on the host.
 Stop {n} Screens
 Stop {} before updating Agent Screens.
@@ -6164,6 +6200,7 @@ Stop {} of {} Screens
 Stop {} to choose its conversation.
 Stop {} to update Agent Screens without interrupting running sessions.
 Stop “{}” updating itself?
+Stop the login server
 Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
 Stopped
 Stopped after ending too often
@@ -6344,6 +6381,7 @@ Terminal Unlocked
 Terminal leaves a settings file it can’t read as it is: what’s turned on for coding agents in Preferences ▸ Terminal isn’t in it until it’s mended or moved aside, and the setting turned off and on again.
 Terminal shows each tab’s pull request on GitHub and whether its checks pass.
 Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep
+Terminals on the shared server run as rex, which the package makes without one.
 Terra 6.1
 Test
 Tested
@@ -6368,6 +6406,7 @@ That is the official Olo repository.
 That isn't a telephone number or an address.
 That isn't a value.
 That isn't one of the repository's worktrees.
+That isn’t an SSH address: ssh://you@host
 That isn’t the backup’s password.
 That isn’t a Copr project’s name.
 That job is another project’s.
@@ -6551,6 +6590,8 @@ The log can't be opened: {}
 The log stopped coming: {}
 The login keyring couldn't be read: {}
 The login server isn’t running.
+The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+The login server takes its place.
 The look of every icon, window and control, in every app, and a wallpaper to match.
 The look's own
 The loss is a number, in percent.
@@ -6643,6 +6684,8 @@ The service runs while {} lingers, as it does.
 The service runs while {} lingers, which a step above turns on.
 The session didn’t answer: {}
 The shared server isn’t running.
+The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
 The shell has ended.
 The shortcut you just gave keys can have a second, pressed after them: the first keys begin a group of shortcuts, the second picks one.
 The sign-in was declined — nothing imported.

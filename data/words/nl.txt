@@ -571,6 +571,9 @@ Elk bedieningselement, menuonderdeel en venster krijgt een letter, net als de De
 A little room
 Weinig ruimte
 
+A login server gives each person a Rex server of their own account. Setting it up needs root.
+De aanmeldserver geeft elk account een eigen Rex-server. Voor de installatie zijn rootrechten nodig.
+
 A look at the infrared camera can stand for your password: sudo in Terminal, administrator requests, Passwords and the lock screen. Only infrared counts, so a photo on a screen can’t pass it.
 U kunt met de infraroodcamera in plaats van uw wachtwoord sudo in Terminal, beheerdersverzoeken en Passwords goedkeuren en het scherm ontgrendelen. Alleen infrarood telt, dus een foto op een scherm werkt niet.
 
@@ -1041,6 +1044,9 @@ Aan de Kluis toevoegen
 Add to the Vault…
 Aan de kluis toevoegen…
 
+Add {} to the rex group
+{} toevoegen aan de groep rex
+
 Add “{}” to Favorites
 ‘{}’ aan favorieten toevoegen
 
@@ -1442,8 +1448,14 @@ Allow {} to move “{}” from {} to {}?
 Allow {} to move “{}” to the Archive?
 {} toestaan ‘{}’ naar het archief te verplaatsen?
 
+Allow {} to sign in
+{} toestaan zich aan te melden
+
 Allow {} to sign in to your hosts with your SSH keys?
 Mag {} zich met uw SSH-sleutels aanmelden op uw hosts?
+
+Allow {}’s programs to keep running
+Programma’s van {} laten doorlopen
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 Mag ‘{}’ {}{} gebruiken? Met Altijd geeft u bij elk verzoek toegang, totdat u dit intrekt via Bestand ▸ Toegestane apps….
@@ -4171,6 +4183,12 @@ Externe host verbinden…
 Connect a camera, and it shows here.
 Sluit een camera aan, dan verschijnt hij hier.
 
+Connect as an account of your own, not as root: root is asked for only to set the server up.
+Maak verbinding met uw eigen account. Rex vraagt alleen om rootrechten om de server in te stellen.
+
+Connect as your own account, not as root.
+Maak verbinding met uw eigen account in plaats van root.
+
 Connect automatically when you put them in near this computer
 Verbinden bij indoen in de buurt van deze computer
 
@@ -5502,6 +5520,12 @@ Antigravity vraagt welk abonnement u voor dit Google-account wilt gebruiken. U k
 The host couldn’t start sign-in. Try again in a moment.
 De host kon de aanmelding niet starten. Probeer het over een ogenblik opnieuw.
 
+This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
+Deze installatie is voor Linux. Op die computer draait een ander systeem. Raadpleeg de documentatie van Rex.
+
+This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
+Deze installatie is voor Linux. Op die computer draait {}. Raadpleeg de documentatie van Rex voor dat systeem.
+
 This sign-in is no longer available. Start a new sign-in.
 Deze aanmelding is niet meer beschikbaar. Meld u opnieuw aan.
 
@@ -6449,6 +6473,12 @@ Stemvolume gelijkmatig maken
 Even With the Lid Closed
 Ook met gesloten deksel
 
+Even after {} logs out, which {} couldn’t allow alone here.
+De programma’s blijven draaien nadat {} zich afmeldt. Het account {} kon hier zelf geen toestemming voor geven.
+
+Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
+De programma’s blijven draaien nadat {} zich afmeldt. Op deze computer ontbreekt polkit, dus het account {} kan hier zelf geen toestemming voor geven.
+
 Even out the tiles
 Tegels gelijk maken
 
@@ -6550,6 +6580,9 @@ Elk programma dat Olo Agent Armada start, heeft ~/tmp als tijdelijke map (TMPDIR
 
 Every regular account
 Elk regulier account
+
+Every session open on the shared server ends.
+Alle open sessies op de gedeelde server worden beëindigd.
 
 Every step ran, and it still needs: {}.
 Alle stappen zijn uitgevoerd, maar dit ontbreekt nog: {}.
@@ -7607,6 +7640,9 @@ Geef de kluis een eigen account om bestanden met wachtwoorden en sleutels te bes
 Give the item a title.
 Geef het item een titel.
 
+Give the rex account a shell
+Het account rex een shell geven
+
 Give your SSH keys and clipboard only to\na host you trust as much as this computer.
 Geef uw SSH-sleutels en klembord alleen aan\neen host die u net zo vertrouwt als deze computer.
 
@@ -7897,6 +7933,9 @@ Antwoordt al ruim {} minuten niet
 
 Hasn’t answered for {} seconds
 Antwoordt al {} seconden niet
+
+Have {}’s Rex server start by itself
+De Rex-server van {} automatisch starten
 
 Header & Footer…
 Kop- en voettekst…
@@ -8624,6 +8663,12 @@ Olo’s bridge installeren
 Install Olo’s Skill for Agents
 Olo’s skill voor agents installeren
 
+Install Rex for your account
+Rex voor uw account installeren
+
+Install Rex’s package
+Het Rex-pakket installeren
+
 Install Skills
 Skills installeren
 
@@ -8900,14 +8945,23 @@ De trainingsgegevens moeten minstens drie aanrakingen met de handpalm en drie me
 It plays at a quarter of full volume, whatever yours is set to, and not while the sound is muted.
 Speelt op een kwart van het maximale volume, behalve als het geluid is gedempt.
 
+It reads its accounts again.
+De server leest de accounts opnieuw in.
+
 It replaces {}. Olo will download it (about {} MB), install it and reload in place. Your settings are kept; what Olo gained since then is gone until you upgrade again.
 Deze versie vervangt {}. Olo downloadt de versie (ongeveer {} MB), installeert deze en herstart ter plekke. Uw instellingen blijven bewaard; nieuwere wijzigingen verdwijnen tot u weer upgradet.
+
+It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+Rex herkent deze Linux-distributie niet. Rex stelt zichzelf in op Ubuntu en Fedora. De documentatie van Rex beschrijft de handmatige installatie op andere systemen.
 
 It runs this computer’s Rex server. Open it to let your other devices reach these sessions.
 Het draait de Rex-server van deze computer. Open het om uw andere apparaten toegang te geven tot deze sessies.
 
 It runs with no terminal: nothing reads what is typed.
 Hij draait zonder terminal: niets leest wat er getypt wordt.
+
+It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+Op die computer draait {}. Rex stelt zichzelf in op Ubuntu en Fedora. De documentatie van Rex beschrijft de handmatige installatie op andere systemen.
 
 It sends {}. Camera reads MJPEG, YUYV and NV12.
 Hij stuurt {}. Camera leest MJPEG, YUYV en NV12.
@@ -8920,6 +8974,12 @@ Hij staat nu in de kolommen.
 
 It starts when {} starts.
 Start automatisch mee met {}.
+
+It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
+De server start bij het opstarten van de computer of bij de eerste verbinding van Rex en blijft draaien nadat {} zich afmeldt.
+
+It starts with the machine, or when Rex first connects.
+De server start bij het opstarten van de computer of zodra Rex voor het eerst verbinding maakt.
 
 It stopped before it was done.
 Het is gestopt voordat het klaar was.
@@ -9399,6 +9459,9 @@ Alleen aangetikt:
 That camera isn’t connected.
 Die camera is niet aangesloten.
 
+That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
+Op die computer ontbreken curl en wget. Installeer daar eerst een van beide om het installatieprogramma van Rex te downloaden.
+
 That message is archived, or the host no longer has it.
 Dat bericht is gearchiveerd, of de host heeft het niet meer.
 
@@ -9522,6 +9585,9 @@ Kluisdetails
 Video
 Video
 
+Remove the other copy of Rex
+De andere kopie van Rex verwijderen
+
 Remove the partial files from {n} interrupted downloads.
 one: Wat {n} onderbroken download achterliet, wordt verwijderd.
 other: Wat {n} onderbroken downloads achterlieten, wordt verwijderd.
@@ -9546,6 +9612,9 @@ Schrijf een reactie…
 
 Your account can’t read {}.
 Uw account kan {} niet lezen.
+
+Your own Rex server there, as your account. No root needed.
+Uw eigen Rex-server draait onder uw account. U hebt geen rootrechten nodig.
 
 another app was in use
 een andere app was in gebruik
@@ -11454,6 +11523,9 @@ Medisch dossier
 Medium
 Gemiddeld
 
+Members of the rex group may use the shared server.
+Leden van de groep rex mogen de gedeelde server gebruiken.
+
 Members of the rex group use the shared server, where every terminal runs as the rex account. Changes take effect the next time they sign in.
 Leden van de groep rex gebruiken de gedeelde server, waarop elke terminal draait onder het account rex. Wijzigingen gelden vanaf de volgende aanmelding.
 
@@ -11996,6 +12068,9 @@ Naam of inhoud
 
 Name or text
 Naam of tekst
+
+Name the account to connect as: ssh://you@host
+Geef aan met welk account u verbinding wilt maken, bijvoorbeeld ssh://you@host.
 
 Name, vault, username or address
 Naam, kluis, gebruikersnaam of adres
@@ -13398,6 +13473,9 @@ Beweeg de aanwijzer of tik met een vinger van uw andere hand. Nog {} keer.
 Now {}{}: the processors {} at up to {}%, {}.
 Nu {}{}: de processors {} tot {}%, {}.
 
+Now, and whenever the machine starts.
+Nu en telkens als de computer opstart.
+
 Now:
 Nu:
 
@@ -13577,6 +13655,9 @@ Olo Rex Client-voorkeuren…
 
 Olo Rex Client Settings…
 Olo Rex Client-instellingen…
+
+Only a host reached over SSH (ssh://you@host) is set up from here.
+Hier kunt u alleen hosts instellen die via SSH (ssh://you@host) bereikbaar zijn.
 
 Only accounts in {} can sign in. Rex keeps any existing default account.
 Alleen accounts in {} kunnen zich aanmelden. Rex behoudt het standaardaccount als dat er is.
@@ -13994,6 +14075,9 @@ Aan: levert pakketten
 
 Once set up, each of these can stand for your password wherever it’s asked: in Passwords, sudo in Terminal and administrator requests, and with a face or a finger, at the lock and login screens too. Whichever you use first counts.
 Eenmaal ingesteld kan elk hiervan uw wachtwoord vervangen waar het ook gevraagd wordt: in Passwords, sudo in Terminal en beheerdersverzoeken, en met een gezicht of een vinger ook op het vergrendel- en inlogscherm. Wat u het eerst gebruikt, telt.
+
+One Rex server run as the rex account, for the people in its group. Setting it up needs root.
+Leden van de groep rex delen één Rex-server die onder het account rex draait. Voor de installatie zijn rootrechten nodig.
 
 One a day for:
 Eén per dag gedurende:
@@ -15858,6 +15942,9 @@ Serverconfiguratie herladen
 Reload Without the Cache
 Opnieuw laden zonder cache
 
+Reload the login server
+Aanmeldserver opnieuw laden
+
 Reloading…
 Herladen…
 
@@ -16089,6 +16176,9 @@ Verwijdert /etc/sudoers.d/olo-agent-armada waar een instelling het heeft geschre
 
 Removes the QUIC bridge wrapper and “oa” symlink while leaving ~/.local/bin/olo untouched.
 Verwijdert de QUIC-bridgewrapper en de symbolische koppeling ‘oa’ en laat ~/.local/bin/olo onaangeroerd.
+
+Removes the copy in /usr/local/bin, so only the package’s Rex runs.
+Verwijdert de kopie in /usr/local/bin zodat alleen de versie van Rex uit het pakket draait.
 
 Removes the dedicated Olo Agent Armada sudoers drop-in.
 Verwijdert de aparte sudoers-drop-in van Olo Agent Armada.
@@ -16470,6 +16560,12 @@ Rex is niet geïnstalleerd
 
 Rex server
 Rex-server
+
+Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
+Het installatieprogramma voegt de pakketbron van Rex toe aan de pakketbeheerder en installeert het pakket rex. Zo krijgt Rex tegelijk met het systeem updates.
+
+Rex’s own installer puts it in ~/.local/bin.
+Het installatieprogramma van Rex zet Rex in ~/.local/bin.
 
 Rex’s own server. It can’t be disconnected or removed.
 De eigen server van Rex. Deze kan niet worden losgekoppeld of verwijderd.
@@ -18330,6 +18426,12 @@ Agent starten
 Start the agent before elevating it.
 Start de agent voordat je de rechten verhoogt.
 
+Start the login server
+Aanmeldserver starten
+
+Start the shared server
+Gedeelde server starten
+
 Start this step over
 Deze stap opnieuw beginnen
 
@@ -18524,6 +18626,9 @@ Opslaan stoppen
 Stop Scanning
 Scannen stoppen
 
+Stop Server and Set Up
+Server stoppen en instellen
+
 Stop Screen
 Scherm stoppen
 
@@ -18569,6 +18674,9 @@ Synchronisatie met {} stoppen? De onderdelen van dit account en nog niet verzond
 Stop syncing with {}? Their items are removed from this computer, along with changes made here and not yet sent. Nothing in 1Password changes.
 Synchronisatie met {} stoppen? De onderdelen van deze accounts en nog niet verzonden lokale wijzigingen worden van deze computer verwijderd. In 1Password blijven de gegevens bewaard.
 
+Stop the shared server
+Gedeelde server stoppen
+
 Stop the upload: what came of it is taken away on the host.
 Upload stoppen: wat al is aangekomen, wordt van de host verwijderd.
 
@@ -18593,6 +18701,9 @@ Stop {} om Agentschermen bij te werken zonder actieve sessies te onderbreken.
 
 Stop “{}” updating itself?
 Stoppen met het automatisch bijwerken van ‘{}’?
+
+Stop the login server
+Aanmeldserver stoppen
 
 Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
 ‘{}’{} stoppen? De programma’s van de agent sluiten en niet-opgeslagen werk gaat verloren. Met Scherm starten open je het weer met de geschiedenis.
@@ -19135,6 +19246,9 @@ Terminal toont voor elk tabblad de pull request op GitHub en de uitslag van de c
 Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep
 De shells in Terminal horen bij dit scherm en stoppen tegelijk met het scherm. Gebruik Terminal in uw eigen sessie om door te kunnen werken
 
+Terminals on the shared server run as rex, which the package makes without one.
+Terminals op de gedeelde server draaien onder het account rex. Het pakket maakt dit account zonder shell aan.
+
 Terra 6.1
 Terra 6.1
 
@@ -19206,6 +19320,9 @@ Ongeldige waarde.
 
 That isn't one of the repository's worktrees.
 Dit is geen werkboom van deze repository.
+
+That isn’t an SSH address: ssh://you@host
+Dit is geen geldig SSH-adres. Gebruik de vorm ssh://you@host.
 
 That isn’t the backup’s password.
 Dit is niet het wachtwoord van de back-up.
@@ -19760,6 +19877,12 @@ Aanmeldsleutelbos lezen mislukt: {}
 The login server isn’t running.
 De aanmeldserver draait niet.
 
+The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+De aanmeldserver vereist systemd, dat op die computer niet draait. De documentatie van Rex beschrijft de installatie met OpenRC.
+
+The login server takes its place.
+De aanmeldserver neemt het over.
+
 The look of every icon, window and control, in every app, and a wallpaper to match.
 De vormgeving van alle pictogrammen, vensters en knoppen in elke app, met een bijpassende achtergrond.
 
@@ -20036,6 +20159,12 @@ De sessie reageerde niet: {}
 
 The shared server isn’t running.
 De gedeelde server draait niet.
+
+The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+De gedeelde server vereist systemd, dat op die computer niet draait. De documentatie van Rex beschrijft de installatie met OpenRC.
+
+The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
+Rex verwijdert de bestanden van de aanmeldserver uit /run/rex. De gedeelde server neemt het over. De eigen servers van de accounts blijven draaien.
 
 The shell has ended.
 De shell is afgesloten.

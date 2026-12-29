@@ -1460,6 +1460,37 @@ fn ui_lint_rex_windows() {
     assert_clean("Olo Rex Client’s windows of a host", &found);
 }
 
+#[test]
+fn a_long_rex_setup_keeps_back_and_set_up_in_view() {
+    use olo_kit::{lint, point, px};
+
+    use crate::{rex_live, rex_windows as windows};
+
+    let _lint = Lint::new();
+    fresh();
+    rex_live::made_up_state(olo_rex_manage::Page::Setup, "confirm-sudo");
+    // A 1920 × 1080 display at 1.5× leaves 656 points for the sheet.
+    lint::set_room_for_tests(Some(656.));
+    let window = olo_kit::open_window(windows::add_host_options(), windows::AddHostWindow::made_up);
+    lint::settle(&window);
+    let nodes = lint::nodes(&window);
+    let frame = lint::drawn(&window, |cx| lint::frame_scroll(cx.window_id()).map(|(_, limit)| limit.height));
+    lint::drawn(&window, |cx| cx.headless_wheel(point(px(100.), px(140.)), point(px(0.), px(1000.)))).recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    lint::settle(&window);
+    let end = lint::nodes(&window);
+    window.close();
+    lint::set_room_for_tests(None);
+    assert!(frame.is_none_or(|range| f32::from(range) <= 0.5), "the entire setup window scrolls by {frame:?}");
+    let bar = nodes.iter().find(|n| n.role == "ScrollBar" && n.enabled).expect("the setup steps can scroll");
+    let scrolled = end.iter().find(|n| n.role == "ScrollBar" && n.enabled).unwrap();
+    assert_ne!(bar.value, scrolled.value, "the wheel should reach the last setup step");
+    for name in ["Back", "Set Up"] {
+        let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr(name))).unwrap();
+        assert!(!button.offscreen && button.y >= bar.y + bar.height && button.y + button.height <= 656., "{button:?}");
+        assert!(end.iter().any(|n| n.role == "Button" && n.name == button.name && !n.offscreen && n.y == button.y));
+    }
+}
+
 /// Add an IMAP Account in each of its states. (Every field is there in
 /// all of them, so it is one height in each and the window never jumps.)
 #[ignore = "live: rendering, headless windows"]

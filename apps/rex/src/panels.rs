@@ -1230,15 +1230,15 @@ mod command_tests {
         assert_eq!(multi, vec![WrappedLine { text: "echo first".to_owned(), mid_wrap: false, indented: false }, WrappedLine { text: "  echo indented".to_owned(), mid_wrap: false, indented: false },]);
     }
 
-    /// A command is set on lines as one is written out by hand: broken
-    /// after a pipe or an `&&`, a long part at a space with a backslash,
-    /// what follows the first line set in; a short one is left alone.
+    /// Keep the pipe with its command and indent continuation lines.
     #[test]
     fn a_command_is_broken_where_one_would_break_it() {
         assert_eq!(command_lines("rm -f /usr/local/bin/rex", 60), ["rm -f /usr/local/bin/rex"]);
+        let install = "curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh";
+        assert_eq!(command_lines(install, 60), [install]);
         assert_eq!(
             command_lines("curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh -s -- --channel snapshot", 60),
-            ["curl -fsSL https://pkgs.superlogical.com/rex/install.sh |", "  sh -s -- --channel snapshot"]
+            ["curl -fsSL https://pkgs.superlogical.com/rex/install.sh \\", "  | sh -s -- --channel snapshot"]
         );
         assert_eq!(
             command_lines("systemctl disable --now rex-login-server.socket rex-login-server.service && rm -rf /run/rex", 60),

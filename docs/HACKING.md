@@ -5949,6 +5949,10 @@ it.
 - `widgets::ScrollView::new(&handle)` uses a `ScrollHandle` kept in the
   view's state. Tab and Shift-Tab bring the new control into view
   on both axes, starting with the innermost scroll view.
+  Use `ScrollView::grows()` for a list of variable-height rows in a
+  fitted column. Cap the column at `screen_room()` and keep its title
+  and buttons outside the list. Add Host in Rex uses this for the
+  setup steps, so Back and Set Up stay visible in every language.
   The view draws its contents in a sunken frame with BeOS
   scroll bars (`horizontal`, `vertical`, `border`, `focused`,
   `background`, which runs under the bars too: they paint their own

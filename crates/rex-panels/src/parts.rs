@@ -90,27 +90,20 @@ pub fn key_called(key: &olo_rex_client::AgentKey) -> SharedString {
     format!("{name}  ·  {}  ·  {short}", key.kind).into()
 }
 
-/// A command as it is set on lines no longer than `most` characters,
-/// the way one is written out by hand: broken after `|` and `&&`, a
-/// part still too long broken at a space with a `\` to say it goes on,
-/// and every line after the first set in. (Left to wrap, a command's
-/// last words came back to the margin and read as another command.)
+/// Start a new line after `&&`. Keep each pipe with its command,
+/// marking a line break before it with a backslash.
 pub fn command_lines(command: &str, most: usize) -> Vec<String> {
     const IN: &str = "  ";
-    let mut parts: Vec<String> = Vec::new();
-    let mut rest = command.trim();
-    while let Some((at, op)) = [" | ", " && "].iter().filter_map(|op| rest.find(op).map(|at| (at, *op))).min() {
-        parts.push(format!("{}{}", &rest[..at], op.trim_end()));
-        rest = rest[at + op.len()..].trim_start();
-    }
-    parts.push(rest.to_owned());
     let mut lines: Vec<String> = Vec::new();
-    for part in parts {
+    for part in command.trim().split_inclusive(" && ") {
         let mut line = String::new();
-        for word in part.split(' ') {
+        let mut words = part.trim().split(' ').peekable();
+        while let Some(word) = words.next() {
+            let after_pipe = if word == "|" { words.next() } else { None };
+            let width = word.chars().count() + after_pipe.map_or(0, |s| 1 + s.chars().count());
             let lead = if lines.is_empty() { 0 } else { IN.len() };
-            // (Room kept for the mark that says a line goes on.)
-            if !line.is_empty() && lead + line.chars().count() + 1 + word.chars().count() + 2 > most {
+            let continuation = if words.peek().is_some() { 2 } else { 0 };
+            if !line.is_empty() && lead + line.chars().count() + 1 + width + continuation > most {
                 lines.push(format!("{}{line} \\", if lines.is_empty() { "" } else { IN }));
                 line.clear();
             }
@@ -118,6 +111,10 @@ pub fn command_lines(command: &str, most: usize) -> Vec<String> {
                 line.push(' ');
             }
             line.push_str(word);
+            if let Some(command) = after_pipe {
+                line.push(' ');
+                line.push_str(command);
+            }
         }
         lines.push(format!("{}{line}", if lines.is_empty() { "" } else { IN }));
     }

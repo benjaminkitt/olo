@@ -568,6 +568,9 @@ A letter goes on everything you can pick: controls, menu items, windows, Deskbar
 A little room
 少量留白
 
+A login server gives each person a Rex server of their own account. Setting it up needs root.
+登入伺服器為每個帳號提供專屬的 Rex 伺服器。設定時需要 root 權限。
+
 A look at the infrared camera can stand for your password: sudo in Terminal, administrator requests, Passwords and the lock screen. Only infrared counts, so a photo on a screen can’t pass it.
 注視紅外線攝影機即可代替輸入密碼，適用於 Terminal 的 sudo、管理員授權、Passwords 和螢幕解鎖。驗證只採用紅外線影像，螢幕上的照片無法通過。
 
@@ -1036,6 +1039,9 @@ Add to the Vault
 Add to the Vault…
 加入保險庫…
 
+Add {} to the rex group
+將 {} 加入 rex 群組
+
 Add “{}” to Favorites
 將「{}」加入喜好項目
 
@@ -1435,8 +1441,14 @@ Allow {} to move “{}” from {} to {}?
 Allow {} to move “{}” to the Archive?
 允許{}將「{}」移至封存嗎？
 
+Allow {} to sign in
+允許 {} 登入
+
 Allow {} to sign in to your hosts with your SSH keys?
 要允許 {} 使用您的 SSH 金鑰登入您的主機嗎？
+
+Allow {}’s programs to keep running
+允許 {} 的程式繼續執行
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 允許「{0}」使用{1}{2}嗎？選擇「始終允許」後，此應用程式每次要求時都可使用。可在「檔案 ▸ 已獲准的應用程式…」中復原。
@@ -4147,6 +4159,12 @@ Connect Remote Host…
 Connect a camera, and it shows here.
 連接一台相機後，它會顯示在這裡。
 
+Connect as an account of your own, not as root: root is asked for only to set the server up.
+請使用自己的帳號連線。Rex 只在設定伺服器時要求 root 權限。
+
+Connect as your own account, not as root.
+請使用自己的帳號連線，無須以 root 身分連線。
+
 Connect automatically when you put them in near this computer
 在此電腦附近戴上時自動連線
 
@@ -5467,6 +5485,12 @@ Antigravity 要求為這個 Google 帳號選擇方案。目前還無法在這裡
 The host couldn’t start sign-in. Try again in a moment.
 主機無法開始登入。請稍後再試。
 
+This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
+這裡可以為 Linux 設定 Rex。那台電腦執行的是其他系統。請參閱 Rex 文件。
+
+This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
+這裡可以為 Linux 設定 Rex。那台電腦執行的是 {}。請參閱 Rex 文件中關於該系統的說明。
+
 This sign-in is no longer available. Start a new sign-in.
 這次登入已失效。請重新登入。
 
@@ -6409,6 +6433,12 @@ Even Out the Voice's Level
 Even With the Lid Closed
 合上蓋子時也啟用
 
+Even after {} logs out, which {} couldn’t allow alone here.
+{} 登出後，程式仍會繼續執行。光靠 {} 的權限無法啟用這項功能。
+
+Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
+{} 登出後，程式仍會繼續執行。這台電腦沒有 polkit，光靠 {} 的權限無法啟用這項功能。
+
 Even out the tiles
 均分平鋪塊
 
@@ -6510,6 +6540,9 @@ Olo Agent Armada 啟動的每個程式都以 ~/tmp 作為暫存資料夾（TMPDI
 
 Every regular account
 所有一般帳號
+
+Every session open on the shared server ends.
+共用伺服器上所有開啟的工作階段都會結束。
 
 Every step ran, and it still needs: {}.
 所有步驟均已執行，但仍需要：{}。
@@ -7558,6 +7591,9 @@ Give the Vault its own account to protect the files that hold its passwords and 
 Give the item a title.
 請為項目取個標題。
 
+Give the rex account a shell
+為 rex 帳號指定 shell
+
 Give your SSH keys and clipboard only to\na host you trust as much as this computer.
 只將您的 SSH 金鑰與剪貼簿權限授予\n與這台電腦同等信任的主機。
 
@@ -7848,6 +7884,9 @@ Hasn’t answered for over {} minutes
 
 Hasn’t answered for {} seconds
 已 {} 秒未回應
+
+Have {}’s Rex server start by itself
+自動啟動 {} 的 Rex 伺服器
 
 Header & Footer…
 頁首與頁尾…
@@ -8569,6 +8608,12 @@ Install Olo’s Bridge
 Install Olo’s Skill for Agents
 安裝 Olo 代理程式技能
 
+Install Rex for your account
+為你的帳號安裝 Rex
+
+Install Rex’s package
+安裝 Rex 套件
+
 Install Skills
 安裝技能
 
@@ -8845,14 +8890,23 @@ It needs at least three palms and three fingers among the touches it learns from
 It plays at a quarter of full volume, whatever yours is set to, and not while the sound is muted.
 無論目前音量如何，都會以最大音量的四分之一播放。靜音時不會播放。
 
+It reads its accounts again.
+伺服器會重新讀取帳號清單。
+
 It replaces {}. Olo will download it (about {} MB), install it and reload in place. Your settings are kept; what Olo gained since then is gone until you upgrade again.
 這將取代 {}。Olo 會下載該版本（約 {} MB）、安裝並就地重新啟動。您的設定會保留，但在那之後新增的功能會在下次升級前消失。
+
+It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+Rex 無法辨識這個 Linux 發行版。Rex 支援在 Ubuntu 和 Fedora 上自動設定。如需其他系統的手動設定方式，請參閱 Rex 文件。
 
 It runs this computer’s Rex server. Open it to let your other devices reach these sessions.
 它執行這台電腦的 Rex 伺服器。開啟它即可讓您的其他裝置連線至這些工作階段。
 
 It runs with no terminal: nothing reads what is typed.
 它在沒有終端機的情況下執行：輸入的內容無人讀取。
+
+It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+那台電腦執行的是 {}。Rex 支援在 Ubuntu 和 Fedora 上自動設定。如需其他系統的手動設定方式，請參閱 Rex 文件。
 
 It sends {}. Camera reads MJPEG, YUYV and NV12.
 它傳送 {}。相機可讀取 MJPEG、YUYV 和 NV12。
@@ -8865,6 +8919,12 @@ It sits in the columns now.
 
 It starts when {} starts.
 會在 {} 啟動時自動啟動。
+
+It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
+電腦啟動時或 Rex 第一次連線時，伺服器會自動啟動，並在 {} 登出後繼續執行。
+
+It starts with the machine, or when Rex first connects.
+電腦啟動時或 Rex 第一次連線時，伺服器會自動啟動。
 
 It stopped before it was done.
 未完成就已停止。
@@ -9340,6 +9400,9 @@ Tapped alone:
 That camera isn’t connected.
 那台相機沒有連接。
 
+That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
+那台電腦沒有 curl 或 wget。請先安裝其中一個工具，以便下載 Rex 安裝程式。
+
 That message is archived, or the host no longer has it.
 該訊息已封存，或主機上已沒有它。
 
@@ -9463,6 +9526,9 @@ Vault Details
 Video
 影片
 
+Remove the other copy of Rex
+移除另一份 Rex
+
 Remove the partial files from {n} interrupted downloads.
 other: {n} 個中斷的下載留下的檔案會被刪除。
 
@@ -9486,6 +9552,9 @@ Write a comment…
 
 Your account can’t read {}.
 你的帳號無法讀取 {}。
+
+Your own Rex server there, as your account. No root needed.
+專屬的 Rex 伺服器以你的帳號執行，無須 root 權限。
 
 another app was in use
 當時正在使用其他 App
@@ -11371,6 +11440,9 @@ Medical Record
 Medium
 中
 
+Members of the rex group may use the shared server.
+rex 群組的成員可以使用共用伺服器。
+
 Members of the rex group use the shared server, where every terminal runs as the rex account. Changes take effect the next time they sign in.
 rex 群組的成員使用共用伺服器，所有終端機皆以 rex 帳號執行。變更將於下次登入時生效。
 
@@ -11913,6 +11985,9 @@ Name or contents
 
 Name or text
 名稱或文字
+
+Name the account to connect as: ssh://you@host
+請指定連線所用的帳號，例如 ssh://you@host。
 
 Name, vault, username or address
 名稱、密碼庫、使用者名稱或位址
@@ -13315,6 +13390,9 @@ Now point or tap with a finger of your other hand: {} more.
 Now {}{}: the processors {} at up to {}%, {}.
 目前{0}{1}：處理器{2}，最高 {3}%，{4}。
 
+Now, and whenever the machine starts.
+立即啟動，並在每次電腦啟動時自動執行。
+
 Now:
 目前：
 
@@ -13494,6 +13572,9 @@ Olo Rex Client 偏好設定…
 
 Olo Rex Client Settings…
 Olo Rex Client 設定…
+
+Only a host reached over SSH (ssh://you@host) is set up from here.
+這裡只能設定可透過 SSH（ssh://you@host）連線的主機。
 
 Only accounts in {} can sign in. Rex keeps any existing default account.
 只有 {} 中的帳號可以登入。Rex 會保留現有的預設帳號。
@@ -13911,6 +13992,9 @@ On: packages come from it
 
 Once set up, each of these can stand for your password wherever it’s asked: in Passwords, sudo in Terminal and administrator requests, and with a face or a finger, at the lock and login screens too. Whichever you use first counts.
 設定後，每種方式都可以在需要輸入密碼的地方代替密碼：Passwords、Terminal 中的 sudo 和管理員要求；臉孔或指紋還可用於鎖定畫面和登入畫面。先使用哪一種，就以哪一種為準。
+
+One Rex server run as the rex account, for the people in its group. Setting it up needs root.
+rex 群組的成員共用一台以 rex 帳號執行的 Rex 伺服器。設定時需要 root 權限。
 
 One a day for:
 每天保留一份，保留期：
@@ -15772,6 +15856,9 @@ Reload Server Configuration
 Reload Without the Cache
 忽略快取重新載入
 
+Reload the login server
+重新載入登入伺服器
+
 Reloading…
 正在重新載入…
 
@@ -16002,6 +16089,9 @@ Removes /etc/sudoers.d/olo-agent-armada where a Set Up wrote it, and nothing els
 
 Removes the QUIC bridge wrapper and “oa” symlink while leaving ~/.local/bin/olo untouched.
 移除 QUIC 橋接包裝程式和「oa」符號連結，~/.local/bin/olo 保持不變。
+
+Removes the copy in /usr/local/bin, so only the package’s Rex runs.
+移除 /usr/local/bin 中的副本，確保只執行套件中的 Rex。
 
 Removes the dedicated Olo Agent Armada sudoers drop-in.
 移除 Olo Agent Armada 專用的 sudoers 附加檔。
@@ -16383,6 +16473,12 @@ Rex isn’t installed
 
 Rex server
 Rex 伺服器
+
+Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
+安裝程式會將 Rex 套件庫加入系統的套件管理員並安裝 rex 套件。這樣 Rex 就能隨系統一起更新。
+
+Rex’s own installer puts it in ~/.local/bin.
+Rex 安裝程式會將 Rex 安裝到 ~/.local/bin。
 
 Rex’s own server. It can’t be disconnected or removed.
 Rex 內建伺服器，無法中斷連線或移除。
@@ -18238,6 +18334,12 @@ Start the Agent
 Start the agent before elevating it.
 請先啟動代理再提升權限。
 
+Start the login server
+啟動登入伺服器
+
+Start the shared server
+啟動共用伺服器
+
 Start this step over
 重新開始此步驟
 
@@ -18430,6 +18532,9 @@ Stop Saving
 Stop Scanning
 停止掃描
 
+Stop Server and Set Up
+停止伺服器並設定
+
 Stop Screen
 停止螢幕
 
@@ -18475,6 +18580,9 @@ Stop syncing with {}? Its items are removed from this computer, along with chang
 Stop syncing with {}? Their items are removed from this computer, along with changes made here and not yet sent. Nothing in 1Password changes.
 停止與 {} 同步嗎？這些帳號的項目以及本機尚未傳送的更改都將從本機移除。1Password 中的內容不受影響。
 
+Stop the shared server
+停止共用伺服器
+
 Stop the upload: what came of it is taken away on the host.
 停止上傳：已到達的部分會從主機上移除。
 
@@ -18498,6 +18606,9 @@ Stop {} to update Agent Screens without interrupting running sessions.
 
 Stop “{}” updating itself?
 要停止「{}」自動更新嗎？
+
+Stop the login server
+停止登入伺服器
 
 Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
 停止「{}」{}？代理程式的應用程式將關閉，未儲存的工作將遺失。「啟動螢幕」可連同歷史記錄重新開啟它。
@@ -19039,6 +19150,9 @@ Terminal 會顯示各分頁對應的 GitHub 合併請求及其檢查結果。
 Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep
 此螢幕中的 Terminal shell 會隨螢幕關閉而結束。需要保留的工作請在您自己的 Terminal 中進行
 
+Terminals on the shared server run as rex, which the package makes without one.
+共用伺服器上的終端機以 rex 帳號執行。套件建立這個帳號時沒有指定 shell。
+
 Terra 6.1
 Terra 6.1
 
@@ -19110,6 +19224,9 @@ That isn't a value.
 
 That isn't one of the repository's worktrees.
 這不是此版本庫的工作樹。
+
+That isn’t an SSH address: ssh://you@host
+SSH 位址無效。請使用 ssh://you@host 格式。
 
 That isn’t the backup’s password.
 這不是此備份的密碼。
@@ -19660,6 +19777,12 @@ The login keyring couldn't be read: {}
 The login server isn’t running.
 登入伺服器未執行。
 
+The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+登入伺服器需要 systemd，但那台電腦沒有執行 systemd。如需使用 OpenRC 的設定方式，請參閱 Rex 文件。
+
+The login server takes its place.
+登入伺服器將取代它。
+
 The look of every icon, window and control, in every app, and a wallpaper to match.
 所有應用程式的圖示、視窗和控制項外觀，以及相配的桌布。
 
@@ -19935,6 +20058,12 @@ The session didn’t answer: {}
 
 The shared server isn’t running.
 共用伺服器未執行。
+
+The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+共用伺服器需要 systemd，但那台電腦沒有執行 systemd。如需使用 OpenRC 的設定方式，請參閱 Rex 文件。
+
+The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
+Rex 會清除登入伺服器在 /run/rex 留下的檔案，然後改用共用伺服器。各帳號的專屬伺服器會繼續執行。
 
 The shell has ended.
 Shell 已結束。

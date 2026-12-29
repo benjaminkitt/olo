@@ -568,6 +568,9 @@ A letter goes on everything you can pick: controls, menu items, windows, Deskbar
 A little room
 狭め
 
+A login server gives each person a Rex server of their own account. Setting it up needs root.
+ログインサーバーがアカウントごとに専用の Rex サーバーを用意します。設定には root 権限が必要です。
+
 A look at the infrared camera can stand for your password: sudo in Terminal, administrator requests, Passwords and the lock screen. Only infrared counts, so a photo on a screen can’t pass it.
 赤外線カメラを見るだけで、Terminalのsudo、管理者の承認、Passwords、画面ロックの解除にパスワードの代わりとして使えます。赤外線だけで判定するので、画面に映した写真では解除できません。
 
@@ -1036,6 +1039,9 @@ Add to the Vault
 Add to the Vault…
 保管庫に追加…
 
+Add {} to the rex group
+{} を rex グループに追加
+
 Add “{}” to Favorites
 「{}」をお気に入りに追加
 
@@ -1435,8 +1441,14 @@ Allow {} to move “{}” from {} to {}?
 Allow {} to move “{}” to the Archive?
 {}に「{}」をアーカイブに移動することを許可しますか？
 
+Allow {} to sign in
+{} のサインインを許可
+
 Allow {} to sign in to your hosts with your SSH keys?
 {}がSSH鍵を使ってホストにサインインするのを許可しますか？
+
+Allow {}’s programs to keep running
+{} のプログラムの継続実行を許可
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 「{}」に{}{}の使用を許可しますか？「常に許可」を選ぶと、「ファイル」▸「許可したアプリ…」で取り消すまでアクセスできます。
@@ -4147,6 +4159,12 @@ Connect Remote Host…
 Connect a camera, and it shows here.
 カメラを接続すると、ここに表示されます。
 
+Connect as an account of your own, not as root: root is asked for only to set the server up.
+自分のアカウントで接続してください。Rex が root 権限を求めるのはサーバーの設定時だけです。
+
+Connect as your own account, not as root.
+root の代わりに自分のアカウントで接続してください。
+
 Connect automatically when you put them in near this computer
 このコンピューターの近くで装着したら自動接続
 
@@ -5467,6 +5485,12 @@ Antigravity がこの Google アカウントのプランを尋ねています。
 The host couldn’t start sign-in. Try again in a moment.
 ホストでサインインを開始できませんでした。少し待ってもう一度お試しください。
 
+This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
+ここでは Linux 用の Rex を設定します。接続先のシステムが異なります。Rex のドキュメントを参照してください。
+
+This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
+ここでは Linux 用の Rex を設定します。接続先は {} です。このシステムについては Rex のドキュメントを参照してください。
+
 This sign-in is no longer available. Start a new sign-in.
 このサインインはもう利用できません。もう一度サインインしてください。
 
@@ -6409,6 +6433,12 @@ Even Out the Voice's Level
 Even With the Lid Closed
 ふたを閉じたときも
 
+Even after {} logs out, which {} couldn’t allow alone here.
+{} がログアウトした後もプログラムは動作します。{} の権限だけでは許可できませんでした。
+
+Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
+{} がログアウトした後もプログラムは動作します。このコンピューターには polkit がないため、{} の権限だけでは許可できません。
+
 Even out the tiles
 タイルを均等にする
 
@@ -6510,6 +6540,9 @@ Olo Agent Armada が起動するすべてのプログラムは ~/tmp を一時�
 
 Every regular account
 すべての通常アカウント
+
+Every session open on the shared server ends.
+共有サーバーで開いているセッションはすべて終了します。
 
 Every step ran, and it still needs: {}.
 すべての手順を実行しましたが、次が未完了です：{}。
@@ -7558,6 +7591,9 @@ Give the Vault its own account to protect the files that hold its passwords and 
 Give the item a title.
 項目にタイトルを付けてください。
 
+Give the rex account a shell
+rex アカウントにシェルを割り当てる
+
 Give your SSH keys and clipboard only to\na host you trust as much as this computer.
 SSH鍵とクリップボードは、このコンピューターと\n同じくらい信頼できるホストにのみ許可してください。
 
@@ -7848,6 +7884,9 @@ Hasn’t answered for over {} minutes
 
 Hasn’t answered for {} seconds
 {}秒間応答がありません
+
+Have {}’s Rex server start by itself
+{} の Rex サーバーを自動起動
 
 Header & Footer…
 ヘッダーとフッター…
@@ -8569,6 +8608,12 @@ Oloブリッジをインストール
 Install Olo’s Skill for Agents
 エージェント用Oloスキルをインストール
 
+Install Rex for your account
+自分のアカウントに Rex をインストール
+
+Install Rex’s package
+Rex のパッケージをインストール
+
 Install Skills
 スキルをインストール
 
@@ -8845,14 +8890,23 @@ It needs at least three palms and three fingers among the touches it learns from
 It plays at a quarter of full volume, whatever yours is set to, and not while the sound is muted.
 設定音量に関係なく最大音量の25%で鳴ります。消音中は鳴りません。
 
+It reads its accounts again.
+サーバーがアカウントの一覧を読み直します。
+
 It replaces {}. Olo will download it (about {} MB), install it and reload in place. Your settings are kept; what Olo gained since then is gone until you upgrade again.
 {}を置き換えます。Oloがダウンロード（約{} MB）してインストールし、その場で再起動します。設定は維持されますが、これ以降のバージョンで追加された機能は再度アップグレードするまで利用できなくなります。
+
+It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+Rex が認識できない Linux ディストリビューションです。Rex は Ubuntu と Fedora で自動設定できます。その他のシステムでの手動設定については Rex のドキュメントを参照してください。
 
 It runs this computer’s Rex server. Open it to let your other devices reach these sessions.
 このコンピューターのRexサーバーを動かすアプリです。開くと、他のデバイスからこれらのセッションに接続できるようにできます。
 
 It runs with no terminal: nothing reads what is typed.
 ターミナルなしで実行しています：入力したものを読むものはありません。
+
+It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+接続先は {} です。Rex は Ubuntu と Fedora で自動設定できます。その他のシステムでの手動設定については Rex のドキュメントを参照してください。
 
 It sends {}. Camera reads MJPEG, YUYV and NV12.
 {}を送っています。カメラが読み取れるのはMJPEG、YUYV、NV12です。
@@ -8865,6 +8919,12 @@ It sits in the columns now.
 
 It starts when {} starts.
 {}の起動時に自動で開始します。
+
+It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
+コンピューターの起動時か、Rex が最初に接続したときに起動し、{} がログアウトした後も動作します。
+
+It starts with the machine, or when Rex first connects.
+コンピューターの起動時か、Rex が最初に接続したときに起動します。
 
 It stopped before it was done.
 完了する前に止まりました。
@@ -9340,6 +9400,9 @@ Tapped alone:
 That camera isn’t connected.
 そのカメラは接続されていません。
 
+That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
+接続先に curl も wget もありません。Rex のインストーラーをダウンロードするには、先にどちらかをインストールしてください。
+
 That message is archived, or the host no longer has it.
 そのメッセージはアーカイブ済みか、もうホストにありません。
 
@@ -9463,6 +9526,9 @@ Vault Details
 Video
 ビデオ
 
+Remove the other copy of Rex
+もう一方の Rex を削除
+
 Remove the partial files from {n} interrupted downloads.
 other: 中断された{n}件のダウンロードが残したものを削除します。
 
@@ -9486,6 +9552,9 @@ Write a comment…
 
 Your account can’t read {}.
 お使いのアカウントは{}を読み取れません。
+
+Your own Rex server there, as your account. No root needed.
+自分専用の Rex サーバーを自分のアカウントで実行します。root 権限は不要です。
 
 another app was in use
 別のアプリが使用中でした
@@ -11371,6 +11440,9 @@ Medical Record
 Medium
 中
 
+Members of the rex group may use the shared server.
+rex グループのメンバーは共有サーバーを利用できます。
+
 Members of the rex group use the shared server, where every terminal runs as the rex account. Changes take effect the next time they sign in.
 rexグループのメンバーは共有サーバーを使い、端末はすべてrexアカウントで動作します。変更は次回のサインイン時に反映されます。
 
@@ -11913,6 +11985,9 @@ Name or contents
 
 Name or text
 名前またはテキスト
+
+Name the account to connect as: ssh://you@host
+ssh://you@host のように、接続に使うアカウントを指定してください。
 
 Name, vault, username or address
 名前、保管場所、ユーザー名、またはアドレス
@@ -13315,6 +13390,9 @@ Now point or tap with a finger of your other hand: {} more.
 Now {}{}: the processors {} at up to {}%, {}.
 現在{}{}：CPUは{}、最大{}%、{}。
 
+Now, and whenever the machine starts.
+今すぐ起動し、コンピューターの起動時にも毎回起動します。
+
 Now:
 現在:
 
@@ -13494,6 +13572,9 @@ Olo Rex Clientの環境設定…
 
 Olo Rex Client Settings…
 Olo Rex Clientの設定…
+
+Only a host reached over SSH (ssh://you@host) is set up from here.
+ここで設定できるのは SSH（ssh://you@host）で接続できるホストだけです。
 
 Only accounts in {} can sign in. Rex keeps any existing default account.
 {} にあるアカウントだけがサインインできます。Rex はデフォルトのアカウントを変更しません。
@@ -13911,6 +13992,9 @@ On: packages come from it
 
 Once set up, each of these can stand for your password wherever it’s asked: in Passwords, sudo in Terminal and administrator requests, and with a face or a finger, at the lock and login screens too. Whichever you use first counts.
 設定すると、いずれもパスワードを求められる場所でパスワードの代わりに使えます。Passwords、Terminalのsudo、管理者の承認に使え、顔や指ではロック画面とログイン画面でも使えます。最初に使った方法が有効になります。
+
+One Rex server run as the rex account, for the people in its group. Setting it up needs root.
+rex グループのメンバーが、rex アカウントで動く 1 台の Rex サーバーを共有します。設定には root 権限が必要です。
 
 One a day for:
 1日1件の保存期間:
@@ -15772,6 +15856,9 @@ Reload Server Configuration
 Reload Without the Cache
 キャッシュを使わずに再読み込み
 
+Reload the login server
+ログインサーバーを再読み込み
+
 Reloading…
 再読み込み中…
 
@@ -16002,6 +16089,9 @@ Removes /etc/sudoers.d/olo-agent-armada where a Set Up wrote it, and nothing els
 
 Removes the QUIC bridge wrapper and “oa” symlink while leaving ~/.local/bin/olo untouched.
 QUIC ブリッジのラッパーと “oa” のシンボリックリンクを削除します。~/.local/bin/olo には手を加えません。
+
+Removes the copy in /usr/local/bin, so only the package’s Rex runs.
+/usr/local/bin のコピーを削除し、パッケージ版の Rex だけが動くようにします。
 
 Removes the dedicated Olo Agent Armada sudoers drop-in.
 Olo Agent Armada 専用の sudoers ドロップインファイルを削除します。
@@ -16383,6 +16473,12 @@ Rexがインストールされていません
 
 Rex server
 Rexサーバー
+
+Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
+インストーラーがシステムのパッケージマネージャーに Rex のリポジトリーを追加し、rex パッケージをインストールします。システムと一緒に Rex も更新されます。
+
+Rex’s own installer puts it in ~/.local/bin.
+Rex のインストーラーが ~/.local/bin に Rex を配置します。
 
 Rex’s own server. It can’t be disconnected or removed.
 Rex自身のサーバーです。切断や削除はできません。
@@ -18238,6 +18334,12 @@ Start the Agent
 Start the agent before elevating it.
 権限を昇格する前にエージェントを起動してください。
 
+Start the login server
+ログインサーバーを起動
+
+Start the shared server
+共有サーバーを起動
+
 Start this step over
 この手順をやり直す
 
@@ -18430,6 +18532,9 @@ Stop Saving
 Stop Scanning
 スキャンを停止
 
+Stop Server and Set Up
+サーバーを停止して設定
+
 Stop Screen
 画面を停止
 
@@ -18475,6 +18580,9 @@ Stop syncing with {}? Its items are removed from this computer, along with chang
 Stop syncing with {}? Their items are removed from this computer, along with changes made here and not yet sent. Nothing in 1Password changes.
 {}との同期を停止しますか？ 対象アカウントの項目と未送信の変更をこのコンピューターから削除します。1Passwordの内容はそのままです。
 
+Stop the shared server
+共有サーバーを停止
+
 Stop the upload: what came of it is taken away on the host.
 アップロードを停止します。届いた分はホストから取り除かれます。
 
@@ -18498,6 +18606,9 @@ Stop {} to update Agent Screens without interrupting running sessions.
 
 Stop “{}” updating itself?
 「{}」の自動更新を停止しますか？
+
+Stop the login server
+ログインサーバーを停止
 
 Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
 「{}」{}を停止しますか？エージェントのプログラムが閉じ、未保存の作業は失われます。「画面を開始」で履歴とともに開き直せます。
@@ -19039,6 +19150,9 @@ Terminalは各タブに対応するGitHubのプルリクエストとチェック
 Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep
 この画面のTerminalで開いたシェルは画面とともに終了します。作業を残すには、自分のセッションでTerminalを開いてください
 
+Terminals on the shared server run as rex, which the package makes without one.
+共有サーバーの端末は rex アカウントで動作します。パッケージはこのアカウントにシェルを設定しません。
+
 Terra 6.1
 Terra 6.1
 
@@ -19110,6 +19224,9 @@ That isn't a value.
 
 That isn't one of the repository's worktrees.
 このリポジトリのワークツリーではありません。
+
+That isn’t an SSH address: ssh://you@host
+SSH アドレスが無効です。ssh://you@host の形式で入力してください。
 
 That isn’t the backup’s password.
 バックアップのパスワードが違います。
@@ -19660,6 +19777,12 @@ The login keyring couldn't be read: {}
 The login server isn’t running.
 ログインサーバーは停止しています。
 
+The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+ログインサーバーには systemd が必要ですが、接続先では動作していません。OpenRC での設定方法は Rex のドキュメントを参照してください。
+
+The login server takes its place.
+代わりにログインサーバーが動作します。
+
 The look of every icon, window and control, in every app, and a wallpaper to match.
 すべてのアプリのアイコン、ウィンドウ、コントロールの外観と、それに合う壁紙。
 
@@ -19935,6 +20058,12 @@ The session didn’t answer: {}
 
 The shared server isn’t running.
 共有サーバーは停止しています。
+
+The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+共有サーバーには systemd が必要ですが、接続先では動作していません。OpenRC での設定方法は Rex のドキュメントを参照してください。
+
+The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
+ログインサーバーが /run/rex に残したファイルを削除し、代わりに共有サーバーを起動します。各アカウントのサーバーは動作を続けます。
 
 The shell has ended.
 シェルは終了しました。

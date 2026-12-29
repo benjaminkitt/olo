@@ -9,13 +9,13 @@ fn setup_requires_an_explicit_click_before_ending_shared_sessions() {
     use olo_rex_panels::setup_panel::{SetupDo, render_setup_panel};
     use std::{sync::mpsc, time::Duration};
 
-    struct Review(Setup, mpsc::Sender<SetupDo>);
+    struct Review(Setup, mpsc::Sender<SetupDo>, olo_kit::ScrollHandle);
     impl View for Review {
         type Message = ();
 
         fn body(&mut self, _: &mut Cx<Self>) -> Element {
             let sent = self.1.clone();
-            render_setup_panel(&self.0, 0., move |action, _| sent.send(*action).unwrap(), |_, _| {})
+            render_setup_panel(&self.0, 0., &self.2, move |action, _| sent.send(*action).unwrap(), |_, _| {})
         }
     }
 
@@ -51,7 +51,7 @@ fn setup_requires_an_explicit_click_before_ending_shared_sessions() {
 
         let (send, reply) = mpsc::channel();
         let options = WindowOptions::alert("Add Host", olo_rex_panels::parts::ADD_HOST_WIDTH, 120.);
-        let window = olo_kit::open_window(options, move |_| Review(setup, send));
+        let window = olo_kit::open_window(options, move |_| Review(setup, send, olo_kit::ScrollHandle::new()));
         lint::settle(&window);
         let nodes = lint::nodes(&window);
         let text = nodes.iter().filter(|n| !n.offscreen).filter_map(|n| n.name.as_deref()).collect::<Vec<_>>().join(" ");

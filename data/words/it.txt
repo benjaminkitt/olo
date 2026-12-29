@@ -571,6 +571,9 @@ Ogni controllo, voce di menu e finestra, Deskbar inclusa, riceve una lettera. Di
 A little room
 Poco spazio
 
+A login server gives each person a Rex server of their own account. Setting it up needs root.
+Il server di accesso assegna a ogni account un server Rex personale. Per configurarlo servono privilegi di root.
+
 A look at the infrared camera can stand for your password: sudo in Terminal, administrator requests, Passwords and the lock screen. Only infrared counts, so a photo on a screen can’t pass it.
 Guardando la fotocamera a infrarossi puoi autorizzare sudo in Terminal, le richieste di amministratore e Passwords, oltre a sbloccare lo schermo. Il sensore usa solo gli infrarossi: una foto su uno schermo non basta.
 
@@ -1041,6 +1044,9 @@ Aggiungi alla Cassaforte
 Add to the Vault…
 Aggiungi alla cassaforte…
 
+Add {} to the rex group
+Aggiungi {} al gruppo rex
+
 Add “{}” to Favorites
 Aggiungi “{}” ai preferiti
 
@@ -1442,8 +1448,14 @@ Consentire a {} di spostare “{}” da {} a {}?
 Allow {} to move “{}” to the Archive?
 Consentire a {} di spostare “{}” nell’archivio?
 
+Allow {} to sign in
+Consenti a {} di accedere
+
 Allow {} to sign in to your hosts with your SSH keys?
 Consentire a {} di accedere ai tuoi host con le tue chiavi SSH?
+
+Allow {}’s programs to keep running
+Consenti ai programmi di {} di restare in esecuzione
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 Consentire a “{}” di usare {}{}? Con Sempre avrà accesso a ogni richiesta finché non revochi il permesso in File ▸ App autorizzate….
@@ -4171,6 +4183,12 @@ Connetti host remoto…
 Connect a camera, and it shows here.
 Collega una fotocamera e comparirà qui.
 
+Connect as an account of your own, not as root: root is asked for only to set the server up.
+Connettiti con il tuo account. Rex chiede i privilegi di root solo per configurare il server.
+
+Connect as your own account, not as root.
+Connettiti con il tuo account anziché come root.
+
 Connect automatically when you put them in near this computer
 Connetti quando indossi gli AirPods vicino al computer
 
@@ -5502,6 +5520,12 @@ Antigravity chiede quale piano usare per questo account Google. Qui non puoi anc
 The host couldn’t start sign-in. Try again in a moment.
 L’host non ha potuto avviare l’accesso. Riprova tra poco.
 
+This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
+Questa procedura configura Rex su Linux. Quel computer usa un altro sistema. Consulta la documentazione di Rex.
+
+This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
+Questa procedura configura Rex su Linux. Su quel computer è in uso {}. Consulta la documentazione di Rex per quel sistema.
+
 This sign-in is no longer available. Start a new sign-in.
 Questo accesso non è più disponibile. Accedi di nuovo.
 
@@ -6449,6 +6473,12 @@ Uniforma il volume della voce
 Even With the Lid Closed
 Anche a coperchio chiuso
 
+Even after {} logs out, which {} couldn’t allow alone here.
+I programmi continueranno a funzionare dopo la disconnessione di {}. L’account {} non ha potuto autorizzarlo da solo.
+
+Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
+I programmi continueranno a funzionare dopo la disconnessione di {}. Su questo computer manca polkit, quindi l’account {} non può autorizzarlo da solo.
+
 Even out the tiles
 Uniforma i riquadri
 
@@ -6550,6 +6580,9 @@ Ogni programma avviato da Olo Agent Armada ha ~/tmp come cartella temporanea (TM
 
 Every regular account
 Tutti gli account normali
+
+Every session open on the shared server ends.
+Tutte le sessioni aperte sul server condiviso verranno chiuse.
 
 Every step ran, and it still needs: {}.
 Tutti i passaggi sono stati eseguiti, ma manca ancora: {}.
@@ -7607,6 +7640,9 @@ Assegna un account alla cassaforte per proteggere i file di password e chiavi.
 Give the item a title.
 Dai un titolo all’elemento.
 
+Give the rex account a shell
+Assegna una shell all’account rex
+
 Give your SSH keys and clipboard only to\na host you trust as much as this computer.
 Concedi le tue chiavi SSH e gli appunti solo a\nun host di cui ti fidi quanto di questo computer.
 
@@ -7897,6 +7933,9 @@ Non risponde da oltre {} minuti
 
 Hasn’t answered for {} seconds
 Non risponde da {} secondi
+
+Have {}’s Rex server start by itself
+Avvia automaticamente il server Rex di {}
 
 Header & Footer…
 Intestazione e piè di pagina…
@@ -8624,6 +8663,12 @@ Installa il bridge di Olo
 Install Olo’s Skill for Agents
 Installa la skill di Olo per gli agenti
 
+Install Rex for your account
+Installa Rex per il tuo account
+
+Install Rex’s package
+Installa il pacchetto di Rex
+
 Install Skills
 Installa skill
 
@@ -8900,14 +8945,23 @@ Servono almeno tre tocchi del palmo e tre delle dita. Ripeti l’addestramento s
 It plays at a quarter of full volume, whatever yours is set to, and not while the sound is muted.
 Suona al 25% del volume massimo, salvo quando l’audio è disattivato.
 
+It reads its accounts again.
+Il server rilegge l’elenco degli account.
+
 It replaces {}. Olo will download it (about {} MB), install it and reload in place. Your settings are kept; what Olo gained since then is gone until you upgrade again.
 Sostituirà {}. Olo lo scaricherà (circa {} MB), lo installerà e si riavvierà sul posto. Le impostazioni restano invariate; le novità aggiunte da allora non saranno presenti fino al prossimo aggiornamento.
+
+It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+Rex non riconosce questa distribuzione Linux. Rex si configura automaticamente su Ubuntu e Fedora. La documentazione di Rex spiega come configurarlo a mano sugli altri sistemi.
 
 It runs this computer’s Rex server. Open it to let your other devices reach these sessions.
 Esegue il server Rex di questo computer. Aprilo per consentire agli altri tuoi dispositivi di raggiungere queste sessioni.
 
 It runs with no terminal: nothing reads what is typed.
 Gira senza terminale: nulla legge ciò che viene digitato.
+
+It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+Su quel computer è in uso {}. Rex si configura automaticamente su Ubuntu e Fedora. La documentazione di Rex spiega come configurarlo a mano sugli altri sistemi.
 
 It sends {}. Camera reads MJPEG, YUYV and NV12.
 Invia {}. Fotocamera legge MJPEG, YUYV e NV12.
@@ -8920,6 +8974,12 @@ Ora è nelle colonne.
 
 It starts when {} starts.
 Si avvia all’avvio di {}.
+
+It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
+Si avvia all’accensione del computer o alla prima connessione di Rex e rimane attivo dopo la disconnessione di {}.
+
+It starts with the machine, or when Rex first connects.
+Si avvia all’accensione del computer o alla prima connessione di Rex.
 
 It stopped before it was done.
 Si è interrotto prima della fine.
@@ -9399,6 +9459,9 @@ Premuto da solo:
 That camera isn’t connected.
 Quella fotocamera non è collegata.
 
+That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
+Su quel computer mancano sia curl sia wget. Prima installa uno dei due per scaricare il programma di installazione di Rex.
+
 That message is archived, or the host no longer has it.
 Quel messaggio è archiviato, oppure l’host non lo ha più.
 
@@ -9522,6 +9585,9 @@ Dettagli della cassaforte
 Video
 Video
 
+Remove the other copy of Rex
+Rimuovi l’altra copia di Rex
+
 Remove the partial files from {n} interrupted downloads.
 one: Viene rimosso ciò che ha lasciato {n} download interrotto.
 other: Viene rimosso ciò che hanno lasciato {n} download interrotti.
@@ -9546,6 +9612,9 @@ Scrivi un commento…
 
 Your account can’t read {}.
 Il tuo account non può leggere {}.
+
+Your own Rex server there, as your account. No root needed.
+Il tuo server Rex viene eseguito con il tuo account. Non servono privilegi di root.
 
 another app was in use
 era in uso un’altra app
@@ -11454,6 +11523,9 @@ Cartella clinica
 Medium
 Medio
 
+Members of the rex group may use the shared server.
+I membri del gruppo rex possono usare il server condiviso.
+
 Members of the rex group use the shared server, where every terminal runs as the rex account. Changes take effect the next time they sign in.
 I membri del gruppo rex usano il server condiviso, in cui ogni terminale viene eseguito come account rex. Le modifiche hanno effetto al prossimo accesso.
 
@@ -11996,6 +12068,9 @@ Nome o contenuto
 
 Name or text
 Nome o testo
+
+Name the account to connect as: ssh://you@host
+Indica l’account con cui connetterti, ad esempio ssh://you@host.
 
 Name, vault, username or address
 Nome, cassaforte, nome utente o indirizzo
@@ -13398,6 +13473,9 @@ Ora muovi il puntatore o tocca con un dito dell’altra mano: ancora {}.
 Now {}{}: the processors {} at up to {}%, {}.
 Ora {}{}: i processori {} fino al {}%, {}.
 
+Now, and whenever the machine starts.
+Ora e a ogni avvio del computer.
+
 Now:
 Ora:
 
@@ -13577,6 +13655,9 @@ Preferenze di Olo Rex Client…
 
 Olo Rex Client Settings…
 Impostazioni di Olo Rex Client…
+
+Only a host reached over SSH (ssh://you@host) is set up from here.
+Qui puoi configurare solo gli host raggiungibili tramite SSH (ssh://you@host).
 
 Only accounts in {} can sign in. Rex keeps any existing default account.
 Possono accedere solo gli account elencati in {}. Rex mantiene l’eventuale account predefinito.
@@ -13994,6 +14075,9 @@ Attivo: fornisce pacchetti
 
 Once set up, each of these can stand for your password wherever it’s asked: in Passwords, sudo in Terminal and administrator requests, and with a face or a finger, at the lock and login screens too. Whichever you use first counts.
 Una volta configurato, ciascuno può sostituire la tua password ovunque venga chiesta: in Passwords, sudo in Terminal e richieste di amministratore, e con il volto o un dito anche nelle schermate di blocco e di accesso. Conta quello che usi per primo.
+
+One Rex server run as the rex account, for the people in its group. Setting it up needs root.
+I membri del gruppo rex condividono un server Rex che usa l’account rex. Per configurarlo servono privilegi di root.
 
 One a day for:
 Uno al giorno per:
@@ -15858,6 +15942,9 @@ Ricarica configurazione server
 Reload Without the Cache
 Ricarica senza cache
 
+Reload the login server
+Ricarica il server di accesso
+
 Reloading…
 Ricaricamento…
 
@@ -16089,6 +16176,9 @@ Rimuove /etc/sudoers.d/olo-agent-armada dove l’ha scritto una configurazione, 
 
 Removes the QUIC bridge wrapper and “oa” symlink while leaving ~/.local/bin/olo untouched.
 Rimuove il wrapper del bridge QUIC e il collegamento simbolico «oa», senza toccare ~/.local/bin/olo.
+
+Removes the copy in /usr/local/bin, so only the package’s Rex runs.
+Rimuove la copia in /usr/local/bin per eseguire solo la versione di Rex del pacchetto.
 
 Removes the dedicated Olo Agent Armada sudoers drop-in.
 Rimuove il drop-in sudoers dedicato di Olo Agent Armada.
@@ -16470,6 +16560,12 @@ Rex non è installato
 
 Rex server
 Server Rex
+
+Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
+Il programma di installazione aggiunge il repository di Rex al gestore di pacchetti e installa il pacchetto rex. Così Rex si aggiorna insieme al resto del sistema.
+
+Rex’s own installer puts it in ~/.local/bin.
+Il programma di installazione di Rex lo salva in ~/.local/bin.
 
 Rex’s own server. It can’t be disconnected or removed.
 Il server di Rex. Non può essere disconnesso né rimosso.
@@ -18330,6 +18426,12 @@ Avvia agente
 Start the agent before elevating it.
 Avvia l’agente prima di elevarne i privilegi.
 
+Start the login server
+Avvia il server di accesso
+
+Start the shared server
+Avvia il server condiviso
+
 Start this step over
 Ricomincia questo passaggio
 
@@ -18524,6 +18626,9 @@ Interrompi salvataggio
 Stop Scanning
 Interrompi analisi
 
+Stop Server and Set Up
+Arresta il server e configura
+
 Stop Screen
 Arresta schermo
 
@@ -18569,6 +18674,9 @@ Interrompere la sincronizzazione con {}? Gli elementi dell’account e le modifi
 Stop syncing with {}? Their items are removed from this computer, along with changes made here and not yet sent. Nothing in 1Password changes.
 Interrompere la sincronizzazione con {}? Gli elementi degli account e le modifiche locali non ancora inviate verranno rimossi da questo computer. I dati in 1Password resteranno intatti.
 
+Stop the shared server
+Arresta il server condiviso
+
 Stop the upload: what came of it is taken away on the host.
 Ferma il caricamento: quello che è già arrivato viene tolto dall’host.
 
@@ -18593,6 +18701,9 @@ Arresta {} per aggiornare Schermi agente senza interrompere le sessioni attive.
 
 Stop “{}” updating itself?
 Interrompere gli aggiornamenti automatici di «{}»?
+
+Stop the login server
+Arresta il server di accesso
 
 Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
 Fermare «{}»{}? I programmi dell’agente si chiuderanno e il lavoro non salvato andrà perso. Avvia schermo lo riapre con la cronologia.
@@ -19135,6 +19246,9 @@ Terminal mostra la pull request su GitHub per ogni scheda e l’esito delle veri
 Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep
 Le shell di Terminal su questo schermo terminano insieme allo schermo. Per conservare il lavoro, apri Terminal nella tua sessione
 
+Terminals on the shared server run as rex, which the package makes without one.
+I terminali del server condiviso usano l’account rex. Il pacchetto crea questo account senza shell.
+
 Terra 6.1
 Terra 6.1
 
@@ -19206,6 +19320,9 @@ Valore non valido.
 
 That isn't one of the repository's worktrees.
 Non è un albero di lavoro di questo repository.
+
+That isn’t an SSH address: ssh://you@host
+L’indirizzo SSH non è valido. Usa il formato ssh://you@host.
 
 That isn’t the backup’s password.
 La password del backup non è corretta.
@@ -19760,6 +19877,12 @@ Impossibile leggere il portachiavi di accesso: {}
 The login server isn’t running.
 Il server di accesso non è in esecuzione.
 
+The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+Il server di accesso richiede systemd, che quel computer non usa. La documentazione di Rex spiega come configurarlo con OpenRC.
+
+The login server takes its place.
+Il server di accesso prende il suo posto.
+
 The look of every icon, window and control, in every app, and a wallpaper to match.
 L’aspetto di icone, finestre e controlli in tutte le app, con uno sfondo abbinato.
 
@@ -20036,6 +20159,12 @@ La sessione non ha risposto: {}
 
 The shared server isn’t running.
 Il server condiviso non è in esecuzione.
+
+The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+Il server condiviso richiede systemd, che quel computer non usa. La documentazione di Rex spiega come configurarlo con OpenRC.
+
+The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
+Rex elimina da /run/rex i file lasciati dal server di accesso e lo sostituisce con il server condiviso. I server personali degli account restano attivi.
 
 The shell has ended.
 La shell è terminata.

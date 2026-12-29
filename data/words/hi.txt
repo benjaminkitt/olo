@@ -571,6 +571,9 @@ A letter goes on everything you can pick: controls, menu items, windows, Deskbar
 A little room
 थोड़ी जगह
 
+A login server gives each person a Rex server of their own account. Setting it up needs root.
+लॉगिन सर्वर हर खाते को अपना Rex सर्वर देता है। सेट अप करने के लिए root की अनुमति चाहिए।
+
 A look at the infrared camera can stand for your password: sudo in Terminal, administrator requests, Passwords and the lock screen. Only infrared counts, so a photo on a screen can’t pass it.
 Terminal में sudo, प्रशासकीय अनुरोधों, Passwords और लॉक स्क्रीन पर पासवर्ड की जगह इन्फ़्रारेड कैमरे में देख सकते हैं। केवल इन्फ़्रारेड छवि स्वीकार होती है, इसलिए स्क्रीन पर दिखाई गई तस्वीर से ताला नहीं खुलेगा।
 
@@ -1041,6 +1044,9 @@ Add to the Vault
 Add to the Vault…
 तिजोरी में जोड़ें…
 
+Add {} to the rex group
+{} को rex समूह में जोड़ें
+
 Add “{}” to Favorites
 “{}” को पसंदीदा में जोड़ें
 
@@ -1442,8 +1448,14 @@ Allow {} to move “{}” from {} to {}?
 Allow {} to move “{}” to the Archive?
 {} को “{}” संग्रह में भेजने दें?
 
+Allow {} to sign in
+{} को साइन इन करने दें
+
 Allow {} to sign in to your hosts with your SSH keys?
 क्या {} को अपनी SSH कुंजियों से आपके होस्ट में लॉगिन की अनुमति दें?
+
+Allow {}’s programs to keep running
+{} के प्रोग्राम चलते रहने दें
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 “{0}” को {1}{2} का इस्तेमाल करने दें? “हमेशा” चुनने पर उसे हर बार अनुमति मिलेगी। फ़ाइल ▸ अनुमत ऐप… में इसे वापस ले सकते हैं।
@@ -4171,6 +4183,12 @@ Connect Remote Host…
 Connect a camera, and it shows here.
 कैमरा जोड़ें, वह यहाँ दिखेगा।
 
+Connect as an account of your own, not as root: root is asked for only to set the server up.
+अपने खाते से कनेक्ट करें। Rex सिर्फ़ सर्वर सेट अप करने के लिए root की अनुमति माँगता है।
+
+Connect as your own account, not as root.
+root की जगह अपने खाते से कनेक्ट करें।
+
 Connect automatically when you put them in near this computer
 इस कंप्यूटर के पास कान में लगाने पर अपने आप जोड़ें
 
@@ -5502,6 +5520,12 @@ Antigravity पूछ रहा है कि इस Google खाते के 
 The host couldn’t start sign-in. Try again in a moment.
 होस्ट लॉगिन शुरू नहीं कर सका। थोड़ी देर बाद फिर कोशिश करें।
 
+This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
+यहाँ से Rex का सेट अप Linux पर होता है। उस कंप्यूटर पर कोई और सिस्टम चलता है। Rex के दस्तावेज़ देखें।
+
+This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
+यहाँ से Rex का सेट अप Linux पर होता है। उस कंप्यूटर पर {} चलता है। उसके लिए Rex के दस्तावेज़ देखें।
+
 This sign-in is no longer available. Start a new sign-in.
 यह लॉगिन अब उपलब्ध नहीं है। फिर से लॉगिन करें।
 
@@ -6449,6 +6473,12 @@ Even Out the Voice's Level
 Even With the Lid Closed
 ढक्कन बंद होने पर भी
 
+Even after {} logs out, which {} couldn’t allow alone here.
+{} के लॉग आउट करने के बाद भी प्रोग्राम चलते रहेंगे। {} खुद इसकी अनुमति नहीं दे सका।
+
+Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
+{} के लॉग आउट करने के बाद भी प्रोग्राम चलते रहेंगे। इस कंप्यूटर पर polkit नहीं है, इसलिए {} खुद इसकी अनुमति नहीं दे सकता।
+
 Even out the tiles
 टाइलें बराबर करें
 
@@ -6550,6 +6580,9 @@ Olo Agent Armada जो भी प्रोग्राम शुरू कर�
 
 Every regular account
 हर सामान्य खाता
+
+Every session open on the shared server ends.
+साझा सर्वर पर खुले सभी सत्र बंद हो जाएँगे।
 
 Every step ran, and it still needs: {}.
 सभी चरण चले, पर अभी यह बाकी है: {}।
@@ -7607,6 +7640,9 @@ Give the Vault its own account to protect the files that hold its passwords and 
 Give the item a title.
 आइटम को शीर्षक दें।
 
+Give the rex account a shell
+rex खाते को शेल दें
+
 Give your SSH keys and clipboard only to\na host you trust as much as this computer.
 अपनी SSH कुंजियाँ और क्लिपबोर्ड केवल उसी होस्ट को दें\nजिस पर आपको इस कंप्यूटर जितना भरोसा हो।
 
@@ -7897,6 +7933,9 @@ Hasn’t answered for over {} minutes
 
 Hasn’t answered for {} seconds
 {} सेकंड से जवाब नहीं दिया
+
+Have {}’s Rex server start by itself
+{} का Rex सर्वर अपने आप शुरू करें
 
 Header & Footer…
 शीर्षलेख और पादलेख…
@@ -8624,6 +8663,12 @@ Olo का ब्रिज इंस्टॉल करें
 Install Olo’s Skill for Agents
 एजेंट के लिए Olo कौशल इंस्टॉल करें
 
+Install Rex for your account
+अपने खाते के लिए Rex इंस्टॉल करें
+
+Install Rex’s package
+Rex का पैकेज इंस्टॉल करें
+
 Install Skills
 कौशल इंस्टॉल करें
 
@@ -8900,14 +8945,23 @@ It needs at least three palms and three fingers among the touches it learns from
 It plays at a quarter of full volume, whatever yours is set to, and not while the sound is muted.
 मौजूदा स्तर चाहे जो हो, ध्वनि पूरी आवाज़ की एक चौथाई पर बजेगी। म्यूट होने पर नहीं बजेगी।
 
+It reads its accounts again.
+सर्वर खातों की सूची फिर से पढ़ता है।
+
 It replaces {}. Olo will download it (about {} MB), install it and reload in place. Your settings are kept; what Olo gained since then is gone until you upgrade again.
 यह {0} की जगह लेगा। Olo इसे डाउनलोड (लगभग {1} MB) और इंस्टॉल करके यहीं रीस्टार्ट होगा। आपकी सेटिंग सुरक्षित रहेंगी; उसके बाद जुड़ी सुविधाएँ अगले अपग्रेड तक नहीं रहेंगी।
+
+It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+Rex इस Linux वितरण को नहीं पहचानता। Ubuntu और Fedora पर Rex अपने आप सेट अप होता है। दूसरे सिस्टम पर खुद सेट अप करने के लिए Rex के दस्तावेज़ देखें।
 
 It runs this computer’s Rex server. Open it to let your other devices reach these sessions.
 यह इस कंप्यूटर का Rex सर्वर चलाता है। अपने दूसरे डिवाइस को इन सत्रों तक पहुँचने देने के लिए इसे खोलें।
 
 It runs with no terminal: nothing reads what is typed.
 यह बिना टर्मिनल के चलता है: जो टाइप किया जाता है उसे कुछ नहीं पढ़ता।
+
+It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+उस कंप्यूटर पर {} चलता है। Ubuntu और Fedora पर Rex अपने आप सेट अप होता है। दूसरे सिस्टम पर खुद सेट अप करने के लिए Rex के दस्तावेज़ देखें।
 
 It sends {}. Camera reads MJPEG, YUYV and NV12.
 यह {} भेजता है। कैमरा MJPEG, YUYV और NV12 पढ़ता है।
@@ -8920,6 +8974,12 @@ It sits in the columns now.
 
 It starts when {} starts.
 यह {} के शुरू होने पर चलता है।
+
+It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
+यह कंप्यूटर शुरू होने पर या Rex के पहली बार कनेक्ट होने पर शुरू होता है और {} के लॉग आउट करने के बाद भी चलता रहता है।
+
+It starts with the machine, or when Rex first connects.
+यह कंप्यूटर शुरू होने पर या Rex के पहली बार कनेक्ट होने पर शुरू होता है।
 
 It stopped before it was done.
 यह पूरा होने से पहले रुक गया।
@@ -9399,6 +9459,9 @@ Tapped alone:
 That camera isn’t connected.
 वह कैमरा जुड़ा नहीं है।
 
+That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
+उस कंप्यूटर पर curl और wget में से कोई भी नहीं है। Rex का इंस्टॉलर डाउनलोड करने के लिए पहले इनमें से कोई एक इंस्टॉल करें।
+
 That message is archived, or the host no longer has it.
 यह संदेश संग्रहीत है, या होस्ट के पास यह अब नहीं है।
 
@@ -9522,6 +9585,9 @@ Vault Details
 Video
 वीडियो
 
+Remove the other copy of Rex
+Rex की दूसरी कॉपी हटाएँ
+
 Remove the partial files from {n} interrupted downloads.
 one: {n} रुकी हुई डाउनलोड ने जो छोड़ा, वह हटा दिया जाता है।
 other: {n} रुकी हुई डाउनलोड ने जो छोड़ा, वह हटा दिया जाता है।
@@ -9546,6 +9612,9 @@ Write a comment…
 
 Your account can’t read {}.
 आपका खाता {} नहीं पढ़ सकता।
+
+Your own Rex server there, as your account. No root needed.
+आपका Rex सर्वर आपके खाते से चलेगा। root की अनुमति नहीं चाहिए।
 
 another app was in use
 कोई दूसरा ऐप इस्तेमाल हो रहा था
@@ -11454,6 +11523,9 @@ Medical Record
 Medium
 मध्यम
 
+Members of the rex group may use the shared server.
+rex समूह के सदस्य साझा सर्वर का इस्तेमाल कर सकते हैं।
+
 Members of the rex group use the shared server, where every terminal runs as the rex account. Changes take effect the next time they sign in.
 rex समूह के सदस्य साझा सर्वर इस्तेमाल करते हैं, जहाँ हर टर्मिनल rex खाते से चलता है। बदलाव उनके अगले लॉगिन से लागू होंगे।
 
@@ -11996,6 +12068,9 @@ Name or contents
 
 Name or text
 नाम या टेक्स्ट
+
+Name the account to connect as: ssh://you@host
+जिस खाते से कनेक्ट करना है, उसका नाम दें, जैसे ssh://you@host।
 
 Name, vault, username or address
 नाम, वॉल्ट, उपयोगकर्ता नाम या पता
@@ -13398,6 +13473,9 @@ Now point or tap with a finger of your other hand: {} more.
 Now {}{}: the processors {} at up to {}%, {}.
 अभी {0}{1}: प्रोसेसर {2}, अधिकतम {3}%, {4}।
 
+Now, and whenever the machine starts.
+अभी और हर बार कंप्यूटर शुरू होने पर।
+
 Now:
 अभी:
 
@@ -13577,6 +13655,9 @@ Olo Rex Client वरीयताएँ…
 
 Olo Rex Client Settings…
 Olo Rex Client सेटिंग…
+
+Only a host reached over SSH (ssh://you@host) is set up from here.
+यहाँ आप सिर्फ़ SSH (ssh://you@host) से जुड़े होस्ट का सेट अप कर सकते हैं।
 
 Only accounts in {} can sign in. Rex keeps any existing default account.
 सिर्फ़ {} में दर्ज खाते लॉगिन कर सकते हैं। अगर कोई डिफ़ॉल्ट खाता है, तो Rex उसे बनाए रखता है।
@@ -13994,6 +14075,9 @@ On: packages come from it
 
 Once set up, each of these can stand for your password wherever it’s asked: in Passwords, sudo in Terminal and administrator requests, and with a face or a finger, at the lock and login screens too. Whichever you use first counts.
 एक बार सेट होने पर, इनमें से हर एक आपके पासवर्ड की जगह ले सकता है जहाँ भी वह माँगा जाए: Passwords में, Terminal के sudo में और व्यवस्थापक अनुरोधों में, और चेहरे या उँगली से लॉक और लॉगिन स्क्रीन पर भी। जो आप पहले इस्तेमाल करें, वही मान्य होता है।
+
+One Rex server run as the rex account, for the people in its group. Setting it up needs root.
+rex समूह के सभी सदस्य rex खाते से चलने वाले एक Rex सर्वर का इस्तेमाल करते हैं। सेट अप करने के लिए root की अनुमति चाहिए।
 
 One a day for:
 रोज़ एक रखें:
@@ -15858,6 +15942,9 @@ Reload Server Configuration
 Reload Without the Cache
 कैश के बिना फिर लोड करें
 
+Reload the login server
+लॉगिन सर्वर फिर से लोड करें
+
 Reloading…
 रीलोड हो रहा है…
 
@@ -16089,6 +16176,9 @@ Removes /etc/sudoers.d/olo-agent-armada where a Set Up wrote it, and nothing els
 
 Removes the QUIC bridge wrapper and “oa” symlink while leaving ~/.local/bin/olo untouched.
 QUIC ब्रिज रैपर और “oa” सिमलिंक हटाता है, ~/.local/bin/olo को छुए बिना।
+
+Removes the copy in /usr/local/bin, so only the package’s Rex runs.
+यह /usr/local/bin से दूसरी कॉपी हटाता है ताकि सिर्फ़ पैकेज वाला Rex चले।
 
 Removes the dedicated Olo Agent Armada sudoers drop-in.
 Olo Agent Armada की अलग sudoers ड्रॉप-इन फ़ाइल हटाता है।
@@ -16470,6 +16560,12 @@ Rex इंस्टॉल नहीं है
 
 Rex server
 Rex सर्वर
+
+Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
+इंस्टॉलर सिस्टम के पैकेज मैनेजर में Rex की रिपॉज़िटरी जोड़ता है और rex पैकेज इंस्टॉल करता है। इससे Rex भी सिस्टम के साथ अपडेट होता है।
+
+Rex’s own installer puts it in ~/.local/bin.
+Rex का इंस्टॉलर इसे ~/.local/bin में रखता है।
 
 Rex’s own server. It can’t be disconnected or removed.
 Rex का अपना सर्वर। इसे डिस्कनेक्ट या हटाया नहीं जा सकता।
@@ -18330,6 +18426,12 @@ Start the Agent
 Start the agent before elevating it.
 अनुमति बढ़ाने से पहले एजेंट शुरू करें।
 
+Start the login server
+लॉगिन सर्वर शुरू करें
+
+Start the shared server
+साझा सर्वर शुरू करें
+
 Start this step over
 यह चरण फिर शुरू करें
 
@@ -18524,6 +18626,9 @@ Stop Saving
 Stop Scanning
 स्कैन रोकें
 
+Stop Server and Set Up
+सर्वर रोकें और सेट अप करें
+
 Stop Screen
 स्क्रीन रोकें
 
@@ -18569,6 +18674,9 @@ Stop syncing with {}? Its items are removed from this computer, along with chang
 Stop syncing with {}? Their items are removed from this computer, along with changes made here and not yet sent. Nothing in 1Password changes.
 {} से सिंक बंद करें? इन खातों के आइटम और यहाँ के वे बदलाव जो अभी भेजे नहीं गए हैं, इस कंप्यूटर से हट जाएँगे। 1Password में कुछ नहीं बदलेगा।
 
+Stop the shared server
+साझा सर्वर रोकें
+
 Stop the upload: what came of it is taken away on the host.
 अपलोड रोकें: जो हिस्सा पहुँच चुका है, उसे होस्ट से हटा दिया जाता है।
 
@@ -18593,6 +18701,9 @@ Stop {} to update Agent Screens without interrupting running sessions.
 
 Stop “{}” updating itself?
 “{}” का खुद अपडेट होना रोकें?
+
+Stop the login server
+लॉगिन सर्वर रोकें
 
 Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
 “{}”{} रोकें? एजेंट के प्रोग्राम बंद हो जाएँगे और सहेजा न गया काम खो जाएगा। स्क्रीन शुरू करें से यह अपने इतिहास के साथ फिर खुलेगी।
@@ -19135,6 +19246,9 @@ Terminal हर टैब का GitHub पुल अनुरोध और उ�
 Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep
 यहाँ के शेल इस स्क्रीन के साथ बंद होते हैं। काम जारी रखना हो तो अपने सत्र का Terminal खोलें
 
+Terminals on the shared server run as rex, which the package makes without one.
+साझा सर्वर पर टर्मिनल rex खाते से चलते हैं। पैकेज यह खाता बिना शेल के बनाता है।
+
 Terra 6.1
 Terra 6.1
 
@@ -19206,6 +19320,9 @@ That isn't a value.
 
 That isn't one of the repository's worktrees.
 यह इस रिपॉज़िटरी की वर्कट्री नहीं है।
+
+That isn’t an SSH address: ssh://you@host
+SSH पता सही नहीं है। ssh://you@host जैसा पता लिखें।
 
 That isn’t the backup’s password.
 यह बैकअप का पासवर्ड नहीं है।
@@ -19760,6 +19877,12 @@ The login keyring couldn't be read: {}
 The login server isn’t running.
 लॉगिन सर्वर नहीं चल रहा।
 
+The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+लॉगिन सर्वर के लिए systemd चाहिए, जो उस कंप्यूटर पर नहीं चलता। OpenRC के साथ सेट अप करने के लिए Rex के दस्तावेज़ देखें।
+
+The login server takes its place.
+इसकी जगह लॉगिन सर्वर चलेगा।
+
 The look of every icon, window and control, in every app, and a wallpaper to match.
 सभी ऐप के आइकन, विंडो और कंट्रोल का रूप, और उनसे मेल खाता वॉलपेपर।
 
@@ -20036,6 +20159,12 @@ The session didn’t answer: {}
 
 The shared server isn’t running.
 साझा सर्वर नहीं चल रहा।
+
+The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+साझा सर्वर के लिए systemd चाहिए, जो उस कंप्यूटर पर नहीं चलता। OpenRC के साथ सेट अप करने के लिए Rex के दस्तावेज़ देखें।
+
+The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
+Rex /run/rex से लॉगिन सर्वर की छोड़ी हुई फ़ाइलें हटाकर उसकी जगह साझा सर्वर चलाता है। हर खाते का अपना सर्वर चलता रहता है।
 
 The shell has ended.
 शेल समाप्त हो गया।
