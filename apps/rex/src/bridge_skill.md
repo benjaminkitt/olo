@@ -203,8 +203,8 @@ second one.
   sense.** A shared minder reaches only the children currently assigned
   to it (live or exited) and nothing else: it can list them, watch them,
   read them, say yes once or no (never a yes that is kept), answer
-  recognised non-approval questions or steer at rest (never approval
-  boxes, folder-trust prompts, or unrecognised dialogs), and escalate
+  recognized non-approval questions or steer at rest (never approval
+  boxes, folder-trust prompts, or unrecognized dialogs), and escalate
   (`mind escalate ID "TEXT"` for a child, or `mind escalate "TEXT"` for
   itself). It cannot start or stop anything, adopt records, reach
   siblings or unminded grandchildren, use `--wait`/`--out`/`--file`, or
@@ -276,7 +276,7 @@ monitor that ends after a time is started again from the last cursor
 it printed.) Olo itself never types into your pane.
 
 **Leave by a list: `--approve-all-but FILE`.** Where a child's asking
-leave needs no judgement, give it a list of what must *not* be done
+leave needs no judgment, give it a list of what must *not* be done
 without asking, and the service itself says "yes, once" to everything
 else, at once (no model, no wait, nobody woken):
 
@@ -352,7 +352,7 @@ model or reasoning effort is used.
       - **Never combine `--sandbox` with `--approve-for-me` (or `--auto`)**: Codex rejects both flags together at startup (exit code 2).
       - **`--add-dir DIR` requires a writable sandbox**: Codex rejects `--add-dir` at startup unless the effective sandbox is `workspace-write` or `danger-full-access`. Pass `--sandbox workspace-write` or `--sandbox danger-full-access` alongside `--add-dir` whenever `--no-auto` or `--approval …` is used without `--full-auto` (or when targeting a host whose `olo-rex-link` predates default auto mode).
       - **Disabling Codex's sandbox**: pass `--sandbox danger-full-access` (or `--sandbox danger-full-access -c 'approvals_reviewer="auto_review"'` to disable the sandbox while keeping automated approval review; or `--dangerously-skip-permissions` to pass `--dangerously-bypass-approvals-and-sandbox` and disable both sandboxing and approval prompts).
-    - `--trust`: the child's own folders (`--cwd`, every `--add-dir`) are trusted without anybody asked, whichever agent it is. For Claude Code they are written into `~/.claude.json` first (honouring `CLAUDE_CONFIG_DIR`); and where an agent asks all the same (Claude Code's "Is this a project you created or one you trust?", Codex's "Do you trust the contents of this directory?", Antigravity's "Do you trust the contents of this project?"), the question is answered with its yes, by where its mark is seen to stand, for those folders alone. A question about any other folder is left standing.
+    - `--trust`: the child's own folders (`--cwd`, every `--add-dir`) are trusted without anybody asked, whichever agent it is. For Claude Code they are written into `~/.claude.json` first (honoring `CLAUDE_CONFIG_DIR`); and where an agent asks all the same (Claude Code's "Is this a project you created or one you trust?", Codex's "Do you trust the contents of this directory?", Antigravity's "Do you trust the contents of this project?"), the question is answered with its yes, by where its mark is seen to stand, for those folders alone. A question about any other folder is left standing.
     - `--unset-env KEY` (repeatable): unsets additional environment variables before launch.
     - `--approve-for-me`: **Codex-only** (rejected on `claude` and `agy`; passed implicitly when auto mode is active for `codex` with no explicit `--sandbox`/`--approval`/`--full-auto`/`--no-auto`, and incompatible with `--sandbox`). Passes Codex's own `--approve-for-me` flag to route Codex approvals through Codex's automated review in the `workspace-write` sandbox.
   - Full CLI options supported: `--name` (unique among live children under your parent; target as `NAME` or `PARENT/NAME`), `--title`, `--role`, `--cwd`, `--prompt` / `--prompt-file PATH` (for prompts > 128 KiB, pass a file path in the prompt or paste via `send --file` after launch), `--env K=V`, `--unset-env K`, `--parent WINDOW_ID`, `--focus`, `--close-on-exit`, `--permission-mode`, `--approval`/`-a`, `--sandbox`/`-s`, `--mode`, `--full-auto`, `--approve-for-me` (Codex-only), `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, `--allowed-tools`, `--disallowed-tools` (variadic), `--add-dir`, `--worktree` / `--worktree=NAME`, `--agent`, `--session-id UUID` (Claude-only), `--profile`, `--config/-c K=V`, `--settings JSON_OR_FILE`, `--strict-mcp-config`, `--system-prompt`, `--append-system-prompt`, `--mcp-config`, `--project`, `--new-project`, `--remote-agent`, `--remote-control`, `--search`, `--enable`, `--disable`, `--image`, `--no-alt-screen`, `--no-daemon`, `--print`, `--stream`, `--input-format`, `--output-format`, plus `-- EXTRA_CLI_ARGS…` verbatim passthrough.
@@ -654,7 +654,7 @@ rex do olo.ui -C "$client" -s "$session" -b "$REX_BLOCK" --args '{"request":"{\"
     computer you run on; for any other host, you cannot reach it from
     here: say so.
   If what a reference names is not there, or you cannot tell which
-  computer it means, tell the person instead of guessing at a neighbour.
+  computer it means, tell the person instead of guessing at a neighbor.
 - **Local desktop files (`rex://local/…`)**: When the person pastes a file
   or folder path from their Olo desktop into a remote Rex terminal, Rex
   rewrites it as a `rex://local/ABS/PATH` URI (for example
@@ -884,7 +884,7 @@ desktop and checks for a delivery answer.
 '{"args":["5173"]}'`, `rex do olo.send --args '{"args":["/whole/path"]}'`,
 `rex do olo.sync --args '{"args":["/whole/path"]}'`,
 `rex do olo.run --args '{"args":["--","uname","-a"]}'` (streamed with
-`rex do olo.run.poll id=…` and cancelled with `rex do olo.run.cancel id=…`),
+`rex do olo.run.poll id=…` and canceled with `rex do olo.run.cancel id=…`),
 `rex do olo.notify title=…`,
 `rex do olo.clipboard.set text=…`, `rex do olo.clipboard.get --args
 '{}'`; an answer that says `pending` is

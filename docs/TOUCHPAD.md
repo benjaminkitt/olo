@@ -111,7 +111,7 @@ Two things now let it through, both only while the filter is on:
 - The plugin sets the pressure axes' resolution to 0 in
   `new-evdev-device`, which runs before the touchpad is set up.
 
-Pressure doesn't otherwise change libinput's behaviour here: touch
+Pressure doesn't otherwise change libinput's behavior here: touch
 detection stays size-based (a touch-size range wins), and thumb detection
 by pressure needs a quirk of its own. If pressure still never arrives,
 the filter passes frames through untouched (test
@@ -142,7 +142,7 @@ palm resting, a palm at the top right, hovering) found:
   48–604 here), so leaving them out by pressure gains little.
 - **Palms here measured 1700–1950**, just over `palm_size` 1600; a
   palm that is still growing can count for a moment before it is
-  recognised.
+  recognized.
 
 So `touch_on` went to 1: anything on the glass counts, and libinput's
 size rule decides the rest, as stock. A short third run with that showed
@@ -581,7 +581,7 @@ natural scrolling, speed, two-finger click, left-handed) alone:
 | --- | --- | --- |
 | MacBook | Apple MTP / SPI pads | filter on, momentum, adaptive, clickfinger maps lrm |
 | Magic Trackpad | external Magic Trackpads | as MacBook, filter off (not MTP) |
-| Standard | everything else | libinput's own behaviour, no momentum |
+| Standard | everything else | libinput's own behavior, no momentum |
 | Custom | — | set as soon as any tuning is changed by hand |
 
 ## Research: what else can be tuned without a driver

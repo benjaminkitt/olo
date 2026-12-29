@@ -201,7 +201,7 @@ inside the same window can take focus after the field check. History
 keeps the fill's time, actor, kind and outcome. Screen recordings can
 still show what the screen drew. For plain text, `olo-screen type NAME
 --stdin` drops one final newline. To press Return at the end, send two
-final newlines or run `olo-screen key NAME Return` afterwards. Newlines
+final newlines or run `olo-screen key NAME Return` afterward. Newlines
 inside the input and in a text argument each press Return.
 
 **In Olo's Chrome** (the usual way, for a sign-in page): right-click the
@@ -387,7 +387,7 @@ with the nearest it has.
 Checking how an Olo app looks (one you are changing): `olo-screen
 review agent [--window 3] [--json]` lists what its windows look to have
 wrong as drawn now: errors (a blurry icon or line, a seam), then what
-almost lines up, is almost one height, or sits off-centre, each with
+almost lines up, is almost one height, or sits off-center, each with
 where. Look closely at each, at every scale the screen is set to.
 
 ## What was done on a screen

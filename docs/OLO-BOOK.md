@@ -4,7 +4,7 @@ How to build things with Olo's kits, written for the agents (and
 people) who will: what the kits are, how a program made with them is
 put together, what to do and what not to, and how to know it's right.
 It is to Olo what the Be Book ([vendor/bebook](../vendor/bebook/README.md))
-was to BeOS, and it's organised the same way, by kit.
+was to BeOS, and it's organized the same way, by kit.
 
 [HACKING.md](HACKING.md) has the rules everything follows (the
 responsiveness rule, fast and light, look and feel, fractional
@@ -293,7 +293,7 @@ sender.
 
 `crates/interface`, re-exported whole by `olo_kit`. All of it is
 Olo's own. (Its lower half, the Wayland client, text, the scene and the
-GPU renderer, began as code from Zed's GPUI, under its Apache licence:
+GPU renderer, began as code from Zed's GPUI, under its Apache license:
 `vendor/README.md`. GPUI itself is gone: never add it back, as a
 dependency or as code, and never measure Olo against it.)
 
@@ -464,7 +464,7 @@ is one (`.child(&self.field)`).
 - Layout is flexbox (taffy), in points. It runs only for what could
   have moved.
 - **Sizes and spacing come from `olo_kit::metrics`** (`WINDOW_INSET`,
-  `SPACING`, `TIGHT`, `BOX_INSET`, `CONTROL_HEIGHT`, …), colours from
+  `SPACING`, `TIGHT`, `BOX_INSET`, `CONTROL_HEIGHT`, …), colors from
   the palette (`theme::palette()`), text through `style`. A literal
   number in a `body` is a finding waiting for the review.
 - `.id(..)` names an element among its siblings. Give one to anything
@@ -753,7 +753,7 @@ cx.work(move || read_the_thing(path), Msg::Read);     // result -> message
 
 - Progress: the worker holds `cx.messenger()` and sends messages;
   bound how many (every 1%, or through `Latest`).
-- Cancelling: a flag the worker reads (`Arc<AtomicBool>`), set when
+- Canceling: a flag the worker reads (`Arc<AtomicBool>`), set when
   the view no longer wants the answer; and a number in every answer,
   so old news is known when it arrives.
 - Streaming results (a search, a folder's listing): send them in
@@ -914,10 +914,10 @@ window (`all_windows`: a look changed) is done to it too.
 describes each widget in full; this is the map.
 
 **The look.** `theme::palette()` is the palette in force (light, dark,
-night: never a colour of your own); `metrics` the spacing; `style` the
+night: never a color of your own); `metrics` the spacing; `style` the
 BeOS drawing primitives on device pixels (`sunken`, `raised`, `bevel`,
 `fill_rect`, `hline`, `label`, `key`, `snap`); `icons::paint(g,
-bounds, name)` an icon at one texel a device pixel. Text's colours
+bounds, name)` an icon at one texel a device pixel. Text's colors
 come from `style` too: the palette's text; `style::secondary_text(p)`
 for what's quieter but read (a note under a setting, a file's size and
 dates, a status line: `StringView::dim` draws in it), held to 4.5:1
@@ -950,12 +950,12 @@ lets the user accept the checked substitute.
 | `BCheckBox`, `BRadioButton` | `CheckBox::new(label, on).on_toggle(..)`, `RadioButton::new(label, on).on_select(..)` | `.mixed(true)` |
 | `BTextControl` | `TextControl::new(cx, &field).label("Name:")` | the field is a `Child<TextField>` from `text_field(cx, ..)` |
 | `BTextView` | `text_view`, `olo_kit::editor` | the editor: documents, undo, find, spelling, source code |
-| `BMenuField` | `MenuField::new(id, items, chosen).label(..).on_change(..)` | `MenuField::many(id, items, chosen, none)` for several choices, not a row of check boxes; `.opens_below()` in a head row or a tool bar, where a menu laid over the field would cover what is above it; `.opener(&opener)` for a command that opens the field's menu where a press does; `.said_short(..)` for what a narrow field says whole; `.swatches(..)` for choices that have a colour, a chip before each in the menu and before the closed field's choice, with `.read_as(..)` where agents should read more than the field shows |
+| `BMenuField` | `MenuField::new(id, items, chosen).label(..).on_change(..)` | `MenuField::many(id, items, chosen, none)` for several choices, not a row of check boxes; `.opens_below()` in a head row or a tool bar, where a menu laid over the field would cover what is above it; `.opener(&opener)` for a command that opens the field's menu where a press does; `.said_short(..)` for what a narrow field says whole; `.swatches(..)` for choices that have a color, a chip before each in the menu and before the closed field's choice, with `.read_as(..)` where agents should read more than the field shows |
 | the Installer's "More Options" latch | `PaneSwitch::new("More Options", open).id("more").on_toggle(..)` | you keep `open` and put the pane under it; the window follows its content; `.link()` for the last row of a list that shows only its first few (“Show 3 More”); `.track_focus(&handle)` to give it the keyboard yourself |
 | `BSlider` | `Slider::new(id, value, range).on_change(..)` | `.step`, `.limits`, `.value_text` |
 | `BStatusBar` | `StatusBar::new(fraction).label(..).trailing(..)` | |
 | `BStringView` | `StringView::new(text)` | `.dim(true)`, `.wrap(true)`, `.lines(n)`, `.cut(true)`; `.name(true)` for a file's name, cut in its middle with its extension whole (`BFont::TruncateString`'s `B_TRUNCATE_MIDDLE`) |
-| `BBox` | `BBox::new("Title").child(..)` | `.action("Reset", ..)`; `.folds(id, open, on_toggle)`: its label a latch that opens and closes it, you keep `open` and give it what it holds closed; `.latch_focus(&handle)` to give that latch the keyboard yourself; `.marked(said, ink)`: a dot after its label for what is news in it (a neutral slate, never a status's colour), read by agents as a Status named `said`; `.lead()`, `.quiet()`: a box that leads or steps back; `.chip(colour, name)`: what it belongs to, never a state; `.checked(said)`: finished with; `.compact(true)`; `.line(trailing)`: folded to its label's row, a few words at its end |
+| `BBox` | `BBox::new("Title").child(..)` | `.action("Reset", ..)`; `.folds(id, open, on_toggle)`: its label a latch that opens and closes it, you keep `open` and give it what it holds closed; `.latch_focus(&handle)` to give that latch the keyboard yourself; `.marked(said, ink)`: a dot after its label for what is news in it (a neutral slate, never a status's color), read by agents as a Status named `said`; `.lead()`, `.quiet()`: a box that leads or steps back; `.chip(colour, name)`: what it belongs to, never a state; `.checked(said)`: finished with; `.compact(true)`; `.line(trailing)`: folded to its label's row, a few words at its end |
 | | `group_heading(id, label, words, open, on_toggle)` | a heading over a group of what a page holds, set as the sidebar's HOST and AGENTS: a latch, the name in small capitals, what it holds after it |
 | `BScrollView`, `BScrollBar` | `ScrollView::new(&handle).child(..)` | `.horizontal(true)`, `.auto_hide(true)`, `.sticky(item, height, header)` |
 | `BListView`, `BColumnListView` | `ColumnListView::new(cx, id, &model, columns, rows, cell)` | virtual; sort, type-select, drag, context menus; a title sorts only with `.on_sort(..)`, and `Column::no_sort()` for one that sorts nothing; `ListModel::sort_rows(cx, rows, \|row, column\| SortKey)` orders the app's rows by it, as people mean it, the selection following |
@@ -974,7 +974,7 @@ lets the user accept the checked substitute.
 | | `Split::new(height, min)`, `split_divider(&split, y, name, on_change)` | a pane under the rest (what is selected, read whole), sized by its divider and kept by the app, giving way first where the window is short; `split_grip` is the divider alone, for the gap over a pane with a heading of its own; `SidePane` is the same beside |
 | | `Sidebar`, `SidePane`, `Split`, `ToolBar`, `Banner`, `KeyHint`, `Graph`, `Timeline`, `Spectrum`, `CellGrid`, `ThumbnailPicker`, `find_bar` | what BeOS didn't have |
 
-**If an app needs a widget or behaviour another could use, it goes in
+**If an app needs a widget or behavior another could use, it goes in
 the kit** (`crates/kit`), documented in HACKING.md, with an example in
 `crates/kit/examples` and, if it lays things out, a lint test.
 
@@ -1399,10 +1399,10 @@ Each of these is here because breaking it cost a bug or a slow frame.
    with `cx.listener`). Never in `body`. Never from a drawing.
 3. `invalidate()` when what's shown changed, and only then.
 4. Every answer from a worker says which request it answers. Assume
-   the answer to a cancelled request will still arrive.
+   the answer to a canceled request will still arrive.
 5. A view doesn't know who owns it: it emits, and the owner
    subscribes. A child that calls up into its parent has the
-   dependency backwards.
+   dependency backward.
 6. Shared between windows: behind a lock in an `Arc`, let go before
    any call into the kit, and every window told when it changes.
 
@@ -1423,7 +1423,7 @@ Each of these is here because breaking it cost a bug or a slow frame.
 11. Every `canvas` has a key with everything its look depends on.
 12. Draw only what `visible_bounds()` shows.
 13. Go through `style` and `icons::paint`: device pixels at 1×, 1.25×,
-    1.5×, 1.75× and 2×. Colours from the palette, spacing from
+    1.5×, 1.75× and 2×. Colors from the palette, spacing from
     `metrics`.
 14. Animation is `paint_again_within`, per drawing, drawn by
     `g.moment()` and only where it can be seen. A window at rest draws
@@ -1442,7 +1442,7 @@ Each of these is here because breaking it cost a bug or a slow frame.
 **The kit**
 
 19. Before writing a control, look in `olo_kit::widgets` and
-    `crates/kit/examples`. Before writing a behaviour, look in
+    `crates/kit/examples`. Before writing a behavior, look in
     HACKING.md's "What every app does the same way".
 20. Before designing anything, look at how BeOS did it
     ([the Be Book](../vendor/bebook/README.md), Tracker, the kits);
@@ -1653,14 +1653,14 @@ their screen).
   never the real thing: `udisks-fake` (disks), `nm-fake` (the
   network), `dnf-fake` (packages), each pointed at by its own variable
   (`OLO_UDISKS_BUS`, `OLO_DNF_BUS`), with what's hard to make happen on
-  purpose (a job cancelled, a key to trust, a mirror failing) part of
+  purpose (a job canceled, a key to trust, a mirror failing) part of
   what it plays. A program that changes the system checks it's in the
   person's own session at the computer before it does
   (`olo_system::env::at_the_computer`), so one pointed at the real
   service by mistake only reads.
 - Drive it as an agent would: the tree (`{"tree":true}` on its
   socket, or `olo-screen tree`), then `tsession click`, `key`, `type`,
-  `scroll`. Check what the tree says afterwards, not only the picture.
+  `scroll`. Check what the tree says afterward, not only the picture.
 - Reload in place: `tsession start NAME --session`, rebuild, `tsession
   reload NAME`: its windows come back as they were.
 
@@ -1699,7 +1699,7 @@ record the results in the commit message.
 - [ ] Agents can read and drive it: the tree names what's there.
 - [ ] It comes back after `tsession reload`.
 - [ ] For performance work, include the measurements in the handoff.
-- [ ] New widget or behaviour another app could use: in `crates/kit`,
+- [ ] New widget or behavior another app could use: in `crates/kit`,
       with an example, a lint test, and its paragraph in HACKING.md.
 - [ ] Run focused checks and tests with `jato dev`. The lead reviews
       the changes, builds the affected packages, runs the larger

@@ -107,8 +107,8 @@ like pixel alignment is.
    counts, the current item, a `StatusBar` for work with a known size, and
    a "Searching…"/"Copying…" state otherwise. Results stream in as they
    arrive instead of appearing all at once at the end.
-3. **Everything long can be cancelled** (Stop button, Escape, closing the
-   window), and cancelling takes effect immediately (workers check an
+3. **Everything long can be canceled** (Stop button, Escape, closing the
+   window), and canceling takes effect immediately (workers check an
    `AtomicBool`).
 4. **The interface reacts in the same frame** as the input that caused it:
    pressed states, selection, menus and text never wait for work to finish.
@@ -280,7 +280,7 @@ like pixel alignment is.
    show are drawn ahead on a thread. A frame runs on a
    fast core at a high clock: a window's threads ask the scheduler for
    it as it starts (its `uclamp.min`, `olo_protocol::performance::
-   UI_UTIL_MIN`, 768 of 1024; threads it starts afterwards don't
+   UI_UTIL_MIN`, 768 of 1024; threads it starts afterward don't
    inherit it), app_server's main thread too (`CORE_UTIL_MIN`, 1024).
    Otherwise a thread that's mostly idle is put on a slow core at a low
    clock, and the frame after a pause, the one that matters, took three
@@ -869,7 +869,7 @@ How Olo keeps it (do the same):
   something that lights) comes back as a commit half a millisecond
   later. With nothing else to draw the call draws nothing and the
   commit is drawn as it comes, in time for the display's next frame.
-  With something else to draw (colours or layout a worker brought, a
+  With something else to draw (colors or layout a worker brought, a
   caret), the call drew that, and the commit, a moment too late, waited
   for the next call: one frame in which nothing moved, and every step
   after it shown a frame late (the benchmark: "frames moved 0.00×" in
@@ -900,7 +900,7 @@ How Olo keeps it (do the same):
   (`WindowEvent::Input`'s number; motion gathered on its way carries
   its last), the looper keeps the last number it took, and each commit
   (`Commit::answered`) and each "nothing came of it" says how far it
-  had got. While a document is still being laid out or coloured, a
+  had got. While a document is still being laid out or colored, a
   worker's commit lands between a scroll step and its answer; taken for
   the answer, it was drawn alone and the step showed a frame late
   (drags through a 20,000-line document just after a change of scale:
@@ -1079,7 +1079,7 @@ message). Each was a fault, not a line to hide:
   warning: every upgrade wrote two errors for every program.
 - *"the window's new surface is Rgba8Unorm, its pipelines Bgra8Unorm"*:
   a surface made again in another format gets pipelines made for it
-  (`remake_surface`), as a change of colour space does.
+  (`remake_surface`), as a change of color space does.
 - *"surface missing from known popups"*, 60 errors a day: harmless (a
   destroyed popup's surface committed once more), and hidden by
   app_server by the line number it was logged at, until the number
@@ -1093,7 +1093,7 @@ message). Each was a fault, not a line to hide:
   earlier in the round woke the display, and the timer's slot was
   empty when its turn came. Harmless, and Olo's doing: a look not yet
   due is removed as before; one already due is disarmed and its slot
-  freed once the round is over (`cancel_look`). The cancelled token
+  freed once the round is over (`cancel_look`). The canceled token
   matched the warning's, 122 µs apart. Three mock displays with timers
   due in one round produced one to three warnings before the fix and
   none after.
@@ -1262,7 +1262,7 @@ raise a hard limit past its own, so Olo Doctor writes no more than the
 container's first process has where that process lacks
 `CAP_SYS_RESOURCE` or its ids are mapped from another's. Olo's
 programs give themselves the same as they start
-(`olo_crash::raise_open_files`: the soft limit raised towards the hard
+(`olo_crash::raise_open_files`: the soft limit raised toward the hard
 one as far as Olo's number, never lowered), and what they start has
 it; Olo Doctor's fix gives those running the same. What it changes for
 a program that still keeps its descriptors in `select`'s fixed set of
@@ -1440,7 +1440,7 @@ brush and the root Wi-Fi healer carry it as lightly as the kit's apps.
   program up. Before, such a program's log and its panic's message went
   nowhere (Viewer's crash in TODO left no trace). A crash's own line
   goes there marked an error (`<3>`), "PROGRAM: SIGSEGV; the report is
-  PATH". The kit's log writes colour codes only to a terminal. Not a
+  PATH". The kit's log writes color codes only to a terminal. Not a
   program a test started (cargo's environment, `CARGO_MANIFEST_DIR`,
   which a test's children have; `OLO_CRASH_JOURNAL` names a socket of
   the test's own): its lines in the person's journal read as the real
@@ -1602,7 +1602,7 @@ after a burst it says a change).
 | Path | What |
 |---|---|
 | `crates/app_server` | The compositor (Smithay, forked from Anvil). Draws the BeOS window decorator (yellow tabs), manages windows/workspaces, serves IPC. |
-| `crates/session` | `olo-session`: starts and supervises app_server, Deskbar and the desktop; in-place reload and upgrade (see below). What it gives the programs it starts keeps each path's own bytes (`OLO_SOCKET`, the proxy's `OLO_WAYLAND_UPSTREAM`: a runtime folder whose name isn't UTF-8 stays whole), and a session resuming from an older build gives `OLO_SOCKET` again, absolute, before any thread (`take_socket`). At sign-in it reads Olo Doctor's temporary folder file and the SSH agent's setting from the person's own config folder only (`olo_xdg::user_config_home`: none with no absolute home), as regular files of at most 64 KiB and 1 MiB that a pipe in their place can't hold, and takes a temporary folder only when it is absolute; settings that are there but can't be read (larger, a pipe, a link to nothing, in a folder that is one, not the person's to read, not JSON) set no SSH agent. Setting up other programs' file associations doesn't stop the session from starting: an error there is logged. As the session ends it asks each of its children to end (SIGTERM), gives them 3 s, then kills (SIGKILL) each one still running and waits 2 s more (`end_children`); it signals only a child `waitpid` says it hasn't reaped, so a pid given to another process since is never signalled. |
+| `crates/session` | `olo-session`: starts and supervises app_server, Deskbar and the desktop; in-place reload and upgrade (see below). What it gives the programs it starts keeps each path's own bytes (`OLO_SOCKET`, the proxy's `OLO_WAYLAND_UPSTREAM`: a runtime folder whose name isn't UTF-8 stays whole), and a session resuming from an older build gives `OLO_SOCKET` again, absolute, before any thread (`take_socket`). At sign-in it reads Olo Doctor's temporary folder file and the SSH agent's setting from the person's own config folder only (`olo_xdg::user_config_home`: none with no absolute home), as regular files of at most 64 KiB and 1 MiB that a pipe in their place can't hold, and takes a temporary folder only when it is absolute; settings that are there but can't be read (larger, a pipe, a link to nothing, in a folder that is one, not the person's to read, not JSON) set no SSH agent. Setting up other programs' file associations doesn't stop the session from starting: an error there is logged. As the session ends it asks each of its children to end (SIGTERM), gives them 3 s, then kills (SIGKILL) each one still running and waits 2 s more (`end_children`); it signals only a child `waitpid` says it hasn't reaped, so a pid given to another process since is never signaled. |
 | `crates/protocol` | JSON-lines IPC between app_server and our apps (`Client`, `Request`, `Reply`, `Event`, `Settings`). |
 | `crates/screen-codec` | `olo-screen-codec`: an Agent Screen's recording (`.olof`) and its 64 × 64 tiles, read and written; no GUI dependency, so the host's helper uses it too. |
 | `crates/screen-pane` | `olo-screen-pane`: the pane that shows one Agent Screen (Live, History, Stats, Passwords) over a `ScreenSource`: this computer's, or a host's by a stream. Agent Screens and Rex both mount it. |
@@ -1613,7 +1613,7 @@ after a burst it says a change).
 | `crates/kit` | `olo-kit`: the Interface Kit (re-exported whole) with Olo's look, the BeOS widgets, menus and the menu bar, alerts, panels, the editor, icons, the agent tree and socket, the layout review and lint, upgrades. **All apps are built on it** ("The kit" below; the Olo Book, `docs/OLO-BOOK.md`). |
 | `crates/kit-base` | `olo-kit-base`: what the kit has that doesn't draw, re-exported by olo-kit under the same names: `instance` (one process per app), `settings`, `notify`, `files`, `places`, `watch`, `tracker`, `metrics` (the spacing system), `Proxy`, `search` (the query language, facets and suggestions), `masonry` (cards in columns), and `store` (an app's own files, written whole), `commands`, the socket agents and the command palette read apps through (its protocol, server and client), with `review`'s findings and `layout_review`'s checks, `list` (a list's selection and type-select), `spell` and `keys` (the keyboard profile's keys). Nothing in it draws. |
 | `crates/yuv` | `olo-yuv`: a video's picture as its decoder made it (`YuvFrame`: Y'CbCr 4:2:0 planes, or `YuvMemory`, the decoder's own memory) and the matrix that makes RGB of it. olo-interface draws it (`Painter::paint_yuv`) and re-exports it; what decodes (olo-images, olo-video, olo-vaapi) makes it. |
-| `crates/xdg` | `olo-xdg`: freedesktop plumbing shared by app_server and the kit: data dirs (`xdg_data_dirs`: an absolute `XDG_DATA_HOME`, else the home folder's, then the absolute folders `XDG_DATA_DIRS` names, the spec's two when it is unset or empty, for MIME types, icons, sounds and apps alike; the home folder, `home_dir`, is an absolute `HOME` and nothing else, and without one the person has no folders of their own and Olo's are under `/dev/null`, where no folder can be made, by root either, never under the folder a program started in or the account's real home), `.desktop` entries, icon lookup/decoding (`load_icon`, in the current theme: `themes`; Olo's icons are drawings rendered for the size and kept, `svg`, a theme's colours over the classic set's, `svg::recolour`: docs/ICONS.md), our own apps (`apps::our_app`), MIME types (`mime::for_path`), opening files and URLs with the right app (`open::open`, `open::handler_cached`: never `xdg-open`; the person's own choice first (`open::set_default`, kept in `~/.config/olo/default-apps.list` in mimeapps.list's form, the last line for a kind counting, and copied into `olo-mimeapps.list` for other programs; `open::Choices` edits both at once, checks both before it writes either and takes the choices back if the copy can't be written, and its `Saved::undo` takes back the choices, then the copy, whole if nothing else wrote since, else only the lines it changed that still say what it saved, each as it was (an empty `mime=` line too), so a choice another program made in between stays, and never makes a list too long to read, fitting the copy against the choices as read again in the folder held (choices it can't read then leave the copy as it is); a list keeps its mode, and one kept as a link, or in a folder kept as a link, is written only while those links name the file the list was read from and that file's folder is the one it was read from, not another made under its name, `list_place`, `ListPlace::check`, `replace_listed_file` (which writes through a handle on the list's folder, checks the list's place again right before it publishes, and keeps that folder, the one a first save makes too, for taking the save back), a save or an undo checking both lists before it writes either, then holding them while it reads them again and writes (`hold_list_folder`: an exclusive `flock` on the choices' real folder, one made a part at a time below the folder that was there when the list was read, each part opened without following a link, so two first saves hold one folder and a link put in its place since is refused; the place it gives back is bound to the folder held, so the lists are read and written there and another folder renamed into its place gets nothing), and putting only its own lines on the lists as they are then, so two edits read together both stay (`set_offered` and olo-session, through `open::lock_lists`, hold them too; a folder that can't be opened to be held, mode 0300, or a file system with no locks, goes without the lock, still bound to that folder; an undo checks both lists again once it holds them, and olo-session checks again once it holds them, and right before its copy is published (`ListsHeld::bind`, `ListsHeld::write`: through a link to the regular file it names, as Default Apps writes its lists, and only while a regular file is still there), that the lists are apart and can be followed, the choices are still in the folder held and the copy is where it was then, in the same folder, else it leaves the copy as it is); neither writes a list of the person's that is or leads to a list other programs read (`open::apart_from_others`): no link of theirs may name, through any number of links, a file called `mimeapps.list`, `defaults.list` or a desktop's `*-mimeapps.list` but Olo's own, wherever it is (a folder that can't be listed, a system folder, a dotfiles folder another computer links in), and none of their lists may be one file with a list on the spec's search path (`~/.config` and `XDG_CONFIG_DIRS`, the person's applications folder, when they have one, and each `XDG_DATA_DIRS` one's, with `defaults.list`), with another desktop's list beside the copy, or with Olo's browser offer, so a copy kept as a link to `mimeapps.list` never replaces it (a name on the path where nothing can be, under a file or a folder the person can't look in, is none); where `~/.config` or the applications folder can be searched but not listed (0300, 0100), another desktop's list there can't be seen, so none of their lists is written, nor the browser offer (a folder no one can reach, 0000 or under one, holds none); when any two of the person's lists (the choices, the copy and their own kinds, `open::lists_apart`, `files_apart`) are one file, none is written, nor is one made while another is a link to nothing (which could name it), and olo-session leaves the copy alone, as it does when the choices or the kinds are a link it can't follow, or missing under a folder that is one, whether or not the copy is there, and when the choices are there but can't be read (not UTF-8, longer than 4 MiB, not the person's to read: `for_others` gives an error, not Olo's own defaults); `handler_cached` notices any change to the file, its time, mode, size or inode, in any process), then Olo's apps, except that links and web pages go to the browser chosen in mimeapps.list, else `olo-chrome`; Open With's few apps for a kind, `open::handlers_for`: as the person set them (`set_offered`, Preferences ▸ Default Apps ▸ Open With), else the one it opens in, Olo's own for it, then those whose entries claim it or a broader kind, by name, eight at most; worked out off the UI thread by `open::warm` (a folder's kinds, as Tracker lists it) and read by menus from `offer_cached`; `open::kind_of` names a kind by the file's name alone; `open::every_app` is every app whose command takes files (`DesktopEntry::takes_files`), Olo's first, and `Handler::icon` its icon; the person's own kinds of file are `mime::own_kinds` (`set_own_kinds`; `mime::type_for_extensions` keeps the type its extensions all share, else makes one of Olo's own, `application/x-olo-kind-EXT`, which `mime::from_name` gives first); desktop entries are kept until an applications folder changes, `desktop_entry::all_cached` (the folders `desktop_entry::app_dirs` gives: the data folder's, then each absolute one `XDG_DATA_DIRS` names, the spec's two when it's unset or empty); and the same for other programs: `open::for_others` gives the hidden `olo.viewer`, `olo.styled-edit` and `olo.tracker` desktop entries, each listing every type shared-mime-info knows that Olo opens with it, and an `olo-mimeapps.list` making them the defaults (the person's own choices first, the last line for a kind winning and one with no app taking Olo's away, kept to the 4 MiB a list of choices is read to: the person's lines as written, and when it would be longer, Olo's lines go first, then the comments, then the last line break, and the same when a choice is set, `fit_mirror`), which GIO, `gio open`/xdg-open and xdg-desktop-portal's OpenURI read before `mimeapps.list` while `XDG_CURRENT_DESKTOP` names Olo; olo-session writes them into the data folder's `applications` at start (an absolute `XDG_DATA_HOME`, else `~/.local/share`, `olo_xdg::user_data_home`; nothing if the home folder isn't absolute either), reading only a regular file already there and putting each in through a new file (`olo_xdg::replace_file`), so a FIFO in the way is replaced unread, reads the folder whole before it writes in it (one it can't read whole keeps every entry), makes that folder's `mimeinfo.cache` again each time and writes it when it differs, so a cache an earlier sign-in left stale or missing is put right (`open::mime_cache`, as update-desktop-database would, walking each folder once, so a folder linked inside itself can't loop: GIO only finds an app for a type through it); a walk that can't read a folder or one of its entries, or a cache that can't be written, leaves the cache as it is, logged, and the copy and the browser offer are still set up and removes ones it wrote that are no longer wanted, `X-Olo-Written=true`; and, once Olo's Chrome is installed, `open::offer_browser` writes `~/.local/share/applications/olo-mimeapps.list` naming it for web pages and links, read after every `mimeapps.list` in the config directories so a browser the person chose wins, but ahead of the system's lists; it leaves that file alone when it is one of the person's lists or could become one, or one file with a list other programs read (a `mimeapps.list` kept as a link to it), `offer_browser_in`; with no config folder there are no lists to check), `find_program`, `spawn_detached` (`spawn_detached_app` and `open::spawn_app` for a desktop entry's program, in a scope of its own: `scope`; Olo's own programs keep the launcher's stderr, the session's journal, so what Deskbar, Tracker or the palette starts logs like the rest; others' goes nowhere). Olo's own icons are drawings (`icons/svg/NAME.svg`), rendered for the size asked and kept once rendered (`svg`: the classes a drawing is drawn for its size by, `own`'s cache in `~/.cache/olo/icons`; docs/ICONS.md, "Drawings"); an icon not yet drawn uses its pre-scaled pictures. |
+| `crates/xdg` | `olo-xdg`: freedesktop plumbing shared by app_server and the kit: data dirs (`xdg_data_dirs`: an absolute `XDG_DATA_HOME`, else the home folder's, then the absolute folders `XDG_DATA_DIRS` names, the spec's two when it is unset or empty, for MIME types, icons, sounds and apps alike; the home folder, `home_dir`, is an absolute `HOME` and nothing else, and without one the person has no folders of their own and Olo's are under `/dev/null`, where no folder can be made, by root either, never under the folder a program started in or the account's real home), `.desktop` entries, icon lookup/decoding (`load_icon`, in the current theme: `themes`; Olo's icons are drawings rendered for the size and kept, `svg`, a theme's colors over the classic set's, `svg::recolour`: docs/ICONS.md), our own apps (`apps::our_app`), MIME types (`mime::for_path`), opening files and URLs with the right app (`open::open`, `open::handler_cached`: never `xdg-open`; the person's own choice first (`open::set_default`, kept in `~/.config/olo/default-apps.list` in mimeapps.list's form, the last line for a kind counting, and copied into `olo-mimeapps.list` for other programs; `open::Choices` edits both at once, checks both before it writes either and takes the choices back if the copy can't be written, and its `Saved::undo` takes back the choices, then the copy, whole if nothing else wrote since, else only the lines it changed that still say what it saved, each as it was (an empty `mime=` line too), so a choice another program made in between stays, and never makes a list too long to read, fitting the copy against the choices as read again in the folder held (choices it can't read then leave the copy as it is); a list keeps its mode, and one kept as a link, or in a folder kept as a link, is written only while those links name the file the list was read from and that file's folder is the one it was read from, not another made under its name, `list_place`, `ListPlace::check`, `replace_listed_file` (which writes through a handle on the list's folder, checks the list's place again right before it publishes, and keeps that folder, the one a first save makes too, for taking the save back), a save or an undo checking both lists before it writes either, then holding them while it reads them again and writes (`hold_list_folder`: an exclusive `flock` on the choices' real folder, one made a part at a time below the folder that was there when the list was read, each part opened without following a link, so two first saves hold one folder and a link put in its place since is refused; the place it gives back is bound to the folder held, so the lists are read and written there and another folder renamed into its place gets nothing), and putting only its own lines on the lists as they are then, so two edits read together both stay (`set_offered` and olo-session, through `open::lock_lists`, hold them too; a folder that can't be opened to be held, mode 0300, or a file system with no locks, goes without the lock, still bound to that folder; an undo checks both lists again once it holds them, and olo-session checks again once it holds them, and right before its copy is published (`ListsHeld::bind`, `ListsHeld::write`: through a link to the regular file it names, as Default Apps writes its lists, and only while a regular file is still there), that the lists are apart and can be followed, the choices are still in the folder held and the copy is where it was then, in the same folder, else it leaves the copy as it is); neither writes a list of the person's that is or leads to a list other programs read (`open::apart_from_others`): no link of theirs may name, through any number of links, a file called `mimeapps.list`, `defaults.list` or a desktop's `*-mimeapps.list` but Olo's own, wherever it is (a folder that can't be listed, a system folder, a dotfiles folder another computer links in), and none of their lists may be one file with a list on the spec's search path (`~/.config` and `XDG_CONFIG_DIRS`, the person's applications folder, when they have one, and each `XDG_DATA_DIRS` one's, with `defaults.list`), with another desktop's list beside the copy, or with Olo's browser offer, so a copy kept as a link to `mimeapps.list` never replaces it (a name on the path where nothing can be, under a file or a folder the person can't look in, is none); where `~/.config` or the applications folder can be searched but not listed (0300, 0100), another desktop's list there can't be seen, so none of their lists is written, nor the browser offer (a folder no one can reach, 0000 or under one, holds none); when any two of the person's lists (the choices, the copy and their own kinds, `open::lists_apart`, `files_apart`) are one file, none is written, nor is one made while another is a link to nothing (which could name it), and olo-session leaves the copy alone, as it does when the choices or the kinds are a link it can't follow, or missing under a folder that is one, whether or not the copy is there, and when the choices are there but can't be read (not UTF-8, longer than 4 MiB, not the person's to read: `for_others` gives an error, not Olo's own defaults); `handler_cached` notices any change to the file, its time, mode, size or inode, in any process), then Olo's apps, except that links and web pages go to the browser chosen in mimeapps.list, else `olo-chrome`; Open With's few apps for a kind, `open::handlers_for`: as the person set them (`set_offered`, Preferences ▸ Default Apps ▸ Open With), else the one it opens in, Olo's own for it, then those whose entries claim it or a broader kind, by name, eight at most; worked out off the UI thread by `open::warm` (a folder's kinds, as Tracker lists it) and read by menus from `offer_cached`; `open::kind_of` names a kind by the file's name alone; `open::every_app` is every app whose command takes files (`DesktopEntry::takes_files`), Olo's first, and `Handler::icon` its icon; the person's own kinds of file are `mime::own_kinds` (`set_own_kinds`; `mime::type_for_extensions` keeps the type its extensions all share, else makes one of Olo's own, `application/x-olo-kind-EXT`, which `mime::from_name` gives first); desktop entries are kept until an applications folder changes, `desktop_entry::all_cached` (the folders `desktop_entry::app_dirs` gives: the data folder's, then each absolute one `XDG_DATA_DIRS` names, the spec's two when it's unset or empty); and the same for other programs: `open::for_others` gives the hidden `olo.viewer`, `olo.styled-edit` and `olo.tracker` desktop entries, each listing every type shared-mime-info knows that Olo opens with it, and an `olo-mimeapps.list` making them the defaults (the person's own choices first, the last line for a kind winning and one with no app taking Olo's away, kept to the 4 MiB a list of choices is read to: the person's lines as written, and when it would be longer, Olo's lines go first, then the comments, then the last line break, and the same when a choice is set, `fit_mirror`), which GIO, `gio open`/xdg-open and xdg-desktop-portal's OpenURI read before `mimeapps.list` while `XDG_CURRENT_DESKTOP` names Olo; olo-session writes them into the data folder's `applications` at start (an absolute `XDG_DATA_HOME`, else `~/.local/share`, `olo_xdg::user_data_home`; nothing if the home folder isn't absolute either), reading only a regular file already there and putting each in through a new file (`olo_xdg::replace_file`), so a FIFO in the way is replaced unread, reads the folder whole before it writes in it (one it can't read whole keeps every entry), makes that folder's `mimeinfo.cache` again each time and writes it when it differs, so a cache an earlier sign-in left stale or missing is put right (`open::mime_cache`, as update-desktop-database would, walking each folder once, so a folder linked inside itself can't loop: GIO only finds an app for a type through it); a walk that can't read a folder or one of its entries, or a cache that can't be written, leaves the cache as it is, logged, and the copy and the browser offer are still set up and removes ones it wrote that are no longer wanted, `X-Olo-Written=true`; and, once Olo's Chrome is installed, `open::offer_browser` writes `~/.local/share/applications/olo-mimeapps.list` naming it for web pages and links, read after every `mimeapps.list` in the config directories so a browser the person chose wins, but ahead of the system's lists; it leaves that file alone when it is one of the person's lists or could become one, or one file with a list other programs read (a `mimeapps.list` kept as a link to it), `offer_browser_in`; with no config folder there are no lists to check), `find_program`, `spawn_detached` (`spawn_detached_app` and `open::spawn_app` for a desktop entry's program, in a scope of its own: `scope`; Olo's own programs keep the launcher's stderr, the session's journal, so what Deskbar, Tracker or the palette starts logs like the rest; others' goes nowhere). Olo's own icons are drawings (`icons/svg/NAME.svg`), rendered for the size asked and kept once rendered (`svg`: the classes a drawing is drawn for its size by, `own`'s cache in `~/.cache/olo/icons`; docs/ICONS.md, "Drawings"); an icon not yet drawn uses its pre-scaled pictures. |
 | `crates/files` | `olo-files`: the rules about files Olo's file managers share, each kept and tested once, with nothing of a desktop's (no kit, D-Bus or Wayland: the Armada daemon builds it statically): the Trash (`trash`: a reserved place and its `.trashinfo`, where an item came from, putting it back) and the rename that never replaces (`file`), both re-exported by olo-xdg as `olo_xdg::trash` and `olo_xdg::file`; a copy's name (`names`: "notes copy.txt"); a job's counters, what counts as progress and the Stop that wakes a blocked worker (`progress`: `Progress`, `fraction`, `CancelWake`); the copy loop (`copy`: `copy_file_range` in chunks, Stop between them, nothing left at the name when stopped). Every app has it (through olo-xdg), so nothing of a search's is in it: that is `olo-find` and `olo-file-index`. |
 | `crates/find` | `olo-find`: Find's engine, on the file index's ignore rules and ripgrep's searcher (`grep-searcher`): names, contents or both under a folder, streamed in batches, Stop between files, each hit made the caller's own item by a `make` closure (Tracker's Find window, an `Entry`; the Armada daemon's). Find lists folders in parallel. It checks the shared mount list before asking for each entry’s type or opening ignore files. It skips virtual filesystems, runtime state and the drives the index skips. Pick a drive or a folder on it to search it directly. A crate of its own, never a feature of `olo-files`: the workspace unifies features across every package (`.cargo/config.toml`), so a feature one app turns on is on in every app's build, and every app would build ripgrep's crates. |
 | `crates/file-index` | The Palette and the Armada daemon use `olo-file-index`. Its entry point, `keep`, walks home once on a thread of its own, indexes up to 400,000 names and follows folders with `olo-watch`. Like `olo-find`, it has its own crate so apps that use only `olo-files` don’t have to build the search dependencies. Beyond the watch budget it walks again on request. Before opening a child it checks the mount table, read once per walk or burst of changes. Home itself stays searchable even on NFS. The automatic index skips network mounts, autofs triggers and all FUSE mounts below home, including encrypted folders and ntfs-3g disks. Even a local FUSE server can freeze before the walk finishes and hold up suspend. You can still browse those drives and use Tracker’s Find. |
@@ -1644,18 +1644,18 @@ after a burst it says a change).
 | `crates/pty` | `olo-pty`: a pseudo-terminal opened in one step, both its ends close-on-exec from the moment they exist (`posix_openpt`, its other end by `TIOCGPTPEER` from the master, no path looked up again), so a program another thread starts meanwhile is never given them. Every terminal Olo opens is opened here: Armada's agents' (`olo-armada-pty`), Token Manager's captures, Terminal's shells. Opened by `openpty` and marked after, a program forked between the two held the terminal open after its own had ended. |
 | `crates/ai` | `olo-ai`: how AI features reach their models (see "AI features"): `ask(&settings.ai, &feature, &Ask)` → the answer's JSON. Blocking; call off the UI thread. |
 | `crates/ocr` | `olo-ocr`: the text in a picture, read in process (Robert Knight's Ocrs and RTen, its two models in `data/ocr`, CC BY-SA 4.0): each line's characters and where they are, for the Viewer's and Quick Look's selecting and copying. `read` (for a worker), `let_go` (the models, when nothing has been read for a while), `init` (its four threads, made as the program starts). See "The text in a picture" under Viewer. |
-| `crates/preview` | `olo-preview`: native previews of every file kind (text, images, PDF, audio, video, archives, office documents, fonts). Its decoding needs no toolkit (pictures are `Bitmap`s, premultiplied RGBA; token classes are `olo_theme::Syntax`, coloured by `Palette::syntax`)); its views (`PreviewView`, `rich::RichView`, `table::TableView`) are `kit`, on olo-kit, behind its `kit` feature (what the loader finds comes as messages, `kit::Msg`; a document is laid out as its `body` runs, for the width layout says, and draws only what `Painter::visible_bounds` shows; pictures let go leave the GPU's atlas by themselves). Either turns on `gpu`: pictures as planes for a window's GPU (`olo_yuv::YuvFrame`) and video decoded on GPUs. Source code is coloured by `olo-syntax` (`text.rs`: the one table of languages and the one highlighter StyledEdit and the palette have, so a file reads the same in each; "Source code" below): the file's language by `olo_syntax::detect`, its text parsed as it is (tabs and all: a Makefile's mean something) and coloured in one call on the loader's worker (`olo_syntax::colour`, given up when the preview is cancelled), each line's ranges then moved to where they are once its tabs are shown as four spaces; the first 20,000 lines of at most 4 MB (and only the 100,000 lines shown are made, one more to know there are more: a line for each of a 4 MB file's two million was 80 MB). An archive's unpacked size counts every entry, those past the 5,000 rows shown too, and a single compressed file that can't be unpacked to its end (cut short, damaged) can't be read rather than showing its size so far. A folder that fails partway through its list can't be read either, rather than showing its first entries as all of it, and a name in a folder's or an archive's list with a line break in it is drawn, and read by agents, on one line (`style::one_line`). Spreadsheets and CSV (`table.rs`, sheets shared as `Arc`s; a CSV field that isn't UTF-8 is shown with U+FFFD for its byte, and a read that fails partway fails the table rather than showing the rows before it as all of it; a cell, a column's name or a sheet's with a line break in it is drawn on one line, `style::one_line`, and a cell searched and sorted as it is): every column, scrolled sideways; the first row as the columns' names when it looks like a header (all text, with numbers or blanks below); number columns lined up on the right; a bar with Search (every word, in all columns or the one chosen beside it; Escape clears, then lets go) and how many rows show ("14 of 120 rows"); a header click sorts (again to reverse): numbers as numbers (a thousands comma, a currency sign or a percent allowed) before text, text naturally and without case ("file2" before "file10"), empty cells last, ties in the file's order. A sheet of more than 40,000 cells is searched and sorted on a worker (cancelled when asked again), the rows shown until then staying put and the bar saying "Searching…". Quick Look's own keys (Space, the arrows, F) stand aside while a field has the keyboard. Formatted documents (Markdown, and Word, OpenDocument and RTF text; PowerPoint presentations are drawn, "Presentations" under Viewer) are blocks (`doc::Block`) set as a page by `rich.rs`: Word, OpenDocument text and RTF are read by `olo-richtext` (`doc::rich`: headings, lists numbered as they count, quotations, neighbouring code lines as one block, tables as tables, a cell's paragraphs a space apart; empty paragraphs are spacing, left out, in a cell too), an OpenDocument presentation's text by `doc.rs`'s own zip and XML; Markdown is CommonMark with GitHub's tables (their alignment, and styled cells), task lists, strikethrough and alerts (`> [!NOTE]` and the rest, a bar and title in the alert's hue), typographer's quotes and dashes; raw HTML keeps its text (`<br>` breaks, `<img>` is an image, comments go); code blocks are coloured by their fence's language (`text::fenced`: `olo_syntax::by_name`, as the text preview colours a file); pictures beside the document are shown (local files only, never fetched; a remote one's alt text shows instead), resampled exactly to their device size. The page is at most 680 points wide, centred, body text 13 points on a 20-point line, headings 26 to 13 points with room above them (rules under the first two), lists with hanging indents (bullets drawn, numbers lined up on the right, tasks as `check_box_look`s), inline code on a tint with a small no-break space either side (a line doesn't break between "(" and code), and links in the link hue, underlined under the pointer; they open with `olo_xdg::open` (a relative one beside the document) and a `#heading` scrolls to it (GitHub's anchors). Blocks are laid out once for a width, scale, look and font generation: those in view first (at most 5 ms), the rest 3 ms a frame after, and a spinner shows over a part not laid out yet; only blocks in view are drawn. Agents read each block (`Heading`, `Paragraph`, `ListItem`, `Code`, `Table`, `Image`) and click its links (`Link`). Text and formatted documents' text is selected as anywhere in Olo (a drag; a word with a double-click, a line with a triple; ⇧ extends; an I-beam over it), drawn behind the text in the kit's selection (`style::selection_behind`, the text fields' too): the text preview's places are a line and a byte, hit by each line shaped as drawn (any characters, not only monospaced ASCII), a whole line's selection taking its line break; a document's are a block, one of its texts, a line and a byte (`WrappedLine::closest_index_for_position`, painted row by row from `position_for_index`, just behind each text so a code block's ground stays under it). `PreviewView::copy` gives what's selected (a document's partial selection: paragraphs apart, a list's items a line apart, a table's cells by tabs and its rows by lines; Select All: every block's own text, laid out yet or not), and `open_find` the kit's find bar (`widgets::find_bar`, Viewer's PDFs' too): a text's matches by line, a document's over what's laid out (found again as more is, "…" until it all is), each marked, the one shown selected and centred. With nothing selected or found the views do nothing more a frame (TODO.md in the rich view scrolling at 60 frames a second: 484 to 535 µs a frame before, 499 to 522 after; the text view's listeners cost about 25 µs a frame). Used by Tracker's Quick Look (`PreviewView::new(item, generation, false, cx)`, images capped at 3200 px; a PDF shows its first page as a picture, in the same `ImageView`, the card until it comes, the rest the Viewer's, and its arrows step through the folder as a picture's do: it had shown only its card, and Up and Down did nothing on it) and the Viewer (zoomable: full resolution up to the GPU texture limit, zoom and pan through its `ImageView`). Video (`video.rs`, H.264 in mp4 or Matroska, AV1 and VP9 in Matroska/WebM or mp4, HEVC in mp4 (`hvc1` and `hev1`: `media::mp4_hevc` walks the boxes to its `hvcC` and `colr`, which the mp4 crate skips) or Matroska (`V_MPEGH/ISO/HEVC`, the record in its CodecPrivate, its `Colour`), with `media.playable` set; the mp4 crate doesn't know AV1's `av01` sample entry, so `media::mp4_av1` walks the boxes to it for the track and its `av1C` sequence header, sent before each key frame): a worker demuxes and decodes (OpenH264, rav1d through `olo_images::av1::Decoder`, filmcraft-vp9 through `olo_images::vp9::Decoder`, or rust_h265 through `olo_images::hevc::Decoder`, whose pictures are `av1::Frame`s too: HEVC's from its decoder configuration record's parameter sets, on four threads in display order, its matrix and range the container's, else BT.709 from 720 lines and BT.601 under) up to six frames ahead, giving each picture the earliest outstanding presentation time (VP9's carry their sample's own, and times left behind by samples that showed nothing are dropped) (OpenH264 returns display order; it must be made with `Flush::NoFlush`, as the crate's default flush after every packet breaks B-frame reordering and every B-frame then fails), mp4 times shifted by the track's edit list; `Video::tick` shows frames against a clock that follows the sound's reported position when an `audio::Player` is playing it and runs alone otherwise (no sound server in tests, silent files). Seeks go to the key frame before the target (Matroska: scans back for one, further each time) and drop pictures before it, all but the one still showing at the target (a still screen in a screen recording is one picture, seconds long: seeking into it showed the next change; `seeks_into_a_long_picture`): the last before it is held (made) unless its sample's duration (an MP4's, a Matroska block's own) says it ended first, and queued at the target's time when the next starts after it; past the last picture's end, that one is decoded again (`Lead`). Holding every picture cost a 4K H.264 seek a sixth more (`seek_cost`: 386 ms against 329; with durations, 317); a paused seek still shows its frame. `OLO_SAMPLES=dir jato dev test --profile release -p olo-preview video -- --ignored` checks seeking on test.mp4/mkv (one key frame) and gop.mp4/mkv (one a second), made with ffmpeg's testsrc2, plus av1.webm (svt-av1, Opus sound), vp9.webm (libvpx with `-auto-alt-ref 1 -lag-in-frames 25`, so hidden frames in superframes), av1.mp4 (`av1_in_mp4`: 4 s of testsrc2 through libsvtav1, a key frame a second), vp9.mp4 and vp9-10bit.webm (`vp9_plays`: profile 0 in mp4, profile 2 in WebM; every picture, posters, facts), hevc.mp4, hvc1.mp4, hevc.mkv and hevc-10bit.mp4 (`hevc_plays`: 1080p HEVC with B-frames as `hev1`, `hvc1` and Matroska, remuxed by `ffmpeg -c copy`, and JCT-VC's Main 10 WPP_D in an mp4; every picture, seeks, posters, facts) and bframes.mp4 (any x264-made H.264 High clip with B-frames; `b_frames` checks every picture comes out, in order); `keeps_up` needs av1-1080.mkv (1080p AV1), vp9-1080.webm (1080p VP9), gop.mp4 and av1.mp4 to decode at well over 30 frames a second (72 on the M2 Max, 195 now; VP9 120; av1.mp4 600; `OLO_ONLY=a,b` picks samples; the YUV to RGB fast path is fixed-point with tables, checked against the float path by `yuv_fast_path`). Drawn by the GPU from its planes (Ben, 2026-11-06: "the viewer app can't even play 4k video at 60fps smoothly"): a window's player asks for `Options::yuv`, and each SDR 4:2:0 picture comes as `Picture::Yuv`, an `olo_yuv::YuvFrame` made on the worker (luma packed, Cb and Cr interleaved; 10-bit samples in the high bits of 16; H.264's limited-range BT.601 as OpenH264's, the others' matrix and range as `olo_images::av1::Frame::yuv420` says), which the window paints with `Painter::paint_yuv`: the renderer keeps two pairs of textures a stream (R8/RG8, or R16/RG16 unorm, added to blade), uploads each new picture into the pair the frame before isn't reading, and the surface shader makes RGB with the picture's own matrix (`YuvFrame::rgb_matrix`). A 4K picture is 12 MB rather than 33 of RGBA, and nothing converts it on the CPU; HDR, wide-gamut and 4:2:2/4:4:4 pictures keep the RGBA path. Measured on 4K60 clips (`make_4k60`: 10 s of 3840 × 2160 through NVENC) on a headless 4K screen: H.264 29.6 frames a second before, 60.0 after; HEVC 24.4 to 59.8; AV1 52.2 to 60.0; the window's own work 18 to 25 ms a frame before (making the picture BGRA and a texture of it), 0.5 ms after. Decoded on NVIDIA's GPU where there is one (`olo_video::nvdec`: NVDEC's API through vendor/nvdec-sys's declarations, `libnvcuvid.so.1` and `libcuda.so.1` opened at run time, nothing linked; its parser takes the stream, HEVC as Annex B with its parameter sets before each key frame; each picture NV12 or P016, copied from the GPU into a `YuvFrame`; its colour from the stream's own H.273 numbers): H.264, HEVC (8- and 10-bit), VP9 and AV1, each asked of the GPU first (`cuvidGetDecoderCaps`). What decodes is chosen by `video::Device` (`Options::device`): `Default` follows Viewer ▸ View ▸ Decode With (`settings.video.decoder`: `auto`, `nvidia`, `intel`, `cpu`), `Automatic` is the built-in GPU where it decodes the video, else NVIDIA's (on battery too, unless `settings.video.nvidia_on_battery` is off: Ben, 2026-11-06), else the processor, or one named; a decoder that fails mid-stream hands over to the processor at the last key frame, the video playing on. `Video::decoding` says what is decoding ("NVIDIA's GPU (NVDEC)", "the processor"), `PreviewEvent::Decoding` when it changes, and `PreviewView::set_decode_with` starts the video again on another at the same place, playing or not (the Viewer's View ▸ Decode With). Measured on the 4K60 clips: all at 60 frames a second either way; the process's CPU HEVC 246% of a core on the processor to 41.6% on NVDEC, H.264 100% to 29%, AV1 368% to 26%. Every codec decodes on Intel's (or AMD's) GPU too (`olo_vaapi::decode`: VA-API through vendor/va-sys, libva opened at run time). Fedora's iHD (and Mesa) leave out H.264 and HEVC for their patents, and its Mesa compiles them out of Vulkan Video too (ANV shows AV1 and VP9 decoding only with `ANV_DEBUG=video-decode`); RPM Fusion's `intel-media-driver` (nonfree) has them all, in `/usr/lib64/dri-nonfree`, which libva reads before Fedora's folder, and Olo Doctor installs it (`intel_video`: an Intel GPU on Fedora without it; the fix adds RPM Fusion's free and nonfree repositories by their release packages, as rpmfusion.org says, `Step::InstallRepository`, then the driver through PackageKit). H.264 and HEVC go through cros-codecs' stateless decoders (vendor/cros-codecs: its parsers and what a decoder keeps between pictures, the decoded picture buffer, picture order, reference lists and marking, bumping; its own backends and encoders, which link libva and libgbm, gated off) driving a backend of ours (`decode/stateless.rs`: a picture in one of the session's surfaces, back in the free list when nothing holds its handle; `h264.rs` and `h265.rs` fill VA-API's picture, scaling list and slice parameters as ChromeOS's backend does, HEVC's slices a slice behind so the last says so). AV1 and VP9: cros-codecs' parsers read the OBUs and frames, and each picture's parameters are filled as FFmpeg's and ChromeOS's decoders fill them; references are eight slots of surfaces; AV1's film grain is applied by the driver into a display surface of its own; VP9's superframes and shown-again frames are decoded as libvpx does. A picture comes back by the driver's copy engine (`vaCopy`) into a linear surface in memory of ours (`USER_PTR`, the chroma right after the luma rows, as iHD lays it whatever offset it's given), then into planes: mapping the decoder's own (tiled) surface had the processor untile it, 7.5 ms a 4K picture, and `vaGetImage` 7 ms, so 4K60 dropped to 58; the video processor isn't a copy (it changed pictures). A GPU decoder's pictures are held, not copied out (`Decoder::hold`, `Nvdec::hold`; `OLO_VIDEO_HELD=0` copies, to compare): each decoder keeps up to 16 pieces of page-aligned memory (VA-API's linear surfaces, NVDEC's buffers), copies a picture into one nothing holds, and hands it on as it is (`Picture::held`: its planes' offsets and row pitch), as an `olo_yuv::YuvMemory` on the `YuvFrame`; the renderer imports that memory as a Vulkan buffer (blade's `import_host_buffer`, VK_EXT_external_memory_host) and copies it into the stream's textures on the GPU, letting both go once the GPU is past that frame (a picture it can't import is staged as before, at its pitch). NVDEC's memory is registered with its CUDA context (`cuMemHostRegister`: its copy goes by DMA, not through the processor as into pageable memory), the context shared with that memory and destroyed when the last of it goes (`Cuda`), and made with blocking sync (waiting for a copy, the thread sleeps rather than spins). 4K60 AV1, the Viewer's share of a core, copied → held: Intel's GPU 21.9% → 7.1%, NVIDIA's 30.3% → 21.9%, pinned 13.8%, blocking 7.0% (its video thread 19.9% → 1.1%; 4K60 VP9 7.0%; nothing dropped). `crates/video/tests/reference.rs` decodes reference streams on every device here, each picture against the reference decoder's MD5 (libvpx's VP9 profile 2 and 1080p in tiles, libaom's AV1 10-bit, the HEVC conformance suite's Main 10 in wavefronts; NVDEC takes VP9 only from 128 × 128, said before trying); cros-codecs' per-picture HEVC reference-set warnings are debug notes (ordinary streams do it). `crates/vaapi/tests/decode.rs` checks every picture's MD5 against the reference decoder's (cros-codecs' AV1, VP9, H.264 and HEVC streams: B-frames, H.264 High, HEVC films, VP9's shown-again frames, a reset; a codec no GPU here decodes is said and passed: `LIBVA_DRIVERS_PATH=DIR` points the test alone at RPM Fusion's driver unpacked there). `Automatic` takes the built-in GPU where it decodes the video, else NVIDIA's (on battery too); `Video::decoders` says which GPUs could (the Viewer's menu enables those). 4K60 on the ThinkPad's Intel GPU (Panther Lake, RPM Fusion's iHD 26.3.5), the process's share of a core: H.264 25% (NVDEC 29%, the processor 100%), HEVC 21% (41.6%, 246%), AV1 22% (26%, 368%); a minute of each, with six ahead and the clock waiting for the first picture, played every picture but one (H.264 3600 of 3600, HEVC 3599, AV1 3600, none late; NVDEC's H.264 5 dropped, all at the switch to it), where at two ahead NVDEC had dropped 155, 68 and 176. On the processor, rav1d's and OpenH264's x86 assembly (SSE4 and AVX2, chosen at run time) is built in: nasm assembles it (tools/setup.sh installs it; OpenH264 leaves its assembly out without saying so when there's no nasm, and rav1d's `asm` feature fails the build). `keeps_up` on the 4K60 clips (`OLO_SAMPLES=/var/tmp/olo-4k OLO_ONLY=…`): AV1 32 → 85 pictures a second, H.264 45 → 53–98 (OpenH264 decodes on one thread, as fast as the core the scheduler gives it; its threads crash it), HEVC 108 → 140 (rust_h265, no assembly; the machine was busier for the first); the Viewer playing 4K60 AV1 on the processor 368% → 175% of a core. A frame keeps 8-bit video's samples as bytes (`av1::Planes`, words only deeper; every conversion runs over either through one macro): it had widened them to 16 bits and the queue counted each 4K picture 50 MB, one ahead, so 4K60 AV1 on the processor dropped 1,510 of 3,600 pictures in a minute, now 3 (its video thread 57% of a core → 17.5%). The worker keeps up to six pictures ahead within 80 MB (`QUEUE_BYTES`: six 4K pictures as planes; at 24 MB a 4K picture had two, 33 ms at 60 frames a second, and every hiccup of a decoder's dropped pictures, NVDEC's H.264 150 a minute), and with no sound to follow the clock waits for a late decoder up to 200 ms (`HOLD`: starting, a stall), so a picture shows late rather than the ones after it being passed over; one that can't keep up at all is caught up with by passing pictures over. How smoothly a video played is counted (`Video::playback`: pictures shown, dropped, already late when their turn came, and shown late, more than 25 ms after their time) and logged when the player goes ("video: 3600 pictures shown, 0 dropped, 0 late; decoded on Intel's GPU (VA-API)"); `make_4k60` makes longer clips with `OLO_SECONDS`. Every reader of a file's `Input` (`Input::file`) is of the file its first open found, which it holds: a film's header, the probes after it, its pictures and its sound read that file, even if another file takes its name meanwhile. A preview plays the file its facts and poster were read from (`Media::source`: `Input::held`, on the entry `load::open_held_regular_file` opened), as it starts and when `set_decode_with` starts it again. Audio decodes with symphonia plus `opus.rs` (opus-decoder, OpusHead parsing and pre-skip trim) for Ogg Opus. `audio::Player` speaks the PulseAudio protocol itself, and its client says who is playing as libpulse does (`application.process.id`, `.binary`, `.user`, `.host`, beside the app's name and icon): Fedora's uresourced follows the programs playing sound by their process, and crashed at every Olo login on the start-up sound's stream (a null process id). Picture editing (`edit.rs`): an `Editor` keeps a list of `Op`s (rotate, flip, crop, resize) with undo/redo and a saved mark, and a worker that loads the full picture once, applies new steps to its last result, sends `EditEvent::Shown` (downscaled for the screen) for `PreviewView::show_edited`, and writes PNG, JPEG (quality 92), WebP, BMP, TIFF or GIF atomically (`write`, through `publish_bytes`: a draft of its own beside the picture, `.olo-<random>.saving` made with `O_EXCL` through its folder held open, put in the picture's place with the picture's mode); `edit::editable` says which files it can write back. The Viewer's crop overlay (`crop.rs`: drag a frame, move it or its edges) sits where `ImageView::picture_bounds` says the picture is, `set_still` stopping pan and zoom while it is up. The Viewer's Image menu and File ▸ Save / Save As / Revert use it; Quick Look's footer has Rotate Left / Right (⌘L / ⌘R), which save at once. |
+| `crates/preview` | `olo-preview`: native previews of every file kind (text, images, PDF, audio, video, archives, office documents, fonts). Its decoding needs no toolkit (pictures are `Bitmap`s, premultiplied RGBA; token classes are `olo_theme::Syntax`, colored by `Palette::syntax`)); its views (`PreviewView`, `rich::RichView`, `table::TableView`) are `kit`, on olo-kit, behind its `kit` feature (what the loader finds comes as messages, `kit::Msg`; a document is laid out as its `body` runs, for the width layout says, and draws only what `Painter::visible_bounds` shows; pictures let go leave the GPU's atlas by themselves). Either turns on `gpu`: pictures as planes for a window's GPU (`olo_yuv::YuvFrame`) and video decoded on GPUs. Source code is colored by `olo-syntax` (`text.rs`: the one table of languages and the one highlighter StyledEdit and the palette have, so a file reads the same in each; "Source code" below): the file's language by `olo_syntax::detect`, its text parsed as it is (tabs and all: a Makefile's mean something) and colored in one call on the loader's worker (`olo_syntax::colour`, given up when the preview is canceled), each line's ranges then moved to where they are once its tabs are shown as four spaces; the first 20,000 lines of at most 4 MB (and only the 100,000 lines shown are made, one more to know there are more: a line for each of a 4 MB file's two million was 80 MB). An archive's unpacked size counts every entry, those past the 5,000 rows shown too, and a single compressed file that can't be unpacked to its end (cut short, damaged) can't be read rather than showing its size so far. A folder that fails partway through its list can't be read either, rather than showing its first entries as all of it, and a name in a folder's or an archive's list with a line break in it is drawn, and read by agents, on one line (`style::one_line`). Spreadsheets and CSV (`table.rs`, sheets shared as `Arc`s; a CSV field that isn't UTF-8 is shown with U+FFFD for its byte, and a read that fails partway fails the table rather than showing the rows before it as all of it; a cell, a column's name or a sheet's with a line break in it is drawn on one line, `style::one_line`, and a cell searched and sorted as it is): every column, scrolled sideways; the first row as the columns' names when it looks like a header (all text, with numbers or blanks below); number columns lined up on the right; a bar with Search (every word, in all columns or the one chosen beside it; Escape clears, then lets go) and how many rows show ("14 of 120 rows"); a header click sorts (again to reverse): numbers as numbers (a thousands comma, a currency sign or a percent allowed) before text, text naturally and without case ("file2" before "file10"), empty cells last, ties in the file's order. A sheet of more than 40,000 cells is searched and sorted on a worker (canceled when asked again), the rows shown until then staying put and the bar saying "Searching…". Quick Look's own keys (Space, the arrows, F) stand aside while a field has the keyboard. Formatted documents (Markdown, and Word, OpenDocument and RTF text; PowerPoint presentations are drawn, "Presentations" under Viewer) are blocks (`doc::Block`) set as a page by `rich.rs`: Word, OpenDocument text and RTF are read by `olo-richtext` (`doc::rich`: headings, lists numbered as they count, quotations, neighboring code lines as one block, tables as tables, a cell's paragraphs a space apart; empty paragraphs are spacing, left out, in a cell too), an OpenDocument presentation's text by `doc.rs`'s own zip and XML; Markdown is CommonMark with GitHub's tables (their alignment, and styled cells), task lists, strikethrough and alerts (`> [!NOTE]` and the rest, a bar and title in the alert's hue), typographer's quotes and dashes; raw HTML keeps its text (`<br>` breaks, `<img>` is an image, comments go); code blocks are colored by their fence's language (`text::fenced`: `olo_syntax::by_name`, as the text preview colors a file); pictures beside the document are shown (local files only, never fetched; a remote one's alt text shows instead), resampled exactly to their device size. The page is at most 680 points wide, centered, body text 13 points on a 20-point line, headings 26 to 13 points with room above them (rules under the first two), lists with hanging indents (bullets drawn, numbers lined up on the right, tasks as `check_box_look`s), inline code on a tint with a small no-break space either side (a line doesn't break between "(" and code), and links in the link hue, underlined under the pointer; they open with `olo_xdg::open` (a relative one beside the document) and a `#heading` scrolls to it (GitHub's anchors). Blocks are laid out once for a width, scale, look and font generation: those in view first (at most 5 ms), the rest 3 ms a frame after, and a spinner shows over a part not laid out yet; only blocks in view are drawn. Agents read each block (`Heading`, `Paragraph`, `ListItem`, `Code`, `Table`, `Image`) and click its links (`Link`). Text and formatted documents' text is selected as anywhere in Olo (a drag; a word with a double-click, a line with a triple; ⇧ extends; an I-beam over it), drawn behind the text in the kit's selection (`style::selection_behind`, the text fields' too): the text preview's places are a line and a byte, hit by each line shaped as drawn (any characters, not only monospaced ASCII), a whole line's selection taking its line break; a document's are a block, one of its texts, a line and a byte (`WrappedLine::closest_index_for_position`, painted row by row from `position_for_index`, just behind each text so a code block's ground stays under it). `PreviewView::copy` gives what's selected (a document's partial selection: paragraphs apart, a list's items a line apart, a table's cells by tabs and its rows by lines; Select All: every block's own text, laid out yet or not), and `open_find` the kit's find bar (`widgets::find_bar`, Viewer's PDFs' too): a text's matches by line, a document's over what's laid out (found again as more is, "…" until it all is), each marked, the one shown selected and centered. With nothing selected or found the views do nothing more a frame (TODO.md in the rich view scrolling at 60 frames a second: 484 to 535 µs a frame before, 499 to 522 after; the text view's listeners cost about 25 µs a frame). Used by Tracker's Quick Look (`PreviewView::new(item, generation, false, cx)`, images capped at 3200 px; a PDF shows its first page as a picture, in the same `ImageView`, the card until it comes, the rest the Viewer's, and its arrows step through the folder as a picture's do: it had shown only its card, and Up and Down did nothing on it) and the Viewer (zoomable: full resolution up to the GPU texture limit, zoom and pan through its `ImageView`). Video (`video.rs`, H.264 in mp4 or Matroska, AV1 and VP9 in Matroska/WebM or mp4, HEVC in mp4 (`hvc1` and `hev1`: `media::mp4_hevc` walks the boxes to its `hvcC` and `colr`, which the mp4 crate skips) or Matroska (`V_MPEGH/ISO/HEVC`, the record in its CodecPrivate, its `Colour`), with `media.playable` set; the mp4 crate doesn't know AV1's `av01` sample entry, so `media::mp4_av1` walks the boxes to it for the track and its `av1C` sequence header, sent before each key frame): a worker demuxes and decodes (OpenH264, rav1d through `olo_images::av1::Decoder`, filmcraft-vp9 through `olo_images::vp9::Decoder`, or rust_h265 through `olo_images::hevc::Decoder`, whose pictures are `av1::Frame`s too: HEVC's from its decoder configuration record's parameter sets, on four threads in display order, its matrix and range the container's, else BT.709 from 720 lines and BT.601 under) up to six frames ahead, giving each picture the earliest outstanding presentation time (VP9's carry their sample's own, and times left behind by samples that showed nothing are dropped) (OpenH264 returns display order; it must be made with `Flush::NoFlush`, as the crate's default flush after every packet breaks B-frame reordering and every B-frame then fails), mp4 times shifted by the track's edit list; `Video::tick` shows frames against a clock that follows the sound's reported position when an `audio::Player` is playing it and runs alone otherwise (no sound server in tests, silent files). Seeks go to the key frame before the target (Matroska: scans back for one, further each time) and drop pictures before it, all but the one still showing at the target (a still screen in a screen recording is one picture, seconds long: seeking into it showed the next change; `seeks_into_a_long_picture`): the last before it is held (made) unless its sample's duration (an MP4's, a Matroska block's own) says it ended first, and queued at the target's time when the next starts after it; past the last picture's end, that one is decoded again (`Lead`). Holding every picture cost a 4K H.264 seek a sixth more (`seek_cost`: 386 ms against 329; with durations, 317); a paused seek still shows its frame. `OLO_SAMPLES=dir jato dev test --profile release -p olo-preview video -- --ignored` checks seeking on test.mp4/mkv (one key frame) and gop.mp4/mkv (one a second), made with ffmpeg's testsrc2, plus av1.webm (svt-av1, Opus sound), vp9.webm (libvpx with `-auto-alt-ref 1 -lag-in-frames 25`, so hidden frames in superframes), av1.mp4 (`av1_in_mp4`: 4 s of testsrc2 through libsvtav1, a key frame a second), vp9.mp4 and vp9-10bit.webm (`vp9_plays`: profile 0 in mp4, profile 2 in WebM; every picture, posters, facts), hevc.mp4, hvc1.mp4, hevc.mkv and hevc-10bit.mp4 (`hevc_plays`: 1080p HEVC with B-frames as `hev1`, `hvc1` and Matroska, remuxed by `ffmpeg -c copy`, and JCT-VC's Main 10 WPP_D in an mp4; every picture, seeks, posters, facts) and bframes.mp4 (any x264-made H.264 High clip with B-frames; `b_frames` checks every picture comes out, in order); `keeps_up` needs av1-1080.mkv (1080p AV1), vp9-1080.webm (1080p VP9), gop.mp4 and av1.mp4 to decode at well over 30 frames a second (72 on the M2 Max, 195 now; VP9 120; av1.mp4 600; `OLO_ONLY=a,b` picks samples; the YUV to RGB fast path is fixed-point with tables, checked against the float path by `yuv_fast_path`). Drawn by the GPU from its planes (Ben, 2026-11-06: "the viewer app can't even play 4k video at 60fps smoothly"): a window's player asks for `Options::yuv`, and each SDR 4:2:0 picture comes as `Picture::Yuv`, an `olo_yuv::YuvFrame` made on the worker (luma packed, Cb and Cr interleaved; 10-bit samples in the high bits of 16; H.264's limited-range BT.601 as OpenH264's, the others' matrix and range as `olo_images::av1::Frame::yuv420` says), which the window paints with `Painter::paint_yuv`: the renderer keeps two pairs of textures a stream (R8/RG8, or R16/RG16 unorm, added to blade), uploads each new picture into the pair the frame before isn't reading, and the surface shader makes RGB with the picture's own matrix (`YuvFrame::rgb_matrix`). A 4K picture is 12 MB rather than 33 of RGBA, and nothing converts it on the CPU; HDR, wide-gamut and 4:2:2/4:4:4 pictures keep the RGBA path. Measured on 4K60 clips (`make_4k60`: 10 s of 3840 × 2160 through NVENC) on a headless 4K screen: H.264 29.6 frames a second before, 60.0 after; HEVC 24.4 to 59.8; AV1 52.2 to 60.0; the window's own work 18 to 25 ms a frame before (making the picture BGRA and a texture of it), 0.5 ms after. Decoded on NVIDIA's GPU where there is one (`olo_video::nvdec`: NVDEC's API through vendor/nvdec-sys's declarations, `libnvcuvid.so.1` and `libcuda.so.1` opened at run time, nothing linked; its parser takes the stream, HEVC as Annex B with its parameter sets before each key frame; each picture NV12 or P016, copied from the GPU into a `YuvFrame`; its color from the stream's own H.273 numbers): H.264, HEVC (8- and 10-bit), VP9 and AV1, each asked of the GPU first (`cuvidGetDecoderCaps`). What decodes is chosen by `video::Device` (`Options::device`): `Default` follows Viewer ▸ View ▸ Decode With (`settings.video.decoder`: `auto`, `nvidia`, `intel`, `cpu`), `Automatic` is the built-in GPU where it decodes the video, else NVIDIA's (on battery too, unless `settings.video.nvidia_on_battery` is off: Ben, 2026-11-06), else the processor, or one named; a decoder that fails mid-stream hands over to the processor at the last key frame, the video playing on. `Video::decoding` says what is decoding ("NVIDIA's GPU (NVDEC)", "the processor"), `PreviewEvent::Decoding` when it changes, and `PreviewView::set_decode_with` starts the video again on another at the same place, playing or not (the Viewer's View ▸ Decode With). Measured on the 4K60 clips: all at 60 frames a second either way; the process's CPU HEVC 246% of a core on the processor to 41.6% on NVDEC, H.264 100% to 29%, AV1 368% to 26%. Every codec decodes on Intel's (or AMD's) GPU too (`olo_vaapi::decode`: VA-API through vendor/va-sys, libva opened at run time). Fedora's iHD (and Mesa) leave out H.264 and HEVC for their patents, and its Mesa compiles them out of Vulkan Video too (ANV shows AV1 and VP9 decoding only with `ANV_DEBUG=video-decode`); RPM Fusion's `intel-media-driver` (nonfree) has them all, in `/usr/lib64/dri-nonfree`, which libva reads before Fedora's folder, and Olo Doctor installs it (`intel_video`: an Intel GPU on Fedora without it; the fix adds RPM Fusion's free and nonfree repositories by their release packages, as rpmfusion.org says, `Step::InstallRepository`, then the driver through PackageKit). H.264 and HEVC go through cros-codecs' stateless decoders (vendor/cros-codecs: its parsers and what a decoder keeps between pictures, the decoded picture buffer, picture order, reference lists and marking, bumping; its own backends and encoders, which link libva and libgbm, gated off) driving a backend of ours (`decode/stateless.rs`: a picture in one of the session's surfaces, back in the free list when nothing holds its handle; `h264.rs` and `h265.rs` fill VA-API's picture, scaling list and slice parameters as ChromeOS's backend does, HEVC's slices a slice behind so the last says so). AV1 and VP9: cros-codecs' parsers read the OBUs and frames, and each picture's parameters are filled as FFmpeg's and ChromeOS's decoders fill them; references are eight slots of surfaces; AV1's film grain is applied by the driver into a display surface of its own; VP9's superframes and shown-again frames are decoded as libvpx does. A picture comes back by the driver's copy engine (`vaCopy`) into a linear surface in memory of ours (`USER_PTR`, the chroma right after the luma rows, as iHD lays it whatever offset it's given), then into planes: mapping the decoder's own (tiled) surface had the processor untile it, 7.5 ms a 4K picture, and `vaGetImage` 7 ms, so 4K60 dropped to 58; the video processor isn't a copy (it changed pictures). A GPU decoder's pictures are held, not copied out (`Decoder::hold`, `Nvdec::hold`; `OLO_VIDEO_HELD=0` copies, to compare): each decoder keeps up to 16 pieces of page-aligned memory (VA-API's linear surfaces, NVDEC's buffers), copies a picture into one nothing holds, and hands it on as it is (`Picture::held`: its planes' offsets and row pitch), as an `olo_yuv::YuvMemory` on the `YuvFrame`; the renderer imports that memory as a Vulkan buffer (blade's `import_host_buffer`, VK_EXT_external_memory_host) and copies it into the stream's textures on the GPU, letting both go once the GPU is past that frame (a picture it can't import is staged as before, at its pitch). NVDEC's memory is registered with its CUDA context (`cuMemHostRegister`: its copy goes by DMA, not through the processor as into pageable memory), the context shared with that memory and destroyed when the last of it goes (`Cuda`), and made with blocking sync (waiting for a copy, the thread sleeps rather than spins). 4K60 AV1, the Viewer's share of a core, copied → held: Intel's GPU 21.9% → 7.1%, NVIDIA's 30.3% → 21.9%, pinned 13.8%, blocking 7.0% (its video thread 19.9% → 1.1%; 4K60 VP9 7.0%; nothing dropped). `crates/video/tests/reference.rs` decodes reference streams on every device here, each picture against the reference decoder's MD5 (libvpx's VP9 profile 2 and 1080p in tiles, libaom's AV1 10-bit, the HEVC conformance suite's Main 10 in wavefronts; NVDEC takes VP9 only from 128 × 128, said before trying); cros-codecs' per-picture HEVC reference-set warnings are debug notes (ordinary streams do it). `crates/vaapi/tests/decode.rs` checks every picture's MD5 against the reference decoder's (cros-codecs' AV1, VP9, H.264 and HEVC streams: B-frames, H.264 High, HEVC films, VP9's shown-again frames, a reset; a codec no GPU here decodes is said and passed: `LIBVA_DRIVERS_PATH=DIR` points the test alone at RPM Fusion's driver unpacked there). `Automatic` takes the built-in GPU where it decodes the video, else NVIDIA's (on battery too); `Video::decoders` says which GPUs could (the Viewer's menu enables those). 4K60 on the ThinkPad's Intel GPU (Panther Lake, RPM Fusion's iHD 26.3.5), the process's share of a core: H.264 25% (NVDEC 29%, the processor 100%), HEVC 21% (41.6%, 246%), AV1 22% (26%, 368%); a minute of each, with six ahead and the clock waiting for the first picture, played every picture but one (H.264 3600 of 3600, HEVC 3599, AV1 3600, none late; NVDEC's H.264 5 dropped, all at the switch to it), where at two ahead NVDEC had dropped 155, 68 and 176. On the processor, rav1d's and OpenH264's x86 assembly (SSE4 and AVX2, chosen at run time) is built in: nasm assembles it (tools/setup.sh installs it; OpenH264 leaves its assembly out without saying so when there's no nasm, and rav1d's `asm` feature fails the build). `keeps_up` on the 4K60 clips (`OLO_SAMPLES=/var/tmp/olo-4k OLO_ONLY=…`): AV1 32 → 85 pictures a second, H.264 45 → 53–98 (OpenH264 decodes on one thread, as fast as the core the scheduler gives it; its threads crash it), HEVC 108 → 140 (rust_h265, no assembly; the machine was busier for the first); the Viewer playing 4K60 AV1 on the processor 368% → 175% of a core. A frame keeps 8-bit video's samples as bytes (`av1::Planes`, words only deeper; every conversion runs over either through one macro): it had widened them to 16 bits and the queue counted each 4K picture 50 MB, one ahead, so 4K60 AV1 on the processor dropped 1,510 of 3,600 pictures in a minute, now 3 (its video thread 57% of a core → 17.5%). The worker keeps up to six pictures ahead within 80 MB (`QUEUE_BYTES`: six 4K pictures as planes; at 24 MB a 4K picture had two, 33 ms at 60 frames a second, and every hiccup of a decoder's dropped pictures, NVDEC's H.264 150 a minute), and with no sound to follow the clock waits for a late decoder up to 200 ms (`HOLD`: starting, a stall), so a picture shows late rather than the ones after it being passed over; one that can't keep up at all is caught up with by passing pictures over. How smoothly a video played is counted (`Video::playback`: pictures shown, dropped, already late when their turn came, and shown late, more than 25 ms after their time) and logged when the player goes ("video: 3600 pictures shown, 0 dropped, 0 late; decoded on Intel's GPU (VA-API)"); `make_4k60` makes longer clips with `OLO_SECONDS`. Every reader of a file's `Input` (`Input::file`) is of the file its first open found, which it holds: a film's header, the probes after it, its pictures and its sound read that file, even if another file takes its name meanwhile. A preview plays the file its facts and poster were read from (`Media::source`: `Input::held`, on the entry `load::open_held_regular_file` opened), as it starts and when `set_decode_with` starts it again. Audio decodes with symphonia plus `opus.rs` (opus-decoder, OpusHead parsing and pre-skip trim) for Ogg Opus. `audio::Player` speaks the PulseAudio protocol itself, and its client says who is playing as libpulse does (`application.process.id`, `.binary`, `.user`, `.host`, beside the app's name and icon): Fedora's uresourced follows the programs playing sound by their process, and crashed at every Olo login on the start-up sound's stream (a null process id). Picture editing (`edit.rs`): an `Editor` keeps a list of `Op`s (rotate, flip, crop, resize) with undo/redo and a saved mark, and a worker that loads the full picture once, applies new steps to its last result, sends `EditEvent::Shown` (downscaled for the screen) for `PreviewView::show_edited`, and writes PNG, JPEG (quality 92), WebP, BMP, TIFF or GIF atomically (`write`, through `publish_bytes`: a draft of its own beside the picture, `.olo-<random>.saving` made with `O_EXCL` through its folder held open, put in the picture's place with the picture's mode); `edit::editable` says which files it can write back. The Viewer's crop overlay (`crop.rs`: drag a frame, move it or its edges) sits where `ImageView::picture_bounds` says the picture is, `set_still` stopping pan and zoom while it is up. The Viewer's Image menu and File ▸ Save / Save As / Revert use it; Quick Look's footer has Rotate Left / Right (⌘L / ⌘R), which save at once. |
 | `crates/fakesound` | `olo-fakesound`: a sound server for tests (enough of the PulseAudio protocol for Olo's players, the sound panel and the AirPods service; it plays nothing and says what it hears: HACKING, "To test sound"). A package of its own with only what it uses (`pulseaudio`, `olo-crash`, `olo-sync`): as a binary of olo-preview it was built again, to the same bytes, for every change to anything olo-preview depends on. |
 | `crates/dnf-fake` | `olo-dnf-fake` (`dnf-fake`): a stand-in PackageKit for tests, OS Updates' updates and repositories on a bus of the test's own ("OS Updates", Testing). A package of its own for the same reason as olo-fakesound (it was olo-system's, which it doesn't use); its test drives olo-system's own client of it. |
 | `crates/pacman` | `olo-pacman`: Arch's packages read natively for OS Updates ("OS Updates on Arch"): pacman.conf and what it includes, the local database, a repository's list (tar, gzip's or zstd's), `vercmp` as pacman's, the updates as `pacman -Qu` finds them, the lists fetched into Olo's own copy (`refresh`), pacman's log as transactions (`history`), changes made through libalpm, opened with `dlopen` (`alpm`), Arch's security tracker read and matched (`security`), packaging histories from Arch's GitLab and CachyOS's GitHub (`changes`), and what follows an update (`care`: Arch's news, `.pacnew` files, orphans, the cache, services on replaced libraries). Nothing links libalpm: releases are built on Fedora. |
 | `crates/remote-desktop` | `olo-remote-desktop`: Remote Desktop's service (issue #152; see "Remote Desktop's service"). It speaks RDP with IronRDP's server on the ticked networks' own addresses, signs devices in with NLA and the Remote Desktop password from the login keyring, and sends `REMOTE-1` as H.264, the session's sound and its clipboard's text. app_server's private socket gives it the display. Its command line is behind `olo remote-desktop status`, `disconnect` and `off`. |
-| `crates/richtext` | `olo-richtext`: formatted text documents in and out, natively (zip and quick-xml): Word (`.docx`: styles, numbering, hyperlinks' relationships), OpenDocument text (`.odt`: automatic and named styles, nested lists, `text:s` for runs of spaces) and RTF (`rtf.rs`: a reader of groups and control words (font and colour tables, the style sheet's names for kinds or else `\outlinelevel`, lists from the list table or Word 95's `\pn`, links from `HYPERLINK` fields, tables from `\intbl` paragraphs, `\cell` and `\row` (`\trhdr` a header), any Windows code page by `\ansicpg` or a font's `\fcharset`, `\u` with its fallbacks skipped, surrogate pairs, PNG and JPEG pictures where they are in the text, the header and footer; notes, hidden text and unknown `\*` destinations left out), and a writer of plain ASCII with a style sheet, a list table per numbered list and every paragraph's look spelled out, as RTF readers take a paragraph's look from its own words, not its style; the reader takes each kind's look off again). A `Document` of `Paragraph`s (kind: body, title, heading 1–3, quote, code; a list, bulleted or numbered, and its level; an indent; alignment; a `Picture` alone, placed by the alignment; or a `Table` in the flow: rows of cells of paragraphs, the first row maybe a header, the columns' widths if they have their own (`widths`, shares of the table after `tidy`: Word's `w:gridCol`s, OpenDocument's column styles, RTF's first row's `\cellx` edges), and each cell's end (`ends`: the character formatting at the end of a cell, which a program that keeps a row as one line gives the tab between two cells; RTF writes one with formatting as a group that starts again from `\plain` around the cell's `\cell` (`{\plain\b \cell}`), and a plain one bare unless the cell's paragraph is code; Word writes it as the last paragraph's mark, `w:pPr`'s `w:rPr`, and the Word reader leaves out a tracked change's record of the formatting before it (`w:rPrChange`, `w:pPrChange`, a table's); OpenDocument has no place for it), written ruled across the page in each format) of `Span`s (bold, italic, underline, struck out, size, colour, font, monospace, link, or a picture in the line in place of text, in the span's style (a picture in a link takes no blue or underline from it): Word's inline `w:drawing` in its run, OpenDocument's `as-char` frame, RTF's `\pict` in its run's group, which starts again from `\plain` when the picture has formatting of its own or is in code, as a cell's end does; an OpenDocument frame outside any paragraph, anchored to the page, is read as a picture paragraph where it stands; a font family whose name says it is monospaced, such as Consolas or Fira Code, reads back as `monospace` with no family, in text and cells' ends alike, though the writers write it as named), indents beyond the levels in points (`left`, `first`, `right`; read as whole levels and the rest) and tab stops (`Tab`: left, centre, right, decimal), and the document's font. `read`/`write` go by the file's extension; `Document::tidy` runs same-styled spans together (never a picture span) and makes a line break a new paragraph (in cells too), gives every row a cell for each column and every cell a paragraph, keeps a cell's end for each cell (none when all are plain), and makes a paragraph that is one plain picture span, set only by its alignment, a picture paragraph, so a document has one form in the model whichever file it came from. Every RTF file the writer makes carries a mark right after its first line, `{\*\olomark1 <64 hex digits>}` and a line end: SHA-256 over the tag `olo-richtext rtf mark 1` and a zero byte, every byte before the mark and every byte after it. `check_mark` checks a file's mark against its bytes: the first line exactly as the writer writes it, the mark right after it and exactly as written, version 1, the mark's control word nowhere else (read as the reader reads, so `\\olomark` in the text is text), the digest equal, the file at most `MARK_LIMIT` (256 MiB), and the check not stopped (its `stop` is asked before each mebibyte read, inside a long control word or number too); otherwise `Unmarked` says why (`Absent`, `Version`, `Changed`, `Elsewhere`, `Twice`, `TooLarge`, `Stopped`). It says nothing of who wrote a file, since anyone can make the digest, and a file an older Olo wrote has no mark (`Absent`), as another program's has none. `testdata/rtf-mark-1.rtf` is a file this build wrote, kept: a build that changes the writer or the mark's version adds one of its own, and every one must still pass. Light on purpose (StyledEdit links it; `preview` is far heavier), and round-trip tested; its files open in LibreOffice as they look in StyledEdit (`OLO_RICHTEXT_OUT=dir jato dev test -p olo-richtext writes_samples -- --nocapture` writes a sample of each; `OLO_RICHTEXT_READ=file jato dev test -p olo-richtext reads_named_file -- --nocapture` prints how another program's file reads). |
-| `crates/syntax` | `olo-syntax`: source code coloured by syntax, in process, for every place Olo shows code (StyledEdit, Quick Look and the Viewer, the palette's answers: one table, so a file is the same language and the same colours in each; Ben, 2026-12-02: "unify them to use the same probably tree sitter is best"). Tree-sitter's grammars for 82 languages and formats, each compiled in, with its highlight query (its crate's, or `queries/`: `queries/README.md` says whose each is) whose captures map to the palette's token classes (`class_of`: `function.method.call` a function, `variable` plain inside a string). Most grammars are crates; those with no crate Olo can use are kept in `grammars/` and compiled by `build.rs`: Olo's own (Alloy `.al`, Crumpet `.crum`, Ply `.ply` and otalk `.otalk` with a shared grammar, EBNF `.ebnf`, `gitignore`, `gitattributes`, `dotenv`, `gherkin`, `udev`: a `grammar.js` each, its generated `src/parser.c` checked in, made again by `tools/dev/grammars` with tree-sitter's CLI of the crate's version) and casey's `just` as published. `LANGUAGES`; `detect(path, first_line)`: a whole name (`Makefile`, `.gitignore`), the extension, the longest the table has (`project.nuget.cache` is JSON by `nuget.cache`; a dot file's name is its extension), a name with more to it (`file_names` with a `*`: `Dockerfile.*`, `.env.*`, `requirements*.txt`), where it is (`.git/config`), then its first line (a `#!` line's interpreter, `env -S` and versions too; `<?xml`); an extension two languages share is told by the first line or the folder (`shared`: `.m` MATLAB or Objective-C, `.cls` LaTeX or Apex, `.pod` Perl's documentation or a Podman unit, `.rules` polkit's JavaScript or udev's). `by_name` (an id, alias or extension: what a Markdown fence says). A `Highlighter` keeps one text's tree: `edit(&Edit)` per change (`Edit::new` with the lines it's on, or `Edit::in_text` counting them), `job(text)` the parse to run on a worker (one out at a time; a language's query compiles in its first, up to half a second for Swift's; `run_unless(stop)` gives up when told), `done(parsed)` takes the tree (edits made meanwhile applied to it; what changed: `Changed`), `classes(text, range)` the query over just those bytes. `colour(lang, text, most, stop)` is all of that in one call, for a text shown whole and never edited (a preview, a snippet): each line's stretches. **Which rule wins**: what's inside paints over what it's in, and of two rules for the same node the later wins, as in tree-sitter's own highlighter and Neovim's (a query begins `(identifier) @variable` and goes on to the particular); a few grammars' queries were written when the first won (the rule for any name comes last in them), and the table marks those `first_wins` (Go, Nix, Pascal, Device Tree, JSON, Batch, Emacs Lisp); `queries/README.md` says how to tell. Until 2026-12-02 the first won for every language, so in Python, JavaScript, C, Java, Ruby, C# and Zig a function's name showed plain: read a new grammar's query for where its rule for any name sits, and give its sample a function's name to hold it (`samples_colour_in_each_language`). **A rule's own conditions**: `#eq?`, `#match?` and `#any-of?` are tree-sitter's; `#lua-match?` (a Lua pattern, made a regular expression), `#has-ancestor?` and `#has-parent?` are Neovim's, which many queries are written with, and are checked here (`Test`); a condition Olo doesn't know colours nothing rather than everything; `#set! priority` is kept. Joined queries go base first (C's, then C++'s; JavaScript's, then TypeScript's; HTML's, then Svelte's; CSS's, then SCSS's; C's, then what GLSL's file adds after its `; inherits: c`). The data formats (TOML, YAML, INI, properties, JSON, XML, `.env`) read alike: a key is an attribute, a section a heading (a few rules of Olo's after their own). **Adding a language**: its crate in `Cargo.toml` (it must build against the `tree-sitter` here: one that depends on an older `tree-sitter` can't be used, since two can't be linked; `tree-sitter-language` is fine), a line in `LANGUAGES` in its place by id, a sample with what must be coloured in the test, its names in `detect`'s test if they're unusual. With no crate: a grammar in `grammars/` (`grammars/README.md`). Each grammar is in every program that colours code (StyledEdit, the palette, Tracker, the Viewer): 79 come to some 80 MB of tables in each, read from disk only where used. 100,000 lines of Rust: parsed in a second, a keystroke's reparse 16 ms (both on the worker), a screenful coloured in 0.35 ms. The kit's `code` module puts it in the editor. |
-| `crates/print` | `olo-print`: printing, natively. `Page`s of `Item`s (text at a baseline with its font, size, colour, width and lines; rectangles; lines; pictures, a PNG, JPEG, GIF or WebP file's bytes in a box), in points from the top left, made into a PDF by `pdf` (krilla: fonts found by fontdb, Olo's own for text naming none, embedded and subset, text stays text; a character the font lacks drawn from a face that has it, `ttf-parser` telling; bold from a variable font's default instance stroked as well as filled, as browsers print it). `ipp`: CUPS spoken to over IPP on `/run/cups/cups.sock` (else `localhost:631`; `OLO_CUPS_SOCKET` for a test's stand-in, as `talks_to_cups` has): `printers()` (name, description, state, paper), `default_printer()`, `print(printer, pdf, &Job)` (copies, paper, pages, sides). `panel::PrintPanel`: the Print window (printer or PDF File, paper, copies, pages; the printers asked for on a worker); `Paper`, `PAPERS` and `local_paper()` (US Letter where it is used, else A4). |
+| `crates/richtext` | `olo-richtext`: formatted text documents in and out, natively (zip and quick-xml): Word (`.docx`: styles, numbering, hyperlinks' relationships), OpenDocument text (`.odt`: automatic and named styles, nested lists, `text:s` for runs of spaces) and RTF (`rtf.rs`: a reader of groups and control words (font and color tables, the style sheet's names for kinds or else `\outlinelevel`, lists from the list table or Word 95's `\pn`, links from `HYPERLINK` fields, tables from `\intbl` paragraphs, `\cell` and `\row` (`\trhdr` a header), any Windows code page by `\ansicpg` or a font's `\fcharset`, `\u` with its fallbacks skipped, surrogate pairs, PNG and JPEG pictures where they are in the text, the header and footer; notes, hidden text and unknown `\*` destinations left out), and a writer of plain ASCII with a style sheet, a list table per numbered list and every paragraph's look spelled out, as RTF readers take a paragraph's look from its own words, not its style; the reader takes each kind's look off again). A `Document` of `Paragraph`s (kind: body, title, heading 1–3, quote, code; a list, bulleted or numbered, and its level; an indent; alignment; a `Picture` alone, placed by the alignment; or a `Table` in the flow: rows of cells of paragraphs, the first row maybe a header, the columns' widths if they have their own (`widths`, shares of the table after `tidy`: Word's `w:gridCol`s, OpenDocument's column styles, RTF's first row's `\cellx` edges), and each cell's end (`ends`: the character formatting at the end of a cell, which a program that keeps a row as one line gives the tab between two cells; RTF writes one with formatting as a group that starts again from `\plain` around the cell's `\cell` (`{\plain\b \cell}`), and a plain one bare unless the cell's paragraph is code; Word writes it as the last paragraph's mark, `w:pPr`'s `w:rPr`, and the Word reader leaves out a tracked change's record of the formatting before it (`w:rPrChange`, `w:pPrChange`, a table's); OpenDocument has no place for it), written ruled across the page in each format) of `Span`s (bold, italic, underline, struck out, size, color, font, monospace, link, or a picture in the line in place of text, in the span's style (a picture in a link takes no blue or underline from it): Word's inline `w:drawing` in its run, OpenDocument's `as-char` frame, RTF's `\pict` in its run's group, which starts again from `\plain` when the picture has formatting of its own or is in code, as a cell's end does; an OpenDocument frame outside any paragraph, anchored to the page, is read as a picture paragraph where it stands; a font family whose name says it is monospaced, such as Consolas or Fira Code, reads back as `monospace` with no family, in text and cells' ends alike, though the writers write it as named), indents beyond the levels in points (`left`, `first`, `right`; read as whole levels and the rest) and tab stops (`Tab`: left, center, right, decimal), and the document's font. `read`/`write` go by the file's extension; `Document::tidy` runs same-styled spans together (never a picture span) and makes a line break a new paragraph (in cells too), gives every row a cell for each column and every cell a paragraph, keeps a cell's end for each cell (none when all are plain), and makes a paragraph that is one plain picture span, set only by its alignment, a picture paragraph, so a document has one form in the model whichever file it came from. Every RTF file the writer makes carries a mark right after its first line, `{\*\olomark1 <64 hex digits>}` and a line end: SHA-256 over the tag `olo-richtext rtf mark 1` and a zero byte, every byte before the mark and every byte after it. `check_mark` checks a file's mark against its bytes: the first line exactly as the writer writes it, the mark right after it and exactly as written, version 1, the mark's control word nowhere else (read as the reader reads, so `\\olomark` in the text is text), the digest equal, the file at most `MARK_LIMIT` (256 MiB), and the check not stopped (its `stop` is asked before each mebibyte read, inside a long control word or number too); otherwise `Unmarked` says why (`Absent`, `Version`, `Changed`, `Elsewhere`, `Twice`, `TooLarge`, `Stopped`). It says nothing of who wrote a file, since anyone can make the digest, and a file an older Olo wrote has no mark (`Absent`), as another program's has none. `testdata/rtf-mark-1.rtf` is a file this build wrote, kept: a build that changes the writer or the mark's version adds one of its own, and every one must still pass. Light on purpose (StyledEdit links it; `preview` is far heavier), and round-trip tested; its files open in LibreOffice as they look in StyledEdit (`OLO_RICHTEXT_OUT=dir jato dev test -p olo-richtext writes_samples -- --nocapture` writes a sample of each; `OLO_RICHTEXT_READ=file jato dev test -p olo-richtext reads_named_file -- --nocapture` prints how another program's file reads). |
+| `crates/syntax` | `olo-syntax`: source code colored by syntax, in process, for every place Olo shows code (StyledEdit, Quick Look and the Viewer, the palette's answers: one table, so a file is the same language and the same colors in each; Ben, 2026-12-02: "unify them to use the same probably tree sitter is best"). Tree-sitter's grammars for 82 languages and formats, each compiled in, with its highlight query (its crate's, or `queries/`: `queries/README.md` says whose each is) whose captures map to the palette's token classes (`class_of`: `function.method.call` a function, `variable` plain inside a string). Most grammars are crates; those with no crate Olo can use are kept in `grammars/` and compiled by `build.rs`: Olo's own (Alloy `.al`, Crumpet `.crum`, Ply `.ply` and otalk `.otalk` with a shared grammar, EBNF `.ebnf`, `gitignore`, `gitattributes`, `dotenv`, `gherkin`, `udev`: a `grammar.js` each, its generated `src/parser.c` checked in, made again by `tools/dev/grammars` with tree-sitter's CLI of the crate's version) and casey's `just` as published. `LANGUAGES`; `detect(path, first_line)`: a whole name (`Makefile`, `.gitignore`), the extension, the longest the table has (`project.nuget.cache` is JSON by `nuget.cache`; a dot file's name is its extension), a name with more to it (`file_names` with a `*`: `Dockerfile.*`, `.env.*`, `requirements*.txt`), where it is (`.git/config`), then its first line (a `#!` line's interpreter, `env -S` and versions too; `<?xml`); an extension two languages share is told by the first line or the folder (`shared`: `.m` MATLAB or Objective-C, `.cls` LaTeX or Apex, `.pod` Perl's documentation or a Podman unit, `.rules` polkit's JavaScript or udev's). `by_name` (an id, alias or extension: what a Markdown fence says). A `Highlighter` keeps one text's tree: `edit(&Edit)` per change (`Edit::new` with the lines it's on, or `Edit::in_text` counting them), `job(text)` the parse to run on a worker (one out at a time; a language's query compiles in its first, up to half a second for Swift's; `run_unless(stop)` gives up when told), `done(parsed)` takes the tree (edits made meanwhile applied to it; what changed: `Changed`), `classes(text, range)` the query over just those bytes. `colour(lang, text, most, stop)` is all of that in one call, for a text shown whole and never edited (a preview, a snippet): each line's stretches. **Which rule wins**: what's inside paints over what it's in, and of two rules for the same node the later wins, as in tree-sitter's own highlighter and Neovim's (a query begins `(identifier) @variable` and goes on to the particular); a few grammars' queries were written when the first won (the rule for any name comes last in them), and the table marks those `first_wins` (Go, Nix, Pascal, Device Tree, JSON, Batch, Emacs Lisp); `queries/README.md` says how to tell. Until 2026-12-02 the first won for every language, so in Python, JavaScript, C, Java, Ruby, C# and Zig a function's name showed plain: read a new grammar's query for where its rule for any name sits, and give its sample a function's name to hold it (`samples_colour_in_each_language`). **A rule's own conditions**: `#eq?`, `#match?` and `#any-of?` are tree-sitter's; `#lua-match?` (a Lua pattern, made a regular expression), `#has-ancestor?` and `#has-parent?` are Neovim's, which many queries are written with, and are checked here (`Test`); a condition Olo doesn't know colors nothing rather than everything; `#set! priority` is kept. Joined queries go base first (C's, then C++'s; JavaScript's, then TypeScript's; HTML's, then Svelte's; CSS's, then SCSS's; C's, then what GLSL's file adds after its `; inherits: c`). The data formats (TOML, YAML, INI, properties, JSON, XML, `.env`) read alike: a key is an attribute, a section a heading (a few rules of Olo's after their own). **Adding a language**: its crate in `Cargo.toml` (it must build against the `tree-sitter` here: one that depends on an older `tree-sitter` can't be used, since two can't be linked; `tree-sitter-language` is fine), a line in `LANGUAGES` in its place by id, a sample with what must be colored in the test, its names in `detect`'s test if they're unusual. With no crate: a grammar in `grammars/` (`grammars/README.md`). Each grammar is in every program that colors code (StyledEdit, the palette, Tracker, the Viewer): 79 come to some 80 MB of tables in each, read from disk only where used. 100,000 lines of Rust: parsed in a second, a keystroke's reparse 16 ms (both on the worker), a screenful colored in 0.35 ms. The kit's `code` module puts it in the editor. |
+| `crates/print` | `olo-print`: printing, natively. `Page`s of `Item`s (text at a baseline with its font, size, color, width and lines; rectangles; lines; pictures, a PNG, JPEG, GIF or WebP file's bytes in a box), in points from the top left, made into a PDF by `pdf` (krilla: fonts found by fontdb, Olo's own for text naming none, embedded and subset, text stays text; a character the font lacks drawn from a face that has it, `ttf-parser` telling; bold from a variable font's default instance stroked as well as filled, as browsers print it). `ipp`: CUPS spoken to over IPP on `/run/cups/cups.sock` (else `localhost:631`; `OLO_CUPS_SOCKET` for a test's stand-in, as `talks_to_cups` has): `printers()` (name, description, state, paper), `default_printer()`, `print(printer, pdf, &Job)` (copies, paper, pages, sides). `panel::PrintPanel`: the Print window (printer or PDF File, paper, copies, pages; the printers asked for on a worker); `Paper`, `PAPERS` and `local_paper()` (US Letter where it is used, else A4). |
 | `apps/<name>` | One crate per application, binary named `olo-<name>`. Picked up by the workspace glob. |
 | `vendor/` | Patched copies of dependencies (`[patch.crates-io]`), libraries owned outright (Blade, codecs' and drivers' bindings), each explained in `vendor/README.md`. |
 | `data/icons` | The icon set: drawings (`data/icons/svg/<name>.svg`), rendered for the size they're shown at; see [ICONS.md](ICONS.md). |
-| `data/themes` | The other looks of the icons, chosen in Preferences ▸ Themes: each theme's colours for the drawings (`data/themes/<id>/icons/recolour.txt`) and any drawings of its own (`icons/svg/`); see "Themes" in [ICONS.md](ICONS.md). |
+| `data/themes` | The other looks of the icons, chosen in Preferences ▸ Themes: each theme's colors for the drawings (`data/themes/<id>/icons/recolour.txt`) and any drawings of its own (`icons/svg/`); see "Themes" in [ICONS.md](ICONS.md). |
 | `data/brand` | Olo's wordmark ("Olo" in Sora, light and on dark) and, in `sizes/`, the horizontal logo pre-scaled for the veil and boot splash; made by `tools/mkbrand.py` from the mark (`docs/brand/olo-mark.png`) and the font. See [BRAND.md](BRAND.md). |
 | `website/` | olo-desktop.com: one static page served as it is (`index.html`, `assets/site.css`, `assets/site.js`; `index.md` and `llms.txt` for agents), its assets made by `website/tools/build-assets.py` from `docs/img`, `data/icons`, `data/wallpapers` and `data/fonts` and kept in `website/assets`; `website/static/brand` is the brand kit (`tools/mkbrand.py`). See `website/README.md`. `tools/deploy-website.sh` deploys it to Cloudflare Pages (the project `olo-desktop`), setting up what isn't there (the project, its domains and their DNS records) and asking before each change; `--check` changes nothing. |
 | `data/session` | `olo.desktop` for the login screen (installed by `tools/install-session.sh`). |
@@ -2361,7 +2361,7 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   path is a folder or a file, and on a host what the host answers, is
   read on a worker, never on Tracker's looper: this computer's paths
   first, shown at once, then those on hosts. The folders shown become
-  recent ones afterwards, on another worker, so a slow disk under the
+  recent ones afterward, on another worker, so a slow disk under the
   settings never holds a window back. Requests are numbered
   (`Reveals`): one read after a newer one leaves the folders the newer
   one selected in as they are, and still shows its other folders and
@@ -2651,7 +2651,7 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   `Waiting::turn`), once the turn has run out, so a Quit pressed late
   never ends another program of the same app. It ends that process
   through a pidfd it opened when the turn began (the same user's
-  process, so a reused PID is never signalled): SIGTERM, then SIGKILL
+  process, so a reused PID is never signaled): SIGTERM, then SIGKILL
   3 seconds later, then the next program. A program app_server started
   itself on a private socket (the lock screen, the screen saver) is
   never offered Quit (`Waiting::quit` false), and app_server never
@@ -2857,7 +2857,7 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   person moves no child, and a child the person moved isn't recentred
   but still goes to its parent's workspace. A window moved to another
   display's workspace takes its children: those still where they were
-  put are centred over it there, those the person moved keep their
+  put are centered over it there, those the person moved keep their
   place beside it, and the one with the keyboard keeps it. A child given
   another parent (`parent_changed`) keeps its place on the screen and
   goes to its new parent's workspace, its own children with it.
@@ -2987,7 +2987,7 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   ours and gives its handle (None without xdg-foreign), for a program we
   start to open over it: the file panel's look (`olo-viewer --look
   --over=HANDLE`). A window opened over its parent that then sizes
-  itself (the look, fitted to its picture once loaded) is centred over
+  itself (the look, fitted to its picture once loaded) is centered over
   it again, until it's moved or the person resizes it (app_server
   `keep_centred`, `WindowMeta::centred`), or until a press lands on it
   or a key goes to it (`WindowMeta::in_use`). A press on its tab, its
@@ -3140,8 +3140,8 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   dark ones last), now and on every change, on a thread of its own.
 * The note under the lock and login screens' password field:
   `olo_kit::PanelNote::new(text, width, room)`. It wraps, `growth()` is
-  how much taller the panel is for it, and `draw(…)` centres its rows
-  (`paragraph(…)` does it for the lock screen, which centres its text to
+  how much taller the panel is for it, and `draw(…)` centers its rows
+  (`paragraph(…)` does it for the lock screen, which centers its text to
   a part of a pixel). Rows of a text with right-to-left words are broken
   in the order the words are read, which isn't the order `Para` has their
   glyphs in (`Para::rows` has none then). Within a row such words are still
@@ -3166,7 +3166,7 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   in the middle of the screen, not over its window, with nothing
   holding it above it (2026-11-26; measured with app_server's
   `list_windows`: 445, 311 on a 1280 × 800 screen before, 398, 163 over
-  Rex's window after, centred on it). Opened from a popup or a layer
+  Rex's window after, centered on it). Opened from a popup or a layer
   (which can be no parent), it falls back to the keyboard's window.
 * A `Button` beside a thing whose height isn't a control's takes its
   height (`Button::height`: Rex's Try Again beside a sunken well, whose
@@ -3194,7 +3194,7 @@ had no target, and was let go onto nothing.) The kit passes the position
 from `wl_data_device.enter` with the offer, so the target can accept a
 drop before the pointer moves again. Escape ends any drag,
 nothing dropped: app_server's for a drag-and-drop (its source told it
-was cancelled, the window under it that it left: `escape_drag`) and
+was canceled, the window under it that it left: `escape_drag`) and
 for a window being moved (back where it was, zoomed again if it was,
 an auto-tiled one in its tile), the kit's Frame for a drag inside a
 window; the Escape reaches nobody. A button still down is then held till
@@ -3204,7 +3204,7 @@ finger's drag-and-drop ends the same way, its finger held till it lifts,
 and what the pointer holds meanwhile (the edge of another window) is
 left as it is (`drag_by_touch`). Only one drag-and-drop goes at a
 time. One begun by the pointer while a finger's goes on, or the other
-way round, is cancelled at once and its source told so
+way round, is canceled at once and its source told so
 (`dnd_requested`), and the first goes on with its icon and its Escape.
 As in BeOS (the Be
 Book's `DragAndDrop.md`), a drag carries the same data in several types
@@ -3218,7 +3218,7 @@ and offers actions; where it is dropped picks the type and the action.
   a folder for links instead of copies (`dnd::LINK_TYPE`);
   `dnd::picture(cx, icon, size, label, hotspot)` makes the
   picture under the pointer (the icon, its name below in the
-  selection's colours). `done` gets the action it was dropped as (None:
+  selection's colors). `done` gets the action it was dropped as (None:
   nothing took it). On olo-kit the same is `olo_kit::dnd`:
   `dnd::picture(cx, icon, size, label, hotspot)` and
   `dnd::start(cx, drag, done)` from a view, where `done` makes the
@@ -3262,7 +3262,7 @@ and offers actions; where it is dropped picks the type and the action.
   with the part that would take it, as which type and how
   (`DropAccept`; None refuses), and shows it by invalidating itself: an
   item highlights itself, a view or window outlines itself (2 px,
-  keyboard-navigation colour). What's dropped comes to
+  keyboard-navigation color). What's dropped comes to
   `View::dropped` (`Dropped`: target, type, data, action, position;
   `paths()`, `text()`), its data read off the looper. A same-filesystem
   Tracker drop can offer Move and Copy together. App_server chooses Copy
@@ -3363,7 +3363,7 @@ window then that window should close"). A tab's menu, and a tab group's,
 has Move to Window ▸ (a group's: Move Group to Window ▸) built by
 `Menu::move_to_window(title, others)`: the app's other windows by their
 titles, in natural order, each with the command that moves it there, or
-"No Other Windows", greyed. Moved there, the tab (a group's tabs, still a
+"No Other Windows", grayed. Moved there, the tab (a group's tabs, still a
 group) goes in after the window's own tabs and shows; the window it left
 closes if that was its last tab. The app's menu bar has the same under
 its Tabs menu, for the tab showing. Terminal's tabs and tab groups
@@ -3383,7 +3383,7 @@ is. `Menu::airplay(title, paired, prefix)` builds it: each AirPlay
 receiver paired with and Chromecast added, by name, then Add a
 Receiver… (Preferences ▸ AirPlay & Chromecast; said as what one goes
 there to do, where it said "AirPlay Settings…": a bar's one way to
-settings is its Preferences…), with a greyed "No Receivers Added" above
+settings is its Preferences…), with a grayed "No Receivers Added" above
 it when there are none. `olo_kit::airplay::paired()` is the list
 to give it, read once and then followed (inotify), so a menu built
 each time a window draws costs nothing more and a pairing made in
@@ -3421,7 +3421,7 @@ each edge of the display, one arrow and as many rows as fit.
 `olo_kit::display_height` uses the window's display, the shortest known
 display if the window has none yet, or the smallest supported screen.
 At each end the kit fits whole rows from that end, counting separators
-at their own height in device pixels. It centres the arrow in the space
+at their own height in device pixels. It centers the arrow in the space
 left over. In Armada's Colors menu on a 540 pt display, the separator
 near the top leaves 26 pt for Scroll Down and the last page leaves
 16 pt for Scroll Up. Drawing, pointer events and agent buttons use
@@ -3479,9 +3479,9 @@ In a list of windows, `.minimized(true)` after an item marks a minimized
 one: a hollow diamond where the check mark goes (`style::diamond`), its
 label as any item's that can be chosen (it can: choosing it brings the
 window back); agents read `minimized` on its `MenuItem` node. A note
-(`Menu::note`) is in the detail size and the secondary text's grey, a
+(`Menu::note`) is in the detail size and the secondary text's gray, a
 look of its own beside an item that can't be chosen now (the disabled
-grey): three greys there read as a mistake.
+gray): three grays there read as a mistake.
 
 ### Tips (`olo_kit::tip`)
 
@@ -3608,7 +3608,7 @@ the strip beside the bar after each against one with no card.
 shows (in the window, on the looper): Deskbar keeps a card's readings
 coming while the pointer is on the card, and stops looking at the
 processes once no card shows. A `Card` is a raised panel 300 points wide: its title, the
-value it's about at the top right (in a colour of its own if given),
+value it's about at the top right (in a color of its own if given),
 a caption under them (wrapped at words to two lines), an etched line,
 then its parts: `Part::Drawing { heading, height, paint, text }`
 (the owner paints it, live: a graph that scrolls asks to be drawn
@@ -3634,7 +3634,7 @@ provider's loop; `glance::serve_following` where the paths it follows
 come and go, a store that is a folder of folders). See Deskbar, "An
 app's widgets", and the Olo Book.
 
-A tip of one line is set on one line, centred in its box, its words a
+A tip of one line is set on one line, centered in its box, its words a
 point higher than the middle (`LIFT_Y`: the caps' weight, as a
 menu's), so the space over and under the text looks even; its size is
 `tip::text_size(text)` (one line: no wrapping width asked of it).
@@ -3688,9 +3688,9 @@ cut in a filename keep their usual rules. This does not change wrapping.
 The measured width follows the visible rows, and links in the cut text have no hit area. Shape when
 what's shown changes, keep it, paint it each frame: shaping is the cost.
 `person::picture` is someone's photograph, or their initials on a
-colour of their own, round; `person::nobody` a head and shoulders for
+color of their own, round; `person::nobody` a head and shoulders for
 someone with no name known (a number); `person::color(id, dark)` the
-colour (seven, bright for fills, with an ink to write their name in);
+color (seven, bright for fills, with an ink to write their name in);
 `person::id_of(words)` an id from a number or an address, the same
 every time. Where who is here matters more than a picture (Agent
 Armada's people on its agents), `person::mark` is a person's **mark**:
@@ -3701,14 +3701,14 @@ grid so it lands on whole device pixels at 1.25× and 1.75× too. Its hue
 is the handle's (`hue_of`: the same on every host and in every look),
 one of the palette's that never means a state (teal, blue, purple,
 pink, brown: red, orange, yellow and green say failure, warning and
-health beside it, and grey is what's neutral); a hue each rather than
+health beside it, and gray is what's neutral); a hue each rather than
 one neutral, since three slate "B"s in a stack can't be told apart.
 Every letter is in one ink a look (white by day; at night the panel
 deepened, as a label's) and each hue is deepened or lightened till it
 reads on it (4:1): by each hue's own best ink a teal's letter was dark
-beside a blue's white one in the same stack. It is centred by the glyph's own ink to the device pixel
+beside a blue's white one in the same stack. It is centered by the glyph's own ink to the device pixel
 (`typographic_bounds`, not the line's box: a capital stood high), and
-it is ringed a point (whole device pixels) in the colour it is drawn on,
+it is ringed a point (whole device pixels) in the color it is drawn on,
 so marks that overlap stay apart on a selected row too. Its tip, and
 what agents read of it (an `Image` named by it), is `Someone::tip`, the
 person's name first. `person::stack` overlaps several (each the next
@@ -3786,7 +3786,7 @@ its rows with a short weekday. Its command-line reports use 24 hours
 without connecting to the desktop.
 
 `style::day_pill` is the day heading's
-pill, its ground and words: white on grey in a light look, light grey on
+pill, its ground and words: white on gray in a light look, light gray on
 a darker one in a dark look, held to 4.5 : 1 in every look. `CardInk::dim`
 uses a solid mix adjusted to at least 4.5 : 1 across card, gutter, and
 hover grounds (`crates/kit/src/style.rs`), and ordinary outgoing message
@@ -3802,7 +3802,7 @@ control called `name` (a label's colon aside, in any language's way of
 writing one: `words::label_name`) is found in the window's
 agent tree, in the innermost `Group` called `group` if there is one
 (else any so named: a box's name can be the device's), and lit with a
-ring in the keyboard-navigation colour, two lines wide on device
+ring in the keyboard-navigation color, two lines wide on device
 pixels, over a faint wash. It comes in 150 ms, holds and goes over the
 last 450 of `spotlight::LIT` (1.6 s); the window's `Frame` draws it
 over everything else. Frames are asked for only while it comes and
@@ -3983,7 +3983,7 @@ app gives a `SaveAll`:
 - `leaving`: `Leaving::Quitting` or `Leaving::Closing`.
 - `kind`: `Kind::Documents` (StyledEdit), `Kind::Files` (Viewer) or
   `Kind::Messages` (Mail, saved as drafts), which picks the question's
-  catalogued sentences.
+  cataloged sentences.
 - `docs`, two or more `UnsavedDoc { id, name, goes, bytes }`, in the
   order of their tabs. `goes` is `Goes::InPlace(file)` (the row shows the
   file's folder), `Goes::NewFile(file)` (the row shows `→ name` and the
@@ -4112,7 +4112,7 @@ carries out the `Do`s each call returns:
 - `Do::Ask { turn, leaving, rows }`: settle each row's plan on a worker
   and ask `ask_to_save_all` there.
 - `Do::Closed(others)`: every document has gone; close `others`, or quit.
-- `Do::Ended`: cancelled, stopped short or failed; everything stays.
+- `Do::Ended`: canceled, stopped short or failed; everything stays.
 - `Do::NewFiles(files)`: the files the run made, for the app's notice.
 
 A window that is `finishing` (a save or an export of its own under way)
@@ -4161,7 +4161,7 @@ nothing. Of each folder it answers what Tracker can be sent
 them (each gone or none UTF-8), the folder itself while it is a folder
 with a UTF-8 path. An app records no receipt, and its notice offers no
 Show in Tracker, when `tracker::can_show(new_files)` finds neither a
-file nor its folder Tracker can be sent. The notifications centre relaunches only the programs on its
+file nor its folder Tracker can be sent. The notifications center relaunches only the programs on its
 list (`olo-styled-edit`, `olo-viewer`), each with one receipt and no
 file argument.
 
@@ -4203,7 +4203,7 @@ opens, and whether the chosen folder is there on another, so a folder
 on a host that is slow to answer never holds the menu.
 
 New documents are "Untitled", then "Untitled 2", "Untitled 3" and so on
-(`save_folder::untitled(n)`, catalogued). The number a new window takes
+(`save_folder::untitled(n)`, cataloged). The number a new window takes
 is the lowest one free (`save_folder::free_number`) of the numbers open
 windows show and the numbers already used by files in the folder
 (`untitled_taken`, any extension or none, the extension split off
@@ -4318,7 +4318,7 @@ Alerts: the icons are BeOS's `warning`, `stop`, `info` and `idea`; the
 last button is the default and Escape picks the first. The kit makes an
 alert a child (`xdg_toplevel.set_parent`) of the app's window that has
 the keyboard, and app_server opens any window with a parent over it as
-BAlert does: centred across, a quarter of the way down. Where there is a question and
+BAlert does: centered across, a quarter of the way down. Where there is a question and
 what it means, a blank line between ("Restart the Window Server?\n\nThe
 screen goes blank…"), the question is set in bold and the rest 8 points
 under it (`alert::message`; a person reads the question first). Where
@@ -4348,7 +4348,7 @@ Tracker's, folders first and names in reading order, following the
 folder as it changes; a "Save as:" field, and a question before
 replacing. Space takes a look at the selected file in the Viewer
 (`olo-viewer --look --follow --over=HANDLE FILE`: a process of its own,
-centred over the panel by the handle the panel's window is exported as,
+centered over the panel by the handle the panel's window is exported as,
 put away by Space or Escape there, by Space again in the panel, and with
 the panel). It follows the panel's list, as Quick Look does: its arrows
 (caught before what it shows scrolls with them) ask the panel for the
@@ -4446,7 +4446,7 @@ for its weight), each costing vello_cpu milliseconds to draw nothing:
 vendored with those fixed (vendor/README.md), it reads all 52, and they
 draw at 0.50 ms a frame on average at 336 pixels, 4.5 ms at worst
 (rlottie isn't here to compare against; each looked right on a contact
-sheet, Telegram's white line icons on grey). `lottie::HEART` is Olo's
+sheet, Telegram's white line icons on gray). `lottie::HEART` is Olo's
 own (a heart that beats, a trimmed ring round it): the demo's sticker
 and the tests'. WebM with alpha (`olo_images::webm`: Telegram's video
 stickers) is demuxed whole (the vendored matroska-demuxer keeps each
@@ -4455,7 +4455,7 @@ block's BlockAdditional, `Frame::additional`) and decoded in order by a
 to 255 (`Frame::luma_into_alpha`, a table; libvpx's decoders copy it
 so, and read as video's limited range Chromium's test file's 68 came
 out 61). `OLO_SAMPLES=dir jato dev test -p olo-images webm -- --ignored`
-plays `bear-vp9a.webm` from `dir`. Colour emoji are the Interface Kit's text
+plays `bear-vp9a.webm` from `dir`. Color emoji are the Interface Kit's text
 system's, drawn with the text; `olo-emoji` (`crates/emoji`) finds and
 paints clusters itself where that's wanted (Telegram's messages of
 emoji alone, shown big): it shapes with harfrust and paints COLRv0/v1
@@ -4466,7 +4466,7 @@ by default such as ✋ ⚡ ✨, and any asked to be one with U+FE0F, a
 keycap or, for ☝ ⛹ ✌ ✍, a skin tone) is the same everywhere: the
 text system takes it from `olo-emoji` without its drawing (`default-
 features = false`; the `render` feature is skrifa, harfrust and
-tiny-skia). The text system keeps the colour glyphs it draws for every window of
+tiny-skia). The text system keeps the color glyphs it draws for every window of
 the app (they cost ~60 µs each to draw; up to 32 MB of them, those for
 other scales let go first; `TextSystem::forget_kept_glyphs` lets go),
 where an outline glyph goes to the atlas that asked.
@@ -4475,7 +4475,7 @@ Toolbars are `metrics::TOOLBAR_HEIGHT` tall (a row of controls, `TIGHT`
 above and below), with their line under them (`style::hline_above` at
 the bottom); what follows starts a line lower (`style::hairline`), so at
 1.5× it is a pixel down, not a point and a half, and the controls stay
-centred. App settings are stored in `olo_kit::config_dir()`
+centered. App settings are stored in `olo_kit::config_dir()`
 (`$XDG_CONFIG_HOME/olo/NAME.json`); user folders come from
 `olo_xdg::user_dir("PICTURES")` (user-dirs.dirs, None if unset or
 missing). Bytes too many to keep in memory (a download being gathered)
@@ -4494,15 +4494,15 @@ Step::Down)` is where an arrow key goes from item `i`, by where things
 are. A card is `style::card(window, r, palette, hover, selected)`:
 rounded by `metrics::CARD_RADIUS`, a hairline edge and a soft shadow,
 its content `metrics::CARD_INSET` in; selected, it lies in the
-selection's colours on a deeper shadow (picked up, not outlined). Its
-colours are `style::card_ink(palette)` (`CardInk`: `gutter` between
+selection's colors on a deeper shadow (picked up, not outlined). Its
+colors are `style::card_ink(palette)` (`CardInk`: `gutter` between
 cards, `card`, `edge`, `hover`, `text`, `dim`, and `well` for
 something set into a card, a message's balloon). `dim` is one solid
-colour that reads at 4.5:1 or more on all three grounds in every look.
-`well` is the text colour, see-through. A selected card's quiet words
-take the selection's text colour instead. On dark the card is a lift
+color that reads at 4.5:1 or more on all three grounds in every look.
+`well` is the text color, see-through. A selected card's quiet words
+take the selection's text color instead. On dark the card is a lift
 above the paper, not a darker hole in it. Don't head a card with a
-coloured band or a little yellow tab: a card is not a window, and a
+colored band or a little yellow tab: a card is not a window, and a
 tab on every one repeats the window's own.
 
 ### Acting on what's chosen (`olo_kit::chosen`)
@@ -4595,14 +4595,14 @@ the data (values and counts) and kept until it changes, not made every
 frame.
 
 In the kit: `search_field(cx, hint)` makes a `Child<SearchField>`
-(coloured filters through `TextField::set_colors`, suggestions drawn
+(colored filters through `TextField::set_colors`, suggestions drawn
 over what's below); it emits `SearchEvent::Changed` and
 `Entered` (`cx.subscribe`); `set_facets(Rc<Vec<Facet>>)` (drawn again only when the
 filters or their values change, not their counts, which change with
 every new list), `set_text` (no event), `choose` (set, and said as
 `Changed`, as typing it would be: a bar's choice), `focus` (⌘F,
 its text selected), `set_enabled(false, cx)` (its well and words
-greyed, nothing typed or chosen: an empty window's search, Calendar's
+grayed, nothing typed or chosen: an empty window's search, Calendar's
 with no calendars). Tab and Return take suggestions by capturing the
 field's own actions (`FocusNext`, the field's `Enter`): bindings run
 before key listeners. `FilterBar::new(id, text, facets).max_width(w)
@@ -4612,7 +4612,7 @@ its text as shaped in the window, and a pixel more, so rounding to
 device pixels never cuts it short); its menus are kit popups, each
 a Tab stop that Space opens, its words underlined while it has the
 keyboard, as a menu field's (Clear too; the Jobs view's four had been
-passed over, 2026-12-10). `enabled(false)` greys its menus and takes
+passed over, 2026-12-10). `enabled(false)` grays its menus and takes
 no press, for a search `set_enabled(false)` turned off (Armada's
 Activity on an older host). In less
 room across than its menus take (`max_width`: a window a third of a
@@ -4642,9 +4642,9 @@ view that shows it isn't made again as the window is resized, only
 when the header's own width changes its shape (it asks then). Passwords' bar, over its list
 apart from its toolbar's field, `drives` it too.
 `search::runs(text, font, color, spans, marks, mark)` makes text runs
-from colour spans and marks (marks are runs' backgrounds), and
+from color spans and marks (marks are runs' backgrounds), and
 `search::highlight(text, &query, font, color, mark)` marks what a query
-found (not on a selected row's colours).
+found (not on a selected row's colors).
 
 ### The text editor (`olo_kit::editor`)
 
@@ -4678,7 +4678,7 @@ A paragraph is set by `Document::paragraph` (`editor::Paragraph`:
 `left`, `first` and `right` indents, space `above` and `below`, its own
 `align` and `justify`, a list's `marker`, drawn before its first row in
 the room `left` leaves, in the paragraph's first style; its `tabs`,
-from the text's left edge, left, centre, right or decimal stops, then
+from the text's left edge, left, center, right or decimal stops, then
 one every so many points, or with none a stop every four spaces' width,
 as code editors have them). Each paragraph wraps within its indents;
 ↑/↓ keep to an x from the text's edge, so rows line up across
@@ -4781,14 +4781,14 @@ words come, has its host's view say what it shows again (an
 
 Code is shown and edited in the same editor: `code::Code` keeps a
 text's `olo_syntax::Highlighter` (crates/syntax) and makes each line's
-spans, the monospaced face at its size, coloured from the palette's
+spans, the monospaced face at its size, colored from the palette's
 token classes in light, dark and night (`Palette::syntax`). The app
 gives every change to `Code::edit` (StyledEdit's `Doc` keeps them with
 the lines they're on: `Doc::keep_edits`, `take_edits`) and calls
 `code::parse(cx, code, text, find)` when it draws: the parse runs on the
 background executor, one at a time (again when the text changed
-meanwhile), and the view draws again when the colours come. Until the
-first is back the text is plain; after an edit, colours stay on their
+meanwhile), and the view draws again when the colors come. Until the
+first is back the text is plain; after an edit, colors stay on their
 characters (the old tree, edited) until the new one. A line's spans are
 made once, when it first shows, and kept until the text or the tree
 changes (only the lines a parse changed are made again). Nothing runs
@@ -4813,11 +4813,11 @@ HTML, rule, a line in no block such as a link's definition) and each
 byte's styles and whether it is content or a mark. As it looks, a
 paragraph is set as its block is: headings larger and bold with room
 above, a list item's bullet (•, ◦, ▪ by depth), number or task box
-(☐ ☑) hanging in its indent, a quotation's bar and grey text, a code
+(☐ ☑) hanging in its indent, a quotation's bar and gray text, a code
 block's shaded ground with its fence's language as a small label (code
-coloured by that language: `olo_kit::code`, parsed on the spot as it's
+colored by that language: `olo_kit::code`, parsed on the spot as it's
 small, kept while unchanged), a rule for `---`; inline emphasis,
-strong, struck, `code` on its ground, links in the link colour; and
+strong, struck, `code` on its ground, links in the link color; and
 the marks that make them hidden, except on the lines the selection is
 on, where they show dimmed, as typed (`Look::set_reveal`). A table is
 a ruled grid (the editor's rows, `Row::cells` its cells between the
@@ -4831,13 +4831,13 @@ its alt text until it's in) show as the picture off the caret's line.
 A link opens with the command key and a click (the pointer a hand
 over it while the key is down) or its menu's Open Link: a file from
 the document's folder, an address with the person's app for it. As source: the same text in the
-monospaced face, headings, links, code and marks each coloured, with
+monospaced face, headings, links, code and marks each colored, with
 line numbers; the place (caret, selection, view) is the same across
 the switch, as the text is. Printed, or exported other than as
 Markdown, a Markdown document is set as it looks (`convert::
 styled_copy`: `from_markdown_in`, its pictures from its folder) and
-code in the monospaced face coloured by its syntax (the light look's
-colours, parsed on the print's worker); exported as Markdown it's its
+code in the monospaced face colored by its syntax (the light look's
+colors, parsed on the print's worker); exported as Markdown it's its
 own text. Up to 256 KB a document is parsed again at
 each change (about 9 ms a megabyte); a bigger one on a worker
 (`markdown::parse`, once typing pauses for `code::PAUSE`), its lines
@@ -4862,12 +4862,12 @@ a quotation or a bulleted, numbered or task list, by their marks.
 
 ### Look and feel rules
 
-1. **Colours only from the palette** (`theme::palette(cx)`):
+1. **Colors only from the palette** (`theme::palette(cx)`):
    `panel_background`, `document_background`, `control_*`, `menu_*`,
    `list_*`, `shine`, `keyboard_navigation`, … Use
    `style::shade(&p, rgba, tint)` for bevel shades (it compensates in dark
-   mode). Never hard-code a grey: it will be wrong in the other theme.
-   Semantic accent colours (graph lines, file-type tints) must be checked in
+   mode). Never hard-code a gray: it will be wrong in the other theme.
+   Semantic accent colors (graph lines, file-type tints) must be checked in
    both themes.
 2. **Spacing only from `olo_kit::metrics`** (`SPACING` 12, `TIGHT` 6,
    `STACK` 10, `WINDOW_INSET` 16, `BOX_INSET` 14, `LABEL_GAP` 10,
@@ -4880,12 +4880,12 @@ a quotation or a bulleted, numbered or task list, by their marks.
    label where the mark puts it (BeOS's 20 px in; Olo's 18), so a check
    box under a box lines up with the box's frame, not its text.
 3. **Text**: draw single lines with `style::label(g, x,
-   center_y, align, text, size, font, color)`; it centres capitals
+   center_y, align, text, size, font, color)`; it centers capitals
    optically and puts the baseline on a device pixel. Any line that can
    be longer than its room (a title, a path, a name the person typed)
    goes through `style::label_fit(…, max_width)` instead, which ends it
    with "…" rather than clipping a letter in half or running into its
-   neighbour (agents still read the whole text), never just after a
+   neighbor (agents still read the whole text), never just after a
    space, dash or stop ("Token Manager…", not "Token Manager —…": a separator
    with nothing after it looks unfinished). Counts people read have
    digit grouping in the window language (`style::thousands(n)`).
@@ -4917,7 +4917,7 @@ a quotation or a bulleted, numbered or task list, by their marks.
    face (`olo_theme::fonts::BRAND`, `style::brand_font(weight)`): for
    Olo's name where it stands as the brand, never for UI text
    ([BRAND.md](BRAND.md)). `style::CAP_HEIGHT` is Noto Sans's;
-   app_server centres its own text (tab titles, Twitcher, hint badges)
+   app_server centers its own text (tab titles, Twitcher, hint badges)
    with `text::top_for_centre`, from the face's own metrics. Keys as on a
    Mac menu ("⇧⌘←"): `style::key_combo(g, right_center, keys,
    color)`, each symbol on the text's baseline though they come from a
@@ -4928,12 +4928,12 @@ a quotation or a bulleted, numbered or task list, by their marks.
    PullRequestShape::{Open, Draft, Merged, Closed}, color, node)`, 16×16,
    its lines whole device pixels at every scale (its commits a whole
    pixel's ring at 1×), `node` filling the branch's commit (its checks'
-   colour). Say what a thing is with its icon, a chip or a mark, not a
-   coloured band or edge along it: those clash with icons and look
+   color). Say what a thing is with its icon, a chip or a mark, not a
+   colored band or edge along it: those clash with icons and look
    unfinished.
 4. **Selection looks the same everywhere**: the palette's list selection
    (`list_selected_background`, `list_selected_item_text`, BeOS's
-   `B_LIST_SELECTED_*`), under or over the thing, never a thick coloured
+   `B_LIST_SELECTED_*`), under or over the thing, never a thick colored
    outline; `Palette::selection_edge()` is the hairline for a selected
    thing that stands on its own, so its shape stays crisp. Pick by what
    is selected: a list row or an icon's name sits on the fill; a card is
@@ -4941,9 +4941,9 @@ a quotation or a bulleted, numbered or task list, by their marks.
    `style::selection_plate(window, r, palette)` (a rounded ground
    `metrics::SELECTION_PAD` beyond it, painted first, as Tracker sets a
    selected icon on its highlight); a part of something flush with its
-   neighbours (a bar's segment, a map's partition) takes
+   neighbors (a bar's segment, a map's partition) takes
    `style::selection_wash(window, r, palette)` (the fill, see-through,
-   with its hairline inside); something round (a colour swatch) a ring
+   with its hairline inside); something round (a color swatch) a ring
    of the fill with an edge stroke; a drag's band is
    `style::selection_band`. A group that is current as a whole
    (Deskbar's workspace showing) is lit: `style::lit_ground(palette,
@@ -4953,7 +4953,7 @@ a quotation or a bulleted, numbered or task list, by their marks.
    out on it where the list's would not. `keyboard_navigation` is only
    where the keys are (focus), never what is selected. app_server's own
    drawing (Twitcher's chosen app, on the same plate) uses the same
-   colours.
+   colors.
 5. **Lines are one logical pixel** (`style::hline`, `vline`, `frame_rect`,
    `bevel`, `sunken`, `raised`), made a whole number of device pixels:
    `style::line_pixels(scale)` (1 at 1× and 1.5×, 2 at 2×), so at every
@@ -4963,17 +4963,17 @@ a quotation or a bulleted, numbered or task list, by their marks.
    `style::hairline(window)`, not 1.0 (it blurs at 1.5×); what fills
    inside a frame of n lines is `style::inset(window, r, n)`, not the
    rect shrunk by n (a crack at 1.5×). Snap rects to the pixel grid
-   (`style::snap`; something of a set size centred on a point,
+   (`style::snap`; something of a set size centered on a point,
    `style::snap_centred`, which keeps its size; a line that icons and
-   text are centred on, `style::snap_coord`, else at 1.25× an icon
-   snapped from it and text centred on it round a pixel apart), and lay
+   text are centered on, `style::snap_coord`, else at 1.25× an icon
+   snapped from it and text centered on it round a pixel apart), and lay
    out things that tile (panes, a bar's segments) in device pixels, so
    no seam opens between them. No blurry half-pixel lines. Heights and
    widths are on the 2-point grid (even numbers of points: `metrics`,
    `menu`, a button's width), so they are whole device pixels at 1×, 1.5×
    and 2× and nothing is left a pixel over. Two sizes of text side by
    side on one line share a baseline: `style::baseline_at` gives it,
-   `style::label_on_baseline` puts each on it (each centred on its own
+   `style::label_on_baseline` puts each on it (each centered on its own
    lands a pixel apart at 1.5×). A row whose height is worked out (from
    its text) is rounded up to the 2-point grid, so a list of them stays
    on whole device pixels. See "Fractional scaling". An outline's fold
@@ -4983,7 +4983,7 @@ a quotation or a bulleted, numbered or task list, by their marks.
    `data/icons/manifest.txt` (or freedesktop names / absolute paths).
    Sizes 16 (lists, Deskbar), 32 (Tracker list), 48–64 (Tracker icon view),
    128 (About boxes). An icon is drawn at its texture's own size, a
-   texture pixel to a device pixel, centred in the rect; a size Olo has no
+   texture pixel to a device pixel, centered in the rect; a size Olo has no
    bitmap for (20 at 1.25×) is averaged down from the next one up when it
    loads. Icons are drawn in the theme chosen in
    Preferences ▸ Themes, and redrawn when it changes; never keep an
@@ -4991,7 +4991,7 @@ a quotation or a bulleted, numbered or task list, by their marks.
    `brand::wordmark_centred(window, bounds, dark)` ("Olo" in Sora, from
    `data/brand`, the same in every theme, shrunk crisply to the height
    asked for; `wordmark_left` puts it at the rect's left); Deskbar's
-   tile shows the `olo` mark alone, centred (beside the wordmark it read
+   tile shows the `olo` mark alone, centered (beside the wordmark it read
    as "O Olo", two Os; [BRAND.md](BRAND.md)). Picture files' thumbnails: `pictures::thumbnail(cx, path,
    px)` decodes off-thread and returns `None` until ready (every window
    draws again when it is), never upscaled or blurred. Need a new icon?
@@ -5013,11 +5013,11 @@ a quotation or a bulleted, numbered or task list, by their marks.
    and when changed, and `apply_input_settings` keeps the Num Lock key's
    state across keymap changes, re-advertising modifiers to the focused
    client), keyboard focus shown as a navigation-blue underline/frame,
-   Tracker-style spatial behaviour. Modernise freely where it helps
+   Tracker-style spatial behavior. Modernize freely where it helps
    (smooth scrolling, hi-dpi, search fields, sensible defaults).
 8. **Everything fits** at the window's size, light and dark, at 1×,
    1.5× and 2×, with the longest things it may show: nothing runs past the area
-   it was given or over a neighbour, and no fixed text is cut short.
+   it was given or over a neighbor, and no fixed text is cut short.
    Check it with `tsession review` at each scale (see "Layout review"
    under Testing) and by looking, with the longest names the view may
    be given.
@@ -5060,7 +5060,7 @@ Every Olo app is built on olo-kit: the Interface Kit
 and what every app does the same way. **How the kits work, how a
 program is put together with them, and the practices to keep are in
 the Olo Book ([OLO-BOOK.md](OLO-BOOK.md)); this section is the
-catalogue: every widget and what it does.** (The kits are Olo's own,
+catalog: every widget and what it does.** (The kits are Olo's own,
 and replaced GPUI on 2026-11-11. GPUI is gone, for good: never bring
 it back, as a dependency or as code, and never measure Olo against it.
 How fast Olo is is measured in absolute terms: "Fast and light".)
@@ -5068,7 +5068,7 @@ How fast Olo is is measured in absolute terms: "Fast and light".)
 An app calls `olo_kit::run(id, build)` and opens windows with
 `open_window(WindowOptions, |cx| view)`: each on a looper of its own,
 its view inside a `Frame`, which paints the panel behind it, sets
-Olo's font (Noto Sans, 12 points) and the palette's text colour, and
+Olo's font (Noto Sans, 12 points) and the palette's text color, and
 holds what a window has whatever it shows (its tips, a lit control,
 its menus for agents). It ends when its last window closes. A window
 counts as open as soon as `open_window` is called, before its looper has
@@ -5120,13 +5120,13 @@ it.
   scale, painted from an element's paint (`canvas`): `fill_rect`,
   `hline`/`vline` (and `_above`/`_left_of`), `frame_rect`, `bevel`,
   `sunken`, `raised`, `vgradient`, `inset`, `snap`, `hairline`, and
-  `label` (one line, capitals centred on a y, baseline on a pixel).
-  Colours: `c(rgba)`, `tint`, `shade`. Keys as menus show them:
+  `label` (one line, capitals centered on a y, baseline on a pixel).
+  Colors: `c(rgba)`, `tint`, `shade`. Keys as menus show them:
   `key_combo`, `key_combo_column` (`KeySymbol`: ⌘ ⇧ ⌥ ⌃, arrows and
   minus drawn as heavy as the letters' stems at every scale, whole
   pixels at whole scales and the stem's own width between (`key_stroke`),
   every fill still on whole device pixels: a row of pixels a stroke's
-  edge covers only partly is drawn at that much of the colour
+  edge covers only partly is drawn at that much of the color
   (`covered_rect`), so the layout review's `off-pixel` holds; two points
   between symbols, a point between a symbol and a letter; letters set
   in the font; the four modifiers one advance, `MODIFIER_ADVANCE`, so
@@ -5183,7 +5183,7 @@ it.
   input method commit replaces even outer breaks with spaces.
   `trim_pasted_line_endings()` remains available to older callers.
   `TextFieldEvent::Changed` and `Typed`. No frame: callers draw the
-  well (`TextControl` does). `set_colors` colours parts of its text from
+  well (`TextControl` does). `set_colors` colors parts of its text from
   the text (a search's filters), `selection`/`set_selection`,
   `select_all_text`, `set_hint` and `focus` for its owner. A right
   press gives Cut, Copy, Paste and Select All. A field with
@@ -5248,8 +5248,8 @@ it.
   keyboard before taking Space (the file panel's and Tracker's own
   checks are now belt and braces).
 - Use `style::failure_ink(palette, surface)` for error text. Pass the
-  colour under the letters, such as the menu background for a failed
-  task. The helper keeps the theme’s error colour when it already
+  color under the letters, such as the menu background for a failed
+  task. The helper keeps the theme’s error color when it already
   reads at 4.5:1. A status mark can still use the palette directly.
   Use `style::secondary_on` for details in an enabled suggestion.
 - `style::find_mark(palette, current)`: what Find marks a match with
@@ -5283,12 +5283,12 @@ it.
   margins of its own over the well it searches (Agent Armada's Find in
   Pins): what it found is whole there, its field gives way to it, and
   Previous and Next become a pair of arrows where they don't fit.
-- A text selection's colour: `style::selection_behind(p, focused)`
+- A text selection's color: `style::selection_behind(p, focused)`
   under the text (text fields, the editor, the text previews),
   `style::selection_over(p, active)` over a picture of it (a PDF page).
 - `widgets::TextView` (`text_view(cx, id, |v| v.mono(true).empty_text(…))`):
   a text to read, not editable: wrapped to its
-  scroll view, plain or monospaced (`style::mono_font`), coloured by runs
+  scroll view, plain or monospaced (`style::mono_font`), colored by runs
   its owner gives with the text (`set_text(text, Some(runs))`, made for
   `font()`), the note in the middle while empty; selected with the
   pointer (double click a word, triple all), ⌘A, ⌘C and a context menu
@@ -5299,7 +5299,7 @@ it.
   then in the middle of all of it). `.panel_well(true)`: a read-only detail quoted
   on a panel (a server's own answer under the line that says what went
   wrong), to select and copy: the panel's ground a shade off and the
-  panel's text colour (not the document's white, which says "type
+  panel's text color (not the document's white, which says "type
   here"; dimmed there, it read as a field switched off).
   `.size(points)`: its text at another size than its face's own, and
   `.wrap(false)`: each line whole, the view as wide as its longest and
@@ -5333,9 +5333,9 @@ it.
   2026-11-19: "any links in the calendar notes should be detected and
   made clickable"): the web addresses, mail addresses and numbers to
   dial in its text, found once as it's set (`olo_kit::links::find`),
-  are in the look's link colour (`Syntax::Link`), underlined under the
+  are in the look's link color (`Syntax::Link`), underlined under the
   pointer as a document's are (Preview's rich view), the pointer a hand
-  over them (selected, in the text's colour, which reads on the
+  over them (selected, in the text's color, which reads on the
   selection); a click opens one (a press and a release on it, nothing
   dragged: a drag from one selects), its context menu has Open Link and
   Copy Link (the address, the mail address without `mailto:`, the
@@ -5399,13 +5399,13 @@ it.
   page in the person's browser, an address in their mail app, a number
   in Phone (`x-scheme-handler/tel`), at its card. Underneath, the
   Interface Kit's text takes links (`Element::links`, `TextLink`: a
-  range, a target, an underline colour or none): where each shows is
+  range, a target, an underline color or none): where each shows is
   worked out from how the text is laid out (`WrappedLine::range_rects`,
   a rectangle a row, placed as its rows are), for the pointer's shape,
   the agents' nodes and the underline (a device pixel thick, a device
   pixel under the baseline, drawn beside the text, which stays a plain
   run: an underlined run is painted glyph by glyph); a change of links
-  only draws it again. A link's `focus` colour draws the kit's focus
+  only draws it again. A link's `focus` color draws the kit's focus
   underline under it (whole device pixels a point under the words'
   descent, as thick as a one-point line, under each line it is on), for
   a link that has the keyboard. `Window::text_hit_at` is the character under
@@ -5440,7 +5440,7 @@ it.
   before any width cap. Allow `DEFAULT_RING` on each side of the default
   button as well. A `small` one's 11-point label is raised over its
   middle by whole device pixels, up to a point and no further than keeps
-  its capitals within the point of centre the layout review allows,
+  its capitals within the point of center the layout review allows,
   so a "Copy"'s p and y clear its bottom bevel (Opus's look at the
   notification banners);
   `beside(size)`: its label on the baseline of text of `size` beside it
@@ -5449,7 +5449,7 @@ it.
   a pixel or two above the text's: Armada's agent heading, its Start,
   Stop and Unlock Terminal… on the agent's name's baseline, one line or
   two, where they stood one device pixel above it, three at 2×). The
-  text must be centred in a box as tall as the button: each box is put
+  text must be centered in a box as tall as the button: each box is put
   on the device pixels apart, and a 20-point button is 35 pixels at
   1.75×, its middle on a half pixel where a 16-point label's is on a
   whole one, a pixel apart once rounded (the heading's name and pills
@@ -5478,10 +5478,10 @@ it.
   its mark, beside a title that names it already, its label still its
   name for agents: an item checked to be acted on with others,
   `chosen`; `tip`: what it
-  says when the pointer rests on it, enabled or not, for a greyed mark
+  says when the pointer rests on it, enabled or not, for a grayed mark
   why it is: what isn't enabled hears nothing of the pointer, so its
   tip is its place's; its check a point clear of its well's lines at
-  each end, `CHECK_IN`, set further in at its foot where the mitre
+  each end, `CHECK_IN`, set further in at its foot where the miter
   reaches; `wrap`: its label a paragraph wrapped to the width it is
   given, the mark level with its first line's capitals, for a label
   that is a sentence or one in a pane a person can narrow: its words
@@ -5495,7 +5495,7 @@ it.
   the same inset, `RadioButton::LABEL_INSET`. A disabled radio
   button draws its own dimness as a check box does, unfaded. By
   night as a dark check box, its face the panel's and its rim, dot and
-  words the disabled grey, by day each colour as far to the panel as
+  words the disabled gray, by day each color as far to the panel as
   fading takes it; faded whole, its circles showed through each other,
   a face heavier than an enabled one's),
   `PaneSwitch` (BeOS's Installer's "More Options": a latch,
@@ -5516,8 +5516,8 @@ it.
   begins, for a line under it to start there),
   `MenuField` (label, divider, `quiet_label`: a field set among facts,
   its label theirs and its choice on their values' line; agents call a
-  labelled field by its label without its colon, as each language
-  writes one, `words::label_name` (“Accent colour:” is “Accent colour”,
+  labeled field by its label without its colon, as each language
+  writes one, `words::label_name` (“Accent color:” is “Accent color”,
   French's “Couleur d’accent :” with its narrow space is “Couleur
   d’accent”, Chinese's “强调色：” is “强调色”); `name`: its
   name for agents and the settings index with no label shown, a field in
@@ -5534,9 +5534,9 @@ it.
   and the Speed field in the Controls example. `parted([1])` draws a line
   before that choice, for groups that need no heading.
   Use `on_desktop()` for a field whose label sits on the desktop.
-  On a solid background, pass its colour to
+  On a solid background, pass its color to
   `on_desktop_color([r, g, b])` as Greeter does. The field checks
-  the label’s contrast against that colour. `opens_below()` hangs
+  the label’s contrast against that color. `opens_below()` hangs
   the menu under the field instead, as a menu button's hangs, at least
   as wide as the field, its current choice checked and lit
   (`menu::popup_hung`): for a field in a head row or a tool bar, and
@@ -5555,24 +5555,24 @@ it.
   those words for a field too narrow for them ("olo"): the field says
   it whole in place of the long form cut with "…", the long form is its
   tip there, and agents read the long form at every width.
-  `swatches(colours)` gives choices a colour, one entry for each choice
-  (`None` for a choice with no colour), each with its name. A chip
+  `swatches(colours)` gives choices a color, one entry for each choice
+  (`None` for a choice with no color), each with its name. A chip
   stands before the choice in the menu, in the icons' column
-  (`Menu::swatch_named`), and agents read the colour's name as that
+  (`Menu::swatch_named`), and agents read the color's name as that
   row's value. A menu row also exposes its visible status in
   `UiNode::detail`. A shortcut in that column hides the detail.
   Without a swatch name or window emoji, the row repeats the detail
   in `value` for older clients. `olo-screen tree` searches both
   fields and prints the detail only when it differs from the value.
-  The closed field shows the chosen colour's chip 6 pt
+  The closed field shows the chosen color's chip 6 pt
   inside its edge, where its words start otherwise, and its words
   start 22 pt later (a 16 pt column and a 6 pt gap) and are cut 22 pt
-  sooner. A choice with no colour has no chip and its words keep their
+  sooner. A choice with no color has no chip and its words keep their
   place. The field is as wide as its widest choice with that room
-  added, so no choice is cut. A dimmed field keeps its chip's colour:
+  added, so no choice is cut. A dimmed field keeps its chip's color:
   in a light look, where the whole field fades, the chip is drawn back
   to full through the fade. A field of several shows no chips. Agent
-  Armada's location field and New Project's Accent colour use it.
+  Armada's location field and New Project's Accent color use it.
   `read_as(text)` is what agents read as the field's value where that
   says more than the field shows ("Cedar Market on This Computer,
   Teal" beside the project's chip).
@@ -5629,7 +5629,7 @@ it.
   `StringView` (`dim`, `bold`;
   `line(height)` a label beside a paragraph, on its first line's
   baseline as `LinkButton::line` is: About Olo's labels beside values
-  that may wrap, which centred stood a point low at 1× and 2×; words
+  that may wrap, which centered stood a point low at 1× and 2×; words
   smaller than the paragraph's say its size too, `beside(size)`, and
   stand on its baseline),
   `BBox` (etched frame, bold label in its top line, cut with "…" where
@@ -5670,7 +5670,7 @@ it.
   `TextButton` (only its words, a push button's label's size, in the
   links' blue readable on the panel, no underline; under the pointer a
   push button's face, as a `GlyphButton`'s; held, a well a line deep
-  and its words a deeper blue (in the label colour it read as a label):
+  and its words a deeper blue (in the label color it read as a label):
   by day the well a shade under the panel and the words a shade darker,
   by night the well darker than the panel inside a check box's light rim
   and the words brighter (a darker blue was lost in it):
@@ -5700,15 +5700,15 @@ it.
   wide as its room, cut short with "…", the whole in its tip and to
   agents: an address among facts, Calendar's preview),
   `EmptyState` (an icon, a line, a detail and an action button,
-  centred in what it's given: a list or pane with nothing in it; its
-  line semibold in the text's own colour, its detail in
-  `secondary_text`: both in the disabled colour, a view with nothing in
+  centered in what it's given: a list or pane with nothing in it; its
+  line semibold in the text's own color, its detail in
+  `secondary_text`: both in the disabled color, a view with nothing in
   it looked turned off, and a secondary line barely stood out from its
   detail),
   `Tag` (a word in a pill saying what kind a thing is, Olo Doctor's
   Critical, Problem, Recommended or Suggestion: bold, in the detail
   size, black or white on its `fill`, from the palette's hues, else
-  quiet grey for what's set aside; `beside_paragraph(size)` sets it
+  quiet gray for what's set aside; `beside_paragraph(size)` sets it
   level with the capitals of the first line of a title beside it that
   may wrap, `style::paragraph_caps_middle`; drawn with `style::tag`,
   whose word starts a fixed room in, so tags one above another line
@@ -5725,7 +5725,7 @@ it.
   disabled field drops out), and every button, check box, radio button
   and menu field (`Control::focusable`: a tab stop,
   `InteractiveElement::tab_stop`, the label underlined in the
-  navigation colour while it has the keyboard, a point (in whole device
+  navigation color while it has the keyboard, a point (in whole device
   pixels) under its descenders, `focus_underline`: on them, the line ran
   against By hand's y; on a push button's face, 2 points under the
   baseline and broken a point either side of a descender, so it stays a
@@ -5783,21 +5783,21 @@ it.
   (what it shows: its tools' states, picker values and length), so it
   is drawn again only when that changes: typing in StyledEdit doesn't
   lay its forty tools out again. `Menu::swatch(color)` gives a
-  menu item a colour swatch in the icons' column (`color::paint_swatch`,
+  menu item a color swatch in the icons' column (`color::paint_swatch`,
   `ColorWell`'s look). `Menu::swatch_named(color, name)` does the same
-  for an item named for something else that has a colour, and agents
+  for an item named for something else that has a color, and agents
   read `name` as the item's value: a project's row in Agent Armada's
-  location field, its chip the project's accent colour.
+  location field, its chip the project's accent color.
 - Custom drawing in a `canvas` paints with its `Painter` (`g`): `g.paint_quad`
   (rectangles, rounded, bordered; circles as fully rounded quads),
   `style::label` (text), `icons::paint`, `PathBuilder` (filled or stroked
   shapes, small ones with exact coverage: drawn from a mask of the
   outline kept from frame to frame, so a polygon's triangles aren't
-  made at all unless it's large or not in a plain colour, when
+  made at all unless it's large or not in a plain color, when
   `paint_path` makes them), `g.paint_segment`
   (lines of any angle on the GPU, for graphs and strokes:
   the kit's `examples/lines.rs`; `g.paint_segments(pieces, width, round,
-  color)` for many of one colour at once, a polyline's pieces: one
+  color)` for many of one color at once, a polyline's pieces: one
   operation for the lot), `g.paint_area(from, to, bottom, color)`
   (what's under a segment down to `bottom`, on the GPU in one instance:
   its slanted top antialiased by distance, its sides taking the pixels
@@ -5865,7 +5865,7 @@ it.
   Preferences ▸ Display asks so after a new resolution and HDR on.
   An alert is one size (`one_size` in app_server: its least and
   largest the same), so its tab has no zoom box; its stripe is a step
-  darker than the panel in both looks, by night towards an empty bar's
+  darker than the panel in both looks, by night toward an empty bar's
   well and as far from the panel by contrast as by day (1.25 to 1:
   `stripe_ground`; lifted lighter, the icon over its edge lost its
   footing); its stripe's icon
@@ -5882,7 +5882,7 @@ it.
   Cancel last, the default (Return) and Escape both. Opened as its app
   starts, it has the keyboard and stays over its window's middle: a
   parent put back where it was (`restore_placement`) no longer takes
-  the focus from a modal child, and its children are centred on it
+  the focus from a modal child, and its children are centered on it
   again once it's placed (`recentre_children`), moved there, not raised
   or made active (a window the person went to meanwhile stays in front
   and active). It never covers its parent's tab: its top at least a tab
@@ -5894,7 +5894,7 @@ it.
   editor on a row, a badge) to follow what's seen.
 - `widgets::caution_mark()`: a caution under a choice, the amber
   triangle with a "!" that sits in a check box's column (`MARK_SIZE`
-  wide) beside a small note, so the warning's colour is on the mark and
+  wide) beside a small note, so the warning's color is on the mark and
   the words beside it stay calm, on the label's column (Preferences ▸
   Rex's "Give your SSH keys only to a host you trust…", Olo Agent
   Armada's Edit Host). It was Preferences' own until Armada needed it.
@@ -5908,7 +5908,7 @@ it.
 - `widgets::inline_error(text)`: an error said on its own row under
   the control it's of (`error_mark`: a disc in the red the field is
   ringed in, a white "!" on it, its foot on the words' baseline, and
-  the words in the failure colour made readable on the panel, 5 points
+  the words in the failure color made readable on the panel, 5 points
   between: mark, words and ring one severity, where an amber triangle
   beside red words said two at once; `warning_mark` is the amber
   triangle, for a warning, in a banner's `WARNING_AMBER`), the
@@ -5969,9 +5969,9 @@ it.
   `ScrollBar::vertical(id, handle)` drives any
   `ScrollHandle` (a list's too): arrows that scroll on while
   held, a track click pages, the knob drags (with nothing to
-  scroll, its arrows are grey in a greyed label's ink,
+  scroll, its arrows are gray in a grayed label's ink,
   `style::disabled_text`: the panel shaded came out near black on
-  the arrow's face in the dark looks, 2.2:1 where a greyed button's
+  the arrow's face in the dark looks, 2.2:1 where a grayed button's
   label beside it had 4.2:1); agents read it as a
   `ScrollBar` with its position, 0 to 1. The Kit and the window server
   use `Palette::scroll_thumb_at` for the grip in either direction.
@@ -6030,7 +6030,7 @@ it.
   pointer is near or the thumb held, and fades `LINGER` (0.9 s) after,
   over `FADE` (0.22 s): one timer, then the fade's frames, nothing while
   it rests. Hidden it takes no clicks. The thumb drags the view with
-  the pointer, a click in the track pages (0.9 of what shows) towards
+  the pointer, a click in the track pages (0.9 of what shows) toward
   it; `on_scroll` hears the top asked for, in the units it was given
   (lines, points). Agents read a `ScrollBar`, its value 0 to 1.
 - `style::pill`/`pill_on_baseline`/`pill_width`/`pill_height` (a count
@@ -6048,7 +6048,7 @@ it.
   (`StatusBar::busy(phase)`, `busy_bar`): a barber pole the whole
   length of the bar, its diagonal stripes moved along by `phase` (a
   stripe each turn), on a paler ground of its fill. The app moves it while it waits, by a timer of
-  its own (`cx.every`, a tenth of a second a step; cancelled when the
+  its own (`cx.every`, a tenth of a second a step; canceled when the
   wait ends), so nothing is drawn between its steps and nothing at all
   once the wait is over: Rex's Add Host, a host being looked at, is 10
   frames a second and 3.2% of a processor while it waits (two thirds
@@ -6065,7 +6065,7 @@ it.
   a bar), so in a column of bars a 12-point gap leaves 16 points from a
   bar to the capitals of the words under it: the words are their own
   bar's, not halfway to the one over them. The pole's ground is its
-  stripes' colour at 60 % on white by day, 35 % of the way to the
+  stripes' color at 60 % on white by day, 35 % of the way to the
   track's dark by night (`stripe_ground`), so a busy bar is no louder
   than the default button beside it; its stripes stay inside the well's
   inner lines on all four sides (`busy_bar`: run over the bottom and
@@ -6138,7 +6138,7 @@ it.
 - `widgets::ColumnListView::new(id, &model, columns, rows, cell)`:
   BColumnListView, its state in a `ListModel` entity the app keeps
   (its selection, and a sidebar's, is strongest where it has the
-  keyboard and a step back towards its ground where it hasn't:
+  keyboard and a step back toward its ground where it hasn't:
   `style::selection_ground(p, ground, focused)`, which a list drawn by an
   app takes too, Rex's Sessions and Activity, whose keyboard is its pane's)
   (`ListModel::new(cx, multiple)`; `state` is the shared
@@ -6202,7 +6202,7 @@ it.
   cell's far end; before one set right, a gap from its first letter,
   the title where it is unsorted (`sort_arrow_place`: "Size" had slid 12
   points off its numbers' edge when sorted); the dividers drag; a title dragged sideways
-  moves its column (past a neighbour once the pointer passes its
+  moves its column (past a neighbor once the pointer passes its
   middle, so the others make room as it goes, as BColumnListView's
   did), and the cells, the sort and `cell.column` keep each column's own
   index wherever it shows.
@@ -6278,7 +6278,7 @@ it.
   selected in code into the middle (olo-kit: `reveal(cx, row)`, once
   the list is next laid out,
   `ScrollHandle::reveal_in_middle`: a list not yet shown has no view to
-  centre it in, and a time zone's list opened at its top; what is taller
+  center it in, and a time zone's list opened at its top; what is taller
   than the view is shown from its start, 8 points under the view's top);
   `ListModel::keep_in_sight(row)`, said as the view builds the list,
   scrolls the least that keeps the row chosen in sight when what the
@@ -6321,20 +6321,20 @@ it.
   Called again, another cell gets one too. A press anywhere on such a
   cell is its, not the list's (a click in the field puts the caret
   there and the keyboard stays in it). A row of two lines, a name over
-  a smaller line, is `style::TWO_LINE_ROW` tall, its lines centred at
+  a smaller line, is `style::TWO_LINE_ROW` tall, its lines centered at
   `style::two_line_centres(cell.bounds)`. `no_header()` shows the rows
   alone (a list of things, not of columns: Passwords' items), its
   frame's line along their top; a cell drawn by hand (an icon and two
   lines) says its text to agents with `cell.say(text)`.
   `cell.text_read_as(g, text, read, font, color)` draws `text` and has
   agents read `read`, where that says what is drawn beside it too: the
-  Helm's project name after its accent colour's chip, read as "Cedar
+  Helm's project name after its accent color's chip, read as "Cedar
   Market, Teal". `bare()` drops
   its well for a list on a sidebar's ground, and `on_past_end(f)` hands
   the keyboard on from its first and last rows: see `Sidebar` below, "A
   sidebar and a list under it as one list".
   `border(false)` drops only its sunken frame and keeps the list's own
-  ground and colours: the header runs to its sides, and its rows and
+  ground and colors: the header runs to its sides, and its rows and
   scroll bar to its foot (a preview's folder listing and table, edge to
   edge in their window). `keyboard(false)` makes a list that never has
   the keyboard itself. A press chooses a row and the keyboard stays
@@ -6345,7 +6345,7 @@ it.
   Quick Look's arrows go through Tracker's files. Viewer's scroll the
   list where it is taller or wider than the window in the arrow's
   direction, and open the next file where it fits. The page keys
-  scroll it (`ListModel::scroll`). A chosen row is drawn in the colours
+  scroll it (`ListModel::scroll`). A chosen row is drawn in the colors
   of a list without the keyboard. `ListModel::let_go` forgets what a
   held button is doing to a list (a press waiting for its release, a
   band, a column's divider), for a list whose rows or columns are
@@ -6355,7 +6355,7 @@ it.
   `.disabled(true)` has the element layer fade the whole of it
   (`DISABLED_OPACITY`, a half), so `control.rs` hands the widget's
   painter the state of an enabled control at rest and no widget picks
-  a disabled colour of its own as well: a check box's label, a
+  a disabled color of its own as well: a check box's label, a
   button's and a menu field's were dimmed twice, fainter than a
   disabled field's words beside them. In dark looks a push button and a
   menu field (including one on a toolbar) draw their own disabled state
@@ -6364,10 +6364,10 @@ it.
   menu field from looking raised beside a disabled button. The field
   still dims its badge or color swatch once. What is
   drawn outside a `Control` (a slider's label and value, a field's text, a form's
-  note) uses `style::disabled_text`, the panel's text as far towards
+  note) uses `style::disabled_text`, the panel's text as far toward
   the panel as the fade (`1 − DISABLED_OPACITY`), so the two are one
   grey side by side (measured in pictures: one pixel colour).
-  The filled part of a disabled slider uses the track's grey.
+  The filled part of a disabled slider uses the track's gray.
   Its bar and thumb fade as a control's do. `crates/kit/examples/controls.rs` shows
   each beside its live one.
   Run `tools/dev/kit-controls-check --dev` after building the debug
@@ -6405,7 +6405,7 @@ it.
   what it does. Words beside a row of buttons are
   dropped to their labels' line by `Button::words_drop(text_system,
   scale, size, font)`: the label's baseline below a button's top
-  (`Button::label_line(scale)`, centred as it is drawn) less the
+  (`Button::label_line(scale)`, centered as it is drawn) less the
   paragraph's (`style::paragraph_baseline`), a whole number of device
   pixels. The layout rounds every node's place to a device pixel, so a
   drop of points (3.456 at the plain size) was rounded on its own, and
@@ -6413,7 +6413,7 @@ it.
   row whose top was whole). A test reads where labels were drawn with
   `review::drawn_lines(cx)`, asked through `WindowHandle::with` (in a
   view's update the view isn't drawn; `review::drawn_fills(cx)` is
-  everything the window fills, each with its colour, for a test that
+  everything the window fills, each with its color, for a test that
   two bands are filled alike from the same edge to the same edge), and
   where a paragraph's line is
   with `style::paragraph_baseline_with(text_system, scale, …)` from its
@@ -6436,7 +6436,7 @@ it.
   spaced out, CSS's letter-spacing, kerning kept: small bold capitals
   such as a tab group's label; `ShapedLine::tracked`, the spaced line
   kept so it isn't shaped again), `style::selection_band`, `style::selection_wash` (a thing
-  selected in place: the selection colour see-through, its edge
+  selected in place: the selection color see-through, its edge
   inside) and `style::snap_centred`.
 - `style::key_combo(g, right_center, keys, color)` and
   `key_combo_width`: keys as menus write them ("⇧⌘P"), each symbol
@@ -6473,14 +6473,14 @@ it.
   said under them (`x_labels`); a
   sparkline, too short for an axis, keeps a little headroom over its
   peak and is inset from its well, `SPARK_INSET`), `widgets::CellGrid` (Pulse's LED wells,
-  `GridCell`s lit in colours, `on_click` with the cell; a click either
+  `GridCell`s lit in colors, `on_click` with the cell; a click either
   takes is its own, not the clickable card's it's on), and
   `charts::paint_trace`/`paint_bars`/`paint_meter`/`paint_heatmap`/
   `paint_well` (small graphs painted in a canvas: Deskbar's widgets; a
   trace is timed points scrolled to `now`, its frames asked for with
   `charts::tick_within`, the window's one clock below; a heatmap is a
   cell a level, `heatmap_grid` laying them out as big as they go;
-  `paint_heatmap_by` colours each cell from its level, as
+  `paint_heatmap_by` colors each cell from its level, as
   `usage_colour` does where full is what to watch: green at none,
   yellow at half, red at all),
   `widgets::legend`/`legend_height` (swatches, names and values, each
@@ -6494,7 +6494,7 @@ it.
   on its own timer drew a frame for each: twice the frames); each
   graph's grid, fills (`paint_area`) and lines are one layer.
   `widgets::Spectrum::new(series, low, high)` is a `Graph`'s look for
-  sound: each `SpectrumSeries` (a name, a colour, a level in dB a band,
+  sound: each `SpectrumSeries` (a name, a color, a level in dB a band,
   bands spaced evenly in log frequency from `low` to `high` Hz, a fill
   if asked) as a line, `floor(db)` at the bottom and 0 dB at the top,
   lines at 100 Hz, 1 kHz and 10 kHz named under the well
@@ -6515,7 +6515,7 @@ it.
   forecast's chart, read the other way from a `Graph`: time left to
   right from now, many things about one hour at once. `Panel::plot(title,
   height, Scale)` with `Track`s (`line`, `.thin()`; `columns`, each
-  its own colour with `.colors`; `ranges` from lows to highs; `above`,
+  its own color with `.colors`; `ranges` from lows to highs; `above`,
   each step shaded from its value to the plot's top with its edge
   solid, as a meteogram draws cloud over its base, so values that leap
   hour to hour read as clear air coming and going, not a zigzag;
@@ -6586,7 +6586,7 @@ it.
   window taller or wider; `.right(true)` sets it against its right edge,
   so a status at a bar's right end, cut, still ends on the bar's margin:
   Agent Armada's status line, whose long errors are given three fifths
-  of it; `.centred(true)` centres it, a title alone in a well, whose
+  of it; `.centred(true)` centers it, a title alone in a well, whose
   box must give it its width: in one that shrinks to what it holds, a
   cut one has none and says only "…"), `StringView::name(true)` (a
   file's name on one line, cut as `style::label_fit_name` cuts, in its
@@ -6600,7 +6600,7 @@ it.
   files, the bar's and a pin's, a name then its size),
   `StringView::size(points)` (a title's or lead's size, its row grown to
   fit), `StringView::beside(points)` (on the baseline of the text of
-  that size beside it in its row: a small one centred by itself sits a
+  that size beside it in its row: a small one centered by itself sits a
   point higher than the plain text beside it; a table's small column
   names on its heading's line, Preferences ▸ Notifications; drawn
   directly, `style::baseline_at` with `style::label_on_baseline`, as
@@ -6611,7 +6611,7 @@ it.
   every scale; `level_with(size)` puts both on the baseline of text of
   `size` points beside the hint, the cap moved down with them, so a
   line of larger text and the hint after it read as one line: the
-  command palette's 20-pt query and its "Ctrl Files", which centred
+  command palette's 20-pt query and its "Ctrl Files", which centered
   each by its own capitals sat ~3 pt apart), `widgets::Banner::new(Tone::Success, title, line)`
   (news to be seen at once, not read in a status line: a box across its
   column tinted green or red, a large round check or cross
@@ -6688,7 +6688,7 @@ it.
   the coding agent in it is doing at its top right, `AgentMark::Working`
   a turning ring drawn again ten times a second, `Asking` an orange
   "!", `Failed` a red "×" (7-point discs), `Done` a green dot,
-  `AtRest` a grey dot, `Rang` a blue dot for a bell; along its bottom,
+  `AtRest` a gray dot, `Rang` a blue dot for a bell; along its bottom,
   quieter (they stay on for hours), Auto Approve's 5-point green disc,
   its check from 7 device pixels up (a plain disc at 1× and 1.25×,
   where a check was a smudge), and Keep It Going's solid blue triangle,
@@ -6713,7 +6713,7 @@ it.
   (anchored flush to the top strip's bottom hairline or the side rail's right
   divider) so any tabbed app can open a hierarchical child-tab popover menu
   without overflowing the tab bar. The chosen tab is in
-  the content's colours (`.content(fill, ink)`: Terminal's screen; else
+  the content's colors (`.content(fill, ink)`: Terminal's screen; else
   a document's), outlined as the window's frame is and open onto the
   content: the line along the strip's foot stops under it. The others
   are a shade off the panel behind that line, lighter under the
@@ -6725,7 +6725,7 @@ it.
   `strip::drawn_over()`: the tab's own fill, for a mark's rim), and ends
   where the strip does: its outline meets the line along the foot on
   the line's own last row (it ran a pixel past it, a tick under each
-  lower corner and a row of a tab behind's colour under the line, at
+  lower corner and a row of a tab behind's color under the line, at
   every scale: 143 to 290 stray pixels in the two rows under a
   two-tab strip, none now). The × shows on
   the chosen tab and the one under the pointer (red under it; a badge
@@ -6736,43 +6736,43 @@ it.
   fraction of a point), titles cut short with "…"; its icon only with
   room for it, its title only with room for a few letters.
   For an ungrouped horizontal row, call `.with_overflow()` to keep
-  the selected tab and the neighbours that fit. The All Tabs button
+  the selected tab and the neighbors that fit. The All Tabs button
   opens a scrollable menu of full titles with a check by the selection.
   When space runs short, New Tab moves into that menu. Agents can read
   the visible tabs and open All Tabs for the others. Clicks, drags and
   drops still use each tab’s index in the whole row. Side strips, groups
   and rows that manage their own overflow keep their usual layout.
   `.groups(vec![StripGroup { name, color }])` and each tab's `group`:
-  a group is led by a label, a folder tab of its colour with its name in
+  a group is led by a label, a folder tab of its color with its name in
   bold capitals spaced 0.6 points (`style::label_spaced`), the ink the
   look sets for it (`Palette::label_ink`); a gap between tabs (the
   look's, 2 or 3 points), more between groups (`GROUP_GAP`, 14). Group
-  colours come from the look, never from the app:
+  colors come from the look, never from the app:
   `Palette::group_colors()` (`GROUP_COLORS`, 8, in the same order in
-  every look: red, orange, yellow, green, teal, blue, purple, grey, so
-  the index an app keeps is the same colour after the look changes) is
-  each colour's name, fill and ink. Platinum's are Mac OS 9's Finder
-  labels, Classic's (and the BeOS colours') BeOS's bright even hues,
+  every look: red, orange, yellow, green, teal, blue, purple, gray, so
+  the index an app keeps is the same color after the look changes) is
+  each color's name, fill and ink. Platinum's are Mac OS 9's Finder
+  labels, Classic's (and the BeOS colors') BeOS's bright even hues,
   every other look's its own hues; by day white names on deep fills
   (yellow and orange, and Mac OS 9's bright green and cyan, take the
   ink), at night lifted fills with a near-black name, as Chrome's tab
   groups are. With `.group_selection(chosen)` a label filled is a
   group chosen (or shown: Terminal fills every label while every group
-  is tiled) and one on the panel, its name in its colour, not; a click
+  is tiled) and one on the panel, its name in its color, not; a click
   gives `ToggleGroup(g)`, the right button `Group(g, pos)`. `chip(g, r,
   name, color, filled, hovered)` and `chip_width` draw a label anywhere
   else (Terminal's pane heads). `.closed()`: what's under the strip
   isn't the chosen tab's (Terminal's Tile All Tabs, every tab's pane),
   so the chosen tab stays closed, the line running under it.
-  Use `.tint_chosen(true)` to mix the selected tab's group colour
-  into the content colour. The mix starts at 32% on a dark background
+  Use `.tint_chosen(true)` to mix the selected tab's group color
+  into the content color. The mix starts at 32% on a dark background
   or 20% on a light one and goes up to 60% to reach 1.15:1 contrast.
-  If the colours are too close, a line in the title colour marks the
+  If the colors are too close, a line in the title color marks the
   edge facing the content. The title keeps the content's ink if it
-  reaches 4.5:1. Otherwise `chosen_folder` moves it towards whichever
+  reaches 4.5:1. Otherwise `chosen_folder` moves it toward whichever
   of black and white gives more contrast. A tinted tab keeps its
   outline along the content edge. Ungrouped tabs keep the content
-  colours. Terminal enables the tint by default. Change it in
+  colors. Terminal enables the tint by default. Change it in
   Preferences ▸ Terminal ▸ Appearance ▸ Tabs. A tab with
   `faded: Some(why)` is left out of something the window shows
   (Terminal's Hide When Tiled): its icon and title drawn at
@@ -6786,7 +6786,7 @@ it.
   rows (`STRIP_SIDE_HEADING`, 22), a gap between groups, New Tab a row
   after the last, the right edge dragged to resize (`Resize`). Its
   icons are at `WINDOW_INSET`, under the menu bar's first title
-  (`SIDE_FACE`), and its first row is centred on `STRIP_SIDE_HEAD` (as
+  (`SIDE_FACE`), and its first row is centered on `STRIP_SIDE_HEAD` (as
   a strip along the top: the pane heads beside it).
   Agents read a side label and New Tab as what shows (the label; the +
   and its name), though their whole rows take a click. A tab dragged rides as the chosen one under the pointer,
@@ -6863,7 +6863,7 @@ it.
   `types`, `filters` (a Show pop-up), `multiple`, and the app's
   `choices` (check boxes or pop-ups). Listing on a worker, following
   the folder as it changes; the folder pop-up goes up, to the standard
-  folders, favourites and recent ones; Save asks before replacing;
+  folders, favorites and recent ones; Save asks before replacing;
   Space looks in the Viewer; an item's menu has Quick Look, Open With
   ▸ and Show in Tracker.
   Workers check the initial folder, install the watch and load the
@@ -7024,7 +7024,7 @@ it.
   calls `f` after its own changes to the environment and before it waits
   for app_server. Don't start a thread before `run`: those changes need
   the program to have one thread.
-- Tips are `olo_kit::tip` (the palette's tooltip colours, BeOS's pale
+- Tips are `olo_kit::tip` (the palette's tooltip colors, BeOS's pale
   yellow in light mode): see "Tips" above.
 - `olo_kit::stay_resident()` keeps an app such as Tracker or Mail running
   after its last window closes. Users can find it in Deskbar’s optional
@@ -7131,7 +7131,7 @@ it.
   changes, and not at some later event, which would also put away a
   menu opened since. Agent Armada calls it where the project it shows
   changes (a visit, the Helm, the project removed, an agent driving the
-  window), since a menu opened over one project checked its colour and
+  window), since a menu opened over one project checked its color and
   its commands acted on the next. Drawn as
   BeOS drew them; ↑ ↓ → ← Enter Space Escape; a submenu opens
   beside its item; the pointer on a row that can't be chosen (dimmed,
@@ -7193,8 +7193,8 @@ it.
   right. A submenu is dimmed when all its items are dimmed or the app
   calls `.enabled(false)` after `.submenu(...)`. Its items and their
   shortcuts are unavailable while the submenu is disabled. The row's
-  detail can say why (Agent Armada's Accent Colour on
-  a host older than accent colours). Its opener's keys (`open_with`)
+  detail can say why (Agent Armada's Accent Color on
+  a host older than accent colors). Its opener's keys (`open_with`)
   follow the item's rule: shown while it has an item to choose, its
   detail in their place once all are dimmed, and the row is measured
   for the one it draws (`shown_opener_keys`). Agents read a row's
@@ -7252,7 +7252,7 @@ it.
   **Find is the same everywhere**: `Menu::find_items(again)` (Find…,
   Find Again, Find Previous; the review fails a window with one of the
   last two and not the other; StyledEdit's and Terminal's Find Previous
-  go the other way from their "Search backwards") and
+  go the other way from their "Search backward") and
   `Menu::find_selection`. Use `Menu::find_items_if(available, again)`
   when a window can lose its document. It disables all three commands
   while the document is unavailable. A find bar's ⇧Return (the match before) is
@@ -7388,7 +7388,7 @@ it.
   face's glyphs (a glyph drawn the first time costs a frame ~12 µs; a
   chat of new text, 3 ms), and follows the window to another scale or
   text rendering.
-- `WindowCx::warm_text(font, size, texts)` has the colour
+- `WindowCx::warm_text(font, size, texts)` has the color
   glyphs (emoji) of `texts` drawn ahead the same way, in the order
   given (shaped, then drawn on the warming thread without holding the
   text system, 16 texts at a time), kept for every window of the app
@@ -7445,7 +7445,7 @@ it.
   no input and grabs nothing), for a window too small to hold them
   (Deskbar's tray): after the pointer rests half a second, at once if
   one showed a moment ago, not after a press; below the anchor, else
-  above, slid to stay on screen; in the tooltip colours, wrapping past
+  above, slid to stay on screen; in the tooltip colors, wrapping past
   360 points. `tip::on(element, key, text)` gives any element one.
   `tip::hover_card` / `tip::recard`: the tip a `card::Card` (a title,
   value and caption, then drawings, rows with bars and notes), which
@@ -7458,7 +7458,7 @@ it.
   the paths as text), `dnd::as_link` (Olo's make-a-link type, for an
   application dragged out of Deskbar), `dnd::picture(cx, icon,
   size, label, hotspot)` (the icon faded a little, its name below in
-  the selection's colours, on whole device pixels; the name drawn on
+  the selection's colors, on whole device pixels; the name drawn on
   the CPU by `TextSystem::line_mask`), and `dnd::start(cx, drag,
   done)` while the press is down (`done` gets what it was dropped as).
   Ask for the icon's bitmap ahead (`icons::bitmap`) as the press comes,
@@ -7650,14 +7650,14 @@ it.
   `TextControl` placed over something clickable (a card) needs
   `.occlude()` on its wrapper, or the click reaches both.
 - `style::monogram(g, r, letter, fill)` (an app without an
-  icon: its initial on its colour, `ink_on(fill)` black or white by
+  icon: its initial on its color, `ink_on(fill)` black or white by
   contrast; a grid of its own for the review), `style::stop_mark`
   (BAlert's stop sign, small: an error's title), `style::latch` (a
   folding group's triangle), `style::close_box` (a ×, crisp at any
   scale). `CheckBox::height(h)` and `RadioButton::height(h)` give a
-  check box or a radio button a row's height, so it centres on the same
+  check box or a radio button a row's height, so it centers on the same
   device pixel as a field, a button or a label beside it at fractional
-  scales (elements of different heights centred in one row round their
+  scales (elements of different heights centered in one row round their
   tops apart: a radio beside a button was a device pixel off at 1.25×).
   A `BBox` tells the review where its inset is on the device pixels
   layout rounds its children to; measured unrounded, anything flush
@@ -7741,7 +7741,7 @@ it.
   letters quiet and the days of the months either side quieter, today's
   box outlined in the look's highlight, the days `chosen(first, last)`
   bold on the list's selection (outlined is today, filled is chosen: a
-  disc of the mark colour for today was louder than the day picked,
+  disc of the mark color for today was louder than the day picked,
   To-Do's reviews), a dot under each day
   in `marked(days)` (sorted), weeks from `week_start(0 Monday … 6
   Sunday)` when an app sets a first day, otherwise the regional first
@@ -7809,7 +7809,7 @@ it.
   only its mark, 18 points square (`GLYPH_BUTTON`), for an action set
   right against what it acts on in a dense row (a pane's head: split
   it, close it; a heading in a list: add to it). At rest the mark
-  alone in the secondary text colour, as a tab's × is; its + a point
+  alone in the secondary text color, as a tab's × is; its + a point
   thick and nine across, as heavy as the split mark's lines and the ×'s
   strokes beside it (a tab strip's +, alone at its end, is heavier);
   under the pointer a push button's face. `name` is what agents read and its tip; give
@@ -7832,7 +7832,7 @@ it.
   across, color)`, `split_mark(g, center, down, color)` (a pane and
   the line a split would draw, its halves equal; every edge counted in
   device pixels from its corner and no part drawn twice, so a
-  see-through colour is even), and `dot(g, center,
+  see-through color is even), and `dot(g, center,
   across, color)` (a status light, a mark on an icon's corner). Rex's
   panes and hosts (2026-11-22: it drew four buttons of its own at
   fractions of a point; framed at rest, three in each pane's head
@@ -7843,10 +7843,10 @@ it.
   "near-level"); with `cut_words(true)` too, it is cut where a word
   ends, as one not beside anything is (it was cut inside one: Olo Agent
   Armada's head on one line read "session ne…").
-- `widgets::ColorControl::new(id, rgb)` (BColorControl: grey, red, green
+- `widgets::ColorControl::new(id, rgb)` (BColorControl: gray, red, green
   and blue ramps with markers to click or drag, the lane pressed in
-  keeping the drag, and Red/Green/Blue fields following the colour unless
-  typed in; `on_change` gets each new colour) and `ColorWell::new(color,
+  keeping the drag, and Red/Green/Blue fields following the color unless
+  typed in; `on_change` gets each new color) and `ColorWell::new(color,
   size)`, its sample; `color_control_height()` sizes a well beside it.
   `pictures::thumbnail(cx, path, px)`: a picture file no bigger than `px`
   device pixels, decoded on a thread of its own and kept by path, mtime
@@ -7855,7 +7855,7 @@ it.
   in a theme other than the current one (Preferences ▸ Themes). `StringView::small`
   sets it in the small size.
 - `widgets::ThumbnailPicker::new(id, thumbnails, selected)` (pictures
-  to pick one from, wrapping in `width`, labelled under each, the chosen
+  to pick one from, wrapping in `width`, labeled under each, the chosen
   one on a `style::selection_plate`; a click chooses, a double click
   opens, or a click opens with `.click_opens()`; the arrows move it, and
   a choice's own key opens it; `RadioButton`s to agents; `height_for`
@@ -7878,7 +7878,7 @@ it.
   while not, and no window read; `jato dev run -p olo-capture --example
   live` measures it in a test desktop). `Cell::icon_text(g, icon, fallback,
   text)`: a list cell's 16-point icon and name, which names its row.
-  `Cell::ground` is the colour its row is drawn on, selected or not:
+  `Cell::ground` is the color its row is drawn on, selected or not:
   quieter text in a cell is `style::secondary_on(p, cell.ground)`.
   `image_view::from_bgra` makes a picture of pixels in the kit's own order
   (a captured frame). A `TextControl` whose field is disabled
@@ -7901,7 +7901,7 @@ it.
   frame drawn from it.
 - A closed window lets go of its callbacks (and the views they hold) as
   it drops, not once the platform's tidying task runs: a view that
-  answers something as it's released (a portal dialog cancelled) does
+  answers something as it's released (a portal dialog canceled) does
   so at once.
 - What agents read of a window that isn't showing (on another
   workspace, minimized, covered) is as it is now, not as last drawn: it
@@ -7922,7 +7922,7 @@ it.
   icons.) Use `.sections()` when rows name pages. The review flags
   a clipped page name or heading. A list of screens may shorten
   names and give the full name in a tip. The sidebar supplies
-  `ground` and `edge` colours for controls on it. The arrow keys
+  `ground` and `edge` colors for controls on it. The arrow keys
   skip headings and scroll the chosen row into view.
   A sidebar with `.sections()` exposes pages as `Tab` with
   zero-based `row` and a page count in `rows`. Headings do not count.
@@ -7935,7 +7935,7 @@ it.
   before (`tall_at`), and headings and values are in `secondary_text`.
   A heading's words stand low in its row, their middle
   `HEADING_MIDDLE` over the row's foot: what an app sets on a
-  heading's line beside its words is centred there (Agent Armada's
+  heading's line beside its words is centered there (Agent Armada's
   marks of who else is in a project, on its Agents heading).
   For a flat list of filters below the pages, `Sidebar::checked_scope(controls)`
   marks the current filter with a check and keeps the page selection
@@ -7979,7 +7979,7 @@ it.
   `sidebar::width` counts both.
   `.symbols(paint)` draws the rows' icons with the app's own painter in
   one quiet ink, for a sidebar whose rows have counts or lights in
-  colour beside them.
+  color beside them.
   **A sidebar and a list under it as one list.** Pages over the things
   of one page (Agent Armada's pages over its agents) share one
   selection and the arrow keys:
@@ -8024,7 +8024,7 @@ it.
     (`.mr(px(1.0 / cx.scale_factor()))`), as the sidebar's own rows
     stop, so the bands end together. A cell that draws a mark with a
     cut-out, or an ink made readable against what is behind it, asks
-    `sidebar::row_behind(p, selected, focused)` for that colour: the
+    `sidebar::row_behind(p, selected, focused)` for that color: the
     row's band, or the sidebar's ground.
   `crates/kit/examples/sidebar.rs` shows the two together
   (`SIDEBAR_AGENTS=N` for a list that scrolls).
@@ -8033,26 +8033,26 @@ it.
   focused, hovered)` works the selection out over the sidebar's own
   ground (`sidebar::ground`, darker than a panel), so a row chosen
   without the keyboard is as far from what is round it as one in any
-  other list. The row under the pointer is that ground taken towards
-  its ink, with none of the selection's colour, half as far from the
+  other list. The row under the pointer is that ground taken toward
+  its ink, with none of the selection's color, half as far from the
   ground in lightness as the row chosen without the keyboard: darker in
   a light look, lighter in a dark one. (Until 2026-12-17 it was a fixed
   shade of the panel, heavier in a light look than the chosen row
   beside it, which read as two rows chosen.) A program that draws a
   sidebar row by hand asks `row_ground` for it, as To-Do's New List row
   and Agent Screens' two sidebars do. A row drawn by hand on another
-  panel ground asks `style::hovered_ground(p, ground)` for its colour under
+  panel ground asks `style::hovered_ground(p, ground)` for its color under
   the pointer, beside `style::selection_ground` for the chosen row, as
-  Mail's mailboxes do. No row copies the colours.
+  Mail's mailboxes do. No row copies the colors.
   **The row chosen with the keyboard is never nearer the ground than
   the row chosen without it**, on a sidebar, a panel or a list's own
   ground. `selection_ground(p, ground, true)` uses the look's own
   selection where that already stands a step beyond the unfocused row:
   on a white list, and in most dark looks. On a light panel or sidebar
-  it moves from the selection towards the look's highlight until it is 3
+  it moves from the selection toward the look's highlight until it is 3
   lightness units darker than the unfocused row (the default look's
   sidebar: 162 193 242 with the keyboard, 183 202 227 without; the BeOS
-  look's greys, 181 and 190). In a dark look the unfocused row sits
+  look's grays, 181 and 190). In a dark look the unfocused row sits
   halfway between the ground and the selection, or further from the
   ground when needed to stay at least 6 CIE L*a*b* units away (such as
   Nord on a panel), and the focused row is at least 3 units further
@@ -8063,33 +8063,33 @@ it.
   show Night Light, so
   `the_row_with_the_keyboard_is_the_deeper_band_in_every_look` applies
   its default 3,600 K gains and checks the band order under them too.
-  A person's own colours (Preferences ▸ Themes ▸ Customize…) may not
+  A person's own colors (Preferences ▸ Themes ▸ Customize…) may not
   supply those steps: a highlight lighter than the panels, a dark
   look's selection darker than its ground, or Documents and a highlight
-  whose mix is a grey. So a pair of rows is kept only where it stands
+  whose mix is a gray. So a pair of rows is kept only where it stands
   (the row without the keyboard 6 from the ground in CIE L*a*b*
   distance, the keyboard's row 3 further and the same way, each less
   half a unit of slack) and can be read (words read at 4.5:1 on the
   ground are read at 4.5:1 on their row). Where the look's own steps
-  give no such pair, the rows go towards the highlight itself,
+  give no such pair, the rows go toward the highlight itself,
   whichever side of the ground it is on: 6 lightness units without the
   keyboard, or halfway there where that is nearer, and the highlight
-  with it. A pale yellow highlight on grey panels stays the keyboard's
+  with it. A pale yellow highlight on gray panels stays the keyboard's
   row, and so does an orange beside blue Documents. That needs the
   highlight 9 from the ground. Where the highlight is the ground's own
-  colour or close to it, both rows are the ground itself taken towards
+  color or close to it, both rows are the ground itself taken toward
   black or white, 6 lightness units without the keyboard and 3 more
-  with it: towards the side the look's ink is on, or away from it
-  where a grey ink could not be read there. Where no pair can be read
+  with it: toward the side the look's ink is on, or away from it
+  where a gray ink could not be read there. Where no pair can be read
   (an ink only just read on a white list), the rows are the first pair
   that stands, so that list keeps the look's own selection
   (`a_persons_own_colours_keep_both_rows`). The row under the pointer
   goes the way the chosen row goes, and away from the ink where its
   words could be read on the ground and not a step nearer the ink.
-  Either way it stops half as far from the ground in colour as the
+  Either way it stops half as far from the ground in color as the
   chosen row: on yellow panels two units of lightness are most of the
   way to white.
-  `selection_ground` keeps its last four answers by the colours they
+  `selection_ground` keeps its last four answers by the colors they
   were asked for, so the chosen rows a list paints together work the
   band out once.
 - `widgets::SidePane` and `side_divider(&pane, x, top, height, name,
@@ -8157,12 +8157,12 @@ it.
 - `widgets::light(Light)`, `light_of(light, across)`, `busy_of(across)`
   (`widgets/light.rs`): a status light before a line of words that
   says how a thing stands, 8 points across (`LIGHT`), in the look's
-  own colours: `Light::On` (green), `Waiting` (the look's orange),
-  `Down` (red: something went wrong) and `Off` (grey: nothing wrong,
+  own colors: `Light::On` (green), `Waiting` (the look's orange),
+  `Down` (red: something went wrong) and `Off` (gray: nothing wrong,
   not in use); and `busy_of`, three quarters of a ring in its place for
   a thing being done now, in the neutral slate of what says how far and
   nothing more (`style::neutral_bar`; `paint_busy` drawn by hand): not
-  a light's colour, as the design lessons have in-progress marks (an
+  a light's color, as the design lessons have in-progress marks (an
   orange ring, it was the waiting light to a still eye: Opus's look,
   2026-11-29). Still, as a light is; a thing being done that is seen
   happening (a working agent: Rex's Activity, Armada's tree, its head
@@ -8175,14 +8175,14 @@ it.
   spinner animation when the agents are working like the ones in the
   rex terminal do": Rex's look exactly). A round dot on whole device pixels at any scale
   (`style::dot`); `Down` a square, seven eighths of the dot across, so
-  it is told from `On` by its shape too, in grey and to an eye that
+  it is told from `On` by its shape too, in gray and to an eye that
   doesn't tell red from green. Rex's
   windows had them first (its `panels`); Token Manager's Hosts
   window is the second app to, so they are the kit's (2026-11-23).
   What a light means for a thing is the app's to say (Rex:
   `panels::light_for` a connection). `Waiting` is a hollow ring two
   points wide in amber (`AMBER_RING`), so it isn't read as `On` or
-  `Down` by its colour alone. A light drawn by hand (in a list's cell,
+  `Down` by its color alone. A light drawn by hand (in a list's cell,
   a canvas) is `widgets::paint_light(g, centre, across, light)`, the
   same pixels.
 - `widgets::Indicator::new(name, mark).on(bool).says(tip)`: a small
@@ -8228,7 +8228,7 @@ it.
     screen of dotted text, four rows two apart a speaker's grille,
     three rows four apart an empty tray. Three things this taught:
     sketch a mark's squares on its grid (a Python picture of a dozen
-    candidates beside its neighbours, at true size and enlarged)
+    candidates beside its neighbors, at true size and enlarged)
     before building any; draw a reviewer's list of cells exactly and
     look at it yourself; and when the two reviews pull apart, or one
     asks for the opposite of what it asked before (side spans in the
@@ -8286,13 +8286,13 @@ it.
   along its foot and right, softer than the plate's outline, which is
   the crisp edge; its ground a step under the panel), and every segment
   is a plate set in it, a push button's outline, bevel and face
-  (`Button`'s colours), its corners round the trough's own centre: the
+  (`Button`'s colors), its corners round the trough's own center: the
   ones not chosen raised, as a push button at rest, the chosen one
   pushed in, as the push button that stays down (a chosen tool's: its
   bevel the other way round, its face a step darker, in the dark look
   the recess of a toggle that is on). In this desktop pressed means on
   (Opus 5.5's look at Rex, 2026-11-24: the chosen one raised and the
-  others on the trough's grey read as inverted; and in the dark look
+  others on the trough's gray read as inverted; and in the dark look
   Rex's chosen Transcript was the lightest thing there). The trough's inside is shared equally between the segments
   and a plate is its share less a point of ground on all four sides, in
   whole device pixels (`slots`), so a plate is the same size first,
@@ -8301,25 +8301,25 @@ it.
   a name has 3.7 points of the face over and under its capitals (a
   smaller one, 20 points with 2 over and under, Ben called "way too
   squashed" in Phone's header, and it is gone). Every name is in the
-  text's own colour and the chosen one's in semibold (bold, as a chosen
+  text's own color and the chosen one's in semibold (bold, as a chosen
   tab's name is, was a touch too strong on its plate: Ben). One that can't be used draws its own look (it is
-  not faded besides): names and marks in the colour for text that can't
+  not faded besides): names and marks in the color for text that can't
   be used, the plate and the trough's shade half way to the ground,
   the same in the light look and the dark. It was chosen of five looks
   drawn, built and pictured the same way (the chosen one
   held down; this; two slanted folder tabs with the chosen one in the
   window tab's yellow or in the selection's blue; one round-ended frame
-  with a slant-edged chosen segment in either colour): Ben asked for "a
+  with a slant-edged chosen segment in either color): Ben asked for "a
   poll from the other agents", and both reviewers ranked this first in
   both polls, because it is a well and a button, which the desktop
   already has; it can't be taken for a second tab strip beside the real
   one; and it leaves yellow (the focused window) and blue (what is
   selected) meaning what they mean. A `Segment` is its name, with a
   `Mark` before it (`.mark(Mark::Terminal)`, `Mark::Pulse`: a small
-  drawing in the name's colour, on whole device lines; a colour icon at
+  drawing in the name's color, on whole device lines; a color icon at
   this size is a smear at 1×; one device line to 2×; the other marks,
   `Keyboard`, `Bridge`, `Book` and `Jar`, are an `Indicator`'s: below) and a count after
-  it (`.count(n)`: a disc in the look's notice colour, "99+" over 99,
+  it (`.count(n)`: a disc in the look's notice color, "99+" over 99,
   nothing for none; `.waiting(n)` where what it counts waits for the
   person's answer, the disc in the orange an agent asking is marked with,
   as Rex's Activity counts; 14 points, its middle on the plate's middle, a
@@ -8331,7 +8331,7 @@ it.
   whole. A segment that counts keeps a disc's room in the control's
   width and in what fits while nothing waits, so the control is no
   wider and loses no mark when the first one comes; what it holds is
-  centred as drawn. Segments are equally wide: as the widest needs, or
+  centered as drawn. Segments are equally wide: as the widest needs, or
   sharing `.width(w)` (a sidebar's). In a control too narrow for six
   points of the plate beside what a segment holds, the marks go first,
   then the room is let down to four points; then, if an equal share
@@ -8360,7 +8360,7 @@ it.
   chosen tab's content as its child (BTabView: the tab strip's folder
   tabs, so there is one tab look, over a raised panel: outlined, lit
   along its top and left and shaded along its bottom and right; the
-  chosen tab in the panel's colour and open into it, its name in bold,
+  chosen tab in the panel's color and open into it, its name in bold,
   the others a shade off it, darker in both looks (in a dark one a
   quarter of the way to black, about ten levels: lighter, they read as
   in front of the chosen one, and an eighth read as no change); the
@@ -8394,18 +8394,18 @@ it.
   (`ScrollHandle::max_offset`), so its column and buttons line up with
   the other pages'; while it's chosen the review's pane is the frame's
   inside.
-- `TabView::enabled(false)`: every tab's name greyed and its frame's
+- `TabView::enabled(false)`: every tab's name grayed and its frame's
   lines half way to the panel, as a control that can't be used is faded
-  (grey names over a frame at full strength read as a fault; what its
-  page shows is its app's to grey), nothing chosen by a click or a key
+  (gray names over a frame at full strength read as a fault; what its
+  page shows is its app's to gray), nothing chosen by a click or a key
   (agents read it as disabled); `light_room()`
   keeps a status light's room after each tab's name whether it has
   one or not (`lights`), so the names don't move as lights come and go;
   a tab with no light has its name in its middle all the same (left of
-  it, General stood off centre for a mark it hadn't).
+  it, General stood off center for a mark it hadn't).
   A tab's mark is the status light itself at its own size (`LIGHT`, 8
   points): the waiting light a ring, a failure a red square, so the
-  two differ by shape as by colour. `TabView::badges(badges)` places a
+  two differ by shape as by color. `TabView::badges(badges)` places a
   count `MARK_GAP` after the tab's name. `places()` includes the count's
   width alongside `lights`.
   **One count disc.** Every count beside a name is `style::count(g, x,
@@ -8428,11 +8428,11 @@ it.
   2×. They start on a device pixel, as every label does, the one that
   puts their ink nearest the middle, so it is within half a pixel of
   it. (Set to the quarter pixel, a "3" six pixels tall was a blur at
-  1×.) Never centre figures in a disc with `style::label`; add a size
+  1×.) Never center figures in a disc with `style::label`; add a size
   to the kit if a new place needs one. `style::corner_count(g, right,
   top, figures, fill, ink, ground)` is that size for a count on an
   icon's corner (Deskbar's tray: 10 pt, 8 pt figures, ringed in the
-  ground's colour). Deskbar's tray icons are 16 pt on a 22 pt pitch,
+  ground's color). Deskbar's tray icons are 16 pt on a 22 pt pitch,
   which leaves a count 3 pt to hang past its icon, so a 13 pt disc
   there would cover 10 of the icon's 16 points. The corner count is
   drawn by the same rules, and the layout review takes it for a mark
@@ -8551,7 +8551,7 @@ it.
 - `editor` (StyledEdit's text; see "The text editor" above): styled
   text in paragraphs, laid out by `editor::layout` (shaped once by
   the text system, placed in rows: wrapping at spaces and hyphens,
-  tab stops left, centre, right and decimal, alignment and
+  tab stops left, center, right and decimal, alignment and
   justification, pictures as characters, emoji). The app keeps an
   `Editor` and implements `Document`. It supplies `text`, the styles
   for each paragraph in `spans`, and its format in `paragraph`,
@@ -8603,7 +8603,7 @@ it.
   menu. `Options`: editable, wrap, alignment,
   justification, margins, background, `spelling` (misspelled words
   underlined, checked on a worker paragraph by paragraph, once until
-  they change; `respell` after a word is learnt) and `pages` (set on
+  they change; `respell` after a word is learned) and `pages` (set on
   sheets of paper down a desk as they print, rows that don't fit
   moved to the next page; `sheets()` for the app's header and
   footer). Only what shows is laid out, measured ahead a millisecond
@@ -8627,15 +8627,15 @@ it.
   into what it's shared as. The
   view is kept on the paragraph at its top through edits above it and
   relayouts; at the very top it stays there (on pages, the first
-  sheet's top). On a dark document the text's own colours are made
+  sheet's top). On a dark document the text's own colors are made
   lighter until they read (4.5:1, as `olo_theme::readable`; printed and
   saved as they are).
 - `widgets::Ruler` (StyledEdit's, after Gobe Productive's and
   ClarisWorks', `ruler::HEIGHT` 26 points high): a paragraph's indents
-  (first line, left, right) and tab stops in inches or centimetres
+  (first line, left, right) and tab stops in inches or centimeters
   (`ruler::metric()`, as the locale measures), dragged
   (`RulerEvent::Changed`; snapping to sixteenths of an inch or quarter
-  centimetres), a stop added with a click and taken off by dragging it
+  centimeters), a stop added with a click and taken off by dragging it
   away, a double click or a right press for a stop's kind, a line down the text where the marker held goes (`guide()`).
   `set(setting, origin, width)` from the text's place across the
   window, and `follow(origin, width)` from `EditorHost::text_moved` as a
@@ -8661,12 +8661,12 @@ it.
   of its own opens its windows. A window on All Workspaces is on each of
   them, and one not placed yet on none.
 - `icons::paint_tinted(g, b, name, tint)`: an icon with its
-  colours multiplied (a selected one darkened, as Tracker's), still a
+  colors multiplied (a selected one darkened, as Tracker's), still a
   texture pixel to a device pixel (two image triangles).
-- `icons::paint_grey(g, b, name)`: an icon in greys alone (the
-  painter's greyscale sprite), a texture pixel to a device pixel: the
+- `icons::paint_grey(g, b, name)`: an icon in grays alone (the
+  painter's grayscale sprite), a texture pixel to a device pixel: the
   small icon of a list row that says what kind the row is, whose
-  colours must never be read as a status's or a provider's (Olo Agent
+  colors must never be read as a status's or a provider's (Olo Agent
   Armada's Activity). An icon the same on every row is left out instead.
 - A window is never opened smaller than 1×1: a layer anchored to every
   edge (the desktop) is given 1×1 and app_server sizes it; asked for
@@ -8720,12 +8720,12 @@ saved moments ago; not in Rescue, not while locked, `OLO_NO_VEIL` to
 skip it), shows at least 0.9 s (so it's seen, not flashed: windows can be
 back in a third of a second), lifts once as many windows are back as
 were saved (or after 6 s) and fades over 0.4 s. A solid background and,
-centred, a picture drawn once per display, scale and stage with
+centered, a picture drawn once per display, scale and stage with
 tiny-skia: the logo pre-scaled offline to each scale's width
 (`data/brand/sizes/olo-logo-on-dark-W.png`, `tools/mkbrand.py`, 256
 points: 256 to 512 pixels) and the icons at 64
 points from the set's sizes, both pixel for pixel (between-scales take
-the next size down, centred: never resampled); a frame only as a stage
+the next size down, centered: never resampled); a frame only as a stage
 is reached and through the fade. `OLO_VEIL_SHEET=/var/tmp/veil.png jato dev
 test -p app_server --lib veil_sheet -- --nocapture` draws its stages at 1, 1.5 and 2×.
 The same is **Olo's start-up screen** as a session starts: olo-session
@@ -8911,7 +8911,7 @@ for a 3-second `sleep`.
   buffer's recipe, with descriptors.
 * When app_server goes away, the proxy tells each program what a
   restart ends: pointer and keyboard leave, frame callbacks fire, popups
-  are dismissed, selections are cancelled. The program's requests wait.
+  are dismissed, selections are canceled. The program's requests wait.
   On the next app_server the proxy remakes the objects with the same
   ids. It matches displays by the connector names the program received.
   A missing or duplicate name retires that display's old registry entry.
@@ -8976,7 +8976,7 @@ for a 3-second `sleep`.
   app_server's own idle timer. Requests whose effect lasts (`slot()` in
   `client.rs`: a dialog's modality, a surface's alpha or content type, a
   virtual keyboard's keymap) are replayed after a restart. Objects the
-  restart ends get their end events (data sources are cancelled, drm
+  restart ends get their end events (data sources are canceled, drm
   leases finish, tablets are removed). What a restart must not do to a
   program (each one ended Chrome, Slack, the GNOME portal and every GTK
   and Qt program at upgrades, 2026-11-04 and -05):
@@ -9545,12 +9545,12 @@ re-executes with the same arguments. If the new version can't be started,
 the call returns and the service goes on. SIGTERM and SIGINT still end a
 waiting service at once, and remove its marker. `check_stale` leaves a
 marked service alone, so `Upgrade` re-executes after 5 minutes even if the
-loop is stuck or the notification centre doesn't answer. Notifications
+loop is stuck or the notification center doesn't answer. Notifications
 not sent by then are lost. `hand` names the descriptors that stay open for
 the new version, at the limit too. The new version takes each with
 `restore::handed(NAME)` before it does anything else.
 `tools/dev/test_upgrade.rs` upgrades a real service in a test,
-with a session bus and a notification centre of its own
+with a session bus and a notification center of its own
 (`apps/{todo,calendar,mail}/tests/upgrade.rs`).
 
 A new olo-session re-executes itself without a
@@ -10020,7 +10020,7 @@ with `--revert-plymouth`.
   The field is for whatever PAM asks. PAM's own question for the password
   is never shown, since the field says “Password” (nor is a question
   without words). Any other (“Verification code:”) shows at once in the
-  panel's text colour, 6 points under a refusal or a notice, or in their
+  panel's text color, 6 points under a refusal or a notice, or in their
   place, and stays while the person types. The field then has no hint, has
   the question as its name for agents, and shows what is typed where PAM
   asked for that (`PAM_PROMPT_ECHO_ON`). It is emptied each time it is for
@@ -10103,14 +10103,14 @@ with `--revert-plymouth`.
   lock screen sets the same two from the session's environment
   (`auth::speak_the_computers_language`), before it starts a thread.
 * **Remote Desktop before sign-in** (#152; the service's side is in
-  "Remote Desktop's service"). Olo Doctor enrols the person who allows
+  "Remote Desktop's service"). Olo Doctor enrolls the person who allows
   it, with an administrator's password (`olo-doctor
   --remote-desktop-before-sign-in`, `Step::EnrolRemoteDesktop`): their
   name in `/etc/olo/remote-desktop-before-sign-in` (root's, mode 0644,
   one person a computer; `--status` prints it), and lingering turned on
   for them so their user unit starts with the computer. Lingering is
   turned on first and the name written after it, so a refused linger
-  leaves the enrolment as it was; where the name can't be written,
+  leaves the enrollment as it was; where the name can't be written,
   lingering turned on for it is turned off again (lingering that was on
   before stays). Doctor exits 3 when the administrator's password isn't
   given, which Preferences takes as a quiet cancel: only when pkexec says
@@ -10203,7 +10203,7 @@ from logging in):
   sessions' does: writing to a terminal taken away failed and ended
   olo-session and app_server (Rust's `eprintln!` stops a program when
   it can't write).
-* **A display manager to SELinux.** Its program is labelled `xdm_exec_t`
+* **A display manager to SELinux.** Its program is labeled `xdm_exec_t`
   so it runs as `xdm_t`, as GDM's daemon does (`/usr/sbin/gdm`); its
   socket's folder `xdm_var_run_t` and the greeter's home
   `xdm_var_lib_t`, as `/run/gdm` and `/var/lib/gdm` are (recorded with
@@ -10214,7 +10214,7 @@ from logging in):
   through the system's own copy of olo-session (`olo-session --exec
   PROGRAM…`, which only hands over), as GDM's starts through
   gdm-wayland-session: SELinux moves into the person's domain as it
-  starts a system program; `~/.local/bin/olo-session` (labelled
+  starts a system program; `~/.local/bin/olo-session` (labeled
   `gconf_home_t`, as everything in `~/.local`) is no program the login
   screen's domain may start.
 * **Only the ways in this computer has**: a fingerprint where Fedora's
@@ -10279,7 +10279,7 @@ it's missing, copy the theme, keep the old settings once, write
 (`Step::RebuildInitramfs`: dracut `--regenerate-all`, its progress
 streamed from its `--verbose` lines). Nothing on an atomic system, or
 without Plymouth. `tools/install-login.sh --plymouth` does the same by
-hand. Why each file is as it is (two-step's centring, its frame choice,
+hand. Why each file is as it is (two-step's centering, its frame choice,
 where it starts the bullets) is in the module's comment.
 
 **The start-up chime as the computer starts** (`apps/chime`, bin
@@ -10421,8 +10421,8 @@ with the same test filter. Keep the failure output. Drive the window
 someone uses (through `tsession`), a command, a protocol another program
 speaks, a file on disk, a format something else parses or an API another
 crate calls. Check what comes out. Two tests for one
-behaviour (a window's words as drawn and the model behind them) are one
-too many, and a name says the behaviour ("a name taken keeps both"),
+behavior (a window's words as drawn and the model behind them) are one
+too many, and a name says the behavior ("a name taken keeps both"),
 never the review or round that found it. TEST-AUDIT, which read every
 test Olo has (4,363, 2026-11-30), found the suite mostly this way; these
 five kinds are what it cut, each a real test here:
@@ -10439,9 +10439,9 @@ five kinds are what it cut, each a real test here:
   `the_bottom_of_the_brightness_is_off_and_a_session_never_starts_there`
   drives on the real panels.
 - **A review-round suite**: `crates/rex-link/src/agentd/service.rs`'s
-  `round3_review_regression_suite` holds nine behaviours, re-tests the
+  `round3_review_regression_suite` holds nine behaviors, re-tests the
   round's own review items, and is named after the round. A round's
-  findings end as tests of their behaviours, in the file of what they
+  findings end as tests of their behaviors, in the file of what they
   test.
 - **Private state where a public result exists**: the same file's
   `a_box_is_what_the_latest_reading_says` drives `Live::box_after`
@@ -10801,7 +10801,7 @@ pixels. The original modes stay available, plus the current size while
 it differs. Without the variable only the original modes are accepted.
 app_server binds the new framebuffer before accepting a size. If that
 fails, the viewer keeps the previous mode and picture. A resize keeps
-neighbouring displays together and refits windows even when the request
+neighboring displays together and refits windows even when the request
 also sets `enabled` to true on a display that's already on.
 
 The startup modes still offer 60 and 120 Hz. The limit on an agent's
@@ -10854,7 +10854,7 @@ device pixel for each frame that passed: at the end of a glide a view
 that draws only when what it shows moves has nothing to draw in
 between), how evenly it moved
 (each frame's step against the fingers' speed; the glide's against its
-neighbours, as it slows evenly; each notch easing out with no step
+neighbors, as it slows evenly; each notch easing out with no step
 bigger than the one before; both only until the content reaches its end,
 whose rubber band and bounce aren't the fingers'), frames that drew
 without moving, how long the first move took to show and the slowest
@@ -10873,7 +10873,7 @@ screen. tsession won't start without one (`TSESSION_BUSD` for a busd of
 your choosing, or, with no `olo-bus` built, the busd it builds under
 `~/.cache/olo-dev` with `tools/dev/busd-lenient` the first time on a new
 machine). To see a
-test's notifications, run its own centre:
+test's notifications, run its own center:
 `$T run NAME olo-notifications --bus unix:path=/var/tmp/olo-dev/NAME/bus`.
 
 And every session is fenced off from what the computer has one of. Rex:
@@ -10977,8 +10977,8 @@ no business on that GPU at all. What it draws is the same to within
 two levels in a pixel here and there (99.67% of a Preferences
 window's pixels identical, the rest text's edges: the two
 rasterizers round coverage differently), so pictures, the layout
-review and the lints are as good; judge colour and spacing from
-them as before, and a hairline's exact grey on the GPU.
+review and the lints are as good; judge color and spacing from
+them as before, and a hairline's exact gray on the GPU.
 
 Kept so by more than the variables (the same review): `tsession`
 refuses to start a software session without Mesa's EGL vendor file.
@@ -10995,7 +10995,7 @@ override the driver chosen); and in one, NVIDIA's library, its video
 encoder and decoder and VA-API aren't started at all
 (`OLO_HEADLESS_RENDERER=software` says so to `gpu_tuning::nvml`,
 `olo_video`'s `nvidia_card::usable`, `olo_vaapi`). app_server's own
-test that converts colours on the GPU opens a real render node: it
+test that converts colors on the GPU opens a real render node: it
 is run on purpose now (docs/IGNORED-TESTS.md).
 
 `TSESSION_GPU=1 tsession start …` puts a session on the GPU (the
@@ -11309,24 +11309,24 @@ one by one, the Studio Display was two displays, 5120 × 2880 and a
 others are displays of their own again. A tiled monitor offering no
 whole picture is still a display per tile.
 
-**Colour: wide gamut and HDR.** Each display's colours come from its
+**Color: wide gamut and HDR.** Each display's colors come from its
 EDID (`olo_system::edid::color`: the base block's chromaticities,
 CTA-861's colorimetry and HDR static metadata, DisplayID 2's display
 parameters, where a laptop's panel keeps its native primaries and
 luminance) as protocol's `DisplayColor`, kept with its `Output`
 (app_server's `color.rs`). How it's drawn (Preferences ▸ Display ▸
-Colour, kept per monitor in its `OutputConfig`):
+Color, kept per monitor in its `OutputConfig`):
 
 - *Plain*: an sRGB display, or a wide one set to Vivid. Nothing
   converted, clients' buffers straight to planes as ever.
-- *Accurate* (a wide display's default): sRGB's colours converted into
+- *Accurate* (a wide display's default): sRGB's colors converted into
   the display's gamut as they're drawn, so sRGB's red is sRGB's red on a
   P3 panel. Olo's Smithay renderer does it (`gles::color`): a frame
   draws into a `ColorTarget`, a texture holds a `ColorSource` (sRGB
   unless it says), and when they differ the default texture program's
   `COLOR` variant decodes (gamma 2.2: what sRGB displays do), converts
-  between primaries in light (white adapted by Bradford, so greys stay
-  grey), clips and encodes; solid colours are converted on the CPU.
+  between primaries in light (white adapted by Bradford, so grays stay
+  gray), clips and encodes; solid colors are converted on the CPU.
   Clients' buffers don't go straight to planes then (they'd show
   unconverted); the pointer still may, its pixels converted as they're
   copied onto the cursor plane (below).
@@ -11403,8 +11403,8 @@ threads for a megapixel or more: a 1080p picture 4.6 ms, 4K 14.6 ms
 rather than sRGB (`Frame::to_rgba_wide`, tagged so: `Picture::p3`,
 `RenderImage::with_gamut`), and Viewer's window draws in P3 while one
 shows (`PreviewEvent::Gamut` from its first picture), as for a wide
-photo: on a P3 panel its colours aren't clipped to sRGB's. Viewer's
-facts say it ("Colour: HDR (PQ), BT.2020, mastered to 1,000 cd/m²").
+photo: on a P3 panel its colors aren't clipped to sRGB's. Viewer's
+facts say it ("Color: HDR (PQ), BT.2020, mastered to 1,000 cd/m²").
 On a display whose HDR is on, Viewer draws an HDR video's window in
 HDR10 (the kit's, below) and the player makes its pictures HDR10's
 (`Video::draw_hdr`: `Frame::to_pq_half`, half floats of PQ in BT.2020,
@@ -11412,7 +11412,7 @@ the stream's own PQ as it is, HLG and SDR converted): its highlights
 shine as mastered, its paper white at SDR's; where the window can't, P3
 or sRGB as above. (The preview tells its window when its video turns
 out HDR, `PreviewEvent::Gamut`, whichever picture showed first.) HEVC's
-colour is also read from its stream (the SPS's VUI, `hevc::colour_of`,
+color is also read from its stream (the SPS's VUI, `hevc::colour_of`,
 through the vendored rust_h265's `stream_colour`), where the container
 says nothing: many files say HDR10 only there. `tools/dev/hdr-check
 --clip VIDEO` plays one in Viewer on the pretend HDR screen. Chromium's
@@ -11420,7 +11420,7 @@ says nothing: many files say HDR10 only there. `tools/dev/hdr-check
 on its SDR bear, so it blows out, as tagged) reads as HDR and reaches
 the display's 1,600 cd/m² there.
 
-The display hardware's own colour stages (the CRTC's degamma, CTM and
+The display hardware's own color stages (the CRTC's degamma, CTM and
 gamma LUTs; Intel's per-plane pipelines, `COLOR_PIPELINE`) aren't used:
 their lookup tables are uniformly spaced, 129 and 1024 entries, and
 darks lose 10 of the first levels re-encoding light (PQ, worse). The
@@ -11434,12 +11434,12 @@ against the CPU's. A headless screen pretends to be wide or HDR with
 tagged PQ and one untagged (`color_probe`), the screen's own buffer read
 back (`{"type":"screenshot","as_shown":true}`, headless: what a display
 would be sent, not the sRGB picture a screenshot is) and checked against
-what's computed: greys kept and sRGB's blue as P3's numbers in Accurate
-SDR; in HDR, sRGB's grey at its light against SDR's 203 cd/m², PQ's 100
+what's computed: grays kept and sRGB's blue as P3's numbers in Accurate
+SDR; in HDR, sRGB's gray at its light against SDR's 203 cd/m², PQ's 100
 cd/m² as it is, nothing above SDR's white.
 An `as_shown` request reads the next frame, including on a mirror.
 The mirror measures windows at the source's scale, fits them to its
-own screen and encodes the result in its own colours. Only the source
+own screen and encodes the result in its own colors. Only the source
 sends frame callbacks, presentation feedback and `Painted` events.
 The request returns an error if the display disconnects or can't draw
 that frame. The renderer retries a failed HDR buffer allocation on the
@@ -11456,7 +11456,7 @@ drawn in HDR10 for looking at a panel by eye: SDR's white beside 400,
 ones far brighter than the white and the first two below next to
 black; undecoded, PQ taken as gamma, all of them washed out).
 
-Programs say what colours their windows hold with `wp_color_management_v1`
+Programs say what colors their windows hold with `wp_color_management_v1`
 (`color_management.rs`, version 1): parametric image descriptions only
 (gamma 2.2, sRGB, linear and PQ; sRGB, BT.2020, DCI-P3, Display P3 and
 Adobe RGB, or any primaries; luminances; mastering metadata taken and
@@ -11466,7 +11466,7 @@ its buffers from it as they're drawn (`Frame::set_texture_color`), never
 straight to a plane. A new description redraws the whole surface,
 even when its commit attaches no buffer. The parent commit applies the position
 from `wl_subsurface.set_position` and the child's committed state.
-The child's next buffer, damage and colour description wait for the
+The child's next buffer, damage and color description wait for the
 child's own commit.
 
 A display's description tells app_server how to draw for it. In HDR it
@@ -11475,26 +11475,26 @@ primaries and light as the target. Otherwise it uses the display's
 primaries at gamma 2.2. Programs hear of changes through
 `image_description_changed` and `preferred_changed`. In a test session,
 `jato dev run -p app_server --example color_probe` prints what's offered and
-shows a PQ window. At 100 cd/m² the tagged colour appears as sRGB 185
+shows a PQ window. At 100 cd/m² the tagged color appears as sRGB 185
 and the untagged one as 130.
 
-Pictures carry their colours too: `olo_images::open` converts one from
+Pictures carry their colors too: `olo_images::open` converts one from
 the ICC profile its file embeds into sRGB (`to_srgb`, moxcms, perceptual),
-so an iPhone's Display P3 photo shows its colours, not P3's numbers taken
+so an iPhone's Display P3 photo shows its colors, not P3's numbers taken
 for sRGB's (washed out); 34 ms for 12 megapixels, on the thread that
 decodes it. Olo's apps draw in sRGB, but a window can draw in Display
 P3 (`WindowCx::set_gamut`): its swapchain made again in Vulkan's
 `DISPLAY_P3_NONLINEAR_EXT` (ten bits a channel where offered; Mesa's WSI
-tells app_server, which converts the window into the display's colours),
-its sRGB colours converted into P3's numbers by the shaders (gamma 2.2
-both ways: read back, a P3 window's grey is an sRGB window's, exactly),
+tells app_server, which converts the window into the display's colors),
+its sRGB colors converted into P3's numbers by the shaders (gamma 2.2
+both ways: read back, a P3 window's gray is an sRGB window's, exactly),
 and an image marked P3 (`RenderImage::with_gamut`, a kit `Rgba`'s
 `gamut()`) drawn as it is; in an sRGB window a P3 image is converted.
 Viewer draws in P3 while it shows a photo wider than sRGB
 (`olo_images::open_wide` keeps it in P3), so an iPhone photo's reds and
 greens show whole on a P3 panel. A window can draw in HDR10 too
 (`Gamut::Hdr10`: Vulkan's `HDR10_ST2084_EXT`, ten bits, which Mesa's
-WSI offers on app_server's surfaces): every colour encoded in PQ in
+WSI offers on app_server's surfaces): every color encoded in PQ in
 BT.2020 by the shaders (sRGB's white at SDR's 203 cd/m²), a P3 image
 converted, and an HDR10 picture drawn as it is: `RenderImage::deep`,
 half floats a channel in an atlas of their own (`AtlasTextureKind::
@@ -11507,7 +11507,7 @@ after its first frame).
 
 Use `Painter::with_display_p3(true, |p| ...)` when the source RGB values
 for text, quads or paths are in Display P3. Olo Rex Client uses it for
-terminal themes and program colours. The shader converts these colours
+terminal themes and program colors. The shader converts these colors
 to the window's actual gamut even if the system declined the P3 request.
 Nest `with_display_p3(false, ...)` for ordinary sRGB controls in the
 same drawing. Images keep their own gamut throughout.
@@ -11516,7 +11516,7 @@ same drawing. Images keep their own gamut throughout.
 HDR screen (the kit's `hdr_probe` example): its sRGB white at 203
 cd/m², its HDR10 pictures at their own 1,000 and 100. A window not
 asking costs nothing (one uniform: bench's frames the same before and
-after, StyledEdit and Viewer at 1×). The kit never makes colour management
+after, StyledEdit and Viewer at 1×). The kit never makes color management
 objects itself: Mesa's WSI makes the one a surface may have. Night light in HDR scales each channel's light
 and encodes PQ again (`night::ramps_pq`), the gamma ramp's input being
 PQ's code (evenly spaced to the eye: the LUT holds it well).
@@ -11621,7 +11621,7 @@ Look at your screenshots. Then zoom in to 4× and check edges, insets,
 alignment and text placement pixel by pixel, in **both** light and dark,
 and at **each of 1×, 1.5× and 2×** (`$T scale NAME 1`, `1.5`, `2`; a
 fractional scale is where a half-pixel line blurs, a rounded inset
-drifts or text sits a pixel off its neighbour). Every visual check covers
+drifts or text sits a pixel off its neighbor). Every visual check covers
 all three; none is done at 2× alone.
 Compare against BeOS R5 / Haiku screenshots from memory. Fix anything that
 looks even slightly off before calling something done.
@@ -11646,7 +11646,7 @@ atlas and glyphs (`OffscreenRenderer`, beside `BladeRenderer`, which
 it leaves as it was) into a texture of its own, and a thread of its
 own (`olo-offscreen`) waits for the GPU (1.5 s), copies the rows out
 and encodes the PNG (`Rgba8Unorm`, the bytes as a window's surface
-holds them: an sRGB texture encoded the shaders' sRGB colours twice,
+holds them: an sRGB texture encoded the shaders' sRGB colors twice,
 every one lighter). Every failure is `Err` in words, never a crash or
 a window left open: no Blade context (`Offscreen` on the headless
 platform lays out and says "it was laid out, not drawn"), a GPU that
@@ -11770,7 +11770,7 @@ Preferences ▸ Rex's caution, isn't empty space at the foot).
     "0 items"), `crowded-lines` (two long lines almost touching,
     such as a box's edge near its container's). The review allows a
     scroll view's frame and bars. It also allows the frame and bevel
-    of a small button centred in a 26 pt menu bar against that bar's
+    of a small button centered in a 26 pt menu bar against that bar's
     own edges, even when the translated label makes the button wide.
     Other checks include
     `control-edges` (controls down a column almost lined up, left or
@@ -11814,7 +11814,7 @@ Preferences ▸ Rex's caution, isn't empty space at the foot).
     scroll out of sight. A tab strip can shorten document titles.
     `widgets::tabs_width` is how wide a tab view must
     be for its names, in the language shown (the Network panel's window
-    is at least that wide), and `sidebar::width` a sidebar; `label-column` (labelled fields under each
+    is at least that wide), and `sidebar::width` a sidebar; `label-column` (labeled fields under each
     other whose labels line up but whose fields start a column apart:
     a label wider than the form's fixed column pushes only its own
     field, as translations do; give the group one column from its
@@ -11831,7 +11831,7 @@ Preferences ▸ Rex's caution, isn't empty space at the foot).
     its left arrow, as it scrolls).
 - **Review** (most are mistakes, a few are meant): `near-height` (bands
   stacked or side by side almost one height: a 21 bar over a 22 head),
-  `near-level` (text or icons in neighbouring columns a pixel or two off
+  `near-level` (text or icons in neighboring columns a pixel or two off
   level, in one box: two boxes side by side lay their rows out each by
   itself), `near-edge` (left edges almost lined up down a column, in
   one box: what a box holds lines up with its own label and inset, not
@@ -11839,11 +11839,11 @@ Preferences ▸ Rex's caution, isn't empty space at the foot).
   edges are its lengths', nor a piece of a line set in pieces, which
   starts where the piece before it on its line ends: “· Not saved”
   after each name in Save All's report),
-  `off-centre` (text or an icon off-centre in the band it sits in, or
+  `off-centre` (text or an icon off-center in the band it sits in, or
   lines one over the other in a band, such as the two characters on a
   key of a keyboard's picture, when all of them together are; only
   bands no clip cuts, since a card at the foot of a scroll view is
-  centred in the whole of it, not in what shows, and only icons no clip
+  centered in the whole of it, not in what shows, and only icons no clip
   cuts: a row's half scrolled under a menu bar isn't in the bar's
   band), `cramped` (words squeezed into the band they are on, a
   button's face, a plate, a pill: less than 3 points of it over or
@@ -11866,7 +11866,7 @@ control's frame (a text field's or a search field's well, a segmented
 control's plate);
 `review::container(g, bounds)`, a box what's in it is judged in and
 not against what is beside it (a count's disc, whose numerals are
-centred in it and not held to the line of the name beside them);
+centered in it and not held to the line of the name beside them);
 `review::holding_box(g, bounds)`, the same for a box drawn by a frame
 laid over what it holds, the two side by side in one element (a BBox's
 frame and its rows; a tab view's face and its page, which
@@ -11880,9 +11880,9 @@ apart; a card in Notifications' history masonry, staggered in its
 column), not held level with what is beside it, nor in a row with
 what is above it. A scrolled `ScrollView` marks its content so itself:
 a list's heading is a row apart from its first row only at whole-row
-offsets. `review::band(window, bounds)`: what is in `bounds` is centred
+offsets. `review::band(window, bounds)`: what is in `bounds` is centered
 across it though nothing fills it (a `TabStrip` tab, its top below the
-strip's), so centring is measured against it. Call either as it paints.
+strip's), so centering is measured against it. Call either as it paints.
 
 Run it:
 
@@ -12228,7 +12228,7 @@ and the person's screens at their own scales with
 `outputs` request. Use `--layouts L,…` to isolate a failure. Windows in
 `NOT_TILED` have a reason listed beside them. One example is
 Armada's Hosts window, whose Manage Hosts dialog stays over the tabs
-when Armada is tiled. app_server centres a dialog only on first placement
+when Armada is tiled. app_server centers a dialog only on first placement
 (`recentre_children`, docs/TODO.md, 2026-12-09). `--shots DIR` captures
 each window in each layout and tab (DIR/APP-LAYOUT[-TAB].png, in a
 folder for each screen with `--screens`), each taken once the window
@@ -12514,7 +12514,7 @@ state it opens in can't show what goes wrong in another: lint each
 state a window shows. `tools/install-session.sh` runs it and stops if it fails. A
 window of a fixed size or a dialog gets a `ui_lint` test beside it:
 build its view with the longest things it can show. A full-screen one
-(`WindowOptions::fullscreen`) is centred in what the screen gives it,
+(`WindowOptions::fullscreen`) is centered in what the screen gives it,
 so the fit check doesn't ask it to be shorter.
 
 Go through each finding: fix it in the kit or the view, or, when it is
@@ -12651,7 +12651,7 @@ own sections come first. A pane of one section has no sidebar
 
 | Pane | Sections |
 | --- | --- |
-| Olo Rex Client | General (notifications, typing on hosts), Appearance (text size, colours, tabs), Agents (Keep It Going), Hosts (each host and what it may do here) |
+| Olo Rex Client | General (notifications, typing on hosts), Appearance (text size, colors, tabs), Agents (Keep It Going), Hosts (each host and what it may do here) |
 | Terminal | General (worktrees, sudo's window, command suggestions), Appearance, Coding Agents, GitHub |
 | Tracker | Windows, Default Apps |
 | Google Chrome | General (which Chrome Olo starts), Default Apps |
@@ -12785,7 +12785,7 @@ lint at a time).
   `enabled_if`, `indented`, `note`); what depends on a check box goes
   under it in `enabled_if(on, |ui| ui.indented(..))`: set in by a
   check box's mark and its gap, so it starts where the label does,
-  and greyed together with it off, notes too (the check box's own
+  and grayed together with it off, notes too (the check box's own
   note comes first and stays live); what a panel keeps of its own goes
   in `panel::State` and is changed through `ui.on_view`. A note under a
   check box or a radio button starts where its label does, `TIGHT`
@@ -12889,7 +12889,7 @@ lint at a time).
   nothing moves on a click in the list; on a narrow screen the list,
   four rows, sits above the details. Add makes a host named "New host"
   with the keyboard in its name, all selected; Remove selects its
-  neighbour; both undone by Edit ▸ Undo as every edit here is.
+  neighbor; both undone by Edit ▸ Undo as every edit here is.
 * **Default Apps** (`default_apps.rs`, BeOS's FileTypes), three tabs.
   *File Types* lists all twelve groups in `KINDS`. Find filters by
   name or extension. Arrow keys move the selection and Return moves
@@ -12914,7 +12914,7 @@ lint at a time).
   settings: the index leaves out what's in "Your Kinds").
 * **Every setting, findable** (`olo_preferences_index::PREFERENCE_SETTINGS`):
   each control in every panel (check box, radio button, slider, pop-up
-  menu, text field, colour well, button) with its panel, tab and box,
+  menu, text field, color well, button) with its panel, tab and box,
   made from the panels as they're drawn (`Lint::trees`) by the
   `ui_lint_settings_index` test, which fails when a panel's controls
   change and the index wasn't remade: `OLO_WRITE_SETTINGS=1 cargo
@@ -12986,7 +12986,7 @@ lint at a time).
   A healthy row is quiet: "Name · address" over its incoming server,
   how it stands in the Status column. One that can't sign in, first in
   the list, reads "Name · Can't sign in" in error red over the reason
-  in grey, said once, and has Edit… over its Status cell
+  in gray, said once, and has Edit… over its Status cell
   (`over_cell`). The reason is the refusal's kind in the person's
   language (`imap::said` of an `olo_mail::Failed`), with only the
   code of the server's reply for a refused sign-in (`auth_code`:
@@ -13216,13 +13216,13 @@ lint at a time).
   link to nothing, in a folder that is one, not the person's to read,
   not JSON) set nothing either. Changing managers leaves
   the current session's socket alone.
-* Touch ID (`touchid.rs`, Security ▸ Sign In's box) lists, enrols
+* Touch ID (`touchid.rs`, Security ▸ Sign In's box) lists, enrolls
   (`fingerprint::enroll`, with a StatusBar per touch, cancellable) and
   removes fingers through fprintd.
   fprintd only answers a process in an active local session; headless, the
   panel says so. `OLO_FAKE_FINGERS=right-index-finger,…` (debug builds)
   fakes a sensor so the whole panel can be exercised headless. **Never
-  enrol or remove on the real sensor in tests.**
+  enroll or remove on the real sensor in tests.**
 * Notifications (`notifications.rs`) saves `NotificationSettings` on a
   worker thread. A watcher reloads the settings and the list of senders
   when the file or history changes. The two unread dot controls use
@@ -13270,7 +13270,7 @@ lint at a time).
   sealed; the Import box lists the chosen backup's (`Manifest::parts`).
   Each list has one check box over it for all of its parts (`all_box`,
   its box over theirs, `TIGHT` over the list: checked with all in, a dash
-  with some, empty with none, greyed with none to choose; a click puts
+  with some, empty with none, grayed with none to choose; a click puts
   all in, or all of them out, where Select All and Select None were
   links; agents read a dash as "mixed", neither checked nor not, on the
   box's own node, `mixed_to_agents`: the kit's `CheckBox` says unchecked
@@ -13279,7 +13279,7 @@ lint at a time).
   none chosen, Import's well is an empty state (`EmptyState`: Backup's
   icon, "None chosen"), a third of the way down, and a backup chosen that
   holds nothing says "Empty" there the same way; Choose… is at the box's
-  foot beside Import, greyed while an export or an import runs, and
+  foot beside Import, grayed while an export or an import runs, and
   Import is the default button only while it can import.
   Both lists build only the rows they show (`shown_rows`: a control
   scrolled out of sight would still say it's there to agents, and the
@@ -13522,7 +13522,7 @@ lint at a time).
   Automatic backup names take
   only the stem from the catalog (`Before import {}`), and code adds any
   collision number and `.olo-backup`. `is_backup_name` and
-  `mime::from_name` also recognise older backups ending in `。olo-backup`
+  `mime::from_name` also recognize older backups ending in `。olo-backup`
   (`ja`, `zh-Hans`, `zh-Hant`) or `।olo-backup` (`hi`) so Tracker and
   the command line still open them. The Import
   panel's filter does not list those older endings. Import then replaces
@@ -13564,7 +13564,7 @@ lint at a time).
   `GetSettings` and `GetSecrets`, which ask polkit, so Olo's agent may
   ask once; enterprise ones stay behind, set up with the computer's own
   certificates, and are named), in `wifi.json` beside the secrets.
-  The manifest uses `Wi-Fi networks` in every language. Backup recognises
+  The manifest uses `Wi-Fi networks` in every language. Backup recognizes
   the translated names older exports recorded, so they still show the
   same part in the Import box.
   Import saves those this computer hasn't (`add_wifi`, a network to
@@ -13579,7 +13579,7 @@ lint at a time).
   Ethernet adapter connected), `--wifi SSID` (an adapter joined to it),
   `--ap SSID:STRENGTH` (more in range), with addresses, routers and DNS,
   the default route where the lowest route metric is, profiles' `Update2`
-  and devices' `Reapply` (counted, in `state`), signalled as
+  and devices' `Reapply` (counted, in `state`), signaled as
   NetworkManager does; `--external IFACE` is a tunnel another program
   set up, its activation flagged external; `nm-fake
   --address A --tell "wired down"` (`wired up`, `wifi down`, `wifi up
@@ -13592,7 +13592,7 @@ lint at a time).
   login keyring: no secret is read or put back, and the vaults stay.
   app_server keeps its settings in memory, so the backup's
   `app_server.json` is sent to it as `SetSettings`. Both run on a
-  worker thread with progress and Cancel (import can only be cancelled
+  worker thread with progress and Cancel (import can only be canceled
   while it saves what is there). `olo-preferences --export FILE
   [--sealed]`, `--inspect FILE` and `--import FILE` do the same without
   a window (a password read from stdin; `--only "Token Manager,Passwords"`
@@ -13632,8 +13632,8 @@ lint at a time).
   `when::civil_time` and reads back its own markers with
   `clock::split_period`. **Tests must never press Set, Set Time Zone or the
   network-time box: they change the real machine.**
-* Backgrounds (`workspaces.rs`): a colour per workspace and one wallpaper,
-  picked in a `ThumbnailPicker`: None (the workspace colour), a picture
+* Backgrounds (`workspaces.rs`): a color per workspace and one wallpaper,
+  picked in a `ThumbnailPicker`: None (the workspace color), a picture
   of the pack's collection shown, or Your Own. The pack (`data/wallpapers`,
   Git LFS; `olo_xdg::wallpapers`) lists its pictures in `pack.txt`
   (`name|label|collection`; the first is a new install's default), each
@@ -13664,7 +13664,7 @@ lint at a time).
   no ultrawide version (`resolve` takes the 4K one, cropped).
   app_server keeps settings naming what's gone current as it loads them
   and as they're set (`keep_looks_current`: a theme there was once is
-  Classic, Catppuccin's colours the theme's own, a pack picture that
+  Classic, Catppuccin's colors the theme's own, a pack picture that
   went the one `wallpapers::moved` says is shown instead). The
   setting holds `pack:NAME`, and `wallpapers::resolve` gives the file
   for a screen's shape (2:1 or wider takes the ultrawide one) and the
@@ -13675,7 +13675,7 @@ lint at a time).
   FilePanel (picture types only) as a child window for your own file;
   its text field follows the setting when it changes elsewhere. Each
   pack picture has an HDR version: a gain map beside it
-  (`NAME.gain.png`, `olo_images::gain`), greyscale at half size, how
+  (`NAME.gain.png`, `olo_images::gain`), grayscale at half size, how
   many stops brighter each point is (0 to `MAX_STOPS`, 1.25: about 2.4×
   SDR's white; 2 was too much behind windows), made from the picture by `wallpaper-hdr` (points that stand
   out from what's around them, light sources, LEDs, the moon, glints,
@@ -13687,13 +13687,13 @@ lint at a time).
   to cover and cropped on a worker thread (on a display in HDR, its gain
   map scaled and cropped alike and multiplied in, `gain::apply` through
   a 64K-entry table, into half floats of linear light, 1.0 SDR's white,
-  drawn with that colour source, `Exact::with_color`: its lights shine
+  drawn with that color source, `Exact::with_color`: its lights shine
   up to the display's peak and "Everything else's brightness" moves the
   rest with no new texture; at 3200 × 2000, 94 ms and 48 MB against SDR's
   73 ms and 24 MB, off the loop, `wallpaper_cost`; `hdr-check` reads its
   lights above SDR's white on the signal) (one picture at a time, only
   the latest asked for each output), kept in the output's user
-  data and drawn under every surface; the workspace colour shows until
+  data and drawn under every surface; the workspace color shows until
   it is ready or if the file can't be read. A picture, a tile and a gain
   map are read only from a regular file (`olo_images::open_regular`),
   since a FIFO named as one held the worker for good. The worker cuts
@@ -13745,7 +13745,7 @@ lint at a time).
   only once the GPU has finished the last (`headless::Screen::drawn`),
   as a display would take it, rather than piling frames up. Scaling is in 8 bits with
   the crop applied as it scales (`fast_image_resize`), one full-size copy
-  at a time, and the memory it took goes back to the system afterwards
+  at a time, and the memory it took goes back to the system afterward
   (`malloc_trim` for the holes, and `olo_crash::give_memory_back` for
   the end of the thread's share of the heap, which that leaves: 37 MiB
   stayed after the first picture; "Fast and light", Over time), so
@@ -13753,9 +13753,9 @@ lint at a time).
   bigger.
 * Display (`display.rs`): a map of the screens; drag one and `snap` puts
   it edge to edge with the nearest other (sharing at least 64 px, lined
-  up with edges or centres when close), and every screen's position is
+  up with edges or centers when close), and every screen's position is
   sent. app_server's `shell::arrange` places outputs at their saved
-  positions (overlaps fall back to a row) and normalises the layout to
+  positions (overlaps fall back to a row) and normalizes the layout to
   start at (0, 0); a screen that changes size takes the screens on its
   right and bottom edges with it. Resolution and refresh rate go through
   `Backend::set_mode` (DRM `use_mode`; headless recreates its target),
@@ -13842,7 +13842,7 @@ lint at a time).
   Space into `State::mirrors` (so windows, the pointer and layers never
   land on it; `OutputInfo::mirror_of` reports it) and the backends draw
   the source's elements on it through `render::FrameElements::Mirror`,
-  scaled to fit and centred (`render::fit`). Preferences hides a mirror
+  scaled to fit and centered (`render::fit`). Preferences hides a mirror
   from the arrangement and offers only mode, refresh and "Use as". The
   layer surfaces that named the mirror are closed as it goes
   (`move_auto_layers`); one going away is looked for in every display's
@@ -13858,19 +13858,19 @@ lint at a time).
   2026-11-17: "the split between themes and colors doesn't make a lot
   of sense. let's just have Classic, Platinum and BeOS as their own
   themes (as well as all the other themes)"). A theme is the whole
-  look: its colours (light and dark), its icons (an icon set,
+  look: its colors (light and dark), its icons (an icon set,
   `looks::ICON_SETS`) and its wallpaper. Olo's five first (Classic,
   Platinum, BeOS: R5's palette as shipped, `Palette::light`, and Olo's
-  dark version of it; AmigaOS, after Workbench 3: its grey, black,
+  dark version of it; AmigaOS, after Workbench 3: its gray, black,
   white and blue, flat, no gloss; Aqua, after Mac OS X's first: white
   panels, gel blue, deep gloss), then the schemes from elsewhere, each
   a theme with the classic icons. The panel: the themes down the left (a
-  `ColumnListView`, each row its colours at a glance, light beside
+  `ColumnListView`, each row its colors at a glance, light beside
   dark, `paint_glance`, then its name, ", customized" after one the
   person has changed), and the chosen one at the right, drawn in
   itself: a preview (its wallpaper as the mode is now, made at the
   preview's device width on a worker, `pictures::thumbnail_soon`; a
-  small window in its colours with a few of its icons; three of its
+  small window in its colors with a few of its icons; three of its
   icons on the desk; on a grid of its own, `review::own_grid`), its
   name with the `olo` mark, a line about it, seven of its icons, what
   it comes with ("Classic icons. Wallpaper: Dunes."), and
@@ -13883,38 +13883,38 @@ lint at a time).
   i can change everything about it -- any of the colors, the icon set,
   the wallpaper etc.") shows the chosen theme's three tabs in the
   panel's place, with Revert to its own and Done under them. *Colors*:
-  light or dark (the mode in effect to begin with), the colours that
+  light or dark (the mode in effect to begin with), the colors that
   can be changed (`looks::ROLES`: the palette's seeds, panels to the
-  ten hues; each row its colour now, a changed one in bold), and the
+  ten hues; each row its color now, a changed one in bold), and the
   chosen one's `ColorControl` with The Theme's Own to put it back.
   *Icons*: the icon sets, each with a few of its icons. *Wallpaper*:
   the theme's own, or any of the pack's pictures, a collection at a
   time. What's changed is kept by theme in `appearance.custom`
   (`looks::Custom`: `light` and `dark`, role → `#rrggbb`; `icons`;
-  `wallpaper`), only what differs from the theme (a colour set back to
+  `wallpaper`), only what differs from the theme (a color set back to
   the theme's own is removed), and shows everywhere as it's changed.
-  **How a changed colour becomes a palette** (`looks::customized`): the
-  theme's seeds with the person's colours make a palette
+  **How a changed color becomes a palette** (`looks::customized`): the
+  theme's seeds with the person's colors make a palette
   (`looks::build`), the theme's seeds alone make another, and every
-  colour that differs between the two is taken into the theme's real
+  color that differs between the two is taken into the theme's real
   palette (`merge`), so what follows from a seed (bevels, frames, the
   tab's edges, a list's selection, text kept readable) follows, and
   nothing else moves: BeOS's palette and a scheme's are not just what
   their seeds make. A palette says it is changed (`Palette::custom`,
-  `Custom::key`, a hash of the colours), which names the GTK theme
+  `Custom::key`, a hash of the colors), which names the GTK theme
   written for it (`Olo-beos-3fa91c02-dark`: a new name is what makes
-  GTK programs take new colours) and tells Terminal its look moved.
+  GTK programs take new colors) and tells Terminal its look moved.
   `Palette::other_terminal` is the look's terminal in its other mode
   (a Terminal kept dark on a light desktop). app_server publishes a
   look to other toolkits one at a time, the latest asked for
-  (`toolkits::publish`: a colour dragged asks many times a second, and
+  (`toolkits::publish`: a color dragged asks many times a second, and
   two at once each cleared the other's themes).
   **Settings from before** (`appearance.icon_theme` and
-  `appearance.colors`: a theme, Classic or Platinum, in a colour set)
+  `appearance.colors`: a theme, Classic or Platinum, in a color set)
   are read as the theme the set is now (`looks::migrate`,
   `Appearance::keep_current`, as app_server loads or is given
-  settings): BeOS's colours are BeOS, a scheme's the scheme, and
-  Platinum's icons in another's colours are kept as that theme
+  settings): BeOS's colors are BeOS, a scheme's the scheme, and
+  Platinum's icons in another's colors are kept as that theme
   customized. `look` still reads `icon_theme` (a serde alias);
   `colors` is read and never written.
   **Each theme's wallpaper** is the pack's picture that suits it best,
@@ -13922,7 +13922,7 @@ lint at a time).
   the wallpapers that olo comes with the best matching default
   wallpaper for each theme"): Classic Olo's Dunes, Platinum Quantum
   Foam, BeOS Olo's Be Blue (Be's desktop was one blue), Catppuccin's
-  flavours Flow, Dandelion Seeds and Lines Plum, GitHub Tiger Graphite,
+  flavors Flow, Dandelion Seeds and Lines Plum, GitHub Tiger Graphite,
   One Dark Snowy Hills, Dracula Abstract 5, Ayu Flowing Rock, Monokai
   Superstring, Winter is Coming Moraine Lake, Night Owl Midsummer
   Night, Tokyo Night Hong Kong at Night, Palenight Oasis in Baja,
@@ -13934,14 +13934,14 @@ lint at a time).
   Platinum's, BeOS's, AmigaOS's and Aqua's the same drawings each its
   own way; and Flat, a set of its own drawings, seen straight on,
   chosen for any theme in Customize… (`ICON_SETS`,
-  docs/ICONS.md "An icon set's colours": BeOS's as R5 drew its icons,
+  docs/ICONS.md "An icon set's colors": BeOS's as R5 drew its icons,
   flat faces in its 8-bit palette, black outlines; Ben: "create a
   complete custom icon set for BeOS"); the schemes' the classic set.
-  **Colour schemes from elsewhere** (`olo_theme::schemes`; Ben,
+  **Color schemes from elsewhere** (`olo_theme::schemes`; Ben,
   2026-11-17: "bake in support for all the catppuccin color schemes
   and also go find the top 10 color schemes for vscode/cursor … all
   these are also available under themes"). Catppuccin's three dark
-  flavours (each with Latte by day), and the ten colour themes most
+  flavors (each with Latte by day), and the ten color themes most
   installed in the editors' marketplace as counted that day (its
   public query, by installs; icon themes, language packs and the
   withdrawn Material Theme left out): GitHub (20.7 million), One Dark
@@ -13960,22 +13960,22 @@ lint at a time).
   from the same hues (Monokai on warm paper, Palenight on Material's
   Lighter, SynthWave's "Dawn", Nord on its Snow Storm, Zenburn on
   paper, Cobalt2 and Oceanic Next on white). A scheme is a `Variant` a mode: its
-  grounds, ink, grey, accent, tab colour, eight hues and a terminal's
+  grounds, ink, gray, accent, tab color, eight hues and a terminal's
   blacks and whites; `Scheme::seeds` makes a look's seeds of it and
   `looks::build` the palette, as for Classic's, and
-  `Scheme::terminal` its sixteen terminal colours. **Tuned for Olo**:
+  `Scheme::terminal` its sixteen terminal colors. **Tuned for Olo**:
   whatever wouldn't read is moved until it does (`readable`: text 7 to
-  1 on panels and in a terminal, fills' text 4.5, a terminal's colours
+  1 on panels and in a terminal, fills' text 4.5, a terminal's colors
   3 to 1 on its ground), Winter is Coming's dark ground is a shade
   bluer than Night Owl's (their makers' are the same), and the theme
   crate's tests hold every theme to the same (`text_reads_everywhere`,
   `terminals_read`). Looked at one by one, light and dark, with
   `tools/dev/scheme-shots OUT`: one headless session with Tracker,
-  Terminal (its sixteen colours, a listing, a diff) and Preferences ▸
+  Terminal (its sixteen colors, a listing, a diff) and Preferences ▸
   Themes open, pictured in every theme (`--only ID,…`, `--scale`).
   **For agents**: `Request::Looks` lists the themes (each with its
   icons and wallpaper as the person has them, its terminals' ids, and
-  whether it's customized), the icon sets and the colours that can be
+  whether it's customized), the icon sets and the colors that can be
   changed; `Request::Palette { theme, mode }` is any theme's palette as
   the person has it; choosing and customizing are `SetSettings`
   (`appearance.look`, `appearance.custom`, `wallpaper`), like any
@@ -13985,7 +13985,7 @@ lint at a time).
   `olo_xdg::themes::current()` (`Appearance::icons`: the theme's, or
   the one the person gave it): the kit sets it from the settings before
   the first frame and on every `SettingsChanged` (`theme::look`, which
-  redraws every window when the colours or the icons changed; the icon
+  redraws every window when the colors or the icons changed; the icon
   caches are keyed by set and drop the old one's), and app_server sets
   it on load and in `set_settings`, where Twitcher looks its apps'
   icons up again (`twitcher::theme_changed`). Outside Olo,
@@ -13999,7 +13999,7 @@ lint at a time).
   Software Update, its Release menu as wide as its row leaves beside
   Install…. Reload Olo: SIGHUP to `$OLO_SESSION_PID`, the same in-place
   reload as `olo-session reload`; outside a session it and Software
-  Update are greyed, "Not running under olo-session." on the window's
+  Update are grayed, "Not running under olo-session." on the window's
   left edge beside Reload Olo. The window is as tall as what it shows
   (its size's height a least).
 
@@ -14097,11 +14097,11 @@ screens, battery, Bluetooth, Ethernet, Wi-Fi, volume, notifications, the
 Caffeinated cup and the approval key,
 `status::draw_key`, `approve.rs`: see "Approving without asking") sit on
 a 22 px grid in a recessed well, in as many rows as they need, shared
-out evenly among them and each row centred (eight are two rows of
+out evenly among them and each row centered (eight are two rows of
 four).
 
 The links: Ethernet (a port, `status::draw_ethernet`, its notch and
-contacts centred in device pixels at every scale) while a wired link is
+contacts centered in device pixels at every scale) while a wired link is
 connected, Wi-Fi while there's an adapter. With both connected, the one
 not carrying the traffic (NetworkManager's primary connection, where
 the default route goes) is drawn faint (`with_element_opacity`), its
@@ -14199,7 +14199,7 @@ badge and Plasma's are the app's own number, kept apart from the
 notification list (what Olo had: two things, two places); Android's dot
 on an app's icon *is* its notifications, one thing; GNOME turns a
 window wanting attention into a notification. Olo's is Android's idea
-with the colour's meaning kept:
+with the color's meaning kept:
 
 **That unifying was undone on 2026-11-18** (the model at the head of
 "Notifications": Ben found "the red vs blue types … very confusing",
@@ -14213,7 +14213,7 @@ things:
   (`apps/notifications/src/waiting.rs`, `WaitingApps`): the app's own
   count (its launcher entry's count above none, or its wish for
   attention). Not a notification: not in the list, not counted on the
-  bell, not cleared by ×, and it never colours the app's
+  bell, not cleared by ×, and it never colors the app's
   notifications, which are blue like any others.
 * **Where it shows**: the red dot on the app's Deskbar row; a "Waiting
   in apps" strip at the head of the Notifications window (a row an
@@ -14245,11 +14245,11 @@ things:
   is read without its old "waiting" items (`Entry::attention`).
 * **One blue dot or one red on an app's Deskbar row** (`Dot::unread`,
   `Dot::notes`), as before: red while it waits, else blue.
-* **The bell's count in a colour of one's own** (Ben, 2026-11-18: "in
+* **The bell's count in a color of one's own** (Ben, 2026-11-18: "in
   prefs -> notifications add the ability to customize the color of the
   notifications badge in the deskbar tray (the one with the bell)").
   Preferences ▸ Notifications ▸ Alerts lets you choose the bell count
-  colour. Choose the current look’s colour or one of its hues
+  color. Choose the current look’s color or one of its hues
   (`NotificationSettings::badge`, an `Option<Hue>`; the service passes
   it on in `NotificationState::badge`, which Deskbar already reads, so
   it changes as it's chosen). `status::badge` writes the number in
@@ -14269,13 +14269,13 @@ attention), whole while there is anything and gone when there isn't; Preferences
 (`DeskbarSettings::unread_dots`, on by default). No number is drawn
 beside either (the setting that drew one, `deskbar_count`, is gone):
 how many is the history's to say, and agents read it in the row's
-value. **Their colours are the look's**: `Palette::notice` and
-`Palette::unread`, a theme's or a colour scheme's own
+value. **Their colors are the look's**: `Palette::notice` and
+`Palette::unread`, a theme's or a color scheme's own
 (`Seeds::notice`, `unread`: Classic's and Platinum's reds, a scheme's
 blue and red, a red too muted for a dot brought half way to a plain
-one) or else its focus colour and its failure red, each kept 3 to 1
+one) or else its focus color and its failure red, each kept 3 to 1
 on the panel (`text_reads_everywhere` holds every look to it); on a
-selected row the blue one is in the row's text colour and the red one
+selected row the blue one is in the row's text color and the red one
 ringed in it. **The standard is the launcher entry's**
 (`com.canonical.Unity.LauncherEntry`, what Chromium, Electron and
 Telegram send and Deskbar already heard): an Olo app says its count
@@ -14295,7 +14295,7 @@ activity"); each is put off on its own as it's gone to, and comes back
 when what it says changes.
 
 For a program with no window to raise, Notifications calls
-`org.kde.StatusNotifierItem.Activate` at the centre of the tray icon.
+`org.kde.StatusNotifierItem.Activate` at the center of the tray icon.
 Deskbar matches the badge sender to the connection that exported the
 icon. The private `Attention` file records the bus ID, unique sender,
 object path and icon position. Notifications checks the bus and sender
@@ -14384,7 +14384,7 @@ fade (the history's fade setting) the dot drains from its right: it is
 filled from its left to how fresh they are together
 (`NoteApp::freshness`: each counts 1/n, its `fade_strength`; a pinned
 one stays whole), never below 0.3 so it still reads as a dot, the rest
-a faint well of its colour, its edge on a device pixel
+a faint well of its color, its edge on a device pixel
 (`style::draining_dot`, which a card of the Inbox widget draws its own
 with); repainted every 20 s while it isn't full.
 olo-notifications puts in `NotificationState` each app's `count` and
@@ -14395,7 +14395,7 @@ notifications sent on its own bus (`gdbus emit … LauncherEntry.Update`,
 `Notify` with a `desktop-entry` hint; olo-notifications started with
 `--bus`; a count needs a sender that stays on the bus, its badge goes
 with it): red, blue, at 1×,
-1.5× and 2×, light and dark, in Dracula and SynthWave's colours and in
+1.5× and 2×, light and dark, in Dracula and SynthWave's colors and in
 Platinum, and with the red one turned off.
 
 Clicking the active app's row hides its windows on the workspace
@@ -14452,7 +14452,7 @@ it and takes it off the one before, and the configure that says so goes
 to each client then, before its keyboard enter. It was set and never
 sent (smithay's anvil, which app_server grew from, sends every window's
 pending configure after raising one; app_server didn't): a window
-switched away from learnt it wasn't active from the next configure of
+switched away from learned it wasn't active from the next configure of
 any kind (a tile laid out, a zoom), and switched back to by the
 keyboard or Deskbar, never clicked in, it was never told it was again.
 Chrome, GTK and Qt go by that state, not by having the keyboard, and
@@ -14517,7 +14517,7 @@ modifiers of whichever began switching (`keymap::Switching`): letting go
 of one of them chooses, its key again steps on (with Shift, back), and
 other modifiers change nothing meanwhile. From the palette or an agent
 (`run_shortcut`) one is a quick press and release. Deskbar highlights the application chosen in the
-selection's colours, as Twitcher marks it (`style::selection_wash`; in
+selection's colors, as Twitcher marks it (`style::selection_wash`; in
 the lit workspace showing, the menu's selection, so it stands out on
 it; `WindowInfo::chosen`, for its window; agents read `selected` on the
 row's `Button`). Showing a window on another
@@ -14688,12 +14688,12 @@ Each occupied corner moves the next window 24 points down and right.
 
 With `"center"`, app_server waits for the first content and applies any
 launch token or workspace rule before `place_in_middle` chooses a spot.
-It centres the frame, including the tab and borders, in the space
+It centers the frame, including the tab and borders, in the space
 left by Deskbar and other panels on the destination display. As in
 Center Window, an odd point goes to the right or bottom. If another
-window on that workspace has the same centre or top left, it tries
+window on that workspace has the same center or top left, it tries
 the next 24-point step. A window that changes its own size keeps its
-centre until the user moves or resizes it, or starts to use it: then
+center until the user moves or resizes it, or starts to use it: then
 it keeps its top (the **Dialogs** entry in "Writing an app" describes
 `WindowMeta::in_use`). `keep_centred` checks the size before looking up
 the location. Dialogs follow their parent while they have one.
@@ -14753,7 +14753,7 @@ zoomed as it was, hidden ones staying hidden, in front if that
 workspace is showing there). When an ordinary window moves before its
 first buffer arrives, the destination display reserves a place for it.
 The first buffer supplies its size. Using the empty frame for a resize
-would ask the app for a single pixel. Each display's desktop colour is its workspace's
+would ask the app for a single pixel. Each display's desktop color is its workspace's
 (`desktop_color(output)`); auto-tiling's trees are per display and
 workspace already (`(workspace, output)`), and every tick works on each
 display's showing. The IPC: `{"type":"workspaces"}` answers the active
@@ -14793,9 +14793,9 @@ Control with every workspace out together, where BeOS's Workspaces
 applet has outlines too small to tell apart. Each display's usable area
 (Deskbar left out, inside `MARGIN`) holds a pane per workspace of that
 display with windows on it and the one it shows (`panes`: the grid that
-makes them biggest, the last row centred), named above it as the
+makes them biggest, the last row centered), named above it as the
 desktop's icons are ("D1 Workspace 2", `Pane::name`; bold for the one
-showing, whose edge is the focus colour). In each
+showing, whose edge is the focus color). In each
 pane its windows are spread at one scale, no bigger than the pane's, in
 rows in the order they stand (`spread`, a binary search for the biggest
 scale that fits), lettered in reading order from `hints::LETTERS` with
@@ -15523,7 +15523,7 @@ Keyboards by their ids, a MacBook's by its bus, read from
 `/sys/class/input/eventN/device/id/bustype` on registration). App_server
 keeps the result for that input device until it is removed. A USB
 keyboard with the same vendor and product IDs keeps its own key
-behaviour. `Reply::Keyboards::fn_row` names the Apple rows for
+behavior. `Reply::Keyboards::fn_row` names the Apple rows for
 Preferences, which shows a MacBook's own first, as Built-in Keyboard,
 in a box of its own with the row's settings. "Press 🌐 alone to show
 emoji" is one setting for every Apple keyboard, so it is shown once,
@@ -15907,12 +15907,12 @@ have to stay on the display. A tiled or zoomed window remembers its own frame
 so it is re-tiled when its display changes. Unzooming goes back to where
 it was zoomed from: its tile, a place Tile All gave it (`ZoomedFrom`), or
 else its own frame. Moving it by hand forgets the tile (`forget_tile`).
-Resizing it by an edge moves its tiled neighbours with it (`TileDrag`,
+Resizing it by an edge moves its tiled neighbors with it (`TileDrag`,
 driven by the resize grabs): at the drag's start, `links_for` finds the
 other tiled windows on the display with a side on that edge's line
 (across the gap, or in line), which follow it live. Each step of the
 drag is a round (`shell::rounds`): the dragged window and every
-neighbour are sent their new sizes at once (`tile_drag_next`, from
+neighbor are sent their new sizes at once (`tile_drag_next`, from
 where the pointer has got to), and what each draws for it waits, a
 commit blocker (`dmabuf_check::Gate`, in the pre-commit hook:
 `round_commit`), till every one has drawn it at the size asked, its
@@ -15927,7 +15927,7 @@ at the rate the slowest of them draws, the display's when they keep up
 (at 120 Hz a round takes 7 ms, one a frame); one that hasn't drawn in
 `LIMIT` (50 ms) shows when it does and the rest don't wait. Letting go
 is a round too (`round_last`: the dragged window's final configure,
-which `end_resize` leaves to it, with the neighbours' last sizes and
+which `end_resize` leaves to it, with the neighbors' last sizes and
 whatever auto-tiling lays out otherwise as the drag ends, which `follow`
 puts in it while it's made: `round_collecting`; a tile that only moves
 then, drawn at its size already, moves as the round shows,
@@ -15953,7 +15953,7 @@ drawn only by a buffer of the size asked (the viewport's source at the
 window's scale, for the kit's apps, which draw into part of a bigger
 buffer). Each window is moved only when it commits
 (`tile_follower_drew`: the sides that don't move stay put, whatever size
-it drew), and keeps catching up after the drag (`Follower`). A neighbour
+it drew), and keeps catching up after the drag (`Follower`). A neighbor
 is resized as much as the window dragged, and told so (xdg's
 `Resizing`, set in `ask_to_follow` while the drag lasts, cleared in its
 last round): the kit's apps then keep room to grow (the renderer's
@@ -15961,7 +15961,7 @@ last round): the kit's apps then keep room to grow (the renderer's
 at every step, four new buffers of GPU memory each checked and freed by
 app_server, and its round waited for the checks (a 150-step auto-fuzz
 run: 8,324 new buffers before, 2,188 after). A
-neighbour linked on two sides (a corner drag) moves both. Auto-tiling's
+neighbor linked on two sides (a corner drag) moves both. Auto-tiling's
 layout leaves every window the drag moves to it (`TileDrag::moves`):
 the tree has their tiles where they were until the drag ends, and laid
 out each turn it asked them back there, against the drag. `timings`
@@ -15991,7 +15991,7 @@ rolled-up windows don't get a cell each but share the last one
 top, a row lower when a row is full (`fan_in`), so unrolling one fills
 the cell; one whose app's least width is more than the cell's goes as
 far left as it must to stay in the area, its tab kept where the fan put
-it: moved with its frame, it lay over the other tabs). A tiled window with no tiled neighbours
+it: moved with its frame, it lay over the other tabs). A tiled window with no tiled neighbors
 on that line is being sized away from its tile, and forgets it. Windows
 not tiled by a command are never pushed. Tiles and parts are kept across
 a restart in the layout (`Placement::tile`, `part`). When displays move,
@@ -16179,7 +16179,7 @@ screen: past a display's edge, on to the next display that way
 (`directional::nearest`: past the window's edge, not merely with its
 middle further that way; overlapping across first, then the nearest
 edge, then the nearest middle). Swap (⌃⌥⇧⌘ H J K L) trades an
-auto-tiled window's tile with its neighbour's that way. Resize (⌃⌥⇧⌘
+auto-tiled window's tile with its neighbor's that way. Resize (⌃⌥⇧⌘
 arrows) moves the edge beside it that way a step (a twentieth of the
 display, at least 32 points: `RESIZE_STEP`): its own edge on that side,
 else, at the display's edge, its other one (`directional::resize_split`),
@@ -16192,7 +16192,7 @@ the window opens; `preselect`, ⌃⇧⌘ H J K L): the next new window goes
 on that side of the focused tile, whatever would decide otherwise
 (Halves splits that tile there; Main and Stack and the built layouts
 put it just before or after that window in their order), and that half
-of the tile is tinted the keyboard-navigation colour, a third opaque,
+of the tile is tinted the keyboard-navigation color, a third opaque,
 till then (`presel_half`, drawn just in front of the window by `render`,
 its commit moved on only as it changes). The same keys again take it
 back; on another tile, it moves there. A tile too small for the window
@@ -16204,7 +16204,7 @@ fraction of the display's room, half by default: `AutoTiler::widths`;
 at least what it needs), as tall as the room, the gap between them. The
 strip is scrolled (`AutoTiler::scroll`, points, each tree its own) as
 little as brings the window that had the focus last wholly into view,
-never centring, never past the strip's ends; it scrolls as the focus
+never centering, never past the strip's ends; it scrolls as the focus
 moves (`note_recent` marks the tiler), so focus by direction or in
 order walks the strip. Column Width (⌃⌥⌘W) takes the focused column
 round a third, a half, two thirds and all of the display (niri's
@@ -16248,7 +16248,7 @@ it; Show or Hide the Scratchpad (⌃⌥⌘-, `show_scratchpad`) hides the
 scratchpad window showing on the active display if it has the keyboard
 (else gives it the keyboard), or brings the next hidden one (round, in
 the order they were put away) over the active display's workspace,
-centred at its own size, two thirds of the room if it filled it (hidden,
+centered at its own size, two thirds of the room if it filled it (hidden,
 it hadn't drawn the size floating asked of it). Moved to the scratchpad
 again, it's taken out, staying where it is. Both are kept across a
 restart (`Placement`).
@@ -16296,7 +16296,7 @@ turns the active display's arrangement a quarter; Flip (⌃⌥⌘X left and
 right, ⌃⌥⌘Y top and bottom) mirrors it; Even Out (⌃⌥⌘=) makes each run
 of tiles side by side (or one above the other) as big as each other,
 keeping the arrangement; Turn the Tile's Split (⌃⌥⌘S) turns the split
-the focused tile shares with its neighbour the other way. Each is a
+the focused tile shares with its neighbor the other way. Each is a
 change of tiles Undo takes back. Main and Stack keeps its shape by its
 main window's place, so there they turn or mirror the place
 (`rotated_place`: Left, Top, Right, Bottom round, the two thirds and
@@ -16329,7 +16329,7 @@ chosen for each display's workspace and kept for it (Ben, 2026-11-15:
 modes are; Deskbar's windowing mode menu ▸ Auto-Tiling Layout,
 `{"type":"set_tiling_layout","layout":"halves","workspace":1}`), each
 starting with the default (`TilingSettings::layout`, Preferences ▸
-Windows): Halves, below, and Main and Stack, as dwm's (and its centred
+Windows): Halves, below, and Main and Stack, as dwm's (and its centered
 main): one main window in its place, the rest stacked in the rest, each
 as big; and, as the best-known tilers have them (Ben, 2026-11-15: "olo
 must be just as good as them"), Columns and Rows (Amethyst's), Grid
@@ -16626,7 +16626,7 @@ or always"). An app's rule changing, by the menu or by Preferences
 (`set_settings` compares the lists), its open windows let go of what a
 hand chose for each (`let_go`) and go by it at once, one that starts
 floating leaving its tile as Float Window takes one; a window floated
-or tiled by hand afterwards goes by that; ⌃⌥⌘F (`float-window`,
+or tiled by hand afterward goes by that; ⌃⌥⌘F (`float-window`,
 the window with its group); or
 `{"type":"set_floating","id":ID,"floating":true}` (`null` leaves it to
 app_server again; a group floats and tiles as one, unless `"alone":
@@ -16688,7 +16688,7 @@ display showing its tree claims its tile at its first commit
 it), so its first configure asks its tile's size as it is now and it is
 shown there (`restore_placement` keeps it there, its saved frame and
 tile unused): put back at its saved frame first, it was a frame over
-its neighbour after the tiles had moved since the restart (a drag,
+its neighbor after the tiles had moved since the restart (a drag,
 others coming back). When several of a group's windows, each with a
 tile, go into the group at once (groups coming back together), the
 group keeps the first of their tiles and the others close (each given
@@ -16697,7 +16697,7 @@ back whose saved place is among those another's kept tile was held for
 (its group's: `kept_for`) gets no tile of its own while windows are
 still coming back (`RESTORING`), nor one about to rejoin its group
 (`joins_a_group`): its group forms in that tile (as a tab of a window
-not shown yet, it split a neighbour's tile for a few frames). The check of
+not shown yet, it split a neighbor's tile for a few frames). The check of
 windows back after a restart (`check_restored`) leaves alone a window
 behind a tiled one in its group, as it does a tile (moved, it came to
 its group's front, out of the tile). Without saved trees
@@ -16709,7 +16709,7 @@ splits are set where the windows' least sizes let them be
 there (`tiling::part`): a split's limits take that back (`Inset`, in
 `layout` and `as_laid_out`), else a tile dragged to its least size
 beside the edge was laid out 4 px wider as the drag was let go, and its
-neighbours jumped. A hand's choice to float or tile a window
+neighbors jumped. A hand's choice to float or tile a window
 (`Placement::floating`) comes back too.
 
 Picture in picture (`shell::pip`) is a video, or a page, popped out of
@@ -17104,7 +17104,7 @@ a click reaches. Only the rows scroll. In a narrow tile the app name
 moves below the title. At smaller widths Show collects the actions.
 An icon must match the requested pixel size to appear.
 
-The kit and the frame use `olo_theme::controls` for the colours of
+The kit and the frame use `olo_theme::controls` for the colors of
 buttons, column headings and scroll bars. The frame scrolls by whole
 rows. Each arrow moves one row. A click on the track moves a page.
 Dragging the thumb measures from the press so slow motion still
@@ -17347,7 +17347,7 @@ waiting, it's let go of after `CHORD_WAIT` (5 s), and by a press of the
 pointer. No group begins at the lock screen, where app_server runs none
 of its shortcuts: a group's first chord is taken there and begins
 nothing (`Options::groups`). A group waiting when the screen locks is
-cancelled (`cover_screen`). A key costs the keymap what it did (0.13 to
+canceled (`cover_screen`). A key costs the keymap what it did (0.13 to
 0.25 µs down and up, release, before and after: `what_a_key_costs`), and
 nothing ticks while a group waits (release, 2560×1600 at 2×: app_server
 0.0% of a core and its two wakeups a second at rest, as before; the
@@ -17411,7 +17411,7 @@ work. If the desktop interrupts a group, app_server sends
 connection. The kit drops the pending shortcut before handling the
 next key. Clients bind this protocol only when the server offers it.
 A new server still handles groups for old windows.
-An old server keeps both keys of a group it recognises. The kit starts
+An old server keeps both keys of a group it recognizes. The kit starts
 a group only when it receives the first press. On older servers,
 release the modifiers before the second key of a new group so that
 a desktop shortcut such as Cmd+H cannot hide the app.
@@ -17445,7 +17445,7 @@ whose keys are waited for is chosen, and its keys' place a field
 waiting for them (`waiting_field`: a text field's white in the
 keyboard's ring, the row's height, which has no room for a field's
 sunken bevel and a line of text, its right edge the keys column's; the
-caret as a text field's), "Type the keys…" in a hint's grey just after
+caret as a text field's), "Type the keys…" in a hint's gray just after
 the caret, or, while a second key is waited for, the first and an
 ellipsis where the second goes ("⌃⌥⌘J  …", as agents read the row too)
 and the caret after them: chosen and nothing more, it looked like any
@@ -17461,7 +17461,7 @@ menu six points short of "Mac (Customized)".
 
 ## A menu's frame (crates/kit/src/menu.rs)
 
-BeOS's: the menu's colour in a dark outline, a light inner line on its
+BeOS's: the menu's color in a dark outline, a light inner line on its
 top and left. In a dark look the ground is a step lighter than the
 window's, the outline nearly black, and the right side and foot have an
 inner line of their own, a step dimmer than the near one (`FAR_EDGE`:
@@ -17475,12 +17475,12 @@ points in: at 1.5× a line is one pixel and a point one and a half, and
 each end stood a pixel short. A highlighted row runs from outline to
 outline, over the inner lines on both sides alike. Measured at 1, 1.25,
 1.5, 1.75 and 2× (2026-11-26): no pixel of ground between a separator's
-end and the frame's line on either side; the corners each one colour;
+end and the frame's line on either side; the corners each one color;
 the last item's highlight clear of the foot's line. The light look is as
 it was but for the separator's ends at 1.5×.
 
 Raised as a panel is (2026-11-28, the menus' review): a point of the
-window frame's colour all round, a lit line on the top and left (the
+window frame's color all round, a lit line on the top and left (the
 palette's `shine`) and a shaded one on the right and foot, on a ground
 a step lighter than the panel's in both looks (`LIGHT_GROUND`;
 `FAR_EDGE` by night). Its rows are laid out in whole device pixels
@@ -17490,7 +17490,7 @@ is the same line at 1.25× and 1.75× and none falls between pixels; the
 popup is as tall as its pitch makes it (`Pitch::popup_height`) and a
 field's list opens with its row's label on the field's (`popup_over`).
 A label sits a point above the middle of its highlight (`LABEL_LIFT`:
-caps and descenders weigh the same), the ✓ is centred in the gutter
+caps and descenders weigh the same), the ✓ is centered in the gutter
 before the labels (`CHECK_MIDDLE`, four or five points each side), and a
 row's keys are drawn, not set in a font (`style::KeySymbol`: ⌘ ⇧ ⌥ ⌃,
 the arrows and the minus at one weight, one width each, two points apart:
@@ -17624,7 +17624,7 @@ takes from the screen (a null buffer, once it had drawn) or closes.
 ends the move or resize at once (`put_down`): its guide goes, placing
 nothing, and a resize leaves the window the size it was last asked
 for, where it is, anchored to no edge, so where it's put next holds.
-Its app is told the resize ended, and its own tiled neighbours are let
+Its app is told the resize ended, and its own tiled neighbors are let
 go. A round of sizes waits for no window put away, closed, or taken
 off the screen by its app: the round on its way stops waiting for it
 (`round_skips`, `round_gone`), and a round to come sends a parked
@@ -17635,7 +17635,7 @@ A move or resize
 its press asked for but that hadn't begun yet doesn't begin. Each
 counts the put-away (`WindowMeta::parkings`), and a grab from before
 the count changed touches nothing more, not the guide, the resize or
-the neighbours of a newer move or resize of the window, even when the
+the neighbors of a newer move or resize of the window, even when the
 window is back and the pointer or finger never moved. The press or
 touch stays in hand, doing nothing, until it is let go. Its release
 reaches no other window, the hidden app hears no more touch motion (its
@@ -17662,7 +17662,7 @@ and its grab holds the press or finger till it is let go.
 
 One window at a time is moved by hand, and one at a time is resized,
 on the whole desktop (`may_move`, `may_resize`). A window has one
-resize state, and the tiled neighbours following a resize belong to
+resize state, and the tiled neighbors following a resize belong to
 that one drag (`tile_drag`), so while a finger resizes a window the
 pointer on any window's edge does nothing, and the other way round
 (`WindowMeta::resize_in_hand`). A move asked for while another window
@@ -17684,7 +17684,7 @@ held at most `FOLLOW_LIMIT` after the resize last asked, for an app
 that never draws it, and a glide's or a layout's ask after that
 neither holds it nor holds it longer. A window gliding into its tile,
 or laid out, may still be taken. A resize begun while a tile is being
-moved leaves that tile out of the neighbours that follow it
+moved leaves that tile out of the neighbors that follow it
 (`tile_drag_begin`), read from a mark on the window
 (`WindowMeta::move_in_hand`), since the resize's grab can't ask the
 pointer which grab it holds. The tile goes where the move takes it.
@@ -17801,9 +17801,9 @@ included). In Auto-Tiling mode it is the slot as the tiles are built
 round the locks and laid out with each window's least size
 (`auto_lock_frame`), so a half the window beside can't give up shows
 narrower. Its fill and border are in the palette's `keyboard_navigation`
-colour, at 18% and 90%, the border 2 pt in whole device pixels. Inside
+color, at 18% and 90%, the border 2 pt in whole device pixels. Inside
 the border is a line 1 pt wide, at least a device pixel, in `ink_on`
-that colour at 60%, so the outline shows on any wallpaper, Be Blue in
+that color at 60%, so the outline shows on any wallpaper, Be Blue in
 light mode and Aqua in dark included. A window with Olo's frame is
 outlined where its frame is drawn (`deco::drawn_frame`: the border and
 the content round apart, so at 150 % that can be a pixel more than the
@@ -17951,7 +17951,7 @@ slid along its strip, or a bundle's row or tab pressed or dragged
 move, resize or tab drag begins once the press has been handled holds
 it from the press (`ssd_drag_pending`), so a second finger that comes
 in the same batch of input finds it held. The first finger
-lets go where it lifts, and a cancelled touch or a panel taken away
+lets go where it lifts, and a canceled touch or a panel taken away
 still puts the window back. On anything else (an app's text being
 chosen, say) the two fingers scroll or pinch, and the first finger's
 press is let go.
@@ -18122,7 +18122,7 @@ pictures, and `snap::elements` checks an atomic `ACTIVE` flag so idle
 frames do zero locking and place zero elements (`SnapInfo::pictures_made`
 and `SnapInfo::elements_placed` report both counts). Scale or theme changes
 during a drag rebuild the guide in `snap_tick`. The edge outline is nine
-solid-colour rectangles (`SolidColorRenderElement`), not a picture: it
+solid-color rectangles (`SolidColorRenderElement`), not a picture: it
 changes only when the zone does, which moves its commit counter, so a
 pointer moving along one zone repaints nothing of it. Each display keeps
 its outline and guide in a slot stamped with the write that filled it
@@ -18135,7 +18135,7 @@ A key cap's letter (keyboard hints' and Twitcher's caps too) that hangs
 below the line, Q's tail and J's hook, is raised until a point of the
 cap's face shows under it (`hints::cap_raise`: found by drawing it, as
 the face's metrics say only where capitals stand); every other capital
-is where its capitals' height centres it (tested at every scale).
+is where its capitals' height centers it (tested at every scale).
 
 **For agents**: `{"type":"snap"}` answers `SnapInfo`: the dragged window
 (or the one the shortcut showed the guide for, with `keyboard: true`),
@@ -18158,7 +18158,7 @@ tile, or `place`, moves a window directly.
 move not jarringly just redraw somewhere else"). A window put somewhere
 at the person's word glides there: a place chosen by a letter during a
 drag, the other window of a swap, Escape; a tiling shortcut, Zoom (the key,
-the tab's box, `toggle_zoom`), Restore, Centre (`glided`, which makes
+the tab's box, `toggle_zoom`), Restore, Center (`glided`, which makes
 `set_frame` a glide for what it wraps). Not what arranges many windows
 at once (auto-tiling, Tile All: those show every window's new size in
 one frame, `rounds`), nor `place` over the socket, whose asker reads
@@ -18201,7 +18201,7 @@ is given as its own. Stopped where nothing asks it a size (moved clear
 of Deskbar, or a tile let go of), the window is told so at once, at
 the size it is drawn at, not a step's size it hasn't drawn yet
 (`glide_stopped_in_place`). While a window is resized by an edge, only
-it and the neighbours that follow it are told Resizing or wait for the
+it and the neighbors that follow it are told Resizing or wait for the
 drag's rounds (`TileDrag::moves`, `in_drag_rounds`). Another window
 that ends its glide or is laid out meanwhile is given its size as its
 own, and sent it once its app catches up. Full screen asked on the way
@@ -18225,7 +18225,7 @@ a Standard display held over locked tiles and traded for one, Escape
 between displays of two sizes, an app that keeps its own size, and a
 display taken out, the last one too. `press_drag_tests.rs` has the
 finger that takes a window with the drag key, by a bundle's tab, and
-over its app's other window, a tile whose neighbours are still to draw,
+over its app's other window, a tile whose neighbors are still to draw,
 a window let go while it still glides or near the next display, and the
 guide's letters pressed before a frame has shown a change.
 `places_input_tests.rs` presses the shortcut's keys on an
@@ -18948,7 +18948,7 @@ stable size wins. The opening fade lasts 1.6 seconds.
 
 The rings have a rounded square cross section. Each frame culls
 back faces and sorts the remaining triangles into 4,096 depth buckets.
-The surface samples a shared map of lit colours by normal. Narrow
+The surface samples a shared map of lit colors by normal. Narrow
 strips follow the silhouettes, including the inner edges. Each strip
 splits where the paint changes, so the highlight on the blue face
 meets the gold without bleeding across it. The animation keeps time
@@ -19130,7 +19130,7 @@ Chrome, GTK 4.16 text), and how Olo does it:
   - Network's columns: a menu's text a pixel off a field's under it.
   - Telegram's panes: laid out as roots of their own, a pixel past the
     window.
-  - A 20-point check box centred beside a 24-point menu: their labels a
+  - A 20-point check box centered beside a 24-point menu: their labels a
     pixel off level. In a row, a check box takes the row's height (the
     form's `row` does it).
   - Right-aligned labels: `style::label` rounds their left edge down, so
@@ -19158,13 +19158,13 @@ Chrome, GTK 4.16 text), and how Olo does it:
   menu bar (32.5 px), then a column whose strip is 34 points (42.5 px);
   the strip ended at row 75 and the pane began at 76. An offset is now
   the difference of the node's rounded place and its parent's, so the
-  sum is the same number its neighbours' sizes were cut to
+  sum is the same number its neighbors' sizes were cut to
   (`what_follows_a_row_begins_where_it_ends_at_every_scale`, five
   scales, rows of even and odd heights). What it changed, 27 windows of
   20 apps at 1, 1.25, 1.5, 1.75 and 2×, the build before against the
   build after, pixel for pixel (noise taken out by the build before
   against itself): at 1× and 2× a block here and there one pixel up or
-  down (a centred line of words: Telegram's "Choose a chat…",
+  down (a centered line of words: Telegram's "Choose a chat…",
   Preferences' notes), each whole and unchanged in itself; at 1.25× and
   1.75× most windows, by a pixel. The layout review on the same 135
   window-and-scales: 16 findings gone (the seams under Rex's and
@@ -19244,7 +19244,7 @@ Chrome, GTK 4.16 text), and how Olo does it:
     (`Style::border_pixels`, `style::border_device_pixels`: a point is
     `floor(scale)` pixels, never less than one, as the kit's lines). A
     one-point border was a pixel and a half at 1.5×: a line with a smear
-    beside it, and where its clip's edge fell on the pixels' centres the
+    beside it, and where its clip's edge fell on the pixels' centers the
     smear ran along part of an edge only (sudo's command box).
   - *What's scrolled is on whole device pixels* (olo-kit). Where a
     scroller is is read by what draws its rows, by agents and by the
@@ -19255,7 +19255,7 @@ Chrome, GTK 4.16 text), and how Olo does it:
     scroller its view kept while it wasn't shown (`ScrollHandle::snap`,
     from `follow_scroll`). A list on a tab that wasn't showing when the
     scale changed came back a third of a point off, every row between
-    pixels (the live lint, Date & Time's Time Zone list, which centres
+    pixels (the live lint, Date & Time's Time Zone list, which centers
     the zone in use).
   - *A scroller shown again scrolls from where it was*
     (olo-interface). Its place is kept twice: by the looper, which
@@ -19334,7 +19334,7 @@ Chrome, GTK 4.16 text), and how Olo does it:
   it off. The kit widens the outline before stretching it for LCD
   sampling. For tabs and overlays, app_server applies the kit shader's
   default gamma (1.8) and contrast (1.0) to mask coverage before
-  multiplying by the ink's opacity. Colour glyphs keep their own pixels.
+  multiplying by the ink's opacity. Color glyphs keep their own pixels.
 - **The pointer** is a vector drawn at each screen's exact scale (see the
   next section).
 
@@ -19533,7 +19533,7 @@ software) with libinput on the loop, then turns the switch on as
 Preferences does (`set_settings`) and again off, and each way reads
 the kernel's cursor plane every 5 ms while the loop is held 400 ms
 (`{"type":"hold_loop","ms":400}`, which only a test app_server
-honours). vkms shows its 512 px cursor plane only while all of it is on
+honors). vkms shows its 512 px cursor plane only while all of it is on
 its 1024 × 768 display, so the check starts the pointer near the top
 left each time. 2026-11-13: on the loop, the plane stood still 260 ms
 (all the motion there was) and the loop, catching up, put the pointer at
@@ -19873,7 +19873,7 @@ four of what was built):
    load carries the trial's (`trial_id`) and is on only while the trial
    holds `/dev/olo_gpu_pages_trial_switch` open: writing `on` does
    nothing for it, and whatever ends the trial, a kill too, puts the
-   kernel's own behaviour back. Both take `/run/olo-gpu-pages.lifecycle.lock`.
+   kernel's own behavior back. Both take `/run/olo-gpu-pages.lifecycle.lock`.
    (The service had switched on a module it never loaded, on a build
    not listed; the trial's first form could leave its module in and
    on.)
@@ -19936,7 +19936,7 @@ bridge, a pool with xe's flags filled while the kernel's tracepoints
 are watched, and a fixture that keeps one page of every free 2 MB
 piece): the module builds with no warning; loads beside Olo's live
 patch in the same module; changes xe's 2 MB try by the one flag and
-nothing else's; `on` 0 and unloading put the kernel's own behaviour
+nothing else's; `on` 0 and unloading put the kernel's own behavior
 back; with probes disarmed it refuses; and in memory left in small
 pieces 64 buffers are filled with the thread never compacting or
 reclaiming for a large piece, where the kernel's own way did 113 and
@@ -20453,7 +20453,7 @@ It asks once more only if the policy and approval interval still match.
 Terminal and Passwords give a quiet notification for each approval.
 Passwords says “Auto approved” with the caller and action only after
 a positive decision for that request. It opens no Allow alert and starts
-no sensor wait. The gold key alone cannot authorise a caller.
+no sensor wait. The gold key alone cannot authorize a caller.
 During approval, Terminal skips the camera check. It sends `Reply::Approved` before `Go` (an olo-sudo from before skips the
 line), olo-sudo starts sudo with `OLO_SUDO_APPROVED`, and
 `pam_olo_face` steps aside at once (stepping aside only ever leads to
@@ -20580,7 +20580,7 @@ protocol 2 or 1, MakeCredential, GetAssertion with `hmac-secret`).
   is, without a touch; `--example touch` runs setting up's two touches on
   the first key plugged in (nothing kept, no password), every CTAPHID
   message printed with when, to see what a key does. `jato dev test -p olo-fido` (both PIN protocols
-  against the soft key, cancelling, sealing).
+  against the soft key, canceling, sealing).
 * **Olo Doctor** (`security_keys`): a key plugged in whose FIDO node isn't
   the person's to open is a finding, its fix
   `/etc/udev/rules.d/74-olo-security-keys.rules` (systemd's `fido_id`
@@ -20595,7 +20595,7 @@ and the lock screen. Natively and in process: no howdy, no OpenCV
 binaries, no linux-enable-ir-emitter.
 
 * **Only infrared counts.** The camera is the one whose node gives only
-  grey (`camera::infrared`: the ThinkPad's "Integrated IR Camera",
+  gray (`camera::infrared`: the ThinkPad's "Integrated IR Camera",
   640×360 GREY at 15 frames a second), read over V4L2 by raw ioctls
   (`camera::Camera`: S_FMT, memory-mapped buffers, poll and DQBUF). A
   face on a screen isn't there at all in infrared, displays giving off
@@ -20607,7 +20607,7 @@ binaries, no linux-enable-ir-emitter.
 * **The emitter** (`emitter.rs`): a camera that waits to be told to
   light it (Chicony's, as Windows Hello's driver does) is told through a
   vendor control in one of its UVC extension units (`UVCIOC_CTRL_QUERY`).
-  At first enrolment Olo measures the centre of several frames. If the
+  At first enrollment Olo measures the center of several frames. If the
   camera already lights its flood or sends no frames, Olo writes no
   controls. Otherwise Olo tries values on controls it can read and set.
   A black frame is a valid reading. If the stream stops, Olo tries to
@@ -20616,11 +20616,11 @@ binaries, no linux-enable-ir-emitter.
 * **The models** (`model.rs`, `data/face`, Git LFS): YuNet (OpenCV
   Zoo's detector, MIT) finds each face and its five landmarks in a
   640×640 letterbox (its three strides decoded and overlaps dropped, as
-  OpenCV does); SFace (OpenCV Zoo's recogniser, Apache 2.0) turns the
+  OpenCV does); SFace (OpenCV Zoo's recognizer, Apache 2.0) turns the
   face, aligned to its template by those landmarks (a least-squares
   similarity), into 128 numbers, compared by cosine similarity (a match
   at 0.42, above SFace's own 0.363, for the margin infrared and a lock
-  want). The grey goes into all three channels. On the public-domain
+  want). The gray goes into all three channels. On the public-domain
   NASA portraits (`OLO_FACE_SAMPLES=DIR jato dev test -p olo-face
   recognises -- --ignored`): two photographs of Armstrong five years
   apart 0.59, other men 0.09 to 0.26; 25 ms to find a face, 28 to
@@ -20998,7 +20998,7 @@ certificate would change the fingerprint every device saved.
   doesn't go is coded again once from a key frame, so the last picture
   of a still screen arrives. The two threads wait on one condition
   variable, and every change to what they wait for (a frame, EGFX
-  ready, an acknowledgement, the end) is made under its lock. A device
+  ready, an acknowledgment, the end) is made under its lock. A device
   without EGFX gets bitmaps; when the size changes, the connection is
   activated again at the new size first. The pointer goes as its own
   image.
@@ -21119,7 +21119,7 @@ certificate would change the fingerprint every device saved.
   a settings file that can't be read is logged. A change shows at once
   and is saved on the worker,
   which writes the settings as the panel shows them when it comes to
-  the save (`Job::Save` carries none), so a change from the enrolment's
+  the save (`Job::Save` carries none), so a change from the enrollment's
   thread and one from the window reach the disk in the order they were
   made. A reading that comes before it is written leaves it as it is,
   and one that can't be written says so under the status and puts back
@@ -21127,7 +21127,7 @@ certificate would change the fingerprint every device saved.
   program running after its window closes (`expect_window`). If the
   worker can't be started, that is logged and nothing in the panel can
   be changed. A job the worker can no longer
-  take, or an enrolment whose thread can't be started, is said under
+  take, or an enrollment whose thread can't be started, is said under
   its control, and a change is put back. Turned off with a device
   connected, the box is unticked at once, and the status line and the
   device's panel follow the service: “In use by …” and Disconnect until
@@ -21515,7 +21515,7 @@ mode and selection errors. Modes unavailable on the machine are disabled.
 |---|---|---|
 | Battery Saver (`power-saver`) | Low-power chassis profile, energy-first EPP, turbo off on hardware that supports it. A supervised background build service can use up to half the CPU capacity. | Conservative Intel graphics ramp and clock ceiling, reduced NVIDIA ceiling on first use. Firmware fans. The built-in panel uses an offered mode at its existing resolution at or below 60 Hz, and dims after 30 idle seconds. |
 | Adaptive Performance (`balanced`) | Low native floor, full turbo, balanced chassis profile. Performance-biased EPP on AC and energy-biased EPP on battery. | Driver-managed range and demand-based discrete graphics. The ThinkPad's Cool curve anticipates heat. |
-| Low Latency (`performance`) | Full turbo and performance EPP with a low floor. Intel HWP dynamic boost covers I/O wakeups. Registered foreground window threads get a temporary utilization hint for the interaction and 200 ms afterwards. | Full operating range. Where supported, the GPU runtime-PM delay spans at least 250 ms during this mode. The ThinkPad's Cooler curve starts earlier. |
+| Low Latency (`performance`) | Full turbo and performance EPP with a low floor. Intel HWP dynamic boost covers I/O wakeups. Registered foreground window threads get a temporary utilization hint for the interaction and 200 ms afterward. | Full operating range. Where supported, the GPU runtime-PM delay spans at least 250 ms during this mode. The ThinkPad's Cooler curve starts earlier. |
 
 **Each mode can be changed** (Ben, 2026-11-20: "2 columns and the second
 column has the customization options specific for each mode … if i change
@@ -21538,7 +21538,7 @@ switch applies to every mode after a restart.
   once, off the window's thread; the follower then follows it.
 - What the session does for a mode is `PowerSettings::modes`
   (`ModeChoices`): the built-in display limited to 60 Hz, dimmed when
-  idle, the front app favoured after input. These take effect at once
+  idle, the front app favored after input. These take effect at once
   (app_server's `apply_mode_choices`, also when the mode changes). Power Mode
   groups them under Apply immediately.
 - Restore Mode Defaults resets the session choices for this mode and
@@ -21784,7 +21784,7 @@ Olo follows tilt by default only in tablet mode. The computer must
 have a tablet switch (`SW_TABLET_MODE`) and a single matching IIO
 accelerometer (`accel_3d`). The driver can identify the display sensor
 with `label=accel-display` or `location=lid`. Olo excludes base sensors
-and accepts an unlabelled sensor only if it is the sole candidate.
+and accepts an unlabeled sensor only if it is the sole candidate.
 
 The reader checks gravity every 500 ms and applies the driver's
 `in_accel_mount_matrix` or `mount_matrix` when present. Two readings
@@ -21886,7 +21886,7 @@ its own choice when a client built before them leaves them out,
 of the pointer's travel to its whole width however wide it is
 (`WORKSPACE_TRAVEL`; one point to one, the first try, was 1280 points
 to switch on a 4K display at 1.5), and the workspace beside comes in:
-its parked windows where they were left, its colour under the
+its parked windows where they were left, its color under the
 wallpaper (`swipe::beside_fill`). Deskbar, the desktop and windows on
 every workspace stay put. When the fingers lift the switch is made if
 the workspace beside would be more than half in, and the rest is a
@@ -21900,7 +21900,7 @@ show the focused app’s windows in App Overview (`Swipe::Overview`’s
 Either overview stays open if the swipe, including any glide after
 lift, takes it at least halfway out. A new swipe can pick up the same
 overview mid-animation. The other overview starts from the desktop.
-Cancelling the new swipe lets the previous opening or closing finish.
+Canceling the new swipe lets the previous opening or closing finish.
 Fingers still moving as they lift carry on, as on a Mac.
 Their speed is measured as momentum scrolling measures a scroll's
 (`momentum::flick`, on the events' own times) and the swipe lands
@@ -22078,7 +22078,7 @@ ThinkPad's (`Kind::ThinkPad`) goes by what its firmware says of a contact (now,
 ever, how often, at once), its speed and force, and its age (8
 features, 6 hidden units), judged from its first report; it is made by
 `make_thinkpad_model` from Ben's captures in `crates/palm/data` (each
-report as the kernel's slots stood, labelled by step; docs/TOUCHPAD.md
+report as the kernel's slots stood, labeled by step; docs/TOUCHPAD.md
 "The ThinkPad's touchpad"). The tracker keeps a palm the kernel ends and
 brings back under a new id (within `AGAIN_US` and `AGAIN_MM`) one
 contact. On a ThinkPad the filter (`THINKPADS`, its "thinkpad" profile,
@@ -22194,7 +22194,7 @@ all, the same as one report of 120. Changing direction or speed or
 leaving the surface clears the remainder.
 `{"type":"frames"}`'s `wheel` says the last notch as it came (value,
 120ths, the speed) and as it went (value, 120ths, to which kind of
-program): a person's mouse whose notches feel short is read there. Chromium is recognised before
+program): a person's mouse whose notches feel short is read there. Chromium is recognized before
 the kit's socket, since olo-chrome answers on one named after Chrome's
 pid for its page trees. Chromium also flings on its own when a finger
 scroll stops within 200 ms of its last move, however long the fingers
@@ -22211,12 +22211,12 @@ lift) and `tsession wheel NAME 1`. Against StyledEdit's `scroll-check`
 ## Night light (app_server night.rs)
 
 Preferences ▸ Appearance's night light (off, on, or scheduled, at a
-colour temperature) is resolved against the clock in
+color temperature) is resolved against the clock in
 `desktop.rs::update_appearance`; `night.rs` fades the screens' white point
 there over 1.5 s. The udev backend loads each CRTC's gamma ramps scaled
 by the gains (`Backend::set_white_point`), so it costs no rendering and
 screenshots stay neutral; new screens and a returning VT session get the
-current gains. Displays with no gamma ramp but a colour matrix (Apple's
+current gains. Displays with no gamma ramp but a color matrix (Apple's
 display controller on the MacBook) get a diagonal `CTM` instead, in a
 non-blocking atomic commit of its own; one refused because a flip is in
 flight is retried at that screen's next vblank, and app_server puts the
@@ -22501,7 +22501,7 @@ Screens' Export Video uses too).
   quantizer of 18 here 46.5 in 238 KB; the driver's fastest setting
   (TU7) 1.2 ms a frame quicker but 45.9 dB in 220 KB, so its default is
   kept; a 2560 × 1600 screen 403 KB at 48.2 dB in 8.1 ms a frame, where
-  AV1 here took 458 KB at 48.6 in 9.0. A stream's colour is read from its
+  AV1 here took 458 KB at 48.6 in 9.0. A stream's color is read from its
   SPS where a reader converts it (`olo_vaapi::h264::colour`; the GIF
   maker's `read.rs` converts BT.709 as BT.709, and keeps OpenH264's
   BT.601 for a stream that says nothing, as OpenH264's and NVENC's
@@ -22574,7 +22574,7 @@ Screens' Export Video uses too).
   `codec`). The MP4 gets the codec's sample entry made from the stream
   (`olo_video::config`): `avc1`/`avcC`, `hvc1`/`hvcC` (profile, tier,
   level, chroma format and bit depths read from the SPS, emulation
-  prevention taken out), `av01`/`av1C` (profile, level, tier and colour
+  prevention taken out), `av01`/`av1C` (profile, level, tier and color
   layout read from the sequence header OBU, which goes in as its
   configOBUs); parameter sets, sequence headers, access unit and
   temporal delimiters and padding are kept out of the samples. Each
@@ -22724,7 +22724,7 @@ Screens' Export Video uses too).
   decoder's overlap) to the one holding the end, its edit list cutting
   what's before (the source's own read from its boxes, `Playback::window`:
   the mp4 crate doesn't give it). A video with reordered frames
-  (B-frames) is refused. Olo's player honours the edit lists: a trimmed
+  (B-frames) is refused. Olo's player honors the edit lists: a trimmed
   copy at 0 s is pixel for pixel the original at its start. In the
   Viewer the player's timeline gets a handle at each end of what's kept
   (`PreviewView::set_trimming`; what's cut dimmed; dragging one shows
@@ -22754,13 +22754,13 @@ Screens' Export Video uses too).
   can't be put in its place, at the next free name; `olo-screenshot --gif VIDEO
   [--to PATH] [--fps N] [--width N]` makes any of Olo's recordings one.
   The video decoded by OpenH264 in two passes: the first trains one
-  palette for the whole GIF (NeuQuant, 255 colours and a transparent
-  one, on 16 pictures from across it, so colours don't shift between
+  palette for the whole GIF (NeuQuant, 255 colors and a transparent
+  one, on 16 pictures from across it, so colors don't shift between
   frames), the second writes a frame for each change at 10 frames a
   second (a picture held longer is one frame, longer: delays counted in
   hundredths from the start, so they don't drift), each only the
   rectangle that changed with what stayed the same transparent, at most
-  960 pixels wide by area averages. Colours are looked up by their 15
+  960 pixels wide by area averages. Colors are looked up by their 15
   bits, cached. Written as `.gif.part`, then put in place; SIGINT and
   SIGTERM stop it as they stop a recording. A 4 s recording of
   Terminal at 1280 × 800: 11 frames, 960 × 600, 294 KB.
@@ -22797,7 +22797,7 @@ Screens' Export Video uses too).
 - **The camera bubble** (Screenshot's `bubble.rs`, `olo_camera`;
   `--camera [ID]`, Record… ▸ Show Camera, `ScreenRecordingSettings::camera`
   "" / "auto" / a camera's key, node or name) shows the camera in a
-  circle 176 points across, with a ring in the panel's colour and a soft
+  circle 176 points across, with a ring in the panel's color and a soft
   shadow. The recorder starts `olo-screenshot --camera-bubble` in a
   separate process. Its window sits on the overlay layer, 24 points
   from the bottom right. Before the countdown or the first capture, the camera worker
@@ -22857,7 +22857,7 @@ Screens' Export Video uses too).
   extended). `olo-screenshot --zoom-to X,Y,W,H|out` (Agent Screens:
   `olo-screen zoom-video NAME X,Y,W,H|out`) zooms to that part of the
   display, as much as shows all of it (at most 8×), and holds it till
-  `out`. The view (centre and magnification) glides on a critically
+  `out`. The view (center and magnification) glides on a critically
   damped spring (rate 7 a second: 95% there in 0.68 s), solved exactly
   for each frame's time. It's drawn by the GPU as the capture is: the
   display's elements rescaled and moved as a mirror's are (`render::frame`
@@ -22879,12 +22879,12 @@ Screens' Export Video uses too).
   rectangle's distance, dropped a quarter of its spread), with a margin
   of 6% of its longer side (32 to 128 pixels, less where the video would
   pass 4096, what the encoders take); without a wallpaper, a gradient of
-  the desktop's colour. The background is made once, as the encoder
+  the desktop's color. The background is made once, as the encoder
   opens (from a pack picture's preview: it's blurred at an eighth
   anyway; enlarged in one fixed-point pass on a few threads: 24 ms for
   a 3840 × 2216 video, where `image`'s resize took 232 ms); the shadow
   and what shows through the corners again only when the window
-  changes size (it's centred again: the video's size can't change); and
+  changes size (it's centered again: the video's size can't change); and
   the canvas keeps them between frames, so a frame copies only the
   window's rows: 1.9 ms at 4K, where cutting and padding a window
   (`fit`) took 2.1. A window grown past the margin is cut.
@@ -23108,7 +23108,7 @@ Screens' Export Video uses too).
   until something else is copied; Delete puts it in the freedesktop
   Trash, which Tracker restores from. **Its actions work as long as
   it's in the list**: Copy, Show in Tracker, Delete and Edit are started
-  by the notifications centre whenever they're chosen, Screenshot's
+  by the notifications center whenever they're chosen, Screenshot's
   program running or not (`x-olo-runs`: `olo-screenshot --saved copy |
   show | delete | edit PATH RECEIPT`, those four words alone and first),
   from a banner, a card or a row, an hour on as at once; a click goes
@@ -23186,7 +23186,7 @@ Screens' Export Video uses too).
   its last frame, Screenshot's banners wait in the list whatever
   Preferences says of others': new ones, ones woken from a snooze, ones
   brought back at a start, and those up as it's asked put away (the
-  status read off the centre's own thread, `ScreenNow`, as a note comes
+  status read off the center's own thread, `ScreenNow`, as a note comes
   and as the file changes). One recorder a display: its lock
   (`recording-DISPLAY.lock`, `flock`) held from its look at whether one
   is going to its status gone, its status written through a file of its
@@ -23226,7 +23226,7 @@ Screens' Export Video uses too).
   the file and Delete putting it in the Trash, the note read and off
   the screen; the next picture, given the deleted one's name, left
   alone by the old Delete, its helper waited for until it said how it
-  ended (the centre runs from a folder of the check's own, Screenshot's
+  ended (the center runs from a folder of the check's own, Screenshot's
   program there a wrapper that keeps that); a note saying it was
   Screenshot's with no file of its own keeping none of its actions,
   and one naming a file Screenshot never saved, with that file's real
@@ -23266,7 +23266,7 @@ Screens' Export Video uses too).
   timeline's height for the window's scale, each tile the one made
   nearest its middle, one pixel a device pixel; made again when the
   scale changes), the sound's waveform (`olo_video::export::peaks`, the
-  AAC decoded on a worker; greyed when muted), the marks as flags with
+  AAC decoded on a worker; grayed when muted), the marks as flags with
   their titles (before the flag where they'd pass the end), a handle at
   each end of what's kept, the cuts dimmed, the playhead. A press on it
   plays from there; a drag picks a stretch; a handle dragged trims,
@@ -23345,8 +23345,8 @@ recording's bubble does.
   Photo and Video beside it, and the timer (Off, 3 Seconds, 10 Seconds)
   is on the right. The bar is as tall as the thumbnail before there is
   one, so the first capture doesn't make it taller. The picture keeps
-  its shape, centred on a grey that stays the same in every theme, so
-  its colours look the same in each. The preview is mirrored, as a
+  its shape, centered on a gray that stays the same in every theme, so
+  its colors look the same in each. The preview is mirrored, as a
   mirror shows a face, and photos and videos are saved as the camera
   sees, so text in them reads the right way round. Preferences ▸ Camera
   ▸ Save photos and videos as the preview shows them saves them
@@ -23474,7 +23474,7 @@ recording's bubble does.
   whether the window was seen all along and is now
   (`cx.check_sight`), and takes nothing unless it says so within a
   second. The window then says another program's photo or video was
-  cancelled because Camera's window was out of sight. Once a video
+  canceled because Camera's window was out of sight. Once a video
   records, the window may be covered; Stop stays where it is. A video
   records from the microphone the alert named, directly, for the whole
   video, whatever the default does (`record::Microphone::Named`). The
@@ -23634,31 +23634,31 @@ at all.
   `accent-color` GNOME's blue as (r, g, b), `contrast` 0) and, under
   GNOME's names, the same list app_server writes to GSettings for
   unsandboxed programs (`olo_theme::toolkit::desktop_settings`: the
-  colour scheme, GTK theme, accent, fonts and their hinting, icon and
+  color scheme, GTK theme, accent, fonts and their hinting, icon and
   pointer themes, `button-layout`), so the two can't disagree.
   `ReadAll` takes the portal's patterns (a trailing `*`); `Read` says
   `org.freedesktop.portal.Error.NotFound` for what it hasn't. It follows
   app_server's settings (`settings::follow`, events, asked again when
   app_server comes back) and signals `SettingChanged` only for what
-  changed (light to dark: the two colour schemes and the GTK theme).
+  changed (light to dark: the two color schemes and the GTK theme).
 - **Notification** (`notification.rs`, version 1): a program's
-  notification handed to Olo's centre as a `Notify` (its title, body,
+  notification handed to Olo's center as a `Notify` (its title, body,
   `priority` as urgency, a themed icon by name or a picture's bytes as
   `image-path`, kept in `$XDG_RUNTIME_DIR/olo-portal-pictures` by its
   contents; `desktop-entry` its app id; `default-action` as the
-  `default` action and each button as `button-N`), the centre's number
+  `default` action and each button as `button-N`), the center's number
   kept with the program's own id (the same id again replaces it; removed
-  by `CloseNotification`). The centre's `ActionInvoked` comes back as
+  by `CloseNotification`). The center's `ActionInvoked` comes back as
   the portal's, with the action and target the program gave
   (`notification::follow`); `NotificationClosed` forgets it. Tried on a
-  test bus: a notification sent to the frontend shows in the centre with
+  test bus: a notification sent to the frontend shows in the center with
   its button, and invoking the button gives the program `app.open` and
   its target.
 
 Its dialogs are on the kit, each over the window of the app that
 asked (`WindowOptions::foreign_parent`, xdg-foreign: the handle the app
 exported), each its own view answering its request once (`ui::Answer`):
-a dialog that goes without an answer (closed from its tab, cancelled by
+a dialog that goes without an answer (closed from its tab, canceled by
 the app through its `Request`, which closes the window) answers no as
 its view is released. The `Portal` entity keeps each dialog's window by
 its request, for the app's Cancel and for holding an upgrade off. If
@@ -23774,7 +23774,7 @@ olo-portal doesn't wait for it then.
   is open at 1280×800), and shrinks it to the well's
   size in device pixels for the scale it is drawn at, only ever from a
   whole frame (`Capture::frame_size`: not a buffer allocated for a new
-  size that waits for its first, which is uninitialised memory), read
+  size that waits for its first, which is uninitialized memory), read
   into one buffer reused for every frame (the worker's heap is given
   back as it ends, `malloc_trim`: a screen's frame is 16 MB). Each
   thumbnail replaced leaves the GPU's atlas (`cx.drop_image`), and the
@@ -23848,7 +23848,7 @@ olo-portal doesn't wait for it then.
   Its visible elements and their commits, placement, scale and background
   must match the last successful draw. Recording controls left out of
   the picture, for example, force a separate draw. Rotated, mirrored,
-  locked and colour-managed displays keep the session's own texture too.
+  locked and color-managed displays keep the session's own texture too.
   The display has to have drawn the change first: a viewer whose request
   is already waiting when a window commits gets a picture of its own,
   drawn before the display's next frame. On a headless display `timings`
@@ -23907,7 +23907,7 @@ olo-portal doesn't wait for it then.
   (`render::workspace_picture`): under the display's upper layer
   surfaces (Deskbar, banners; never a recording's controls, no menus),
   over its lower ones (the desktop), over the wallpaper and the
-  workspace's colour, with the picture-in-picture windows (on every
+  workspace's color, with the picture-in-picture windows (on every
   workspace) in front; no pointer (it isn't there). The desk is gathered
   only when a frame waits (`AnvilState::capture_desk`), and the parked
   windows are sent their frames with the display's while the session
@@ -24031,7 +24031,7 @@ olo-portal doesn't wait for it then.
   harmless entry (`Exec=/usr/bin/true %u`) and a `mimeinfo.cache` (GIO
   associates types only through that), then ask OpenURI for a custom
   scheme.
-- **Picking a colour**: the Screenshot portal's PickColor runs
+- **Picking a color**: the Screenshot portal's PickColor runs
   `olo-screenshot --pick-color` (`region.rs`): the screens frozen as for a
   region, undimmed, with a loupe below right of the pointer (above or
   left at the edges): 9×9 of the pixels around it at 10 points each,
@@ -24063,7 +24063,7 @@ olo-portal doesn't wait for it then.
   (`olo_print::panel::kit`, the `kit` feature's, over the asking
   window) and answers with GTK's
   print settings (printer, `n-copies`, `page-ranges` counted from 0, or
-  `output-file-format` pdf) and page setup (the paper in millimetres,
+  `output-file-format` pdf) and page setup (the paper in millimeters,
   its PWG name) and a token; Print takes the program's document from
   the file descriptor (a PDF, or PostScript by its `%!PS`) and, for the
   token's choice (or one asked now), sends it to CUPS over IPP with its
@@ -24329,7 +24329,7 @@ offer).
     under way is left out and waited for, the one the editor counted
     then: an older editor's export ending late is no word on it, and
     an editor put away ends the wait. An export waited for that fails or
-    is cancelled ends the act: nothing closes, and its window says why.
+    is canceled ends the act: nothing closes, and its window says why.
     Names are built from the name's own bytes, whatever their encoding,
     each made only as it is tried.
   - A save over whatever is at the name (Save, and Save As once its
@@ -24398,7 +24398,7 @@ offer).
   are the same (Tracker's `quicklook.rs`, and Viewer following a panel,
   `follow_keys`, leaves ← and → to it). Tried headless with a clip of
   Olo's own making (`jato dev run -p olo-video --example test_clip OUT.mp4`:
-  each second its own colour): paused at second 4, → 14, → 24, ← 14,
+  each second its own color): paused at second 4, → 14, → 24, ← 14,
   the same file.
 - Playback speed (Ben, 2026-11-09: "in quick look and viewer add the
   ability to watch videos at custom speeds from 0.25x up to 2x"): a
@@ -24603,7 +24603,7 @@ draw the menus again). The geometry (`picture_text`: the line and
 boundary a point falls on, a word, what lies between two places, a
 selection's boxes) is tested by itself.
 
-The recogniser is Robert Knight's Ocrs (a detection model, words
+The recognizer is Robert Knight's Ocrs (a detection model, words
 gathered into lines, a recognition model: Latin letters, digits and
 punctuation), run by his RTen, all in Rust in the program; its two ONNX
 models are shipped in `data/ocr` (CC BY-SA 4.0, credited there;
@@ -24637,12 +24637,12 @@ were pictures, and nothing of them showed). All of it is Olo's own
 relationships (`Part`), and a slide's shapes written as one SVG that
 resvg draws (`Deck::svg`, `Deck::render_to`). What a slide inherits is
 followed as PowerPoint does: a placeholder's place, its text's size,
-weight, colour, alignment and bullets come from the slide's own shape,
+weight, color, alignment and bullets come from the slide's own shape,
 else the layout's placeholder of that type or index, else the master's,
 else the master's text styles by level (`Draw::like`,
 `Layout::run_style`); the layout's and the master's own shapes are
 drawn under the slide's, their placeholders' sample words never.
-Colours are the theme's by the master's map (`tx1` is `dk1`), with
+Colors are the theme's by the master's map (`tx1` is `dk1`), with
 their transforms (`lumMod`, `lumOff`, `tint`, `shade`, `alpha`:
 `Theme::color`); fonts the theme's major and minor (`+mj-lt`,
 `+mn-lt`). Drawn: text (runs, breaks, bullets, wrapped at the box's
@@ -24661,7 +24661,7 @@ text, merged ones). Not drawn: charts and SmartArt (their fallback
 picture is, where the file has one), effects (shadows, glows, 3D),
 animations. **Bold in a family
 that has no bold face** is thickened by hand (an outline of the text's
-colour, 3.5% of its size: `Fonts::thicken`): this computer's Noto Sans
+color, 3.5% of its size: `Fonts::thicken`): this computer's Noto Sans
 is one variable font, whose weights resvg doesn't set, so bold came
 out regular.
 
@@ -24907,7 +24907,7 @@ name, folder or row ends it). While a window's
 save is in hand, from its panel's first opening (for a Save with no
 panel, from the start of its write) until the file is written or the
 panel is put away, every Document ▸ Language item and
-Revert to Saved are greyed, an agent's choice of one is refused, and a
+Revert to Saved are grayed, an agent's choice of one is refused, and a
 change another program makes to the file waits (it is read when the
 save ends with nothing written, however often the panel opens again
 before then: one worker at a time takes the file's stamp for it, and
@@ -25067,7 +25067,7 @@ after another program wrote it, or reverted, it shows the document, its
 pictures and header and footer, never the RTF as text. Its Wrap Lines
 comes from beside it. A styled window whose file has a `.rtf` name is
 Rich Text and stays so: a save there never makes it Markdown or code by
-its first line, and Document ▸ Language greys every other language (an
+its first line, and Document ▸ Language grays every other language (an
 agent's `language:…` is refused the same way). That holds from the start
 of its first save under the name (`DocView::is_rich_text_file` reads the
 file being written as well as `path`), so a switch made while it is
@@ -25090,7 +25090,7 @@ refusal goes when the name does; in the styled editor, holding words
 alone, it proposes `.txt`. Plain Text under a
 `.rtf` name is still saved as Rich Text. A window that isn't styled
 never counts as a Rich Text file (`is_rich_text_file`), so its
-Language menu isn't greyed by its name. The kit names a `.rtf` file “Rich Text
+Language menu isn't grayed by its name. The kit names a `.rtf` file “Rich Text
 Document” and a `.odt` file “OpenDocument Text” in Tracker and the file
 panel's Kind column (`files::Kind::RichText`, `Kind::OpenDocumentText`,
 both with the Word document's icon); before, both were “Word Document”.
@@ -25236,7 +25236,7 @@ command all pass it. A command that changes the document, or how it is
 laid out and shown, needs a document that has been read and can be
 changed. Save, Save As and Export need the window's file work to be idle.
 A spelling command needs the last right-clicked word to still match
-the text at its recorded position. The menus grey what
+the text at its recorded position. The menus gray what
 `may_run` refuses (`as_runs`), and `DocView::command` answers false for
 it, so an agent hears that its command was not taken. A file that can't
 be read is a new document only when the system reports it missing
@@ -25268,7 +25268,7 @@ panel refusals raised during Quit stay open after the documents close.
 A name chosen in a Save or Export panel while the window is busy is
 refused with an app-level alert (`app_error`). The person can open the
 panel again once the window is idle. The Save panel carries what follows
-it (`Saving::after`), until it is answered or cancelled. The Save changes
+it (`Saving::after`), until it is answered or canceled. The Save changes
 question carries its number and the revision it was asked at
 (`DocView::asked`, `Token`): the window drops an answer to a question
 put away or asked again since, and a Don't Save given after the document
@@ -25288,7 +25288,7 @@ local paper size and the whole document. A closing window tells the app
 it has closed (`ToHub::Closed`), then marks each box, then closes the
 panel. The app handles a late answer once (`Asked::left_behind`).
 It opens or imports the chosen file. Save As, Export and Print
-report that the document closed before they could finish. A cancelled
+report that the document closed before they could finish. A canceled
 panel or a picture chosen for a closed document needs no further work.
 Open brings forward a window that already shows the file. If that
 window has closed, Open creates a new one.
@@ -25301,7 +25301,7 @@ document changed, StyledEdit asks you to check it and print again.
 An import reads its file on a worker. The app holds an expected window
 (`olo_kit::expect_window`) for each pending import in `Hub::imports`.
 Closing the last document leaves that window pending so the imported
-document or a read error can still appear. Cancelling Quit keeps the
+document or a read error can still appear. Canceling Quit keeps the
 same imports. Completing Quit releases their windows and the app
 ignores any late replies.
 
@@ -25320,7 +25320,7 @@ be saved (`DocView::dest`). With nothing unsaved the windows close,
 then the app quits, or Close All closes the rest it named (Find,
 panels). With one unsaved, that window asks its own question with the
 act's words. With two or more, an unsaved window's own question or
-Save panel is put away, as cancelled, and the window is listed. A
+Save panel is put away, as canceled, and the window is listed. A
 clean window's Save As panel stays until that window closes, so Cancel
 leaves it as it was. The names are settled on a worker (`Settle`),
 which looks at the folder for new documents only for a new document's
@@ -25562,7 +25562,7 @@ as in the editor): each paragraph as `Doc::format` sets it, at the
 page's text width (an inch's margins), its rows down the pages (a row
 that doesn't fit starts the next page; space above isn't kept at a
 page's top), each word placed where the layout put it in its own font,
-size and colour (justified text stays justified), list markers in the
+size and color (justified text stays justified), list markers in the
 indent, page numbers at the foot of documents of more than one page.
 
 Pictures (Edit ▸ Insert Picture…, a picture pasted, or a picture file
@@ -25600,15 +25600,15 @@ printing breaks (`editor::Pages`); each sheet shows its header and
 footer as printed (`pages::margin_lines`), the ruler spans its text.
 
 Document ▸ Header & Footer… sets what every printed page shows in its
-margins (`doc::Page`, `Doc::page`): a left, centre and right part of
+margins (`doc::Page`, `Doc::page`): a left, center and right part of
 each, where `{page}` and `{pages}` stand for the page's number and how
 many there are (`Page::fill`). Until it's set, pages are numbered at the
-foot (so the window starts with `{page}` in the footer's centre); set,
+foot (so the window starts with `{page}` in the footer's center); set,
 exactly what it says shows, nothing if it's all empty. Each line sits
 half way into its margin, in 10-point gray. It is kept in the file's
 `user.olo.page` attribute and through a reload, and Word, OpenDocument
 and RTF keep it (`olo_richtext::Document::header`/`footer`): Word's
-header and footer parts (one paragraph, the parts a centre and a right
+header and footer parts (one paragraph, the parts a center and a right
 tab apart, `PAGE` and `NUMPAGES` fields), OpenDocument's master page
 (`text:page-number`, `text:page-count`; its page now with inch margins
 like the others) and RTF's `\header`/`\footer` with `PAGE`/`NUMPAGES`
@@ -25621,7 +25621,7 @@ The tool bars (Document ▸ Show Toolbars; each window keeps its own
 through a reload, new ones take the last choice) are the kit's
 `ToolBar`, cached: along the top New, Open, Save, Print | Undo, Redo |
 Cut, Copy, Paste | Find, Check Spelling | Bold, Italic, Underline,
-Strikeout | the font, size and colour pickers | the four alignments |
+Strikeout | the font, size and color pickers | the four alignments |
 bulleted and numbered lists | indent less and more, in two rows when the
 window is narrower than one (the default window fits two); down the left
 side Insert Picture, Insert Table, Header & Footer | Page View, Show
@@ -25639,18 +25639,18 @@ and paragraphs): File ▸ Import… reads a Markdown, Word or
 OpenDocument document (Markdown with pulldown-cmark) into a new, untitled one (headings, lists, quotes, code
 blocks, bold, italic, struck-out and code text, links with their target
 in `Style::link`; a table's rows as lines with tabs between cells, a
-rule as a centred `* * *`), so saving it never writes over the source:
+rule as a centered `* * *`), so saving it never writes over the source:
 a `.md` opened with Open stays its plain text, as it was (people keep
 notes in Markdown and edit them as text). File ▸ Export writes a copy as Word,
 OpenDocument, Markdown (`to_markdown`: marks hug their text, Markdown's own
-characters escaped, a list's items tight, code fenced; sizes, colours
+characters escaped, a list's items tight, code fenced; sizes, colors
 and fonts have no Markdown) or a web page (`to_html`: every style, the
 alignment, nested lists), leaving the document where it was. Word,
 OpenDocument and RTF (`olo-richtext`, `from_rich`/`to_rich`): Import
 reads `.docx`, `.odt` and `.rtf` too (and Open takes them there: they
 aren't plain text; their tables come in as tables), and Export writes
 any of them, each span's size,
-font and colour said, in Olo's font, so they look in Word or LibreOffice
+font and color said, in Olo's font, so they look in Word or LibreOffice
 as they do here. RTF keeps a picture's description as Word writes it (a
 `\*\picprop` shape property named `wzDescription`) and reads it back.
 
@@ -25659,7 +25659,7 @@ the Font menu (in submenus titled like a dictionary's guide words) and
 loads a face the first time a style names it, registering it as
 `se:Family:R|B|I|BI` with `style::add_document_font`; until then the UI
 font stands in. Find and Replace are Haiku's windows (case, wrap-around,
-backwards, replace all), shared by every document; ⌘G finds again, ⌘H
+backward, replace all), shared by every document; ⌘G finds again, ⌘H
 finds the selection, ⌘T replaces the same. `save_state` keeps every
 window, with unsaved text and styles, its selection and where it was
 scrolled to (`Editor::view`), through a reload.
@@ -25883,7 +25883,7 @@ supervisor's Background list or takes it off (`processes::Background`;
 "The supervisor" has what that does to it). It is checked where the
 program's own name is on the list, and names what it adds where the row
 doesn't (a script: `train.py`) or whose list entry it is background by
-(`started by cargo`, unchecked). Greyed for a shell or an interpreter
+(`started by cargo`, unchecked). Grayed for a shell or an interpreter
 with no script (everything started from that terminal would follow it),
 `flatpak run` (it starts apps), Olo's own programs, the session's, the
 kernel's and other accounts'. Of several rows it adds all, or removes
@@ -26079,7 +26079,7 @@ tray). A workspace that isn't the one showing is still to come
   while anything plays, has a screen with a play mark on it
   (`status::draw_airplay`: two bars while every play is paused, a
   count for more than one; the mark placed in device pixels inside the
-  screen's frame, so it's centred at every scale), its tip and menu
+  screen's frame, so it's centered at every scale), its tip and menu
   saying what plays where, with Pause (or Resume) and Stop for each
   and Stop All (`airplay:stop|pause|resume:PID`, which run the
   commands above). Measured with a film playing (release, a headless
@@ -26335,7 +26335,7 @@ here from that.
   until it answers.
 - `mirror::Shows` is what `olo-airplay show` sends to, whichever it is,
   so capture, encoding, the sound's output and pausing are one code.
-  What's shown is centred in the receiver's shape here
+  What's shown is centered in the receiver's shape here
   (`Screen::canvas`), unless it says that it does that itself (its
   answer's `scaling` is "receiver"). One that says nothing gets 16 to 9:
   some stretch what they're given over the whole screen. The largest
@@ -26467,7 +26467,7 @@ It serves the apps, fetches the film, drops some packets on purpose
 and decodes the reassembled streams. `older::fake::Tv` models a receiver
 from before AirPlay 2, like AirScreen. It ignores requests with no
 session, asks for its code and keeps playing a live list until it ends.
-For capture tests, `show` reads a solid grey frame from the test's own
+For capture tests, `show` reads a solid gray frame from the test's own
 Wayland display (`tests/desk`), which answers capture requests like
 app_server.
 To look at what shows while a film plays, `jato dev run -p
@@ -26872,18 +26872,18 @@ later … for each google workspace we should have it be e.g. "Olo
 many google workspaces as we want in prefs -> integrations and then
 choose which ones are enabled for mail, calendar, diskbackup in like a
 grid". (And not a published app of Olo's own: Google's review of mail
-and calendar scopes is a yearly cost, and an organisation still has to
+and calendar scopes is a yearly cost, and an organization still has to
 let a third party's app in.)
 
 **Why an app per account.** Google lets only a registered app (an OAuth
 client in some Google Cloud project) sign someone in, and an
-organisation's accounts are let into an app of its own where another's
+organization's accounts are let into an app of its own where another's
 is refused: a Workspace account signing in with the app another
 account made (DiskBackup's, in a Gmail account) got "Access blocked:
 Your institution's admin needs to review … Error 400:
 access_not_configured". So each account Olo connects has an app of its
 own in a project of its own, named "Olo (its address)" (several people
-of one organisation each have theirs): a Desktop app client, its
+of one organization each have theirs): a Desktop app client, its
 consent screen Internal for a Workspace account (no publishing, no
 warning, never signed out) or External and published for a Gmail one
 (Google shows "Google hasn't verified this app" once: Advanced ▸ Go to
@@ -27410,7 +27410,7 @@ and what Olo does with each:
 - **Graphics**: Intel HD 520 (8086:1916, `i915`, DMC 1.27) alone. It
   drives eDP-1 and has two DisplayPort and two HDMI connectors besides.
 - **Panel**: LG Display LP140WF6-SPB4 (LGD 0x0521), 14", 309 × 174 mm,
-  1920 × 1080 at 60 Hz and at 48 Hz, 6 bits a colour, no HDR, no VRR.
+  1920 × 1080 at 60 Hz and at 48 Hz, 6 bits a color, no HDR, no VRR.
   The backlight is `intel_backlight` (raw, 0 to 852).
 - **Keyboard**: PS/2 ("AT Translated Set 2 keyboard") and "ThinkPad
   Extra Buttons" (`thinkpad_acpi`). The gear, magnifier, window grid
@@ -27923,7 +27923,7 @@ button), with how the fix goes or why it failed (Try Again) at the left;
 at its top left, before the tag, a check box (`CheckBox::mark_only`,
 named by its title, id `choose-ID`; a finding with no fix keeps its
 room, so the tags line up; a fix that is never done with the others,
-`Fix::batchable`, has its mark greyed, with a tip saying so: the room
+`Fix::batchable`, has its mark grayed, with a tip saying so: the room
 left empty read as a mark that hadn't drawn). A finding's words may be
 paragraphs (a blank line between them in `detail`): the card sets them
 `metrics::TIGHT` apart, half a line, so the room over the buttons stays
@@ -28029,7 +28029,7 @@ What it looks for:
   Interception Tools): they grab the keyboards, and any mouse whose motion
   node has keys (a Logitech G309), and type through a virtual device, so
   Olo's key mapping and its per-mouse settings never reach them. Fixed by
-  stopping and disabling the unit (or signalling a copy started by hand);
+  stopping and disabling the unit (or signaling a copy started by hand);
   one installed by hand under /usr/local is removed too (its /etc
   configuration is left).
 - **Another desktop's daemons** in this session (GNOME Shell, Mutter,
@@ -28325,7 +28325,7 @@ What it looks for:
   video"). Olo's player decodes all four codecs there then
   (`olo_vaapi::decode`).
 - **Built-in sound with no driver** (critical). Intel's SOF driver
-  recognises the sound chips but creates no sound card. Doctor names
+  recognizes the sound chips but creates no sound card. Doctor names
   the codecs from `/sys/bus/soundwire/devices` and checks which kernel
   and firmware packages have updates. It describes the full offer even
   when the card lists only the first three packages. On Arch it opens
@@ -28425,7 +28425,7 @@ into it at the next change), and every look sets those aside
 `findings` to `ignored`), so the counts, what's checked and Choose,
 the tray's bag, the watcher's notifications and `--fix all` leave them
 out. The window lists them last, under Ignored, folded: each with its
-kind's tag in grey (the tags in one column, so the titles line up), its
+kind's tag in gray (the tags in one column, so the titles line up), its
 title dim, Stop Ignoring (a link under it) and its own fix button, which
 fixes it as ever. From a terminal or an agent: `olo-doctor --ignore ID…`
 and `--unignore ID…` (with no ids, the ignored listed), and
@@ -28536,7 +28536,7 @@ knows.
 - **brush's suggestions from Olo's model (olo-complete)**: with
   Preferences ▸ Terminal ▸ Command Suggestions on
   (`~/.config/olo/complete.json` `enabled`, read by brush and the daemon
-  with or without Olo's session), the grey hint after what's typed in
+  with or without Olo's session), the gray hint after what's typed in
   brush is the model's.
   - `crates/complete` (`olo-complete`), the model and its arithmetic:
     `history` reads `.bash_history`/`.brush_history` (with `#<secs>`
@@ -28665,16 +28665,16 @@ one restored, opens with it as part of what the terminal shows (the
 bytes go to the screen before the shell's own, as a restored shell's
 scrollback does; nothing is typed). **The ring** is Olo's own drawing
 (`olo.svg`, rendered at 192 pixels and averaged down to 24 by 24, a
-pixel a half cell: an upper half block in the upper pixel's colour on
+pixel a half cell: an upper half block in the upper pixel's color on
 the lower one's, a pixel under 43% there left the terminal's own
 background; `ring_cells`), not characters shaded to look like it:
 "ASCII" as these greeters are, in the terminal's cells and its full
-colour. **Beside it** (`facts`): who and where, then the system, the
+color. **Beside it** (`facts`): who and where, then the system, the
 computer's model, its processor and GPUs (found once a daemon,
 `fixed_facts`: the GPUs' names alone took 4 ms), memory, disk and
 battery as bars (green, amber, red as they fill or empty) with their
 figures, how long it's been up, the shell, and the terminal's sixteen
-colours; names in the terminal's own blue, so each theme colours it.
+colors; names in the terminal's own blue, so each theme colors it.
 **Under it**, one of twenty-four haiku (`HAIKU`), picked by the clock.
 A window too narrow for the facts gets the ring and a line; too small
 for the ring, the line or nothing; too short, no haiku. Measured
@@ -28700,7 +28700,7 @@ daemon), then 1.2 ms a shell, most of it the battery's reading.
 "we should be 100% independent of gnome"): `olo-installer --console
 [--yes] [--login-screen] [--boot-splash] [--rpm-fusion]` (`console.rs`)
 runs the same plan in the terminal, its stages and progress written as
-lines, the licence agreed to by typing "agree"; the administrator's
+lines, the license agreed to by typing "agree"; the administrator's
 helper is started through sudo (`helper::Way::Sudo`, `OLO_SETUP_HELPER=
 sudo`), which asks on the terminal (no polkit agent there, polkit maybe
 not installed yet); with no display manager at all, Olo's own login
@@ -28831,10 +28831,10 @@ windows 95"). `olo-installer`, full screen, is BeOS's Installer for Olo
 (`ui.rs`): the plain blue of BeOS's desktop (51, 102, 152: its
 Installer ran on the bare desktop of the CD it started from), and on it
 one window drawn as BeOS draws them (the yellow tab with its title, the
-grey panel and its frame, from the palette; as tall as what it holds,
+gray panel and its frame, from the palette; as tall as what it holds,
 its top fixed, so it grows downwards).
 
-First "Licence", as BeOS showed its own before anything else:
+First "License", as BeOS showed its own before anything else:
 `licence.txt` (Olo's MIT terms, as Cargo.toml says, and the others'
 work it carries) in a white scroll box, Disagree (quits) and Agree.
 
@@ -29404,7 +29404,7 @@ and `SIGINT` are held back before the runtime starts and read from a
 `signalfd` (`end_signals`), so the log says "told to end by SIGTERM from
 pid N (uid U): COMMAND, in CGROUP", the sender's command line and cgroup
 read at once (one night the service was ended by a signal whose sender
-nobody could name afterwards: the handler had thrown the record away).
+nobody could name afterward: the handler had thrown the record away).
 The service starts no program but its successor, so nothing inherits
 the held-back signals. And a command that starts a service collects it
 when it ends (a thread that waits for it): a follower had two that had
@@ -29593,7 +29593,7 @@ normalization) choose the chain; build a `Voice` off the real-time thread
    Measured against each other (tests/least_delay.rs, chain.rs): as much
    room noise out between words, a voice in a noisy room 1-2 dB less
    clean with the low-delay one, and it keeps more of a quieter voice
-   (another person's, or what the canceller leaves of the far end's: 34
+   (another person's, or what the canceler leaves of the far end's: 34
    dB down where DeepFilterNet3 takes 57); its estimate of a frame's SNR
    runs about 10 dB under DeepFilterNet3's, so fewer frames of noise
    alone are gated to silence. Thresholds: noise-only frames go down to
@@ -29646,7 +29646,7 @@ signal already clipped at the microphone.
 
 `Mode` (Calls, Recording) doesn't change the processing, only the
 buffering around it. The FFTs are rustfft's (NEON, AVX, SSE at run
-time), the model runs on tract's NEON/AVX kernels, and the canceller's
+time), the model runs on tract's NEON/AVX kernels, and the canceler's
 per-frequency math is laid out as separate real and imaginary arrays in
 straight loops, which compile to vector code (check with objdump: `.4s`
 instructions in `EchoCanceller::cancel`). A GPU doesn't fit: a frame is
@@ -29932,9 +29932,9 @@ one are always told apart:
   missing, it replaces that capture behind the same source. Repeated
   failures back off. The deadline clears when the capture recovers or the
   last app stops recording. While the speakers' monitor stays unlinked
-  past that time, the state says echo is not being cancelled
+  past that time, the state says echo is not being canceled
   (`Stats::echo_lost`, `echo_cancelling` false), and Preferences drops
-  ", echo cancelled" from its line. Idle, `echo_cancelling` is what the
+  ", echo canceled" from its line. Idle, `echo_cancelling` is what the
   settings and the output call for. If a device disappears, the device
   watcher
   selects an available microphone or drops the echo reference. While
@@ -29947,7 +29947,7 @@ one are always told apart:
 - **Settings** `voice.json` in the config folder
   (`olo_protocol::voice::Settings`: enabled, mode, echo cancellation,
   noise, normalize), followed by inotify. **State** `olo-voice.json` in
-  the runtime folder: the microphone, recording or idle, echo cancelling
+  the runtime folder: the microphone, recording or idle, echo canceling
   now, the delay it adds, a frame's processing time, dropouts.
 - **A quiet microphone's boost** (Ben, 2026-11-16: "some inputs like
   airpods are not loud enough on microphone input. add the ability in
@@ -30016,7 +30016,7 @@ one are always told apart:
   process's first chain sets up what the rest share, a 27 ms first
   frame against 0.4), each listed as it's done: the delay it adds, its
   time a 10 ms frame (median and worst), what noise suppression and
-  levelling did (`Stage::change_db`) and what ran it
+  leveling did (`Stage::change_db`) and what ran it
   (`accelerated_by`). Played with `recording::Player`, the original or
   the chosen setting's sound, switching at the same place (one stream,
   the take chosen by an atomic; 60 ms ahead at most, so a switch is
@@ -30110,7 +30110,7 @@ disconnected them), nothing is taken by itself until their broadcast has
 said "connected to nothing" for 60 s (`may_take`, tested), and one try
 every 15 s at most. BlueZ 5.87 has the monitor among its experimental
 interfaces: without `bluetoothd --experimental` the state says so
-(`AirPodsState::not_listening`), Preferences greys the two settings, and
+(`AirPodsState::not_listening`), Preferences grays the two settings, and
 Olo Doctor offers to turn it on.
 It publishes `$XDG_RUNTIME_DIR/olo-airpods.json` (`AirPodsState`) on
 every change, and answers `Request`s (JSON lines) on
@@ -30212,7 +30212,7 @@ in rust ourselves and make the pairing/setup process much nicer and
 intuitive and visually well designed", then "and also include support
 for android too". BlueFerry's protocol notes remain the best account of
 what an iPhone does over Bluetooth, and are where the iPhone's habits
-below were learnt; none of its code is in Olo. Where it's still
+below were learned; none of its code is in Olo. Where it's still
 installed, Olo Doctor offers to remove it: "BlueFerry is installed, and
 Olo no longer uses it" (`Step::RemovePackages`, and Olo's Bluetooth
 drop-in back to what AirPods alone need), since its obexd would hold the
@@ -30792,7 +30792,7 @@ with a second investigator who reproduced each on a private bus:
   `br-connection-busy` (BlueZ busy with the first), and the first's
   real answer, a page timed out, was thrown away as an old one's. The
   service heard "busy" for five hours, took it for stuck, and its
-  remedy (`Disconnect`) cancelled the one attempt that was real, every
+  remedy (`Disconnect`) canceled the one attempt that was real, every
   two minutes; `tries` was set to nought at each announcement, so it
   asked every fifteen seconds for good. Now an opening is its phone's
   until BlueZ answers it or its time is up (`OPEN_ANSWER`); a session
@@ -30847,7 +30847,7 @@ it, the controller itself (the healer, below).
 **Connecting a phone is Preferences ▸ Phone**, three steps each seen to
 happen (phone.rs, `connect`; Ben: "make the pairing/setup process much
 nicer and intuitive and visually well designed"; then, of a first
-rework with a large title in a narrow centred column: "ewww it was
+rework with a large title in a narrow centered column: "ewww it was
 better before": it is a Preferences panel like the others, the kit's
 heading and group boxes at full width, with room between its rows): a
 drawn stepper (`stepper`: a numbered disc each, ticked green once done,
@@ -31100,13 +31100,13 @@ down the left, sized and put away by its divider (the kit's
 `SidePane`), of the conversations (who, their latest words, when, how
 many unread) or the contacts, with a search over both; beside it the
 conversation as balloons (ours on the right in a tint of the keyboard's
-blue, theirs on the card colour, a run of one side's joined, a heading
+blue, theirs on the card color, a run of one side's joined, a heading
 for each day, the time at each balloon's foot), a one-time code with
 Copy under it, a balloon's own menu to copy its words; under it the
 field to write in, as tall as its lines (six at most), and Send. A
 contact with one number is written to at a click; with several, their
 card has each. A number or an address typed in the search can be
-written to with no contact. People are their initials on a colour of
+written to with no contact. People are their initials on a color of
 their own (`olo_kit::person`; a head and shoulders for a bare number).
 With no phone connected it says what to do (Connect a Phone…:
 Preferences ▸ Phone); a phone refusing or out of reach is a line over
@@ -31608,7 +31608,7 @@ file in one read) and:
     (a ceiling kept closed had the kernel meet a desktop's sudden
     need out of the desktop's own memory). Open, which the kernel
     takes first is its own choice: the allowance and the taker's
-    asking lean it towards the background's, and in the guests it
+    asking lean it toward the background's, and in the guests it
     mostly was the background's that went. The price is
     within the band, where a build that outgrows its allowance has
     its own swapped with memory to spare. The login hands the keeper
@@ -31776,7 +31776,7 @@ the worse). **Not tried with a real controller's events**: that takes
 a computer with one and its owner's word.
 
 It publishes what it does in `$XDG_RUNTIME_DIR/olo-supervisor.json`
-(`SupervisorState`: on, its pid and when that started, what it favours,
+(`SupervisorState`: on, its pid and when that started, what it favors,
 findings, what it lowered or holds to some cores and why, the last 50
 things it did, memory; and for the supervisor after it, what it treats
 as background work with nothing done to it now, what is owed its cores,
@@ -31806,7 +31806,7 @@ program it may start `OLO_ACTIVITY_HELPER=off`.**
 
 BeOS's DriveSetup with Haiku's disk map: the chosen disk drawn to scale
 (`map.rs`: every stretch at least 48 px so small partitions keep their
-labels, coloured by family: Linux, Windows and everywhere, encrypted,
+labels, colored by family: Linux, Windows and everywhere, encrypted,
 swap; an unlocked volume shows what is inside under a purple band; free
 space hatched) over a `ColumnListView` of every disk, its partitions
 (logical ones under their container, unlocked contents under what holds
@@ -31864,7 +31864,7 @@ steps.
 client at another bus, where `udisks-fake --address ADDRESS` (in
 olo-system) plays UDisks2 with four made-up disks (an NVMe system
 disk, an empty SD card, a USB stick, an encrypted USB disk whose
-passphrase is `secret`), real job progress and cancelling, and pipes
+passphrase is `secret`), real job progress and canceling, and pipes
 that drain at 256 MB/s for images. `jato dev test -p olo-system --test
 udisks_fake` runs everything against it when `OLO_TEST_BUS` names a
 private bus (busd), and skips otherwise. Reading the real UDisks
@@ -31876,8 +31876,8 @@ Where a disk's space has gone, and getting it back: Haiku's DiskUsage
 ring chart (`chart.rs`: the folder in the middle, what's in it in the
 first ring by share of its size, their contents in rings outwards, five
 deep; slices under ~0.7° left out; each first-ring item keeps a hue
-outwards, lighter, files greyer) beside a list of the folder by size
-whose bars wear the slices' colours, and DaisyDisk's Collector along the
+outwards, lighter, files grayer) beside a list of the folder by size
+whose bars wear the slices' colors, and DaisyDisk's Collector along the
 bottom: drag rows or slices into it (or ⌘D, Item ▸ Add to Collector),
 then Move to Trash or Delete… (confirmed) all at once. Click a slice to
 go into it, the middle (or Up, ⌘↑, Backspace) to go back up. The window's
@@ -31996,7 +31996,7 @@ Tracker's Empty Trash is instant to see: the Trash's
 `files` and `info` are swapped for empty folders (`renameat2`
 `RENAME_EXCHANGE`, so the paths always exist and the Trash icon and any
 Trash window change at once), and what was in them is deleted in
-`Trash/.emptying…` with progress; cancelled or failed, what is left goes
+`Trash/.emptying…` with progress; canceled or failed, what is left goes
 back (`ops::put_back`); one cut short is put back by the next — its items
 and records returned to the Trash, never emptied, since an emptying
 deletes only what it swapped out itself, what the person saw when they
@@ -32079,7 +32079,7 @@ items as chosen, and the bytes of each one that goes to another file
 system (`crosses`: its `st_dev` against its destination's), measured once
 — each was measured as its own copy began and counted every file in it as
 an item, so "Moving 2 items" read "3 of 4 items" and the bar went
-backwards (BUG-31). An item moved into the folder it is already in — Cut,
+backward (BUG-31). An item moved into the folder it is already in — Cut,
 then Paste where it was — is left as it is and leaves no step (BUG-35: it
 was renamed "shots 2", its own name counted as taken). A move that
 happened but couldn't let go of all it came from is a move: counted,
@@ -32176,7 +32176,7 @@ even be put back, by name, with the folder it is in and a Show Folder
 button that opens it (`close_stage` removes a stage's folders only when
 they are empty, and an earlier stage's leftovers are only ever put back,
 never deleted). A Stop is the person's own: what is left goes back, the
-job is cancelled, and no alert is opened — only an unreadable stage is a
+job is canceled, and no alert is opened — only an unreadable stage is a
 failure, with the red alert (BUG-36).
 
 ## Terminal (apps/terminal)
@@ -32301,14 +32301,14 @@ a canvas painted from its session's emulator (`view::paint`): each row
 kept as it was last drawn (`view::RowCache`: its cells, backgrounds,
 glyphs and box-drawing shapes, and its glyphs' `GlyphRun` where the
 atlas has them), laid out again only when its cells, selection or the
-look (`RowKey`: metrics, grid, scheme, the program's colours) change.
+look (`RowKey`: metrics, grid, scheme, the program's colors) change.
 Only the lines alacritty says changed are looked at (`Term::damage`,
 taken by the paint); when the screen scrolls (output, the scrollback)
 each row is found where it went, by its cells, so only the rows new to
 the screen are laid out. The rows are painted in one layer
 (`Painter::paint_layer`): one place in the scene's order for them all,
 not each glyph's own (2 µs a glyph, 1.4 ms a frame on a big screen at
-1×); the cursor, links, colour emoji and images (cropped, under a
+1×); the cursor, links, color emoji and images (cropped, under a
 content mask) over them. A row is laid out only up to its last cell
 that isn't blank, and is the same row at another width but for blanks
 at its end (`same_cells`), so a resize lays out only what it changes.
@@ -32451,7 +32451,7 @@ saves it even when it is already checked (`MenuField::notify_reselect`).
 Terminal also keeps the saved names in `terminal.json`. ANSI bold
 aims for 300 more weight units, so Regular (400) pairs with Bold
 (700). Terminal chooses the nearest heavier style, breaking ties
-in favour of the heavier weight and matching the other axes at
+in favor of the heavier weight and matching the other axes at
 that weight. If no style is heavier, it keeps the selected style.
 Italic follows the weight. Rex has its own settings.
 
@@ -32471,7 +32471,7 @@ the list of named instances. A change of face clears the row and ASCII
 glyph caches even when the cell size stays the same. Terminal refits
 visible windows to keep their rows and columns.
 
-The look (the text's size, light or dark, each mode's colours,
+The look (the text's size, light or dark, each mode's colors,
 where the tabs are: `olo_protocol::TermLook`, `settings.terminal.look`)
 and sudo's window (`sudo_window`) were a Settings menu and
 `terminal.json` until 2026-12-01. Terminal follows the desktop's
@@ -32509,7 +32509,7 @@ Claude Code reply in a test session (its HOME the person's, its
 `mimeapps.list`.
 
 **Groups** (`src/groups.rs`). A window's tabs can be in groups, as a
-browser's: each a name and a colour (`TermWin::groups`, each tab's
+browser's: each a name and a color (`TermWin::groups`, each tab's
 `Tab::group` into them), its tabs side by side (`TermWin::tidy` keeps
 them so, in the order they first come, and drops a group left with no
 tab). Make one with Tabs ▸ Group ▸ New Group… or a tab's Add to Group ▸
@@ -32534,7 +32534,7 @@ retitles its tab, not at the next frame (`Terminal::title_changed`;
 "Titles" below has what of a program's title is shown, and how
 often). A tab in a git repository is in that repository's group
 on its own (repos.rs `auto_group`): the group beside it, else one made
-for it in the colour that repository's group has in another window;
+for it in the color that repository's group has in another window;
 never one elsewhere in the window (a tab doesn't jump on `cd`), nor
 one the person grouped or took out of a group (`Tab::own_grouping`: Add
 to Group, dragged into or out of a group, New Group of it, ⌘T in a
@@ -32573,9 +32573,9 @@ a grid (`tile` picks the columns that keep panes nearest a terminal's
 shape, the last row spread across); each pane's shell sized to its pane.
 In it a group's label in the strip chooses groups (`TabStrip::
 group_selection`; agents read it as `selected`): at first every group
-is tiled and every label filled with its colour (`tile_group_shown`);
+is tiled and every label filled with its color (`tile_group_shown`);
 clicking one takes that group out (its label on the panel, its name in
-its colour) and clicking it again brings it back (`tile_groups_toggled`:
+its color) and clicking it again brings it back (`tile_groups_toggled`:
 the last group tiled stays, and every group chosen is the same as
 none). A tab's menu has Hide When Tiled (Show When Tiled once hidden;
 the Tabs menu has it for the tab showing): its tab stays in the strip,
@@ -32587,7 +32587,7 @@ window, without a head). It's kept with the window (`hidden_tiled`). The
 right button gives the group's menu, as a click does outside Tile All
 Tabs. The chosen groups go by name (`tile_groups`, kept with the
 window across restarts), and the tab typed into stays one that shows.
-Tiled, the strip's chosen tab is closed, in the colours of a pane's
+Tiled, the strip's chosen tab is closed, in the colors of a pane's
 head (`TabStrip::closed`): what's under the strip is every tab's pane,
 not its own page.
 With several rows, the line between two rows and the heads of the row
@@ -32604,10 +32604,10 @@ All Tabs; agents find each divider as a `Splitter` named "Row Height:
 GROUP" with its share as its value, and drag it;
 each pane has a head (`pane_head_height`: a `STRIP_ROW` tall under a
 strip along the top; beside a side strip `STRIP_SIDE_HEAD`, the same,
-the strip's first row centred on it) with its icon and title on the
+the strip's first row centered on it) with its icon and title on the
 strip's quiet band, and at its right its group's label as the strip
 draws it (`strip::chip`), so it's plain which pane is in which group
-without a line or a tint; its icon, title and chip are centred on the
+without a line or a tint; its icon, title and chip are centered on the
 band above the line under it (`snap_centred`, as near as the device
 pixels allow); panes after the first mark themselves
 `layout_review::own_grid`, since dividing the window puts them level
@@ -32701,7 +32701,7 @@ all the way round with a strong head and a tail fading behind it, so a
 still picture says both that it is busy and which way it turns (a
 three-quarter arc read as a letter there; a strong third with no tail
 as a cap sitting on top), and it is drawn as the icons are, on whole
-device pixels, each one colour: an even width centred on a pixel's
+device pixels, each one color: an even width centered on a pixel's
 corner, its stroke a quarter of that (8 pixels across with a hole of 4
 at 1×, 12 at 1.5×, 16 at 2×); the head a sixth of a turn, the tail two
 steps of a ninth each, the larger drop right behind the head; in dark
@@ -32715,11 +32715,11 @@ posts a notification (important for a question) whose Show brings that
 tab and window forward. The badge and the notification go once the tab
 is seen. The notification says how to show its tab whenever it's
 clicked (`Note::shows(["--show-shell", ID])`, "Notifications"): Terminal
-closes it as the agent goes on, and the centre forgets which notes are
+closes it as the agent goes on, and the center forgets which notes are
 open when it starts again (every upgrade), after which a click could
 only bring Terminal forward as it was last left, not the window (of
 its group) and the tab the note was about (Ben, 2026-11-16). The
-centre then starts `olo-terminal --show-shell ID`, handed to the
+center then starts `olo-terminal --show-shell ID`, handed to the
 Terminal that runs (`handle_launch`, `show_shell`: the tab selected,
 its window brought forward; the shell gone, Terminal's front window).
 
@@ -33097,7 +33097,7 @@ shortens the wait for a test. Tried headless with a stand-in `claude`
 drawing Claude Code's dialog at the bottom, its clock counting down
 (two questions in a row): each answered after the wait; one typed in
 not answered, the next one answered; Stop; on through the socket asked,
-Return cancelling, Turn On turning it on; back on after Terminal
+Return canceling, Turn On turning it on; back on after Terminal
 restarted, a stopped question still the person's. Cost: with a question
 waiting, 2 frames a second where its clock drew 1 (0.6 ms each, 0.2% of
 a core); with none, nothing (0 wakeups, 0 frames). Then with the real
@@ -33126,7 +33126,7 @@ menus list them). GitHub's thread sleeps until the branches wanted
 change or its next ask is due. Idle, Terminal wakes for none of this (2
 wakeups in 30 s).
 * A window whose tabs are all in one repository becomes its group on its
-  own (`Group::auto`, named after it, in the colour of another window of
+  own (`Group::auto`, named after it, in the color of another window of
   it if there is one); the automatic group follows the tabs (gone when
   none is in it, another repository's when they all move there). Ungroup
   keeps a window out of this (`own_grouping`, kept with the windows); a
@@ -33164,7 +33164,7 @@ wakeups in 30 s).
   Requests…** in its menu and Tabs ▸ Repository, which opens Preferences
   ▸ Integrations).
   The tab shows `style::pull_request_mark` as its strip badge (green
-  open, grey draft, purple merged, red closed; the branch's commit
+  open, gray draft, purple merged, red closed; the branch's commit
   filled green, red or orange as its checks pass, fail or run), its
   accessible name says it ("pull request #42 open, checks running"), and
   its menu and Tabs ▸ Repository have **Open Pull Request #42**.
@@ -33257,7 +33257,7 @@ Shift+Enter `CSI 13;2u`, Alt+Enter `CSI 13;3u`, Shift+Tab `CSI 9;2u`,
 Escape `CSI 27u`. `olo agent send --key` presses the same keys through
 the server (`agents::pressed_key`, `block.event`).
 
-**Colours** (`src/colors.rs`, View ▸ Colors). Match Appearance,
+**Colors** (`src/colors.rs`, View ▸ Colors). Match Appearance,
 Always Light or Always Dark picks which of two schemes shows; Light
 Colors and Dark Colors each have "As in Themes" (the look's own: the
 theme chosen in Preferences ▸ Themes, as the person has it, followed
@@ -33276,21 +33276,21 @@ Text is kept legible whatever background a program had in mind
 (`colors::legible`, as iTerm's minimum contrast): a cell's text is at
 least WCAG's 4.5:1 from its background (`MIN_CONTRAST`), moved toward
 black or white just as far as it takes, its hue kept, so a dark
-terminal's pale greys and blues, its bright white, or the default text
-on a band a program drew (a diff's dark green, a composer's grey) read
+terminal's pale grays and blues, its bright white, or the default text
+on a band a program drew (a diff's dark green, a composer's gray) read
 in light mode, and faint text (SGR 2, mixed two thirds toward the
-background) stays faint. Not moved: text the colour of its cell (hidden
+background) stays faint. Not moved: text the color of its cell (hidden
 on purpose) and characters that are pictures (box drawing, blocks,
 Powerline's, `colors::graphic`). Per cell after faint and inverse;
 14 ns a cell legible already, 56 ns moved, and the last pair is kept
-(colours come in runs), on rows rebuilt only.
+(colors come in runs), on rows rebuilt only.
 
-Programs learn the colours by asking: OSC 4/10/11 are answered with the
+Programs learn the colors by asking: OSC 4/10/11 are answered with the
 scheme's own (`session.rs`), and light or dark with DEC mode 2031 (as
 contour, Ghostty and kitty do, and Neovim reads): `CSI ? 996 n` is
 answered `CSI ? 997 ; 1 n` (dark) or `; 2 n` (light), by the scheme's
 background (`Scheme::dark`); a program that turned the mode on
-(`CSI ? 2031 h`) is sent the same unasked when the tab's colours turn
+(`CSI ? 2031 h`) is sent the same unasked when the tab's colors turn
 from light to dark or back (the look's appearance, View ▸ Colors), so
 it picks its own again without being restarted. The io scanner notes
 the mode on its way past (no pass of its own over the output), and
@@ -33453,7 +33453,7 @@ reason until approval resumes or Deskbar restarts. Only Deskbar
 gets the reason, on that one `PowerChanged` event. Later status
 queries omit it.
 A refusal or a different prompt returns the request to the usual
-dialog unless polkitd cancelled it.
+dialog unless polkitd canceled it.
 
 On systems that ship the helper without the setuid bit, such as
 CachyOS with polkit 128, systemd starts a root helper for each
@@ -33630,7 +33630,7 @@ the switch that once handed them back to GNOME Keyring is gone.
   finishes and returns success only once the new store is on disk. If
   the save fails before the rename, the in-memory store stays unchanged
   and the caller gets an error. If the rename succeeds and syncing the
-  directory fails afterwards, `Store::save` logs the sync error and
+  directory fails afterward, `Store::save` logs the sync error and
   returns success, leaving the new data in place.
   Collection aliases must be non-empty strings of ASCII letters, digits,
   or underscores so they form valid D-Bus object path components. Calls
@@ -34047,7 +34047,7 @@ otherwise, this is the rule.
 - **Red is not a notification**: it is what an app says is waiting in
   it (its own count), shown on its Deskbar row, in a "Waiting in apps"
   strip over the list and as a card with Later in the Inbox; never in
-  the list, on the bell, or colouring a notification ("One dot beside
+  the list, on the bell, or coloring a notification ("One dot beside
   an application", under Deskbar, has the whole of it). The bell
   counts unread notifications, and nothing else.
 - **How pressing it is, is not what it is** (`Note::urgent` beside
@@ -34163,7 +34163,7 @@ closed socket. If the connection breaks, the next request opens another
 without reusing the old service's IDs or activation tokens.
 
 A note can say how it looks, so each app's cards are its own:
-`.accent([r, g, b])` (the app's colour: its badge, its monogram when
+`.accent([r, g, b])` (the app's color: its badge, its monogram when
 it has no icon, its progress bar; never a band or edge), `.subtitle(…)` (a line
 under the title: from whom, a channel, an album), `.badge("PR #42")` (a
 pill beside the title), `.field(label, value)` (a little table),
@@ -34202,7 +34202,7 @@ dragging and dropping into the destination"; it was cut to fill a
 120-point band, `Shape::Cover`). `pictures::shown`, Screenshot's own
 card's rule brought here: fitted whole where it's larger than its place
 (a banner's 156 points across and at most 98 tall, a 16:10 screen's: a
-phone-shaped picture is that tall, narrower, centred; a card's in the
+phone-shaped picture is that tall, narrower, centered; a card's in the
 list), its shape kept, where that leaves its short side 44 points; a
 few pixels dragged out of the screen as blocks of whole device pixels
 until it's that tall (never smoothed); a strip from its start, a pixel
@@ -34212,7 +34212,7 @@ every scale, its far end fading into the card (fitted whole it was a
 line); smaller than its place, a pixel to a device pixel, a point at
 least. It is made on a worker for exactly that (`Shape::Shown`), drawn
 a texel to a device pixel inside a frame of one line on whole device
-pixels, centred, square (a rounded corner cut the picture). The note's
+pixels, centered, square (a rounded corner cut the picture). The note's
 file is the file it came with: the service finds what it is as the
 note comes (`FileId`, its device, number and making, the picture's
 read from the file opened, without waiting, and only a file of its
@@ -34250,7 +34250,7 @@ name is quiet (11 points, secondary ink: the title is what's bold); its
 point-wide line at every scale (`look::close_cross`), its end and the
 icon's drawing on the words' edges. In the list a card's picture sits
 in a sunken well as wide as the card (120 points at most, 20 at least),
-fitted and centred in it 8 points clear of its bevel, the well darker
+fitted and centered in it 8 points clear of its bevel, the well darker
 than the card in both looks (in the light, the panel a step darker:
 a text field's white outshone the picture), its buttons 8 points under
 it, as a banner's are under its picture; an unread card's dot leads its
@@ -34266,7 +34266,7 @@ frame, the frame drawn whole over the fade (a picture cut short, not a
 progress bar); a recording's length (▶ 0:05) sits a point over its
 badge's middle. The History window with nothing in it keeps the list's
 frame and its bar (no thumb: the first note doesn't make it jump 14
-points narrower), and shows the app's icon at 48 points, grey and half
+points narrower), and shows the app's icon at 48 points, gray and half
 see-through, over its words, two fifths of the way down; with nothing
 cleared, no "Cleared" link.
 
@@ -34276,14 +34276,14 @@ Cards view): a large picture that is a file, the note's own
 video by its name, a whole path, known as it came: one kept from
 before files were, or not there yet when it came, says nothing of
 dragging) is the open hand under the pointer, and its frame lights in
-the keyboard's colour (the pointer crossing its edge is heard,
+the keyboard's color (the pointer crossing its edge is heard,
 `note_pointer_edge`; nothing else moves it). Pressed and moved 4
 points (heard wherever the pointer goes while it's held,
 `on_drag_move`, the press forgotten as it's let go of), its file is
 dragged out (`dnd::files`: a folder copies it, a chat or a mail
 attaches it, Terminal types its path), under the pointer its picture
 made small, seven tenths opaque inside an opaque edge a point wide in
-the banner's frame colour (`dnd::picture_of`, made on the worker with
+the banner's frame color (`dnd::picture_of`, made on the worker with
 the picture shown, from the same pixels, and made again as the
 pointer comes onto the picture if it was let go of: there when it's
 pressed, `pictures::drag_image`), and the pointer the closed hand
@@ -34293,7 +34293,7 @@ note came with, and a file of its own, not a link to another
 (`banners::draggable`: a note naming `~/.ssh`'s key as its file is
 refused by its name, a link named like a picture by being one). While
 it's dragged the banner stays, as under the pointer (`dragging`, in
-`held`), its face tinted the list's selection colour paled into the
+`held`), its face tinted the list's selection color paled into the
 panel's, header and all, its picture and buttons as they are (a card
 of several, that card alone: `banners::drag_tint`, as a Cards card's
 while it's dragged); dropped somewhere it was used: read, and off the screen
@@ -34309,8 +34309,8 @@ to show it for as long as it's in the history: `.shows(args)`, the
 `x-olo-show` hint (`as`): arguments for the app's own program. While
 the note is open at its app, a click runs its `default` action as
 ever; once it isn't (the app closed it as things moved on, or the app
-or the centre started again: an entry read back from the history's
-file is never open), the centre starts the app's program with those
+or the center started again: an entry read back from the history's
+file is never open), the center starts the app's program with those
 arguments (`show_what`, from `open_entry`: a click in the history, or
 `Invoke` from Deskbar's list and `olo-notifications --invoke`), which
 hands them to the copy that runs. Only for Olo's own programs, found
@@ -34331,7 +34331,7 @@ BNotification has its notifications say what to launch, `SetOnClickApp`
 and `AddOnClickArg`, for the same reason). A program that tells of
 something and ends (Screenshot, once its picture is saved and the
 clipboard it held is taken) says for each action what it runs: the
-centre starts the app's own program with those arguments when the
+center starts the app's own program with those arguments when the
 action is chosen (`invoke`, `dispatch`, `runs_own`), from a banner, a
 card or a row, an hour on as at once, its app open or not (sent to a
 program about to end, a recording's as its note goes out, an action
@@ -34341,7 +34341,7 @@ click (`x-olo-show`) and every other action of a note still open at its
 app go to the app as the spec has it: its activation token, the action,
 its closing (Rex, Calendar, To-Do and Terminal raise their window with
 the token and let go of the note as they're told it closed; started by
-the centre instead, they had neither). Once it isn't open at its app,
+the center instead, they had neither). Once it isn't open at its app,
 a click shows what `x-olo-show` says, else brings the app forward. A
 GTK app's note is open at its app while GLib's interface has it, kept
 in the History or not (`open_at`).
@@ -34372,11 +34372,11 @@ the program started makes sure of what it's asked to act on
 (Screenshot acts only on the very file that save made, by its
 receipt). One entry is not for its app's program. A Browser download
 notice gives its `reveal` action the word `--reveal` and the saved
-file's whole path, and the centre shows that file in Tracker itself
+file's whole path, and the center shows that file in Tracker itself
 (`reveals`, `act_what`) from a thread of its own, because a running
 Tracker can take seconds to answer. Browser's program is never started
 with the path: an older `olo-browser` would open it as a page. The
-centre takes this form from Browser's notes for that action alone,
+center takes this form from Browser's notes for that action alone,
 never for a click, and only with a path written out whole (absolute,
 no `.` or `..`, no doubled or closing `/`). At most 16 actions, 32
 arguments each, 4 KB an argument (`RUNS_MOST`), at most 64 of a
@@ -34400,7 +34400,7 @@ stayed "shown" for good and came back on the screen at every start).
 click on a waiting tab's note "only took me to the last active
 window/tab in terminal"; root-caused with a second investigator, each
 cause reproduced headless). A note is open at its app while the bus
-connection that sent it is there: the centre notes each one's sender
+connection that sent it is there: the center notes each one's sender
 (its unique name, from the `Notify` call's header) and follows
 `NameOwnerChanged` for the connections that have sent notes
 (`server::follow_senders`, asleep between them; any other connection
@@ -34564,7 +34564,7 @@ or fitted whole), kept, and the windows drawn again as each comes.
   `requireInteraction`. Here the site becomes the app: the link comes
   off the body into `look.source`; a site we know (`SITES`: Gmail,
   Google Calendar, GitHub, WhatsApp, Slack, Spotify, …) gets its name,
-  its colour and its style (a chat site's are `Message`s, a music
+  its color and its style (a chat site's are `Message`s, a music
   player's `Media`); one we don't is
   named by its host. `note.via` keeps the browser: Preferences falls back
   to the browser's choices for a site with none of its own
@@ -34573,7 +34573,7 @@ or fitted whole), kept, and the windows drawn again as each comes.
   is left off banners and cards (an open row in the history has it),
   and with no icon of its
   own the site's mark is a monogram tile (`web::tile`: the last word's
-  first letter on its colour, or on one its name picks).
+  first letter on its color, or on one its name picks).
 - A banner's actions (`banners::lay_buttons`, when the card is
   measured, so its height counts them): in one row, side by side from
   the right at their own widths (`widgets::button_width`, which
@@ -34713,7 +34713,7 @@ or fitted whole), kept, and the windows drawn again as each comes.
   a card's size, the
   default one always Open, or Show APP once it closed, the one set apart
   at the far end; its × forgets it and the rest of its conversation;
-  on the selection the time and the × are nearer its text's colour, and
+  on the selection the time and the × are nearer its text's color, and
   the × stands 6 points in from the list's edge); an unread one stays
   as it was while it's open, bold with its dot under *Unread*, counted
   there, and is read as it closes (the selection moving on: read as it
@@ -34722,7 +34722,7 @@ or fitted whole), kept, and the windows drawn again as each comes.
   one column. A line parts one row from the next, none under a
   section's last (nor so over the heading after it) nor the list's.
   The section headings are a step darker than the rows
-  in the light, the panel's colour, a step lighter, in the dark; what
+  in the light, the panel's color, a step lighter, in the dark; what
   was read while the window is open keeps its place until it closes, so
   nothing jumps under the pointer. A double click or Return runs the
   default action while the note is open, else brings the app forward.
@@ -34740,7 +34740,7 @@ or fitted whole), kept, and the windows drawn again as each comes.
   the newest unread one when there are three columns or more; `Small`
   keeps to one line of body. Each card is the banner it was (Opus'
   review, 2026-11-28: the web card of before, rounded and white, "a
-  Bootstrap card dropped into a BeOS window"): the panel's grey,
+  Bootstrap card dropped into a BeOS window"): the panel's gray,
   square, a frame a line round it and raised inside; its title row a
   banner's, 22 points, its app's mark and name and the time on the
   right, a line under it; unread, a dot first in it, on the card's text
@@ -34748,8 +34748,8 @@ or fitted whole), kept, and the windows drawn again as each comes.
   tab's yellow; in the 10 points before that column it was pressed
   against the card's edge and the mark); under the pointer a close box
   beside the time, which stays;
-  selected, the list's selection colour, square. Its face is laid out
-  by look.rs in a banner's colours, 12 points in on every side (the
+  selected, the list's selection color, square. Its face is laid out
+  by look.rs in a banner's colors, 12 points in on every side (the
   arrangement's own gap above the first: it was drawn a gap lower
   again), its actions as `Button::small`s as on a banner (the one set
   apart at its start); one click on a card runs its default action (or
@@ -34976,7 +34976,7 @@ put it away.
   (`olo_ai::ask_streaming`, the Responses API's text deltas, read from
   the JSON still being written with `olo_ai::partial_string`), then each
   snippet numbered in a sunken well, six lines of it at most with how
-  many more, coloured as the editor colours its language (olo-syntax,
+  many more, colored as the editor colors its language (olo-syntax,
   on the worker before the answer comes: `ask::colour`, each line's
   stretches painted in the theme's `Palette::syntax`). Keys
   (`answer_key`, which has every key before the field does: the
@@ -35005,10 +35005,10 @@ put it away.
   The Palette keeps the opening display for the four focus directions,
   Focus Next and Previous Tile, and Swap with the previous main window.
   For example, `{"type":"run_shortcut","id":"focus-left","output":"DP-1"}`
-  searches left from the centre of DP-1. The server ignores `output`
+  searches left from the center of DP-1. The server ignores `output`
   for other commands or when given a window. If the named display has
   gone, the command does nothing and returns `Ok`.
-  Older clients omit `output` and keep the usual shortcut behaviour.
+  Older clients omit `output` and keep the usual shortcut behavior.
   If an older server rejects `PaletteContext`, the Palette asks for
   `ListWindows`, sends focus commands without a display and keeps Swap
   Main disabled when no window has focus.
@@ -35218,7 +35218,7 @@ put it away.
   A client whose copy is refused hears `cancelled` for its source at
   once, another addition of Olo's: `wl_data_device` has no other word for
   it, and smithay only logged it. So olo-interface asks for a
-  `wl_display.sync` after each `set_selection`. Cancelled before that is
+  `wl_display.sync` after each `set_selection`. Canceled before that is
   done, the copy wasn't taken (or another has replaced it already), and
   the one before it stays as it was; otherwise it is on the clipboard
   (`wayland/clipboard.rs`, `Clipboard::answered` and `cancelled`).
@@ -35249,7 +35249,7 @@ on the chooser button. Use `Button::checked` for the check beside
 `olo_kit::window_emoji::pick()` runs the picker and waits for a choice,
 so call it on a worker. Only window names and this picker mode use the
 reviewed palettes in `crates/emoji/src/window_name.rs`. Each surface uses
-its own ink to choose the palette. Ordinary emoji keep their colours.
+its own ink to choose the palette. Ordinary emoji keep their colors.
 
 ## The emoji picker (apps/emoji-picker, app_server insert.rs)
 
@@ -35286,7 +35286,7 @@ as RadioButtons, the headings and the status line as text.
 
 The emoji are `emojis`' (Unicode 18: name, group, shortcodes, skin
 tones), with CLDR's English keywords from `emoji` (Unicode 13.1, so
-newer ones have their names only), less those the colour font doesn't
+newer ones have their names only), less those the color font doesn't
 draw as one glyph (`data::font_check`: Noto Color Emoji found with
 fontdb as the kit finds it, each base emoji shaped with
 `olo_emoji::ColorFont::glyph`), loaded on a thread at start. Search
@@ -35480,7 +35480,7 @@ files claim a layout.
 The strip is drawn as the kit draws a menu (`menu_ground`,
 `paint_frame`): an outline in `frame_focused[0]`, shine on the top and
 left, the far edge on the bottom and right, the menu's ground, and the
-chosen cell in the menu's selected colours. Each cell is 28 × 38
+chosen cell in the menu's selected colors. Each cell is 28 × 38
 points, with the letter at 18 points and the digit that picks it at 10
 points under it, in quieter ink. It is drawn at the display's scale,
 one texture pixel to a device pixel, over every window, a full-screen
@@ -35520,7 +35520,7 @@ text-input-v3 client:
   own binary again, since app_server puts nothing into the asker's own
   window) close the strip and go into the field.
 - Olo Rescue and the lock screen close the strip, and → taken by it
-  and let go in Rescue is heard pressed and let go afterwards.
+  and let go in Rescue is heard pressed and let go afterward.
 
 **Kit fields.** An element that takes typing says what for with
 `InteractiveElement::text_purpose(TextPurpose)`: `Normal` when it
@@ -35641,7 +35641,7 @@ programs re-exec), so GIO uses its own local files (trash and recent
 files are GIO's own there) and the system's mounts, and none of gvfs
 starts; network folders, phones and cameras are Olo's Tracker's. It's
 never exported to systemd or D-Bus activation, which keep it after
-logging out, so a GNOME login afterwards has gvfs. Services systemd
+logging out, so a GNOME login afterward has gvfs. Services systemd
 starts while an Olo session runs get the same from a drop-in for all
 services in the runtime unit folder
 (`$XDG_RUNTIME_DIR/systemd/user/service.d/olo-gio.conf`, written before
@@ -35680,7 +35680,7 @@ desktop whose settings it serves. Qt picks its platform theme by that
 name and knows only the big desktops; for a name it doesn't know (plain
 `Olo`) it takes its generic theme, light, in its own font, whatever Olo
 is. For GNOME it takes its GTK 3 theme, which reads Olo's GTK theme
-(the palette, light or dark), font and colour scheme and follows them
+(the palette, light or dark), font and color scheme and follows them
 live, so Qt programs, Ladybird among them, change with Olo. It is the
 one lever that reaches programs run in a toolbox or container too
 (`toolbox run` passes `XDG_CURRENT_DESKTOP` but not
@@ -35698,7 +35698,7 @@ when olo-session, the kit's apps (`Binary::exec`) and termd re-exec
 after an upgrade, and a resumed real session exports it to systemd and
 D-Bus activation again; programs already running keep what they had
 until they restart. Test Qt programs in a headless session with a
-throwaway HOME, `GSETTINGS_BACKEND=keyfile` and the colour scheme and
+throwaway HOME, `GSETTINGS_BACKEND=keyfile` and the color scheme and
 GTK theme in `$XDG_CONFIG_HOME/glib-2.0/settings/keyfile` (edit it to
 switch live), and a bus that isn't there.
 
@@ -35711,7 +35711,7 @@ decorations of its own and gets Olo's tab and frame
 (`KdeDecorationHandler` in state.rs, `kde_server_side`, read in
 `shell/xdg.rs` with the xdg-decoration mode). A window that asks for
 Client (a GTK headerbar, so every libadwaita app) keeps its own,
-coloured by the theme. A window whose app takes it from the screen with
+colored by the theme. A window whose app takes it from the screen with
 a null buffer and shows it again keeps Olo's frame. Smithay forgets the
 mode settled over xdg-decoration with the null buffer, so app_server
 sets it again (`server_side_again`) while the app keeps its decoration
@@ -35814,7 +35814,7 @@ gives it the keyboard with `FolderWin::take_keyboard` (where a click
 would leave it: a field being edited, else List view's list), never by
 focusing the view as a whole, whose first element is its root: given
 there, the list never had it (request 89, path-click: Armada's file
-managers showed their selection in the colour of a list without the
+managers showed their selection in the color of a list without the
 keyboard, and the arrows went nowhere). Its tests run in the
 crate they test (`jato dev test -p olo-folder-view`). Both Tracker and
 Folder View use `tools/dev/test_dir.rs` for private test folders.
@@ -35975,7 +35975,7 @@ deferred so the Tracker can update the window back):
   `apps/tracker/src/rex.rs`, `crates/folder-view/src/folder.rs`):
   - Every `FolderWin` has a **Navigator bar** directly under its menu bar
     (`View ▸ Show Navigator`, on by default, saved in
-    `TrackerSettings::show_navigator`): bevelled 22 × 20 pt Back, Forward,
+    `TrackerSettings::show_navigator`): beveled 22 × 20 pt Back, Forward,
     and Up buttons (unified BeOS/Haiku shafted arrows `← → ↑`), a sunken
     path well (clicking or `Go ▸ Edit Location` edits the location inline
     in place of the well with the current path pre-filled and selected,
@@ -36171,13 +36171,13 @@ deferred so the Tracker can update the window back):
   `Tracker::open_with`, which opens Other…'s window itself (to keep it
   in its windows' list) and hands the rest to `open_with::run`.
 - **Launchers** (`crates/folder-view/src/launchers.rs`, `olo_xdg::launcher`).
-  Tracker recognises local `.desktop` files with `Type=Application` and
+  Tracker recognizes local `.desktop` files with `Type=Application` and
   an `Exec` line. Like BeOS's Tracker, it shows the application's icon
   for a link to a known application. A web app installed by Chrome, for
   example, can put a copy of its installed launcher on the desktop.
   - Until the main command matches an installed command or one the user
     allowed, Tracker shows the file name and the generic application
-    icon. Then it uses the localised `Name` and the available `Icon`.
+    icon. Then it uses the localized `Name` and the available `Icon`.
     Sorting, type selection and agent nodes use the displayed label.
     Labels, menus and the warning escape literal backslashes, controls
     and invisible formatting characters. While Tracker shows the file
@@ -36253,7 +36253,7 @@ folders into a new one. Written: zip (deflate; AES-256 with a password),
 tar plain or with gzip, bzip2, xz or zstd, 7-Zip (LZMA2; AES-256, its
 names hidden too, with a password). Read, also: RAR (RARLAB's own
 unpacker, the `unrar` crate, built from its source: reading only, as
-its licence has it), disc images (its own readers: ISO 9660 in
+its license has it), disc images (its own readers: ISO 9660 in
 `iso.rs`, Rock Ridge's names, permissions and links where the image has
 them, else the UDF tree where there is one, else Joliet's names, else
 the 8.3 ones; UDF 1.02 to 2.60 in `udf.rs`, the file system of DVDs,
@@ -36920,7 +36920,7 @@ over a connection kept to it, moves run together to the last (keys by
 their evdev codes on a US keyboard, the agent's, from the keys the kit
 names; Ctrl, Shift and Alt pressed and let go as each key event says, a
 held key repeated by the screen, Tab and ⌃Tab to the screen too, ⌘K
-still stopping), with a ring in the keyboard-navigation colour round
+still stopping), with a ring in the keyboard-navigation color round
 the picture, until Stop Controlling (everything held let go). New Screen starts one that is new: its name is the first of "agent", "agent-2", … that no screen there is has, running, stopped or archived, and that nothing is kept under (`screens::new_name`; with `free_name`, which looks only at the running ones and is what `olo-screen start` with no name uses so that an agent gets its stopped "agent" back, New Screen started a stopped or archived screen again, its history and Chrome profile with it); Stop
 Screen… ends one after asking. A viewer running on an agent screen
 leaves that screen out of its list. While any screen runs (other than
@@ -37153,17 +37153,17 @@ Chrome and its pages with it, and left Olo's portal and notification
 centre there on the bus that had gone), and if it ends anyway, the
 services the session runs on it are started again on the new one
 (`restart_bus_services`: tried by ending a screen's bus, its portal,
-notification centre and xdg-desktop-portal back on the new bus within
+notification center and xdg-desktop-portal back on the new bus within
 a second, every name answering). The listing has it (`Screen::bus`), so `run`
 and moves give programs the screen's bus (`moving::bus_env`), and a
 move back gives the person's back. A screen from before has none and
 stays on the person's.
 
 What the person's session has on their bus, the screen has on its own
-(`own_bus::services`, with the shell): its own notification centre
+(`own_bus::services`, with the shell): its own notification center
 (`olo-notifications --bus`, shown on the screen: agents see their
 programs' notifications, the person doesn't get them), Olo's portal
-backend (`olo-portal --bus`) and GTK's (Settings: the colour scheme),
+backend (`olo-portal --bus`) and GTK's (Settings: the color scheme),
 behind xdg-desktop-portal, so Open and Save panels and the rest show on
 the screen. Nothing on the screen's bus starts on demand, so `olo-bus`
 stands in for what the frontend needs (a permission store in memory, so
@@ -37250,7 +37250,7 @@ match rules, and to the monitors (`Peers::unicast_signal`), as the
 D-Bus spec has unicast signals and dbus-daemon and dbus-broker deliver
 them; one without a destination still goes to everyone whose rules
 match. busd broadcast both: a notification's `ActionInvoked` and
-`NotificationClosed`, which the centre sends to the program that
+`NotificationClosed`, which the center sends to the program that
 posted it, reached every program watching the interface (Chrome asks
 for all of it), which could take another program's action for its
 own. A signal to a name nobody has goes nowhere, unanswered, but the
@@ -37276,7 +37276,7 @@ started on the screen: two Slacks, each on its display.
 Tested in a private world and on a real screen: the portal's Open panel
 asked on a screen shows there; GNOME Calculator runs on the person's
 display and on the screen at once (before, the screen's handed itself
-over); a notification sent on the screen is the screen's centre's; Olo's
+over); a notification sent on the screen is the screen's center's; Olo's
 Chrome opens in half a second with no match rule refused; `tree` reads
 GNOME Calculator's buttons on a screen with its own bus; the bus ends
 with the screen.
@@ -37309,7 +37309,7 @@ installed and ready to use").
   checked against its SHA-256, unpacked, each program that differs
   renamed into place), with one thing more, `Install::without`: parts
   left out by how their files' names begin. A host goes without
-  `olo-wallpapers-` (1.6 GB; its desktop's ground is the plain colour).
+  `olo-wallpapers-` (1.6 GB; its desktop's ground is the plain color).
   A part left out is told to `fetch` as one it has, so it is never asked
   for. 601 MB to download, 1.9 GB on disk, 78 programs. `olo screen
   install` again brings it up to the newest; `remove` takes it off, never
@@ -37660,7 +37660,7 @@ Agent Screens' sidebar, and the rows and pane in Rex.
   contacts end. Otherwise the native touch sequence gets a cancel.
   `Request::ReleaseInput` confirms that cleanup before the helper
   unlocks control. A pane using `ControlSeq` waits for the helper's
-  acknowledgement. An older helper without that acknowledgement still
+  acknowledgment. An older helper without that acknowledgment still
   receives explicit releases. A helper also sends explicit releases
   when an older app_server rejects the new request. It never replays
   releases just because a reply went missing.
@@ -38329,7 +38329,7 @@ size it will be (`olo_kit::files::set_expected_size`, the
 `user.olo.expected_size` attribute), and shows an Olo notification for
 a finished one (the picture, if it is one; a click or Open opens it,
 Open in Tracker shows it; one that failed for a reason other than being
-cancelled says why). Tracker shows a `NAME.crdownload` as `NAME`, of the
+canceled says why). Tracker shows a `NAME.crdownload` as `NAME`, of the
 kind it will be, with a bar under its icon (icon views, the column
 preview) and "3.1 of 10 MB" / "Downloading, 31%" in its Size and Kind
 (`Entry::downloading`, `label`, `size_text`, `kind_text`); Chrome renames
@@ -38364,7 +38364,7 @@ history), is sent again only when what it says changed (twice a second
 at most, as the extension tells), and what the download ends as takes
 its place on the screen (Downloaded, with Open and Open in Tracker; why
 it failed). One the person puts away stays away (`NoteEvent::Closed`
-takes it out of `shown`); one cancelled goes; and one whose Chrome quits
+takes it out of `shown`); one canceled goes; and one whose Chrome quits
 goes with the host: **Olo's notifications take down a progress note
 whose sender left the bus** (`Notifications::sender_gone`: transient and
 `Kind::Progress`), or a note that stays until its job ends would stay
@@ -38695,9 +38695,9 @@ row still selected, if one is.
 - model.rs: an entry as a line: the program (`_EXE`'s name, else
   `_COMM` made whole from a longer name seen, else the identifier;
   Chrome's lines, which Google's launcher passes through `cat`, as
-  chrome), the level and text without terminal colours and without
+  chrome), the level and text without terminal colors and without
   `tracing`'s time and level (or Chromium's `[pid:tid:time:LEVEL:file]`),
-  GLib's `-WARNING **` and panics recognised, and Olo's own stderr
+  GLib's `-WARNING **` and panics recognized, and Olo's own stderr
   lines Info unless they say otherwise (the session's stream files all
   of stderr as warnings). Continuation lines (a pretty debug print, a
   backtrace) join the line before from the same process in the same
@@ -38715,7 +38715,7 @@ row still selected, if one is.
   message or the program.
 - highlight.rs: syntax highlighting as spans: the target `tracing` puts
   first, `key=value` keys, strings, numbers, paths and URLs, type names,
-  trouble words; the list and the detail pane colour them from the
+  trouble words; the list and the detail pane color them from the
   palette.
 - main.rs, on Olo's own kit (olo-kit): one `Logs` view on its window's
   looper, told each batch of lines by the reader's thread
@@ -38727,7 +38727,7 @@ row still selected, if one is.
   field, else the menus under it (their text over the list's first
   column; the Message column as wide as the list allows, beside its
   scroll bar); what the words find is marked in the messages
-  (`search::runs`: the syntax colours, the marks behind; `Cell::text_runs`).
+  (`search::runs`: the syntax colors, the marks behind; `Cell::text_runs`).
   The selected line in full (highlighted, selectable, a `TextView`)
   below; Live keeps the list at its end as lines arrive while it is
   there (`ListModel::at_end`); a new query is gone through 2 ms at a
@@ -38806,7 +38806,7 @@ corner-to-row switch cannot clobber the display width.
   column or above/below the row (shrinking to fit the usable area only
   when the display lacks room), while untouched windows stay put, folds
   and Deskbar restarts at the same spot keep the last known spot without
-  moving windows, and windows dragged under Deskbar afterwards are left
+  moving windows, and windows dragged under Deskbar afterward are left
   where the person put them; tiled and zoomed windows refit via
   `tiling_space_changed`. When another panel takes an edge or grows,
   only windows over the new strip move. A window below Deskbar can
@@ -38911,7 +38911,7 @@ Dismiss stays in its place, off, its tip saying where it's dealt with;
 its foot's marks are a point wide at every scale (a part-covered row on
 their lower right at 1.25×, 1.5× and 1.75×), Previous's and Next's a
 point and a half toward the card's edge, on its inner margin
-(`inbox_mark_place`: "<" is narrow), every foot tip centred on its
+(`inbox_mark_place`: "<" is narrow), every foot tip centered on its
 button, inside the bar and under the stack's peek (`inbox_tip_anchor`),
 Clear All's in sentence case as the others are (`inbox_clear_all_tip`).
 An application's row or button can be dragged to another place in its
@@ -39424,7 +39424,7 @@ ProcessController put their bars in its tray.
   applications), its look (`Look`: graph, bars, heatmap, meter,
   number), its row's size, its name and value shown, how often it's
   read (`every_ms`, 250 ms to a minute), how far back its graph looks
-  (`span_s`), its colour (a `Hue`, or the accent), whether it's
+  (`span_s`), its color (a `Hue`, or the accent), whether it's
   `beside` the one before it, sharing its row, and its own `name`
   (Ben, 2026-11-14: "let me provide a custom name for the widget if i
   want to override/customize the name"): None or blank, it's named by
@@ -39509,7 +39509,7 @@ ProcessController put their bars in its tray.
   (a second at most), still at each end so one move runs into the next.
   Frames follow the pixels: a graph's when it has scrolled one, a
   level's when it has moved one (a heatmap's: a sixteenth of its
-  colour), at most 60 a second, all on the window's one clock, none once
+  color), at most 60 a second, all on the window's one clock, none once
   nothing moves. They're drawn by a view of their own over the bar
   (`widgets::Layer`, a child of the bar's view): the bar lays them
   out (`Shelf`) and draws their ground, tips and clicks, the layer
@@ -39545,14 +39545,14 @@ ProcessController put their bars in its tray.
   its span under them ("Each core · over the last minute"); then its
   last span as a graph 64 points tall (a volume's fullness as a
   meter), each core's bars now under "Each core now", each series
-  against its colour's swatch (Down and Up, Memory and Swap), what the
+  against its color's swatch (Down and Up, Memory and Swap), what the
   reading notes ("14.4 GB of 66.8 GB"), and "Using the most" as rows
   with bars (of the whole processor or GPU; else against the first).
   A Token Manager widget's: the provider as its title, what's left in
   green to red, "Token Manager · each account · what holds it back"; all
   the accounts together, a graph of its span; its summary lines; then
   each account (the account answering now: each quota) with what's
-  left as a bar in the usage colours, when it resets, the one
+  left as a bar in the usage colors, when it resets, the one
   answering now in bold, one out until a reset at 0% with why and when
   it's back, one turned off without a bar (`Reading::summary`,
   `Reading::rows`: `meters::DetailRow`). The card is made as the
@@ -39598,10 +39598,10 @@ ProcessController put their bars in its tray.
   widget is shown); its tip says each quota's share left, its
   accounts, the next reset and the pace over the last hour. In a
   heatmap each quota (each account's, in Each account) is a cell
-  coloured by how used it is, the palette's green at none through
+  colored by how used it is, the palette's green at none through
   yellow to red at all (`charts::usage_colour`,
-  `charts::paint_heatmap_by`), so its own colour and "Orange, then
-  red" are dimmed in Preferences ("Coloured by use"). Of several
+  `charts::paint_heatmap_by`), so its own color and "Orange, then
+  red" are dimmed in Preferences ("Colored by use"). Of several
   quotas its value is each one's ("24% · 46% left"), and where that
   doesn't fit beside its label, shorter ("24% · 46%", then the least,
   "24%", `Shown::shorter`); a row tries its label with each, then its
@@ -39623,7 +39623,7 @@ ProcessController put their bars in its tray.
   ones of the longest names the services use, and long device names
   (with the row of boxes back it finds 54 errors). The pool names a
   quota as people say it (`upstream::claude_label`, `words`): each
-  word capitalised, `seven_day` "Weekly", `oi` "Overage Included",
+  word capitalized, `seven_day` "Weekly", `oi` "Overage Included",
   the same quota from the usage endpoint, a header and a rejection
   one name (`pool::quotas` merges names that differ only in case),
   and `seven_day_breakdown`, which is no limit, isn't a quota.
@@ -39642,11 +39642,11 @@ kit's `style::rule(g, x0, x1, y, Rule, color, palette)` (every part on
 whole device pixels at any scale: `Hairline`, a device pixel; `Etched`,
 the panel's shade over its shine, as BeOS's separators; `Bold`, two
 points; `Dotted`, a device pixel in three; `Dots`, round ones two
-points across, centred in the reach), or nothing (`DividerLine::None`:
+points across, centered in the reach), or nothing (`DividerLine::None`:
 room only), as far as its reach says (edge to edge, as wide as the
-widgets' own words and drawings, or the middle third). Its colour is
+widgets' own words and drawings, or the middle third). Its color is
 the widget's hue, or with none the look's own: the panel's shade where
-it's etched, else the secondary text's grey at 0.55 (the shade is near
+it's etched, else the secondary text's gray at 0.55 (the shade is near
 black on a dark panel: dots of it were lost there). Given a name, it
 is a heading: the name small and bold at the left, where the widgets'
 labels start, the line going on from it. For agents it is a
@@ -39660,9 +39660,9 @@ one's row starts with its name, "Build box: CPU, a graph under the
 tray") beside the chosen one's settings (what it shows and which of it,
 its Name: a field whose hint is its name by what it measures, emptied
 to go back to that; where, look, size, name and value shown, beside
-the one before it, how often, how far back, colour), each changing the
+the one before it, how often, how far back, color), each changing the
 Deskbar at once; Defaults has none. A divider's settings are its own:
-Line, Reaches, Name, Where, Room and Colour ("The look's own" first);
+Line, Reaches, Name, Where, Room and Color ("The look's own" first);
 its row in the list says "Divider: a dotted line under the tray", or,
 named, "Tools: a heading under the tray".
 
@@ -39707,12 +39707,12 @@ app only to make what's next.
   minute on (`Timeline::at`): a headline (icon, value, title, detail),
   a note, a `Body` (`Slots` across: label, icon, value, level, drawn
   as small columns in the body's hue; `Spans` down: label, icon, low
-  to high on the body's scale, coloured cold to warm, blue to orange in
+  to high on the body's scale, colored cold to warm, blue to orange in
   the look's hues; `Lines` down: a label, a mark in the line's hue and
   its words, a day's events; on Deskbar's card as in the widget, its
   label in a quiet column of its own at the left, as wide as the
   widest, then the mark and its words cut with "…" at the card's
-  padding; Mail's "who: what" split, who in the text's colour and what
+  padding; Mail's "who: what" split, who in the text's color and what
   quieter), and its
   tip in words. `plain` gives it a
   headline of ordinary words (a 16-point icon, the value bold and the
@@ -39879,7 +39879,7 @@ app only to make what's next.
   Next Hours"); an app widget's settings are what it shows, its kind's
   line about it, a menu for each of its options, its name, where, its
   size, beside the one before it (not look, words shown, how often or
-  colour: it looks as the app made it). Its list row: "Weather: Next
+  color: it looks as the app made it). Its list row: "Weather: Next
   Hours, the next 6 hours, chance of rain, under the tray".
 * **Cost** (release, 2× headless, 60 s idle, `tools/dev/cost`): Deskbar
   with Weather's three widgets, 0.0% of a core, 1 wakeup a second, 8
@@ -39967,7 +39967,7 @@ two minutes work as they do there too. Three things differ:
   the password stays the password's, so that unlocking the screen still
   gives Passwords its key.
 - A finger or a face still unlocks while a question waits. “Fingerprint
-  not recognised” shows over the question if it came after it.
+  not recognized” shows over the question if it came after it.
 - Each login has a number, and what a login that was given up comes to
   isn't heard, a right password included. A login is given up on Escape,
   after the two minutes, and when a device connects, leaves or takes
@@ -40067,7 +40067,7 @@ In Rescue:
 * **The person's own settings are what clients see and change**:
   `GetSettings`, `SettingsChanged` and `Outputs` tell them (Outputs:
   each display's saved scale, rotation, mode, place, mirroring and
-  colours, so Preferences ▸ Display shows what broke), and
+  colors, so Preferences ▸ Display shows what broke), and
   `SetSettings` and `ConfigureOutput` change them, saved at once, applied
   as Rescue ends (`AnvilState::told_settings`, `settings_changed`).
   If the display rejects a new mode on exit, app_server keeps the
@@ -40106,7 +40106,7 @@ that it can't start over and over. While locked they change the displays
 (a lock screen must be seen to be unlocked) and olo-rescue comes once the screen is unlocked: Rescue is
 no way past the lock. Leaving (`Request::Rescue { on: false }`, Leave
 Rescue) brings the person's settings back, each display's mode,
-colours and VRR, and what was opened in Rescue onto the workspace its
+colors and VRR, and what was opened in Rescue onto the workspace its
 display showed before. An app_server restarted in place in Rescue stays
 in it, each display's workspace from before kept (handover.rs), and the
 session starts app_server in Rescue (`OLO_RESCUE`) once it has crashed
@@ -40878,7 +40878,7 @@ stands on, each part tested by itself (`jato dev test -p olo-calendar`):
   changes; SEQUENCE goes up), and `occurrences(event, overrides, from,
   to, viewer)`: what touches a span on the viewer's clock, less EXDATEs,
   plus RDATEs, each occurrence changed by itself (`RECURRENCE-ID`)
-  standing in for the rule's, a cancelled one left out. `Occurrence::id`
+  standing in for the rule's, a canceled one left out. `Occurrence::id`
   is what "only this one" names.
 - **`dav`**: CalDAV, one protocol for every account. `Server::calendars`
   (from a start address: current-user-principal, calendar-home-set, the
@@ -40923,7 +40923,7 @@ Not tried against the real servers yet: that needs a person's accounts
 
 The app on the engine above. One
 window: the small month and the calendars down the left (each with its
-colour and a check box to show it), and Day, Week, Month and Agenda as
+color and a check box to show it), and Day, Week, Month and Agenda as
 tabs under a pair of arrows, Today, the name of what shows and how
 things stand with the servers.
 
@@ -40931,10 +40931,10 @@ things stand with the servers.
   `Kept` and its events read; replacing one account's calendars shares
   the others) and `Book::shown(from, to, zone, me, choices)`: the
   occurrences on those days on the person's clock, as `Shown`s. A
-  calendar's colour is one of the look's `Hue`s: the person's own
+  calendar's color is one of the look's `Hue`s: the person's own
   (`Choices::hues`), else the nearest to its server's `#RRGGBB`
   (`hue_of`), so it reads in every look by day and night. `Choices`
-  (hidden calendars, colours) are the app's, in its settings, keyed by
+  (hidden calendars, colors) are the app's, in its settings, keyed by
   the calendar's address; `Kept` is only what the server has.
 - **`layout.rs`**, apart from drawing and tested so: `row` (days side
   by side: bars across their days in lanes, single events under them,
@@ -40992,7 +40992,7 @@ things stand with the servers.
   click an event i see the details in the bottom 1/3 of the main
   area"; View ▸ Show Preview, `Settings::preview`, on at first): under
   the views, a third of their column (`LEAST` at the least), the event
-  chosen: its title, its calendar's colour before it and Edit… after
+  chosen: its title, its calendar's color before it and Edit… after
   (Calendar's `Msg::Open`, as a double click); its facts in a box (When
   on the person's clock as the views show it, and on its own clock
   under it where that's another, "12 PM – 12:30 PM in New York."; Where,
@@ -41010,7 +41010,7 @@ things stand with the servers.
   ("Wiederholung:"). A view of its own (`Pane`), told what to show by
   `follow` from Calendar's body only when the event chosen, the
   calendars (`Book`), the occurrences shown (both `Arc`s, compared by
-  pointer), the clock's style or the calendar's colour changed: the
+  pointer), the clock's style or the calendar's color changed: the
   event is opened (`opening_of`, which looks through every occurrence
   shown) then and not on Calendar's other bodies, and the facts' bar
   coming or going makes the pane again alone. Measured (release, 20
@@ -41248,7 +41248,7 @@ through 2×. **Not tried against a server that sends invitations**
 addresses, `Shown::going`). How one looks says what the person
 answered (`view::ground`, `view::struck`, in the week, the strip, the
 month and the agenda alike): not answered, pale with a line round it
-in its calendar's colour (in the month and the agenda, a hollow mark);
+in its calendar's color (in the month and the agenda, a hollow mark);
 declined, paler with its title struck through; maybe, lighter;
 accepted, as any event. An agent reads it in the item's name (", not
 answered", ", declined", ", maybe") and in `--print`'s `"going"`.
@@ -41353,7 +41353,7 @@ demo: Delete, Undo, Redo, a drag to Thursday, Undo.
 **The clock's menu** (Deskbar's `coming.rs`; a click on the date and
 time, either button): the day in full ("Wednesday, November 18, 2026",
 also the clock's tip), what's still to come today, each with its
-calendar's colour ("2:00 PM · Design review"; one on now "Now, until
+calendar's color ("2:00 PM · Design review"; one on now "Now, until
 11:00 AM · …"; a whole day's "All day · …"; eight at most, then "3
 More in Calendar…"), tomorrow's under "Tomorrow" (five), or with
 nothing today or tomorrow the next day that has anything under its
@@ -41367,7 +41367,7 @@ come (`service::coming`, the same `Book::shown` the views draw: the
 calendars shown, not over, declined invitations left out, fourteen
 days, 200 at most) to `~/.cache/olo/calendar-coming.json`
 (`olo_protocol::calendar::Coming`: each event's address, title,
-place, calendar, colour, start and end in seconds since 1970 and on
+place, calendar, color, start and end in seconds since 1970 and on
 the person's clock) at each waking, written only when it says
 something the file doesn't; the menu reads the file as it's opened
 and leaves out what has ended since. Agents read the same file.
@@ -41407,7 +41407,7 @@ this link.
 window. It shows each reminder an event has (its `VALARM`s, as
 `Event::alarms`: seconds before the start) at its time, as a
 notification that stays until it's dismissed: the event's title, its
-calendar (the card's subtitle, and its colour the card's accent), and
+calendar (the card's subtitle, and its color the card's accent), and
 "In 15 minutes · 2 PM – 3:30 PM · Room 2" (`service::said`; each part
 kept whole where the card wraps). Show, or a click on it, starts
 `olo-calendar --show HREF START`, which the window running takes as a
@@ -41420,7 +41420,7 @@ calendar with the token it was read at, so the window's and the
 service's never mix). `service::reminders(book, choices, from, zone)`
 is the list: every reminder of every occurrence in the two days from
 now, of the calendars shown (a hidden calendar reminds of nothing, a
-cancelled event neither), soonest first; one that fell due while the
+canceled event neither), soonest first; one that fell due while the
 computer was off or asleep is still shown while its event isn't over
 (not one begun more than twelve hours ago). Which were shown is kept
 (`~/.local/state/olo/calendar/reminded.json`, by event, occurrence and
@@ -41429,7 +41429,7 @@ upgrade comes during a sync, the service finishes the account it is
 asking about, keeps what it learned and becomes the new version
 (`restore::Upgrade`). The new version asks every server and then shows
 what is due. The old one shows no more reminders, because an account it
-didn't get to may keep an event that its server has cancelled. The service
+didn't get to may keep an event that its server has canceled. The service
 sleeps on the kit's `clock::Alarm` until the next is due or the
 servers are, woken when the accounts, the choices (`calendar.json`) or
 what's kept change (`olo_kit::watch`); the calendars are read from
@@ -41541,7 +41541,7 @@ test -p olo-todo`):
   `List`, its sections in order, then, with `done`, what's done of it),
   a list's board (`columns`: a lane a section, what's in none first;
   `done_of`, its last lane), where a to-do dropped among others goes
-  (`place`: the orders to write, its neighbours' too only where there's
+  (`place`: the orders to write, its neighbors' too only where there's
   no room between them), `overdue`, `due_day`. Each of `rows`,
   `columns` and `done_of` has a `_where` that takes what counts as
   still to do, for the window's to-do just checked off, kept where it
@@ -41559,14 +41559,14 @@ they went in the list's order before), Space checks one off, Return
 opens it, Delete deletes it.
 
 One window of three panes (`view.rs`): the places and the lists down the
-left (the kit's `Sidebar`, each list a dot of its colour, how many each
+left (the kit's `Sidebar`, each list a dot of its color, how many each
 has to do; New List at its foot), the chosen place in the middle under
 its header, and the chosen to-do's details at the right (`SidePane`s:
 in a window too narrow for all three the details give way, then the
 sidebar, each brought back in front with a way back; `ui-lint --tiles`
 shows every layout). With the lists put away or in front alone, the
 header's way to them is one button, "◀ Lists" (its arrow and word on one
-bevelled face, `back_button`; the place's mark 16 points after it, its
+beveled face, `back_button`; the place's mark 16 points after it, its
 name 8 after the mark and its count 8 after the name), and the header's
 words stop 8 points before the List and Board switch, or the window's
 inset from its edge where nothing follows them (`words_end_gap`).
@@ -41576,7 +41576,7 @@ inset from its edge where nothing follows them (`words_end_gap`).
   what shows (`sized_rows`: a heading after the first is six points
   taller, the more over its words, so groups stand apart; every row a
   whole number of device pixels tall at the scale it's shown at). A
-  row: its check circle in its list's colour, its title, quiet marks
+  row: its check circle in its list's color, its title, quiet marks
   for what it has (notes, attachments, a reminder: `marks.rs`, drawn on
   whole device pixels), and at the right its list (where a place mixes
   lists) and its due, in columns as wide as the widest of each, on its
@@ -41653,7 +41653,7 @@ inset from its edge where nothing follows them (`words_end_gap`).
   of lists and each list's, as the window and the reminders do): Due
   Today ("3 due
   today", "1 overdue" under it; a line a to-do, a ring in its list's
-  colour, `Line.ring`, red where it's overdue, its time or its day
+  color, `Line.ring`, red where it's overdue, its time or its day
   before it) and Coming Up (the next days'), 3, 5 or 8 lines; a click
   opens the first of them in the window.
 - **Words**: through the words layer; a day said inside a sentence
@@ -41892,7 +41892,7 @@ out to), each part tested by itself (`jato dev test -p olo-mail`):
   says: a response to a standard query with the same random id, the question
   asked (name, type, class IN), records owned by that name or a CNAME
   reached from it, a name in a record ending within that record,
-  compression pointers followed only backwards, and
+  compression pointers followed only backward, and
   an answer still cut short after TCP taken as none.
 - **`cert`**: a certificate the person trusted, pinned by its SHA-256
   for one endpoint (host and port), is accepted there as an exception;
@@ -42016,7 +42016,7 @@ window under 1400 points folds the mailboxes away to that button
 (`view::FOLD_UNDER`, `Mail::mailboxes_folded`; the button or View ▸
 Show Mailboxes brings them out meanwhile), back as they were when it
 closes. Given room past what the reader's 640-point measure needs, the
-list grows first, to 420 points (`LIST_MOST`), and the reader centres
+list grows first, to 420 points (`LIST_MOST`), and the reader centers
 its column, its buttons on the column's edges. With no account yet, the window is the
 panel's ground with Mail's envelope at 64 points, a line, a sentence and
 Add an Account… (the default), a third of the way down.
@@ -42034,7 +42034,7 @@ every layout, light and dark.
   under, its words laid out with the kit's `para` from the engine's
   blocks (headings 14-point semibold, under the subject's 17; list
   items a line's pitch apart; quotes in behind a bar and quieter; links
-  in the look's link colour, in dark lightened to 7:1 on the page,
+  in the look's link color, in dark lightened to 7:1 on the page,
   `link_ink`; the web and mail addresses in plain text found by
   `olo_kit::links`); what a reply quotes folded behind Show Quoted Text;
   its attachments a strip of their own (how many and how much, and Save
@@ -42178,7 +42178,7 @@ every layout, light and dark.
   closes first, one `on_end` callback reports the unanswered request
   so the app can finish Quit without a window.
   Repeated requests share one decision until it settles. A composer
-  cancelling Quit, a worker returning an error and a request to deliver
+  canceling Quit, a worker returning an error and a request to deliver
   queued launches all carry the decision number. If the user has since
   asked to quit again, the earlier reply leaves the new Quit and its
   launches alone. `quit_pending()` reads `QUIT_PENDING` without a lock.
@@ -42188,7 +42188,7 @@ every layout, light and dark.
   arriving while a Quit is pending is accepted and deferred: its args
   wait in one app-scoped queue, never dropped and never refused (which
   would start a second Mail while the first still owns the instance
-  listener). Cancelling a composer's save prompt, a failed send, or a
+  listener). Canceling a composer's save prompt, a failed send, or a
   failed Quit delivers the deferred launches; if the Quit succeeds while
   launches are deferred, the launch cancels the exit: the surviving copy
   keeps its instance listener, starts an Open reconciliation (removing
@@ -42196,7 +42196,7 @@ every layout, light and dark.
   successful windowed Quit result is decided on the app looper together
   with launch intake (not on the window looper), so a launch accepted as
   the result arrives is either handled and keeps Mail alive or refused
-  before acknowledgement, never confirmed and dropped. A second launch
+  before acknowledgment, never confirmed and dropped. A second launch
   after that is still taken by the same Mail process. Every open, Quit and
   service-restart decision has a serial number in `resident`
   (`DECISIONS`, a short lock holding only memory, never filesystem or
@@ -42206,7 +42206,7 @@ every layout, light and dark.
   Open's linearization point against a newer Quit. Marker filesystem
   work is serialized by `MARKER_IO`, which only the workers take, and
   Restart asks are serialized between Open workers by `ASK_IO`; neither
-  is ever held by the looper or the decision lock. A cancelled Quit
+  is ever held by the looper or the decision lock. A canceled Quit
   starts an Open worker for the new Open generation: removing a marker
   writes a private `restart` intent file in the store before the marker is
   removed, and sets `restart_owed`, which survives a Quit, cancellation,
@@ -42290,7 +42290,7 @@ every layout, light and dark.
   time, a day) in a quiet column at the left as wide as the widest, the
   mark, then the words, cut with "…" at the card's 12-point padding
   (they ran out past the card's left edge when the labels came after
-  them); Mail's who in the text's colour, what about quieter.
+  them); Mail's who in the text's color, what about quieter.
 - **Agents**: the window's tree has each row (who, subject, when,
   unread, starred; its key as its value), each message's words as a
   Document, the cards' buttons by name; its commands: `place:ID`
@@ -42491,7 +42491,7 @@ A secret shown is shown by its item and field (`revealed`): the next item
 selected starts hidden, though its password has the same field id.
 
 `crates/onepassword` (package `olo-onepassword`) is a Rust 1Password SDK
-modelled on the Go one: the same `Client` (`Secrets`, `Items`, `Vaults`,
+modeled on the Go one: the same `Client` (`Secrets`, `Items`, `Vaults`,
 `Groups`, `ItemShares`, `ItemFiles`, `Environments`), the same types and
 JSON shapes (camelCase, tagged enums), `op://` references, the password
 generator (random, memorable from the EFF word list, PIN) and TOTP. It
@@ -42686,7 +42686,7 @@ Start New Vault keeps the original bytes. Cancel leaves them in place
 so you can restore a backup.
 
 The password prompt reads the public header before it derives a key.
-Both the prompt and the store recognise a newer TABV version and direct
+Both the prompt and the store recognize a newer TABV version and direct
 the person to update Olo. If the file is unreadable, Passwords shows
 its path. Quit Passwords and restore `passwords.vault` from a backup,
 or move the file aside and reopen Passwords to start a new vault.
@@ -43415,7 +43415,7 @@ named the command.) Approve Without Asking lets changes through too, with a
 quiet notification. Not on an agent screen (its store is a copy). What
 Olo's can't do yet is refused saying why: a file made here
 (`op document create`, `edit`, a `[file]` assignment) isn't sent to
-1Password yet (TODO, files up), and Olo keeps no favourites
+1Password yet (TODO, files up), and Olo keeps no favorites
 (`--favorite` is taken and does nothing). Tried end to end in a test
 session (a stand-in socket, the fixture store, `op` from a shell):
 made, two changes from one shell under Allow Until Locked, a deletion
@@ -43502,7 +43502,7 @@ once the old one had gone. Chrome's passkeys and logins then answered
 google-setup screen, 2026-11-18; found by the second investigator,
 made to happen and stop happening in a test session: text copied in
 Passwords, Quit, Passwords again, the clipboard taken). Requests: `Logins {url}` (title and username of each
-login whose website fits the page, honouring 1Password's autofill
+login whose website fits the page, honoring 1Password's autofill
 setting; `Locked` if locked), `Fill {url, vault, id}`, `Check {url,
 username, password}` (`Known`, `New` or `Changed`), `Save {…, replace}`,
 and `Unlock`. With the screen open, Fill, Save and Unlock bring a locked
@@ -43659,7 +43659,7 @@ It replaces the separate sign-in of before, which ran the client's own
 `login` in Terminal and watched for the file it wrote (Ben: "add this
 computer's signed in account usually works but sign in separately
 doesn't"), removed in update 10. One of those a version before left in
-play as it upgraded is still followed to its end or cancelled (`InPlay`,
+play as it upgraded is still followed to its end or canceled (`InPlay`,
 `Carried`, Cancel Sign-In); the rest of that code (`signin.rs`'s
 launcher, `import::begin_separate`) is inert and goes with POOL-AGY-2
 (TODO).
@@ -43714,7 +43714,7 @@ as it is and named in one line, the manifest's `agy` entries and pause key
 dropped with every other entry as it was, an unreadable manifest never
 rewritten, and the manifest's change time kept where Codex's own entries
 are untouched (its daemon follows that time, and never restarts for this).
-A sign-in of Antigravity's still in play is cancelled and its folder
+A sign-in of Antigravity's still in play is canceled and its folder
 removed; a stale launcher says the pool doesn't serve it. Nothing in the
 app says so any more: the box that did ("Token Manager no longer
 supports Antigravity", with a Got It that did nothing: it was sent to the
@@ -43770,7 +43770,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   end is read from /proc (the socket's inode in `/proc/net/tcp`, the
   process holding it; `peer::program`), and one that isn't Claude Code or
   Codex (a script one of them runs, which inherits the
-  setting but needn't trust the certificate) is tunnelled, as without the
+  setting but needn't trust the certificate) is tunneled, as without the
   pool. Claude Code is identified by its install under `claude/versions`,
   the name `claude` or its npm package in the arguments. Codex runs
   the `codex` binary. If the socket owner, executable or command line
@@ -43850,7 +43850,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   those). What it can't stop: the answer that tips an account over (paid,
   as Claude says so only in it), and requests sent at once to an account
   before any of them says it's on credits. An account's card says the
-  policy in its third line, in secondary grey ("Usage credits: last
+  policy in its third line, in secondary gray ("Usage credits: last
   resort", or "never"), and "Using credits" (amber) on its name line, in
   "Out of quota"'s place, while a request sent to be answered from them
   (`Open::paid`) for a model its mark covers is under way
@@ -44269,7 +44269,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   its config in a private directory on the runtime tmpfs (`/var/tmp`
   where there's no runtime directory a PATH can hold; never /tmp), made,
   with the client found and Terminal started, on a worker
-  (`import::begin_separate`; cancelled meanwhile, Terminal isn't
+  (`import::begin_separate`; canceled meanwhile, Terminal isn't
   opened): `claude auth login`, `codex login` with file storage, or
   `agy`. Terminal is given Token Manager's own program as the sign-in's
   launcher and the directory (`DIR/bin/olo-pool-sign-in DIR`,
@@ -44307,7 +44307,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   out."), ends the client (SIGTERM, then SIGKILL; seen to end) before its
   directory goes, so nothing is written after it, and one that can't be
   ended keeps its directory (`Cancel::left_running`). A result read as the
-  sign-in was cancelled, or another begun, is dropped whole. Each sign-in
+  sign-in was canceled, or another begun, is dropped whole. Each sign-in
   is in play (`ui::InPlay`, in `Open`, in the order begun) from the moment
   its directory is made, before Terminal is started for it, until it's in
   the vault or let go, every way it ends removing it with its directory
@@ -44318,7 +44318,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   starts (`Open::freeze`: none begun, none let go; a state that couldn't be
   kept for the copy, and the upgrade goes the old way, `Open::thaw`; a
   freeze no copy took, an in-place exec that failed, runs out by itself in
-  30 s, `InPlay::expired`; one cancelled or superseded as the state is
+  30 s, `InPlay::expired`; one canceled or superseded as the state is
   taken never goes): the next copy takes each it will follow
   (`signin::take`, a marker of that hand-over's own, `.taken-ID`, made by
   whichever copy is first) and says so on a pipe it was given
@@ -44334,7 +44334,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   `import::discard` removes no other). A launcher given up before it began
   the client never begins it (`.cancelled`, looked for after it says who
   it is; its markers never make its directory again), one said to run as a
-  program that can't be told for the sign-in's is never signalled and its
+  program that can't be told for the sign-in's is never signaled and its
   directory kept, and a file that can never be read (not a plain file, a
   link on its way) is said as the wait begins or whenever it's seen. The same email again updates that
   account's sign-in. agy has no setting for where it keeps its sign-in, so
@@ -44382,7 +44382,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   Edit Account… stays), and no other sign-in can be begun (the rows' Sign
   In… and the menus' sign-ins are off); the footer says "Waiting for agy
   in Terminal… 4:12 left" (claude, codex: the program in Terminal), in
-  the text's own ink, its time in the note's grey (`Note::quiet_from`),
+  the text's own ink, its time in the note's gray (`Note::quiet_from`),
   counted down once a second while it's in sight (on Accounts, no other
   note over it), and only then. agy goes on in Terminal
   once signed in, so the footer then says so: "Pat joined. You can quit
@@ -44409,7 +44409,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   after it where there's room (`row_cuts`, `reveal_offset`,
   `UNDER_LEDGE`; the cuts are worked out only while a row's being
   revealed); scrolled under, the band has a line below it, the well's
-  inner edge's grey by day, the bevel's shadow by night. The window opens
+  inner edge's gray by day, the bevel's shadow by night. The window opens
   712 points tall (`OPENS_TALL`: its list's foot between two lines of the
   accounts as they open), no taller than its screen's room (a height
   kept from before is brought down to it, never in a tile or a zoom,
@@ -44901,7 +44901,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     in one stream. The worker reads at most 2 MiB plus one overflow
     byte, compares only the path in the program’s root variable,
     wipes the buffer before the next process and logs no values.
-    `oa stop` wakes the worker without signalling a personal terminal.
+    `oa stop` wakes the worker without signaling a personal terminal.
   - For managed launches `check_flags` also refuses the words `resume`
     and `fork` and any argument starting with `-p`, even in prompt
     text. Codex CLI 0.177.4 lists both subcommands, the `-p` profile
@@ -45139,7 +45139,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     has no timer at rest and agent startup never queues a check. One
     request covers the same generation, sign-in and set of model buckets
     across projects. A busy writer leaves it queued. The final save
-    acknowledgement wakes the queue, even if it arrives before the busy
+    acknowledgment wakes the queue, even if it arrives before the busy
     reply. A failed save leaves the request pending. A private sign-in
     defers the wake until the sign-in ends. Before recording the result,
     compare the current account, generation, sign-in and model buckets
@@ -45173,7 +45173,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     Providers explains a missing version, an older program or output
     Armada cannot read. Wire 4 adds optional `quota_issue` to the
     program row. Older readers ignore it. JSON whitespace is fine.
-    A banner, colour escapes or a different envelope leave quota
+    A banner, color escapes or a different envelope leave quota
     unknown. The live output and model mapping need verification.
     Codex 0.177.4 names `account/rateLimits/read` but its start command,
     initialization and reply shape remain unconfirmed. Claude Code
@@ -45680,7 +45680,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   Codex), and each card has a strip of the account's latest 25
   (`Account::recent`, saved): green completed, yellow rate limited (the
   next account took it), red failed (refused, a server error, a broken
-  answer), grey cancelled (the client went away before the end). Each
+  answer), gray canceled (the client went away before the end). Each
   *try* is one cell: a request that moved on is yellow on the first
   account and green on the next. A finished answer is told from a
   dropped one by a marker chained on the end of its stream (`respond`).
@@ -45872,7 +45872,7 @@ A Telegram client of Olo's own: MTProto in process through grammers
   replies, forwards, photos and video frames, voice notes' waveforms,
   files, stickers, polls, link previews, reactions, read ticks, and
   the text's entities (code on its ground, spoilers hidden, links),
-  colour emoji drawn by the kit's text in line. Both panes scroll, so
+  color emoji drawn by the kit's text in line. Both panes scroll, so
   each is a grid of its own for the layout review (`review::own_grid`),
   as are avatars and the time in a balloon's corner. A chat's Info is
   a window over its chat (`WindowOptions::child`; Escape or ⌘W puts it
@@ -46031,8 +46031,8 @@ under the pointer is always in sight
 each hour shaded from its base up as solid as its cover with the
 ceiling darker over it, the clear air under it what's open to fly;
 Visibility with the dew point's spread, fog marked; Precipitation
-coloured by kind with its chance and thunderstorms'; Wind and gusts,
-its arrows; Humidity and pressure; UV coloured by level). Units:
+colored by kind with its chance and thunderstorms'; Wind and gusts,
+its arrows; Humidity and pressure; UV colored by level). Units:
 View ▸ Units (metric, imperial, or each measure by itself). The window
 opens 1180 × 760 and is never under 1060 × 660 (`view::MIN_WIDTH`,
 `MIN_HEIGHT`: each column at its least, the cards three across whole;
@@ -46308,7 +46308,7 @@ Security Updates" (every kind checked to begin with: everything is
 what `dnf upgrade` would do); after a change runs, what was chosen goes
 back to its kinds. The details: versions (installed, and when; the
 update, and when it was built), architecture, repository, download,
-disk space, why it's installed, licence, home page; each advisory
+disk space, why it's installed, license, home page; each advisory
 (Bodhi's page linked, kind and severity, issued, the CVEs and bugs it
 fixes, linked, its text); What Changed: the changelog entries since
 the installed version was built (or the last three); what it needs.
@@ -46410,7 +46410,7 @@ of three removed), firefox pulling in nss and its langpacks, a Copr
 package whose key is asked about, RPM Fusion by its release package's
 address, a history to undo (old versions still there), offline
 transactions, Fedora 46 (47 isn't out: its metadata is a 404), and a
-check that finds one more update; downloads and RPM's steps signalled
+check that finds one more update; downloads and RPM's steps signaled
 as the daemon does, a run cancellable while it downloads. `--repos
 DIR` reads the .repo files there as /etc/yum.repos.d. `jato dev test -p
 olo-system --test dnf_fake` with `OLO_TEST_BUS` set runs the client
@@ -46692,7 +46692,7 @@ what TCP did on the way.
 
 **The test** (engine.rs), against Cloudflare's speed test endpoints
 (`speed.cloudflare.com`: `GET /__down?bytes=N`, `POST /__up`; the nearest
-of its data centres answers, and says which and where it takes this
+of its data centers answers, and says which and where it takes this
 computer to be), over connections made by hand (http.rs: TCP, TLS with
 the system's certificates, the least HTTP/1.1 the requests need), so
 each socket is the test's own to ask the kernel about. Never through a
@@ -46794,7 +46794,7 @@ service on or off, the day's hit rate):
   less what the hit took), Now (the pool's slots held by compiles and by
   tests, of its size, builds waiting, what's compiling) and the day by
   the hour, stacked (hits green, misses orange, built incrementally
-  blue, the rest a grey of its own, not the axis's) with its legend, as
+  blue, the rest a gray of its own, not the axis's) with its legend, as
   tall as its rows in the width it has (`Element::measured`: two rows
   of two in a third of a screen). **Built incrementally**: what kache
   passes to the compiler on purpose so a crate being worked on builds
@@ -47071,7 +47071,7 @@ remote Rex workspaces, alongside Terminal.
 native"). Rex has no settings window. It came with one of eight
 sections over some sixty settings, two thirds of which nothing read or
 which decided chrome that is the desktop's (densities, paddings, fades,
-a highlight colour, cursor trails and blinking, a second set of
+a highlight color, cursor trails and blinking, a second set of
 palettes and an importer of theme files), and with "Auto Approve" and
 "Developer Mode", which set a flag nothing acted on. Now:
 - *Which hosts there are, what each may do on this computer, which
@@ -47104,7 +47104,7 @@ palettes and an importer of theme files), and with "Auto Approve" and
   notifications and typing on hosts (Show typing immediately,
   `show_typing_at_once`; Olo's typing helper, `typing_helper`);
   **Appearance**, the terminals' text size, light or dark, each mode's
-  colours, and where a window's tabs are (`RexSettings::look`, an
+  colors, and where a window's tabs are (`RexSettings::look`, an
   `olo_protocol::TermLook`; the page is Terminal's too,
   `preferences/src/term_look.rs`); **Agents**, Keep It Going (below);
   **Hosts**, the list, how each one's connection stands and each
@@ -47127,11 +47127,11 @@ palettes and an importer of theme files), and with "Auto Approve" and
   and `take_look` are the two ways between the app's own `Settings` and
   a `TermLook`), the file keeping a copy so the app starts with them.
   Rex answers programs that ask for the foreground (OSC 10) or
-  background (OSC 11). Olo sends the pane's colours when it opens or
+  background (OSC 11). Olo sends the pane's colors when it opens or
   reopens a terminal stream and when the look changes. While a reply is
   pending, the stream keeps the latest choice. Opening the pane does
   not wait for the reply. A program that asks before the server gets
-  the colours may get no answer.
+  the colors may get no answer.
 - *What a window shows* is Rex's own file (settings.rs) and its View
   menu: Show Sidebar, Show Pane Headers, Sessions or Activity, Show Idle
   Panes in Activity; and Bigger Text, Smaller Text, Default Text Size,
@@ -47151,7 +47151,7 @@ palettes and an importer of theme files), and with "Auto Approve" and
   sections in Preferences), Tabs, Pane (the pane in
   front, and the files of its folder: Quick Look, Open in Tracker),
   Agents (the agents in the panes). There is no Settings menu and no
-  settings window of the app's own: the menu of text size, colours and
+  settings window of the app's own: the menu of text size, colors and
   tabs, Agents ▸ Settings… and Hosts ▸ This Host's Permissions… went
   when every app's settings came to one place (2026-12-01). What stays
   in Hosts are tools on live things, not settings: a host's window, its
@@ -47556,9 +47556,9 @@ drawing, `HubState::host_stands` what it shows.
   (primary-ink direction naming the host — `From HOST`, `To HOST`, or
   `Both ways` — followed by dim modifiers `mirrored` / `top level only`
   and monospace exclude globs). Status lights keep one meaning per
-  colour: green dot in step, green hollow ring syncing, amber dot in
+  color: green dot in step, green hollow ring syncing, amber dot in
   step with conflicts to review, red dot failed (with reason and age),
-  grey dot waiting or gone from the host. Buttons sit in two fixed right
+  gray dot waiting or gone from the host. Buttons sit in two fixed right
   slots: `Sync Now` (disabled while syncing, replaced by `Try Again` on
   failure) and `Forget…` (opens a confirmation alert; plain `Forget` on
   gone rows). None kept: a button-height `command_well` (`olo sync
@@ -47581,7 +47581,7 @@ drawing, `HubState::host_stands` what it shows.
   thing at rest that wants something. A thing that couldn't be done
   has the red light, Try Again, and what the host said in a well under
   its line, as the host said it (never a sentence in the warning's
-  colour under the note: the first build's).
+  color under the note: the first build's).
 - *How a thing is changed.* `RexHub::change_host(key, thing, add,
   done)`: over SSH, off the connection's own path (`sh -c` and the
   script as one quoted word), never typed into a pane, where a program
@@ -47637,7 +47637,7 @@ drawing, `HubState::host_stands` what it shows.
   with it, and what ran on the host ends with the channel (the script
   is `ready::cancellable`'s); what was fetched is kept for the next
   try, and the host is asked again what it has. No button while the
-  host hasn't answered yet (a greyed Install there guessed).
+  host hasn't answered yet (a grayed Install there guessed).
   **One structure in every state**: what the thing is and how it is
   updated never go (two lines, then its path: "Puts Olo and Chrome on
   this host so agents’ screens can run on it." / "Updates when you
@@ -47725,7 +47725,7 @@ drawing, `HubState::host_stands` what it shows.
   it stays chosen as a stopped screen goes down the list. With the
   list there, the lines above no longer name the screens that run
   (said once: "Update once the running screens below are stopped.",
-  Update greyed meanwhile; "Screens are still running. Stop them below,
+  Update grayed meanwhile; "Screens are still running. Stop them below,
   then try again."), and an empty list says how screens come to be
   ("No screens yet. Agents on the host start them."; "No screens."
   where Olo isn't there or none can run).
@@ -47881,7 +47881,7 @@ of course color and everything must work too"). What is typed into a
 terminal is drawn at the caret as it is typed, where the host's echo is
 slow to come back; the echo, when it comes, is checked against it and
 takes its place. It is drawing only: nothing is sent that wasn't, and
-the host's own output isn't touched (its colours, its scrollback, its
+the host's own output isn't touched (its colors, its scrollback, its
 pictures are what they were). This is the client's half, and works
 with any host; the host's half is in TODO ("A terminal that answers at
 once over a slow or laggy link").
@@ -47899,8 +47899,8 @@ once over a slow or laggy link").
   and Delete over what the caret was moved back across. What is right
   of the caret is pushed along where it is the line's own text, written
   over where it is drawn dimmer (a suggestion, a placeholder: faint,
-  the palette's grey, or a colour much nearer the ground than text is;
-  never by hue, which a shell that colours what is typed changes word by
+  the palette's gray, or a color much nearer the ground than text is;
+  never by hue, which a shell that colors what is typed changes word by
   word; a space the program wrote dimmer is the hint's own, as the
   spaces of a shell's suggestion are, and a cell nothing was written in
   never is), and never touched past a gap of two cells, a box's edge, a
@@ -47931,9 +47931,9 @@ once over a slow or laggy link").
   its answer, or twice the echo's time; 200 ms behind a gap).
 - *Painted as the row itself*: the caret's row with the cells drawn
   ahead goes through the pane's own row builder (`predicted_row`,
-  `build_cached_row`), a typed letter in the colours and weight of the
+  `build_cached_row`), a typed letter in the colors and weight of the
   letter before it, text moved along as it was, a program's caret as
-  the program drew it; so nothing moves or changes colour when the echo
+  the program drew it; so nothing moves or changes color when the echo
   comes.
 - *Where it runs*: a key typed is told as it is sent (`input_typed`),
   the write's leaving and its answer by the input worker, and a frame
@@ -48332,7 +48332,7 @@ the world": quinn, rustls with aws-lc, rcgen).
   session was stopped, ended by hand): a session ended at once can leave
   its SSH connection half open on the host for hours. A link that carried
   the app's token, gone with no other up, starts that wait whatever the
-  channel says (`LINGER`; a link dialled again meanwhile, as
+  channel says (`LINGER`; a link dialed again meanwhile, as
   `screen_transport` does, finds it there; a stranger's link, another
   token, starts nothing). And an app that makes no link within two
   minutes of the helper's word ends it too. Neither clock runs while a
@@ -48343,20 +48343,20 @@ the world": quinn, rustls with aws-lc, rcgen).
   over in its 0.6 s test wait; before, still there at 40 s). What it counts
   is the app's links (a link becomes the app's at its first token-checked
   stream; a stranger's handshake counts for nothing), each turn from some
-  to none starting a wait of its own (a link dialled again and gone keeps
+  to none starting a wait of its own (a link dialed again and gone keeps
   no part of the wait before it), the first-link deadline used once; and
   at its end it lets its streams end, four seconds at most, its runtime
   shut down within half a second (round 1: a quiet dial's child outlived
   it; the deadline spun once spent). A wait ends the helper only at its
   own turn: a link come and gone as it ran out, not yet heard by the
   loop, is given a wait of its own (`at_lingers_end`); the first deadline
-  isn't looked at once the app's link has been; and a stream's dialled
+  isn't looked at once the app's link has been; and a stream's dialed
   child ends with its own link, lost or closed, whatever keeps the
   helper for another (round 2, 2026-11-29,
   `a_wait_ends_the_helper_only_at_its_own_turn`,
   `a_lost_links_child_ends_while_another_link_keeps_the_helper`). With
   the channel ended, a link up of any kind keeps it no longer than the
-  wait or the first deadline: an app's own link dialled again has no
+  wait or the first deadline: an app's own link dialed again has no
   token-checked stream yet when it is up.
 - *Its cipher suites* (this link and Armada's QUIC bridge, `olo_pqc::quic`;
   2026-12-22, #152). ML-KEM key exchange, and AES-256-GCM or
@@ -48533,7 +48533,7 @@ the world": quinn, rustls with aws-lc, rcgen).
   shell first, `compat_link` from the old home's path, `units_and_crontab`
   merged with the destination's own, `agents_broken`), `dirs_there` and
   `rebuild` (a pane's folder the destination hasn't: the home; a
-  forward's block's room its neighbour's), `pane_runs` (`fresh_line` for
+  forward's block's room its neighbor's), `pane_runs` (`fresh_line` for
   an agent with no session: its own flags whole), `clean_up` (each host
   tried whatever the other did; on the source, its crontab and a record
   of what was stopped kept in `~/.local/state/olo-rex/moved/ID`: the
@@ -48837,7 +48837,7 @@ to set them up").
   `~/src/NAME`; the command's is "Nothing"); under them what is wrong
   with what is typed, after a red light (`repos::wrong`: not an
   address, a folder outside the home, a folder another of them has),
-  and Add is grey while something is. The Account row says what a run
+  and Add is gray while something is. The Account row says what a run
   can't do ("2 of 3 cloned · 1 folder taken"), in red once that is
   all that is left, with where; while it clones, which one and how
   far ("Cloning website…", "62% · 3.1 MB received": `repos::progress`
@@ -48859,7 +48859,7 @@ to set them up").
 - *One is done at a time on a host*, off the connection's own path
   (`RexHub::ready_step`), each line its script writes heard as it
   comes (`ready::plain_line`: a progress bar's last state, without a
-  terminal's colours) and shown under its row; the rest wait their
+  terminal's colors) and shown under its row; the rest wait their
   turn; one that fails says what the host said and doesn't keep the
   rest from being tried. *Stop* ends the script on the host:
   `ready::cancellable` runs it in a group of its own beside something
@@ -48880,14 +48880,14 @@ to set them up").
 - *The window* (`account_panel.rs`; both reviewers saw it early): a
   head as the Host window's (the account's name, a light and "3 of 6
   ready", the address), what is promised of all of it in a line, the
-  groups, each row a light (a ring while it is done, a grey ring while
+  groups, each row a light (a ring while it is done, a gray ring while
   it waits), its name, how it stands and its button, with a line under
   it that is what it is, or what its installer wrote last, or what the
   host said when it couldn't be done; Check Again at the foot's left,
   and at its right the one button for all that is left, which says how
   many they are ("Set Up 3"), is Stop while something is being done
   and "All Set" when nothing is left. Every row is one height, so
-  nothing moves between states. While the host is asked, grey rings
+  nothing moves between states. While the host is asked, gray rings
   and "Checking…" (the kit's neutral arc is a thing being done); of a
   host that isn't connected, a dash on each row, no buttons, and Connect
   at the foot. Git's name there differing from this computer's is green
@@ -49163,7 +49163,7 @@ nothing else changed.
 
 Where there is nothing to show, the page says why in a line of the
 window's own grammar under "Settings" (not reached over SSH; not
-connected; not read, with Read Settings): it was an icon over centred
+connected; not read, with Read Settings): it was an icon over centered
 words, the one thing in the window that was. For pictures and the
 lint: `OLO_REX_DEMO_TWEAKS=STAGE` with `host.manage:dev-box:tweaks`
 (`limits`, `limits-some`, `limits-ready`, `confirm-limits`,
@@ -49396,7 +49396,7 @@ Rex server, as every Rex client offers its own
     their instructions from elsewhere).
   - *Tried*: the library tests cover the managed block. The three
     opt-in live tests check whether each CLI sees the nonce before
-    removal and loses it afterwards. To run them, set
+    removal and loses it afterward. To run them, set
     `OLO_AGENT_CONTEXT_TEST_AUTH_DIR` to a private absolute directory
     inside test scratch, with private `claude.json`, `codex.json` and
     `agy-unified.json` (or `agy-legacy.json`) from dedicated test
@@ -49453,7 +49453,7 @@ Rex server, as every Rex client offers its own
   or opened when `SessionCreated` fires), until removed via `olo forward
   close` or the Ports list's Stop / Remove. The Ports list shows
   who made each forward (`Made by`: *You*, *Agent*, *Link*), a dedicated
-  centred `Kept` checkmark column (`✓`), a live *Keep* toggle in the Ports
+  centered `Kept` checkmark column (`✓`), a live *Keep* toggle in the Ports
   button row, and a one-line help row under Ports explaining the chosen row.
   *Over an upgrade in
   place* every forward comes back at its port (`hub::SavedForward`,
@@ -50198,7 +50198,7 @@ at every step: nothing to scan yet (a code's three corner marks,
 faintly, where it will be); the sign-in (its page opened here, or its
 code scanned); the address to pair with, as a code and to copy. The
 line under the checkbox answers what the checkbox asks, with a light
-of the sidebar's colours before it (grey: only this computer; amber:
+of the sidebar's colors before it (gray: only this computer; amber:
 waiting for the sign-in; green: the other devices can). It was
 a section of the Settings window and a window with a code alone that
 said to go and find the other. The code's cells are whole device
@@ -50239,7 +50239,7 @@ keyboard in it or not. A session's and a pane's icon is drawn at the
 resampled), the pane's over the first column of its text, as
 Terminal's. What an agent is doing there is the kit's mark on the
 icon's corner (`widgets::agent_marks`, as Terminal's tabs: the turning
-ring, "!", the green and grey dots, the red cross), said in words by
+ring, "!", the green and gray dots, the red cross), said in words by
 the row's tip and to agents as its value (`activity_words`).
 
 **Quick Look of a file on a host** (Ben, 2026-11-24: "the quick look
@@ -50346,7 +50346,7 @@ rows, touching, as Sessions' are (they were raised cards, none
 chosen): the row of the pane the window shows is selected, and choosing
 one shows its pane (`jump_to`). A pane is listed while an agent runs in
 it (`BlockRuntime::runs_agent`: its foreground program is one, or a
-program has told its state), at rest too, its mark a grey dot
+program has told its state), at rest too, its mark a gray dot
 (`AgentMark::AtRest`), and while anything is going on there; with Show
 Idle Panes in Activity, shells too. Rows keep their sessions' order
 (sorted by state, they moved while one was chosen; Next Waiting Agent,
@@ -50362,7 +50362,7 @@ its program calls itself, Claude Code's version, agy's name (Ben,
 any title is an agent by its own name (`BlockRuntime::program_title`:
 Claude Code's executable is named by its version, in
 `~/.local/share/claude/versions`). At the name line's end, before the
-marks, the state in a word ("Waiting" and "Failed" in their colours
+marks, the state in a word ("Waiting" and "Failed" in their colors
 mixed toward the text's, "Working", "Done", "At rest"), one column down
 the list: its mark alone was a speck at 1× (Opus's review), and at the
 end of the line under the name it broke a sentence that went on to a
@@ -50375,8 +50375,8 @@ description text under the title"; `two_lines`, broken where a word
 ends by the room the row will have, the row a line taller only then),
 the second cut short before the host, which stays (cut at its end, the
 host went first: Opus's look). The icon is at one height in every row,
-beside the name and the line under it. At rest is a hollow grey ring (a
-grey dot was lost on the grey icon).
+beside the name and the line under it. At rest is a hollow gray ring (a
+gray dot was lost on the gray icon).
 What an agent is doing is read as Terminal reads it, from the pane's
 bottom 16 rows (`ACTIVITY_LOOK`: 30, as Auto Approve reads, cost 20
 million instructions in 10 s more with a spinner turning four times a
@@ -50386,7 +50386,7 @@ Claude Code's own build is named by its version, and by the older
 reading alone it went unseen once its banner had scrolled away); an
 agent it doesn't know (aider, goose, …) by the older reading
 (`detect_agent_from_screen`). Status lights
-are one enum (`panels::Light`, coloured by the palette: `success`,
+are one enum (`panels::Light`, colored by the palette: `success`,
 `warning`, `failure`, the disabled text's); `Light::of(conn)` is a
 host's, and red is an error's alone (a host disconnected, or never
 connected to, is off). The port a pane's program listens on and
@@ -50426,8 +50426,8 @@ connected to, is off). The port a pane's program listens on and
   command's the terminal, a screen's its monitor,
   each carrying its own state at its top right as a 6-point badge in an
   8-point rim of what it is on (`Badge`: a neutral three-quarter ring
-  turning while at work, the asking orange, the failure red, a grey check
-  when done so a finished row leaves no hole, a hollow grey ring at rest):
+  turning while at work, the asking orange, the failure red, a gray check
+  when done so a finished row leaves no hole, a hollow gray ring at rest):
   the row's own state, folded or not (Opus R2 #6). A row's words end at
   the list's margin, 12 points in from its edge or its scroll bar, where
   the filter field and the pop-ups over it end (`activity_marks::
@@ -50444,7 +50444,7 @@ connected to, is off). The port a pane's program listens on and
   mid-row), and the name is cut short of the status slot only where the
   row has a word in it (a row with nothing there kept the slot's room and
   cut its name beside it). Keep It Going's mark is a drawn 10-point ring
-  with one arrowhead in the secondary grey (`paint_loop`: the `↻` after a
+  with one arrowhead in the secondary gray (`paint_loop`: the `↻` after a
   name read as part of it, and the kit's `▶` already meant a folded
   latch, a submenu and play), Auto Approve's a check. A tab's and a pane
   head's icon draw the loop where the kit drew `▶` (`paint_activity_icon`,
@@ -50460,7 +50460,7 @@ connected to, is off). The port a pane's program listens on and
   detached tmux session otherwise subtracts status-bar rows even with
   `-f ignore-size`) and never forwards keyboard input. `render_tmux_viewer`
   frames the exact `cols × rows` remote grid inside a BeOS sunken well
-  (`style::sunken`) with a neutral grey unfocused cursor, centred in the
+  (`style::sunken`) with a neutral gray unfocused cursor, centered in the
   canvas when it fits and pinned 12 pt top-left with scrollbars when larger.
 - **An Activity row's menu** (right-click; `ui::agent_row_menu`), in
   four groups, each kind apart (2026-11-28, as two reviewers asked):
@@ -50557,7 +50557,7 @@ connected to, is off). The port a pane's program listens on and
   never shifts the control under the pointer. Working, the head marks it
   with the kit's neutral three-quarter arc (`paint_busy`, still, where
   the list's turns), never a closed ring. Every speaker's name is on the
-  body's edge, `You` in the text's own colour (link blue read as a link),
+  body's edge, `You` in the text's own color (link blue read as a link),
   no icon before an agent's name (the head has it), and its mono model
   tag and the time after it in the small size, two labels. The document
   body uses two
@@ -50604,7 +50604,7 @@ tiled pane's head is made of: the same icon, title, height and line
 where the keyboard is), with Minimize and Close at its right
 (`Glyph::Minimize`, `Glyph::Close`; `RexHub::set_layer_minimized`,
 `close_layer`). Round its card one line (`float_line`, `float_edge`:
-near black in a light look, a light grey in a dark one, where the
+near black in a light look, a light gray in a dark one, where the
 palette's `control_border` is darker than a terminal's ground), drawn
 last on the card's own bounds, over the outermost pixel of its head
 and its terminal, so nothing covers it and nothing shows between it
@@ -50640,7 +50640,7 @@ has (`flex_grow` its ratio, basis nothing): they had a thousand points
 between them by the ratio and equal shares of the rest, so in a window
 wider than that a quarter's pane had a third, and the divider moved
 slower than the pointer dragging it. The line between them is one
-device line of the panes' edge colour. What drags it is a grip over
+device line of the panes' edge color. What drags it is a grip over
 the two (`split_grip`: four points either side of a line down; over a
 line across six above and one below, since the head of the pane below
 is there; a grip's breadth short at each end, where it meets the grip
@@ -51169,7 +51169,7 @@ agents through the night, could not move to it.
     `status`, `read`, `approve` (`--once` / `--no` only, never
     `--session`), `send` (never `--force`, `--wait`, `--file`, control
     keys, bare character keys, approval boxes, folder-trust prompts, or
-    unrecognised `Blocked` dialogs; chooser keys only on recognized
+    unrecognized `Blocked` dialogs; chooser keys only on recognized
     screen questions), and `escalate` (`escalate ID "TEXT"` for a ward,
     or 1-arg `escalate "TEXT"` for itself) — and strictly on the agents
     it currently minds (`minder_owns`, checked against live registry
@@ -51701,7 +51701,7 @@ agents through the night, could not move to it.
   `--add-dir` partial frames without claiming, separates arrows sent from
   Return submitted, and never terminates early on a blank frame between
   primary and `--add-dir` prompts; suppression records a dedupe boundary
-  so returning to a quiet chooser question afterwards always confirms
+  so returning to a quiet chooser question afterward always confirms
   and publishes it. A survey's key is pressed at most once per showing
   via `SurveyState::{Idle, Claimed, Submitted, Stays}` (with owner tokens
   and `Submitted` set BEFORE `rex.write().await` so timeout/cancel never
@@ -51953,7 +51953,7 @@ agents through the night, could not move to it.
   at once. Two overlapping reads can still install out of order (BUG-18
   in `docs/TODO.md`). A response
   frame with neither a payload nor an error is no answer: a malformed
-  close acknowledgement must not count as a close.
+  close acknowledgment must not count as a close.
 - *One agent for one prompt, and a watch that goes on* (`agentd/
   client.rs`, `one_shot` and `follow_watch`; the ShiftUp lead's items
   36 and 38, 2026-11-27, with Ben's words through them: "ergonomics
@@ -52378,8 +52378,8 @@ word (`host_state`: Connected, Connecting…, Waiting for your key
 agent…, Disconnected, Failed), and at the line's end Connect (a host
 that isn't connected; Try Again after a failure, as the button at the
 page's head is named), which is Disconnect in the same place for one
-that is, or is on its way (for this computer's own server a grey
-Disconnect: connected, and not to be changed; a grey Connect there
+that is, or is on its way (for this computer's own server a gray
+Disconnect: connected, and not to be changed; a gray Connect there
 said the opposite). (Four buttons at the foot of the host's column
 opened the app's own windows for the rest, in the first bundle; the
 host's page has it all since the second.)
@@ -52391,7 +52391,7 @@ SSH connection under it and what went with that
 (`SshSessionPool::close`: the link over UDP, the channel that kept the
 forwarded keys' socket there, any further connections), its panes go
 from the windows, its forwards wait: each stays in the Ports list as
-"Waiting for host" with a grey light (`forward_said`; "Reconnecting…"
+"Waiting for host" with a gray light (`forward_said`; "Reconnecting…"
 is for a host being connected to again). Its sessions go on on its
 server, and Connect brings them back. Nothing says "disconnected" in a
 notice: the person did it. And it stays let go of: a network that
@@ -52405,7 +52405,7 @@ desktop's own manage socket: the pane's Disconnect and the app's
 command leave no SSH connection to the host, none comes back by
 itself, Connect brings it back, and the pane says each, on the host's
 line and in its row, without being asked.) In the list, each host's
-row has its light before its name (grey while no app runs), and says
+row has its light before its name (gray while no app runs), and says
 the word for it to an agent ("dev-box  Connected": `Cell::say`), who
 doesn't see the light. Under
 the state's line, in the detail size and with two lines' room always
@@ -52427,7 +52427,7 @@ that isn't forwarded has a quiet dash under Here), the program
 (a dash where it isn't known), the host, and how it stands: Listening;
 Forwarded; Failed; and for a forward that isn't up, its host's own word
 and light (`forward_said`): "Waiting for host", amber while the host is
-being connected to and grey while it isn't connected, "Reconnecting…"
+being connected to and gray while it isn't connected, "Reconnecting…"
 only where the host's row says so too. In the Hosts list's own order
 (this computer's first, then each host's, by number). The columns of
 a set width are no narrower than their titles in the person's language
@@ -52575,7 +52575,7 @@ Modes, Shared Server, Login Server and Remote Access).
   tinted well (a long command broken as one writes it out, after `|`
   and `&&` and with a `\`: `command_lines`; the accounts step shows
   the entries it adds), a step that ends sessions saying so in the
-  warning's colour and on the button ("Stop Server and Set Up");
+  warning's color and on the button ("Stop Server and Set Up");
   *working*, the same layout with the step's title, "2 of 5" and the
   last line it wrote; and what needs the person as an alert with its
   icon (a key to choose; what didn't go: a short "Couldn’t …", how the
@@ -52688,7 +52688,7 @@ Rex server's alone, and a host has more of Olo's than that).
   "Stopped" or "Not in use"; Restart… and Stop…, or Start… (a failed
   one's with Show Log); what it is for and whether it starts with the
   machine in the small size, and what stopping it costs in the
-  warning's colour. Where neither kind is in use (a host of personal
+  warning's color. Where neither kind is in use (a host of personal
   servers), a line says so and each kind is only what it is with
   Start… beside it: with a "Not in use" line each, that page alone was
   taller than the frame. A failed one's last words go under its line,
@@ -52709,7 +52709,7 @@ Rex server's alone, and a host has more of Olo's than that).
   like the lines, a day's line was lost among them), each line whole
   (a bar along the bottom for the long ones: wrapped, the rest of a
   line began at the margin like a line of its own), WARN and ERROR in
-  the warning's and the failure's colours, the newest shown first. Its
+  the warning's and the failure's colors, the newest shown first. Its
   view is a whole number of lines tall (`log_room`: thirteen, its
   text's two margins, its bar) and keeps its top margin clear
   (`TextView::clear_top`), so scrolled to either end its first and
@@ -52721,7 +52721,7 @@ Rex server's alone, and a host has more of Olo's than that).
   letters, so one message isn't read as two.
   Nothing is done at a click: each button puts its action to the
   person as an alert in the window: what it costs first, in the
-  warning's colour; what it does; who, where somebody is to be chosen
+  warning's color; what it does; who, where somebody is to be chosen
   (Allow… and Add…: a menu in the alert, whose title, words and well
   follow the choice); and what is run as root, exactly, in a well
   under "Rex runs this as root@HOST:". Cancel is the button Return
@@ -52778,7 +52778,7 @@ tab is moved by dragging it along the strip (`StripAction::Move`) and
 by Tabs ▸ Move Tab Left and Right (the keyboard's and agents' way);
 `hub::moved_before` turns "the tab at `from` put at `to` among the
 others" into what the server is asked (the tab it then stands before).
-The commands are in the catalogue and in Olo's key list with no keys
+The commands are in the catalog and in Olo's key list with no keys
 of their own (`session.rename`, `window.rename`, `window.move_left`,
 `window.move_right`), so the palette finds them and the person can
 give them keys.
@@ -53007,16 +53007,16 @@ The runner leaves out benchmarks, child helpers and tests that need a real host.
   cell's id is read from its word where the engine's manifest,
   `ghostty_type_json`, says it is, `style_id_bits`, read as JSON with
   its schema checked, and asked of the engine cell by cell if the
-  manifest doesn't say as expected); and its colours, which are resolved through the palette and
+  manifest doesn't say as expected); and its colors, which are resolved through the palette and
   the defaults, so rows are passed over only while the frame's
-  colours are the last frame's (and never after a capture that
+  colors are the last frame's (and never after a capture that
   failed). The test holds a frame that passes rows over to one that
   takes every row the engine marks dirty, as before
   (`Frame::every_row`, the tests'), each on a
   terminal of its own written the same bytes: named cases, then 6,000
   generated writes (`rows_passed_over_are_the_rows_taken_again`);
   each condition, taken out, fails it (the grapheme's, the styles'
-  whole and for a row's second style, the colours', the cells'
+  whole and for a row's second style, the colors', the cells'
   words), as the background-only cell's does its own test
   (`a_background_in_a_cells_word_doesnt_speak_for_its_style`, on a
   snapshot kept beside it).
@@ -53087,7 +53087,7 @@ four-layer stack with zero polling at rest:
    reconnect / Rex-restart / reload-in-place recovery. A screen's row
    is one look in both layouts, the hosts' tree and this computer's
    list alone (`LocalSidebar::dots`): its status dot where an icon
-   would be (green while it runs, the neutral grey stopped), its name
+   would be (green while it runs, the neutral gray stopped), its name
    and age in the secondary ink while stopped; the monitor is a host's
    mark, never a screen's. The list's first heading has its cap on the
    pane header's title's (`sidebar::LIST_TOP`), and New Screen… sits on
@@ -53124,7 +53124,7 @@ touching it:
   the provider keys it passes to Pi and reads `auth.json` and `models.json`
   in the configured Pi folder. Without a folder set in Armada, it uses
   `PI_CODING_AGENT_DIR` or `~/.pi/agent`. A URL alone supplies no key.
-  If Armada cannot read the files or recognise the settings, it says
+  If Armada cannot read the files or recognize the settings, it says
   “Check Pi settings”. The check never runs a key command, refreshes a
   token or asks an endpoint to accept a key.
 
@@ -53498,7 +53498,7 @@ can be narrower. Type is two points smaller than in Project, at least
 wheel scroll sideways. Click a tile to focus it. Return, Space or Open
 opens the project. Back restores the focused lead.
 
-A tile and Project draw a terminal in the same colours, the ones chosen
+A tile and Project draw a terminal in the same colors, the ones chosen
 in View ▸ Terminal (`themes::resolve_theme`). Helm resolves them
 once for each render and hands them to every tile in `grid::Look`. A new
 choice, or a desktop that turns light or dark, repaints the tiles
@@ -53507,9 +53507,9 @@ faint and inverse text (`themes::cell_colors`), the least contrast
 (`themes::legible`) and the underlines
 (`terminal_pane::paint_underline`). A tile waiting for its first picture
 is filled with the scheme's background. A tile with words, such as
-Disconnected, keeps the window's colours, as every tile's header, edge
-and focus ring do. The cursor is a 1 pt line in the cursor's colour. The
-line under the row being read is in the colour of the terminal's text.
+Disconnected, keeps the window's colors, as every tile's header, edge
+and focus ring do. The cursor is a 1 pt line in the cursor's color. The
+line under the row being read is in the color of the terminal's text.
 
 Page Up or a vertical scroll holds the current screen. Page Down reads
 ahead and Go Live follows output again. Up and Down let an agent read
@@ -53554,22 +53554,22 @@ background (`Ink::bg_palette`) and its underline
 (`Ink::underline_palette`), and the client draws each from its own
 scheme. If the program changed that palette entry (OSC 4), the host
 leaves the index out and the client draws the RGB value beside it.
-`Appearance` has a foreground, background or cursor colour only where
-the program set one (OSC 10, 11 or 12). A colour the program set to what
+`Appearance` has a foreground, background or cursor color only where
+the program set one (OSC 10, 11 or 12). A color the program set to what
 the host's scheme already had counts as the program's
 (`olo_rex_vt::ProgramColors`).
 
 `Appearance::own_colors` says that the host keeps these two rules. An
 older v3 host doesn't send it. It gives text the index of an entry the
-program changed and sends backgrounds as RGB. The cursor colour it sends
+program changed and sends backgrounds as RGB. The cursor color it sends
 can be the program's or come from the last client's scheme. For such a
 host the client uses the index only for text on the default background.
 Text with an index on a background of its own is drawn in the RGB value
-the host sent, because the viewer's colour for that index could be the
+the host sent, because the viewer's color for that index could be the
 same as the background. Default text there takes the viewer's default
-foreground, as in the live terminal. The cursor's colour comes from the
+foreground, as in the live terminal. The cursor's color comes from the
 viewer's scheme. All the new fields are optional. A run counts as 48
-bytes towards the 2 MiB limit in every version, so that a client never
+bytes toward the 2 MiB limit in every version, so that a client never
 refuses a screen its host accepts.
 
 A missing or oversized picture leaves the pane blank until attach.
@@ -53630,28 +53630,28 @@ fits. Losing access ends that watch instead.
   they are. A person or the project's named lead can rename or move it.
   A lead that is a fork cannot. Only a person can create one or choose a
   different lead.
-- **A project's accent colour** (`TreeManifest.accent`,
+- **A project's accent color** (`TreeManifest.accent`,
   `TreeSummary.accent`: teal, purple or pink, the names in
   `project::ACCENTS`) can be set by a person when creating a project
   (`oa project create … --accent COLOUR`) or later by a person or the
   project's named lead (`ProjectEdit.accent`, `oa project accent TREE
   COLOUR|none`), with the check a rename has: a lead that is a fork
   cannot. A name is taken in any case and kept in lower case
-  (`project::accent_after`). `none` clears the colour. A colour given
+  (`project::accent_after`). `none` clears the color. A color given
   again as it was is written nowhere and told to no app (`update_tree`
   writes only what changed). A request or a
-  manifest that names no colour keeps it, so an older app's rename and
-  a manifest exported before the colour was set leave it as it is. A
+  manifest that names no color keeps it, so an older app's rename and
+  a manifest exported before the color was set leave it as it is. A
   name not in the list refuses the whole request, with any rename or
-  folder asked with it (`invalid_accent`). A project with no colour is
+  folder asked with it (`invalid_accent`). A project with no color is
   written and sent with no `accent` key, as an older host wrote it.
-  `DaemonStatus.project_accents` says the daemon keeps colours. An older
-  daemon ignores a colour in a request and answers as if it had kept it,
-  so `oa` reads the status first and sends a colour (`oa project
+  `DaemonStatus.project_accents` says the daemon keeps colors. An older
+  daemon ignores a color in a request and answers as if it had kept it,
+  so `oa` reads the status first and sends a color (`oa project
   accent`, `--accent`, a manifest that names one) only to a host that
   keeps it. An older daemon started on a newer daemon's store drops the
-  colour the next time it renames the project. The HELM stream carries
-  the colour on each project's row (`helm::Project.accent`, left out
+  color the next time it renames the project. The HELM stream carries
+  the color on each project's row (`helm::Project.accent`, left out
   where there is none). The app (`apps/armada/src/accent.rs`) shows it
   as a chip before the project's name in the location field and its
   menu and in the Helm's Projects table and tiles, and as a 4 pt strip
@@ -53661,29 +53661,29 @@ fits. Losing access ends that watch instead.
   the sidebar shown, that means a body 356 pt tall or more, where the
   sidebar's head row is full height (`shell::header_height`) and its
   location field sits 10 pt under the bar; in a shorter window the
-  field's chip shows the colour. With the sidebar folded, the strip
+  field's chip shows the color. With the sidebar folded, the strip
   starts at 270 pt (`TIGHT_WINDOW_H`), since the picker's row and the
   page's head start 12 pt under the bar and nothing else shows the
-  colour. Agents read the strip as a status named "Accent colour" whose
-  value is the colour, exactly where it is drawn. In the Helm, while any
-  tile has a colour, the gap over the tiles is 10 pt in place of 6, and
-  each coloured tile's strip fills the lower 4 pt of it. Project ▸
-  Accent Colour ▸ sets the colour, and New Project asks for one; both
+  color. Agents read the strip as a status named "Accent color" whose
+  value is the color, exactly where it is drawn. In the Helm, while any
+  tile has a color, the gap over the tiles is 10 pt in place of 6, and
+  each colored tile's strip fills the lower 4 pt of it. Project ▸
+  Accent Color ▸ sets the color, and New Project asks for one; both
   only on a host whose status says `project_accents`. The window draws
-  no colour ahead of the host: the strip and chips follow its answer
-  and its news. It asks for one colour at a time for each project, in
-  the order they were chosen. A colour chosen while another is asked
-  waits for that answer, replacing any colour already waiting, and is
+  no color ahead of the host: the strip and chips follow its answer
+  and its news. It asks for one color at a time for each project, in
+  the order they were chosen. A color chosen while another is asked
+  waits for that answer, replacing any color already waiting, and is
   asked unless the answer says the host already has it. The window
   keeps what it has asked with the host's connection
-  (`Connections::recolouring`). A colour still waiting when the window
+  (`Connections::recolouring`). A color still waiting when the window
   goes to another host is still asked of its own host, and a host
   connected again starts with nothing asked. An answer's projects
   reach the window only on the visit that asked it. A refusal on a
   connection that is still live always goes to the status line, and
   names the project when the window no longer shows it. An answer from
   a connection that has gone is dropped. A name the app doesn't know is
-  drawn as no colour and never sent back.
+  drawn as no color and never sent back.
 - **Nothing outside a project.** A person's agent or terminal
   (`AgentUpsert`, `SessionImport`) for a project that isn't there is
   refused, `no_project`, saying how to make one (Olo on a computer with
@@ -53715,7 +53715,7 @@ fits. Losing access ends that watch instead.
   refused: a host with two leads keeps both, and each starts and changes
   as before. The first lead made in a project naming none that can lead
   is its named owner (`name_first_lead`). The app asks the same of its
-  list (`project_lead`): Show Lead, and Launch Lead Agent… greyed, go to
+  list (`project_lead`): Show Lead, and Launch Lead Agent… grayed, go to
   that one.
 - **Lead to lead** (request 100, 2026-12-10; Ben: "make it so that any
   lead agent can message any other lead agent"). An agent acts in its
@@ -54165,7 +54165,7 @@ first, and from its screen where it says nothing:
   Approve answers only a box its harness's own hook reports, and Pi
   has none"), by `oa assist`, a manifest and a project's file alike;
   one kept on from before is kept and does nothing, its view reading
-  it off and saying why (`kept_off`); the app greys it (the Agent
+  it off and saying why (`kept_off`); the app grays it (the Agent
   menu, Settings, Launch Lead and Advanced, with the reason).
   **Antigravity is the one exception** (`CliKind::boxes_answered_from_screen`):
   its hooks aren't given it yet (ARMADA-HOST-21), so its box is read
@@ -54732,7 +54732,7 @@ typed road is what is left where none is open
   own notice. A drain or a pause passes a command over: it has no safe
   point the watch can see (never read idle), so put in one it read
   "draining" for good; it runs on, shown as it is, and words its asker
-  gave are typed. (Nothing else waits on an acknowledgement: a drain's
+  gave are typed. (Nothing else waits on an acknowledgment: a drain's
   `timeout_secs` is its event's, and `acked` only says "drained" for
   "draining".) Each stays where it is seen:
   the event, Activity, the Jobs view, the pin's foot, `oa job`, `oa pin
@@ -54916,7 +54916,7 @@ typed road is what is left where none is open
   through the run bridge, as for Codex and Claude Code. An app from
   before wire level 6 (`MCP_PROGRAMS_WIRE`) shows only Claude Code and
   Codex, so its Edit keeps a server's Antigravity and Pi. An app reads
-  `Servers::support` and greys a program an older daemon doesn't
+  `Servers::support` and grays a program an older daemon doesn't
   manage, with a tip to update Olo on that host. Add Server… waits until
   one list of the current read has come: before that the app doesn't
   know which programs the daemon manages.
@@ -55605,8 +55605,8 @@ and what each person did (People, ARMADA-HOST-7 part 2: below).
   (`person_acted_on_project`, by `project:TREE`, which no handle can
   be; pressed, it goes nowhere): made (`ProjectCreate`, or `TreeCreate`
   from a manifest, made or changed), renamed, given another folder, and
-  given or cleared an accent colour (`ProjectEdit`, an item for each
-  that changed: a name, folder or colour given again as it was is none).
+  given or cleared an accent color (`ProjectEdit`, an item for each
+  that changed: a name, folder or color given again as it was is none).
   Only a person's request makes one: never an agent's on its
   own socket, whatever handle its envelope names (`handle` drops an
   agent's user), and never the daemon's own acts (Auto Approve's
@@ -55648,7 +55648,7 @@ and what each person did (People, ARMADA-HOST-7 part 2: below).
   `line` for sorting, `oa activity` and older apps. An older event can
   supply the parts it recorded, such as both model choices. When a
   part is missing, the host is older or the app doesn't know the action,
-  the app translates the English forms it recognises and shows the
+  the app translates the English forms it recognizes and shows the
   original line for the rest. The preview uses the same row when it
   has no separate text to show.
 - **A turn's end told again is that turn's end.** Words its record
@@ -56105,7 +56105,7 @@ lost to the daemon (two `codex resume` runs of one conversation).
 - **A run is ended from the inside first** (`end_run`): Claude Code is
   sent SIGTERM at its own pid (`harness::ends_itself_on_sigterm`,
   found below the run by its program's name) and given 10 s to save
-  and exit; only then is the group signalled. A signal to the group
+  and exit; only then is the group signaled. A signal to the group
   ended its sandbox under it mid-save, leaving a copy of
   `~/.claude.json` about one stop in ten (AGENT-NOTES).
 
@@ -57441,7 +57441,7 @@ folders uses the source view's ID (`Holder::open_from`) so each new
 manager joins the right window and project, even after a switch.
 
 You can open several managers and close each from its row or Files ▸
-Close File Manager. Closing one shows a neighbour in the same project
+Close File Manager. Closing one shows a neighbor in the same project
 if there is one. The host shares one folder stream across projects.
 When the host removes a project, Armada closes its file managers,
 stops their uploads and releases their folder watches. A full listing
@@ -58689,7 +58689,7 @@ next free key wherever the item is outlined or read (`vault_read_keys`),
 so no two fields of an outline have the same key. A field can be found
 by its label too, so a number that would make another field's label is
 passed over (`FieldKeys`): `--field TOTP_2` still finds the field
-labelled so. A field the store gives no ID gets its key from its label,
+labeled so. A field the store gives no ID gets its key from its label,
 in lower case with white space and control characters as `_`.
 `op_cli::fetch_item` reads the item, `op_cli::read_file` reads each
 attachment's bytes with `op read --no-newline` and keeps them exactly, and
@@ -59801,7 +59801,7 @@ in it is a fixture, a demo or a painted stand-in):
   sandbox, whose `no_new_privs` took `newuidmap`'s capability). The direct road writes what it needs itself: the disk a qcow2
   overlay of `--disk GB` over the image (a header of four clusters,
   nothing more; the guest grows its root into it), the seed a folder
-  QEMU shows as a FAT drive labelled `CIDATA` (`vvfat`; the disk is
+  QEMU shows as a FAT drive labeled `CIDATA` (`vvfat`; the disk is
   given `bootindex=0`, or the BIOS boots the FAT drive's own table and
   spins), the guest's host key made for it, put in the seed and the
   only one `ssh`, `copy` and `ssh-options` take (`StrictHostKeyChecking
@@ -59902,7 +59902,7 @@ in it is a fixture, a demo or a painted stand-in):
   the run's child subreaper (a person's own job and a sign-in don't: a
   sign-in is started on the asker's thread, which ends long before it,
   and an init's parent-death signal is bound to the thread that started
-  it; a cancelled sign-in ends its terminal's process group): whatever the run starts and leaves comes back
+  it; a canceled sign-in ends its terminal's process group): whatever the run starts and leaves comes back
   to it, so a stop ends all of it (`tree::kill_descendants`: TERM, a
   grace, then KILL, again till none is left, through a process whose
   first thread has ended too). A container it started through the
@@ -59970,7 +59970,7 @@ in it is a fixture, a demo or a painted stand-in):
   `OLO_SCREENS_STATE` with the state folder it stands for
   (`OLO_SCREENS_STATE_FOR`) and read by `olo_xdg::screens_state_dir`,
   which every program of Olo's that keeps a screen's state uses:
-  honoured only while `XDG_STATE_HOME` is the one it was given with, so
+  honored only while `XDG_STATE_HOME` is the one it was given with, so
   a test that sets its own keeps to its own. A manifest that names
   `XDG_STATE_HOME` keeps its screens under that. `oa status` also names
   the agents still in a sandbox a build before ARMADA-HOST-15 started
@@ -60926,7 +60926,7 @@ in it is a fixture, a demo or a painted stand-in):
   `WNOWAIT`), saved, and only then is the process waited for. A person's
   job still the daemon's child is waited for again (`take_up_jobs`),
   with its own code wherever the exec fell after its start; one
-  cancelled is `Cancelled` there too (the cancel saved as it is asked,
+  canceled is `Cancelled` there too (the cancel saved as it is asked,
   `cancel_asked`).
   The daemon's main thread starts an agent's `--no-tty` job through
   `PtyManager`'s queue. Its init gets SIGTERM when that thread dies.
@@ -61008,7 +61008,7 @@ in it is a fixture, a demo or a painted stand-in):
   in their own words (`serve_refused`). `oa job run` is
   refused where its folder isn't there or its program isn't on its PATH
   (`start_check`). `oa job wait` exits with how it ended (its code,
-  128+N, 124 time up, 125 cancelled, 1 couldn't start or not known).
+  128+N, 124 time up, 125 canceled, 1 couldn't start or not known).
   Each tree's ended jobs, logs, events, given notifications and given
   messages (never one still to give, nor a reminder) go once older than
   its `retention_days` (`keep_by_retention`: one thread,
@@ -61063,7 +61063,7 @@ in it is a fixture, a demo or a painted stand-in):
   move) and no escape; only the first state of a redraw of several
   lines, written before its first cursor-up, stays as a line of its
   own. The log's file keeps the bytes as written, for a person's pane
-  (each line ending CR LF, colours and lines drawn again in it), an
+  (each line ending CR LF, colors and lines drawn again in it), an
   `--out NAME` of an agent's too: so the end's and the asking's words
   name `oa job log ID` as the way to read it, the file as what a pane
   shows (`end_words`, `asking_words`, `oa job show`, `oa job run`'s
@@ -61286,8 +61286,8 @@ in it is a fixture, a demo or a painted stand-in):
   app_server tests the physical keys in `terminals_keep_ctrl`.
   **The daemon's terminal is the PTY's own and answers what a program asks
   of it** (`GhosttyTerminal::vt_write_answering`: where the cursor is,
-  what the terminal is, a mode, a colour); the app's is a mirror and
-  answers nothing. The app tells the host the colours it draws a terminal
+  what the terminal is, a mode, a color); the app's is a mirror and
+  answers nothing. The app tells the host the colors it draws a terminal
   in (`Request::PtyColors`). A terminal (`TERMINAL_ROLE`) is forgotten
   when its shell ends.
   **A key goes as its program asked to be told it** (ARMADA-HOST-1 B):
@@ -61760,7 +61760,7 @@ in it is a fixture, a demo or a painted stand-in):
   the page's list the keyboard, and the next arrow moved in the list.) A
   sheet or a confirmation that closes gives it back to the tab's
   (`keyboard_after`). Activity's Remove Files question gives it back to
-  Activity's list when it is answered, and when it is cancelled the
+  Activity's list when it is answered, and when it is canceled the
   rows stay chosen. A question put away because another page was
   chosen leaves the keyboard where the choosing put it, so the arrow
   keys walking the sidebar's pages go on down them. The window's first
@@ -61866,7 +61866,7 @@ in it is a fixture, a demo or a painted stand-in):
   Every SSH session channel the app opens in `transport.rs` is held
   in `Closing`, which closes it when it is dropped: at the end, on an
   early return, and when its future is given up at a deadline or its
-  dial is cancelled. A russh channel that is only dropped stays open
+  dial is canceled. A russh channel that is only dropped stays open
   on the host, and its command holds one of sshd's `MaxSessions`
   until it ends by itself: each daemon call that passed its deadline
   on a slow link left one. The close waits for nothing and goes
@@ -62154,7 +62154,7 @@ in it is a fixture, a demo or a painted stand-in):
     reads `"running"` in the project's root folder and
     `"running in FOLDER"` (the folder's last component) in any other
     folder, with `"running · "` as the typing prefix. Stopped, done,
-    exited-0, and `Unknown` terminals stay grey (`StatusMark::Off`),
+    exited-0, and `Unknown` terminals stay gray (`StatusMark::Off`),
     non-zero exits and cut-off runs show red (`StatusMark::Error`), and
     Fleet omits live terminals from its turning overlay list so live
     terminals schedule no animation frames.
@@ -62519,17 +62519,17 @@ in it is a fixture, a demo or a painted stand-in):
   type goes the way an agent's terminal's does, in order, written to
   that terminal or nowhere. It can be unlocked and typed into only while
   the window holds a complete copy of it (`job_terminal_target`): Unlock
-  Terminal… is greyed before the first copy and from a missing change
+  Terminal… is grayed before the first copy and from a missing change
   until the next one, though a terminal already unlocked can always be
-  locked again. Paste in its menu is greyed through that gap, and a paste
+  locked again. Paste in its menu is grayed through that gap, and a paste
   asked for in the gap is dropped (`TerminalView::reserve_paste`). An
   ended job's, one with no terminal, one waiting its turn, or one whose
   terminal the host wouldn't attach (an older daemon's job never has one)
   shows its kept output, with no lock to unlock: a key pressed in it
   says why nothing reads what is typed
   (`Lock::Ended`, `was_live` false). One shown live whose job ends as it
-  is shown stays as it stood, its lock greyed with that as its tip and
-  its menu item greyed (`was_live` true), from the job's record or the
+  is shown stays as it stood, its lock grayed with that as its tip and
+  its menu item grayed (`was_live` true), from the job's record or the
   host's word that the terminal ended (`PtyExited`, or an attach
   answered `ended`), whichever comes first (`mark_job_run`). An older
   listing that still says it runs changes nothing. A job that may be
@@ -62559,7 +62559,7 @@ in it is a fixture, a demo or a painted stand-in):
   live one. In the output's place a job waiting
   for its turn shows "Not Started Yet", one that ended before it started
   "Never Started", and one that ran and wrote nothing "Nothing Written";
-  a cancelled job's Ended says who cancelled it. Where the pane is short
+  a canceled job's Ended says who canceled it. Where the pane is short
   its facts give way first (`fitting_facts`): each wrapped as long as
   all fit over an output four lines tall, else each on one line, cut
   (its whole in its tip), then the least needed left out, its folder
@@ -62579,10 +62579,10 @@ in it is a fixture, a demo or a painted stand-in):
   place, its progress and Stop Saving under the job. Fleet is a chart of the tree **seen from
   above** (Ben, 2026-12-05: "the isometric fleet view looks silly. just
   make it a 2d top-down type thing"), drawn here from paths in the look's
-  colours, no icon in it: the fleet sails right, the lead's flagship
+  colors, no icon in it: the fleet sails right, the lead's flagship
   ahead, each generation a column astern, siblings abreast; a working
   agent's ship has its sails set and a wake, a resting one its sails
-  furled, an ended one is faded. The harbour is at the left: its land
+  furled, an ended one is faded. The harbor is at the left: its land
   has the vault (a strongbox), Token Manager (a jar of coins) and the
   jobs' crane (a crate on its hook while a job runs); terminals are
   launches and unassigned screens barges moored stern-to at its quay; an
@@ -63473,7 +63473,7 @@ in it is a fixture, a demo or a painted stand-in):
     order (files copied that are files here, then text, then a picture
     of its own kind, `pasted-STAMP.EXT`), uploads on a thread of its
     own with a neutral bar and Stop Upload under the terminal (the
-    button centred on the bar, a window's inset from the bottom of a
+    button centered on the bar, a window's inset from the bottom of a
     short window), and types the
     paths through the terminal's own paste (between bracketed-paste
     marks where the program asked) only if the same agent's same run
@@ -63666,7 +63666,7 @@ in it is a fixture, a demo or a painted stand-in):
   (`running` or `stopped`), `width` and `height`. The daemon joins its
   screen list to the returned agents by project ID and owner handle.
   Older daemons ignore the new request field and omit the array.
-  **The daemon checks that the installed `olo-screen` honours
+  **The daemon checks that the installed `olo-screen` honors
   `OLO_SCREENS_STATE`** (`screens::ScreenManager::tool_caps`, a single
   cached probe shared with `types_from_input`, keyed by file length and
   mtime). If the installed desktop bundle predates `5fcf3ed2f`
@@ -63843,7 +63843,7 @@ in it is a fixture, a demo or a painted stand-in):
   `aria-labelledby`, `aria-label`, the control's labels, its placeholder
   and its title, in that order. The helper checks the same field on
   AT-SPI. It uses the editor's accessible name, reads the static text
-  of a wrapping label through its labelled-by relation, and uses the
+  of a wrapping label through its labeled-by relation, and uses the
   editor's own placeholder ahead of a tooltip or an icon alone.
   A text input with suggestions can appear as an editable combo box.
   Its HTML tag and input type identify it as a text or search field.
@@ -64222,14 +64222,14 @@ for it, least needed first to go:
   leaves `m::STACK` before the scroll bar and Update Skills has its own
   row. Agent Screens gives the screen the whole page. An empty well
   shows its title alone (`armada_empty_well_for`).
-- *The Fleet* lays out its formation beside the harbour at the largest
+- *The Fleet* lays out its formation beside the harbor at the largest
   ship that fits with two lines of what each says under its name (52
   points at the least), else with one (36), else none (32): what each is
-  doing is worth smaller ships (`fleet_chart`). Where the harbour and the
+  doing is worth smaller ships (`fleet_chart`). Where the harbor and the
   formation don't fit (a short tile; a narrow one with a large fleet) the
   ships are **in rows**: the lead at the right, each generation after the
   one before, the boats last, in as many rows as the well is tall for,
-  each ship as large as its row allows; the harbour gives way. Those the
+  each ship as large as its row allows; the harbor gives way. Those the
   well has no room for are counted at its foot ("and 2 more"). A ship's
   name and what it says are part of it for the pointer
   (`Placed::reach`); to agents each is a button the size of its drawing,
@@ -64249,8 +64249,8 @@ for it, least needed first to go:
   sea's waves keep clear of every ring and caption; a building's name a
   few points off a ship's line beside it is put level with it (the
   lint's near-level). The pointer shows what a thing says whole only
-  where its caption is cut or not written (a barge in tow, the harbour's
-  strip in rows). In rows the harbour is a strip of its buildings where
+  where its caption is cut or not written (a barge in tow, the harbor's
+  strip in rows). In rows the harbor is a strip of its buildings where
   the well is 420 points wide, the ships in the tree's order left to
   right, and a line kept at the foot for "and N more". Only this tree's
   agents and screens are on its chart (the host's screens are every
@@ -64439,7 +64439,7 @@ windows refuses such a folder in one line, before it starts anything.
 Stopped by SIGTERM, SIGINT or SIGHUP, it ends what
 it started before it goes (each seed by `armada-lint end`, a seed
 still seeding by its own stop, the fake sound and update servers),
-each process signalled through a pidfd once it is seen to be the one
+each process signaled through a pidfd once it is seen to be the one
 started (its pid and the time it started), never by name; its
 sessions end with it (`tsession --owner`). From the signal it starts
 nothing: no home, session, seed or app that hadn't begun (each worker
@@ -64458,7 +64458,7 @@ in seven stops of twelve, a folder was found left with nothing
 running, and a run that removed its own folder as it ended took the
 home from under its seeds' follows, which act once the lint has gone.
 The self-test's lints fail where anything of a run but its watcher is
-seen after its folder went, and say what a folder left holds. A seed's jobs are cancelled with its daemon
+seen after its folder went, and say what a folder left holds. A seed's jobs are canceled with its daemon
 (`oa job list --running`: read by the list's words, none was once they
 changed, and every lint left its seed's `sleep 600` for ten minutes).
 With `ARMADA_LINT_CUT_OFF` set the seed cuts

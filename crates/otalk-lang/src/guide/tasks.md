@@ -2,7 +2,7 @@
 
 An action starts a task with `start`. Only a task can wait. The host owns
 file handles and cancellation. Handle an absent result before changing
-the draft. A cancelled save dialog returns `none`. The `save_text` task returns an
+the draft. A canceled save dialog returns `none`. The `save_text` task returns an
 error message on failure.
 
 ```otalk
