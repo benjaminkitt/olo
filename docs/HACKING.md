@@ -9709,7 +9709,19 @@ because `keyd reload` forgets binds, and sends `reset` when it ends.
 
 **New hardware**: `olo-app-server --probe-gpus` lists the DRM devices,
 their KMS resources and the render node their EGL uses, without
-disturbing a running desktop. On Apple silicon the boot GPU (asahi) has
+disturbing a running desktop. When a seat has displays but no render
+node, app_server can use Mesa's software EGL on the primary card.
+On a machine with a render node, the GPU still composes for any
+display-only adapters. Software outputs don't count as proof that a
+person can see a camera preview.
+
+`tools/dev/drm-software-check` starts a disposable Fedora guest with
+a display and no render node. It uses the QEMU, KVM and passt setup
+from `tools/dev/armada-vm`. It starts the desktop compositor on a login
+seat without `OLO_TEST_SEAT` and checks the pixels of two successive
+frames. Build with `tools/dev/dev-build -p app_server` first.
+
+On Apple silicon the boot GPU (asahi) has
 no displays. The display controller (apple-drm) renders through it via
 Mesa's kmsro, so a primary GPU without modesetting is skipped rather
 than treated as fatal. Under GDM the session's output goes to the journal

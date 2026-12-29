@@ -1736,7 +1736,13 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitC
     // timings and the record of dropped frames (frames.rs).
     let _ = smithay::backend::renderer::PHASE_HOOK.set(crate::render::add_part);
     let mut event_loop = EventLoop::try_new().unwrap();
-    let display = Display::new().unwrap();
+    let display = match Display::new() {
+        Ok(display) => display,
+        Err(err) => {
+            error!(?err, "Could not start the Wayland display");
+            return ExitCode::FAILURE;
+        }
+    };
     let mut display_handle = display.handle();
 
     /*
@@ -2510,7 +2516,7 @@ struct BackendData {
     drm_output_manager: DrmOutputManager<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<DrmDeviceFd>, Presented, DrmDeviceFd>,
     drm_scanner: DrmScanner,
     render_node: Option<DrmNode>,
-    /// It renders in software (a test seat's vkms): its displays aren't
+    /// It renders in software (a virtual display or vkms). Its displays aren't
     /// screens a person sees (`Backend::output_local`).
     software: bool,
     /// The highest priority the GPU's driver gives this compositor's work
@@ -3085,10 +3091,15 @@ impl AnvilState<UdevData> {
             let egl_device = EGLDevice::device_for_display(&display).map_err(DeviceAddError::AddNode)?;
             software = egl_device.is_software();
 
-            // (A test app_server's virtual display renders in software:
-            // vkms has no GPU, and the person's isn't on its seat.)
-            if egl_device.is_software() && test_seat().is_none() {
-                return Err(DeviceAddError::NoRenderNode);
+            // A virtual machine can have a connected KMS display but no
+            // render node. In that case choose_primary_gpu selected the
+            // card itself. Let Mesa draw there, as it does on a vkms seat.
+            // A display-only adapter beside a GPU still uses that GPU.
+            if software && test_seat().is_none() {
+                if node != self.backend_data.primary_gpu || node.ty() != NodeType::Primary || node.dev_path_with_type(NodeType::Render).is_some() {
+                    return Err(DeviceAddError::NoRenderNode);
+                }
+                info!(%node, "No render node for the primary display. Using software EGL");
             }
 
             let render_node = egl_device.try_get_render_node().ok().flatten().unwrap_or(node);
