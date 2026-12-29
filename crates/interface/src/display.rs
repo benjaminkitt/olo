@@ -346,7 +346,6 @@ pub(crate) struct Display {
     events: Mutex<Events<Messenger<DisplayEvent>>>,
     /// Every display's bounds, as last heard.
     displays: Mutex<Vec<(Option<String>, crate::Bounds<crate::Pixels>, u64)>>,
-    gone: AtomicBool,
 }
 
 static DISPLAY: OnceLock<Display> = OnceLock::new();
@@ -482,9 +481,6 @@ impl Display {
                 let client = Rc::new(client);
                 ON_DISPLAY.with(|d| *d.borrow_mut() = Some(OnDisplay { client: client.clone(), stages: HashMap::new(), follows: HashMap::new(), owned_by: HashMap::new() }));
                 client.run();
-                if let Some(display) = DISPLAY.get() {
-                    display.gone.store(true, Ordering::Release);
-                }
                 // What's left goes with the thread (windows first, then
                 // the connection).
                 ON_DISPLAY.with(|d| {
@@ -501,7 +497,7 @@ impl Display {
             .expect("no thread for the display");
         let (commands, text_system, headless, displays, held) = ready_rx.recv().expect("the display thread ended as it began");
         let events = Mutex::new(Events { to: None, held });
-        Display { commands, text_system, headless, next_window: AtomicU64::new(1), events, displays: Mutex::new(displays), gone: AtomicBool::new(false) }
+        Display { commands, text_system, headless, next_window: AtomicU64::new(1), events, displays: Mutex::new(displays) }
     }
 
     /// Waits for the display thread to end (asked to stop), `most` at

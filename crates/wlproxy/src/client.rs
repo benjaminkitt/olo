@@ -1262,17 +1262,17 @@ impl Client {
                     *busy = false;
                 }
             }
+            // A destroy can cross an enter or leave in flight. Neither
+            // event can name a null surface, even on a side connection.
+            ("wl_pointer" | "wl_keyboard", "enter" | "leave") if !self.has_surface(msg.uint(1)) => return false,
             // Nothing is noted for a device the program has released.
             // app_server sent these before it heard of the release, and
             // `unlink` forgot the device's input when it went.
             ("wl_pointer" | "wl_keyboard" | "zwp_text_input_v3" | "wl_data_device", "enter") | ("wl_keyboard", "keymap" | "repeat_info" | "modifiers")
                 if !self.objs.get(&msg.id).is_some_and(Obj::live) => {}
             ("wl_pointer" | "wl_keyboard", "enter") => {
-                if self.note_focus(msg.id, msg.uint(1)) {
-                    self.note_seen(msg);
-                } else {
-                    self.seen.remove(&(msg.id, msg.op));
-                }
+                self.focus.insert(msg.id, msg.uint(1));
+                self.note_seen(msg);
             }
             ("wl_keyboard", "keymap" | "repeat_info" | "modifiers") => self.note_seen(msg),
             ("zwp_text_input_v3", "enter") => {
@@ -1349,19 +1349,14 @@ impl Client {
         true
     }
 
-    /// Pointer, keyboard or text input `dev` entered `surface`: noted, for
-    /// the leave the program is told when app_server goes (`lost`), only
-    /// while the program still has the surface. An enter can come after
-    /// the program destroyed it, on its way while the destroy went up;
-    /// true if noted.
-    fn note_focus(&mut self, dev: u32, surface: u32) -> bool {
-        let has = self.has_surface(surface);
-        if has {
+    /// If app_server goes away, `lost` tells the text input it left
+    /// the surface, provided the program still has it.
+    fn note_focus(&mut self, dev: u32, surface: u32) {
+        if self.has_surface(surface) {
             self.focus.insert(dev, surface);
         } else {
             self.focus.remove(&dev);
         }
-        has
     }
 
     /// Whether the program still has surface `id`: an event can name one

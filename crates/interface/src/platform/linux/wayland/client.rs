@@ -473,6 +473,7 @@ pub(crate) struct WaylandClientState {
     /// (`Window::export_handle`), by its surface.
     export_requests: FxHashMap<ObjectId, Vec<Box<dyn FnOnce(Option<String>)>>>,
     event_loop: Option<EventLoop<'static, WaylandClientStatePtr>>,
+    command_source: Option<calloop::RegistrationToken>,
     common: LinuxCommon,
     /// Olo: quit while holding the clipboard: running on, windowless,
     /// until something else is copied (or ours is taken off).
@@ -1388,6 +1389,7 @@ impl WaylandClient {
             next_token_request: 0,
             export_requests: FxHashMap::default(),
             event_loop: Some(event_loop),
+            command_source: None,
             lingering: false,
             session_end_asked: None,
             session_end_quit: false,
@@ -1472,7 +1474,7 @@ impl WaylandClient {
     /// (`crate::display`).
     pub(crate) fn take_commands<T: 'static>(&self, commands: calloop::channel::Channel<T>, mut run: impl FnMut(T) + 'static) {
         let handle = self.0.borrow().loop_handle.clone();
-        handle
+        self.0.borrow_mut().command_source = handle
             .insert_source(commands, move |event, _, _: &mut WaylandClientStatePtr| {
                 if let calloop::channel::Event::Msg(command) = event {
                     run(command);
@@ -1680,6 +1682,12 @@ impl LinuxClient for WaylandClient {
             let Some(state) = ptr.0.upgrade() else { return };
             compositor_lost_check(&state, false);
         });
+        // Windows can hold loop handles after dispatch ends. Disconnect
+        // the queue now so callers waiting for replies wake up at Log Out.
+        let commands = self.0.borrow_mut().command_source.take();
+        if let Some(token) = commands {
+            event_loop.handle().remove(token);
+        }
         // (The loop may end on the error itself, before a turn's check.
         // An error from a connection that has gone is that going, said
         // once below, not an error of its own: every upgrade wrote

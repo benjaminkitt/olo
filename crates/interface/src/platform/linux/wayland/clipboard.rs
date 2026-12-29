@@ -1,5 +1,4 @@
 use std::{
-    fs::File,
     io::{ErrorKind, Write},
     os::fd::{AsRawFd, BorrowedFd, OwnedFd},
 };
@@ -256,25 +255,25 @@ impl Clipboard {
     }
 
     fn send_internal(&self, fd: OwnedFd, bytes: Vec<u8>) {
+        // A client can supply a blocking pipe. Writable means there's
+        // room for some data, even when the whole paste won't fit.
+        let mut file = filedescriptor::FileDescriptor::new(fd);
+        if bytes.is_empty() || file.set_non_blocking(true).is_err() {
+            return;
+        }
         let mut written = 0;
-        self.loop_handle
-            .insert_source(calloop::generic::Generic::new(File::from(fd), calloop::Interest::WRITE, calloop::Mode::Level), move |_, file, _| {
-                let mut file = unsafe { file.get_mut() };
-                loop {
-                    match file.write(&bytes[written..]) {
-                        Ok(n) if written + n == bytes.len() => {
-                            written += n;
-                            break Ok(PostAction::Remove);
-                        }
-                        Ok(n) => written += n,
-                        Err(err) if err.kind() == ErrorKind::WouldBlock => {
-                            break Ok(PostAction::Continue);
-                        }
-                        Err(_) => break Ok(PostAction::Remove),
-                    }
-                }
-            })
-            .unwrap();
+        let source = calloop::generic::Generic::new(file, calloop::Interest::WRITE, calloop::Mode::Level);
+        let _ = self.loop_handle.insert_source(source, move |_, file, _| {
+            // SAFETY: the descriptor stays in the registered source.
+            let file = unsafe { file.get_mut() };
+            match file.write(&bytes[written..]) {
+                Ok(0) => return Ok(PostAction::Remove),
+                Ok(n) => written += n,
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
+                Err(_) => return Ok(PostAction::Remove),
+            }
+            Ok(if written == bytes.len() { PostAction::Remove } else { PostAction::Continue })
+        });
     }
 }
 
@@ -373,6 +372,35 @@ mod tests {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).unwrap();
         bytes
+    }
+
+    #[test]
+    fn a_slow_paste_leaves_the_display_free_to_dispatch() {
+        let mut fixture = Fixture::new();
+        let source = fixture.sources[0].clone();
+        let text = "x".repeat(2 << 20);
+        let copy = fixture.copy(&source, &text);
+        fixture.answer(copy);
+        let (mut reader, writer) = std::io::pipe().unwrap();
+        fixture.clipboard.send(&source, "text/plain".into(), writer.into());
+
+        // The client waits for the display to process another event
+        // before it drains the pipe. Close it if dispatch gets stuck.
+        let (resume, wait) = std::sync::mpsc::channel();
+        let client = std::thread::spawn(move || {
+            wait.recv_timeout(Duration::from_secs(3)).ok()?;
+            let mut data = Vec::new();
+            reader.read_to_end(&mut data).unwrap();
+            Some(data)
+        });
+        fixture.dispatch();
+        resume.send(()).expect("the display blocked on a full clipboard pipe");
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !client.is_finished() {
+            assert!(std::time::Instant::now() < deadline, "the clipboard write did not resume");
+            fixture.event_loop.dispatch(Duration::from_millis(10), &mut WaylandClientStatePtr::detached()).unwrap();
+        }
+        assert!(client.join().unwrap().is_some_and(|data| data == text.as_bytes()));
     }
 
     #[test]

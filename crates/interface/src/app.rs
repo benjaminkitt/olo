@@ -931,7 +931,13 @@ fn run_inner(app_id: &str, build: impl FnOnce(&mut AppCx)) {
             })
         })
     });
-    if lingers.recv_timeout(quit_limit()).unwrap_or(false) {
+    // The clipboard reply can arrive while Quit would be waiting for
+    // the display to stop. Listen for it through both waits, keeping
+    // the same deadline if the display hangs.
+    let limit = quit_limit();
+    let budget = limit.saturating_mul(2);
+    let start = std::time::Instant::now();
+    if lingers.recv_timeout(budget).unwrap_or(false) {
         let hook = BEFORE_LINGERING.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(hook) = hook {
             hook();
@@ -939,7 +945,7 @@ fn run_inner(app_id: &str, build: impl FnOnce(&mut AppCx)) {
         TEST_LINGERING.store(true, Ordering::Release);
         display.wait_until_ended(None);
     } else {
-        display.wait_until_ended(Some(quit_limit()));
+        display.wait_until_ended(Some(limit.min(budget.saturating_sub(start.elapsed()))));
     }
 }
 
@@ -1006,6 +1012,51 @@ static TEST_LINGERING: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn test_linger() -> bool {
     TEST_LINGER.load(Ordering::Acquire)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
+#[cfg(all(test, target_os = "linux"))]
+mod quit_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn quit_honours_a_late_clipboard_handoff() {
+        // Each app gets one display for the lifetime of its process.
+        let thread = std::thread::current();
+        let test = thread.name().unwrap();
+        let invocation = test_invocation::Invocation { marker: "OLO_TEST_LATE_CLIPBOARD", test, args: &["--exact", test] };
+        if !invocation.is_child() {
+            let dir = tempfile::tempdir_in("/var/tmp").unwrap();
+            let mut child = invocation
+                .prepare(std::process::Command::new(std::env::current_exe().unwrap()).env_clear())
+                .env("OLO_HEADLESS", "1")
+                .env("HOME", dir.path())
+                .env("XDG_RUNTIME_DIR", dir.path())
+                .env("TMPDIR", dir.path())
+                .spawn()
+                .unwrap();
+            assert!(test_child::wait(&mut child, Instant::now() + Duration::from_secs(10)).success());
+            return;
+        }
+        quit_limit_for_tests(Duration::from_secs(1));
+        linger_for_tests();
+        before_lingering(end_linger_for_tests);
+        on_looper_exit(|| {
+            // Hold the display past the first quit timeout but let it
+            // answer before the application gives up waiting for exit.
+            display().post(|_| std::thread::sleep(Duration::from_millis(1250)));
+        });
+        run("olo.late-clipboard", |app| app.quit());
+        assert!(lingering_for_tests(), "Quit lost the display's clipboard handoff");
+    }
 }
 
 /// The size a window is given when nothing says.
