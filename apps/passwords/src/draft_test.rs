@@ -794,6 +794,54 @@ fn a_later_save_is_made_or_asked_about_whatever_is_saved_before_it() {
     assert_eq!(stored(&app(), &id), ("fourth".into(), "four".into()), "what was put back and saved again is the one from elsewhere");
 }
 
+#[test]
+fn logout_asks_about_a_sealed_draft_without_revealing_it_and_respects_cancellation() {
+    use olo_kit::{SessionEnd, SessionEndAnswer::*, SessionEndEvent};
+
+    const NAME: &str = "draft_test::logout_asks_about_a_sealed_draft_without_revealing_it_and_respects_cancellation";
+    let Some(main) = start_under_password(NAME, [1000, 700]) else { return };
+    let id = new_login(&main, "private title", "original");
+    let (tx, replies) = mpsc::channel();
+    app().logout.replies = Some(tx);
+    let answer = |serial, reply| assert_eq!(replies.recv_timeout(lint::DRAWN_GUARD).unwrap(), (serial, reply));
+    let end = |serial, why| app().session_event(SessionEndEvent::Ending { serial, why });
+    let cancel = |serial| app().session_event(SessionEndEvent::Cancelled { serial });
+
+    end(10, SessionEnd::LogOut);
+    answer(10, Agreed);
+    edit(&mut app(), &id, |e| set_password(e, "edited"));
+    answer(10, Withdrew);
+    cancel(10);
+    app().close_store(false);
+    end(11, SessionEnd::LogOut);
+    answer(11, Asking);
+    let words = everywhere(|_| true);
+    assert!(words.iter().any(|n| n.name.as_deref() == Some("Keep Editing")));
+    assert!(!words.iter().flat_map(|n| [&n.name, &n.value]).flatten().any(|s| s.contains("private title") || s.contains("edited")));
+    click_everywhere(named("Button", "Keep Editing"));
+    answer(11, Refused);
+    cancel(11);
+
+    // Another program can cancel after Passwords and its last check
+    // both agreed. The encrypted edit must still be there on unlock.
+    end(12, SessionEnd::Restart);
+    answer(12, Asking);
+    click_everywhere(named("Button", "Discard"));
+    answer(12, Agreed);
+    end(12, SessionEnd::Restart);
+    answer(12, Agreed);
+    cancel(12);
+    unlock(&mut app());
+    until(&main, "the draft after a cancelled restart", |a| a.editor.is_some() && !a.loading);
+    assert_eq!(draft_password(app().editor.as_ref().unwrap()), "edited");
+    end(13, SessionEnd::ShutDown);
+    answer(13, Asking);
+    cancel(13);
+    until(&main, "the question to close", |a| !a.logout.pending());
+    assert!(everywhere(named("Button", "Keep Editing")).is_empty());
+    assert_eq!(draft_password(app().editor.as_ref().unwrap()), "edited");
+}
+
 /// (Faults: Passwords locked with a Save on its way, and what Save was pressed
 /// on after it was neither saved nor in the draft that came back; a value put
 /// back since was gone too, and a new item was there to be added again.)

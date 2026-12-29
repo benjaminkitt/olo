@@ -5530,6 +5530,15 @@ Discard the changes to “{}”?
 Discard the new item?
 新規項目を破棄しますか？
 
+Discard your unsaved changes before logging out?
+ログアウトする前に、保存していない変更を破棄しますか？
+
+Discard your unsaved changes before restarting?
+再起動する前に、保存していない変更を破棄しますか？
+
+Discard your unsaved changes before shutting down?
+システム終了の前に、保存していない変更を破棄しますか？
+
 Disconnect
 切断
 

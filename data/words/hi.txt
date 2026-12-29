@@ -5565,6 +5565,15 @@ Discard the changes to “{}”?
 Discard the new item?
 नया आइटम छोड़ें?
 
+Discard your unsaved changes before logging out?
+लॉग आउट करने से पहले बिना सहेजे गए बदलाव हटा दें?
+
+Discard your unsaved changes before restarting?
+फिर से शुरू करने से पहले बिना सहेजे गए बदलाव हटा दें?
+
+Discard your unsaved changes before shutting down?
+कंप्यूटर बंद करने से पहले बिना सहेजे गए बदलाव हटा दें?
+
 Disconnect
 डिस्कनेक्ट करें
 

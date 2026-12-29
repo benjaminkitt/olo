@@ -5565,6 +5565,15 @@ Abandonner les modifications de « {} » ?
 Discard the new item?
 Abandonner le nouvel élément ?
 
+Discard your unsaved changes before logging out?
+Abandonner les modifications non enregistrées avant de fermer la session ?
+
+Discard your unsaved changes before restarting?
+Abandonner les modifications non enregistrées avant de redémarrer ?
+
+Discard your unsaved changes before shutting down?
+Abandonner les modifications non enregistrées avant d’éteindre l’ordinateur ?
+
 Disconnect
 Déconnecter
 

@@ -1841,6 +1841,9 @@ Discard
 Discard Recording
 Discard the changes to “{}”?
 Discard the new item?
+Discard your unsaved changes before logging out?
+Discard your unsaved changes before restarting?
+Discard your unsaved changes before shutting down?
 Disconnect
 Disconnect Google Drive
 Disconnect Google Drive ({})? DiskBackup stops backing up there, and forgets its sign-in on this computer. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.

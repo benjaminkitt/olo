@@ -1681,6 +1681,7 @@ impl Detail {
         ed.change(|e| slot.put(e, text));
         // (Typed to be the same as the one saved: nothing to ask of it.)
         let answered = ed.settle();
+        a.check_logout_agreement();
         if answered {
             a.asked_no_more();
         }

@@ -5530,6 +5530,15 @@ Discard the changes to “{}”?
 Discard the new item?
 丢弃新项目吗？
 
+Discard your unsaved changes before logging out?
+退出登录前要放弃未保存的更改吗？
+
+Discard your unsaved changes before restarting?
+重新启动前要放弃未保存的更改吗？
+
+Discard your unsaved changes before shutting down?
+关机前要放弃未保存的更改吗？
+
 Disconnect
 断开连接
 

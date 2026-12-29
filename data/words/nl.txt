@@ -5565,6 +5565,15 @@ Wijzigingen in ‘{}’ verwerpen?
 Discard the new item?
 Het nieuwe onderdeel verwerpen?
 
+Discard your unsaved changes before logging out?
+Niet-opgeslagen wijzigingen verwerpen vóór het afmelden?
+
+Discard your unsaved changes before restarting?
+Niet-opgeslagen wijzigingen verwerpen vóór het opnieuw opstarten?
+
+Discard your unsaved changes before shutting down?
+Niet-opgeslagen wijzigingen verwerpen vóór het afsluiten?
+
 Disconnect
 Verbinding verbreken
 

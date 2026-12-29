@@ -5565,6 +5565,15 @@ Scartare le modifiche a “{}”?
 Discard the new item?
 Scartare il nuovo elemento?
 
+Discard your unsaved changes before logging out?
+Scartare le modifiche non salvate prima di uscire dalla sessione?
+
+Discard your unsaved changes before restarting?
+Scartare le modifiche non salvate prima di riavviare?
+
+Discard your unsaved changes before shutting down?
+Scartare le modifiche non salvate prima di spegnere il computer?
+
 Disconnect
 Disconnetti
 

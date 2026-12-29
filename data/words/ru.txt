@@ -5635,6 +5635,15 @@ Discard the changes to “{}”?
 Discard the new item?
 Отбросить новую запись?
 
+Discard your unsaved changes before logging out?
+Отбросить несохранённые изменения перед выходом из системы?
+
+Discard your unsaved changes before restarting?
+Отбросить несохранённые изменения перед перезагрузкой?
+
+Discard your unsaved changes before shutting down?
+Отбросить несохранённые изменения перед выключением?
+
 Disconnect
 Отключиться
 

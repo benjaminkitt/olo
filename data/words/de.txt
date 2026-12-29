@@ -5565,6 +5565,15 @@ Die Änderungen an „{}“ verwerfen?
 Discard the new item?
 Das neue Objekt verwerfen?
 
+Discard your unsaved changes before logging out?
+Ungespeicherte Änderungen vor dem Abmelden verwerfen?
+
+Discard your unsaved changes before restarting?
+Ungespeicherte Änderungen vor dem Neustart verwerfen?
+
+Discard your unsaved changes before shutting down?
+Ungespeicherte Änderungen vor dem Ausschalten verwerfen?
+
 Disconnect
 Trennen
 

@@ -42968,6 +42968,14 @@ check the launcher again. A retained agent can watch for a repair
 while its old supervisor is still running. It must verify the installed
 supervisor before accepting a new control.
 
+**Ending the session with a draft.** Log Out, Restart and Shut Down
+ask Passwords before closing it. The store checks for an encrypted
+draft after earlier saves and locks finish. The question never names
+an item. Keep Editing cancels the request. Discard agrees to end the
+session and leaves the edit intact in case another program cancels.
+A later edit withdraws that agreement. The last session check can
+reuse the answer only for the same store and edit.
+
 **Updating Passwords in place.** Olo-session coordinates the window
 server and the running copy of Passwords on their private control
 sockets. An update of Session itself keeps both sockets and their

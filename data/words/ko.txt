@@ -5530,6 +5530,15 @@ Discard the changes to “{}”?
 Discard the new item?
 새 항목을 버릴까요?
 
+Discard your unsaved changes before logging out?
+로그아웃하기 전에 저장하지 않은 변경 사항을 버리시겠습니까?
+
+Discard your unsaved changes before restarting?
+다시 시작하기 전에 저장하지 않은 변경 사항을 버리시겠습니까?
+
+Discard your unsaved changes before shutting down?
+컴퓨터를 끄기 전에 저장하지 않은 변경 사항을 버리시겠습니까?
+
 Disconnect
 연결 끊기
 
