@@ -1911,16 +1911,19 @@ impl ArmadaEngine {
             }
             None => None,
         };
-        if self.with_run(&key, |m| m.goal_pending()) {
+        // Read ownership before the inbox. A hook finishing between the
+        // two reads must not make an old copy of its messages eligible.
+        let (goal_pending, typing, silent, typings) = self.with_run(&key, |m| (m.goal_pending(), m.typed.is_some() || m.fixed_prompt_pending(), m.hook_silent, m.typings));
+        if goal_pending {
             return Some(KeptBecause::BehindKept);
         }
-        let kept = self.db.list_undelivered_inbox(tree, handle).unwrap_or_default();
-        let first = kept.first()?;
-        let (hooked, typing, person_at, human_input, silent, idle_since, typings) =
-            self.with_run(&key, |m| (m.hooked, m.typed.is_some(), m.person_typed_at, m.person_input, m.hook_silent, m.idle_since, m.typings));
         if typing {
             return None;
         }
+        let kept = self.db.list_undelivered_inbox(tree, handle).unwrap_or_default();
+        let first = kept.first()?;
+        // A person could have typed while we were reading the queue.
+        let (hooked, person_at, human_input, idle_since) = self.with_run(&key, |m| (m.hooked, m.person_typed_at, m.person_input, m.idle_since));
         let at_limit = matches!(now, olo_armada_proto::AgentState::QuotaExhausted { .. });
         let out_of_quota = self.out_of_quota(now);
         let content_filtered = matches!(now, olo_armada_proto::AgentState::ContentFiltered { .. });
@@ -2078,7 +2081,7 @@ impl ArmadaEngine {
         // harness's with nothing given.)
         if seen
             && !self.with_run(&key, |m| {
-                let free = m.typed.is_none() && (ids.is_empty() && !typed.fixed || !m.goal_pending()) && m.typings == typings;
+                let free = m.typed.is_none() && !m.fixed_prompt_pending() && (ids.is_empty() && !typed.fixed || !m.goal_pending()) && m.typings == typings;
                 if free {
                     m.typings += 1;
                     m.typed = Some(typed.clone());
@@ -2227,14 +2230,14 @@ impl ArmadaEngine {
         }
         let (tree, handle) = (stored.manifest.tree_id.as_str(), stored.manifest.handle.as_str());
         let key = (tree.to_owned(), handle.to_owned());
-        let Some(mut typed) = self.with_run(&key, |m| m.typed.clone()) else { return };
+        let Some(mut typed) = self.with_run(&key, |m| m.typed.as_ref().filter(|t| !t.fixed || !m.fixed_prompt_pending()).cloned()) else { return };
         if typed.submit == Submit::Writing {
             return;
         }
         // (Resolved once, by whichever looks first: the watch, or a sender waiting.)
         let resolve = |silent: bool| {
             self.with_run(&key, |m| {
-                let mine = m.typed.as_ref().is_some_and(|t| t.at == typed.at && t.submit == typed.submit);
+                let mine = m.typed.as_ref().is_some_and(|t| t.at == typed.at && t.submit == typed.submit && t.taken == typed.taken && (!t.fixed || !m.fixed_prompt_pending()));
                 if mine {
                     m.typed = None;
                     m.hook_silent |= silent;
@@ -2301,6 +2304,9 @@ impl ArmadaEngine {
                 None => None,
             };
             let claimed = self.with_run(&key, |m| {
+                if typed.fixed && m.fixed_prompt_pending() {
+                    return false;
+                }
                 let Some(t) = m.typed.as_mut() else { return false };
                 if t.at != typed.at || t.taken || t.submit != typed.submit {
                     return false;

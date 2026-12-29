@@ -126,9 +126,9 @@ impl MessageFrom {
 pub enum MessageMsg {
     Typed(MessageFrom),
     Send(MessageFrom),
-    /// What became of a message, in words, and whether that is a failure; what it sent (to
-    /// record in history) when the daemon took it, or what it held, given back, when not.
-    Said(MessageFrom, (String, bool), Result<SentRecord, Box<Unsent>>),
+    /// The recipient notice at Send, the receipt and either the entry for the bar's
+    /// history or the message to put back in its draft.
+    Said(MessageFrom, u64, (String, bool), Result<SentRecord, Box<Unsent>>),
     /// Paste, by the keyboard, the field's menu or Edit's.
     Paste(MessageFrom),
     /// The clipboard's text for a paste begun before (none: there was none, or it never came).
@@ -1161,11 +1161,16 @@ impl ArmadaApp {
                 }
                 self.send_message(from, cx);
             }
-            MessageMsg::Said(from, said, outcome) => {
+            MessageMsg::Said(from, notice, said, outcome) => {
                 self.message_row_mut(from).uploading = None;
                 cx.invalidate();
                 match outcome {
-                    Ok(sent) => self.record_sent_history(from, sent),
+                    Ok(sent) => {
+                        self.record_sent_history(from, sent);
+                        if notice != self.messages.recipient_notice && self.toast.is_some() {
+                            return;
+                        }
+                    }
                     Err(unsent) if self.goes_back(from, &unsent.message, cx) => {
                         let key = unsent.message.key.clone();
                         self.give_back(from, unsent.message, cx);
@@ -1313,6 +1318,7 @@ impl ArmadaApp {
             reply_to,
         };
         let cli = to.cli;
+        let notice = self.messages.recipient_notice;
         let told = cx.messenger();
         cx.work(
             move || {
@@ -1369,7 +1375,7 @@ impl ArmadaApp {
                     None => Ok(SentRecord { key: sending.key, text: sending.text, files: files_count }),
                     Some(said) => Err(Box::new(Unsent { message: sending, said, left: stay })),
                 };
-                Msg::Message(MessageMsg::Said(from, said, outcome))
+                Msg::Message(MessageMsg::Said(from, notice, said, outcome))
             },
         );
     }

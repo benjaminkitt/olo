@@ -1374,6 +1374,9 @@ struct RunMarks {
     /// A fixed line typed and its prompt hook said nothing of it: none is typed again until
     /// a hook of this run answers.
     hook_silent: bool,
+    /// A fixed-line prompt hook owns the line until it has taken its
+    /// messages. Overlapping reports of this run share the same token.
+    fixed_prompt: std::sync::Weak<()>,
     /// Its turn ended at its account's rate limit, by Claude Code's own word
     /// (`StopFailure`, `rate_limit`), while its screen still read working: a person's own
     /// messages alone are handed over by its hooks, till the first look that reads it
@@ -1461,6 +1464,10 @@ struct RunMarks {
 }
 
 impl RunMarks {
+    fn fixed_prompt_pending(&self) -> bool {
+        self.fixed_prompt.strong_count() != 0
+    }
+
     /// A run just started.
     fn new() -> Self {
         RunMarks {
@@ -1489,6 +1496,7 @@ impl RunMarks {
             prompt: PromptProgress::default(),
             claude_prompt: None,
             hook_silent: false,
+            fixed_prompt: std::sync::Weak::new(),
             limit_met: false,
             agy_error_id: None,
             draft_kept: None,
@@ -30024,7 +30032,26 @@ exec cat > "$PWD/keys""#;
         // still (its harness would answer it with its limit, spent).
         send(&sam, "b-1", "fourth, sam's, at its line");
         until("its line typed for a person's message", 15, &|| lines_typed() == 2);
+        // The stand-in records keys but sends no hook until we ask. Leave
+        // an earlier report waiting so this late prompt goes through the
+        // sender check. Run a watcher's delivery attempt at that point.
+        let key = ("site".to_owned(), "b-1".to_owned());
+        until("the fixed line waiting for its late hook", 15, &|| eng.with_run(&key, |m| m.typed.is_none() && m.hook_silent));
+        let caller = agent_caller(&eng, "site", "b-1");
+        let start = serde_json::json!({"hook_event_name":"SessionStart","session_id":"deferred-start"});
+        let prior = eng.place_heard(&caller, CliKind::Claude, &start).unwrap();
+        let watcher = eng.clone();
+        follow::AFTER_REPORT_PROBE.with(|probe| {
+            *probe.borrow_mut() = Some(Box::new(move || {
+                let stored = watcher.db.get_agent("site", "b-1").unwrap();
+                let sess = watcher.ptys.get("site", "b-1").unwrap();
+                let (screen, unfaint) = sess.active_bottom_text_unfaint(u16::MAX);
+                let _ = watcher.type_kept(&stored, &stored.state, &sess, &screen, &unfaint);
+            }));
+        });
         let got = given();
+        prior.passed_over();
+        assert!(follow::AFTER_REPORT_PROBE.with(|probe| probe.borrow().is_none()), "the watcher never tried during the late hook");
         assert!(got.contains("fourth, sam's, at its line") && !got.contains("third, an agent's at its line") && !got.contains("second, an agent's at its menu"), "{got}");
         std::thread::sleep(Duration::from_secs(2));
         assert_eq!(lines_typed(), 2, "its line typed again for what an agent sent");

@@ -1180,14 +1180,19 @@ fn what_was_not_sent_is_put_with_nothing_for_another_agent() {
         if begun != Begun::Nothing {
             assert!(!desk.named("Button", "Edit Message").enabled, "it can be put with what is begun: {begun:?}");
         }
-        if let Some(text) = text {
+        // Let the receipt for the paste arrive after Edit Message has restored the
+        // other draft. It belongs in history without covering the new recipient.
+        let receipt = if let Some(text) = text {
             text(Some("Hold the release."));
             assert!(!desk.there("Label", label));
             assert_eq!(desk.bar(bar).0, "Hold the release.");
-            desk.kept.lock().unwrap().full = false;
+            let mut host = kept.lock().unwrap();
+            host.full = false;
             desk.send(bar);
-            assert_eq!(desk.sent("Hold the release."), (vec!["lead".to_owned()], None));
-        }
+            Some(host)
+        } else {
+            None
+        };
         if let Some(draft) = draft {
             desk.choose(bar, draft);
             assert!(!desk.there("Label", label));
@@ -1199,9 +1204,16 @@ fn what_was_not_sent_is_put_with_nothing_for_another_agent() {
             };
             assert_eq!(desk.asked("to send the file", with_file), (vec!["lead".to_owned()], String::new(), None));
             cancel_panel();
+            // Edit Message moves down when the upload line goes away.
+            desk.shows("Attach… after the upload", |n| n.role == "Button" && n.enabled && n.name.as_deref() == Some("Attach…"));
         }
         desk.click(&edit(&desk));
-        assert_eq!(desk.bar(bar), ("Then ship it.".to_owned(), 0));
+        assert_eq!(desk.bar(bar), ("Then ship it.".to_owned(), 0), "answers: {answers}, begun: {begun:?}");
+        if let Some(host) = receipt {
+            drop(host);
+            assert_eq!(desk.sent("Hold the release."), (vec!["lead".to_owned()], None));
+            desk.shows("the accepted message in history", |n| n.role == "Button" && n.enabled && n.name.as_deref() == Some("Earlier message"));
+        }
         if answers {
             desk.named("Label", label);
         } else {

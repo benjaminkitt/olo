@@ -156,6 +156,9 @@ pub(crate) struct Messages {
     /// And the messages sent from it that weren't taken, the oldest first, where something else
     /// was begun in it since.
     unsent: BTreeMap<String, Vec<Unsent>>,
+    /// All three bars share the status line. A receipt for an earlier send must leave
+    /// the warning about a new recipient in place.
+    pub(crate) recipient_notice: u64,
     /// How many replies are new to the person from the agent whose page has no room for the
     /// line: its head says it.
     at_head: usize,
@@ -203,6 +206,7 @@ impl Messages {
             answers: saved.map(|s| s.answers.clone()).unwrap_or_default(),
             coming: HashMap::new(),
             unsent: saved.map(|s| s.unsent.clone()).unwrap_or_default(),
+            recipient_notice: 0,
             at_head: 0,
             says_typing: false,
         }
@@ -974,6 +978,7 @@ impl ArmadaApp {
     pub(crate) fn now_goes_to(&mut self, from: MessageFrom, key: &str, was: &str, cx: &Cx<Self>) {
         let to = self.bar_addressed(from).to.filter(|to| to.agent_id != was);
         if let Some(to) = to.filter(|_| self.draft_written(from, key, cx)) {
+            self.messages.recipient_notice = self.messages.recipient_notice.wrapping_add(1);
             self.message_said(from, (olo_kit::tr!("What you wrote now goes to {}.", to.handle), false));
         }
     }
