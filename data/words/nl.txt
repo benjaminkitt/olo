@@ -9568,6 +9568,21 @@ de geluidsserver is niet bereikbaar
 can't record
 opnemen lukt niet
 
+the item lists no ID it can be read by
+het item vermeldt geen ID om de bijlage te lezen
+
+another attachment has the same ID
+een andere bijlage heeft dezelfde ID
+
+the item changed while it was read
+het item is tijdens het lezen gewijzigd
+
+more came than the {} bytes the item lists
+er zijn meer dan de vermelde {} bytes ontvangen
+
+{} bytes came, and the item lists {}
+er zijn {} bytes ontvangen en het item vermeldt er {}
+
 couldn’t read its attachment “{}”: {}
 de bijlage ‘{}’ kon niet worden gelezen: {}
 

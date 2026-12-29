@@ -9568,6 +9568,21 @@ impossibile raggiungere il server audio
 can't record
 impossibile registrare
 
+the item lists no ID it can be read by
+nell’elemento manca l’ID necessario per leggere l’allegato
+
+another attachment has the same ID
+un altro allegato ha lo stesso ID
+
+the item changed while it was read
+l’elemento è cambiato durante la lettura
+
+more came than the {} bytes the item lists
+sono arrivati più dei {} byte indicati nell’elemento
+
+{} bytes came, and the item lists {}
+sono arrivati {} byte e l’elemento ne indica {}
+
 couldn’t read its attachment “{}”: {}
 impossibile leggere il suo allegato «{}»: {}
 

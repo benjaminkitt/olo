@@ -9568,6 +9568,21 @@ can't reach the sound server
 can't record
 रिकॉर्ड नहीं किया जा सकता
 
+the item lists no ID it can be read by
+अटैचमेंट पढ़ने के लिए ज़रूरी आईडी इस आइटम में नहीं है
+
+another attachment has the same ID
+एक और अटैचमेंट की आईडी भी यही है
+
+the item changed while it was read
+पढ़ते समय आइटम बदल गया
+
+more came than the {} bytes the item lists
+आइटम में दर्ज {} बाइट से ज़्यादा डेटा मिला
+
+{} bytes came, and the item lists {}
+{} बाइट मिले, जबकि आइटम में {} बाइट दर्ज हैं
+
 couldn’t read its attachment “{}”: {}
 उसका अटैचमेंट “{}” पढ़ा नहीं जा सका: {}
 

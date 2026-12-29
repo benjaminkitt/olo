@@ -9568,6 +9568,21 @@ no se puede contactar con el servidor de sonido
 can't record
 no se puede grabar
 
+the item lists no ID it can be read by
+al elemento le falta el ID necesario para leer el archivo adjunto
+
+another attachment has the same ID
+otro archivo adjunto tiene el mismo ID
+
+the item changed while it was read
+el elemento cambió durante la lectura
+
+more came than the {} bytes the item lists
+se recibieron más de los {} bytes que indica el elemento
+
+{} bytes came, and the item lists {}
+se recibieron {} bytes y el elemento indica {}
+
 couldn’t read its attachment “{}”: {}
 no se pudo leer su adjunto «{}»: {}
 

@@ -9508,6 +9508,21 @@ can't reach the sound server
 can't record
 録音できません
 
+the item lists no ID it can be read by
+添付ファイルの読み取りに必要な ID が項目にありません
+
+another attachment has the same ID
+別の添付ファイルと ID が重複しています
+
+the item changed while it was read
+読み取り中に項目が変更されました
+
+more came than the {} bytes the item lists
+項目に記載された {} バイトを超えるデータを受信しました
+
+{} bytes came, and the item lists {}
+受信したデータは {} バイトですが、項目には {} バイトと記載されています
+
 couldn’t read its attachment “{}”: {}
 添付項目「{}」を読めませんでした：{}
 

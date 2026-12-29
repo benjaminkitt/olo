@@ -377,13 +377,7 @@ impl VaultImportDialog {
         olo_kit::app_kit::pool::run(move || {
             let answer = olo_armada_proto::op_cli::list_items_until(None, &|| stop.load(Ordering::SeqCst));
             if let Some(res) = answer.transpose() {
-                messenger.send(VaultImportMsg::Loaded(
-                    read,
-                    res.map_err(|error| match error {
-                        olo_armada_proto::op_cli::OpError::Refused(why) => olo_kit::words::of_said(&why),
-                        other => other.to_string(),
-                    }),
-                ));
+                messenger.send(VaultImportMsg::Loaded(read, res.map_err(store_error)));
             }
         })
         .detach();
@@ -471,7 +465,7 @@ impl VaultImportDialog {
                     break;
                 }
                 // (By its id, in its vault: two items may share a name, and a name may hold a `/`.)
-                let got = olo_armada_proto::op_cli::fetch_item(&item.id, Some(&item.vault_name), &stopped).map_err(|e| e.to_string());
+                let got = olo_armada_proto::op_cli::fetch_item(&item.id, Some(&item.vault_name), &stopped).map_err(store_error);
                 let through = match got.and_then(|got| got.map_or(Ok(None), |got| import_whole(&to, &tree_id, got, share, choice, &stopped))) {
                     Ok(Some(landed)) => Ok(landed),
                     Ok(None) => break,
@@ -546,6 +540,14 @@ impl VaultImportDialog {
     }
 }
 
+/// Translate Olo's reason for refusing the item. Keep the store's own errors intact.
+fn store_error(error: olo_armada_proto::op_cli::OpError) -> String {
+    match error {
+        olo_armada_proto::op_cli::OpError::Refused(why) => olo_kit::words::of_said(&why),
+        other => other.to_string(),
+    }
+}
+
 /// `got` put in the Vault whole, its attachments read from the store first: what the host
 /// keeps of it, and to an older host, which knows no whole import, its fields the way it
 /// took them before. None once `stopped` says so, asked before each thing is read or sent:
@@ -562,7 +564,7 @@ fn import_whole(
     let (conn, mut keeps) = (&to.conn, to.keeps);
     let refused = |why| match why {
         op_cli::FilesError::NotKept(why) => olo_kit::words::of_said(why),
-        op_cli::FilesError::Read { name, why } => olo_kit::tr!("couldn’t read its attachment “{}”: {}", name, why),
+        op_cli::FilesError::Read { name, why } => olo_kit::tr!("couldn’t read its attachment “{}”: {}", name, store_error(why)),
     };
     // (Of the attachments a host doesn't keep too: only what can be told apart can be said
     // to be left out.)
@@ -1479,7 +1481,14 @@ mod tests {
         let _lint = olo_kit::lint::Lint::new();
         let _store = Store::new(&home);
         let mut wrong = Vec::new();
-        let cases = [("f2", "", "An attachment needs a name"), ("", "b.key", "no ID"), (" ", "b.key", "no ID"), ("/", "b.key", "no ID"), ("f1", "b.key", "the same ID")];
+        let missing = "the item lists no ID it can be read by";
+        let cases = [
+            ("f2", "", "An attachment needs a name of one line, up to 255 characters."),
+            ("", "b.key", missing),
+            (" ", "b.key", missing),
+            ("/", "b.key", missing),
+            ("f1", "b.key", "another attachment has the same ID"),
+        ];
         for (case, (id, name, why)) in cases.into_iter().enumerate() {
             let whole = serde_json::json!({
                 "id": "alpha", "title": "Alpha", "vault": { "id": "v1", "name": "Work" }, "category": "LOGIN", "fields": [],
@@ -1489,7 +1498,13 @@ mod tests {
             for (n, (which, keeps)) in
                 [("whole", Keeps::Whole), ("not set up", Keeps::NotSetUp), ("service update", Keeps::ServiceUpdate), ("older", Keeps::OlderOlo { tags: true })].into_iter().enumerate()
             {
-                let which = format!("{which}, {id:?}");
+                // The import dialog translates Olo's own refusal. The CLI
+                // and the bytes in an external program's error stay intact.
+                let language = if n % 2 == 0 { "en" } else { "de" };
+                olo_kit::words::set(language);
+                assert_eq!(olo_kit::words::current().code, language);
+                let why = olo_kit::words::tr(why);
+                let which = format!("{which}, {id:?}, {language}");
                 let (conn, asked) = host(home.join(format!("{case}{n}.sock")), true);
                 let window = open_dialog(Target { conn, host: None, reach: VaultReach::Keys, keeps }, vec![item("Alpha", "Work", None, None)]);
                 select(&window, 0..1);

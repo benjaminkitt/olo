@@ -9568,6 +9568,21 @@ der Soundserver ist nicht erreichbar
 can't record
 Aufnahme nicht möglich
 
+the item lists no ID it can be read by
+im Eintrag fehlt die ID zum Lesen des Anhangs
+
+another attachment has the same ID
+ein anderer Anhang hat dieselbe ID
+
+the item changed while it was read
+der Eintrag wurde beim Lesen geändert
+
+more came than the {} bytes the item lists
+es kamen mehr als die im Eintrag angegebenen {} Byte an
+
+{} bytes came, and the item lists {}
+{} Byte sind angekommen, im Eintrag stehen {}
+
 couldn’t read its attachment “{}”: {}
 sein Anhang „{}“ konnte nicht gelesen werden: {}
 

@@ -3167,6 +3167,11 @@ attachments and tags
 attachments, sections and tags
 can't reach the sound server
 can't record
+the item lists no ID it can be read by
+another attachment has the same ID
+the item changed while it was read
+more came than the {} bytes the item lists
+{} bytes came, and the item lists {}
 couldn’t read its attachment “{}”: {}
 last words in its terminal
 new

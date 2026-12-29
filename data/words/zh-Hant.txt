@@ -9508,6 +9508,21 @@ can't reach the sound server
 can't record
 無法錄製
 
+the item lists no ID it can be read by
+項目中沒有讀取附件所需的 ID
+
+another attachment has the same ID
+另一個附件使用了相同的 ID
+
+the item changed while it was read
+讀取時項目已變更
+
+more came than the {} bytes the item lists
+收到的資料超過項目中列出的 {} 位元組
+
+{} bytes came, and the item lists {}
+收到 {} 位元組，項目中列出的是 {} 位元組
+
 couldn’t read its attachment “{}”: {}
 無法讀取其附件「{}」：{}
 
