@@ -654,6 +654,7 @@ Apr
 Archive
 Archive All
 Archive All Ended
+Archive Screen
 Archive {} Chats
 Archived
 Archived Chats
@@ -4475,6 +4476,8 @@ Olo Programs
 Olo Rex Client
 Olo Rex Client Preferences…
 Olo Rex Client Settings…
+Only accounts in {} can sign in. Rex keeps any existing default account.
+Sessions run as {}, with that account’s files and permissions. Rex keeps any existing default account.
 Olo Rex Client adds these entries to {} as {}:
 Olo Rex Client and Its Server
 Olo Rex Client and Preferences are of different releases. Quit both and open them again.
@@ -14185,3 +14188,30 @@ Which Window Should Open the Link?
 Chrome has no open windows. “{}” will open in a new one.
 Chrome has one window left. To open “{}” there, press A or click the preview.
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
+Members
+Login server
+Shared server
+Not in use
+Person:
+Since it last started
+The last 500 lines
+To restart:
+What went wrong:
+Put Back…
+Reading {}’s settings…
+Rex sets this as {}:
+Olo Rex Client sets these {} settings as {}:
+Rex sets this back as {}:
+Olo Rex Client sets these {} settings back as {}:
+Olo Rex Client sets these back as {}:
+Olo Rex Client removes this as {}:
+New accounts
+Accounts here
+Rex service file
+out of date
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+Start…
+Stop…
+Allow…
+Olo Passwords has no SSH keys to offer

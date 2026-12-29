@@ -1996,6 +1996,9 @@ Archive All
 Archive All Ended
 Архивировать все завершённые
 
+Archive Screen
+Архивировать экран
+
 Archive {} Chats
 Архивировать чаты ({})
 
@@ -13671,6 +13674,12 @@ Olo Rex Client Preferences…
 
 Olo Rex Client Settings…
 Настройки Olo Rex Client…
+
+Only accounts in {} can sign in. Rex keeps any existing default account.
+Войти могут только пользователи с учётной записью из {}. Если учётная запись по умолчанию уже задана, Rex сохраняет её.
+
+Sessions run as {}, with that account’s files and permissions. Rex keeps any existing default account.
+Сеансы запускаются от имени {} с файлами и правами этой учётной записи. Если учётная запись по умолчанию уже задана, Rex сохраняет её.
 
 Olo Rex Client adds these entries to {} as {}:
 Olo Rex Client добавит эти записи в {} от имени {}:
@@ -43695,3 +43704,84 @@ Chrome has one window left. To open “{}” there, press A or click the preview
 
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 В одном из {} окон Chrome можно открыть ссылку «{}». Щёлкните по миниатюре или нажмите указанную на ней букву.
+
+Members
+Участники
+
+Login server
+Сервер входа
+
+Shared server
+Общий сервер
+
+Not in use
+Не используется
+
+Person:
+Пользователь:
+
+Since it last started
+С последнего запуска
+
+The last 500 lines
+Последние 500 строк
+
+To restart:
+Для перезапуска:
+
+What went wrong:
+Причина ошибки:
+
+Put Back…
+Восстановить…
+
+Reading {}’s settings…
+Чтение настроек {}…
+
+Rex sets this as {}:
+Rex задаст это значение от имени {}:
+
+Olo Rex Client sets these {} settings as {}:
+Olo Rex Client изменит настройки ({}) от имени {}:
+
+Rex sets this back as {}:
+Rex восстановит это значение от имени {}:
+
+Olo Rex Client sets these {} settings back as {}:
+Olo Rex Client восстановит настройки ({}) от имени {}:
+
+Olo Rex Client sets these back as {}:
+Olo Rex Client восстановит эти значения от имени {}:
+
+Olo Rex Client removes this as {}:
+Olo Rex Client удалит эту запись от имени {}:
+
+New accounts
+Новые учётные записи
+
+Accounts here
+Учётные записи на этом хосте
+
+Rex service file
+Файл службы Rex
+
+out of date
+устарел
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+Для изменения настроек {} нужны права root. Пользователь {} не может использовать sudo без пароля на этом хосте. Разблокируйте Olo Passwords или добавьте ключ, который принимает root на {}.
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+Для изменения настроек {} нужны права root. Пользователь {} не может использовать sudo без пароля на этом хосте. Выберите ключ, который принимает root на {}. Если ни один ключ не подходит, добавьте свой открытый ключ в /root/.ssh/authorized_keys на этом компьютере и повторите попытку.
+
+Start…
+Запустить…
+
+Stop…
+Остановить…
+
+Allow…
+Разрешить…
+
+Olo Passwords has no SSH keys to offer
+В Olo Passwords нет ключей SSH

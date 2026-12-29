@@ -1978,6 +1978,9 @@ Arquivar tudo
 Archive All Ended
 Arquivar todos os encerrados
 
+Archive Screen
+Arquivar tela
+
 Archive {} Chats
 Arquivar {} conversas
 
@@ -13511,6 +13514,12 @@ Preferências do Olo Rex Client…
 
 Olo Rex Client Settings…
 Configurações do Olo Rex Client…
+
+Only accounts in {} can sign in. Rex keeps any existing default account.
+Só as contas em {} podem entrar. O Rex mantém a conta padrão, se já houver uma.
+
+Sessions run as {}, with that account’s files and permissions. Rex keeps any existing default account.
+As sessões são executadas como {}, com os arquivos e as permissões dessa conta. O Rex mantém a conta padrão, se já houver uma.
 
 Olo Rex Client adds these entries to {} as {}:
 O Olo Rex Client adiciona estas entradas a {} como {}:
@@ -42943,3 +42952,84 @@ Só resta uma janela do Chrome. Para abrir “{}” nela, pressione A ou clique 
 
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 O Chrome tem {} janelas abertas. Para abrir “{}”, clique em uma prévia ou pressione a letra indicada.
+
+Members
+Membros
+
+Login server
+Servidor de login
+
+Shared server
+Servidor compartilhado
+
+Not in use
+Fora de uso
+
+Person:
+Pessoa:
+
+Since it last started
+Desde a última inicialização
+
+The last 500 lines
+Últimas 500 linhas
+
+To restart:
+Para reiniciar:
+
+What went wrong:
+Causa do erro:
+
+Put Back…
+Restaurar…
+
+Reading {}’s settings…
+Lendo as configurações de {}…
+
+Rex sets this as {}:
+O Rex define este valor como {}:
+
+Olo Rex Client sets these {} settings as {}:
+O Olo Rex Client altera estas {} configurações como {}:
+
+Rex sets this back as {}:
+O Rex restaura este valor como {}:
+
+Olo Rex Client sets these {} settings back as {}:
+O Olo Rex Client restaura estas {} configurações como {}:
+
+Olo Rex Client sets these back as {}:
+O Olo Rex Client restaura estes valores como {}:
+
+Olo Rex Client removes this as {}:
+O Olo Rex Client remove esta entrada como {}:
+
+New accounts
+Novas contas
+
+Accounts here
+Contas neste host
+
+Rex service file
+Arquivo de serviço do Rex
+
+out of date
+desatualizado
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+Para alterar as configurações de {}, é preciso ter privilégios de root. {} não pode usar sudo sem senha nesse host. Desbloqueie o Olo Passwords ou adicione uma chave que o root aceite em {}.
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+Para alterar as configurações de {}, é preciso ter privilégios de root. {} não pode usar sudo sem senha nesse host. Escolha uma chave que o root aceite em {}. Se nenhuma funcionar, adicione sua chave pública a /root/.ssh/authorized_keys nesse computador e tente de novo.
+
+Start…
+Iniciar…
+
+Stop…
+Parar…
+
+Allow…
+Permitir…
+
+Olo Passwords has no SSH keys to offer
+O Olo Passwords não tem chaves SSH disponíveis

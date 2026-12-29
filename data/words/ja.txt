@@ -1969,6 +1969,9 @@ Archive All
 Archive All Ended
 終了したジョブをすべてアーカイブ
 
+Archive Screen
+画面をアーカイブ
+
 Archive {} Chats
 {}件のチャットをアーカイブ
 
@@ -13431,6 +13434,12 @@ Olo Rex Clientの環境設定…
 
 Olo Rex Client Settings…
 Olo Rex Clientの設定…
+
+Only accounts in {} can sign in. Rex keeps any existing default account.
+{} にあるアカウントだけがサインインできます。Rex はデフォルトのアカウントを変更しません。
+
+Sessions run as {}, with that account’s files and permissions. Rex keeps any existing default account.
+セッションは {} として実行され、そのアカウントのファイルと権限を使います。Rex はデフォルトのアカウントを変更しません。
 
 Olo Rex Client adds these entries to {} as {}:
 Olo Rex Clientは{1}として{0}に次の項目を追加します：
@@ -42561,3 +42570,84 @@ Chrome のウィンドウが 1 つだけ開いています。「{}」をそこ�
 
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Chrome のウィンドウが {} 個開いています。「{}」を開くには、プレビューをクリックするか、表示された文字のキーを押してください。
+
+Members
+メンバー
+
+Login server
+ログインサーバー
+
+Shared server
+共有サーバー
+
+Not in use
+未使用
+
+Person:
+ユーザー:
+
+Since it last started
+前回の起動以降
+
+The last 500 lines
+直近の500行
+
+To restart:
+再起動するには:
+
+What went wrong:
+エラーの原因:
+
+Put Back…
+元に戻す…
+
+Reading {}’s settings…
+{} の設定を読み込み中…
+
+Rex sets this as {}:
+Rex は {} として次の値を設定します:
+
+Olo Rex Client sets these {} settings as {}:
+Olo Rex Client は {1} として次の {0} 件の設定を変更します:
+
+Rex sets this back as {}:
+Rex は {} として次の値を元に戻します:
+
+Olo Rex Client sets these {} settings back as {}:
+Olo Rex Client は {1} として次の {0} 件の設定を元に戻します:
+
+Olo Rex Client sets these back as {}:
+Olo Rex Client は {} として次の値を元に戻します:
+
+Olo Rex Client removes this as {}:
+Olo Rex Client は {} として次の項目を削除します:
+
+New accounts
+新しいアカウント
+
+Accounts here
+このホストのアカウント
+
+Rex service file
+Rex のサービスファイル
+
+out of date
+古い状態
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+{} の設定を変更するには root 権限が必要です。{} はこのホストでパスワードなしで sudo を使えません。Olo Passwords のロックを解除するか、{} の root が受け付ける鍵を追加してください。
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+{} の設定を変更するには root 権限が必要です。{} はこのホストでパスワードなしで sudo を使えません。{} の root が受け付ける鍵を選んでください。どの鍵も使えない場合は、そのコンピューターの /root/.ssh/authorized_keys に公開鍵を追加して、もう一度お試しください。
+
+Start…
+開始…
+
+Stop…
+停止…
+
+Allow…
+許可…
+
+Olo Passwords has no SSH keys to offer
+Olo Passwordsに提供できるSSH鍵がありません

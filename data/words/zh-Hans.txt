@@ -1969,6 +1969,9 @@ Archive All
 Archive All Ended
 归档所有已结束的作业
 
+Archive Screen
+归档屏幕
+
 Archive {} Chats
 归档 {} 个聊天
 
@@ -13431,6 +13434,12 @@ Olo Rex Client 偏好设置…
 
 Olo Rex Client Settings…
 Olo Rex Client 设置…
+
+Only accounts in {} can sign in. Rex keeps any existing default account.
+只有 {} 中的账户才能登录。Rex 会保留已有的默认账户。
+
+Sessions run as {}, with that account’s files and permissions. Rex keeps any existing default account.
+会话以 {} 的身份运行，使用该账户的文件和权限。Rex 会保留已有的默认账户。
 
 Olo Rex Client adds these entries to {} as {}:
 Olo Rex Client 将以 {1} 身份向 {0} 添加以下条目：
@@ -42561,3 +42570,84 @@ Chrome 只剩一个窗口。要在此窗口中打开“{}”，请按 A 键或�
 
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Chrome 打开了 {} 个窗口。要打开“{}”，请点按预览或按预览上标明的字母键。
+
+Members
+成员
+
+Login server
+登录服务器
+
+Shared server
+共享服务器
+
+Not in use
+未使用
+
+Person:
+用户：
+
+Since it last started
+自上次启动以来
+
+The last 500 lines
+最后 500 行
+
+To restart:
+重新启动命令：
+
+What went wrong:
+错误原因：
+
+Put Back…
+还原…
+
+Reading {}’s settings…
+正在读取 {} 的设置…
+
+Rex sets this as {}:
+Rex 将以 {} 身份设置以下值：
+
+Olo Rex Client sets these {} settings as {}:
+Olo Rex Client 将以 {1} 身份更改以下 {0} 项设置：
+
+Rex sets this back as {}:
+Rex 将以 {} 身份还原以下值：
+
+Olo Rex Client sets these {} settings back as {}:
+Olo Rex Client 将以 {1} 身份还原以下 {0} 项设置：
+
+Olo Rex Client sets these back as {}:
+Olo Rex Client 将以 {} 身份还原以下值：
+
+Olo Rex Client removes this as {}:
+Olo Rex Client 将以 {} 身份移除以下项目：
+
+New accounts
+新账户
+
+Accounts here
+此主机上的账户
+
+Rex service file
+Rex 服务文件
+
+out of date
+已过时
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+更改 {} 的设置需要 root 权限。{} 无法在该主机上免密码使用 sudo。请解锁 Olo Passwords，或添加 {} 上的 root 账户接受的密钥。
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+更改 {} 的设置需要 root 权限。{} 无法在该主机上免密码使用 sudo。请选择 {} 上的 root 账户接受的密钥。如果所有密钥都无效，请将公钥添加到该计算机的 /root/.ssh/authorized_keys 文件中，然后重试。
+
+Start…
+开始…
+
+Stop…
+停止…
+
+Allow…
+允许…
+
+Olo Passwords has no SSH keys to offer
+Olo Passwords 中没有可用的 SSH 密钥

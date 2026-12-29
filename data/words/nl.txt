@@ -1978,6 +1978,9 @@ Alles archiveren
 Archive All Ended
 Alle beëindigde archiveren
 
+Archive Screen
+Scherm archiveren
+
 Archive {} Chats
 {} chats archiveren
 
@@ -13511,6 +13514,12 @@ Olo Rex Client-voorkeuren…
 
 Olo Rex Client Settings…
 Olo Rex Client-instellingen…
+
+Only accounts in {} can sign in. Rex keeps any existing default account.
+Alleen accounts in {} kunnen zich aanmelden. Rex behoudt het standaardaccount als dat er is.
+
+Sessions run as {}, with that account’s files and permissions. Rex keeps any existing default account.
+Sessies draaien als {}, met de bestanden en rechten van dat account. Rex behoudt het standaardaccount als dat er is.
 
 Olo Rex Client adds these entries to {} as {}:
 Olo Rex Client voegt deze vermeldingen toe aan {} als {}:
@@ -42938,3 +42947,84 @@ Er is nog één Chrome-venster open. Druk op A of klik op het voorbeeld om ‘{}
 
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Er zijn {} Chrome-vensters open. Klik op een voorbeeld of druk op de bijbehorende letter om ‘{}’ te openen.
+
+Members
+Leden
+
+Login server
+Aanmeldserver
+
+Shared server
+Gedeelde server
+
+Not in use
+Niet in gebruik
+
+Person:
+Persoon:
+
+Since it last started
+Sinds de laatste start
+
+The last 500 lines
+Laatste 500 regels
+
+To restart:
+Opnieuw starten:
+
+What went wrong:
+Oorzaak van de fout:
+
+Put Back…
+Herstellen…
+
+Reading {}’s settings…
+Instellingen van {} lezen…
+
+Rex sets this as {}:
+Rex stelt als {} deze waarde in:
+
+Olo Rex Client sets these {} settings as {}:
+Olo Rex Client wijzigt als {1} deze {0} instellingen:
+
+Rex sets this back as {}:
+Rex herstelt als {} deze waarde:
+
+Olo Rex Client sets these {} settings back as {}:
+Olo Rex Client herstelt als {1} deze {0} instellingen:
+
+Olo Rex Client sets these back as {}:
+Olo Rex Client herstelt als {} deze waarden:
+
+Olo Rex Client removes this as {}:
+Olo Rex Client verwijdert als {} dit item:
+
+New accounts
+Nieuwe accounts
+
+Accounts here
+Accounts op deze host
+
+Rex service file
+Servicebestand van Rex
+
+out of date
+verouderd
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+Voor het wijzigen van de instellingen van {} zijn rootrechten nodig. {} kan daar sudo niet zonder wachtwoord gebruiken. Ontgrendel Olo Passwords of voeg een sleutel toe die root op {} accepteert.
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+Voor het wijzigen van de instellingen van {} zijn rootrechten nodig. {} kan daar sudo niet zonder wachtwoord gebruiken. Kies een sleutel die root op {} accepteert. Werkt geen enkele sleutel, voeg dan uw openbare sleutel toe aan /root/.ssh/authorized_keys op die computer en probeer het opnieuw.
+
+Start…
+Starten…
+
+Stop…
+Stoppen…
+
+Allow…
+Toestaan…
+
+Olo Passwords has no SSH keys to offer
+Olo Passwords heeft geen SSH-sleutels om aan te bieden

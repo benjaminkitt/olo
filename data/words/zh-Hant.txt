@@ -1969,6 +1969,9 @@ Archive All
 Archive All Ended
 封存所有已結束的工作
 
+Archive Screen
+封存螢幕
+
 Archive {} Chats
 封存 {} 個聊天
 
@@ -13431,6 +13434,12 @@ Olo Rex Client 偏好設定…
 
 Olo Rex Client Settings…
 Olo Rex Client 設定…
+
+Only accounts in {} can sign in. Rex keeps any existing default account.
+只有 {} 中的帳號可以登入。Rex 會保留現有的預設帳號。
+
+Sessions run as {}, with that account’s files and permissions. Rex keeps any existing default account.
+工作階段會以 {} 的身分執行，使用該帳號的檔案和權限。Rex 會保留現有的預設帳號。
 
 Olo Rex Client adds these entries to {} as {}:
 Olo Rex Client 會以 {1} 身分將下列項目加入 {0}：
@@ -42561,3 +42570,84 @@ Chrome 只剩一個視窗。若要在這個視窗中開啟「{}」，請按 A �
 
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Chrome 開啟了 {} 個視窗。若要開啟「{}」，請按一下預覽或按預覽上標示的字母鍵。
+
+Members
+成員
+
+Login server
+登入伺服器
+
+Shared server
+共用伺服器
+
+Not in use
+未使用
+
+Person:
+使用者：
+
+Since it last started
+自上次啟動以來
+
+The last 500 lines
+最後 500 行
+
+To restart:
+重新啟動指令：
+
+What went wrong:
+錯誤原因：
+
+Put Back…
+還原…
+
+Reading {}’s settings…
+正在讀取 {} 的設定…
+
+Rex sets this as {}:
+Rex 會以 {} 的身分設定下列值：
+
+Olo Rex Client sets these {} settings as {}:
+Olo Rex Client 會以 {1} 的身分更改下列 {0} 項設定：
+
+Rex sets this back as {}:
+Rex 會以 {} 的身分還原下列值：
+
+Olo Rex Client sets these {} settings back as {}:
+Olo Rex Client 會以 {1} 的身分還原下列 {0} 項設定：
+
+Olo Rex Client sets these back as {}:
+Olo Rex Client 會以 {} 的身分還原下列值：
+
+Olo Rex Client removes this as {}:
+Olo Rex Client 會以 {} 的身分移除下列項目：
+
+New accounts
+新帳號
+
+Accounts here
+此主機上的帳號
+
+Rex service file
+Rex 服務檔案
+
+out of date
+已過時
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+更改 {} 的設定需要 root 權限。{} 無法在該主機上免密碼使用 sudo。請解鎖 Olo Passwords，或加入 {} 上的 root 帳號接受的金鑰。
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+更改 {} 的設定需要 root 權限。{} 無法在該主機上免密碼使用 sudo。請選擇 {} 上的 root 帳號接受的金鑰。若所有金鑰都無效，請將公開金鑰加入該電腦的 /root/.ssh/authorized_keys 檔案，然後再試一次。
+
+Start…
+開始…
+
+Stop…
+停止…
+
+Allow…
+允許…
+
+Olo Passwords has no SSH keys to offer
+Olo Passwords 中沒有可用的 SSH 金鑰

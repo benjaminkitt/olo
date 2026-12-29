@@ -676,7 +676,7 @@ impl Action {
     pub fn shown(&self, server: &Server) -> String {
         match self {
             Action::Update | Action::ChangeChannel(_) => self.update_plan(server).map_or_else(|reason| reason, |plan| plan.summary()),
-            Action::Allow(p) => format!("\"accounts\": {{ \"{0}\": {{ \"principals\": [\"peer:{1}\"] }} }}\n\"defaults\": {{ \"peer:{1}\": \"{0}\" }}", p.name, p.uid),
+            Action::Allow(p) => provision::account_entries(&p.name, &format!("peer:{}", p.uid), server.accounts.as_ref()),
             Action::Remove(name) => format!("\"{name}\" is taken out of \"accounts\" and \"defaults\""),
             // (What changes, every setting, from what the host has to
             // what it will, in columns: the script that does it is a
@@ -1399,7 +1399,7 @@ mod tests {
         let alice = server.people[0].clone();
         let allow = Action::Allow(alice.clone());
         assert_eq!(allow.title(), "Allow alice to sign in");
-        assert!(allow.shown(&server).contains("\"alice\": { \"principals\": [\"peer:1000\"] }"));
+        let preview = Accounts::parse(&format!("{{{}}}", allow.shown(&server))).unwrap();
         act(&mut h, &server, &allow, &mut |_| {}).await.unwrap();
         // The file written holds her, and her default.
         let written = h.ran.iter().rev().find(|c| c.contains("base64 -d > /etc/rex/accounts.jsonc.new")).expect("the file is written").clone();
@@ -1407,6 +1407,8 @@ mod tests {
         let file = Accounts::parse(&text).unwrap();
         assert_eq!(file.accounts().iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), vec!["alice"]);
         assert_eq!(file.defaults(), vec![("peer:1000".to_owned(), "alice".to_owned())]);
+        assert_eq!(preview.accounts(), file.accounts());
+        assert_eq!(preview.defaults(), file.defaults());
         // Taken out: neither is left.
         // (After the rule for the facts: the question that asks them names the file too.)
         h.rules.push(("]; then base64 < /etc/rex/accounts.jsonc", says(&b64(&text))));
@@ -1418,6 +1420,24 @@ mod tests {
         let written = h.ran.iter().rev().find(|c| c.contains("base64 -d > /etc/rex/accounts.jsonc.new")).unwrap().clone();
         let file = Accounts::parse(&written_text(&written)).unwrap();
         assert!(file.accounts().is_empty() && file.defaults().is_empty(), "{}", file.text());
+    }
+
+    #[tokio::test]
+    async fn allowing_an_account_keeps_the_existing_default_out_of_the_preview_and_the_change() {
+        let mut h = host();
+        let mut file = Accounts::parse(crate::accounts::EMPTY).unwrap();
+        file.allow("bo", "peer:1000").unwrap();
+        file.set_default("peer:1000", Some("bo")).unwrap();
+        h.rules.push(("]; then base64 < /etc/rex/accounts.jsonc", says(&b64(file.text()))));
+        let server = look(&mut h, false).await.unwrap();
+        let allow = Action::Allow(server.people[0].clone());
+        let preview = Accounts::parse(&format!("{{{}}}", allow.shown(&server))).unwrap();
+        assert!(preview.defaults().is_empty());
+        act(&mut h, &server, &allow, &mut |_| {}).await.unwrap();
+        let written = h.ran.iter().rev().find(|c| c.contains("base64 -d > /etc/rex/accounts.jsonc.new")).unwrap();
+        let saved = Accounts::parse(&written_text(written)).unwrap();
+        assert_eq!(saved.defaults(), file.defaults());
+        assert_eq!(saved.accounts()[1..], preview.accounts());
     }
 
     fn b64(text: &str) -> String {

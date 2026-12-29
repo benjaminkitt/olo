@@ -226,7 +226,9 @@ pub fn render_setup_panel(setup: &crate::setup::Setup, phase: f32, on_do: impl F
                     None => command_lines(&step.shown(), room),
                 };
                 let mut said = div().flex_1().min_w_0().flex().flex_col().gap(px(m::TIGHT - 2.0)).child(body(olo_kit::words::of(step.title.clone()).to_string()));
-                if !step.what.is_empty() {
+                if let Some(file) = step.adds_to() {
+                    said = said.child(small(olo_kit::tr!("Only accounts in {} can sign in. Rex keeps any existing default account.", file)));
+                } else if !step.what.is_empty() {
                     said = said.child(small(olo_kit::words::of(step.what.clone()).to_string()));
                 }
                 // (What to be afraid of, in the warning's colour and no
@@ -265,7 +267,7 @@ pub fn render_setup_panel(setup: &crate::setup::Setup, phase: f32, on_do: impl F
             )
             .into_element(),
         Stage::RootKey { keys, chosen, .. } => AlertFrame::new("key")
-            .child(alert_title(olo_kit::tr!("{} didn’t accept your keys for root", setup.host())))
+            .child(alert_title(olo_kit::tr!("Root on {} didn’t accept your keys", setup.host())))
             .child(gap(m::TIGHT))
             // (The fact first, then what follows from it, and the way
             // to act on it: both looks.)

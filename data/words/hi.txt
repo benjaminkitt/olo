@@ -1978,6 +1978,9 @@ Archive All
 Archive All Ended
 सभी समाप्त जॉब संग्रहित करें
 
+Archive Screen
+स्क्रीन संग्रहित करें
+
 Archive {} Chats
 {} चैट संग्रहित करें
 
@@ -13511,6 +13514,12 @@ Olo Rex Client वरीयताएँ…
 
 Olo Rex Client Settings…
 Olo Rex Client सेटिंग…
+
+Only accounts in {} can sign in. Rex keeps any existing default account.
+सिर्फ़ {} में दर्ज खाते लॉगिन कर सकते हैं। अगर कोई डिफ़ॉल्ट खाता है, तो Rex उसे बनाए रखता है।
+
+Sessions run as {}, with that account’s files and permissions. Rex keeps any existing default account.
+सत्र {} के नाम से चलते हैं और उसी खाते की फ़ाइलें और अनुमतियाँ इस्तेमाल करते हैं। अगर कोई डिफ़ॉल्ट खाता है, तो Rex उसे बनाए रखता है।
 
 Olo Rex Client adds these entries to {} as {}:
 Olo Rex Client {1} के रूप में {0} में ये प्रविष्टियाँ जोड़ता है:
@@ -42939,3 +42948,84 @@ Chrome की एक ही विंडो खुली है। उसमे�
 
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Chrome की {} विंडो खुली हैं। “{}” खोलने के लिए किसी प्रीव्यू पर क्लिक करें या उस पर दिख रहा अक्षर दबाएँ।
+
+Members
+सदस्य
+
+Login server
+लॉगिन सर्वर
+
+Shared server
+साझा सर्वर
+
+Not in use
+इस्तेमाल में नहीं
+
+Person:
+व्यक्ति:
+
+Since it last started
+पिछली बार शुरू होने के बाद से
+
+The last 500 lines
+आखिरी 500 पंक्तियाँ
+
+To restart:
+फिर से शुरू करने के लिए:
+
+What went wrong:
+गड़बड़ी की वजह:
+
+Put Back…
+बहाल करें…
+
+Reading {}’s settings…
+{} की सेटिंग पढ़ी जा रही हैं…
+
+Rex sets this as {}:
+Rex, {} के रूप में यह मान सेट करेगा:
+
+Olo Rex Client sets these {} settings as {}:
+Olo Rex Client, {1} के रूप में ये {0} सेटिंग बदलेगा:
+
+Rex sets this back as {}:
+Rex, {} के रूप में यह मान बहाल करेगा:
+
+Olo Rex Client sets these {} settings back as {}:
+Olo Rex Client, {1} के रूप में ये {0} सेटिंग बहाल करेगा:
+
+Olo Rex Client sets these back as {}:
+Olo Rex Client, {} के रूप में ये मान बहाल करेगा:
+
+Olo Rex Client removes this as {}:
+Olo Rex Client, {} के रूप में यह प्रविष्टि हटाएगा:
+
+New accounts
+नए खाते
+
+Accounts here
+इस होस्ट पर खाते
+
+Rex service file
+Rex की सेवा फ़ाइल
+
+out of date
+पुरानी
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+{} की सेटिंग बदलने के लिए root के अधिकार चाहिए। {} वहाँ पासवर्ड के बिना sudo नहीं चला सकता। Olo Passwords अनलॉक करें या ऐसी कुंजी जोड़ें जिसे {} पर root स्वीकार करे।
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+{} की सेटिंग बदलने के लिए root के अधिकार चाहिए। {} वहाँ पासवर्ड के बिना sudo नहीं चला सकता। ऐसी कुंजी चुनें जिसे {} पर root स्वीकार करे। अगर कोई भी कुंजी काम न करे, तो उस कंप्यूटर पर /root/.ssh/authorized_keys में अपनी सार्वजनिक कुंजी जोड़ें और फिर कोशिश करें।
+
+Start…
+शुरू करें…
+
+Stop…
+रोकें…
+
+Allow…
+अनुमति दें…
+
+Olo Passwords has no SSH keys to offer
+Olo Passwords के पास देने के लिए कोई SSH कुंजी नहीं है

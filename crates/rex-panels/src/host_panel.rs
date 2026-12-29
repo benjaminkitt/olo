@@ -1609,8 +1609,7 @@ pub fn render_host_panel<V: crate::Holds>(
     let head = if lead.section == 0 && !connected { head_row } else { head_row.child(again) };
 
     let why: Option<String> = match &host.conn {
-        HostConnState::Error(_) => Some(olo_kit::tr!("What’s installed on {} isn’t known until it connects.", host.name).into()),
-        HostConnState::Disconnected => Some(olo_kit::tr!("What’s installed on {} isn’t known until it’s connected.", host.name).into()),
+        HostConnState::Error(_) | HostConnState::Disconnected => Some(olo_kit::tr!("What’s installed on {} isn’t known until it’s connected.", host.name).into()),
         HostConnState::Connected if !host.ssh => Some(olo_kit::tr!("Nothing can be installed on {} from here: it isn’t reached over SSH.", host.name).into()),
         _ => None,
     };

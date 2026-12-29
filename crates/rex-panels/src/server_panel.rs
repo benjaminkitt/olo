@@ -294,7 +294,8 @@ fn service_state(managed: &Managed, server: &Server, service: Service) -> (Light
             },
         );
     }
-    (Light::Off, olo_kit::words::tr(if state.enabled { "Stopped" } else { "Not in use" }).into())
+    let state = if state.enabled { olo_kit::tr!("Stopped") } else { olo_kit::tr!("Not in use") };
+    (Light::Off, state.into())
 }
 
 /// What a service is for, whether it starts with the machine, and what
@@ -361,7 +362,7 @@ pub fn render_server_panel<V: crate::Holds>(
     }
     let Some(server) = managed.server.as_ref() else { return div() };
     let small = |text: String| StringView::new(text).size(style::SMALL_SIZE).dim(true).wrap(true);
-    let people = if managed.shared() { "Members" } else { "Accounts" };
+    let people = if managed.shared() { olo_kit::words::en("Members") } else { olo_kit::words::en("Accounts") };
     let tabs: Vec<SharedString> = ["Server", people, "Log"].into_iter().map(SharedString::from).collect();
     let at = Page::ALL.iter().position(|p| *p == managed.page).unwrap_or(0);
     let page: Vec<Element> = match managed.page {
@@ -542,6 +543,8 @@ pub fn render_stage(
                         ));
                     }
                 }
+            } else if let Action::Allow(person) = action {
+                olo_kit::tr!("Sessions run as {}, with that account’s files and permissions. Rex keeps any existing default account.", person.name)
             } else {
                 action.what_on(server, Some(&managed.name))
             };
@@ -592,7 +595,7 @@ pub fn render_stage(
                     Action::Join(name) => could.iter().position(|p| &p.name == name),
                     _ => None,
                 };
-                let label = if managed.shared() { "Person:" } else { "Account:" };
+                let label = if managed.shared() { olo_kit::words::en("Person:") } else { olo_kit::words::en("Account:") };
                 said.extend([
                     gap(m::SPACING),
                     MenuField::new("server-person", could.iter().map(|p| SharedString::from(p.name.clone())).collect(), at.unwrap_or(0))
@@ -756,10 +759,23 @@ fn changes_well(changes: &[olo_rex_client::manage::Change], in_tab: bool, confir
     // fixed-width face it read as what the host literally holds,
     // Opus's look.)
     let literal = |text: &str| text.starts_with('/') || text.chars().any(|c| c.is_ascii_digit());
+    // The server sends these values in English. Measure the same translation
+    // that the cell shows, keeping paths and numbers as the host sent them.
+    let shown = |text: &str| -> SharedString {
+        use olo_kit::words::{of_text, tr_keyed};
+        match text {
+            "not set" => tr_keyed("Not set", "not set").to_owned().into(),
+            "installed" => tr_keyed("Installed", "installed").to_owned().into(),
+            "updated" => tr_keyed("Updated", "updated").to_owned().into(),
+            "stays" => tr_keyed("Kept", "stays").to_owned().into(),
+            "no limit" | "in memory" | "on disk" | "removed" | "out of date" => of_text(text),
+            _ => text.to_owned().into(),
+        }
+    };
     let ui = style::ui_font(olo_kit::FontWeight::NORMAL);
     let wide = |text: &str| {
         let (size, font) = if literal(text) { (parts::COMMAND_SIZE, mono.clone()) } else { (style::DETAIL_SIZE, ui.clone()) };
-        f32::from(style::text_width(olo_kit::words::of(text.to_owned()), size, font)).ceil() + 1.0
+        f32::from(style::text_width(shown(text), size, font)).ceil() + 1.0
     };
     let head_wide = |text: &'static str| f32::from(style::text_width(olo_kit::words::tr(text).to_owned(), style::DETAIL_SIZE, style::ui_font(olo_kit::FontWeight::NORMAL))).ceil() + 1.0;
     let values = || changes.iter().filter_map(|line| if let Change::Value { now, new, number, .. } = line { Some((now.as_str(), new.as_str(), *number)) } else { None });
@@ -808,13 +824,13 @@ fn changes_well(changes: &[olo_rex_client::manage::Change], in_tab: bool, confir
             .child(cell(new, new_wide))
             .into_element()
     };
-    let words = |text: &str| StringView::new(olo_kit::words::of(text.to_owned())).size(style::DETAIL_SIZE);
+    let words = |text: &str| StringView::new(olo_kit::words::of_text(text)).size(style::DETAIL_SIZE);
     let value = |text: &str| {
         if literal(text) {
             StringView::new(text.to_owned()).mono(true).size(parts::COMMAND_SIZE)
         } else {
             // ("not set": nothing is there, said quieter.)
-            words(text).dim(text == "not set")
+            StringView::new(shown(text)).size(style::DETAIL_SIZE).dim(text == "not set")
         }
     };
     let key = |text: &str| StringView::new(text.to_owned()).mono(true).size(parts::COMMAND_SIZE);
@@ -1192,7 +1208,8 @@ fn people_page<V: crate::Holds>(
         Some(row) => button("Remove…", ServerDo::Ask(Action::Remove(row.name.clone()))),
         None => button("Remove…", ServerDo::Back).enabled(false),
     };
-    let actions = div().w_full().flex().flex_row().items_center().gap(px(m::SPACING)).child(button(if members { "Add…" } else { "Allow…" }, ServerDo::LetIn).enabled(could)).child(remove);
+    let add = if members { button("Add…", ServerDo::LetIn) } else { button("Allow…", ServerDo::LetIn) };
+    let actions = div().w_full().flex().flex_row().items_center().gap(px(m::SPACING)).child(add.enabled(could)).child(remove);
     let note: String = match (&server.accounts_trouble, members, could) {
         (Some(why), false, _) => why.clone(),
         (_, true, true) => olo_kit::words::tr("Members of the rex group use the shared server, where every terminal runs as the rex account. Changes take effect the next time they sign in.").into(),
