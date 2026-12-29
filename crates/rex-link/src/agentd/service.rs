@@ -314,6 +314,7 @@ pub struct Live {
     /// A complete turn typed in a tab can fit between two idle reads.
     turn_screen: Option<u64>,
     rollout_watch: Option<RolloutWatch>,
+    transcript_reader: crate::agent::TranscriptReader,
     check_gen: u64,
     /// Monotonic generation advanced whenever an answer is committed (`approve`
     /// or `send`): tags `latest_event` outside the 2,000-event log ring so
@@ -864,6 +865,7 @@ impl Live {
             last_key: None,
             turn_screen: None,
             rollout_watch: None,
+            transcript_reader: Default::default(),
             check_gen: 0,
             event_gen: 0,
             seen_working: false,
@@ -3318,8 +3320,10 @@ impl Service {
         if entries.is_empty() {
             return (HashMap::new(), None);
         }
+        let mut readers = Vec::with_capacity(entries.len());
         let items: Vec<crate::agent::InspectItemRequest> = {
             let st = self.lock();
+            readers.extend(entries.iter().map(|e| st.live.get(&e.id).map(|live| live.transcript_reader.clone())));
             entries
                 .iter()
                 .map(|e| crate::agent::InspectItemRequest {
@@ -3340,10 +3344,12 @@ impl Service {
         let fixture = self.paths.dir.clone();
         let Ok((found, file)) = tokio::task::spawn_blocking(move || {
             let mut file = None;
-            let arm = |path: &std::path::Path| {
-                if watch {
+            let mut readers = readers.into_iter();
+            let arm = |path: Option<&std::path::Path>| {
+                if watch && let Some(path) = path {
                     file = RolloutWatch::arm(path);
                 }
+                readers.next().flatten()
             };
             #[cfg(test)]
             let found = crate::agent::inspect_fixture(items, &fixture, arm);
