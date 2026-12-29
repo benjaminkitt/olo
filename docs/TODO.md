@@ -278,16 +278,6 @@ release candidate's layouts before publication.
   words   Schreibgeschützt   Stile unlesbar”. The styles fix translated
   the two words it put there. Move the rest to the catalog, use
   counted plurals for the word count and provide all twelve translations.
-- **A window moved to another display before it has drawn keeps a wrong
-  size (P3, found by ux-1 on 2026-12-17 while testing #125).**
-  `MoveToWorkspace` to another display, sent in the instant a window
-  appears in the list while its frame is still 0 by 0, leaves the window
-  at 290 by 211 or 11 by 32 points for good, depending on timing. The
-  frame is wrong right after the move, before any minimize or restore,
-  and `Activate` restores the same wrong frame. A window that has drawn
-  once comes back whole every time. Only a script or an agent is that
-  quick. The fix: a window moved while it has no size keeps its app's
-  size when its first buffer arrives. Follow the `minimize` item.
 - **StyledEdit: Save asks before replacing a file that another program
   changed since it was opened or saved (P2, needs a design; from
   design-saveall).** Today Save replaces it without asking. Save All
@@ -20064,6 +20054,10 @@ spaces when another filter changes. Four tests, each failing on main
 
 #### Features and enhancements
 
+- **Optional per-item callbacks for `olo-waits` (#204).** Let a tray
+  program receive the ID of the clicked item on its own bus connection.
+  Activating its tray icon works without this extension.
+
 - **Feature (Accepted, Issue #235) · Present mode in Viewer (`apps/viewer`):** `⌥⌘P` for Markdown/PDF/PPTX, Pandoc rule+heading splits, HTML-comment notes and `notes: paragraphs` option, ask before un-mirroring, keep walk-away presence lock intact (dim-off OK), defer builds/transitions, move Windows `F5` to Present, and restore mirroring on Viewer restart/marker clear if Viewer crashes mid-talk.
 - **Feature (Accepted, Issue #236) · Digital Color Meter app:** Native live cursor loupe, multi-format readout, X/Y/both lock, freeze/copy text or swatch, sRGB and display-native P3, accessibility tree and `--at X,Y --json`.
 - **Feature (Owner-approved design) · Armada renameable agent display `label` and default unique-ID handles (`crates/armada-proto`, `crates/armada-core`, `apps/armadad`, `apps/armada`, `data/words`):** Keep `lead` default handle, allow agents to rename themselves (plus person/lead/parent; forks and terminals restricted), default forks to unique ID `a-xxxxxx` with label `"NAME (fork)"`, store nullable `agents.label` + `retired_handles` outside `manifest_json`, and follow up with a dedicated desktop **New Agent** dialog.
@@ -20133,7 +20127,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P2 · `apps/preferences/src/backup.rs:2967-2975` `discard_undo` refusal cleanup uses an overwriting rename into a newly created private folder:** If another same-account writer creates that destination before the rename, its file is overwritten; use a no-replace move.
 - **P2 · Viewer `leave` closes the window immediately while a picture or PDF write is still in flight when nothing is unsaved or Don't Save is answered (`apps/viewer/src/main.rs:954,964`):** Any failure from the in-flight worker is then sent to a gone window, so the person is never told a save failed. Rule: Close waits for a write still out (matching `close_after_copy` at :950) so a failure is shown in the window.
 - **Backup: TABV v2 Passwords vault cross-computer restore without legacy `PASSWORDS_KEY` (P2, pre-existing; found by review during `#198` planning on 2026-12-19).** A migrated TABV v2 vault unlocks with a login-derived wrapping value (`apps/passwords/src/vault/migrate.rs:515-524`), while Backup still models `PASSWORDS_KEY` as the vault's only key and skips cross-computer vaults whose archive lacks that item (`apps/preferences/src/backup.rs:208, 2011-2018`). Once a migrated vault's legacy key is retired, cross-computer restore skips it instead of restoring or re-wrapping cleanly.
-- **Deskbar & Notifications: clicking a tray-only app's waiting item opens nothing and puts it off (P2, `bug`, `priority: normal`, issue `#204`, triaged 2026-12-19).** In `apps/notifications/src/main.rs:841-867, 2287-2297`, `open_waiting` falls back to `raise_app` (`ListWindows`), which finds no window for tray-only StatusNotifierItem apps (whether they send `olo-waits` or only a standard badge count) and still calls `Waiting::later`. Prerequisite first active badge-owner protection (`sni.rs:781-805`, `e8aa4a66c`, `01a27c450`) and PR `#134` click point (`6fb54296b`, `83f1affa3`) have landed on `main`; `Attention` at `sni.rs:630` still passes no sender identity to Notifications, so pass the sender through to bind clicks to that program's matching StatusNotifierItem with the click point, document `olo-waits` as a public D-Bus API with optional per-item click callbacks sent to the sender's own bus connection, and only put a waiting row off when something actually opened.
 - **Viewer: untagged child dialogs (`New Signature`, `Adjust Size`) and delayed `Stat` replies across document switches (P2, pre-existing; found by code review during `#199` review on 2026-12-19).**
 - **StyledEdit: export drops replacement identity & truncates straight to destination (P2, pre-existing; found by code review during `#197` review on 2026-12-19).** `apps/styled-edit/src/main.rs:5328-5335, 5429, 5457` drops the panel's replacement identity and writes straight to the path; a different regular file put there during conversion can be truncated without confirmation, and disk-full after truncation can cost the old copy.
 - **Kit upgrade & StyledEdit: whole-app display move / GPU-loss re-exec bypass `upgrade_waits_while`, and ordinary Save upgrade admission gap (P2, pre-existing; found by code review during `#197` review on 2026-12-19).** `crates/kit/src/upgrade.rs:187-197, 249-264, 328-363` bypasses `upgrade_waits_while` on whole-app move and GPU-loss re-exec; StyledEdit has no `refuse_moves_while` registered, and ordinary Save lacks the upgrade admission gate.
@@ -38142,6 +38135,17 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Waiting in apps opens a tray app without a window (#204, `7081a21c5`).**~~
+  Notifications activates the badge sender's own tray item. The private
+  bus test covers a refused call, a count that changes during activation
+  and a replacement bus. A failed call leaves the row in the Inbox.
+- ~~**Covered layers pause until visible (#129, `fe1d02d60`).**~~
+  A Wayland test covers the layer for two seconds of compositor time.
+  Exposing one column resumes its pending frame callback.
+- ~~**A window moved before its first buffer keeps its size (`fe1d02d60`).**~~
+  The display move test now gets 320 × 240 points of content instead of
+  1 × 1. Minimize and Activate preserve the frame.
 
 - ~~**Screen sharing keeps the selected window and the Stop action (`5bf871685`).**~~
   If a window closes before Share, the portal refuses to capture a
