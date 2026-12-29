@@ -2717,10 +2717,14 @@ impl ArmadaApp {
                 head = head.child(ArrowButton::back("Show Screens").on_click(cx.msg(Msg::Screens(ScreensMsg::ShowList))));
             } else if back_to_agents {
                 head = head.child(ArrowButton::back("Show Agents").on_click(cx.msg(Msg::ShowSidebar)));
+            } else {
+                // Centre a full control in the shorter heading row. Its top and
+                // bottom then snap like the project field at fractional scales.
+                head = head.h(px(m::SMALL_BUTTON_HEIGHT));
             }
-            head = head.child(StringView::new(location_heading.clone()).bold(true).cut(true).height(m::LABEL_ROW)).child(div().flex_1().min_w_0());
+            head = head.child(StringView::new(location_heading.clone()).bold(true).cut(true).height(m::CONTROL_HEIGHT)).child(div().flex_1().min_w_0());
             if let Some(count) = &count {
-                head = head.child(div().flex_shrink_0().child(StringView::new(count.clone()).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW)));
+                head = head.child(div().flex_shrink_0().child(StringView::new(count.clone()).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::CONTROL_HEIGHT)));
             }
             head.into_element()
         };
@@ -2782,7 +2786,12 @@ impl ArmadaApp {
             let failed = if self.screens_pane.held_by.is_empty() {
                 self.screens_pane.failed.as_deref().map(failure_said)
             } else {
-                let names = held_screens_summary(&self.screens_pane.held_by, &self.screens_for_hold(), self.active_tree.as_deref(), |_| None);
+                let names = if compact {
+                    let count = self.screens_pane.held_by.iter().collect::<BTreeSet<_>>().len();
+                    olo_kit::words::count(count as u64, "1 screen", "{n} screens")
+                } else {
+                    held_screens_summary(&self.screens_pane.held_by, &self.screens_for_hold(), self.active_tree.as_deref(), |_| None)
+                };
                 Some(if on_this_computer {
                     olo_kit::tr!("Setup paused to protect running screens ({}). Check the Agent Screens app, too. Try again when the screens have stopped.", names)
                 } else {
@@ -2827,12 +2836,22 @@ impl ArmadaApp {
                     more.push(failed_line(why));
                 }
                 more.push(Button::new("Set Up Agent Screens").default(self.page_default()).on_click(cx.msg(Msg::Screens(ScreensMsg::SetUp))).into_element());
-                let heading = if on_this_computer { olo_kit::tr!("Agent Screens Aren’t Set Up on This Computer").into() } else { olo_kit::tr!("Agent Screens Aren’t Set Up on {}", host) };
+                // In a short tile the reason and retry button need the room
+                // normally used for the introduction.
+                let brief = compact && failed.is_some();
+                let heading = if brief {
+                    olo_kit::tr!("Agent Screens").into()
+                } else if on_this_computer {
+                    olo_kit::tr!("Agent Screens Aren’t Set Up on This Computer").into()
+                } else {
+                    olo_kit::tr!("Agent Screens Aren’t Set Up on {}", host)
+                };
                 let well = armada_empty_well_with(
                     "agent-screens",
                     heading,
-                    // (In fewer words where the page is a third of the screen high.)
-                    if squat {
+                    if brief {
+                        ""
+                    } else if squat {
                         "A screen is an Olo desktop of an agent’s own on the host, with Chrome. Setting it up fetches Olo there (about 600 MB)."
                     } else {
                         "A screen is a whole Olo desktop of an agent’s own on the host, with Chrome ready: what it uses a browser or a graphical app on, and what you watch it do. Setting it up fetches Olo (about 600 MB) under the account the daemon runs as, and touches nothing else."
@@ -2897,12 +2916,12 @@ impl ArmadaApp {
         // weighed by room the sheet took, and won where beside it was larger.)
         let pane_h_over = |under: f32, floor: f32| {
             let under = under + update_card_h;
-            if headless { (avail_h - 8.0 - foot - under).max(floor.min(100.0)) } else { (avail_h - m::LABEL_ROW - m::STACK - 16.0 - foot - under).max(floor) }
+            if headless { (avail_h - 8.0 - foot - under).max(floor.min(100.0)) } else { (avail_h - m::SMALL_BUTTON_HEIGHT - m::STACK - 16.0 - foot - under).max(floor) }
         };
         let stacked_list_h = olo_kit::widgets::list_height(2, 2.0 * m::LIST_ROW - 4.0, false);
         // The filter, two list rows and the gaps between the three children
         // all come out of the preview's share of the page.
-        let heading_h = if headless { 0.0 } else { m::LABEL_ROW + m::STACK };
+        let heading_h = if headless { 0.0 } else { m::SMALL_BUTTON_HEIGHT + m::STACK };
         let stacked_pane_room = avail_h - heading_h - update_card_h - foot - m::CONTROL_HEIGHT - stacked_list_h - 2.0 * m::TIGHT;
         // Side by side at the standard 604 pt width, or when an update prompt card above
         // leaves no room to stack list + screen pane in a short tile (such as a quarter of
@@ -3052,7 +3071,7 @@ impl ArmadaApp {
             0.0
         };
         let pane_h = if compact_preview {
-            let heading = if headless && !section_back { m::LABEL_ROW + m::STACK } else { 0.0 };
+            let heading = if headless && !section_back { m::SMALL_BUTTON_HEIGHT + m::STACK } else { 0.0 };
             let footer = if hide_preview_footer { foot } else { 0.0 };
             pane_h_over(heading, 60.0) + footer
         } else if stacked {
@@ -4057,7 +4076,10 @@ mod tests {
         });
         assert!(says(&window, "Setup paused"), "{:?}", olo_kit::lint::nodes(&window).iter().filter_map(|node| node.name.clone()).collect::<Vec<_>>());
         assert!(!says(&window, "private@another-run"));
-        assert!(says(&window, "Set Up Agent Screens"));
+        let (nodes, _) = crate::projects::test_host::drawn_sized(&window, crate::MIN_WIDTH, 230.0, |_| true);
+        let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Set Up Agent Screens")).expect("a way to retry setup");
+        assert!(button.y + button.height <= 230.0 - m::WINDOW_INSET && !button.offscreen, "the whole button must fit in the tile: {button:?}");
+        assert!(nodes.iter().any(|n| !n.offscreen && n.name.as_deref().is_some_and(|s| s.contains("Setup paused"))));
     }
 
     /// A screen of the host's, stopped: what the pane needs to draw its head.
