@@ -299,9 +299,11 @@ are universal and non-negotiable:
 - **Writing in Olo.** Apply the [humanizer skill](.claude/skills/humanizer/SKILL.md)
   in embedded mode. The lead checks the wording, prompts and translations
   as part of reviewing the change.
-  - Translate the graphical interface. Keep commands, options, help,
-    command-line output and diagnostics in English in every language.
-    Keep filenames and other user data as supplied.
+  - Use American English spelling throughout Olo, including “Color”
+    in the interface. Translate the graphical interface. Keep commands,
+    options, help, command-line output and diagnostics in English in
+    every language. Preserve existing command names, file formats,
+    quotations, filenames and other user data.
   - The rule covers UI copy such as alerts and empty states, and every
     word catalog. It also covers code and doc comments, commit messages,
     pull request and issue comments, and item files. It applies to the

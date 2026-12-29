@@ -65,9 +65,11 @@ for prose in code, catalogs, docs and messages. Apply the
 before review. Check the finished text against the source so facts,
 commands and names stay accurate. The lead reads the prose during review.
 
-Translate the graphical interface. Commands, flags, help, command-line
-output and diagnostics stay in English regardless of the desktop
-language. Keep filenames, account names and other user data intact.
+Use American English spelling for all English text in Olo, including
+“Color” in menus and dialogs. Translate the graphical interface.
+Commands, flags, help, command-line output and diagnostics stay in
+English regardless of the desktop language. Preserve existing command
+names, file formats, quotations, filenames and other user data.
 When the same operation serves a window and a command, pass structured
 results to both and translate the message in the window. Backup's
 `--only` accepts the same part names in every language.
