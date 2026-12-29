@@ -5263,14 +5263,30 @@ impl<B: Backend + 'static> AnvilState<B> {
             return Some(Reply::Ok);
         };
         let (tx, rx) = channel::channel();
-        let mut pending = Some((settings, conn.clone()));
+        let mut pending = Some((self.told_settings(), settings, conn.clone()));
         let Ok(listener) = self.handle.insert_source(rx, move |event, _, state| {
-            let Some((settings, conn)) = pending.take() else { return };
+            let Some((before, settings, conn)) = pending.take() else { return };
             state.ipc.saving_pagers = false;
             state.ipc.disabling_otalk = false;
             if let channel::Event::Msg(Ok(())) = event {
-                state.set_settings(settings);
-                conn.send(&Reply::Ok);
+                // The output scale, among other settings, can change
+                // while the companion file is being written.
+                let mut current = state.told_settings();
+                match current.with_edit(&before, &settings) {
+                    Ok(next) => {
+                        if let Some(next) = next {
+                            state.set_settings(next);
+                        }
+                        conn.send(&Reply::Ok);
+                    }
+                    Err(reason) => {
+                        // The pager file is already on disk. Keep its
+                        // contents and leave the conflicting edit alone.
+                        current.deskbar.put_pagers(settings.deskbar.pagers());
+                        state.set_settings(current);
+                        conn.send(&Reply::Error { message: reason.into() });
+                    }
+                }
             } else {
                 conn.send(&failed());
             }
@@ -6009,6 +6025,54 @@ mod settings_tests {
         let disk = load_settings().keyboard;
         assert_eq!((&disk.profile, &disk.profiles), (&k.profile, &k.profiles));
         k
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn a_guarded_edit_keeps_newer_settings_through_a_pager_save() {
+        use crate::test_panels::{Rig, isolated, ready};
+        use olo_protocol::{Reply, Request, deskbar::{Measure, Widget}, shortcuts::{KeyboardProfile, Platform}};
+        use std::{io::BufRead, os::fd::AsRawFd};
+
+        isolated("desktop::settings_tests::a_guarded_edit_keeps_newer_settings_through_a_pager_save", || {
+            let mut rig = Rig::start();
+            let (conn, peer) = crate::ipc::Conn::test_pair();
+            let edit = |before: Settings, next: Settings| {
+                let request = Request::EditSettings { before: Box::new(before), settings: Box::new(next) };
+                serde_json::from_slice(&serde_json::to_vec(&request).unwrap()).unwrap()
+            };
+            let before = rig.state.told_settings();
+            let mut next = before.clone();
+            next.tip_delay_ms = 458;
+            let mut elsewhere = before.clone();
+            elsewhere.display.scale = 1.5;
+            elsewhere.keyboard.profile = KeyboardProfile::builtin(Platform::Beos);
+            rig.state.set_settings(elsewhere);
+            assert_eq!(rig.state.handle_ipc(edit(before.clone(), next), &conn), Some(Reply::Ok));
+            let now = rig.state.told_settings();
+            assert_eq!((now.display.scale, now.keyboard.profile.platform, now.tip_delay_ms), (1.5, Platform::Beos, 458));
+
+            let mut stale = before.clone();
+            stale.tip_delay_ms = 599;
+            stale.clock.twenty_four_hour = !before.clock.twenty_four_hour;
+            assert!(matches!(rig.state.handle_ipc(edit(before, stale), &conn), Some(Reply::Error { .. })));
+            assert_eq!(rig.state.told_settings(), now);
+
+            let mut pager = now.clone();
+            pager.deskbar.widgets.push(Widget::new(738, Measure::WorkspacePager));
+            assert_eq!(rig.state.handle_ipc(edit(now.clone(), pager), &conn), None);
+            // The worker can finish, but the loop has not applied its reply yet.
+            let mut moved = now;
+            moved.display.scale = 2.0;
+            rig.state.set_settings(moved);
+            rig.until("the pager edit did not finish", |_| ready(peer.as_raw_fd(), 0));
+            let mut answer = String::new();
+            std::io::BufReader::new(peer).read_line(&mut answer).unwrap();
+            assert_eq!(serde_json::from_str::<Reply>(&answer).unwrap(), Reply::Ok);
+            let latest = rig.state.told_settings();
+            assert_eq!(latest.display.scale, 2.0);
+            assert!(latest.deskbar.widgets.iter().any(|w| w.id == 738 && w.is_pager()));
+        });
     }
 
     #[cfg(feature = "udev")]

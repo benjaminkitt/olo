@@ -767,6 +767,9 @@ fn accept<B: Backend + 'static>(state: &mut AnvilState<B>, stream: UnixStream) {
                 // review: "The shared IPC reader can accept a
                 // screenshot, save it, and discard its reply.")
                 Ok(req) if ended && !matches!(req, Request::Synthetic { .. }) => {}
+                Ok(Request::EditSettings { .. }) if line.len() > olo_protocol::settings_edit::MAX_BYTES => {
+                    conn.send(&Reply::Error { message: "Settings edit too large.".into() });
+                }
                 Ok(req) => {
                     let start = std::time::Instant::now();
                     if let Some(reply) = state.handle_ipc(req, &conn) {
@@ -1703,6 +1706,17 @@ impl<B: Backend + 'static> AnvilState<B> {
             }
             Request::Chord { first } => Reply::Chord { chord: self.chord_info(first.as_deref()) },
             Request::SetSettings { settings } => return self.save_pager_edit(settings, conn),
+            Request::EditSettings { before, settings } => {
+                let current = self.told_settings();
+                match current.with_edit(&before, &settings) {
+                    Ok(Some(settings)) => return self.save_pager_edit(settings, conn),
+                    Ok(None) => Reply::Ok,
+                    Err(reason) => {
+                        self.ipc.broadcast(Event::SettingsChanged { settings: current });
+                        Reply::Error { message: reason.into() }
+                    }
+                }
+            }
             Request::Synthetic { events } => {
                 // (What a connection that owns its input has down after
                 // this: `Request::OwnInput`. Nothing is looked up or

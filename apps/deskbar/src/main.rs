@@ -1117,8 +1117,9 @@ fn set_folded(on: bool) {
             && (!on || settings.deskbar.spot().can_fold())
             && settings.deskbar.folded != on
         {
+            let before = Box::new(settings.clone());
             settings.deskbar.folded = on;
-            let _ = c.request(&Request::SetSettings { settings });
+            let _ = c.request(&Request::EditSettings { before, settings: Box::new(settings) });
         }
     });
 }

@@ -49,6 +49,7 @@ pub mod rescue;
 mod runtime;
 pub mod screen_fill;
 pub mod services;
+pub mod settings_edit;
 pub mod sharing;
 pub mod shortcuts;
 pub mod sound;
@@ -511,6 +512,12 @@ pub enum Request {
     },
     SetSettings {
         settings: Settings,
+    },
+    /// Apply only the settings this client changed. An intervening
+    /// change to the same field refuses the edit.
+    EditSettings {
+        before: Box<Settings>,
+        settings: Box<Settings>,
     },
     /// Save a PNG of one screen (`output`, or the one the pointer is on)
     /// or of one window, answering once the file is complete.
@@ -5917,6 +5924,12 @@ impl Client {
             match self.read()? {
                 // Events can interleave with replies on a subscribed connection.
                 Reply::Event { .. } => continue,
+                Reply::Error { message } if message.starts_with("bad request: unknown variant `edit_settings`,") => {
+                    if let Request::EditSettings { before, settings } = req {
+                        return self.edit_older_server(before, settings);
+                    }
+                    return Err(ClientError::Server(message));
+                }
                 Reply::Error { message } => return Err(ClientError::Server(message)),
                 reply => return Ok(reply),
             }
@@ -5926,6 +5939,9 @@ impl Client {
     pub fn send(&mut self, req: &Request) -> Result<(), ClientError> {
         self.reader.get_ref().check_deadline()?;
         let mut line = serde_json::to_vec(req)?;
+        if matches!(req, Request::EditSettings { .. }) && line.len() > settings_edit::MAX_BYTES {
+            return Err(ClientError::Io(io::Error::new(io::ErrorKind::InvalidInput, "Settings edit too large.")));
+        }
         line.push(b'\n');
         self.reader.get_mut().write_all(&line)?;
         self.reader.get_ref().check_deadline()?;

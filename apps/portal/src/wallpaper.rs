@@ -64,8 +64,9 @@ fn set(picture: &Path) -> Result<(), String> {
     let olo_protocol::Reply::Settings { mut settings } = c.request(&olo_protocol::Request::GetSettings).map_err(|e| e.to_string())? else {
         return Err("app_server didn't give its settings".into());
     };
+    let before = Box::new(settings.clone());
     settings.wallpaper = Some(kept.display().to_string());
-    c.request(&olo_protocol::Request::SetSettings { settings }).map_err(|e| e.to_string())?;
+    c.request(&olo_protocol::Request::EditSettings { before, settings: Box::new(settings) }).map_err(|e| e.to_string())?;
     Ok(())
 }
 

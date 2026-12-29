@@ -1089,8 +1089,9 @@ pub fn perform(action: Action, front: Option<u64>, version: u64, gone: std::sync
                 if let Ok(mut c) = Client::connect()
                     && let Ok(Reply::Settings { mut settings }) = c.request(&Request::GetSettings)
                 {
+                    let before = Box::new(settings.clone());
                     settings.appearance.theme = if dark { olo_protocol::ThemePreference::Dark } else { olo_protocol::ThemePreference::Light };
-                    let _ = c.request(&Request::SetSettings { settings });
+                    let _ = c.request(&Request::EditSettings { before, settings: Box::new(settings) });
                 }
                 Ok(())
             }
