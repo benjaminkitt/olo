@@ -104,9 +104,11 @@ This chapter covers the basics of Olo’s desktop: window tabs and menu bars, **
 
 *Page 7*
 
-The desktop itself belongs to Tracker, holding your disks, your Home folder and any files you keep within reach.
+Tracker shows your disks, Home folder and desktop files.
 
-At the top right of every display sits Deskbar: the **Olo** menu (your apps and any AppImages in `~/AppImages`), a clock showing upcoming Calendar events, a tray for network, battery, volume, notifications, upgrades and **Olo Doctor**, optional live system meters and App Glances, and each workspace’s open windows. Need full width? Press ⌃⌘D to fold it away (at the top right, where it covers no window), and again whenever you want it back. **Preferences ▸ Deskbar ▸ Place** puts it in another corner, or as a row along the top or bottom edge.
+Deskbar starts at the top right of each display. The **Olo** menu lists apps and AppImages in `~/AppImages`. The clock shows upcoming Calendar events. Check the tray for network, battery, volume, notifications, upgrades and **Olo Doctor**. Deskbar lists each workspace’s open windows and can show live meters and App Glances.
+
+Press ⌃⌘D to fold or unfold Deskbar at the top right. In **Preferences ▸ Deskbar ▸ Layout**, choose another corner, the top or bottom edge, or the main display only.
 
 ![Full Olo desktop shown reduced with coding agents running beside Tracker previewing a picture, Calendar in Month view, desktop icons and Deskbar with live meters at the top right.](img/desktop-1920.webp)
 *Figure 1-1. The Olo desktop at work, shown reduced, with numbered callouts to its main landmarks*
@@ -137,15 +139,21 @@ Press ⌘Space to open the **command palette**. Type to search apps, the front a
 
 *Page 9*
 
-Each display keeps its own workspaces (**Preferences ▸ Workspaces**). Switch with ⌃← and ⌃→, or go straight to one with ⌃1 to ⌃9; add ⇧ to take the active window along. Press ⌃↑ for **Overview**, showing every workspace with a jump letter on each window. Press ⌘Tab for **Twitcher**, ⌥Tab for apps on visible workspaces, or ⌘` for windows of the current app.
+Each display has its own workspaces (**Preferences ▸ Workspaces**). Switch with ⌃←, ⌃→ or ⌃1 to ⌃9. Add ⇧ to take the active window along. Press ⌃↑ for **Overview**, then type a window’s letter. Use ⌘Tab for **Twitcher**, ⌥Tab for apps on visible workspaces and ⌘` for this app’s windows.
 
-In **Deskbar**’s tray, each workspace chooses Standard, **Focus** (⌃⌥⌘O, one zoomed window at a time), or **Auto-Tiling** (⌃⌥⌘T), with seven layouts: Main and Stack, Halves, Columns, Rows, Grid, Spiral and Scrolling (⌃⌥⌘Space cycles them; ⌃⌥⌘ with H, J, K or L moves between tiles, as Vim’s keys do). In any mode, tile a window by hand: ⌃⌥← and ⌃⌥→ for halves; ⌃⌥ with U, I, J or K for quarters, or D, F or G for thirds; ⌃⌥Return to zoom and ⌃⌥⌫ to restore. Every Olo app fits down to a quarter screen. To drag inside a window, choose Left Alt or Super in **Preferences ▸ Windows ▸ Dragging a Window**. Hold the key and drag with the left button to move or the right button to resize. Apps don’t get left or right clicks made with the key held. New windows open in a cascade from the top left. To centre them, choose **Preferences ▸ Windows ▸ New Windows in Standard Mode ▸ In the middle of the screen**. New windows, including floating windows, open in the middle of the space left by Deskbar and other panels. If the middle is taken, the next window opens a step down and to the right.
+In **Deskbar**’s tray, choose Standard, **Focus** (⌃⌥⌘O, one zoomed window) or **Auto-Tiling** (⌃⌥⌘T) for each workspace. Hold ⌃⌥⌘ and press Space to cycle layouts or H, J, K or L to move between tiles.
+
+In any mode, hold ⌃⌥. Use ← or → for halves, U, I, J or K for quarters and D, F or G for thirds. Return zooms and ⌫ restores.
+
+In **Preferences ▸ Windows ▸ Placement & Dragging**, choose Left Alt or Super for **Drag inside windows**. Hold it and drag with the left button to move or the right to resize. Apps won’t receive those clicks.
+
+New windows cascade from the top left. On the same tab, **In the middle of the screen** centres standard and floating windows clear of panels. If the centre is taken, the next window opens a step down and right.
 
 *Figure 1-3. Olo’s seven auto-tiling layouts, chosen per workspace*: Main and Stack, Halves, Columns, Rows, Grid, Spiral and Scrolling.
 
 > **Tip:** Reach any button without a mouse
 >
-> Tick Press Control twice for keyboard hints in **Preferences ▸ Keyboard ▸ Typing**, then press ⌃ twice. Yellow key caps appear over every control; type a letter to pick it, or press Esc to clear them.
+> In **Preferences ▸ Keyboard ▸ Typing**, tick “Press Control twice for keyboard hints”. Tap ⌃ twice, then type the letter on a yellow hint. Esc hides the hints.
 
 ## Chapter 2. Files, Folders and Finding Things
 
@@ -351,9 +359,9 @@ Olo ships 24 native apps built on the same kit, so menus, keys, scrolling and da
 
 *Page 21*
 
-**Weather** draws hour-by-hour forecasts from tomorrow.io in forty-four layers, down to the cloud base. Ask its assistant when to go for a run and it marks the best hours on the charts; a forecast can sit in **Deskbar** too.
+**Weather** shows 44 hourly forecast layers from tomorrow.io, down to cloud base. Ask its assistant to mark good times for a run. You can show the forecast in **Deskbar** too.
 
-**Screenshot** takes the whole screen, the active window or an area you drag, and records MP4 video (H.264, AV1, or HEVC where the graphics card has it) of just the frames that changed. A picture just taken can be dragged straight out of its notification, or out of its card in Deskbar’s Inbox, into any app.
+**Screenshot** captures the screen, active window or a selection. Drag pictures from the banner or Deskbar’s Inbox. MP4 recordings save changed frames in H.264, AV1 or HEVC where supported.
 
 ![Screenshot’s options: Capture active window, Include window border, Include mouse pointer, and Delay set to 0 seconds.](img/app-screenshot-light-2x.webp)
 *Figure 4-4. Screenshot’s options: the active window and its border, the pointer, and a delay before it takes*

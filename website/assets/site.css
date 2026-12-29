@@ -548,10 +548,6 @@ h1 { font-size: clamp(38px, 4.2vw, 62px); line-height: 1.03; font-weight: 800; l
 .feature-text h3 + p { margin-top: -4px; }
 .code { margin: 6px 0 0; padding: 11px 13px; overflow-x: auto; background: var(--code-bg); color: var(--ink); font: 400 12.5px/1.6 var(--f-mono); border: 1px solid; border-color: var(--frame-in) var(--rule) var(--rule) var(--frame-in); box-shadow: inset 1px 1px 0 var(--frame-soft); scrollbar-width: thin; }
 .code .p, .code .c { color: var(--ink-3); user-select: none; }
-/* (Agents' listings half a point smaller from 1200 to 1299 points, where
-   "olo-screen run agent olo-styled-edit" ran to 2 points from the frame;
-   on their lines of 20 still, so nothing under them moves.) */
-@media (min-width: 1200px) and (max-width: 1299px) { #agents .code { font-size: 12px; line-height: 20px; } }
 
 /* ---------- Measured ---------- */
 .ledger { list-style: none; margin: 0; padding: 0; border-bottom: 1px solid var(--rule); }
@@ -621,7 +617,7 @@ h1 { font-size: clamp(38px, 4.2vw, 62px); line-height: 1.03; font-weight: 800; l
 .icons-row { margin-top: 40px; align-items: start; }
 .looks-pick .lk.lk-set { grid-template-columns: 1fr; }
 .iconset-icons { list-style: none; margin: 0; padding: 16px 6px 12px; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); row-gap: 14px; background: var(--surface); }
-.iconset-icons li { display: grid; justify-items: center; gap: 6px; min-width: 0; }
+.iconset-icons li { display: grid; justify-items: center; align-content: start; gap: 6px; min-width: 0; }
 .iconset-icons i { display: block; width: 64px; height: 64px; background: 0 0 / 1024px 64px no-repeat; background-position: calc(var(--i) * -64px) 0; }
 /* Each set's strip, every address written out as Dunes' are (a plain
    url(), -webkit-image-set(), image-set()): through a custom property, an
@@ -656,7 +652,7 @@ h1 { font-size: clamp(38px, 4.2vw, 62px); line-height: 1.03; font-weight: 800; l
   background-image: -webkit-image-set(url(img/iconset-flat-1x.webp) 1x, url(img/iconset-flat-2x.webp) 2x);
   background-image: image-set(url(img/iconset-flat-1x.webp) 1x, url(img/iconset-flat-2x.webp) 2x);
 }
-.iconset-icons span { font-size: 12.5px; line-height: 1.2; color: var(--ink-2); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.iconset-icons span { font-size: 12.5px; line-height: 1.2; color: var(--ink-2); max-width: 100%; text-align: center; text-wrap: balance; }
 .iconset-about { margin-top: 14px; font-size: 14.5px; color: var(--ink-3); max-width: 70ch; }
 .iconset-about b { color: var(--ink-2); }
 @media (max-width: 719px) { .iconset-icons { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
@@ -680,7 +676,12 @@ h1 { font-size: clamp(38px, 4.2vw, 62px); line-height: 1.03; font-weight: 800; l
 .get { align-items: start; margin-bottom: clamp(36px, 4.4vw, 52px); }
 .get-button { display: grid; gap: 14px; justify-items: start; }
 .get-button .button { margin-left: 3px; }
-.install-cmd .term-body { white-space: pre; overflow-x: auto; }
+/* Beside a 688-point picture, a command can have less room on a desktop
+   than on a phone. Indent wrapped lines to match the installer URL. */
+.code, .install-cmd .term-body { white-space: normal; }
+.code .ln, .install-cmd .ln { display: block; white-space: pre-wrap; overflow-wrap: anywhere; padding-left: 4ch; text-indent: -4ch; }
+/* The URL starts with spaces for Copy. Its padding gives it that indent here. */
+.install-cmd .ln.cont { white-space: normal; text-indent: 0; }
 .install-cmd .cmd { display: block; padding-left: 2ch; text-indent: -2ch; overflow-wrap: normal; }
 .install-cmd .cmd + .cmd { margin-top: 8px; }
 .install-cmd .cmd.cont { margin-top: 0; padding-left: 2ch; text-indent: 0; }
@@ -1258,14 +1259,6 @@ h1 { font-size: clamp(38px, 4.2vw, 62px); line-height: 1.03; font-weight: 800; l
   .about-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .about-links .button { padding: 0 8px; }
   .about-links .button:last-child { grid-column: 1 / -1; }
-  /* The commands wrap, never cut: each line on its own, what runs past the
-     edge 4 characters in, as a line that goes on the one before is. (An
-     address breaks after a slash: <wbr> in it.) */
-  .code, .install-cmd .term-body { white-space: normal; }
-  .code .ln, .install-cmd .ln { display: block; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; padding-left: 4ch; text-indent: -4ch; }
-  /* (A line that goes on the one before, indented: its indent from here, not
-     its spaces, which a long word after them would leave on a line alone.) */
-  .code .ln.cont, .install-cmd .ln.cont { white-space: normal; padding-left: 4ch; text-indent: 0; }
   .tracker-status { gap: 12px; }
   /* What You See / What It Reads across the column, two halves alike. */
   .xray-switch { justify-self: stretch; grid-auto-columns: minmax(0, 1fr); }
