@@ -95,7 +95,9 @@ pub fn display_session_pid() -> Option<i32> {
     if std::path::Path::new(&display).file_name()?.to_str()? != display.as_str() {
         return None;
     }
-    let pid: i32 = std::fs::read_to_string(crate::runtime_dir().join(format!("olo-session-{display}.pid"))).ok()?.trim().parse().ok()?;
+    let path = crate::runtime_dir().join(format!("olo-session-{display}.pid"));
+    let (_, text) = crate::hold(&path).ok()??;
+    let pid: i32 = text.trim().parse().ok()?;
     if pid <= 1 {
         return None;
     }
@@ -126,6 +128,10 @@ fn decide(real: Option<&str>, mine: Option<&str>, handed: bool) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -154,6 +160,50 @@ mod tests {
         assert_eq!(display_of(Some("/somewhere/else.sock"), Some("wayland-2")).as_deref(), Some("wayland-2"));
         assert_eq!(display_of(None, Some("")), None);
         assert_eq!(display_of(None, None), None);
+    }
+
+    #[test]
+    fn only_a_regular_pid_file_names_the_displays_session() {
+        use std::{
+            os::unix::fs::symlink,
+            process::Command,
+            time::{Duration, Instant},
+        };
+        let name = "session::tests::only_a_regular_pid_file_names_the_displays_session";
+        let invocation = test_invocation::Invocation { marker: "OLO_TEST_SESSION_PID", test: name, args: &["--exact", name] };
+        if invocation.is_child() {
+            let path = crate::runtime_dir().join("olo-session-wayland-test.pid");
+            let pid = std::process::id();
+            std::fs::write(&path, format!("{pid}\n")).unwrap();
+            assert_eq!(display_session_pid(), Some(pid as i32));
+            let target = path.with_extension("other");
+            std::fs::rename(&path, &target).unwrap();
+            symlink(target, &path).unwrap();
+            assert_eq!(display_session_pid(), None);
+            std::fs::remove_file(&path).unwrap();
+            rustix::fs::mkfifoat(rustix::fs::CWD, &path, rustix::fs::Mode::RUSR).unwrap();
+            assert_eq!(display_session_pid(), None);
+            return;
+        }
+
+        // Linux names the process after the path used to start it.
+        let dir = crate::test_dir::new("xdg-session-");
+        let program = dir.path().join("olo-session");
+        symlink(std::env::current_exe().unwrap(), &program).unwrap();
+        let mut child = invocation.prepare(Command::new(program).env_clear()).env("XDG_RUNTIME_DIR", dir.path()).env("WAYLAND_DISPLAY", "wayland-test").spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success(), "private session failed with {status}");
+                break;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("the session waited on its PID file");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]
