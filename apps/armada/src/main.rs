@@ -877,8 +877,25 @@ struct ScreenListing {
     completeness: ScreenCompleteness,
 }
 
+/// A busy reply says nothing about the current rows. An empty list
+/// or an access refusal must still replace what the window showed.
+#[derive(Clone, Default)]
+struct BusyLists {
+    board: bool,
+    vault: bool,
+    slots: bool,
+    locks: bool,
+}
+
+fn listed_part(reply: Option<olo_armada_proto::RpcReply>, busy: &mut bool) -> Option<ResponseData> {
+    let reply = reply?;
+    *busy = !reply.ok && reply.error_code.as_deref() == Some("busy");
+    reply.ok.then_some(reply.data).flatten()
+}
+
 #[derive(Clone, Default)]
 struct FullSnapshot {
+    busy: BusyLists,
     trees: Vec<TreeSummary>,
     agents: Vec<AgentView>,
     board: Vec<BoardEntry>,
@@ -3044,6 +3061,7 @@ impl ArmadaApp {
     /// `snap` shown: as it is where it is a connection's first (`baseline`), else with each
     /// agent as the newer of what it says and what was pushed meanwhile.
     fn apply_snapshot(&mut self, snap: FullSnapshot, baseline: bool, cx: &mut Cx<Self>) {
+        let same_project = !baseline && self.active_tree == snap.active_tree;
         // (A project's alone, read as it was chosen: the host's parts are the window's.)
         let host_too = !snap.project_only;
         // (Activity asked for again where its project is the one it lists; a project chosen
@@ -3116,7 +3134,9 @@ impl ArmadaApp {
         }
         self.keep_counting(cx);
         self.other_live.clear();
-        self.board = snap.board;
+        if !same_project || !snap.busy.board {
+            self.board = snap.board;
+        }
         if snap.jobs_kept {
             // Already applied from a newer listing: keep `self.jobs`, held running job state,
             // and dirty flags untouched without re-running `jobs_listed()` or starting a retry.
@@ -3130,8 +3150,12 @@ impl ArmadaApp {
             self.board_pane.fleet.jobs_dirty = true;
         }
         if host_too {
-            self.slots = snap.slots;
-            self.locks = snap.locks;
+            if baseline || !snap.busy.slots {
+                self.slots = snap.slots;
+            }
+            if baseline || !snap.busy.locks {
+                self.locks = snap.locks;
+            }
             if let Some(asked) = snap.asked {
                 if !snap.slots_failed {
                     self.pushed.slots_loaded(asked);
@@ -3146,8 +3170,10 @@ impl ArmadaApp {
             self.pool_told();
             self.agy_auth = snap.agy_auth;
         }
-        self.vault = snap.vault;
-        self.vault_changed();
+        if !same_project || !snap.busy.vault {
+            self.vault = snap.vault;
+            self.vault_changed();
+        }
         self.last_updated = Some(chrono::Local::now().time());
         self.close_gone_advanced();
         self.keep_board_selection();
@@ -11189,7 +11215,6 @@ fn snapshot_from_host(
     if !first.ok {
         return Err(first.error.unwrap_or_else(|| olo_kit::en!("daemon error").into()));
     }
-    let mut next = || replies.next().filter(|r| r.ok).and_then(|r| r.data);
     let mut call = |request: Request| {
         let wait = transport::remaining(deadline).ok()?.min(transport::ANSWER_WAIT);
         link.ask(request, wait, dial).ok().filter(|r| r.ok)?.data
@@ -11200,7 +11225,7 @@ fn snapshot_from_host(
     };
     // (Read before the project is chosen: which are shown is the daemon's to say, whether it
     // makes projects.)
-    let status = match next() {
+    let status = match replies.next().filter(|r| r.ok).and_then(|r| r.data) {
         Some(ResponseData::DaemonStatus(status)) => Some(status),
         _ => None,
     };
@@ -11212,7 +11237,7 @@ fn snapshot_from_host(
         .filter(|id| projects::is_shown(&trees, id, makes_projects))
         .or_else(|| projects::shown(&trees, makes_projects).next().map(|t| t.tree_id.clone()));
 
-    let FullSnapshot { agents, board, jobs, jobs_failed, vault, pins, pin_bands, pins_failed, .. } = match active_tree.clone() {
+    let FullSnapshot { mut busy, agents, board, jobs, jobs_failed, vault, pins, pin_bands, pins_failed, .. } = match active_tree.clone() {
         Some(tree) => fetch_project_until(conn, tree, asked, deadline, dial)?,
         None => {
             let vault = match call(Request::VaultList { tree_id: String::new(), agent_handle: None, from_shell: false }) {
@@ -11222,14 +11247,15 @@ fn snapshot_from_host(
             FullSnapshot { vault, ..Default::default() }
         }
     };
-    let (slots, slots_failed) = match next() {
+    let (slots, slots_failed) = match listed_part(replies.next(), &mut busy.slots) {
         Some(ResponseData::Slots(s)) => (s, false),
         _ => (Vec::new(), true),
     };
-    let (locks, locks_failed) = match next() {
+    let (locks, locks_failed) = match listed_part(replies.next(), &mut busy.locks) {
         Some(ResponseData::Locks(l)) => (l, false),
         _ => (Vec::new(), true),
     };
+    let mut next = || replies.next().filter(|r| r.ok).and_then(|r| r.data);
     let pool = match next() {
         Some(ResponseData::PoolStatus(p)) => p,
         _ => PoolStatus::default(),
@@ -11268,6 +11294,7 @@ fn snapshot_from_host(
     // during one of them still means the listing did not finish.
     transport::remaining(deadline)?;
     Ok(FullSnapshot {
+        busy,
         trees,
         agents,
         board,
@@ -11326,14 +11353,24 @@ fn fetch_project_until(conn: &Arc<ArmadaConn>, tree: String, asked: Option<u64>,
     if !first.ok {
         return Err(first.error.unwrap_or_else(|| olo_kit::en!("daemon error").into()));
     }
-    let mut next = || answers.next().filter(|r| r.ok).and_then(|r| r.data);
-    let agents = match first.data { Some(ResponseData::Agents(a)) => a, _ => Vec::new() };
-    let board = match next() { Some(ResponseData::Board(b)) => b, _ => Vec::new() };
-    let (jobs, jobs_failed) = match next() {
+    let mut busy = BusyLists::default();
+    let agents = match first.data {
+        Some(ResponseData::Agents(a)) => a,
+        _ => Vec::new(),
+    };
+    let board = match listed_part(answers.next(), &mut busy.board) {
+        Some(ResponseData::Board(b)) => b,
+        _ => Vec::new(),
+    };
+    let (jobs, jobs_failed) = match answers.next().filter(|r| r.ok).and_then(|r| r.data) {
         Some(ResponseData::Jobs(j)) => (j, false),
         _ => (Vec::new(), true),
     };
-    let vault = match next() { Some(ResponseData::VaultSnapshot(v)) => v, _ => VaultSnapshot::default() };
+    let vault = match listed_part(answers.next(), &mut busy.vault) {
+        Some(ResponseData::VaultSnapshot(v)) => v,
+        _ => VaultSnapshot::default(),
+    };
+    let mut next = || answers.next().filter(|r| r.ok).and_then(|r| r.data);
     let (pins, pins_failed) = match next() {
         Some(ResponseData::Pins(p)) => (p, false),
         _ => (Vec::new(), true),
@@ -11342,7 +11379,22 @@ fn fetch_project_until(conn: &Arc<ArmadaConn>, tree: String, asked: Option<u64>,
         Some(ResponseData::PinBands(bands)) => bands,
         _ => Vec::new(),
     };
-    Ok(FullSnapshot { agents, board, jobs, jobs_failed, vault, pins, pin_bands, pins_failed, active_tree: Some(tree.clone()), asked, asked_for: Some(tree), project_only: true, ..FullSnapshot::default() })
+    Ok(FullSnapshot {
+        busy,
+        agents,
+        board,
+        jobs,
+        jobs_failed,
+        vault,
+        pins,
+        pin_bands,
+        pins_failed,
+        active_tree: Some(tree.clone()),
+        asked,
+        asked_for: Some(tree),
+        project_only: true,
+        ..FullSnapshot::default()
+    })
 }
 
 /// The program key used by the sidebar filter. A terminal has its own key.
@@ -19197,6 +19249,70 @@ mod projects_shown {
         assert_eq!(jobs_asked, [olo_armada_proto::JobsListed::Both], "Shop's jobs not asked for, or not with the archived");
         drop(host);
         window.close();
+    }
+
+    #[test]
+    fn busy_parts_of_refresh_keep_the_last_lists_until_the_host_reports_empty_ones() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("partial-refresh");
+        let sock = dir.join("host.sock");
+        let normal = host_answers(Arc::new(Mutex::new(vec![project("shop", "Shop", 0)])), Vec::new(), true, None);
+        let mode = Arc::new(Mutex::new("full"));
+        let state = mode.clone();
+        let _requests = serve(&sock, move |request| {
+            let mode = *state.lock().unwrap();
+            let full = mode == "full";
+            Ok(match request {
+                Request::SlotList | Request::LockList | Request::BoardGet { .. } | Request::VaultList { .. } if mode == "busy" => return Err(("busy".into(), "busy".into())),
+                Request::VaultList { .. } if mode == "denied" => return Err(("vault_forbidden".into(), "access denied".into())),
+                Request::SlotList => {
+                    ResponseData::Slots(full.then(|| serde_json::from_value(serde_json::json!({"name":"build","capacity":2,"held_by":[],"queued":[]})).unwrap()).into_iter().collect())
+                }
+                Request::LockList => ResponseData::Locks(full.then(|| serde_json::from_value(serde_json::json!({"name":"upload"})).unwrap()).into_iter().collect()),
+                Request::BoardGet { tree_id } => ResponseData::Board(
+                    full.then(|| BoardEntry {
+                        id: "one".into(),
+                        tree_id: tree_id.clone(),
+                        section: olo_armada_proto::BoardSection::Doing,
+                        text: "Build".into(),
+                        owner: None,
+                        updated_by: "lead".into(),
+                        updated_at: 1,
+                        updated_by_person: None,
+                        updated_by_known: None,
+                    })
+                    .into_iter()
+                    .collect(),
+                ),
+                Request::VaultList { tree_id, .. } => {
+                    ResponseData::VaultSnapshot(VaultSnapshot { tree_id: tree_id.clone(), owner_handle: if full { "lead".into() } else { String::new() }, ..Default::default() })
+                }
+                Request::JobList { .. } => ResponseData::Jobs(Vec::new()),
+                _ => return normal(request),
+            })
+        });
+        let window = window_on(vec![local_host("box", &sock)], None);
+        assert!(comes_to(&window, "box", Some("shop")));
+        let refresh = |reply: &'static str| {
+            *mode.lock().unwrap() = reply;
+            let (conn, read) = ask(&window, |app, _| (app.conn.clone().unwrap(), app.pushed.ask()));
+            let result = fetch_snapshot(&conn, Some("shop".into()), Some(read)).map(Box::new);
+            ask(&window, move |app, cx| {
+                app.message(Msg::ReadFor(Arc::downgrade(&conn), read, result), cx);
+                assert!(app.call_trouble.is_none());
+                (app.slots.len(), app.locks.len(), app.board.len(), app.vault.owner_handle.clone())
+            })
+        };
+        let full = refresh("full");
+        let busy = refresh("busy");
+        let empty = refresh("empty");
+        refresh("full");
+        let denied = refresh("denied");
+        window.close();
+        assert_eq!(full, (1, 1, 1, "lead".into()));
+        assert_eq!(busy, full);
+        assert_eq!(empty, (0, 0, 0, String::new()));
+        assert_eq!(denied.3, "");
     }
 
     #[test]
