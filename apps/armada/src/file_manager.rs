@@ -1231,7 +1231,7 @@ impl Armada {
                     let resolved = from_home(&dir);
                     show(&scope.link()?.shown, &resolved, &items, false);
                     let entries = items.into_iter().map(|item| entry(&rex.host, &resolved, item)).collect();
-                    return Ok(ListResult { host: rex.host.clone(), resolved, free_bytes, entries });
+                    return Ok(ListResult { host: rex.host.clone(), resolved, free_bytes, omitted_names: 0, entries });
                 }
                 Said::Refused { words, .. } => return Err(olo_kit_base::words::of_said(&words)),
                 _ => {}
@@ -1254,6 +1254,7 @@ impl Armada {
             resolved,
             exists: entry.is_some(),
             entry,
+            link_target: None,
             endpoint_id: None,
             dev: None,
             ino: None,

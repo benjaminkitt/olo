@@ -318,6 +318,50 @@ fn fs_subcommands_round_trip() {
 
 }
 
+#[test]
+fn fs_follows_a_directory_link_before_stepping_to_its_parent() {
+    let (_fixture, dir) = scratch::new("fs-link-parent");
+    let home = dir.join("home");
+    fs::create_dir_all(home.join("inbox")).unwrap();
+    std::os::unix::fs::symlink(home.join("inbox"), dir.join("desk")).unwrap();
+    fs::write(home.join("note"), b"from the host folder").unwrap();
+    fs::write(dir.join("note"), b"another folder").unwrap();
+    let run = |op: &str, path: &Path| Command::new(env!("CARGO_BIN_EXE_olo-rex-link")).env_clear().env("HOME", &home).current_dir(&dir).arg("fs").arg(op).arg(path).output().unwrap();
+    let parent = dir.join("desk/..");
+    let read = run("read", &parent.join("note"));
+    assert!(read.status.success(), "{}", String::from_utf8_lossy(&read.stderr));
+    assert_eq!(read.stdout, fs::read(parent.join("note")).unwrap());
+    let missing = run("read", &dir.join("missing/../note"));
+    assert!(!missing.status.success() && missing.stdout.is_empty());
+    // As in an ordinary folder listing, the final entry remains
+    // the link even when the terminal supplied a trailing slash.
+    let link = run("stat", &dir.join("desk/"));
+    assert!(link.status.success());
+    let metadata: serde_json::Value = serde_json::from_slice(&link.stdout).unwrap();
+    assert_eq!(metadata["entry"]["is_link"], true);
+    assert!(!run("remove", &parent).status.success());
+    assert_eq!(fs::read(home.join("note")).unwrap(), b"from the host folder");
+}
+
+#[test]
+fn fs_lists_a_literal_replacement_character_without_aliasing_another_file() {
+    use std::os::unix::ffi::OsStrExt;
+    let (_fixture, dir) = scratch::new("fs-byte-names");
+    let real = "note\u{fffd}.txt";
+    fs::write(dir.join(real), b"only this one").unwrap();
+    fs::write(dir.join(std::ffi::OsStr::from_bytes(b"note\xff.txt")), b"other").unwrap();
+    fs::write(dir.join("Notes.txt"), b"plain").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_olo-rex-link")).env_clear().env("HOME", &dir).current_dir(&dir).args(["fs", "list", "~"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let entries = reply["entries"].as_array().unwrap();
+    assert!(entries.iter().any(|e| e["name"] == "Notes.txt"));
+    let names = entries.iter().filter(|e| e["name"] == real).collect::<Vec<_>>();
+    assert_eq!(names.len(), 1, "{entries:?}");
+    assert_eq!(names[0]["size"], 13);
+    assert_eq!(reply["omitted_names"], 1);
+}
+
 /// A save that is cut short on its way (its time run out, the link
 /// lost) ends the helper's input like a whole one: with the file's
 /// length said (`--len`, as Rex says it) what came is not put in the

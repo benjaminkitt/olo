@@ -113,6 +113,7 @@ pub struct VerifiedListing {
     pub entries: Vec<Entry>,
     pub sorted_order: crate::model::Order,
     pub free_bytes: Option<u64>,
+    pub omitted_names: u64,
     pub host_state: Option<crate::remote::HostState>,
     pub select: Option<PathBuf>,
 }
@@ -340,7 +341,8 @@ pub enum FolderMsg {
         result: Result<Vec<Entry>, String>,
         free_bytes: Option<u64>,
         host_state: Option<crate::remote::HostState>,
-        resolved: Option<PathBuf>,
+        /// Remote folder and number of names the host couldn't show.
+        resolved: Option<(PathBuf, u64)>,
     },
     /// Local free space refreshed off the UI thread after listing or incremental
     /// disk changes (`generation` guards against stale directory listings and
@@ -584,6 +586,7 @@ pub struct FolderWin {
     polling: bool,
     /// Free bytes reported by the root folder's last listing worker (local or remote).
     pub free_bytes: Option<u64>,
+    pub omitted_names: u64,
     /// Debounce timestamp for async local free-space refreshes after watcher events.
     free_refresh_at: Option<Instant>,
     /// True while a trailing free-space refresh timer is scheduled for bursts of edits.
@@ -717,6 +720,7 @@ impl FolderWin {
             names: (u64::MAX, Rc::from(Vec::new())),
             polling: false,
             free_bytes: None,
+            omitted_names: 0,
             free_refresh_at: None,
             free_refresh_pending: false,
             free_refresh_in_flight: false,
@@ -1064,6 +1068,7 @@ impl FolderWin {
     /// Show `path` in this window: listed afresh, sorted as it's sorted,
     /// nothing selected, the window titled for it.
     fn show_folder(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
+        self.omitted_names = 0;
         let same_remote_host = fs::rex_path(&self.path).zip(fs::rex_path(&path)).is_some_and(|(a, b)| a.same_host(&b));
         if !fs::is_remote(&path) {
             let places = path.clone();
@@ -1103,7 +1108,10 @@ impl FolderWin {
     /// Opens `e`: a folder in this window (`go_to`), a file by what opens
     /// its kind.
     pub fn open(&mut self, e: &Entry, cx: &mut Cx<Self>) {
-        if e.is_dir {
+        if e.is_link {
+            let from = fs::OpenedFrom { win: self.id, path: self.path.clone(), folders: 0 };
+            fs::open_files(std::slice::from_ref(e), Some(from));
+        } else if e.is_dir {
             self.go_to(e.path.clone(), None, cx);
         } else {
             fs::open(e);
@@ -1359,6 +1367,7 @@ impl FolderWin {
         self.dirty = false;
         self.error = None;
         self.free_bytes = v.free_bytes;
+        self.omitted_names = v.omitted_names;
         self.remote_state = v.host_state;
         if !fs::is_remote(&self.path) && self.free_bytes.is_none() {
             let dir_for_space = self.path.clone();
@@ -2997,6 +3006,7 @@ impl FolderWin {
     /// it's that the text is centred in.
     fn count_bar(&self, cx: &WindowCx) -> Element {
         let (entries, list) = self.current();
+        let omitted = self.active_pane().map_or(self.omitted_names, |p| p.omitted_names);
         let n = entries.len();
         let loading = self.loading && self.entries.is_empty() && self.error.is_none();
         let is_connecting = matches!(self.remote_state, Some(crate::remote::HostState::Connecting | crate::remote::HostState::Reconnecting));
@@ -3031,7 +3041,12 @@ impl FolderWin {
                 (n, 0) => items(n as u64),
                 (n, s) => olo_kit::tr!("{} of {} selected", style::integer(s as u64), style::integer(n as u64)),
             };
-            (text, false, false)
+            if omitted > 0 {
+                let warning = olo_kit::words::count(omitted, "1 file couldn’t be read.", "{n} files couldn’t be read.");
+                (format!("{text} · {warning}"), false, true)
+            } else {
+                (text, false, false)
+            }
         };
         let free = if self.error.is_some() || error_count { None } else { self.free_space() };
         let free = free.map(|bytes| olo_kit::tr!("{} free", fs::format_size(bytes))).unwrap_or_default();
@@ -3394,7 +3409,12 @@ impl FolderWin {
             }
             "open-new-window" => {
                 for e in entries.iter().filter(|e| e.is_dir) {
-                    crate::holder().open_from(self.id, e.path.clone(), Some(self.path.clone()));
+                    if e.is_link {
+                        let from = fs::OpenedFrom { win: self.id, path: self.path.clone(), folders: 0 };
+                        fs::open_checked(std::slice::from_ref(e), Some(from), true);
+                    } else {
+                        crate::holder().open_from(self.id, e.path.clone(), Some(self.path.clone()));
+                    }
                 }
             }
             // The folder it's in (in column view, closing the deepest child
@@ -4283,7 +4303,15 @@ fn resolve_and_verify(job: &PathResolveJob, cancel: &AtomicBool, wake: &CancelWa
         let sorted_order = crate::sorts::of(&dir);
         crate::model::sort_entries(&mut listed.entries, sorted_order);
         return (
-            AddressOutcome::Ready(VerifiedListing { dir, entries: listed.entries, sorted_order, free_bytes: listed.free_bytes, host_state: Some(crate::remote::HostState::Connected), select }),
+            AddressOutcome::Ready(VerifiedListing {
+                dir,
+                entries: listed.entries,
+                sorted_order,
+                free_bytes: listed.free_bytes,
+                omitted_names: listed.omitted_names,
+                host_state: Some(crate::remote::HostState::Connected),
+                select,
+            }),
             kinds,
         );
     }
@@ -4324,7 +4352,7 @@ fn resolve_and_verify_local(target: &Path, job: &PathResolveJob, cancel: &Atomic
     let kinds: std::collections::BTreeSet<String> = entries.iter().map(|e| olo_xdg::open::kind_of(&e.name, e.is_dir)).collect();
     let sorted_order = crate::sorts::of(&dir);
     crate::model::sort_entries(&mut entries, sorted_order);
-    (AddressOutcome::Ready(VerifiedListing { dir, entries, sorted_order, free_bytes: None, host_state: None, select }), kinds)
+    (AddressOutcome::Ready(VerifiedListing { dir, entries, sorted_order, free_bytes: None, omitted_names: 0, host_state: None, select }), kinds)
 }
 
 fn encode_saved_path(p: &Path) -> (PathBuf, Option<Vec<u8>>) {
@@ -4630,7 +4658,7 @@ mod tests {
             let entries = crate::fs::list(&first, false).unwrap();
             window.update(move |v, cx| {
                 v.begin_path_edit(cx);
-                let listing = VerifiedListing { dir: first, entries, sorted_order: Some((SortKey::Name, true)), free_bytes: None, host_state: None, select: None };
+                let listing = VerifiedListing { dir: first, entries, sorted_order: Some((SortKey::Name, true)), free_bytes: None, omitted_names: 0, host_state: None, select: None };
                 v.message(FolderMsg::AddressResolved { edit_gen: v.path_edit_gen, hidden: false, outcome: AddressOutcome::Ready(listing) }, cx);
             });
         } else {

@@ -74,36 +74,25 @@ pub struct FsEntry {
     /// `.txt` as Text with a byte count, and Open tried a transfer).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub broken: Option<bool>,
-    /// For a link, what it names, as it is written (`readlink`), lossy
-    /// where it isn't UTF-8: what a broken link's alert says it points to.
+    /// The link target as written, when it can be sent as UTF-8.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link_target: Option<String>,
 }
 
-/// Resolve `~`, `~/…`, or relative paths against `$HOME`, normalizing `.` / `..`.
+/// Ask the host to follow links through the last `..`, as sync does.
+/// Leave the final item alone so it can be a link or a new name.
 pub fn try_resolve_path(raw: &str) -> io::Result<PathBuf> {
-    Ok(normalize_path(&crate::sync::resolve_root(raw)?))
-}
-
-#[cfg(test)]
-pub fn resolve_path(raw: &str) -> PathBuf {
-    try_resolve_path(raw).unwrap_or_else(|_| PathBuf::from(raw))
-}
-
-fn normalize_path(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for c in path.components() {
-        match c {
-            std::path::Component::RootDir => out.push("/"),
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                out.pop();
-            }
-            std::path::Component::Normal(seg) => out.push(seg),
-            std::path::Component::Prefix(p) => out.push(p.as_os_str()),
-        }
+    // A trailing slash would make lstat follow the final link.
+    let mut resolved: PathBuf = crate::sync::resolve_root(raw)?.components().collect();
+    if let Some(prefix) = resolved.ancestors().find(|p| p.components().next_back() == Some(std::path::Component::ParentDir)) {
+        let mut base = fs::canonicalize(prefix)?;
+        base.extend(resolved.strip_prefix(prefix).map_err(io::Error::other)?.components());
+        resolved = base;
     }
-    if out.as_os_str().is_empty() { PathBuf::from("/") } else { out }
+    if resolved.to_str().is_none() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "the resolved path isn't valid UTF-8"));
+    }
+    Ok(resolved)
 }
 
 fn stat_entry(path: &Path) -> io::Result<FsEntry> {
@@ -118,13 +107,16 @@ fn stat_entry(path: &Path) -> io::Result<FsEntry> {
     let lstat_ctime_nanos = lmeta.ctime_nsec().clamp(0, 999_999_999) as u32;
     let followed = is_link.then(|| fs::metadata(path));
     let broken = followed.as_ref().map(Result::is_err);
-    let link_target = is_link.then(|| fs::read_link(path).ok()).flatten().map(|t| t.to_string_lossy().into_owned());
+    let link_target = is_link.then(|| fs::read_link(path).ok()).flatten().and_then(|t| t.into_os_string().into_string().ok());
     let meta = match followed {
         Some(Ok(target)) => target,
         _ => lmeta,
     };
     let is_dir = meta.is_dir();
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into());
+    let name = match path.file_name() {
+        Some(name) => name.to_str().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "the file name isn't valid UTF-8"))?.to_owned(),
+        None => "/".into(),
+    };
     Ok(FsEntry {
         name,
         is_dir,
@@ -695,11 +687,14 @@ fn do_rename(from: &Path, base_to: &Path, make_unique: bool, apply_default_mode:
 }
 
 fn do_remove(target: &Path, exp: &IdentityExpect, stage: bool) -> Result<(), String> {
-    let home_norm = crate::sync::home_dir().ok().map(|h| normalize_path(&h));
-    if target == Path::new("/") || home_norm.as_deref() == Some(target) {
+    let home = crate::sync::home_dir().ok();
+    if target == Path::new("/") || home.as_deref() == Some(target) {
         return Err("refusing to delete the root or home directory".into());
     }
     let meta = fs::symlink_metadata(target).map_err(|e| e.to_string())?;
+    if meta.is_dir() && home.and_then(|p| fs::metadata(p).ok()).is_some_and(|m| (m.dev(), m.ino()) == (meta.dev(), meta.ino())) {
+        return Err("refusing to delete the root or home directory".into());
+    }
     if let Some(d) = exp.dev
         && meta.dev() != d
     {
@@ -821,13 +816,19 @@ pub fn run(args: Vec<String>) -> ! {
                 Err(e) => fail_json(1, e),
             };
             let mut entries = Vec::new();
+            let mut omitted_names = 0;
             for item in rd.flatten() {
-                let name = item.file_name().to_string_lossy().into_owned();
-                if !hidden && name.starts_with('.') {
+                let name = item.file_name();
+                if !hidden && name.as_encoded_bytes().starts_with(b".") {
                     continue;
                 }
-                if entries.len() >= MAX_LIST_ENTRIES {
+                if entries.len() + omitted_names >= MAX_LIST_ENTRIES {
                     fail_json(1, format!("folder has more than {MAX_LIST_ENTRIES} entries"));
+                }
+                if name.to_str().is_none() {
+                    // A lossy name could send a later Delete to a sibling.
+                    omitted_names += 1;
+                    continue;
                 }
                 if let Ok(en) = stat_entry(&item.path()) {
                     entries.push(en);
@@ -839,6 +840,7 @@ pub fn run(args: Vec<String>) -> ! {
                 "resolved": dir.to_string_lossy(),
                 "free_bytes": free_bytes,
                 "total_bytes": total_bytes,
+                "omitted_names": omitted_names,
                 "entries": entries,
             }));
         }
@@ -1173,10 +1175,6 @@ mod tests {
         let entry = stat_entry(&f).unwrap();
         assert_eq!(entry.name, "hello.txt");
         assert!(!entry.is_dir && entry.size == 5);
-
-        assert_eq!(normalize_path(Path::new("/a/b/../c/./d")), PathBuf::from("/a/c/d"));
-        assert_eq!(resolve_path("/var/tmp/olo-qa-rex-tr"), PathBuf::from("/var/tmp/olo-qa-rex-tr"));
-        assert_eq!(resolve_path("/etc/hosts"), PathBuf::from("/etc/hosts"));
     }
 
     #[test]

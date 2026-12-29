@@ -59,6 +59,8 @@ pub struct ListResult {
     pub host: String,
     pub resolved: String,
     pub free_bytes: Option<u64>,
+    /// Names the host couldn't send without changing which file they name.
+    pub omitted_names: u64,
     pub entries: Vec<Entry>,
 }
 
@@ -68,6 +70,8 @@ pub struct StatResult {
     pub resolved: String,
     pub exists: bool,
     pub entry: Option<Entry>,
+    /// The link target as written on the host, when the helper reports it.
+    pub link_target: Option<String>,
     pub endpoint_id: Option<String>,
     pub dev: Option<u64>,
     pub ino: Option<u64>,

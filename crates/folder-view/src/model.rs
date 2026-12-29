@@ -54,6 +54,7 @@ pub struct Pane {
     pub first: bool,
     /// Free bytes reported by this pane's last listing worker (local or remote).
     pub free_bytes: Option<u64>,
+    pub omitted_names: u64,
     /// Disk change occurred in this pane while inactive; refresh free space once active.
     pub free_dirty: bool,
 }
@@ -70,6 +71,7 @@ impl Pane {
             loading: true,
             first: false,
             free_bytes: None,
+            omitted_names: 0,
             free_dirty: false,
         }
     }
@@ -214,7 +216,7 @@ impl FolderWin {
                     Ok(res) => {
                         counter.fetch_add(res.entries.len() as u64, std::sync::atomic::Ordering::Relaxed);
                         let canonical = fs::RexPath::new(&res.host, &res.resolved).with_scheme(rex.scheme).to_path_buf();
-                        (Ok(res.entries), res.free_bytes, Some(crate::remote::HostState::Connected), Some(canonical), false)
+                        (Ok(res.entries), res.free_bytes, Some(crate::remote::HostState::Connected), Some((canonical, res.omitted_names)), false)
                     }
                     Err(e) => {
                         let st = crate::remote::host_state(&rex);
@@ -245,12 +247,22 @@ impl FolderWin {
     }
 
     /// A listing came back; ignore it if a newer one was asked for since.
-    pub fn listed(&mut self, path: &Path, generation: u64, result: Result<Vec<Entry>, String>, free_bytes: Option<u64>, host_state: Option<crate::remote::HostState>, resolved: Option<PathBuf>) {
+    pub fn listed(
+        &mut self,
+        path: &Path,
+        generation: u64,
+        result: Result<Vec<Entry>, String>,
+        free_bytes: Option<u64>,
+        host_state: Option<crate::remote::HostState>,
+        resolved: Option<(PathBuf, u64)>,
+    ) {
         self.stamp += 1;
         let editing = self.rename_target();
         let sort = self.sort;
         let mut first = None;
+        let omitted_names = resolved.as_ref().map_or(0, |(_, n)| *n);
         if path == self.path && generation == self.root_generation {
+            self.omitted_names = omitted_names;
             self.loading = false;
             if let Some(st) = host_state {
                 self.remote_state = Some(st);
@@ -258,7 +270,7 @@ impl FolderWin {
             if free_bytes.is_some() || result.is_err() || fs::is_remote(path) {
                 self.free_bytes = free_bytes;
             }
-            if let Some(canon) = resolved
+            if let Some((canon, _)) = resolved
                 && canon != self.path
             {
                 if self.history.get(self.at) == Some(&self.path) {
@@ -292,6 +304,7 @@ impl FolderWin {
                 Ok(v) => {
                     let p = &mut self.panes[k];
                     p.loading = false;
+                    p.omitted_names = omitted_names;
                     if free_bytes.is_some() || fs::is_remote(path) {
                         p.free_bytes = free_bytes;
                     }

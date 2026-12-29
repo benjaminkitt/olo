@@ -1208,7 +1208,7 @@ impl Desktop {
 
     /// Opens `e`: a folder's window, a file by what opens its kind.
     fn open(&self, e: &Entry) {
-        if e.is_dir {
+        if e.is_dir && !e.is_link {
             to_hub(FolderAsk::Open { path: e.path.clone(), from: None });
         } else {
             fs::open(e);
