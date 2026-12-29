@@ -12108,6 +12108,18 @@ No custom kinds
 Assigning an existing extension moves it to this kind.
 No Ethernet adapter
 Plug in a USB or Thunderbolt adapter to see its settings.
+No IPv4 router
+No default IPv4 route
+Repair Ethernet
+Move services into the order you prefer. The check mark shows the one in use.
+Ethernet has no default IPv4 route.
+Ethernet has no default IPv4 route. Wi-Fi is in use.
+Olo can retry automatically while this connection is active.
+Apply or revert your changes in {} first.
+Repair requested. The default IPv4 route is still missing.
+NetworkManager didn’t allow the repair.
+Ethernet couldn’t be repaired.
+DHCP router:
 Starting a hotspot disconnects this adapter from Wi-Fi.
 Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
 Olo uses the first connected service. New services go last.

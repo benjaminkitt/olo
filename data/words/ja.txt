@@ -36331,6 +36331,42 @@ Ethernetアダプタがありません
 Plug in a USB or Thunderbolt adapter to see its settings.
 USBまたはThunderboltアダプタを接続すると設定が表示されます。
 
+No IPv4 router
+IPv4 ルーターなし
+
+No default IPv4 route
+IPv4 のデフォルト経路なし
+
+Repair Ethernet
+Ethernet を修復
+
+Move services into the order you prefer. The check mark shows the one in use.
+サービスを希望の順序に並べ替えてください。使用中のサービスにはチェックマークが付きます。
+
+Ethernet has no default IPv4 route.
+Ethernet に IPv4 のデフォルト経路がありません。
+
+Ethernet has no default IPv4 route. Wi-Fi is in use.
+Ethernet に IPv4 のデフォルト経路がありません。現在は Wi-Fi を使用しています。
+
+Olo can retry automatically while this connection is active.
+この接続が有効な間は、Olo が自動で再試行できます。
+
+Apply or revert your changes in {} first.
+先に「{}」で変更を適用するか、元に戻してください。
+
+Repair requested. The default IPv4 route is still missing.
+修復を要求しました。IPv4 のデフォルト経路はまだありません。
+
+NetworkManager didn’t allow the repair.
+NetworkManager が修復を許可しませんでした。
+
+Ethernet couldn’t be repaired.
+Ethernet を修復できませんでした。
+
+DHCP router:
+ルーター (DHCP):
+
 Starting a hotspot disconnects this adapter from Wi-Fi.
 ホットスポットを開始すると、このアダプタのWi-Fi接続が切れます。
 

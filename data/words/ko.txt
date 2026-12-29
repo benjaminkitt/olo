@@ -36331,6 +36331,42 @@ No Ethernet adapter
 Plug in a USB or Thunderbolt adapter to see its settings.
 USB 또는 Thunderbolt 어댑터를 연결하면 설정이 표시됩니다.
 
+No IPv4 router
+IPv4 라우터 없음
+
+No default IPv4 route
+기본 IPv4 경로 없음
+
+Repair Ethernet
+이더넷 복구
+
+Move services into the order you prefer. The check mark shows the one in use.
+서비스를 원하는 순서로 옮기세요. 사용 중인 서비스에는 체크 표시가 있습니다.
+
+Ethernet has no default IPv4 route.
+이더넷에 기본 IPv4 경로가 없습니다.
+
+Ethernet has no default IPv4 route. Wi-Fi is in use.
+이더넷에 기본 IPv4 경로가 없습니다. 현재 Wi-Fi를 사용 중입니다.
+
+Olo can retry automatically while this connection is active.
+이 연결이 활성화된 동안 Olo가 자동으로 다시 시도할 수 있습니다.
+
+Apply or revert your changes in {} first.
+먼저 “{}”에서 변경 사항을 적용하거나 되돌리세요.
+
+Repair requested. The default IPv4 route is still missing.
+복구를 요청했습니다. 기본 IPv4 경로가 아직 없습니다.
+
+NetworkManager didn’t allow the repair.
+NetworkManager가 복구를 허용하지 않았습니다.
+
+Ethernet couldn’t be repaired.
+이더넷을 복구할 수 없습니다.
+
+DHCP router:
+라우터(DHCP):
+
 Starting a hotspot disconnects this adapter from Wi-Fi.
 핫스팟을 시작하면 이 어댑터의 Wi-Fi 연결이 끊깁니다.
 

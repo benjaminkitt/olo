@@ -13348,9 +13348,36 @@ lint at a time).
     addresses by family, DNS servers and search domains, the DNS asked
     first and alone while it's up, `dns-priority` -50, so a full tunnel's
     names don't leak; unit-tested) and saved (`AddConnection`).
-  - **Service Order** (`order.rs`), as a Mac's Set Service Order: Ethernet
-    and Wi-Fi in the order traffic prefers them, the one in use checked,
-    Move Up / Move Down, Restore Order, Apply.
+  - **Service Order** (`order.rs`) lists Ethernet and Wi-Fi in the
+    preferred order. The check follows NetworkManager's primary device
+    when it has an active gateway. An IPv6 gateway can still work after
+    a link loses its IPv4 routes.
+  - **Repair Ethernet** appears on Ethernet and Service Order when a
+    managed wired connection keeps its leased address and router but
+    loses its IPv4 routes. In the real desktop, Deskbar follows route,
+    lease and connection signals. While the routes stay missing, it
+    retries after 5, 15, 45 and 135 seconds, then every five minutes.
+    A healthy link has no timer. Opening Preferences adds a read-only
+    listener. It never starts a second repair worker.
+
+    [The repair service](../crates/system/src/network/repair.rs) checks
+    the current owner, activation, policy, lease and applied version
+    again before acting. It passes the applied settings and version to
+    [NetworkManager’s Reapply](https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/gdbus-org.freedesktop.NetworkManager.Device.html)
+    with `preserve-external-ip` on NetworkManager 1.42 or later. It
+    leaves profile edits, Wi-Fi, external interfaces and deliberately
+    local connections alone. Automatic attempts need existing permission.
+    A successful D-Bus reply means NetworkManager accepted the request.
+    Check the routes again before reporting recovery.
+
+    Run `jato dev test -p olo-system --test nm_repair -- --ignored`
+    for the isolated D-Bus checks. For manual checks give `nm-fake`
+    a private bus, `--wired` and `--wifi Home`. Its `wired missing`
+    command removes the routes while retaining the lease. Try
+    `wired stuck` for a request that succeeds without restoring routes,
+    `wired ipv6` for a link with an IPv6 gateway and `wired local` for
+    a link that needs no repair. Use `wired restored` to return to
+    the healthy state.
   - **DNS** (`dns.rs`): servers and search domains for every link, a menu
     of public resolvers (Cloudflare, Google, Quad9, with their IPv6
     addresses) to start from, and what each link asks now.

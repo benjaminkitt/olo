@@ -19,7 +19,7 @@ use crate::{PanelView, form::Ui};
 
 pub struct Edit {
     /// The order as moved here, not yet applied.
-    pending: Option<Vec<Service>>,
+    pub(super) pending: Option<Vec<Service>>,
     list: ListModel,
 }
 
@@ -29,38 +29,55 @@ impl Edit {
     }
 }
 
-/// Each service's state: whether a link of its kind is connected (with a
-/// router: one traffic can go through), and whether there is one.
-fn service_state(s: Service, status: &Status) -> (bool, &'static str) {
-    let of_kind: Vec<_> = status.devices.iter().filter(|d| d.kind == s.kind()).collect();
-    let up = of_kind.iter().any(|d| d.connected() && d.gateway.is_some());
-    let text = if of_kind.is_empty() {
-        "No adapter"
-    } else if up {
-        "Connected"
-    } else if of_kind.iter().any(|d| d.connected()) {
-        "Connected, no router"
-    } else {
+/// A working IPv6 route can coexist with a missing IPv4 route.
+fn service_state(service: Service, status: &Status, extra: &Extra, in_use: bool) -> &'static str {
+    let mut devices = status.devices.iter().filter(|d| d.kind == service.kind()).peekable();
+    if devices.peek().is_none() {
+        return "No adapter";
+    }
+    let mut connected = false;
+    let mut addressed = false;
+    let mut missing = false;
+    for d in devices.filter(|d| d.connected()) {
+        if d.gateway.is_some() {
+            return if in_use { "In use" } else { "Connected" };
+        }
+        connected = true;
+        addressed |= !d.addresses.is_empty();
+        missing |= extra.candidate(d).is_some();
+    }
+    if missing {
+        "No default IPv4 route"
+    } else if in_use {
+        "In use"
+    } else if !connected {
         "Not connected"
-    };
-    (up, text)
+    } else if extra.repairs.is_some() && addressed {
+        "No IPv4 router"
+    } else {
+        "Connected"
+    }
 }
 
 pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: bool) {
     let applied = extra.conf.order.clone();
     let order = st.order.pending.clone().unwrap_or_else(|| applied.clone());
-    // In use: the first, as applied, that traffic can go through.
-    let in_use = applied.iter().find(|s| service_state(**s, status).0).copied();
-    ui.note("Olo uses the first connected service. New services go last.");
+    let primary = super::primary(status);
+    ui.note("Move services into the order you prefer. The check mark shows the one in use.");
     let rows = order.clone();
-    let states: Vec<&'static str> = order.iter().map(|s| olo_kit::words::tr(service_state(*s, status).1)).collect();
-    let columns = vec![Column::new("", 22.0), Column::new("Service", 200.0), Column::new("Status", 160.0)];
+    let states: Vec<_> = order.iter().map(|s| service_state(*s, status, extra, Some(s.kind()) == primary)).collect();
+    let columns = vec![Column::new("", 22.0), Column::new("Service", 164.0).no_sort().fits_title(), Column::new("Status", 224.0)];
     let list = ColumnListView::new(ui.cx, "service-order", &st.order.list, columns, rows.len(), move |_: &PanelView, cell, g| {
         let s = rows[cell.row];
         match cell.column {
-            0 if Some(s) == in_use => check(g, cell.bounds, cell.text_color),
+            0 if Some(s.kind()) == primary => {
+                check(g, cell.bounds, cell.text_color);
+                if states[cell.row] != "In use" {
+                    cell.say(olo_kit::words::tr("In use"));
+                }
+            }
             1 => cell.text(g, olo_kit::words::tr(s.name())),
-            2 => cell.text(g, states[cell.row]),
+            2 => cell.text(g, olo_kit::words::tr(states[cell.row])),
             _ => {}
         }
     })
@@ -121,6 +138,13 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
             .into_element(),
     );
     ui.note("Applying asks for an administrator's password once while this window is open.");
+    if let Some([candidate]) = extra.repairs.as_deref()
+        && let Some(device) = status.devices.iter().find(|d| extra.candidate(d) == Some(candidate))
+    {
+        let pending = super::ethernet::pending_tab(st.eth.unsaved(ui.cx), changed);
+        let label = olo_kit::widgets::StringView::new(super::interface_name(device));
+        super::ethernet::repair_row(ui, st.link, candidate, extra, busy, pending, label);
+    }
     ui.add(div().flex_1());
     ui.add(
         div()

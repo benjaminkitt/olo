@@ -712,11 +712,18 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
     let on_bluetooth = shared.clone();
     watch_bluetooth(move |b| publish(&on_bluetooth, |s| s.bluetooth = b));
     let on_links = shared.clone();
+    let repair = if cfg!(test) { None } else { olo_system::network::repair_worker::start() };
     if let Err(e) = olo_system::network::watch_links(move |l| {
         let wifi = l.wifi.as_ref().map(|w| (w.ssid.clone(), w.strength));
         let wired = l.wired.as_ref().map(|d| Wired { speed: d.speed });
         let (primary, portal) = (l.primary, l.portal.clone());
-        *links_cell().lock().unwrap() = l;
+        {
+            let mut previous = links_cell().lock().unwrap();
+            if let Some(repair) = repair {
+                repair.links(&previous, &l);
+            }
+            *previous = l;
+        }
         publish(&on_links, |s| {
             s.wifi = wifi.map(|(ssid, strength)| {
                 // (Of the same network: another's starts afresh.)

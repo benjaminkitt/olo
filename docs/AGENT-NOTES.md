@@ -10329,6 +10329,27 @@ reported “build paths changed” for unrelated dependencies. With
 the default feature list taken into account, the same 15 packages
 exported 18 programs in a single build.
 
+## When Rex says a LAN host hasn’t answered (2026-12-29)
+
+Check the time of the interruption against both ends. A desktop
+with a live gigabit cable used Wi-Fi because NetworkManager still
+had the Ethernet lease and address, but its subnet and default
+routes were gone. The DHCP router option and the active IP4Config
+gateway can disagree. Service Order shows the preferred order, and
+its check mark shows which link Olo can confirm is carrying traffic.
+
+Compare round trips to the same host over each interface. Check the
+route and active SSH connections after recovery. Rex times the oldest
+unanswered input. A later stall can have a different cause even if
+the banner looks the same. In this case the route and round trips
+stayed healthy during a second stall while the host ran out of swap.
+
+For regression tests, NetworkManager 1.58 could still report the old
+gateway 200 ms after losing the routes. Later, its active connection
+still claimed to be primary after the gateway had gone. Follow the IP
+configuration signals and check the leased address, gateway and route
+list on the same device. Keep all fault injection on a private bus.
+
 ## QA for an OTalk change and a publisher update (2026-12-29)
 
 Run the staged app in a disposable profile after checking the draft.

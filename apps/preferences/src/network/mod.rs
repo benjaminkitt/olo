@@ -35,7 +35,10 @@ use olo_kit::{
 use olo_system::{
     hosts::{Host, HostsFile},
     netconf::NetConf,
-    network::{self as nm, Device, Enterprise, Kind, Network, Status},
+    network::{
+        self as nm, Device, Enterprise, Kind, Network, Status,
+        repair::{self, Candidate, Outcome},
+    },
     shaping::{self, Shaping},
 };
 
@@ -49,6 +52,10 @@ enum Request {
     Forget(String),
     /// A wired link connected (its saved connection, or a new one).
     Connect(String),
+    /// NetworkManager reported a lease, route or activation change.
+    Routes,
+    /// The exact connection the person saw when they asked for a repair.
+    Repair(Box<Candidate>),
     /// A connection's IPv4 settings, and its link given them.
     Addressing {
         device: String,
@@ -85,8 +92,8 @@ enum Request {
     },
 }
 
-/// What the tabs past Wi-Fi show, read at the start, after each change
-/// and as the links change (not polled).
+/// What the tabs past Wi-Fi show. Settings follow link changes. The
+/// Ethernet page also follows traffic while it is visible.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Extra {
     /// Olo's conf.d file: the order and DNS of one's own.
@@ -95,6 +102,8 @@ pub(crate) struct Extra {
     pub hosts: Option<Result<(Vec<Host>, String), String>>,
     /// Each link's shaping (its interface).
     pub shaping: Vec<(String, Shaping)>,
+    /// Capture counters on the network worker, never while drawing the panel.
+    traffic: Vec<(String, (u64, u64))>,
     /// Each wired link's connection (its path, its saved connection) and
     /// that one's IPv4 settings.
     pub ipv4: Vec<(String, Option<String>, nm::Addressing)>,
@@ -102,14 +111,56 @@ pub(crate) struct Extra {
     pub vpns: Vec<nm::Vpn>,
     /// The hotspot this computer makes, if it's on.
     pub hotspot: Option<nm::Hotspot>,
+    /// None if the worker could not check the lease against the active routes.
+    repairs: Option<Vec<Candidate>>,
+    last_repair: Option<(Candidate, RepairNotice)>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum RepairNotice {
+    Submitted,
+    Blocked,
+    Failed,
+}
+
+impl Extra {
+    fn candidate(&self, d: &Device) -> Option<&Candidate> {
+        self.repairs.as_ref()?.iter().find(|c| d.connected() && d.gateway.is_none() && c.device == d.path && c.interface == d.interface)
+    }
+}
+
+/// NetworkManager can still name a link as primary after its routes
+/// disappear. Require a gateway on that exact adapter in either family.
+fn primary(status: &Status) -> Option<Kind> {
+    let path = status.primary_device.as_deref()?;
+    let d = status.devices.iter().find(|d| d.connected() && d.path == path && Some(d.kind) == status.primary)?;
+    (status.primary_ipv6 || d.gateway.is_some()).then_some(d.kind)
+}
+
+fn read_repairs(status: &Status) -> Option<Vec<Candidate>> {
+    if !status.devices.iter().any(|d| d.kind == Kind::Ethernet && d.connected() && d.gateway.is_none()) {
+        return Some(Vec::new());
+    }
+    repair::candidates().map_err(|e| tracing::warn!("NetworkManager: {e}")).ok()
+}
+
+fn read_traffic(status: Option<&Status>) -> Vec<(String, (u64, u64))> {
+    if private_bus() {
+        return Vec::new();
+    }
+    status.into_iter().flat_map(|s| &s.devices).filter(|d| d.kind == Kind::Ethernet).filter_map(|d| nm::traffic(&d.interface).map(|totals| (d.interface.clone(), totals))).collect()
 }
 
 fn read_extra(status: Option<&Status>) -> Extra {
     let devices: Vec<&Device> = status.map(|s| s.devices.iter().collect()).unwrap_or_default();
+    // A simulated adapter can have the same name as a host interface.
+    // The private bus has no kernel traffic counters or queues of its own.
+    let local = if private_bus() { &[] } else { devices.as_slice() };
     Extra {
         conf: NetConf::read(),
         hosts: Some(HostsFile::read().map(|(f, text)| (f.hosts(), text)).map_err(|e| e.to_string())),
-        shaping: devices.iter().map(|d| (d.interface.clone(), shaping::read(&d.interface).unwrap_or_default())).collect(),
+        shaping: local.iter().map(|d| (d.interface.clone(), shaping::read(&d.interface).unwrap_or_default())).collect(),
+        traffic: read_traffic(status),
         ipv4: devices
             .iter()
             .filter(|d| d.kind == Kind::Ethernet)
@@ -121,6 +172,8 @@ fn read_extra(status: Option<&Status>) -> Extra {
             .collect(),
         vpns: nm::vpns().unwrap_or_default(),
         hotspot: nm::hotspot().ok().flatten(),
+        repairs: status.and_then(read_repairs),
+        last_repair: None,
     }
 }
 
@@ -139,6 +192,7 @@ fn links_key(status: &Option<Result<Status, String>>) -> Vec<(String, u32, Optio
 
 #[derive(Default)]
 struct Shared {
+    traffic_readers: usize,
     /// None until first read; Err when NetworkManager isn't there.
     status: Option<Result<Status, String>>,
     extra: Extra,
@@ -174,6 +228,7 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                 if fake_networks() {
                     return fake_worker(&sh, &wake, &rx);
                 }
+                let mut refresh_routes = false;
                 let mut scanned: Option<Instant> = None;
                 let mut admin = admin::Admin::default();
                 let mut links: Option<Vec<(String, u32, Option<String>)>> = None;
@@ -191,11 +246,33 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                     let status = Some(status);
                     // What the other tabs show, as the links change.
                     let key = links_key(&status);
-                    let extra = (links.as_ref() != Some(&key)).then(|| read_extra(status.as_ref().and_then(|s| s.as_ref().ok())));
+                    let current = status.as_ref().and_then(|s| s.as_ref().ok());
+                    let extra = (links.as_ref() != Some(&key)).then(|| read_extra(current));
                     links = Some(key);
+                    // A renewed lease can change the router without changing the
+                    // profile or even the address. Read it only on a signal.
+                    let routes = (refresh_routes && extra.is_none()).then(|| current.and_then(read_repairs));
+                    // Use the existing status wakeup. Traffic can change
+                    // without a new address, connection or route.
+                    let traffic_visible = extra.is_none() && sh.lock().unwrap().traffic_readers != 0;
+                    let traffic = traffic_visible.then(|| read_traffic(current));
+                    refresh_routes = false;
                     let changed = {
                         let mut s = sh.lock().unwrap();
-                        let extra_changed = extra.is_some_and(|e| std::mem::replace(&mut s.extra, e) != s.extra);
+                        let mut extra_changed = extra.is_some_and(|e| std::mem::replace(&mut s.extra, e) != s.extra);
+                        if let Some(traffic) = traffic
+                            && traffic != s.extra.traffic
+                        {
+                            s.extra.traffic = traffic;
+                            extra_changed = true;
+                        }
+                        if let Some(routes) = routes
+                            && routes != s.extra.repairs
+                        {
+                            s.extra.repairs = routes;
+                            s.extra.last_repair = None;
+                            extra_changed = true;
+                        }
                         (std::mem::replace(&mut s.status, status.clone()) != status) | extra_changed
                     };
                     if changed {
@@ -206,6 +283,10 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                         Err(RecvTimeoutError::Timeout) => continue,
                         Err(RecvTimeoutError::Disconnected) => break,
                     };
+                    if matches!(req, Request::Routes) {
+                        refresh_routes = true;
+                        continue;
+                    }
                     if matches!(req, Request::EndAdmin) {
                         admin.end();
                         continue;
@@ -217,6 +298,7 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                     }
                     wake();
                     let mut done = None;
+                    let mut notice = None;
                     // The root helper's own words, when it said no.
                     let mut said: Option<String> = None;
                     // (The same error as the other requests', large or not.)
@@ -228,7 +310,20 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                         })
                     };
                     let r = match req {
-                        Request::EndAdmin => Ok(()),
+                        Request::EndAdmin | Request::Routes => Ok(()),
+                        Request::Repair(candidate) => {
+                            let result = match repair::attempt(&candidate, false) {
+                                Ok(Outcome::Submitted) => Some(RepairNotice::Submitted),
+                                Ok(Outcome::Blocked) => Some(RepairNotice::Blocked),
+                                Ok(Outcome::Obsolete) => None,
+                                Err(e) => {
+                                    tracing::warn!("NetworkManager: {e}");
+                                    Some(RepairNotice::Failed)
+                                }
+                            };
+                            notice = result.map(|r| (*candidate, r));
+                            Ok(())
+                        }
                         Request::VpnUp(p) => nm::vpn_up(&p).map_err(|e| (e, tr("The VPN couldn't be connected."))),
                         Request::Deactivate(a) => nm::deactivate(&a).map_err(|e| (e, tr("It couldn't be disconnected."))),
                         Request::Delete(p) => nm::delete_profile(&p).map_err(|e| (e, tr("The VPN couldn't be removed."))),
@@ -298,14 +393,18 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                     });
                     // What the change changed, read at once.
                     let status = nm::status().map_err(|e| e.to_string());
-                    let extra = read_extra(status.as_ref().ok());
+                    let mut extra = read_extra(status.as_ref().ok());
+                    // Reapply only submits a request. Show the outcome while the
+                    // same lease still lacks a route. Never infer success from it.
+                    extra.last_repair = notice.filter(|(c, _)| extra.repairs.as_ref().is_some_and(|repairs| repairs.contains(c)));
+                    let status = Some(status);
+                    links = Some(links_key(&status));
                     let mut s = sh.lock().unwrap();
                     s.busy = false;
                     s.error = error;
                     s.done = done.filter(|_| ok);
                     s.extra = extra;
-                    s.status = Some(status);
-                    links = Some(links_key(&s.status));
+                    s.status = status;
                     drop(s);
                     wake();
                 }
@@ -322,13 +421,19 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
 /// empty value, or one that isn't text, names none: `olo_system` would go to
 /// this computer's NetworkManager with it.
 fn fake_networks() -> bool {
-    let own_bus = std::env::var("OLO_NM_BUS").is_ok_and(|address| !address.is_empty());
-    (cfg!(test) && !own_bus) || (cfg!(debug_assertions) && std::env::var_os("OLO_FAKE_NETWORKS").is_some())
+    (cfg!(test) && !private_bus()) || (cfg!(debug_assertions) && std::env::var_os("OLO_FAKE_NETWORKS").is_some())
+}
+
+fn private_bus() -> bool {
+    std::env::var("OLO_NM_BUS").is_ok_and(|address| !address.is_empty())
 }
 
 fn fake_status() -> Status {
     let net = |ssid: &str, strength, secure, enterprise| Network { ssid: ssid.into(), strength, secure, enterprise, key_mgmt: "wpa-psk", ap: format!("/ap/{ssid}"), active: false, known: false };
     Status {
+        primary: None,
+        primary_device: None,
+        primary_ipv6: false,
         wireless_enabled: true,
         wireless_hardware: true,
         devices: vec![Device {
@@ -398,6 +503,9 @@ pub struct State {
     password: Child<TextField>,
     device: usize,
     link: &'static Link,
+    /// A panel owns its subscription. Closing it stops the route listener.
+    _routes: Option<nm::repair_worker::Watch>,
+    reading_traffic: bool,
     eth: ethernet::Edit,
     order: order::Edit,
     dns: dns::Edit,
@@ -411,6 +519,9 @@ pub struct State {
 impl Drop for State {
     /// The panel closed: the root helper, if it was started, let go.
     fn drop(&mut self) {
+        if self.reading_traffic {
+            self.link.shared.lock().unwrap().traffic_readers -= 1;
+        }
         let _ = self.link.tx.send(Request::EndAdmin);
     }
 }
@@ -504,12 +615,24 @@ impl State {
             TextFieldEvent::Changed => cx.notify(),
             _ => {}
         });
+        let link = link(olo_kit::proxy());
+        let routes = if fake_networks() {
+            None
+        } else {
+            nm::repair_worker::watch(move || {
+                let _ = link.tx.send(Request::Routes);
+            })
+            .map_err(|e| tracing::warn!("NetworkManager: {e}"))
+            .ok()
+        };
         State {
             list: ListModel::new(false),
             selected: None,
             password,
             device: 0,
-            link: link(olo_kit::proxy()),
+            link,
+            _routes: routes,
+            reading_traffic: false,
             eth: ethernet::Edit::new(cx),
             order: order::Edit::new(cx),
             dns: dns::Edit::new(cx),
@@ -572,7 +695,15 @@ fn state_of(v: &mut PanelView) -> Option<&mut State> {
 pub fn ui(ui: &mut Ui, st: &mut State, section: Page) {
     ui.small_notes(true);
     let (status, extra, busy, error, done) = {
-        let sh = st.link.shared.lock().unwrap();
+        let mut sh = st.link.shared.lock().unwrap();
+        if st.reading_traffic != (section == Page::Ethernet) {
+            st.reading_traffic = section == Page::Ethernet;
+            if st.reading_traffic {
+                sh.traffic_readers += 1;
+            } else {
+                sh.traffic_readers -= 1;
+            }
+        }
         (sh.status.clone(), sh.extra.clone(), sh.busy, sh.error.clone(), sh.done.clone())
     };
     let status = match status {
@@ -591,7 +722,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, section: Page) {
         Page::Dns => dns::ui(ui, st, &status, &extra, busy),
         Page::Hosts => hosts_tab::ui(ui, st, &extra, busy),
         Page::Shaping => shaping_tab::ui(ui, st, &status, &extra, busy),
-        Page::Details => details(ui, st, &status),
+        Page::Details => details(ui, st, &status, &extra),
     }
     if busy {
         ui.note("Working…");
@@ -1049,7 +1180,7 @@ fn interface_name(d: &Device) -> SharedString {
     olo_kit::tr!("{} ({})", d.interface, olo_kit::words::tr(kind)).into()
 }
 
-fn details(ui: &mut Ui, st: &mut State, status: &Status) {
+fn details(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra) {
     if status.devices.is_empty() {
         ui.note("There are no network interfaces.");
         return;
@@ -1068,11 +1199,15 @@ fn details(ui: &mut Ui, st: &mut State, status: &Status) {
     ui.add(separator());
     let d: &Device = &status.devices[st.device];
     let none = olo_kit::words::tr("None").to_owned();
+    let repair = extra.candidate(d);
     let rows_of = [
-        ("Status:", olo_kit::words::tr(d.state_text()).to_owned()),
+        ("Status:", tr(if repair.is_some() { "No default IPv4 route" } else { d.state_text() }).to_owned()),
         ("Connection:", d.connection.clone().unwrap_or_else(|| none.clone())),
         ("IP address:", if d.addresses.is_empty() { none.clone() } else { d.addresses.join(", ") }),
-        ("Router:", d.gateway.clone().unwrap_or_else(|| none.clone())),
+        match repair {
+            Some(c) => ("DHCP router:", c.router().to_string()),
+            None => ("Router:", d.gateway.clone().unwrap_or_else(|| none.clone())),
+        },
         ("DNS servers:", if d.dns.is_empty() { none.clone() } else { d.dns.join(", ") }),
         ("Hardware address:", if d.hw_address.is_empty() { none.clone() } else { d.hw_address.clone() }),
         ("Speed:", d.speed.map_or_else(|| olo_kit::words::tr("Unknown").to_owned(), nm::speed_text)),
@@ -1098,6 +1233,63 @@ mod tests {
             if ran.is_none() {
                 assert!(fake_networks());
                 return;
+            }
+        }
+    }
+
+    /// Both interfaces have addresses. Wi-Fi can carry traffic even with
+    /// Ethernet first, and NetworkManager can leave a stale primary after
+    /// a route disappears.
+    #[test]
+    fn service_order_marks_only_a_working_primary() {
+        if own_program_with("network::tests::service_order_marks_only_a_working_primary", |cmd| {
+            cmd.env_remove("OLO_NM_BUS");
+        })
+        .is_some()
+        {
+            return;
+        }
+        let mut lint = olo_kit::lint::Lint::new();
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let panel = panel::Panel::Network;
+        let section = panel.sections().iter().position(|s| s.page == panel::Page::Network(Page::Order)).unwrap();
+        let (width, height) = panel.design();
+        let options = WindowOptions::new(panel.window_title(), width, height).fits_content();
+        let mut status = fake_status();
+        let wifi = &mut status.devices[0];
+        wifi.state = 100;
+        wifi.addresses = vec!["192.0.2.2/24".into()];
+        wifi.gateway = Some("192.0.2.1".into());
+        let mut wired = wifi.clone();
+        wired.path = "/fake/eth0".into();
+        wired.interface = "eth0".into();
+        wired.kind = Kind::Ethernet;
+        wired.addresses = vec!["198.51.100.2/24".into()];
+        status.devices.push(wired);
+        for (primary, gateway, ipv6, in_use) in [(0, true, false, Some("Wi-Fi")), (1, false, false, None), (1, false, true, Some("Ethernet"))] {
+            let mut snapshot = status.clone();
+            snapshot.devices[1].gateway = gateway.then(|| "198.51.100.1".into());
+            snapshot.primary = Some(snapshot.devices[primary].kind);
+            snapshot.primary_device = Some(snapshot.devices[primary].path.clone());
+            snapshot.primary_ipv6 = ipv6;
+            let nodes = lint.tree_after(
+                &options,
+                move |cx| PanelView::new(panel, Default::default(), cx),
+                move |view, cx| {
+                    // Keep each snapshot independent of the Wi-Fi example worker.
+                    static FIXTURE: OnceLock<Link> = OnceLock::new();
+                    let link = FIXTURE.get_or_init(|| Link { shared: Default::default(), tx: channel().0 });
+                    link.shared.lock().unwrap().status = Some(Ok(snapshot.clone()));
+                    state_of(view).unwrap().link = link;
+                    view.show_section(section, cx);
+                },
+            );
+            let rows: Vec<_> = nodes.iter().filter(|n| n.role == "Row").filter_map(|n| n.name.as_deref()).collect();
+            assert!(rows.iter().any(|r| r.contains(tr("Ethernet"))) && rows.iter().any(|r| r.contains(tr("Wi-Fi"))), "{rows:?}");
+            let marked: Vec<_> = rows.iter().filter(|r| r.contains(tr("In use"))).collect();
+            match in_use {
+                Some(service) => assert!(marked.len() == 1 && marked[0].contains(tr(service)), "{rows:?}"),
+                None => assert!(marked.is_empty(), "{rows:?}"),
             }
         }
     }

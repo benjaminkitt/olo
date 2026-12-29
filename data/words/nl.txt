@@ -36676,6 +36676,42 @@ Geen ethernetadapter
 Plug in a USB or Thunderbolt adapter to see its settings.
 Sluit een USB- of Thunderbolt-adapter aan om de instellingen te zien.
 
+No IPv4 router
+Geen IPv4-router
+
+No default IPv4 route
+Geen standaardroute voor IPv4
+
+Repair Ethernet
+Ethernet herstellen
+
+Move services into the order you prefer. The check mark shows the one in use.
+Zet de diensten in de gewenste volgorde. Het vinkje geeft aan welke dienst in gebruik is.
+
+Ethernet has no default IPv4 route.
+Ethernet heeft geen standaardroute voor IPv4.
+
+Ethernet has no default IPv4 route. Wi-Fi is in use.
+Ethernet heeft geen standaardroute voor IPv4. Wifi is in gebruik.
+
+Olo can retry automatically while this connection is active.
+Zolang deze verbinding actief is, kan Olo het automatisch opnieuw proberen.
+
+Apply or revert your changes in {} first.
+Pas eerst de wijzigingen in ‘{}’ toe of draai ze terug.
+
+Repair requested. The default IPv4 route is still missing.
+Herstel aangevraagd. De standaardroute voor IPv4 ontbreekt nog steeds.
+
+NetworkManager didn’t allow the repair.
+NetworkManager heeft het herstel niet toegestaan.
+
+Ethernet couldn’t be repaired.
+Ethernet kon niet worden hersteld.
+
+DHCP router:
+Router (DHCP):
+
 Starting a hotspot disconnects this adapter from Wi-Fi.
 Bij het starten van een hotspot verbreekt deze adapter de wifi-verbinding.
 

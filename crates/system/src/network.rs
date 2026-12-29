@@ -7,6 +7,9 @@ use zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use crate::{Result, bus};
 
+pub mod repair;
+pub mod repair_worker;
+
 const DEST: &str = "org.freedesktop.NetworkManager";
 const NM_PATH: &str = "/org/freedesktop/NetworkManager";
 const NM: &str = "org.freedesktop.NetworkManager";
@@ -291,12 +294,7 @@ fn links_and_paths() -> Result<(Links, Vec<String>)> {
         });
         links.wifi_device = Some(d);
     }
-    let primary: String = bus::property(c, DEST, NM_PATH, NM, "PrimaryConnectionType").unwrap_or_default();
-    links.primary = match primary.as_str() {
-        "802-11-wireless" => Some(Kind::Wifi),
-        "802-3-ethernet" => Some(Kind::Ethernet),
-        _ => None,
-    };
+    links.primary = primary(c);
     let shown: Vec<&Device> = links.wifi_device.iter().chain(links.wired.iter()).collect();
     links.portal = portal_of(c, &shown);
     // (A Wi-Fi network by the name it goes by, as the tray says it.)
@@ -435,10 +433,18 @@ pub fn speed_text(mbps: u32) -> String {
 
 /// A link's bytes received and sent so far (its interface's counters).
 pub fn traffic(interface: &str) -> Option<(u64, u64)> {
-    traffic_in("/sys/class/net", interface)
+    let root = crate::netconf::root();
+    if root == std::path::Path::new("/") && std::env::var_os("OLO_NM_BUS").is_some_and(|s| !s.is_empty()) {
+        // A private network can reuse the name of a real adapter.
+        return None;
+    }
+    traffic_in(root.join("sys/class/net").to_str()?, interface)
 }
 
 fn traffic_in(root: &str, interface: &str) -> Option<(u64, u64)> {
+    if matches!(interface, "" | "." | "..") || interface.contains('/') {
+        return None;
+    }
     let read = |what: &str| std::fs::read_to_string(format!("{root}/{interface}/statistics/{what}")).ok()?.trim().parse::<u64>().ok();
     Some((read("rx_bytes")?, read("tx_bytes")?))
 }
@@ -646,11 +652,39 @@ pub struct Status {
     pub wireless_enabled: bool,
     /// The radio's hardware switch allows it.
     pub wireless_hardware: bool,
+    /// The link NetworkManager is using. The configured order only
+    /// describes which link it should prefer when both have routes.
+    pub primary: Option<Kind>,
+    /// NetworkManager device path for the primary link, if unambiguous.
+    pub primary_device: Option<String>,
+    /// The primary link has an IPv6 default with an active gateway.
+    pub primary_ipv6: bool,
     pub devices: Vec<Device>,
     /// Networks in range, strongest first; the one in use first of all.
     pub networks: Vec<Network>,
     /// A network that wants its sign-in page first ([`Portal`]).
     pub portal: Option<Portal>,
+}
+
+fn primary(c: &zbus::blocking::Connection) -> Option<Kind> {
+    match bus::property::<String>(c, DEST, NM_PATH, NM, "PrimaryConnectionType").as_deref() {
+        Ok("802-11-wireless") => Some(Kind::Wifi),
+        Ok("802-3-ethernet") => Some(Kind::Ethernet),
+        _ => None,
+    }
+}
+
+fn primary_path(c: &zbus::blocking::Connection) -> Option<(String, bool)> {
+    let active: OwnedObjectPath = bus::property(c, DEST, NM_PATH, NM, "PrimaryConnection").ok()?;
+    if active.as_str() == "/" {
+        return None;
+    }
+    let attached: Vec<OwnedObjectPath> = bus::property(c, DEST, active.as_str(), ACTIVE, "Devices").ok()?;
+    let [device] = attached.as_slice() else { return None };
+    let ipv6 = bus::property::<bool>(c, DEST, active.as_str(), ACTIVE, "Default6").unwrap_or(false)
+        && bus::property::<OwnedObjectPath>(c, DEST, active.as_str(), ACTIVE, "Ip6Config")
+            .is_ok_and(|ip| ip.as_str() != "/" && str_prop(ip.as_str(), "org.freedesktop.NetworkManager.IP6Config", "Gateway").parse::<std::net::Ipv6Addr>().is_ok_and(|a| !a.is_unspecified()));
+    Some((device.to_string(), ipv6))
 }
 
 fn str_prop(dev: &str, iface: &str, name: &str) -> String {
@@ -765,7 +799,9 @@ pub fn status() -> Result<Status> {
     }
     networks.sort_by(|a, b| b.active.cmp(&a.active).then(b.strength.cmp(&a.strength)).then(a.ssid.to_lowercase().cmp(&b.ssid.to_lowercase())));
     let portal = portal_of(c, &devices.iter().collect::<Vec<_>>());
-    Ok(Status { wireless_enabled, wireless_hardware, devices, networks, portal })
+    let primary = primary(c);
+    let (primary_device, primary_ipv6) = primary.and_then(|_| primary_path(c)).map_or((None, false), |(path, v6)| (Some(path), v6));
+    Ok(Status { wireless_enabled, wireless_hardware, devices, networks, portal, primary, primary_device, primary_ipv6 })
 }
 
 /// Have NetworkManager read its configuration files again (after one
@@ -1819,7 +1855,7 @@ mod links_tests {
         assert_eq!(traffic_in(root, "test0"), None);
         std::fs::write(stats.join("tx_bytes"), "42\n").unwrap();
         assert_eq!(traffic_in(root, "test0"), Some((5000000001, 42)));
-        if std::path::Path::new("/sys/class/net").is_dir() {
+        if std::path::Path::new("/sys/class/net").is_dir() && std::env::var_os("OLO_NM_BUS").is_none() && std::env::var_os("OLO_NET_ROOT").is_none() {
             assert!(traffic("lo").is_some());
         }
         assert!(traffic("no-such-link").is_none());

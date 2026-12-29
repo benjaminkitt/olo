@@ -36676,6 +36676,42 @@ Aucun adaptateur Ethernet
 Plug in a USB or Thunderbolt adapter to see its settings.
 Branchez un adaptateur USB ou Thunderbolt pour voir ses réglages.
 
+No IPv4 router
+Pas de routeur IPv4
+
+No default IPv4 route
+Pas de route IPv4 par défaut
+
+Repair Ethernet
+Réparer Ethernet
+
+Move services into the order you prefer. The check mark shows the one in use.
+Placez les services dans l’ordre souhaité. La coche indique le service utilisé.
+
+Ethernet has no default IPv4 route.
+Ethernet n’a pas de route IPv4 par défaut.
+
+Ethernet has no default IPv4 route. Wi-Fi is in use.
+Ethernet n’a pas de route IPv4 par défaut. Le Wi-Fi est utilisé.
+
+Olo can retry automatically while this connection is active.
+Olo peut réessayer automatiquement tant que cette connexion est active.
+
+Apply or revert your changes in {} first.
+Dans « {} », appliquez d’abord vos modifications ou rétablissez les réglages enregistrés.
+
+Repair requested. The default IPv4 route is still missing.
+Réparation demandée. La route IPv4 par défaut manque toujours.
+
+NetworkManager didn’t allow the repair.
+NetworkManager n’a pas autorisé la réparation.
+
+Ethernet couldn’t be repaired.
+Impossible de réparer Ethernet.
+
+DHCP router:
+Routeur (DHCP) :
+
 Starting a hotspot disconnects this adapter from Wi-Fi.
 Le démarrage du point d’accès déconnecte cet adaptateur du Wi-Fi.
 

@@ -36676,6 +36676,42 @@ Nessun adattatore Ethernet
 Plug in a USB or Thunderbolt adapter to see its settings.
 Collega un adattatore USB o Thunderbolt per vederne le impostazioni.
 
+No IPv4 router
+Nessun router IPv4
+
+No default IPv4 route
+Nessun percorso IPv4 predefinito
+
+Repair Ethernet
+Ripara Ethernet
+
+Move services into the order you prefer. The check mark shows the one in use.
+Disponi i servizi nell’ordine che preferisci. Il segno di spunta indica quello in uso.
+
+Ethernet has no default IPv4 route.
+Ethernet non ha un percorso IPv4 predefinito.
+
+Ethernet has no default IPv4 route. Wi-Fi is in use.
+Ethernet non ha un percorso IPv4 predefinito. È in uso il Wi-Fi.
+
+Olo can retry automatically while this connection is active.
+Olo può riprovare automaticamente finché questa connessione è attiva.
+
+Apply or revert your changes in {} first.
+In “{}”, applica prima le modifiche o ripristina le impostazioni salvate.
+
+Repair requested. The default IPv4 route is still missing.
+Riparazione richiesta. Manca ancora il percorso IPv4 predefinito.
+
+NetworkManager didn’t allow the repair.
+NetworkManager non ha autorizzato la riparazione.
+
+Ethernet couldn’t be repaired.
+Impossibile riparare Ethernet.
+
+DHCP router:
+Router (DHCP):
+
 Starting a hotspot disconnects this adapter from Wi-Fi.
 Avviando l’hotspot, l’adattatore si disconnette dal Wi-Fi.
 
