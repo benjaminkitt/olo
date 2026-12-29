@@ -412,7 +412,23 @@ impl Worker<'_> {
                     // out of `files` and `info`. An Empty Trash waits for both, as
                     // for any move there: BUG-22.)
                     let mut mover = Moving::new(self, s, &trash);
-                    let receipt = olo_files::trash::move_to_trash_recorded(&trash, s, origin, || self.check(), |_, to| mover.publish_to_trash(to)).map_err(|e| context(e, origin))?;
+                    let receipt = olo_files::trash::move_to_trash_recorded(&trash, s, origin, || self.check(), |_, to| mover.publish_to_trash(to)).map_err(|e| {
+                        mover.report_cleanup(&mut out.stayed);
+                        // If publication succeeded but the record changed,
+                        // the error about Undo must not hide a partial move.
+                        if let Some((at, why)) = mover.left.take() {
+                            let partial = olo_kit::tr!(
+                                "“{}” was copied to “{}”, but what it came from, “{}”, couldn’t all be removed: {}",
+                                fs::leaf_name(origin),
+                                at.display(),
+                                origin.display(),
+                                why.sentence()
+                            );
+                            io::Error::other(format!("{partial}\n\n{e}"))
+                        } else {
+                            context(e, origin)
+                        }
+                    })?;
                     let target = moved_or(Ok(receipt.at.clone()), &mut mover, origin, &mut out.stayed)?;
                     moved.push((origin.clone(), target));
                     out.trashed.push(receipt);
@@ -523,8 +539,10 @@ impl Worker<'_> {
         self.check()?;
         self.p.total_items.fetch_add(1, Ordering::Relaxed);
         if sfs::symlink_metadata(p)?.is_dir() {
-            // (A folder that can't be read is an error, not an empty one.)
-            for e in sfs::read_dir(p)? {
+            // Keep counting the directory we opened. If someone
+            // substituted a link, don't count anything through it.
+            let folder = open_dir(p)?;
+            for e in sfs::read_dir(by_fd(&folder))? {
                 self.count_items(&e?.path())?;
             }
         }
@@ -940,7 +958,7 @@ impl Worker<'_> {
                 self.p.total_items.store(sources.len() as u64, Ordering::Relaxed);
                 for s in sources {
                     if !fs::is_remote(s) {
-                        let _ = self.measure(s);
+                        self.measure_bytes(s)?;
                     } else if let Some(rp) = fs::rex_path(s)
                         && let Ok(st) = crate::rex::stat(&rp)
                         && let Some(e) = st.entry
@@ -956,8 +974,8 @@ impl Worker<'_> {
                         Some(d) => d.to_owned(),
                         None => fs::parent_of(s).ok_or_else(|| io::Error::other("no destination folder"))?,
                     };
-                    let made = self.copy_any(s, &dir).map_err(|e| context(e, s))?;
-                    created.push(made);
+                    let copied = self.copy_any_checked(s, &dir, false, &mut out.stayed).map_err(|e| context(e, s))?;
+                    created.push(copied.made);
                     self.p.done_items.fetch_add(1, Ordering::Relaxed);
                 }
             }
@@ -966,8 +984,11 @@ impl Worker<'_> {
                 self.p.total_items.store(sources.len() as u64, Ordering::Relaxed);
                 for s in sources {
                     if !fs::is_remote(s) {
-                        let _ = self.measure(s);
+                        if fs::is_remote(dir) || crosses(s, dir) {
+                            self.measure_bytes(s)?;
+                        }
                     } else if let Some(rp) = fs::rex_path(s)
+                        && !fs::rex_path(dir).is_some_and(|to| rp.same_host(&to))
                         && let Ok(st) = crate::rex::stat(&rp)
                         && let Some(e) = st.entry
                     {
@@ -991,13 +1012,18 @@ impl Worker<'_> {
                             // same move as everywhere else — a no-replace rename, or
                             // a staged copy published whole, its source let go of
                             // only once that is done and verified.
+                            if s.parent().is_some_and(|here| same_folder(here, dir)) {
+                                self.p.done_items.fetch_add(1, Ordering::Relaxed);
+                                continue;
+                            }
                             let mut mover = Moving::new(self, s, dir);
-                            let target = fs::move_into_free(dir, s.file_name().unwrap_or_default(), s, |_, to| mover.to(to)).map_err(|e| context(e, s))?;
+                            let went = fs::move_into_free(dir, s.file_name().unwrap_or_default(), s, |_, to| mover.to(to)).map_err(|e| context(e, s));
+                            let target = moved_or(went, &mut mover, s, &mut out.stayed)?;
                             moved.push((s.clone(), target.clone()));
                             created.push(target);
                         }
                         _ => {
-                            let copied = self.copy_any_checked(s, dir, true).map_err(|e| context(e, s))?;
+                            let copied = self.copy_any_checked(s, dir, true, &mut out.stayed).map_err(|e| context(e, s))?;
                             // Only remove source when the transfer explicitly confirmed
                             // completeness AND source identity/endpoint matches what was copied.
                             if !copied.complete {
@@ -1033,11 +1059,7 @@ impl Worker<'_> {
     }
 
     /// Copy one source (`s`, local or `rex://`) into folder `dir` (local or `rex://`).
-    fn copy_any(&self, s: &Path, dir: &Path) -> io::Result<PathBuf> {
-        self.copy_any_checked(s, dir, false).map(|c| c.made)
-    }
-
-    fn copy_any_checked(&self, s: &Path, dir: &Path, for_move: bool) -> io::Result<CopiedItem> {
+    fn copy_any_checked(&self, s: &Path, dir: &Path, for_move: bool, stayed: &mut Option<Leftovers>) -> io::Result<CopiedItem> {
         let leaf = fs::leaf_name(s);
         let same_parent = fs::parent_of(s).as_deref() == Some(dir);
         let wanted_name = if same_parent { fs::copy_name(&leaf) } else { leaf };
@@ -1089,22 +1111,30 @@ impl Worker<'_> {
                 }
                 let is_dir = st.entry.as_ref().is_some_and(|e| e.is_dir && !e.is_link);
                 let expect_res = crate::rex::RemoveExpect::from_stat(&st);
-                let stage_guard = StageDir::claim(Path::new("/var/tmp"))?;
-                let dl = crate::rex::download_checked(&sr, &stage_guard.0, &wanted_name, is_dir, self.p, self.cancel, Some(self.cancel_wake))?;
-                let expect_res = expect_res.and_then(|exp| {
-                    if let Some(dl_ep) = &dl.endpoint_id
-                        && exp.endpoint_id != *dl_ep
-                    {
-                        return Err("Source host endpoint changed between stat and download.".into());
+                let mut stage = StageDir::claim(Path::new("/var/tmp"))?;
+                let result = (|| {
+                    let dl = crate::rex::download_checked(&sr, &stage.path, &wanted_name, is_dir, self.p, self.cancel, Some(self.cancel_wake))?;
+                    if !same_folder(&stage.path, &by_fd(&stage.fd)) {
+                        return Err(io::Error::other(olo_kit::words::tr("The destination folder changed during the copy.")));
                     }
-                    Ok(exp)
-                });
-                let up = crate::rex::upload_checked(&dl.path, &dr, &wanted_name, is_dir, self.p, self.cancel, Some(self.cancel_wake))?;
-                Ok(CopiedItem { made: up.path.to_path_buf(), complete: dl.complete && up.complete, remote_source: Some((sr, is_dir, expect_res)), local_source: None })
+                    let expect_res = expect_res.and_then(|exp| {
+                        if let Some(dl_ep) = &dl.endpoint_id
+                            && exp.endpoint_id != *dl_ep
+                        {
+                            return Err("Source host endpoint changed between stat and download.".into());
+                        }
+                        Ok(exp)
+                    });
+                    let up = crate::rex::upload_checked(&dl.path, &dr, &wanted_name, is_dir, self.p, self.cancel, Some(self.cancel_wake))?;
+                    Ok(CopiedItem { made: up.path.to_path_buf(), complete: dl.complete && up.complete, remote_source: Some((sr, is_dir, expect_res)), local_source: None })
+                })();
+                report(stayed, stage.clean(false));
+                result
             }
             (None, None) => {
                 let target = fs::copy_target(s, dir);
-                self.copy(s, &target)?;
+                // A mixed job counts selected items, like a move.
+                self.copy_as(s, &target, false)?;
                 Ok(CopiedItem { made: target, complete: true, remote_source: None, local_source: None })
             }
         }
@@ -1130,6 +1160,7 @@ struct Moving<'a, 'w> {
     stage_in: &'a Path,
     manifest: Option<LocalSourceManifest>,
     staged: Option<Staged>,
+    cleanup: Option<Leftovers>,
     /// Published at this path, with part of its source not let go of, and
     /// why (`to` said `There`).
     left: Option<(PathBuf, Why)>,
@@ -1140,22 +1171,26 @@ struct Moving<'a, 'w> {
 /// file to the target.
 struct Staged {
     dir: StageDir,
-    fd: File,
     child: OsString,
 }
 
-fn sync_volume(dir: &File) {
-    // SAFETY: the directory stays open for the call.
-    let _result = unsafe { libc::syncfs(dir.as_raw_fd()) };
+fn sync_volume(dir: &File) -> io::Result<()> {
+    let fd = dir.as_raw_fd();
     #[cfg(test)]
-    if _result == 0 {
-        tests::SYNCED_DEVICE.set(Some(dir.metadata().unwrap().dev()));
+    let fd = if tests::FAIL_SYNC.replace(false) { -1 } else { fd };
+    // SAFETY: the directory stays open for the call. A test can ask
+    // the kernel for a failed flush with an invalid descriptor.
+    if unsafe { libc::syncfs(fd) } != 0 {
+        return Err(io::Error::last_os_error());
     }
+    #[cfg(test)]
+    tests::SYNCED_DEVICE.set(Some(dir.metadata()?.dev()));
+    Ok(())
 }
 
 impl<'a, 'w> Moving<'a, 'w> {
     fn new(w: &'a Worker<'w>, from: &'a Path, stage_in: &'a Path) -> Self {
-        Self { w, from, stage_in, manifest: None, staged: None, left: None }
+        Self { w, from, stage_in, manifest: None, staged: None, cleanup: None, left: None }
     }
 
     /// `from` moved to `to`, never over anything there: `EEXIST` where the name
@@ -1175,7 +1210,7 @@ impl<'a, 'w> Moving<'a, 'w> {
             let at = match stage {
                 None => from,
                 Some(stage) => {
-                    child = PathBuf::from(format!("/proc/self/fd/{}", stage.fd.as_raw_fd())).join(&stage.child);
+                    child = by_fd(&stage.dir.fd).join(&stage.child);
                     &child
                 }
             };
@@ -1210,35 +1245,26 @@ impl<'a, 'w> Moving<'a, 'w> {
                 self.w.measure_bytes(self.from).map_err(fs::Moved::Nowhere)?;
             }
             let manifest = LocalSourceManifest::capture(self.from).map_err(|e| fs::Moved::Nowhere(context(e, self.from)))?;
-            let dir = StageDir::claim(self.stage_in).map_err(|e| fs::Moved::Nowhere(context(e, self.stage_in)))?;
             let child = self.from.file_name().map(OsStr::to_os_string).ok_or_else(|| fs::Moved::Nowhere(io::Error::other("nothing to move: a path with no name")))?;
-            let child_path = dir.0.join(&child);
-            let fd = open_dir(&dir.0).map_err(|e| fs::Moved::Nowhere(context(e, &dir.0)))?;
+            let dir = StageDir::claim(self.stage_in).map_err(|e| fs::Moved::Nowhere(context(e, self.stage_in)))?;
+            let child_path = by_fd(&dir.fd).join(&child);
+            self.staged = Some(Staged { dir, child });
             if let Err(e) = self.w.copy_as(self.from, &child_path, false) {
                 // (What the copy made goes with the stage; the name it was going
                 // to has never been touched.)
                 return Err(fs::Moved::Nowhere(context(e, self.from)));
             }
             self.manifest = Some(manifest);
-            self.staged = Some(Staged { dir, fd, child });
         }
         // (The copy is done: Stop is asked once more before anything is
         // published, and before every publish after a name taken.)
         self.w.check().map_err(fs::Moved::Nowhere)?;
         let staged = self.staged.as_ref().expect("a stage");
         before(Some(staged))?;
-        match fs::rename_new_from(&staged.fd, &staged.child, to) {
+        match fs::rename_new_from(&staged.dir.fd, &staged.child, to) {
             Ok(()) => {}
             Err(e) if e.raw_os_error() == Some(libc::EEXIST) => return Err(fs::Moved::Nowhere(io::Error::from_raw_os_error(libc::EEXIST))),
-            Err(e) => {
-                // (The stage goes, and where it was left is said.)
-                let left = staged.dir.0.display().to_string();
-                let said = self.clean();
-                return Err(fs::Moved::Nowhere(match said {
-                    Some(ce) => io::Error::other(olo_kit::tr!("“{}” couldn’t be put in place: {} Its copy is at “{}”, and couldn’t be removed: {}", to.display(), e, left, ce)),
-                    None => context(e, to),
-                }));
-            }
+            Err(e) => return Err(fs::Moved::Nowhere(context(e, to))),
         }
         // (Published: it is there, and the move has happened. Letting go of the
         // source is all that is left — only what was copied and still matches
@@ -1248,9 +1274,10 @@ impl<'a, 'w> Moving<'a, 'w> {
         // (And on the disk, before any of the source goes: after a power cut
         // there is the copy or the source, never neither — BUG-25. One call
         // for the destination's file system, where the copy just went.)
-        sync_volume(&staged.fd);
-        self.finish();
-        manifest.remove_verified().map_err(|e| {
+        let flushed = sync_volume(&staged.dir.fd);
+        // The child has left. Don't remove anything that arrived after it.
+        self.cleanup = self.staged.take().and_then(|mut s| s.dir.clean(true));
+        flushed.and_then(|()| manifest.remove_verified()).map_err(|e| {
             // (Where it is now, and why its source stayed: the move
             // happened, and is counted, undone and said as one that did.)
             self.left = Some((to.to_path_buf(), Why::of(&e)));
@@ -1264,18 +1291,19 @@ impl<'a, 'w> Moving<'a, 'w> {
         })
     }
 
-    /// The stage, removed: what this move claimed, and a failure said with where
-    /// it was left.
-    fn clean(&mut self) -> Option<io::Error> {
-        match self.staged.take() {
-            Some(staged) => staged.dir.remove().err(),
-            None => None,
-        }
+    fn report_cleanup(&mut self, stayed: &mut Option<Leftovers>) {
+        // A failure or Stop before publication can leave a partial copy.
+        report(stayed, self.cleanup.take().or_else(|| self.staged.take().and_then(|mut s| s.dir.clean(false))));
     }
+}
 
-    /// The stage of a published copy: empty, so it goes quietly.
-    fn finish(&mut self) {
-        let _ = self.staged.take();
+fn report(stayed: &mut Option<Leftovers>, note: Option<Leftovers>) {
+    let Some(note) = note else { return };
+    if let Some(previous) = stayed {
+        previous.message.push_str("\n\n");
+        previous.message.push_str(&note.message);
+    } else {
+        *stayed = Some(note);
     }
 }
 
@@ -1285,7 +1313,7 @@ impl<'a, 'w> Moving<'a, 'w> {
 /// in a warning alert, in plain words, never as "An error occurred while
 /// moving" (it moved: QA 021). Any other failure is the caller's.
 fn moved_or(result: io::Result<PathBuf>, mover: &mut Moving, from: &Path, stayed: &mut Option<Leftovers>) -> io::Result<PathBuf> {
-    match (result, mover.left.take()) {
+    let result = match (result, mover.left.take()) {
         (_, Some((at, why))) => {
             stayed.get_or_insert_with(|| Leftovers {
                 title: "Tracker",
@@ -1300,7 +1328,9 @@ fn moved_or(result: io::Result<PathBuf>, mover: &mut Moving, from: &Path, stayed
             Ok(at)
         }
         (result, _) => result,
-    }
+    };
+    mover.report_cleanup(stayed);
+    result
 }
 
 /// Whether moving `from` into `into` is a copy: they are on different
@@ -1324,7 +1354,14 @@ fn same_folder(a: &Path, b: &Path) -> bool {
 /// published by.
 fn open_dir(p: &Path) -> io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt as _;
-    sfs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(p)
+    let folder = sfs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(p)?;
+    #[cfg(test)]
+    tests::after_lookup(p);
+    Ok(folder)
+}
+
+fn by_fd(folder: &File) -> PathBuf {
+    PathBuf::from(format!("/proc/self/fd/{}", folder.as_raw_fd()))
 }
 
 struct CopiedItem {
@@ -1446,7 +1483,11 @@ impl LocalSourceManifest {
 /// folder the item is going to, holding the copy until it is published. What
 /// it removes is what it claimed, and only that (including `0555` read-only
 /// subdirectories); a name that is taken is passed over, never removed.
-struct StageDir(PathBuf);
+struct StageDir {
+    path: PathBuf,
+    fd: File,
+    cleaned: bool,
+}
 
 impl StageDir {
     /// A new directory of its own in `parent`: a unique name, made
@@ -1459,7 +1500,25 @@ impl StageDir {
             let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
             let dir = parent.join(format!(".olo-stage-{pid}-{seq}-{nanos}"));
             match sfs::DirBuilder::new().mode(0o700).create(&dir) {
-                Ok(()) => return Ok(Self(dir)),
+                Ok(()) => {
+                    let made = sfs::symlink_metadata(&dir)?;
+                    let fd = open_dir(&dir)?;
+                    let here = fd.metadata()?;
+                    if (made.dev(), made.ino()) != (here.dev(), here.ino()) {
+                        return Err(io::Error::other(olo_kit::words::tr("The destination folder changed during the copy.")));
+                    }
+                    let mut stage = Self { path: dir, fd, cleaned: false };
+                    // Some volumes report success for mode 0700 but
+                    // apply a mount-wide mask that lets others in.
+                    // SAFETY: geteuid takes no argument.
+                    if here.uid() != unsafe { libc::geteuid() } || here.mode() & 0o777 != 0o700 {
+                        if let Some(left) = stage.clean(true) {
+                            return Err(io::Error::other(left.message));
+                        }
+                        return Err(io::ErrorKind::PermissionDenied.into());
+                    }
+                    return Ok(stage);
+                }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e),
             }
@@ -1467,10 +1526,29 @@ impl StageDir {
         Err(io::Error::new(io::ErrorKind::AlreadyExists, "could not claim a staging directory"))
     }
 
-    /// It, and what a copy left inside it, removed (through the
-    /// permission-aware walk; a stage already gone is not an error).
-    fn remove(&self) -> io::Result<()> {
-        remove_tree(&self.0, &mut |_| Ok(()), &mut || Ok(()), &mut 0)
+    /// Walk from the descriptor even if a different folder now has
+    /// this name. Only remove the empty directory at its current name.
+    fn remove(&self, empty: bool) -> io::Result<()> {
+        let own = fs::OwnFolder::open_at(self.fd.as_raw_fd(), c".")?;
+        if own.stat()?.st_nlink == 0 {
+            return Ok(());
+        }
+        let own = if empty { own } else { emptied(own, &self.path, &mut |_| Ok(()), &mut || Ok(()), &mut 0, &mut |_, _| Ok(()))? };
+        let path = sfs::read_link(by_fd(&self.fd))?;
+        let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())?;
+        if !own.is_at(libc::AT_FDCWD, &name)? {
+            return Err(io::Error::from_raw_os_error(libc::ESTALE));
+        }
+        sfs::remove_dir(path).inspect_err(|_| own.restore())
+    }
+
+    fn clean(&mut self, empty: bool) -> Option<Leftovers> {
+        if std::mem::replace(&mut self.cleaned, true) {
+            return None;
+        }
+        let e = self.remove(empty).err()?;
+        let path = sfs::read_link(by_fd(&self.fd)).unwrap_or_else(|_| self.path.clone());
+        Some(Leftovers { title: "Tracker", message: olo_kit::tr!("“{}” couldn’t be removed: {}.", fs::display_path(&path), e), show: Some(path) })
     }
 }
 
@@ -1494,11 +1572,12 @@ impl Drop for StageDirGuard {
 /// so nothing outside the tree is ever reached. `at` is told each path as
 /// it is reached (progress, and a Stop) and may fail the walk. A `dir`
 /// already gone is not an error.
+#[cfg(test)]
 fn remove_tree(dir: &Path, at: &mut dyn FnMut(&Path) -> io::Result<()>, check: &mut dyn FnMut() -> io::Result<()>, gone: &mut u64) -> io::Result<()> {
     remove_tree_noting(dir, at, check, gone, &mut |_, _| Ok(()))
 }
 
-/// [`remove_tree`], `changing` told each folder whose mode the walk is
+/// Remove the tree, telling `changing` about each folder whose mode the walk is
 /// about to change, with the folder as it is (Empty Trash keeps its mode).
 fn remove_tree_noting(
     dir: &Path,
@@ -2111,7 +2190,9 @@ fn leftovers(stayed: &[Stayed], unrecovered: &Unrecovered) -> Option<Leftovers> 
 
 impl Drop for StageDir {
     fn drop(&mut self) {
-        let _ = remove_tree(&self.0, &mut |_| Ok(()), &mut || Ok(()), &mut 0);
+        if let Some(left) = self.clean(false) {
+            tracing::warn!("{}", left.message);
+        }
     }
 }
 
@@ -3367,6 +3448,17 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::mpsc;
+
+    type DirectoryChange = Box<dyn FnOnce(&Path)>;
+    thread_local! {
+        static AFTER_LOOKUP: std::cell::RefCell<Option<DirectoryChange>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn after_lookup(path: &Path) {
+        if let Some(change) = AFTER_LOOKUP.take() {
+            change(path);
+        }
+    }
 
     #[derive(Clone, Copy)]
     enum RenameRefusal {
@@ -4958,6 +5050,7 @@ mod tests {
     // device that worker flushed, even when other moves run in parallel.
     thread_local! {
         pub(super) static SYNCED_DEVICE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+        pub(super) static FAIL_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
     fn wait_for_worker<T>(kind: Kind, rx: mpsc::Receiver<T>) -> T {
@@ -6401,6 +6494,130 @@ mod tests {
         Some((disk, crate::test_dir::create(shm, prefix, 6)))
     }
 
+    #[test]
+    fn a_move_keeps_the_source_if_the_destination_cannot_be_flushed() {
+        let Some((disk, shm)) = move_folders("tracker-flush-") else { return };
+        let from = disk.path().join("Notes");
+        sfs::write(&from, "the only copy").unwrap();
+        let w = Worker { p: &Progress::default(), cancel: &AtomicBool::new(false), cancel_wake: &CancelWake::new() };
+        let mut out = Outcome::default();
+        FAIL_SYNC.set(true);
+        w.run(Kind::Move, std::slice::from_ref(&from), Some(shm.path()), &[], None, &mut out).unwrap();
+        assert_eq!(sfs::read(shm.path().join("Notes")).unwrap(), b"the only copy");
+        assert_eq!(sfs::read(&from).unwrap(), b"the only copy");
+        assert_eq!(out.stayed.unwrap().show.as_deref(), Some(from.as_path()));
+    }
+
+    #[test]
+    fn a_move_keeps_its_copy_and_leaves_a_replacement_stage_alone() {
+        let Some((disk, shm)) = move_folders("tracker-claimed-") else { return };
+        let from = disk.path().join("Reports");
+        let dir = shm.path();
+        sfs::create_dir(&from).unwrap();
+        sfs::write(from.join("May"), "ours").unwrap();
+        let displaced = dir.join("displaced");
+        AFTER_LOOKUP.set(Some(Box::new(move |stage| {
+            sfs::rename(stage, displaced).unwrap();
+            sfs::create_dir(stage).unwrap();
+            sfs::write(stage.join("Leave me"), "theirs").unwrap();
+        })));
+        let w = Worker { p: &Progress::default(), cancel: &AtomicBool::new(false), cancel_wake: &CancelWake::new() };
+        let mut result = Outcome::default();
+        let moved = w.run(Kind::Move, std::slice::from_ref(&from), Some(dir), &[], None, &mut result);
+        let original_name = sfs::read_dir(dir).unwrap().flatten().find(|e| e.file_name().as_encoded_bytes().starts_with(b".olo-stage-"));
+        assert!(original_name.is_some(), "cleanup took the replacement folder: {moved:?}");
+        let claimed = original_name.unwrap().path();
+        assert_eq!(sfs::read(claimed.join("Leave me")).unwrap(), b"theirs");
+        assert_eq!(entries(&claimed), ["Leave me"]);
+        moved.unwrap();
+        assert_eq!(sfs::read(dir.join("Reports/May")).unwrap(), b"ours");
+        assert!(!from.exists() && !dir.join("displaced").exists());
+    }
+
+    #[test]
+    fn a_published_move_reports_a_stage_that_is_no_longer_empty() {
+        let Some((disk, shm)) = move_folders("tracker-cleanup-") else { return };
+        let from = disk.path().join("Notes");
+        sfs::write(&from, "ours").unwrap();
+        AFTER_LOOKUP.set(Some(Box::new(|stage| sfs::write(stage.join("arrived"), "theirs").unwrap())));
+        let w = Worker { p: &Progress::default(), cancel: &AtomicBool::new(false), cancel_wake: &CancelWake::new() };
+        let mut out = Outcome::default();
+        w.run(Kind::Move, &[from], Some(shm.path()), &[], None, &mut out).unwrap();
+        assert_eq!(sfs::read(shm.path().join("Notes")).unwrap(), b"ours");
+        let stage = out.stayed.expect("the leftover folder should be reported").show.unwrap();
+        assert_eq!(sfs::read(stage.join("arrived")).unwrap(), b"theirs");
+    }
+
+    #[test]
+    fn a_move_refuses_a_stage_whose_volume_left_it_public() {
+        let Some((disk, shm)) = move_folders("tracker-stage-mode-") else { return };
+        let from = disk.path().join("Notes");
+        sfs::write(&from, "private").unwrap();
+        AFTER_LOOKUP.set(Some(Box::new(|stage| sfs::set_permissions(stage, sfs::Permissions::from_mode(0o755)).unwrap())));
+        let w = Worker { p: &Progress::default(), cancel: &AtomicBool::new(false), cancel_wake: &CancelWake::new() };
+        let moved = w.run(Kind::Move, std::slice::from_ref(&from), Some(shm.path()), &[], None, &mut Outcome::default());
+        assert!(moved.is_err());
+        assert_eq!(sfs::read(&from).unwrap(), b"private");
+        assert!(entries(shm.path()).is_empty());
+    }
+
+    #[test]
+    fn empty_trash_does_not_count_the_target_of_a_link_swapped_in() {
+        let scratch = crate::test_dir::new("tracker-count-");
+        let root = scratch.path();
+        let trash = root.join("Trash");
+        let from = root.join("Reports");
+        let decoy = root.join("Elsewhere");
+        sfs::create_dir(&from).unwrap();
+        sfs::write(from.join("May"), "ours").unwrap();
+        sfs::create_dir(&decoy).unwrap();
+        for i in 0..12 {
+            sfs::write(decoy.join(i.to_string()), "leave me").unwrap();
+        }
+        fs::move_to_trash_in(&trash, &from, "Reports", &from, || Ok(()), |f, t| fs::rename_new(f, t).map_err(fs::Moved::Nowhere)).unwrap();
+        let displaced = root.join("displaced");
+        AFTER_LOOKUP.set(Some(Box::new(move |folder| {
+            sfs::rename(folder, displaced).unwrap();
+            std::os::unix::fs::symlink(decoy, folder).unwrap();
+        })));
+        let p = Progress::default();
+        let w = Worker { p: &p, cancel: &AtomicBool::new(false), cancel_wake: &CancelWake::new() };
+        let _ = w.empty_trash_at(&trash, &mut None);
+        assert_eq!(sfs::read(root.join("displaced/May")).unwrap(), b"ours");
+        assert_eq!(entries(&root.join("Elsewhere")).len(), 12);
+        assert_eq!(p.total_items.load(Ordering::Relaxed), 2, "only Reports and May belong to this job");
+    }
+
+    #[test]
+    fn a_mixed_transfer_counts_the_selected_items_and_the_bytes_it_copies() {
+        let root = crate::test_dir::new("tracker-mixed-");
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let home = root.path();
+            child.env_clear().env("HOME", home).env("XDG_RUNTIME_DIR", home).env("OLO_REX_FILES_SOCKET", home.join("no-connection")).current_dir(home);
+        })
+        .is_some()
+        {
+            return;
+        }
+        let dir = std::env::current_dir().unwrap();
+        let local = dir.join("reports");
+        let remote = fs::RexPath::new("off", "/unavailable").to_path_buf();
+        sfs::create_dir(&local).unwrap();
+        sfs::write(local.join("may"), "file").unwrap();
+        for (kind, name, bytes) in [(Kind::Copy, "copies", 4), (Kind::Move, "moved", 0)] {
+            let dest = dir.join(name);
+            sfs::create_dir(&dest).unwrap();
+            let (tx, rx) = mpsc::channel();
+            let job = start(1, kind, vec![local.clone(), remote.clone()], Some(dest.clone()), vec![], move |o| tx.send(o).unwrap());
+            let outcome = wait_for_worker(kind, rx);
+            assert!(outcome.error.is_some());
+            assert_eq!(sfs::read(dest.join("reports/may")).unwrap(), b"file");
+            let read = |n: &AtomicU64| n.load(Ordering::Relaxed);
+            let p = job.progress;
+            assert_eq!((read(&p.done_items), read(&p.total_items), read(&p.done_bytes), read(&p.total_bytes)), (1, 2, bytes, bytes), "{kind:?}");
+        }
+    }
+
     /// A move across file systems counts what was chosen, and knows its
     /// bytes before it starts: two folders moved are 2 of 2 items, and all
     /// of their bytes of all of them. (Every file in them was counted as
@@ -6661,15 +6878,15 @@ mod tests {
         let scratch = crate::test_dir::new("hop-");
         let h1 = StageDir::claim(scratch.path()).unwrap();
         let h2 = StageDir::claim(scratch.path()).unwrap();
-        assert_ne!(h1.0, h2.0, "concurrent host-to-host hops must never share an outer stage");
-        assert_eq!(sfs::metadata(&h1.0).unwrap().permissions().mode() & 0o777, 0o700);
-        assert_eq!(sfs::metadata(&h2.0).unwrap().permissions().mode() & 0o777, 0o700);
-        let ro = h1.0.join("sub");
+        assert_ne!(h1.path, h2.path, "concurrent host-to-host hops must never share an outer stage");
+        assert_eq!(sfs::metadata(&h1.path).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(sfs::metadata(&h2.path).unwrap().permissions().mode() & 0o777, 0o700);
+        let ro = h1.path.join("sub");
         sfs::create_dir(&ro).unwrap();
         sfs::write(ro.join("f.txt"), b"x").unwrap();
         sfs::set_permissions(&ro, sfs::Permissions::from_mode(0o555)).unwrap();
-        let p1 = h1.0.clone();
-        let p2 = h2.0.clone();
+        let p1 = h1.path.clone();
+        let p2 = h2.path.clone();
         drop(h1);
         drop(h2);
         assert!(!p1.exists(), "hop stage with 0555 subdir must clean up on drop");

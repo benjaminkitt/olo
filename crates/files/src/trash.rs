@@ -153,6 +153,7 @@ struct Slot {
     record: File,
     made: (u64, u64),
     said: String,
+    marked: bool,
 }
 
 /// Whether a slot's record is still the one it made.
@@ -168,6 +169,14 @@ enum Hold {
 }
 
 impl Slot {
+    fn published(&self) {
+        if self.marked {
+            // SAFETY: the descriptor remains open. Losing the optional
+            // marker never affects the record or the move.
+            unsafe { libc::fremovexattr(self.record.as_raw_fd(), RESERVED.as_ptr()) };
+        }
+    }
+
     fn hold(&self) -> Hold {
         match fs::symlink_metadata(&self.info) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Hold::Emptied,
@@ -211,6 +220,72 @@ fn read_at(f: &File, most: usize) -> io::Result<Vec<u8>> {
     Ok(b)
 }
 
+// A freedesktop record alone can't distinguish an interrupted reservation
+// from another program's record. With no marker, leave the name taken.
+const RESERVED: &CStr = c"user.olo.trash_reservation";
+
+fn hold_record(file: &File) -> bool {
+    // SAFETY: this file stays open through the move.
+    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
+}
+
+/// The reservation belongs to this record at this name, for this
+/// version of its source. The attribute holds only fixed-width numbers,
+/// the date and one file name. The original path stays in the record.
+fn reservation(record: &File, info: &Path, from: &Path, text: &str) -> Option<Vec<u8>> {
+    let m = record.metadata().ok()?;
+    let src = fs::symlink_metadata(from).ok()?;
+    let name = info.file_name()?.as_bytes();
+    let (_, date) = text.split_once("\nDeletionDate=")?;
+    if !m.is_file() || m.nlink() != 1 || name.len() > NAME_MAX || date.len() != 20 {
+        return None;
+    }
+    let mut tag = vec![1];
+    for value in [m.dev(), m.ino(), m.len(), m.mtime() as u64, m.mtime_nsec() as u64, src.dev(), src.ino(), src.ctime() as u64, src.ctime_nsec() as u64] {
+        tag.extend_from_slice(&value.to_le_bytes());
+    }
+    tag.extend_from_slice(date.as_bytes());
+    tag.extend_from_slice(name);
+    Some(tag)
+}
+
+fn mark_reservation(record: &File, info: &Path, from: &Path, text: &str) -> bool {
+    let Some(tag) = reservation(record, info, from, text) else { return false };
+    // SAFETY: tag supplies the indicated number of bytes.
+    unsafe { libc::fsetxattr(record.as_raw_fd(), RESERVED.as_ptr(), tag.as_ptr().cast(), tag.len(), 0) == 0 }
+}
+
+/// Retry a move interrupted after it reserved a name. The folders are
+/// already held. Lock the record too, then check both names again.
+/// Reuse that descriptor so a replacement is never unlinked or rewritten.
+fn interrupted_reservation(info: &Path, target: &Path, from: &Path, text: &str) -> Option<File> {
+    let pinned = File::options().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(info).ok()?;
+    if !pinned.metadata().ok()?.is_file() {
+        return None;
+    }
+    let file = File::options().read(true).write(true).open(held_path(&pinned)).ok()?;
+    if !hold_record(&file) {
+        return None;
+    }
+    let mut tag = [0u8; 384];
+    // SAFETY: the record is open and the buffer has the indicated size.
+    let n = unsafe { libc::fgetxattr(file.as_raw_fd(), RESERVED.as_ptr(), tag.as_mut_ptr().cast(), tag.len()) };
+    if n <= 0 {
+        return None;
+    }
+    let old = read_at(&file, text.len() + 1).ok()?;
+    let old = std::str::from_utf8(&old).ok()?;
+    if old.len() != text.len()
+        || old.split_once("\nDeletionDate=")?.0 != text.split_once("\nDeletionDate=")?.0
+        || tag[..n as usize] != reservation(&file, info, from, old)?
+        || !owns_file(&file, info)
+        || !matches!(fs::symlink_metadata(target), Err(e) if e.kind() == io::ErrorKind::NotFound)
+    {
+        return None;
+    }
+    Some(file)
+}
+
 /// A place in `trash` for something called `name`, taken from `origin`: the
 /// record made new (`O_EXCL`, as the Trash's specification asks), a name
 /// taken passed over, and a name too long for its record cut short on a
@@ -218,7 +293,7 @@ fn read_at(f: &File, most: usize) -> io::Result<Vec<u8>> {
 /// so a move whose place is taken goes on rather than round again. `check` is
 /// asked before each name, so a job stopped while names are passed over is
 /// stopped here too, however many of them the Trash holds.
-fn reserve(trash: &Path, name: &OsStr, origin: &Path, next: &mut u32, check: &mut impl FnMut() -> io::Result<()>) -> io::Result<Slot> {
+fn reserve(trash: &Path, name: &OsStr, origin: &Path, from: &Path, held: &FoldersHeld, next: &mut u32, check: &mut impl FnMut() -> io::Result<()>) -> io::Result<Slot> {
     let files = trash.join("files");
     let info = trash.join("info");
     fs::create_dir_all(&files)?;
@@ -240,9 +315,18 @@ fn reserve(trash: &Path, name: &OsStr, origin: &Path, next: &mut u32, check: &mu
         let record_path = info.join(record_name);
         // (Read as well as written: what is in it is checked before it is
         // ever let go of.)
-        let mut record = match OpenOptions::new().read(true).write(true).create_new(true).open(&record_path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+        let (mut record, locked) = match OpenOptions::new().read(true).write(true).create_new(true).open(&record_path) {
+            Ok(f) => {
+                let locked = held._lock.is_some() && hold_record(&f);
+                (f, locked)
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                if held._lock.is_none() {
+                    continue;
+                }
+                let Some(retry) = interrupted_reservation(&record_path, &target, from, &said) else { continue };
+                (retry, true)
+            }
             Err(e) => return Err(e),
         };
         let md = record.metadata()?;
@@ -250,7 +334,11 @@ fn reserve(trash: &Path, name: &OsStr, origin: &Path, next: &mut u32, check: &mu
         // (Written through before anything moves: after a power cut the item
         // in the Trash has the record that says where it came from, never an
         // empty one — BUG-25.)
-        if let Err(e) = record.write_all(said.as_bytes()).and_then(|()| record.sync_data()) {
+        let mut marked = false;
+        if let Err(e) = record.write_all(said.as_bytes()).and_then(|()| {
+            marked = locked && mark_reservation(&record, &record_path, from, &said);
+            record.sync_data()
+        }) {
             // (Only its own name is let go of — the file this call made, where
             // it still is; the descriptor keeps that inode from being
             // another's.)
@@ -259,7 +347,7 @@ fn reserve(trash: &Path, name: &OsStr, origin: &Path, next: &mut u32, check: &mu
             }
             return Err(e);
         }
-        let slot = Slot { target, info: record_path, record, made, said: said.clone() };
+        let slot = Slot { target, info: record_path, record, made, said: said.clone(), marked };
         // (Its place taken without a record meanwhile: let go of, and on to
         // the next.)
         if fs::symlink_metadata(&slot.target).is_ok() {
@@ -520,8 +608,12 @@ fn place<T>(
     let said = name.to_string_lossy();
     let mut next = 1;
     loop {
-        let slot = reserve(trash, name, origin, &mut next, &mut check)?;
-        match move_into(from, &slot.target) {
+        let slot = reserve(trash, name, origin, from, &held, &mut next, &mut check)?;
+        let moved = move_into(from, &slot.target);
+        if !matches!(moved, Err(Moved::Nowhere(_))) {
+            slot.published();
+        }
+        match moved {
             Ok(published) => {
                 // (It is there only if nothing has taken it, or its record,
                 // meanwhile: nothing is ever moved back over what another
@@ -582,7 +674,12 @@ fn place<T>(
                 return Err(e);
             }
             // (It is there: the record stays, or nothing could put it back.)
-            Err(Moved::There(e)) => return Err(e),
+            Err(Moved::There(e)) => {
+                return Err(match slot.hold() {
+                    Hold::Ours => e,
+                    _ => io::Error::other(format!("{e}. The Trash record for “{said}” can no longer be verified.")),
+                });
+            }
         }
     }
 }
@@ -734,6 +831,14 @@ fn in_private_folder(base: &Path, finish: impl FnOnce(&mut File, &Path) -> io::R
             return Err(error);
         }
     };
+    // Verify the permissions a volume actually applied before writing.
+    // SAFETY: geteuid takes no argument.
+    if made.mode() & 0o077 != 0 || made.uid() != unsafe { libc::geteuid() } {
+        if owns_file(&stage, &path) {
+            let _ = fs::remove_dir(path);
+        }
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     let from = held_path(&stage).join("item");
     let result = File::options().write(true).create_new(true).open(&from).and_then(|mut file| {
         let result = finish(&mut file, &from);
@@ -1512,6 +1617,106 @@ mod tests {
         assert_eq!(saved, scratch.path().join("Notes 2.txt"));
         assert_eq!(fs::read(saved).unwrap(), body);
         assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_partial_move_reports_when_its_trash_record_has_been_replaced() {
+        let s = Scratch::new("trash-partial-record-");
+        let from = s.path("Notes");
+        let record = s.trash().join("info/Notes.trashinfo");
+        fs::write(&from, "ours").unwrap();
+        let problem = move_to_trash_in(
+            &s.trash(),
+            &from,
+            "Notes",
+            &from,
+            || Ok(()),
+            |f, to| {
+                fs::copy(f, to)?;
+                fs::remove_file(&record)?;
+                fs::write(&record, "another writer")?;
+                Err(Moved::There(io::Error::other("the source stayed")))
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(problem.contains("the source stayed") && problem.contains("record") && problem.contains("Notes"), "{problem}");
+        assert_eq!(fs::read(&record).unwrap(), b"another writer");
+        assert_eq!(fs::read(&from).unwrap(), b"ours");
+        assert_eq!(fs::read(s.trash().join("files/Notes")).unwrap(), b"ours");
+    }
+
+    #[test]
+    fn a_late_retry_never_reclaims_a_different_item_or_an_edited_record() {
+        for change in ["source", "record", "payload"] {
+            let s = Scratch::new("trash-replaced-");
+            let from = s.path("Notes");
+            fs::write(&from, "first").unwrap();
+            let trash = s.trash();
+            let at = trash.join("files/Notes");
+            let record = trash.join("info/Notes.trashinfo");
+            let stopped = std::panic::catch_unwind(|| move_to_trash_in(&trash, &from, "Notes", &from, || Ok(()), |_, _| panic!("interrupted before publication")));
+            assert!(stopped.is_err());
+            match change {
+                "source" => {
+                    fs::rename(&from, s.path("before")).unwrap();
+                    fs::write(&from, "second").unwrap();
+                }
+                "record" => fs::write(&record, record_for(&s.path("Other")).unwrap()).unwrap(),
+                _ => fs::write(&at, "already here").unwrap(),
+            }
+            let previous = fs::read(&record).unwrap();
+            let second = s.trash_it(&from).unwrap();
+            assert_eq!(second, trash.join("files/Notes 2"), "{change}");
+            assert_eq!(fs::read(&record).unwrap(), previous, "{change}");
+            if change == "payload" {
+                assert_eq!(fs::read(at).unwrap(), b"already here");
+            }
+        }
+    }
+
+    #[test]
+    fn a_retry_can_reclaim_its_interrupted_trash_reservation_only() {
+        let s = Scratch::new("trash-interrupted-");
+        let source = s.path("Notes");
+        let trash = s.trash();
+        let target = trash.join("files/Notes");
+        let record = trash.join("info/Notes.trashinfo");
+        fs::write(&source, "first").unwrap();
+        // End this operation once the record is durable, before the
+        // move. Closing the descriptors leaves no owner of either lock.
+        let interrupted = std::panic::catch_unwind(|| move_to_trash_in(&trash, &source, "Notes", &source, || Ok(()), |_, _| panic!("interrupted before the move")));
+        assert!(interrupted.is_err());
+        let original = fs::read(&record).unwrap();
+        let held = File::open(&record).unwrap();
+        // A writer still at work on this same file must keep its slot.
+        let busy = Locked::new(held).unwrap();
+        let _ = move_to_trash_in(
+            &trash,
+            &source,
+            "Notes",
+            &source,
+            || Ok(()),
+            |_, taken| {
+                assert_eq!(taken, trash.join("files/Notes 2"));
+                Err(Moved::Nowhere(io::ErrorKind::Interrupted.into()))
+            },
+        )
+        .unwrap_err();
+        assert_eq!(fs::read(&record).unwrap(), original);
+        drop(busy);
+        let saved = s.trash_it(&source).unwrap();
+        assert_eq!(saved, target);
+        assert_eq!(fs::read(&target).unwrap(), b"first");
+        assert_eq!(trash_origin(&saved).unwrap().0, source);
+        // Published records and compatible records written elsewhere
+        // retain their places even if their payload has moved on.
+        fs::rename(&saved, &source).unwrap();
+        let foreign = trash.join("info/Notes 2.trashinfo");
+        fs::write(&foreign, &original).unwrap();
+        assert_eq!(s.trash_it(&source).unwrap(), trash.join("files/Notes 3"));
+        assert_eq!(fs::read(&foreign).unwrap(), original);
+        assert!(record.exists());
     }
 
     /// Several writers of one name at one moment each keep their own file:
