@@ -3976,6 +3976,21 @@ Collapse All
 Collapse All Pins
 모든 핀 접기
 
+Collapse Screens
+화면 접기
+
+Collapse Subagents
+하위 에이전트 접기
+
+Collapse screens
+화면 접기
+
+Collapse subagents
+하위 에이전트 접기
+
+Collapse {}
+{} 접기
+
 Collection:
 모음:
 
@@ -6654,6 +6669,21 @@ Expand All
 
 Expand All Pins
 모든 핀 펼치기
+
+Expand Screens
+화면 펼치기
+
+Expand Subagents
+하위 에이전트 펼치기
+
+Expand screens
+화면 펼치기
+
+Expand subagents
+하위 에이전트 펼치기
+
+Expand {}
+{} 펼치기
 
 Export
 내보내기

@@ -146,6 +146,7 @@ pub(crate) struct Pane {
     local: bool,
     caller: Option<crate::hub::client::Source>,
     selection: Option<Arc<dyn SelectionTarget>>,
+    pub(crate) programmatic: bool,
     pub(crate) permit: crate::ui::automation::Permit,
     foreground: Option<olo_rex_client::ProcessInfo>,
 }
@@ -179,6 +180,7 @@ impl RexHub {
             local: h.is_local && on_server,
             caller: None,
             selection: None,
+            programmatic: false,
             permit: Default::default(),
         })
     }
@@ -247,7 +249,19 @@ impl Pane {
         Ok(())
     }
 
+    /// A transfer can span two questions. Read the pane both when
+    /// the person drops the files and before the server inserts them.
+    fn before_input(&self) {
+        if self.programmatic {
+            self.inner.agent_touched(&self.key);
+        } else {
+            self.inner.agent_typed(&self.key);
+        }
+    }
+
     pub(crate) fn for_command(mut self, remote: bool) -> Result<Self, String> {
+        let permit = crate::ui::automation::Permit::current();
+        self.programmatic = remote || permit.is_some() || olo_kit::agent::invoking();
         if remote {
             let st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
             let c = crate::hub::client::Source::capture(&st, &self.key.host_key).ok_or(CHANGED)?;
@@ -256,7 +270,7 @@ impl Pane {
             }
             self.caller = Some(c);
         } else {
-            self.permit = crate::ui::automation::Permit::current().unwrap_or_default();
+            self.permit = permit.unwrap_or_default();
         }
         Ok(self)
     }

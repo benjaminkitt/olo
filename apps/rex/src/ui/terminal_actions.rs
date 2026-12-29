@@ -76,7 +76,7 @@ impl RexWindow {
 
     /// Capture the destination before asking the clipboard, including the
     /// program and paste mode that were active when the request arrived.
-    pub(super) fn paste_clipboard(&mut self, cx: &mut olo_kit::Cx<Self>) -> ProviderRun {
+    pub(super) fn paste_clipboard(&mut self, origin: Option<&str>, cx: &mut olo_kit::Cx<Self>) -> ProviderRun {
         let Some(key) = self.focused_block_key() else { return ProviderRun::refused("Select a terminal first.") };
         let hub = the_hub();
         let Some(control) = hub.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(&key.host_key).and_then(|h| h.control.clone()) else {
@@ -101,7 +101,10 @@ impl RexWindow {
             }
             None => (None, ProviderRun::done(Value::Null)),
         };
-        let target = PasteTarget { key, control, block: Arc::downgrade(&block), route, mode, pending };
+        // A commands socket request is marked only during dispatch.
+        // Keep its source while the clipboard or a Paste alert is open.
+        let programmatic = origin.is_some() || pending.is_some() || olo_kit::agent::invoking();
+        let target = PasteTarget { key, control, block: Arc::downgrade(&block), route, mode, pending, programmatic };
         let send = cx.messenger();
         let image = send.clone();
         let send_text = move |target: PasteTarget, text: String| {
@@ -136,11 +139,12 @@ impl RexWindow {
         result
     }
 
-    pub(super) fn paste_image(&mut self, mut target: PasteTarget, pane: crate::hub::files::Pane, mime: String, bytes: Vec<u8>) {
+    pub(super) fn paste_image(&mut self, mut target: PasteTarget, mut pane: crate::hub::files::Pane, mime: String, bytes: Vec<u8>) {
         if !target.current(self) || pane.check().is_err() {
             target.refuse("The terminal changed before the picture arrived.");
             return;
         }
+        pane.programmatic = target.programmatic;
         let pending = target.pending.take();
         let pane = if crate::alternate::profile().is_some() { pane.for_selection(target) } else { pane };
         if let Some(pending) = pending {
@@ -219,10 +223,10 @@ impl RexWindow {
         Some((state.blocks.get(key)?.clone(), host.is_local, route))
     }
 
-    pub(super) fn terminal_action(&mut self, command: &keymap::Command, cx: &mut olo_kit::Cx<Self>) -> Option<ProviderRun> {
+    pub(super) fn terminal_action(&mut self, command: &keymap::Command, origin: Option<&str>, cx: &mut olo_kit::Cx<Self>) -> Option<ProviderRun> {
         let provider = command.provider;
         match provider {
-            "terminal.paste" => return Some(self.paste_clipboard(cx)),
+            "terminal.paste" => return Some(self.paste_clipboard(origin, cx)),
             "terminal.copy" => return Some(self.copy_terminal_selection()),
             "terminal.select_all"
             | "terminal.select_output"
@@ -418,7 +422,7 @@ impl PasteRoute {
 
 enum OrderedCommand {
     Key(olo_rex_client::KeyEvent),
-    Paste(PasteMode, String, PasteRoute),
+    Paste { mode: PasteMode, text: String, route: PasteRoute, programmatic: bool },
     Clear,
     Reset,
 }
@@ -431,7 +435,7 @@ impl OrderedCommand {
             return ProviderRun::refused(why);
         }
         let (tx, rx) = tokio::sync::oneshot::channel();
-        let typed = matches!(self, Self::Key(_) | Self::Paste(..));
+        let typed = matches!(self, Self::Key(_) | Self::Paste { programmatic: false, .. });
         let target = key.clone();
         let ctrl = control.clone();
         let weak = Arc::downgrade(hub);
@@ -442,14 +446,14 @@ impl OrderedCommand {
             if tx.is_closed() {
                 return;
             }
-            let current = !matches!(&self, Self::Paste(_, _, route) if !route.shown(&target)) && {
+            let current = !matches!(&self, Self::Paste { route, .. } if !route.shown(&target)) && {
                 let st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
                 st.hosts
                     .get(&target.host_key)
-                    .is_some_and(|host| host.control.as_ref().is_some_and(|live| live.same_connection(&ctrl)) && !matches!(&self, Self::Paste(_, _, route) if !route.selected(host, &target)))
+                    .is_some_and(|host| host.control.as_ref().is_some_and(|live| live.same_connection(&ctrl)) && !matches!(&self, Self::Paste { route, .. } if !route.selected(host, &target)))
                     && st.blocks.get(&target).is_some_and(|block| {
                         let g = block.lock().unwrap_or_else(|e| e.into_inner());
-                        g.input_ready && g.frame.owner == owner && !matches!(&self, Self::Paste(mode, _, _) if PasteMode::read(&g).as_ref() != Some(mode))
+                        g.input_ready && g.frame.owner == owner && !matches!(&self, Self::Paste { mode, .. } if PasteMode::read(&g).as_ref() != Some(mode))
                     })
             };
             if !current {
@@ -465,14 +469,17 @@ impl OrderedCommand {
                     hub.typed(&target);
                 }
             }
+            if matches!(self, Self::Paste { programmatic: true, .. }) {
+                hub.defer_approval(&target);
+            }
             let (sid, bid) = (&target.session_id, &target.block_id);
             let paste_bytes = match &self {
-                Self::Paste(_, text, _) => Some(text.len() as u64),
+                Self::Paste { text, .. } => Some(text.len() as u64),
                 _ => None,
             };
             let result = match self {
                 Self::Key(key) => ctrl.block_event(sid, bid, olo_rex_client::BlockEvent::Key(key)).await,
-                Self::Paste(_, text, _) => ctrl.terminal_write(sid, bid, &text).await,
+                Self::Paste { text, .. } => ctrl.terminal_write(sid, bid, &text).await,
                 Self::Reset => ctrl.terminal_reset(sid, bid).await,
                 Self::Clear => ctrl.terminal_clear(sid, bid).await,
             };
@@ -527,6 +534,7 @@ pub(crate) struct PasteTarget {
     /// A non-terminal block can accept a picture as a file.
     mode: Option<PasteMode>,
     pending: Option<WaitingPaste>,
+    programmatic: bool,
 }
 
 impl crate::hub::files::SelectionTarget for PasteTarget {
@@ -558,12 +566,12 @@ impl PasteTarget {
         let Some(mode) = &self.mode else { return self.refuse("Select a terminal to paste text.") };
         match encode_paste(text, mode.bracketed) {
             Ok(bytes) => {
-                if self.pending.is_none() && crate::alternate::profile().is_none() {
+                if !self.programmatic && crate::alternate::profile().is_none() {
                     the_hub().write_input(&self.key, bytes, Some(&self.control));
                     return;
                 }
                 let Ok(text) = String::from_utf8(bytes) else { return self.refuse("The clipboard text isn’t valid UTF-8.") };
-                let command = OrderedCommand::Paste(mode.clone(), text, self.route.clone());
+                let command = OrderedCommand::Paste { mode: mode.clone(), text, route: self.route.clone(), programmatic: self.programmatic };
                 let run = command.queue(the_hub(), self.key.clone(), self.control.clone(), mode.owner, self.pending.as_ref().map(|p| p.permit.clone()));
                 if let Some(pending) = &self.pending {
                     pending.complete(run);
@@ -833,6 +841,14 @@ mod tests {
             (run, submission)
         };
         let paste = || paste_text("नमस्ते");
+        let key = BlockKey { host_key: "local".into(), session_id: "test".into(), block_id: "paste".into() };
+        {
+            let mut g = block.lock().unwrap();
+            g.terminal.resize(90, 10, 8, 16).unwrap();
+            g.terminal.vt_write("Claude Code\r\n● Bash(ls)\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n".as_bytes());
+        }
+        hub.set_help(&key, |h| h.auto_approve = true);
+        assert!(block.lock().unwrap().watch.counting(Instant::now()).is_some());
         let (run, _submission) = paste();
         hub.rt.block_on(async {
             tokio::time::timeout(Duration::from_secs(2), async {
@@ -850,6 +866,9 @@ mod tests {
             .await
             .unwrap();
         });
+        assert!(hub.help(&key).theirs.is_none(), "a program's Paste counted as a decision by the person");
+        assert!(block.lock().unwrap().watch.counting(Instant::now()).is_some());
+        hub.set_help(&key, |h| h.auto_approve = false);
         let (run, _submission) = paste();
         block.lock().unwrap().terminal.vt_write(b"\x1b[?2004l");
         hub.rt.block_on(async {

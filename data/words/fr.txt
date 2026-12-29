@@ -4000,6 +4000,21 @@ Tout replier
 Collapse All Pins
 Replier toutes les épingles
 
+Collapse Screens
+Replier les écrans
+
+Collapse Subagents
+Replier les sous-agents
+
+Collapse screens
+Replier les écrans
+
+Collapse subagents
+Replier les sous-agents
+
+Collapse {}
+Replier {}
+
 Collection:
 Collection :
 
@@ -6700,6 +6715,21 @@ Tout déplier
 
 Expand All Pins
 Déplier toutes les épingles
+
+Expand Screens
+Déplier les écrans
+
+Expand Subagents
+Déplier les sous-agents
+
+Expand screens
+Déplier les écrans
+
+Expand subagents
+Déplier les sous-agents
+
+Expand {}
+Déplier {}
 
 Export
 Exporter

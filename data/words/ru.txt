@@ -4048,6 +4048,21 @@ Collapse All
 Collapse All Pins
 Свернуть все пины
 
+Collapse Screens
+Свернуть экраны
+
+Collapse Subagents
+Свернуть субагентов
+
+Collapse screens
+Свернуть экраны
+
+Collapse subagents
+Свернуть субагентов
+
+Collapse {}
+Свернуть {}
+
 Collection:
 Коллекция:
 
@@ -6792,6 +6807,21 @@ Expand All
 
 Expand All Pins
 Развернуть все пины
+
+Expand Screens
+Развернуть экраны
+
+Expand Subagents
+Развернуть субагентов
+
+Expand screens
+Развернуть экраны
+
+Expand subagents
+Развернуть субагентов
+
+Expand {}
+Развернуть {}
 
 Export
 Экспортировать

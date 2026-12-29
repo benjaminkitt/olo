@@ -4000,6 +4000,21 @@ Alles samenvouwen
 Collapse All Pins
 Alle pins samenvouwen
 
+Collapse Screens
+Schermen samenvouwen
+
+Collapse Subagents
+Subagenten samenvouwen
+
+Collapse screens
+Schermen samenvouwen
+
+Collapse subagents
+Subagenten samenvouwen
+
+Collapse {}
+{} samenvouwen
+
 Collection:
 Verzameling:
 
@@ -6700,6 +6715,21 @@ Alles uitvouwen
 
 Expand All Pins
 Alle pins uitvouwen
+
+Expand Screens
+Schermen uitvouwen
+
+Expand Subagents
+Subagenten uitvouwen
+
+Expand screens
+Schermen uitvouwen
+
+Expand subagents
+Subagenten uitvouwen
+
+Expand {}
+{} uitvouwen
 
 Export
 Exporteren

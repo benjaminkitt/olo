@@ -2036,6 +2036,39 @@ pub fn field_empty_drawn(agent: Agent, screen: &str, unfaint: &str) -> bool {
     plain(&typed) && below
 }
 
+/// Keep It Going sends Return after the message to avoid pasting a
+/// newline. In the meantime a chooser, a feedback box or another draft
+/// can take the keyboard without a change of foreground process.
+/// `before` is the screen whose empty field accepted the message.
+pub fn can_submit_continuation(agent: Agent, before: &str, screen: &str, message: &str) -> bool {
+    if message.trim().is_empty()
+        || classify(agent, screen) != State::Idle
+        || parse_question(agent, screen).is_some()
+        || has_survey_fragment(agent, screen)
+        || parse_survey(agent, screen).is_some()
+        || parse_full_permissions_warning(screen).is_some()
+        || (agent == Agent::Codex && codex_faster_model_picker(screen).is_some())
+    {
+        return false;
+    }
+    let Some(echo) = field_text(agent, screen) else { return false };
+    // A remote pane may still show the original prompt. Once anything
+    // changes, the field must show the entire message, including any
+    // text that wrapped at the right edge.
+    if screen == before {
+        return true;
+    }
+    let mut rest = message.trim();
+    for row in echo.lines() {
+        if row.is_empty() {
+            return false;
+        }
+        let Some(tail) = rest.strip_prefix(row) else { return false };
+        rest = tail.trim_start();
+    }
+    rest.is_empty()
+}
+
 /// A question its agent asks that Auto Approve may answer Yes to: one
 /// asking leave to go on ("Do you want to proceed?", "Do you want to make
 /// this edit to …?", Codex's "Would you like to run the following

@@ -50433,7 +50433,10 @@ connected to, is off). The port a pane's program listens on and
   The menu belongs to the host, session, record, tab and pane the
   person clicked. Renaming the row leaves it open. Hiding or
   replacing the row dismisses it. A late callback can clear only its
-  own menu. A blue outline marks the menu row while a neutral tint
+  own menu. The arrow’s click target ends at the icon. Clicking
+  the icon selects the pane. The arrow and the menu tell you whether
+  they fold subagents, screens or both.
+  A blue outline marks the menu row while a neutral tint
   marks the previous selection (`activity_row_ground`). A parent
   link without a title, name or role says Agent, Tab or Command.
   The control tree gives the button the same translated title.
@@ -52811,8 +52814,19 @@ active screen 117.1 µs, `active_bottom_text(30)` enough at once 116.9
 µs, back to a question 35 rows up 234.9 µs (only where answers stand with
 no question over them); `question_above` 1.5 to 1.8 µs a reading. No
 timer, nothing at rest: a reading is made where it always was, on a
-change (`agent_foot_cost`, `the_cost_of_reading_a_box`). Rex's own reading
-of a pane (`BlockRuntime::screen_bottom`) is the app's to move to them.
+change (`agent_foot_cost`, `the_cost_of_reading_a_box`). Rex and Terminal both
+start with 30 rows and read farther up the active grid if the answers
+or footer point to a question above them. The same check runs before
+answering. Neither client reads scrollback.
+
+Keep It Going reads the visible field again before its delayed Return.
+An unchanged prompt can mean the remote program has yet to echo the
+message. If the screen changed, the field must contain the whole
+message. A key or paste, a draft, a chooser or a feedback prompt can
+cancel Return even when the same program still has the keyboard.
+Rex checks for a question at both ends of a file upload. A person’s
+input stops Auto Approve on that question. An automated paste gives
+the screen time to update without counting as the person’s choice.
 
 **Testing.** `OLO_REX_DEMO=1` starts an isolated demo workspace (no real
 Rex socket touched; used by `tools/dev/ui-lint --tiles`; with

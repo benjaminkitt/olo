@@ -234,21 +234,17 @@ fn agent_row_menu(prefix: &str, viewing_transcript: bool, help: &crate::agent::H
     menu.separator().item("Keep It Going", format!("{prefix}.keep_going")).checked(help.keep_going).item("Auto Approve", format!("{prefix}.auto_approve")).checked(help.auto_approve)
 }
 
-/// The item of an Activity row's menu that folds or unfolds what is
-/// under it, named for what that is: its subagents, its screens, or
-/// both ("Collapse", "Expand"); none for a row with neither. (A lead of
-/// three screens and one subagent said "Collapse Subagents": Opus R2 #9,
-/// Neon look R2.) `screens`: the row's own, not those of its subagents,
-/// which fold with them.
-fn fold_label(subagents: bool, screens: bool, expanded: bool) -> Option<&'static str> {
+/// Each row names what it folds in its menu and on its disclosure
+/// button. A subagent’s own screens fold with that subagent.
+fn fold_labels(subagents: bool, screens: bool, expanded: bool) -> Option<(&'static str, &'static str)> {
     Some(match (subagents, screens, expanded) {
         (false, false, _) => return None,
-        (true, false, true) => "Collapse Subagents",
-        (true, false, false) => "Expand Subagents",
-        (false, true, true) => "Collapse Screens",
-        (false, true, false) => "Expand Screens",
-        (true, true, true) => "Collapse",
-        (true, true, false) => "Expand",
+        (true, false, true) => ("Collapse Subagents", "Collapse subagents"),
+        (true, false, false) => ("Expand Subagents", "Expand subagents"),
+        (false, true, true) => ("Collapse Screens", "Collapse screens"),
+        (false, true, false) => ("Expand Screens", "Expand screens"),
+        (true, true, true) => ("Collapse", "Collapse"),
+        (true, true, false) => ("Expand", "Expand"),
     })
 }
 
@@ -4386,7 +4382,7 @@ impl RexWindow {
                 }
             }
             "terminal.copy" => self.copy_terminal_selection().local(self.id),
-            "terminal.paste" => self.paste_clipboard(cx).local(self.id),
+            "terminal.paste" => self.paste_clipboard(None, cx).local(self.id),
             "terminal.select_all" => {
                 if let Some(bk) = self.focused_block_key()
                     && let Some(br) = hub.state.lock().unwrap_or_else(|e| e.into_inner()).blocks.get(&bk).cloned()
@@ -6680,7 +6676,7 @@ impl RexWindow {
                         .map(|c| RunningChild { window_id: c.row.entry.window_id.clone(), name: activity_child_title(&c.row.entry), command: c.command, minder: c.row.entry.is_shared_minder() })
                         .collect();
                     let has_sub_children = total_children > 0;
-                    let has_own_screens = !direct_screens.is_empty();
+                    let fold = fold_labels(has_sub_children, !direct_screens.is_empty(), expanded);
                     let parent_menu_key = ActivityTarget::Pane { host: *instance, pane: row.bk.clone() };
                     let parent_menu_target = on_menu_row(&parent_menu_key);
                     let parent_tip_key = format!("rex-act-row-{}-{}-{}", row.bk.host_key, row.bk.session_id, row.bk.block_id);
@@ -6696,7 +6692,7 @@ impl RexWindow {
                         parent_menu_target,
                         menu_open && !parent_menu_target,
                         ancestor_only,
-                        has_children,
+                        fold.map(|(_, control)| control),
                         expanded,
                         (total_children, total_screens, failed_children, waiting_children),
                         &query_terms,
@@ -6715,7 +6711,7 @@ impl RexWindow {
                             let title = row_title.clone();
                             let running_for_menu = running_kids.clone();
                             let host_pin = host_pin.clone();
-                            let fold_word = fold_label(has_sub_children, has_own_screens, expanded);
+                            let fold_word = fold.map(|(menu, _)| menu);
                             let mut menu = agent_row_menu("row", viewing_tr, &row_help, tracker_pin.is_some(), fold_word);
                             if has_sub_children {
                                 let stop_label = stop_children_label(&running_for_menu);
@@ -6859,7 +6855,7 @@ impl RexWindow {
                                     let pressed_tip = tip_key.clone();
                                     move |e, cx| {
                                         olo_kit::tip::pressed(cx, pressed_tip.clone());
-                                        let fold_word = fold_label(child_has_sub_kids, child_has_screens, child_expanded);
+                                        let fold_word = fold_labels(child_has_sub_kids, child_has_screens, child_expanded).map(|(menu, _)| menu);
                                         let (mut menu, close_tab) = activity_child_menu(the_hub(), &menu_row, viewing_child_tr, tracker_pin.is_some(), fold_word, child_has_sub_kids);
                                         menu::resolve(std::slice::from_mut(&mut menu), true);
                                         let menu_at = row_menu_at(cx.listener_bounds(), e.position);
@@ -10864,9 +10860,8 @@ fn activity_row_element(look: RowLook, agent_node: agent::Node, latch: FoldLatch
 
     let mut wrapper = div().relative().w_full().h(px(height)).child(row_canvas);
     if let Some((expanded, name, on_fold)) = latch {
-        // (Main's band: a top row's first 20 points, a child's 16 centred
-        // on its latch.)
-        let (left, band) = if depth == 0 { (0.0, 20.0) } else { ((am::latch_x(depth) - 8.0).max(0.0), 16.0) };
+        // Clicking the icon opens the pane, even at its leading edge.
+        let (left, band) = if depth == 0 { (0.0, am::icon_x(depth)) } else { ((am::latch_x(depth) - 8.0).max(0.0), 16.0) };
         let centre_x = am::latch_x(depth) - left;
         let title_middle = look.title_middle();
         let title_size = look.title_size();
@@ -10998,7 +10993,7 @@ fn sidebar_activity_row(
     menu_target: bool,
     menu_elsewhere: bool,
     ancestor_only: bool,
-    has_children: bool,
+    fold_name: Option<&'static str>,
     expanded: bool,
     (total_children, total_screens, failed_children, waiting_children): (usize, usize, usize, usize),
     query_terms: &[String],
@@ -11011,7 +11006,7 @@ fn sidebar_activity_row(
     use crate::activity_marks as am;
     let row_id = format!("row:{}:{}:{}", row.bk.host_key, row.bk.session_id, row.bk.block_id);
     let ActivityRow { title, detail, act, help, running, parent_agent, pane_map, .. } = row;
-    let folded = !ancestor_only && has_children && !expanded;
+    let folded = !ancestor_only && fold_name.is_some() && !expanded;
     let sub_room = (width - am::text_x(0) - am::RIGHT_PAD).max(48.0);
     let urgent_collapsed_status: Option<(String, u8)> =
         if folded && (failed_children > 0 || waiting_children > 0) { crate::activity_screens::format_collapsed_rollup(total_children, total_screens, failed_children, waiting_children) } else { None };
@@ -11066,8 +11061,7 @@ fn sidebar_activity_row(
         clickable: true,
         ..Default::default()
     };
-    let fold_name = if expanded { "Collapse subagents" } else { "Expand subagents" };
-    let latch: FoldLatch = has_children.then(|| (expanded, fold_name.to_owned(), Rc::new(on_toggle_fold) as Rc<dyn Fn(&(), &mut WindowCx)>));
+    let latch: FoldLatch = fold_name.map(|name| (expanded, olo_kit::words::tr(name).to_owned(), Rc::new(on_toggle_fold) as Rc<dyn Fn(&(), &mut WindowCx)>));
     activity_row_element(look, node, latch, row_id, keyboard, Rc::new(move |_: &ClickInfo, cx: &mut WindowCx| on_click(&(), cx)))
 }
 
@@ -11530,8 +11524,10 @@ fn sidebar_native_child_row(
         clickable: true,
         ..Default::default()
     };
-    let fold_name = format!("{} {}", if expanded { "Collapse" } else { "Expand" }, title);
-    let latch: FoldLatch = has_children.then(|| (expanded, fold_name, Rc::new(on_toggle_fold) as Rc<dyn Fn(&(), &mut WindowCx)>));
+    let latch: FoldLatch = has_children.then(|| {
+        let name = if expanded { olo_kit::tr!("Collapse {}", title) } else { olo_kit::tr!("Expand {}", title) };
+        (expanded, name, Rc::new(on_toggle_fold) as Rc<dyn Fn(&(), &mut WindowCx)>)
+    });
     activity_row_element(look, node, latch, row_id, keyboard, Rc::new(move |_: &ClickInfo, cx: &mut WindowCx| on_click(&(), cx)))
 }
 
@@ -12136,13 +12132,13 @@ mod child_words_tests {
     /// three screens and one subagent said "Collapse Subagents").
     #[test]
     fn a_rows_fold_says_what_it_folds() {
-        assert_eq!(fold_label(true, false, true), Some("Collapse Subagents"));
-        assert_eq!(fold_label(true, false, false), Some("Expand Subagents"));
-        assert_eq!(fold_label(false, true, true), Some("Collapse Screens"));
-        assert_eq!(fold_label(false, true, false), Some("Expand Screens"));
-        assert_eq!(fold_label(true, true, true), Some("Collapse"), "screens and a subagent");
-        assert_eq!(fold_label(true, true, false), Some("Expand"));
-        assert_eq!(fold_label(false, false, true), None);
+        assert_eq!(fold_labels(true, false, true), Some(("Collapse Subagents", "Collapse subagents")));
+        assert_eq!(fold_labels(true, false, false), Some(("Expand Subagents", "Expand subagents")));
+        assert_eq!(fold_labels(false, true, true), Some(("Collapse Screens", "Collapse screens")));
+        assert_eq!(fold_labels(false, true, false), Some(("Expand Screens", "Expand screens")));
+        assert_eq!(fold_labels(true, true, true), Some(("Collapse", "Collapse")), "screens and a subagent");
+        assert_eq!(fold_labels(true, true, false), Some(("Expand", "Expand")));
+        assert_eq!(fold_labels(false, false, true), None);
     }
 
     /// A tab's children are stopped agents and commands first, their
@@ -12421,6 +12417,23 @@ mod activity_tests {
         assert!(open(), "a title change keeps the row");
         show("review-2", "Revised");
         assert!(!open(), "a new record with the same tab and title inherited the old menu");
+
+        // The leading edge of the icon belongs to the pane. Only its
+        // disclosure arrow should hide the child.
+        drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, cx| v.message(WinMsg::SelectHost("local".into()), cx)).unwrap());
+        let arrow =
+            drawn(&desk.window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_ref() == olo_kit::tr!("Collapse subagents"))).map(|n| n.bounds))
+                .expect("visible parent");
+        let click = |at| {
+            drawn(&desk.window, move |cx| cx.headless_click(at)).recv_timeout(Duration::from_secs(3)).unwrap();
+            drawn(&desk.window, |_| ());
+        };
+        let child_visible = || drawn(&desk.window, |cx| cx.agent_nodes().iter().any(|n| n.role == "ListItem" && n.name.as_ref().is_some_and(|s| s.as_ref() == "Revised")));
+        click(point(arrow.left() + px(crate::activity_marks::icon_x(0) + 3.), arrow.top() + px(crate::activity_marks::LINE1)));
+        assert!(child_visible(), "clicking the icon folded the row");
+        assert_eq!(drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, _| v.active_host.clone()).unwrap()), "work");
+        click(arrow.center());
+        assert!(!child_visible(), "the disclosure arrow should still fold the row");
     }
 
     #[test]

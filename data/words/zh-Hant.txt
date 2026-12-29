@@ -3976,6 +3976,21 @@ Collapse All
 Collapse All Pins
 收合所有固定項
 
+Collapse Screens
+收合螢幕
+
+Collapse Subagents
+收合子代理
+
+Collapse screens
+收合螢幕
+
+Collapse subagents
+收合子代理
+
+Collapse {}
+收合{}
+
 Collection:
 集合：
 
@@ -6654,6 +6669,21 @@ Expand All
 
 Expand All Pins
 展開所有固定項
+
+Expand Screens
+展開螢幕
+
+Expand Subagents
+展開子代理
+
+Expand screens
+展開螢幕
+
+Expand subagents
+展開子代理
+
+Expand {}
+展開{}
 
 Export
 匯出

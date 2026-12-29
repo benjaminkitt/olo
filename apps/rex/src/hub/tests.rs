@@ -3356,6 +3356,94 @@ fn approval_pane(hub: &RexHub, host: &str, ctrl: ControlClient) -> BlockKey {
 }
 
 #[test]
+fn a_tall_question_at_the_foot_of_a_sixty_row_pane_gets_its_countdown_and_answer() {
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (ctrl, mut wire) = hub.test_requests().await;
+        let key = approval_pane(&hub, "wrapped-approval", ctrl.clone());
+        let block = hub.state.lock().unwrap().blocks[&key].clone();
+        {
+            let mut pane = block.lock().unwrap();
+            pane.terminal.resize(90, 60, 8, 16).unwrap();
+            pane.process = Some(demo_process("claude"));
+            let question = format!(
+                "\x1b[2J\x1b[23;1H Bash command\r\n   ls\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. Yes, and don't ask again for:\r\n{}   3. No, and tell Claude what to do differently\r\n{}\r\n Esc to cancel · Tab to amend",
+                "     allow this line of the quoted script\r\n".repeat(16),
+                "     more lines of the quoted script\r\n".repeat(14)
+            );
+            pane.terminal.vt_write(question.as_bytes());
+        }
+        hub.inner.agent_look(&key);
+        let (owner, pid) = {
+            let mut pane = block.lock().unwrap();
+            let pending = pane.watch.pending.as_mut().expect("the question 35 rows above the footer");
+            assert_eq!(pending.question, "Do you want to proceed?");
+            pending.due = Instant::now();
+            (pane.frame.owner, pane.agent_pid())
+        };
+        let server = async {
+            let (request, answer) = wire.recv().await.unwrap();
+            assert_eq!(request["method"], "com.superlogical.terminal.write");
+            assert_eq!(request["payload"], json!({"session_id":"s","block_id":"b","args":{"data":"\r"}}));
+            answer.send(json!({})).unwrap();
+        };
+        tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(hub.inner.agent_send(&key, &block, &ctrl, owner, pid), server)
+        }).await.expect("the question at the end of the countdown was never answered");
+        HELP.lock().unwrap().remove(&key);
+    });
+}
+
+#[test]
+fn keep_it_going_rechecks_the_same_agent_before_return() {
+    use crate::agent::Agent;
+
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (ctrl, mut wire) = hub.test_requests().await;
+        let key = approval_pane(&hub, "delayed-continue", ctrl.clone());
+        let help = Help { keep_going: true, ..Help::default() };
+        HELP.lock().unwrap().insert(key.clone(), help.clone());
+        let block = hub.state.lock().unwrap().blocks[&key].clone();
+        let rule = "─".repeat(40);
+        let field = |text: &str| format!("{rule}\r\n❯ {text}\r\n{rule}\r\n  ? for shortcuts");
+        let says = going().says.trim().to_owned();
+        let draft = format!("  1 to review · 2 to send · 0 to dismiss\r\n{}", field(&says));
+        let chooser = "Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel".to_owned();
+        let mut outcomes = Vec::new();
+        for next in [draft, chooser, field("my new draft"), format!("Which project?\r\n{}", field("")), field(""), field(&says)] {
+            let (owner, pid) = {
+                let mut pane = block.lock().unwrap();
+                pane.process = Some(demo_process("claude"));
+                pane.terminal.resize(90, 40, 8, 16).unwrap();
+                pane.terminal.vt_write(format!("\x1b[2J\x1b[H{}", field("")).as_bytes());
+                let past = Instant::now() - going().quiet - Duration::from_secs(1);
+                pane.watch = crate::agent::Watch::new(past);
+                pane.watch.looked(Some(Agent::Claude), &field(""), &help, auto_approve_after(), past);
+                (pane.frame.owner, pane.agent_pid())
+            };
+            let server = async {
+                let (request, answer) = wire.recv().await.unwrap();
+                assert_eq!(request["payload"]["args"]["data"], says);
+                block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{next}").as_bytes());
+                answer.send(json!({})).unwrap();
+            };
+            tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(hub.inner.agent_send(&key, &block, &ctrl, owner, pid), server) }).await.expect("the idle prompt never got its message");
+            let sent = tokio::time::timeout(Duration::from_millis(400), wire.recv()).await;
+            if let Ok(Some((request, answer))) = sent {
+                assert_eq!(request["payload"]["args"]["data"], "\r");
+                answer.send(json!({})).unwrap();
+                outcomes.push(true);
+            } else {
+                outcomes.push(false);
+            }
+        }
+        HELP.lock().unwrap().remove(&key);
+        assert_eq!(outcomes, [false, false, false, false, true, true]);
+    });
+}
+
+#[test]
 fn a_key_on_a_new_question_stops_approval_before_the_first_timer() {
     let hub = RexHub::test_offline(|_| {});
     hub.rt.block_on(async {

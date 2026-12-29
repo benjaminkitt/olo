@@ -1448,8 +1448,17 @@ impl BlockRuntime {
 
     /// The bottom of its screen, as text: where an agent's prompt, its
     /// questions and its status line are (as Terminal reads its tabs').
-    pub fn agent_screen(&self) -> String {
-        self.screen_bottom(AGENT_LOOK)
+    fn agent_screen(&self) -> (Option<crate::agent::Agent>, String) {
+        let (name, exe, args) = self.agent_program();
+        let identify = |screen: &str| which_agent(name.as_deref(), &exe, &args, screen);
+        // Keep identifying the agent from the same rows as before. A
+        // quoted banner above a chooser must not identify a new agent.
+        let mut seen = None;
+        let screen = self.terminal.active_bottom_text(AGENT_LOOK, |bottom| {
+            let agent = *seen.get_or_insert_with(|| identify(bottom));
+            !agent.is_some_and(|a| olo_agent_screen::question_above(a, bottom))
+        });
+        (seen.unwrap_or_else(|| identify(&screen)), screen)
     }
 
     /// Read the active screen even when the person is looking through history.
@@ -5040,7 +5049,7 @@ pub struct Transfer {
 
 pub use olo_rex_term::mouse::{Wheel, arrows, wheel_goes};
 
-/// How many of a pane's bottom rows Keep It Going and Auto Approve read.
+/// How many rows to read before checking for a longer question.
 const AGENT_LOOK: u16 = 30;
 /// How many of them what its agent is doing is read from.
 const ACTIVITY_LOOK: u16 = 16;
@@ -8135,8 +8144,7 @@ impl RexHub {
         if in_front {
             self.typed(key);
         } else {
-            let _in = self.rt.enter();
-            self.inner.agent_touched(key);
+            self.defer_approval(key);
         }
         self.write(key, data, None, false);
     }
@@ -8355,6 +8363,13 @@ impl RexHub {
 
     pub fn write_input(&self, key: &BlockKey, data: Vec<u8>, connection: Option<&ControlClient>) {
         self.write(key, data, connection, true);
+    }
+
+    /// Give the screen time to reflect a program's paste or a focus
+    /// click without marking the question as answered by the person.
+    pub(crate) fn defer_approval(&self, key: &BlockKey) {
+        let _in = self.rt.enter();
+        self.inner.agent_touched(key);
     }
 
     /// Typed by the person in a pane (a key, text, a paste): a question
@@ -10728,10 +10743,9 @@ impl RexHubInner {
         let Some(br) = self.state.lock().unwrap_or_else(|e| e.into_inner()).blocks.get(bk).cloned() else { return };
         let changed = {
             let mut g = br.lock().unwrap_or_else(|e| e.into_inner());
-            let screen = g.agent_screen();
-            let (name, exe, args) = g.agent_program();
-            let agent = which_agent(name.as_deref(), &exe, &args, &screen);
+            let (agent, screen) = g.agent_screen();
             if agent != g.watch.agent {
+                let (name, exe, args) = g.agent_program();
                 tracing::info!(pane = bk.block_id, ?name, exe, ?args, agent = agent.map(|a| a.name()), "agent in the pane");
             }
             let changed = g.watch.looked(agent, &screen, &help, auto_approve_after(), Instant::now());
@@ -11035,23 +11049,24 @@ impl RexHubInner {
                 return;
             }
             let question = g.watch.pending.as_ref().map(|p| p.question.clone());
-            let due = if help.keep_going && g.watch.agent == Some(crate::agent::Agent::Claude) {
+            let Some(agent) = g.watch.agent else { return };
+            let (due, screen) = if help.keep_going && agent == crate::agent::Agent::Claude {
                 // The feedback draft keys can be above the last 30 rows.
                 let (screen, unfaint) = g.terminal.active_bottom_text_unfaint(u16::MAX);
-                g.watch.due_drawn(&help, &screen, &unfaint, &going(), Instant::now())
+                (g.watch.due_drawn(&help, &screen, &unfaint, &going(), Instant::now()), screen)
             } else {
-                let screen = g.agent_screen();
-                g.watch.due(&help, &screen, &going(), Instant::now())
+                let screen = if help.keep_going { g.screen_bottom(u16::MAX) } else { g.agent_screen().1 };
+                (g.watch.due(&help, &screen, &going(), Instant::now()), screen)
             };
             due.map(|todo| {
                 let now = Instant::now();
                 let (seq, _) = g.predict.typed(&[0x1b], None, now);
                 g.predict.went(seq, now);
                 g.predict.answered(seq, now);
-                (todo, question, g.input_epoch)
+                (todo, question, g.input_epoch, agent, screen)
             })
         };
-        if let Some((todo, question, epoch)) = todo {
+        if let Some((todo, question, epoch, agent, before)) = todo {
             match todo {
                 Do::Return => {
                     tracing::info!(pane = bk.block_id, question = question.unwrap_or_default(), "auto approve: answered Yes");
@@ -11086,7 +11101,10 @@ impl RexHubInner {
                             }
                             let answer = {
                                 let g = br.lock().unwrap_or_else(|e| e.into_inner());
-                                if g.input_epoch != epoch || !g.input_ready || g.frame.owner != owner || g.agent_pid() != pid || g.has_ended() {
+                                if g.input_epoch != epoch || !g.input_ready || !g.data_connected || g.frame.owner != owner || g.agent_pid() != pid || g.has_ended() || g.watch.agent != Some(agent) {
+                                    return;
+                                }
+                                if !olo_agent_screen::can_submit_continuation(agent, &before, &g.screen_bottom(u16::MAX), &message) {
                                     return;
                                 }
                                 // Enqueue while the check still holds. A click that
@@ -11139,9 +11157,7 @@ impl RexHubInner {
             // The pane can already display a chooser while its 150 ms
             // output timer still holds the previous reading.
             if help.auto_approve && (g.guess_wanted || g.watch.agent.is_none()) {
-                let screen = g.agent_screen();
-                let (name, exe, args) = g.agent_program();
-                let agent = which_agent(name.as_deref(), &exe, &args, &screen);
+                let (agent, screen) = g.agent_screen();
                 g.watch.looked(agent, &screen, &help, auto_approve_after(), now);
             }
             g.watch.typed(now)

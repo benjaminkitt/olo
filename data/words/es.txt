@@ -4000,6 +4000,21 @@ Contraer todo
 Collapse All Pins
 Contraer todos los pines
 
+Collapse Screens
+Contraer pantallas
+
+Collapse Subagents
+Contraer subagentes
+
+Collapse screens
+Contraer pantallas
+
+Collapse subagents
+Contraer subagentes
+
+Collapse {}
+Contraer {}
+
 Collection:
 Colección:
 
@@ -6700,6 +6715,21 @@ Expandir todo
 
 Expand All Pins
 Expandir todos los pines
+
+Expand Screens
+Expandir pantallas
+
+Expand Subagents
+Expandir subagentes
+
+Expand screens
+Expandir pantallas
+
+Expand subagents
+Expandir subagentes
+
+Expand {}
+Expandir {}
 
 Export
 Exportar

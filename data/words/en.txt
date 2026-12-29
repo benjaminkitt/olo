@@ -1323,6 +1323,11 @@ Coding agents’ settings left as they are
 Collapse
 Collapse All
 Collapse All Pins
+Collapse Screens
+Collapse Subagents
+Collapse screens
+Collapse subagents
+Collapse {}
 Collection:
 Collector
 Collector: drag files and folders here
@@ -2216,6 +2221,11 @@ Exited with status {}.
 Expand
 Expand All
 Expand All Pins
+Expand Screens
+Expand Subagents
+Expand screens
+Expand subagents
+Expand {}
 Export
 Export Flattened PDF
 Export Flattened PDF…

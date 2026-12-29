@@ -2378,7 +2378,6 @@ impl Terminal {
         let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return None };
         let tab = &mut t.tabs[i];
         let says = tab.keep_going_says(&self.keep_going_says).to_owned();
-        let idle = matches!(tab.agent, Some((_, State::Idle)));
         let k = tab.keep_going.as_mut()?;
         let (quiet, enough) = (k.since.elapsed(), keep_going_quiet());
         if quiet < enough {
@@ -2393,25 +2392,22 @@ impl Terminal {
         // Working, asking a question (its answer is the person's), or no
         // agent at all: not now. Nor anything but its own prompt showing
         // (read now): a chooser would take the Return as a choice.
-        let at_prompt = match tab.agent {
-            Some((agent, State::Idle)) => {
-                let Some(term) = tab.session.term.try_lock_unfair() else {
-                    return Some(std::time::Duration::from_millis(150));
-                };
-                agent::can_continue(agent, &term)
-            }
-            _ => false,
-        };
-        if !at_prompt {
-            if idle {
+        let Some((agent, State::Idle)) = tab.agent else { return Some(enough) };
+        let before = {
+            let Some(term) = tab.session.term.try_lock_unfair() else {
+                return Some(std::time::Duration::from_millis(150));
+            };
+            let Some(screen) = agent::continuation_prompt(agent, &term) else {
                 tracing::info!(shell, "keep it going: not at its prompt (a chooser?); not now");
-            }
-            return Some(enough);
-        }
+                return Some(enough);
+            };
+            screen
+        };
         let k = tab.keep_going.as_mut()?;
         k.said = Some(now);
         k.since = Instant::now();
         let foreground = tab.session.shared.foreground();
+        let input = tab.session.input_serial();
         tab.session.write(says.as_bytes().to_vec());
         tracing::info!(shell, "keep it going: sent a message");
         // Its Return a moment after, as a person types it (all at once, a
@@ -2421,6 +2417,10 @@ impl Terminal {
                 && let Some(Win::Term(w)) = t.windows.get(&win)
                 && w.tabs[i].keep_going.as_ref().is_some_and(|k| k.said == Some(now))
                 && w.tabs[i].session.shared.foreground() == foreground
+                && w.tabs[i].session.input_serial() == input
+                && w.tabs[i].agent == Some((agent, State::Idle))
+                && let Some(term) = w.tabs[i].session.term.try_lock_unfair()
+                && olo_agent_screen::can_submit_continuation(agent, &before, &agent::visible_text(&term), &says)
             {
                 w.tabs[i].session.write(b"\r".to_vec());
             }
@@ -2448,7 +2448,7 @@ impl Terminal {
         tracing::info!(shell, on, "auto approve");
         // (Read now, whether or not the agent's been seen yet: after a
         // restart it hasn't.)
-        let ask = if on { tab.agent().and_then(|a| agent::approvable_for(a, &agent::screen_text(&tab.session.term.lock()))) } else { None };
+        let ask = if on { tab.agent().and_then(|a| agent::approvable_for(a, &agent::screen_text(a, &tab.session.term.lock()))) } else { None };
         cx.redraw(win);
         if let Some(ask) = ask {
             self.auto_approve_asking(cx, agent::Asking(shell, Some(ask)));
@@ -2517,7 +2517,7 @@ impl Terminal {
         // yes is further down (Claude Code's read outside the working
         // directories: the fourth), the mark is moved there first, once,
         // and Return is only for a mark seen to stand on it.
-        let now = tab.agent().and_then(|a| agent::approvable_for(a, &agent::screen_text(&tab.session.term.lock())));
+        let now = tab.agent().and_then(|a| agent::approvable_for(a, &agent::screen_text(a, &tab.session.term.lock())));
         let a = tab.auto_approve.as_mut()?;
         if let Some(ask) = now.as_ref().filter(|n| n.key == key && n.down > 0) {
             let p = a.pending.as_mut()?;

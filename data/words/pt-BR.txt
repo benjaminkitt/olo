@@ -4000,6 +4000,21 @@ Recolher tudo
 Collapse All Pins
 Recolher todos os pins
 
+Collapse Screens
+Recolher telas
+
+Collapse Subagents
+Recolher subagentes
+
+Collapse screens
+Recolher telas
+
+Collapse subagents
+Recolher subagentes
+
+Collapse {}
+Recolher {}
+
 Collection:
 Coleção:
 
@@ -6700,6 +6715,21 @@ Expandir tudo
 
 Expand All Pins
 Expandir todos os pins
+
+Expand Screens
+Expandir telas
+
+Expand Subagents
+Expandir subagentes
+
+Expand screens
+Expandir telas
+
+Expand subagents
+Expandir subagentes
+
+Expand {}
+Expandir {}
 
 Export
 Exportar

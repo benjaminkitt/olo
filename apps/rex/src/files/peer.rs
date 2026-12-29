@@ -240,7 +240,27 @@ async fn transfers(hub: &RexHub, root: &Path, binary: PathBuf) -> scratch::Resul
 
     Box::pin(interrupted::exercise(hub, &pane, root)).await?;
     fs::write(&b, &payload)?;
-    Box::pin(pane.insert_files(vec![a.clone(), b.clone()])).await?;
+    // The shell on the private peer records the actual insertion. The
+    // desktop sees a new chooser while the transfer is in flight.
+    let mut upload = Box::pin(pane.insert_files(vec![a.clone(), b.clone()]));
+    std::future::poll_fn(|cx| {
+        if let Poll::Ready(result) = upload.as_mut().poll(cx) {
+            panic!("the upload ended before its first progress update: {result:?}");
+        }
+        if pane.block.lock().unwrap().upload_progress.is_some() { Poll::Ready(()) } else { Poll::Pending }
+    })
+    .await;
+    let process = {
+        let mut g = pane.block.lock().unwrap();
+        g.terminal.vt_write("Claude Code\r\n● Bash(ls)\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n".as_bytes());
+        g.process.take()
+    };
+    hub.set_help(&key, |h| h.auto_approve = true);
+    assert!(pane.block.lock().unwrap().watch.counting(Instant::now()).is_some());
+    upload.await?;
+    assert!(hub.help(&key).theirs.is_some(), "the paths reached a new question without stopping Auto Approve");
+    hub.set_help(&key, |h| h.auto_approve = false);
+    pane.block.lock().unwrap().process = process;
     for source in [a, b] {
         let saved = uploaded(&server.dir, source.file_name().unwrap().to_str().unwrap())?.ok_or("Missing uploaded file")?;
         assert_eq!(fs::read(saved)?, fs::read(source)?);

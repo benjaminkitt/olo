@@ -3976,6 +3976,21 @@ Collapse All
 Collapse All Pins
 すべてのピンを折りたたむ
 
+Collapse Screens
+画面を折りたたむ
+
+Collapse Subagents
+サブエージェントを折りたたむ
+
+Collapse screens
+画面を折りたたむ
+
+Collapse subagents
+サブエージェントを折りたたむ
+
+Collapse {}
+{}を折りたたむ
+
 Collection:
 コレクション:
 
@@ -6654,6 +6669,21 @@ Expand All
 
 Expand All Pins
 すべてのピンを展開
+
+Expand Screens
+画面を展開
+
+Expand Subagents
+サブエージェントを展開
+
+Expand screens
+画面を展開
+
+Expand subagents
+サブエージェントを展開
+
+Expand {}
+{}を展開
 
 Export
 エクスポート

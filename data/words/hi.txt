@@ -4000,6 +4000,21 @@ Collapse All
 Collapse All Pins
 सभी पिन समेटें
 
+Collapse Screens
+स्क्रीन समेटें
+
+Collapse Subagents
+सब-एजेंट समेटें
+
+Collapse screens
+स्क्रीन समेटें
+
+Collapse subagents
+सब-एजेंट समेटें
+
+Collapse {}
+{} समेटें
+
 Collection:
 संग्रह:
 
@@ -6700,6 +6715,21 @@ Expand All
 
 Expand All Pins
 सभी पिन फैलाएँ
+
+Expand Screens
+स्क्रीन फैलाएँ
+
+Expand Subagents
+सब-एजेंट फैलाएँ
+
+Expand screens
+स्क्रीन फैलाएँ
+
+Expand subagents
+सब-एजेंट फैलाएँ
+
+Expand {}
+{} फैलाएँ
 
 Export
 निर्यात करें
