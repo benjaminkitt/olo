@@ -756,13 +756,13 @@ pub struct Passwords {
     pub unlocked: bool,
     /// Other apps' requests waiting for an unlock or the item list.
     pub waiting: Vec<Incoming>,
-    /// `op`'s, waiting for the person to allow their sessions.
+    /// SSH and `op` requests waiting for approval of a host or terminal session.
     cli_waiting: Vec<(cli::Session, Incoming)>,
     /// `op`'s changes waiting for the person (one asked about at a time
     /// for each session: `writing_shown`).
     cli_writing: Vec<(cli::Session, Incoming)>,
     writing_shown: HashMap<cli::Session, Question>,
-    /// The terminal sessions allowed to use `op`.
+    /// Approved terminal sessions and SSH hosts.
     grants: cli::Grants,
     /// The programs allowed an item for good (Approve Always), as the
     /// vault keeps them (File ▸ Apps Allowed… shows and takes them back).
@@ -1686,13 +1686,14 @@ impl Passwords {
                 return;
             }
         }
-        if matches!(incoming.request, Request::SshKeys | Request::SshSign { .. } | Request::SshKeysFor { .. } | Request::SshSignFor { .. }) && !self.security.ssh_agent {
+        let host_ssh = matches!(incoming.request, Request::SshKeysFor { .. } | Request::SshSignFor { .. });
+        if (host_ssh || matches!(incoming.request, Request::SshKeys | Request::SshSign { .. })) && !self.security.ssh_agent {
             let message = "Passwords isn’t the SSH agent (Preferences ▸ Security).".into();
             return incoming.reply(Response::Error { message });
         }
         // A host's request is Rex's or Armada's to carry and nobody
         // else's ([`host_carrier`]).
-        if matches!(incoming.request, Request::SshKeysFor { .. } | Request::SshSignFor { .. }) && host_carrier(incoming.exe.as_deref()).is_none() {
+        if host_ssh && host_carrier(incoming.exe.as_deref()).is_none() {
             return incoming.reply(Response::Error { message: "only Olo Rex Client and Olo Agent Armada ask for a host".into() });
         }
         if !self.set_up() {
@@ -1729,7 +1730,7 @@ impl Passwords {
             self.waiting.push(incoming);
             return;
         }
-        let checked = matches!(incoming.request, Request::SshSign { .. } | Request::SshSignFor { .. } | Request::Cli { .. } | Request::Reference { .. } | Request::BackgroundReference { .. });
+        let checked = host_ssh || matches!(incoming.request, Request::SshSign { .. } | Request::Cli { .. } | Request::Reference { .. } | Request::BackgroundReference { .. });
         let incoming = if checked && decision.is_none() && !on_screen() {
             let Some(caller) = self.ask_server(incoming) else { return };
             caller
@@ -1781,16 +1782,13 @@ impl Passwords {
                 }
                 return;
             }
-            Request::Shares | Request::SetShares { .. } | Request::SshKeys | Request::SshKeysFor { .. } => {
+            Request::Shares | Request::SetShares { .. } | Request::SshKeys => {
                 return self.store.send(Job::Keychain { incoming: Box::new(incoming), candidates: Vec::new(), vault: String::new() });
             }
-            // A signature for a program on a host, carried here by Rex:
-            // once the person has allowed that host, as a terminal
-            // session of this computer is allowed (asked by the host's
-            // name and address; for 10 minutes after its last request,
-            // 12 hours at most, until Passwords locks; without asking
-            // while the tray says so).
-            Request::SshSignFor { origin, .. } => {
+            // SSH usually asks for the list before it requests a signature.
+            // Both requests need the same host's permission because the
+            // list includes public keys and item titles.
+            Request::SshKeysFor { origin } | Request::SshSignFor { origin, .. } => {
                 let session = cli::Session::of_host(&origin.address);
                 if automatic {
                     let Some(app) = host_carrier(incoming.exe.as_deref()) else { return incoming.reply(Response::Declined) };
@@ -2336,13 +2334,13 @@ impl Passwords {
         self.asking.remove(&session);
         self.cli_waiting.retain(|(s, i)| *s != session || !i.gone());
         let Some(pid) = self.cli_waiting.iter().find(|(s, _)| *s == session).map(|(_, i)| i.pid) else { return };
-        let ssh = self.cli_waiting.iter().any(|(s, i)| *s == session && matches!(i.request, Request::SshSign { .. } | Request::SshSignFor { .. }));
         // (A host's terminals, through Rex or Armada: asked by the
         // host's name and address, not by the carrier's command line.)
         let host = self.cli_waiting.iter().find_map(|(s, i)| match &i.request {
-            Request::SshSignFor { origin, .. } if *s == session => Some((origin.clone(), host_carrier(i.exe.as_deref()).unwrap_or("Olo Rex Client"))),
+            Request::SshKeysFor { origin } | Request::SshSignFor { origin, .. } if *s == session => Some((origin.clone(), host_carrier(i.exe.as_deref()).unwrap_or("Olo Rex Client"))),
             _ => None,
         });
+        let ssh = host.is_some() || self.cli_waiting.iter().any(|(s, i)| *s == session && matches!(i.request, Request::SshSign { .. }));
         let own = if session == cli::Session::of_olo() { olos_own(pid) } else { None };
         let asker = match (&host, own) {
             (Some((origin, _)), _) => cli::Asker { command: host_named(origin), parent: None, cwd: None },
@@ -5136,6 +5134,61 @@ impl Served {
 #[cfg(test)]
 mod tests {
     use super::{command_name, unasked};
+
+    #[test]
+    fn forwarded_ssh_lists_wait_for_host_approval() {
+        use super::{Approval, Incoming, Job, Passwords, Request, Response, app, cli::Session, test_app};
+        use olo_keychain::{SshOrigin, read_reply};
+        use onepassword::{ItemCategory, ItemCreateParams, ItemField, ItemFieldType};
+        use std::io::Read;
+
+        const NAME: &str = "tests::forwarded_ssh_lists_wait_for_host_approval";
+        let Some(_main) = test_app::start_own(NAME, [1000, 700]) else { return };
+        let mut a = app();
+        a.security.ssh_agent = true;
+        let mut item = ItemCreateParams::new(ItemCategory::SshKey, a.new_item_vault().unwrap(), "Sample");
+        item.fields = vec![ItemField::new("private_key", "private key", ItemFieldType::SshKey, crate::agent::RSA_KEY)];
+        a.store.send(Job::Create { params: Box::new(item), editor: None, tag: None });
+
+        let list = |a: &mut Passwords, address: Option<&str>| {
+            let request = match address {
+                None => Request::SshKeys,
+                Some(address) => Request::SshKeysFor { origin: SshOrigin { host: "build".into(), address: address.into(), terminal: None } },
+            };
+            let (mut incoming, socket) = Incoming::local(request, "olo-rex".into(), std::process::id() as i32).unwrap();
+            incoming.exe = Some(std::env::current_exe().unwrap().with_file_name("olo-rex"));
+            socket.set_read_timeout(Some(olo_kit::lint::DRAWN_GUARD)).unwrap();
+            a.keychain(incoming);
+            socket
+        };
+        let ask = |a: &mut Passwords, address: &str| {
+            let socket = list(a, Some(address));
+            let session = Session::of_host(address);
+            let question = *a.asking.get(&session).expect("Passwords sent a host's key list to the store without asking");
+            a.approval(Approval { question, session, ways: Default::default() });
+            let prompt = &a.allow_shown[&session];
+            assert!(prompt.ssh && prompt.command.contains(address));
+            (socket, session, question)
+        };
+        let Some(Response::SshKeys { ref keys }) = read_reply(&list(&mut a, None)) else { panic!("the local agent could not list its keys") };
+        assert_eq!(keys.len(), 1);
+        let build = "sam@build.example";
+        let (socket, session, question) = ask(&mut a, build);
+        a.answer_cli(session, question, false, None);
+        assert!(matches!(read_reply(&socket), Some(Response::Error { .. } | Response::Declined)));
+
+        let (socket, session, question) = ask(&mut a, build);
+        a.answer_cli(session, question, true, None);
+        for socket in [socket, list(&mut a, Some(build))] {
+            assert!(matches!(read_reply(&socket), Some(Response::SshKeys { keys: ref listed }) if listed == keys));
+        }
+        // A second address with the same display name needs its own consent.
+        let (mut other, second, question) = ask(&mut a, "sam@staging.example");
+        a.do_lock();
+        a.answer_cli(second, question, true, None);
+        assert_eq!(other.read(&mut [0]).unwrap(), 0);
+        assert!(!a.grants.check(session) && !a.grants.check(second));
+    }
 
     /// A write's approval names the command, never its values.
     #[test]

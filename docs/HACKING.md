@@ -49598,14 +49598,15 @@ forwarded to it, natively, over the SSH connection Rex keeps:
   code Passwords' own agent does and turns each message into a
   keychain request that says whose it is (`Request::SshKeysFor`,
   `SshSignFor`, with `SshOrigin`: the host's name here and its
-  address). Passwords takes such a request from this Olo's Rex alone
-  (`carried_by_rex`: the program's file is `olo-rex` beside its own),
-  and allows a signature as it allows a terminal session of this
-  computer (`cli::Session::of_host`: asked by the host's name and
-  address, "Allow programs on “build (you@build.example)” to sign in
-  with your SSH keys?"; for ten minutes after the host's last request,
-  twelve hours at most, until it locks; without asking while the
-  tray's key says so, said in a quiet notice). The keys never leave
+  address). Passwords accepts a host request only from `olo-rex` or
+  `olo-armada` beside its own executable (`host_carrier`). The first
+  request to list public keys or sign in asks for the host's name
+  and address. Both requests use the same approval, keyed by address
+  (`cli::Session::of_host`). Until then, the host receives neither
+  public keys nor item titles. Approval expires ten minutes after
+  the last request, after twelve hours in total or when Passwords
+  locks, whichever comes first. When the tray allows automatic
+  approval, Passwords gives a quiet notice. Private keys stay in
   Passwords.
 - *Given at each connection and when the permission changes*
   (`follow_shared`): taken back, the relay goes, the kept channel
