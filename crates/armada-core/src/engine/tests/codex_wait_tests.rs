@@ -1591,6 +1591,45 @@ fn codex_releases_the_inbox_even_if_no_running_clock_was_drawn() {
 }
 
 #[test]
+fn codex_drains_a_large_inline_review_and_the_messages_behind_it_at_the_prompt() {
+    let rig = CodexWaitPty::new(CliKind::Codex, false, "", false);
+    rig.draw("startup");
+    until("the empty Codex prompt", HANG_GUARD_SECS, &|| rig.visible(|s| s.contains("Setting up") && s.contains("Ask Codex to do anything")));
+    assert!(!rig.agent_view().delivers_natively);
+    // The review alone exceeds the normal size of a batch. All three
+    // deliveries must come from the watcher after the writer is free.
+    let review = (0..900).map(|n| format!("Review the pending change to the build script {n}.\n")).collect::<String>();
+    let expected = review.clone();
+    let writer = rig.eng.with_run(&("site".into(), "builder".into()), |m| m.codex_send.clone());
+    let (first, second, third) = std::thread::scope(|scope| {
+        let _busy = writer.lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let rig = &rig;
+        scope.spawn(move || {
+            let receipts = (rig.send(&review), rig.send("Check the package"), rig.send("Report the result"));
+            tx.send(receipts).unwrap();
+        });
+        rx.recv_timeout(Duration::from_secs(HANG_GUARD_SECS)).expect("the writer is busy but Tell still accepts the review")
+    });
+    for receipt in [&first, &second, &third] {
+        assert_eq!(receipt.status, DeliveryStatus::StoredInInbox, "{receipt:?}");
+    }
+    until("the review reached Codex", HANG_GUARD_SECS, &|| rig.visible(|s| s.contains(&first.msg_id)));
+    rig.draw("done");
+    until("the next batch reached Codex after the review", HANG_GUARD_SECS, &|| rig.visible(|s| s.contains(&second.msg_id)));
+    let bytes = rig.all_queued_bytes();
+    let typed = String::from_utf8_lossy(&bytes);
+    // The reminder to answer quotes the beginning of the message.
+    // Count the complete review, including the numbered lines at its end.
+    assert_eq!(typed.matches(expected.trim_end()).count(), 1);
+    assert_eq!(typed.matches("Check the package").count(), 1);
+    assert_eq!(typed.matches("Report the result").count(), 1);
+    assert!(typed.find("Check the package") < typed.find("Report the result"));
+    assert_eq!(typed.matches('\r').count(), 2);
+    assert!(kept_ids(&rig.eng, "builder").is_empty());
+}
+
+#[test]
 fn the_watcher_drains_codexs_inbox_when_both_senders_found_the_writer_busy() {
     let rig = CodexWaitPty::new(CliKind::Codex, false, "", false);
     rig.draw("startup");

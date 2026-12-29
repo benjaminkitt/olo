@@ -7,7 +7,7 @@ const HANG_GUARD: Duration = Duration::from_secs(75);
 
 fn connect(eng: &Arc<ArmadaEngine>, open: &Open, who: Principal, people: bool, key: Option<&[u8]>) -> UnixStream {
     let (mut app, daemon) = UnixStream::pair().unwrap();
-    app.set_read_timeout(Some(HANG_GUARD)).unwrap();
+    app.set_read_timeout(Some(pool_wait())).unwrap();
     writeln!(app, "{HEADER} {}", serde_json::to_string(open).unwrap()).unwrap();
     if let Some(key) = key {
         Kind::Attach.send(&mut app, key).unwrap();
@@ -97,7 +97,7 @@ fn only_the_person_can_return_to_the_terminal_and_replacement_waits() {
             if request["do"] == "native_roster" {
                 reports.send(request["provider"].as_str().unwrap().to_owned()).unwrap();
                 let (closed, opened) = &*holding;
-                drop(opened.wait_timeout_while(closed.lock().unwrap(), HANG_GUARD, |closed| *closed).unwrap());
+                drop(opened.wait_timeout_while(closed.lock().unwrap(), pool_wait(), |closed| *closed).unwrap());
                 writeln!(stream, "{}", json!({"managed":"ok","generation":2,"active":null,"accounts":[]})).unwrap();
             } else if request["do"] == "login" {
                 // (As the pool: one sign-in at a time, until its connection closes.)
@@ -120,7 +120,7 @@ fn only_the_person_can_return_to_the_terminal_and_replacement_waits() {
                         let hold = held.lock().unwrap().take();
                         if let Some((hold, heard)) = hold {
                             capture.send(0).unwrap();
-                            let _ = hold.recv_timeout(HANG_GUARD);
+                            let _ = hold.recv_timeout(pool_wait());
                             let _ = stream.read(&mut cmd);
                             staging.store(false, std::sync::atomic::Ordering::SeqCst);
                             let _ = heard.send(stream.write_all(&[0]).is_ok());
@@ -139,7 +139,7 @@ fn only_the_person_can_return_to_the_terminal_and_replacement_waits() {
                         let wait = commit.lock().unwrap().take();
                         if let Some((committed, release)) = wait {
                             committed.send(()).unwrap();
-                            release.recv_timeout(HANG_GUARD).unwrap();
+                            release.recv_timeout(pool_wait()).unwrap();
                         }
                         // (A save the daemon didn't stay to hear answered
                         // shows as `!`.)
@@ -173,7 +173,8 @@ printf 'fictional-display\n'
 read -r reply
 test "$reply" = fictional-input
 printf 'finished\n'
-"#);
+"#,
+    );
     let mut user = person("ana").user.unwrap();
     // (The uid older apps on this computer send. The daemon reads the real one
     // from the socket.)
@@ -182,14 +183,18 @@ printf 'finished\n'
     let conn = eng.people.join(user.clone(), PresenceVia::Local, None, false, false, tx, None);
     eng.ports_join(conn, user.handle.clone(), olo_armada_proto::ports::Support { version: 1, ..Default::default() }, PresenceVia::Local);
     let ticket = loop {
-        if let ServerPush::Ports { ticket, .. } = rx.recv_timeout(HANG_GUARD).unwrap() { break ticket }
+        if let ServerPush::Ports { ticket, .. } = rx.recv_timeout(pool_wait()).unwrap() {
+            break ticket;
+        }
     };
     // The same person's app on another computer: its ticket never opens a local sign-in.
     let (far_tx, far_rx) = mpsc::sync_channel(128);
     let far = eng.people.join(user.clone(), PresenceVia::Ssh, None, false, false, far_tx, None);
     eng.ports_join(far, user.handle.clone(), olo_armada_proto::ports::Support { version: 1, ..Default::default() }, PresenceVia::Ssh);
     let far_ticket = loop {
-        if let ServerPush::Ports { ticket, .. } = far_rx.recv_timeout(HANG_GUARD).unwrap() { break ticket }
+        if let ServerPush::Ports { ticket, .. } = far_rx.recv_timeout(pool_wait()).unwrap() {
+            break ticket;
+        }
     };
     for (i, cli) in [CliKind::Codex, CliKind::Claude, CliKind::Antigravity, CliKind::Codex, CliKind::Claude].into_iter().enumerate() {
         eng.agy_auth.override_cli(cli, fake.clone());
@@ -262,7 +267,7 @@ printf 'finished\n'
                 Kind::Confirm.send(&mut app, &[]).unwrap();
             }
             expect(&mut app, Kind::Added);
-            assert_eq!(captured.recv_timeout(HANG_GUARD).unwrap(), b'C');
+            assert_eq!(captured.recv_timeout(pool_wait()).unwrap(), b'C');
         } else {
             match i {
                 2 => eng.stop_private_login(cli),
@@ -270,9 +275,9 @@ printf 'finished\n'
                 _ => Kind::Cancel.send(&mut app, &[]).unwrap(),
             }
             expect(&mut app, Kind::NoAccount);
-            assert_eq!(captured.recv_timeout(HANG_GUARD).unwrap(), 0);
+            assert_eq!(captured.recv_timeout(pool_wait()).unwrap(), 0);
         }
-        assert_eq!(woken.recv_timeout(HANG_GUARD).unwrap(), 1);
+        assert_eq!(woken.recv_timeout(pool_wait()).unwrap(), 1);
         assert!(eng.choose_account(cli).is_some(), "sign-in stranded a switch");
         assert!(woken.try_recv().is_err());
         assert_eq!(reported.try_recv().as_deref(), Ok(cli.as_str()), "quota resumed before reopening the roster");
@@ -317,12 +322,12 @@ test "$code" = good
         assert!(printed.windows(5).any(|w| w == b"Error"), "agy's error never reached the app");
         if end == Kind::Exited {
             expect(&mut app, Kind::Added);
-            assert_eq!(captured.recv_timeout(HANG_GUARD).unwrap(), b'C');
+            assert_eq!(captured.recv_timeout(pool_wait()).unwrap(), b'C');
         } else {
-            assert_eq!(captured.recv_timeout(HANG_GUARD).unwrap(), 0, "the refused sign-in was kept");
+            assert_eq!(captured.recv_timeout(pool_wait()).unwrap(), 0, "the refused sign-in was kept");
         }
-        assert!(!replaced.recv_timeout(HANG_GUARD).unwrap(), "a replacement went ahead before the app heard the outcome");
-        woken.recv_timeout(HANG_GUARD).unwrap();
+        assert!(!replaced.recv_timeout(pool_wait()).unwrap(), "a replacement went ahead before the app heard the outcome");
+        woken.recv_timeout(pool_wait()).unwrap();
         until("the sign-in's replacement went ahead", HANG_GUARD.as_secs(), &|| eng.replace_after_login(false).is_some());
     }
     // Try Again at once: the outcome reaches the app only once the pool has
@@ -335,10 +340,10 @@ test "$code" = good
     let (heard, listened) = mpsc::channel();
     *held_stage.lock().unwrap() = Some((hold, heard));
     Kind::Input.send(&mut app, b"bad\n").unwrap();
-    assert_eq!(captured.recv_timeout(HANG_GUARD).unwrap(), 0);
+    assert_eq!(captured.recv_timeout(pool_wait()).unwrap(), 0);
     nothing_but_output(&mut app, "the pool still held the sign-in");
     let_go.send(()).unwrap();
-    assert!(listened.recv_timeout(HANG_GUARD).unwrap(), "the daemon left before the pool let go of the sign-in");
+    assert!(listened.recv_timeout(pool_wait()).unwrap(), "the daemon left before the pool let go of the sign-in");
     while Kind::read(&mut app).unwrap().0 != Kind::NoAccount {}
     let mut again = connect(&eng, &agy, Principal::Operator, true, None);
     expect(&mut again, Kind::Key);
@@ -352,7 +357,7 @@ test "$code" = good
     };
     assert_eq!(kind, Kind::NoAccount);
     assert!(printed.windows(5).any(|w| w == b"Error"), "Try Again's sign-in never reached agy");
-    assert_eq!(captured.recv_timeout(HANG_GUARD).unwrap(), 0);
+    assert_eq!(captured.recv_timeout(pool_wait()).unwrap(), 0);
     // And however slow the pool's roster: the program is free for another
     // sign-in first. (Every roster read waits once the sign-in has reached
     // the pool, which is after its own first one: the quota checks read the
@@ -363,8 +368,8 @@ test "$code" = good
     *roster_gate.0.lock().unwrap() = true;
     while reported.try_recv().is_ok() {}
     Kind::Input.send(&mut app, b"bad\n").unwrap();
-    assert_eq!(reported.recv_timeout(HANG_GUARD).unwrap(), "agy");
-    assert_eq!(captured.recv_timeout(HANG_GUARD).unwrap(), 0);
+    assert_eq!(reported.recv_timeout(pool_wait()).unwrap(), "agy");
+    assert_eq!(captured.recv_timeout(pool_wait()).unwrap(), 0);
     nothing_but_output(&mut app, "the program was still reserved");
     *roster_gate.0.lock().unwrap() = false;
     roster_gate.1.notify_all();
@@ -375,7 +380,7 @@ test "$code" = good
     loop {
         if Kind::read(&mut again).unwrap().0 == Kind::NoAccount { break }
     }
-    assert_eq!(captured.recv_timeout(HANG_GUARD).unwrap(), 0);
+    assert_eq!(captured.recv_timeout(pool_wait()).unwrap(), 0);
     // A Cancel while agy's help is slow to answer ends the help, and agy
     // never starts its sign-in. The sign-in ends, and a replacement asked
     // for meanwhile goes ahead, only once the help has exited and been
@@ -399,10 +404,10 @@ exit 3
     let (go_on, held) = mpsc::channel::<()>();
     eng.sign_ins.when_help_ended(move || {
         reached.send(()).unwrap();
-        let _ = held.recv_timeout(HANG_GUARD);
+        let _ = held.recv_timeout(pool_wait());
     });
     Kind::Cancel.send(&mut app, &[]).unwrap();
-    ended.recv_timeout(HANG_GUARD).unwrap();
+    ended.recv_timeout(pool_wait()).unwrap();
     // SAFETY: kill with signal 0 only asks whether the process is there.
     assert_eq!(unsafe { libc::kill(help, 0) }, -1, "agy's help was left running or unreaped");
     assert!(captured.try_recv().is_err(), "the sign-in went on before agy's help had ended");
@@ -410,7 +415,7 @@ exit 3
     assert!(eng.replace_after_login(false).is_none(), "a replacement went ahead while agy's help was ending");
     go_on.send(()).unwrap();
     expect(&mut app, Kind::NoAccount);
-    assert_eq!(captured.recv_timeout(HANG_GUARD).unwrap(), 0, "the cancelled sign-in was kept");
+    assert_eq!(captured.recv_timeout(pool_wait()).unwrap(), 0, "the cancelled sign-in was kept");
     until("the replacement went ahead", HANG_GUARD.as_secs(), &|| eng.replace_after_login(false).is_some());
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "login --help\n", "a cancelled sign-in started agy");
     drop(gate);
@@ -453,7 +458,7 @@ printf 'heard %s\n' "$line"
     }
     Kind::Cancel.send(&mut app, &[]).unwrap();
     while Kind::read(&mut app).unwrap().0 != Kind::NoAccount {}
-    assert_eq!(captured.recv_timeout(HANG_GUARD).unwrap(), 0);
+    assert_eq!(captured.recv_timeout(pool_wait()).unwrap(), 0);
     // A Cancel once agy's help has run out of time to answer, while it is
     // being reaped: the sign-in, and a replacement asked for meanwhile,
     // wait for the reap. (The help answers at once, but the test holds its
@@ -470,25 +475,25 @@ exit 3
     eng.agy_auth.watch_help(Some(Arc::new(move |at| {
         let _ = seen.send(Some(at));
         if at == HelpStep::BeforeReap {
-            let _ = reaping.lock().unwrap().recv_timeout(HANG_GUARD);
+            let _ = reaping.lock().unwrap().recv_timeout(pool_wait());
         }
     })));
     eng.sign_ins.when_help_ended(move || step.send(None).unwrap());
     let mut app = connect(&eng, &agy, Principal::Operator, true, None);
     expect(&mut app, Kind::Key);
     assert!(eng.replace_after_login(true).is_none());
-    let mut first = [steps.recv_timeout(HANG_GUARD).unwrap(), steps.recv_timeout(HANG_GUARD).unwrap()];
+    let mut first = [steps.recv_timeout(pool_wait()).unwrap(), steps.recv_timeout(pool_wait()).unwrap()];
     first.sort();
     assert_eq!(first, [Some(HelpStep::GuardRanOut), Some(HelpStep::BeforeReap)]);
     Kind::Cancel.send(&mut app, &[]).unwrap();
-    assert_eq!(steps.recv_timeout(HANG_GUARD).unwrap(), Some(HelpStep::HaltIgnored), "a Cancel ended the wait for agy's help to be reaped");
+    assert_eq!(steps.recv_timeout(pool_wait()).unwrap(), Some(HelpStep::HaltIgnored), "a Cancel ended the wait for agy's help to be reaped");
     assert!(captured.try_recv().is_err(), "the sign-in went on before agy's help was reaped");
     nothing_but_output(&mut app, "agy's help was being reaped");
     assert!(eng.replace_after_login(false).is_none(), "a replacement went ahead before agy's help was reaped");
     reap.send(()).unwrap();
-    assert_eq!(steps.recv_timeout(HANG_GUARD).unwrap(), None);
+    assert_eq!(steps.recv_timeout(pool_wait()).unwrap(), None);
     expect(&mut app, Kind::NoAccount);
-    assert_eq!(captured.recv_timeout(HANG_GUARD).unwrap(), 0, "the cancelled sign-in was kept");
+    assert_eq!(captured.recv_timeout(pool_wait()).unwrap(), 0, "the cancelled sign-in was kept");
     until("the replacement went ahead", HANG_GUARD.as_secs(), &|| eng.replace_after_login(false).is_some());
     eng.agy_auth.watch_help(None);
     eng.agy_auth.set_help_guard(HANG_GUARD * 2, HANG_GUARD * 2);
@@ -510,12 +515,16 @@ read -r code
         let (let_go, hold) = mpsc::channel();
         let (heard, listened) = mpsc::channel();
         *held_stage.lock().unwrap() = Some((hold, heard));
-        if stop { eng.stop_private_login(CliKind::Antigravity) } else { Kind::Cancel.send(&mut app, &[]).unwrap() }
-        assert_eq!(captured.recv_timeout(HANG_GUARD).unwrap(), 0, "the ended sign-in was kept");
+        if stop {
+            eng.stop_private_login(CliKind::Antigravity)
+        } else {
+            Kind::Cancel.send(&mut app, &[]).unwrap()
+        }
+        assert_eq!(captured.recv_timeout(pool_wait()).unwrap(), 0, "the ended sign-in was kept");
         // SAFETY: kill with signal 0 only asks whether the process is there.
         assert_eq!(unsafe { libc::kill(program, 0) }, -1, "agy ran on, or was unreaped, when the pool heard the sign-in end (a stop: {stop})");
         let_go.send(()).unwrap();
-        listened.recv_timeout(HANG_GUARD).unwrap();
+        listened.recv_timeout(pool_wait()).unwrap();
         while Kind::read(&mut app).unwrap().0 != Kind::NoAccount {}
     }
     // A hard stop just before the worker asks the pool to save: the pool
@@ -531,13 +540,13 @@ exit 0
     let (go_on, hold) = mpsc::channel::<()>();
     eng.sign_ins.before_save(move || {
         reached.send(()).unwrap();
-        let _ = hold.recv_timeout(HANG_GUARD);
+        let _ = hold.recv_timeout(pool_wait());
     });
     Kind::Close.send(&mut app, &[]).unwrap();
-    saving.recv_timeout(HANG_GUARD).unwrap();
+    saving.recv_timeout(pool_wait()).unwrap();
     eng.stop_private_login(CliKind::Antigravity);
     go_on.send(()).unwrap();
-    assert_eq!(captured.recv_timeout(HANG_GUARD).unwrap(), 0, "the worker asked the pool to save after the stop");
+    assert_eq!(captured.recv_timeout(pool_wait()).unwrap(), 0, "the worker asked the pool to save after the stop");
     while Kind::read(&mut app).unwrap().0 != Kind::NoAccount {}
 
     // The pool has committed the account. A hard stop before its reply
@@ -549,11 +558,11 @@ exit 0
     let (release, wait) = mpsc::channel();
     *hold_reply.lock().unwrap() = Some((committed, wait));
     Kind::Close.send(&mut app, &[]).unwrap();
-    saved.recv_timeout(HANG_GUARD).unwrap();
+    saved.recv_timeout(pool_wait()).unwrap();
     eng.stop_private_login(CliKind::Antigravity);
     release.send(()).unwrap();
     expect(&mut app, Kind::Added);
-    assert_eq!(captured.recv_timeout(HANG_GUARD).unwrap(), b'C', "the daemon missed the pool's receipt");
+    assert_eq!(captured.recv_timeout(pool_wait()).unwrap(), b'C', "the daemon missed the pool's receipt");
 
     let safe = |bytes: &[u8]| {
         for marker in [b"fictional-display".as_slice(), b"fictional-input"] {

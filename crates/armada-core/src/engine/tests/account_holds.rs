@@ -122,15 +122,19 @@ fn ownership_holds_reach_status_activity_and_each_agent() {
                 if pending {
                     writeln!(stream, "{}", json!({"managed":"conflict","recover":true,"id":"0000000000000006","generation":3})).unwrap();
                     let mut command = [0];
-                    stream.set_read_timeout(Some(std::time::Duration::from_secs(75))).unwrap();
-                    if stream.read_exact(&mut command).is_err() { continue }
+                    stream.set_read_timeout(Some(pool_wait())).unwrap();
+                    if stream.read_exact(&mut command).is_err() {
+                        continue;
+                    }
                     assert_eq!(command, [b'F']);
                     pending = !fixed.load(std::sync::atomic::Ordering::Acquire);
                 }
                 let result = if pending {
                     // (A sign-in in agy's unified slot: the copy kept is of that file.)
                     json!({"managed":"conflict","repair":"auth_unified","id":"0000000000000006","generation":3})
-                } else { json!({"managed":"ok"}) };
+                } else {
+                    json!({"managed":"ok"})
+                };
                 writeln!(stream, "{result}").unwrap();
                 continue;
             }
@@ -294,7 +298,6 @@ fn ownership_holds_reach_status_activity_and_each_agent() {
 fn stop_wakes_a_managed_start() {
     use crate::pool::managed::{State, wait_for_writers};
     use std::{process::Stdio, sync::mpsc};
-    const HANG_GUARD: Duration = Duration::from_secs(75);
     let Some(root) = isolated_pool("account_holds::stop_wakes_a_managed_start", &["stop"]) else { return };
     let (eng, _dir) = test_engine();
     let person = person("ana");
@@ -311,10 +314,10 @@ fn stop_wakes_a_managed_start() {
         let result = wait_for_writers(&root, CliKind::Codex, &stop, &|| Ok(vec![pid]), &|s| tx.send(s).unwrap());
         tx.send(result.err().unwrap_or(State::Saved)).unwrap();
     });
-    assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), State::Waiting);
+    assert_eq!(rx.recv_timeout(pool_wait()).unwrap(), State::Waiting);
     assert!(ask(&eng, &person, Request::DaemonStatus).ok);
     let stop = std::thread::spawn(move || ask(&eng, &person, Request::AgentStop { tree_id: "t".into(), handle: "sam".into(), tree_subtree: false }));
-    let result = rx.recv_timeout(HANG_GUARD);
+    let result = rx.recv_timeout(pool_wait());
     let alive = terminal.try_wait().unwrap().is_none();
     drop(terminal.stdin.take());
     terminal.wait().unwrap();

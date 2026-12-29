@@ -24310,6 +24310,81 @@ exec cat"#;
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[path = "../../../../../tools/dev/test_child.rs"]
+    #[expect(dead_code, reason = "a pool timeout reports the child’s output instead of panicking in wait")]
+    mod test_child;
+
+    const POOL_GUARD: Duration = Duration::from_secs(75);
+    // Each fixture runs alone in a fresh process. Let its own wait
+    // report the missing event before its parent has to stop it.
+    static POOL_DEADLINE: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+    fn pool_wait() -> Duration {
+        POOL_DEADLINE.get().map_or(POOL_GUARD, |by| by.saturating_duration_since(Instant::now()).max(Duration::from_millis(1)))
+    }
+
+    fn pool_check(command: &mut std::process::Command, guard: Duration) -> Result<(), String> {
+        use std::{
+            collections::VecDeque,
+            io::Read as _,
+            net::Shutdown,
+            os::{fd::OwnedFd, unix::net::UnixStream},
+        };
+        let (mut read, output) = UnixStream::pair().unwrap();
+        let mut child = command.stdout(OwnedFd::from(output.try_clone().unwrap())).stderr(OwnedFd::from(output.try_clone().unwrap())).spawn().unwrap();
+        let deadline = Instant::now() + guard;
+        let reader = std::thread::spawn(move || {
+            const TAIL: usize = 64 * 1024;
+            let mut tail = VecDeque::<u8>::with_capacity(TAIL);
+            let mut bytes = [0u8; 8192];
+            loop {
+                match read.read(&mut bytes) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        tail.drain(..(tail.len() + n).saturating_sub(TAIL));
+                        tail.extend(&bytes[..n]);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e) => panic!("could not read the pool test's output: {e}"),
+                }
+            }
+            String::from_utf8_lossy(tail.make_contiguous()).into_owned()
+        });
+        let status = test_child::wait_until(&mut child, deadline);
+        if status.is_none() {
+            let _ = child.kill();
+            child.wait().unwrap();
+        }
+        // All writes by this child are now in the socket. A helper
+        // that inherited a descriptor cannot keep the reader waiting.
+        let _ = output.shutdown(Shutdown::Write);
+        let log = reader.join().unwrap();
+        match status {
+            Some(status) if status.success() && log.contains("1 passed") => Ok(()),
+            Some(status) => Err(format!("{status}\n{log}")),
+            None => Err(format!("exceeded the {} s hang guard\n{log}", guard.as_secs())),
+        }
+    }
+
+    #[test]
+    fn isolated_pool_reports_a_verbose_failure_instead_of_a_timeout() {
+        let dir = short_test_dir("pool");
+        let mut command = std::process::Command::new("/bin/sh");
+        command.env_clear().current_dir(&*dir).args(["-c", "printf '%2097152s\\n' begin; printf 'pool fixture failed\\n'; exit 1"]);
+        let why = pool_check(&mut command, Duration::from_secs(3)).unwrap_err();
+        assert!(why.contains("pool fixture failed") && !why.contains("hang guard"), "the child could not report its failure");
+        assert!(why.len() < 128 * 1024, "the whole failure was kept");
+    }
+
+    #[test]
+    fn isolated_pool_keeps_the_last_diagnostic_from_a_stalled_child() {
+        let dir = short_test_dir("pool");
+        let mut command = std::process::Command::new("/bin/sh");
+        command.env_clear().current_dir(&*dir).stdin(std::process::Stdio::piped()).args(["-c", "printf 'waiting for the pool reply\\n' >&2; read -r answer"]);
+        let why = pool_check(&mut command, Duration::from_secs(2)).unwrap_err();
+        assert!(why.contains("hang guard") && why.contains("waiting for the pool reply"), "{why}");
+    }
+
     fn isolated_pool(test: &str, hosts: &[&str]) -> Option<PathBuf> {
         // Only the child inherits this proxy. Never change another test's environment.
         let Some(root) = std::env::var_os("OLO_TEST_POOL_ROOT").map(std::path::PathBuf::from) else {
@@ -24317,8 +24392,9 @@ exec cat"#;
             for host in hosts {
                 let d = short_test_dir("pool");
                 let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-                let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args(["--ignored", "--exact", &format!("engine::tests::{test}")])
+                let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+                command
+                    .args(["--ignored", "--exact", &format!("engine::tests::{test}"), "--nocapture"])
                     .env_clear()
                     .env("PATH", "/usr/bin:/bin")
                     .env("HOME", d.join("home"))
@@ -24331,22 +24407,10 @@ exec cat"#;
                     .env("HTTPS_PROXY", format!("http://{}", proxy.local_addr().unwrap()))
                     .env("PI_CODING_AGENT_DIR", d.join("pi"))
                     .env("CODEX_HOME", d.join("home/.codex"))
-                    .env("CLAUDE_CONFIG_DIR", d.join("home/.claude"))
-                    .stdout(std::process::Stdio::piped())
-                    .spawn()
-                    .unwrap();
-                let guard = std::time::Instant::now() + Duration::from_secs(75);
-                while child.try_wait().unwrap().is_none() {
-                    if std::time::Instant::now() >= guard {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        panic!("{test} exceeded the 75 s hang guard");
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
+                    .env("CLAUDE_CONFIG_DIR", d.join("home/.claude"));
+                if let Err(why) = pool_check(&mut command, POOL_GUARD) {
+                    failures.push(format!("{host}: {why}"));
                 }
-                let output = child.wait_with_output().unwrap();
-                let log = String::from_utf8_lossy(&output.stdout);
-                if !output.status.success() || !log.contains("1 passed") { failures.push(format!("{host}: {log}")); }
                 if matches!(*host, "late" | "manual" | "operator" | "private" | "linked" | "switch" | "lost" | "auth" | "early" | "auth-exit" | "exit") {
                     proxy.set_nonblocking(true).unwrap();
                     assert!(matches!(proxy.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
@@ -24356,6 +24420,7 @@ exec cat"#;
             return None;
         };
         assert_eq!(root, std::env::temp_dir());
+        POOL_DEADLINE.set(Instant::now() + POOL_GUARD - Duration::from_secs(15)).unwrap();
         std::fs::create_dir(root.join("home")).unwrap();
         Some(root)
     }
@@ -24968,7 +25033,7 @@ done
                 }
             }
         }
-        saved.recv_timeout(Duration::from_secs(75)).unwrap();
+        saved.recv_timeout(pool_wait()).unwrap();
         assert!(!pty.is_alive());
         assert_eq!(notices(), 1);
         let ended = eng.jobs.wait_job(&queued.job_id, 30).unwrap();
@@ -25091,16 +25156,12 @@ done
                 until("the lead heard about the return", 30, &|| news().len() >= 4);
                 let mut messages = news();
                 messages.sort();
-                assert_eq!(messages, [
-                    "Armada asked kim to write a handoff and pause work.",
-                    "kim is out of quota. Armada will automatically restart it when quota returns.",
-                    waiting.as_str(),
-                    "kim is working again.",
-                ]);
+                assert_eq!(
+                    messages,
+                    ["Armada asked kim to write a handoff and pause work.", "kim is out of quota. Armada will automatically restart it when quota returns.", waiting.as_str(), "kim is working again.",]
+                );
                 for handle in ["qa", "api", "lead"] {
-                    assert!(ask(&eng, &caller, Request::AgentStop {
-                        tree_id: "t".into(), handle: handle.into(), tree_subtree: false,
-                    }).ok);
+                    assert!(ask(&eng, &caller, Request::AgentStop { tree_id: "t".into(), handle: handle.into(), tree_subtree: false }).ok);
                 }
             }
             if matches!(mode.as_str(), "auth" | "auth-exit" | "exit") {
@@ -25109,49 +25170,46 @@ done
                 let _held = eng.hold_run_queued("t", "kim", RunWork::Start);
                 if mode != "exit" {
                     first.write_input(b"reject\n".to_vec()).unwrap();
-                    until("the terminal reports a rejected sign-in", 30, &|| {
-                        matches!(eng.db.get_agent("t", "kim").unwrap().state, AgentState::AuthExpired { .. })
-                    });
+                    until("the terminal reports a rejected sign-in", 30, &|| matches!(eng.db.get_agent("t", "kim").unwrap().state, AgentState::AuthExpired { .. }));
                 }
                 if mode != "auth" {
                     first.write_input(b"finish\n".to_vec()).unwrap();
                     assert_eq!(first.wait_exit(), 17);
-                    until("the monitor saved the exit", 30, &|| {
-                        matches!(eng.db.get_agent("t", "kim").unwrap().state, AgentState::Exited { code: 17 })
-                    });
+                    until("the monitor saved the exit", 30, &|| matches!(eng.db.get_agent("t", "kim").unwrap().state, AgentState::Exited { code: 17 }));
                 }
             }
             if matches!(mode.as_str(), "auth" | "auth-exit") {
-                until("selection resumed", 30, &|| journal().is_some_and(|change| {
-                    !change.installed() && change.rejected(eng.pool.roster(cli).unwrap().active().unwrap())
-                }));
+                until("selection resumed", 30, &|| journal().is_some_and(|change| !change.installed() && change.rejected(eng.pool.roster(cli).unwrap().active().unwrap())));
                 assert!(!first.is_alive(), "a rejected login kept the canary");
                 assert!(eng.db.undelivered_inbox_ids(&[inbox[0].id.clone()]).unwrap().contains(&inbox[0].id));
                 return;
             }
-            if mode=="early" {
+            if mode == "early" {
                 {
-                    let _held=eng.hold_run_queued("t","kim",RunWork::Stop);
-                    eng.stop_run_held("t","kim",cli,&current.state);
-                    eng.db.update_agent_if("t","kim",|a|{a.state=AgentState::Stopped;true}).unwrap();
+                    let _held = eng.hold_run_queued("t", "kim", RunWork::Stop);
+                    eng.stop_run_held("t", "kim", cli, &current.state);
+                    eng.db
+                        .update_agent_if("t", "kim", |a| {
+                            a.state = AgentState::Stopped;
+                            true
+                        })
+                        .unwrap();
                 }
-                assert!(first.wait_exit()>=0);
-                saved.recv_timeout(Duration::from_secs(75)).unwrap();
+                assert!(first.wait_exit() >= 0);
+                saved.recv_timeout(pool_wait()).unwrap();
                 eng.account_returned(cli);
             }
             if matches!(mode.as_str(), "early" | "exit") {
                 if mode == "exit" {
-                    saved.recv_timeout(Duration::from_secs(75)).unwrap();
+                    saved.recv_timeout(pool_wait()).unwrap();
                 }
-                until("a saved exit and retry", 30, &|| journal().is_some_and(|c| {
-                    c.returning(&agent.agent_id).is_some_and(|r| r.attempts == 2 && r.spawn.is_some_and(|n| n > first.run))
-                }));
-                until("one retry after a verified exit", 30, &|| eng.ptys.get("t","kim").is_some_and(|p| p.run > first.run));
+                until("a saved exit and retry", 30, &|| journal().is_some_and(|c| c.returning(&agent.agent_id).is_some_and(|r| r.attempts == 2 && r.spawn.is_some_and(|n| n > first.run))));
+                until("one retry after a verified exit", 30, &|| eng.ptys.get("t", "kim").is_some_and(|p| p.run > first.run));
                 assert!(eng.db.undelivered_inbox_ids(&[inbox[0].id.clone()]).unwrap().contains(&inbox[0].id));
             }
-            let reply = ask(&eng, &caller, Request::AgentStop { tree_id:"t".into(), handle:"kim".into(), tree_subtree:false });
+            let reply = ask(&eng, &caller, Request::AgentStop { tree_id: "t".into(), handle: "kim".into(), tree_subtree: false });
             assert!(reply.ok, "{:?}", reply.error);
-            assert_eq!(saved.recv_timeout(Duration::from_secs(75)).unwrap()["generation"], 5);
+            assert_eq!(saved.recv_timeout(pool_wait()).unwrap()["generation"], 5);
         }
     }
 
@@ -26048,13 +26106,13 @@ done"#;
         }
     }
 
-    /// Waits until `done`. The time only ends a broken test: 75 s, however few `secs` say. (A
-    /// stand-in for Codex took more than its 10 s to start while the computer had a load of 230.)
+    /// A Codex stand-in needed more than ten seconds on a busy host.
+    /// Give the test at least 75 s unless its parent has a deadline.
     pub(crate) fn until(what: &str, secs: u64, done: &dyn Fn() -> bool) {
-        let secs = secs.max(75);
-        let end = Instant::now() + Duration::from_secs(secs);
+        let wait = if POOL_DEADLINE.get().is_some() { pool_wait() } else { Duration::from_secs(secs.max(75)) };
+        let end = Instant::now() + wait;
         while !done() {
-            assert!(Instant::now() < end, "{what}: not within {secs} s");
+            assert!(Instant::now() < end, "timed out waiting for {what} after {wait:?}");
             std::thread::sleep(Duration::from_millis(100));
         }
     }
