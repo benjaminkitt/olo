@@ -1332,6 +1332,7 @@ struct ArmadaApp {
     /// the host the app is on, the one connected, connecting or not, and the error.
     hosts_dialog: Option<olo_kit::WindowHandle<ManageHostsDialog>>,
     hosts_dialog_told: crate::host_dialog::HostsConnection,
+    new_host: crate::host_wizard::NewHostWindow,
     /// Whether each agent of the other trees was live when last heard of (by its id):
     /// those aren't in `agents`, and a push about one is asked about (the status and the
     /// trees' counts) only when it starts or ends, or is first heard of. Asked on every
@@ -1728,6 +1729,7 @@ impl ArmadaApp {
             pending_confirm: None,
             hosts_dialog: None,
             hosts_dialog_told: Default::default(),
+            new_host: Default::default(),
             other_live: HashMap::new(),
             ended_ptys: Default::default(),
             status_asking: false,
@@ -7250,6 +7252,9 @@ impl ArmadaApp {
                 cx.invalidate();
             }
             Msg::OpenManageHosts => {
+                if olo_kit::raise(self.hosts_dialog.as_ref()) {
+                    return;
+                }
                 let hosts = self.config.hosts.clone();
                 let user = self.config.user.clone();
                 let messenger = cx.messenger();
@@ -7258,6 +7263,7 @@ impl ArmadaApp {
                     hosts,
                     self.hosts_dialog_told.clone(),
                     user,
+                    self.new_host.clone(),
                     Arc::new(move |hosts, active, u, reconnect| {
                         messenger.send(Msg::HostsUpdated(hosts, active, u, reconnect));
                     }),
@@ -7267,6 +7273,7 @@ impl ArmadaApp {
                 let user = self.config.user.clone();
                 let messenger = cx.messenger();
                 HostSetupWizard::open(
+                    &self.new_host,
                     user,
                     default_local,
                     self.settings_unread.is_some(),
@@ -13412,7 +13419,7 @@ mod tree_rows {
             let states = [(id.into(), host_dialog::HostState::Connected)].into();
             let connection = crate::host_dialog::HostsConnection { active_host_id: Some(id.into()), connected_host_id: Some(id.into()), states, containers: None, settings_held: false };
             let user = LocalUserConfig { handle: "dana".into(), email: String::new(), display_name: "dana".into() };
-            let dialog = crate::host_dialog::ManageHostsDialog::open(hosts.clone(), connection, user, Arc::new(move |hosts, _, _, _| {
+            let dialog = crate::host_dialog::ManageHostsDialog::open(hosts.clone(), connection, user, Default::default(), Arc::new(move |hosts, _, _, _| {
                 let _ = tx.lock().unwrap().send(hosts);
             }));
             // (The list's row of buttons in its box, German's longer labels and all: its last,
@@ -13587,7 +13594,7 @@ mod tree_rows {
         let states = [(here.id.clone(), host_dialog::HostState::Disconnected)].into();
         let connection = crate::host_dialog::HostsConnection { active_host_id: None, connected_host_id: None, states, containers: None, settings_held: false };
         let user = LocalUserConfig { handle: "dana".into(), email: String::new(), display_name: "Dana".into() };
-        let dialog = crate::host_dialog::ManageHostsDialog::open(vec![here], connection, user, Arc::new(|_, _, _, _| {}));
+        let dialog = crate::host_dialog::ManageHostsDialog::open(vec![here], connection, user, Default::default(), Arc::new(|_, _, _, _| {}));
         olo_kit::lint::settle(&dialog);
         let said = seen(&dialog);
         for words in ["Getrennt", "Lokaler Socket"] {
@@ -13658,7 +13665,7 @@ mod tree_rows {
             containers: None,
             settings_held: false,
         };
-        let dialog = crate::host_dialog::ManageHostsDialog::open(vec![here], connection, user, Arc::new(|_, _, _, _| {}));
+        let dialog = crate::host_dialog::ManageHostsDialog::open(vec![here], connection, user, Default::default(), Arc::new(|_, _, _, _| {}));
         ask(&dialog, |_, _| ());
         let said = read(olo_kit::lint::nodes(&dialog));
         assert!(said.iter().any(|s| s.contains(&shown)), "the row isn't in German: {said:?}");

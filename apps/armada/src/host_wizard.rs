@@ -34,6 +34,10 @@ use olo_kit::widgets::WARNING_AMBER;
 pub type OnWizardComplete = Arc<dyn Fn(HostEntry, LocalUserConfig) + Send + Sync>;
 pub type OnDeprovisionComplete = Arc<dyn Fn(String) + Send + Sync>;
 
+/// The app and Manage Hosts can open the same new-host form from
+/// separate loopers. Setup for an existing host has its own window.
+pub type NewHostWindow = Arc<std::sync::Mutex<Option<olo_kit::WindowHandle<HostSetupWizard>>>>;
+
 const WIZARD_WIDTH: f32 = 660.0;
 const SLATE_BAR_LIGHT: Rgba = [0x5E, 0x6E, 0x84, 0xFF];
 const SLATE_BAR_DARK: Rgba = [0x8C, 0x9D, 0xB3, 0xFF];
@@ -201,11 +205,12 @@ pub struct HostSetupWizard {
 }
 
 impl HostSetupWizard {
-    pub fn open(user: LocalUserConfig, default_local: bool, held: bool, on_complete: OnWizardComplete) {
+    pub fn open(window: &NewHostWindow, user: LocalUserConfig, default_local: bool, held: bool, on_complete: OnWizardComplete) {
         // (Fixed: it follows what it shows down as well as up. One the person can size is
         // never made shorter, and a short page stood in the tall one's window.)
         let opts = WindowOptions { fixed: true, ..WindowOptions::new("Set Up Olo Agent Armada Host", WIZARD_WIDTH, 120.0).dialog().child() };
-        open_window(opts, move |cx| Self { held, ..Self::new(user, default_local, on_complete, cx) });
+        let mut window = window.lock().unwrap_or_else(|e| e.into_inner());
+        olo_kit::open_or_raise(&mut window, opts, move |cx| Self { held, ..Self::new(user, default_local, on_complete, cx) });
     }
 
     /// Opens the Confirm page for layout lint and pictures (`--open setup-confirm`,

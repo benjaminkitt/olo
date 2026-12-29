@@ -11,7 +11,7 @@ use olo_kit::{
 };
 
 use crate::config::{HostEntry, LocalUserConfig, SshAuth};
-use crate::host_wizard::{HostDeprovisionWizard, HostSetupWizard};
+use crate::host_wizard::{HostDeprovisionWizard, HostSetupWizard, NewHostWindow};
 
 #[derive(Clone)]
 pub enum Change {
@@ -160,6 +160,7 @@ pub struct ManageHostsDialog {
     display_name: Child<TextField>,
 
     error: Option<String>,
+    new_host: NewHostWindow,
     on_updated: OnHostsUpdated,
 }
 
@@ -192,12 +193,13 @@ struct ManageHostsInit {
     hosts: Vec<HostEntry>,
     connection: HostsConnection,
     user: LocalUserConfig,
+    new_host: NewHostWindow,
 }
 
 impl ManageHostsDialog {
-    pub fn open(hosts: Vec<HostEntry>, connection: HostsConnection, user: LocalUserConfig, on_updated: OnHostsUpdated) -> olo_kit::WindowHandle<Self> {
+    pub fn open(hosts: Vec<HostEntry>, connection: HostsConnection, user: LocalUserConfig, new_host: NewHostWindow, on_updated: OnHostsUpdated) -> olo_kit::WindowHandle<Self> {
         let width = dialog_width();
-        let init = ManageHostsInit { width, hosts, connection, user };
+        let init = ManageHostsInit { width, hosts, connection, user, new_host };
         // (Fixed: it follows what it shows down as well as up, the list and the form of a
         // host being of two heights.)
         let opts = WindowOptions { fixed: true, ..WindowOptions::new("Manage Hosts", width, 120.0).dialog().child() };
@@ -219,7 +221,7 @@ impl ManageHostsDialog {
     }
 
     fn new(init: ManageHostsInit, on_updated: OnHostsUpdated, cx: &mut Cx<Self>) -> Self {
-        let ManageHostsInit { width, hosts, connection: HostsConnection { active_host_id, connected_host_id, states, containers, settings_held }, user } = init;
+        let ManageHostsInit { width, hosts, connection: HostsConnection { active_host_id, connected_host_id, states, containers, settings_held }, user, new_host } = init;
         let list = ListModel::new(false);
         let sel_idx = active_host_id.as_deref().and_then(|id| hosts.iter().position(|h| h.id == id)).unwrap_or(0);
         if !hosts.is_empty() {
@@ -275,6 +277,7 @@ impl ManageHostsDialog {
             email,
             display_name,
             error: None,
+            new_host,
             on_updated,
         }
     }
@@ -638,6 +641,7 @@ impl View for ManageHostsDialog {
                 let user = self.saved.clone();
                 let messenger = cx.messenger();
                 HostSetupWizard::open(
+                    &self.new_host,
                     user,
                     false,
                     self.settings_held,
@@ -955,6 +959,7 @@ mod tests {
             vec![host("a", "build-box"), host("b", "test-box")],
             HostsConnection { active_host_id: Some("a".into()), ..Default::default() },
             LocalUserConfig { handle: "dana".into(), email: String::new(), display_name: "Dana".into() },
+            Default::default(),
             Arc::new(move |_, id, user, change| {
                 if matches!(change, Change::Connect) {
                     tx.send((id, user.handle)).unwrap();
@@ -1009,6 +1014,7 @@ mod tests {
             hosts: vec![host("a", "build-box"), host("b", "test-box")],
             connection: HostsConnection { active_host_id: Some("a".into()), ..Default::default() },
             user: LocalUserConfig { handle: "dana".into(), email: String::new(), display_name: "Dana".into() },
+            new_host: Default::default(),
         };
         let on_updated: OnHostsUpdated = Arc::new(|_, _, _, _| {});
         let window = olo_kit::open_window(WindowOptions::new("Manage Hosts", width, 600.0), move |cx| ManageHostsDialog::new(init, on_updated, cx));
