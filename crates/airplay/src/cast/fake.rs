@@ -239,7 +239,7 @@ fn film(state: &str, more: Value) -> Value {
 }
 
 /// One connection to it, to its end.
-fn connection(mut tcp: TcpStream, config: &Arc<rustls::ServerConfig>, tv: Arc<Mutex<Tv>>) -> Result<(), Box<dyn std::error::Error>> {
+pub(super) fn connection(mut tcp: TcpStream, config: &Arc<rustls::ServerConfig>, tv: Arc<Mutex<Tv>>) -> Result<(), Box<dyn std::error::Error>> {
     let mut conn = rustls::Connection::from(rustls::ServerConnection::new(config.clone())?);
     while conn.is_handshaking() {
         conn.complete_io(&mut tcp)?;

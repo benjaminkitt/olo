@@ -13,10 +13,9 @@
 
 use std::{
     fs::File,
-    io::{Read as _, Seek as _, SeekFrom, Write as _},
+    io::{Read as _, Write as _},
     net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream},
-    os::fd::AsRawFd as _,
-    path::{Path, PathBuf},
+    os::{fd::AsRawFd as _, unix::fs::FileExt as _},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -48,7 +47,7 @@ pub(crate) struct Asked<'a> {
 
 /// One file.
 struct Film {
-    file: PathBuf,
+    file: File,
     name: String,
     kind: Kind,
     headers: &'static str,
@@ -75,9 +74,9 @@ impl Served {
     /// Serving `file` from a port of this address until dropped, with
     /// `headers` (whole lines) of the receiver's own needing in every
     /// answer that has some of it.
-    pub fn start(file: &Path, kind: Kind, ip: IpAddr, headers: &'static str) -> std::io::Result<Served> {
+    pub fn start(file: File, kind: Kind, ip: IpAddr, headers: &'static str) -> std::io::Result<Served> {
         let name = format!("film.{}", kind.ext);
-        Served::giving(ip, &name.clone(), Arc::new(Film { file: file.to_owned(), name, kind, headers }), headers)
+        Served::giving(ip, &name.clone(), Arc::new(Film { file, name, kind, headers }), headers)
     }
 
     /// Serving what `gives` has, whose beginning is called `name`.
@@ -252,8 +251,7 @@ impl Gives for Film {
         if method != "GET" && method != "HEAD" {
             return plain(stream, "405 Method Not Allowed", "Allow: GET, HEAD\r\n");
         }
-        let Ok(mut file) = File::open(&self.file) else { return plain(stream, "404 Not Found", "") };
-        let len = file.metadata()?.len();
+        let len = self.file.metadata()?.len();
         let (status, from, to) = match part(range, len) {
             Ok(Some((from, to))) => ("206 Partial Content", from, to),
             Ok(None) => ("200 OK", 0, len.saturating_sub(1)),
@@ -269,10 +267,16 @@ impl Gives for Film {
         if method == "HEAD" || count == 0 {
             return Ok(0);
         }
-        file.seek(SeekFrom::Start(from))?;
-        // (File to socket: the kernel copies it, nothing passes through here.)
-        let sent = std::io::copy(&mut file.take(count), stream)?;
-        if sent == count { Ok(sent) } else { Err(std::io::ErrorKind::UnexpectedEof.into()) }
+        // Several requests can be reading different parts of this file at once.
+        let mut buf = vec![0; count.min(64 * 1024) as usize];
+        let mut sent = 0;
+        while sent < count {
+            let n = (count - sent).min(buf.len() as u64) as usize;
+            self.file.read_exact_at(&mut buf[..n], from + sent)?;
+            stream.write_all(&buf[..n])?;
+            sent += n as u64;
+        }
+        Ok(sent)
     }
 }
 
@@ -351,7 +355,7 @@ mod tests {
         let dir = crate::test_dir::new("olo-airplay-serve-");
         let file = dir.path().join("film.mp4");
         std::fs::write(&file, "film").unwrap();
-        let served = Served::start(&file, Kind { mime: "video/mp4", ext: "mp4" }, "127.0.0.1".parse().unwrap(), "").unwrap();
+        let served = Served::start(File::open(file).unwrap(), Kind { mime: "video/mp4", ext: "mp4" }, "127.0.0.1".parse().unwrap(), "").unwrap();
         let at = served.listener.local_addr().unwrap();
         let mut open = Vec::new();
         for _ in 0..CONNECTIONS {
@@ -378,7 +382,7 @@ mod tests {
         let dir = crate::test_dir::new("olo-airplay-serve-");
         let file = dir.path().join("film.mp4");
         std::fs::write(&file, "film").unwrap();
-        let served = Served::start(&file, Kind { mime: "video/mp4", ext: "mp4" }, "127.0.0.1".parse().unwrap(), "").unwrap();
+        let served = Served::start(File::open(file).unwrap(), Kind { mime: "video/mp4", ext: "mp4" }, "127.0.0.1".parse().unwrap(), "").unwrap();
         let (at, path) = served.url.strip_prefix("http://").unwrap().split_once('/').unwrap();
         for header in ["Content-Length: 1", "content-length: x", "Content-Length: 0\r\nContent-Length: 3", "Transfer-Encoding: chunked"] {
             let (head, bytes) = ask(at, &format!("GET /{path} HTTP/1.1\r\n{header}\r\n\r\n"));
@@ -395,10 +399,10 @@ mod tests {
     #[test]
     fn served_whole_and_in_parts_to_who_has_the_address() {
         let dir = crate::test_dir::new("olo-airplay-serve-");
-        let path = dir.path().join("a film.mp4");
+        let source = dir.path().join("a film.mp4");
         let film: Vec<u8> = (0..50_000u32).map(|i| (i % 251) as u8).collect();
-        std::fs::write(&path, &film).unwrap();
-        let served = Served::start(&path, Kind { mime: "video/mp4", ext: "mp4" }, "127.0.0.1".parse().unwrap(), "X-Asked-For: yes\r\n").unwrap();
+        std::fs::write(&source, &film).unwrap();
+        let served = Served::start(File::open(&source).unwrap(), Kind { mime: "video/mp4", ext: "mp4" }, "127.0.0.1".parse().unwrap(), "X-Asked-For: yes\r\n").unwrap();
         let (at, path) = served.url.strip_prefix("http://").unwrap().split_once('/').map(|(a, p)| (a.to_owned(), format!("/{p}"))).unwrap();
         assert!(path.ends_with("/film.mp4") && path.len() == "/film.mp4".len() + 33, "{path}");
         // Whoever asks for something else hasn't come for the film. One
@@ -411,6 +415,10 @@ mod tests {
         assert!(head.starts_with("HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: 50000\r\nAccept-Ranges: bytes"), "{head}");
         assert!(head.contains("\r\nX-Asked-For: yes"), "{head}");
         assert_eq!(body, film);
+        // Seeking still reads the original film after another file takes its name.
+        let replacement = dir.path().join("replacement");
+        std::fs::write(&replacement, "different film").unwrap();
+        std::fs::rename(replacement, source).unwrap();
         // Two on one connection: a part, then the end.
         let (head, body) = ask(&at, &format!("GET {path} HTTP/1.1\r\nRange: bytes=100-199\r\n\r\nGET {path} HTTP/1.1\r\nrange: bytes=-10\r\n\r\n"));
         assert!(head.starts_with("HTTP/1.1 206 Partial Content") && head.contains("Content-Range: bytes 100-199/50000") && head.contains("Content-Length: 100"), "{head}");
