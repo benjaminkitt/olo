@@ -3191,11 +3191,28 @@ fn backup_menu(clock: &olo_protocol::ClockSettings) -> Menu {
 
 /// What a play is, in a line: "A film.mp4 on Front Room".
 fn play_said(p: &olo_protocol::airplay::Playing) -> String {
-    match p.state.as_str() {
-        "paused" => olo_kit::tr!("{} on {} (paused)", p.title, p.receiver),
-        "loading" => olo_kit::tr!("{} on {} (loading)", p.title, p.receiver),
-        _ => olo_kit::tr!("{} on {}", p.title, p.receiver),
-    }
+    let font = style::ui_font(FontWeight::NORMAL);
+    let fit = |text: &str, width| {
+        // A URL can fill an entire command-line argument. Shape only
+        // the parts near its ends, including the file extension.
+        let ends;
+        let text = if text.len() > 512 {
+            ends = format!("{}…{}", &text[..text.floor_char_boundary(256)], &text[text.ceil_char_boundary(text.len() - 256)..]);
+            &ends
+        } else {
+            text
+        };
+        style::fit_name_width(&olo_protocol::airplay::legible(text), style::PLAIN_SIZE, font.clone(), width).0
+    };
+    let receiver = fit(&p.receiver, 160.);
+    let line = |title: &str| match p.state.as_str() {
+        "paused" => olo_kit::tr!("{} on {} (paused)", title, receiver),
+        "loading" => olo_kit::tr!("{} on {} (loading)", title, receiver),
+        _ => olo_kit::tr!("{} on {}", title, receiver),
+    };
+    // Keep the receiver and the translated playback state visible.
+    let room = 420. - f32::from(style::text_width(line(""), style::PLAIN_SIZE, font.clone())).ceil();
+    line(&fit(&p.title, room))
 }
 
 /// Whether a play is going on (a film playing, a screen showing), and
@@ -7825,6 +7842,29 @@ mod tests {
             assert_eq!(said("playing"), "A film.mp4 auf Studio");
             assert_eq!(said("paused"), "A film.mp4 auf Studio (pausiert)");
             assert_eq!(said("loading"), "A film.mp4 auf Studio (wird geladen)");
+        });
+    }
+
+    #[test]
+    fn long_titles_leave_room_for_the_airplay_controls() {
+        test_language::in_language("en", || {
+            let title = format!("https://example.invalid/{}/movie.mp4", "W".repeat(3000));
+            let play: olo_protocol::airplay::Playing = serde_json::from_value(serde_json::json!({
+                "pid": 41, "receiver": "Studio", "title": title, "state": "paused", "started": 0
+            }))
+            .unwrap();
+            let cast = olo_protocol::airplay::Playing { pid: 42, speaks: olo_protocol::airplay::Speaks::Cast, receiver: "部屋".repeat(300), state: "playing".into(), ..play.clone() };
+            let items = commands(&airplay_menu(&[play, cast]));
+            let headings: Vec<_> = items.iter().filter(|(_, cmd)| cmd.is_empty()).map(|(text, _)| text).collect();
+            assert_eq!(headings.len(), 2);
+            for text in &headings {
+                assert!(style::text_width((*text).clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)) <= px(420.));
+                assert!(text.contains('…'));
+            }
+            assert!(headings[0].ends_with("movie.mp4 on Studio (paused)"));
+            for command in ["airplay:resume:41", "airplay:stop:41", "airplay:pause:42", "airplay:stop:42", "airplay:stop:all", "pref:airplay"] {
+                assert!(items.iter().any(|(_, cmd)| cmd == command), "{command}");
+            }
         });
     }
 

@@ -2159,6 +2159,7 @@ struct ScreenWatch {
     watch: Option<Watch>,
     paths: [std::path::PathBuf; 3],
     proxy: olo_kit::Proxy,
+    current: SharedScreen,
     refresh: Arc<dyn Fn() + Send + Sync>,
     warned: bool,
 }
@@ -2200,8 +2201,14 @@ impl ScreenWatch {
     // Run on the minute thread. Install before reading so a change during
     // the read reaches us as soon as the watch works again.
     fn minute(&mut self) {
-        if !self.covered() {
+        let missed = !self.covered();
+        if missed {
             self.install();
+        }
+        // A sender can exit without removing its file. Recheck active
+        // shares and recordings before this tick releases due banners.
+        let now = *self.current.lock().unwrap();
+        if missed || now.shared || now.reserved {
             (self.refresh)();
         }
         self.proxy.send(Msg::Tick);
@@ -2232,13 +2239,14 @@ fn start_minutes(screen: ScreenWatch, looper: &mut olo_kit::app_kit::Looper) {
 /// snapshot lock, so it never waits for either thread to read the files.
 fn watch_screen(screen: SharedScreen, proxy: olo_kit::Proxy, read: impl FnMut() -> ScreenNow + Send + 'static) -> ScreenWatch {
     let reader = Mutex::new(read);
+    let current = screen.clone();
     let refresh = Arc::new(move || {
         let mut read = reader.lock().unwrap();
         let now = read();
         *screen.lock().unwrap() = now;
     });
     let paths = [olo_protocol::sharing::SharingState::path(), olo_protocol::recording::path_for(&olo_protocol::recording::this_display()), olo_protocol::airplay::dir()];
-    let mut screen = ScreenWatch { watch: None, paths, proxy, refresh, warned: false };
+    let mut screen = ScreenWatch { watch: None, paths, proxy, current, refresh, warned: false };
     screen.install();
     (screen.refresh)();
     screen
@@ -2852,6 +2860,30 @@ mod tests {
                 |_| panic!("retry failed"),
             );
             assert!(worker.unwrap().recv_timeout(Duration::from_secs(30)).unwrap().covered());
+        });
+    }
+
+    #[test]
+    fn an_exited_sender_releases_quiet_without_a_folder_change() {
+        with_banners(|n| {
+            let program = std::env::temp_dir().join("olo-airplay");
+            std::os::unix::fs::symlink("/bin/sleep", &program).unwrap();
+            let mut sender = std::process::Command::new(program).arg("60").spawn().unwrap();
+            let play: olo_protocol::airplay::Playing = serde_json::from_value(serde_json::json!({
+                "pid": sender.id(), "receiver": "Studio", "title": "Display 1", "state": "showing", "started": 0, "live": true
+            }))
+            .unwrap();
+            play.write().unwrap();
+            let mut screen = watch_screen(n.screen.clone(), olo_kit::Proxy::new(|_| {}), ScreenNow::read);
+            n.tick();
+            let quiet = n.quiet();
+            sender.kill().unwrap();
+            test_child::wait(&mut sender, Instant::now() + Duration::from_secs(10));
+            assert!(quiet && screen.covered());
+            assert!(olo_protocol::airplay::path_of(play.pid).exists());
+            screen.minute();
+            n.tick();
+            assert!(!n.quiet());
         });
     }
 

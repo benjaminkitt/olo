@@ -178,6 +178,10 @@ fn how(shared: &Shared, link: &mut Link, from: &mut Option<f64>) -> Result<Optio
         return Ok(Some((if ended { State::Ended } else { State::Left }, (!ended).then(|| "it was stopped at the receiver".to_owned()))));
     };
     if let Some(at) = *from {
+        // Stop may have arrived while the receiver answered /playback-info.
+        if shared.stopping() {
+            return Ok(None);
+        }
         let status = link.ask("POST", &format!("/scrub?position={at:.6}"), "", &[])?.status;
         if !(200..300).contains(&status) {
             return Ok(Some((State::Failed, Some(format!("the receiver refused to seek ({status})")))));
@@ -228,6 +232,50 @@ mod tests {
             now = next;
         }
         now
+    }
+
+    const POLL_LIMIT: Duration = Duration::from_secs(5);
+
+    fn first_poll(from: f64) -> (Play, std::net::TcpStream) {
+        let (tv, at, credentials) = fake::paired("1234");
+        let (_dir, path, _) = film();
+        let (send, poll) = channel();
+        tv.lock().unwrap().poll = Some(send);
+        let options = Options { from, wait: POLL_LIMIT, start: POLL_LIMIT, ..quick() };
+        let play = play(at, &credentials, &What::File(path), &options).unwrap();
+        let stream = poll.recv_timeout(POLL_LIMIT).expect("first poll after /play");
+        stream.set_read_timeout(Some(POLL_LIMIT)).unwrap();
+        stream.set_write_timeout(Some(POLL_LIMIT)).unwrap();
+        (play, stream)
+    }
+
+    fn answer_poll(stream: &mut std::net::TcpStream, rate: f64) {
+        use std::io::Write as _;
+        let info = pl::write(&pl::dict([("duration", Value::from(600.0)), ("position", Value::from(5.0)), ("rate", Value::from(rate))]));
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", info.len()).unwrap();
+        stream.write_all(&info).unwrap();
+    }
+
+    #[test]
+    fn an_invalid_rate_does_not_pause_the_film() {
+        let (play, mut stream) = first_poll(0.0);
+        let loading = play.now();
+        answer_poll(&mut stream, f64::NAN);
+        let now = play.next(&loading, Some(POLL_LIMIT));
+        play.remote().interrupt();
+        drop(stream);
+        assert_eq!((now.state, now.rate), (State::Playing, 1.0));
+    }
+
+    #[test]
+    fn stopping_during_the_first_poll_cancels_the_seek() {
+        use std::io::Write as _;
+        let (play, mut stream) = first_poll(90.0);
+        play.remote().interrupt();
+        answer_poll(&mut stream, 1.0);
+        assert!(fake::asked_to_stop(&mut stream));
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
+        play.finish().unwrap();
     }
 
     #[test]

@@ -231,7 +231,8 @@ fn connection(stream: &mut TcpStream, gives: &dyn Gives, folder: &str, shared: &
 }
 
 pub(crate) fn plain(stream: &mut TcpStream, status: &str, more: &str) -> std::io::Result<u64> {
-    stream.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\n{more}Connection: keep-alive\r\n\r\n").as_bytes()).map(|()| 0)
+    let length = if status.starts_with("204 ") { "" } else { "Content-Length: 0\r\n" };
+    stream.write_all(format!("HTTP/1.1 {status}\r\n{length}{more}Connection: keep-alive\r\n\r\n").as_bytes()).map(|()| 0)
 }
 
 impl Gives for Film {
@@ -435,6 +436,7 @@ mod tests {
         // (A web page's player asks before it asks for a part.)
         let (head, _) = ask(&at, &format!("OPTIONS {path} HTTP/1.1\r\nAccess-Control-Request-Headers: range\r\n\r\n"));
         assert!(head.starts_with("HTTP/1.1 204") && head.contains("X-Asked-For: yes") && head.contains("Access-Control-Allow-Headers: *, Range"), "{head}");
+        assert!(!head.to_ascii_lowercase().contains("\r\ncontent-length:"), "{head}");
         assert!(ask(&at, &format!("POST {path} HTTP/1.1\r\n\r\n")).0.starts_with("HTTP/1.1 405"));
         // Not the film: the folder, the file by its name, another's guess.
         for other in ["/", "/a%20film.mp4", "/00000000000000000000000000000000/film.mp4", "/../../etc/passwd"] {

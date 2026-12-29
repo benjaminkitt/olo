@@ -414,15 +414,9 @@ fn rows(found: &[Receiver], paired: &[Paired]) -> Vec<Row> {
             rows.push(Row { key: p.key(), id: p.device_id.clone(), name: p.name.clone(), speaks: p.speaks, kept: Some(p.clone()), found: None, twin: None });
         }
     }
-    // Compare from the end so only the ids that share a suffix grow.
-    let ids: Vec<Vec<char>> = rows.iter().map(|r| ap::legible(&r.id).to_uppercase().chars().rev().filter(|c| *c != ':').collect()).collect();
     for i in 0..rows.len() {
         let twins = rows.iter().enumerate().filter(|(n, r)| *n != i && r.name == rows[i].name && r.speaks == rows[i].speaks);
-        let tied = twins.clone().any(|(n, _)| ids[i] == ids[n]);
-        let shared = twins.map(|(n, _)| ids[i].iter().zip(&ids[n]).take_while(|(a, b)| a == b).count()).max();
-        if let Some(shared) = shared {
-            // Removing colons or changing case can erase the only difference.
-            let end: String = if tied { ap::legible(&rows[i].id) } else { ids[i].iter().take(4.max(shared + 1)).rev().collect() };
+        if let Some(end) = ap::distinct_ending(&rows[i].id, twins.map(|(_, r)| r.id.as_str())) {
             rows[i].twin = Some(if end.is_empty() { String::new() } else { format!(" ({end})") });
         }
     }

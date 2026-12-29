@@ -946,8 +946,8 @@ mod tests {
 
     #[test]
     fn show_notifies_on_bad_receiver_arguments() {
-        for last in ["--at", "extra"] {
-            let args = ["--notify", "--on", "cast:Den", last].map(String::from);
+        for words in [["--notify", "--on", "cast:Den", "--at"], ["--notify", "--on", "cast:Den", "extra"], ["--on", "cast:Den", "--at", "--notify"]] {
+            let args = words.map(String::from);
             let mut notified = false;
             let result = show(&args, |receiver, _, why| {
                 assert_eq!(receiver, "The receiver");

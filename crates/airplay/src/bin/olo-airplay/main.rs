@@ -69,6 +69,7 @@
 use std::{
     io::{BufRead as _, Write as _},
     net::{SocketAddr, ToSocketAddrs as _},
+    path::{Path, PathBuf},
     process::ExitCode,
     sync::Arc,
     time::Duration,
@@ -110,14 +111,17 @@ const WAIT: Duration = Duration::from_secs(8);
 
 fn main() -> ExitCode {
     olo_crash::install();
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some((args, film)) = command_line() else {
+        eprintln!("olo-airplay: only a local film path can contain non-UTF-8 bytes");
+        return ExitCode::from(2);
+    };
     let done = match args.first().map(String::as_str) {
         // (Which receiver is meant isn't passed over by what can't tell.)
         Some(c) if !matches!(c, "play" | "show") && args.iter().any(|a| a == "--id") => Err(USAGE.into()),
         Some("list") => list(&args[1..]),
         Some("pair") => pair(&args[1..]),
         Some("check") => check(&args[1..]),
-        Some("play") => play(&args[1..]),
+        Some("play") => play(&args[1..], film.as_deref()),
         Some("show") => show::show(&args[1..], tell),
         Some("playing") => playing(&args[1..]),
         Some("stop") => tell_plays(&args[1..], libc::SIGTERM),
@@ -146,15 +150,52 @@ fn main() -> ExitCode {
     }
 }
 
-/// Each word or option, with its value if it takes one. A window title
-/// like "--at" belongs to --title throughout the command.
-fn arguments(args: &[String]) -> impl Iterator<Item = (&str, Option<&str>)> {
-    let mut rest = args.iter().map(String::as_str);
+/// Keep a local film's original bytes for opening it. Its display name
+/// can contain replacement characters, but a receiver or option cannot
+/// safely be selected by a replacement name.
+fn command_line() -> Option<(Vec<String>, Option<PathBuf>)> {
+    let mut args = Vec::new();
+    let mut film = None;
+    for word in std::env::args_os().skip(1) {
+        match word.into_string() {
+            Ok(text) => args.push(text),
+            Err(raw) if film.is_none() => {
+                film = Some((args.len(), PathBuf::from(&raw)));
+                args.push(raw.to_string_lossy().into_owned());
+            }
+            Err(_) => return None,
+        }
+    }
+    let Some((index, path)) = film else { return Some((args, None)) };
+    let (command, rest) = args.split_first()?;
+    if command != "play" || args[index].starts_with("http://") || args[index].starts_with("https://") {
+        return None;
+    }
+    let mut words = positions(rest).filter(|&(i, _)| !rest[i].starts_with("--")).map(|(i, _)| i + 1);
+    // With --on, the file is the only positional argument. Otherwise
+    // the receiver's name comes first and the file comes last.
+    let (first, last) = (words.next()?, words.last());
+    let is_film = if flag(rest, "--on") { first == index && last.is_none() } else { last == Some(index) };
+    if !is_film {
+        return None;
+    }
+    Some((args, Some(path)))
+}
+
+/// A missing receiver option value leaves the next flag visible.
+/// A window title can contain any text, including "--notify".
+fn positions(args: &[String]) -> impl Iterator<Item = (usize, Option<&str>)> {
+    let mut rest = args.iter().map(String::as_str).enumerate().peekable();
     std::iter::from_fn(move || {
-        let word = rest.next()?;
-        let value = if takes_value(word) { rest.next() } else { None };
-        Some((word, value))
+        let (index, word) = rest.next()?;
+        let missing = matches!(word, "--at" | "--on" | "--id") && rest.peek().is_some_and(|(_, next)| next.starts_with("--"));
+        let value = if takes_value(word) && !missing { rest.next().map(|(_, value)| value) } else { None };
+        Some((index, value))
     })
+}
+
+fn arguments(args: &[String]) -> impl Iterator<Item = (&str, Option<&str>)> {
+    positions(args).map(move |(i, value)| (args[i].as_str(), value))
 }
 
 fn option<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
@@ -641,9 +682,9 @@ impl From<String> for PlayError {
     }
 }
 
-fn play(args: &[String]) -> Result<(), String> {
+fn play(args: &[String], film: Option<&Path>) -> Result<(), String> {
     let notify = flag(args, "--notify");
-    let why = match play_asked(args) {
+    let why = match play_asked(args, film) {
         Ok(()) => return Ok(()),
         Err(PlayError::Stop { receiver, why }) => {
             if notify {
@@ -664,7 +705,7 @@ fn play(args: &[String]) -> Result<(), String> {
     Err(why)
 }
 
-fn play_asked(args: &[String]) -> Result<(), PlayError> {
+fn play_asked(args: &[String], film: Option<&Path>) -> Result<(), PlayError> {
     let (json, trace, notify) = (flag(args, "--json"), flag(args, "--trace"), flag(args, "--notify"));
     let from = match option(args, "--from") {
         Some(text) => seconds_of(text).ok_or_else(|| format!("{text} isn't a time (seconds, or 1:02:03)"))?,
@@ -690,7 +731,7 @@ fn play_asked(args: &[String]) -> Result<(), PlayError> {
     let (what, title) = if what.starts_with("http://") || what.starts_with("https://") {
         (What::Address(what.to_owned()), what.to_owned())
     } else {
-        let path = std::fs::canonicalize(what).map_err(|e| format!("{what}: {e}"))?;
+        let path = std::fs::canonicalize(film.unwrap_or_else(|| Path::new(what))).map_err(|e| format!("{what}: {e}"))?;
         let title = path.file_name().map_or_else(|| what.to_owned(), |n| n.to_string_lossy().into_owned());
         (What::File(path), title)
     };
@@ -732,7 +773,8 @@ fn play_asked(args: &[String]) -> Result<(), PlayError> {
     // it goes.
     let (pid, started) = (std::process::id(), airplay::now_ms() / 1000);
     let path = match &what {
-        What::File(path) => Some(path.clone()),
+        // JSON can carry the display title even when the path is not UTF-8.
+        What::File(path) => path.to_str().map(PathBuf::from),
         What::Address(_) => None,
     };
     let mut written: Option<Playing> = None;
