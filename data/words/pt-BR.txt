@@ -43469,6 +43469,9 @@ Faltam as aspas de fechamento de um campo.
 A sheet can hold 524,288 fields and 8 MiB of CSV text.
 Uma planilha comporta 524.288 campos e 8 MiB de texto CSV.
 
+A sheet can hold 524,288 fields and 8 MiB of CSV or TSV text.
+Uma planilha comporta até 524.288 campos e 8 MiB de texto CSV ou TSV.
+
 Actual Pixels
 Pixels reais
 
@@ -47680,6 +47683,9 @@ Use .olorec para projetos do Gravador de Som.
 
 Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
 Use .olotables para manter todas as planilhas e formatos. Uma planilha sem formatação também pode ser salva como .csv.
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv or .tsv.
+Use .olotables para manter todas as planilhas e formatos. Uma planilha sem formatação também pode ser salva como .csv ou .tsv.
 
 Use Base
 Usar base

@@ -14357,6 +14357,7 @@ A or U+0041
 A quoted field has text after its closing quote.
 A quoted field is missing its closing quote.
 A sheet can hold 524,288 fields and 8 MiB of CSV text.
+A sheet can hold 524,288 fields and 8 MiB of CSV or TSV text.
 Actual Pixels
 Add Layer
 Add Row…
@@ -15761,6 +15762,7 @@ Updated {} of {} files. Stopped at “{}”.\n{}
 Updating database…
 Use .olorec for a Sound Recorder project.
 Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv or .tsv.
 Use Base
 Use Both
 Use Color

@@ -43469,6 +43469,9 @@ Il manque le guillemet fermant d’un champ.
 A sheet can hold 524,288 fields and 8 MiB of CSV text.
 Une feuille peut contenir 524 288 champs et 8 Mio de texte CSV.
 
+A sheet can hold 524,288 fields and 8 MiB of CSV or TSV text.
+Une feuille peut contenir jusqu’à 524 288 champs et 8 Mio de texte CSV ou TSV.
+
 Actual Pixels
 Taille réelle
 
@@ -47680,6 +47683,9 @@ Utilisez .olorec pour un projet de l’Enregistreur.
 
 Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
 Utilisez .olotables pour conserver toutes les feuilles et leur mise en forme. Une feuille sans mise en forme peut aussi être enregistrée en .csv.
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv or .tsv.
+Utilisez .olotables pour conserver toutes les feuilles et leur mise en forme. Une feuille sans mise en forme peut aussi être enregistrée en .csv ou .tsv.
 
 Use Base
 Utiliser la base

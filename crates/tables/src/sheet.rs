@@ -25,7 +25,7 @@ pub const COLS: usize = 1_024;
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_CELLS: usize = 524_288;
 pub const MAX_FIELD: usize = 32_768;
-const TOO_LARGE: &str = "A sheet can hold 524,288 fields and 8 MiB of CSV text.";
+const TOO_LARGE: &str = "A sheet can hold 524,288 fields and 8 MiB of CSV or TSV text.";
 
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub struct Cell {
@@ -304,6 +304,26 @@ impl Sheet {
             next = row + 1;
         }
         text
+    }
+
+    pub(crate) fn tsv(&self, tick: &mut impl FnMut(usize) -> Result<(), String>) -> Result<Vec<u8>, String> {
+        let mut writer = csv::WriterBuilder::new().delimiter(b'\t').flexible(true).from_writer(Vec::with_capacity(self.bytes));
+        let mut next = 0;
+        for (row, fields) in self.populated() {
+            for gap in next..row {
+                tick(gap)?;
+                writer.write_record([""]).map_err(|e| e.to_string())?;
+            }
+            tick(row)?;
+            writer.write_record(fields.iter().map(|s| s.as_bytes())).map_err(|e| e.to_string())?;
+            next = row + 1;
+        }
+        let bytes = writer.into_inner().map_err(|e| e.to_string())?;
+        // Quoting tabs can push a sheet that fits in CSV past the reader's limit.
+        if bytes.len() > MAX_BYTES {
+            return Err(TOO_LARGE.into());
+        }
+        Ok(bytes)
     }
 
     pub fn from_csv(input: &str, tick: &mut impl FnMut(usize) -> Result<(), String>) -> Result<Self, String> {

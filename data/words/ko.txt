@@ -43078,6 +43078,9 @@ A quoted field is missing its closing quote.
 A sheet can hold 524,288 fields and 8 MiB of CSV text.
 한 시트에 최대 524,288개의 필드와 8 MiB의 CSV 텍스트를 저장할 수 있습니다.
 
+A sheet can hold 524,288 fields and 8 MiB of CSV or TSV text.
+한 시트에 필드는 최대 524,288개, CSV 또는 TSV 텍스트는 최대 8 MiB까지 저장할 수 있습니다.
+
 Actual Pixels
 실제 픽셀
 
@@ -47289,6 +47292,9 @@ Use .olorec for a Sound Recorder project.
 
 Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
 모든 시트와 서식을 유지하려면 .olotables를 사용하세요. 서식 없는 단일 시트는 .csv로도 저장할 수 있습니다.
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv or .tsv.
+모든 시트와 서식을 유지하려면 .olotables를 사용하세요. 서식 없는 단일 시트는 .csv 또는 .tsv로도 저장할 수 있습니다.
 
 Use Base
 기준 사용

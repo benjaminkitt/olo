@@ -43469,6 +43469,9 @@ Het afsluitende aanhalingsteken van een veld ontbreekt.
 A sheet can hold 524,288 fields and 8 MiB of CSV text.
 Een werkblad kan 524.288 velden en 8 MiB aan CSV-tekst bevatten.
 
+A sheet can hold 524,288 fields and 8 MiB of CSV or TSV text.
+Een blad kan maximaal 524.288 velden en 8 MiB aan CSV- of TSV-tekst bevatten.
+
 Actual Pixels
 Ware grootte
 
@@ -47680,6 +47683,9 @@ Gebruik .olorec voor een opnameproject.
 
 Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
 Gebruik .olotables om alle bladen en opmaak te bewaren. Eén blad zonder opmaak kan ook als .csv worden opgeslagen.
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv or .tsv.
+Gebruik .olotables om alle bladen en opmaak te bewaren. Eén blad zonder opmaak kan ook als .csv of .tsv worden opgeslagen.
 
 Use Base
 Basis gebruiken

@@ -43469,6 +43469,9 @@ Mancano le virgolette di chiusura di un campo.
 A sheet can hold 524,288 fields and 8 MiB of CSV text.
 Un foglio può contenere 524.288 campi e 8 MiB di testo CSV.
 
+A sheet can hold 524,288 fields and 8 MiB of CSV or TSV text.
+Un foglio può contenere fino a 524.288 campi e 8 MiB di testo CSV o TSV.
+
 Actual Pixels
 Pixel reali
 
@@ -47680,6 +47683,9 @@ Usa .olorec per un progetto del Registratore.
 
 Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
 Usa .olotables per conservare fogli e formati. Puoi salvare un singolo foglio senza formattazione anche come .csv.
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv or .tsv.
+Usa .olotables per conservare tutti i fogli e i formati. Puoi salvare un singolo foglio senza formattazione anche come .csv o .tsv.
 
 Use Base
 Usa base

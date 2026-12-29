@@ -363,9 +363,13 @@ Move a pivot table as a unit. Tables stops a move or insertion that
 would split the pivot and overwrite nearby notes on the next refresh.
 
 Save as `.olotables` to keep sheets, charts, rules, pivot settings
-and print layout. Open XLSX and ODS files with **File ▸ Open…**.
+and print layout. Use **File ▸ Open…** for XLSX, ODS and UTF-8 CSV or
+TSV files. **File ▸ Save** keeps a plain sheet in its original CSV or
+TSV file, including formulas and blank rows. If you add formatting or
+another sheet, Tables opens **Save As** and suggests an `.olotables`
+file. **File ▸ Import Text…** lets you choose another encoding,
+delimiter or column type before adding a sheet.
 Use **File ▸ Export** for a copy and check any compatibility warning.
-CSV keeps one sheet’s entries, including formulas, without formatting.
 Each sheet supports 65,536 rows, 1,024 columns and 524,288 fields.
 
 For an OTalk example, `tables-analysis.otalk` replaces `formula-line`

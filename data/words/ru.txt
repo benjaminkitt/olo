@@ -44251,6 +44251,9 @@ A quoted field is missing its closing quote.
 A sheet can hold 524,288 fields and 8 MiB of CSV text.
 Лист вмещает до 524 288 полей и 8 МиБ текста в формате CSV.
 
+A sheet can hold 524,288 fields and 8 MiB of CSV or TSV text.
+Лист вмещает до 524 288 полей и 8 МиБ текста в формате CSV или TSV.
+
 Actual Pixels
 Пиксель в пиксель
 
@@ -48462,6 +48465,9 @@ Use .olorec for a Sound Recorder project.
 
 Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
 Чтобы сохранить все листы и форматы, используйте .olotables. Один лист без форматирования можно сохранить в .csv.
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv or .tsv.
+Чтобы сохранить все листы и форматы, используйте .olotables. Один лист без форматирования можно также сохранить в .csv или .tsv.
 
 Use Base
 Использовать основу

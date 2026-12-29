@@ -43469,6 +43469,9 @@ A quoted field is missing its closing quote.
 A sheet can hold 524,288 fields and 8 MiB of CSV text.
 एक शीट में 5,24,288 फ़ील्ड और 8 MiB तक का CSV टेक्स्ट हो सकता है।
 
+A sheet can hold 524,288 fields and 8 MiB of CSV or TSV text.
+एक शीट में 5,24,288 फ़ील्ड और 8 MiB तक का CSV या TSV टेक्स्ट हो सकता है।
+
 Actual Pixels
 वास्तविक पिक्सेल
 
@@ -47680,6 +47683,9 @@ Use .olorec for a Sound Recorder project.
 
 Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
 सभी शीट और फ़ॉर्मैट रखने के लिए .olotables चुनें। बिना फ़ॉर्मैट की एक शीट .csv में भी सहेज सकते हैं।
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv or .tsv.
+सभी शीट और फ़ॉर्मैट रखने के लिए .olotables चुनें। बिना फ़ॉर्मैट की एक शीट .csv या .tsv में भी सहेज सकते हैं।
 
 Use Base
 आधार लें

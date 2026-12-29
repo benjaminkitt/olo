@@ -43469,6 +43469,9 @@ Faltan las comillas de cierre de un campo.
 A sheet can hold 524,288 fields and 8 MiB of CSV text.
 Una hoja admite 524.288 campos y 8 MiB de texto CSV.
 
+A sheet can hold 524,288 fields and 8 MiB of CSV or TSV text.
+Una hoja admite hasta 524.288 campos y 8 MiB de texto CSV o TSV.
+
 Actual Pixels
 Píxeles reales
 
@@ -47680,6 +47683,9 @@ Usa .olorec para los proyectos de Grabadora.
 
 Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
 Usa .olotables para conservar todas las hojas y formatos. También puedes guardar una hoja sin formato como .csv.
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv or .tsv.
+Usa .olotables para conservar todas las hojas y formatos. También puedes guardar una hoja sin formato como .csv o .tsv.
 
 Use Base
 Usar base

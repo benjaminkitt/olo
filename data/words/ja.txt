@@ -43078,6 +43078,9 @@ A quoted field is missing its closing quote.
 A sheet can hold 524,288 fields and 8 MiB of CSV text.
 1 枚のシートには、最大 524,288 個のフィールドと 8 MiB の CSV テキストを保存できます。
 
+A sheet can hold 524,288 fields and 8 MiB of CSV or TSV text.
+1 枚のシートには、フィールドを最大 524,288 個、CSV または TSV 形式のテキストを最大 8 MiB 保存できます。
+
 Actual Pixels
 ピクセル等倍
 
@@ -47289,6 +47292,9 @@ Use .olorec for a Sound Recorder project.
 
 Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
 すべてのシートと書式を残すには .olotables を使います。書式のない単一のシートは .csv でも保存できます。
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv or .tsv.
+すべてのシートと書式を残すには .olotables を使います。書式のない単一のシートは .csv または .tsv でも保存できます。
 
 Use Base
 ベースを使用

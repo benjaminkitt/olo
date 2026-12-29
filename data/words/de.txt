@@ -43469,6 +43469,9 @@ Bei einem Feld fehlt das schließende Anführungszeichen.
 A sheet can hold 524,288 fields and 8 MiB of CSV text.
 Eine Tabelle fasst 524.288 Felder und 8 MiB CSV-Text.
 
+A sheet can hold 524,288 fields and 8 MiB of CSV or TSV text.
+Ein Blatt fasst bis zu 524.288 Felder und 8 MiB CSV- oder TSV-Text.
+
 Actual Pixels
 Originalgröße
 
@@ -47680,6 +47683,9 @@ Verwende .olorec für ein Audiorekorder-Projekt.
 
 Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
 Mit .olotables bleiben alle Blätter und Formate erhalten. Ein einzelnes unformatiertes Blatt lässt sich auch als .csv speichern.
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv or .tsv.
+Mit .olotables bleiben alle Blätter und Formate erhalten. Ein einzelnes unformatiertes Blatt lässt sich auch als .csv oder .tsv speichern.
 
 Use Base
 Basis verwenden

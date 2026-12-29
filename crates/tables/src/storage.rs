@@ -69,14 +69,23 @@ pub fn open(path: &Path, tick: &mut impl FnMut(usize) -> Result<(), String>) -> 
     Ok((book, stamp, warnings))
 }
 
+pub fn can_save_in_place(path: &Path, book: &Workbook) -> bool {
+    match extension(path).as_str() {
+        "olotables" => true,
+        "csv" | "tsv" => book.simple_csv(),
+        _ => false,
+    }
+}
+
 pub fn save(path: &Path, expected: Option<Identity>, book: &Workbook, tick: &mut impl FnMut(usize) -> Result<(), String>) -> Result<Identity, String> {
     let bytes = match extension(path).as_str() {
-        "csv" if book.simple_csv() => book.sheet().csv(),
-        "csv" => return Err("Choose a Tables workbook to keep all sheets, formatting and charts.".into()),
-        "olotables" | "" => book.encode()?,
+        "csv" | "tsv" if !book.simple_csv() => return Err("Choose a Tables workbook to keep all sheets, formatting and charts.".into()),
+        "csv" => book.sheet().csv().into_bytes(),
+        "tsv" => book.sheet().tsv(tick)?,
+        "olotables" | "" => book.encode()?.into_bytes(),
         _ => return Err("Use an .olotables name to save the workbook, or choose an export format.".into()),
     };
-    write(path, expected, bytes.as_bytes(), tick)
+    write(path, expected, &bytes, tick)
 }
 
 pub fn write(path: &Path, expected: Option<Identity>, data: &[u8], tick: &mut impl FnMut(usize) -> Result<(), String>) -> Result<Identity, String> {

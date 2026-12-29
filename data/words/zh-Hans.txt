@@ -43078,6 +43078,9 @@ A quoted field is missing its closing quote.
 A sheet can hold 524,288 fields and 8 MiB of CSV text.
 每张工作表最多可容纳 524,288 个字段和 8 MiB 的 CSV 文本。
 
+A sheet can hold 524,288 fields and 8 MiB of CSV or TSV text.
+每张工作表最多可容纳 524,288 个字段和 8 MiB 的 CSV 或 TSV 文本。
+
 Actual Pixels
 实际像素
 
@@ -47289,6 +47292,9 @@ Use .olorec for a Sound Recorder project.
 
 Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
 使用 .olotables 可保留所有工作表和格式。单张无格式工作表也可存为 .csv。
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv or .tsv.
+使用 .olotables 可保留所有工作表和格式。单张无格式工作表也可存为 .csv 或 .tsv。
 
 Use Base
 使用基准

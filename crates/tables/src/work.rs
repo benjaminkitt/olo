@@ -282,7 +282,7 @@ impl Workspace {
         }
     }
 
-    /// Tracker opens a fresh window for each CSV file.
+    /// Tracker opens a fresh window for each spreadsheet.
     pub fn open_files(&mut self, files: Vec<PathBuf>, cx: &mut Cx<Self>) {
         if !self.locked()
             && !self.dirty(cx)
@@ -307,13 +307,13 @@ impl Workspace {
         let mut name = self.file.as_ref().and_then(|(path, _)| path.file_name()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(self.name()));
         if let Picker::Export(kind) = &task {
             name.set_extension(kind.extension());
-        } else if storage::extension(&name) != "csv" || !self.document.book.simple_csv() {
+        } else if !storage::can_save_in_place(&name, &self.document.book) {
             name.set_extension("olotables");
         }
         self.work("Choosing a file…", cx, move |_| {
             let folder = folder.or_else(olo_xdg::home_dir).unwrap_or_else(|| PathBuf::from("/"));
             let panel = match task {
-                Picker::Save(_) => FilePanel::save(folder, name).message("Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv."),
+                Picker::Save(_) => FilePanel::save(folder, name).message("Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv or .tsv."),
                 Picker::Export(_) => FilePanel::save(folder, name),
                 Picker::Open => {
                     let sheets = file_panel::Filter::new("Spreadsheets").glob("*.csv").glob("*.tsv").glob("*.olotables").glob("*.xlsx").glob("*.ods");
@@ -417,7 +417,7 @@ impl Workspace {
         }
         if !save_as
             && let Some((path, id)) = self.file.clone()
-            && (storage::extension(&path) == "olotables" || storage::extension(&path) == "csv" && self.document.book.simple_csv())
+            && storage::can_save_in_place(&path, &self.document.book)
         {
             self.write(path, Some(id), next, cx);
         } else {

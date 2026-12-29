@@ -95,19 +95,42 @@ fn csv_save_preserves_blank_rows_multiline_text_and_formulas_and_refuses_a_chang
 }
 
 #[test]
-fn opening_a_tsv_from_tracker_keeps_commas_and_quoted_tabs_inside_cells() {
+fn saving_a_tsv_from_tracker_keeps_tabs_formulas_and_blank_rows_in_the_original_file() {
+    let _lint = lint::Lint::new();
     let base = std::env::var_os("TMPDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/var/tmp"));
     let dir = base.join(format!("olo-tables-tsv-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let path = dir.join("Orders.TSV");
-    fs::write(&path, "Name\tUnits\tTotal\r\nBay, north\t3\t=B2*2\r\n\"Bay\tsouth\"\t4\t=B3*2\r\n").unwrap();
-    let result = storage::open(&path, &mut |_| Ok(()));
+    fs::write(&path, "Name\tUnits\tTotal\t\r\nBay, north\t3\t=B2*2\r\n\r\n\"Bay\tsouth\"\t4\t=B4*2\r\n\"Two\n\"\"lines\"\"\"\t7\r\n").unwrap();
+    let window = open_window(WindowOptions::new("Tables", 720., 440.), Workspace::new);
+    let file = path.clone();
+    window.update(move |v, cx| v.open_files(vec![file], cx));
+    lint::until_drawn(&window, "the TSV file", |v, _| !v.locked() && v.calculating.is_none());
+    for key in ["down", "right"] {
+        lint::drawn(&window, move |cx| cx.headless_key(key)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+    }
+    lint::drawn(&window, |cx| cx.headless_text_input(TextInputEvent::Insert("6".into())));
+    assert!(lint::drawn(&window, |cx| cx.update_main_view(|v: &mut Workspace, cx| v.command("save", cx)).unwrap()));
+    lint::until_drawn(&window, "the TSV save", |v, _| v.job.is_none());
+    assert!(!lint::drawn(&window, |cx| cx.update_main_view(|v: &mut Workspace, cx| v.session_blocked(cx)).unwrap()));
+    window.close();
+
+    let bytes = fs::read_to_string(&path).unwrap();
+    assert!(bytes.starts_with("Name\tUnits\tTotal\t\n"));
+    let mut tick = |_| Ok(());
+    let (mut book, stamp, _) = storage::open(&path, &mut tick).unwrap();
+    let sheet = book.sheet();
+    assert_eq!(sheet.text(at("A2")), "Bay, north");
+    assert_eq!(sheet.text(at("A4")), "Bay\tsouth");
+    assert_eq!(sheet.text(at("A5")), "Two\n\"lines\"");
+    assert_eq!(sheet.text(at("C2")), "=B2*2");
+    assert_eq!(evaluate(sheet, &["C2", "C4"]), ["12", "8"]);
+
+    book.add(Sheet::default(), "Other").unwrap();
+    assert!(storage::save(&path, Some(stamp), &book, &mut tick).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), bytes);
     fs::remove_file(path).unwrap();
     fs::remove_dir(dir).unwrap();
-    let (book, _, _) = result.unwrap();
-    assert_eq!(book.sheet().text(at("A2")), "Bay, north");
-    assert_eq!(book.sheet().text(at("A3")), "Bay\tsouth");
-    assert_eq!(evaluate(book.sheet(), &["C2", "C3"]), ["6", "8"]);
 }
 
 #[test]
@@ -1121,6 +1144,29 @@ fn private_upgrade_keeps_undo_redo_and_the_saved_revision_but_recovery_does_not_
     assert!(panel.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Back")));
     assert!(!panel.iter().any(|n| n.role == "Table" && n.name.as_deref() == Some("Cells")));
     restored.close();
+}
+
+#[test]
+fn quoting_tabs_cannot_replace_a_tsv_with_a_file_too_large_to_reopen() {
+    let base = std::env::var_os("TMPDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/var/tmp"));
+    let dir = base.join(format!("olo-tables-tsv-limit-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("Orders.tsv");
+    // Each record fills 32 KiB including two quotes and the line break.
+    // The same field needs no quotes in the workbook's CSV representation.
+    let field: std::sync::Arc<str> = format!("\t{}", "x".repeat(sheet::MAX_FIELD - 4)).into();
+    let mut book = Workbook::default();
+    for row in 0..sheet::MAX_BYTES / sheet::MAX_FIELD {
+        book.sheet_mut().set_row(row, vec![field.clone()]).unwrap();
+    }
+    let mut tick = |_| Ok(());
+    let stamp = storage::save(&path, None, &book, &mut tick).unwrap();
+    book.sheet_mut().edit(at("A1"), &format!("{field}x")).unwrap();
+    assert!(storage::save(&path, Some(stamp), &book, &mut tick).is_err());
+    let (saved, _, _) = storage::open(&path, &mut tick).unwrap();
+    assert_eq!(saved.sheet().text(at("A1")), field.as_ref());
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
 }
 
 #[test]
