@@ -95,6 +95,7 @@ impl Look {
         let dark = p.mode == olo_kit::palette::ThemeMode::Dark;
         let (_, card) = style::card_paper(p);
         let ours = olo_kit::palette::mix(card, p.keyboard_navigation, if dark { 0.30 } else { 0.15 });
+        let ours = olo_kit::palette::readable(ours, p.document_text, 4.5);
         let link = olo_kit::palette::mix(p.keyboard_navigation, p.document_text, if dark { 0.0 } else { 0.15 });
         Look {
             ground: ink.gutter,
@@ -274,6 +275,15 @@ pub fn short_count(n: u32) -> String {
 /// Room after the time for the read ticks (ours).
 const TICKS: f32 = 16.0;
 
+/// The eye before a channel's view count is 10 pt wide, with 4 pt before the digits.
+fn eye_space(m: &Message) -> f32 {
+    if m.views.is_some() { 14.0 } else { 0.0 }
+}
+
+fn time_pill_width(m: &Message, text: &Line) -> f32 {
+    eye_space(m) + text.w + 12.0 + if m.out { TICKS } else { 0.0 }
+}
+
 /// A message alone of one to three emoji, shown large.
 fn big_emoji(m: &Message) -> bool {
     let t = m.text.trim();
@@ -296,7 +306,7 @@ pub fn lay(m: &Message, place: Place, look: &Look, col: f32, time: &str, sender_
     let max_w = (col - left_room - 48.0).clamp(120.0, MAX_WIDTH);
     let time_in = |ink: Hsla| line(&meta_text(m, time), META, normal.clone(), ink, None);
     let mut meta_g = time_in(quiet);
-    let meta_w = meta_g.w + if ours { TICKS + 2.0 } else { 0.0 };
+    let meta_w = eye_space(m) + meta_g.w + if ours { TICKS + 2.0 } else { 0.0 };
     let empty = |meta_g: Line| Laid {
         shape: Shape::Service,
         height: 0.0,
@@ -342,7 +352,7 @@ pub fn lay(m: &Message, place: Place, look: &Look, col: f32, time: &str, sender_
             let g = line(m.text.trim(), size, normal.clone(), look.text, None);
             ((g.w, g.h), Some(g))
         };
-        let meta_size = (meta_g.w + 12.0 + if ours { TICKS } else { 0.0 }, meta_g.h + 4.0);
+        let meta_size = (time_pill_width(m, &meta_g), meta_g.h + 4.0);
         let h = content.1 + 4.0 + meta_size.1;
         let bw = content.0.max(meta_size.0);
         let x = if ours { col - bw } else { left_room };
@@ -563,7 +573,7 @@ pub fn lay(m: &Message, place: Place, look: &Look, col: f32, time: &str, sender_
     let h = y + if meta_over { 0.0 } else { pad_y };
     let x = if ours { col - w } else { left_room };
     let bubble = R::new(x, 0.0, w, h);
-    let meta_x = bubble.right() - pad_x - meta_w + if meta_over { -6.0 } else { 0.0 };
+    let meta_x = bubble.right() - pad_x - meta_w + eye_space(m) + if meta_over { -6.0 } else { 0.0 };
     let reactions = lay_reactions(m, look, bubble.x, bubble.right(), bubble.bottom() + 4.0, max_w, if ours { Align::Right } else { Align::Left });
     let height = reactions.last().map_or(bubble.bottom(), |r| r.0.bottom());
     let at = |p: (f32, f32)| (p.0 + x, p.1);
@@ -755,7 +765,7 @@ fn entity_hit(m: &Message, e: &Entity) -> Option<Hit> {
 /// large-emoji message (shared between painting, pointer edges, and hit-testing).
 pub fn bare_meta_rect(o: Point<Pixels>, m: &Message, laid: &Laid) -> Bounds<Pixels> {
     let (g, mp) = &laid.meta;
-    Bounds { origin: pt(o, *mp), size: size(px(g.w + 12.0 + if m.out { TICKS } else { 0.0 }), px(g.h + 4.0)) }
+    Bounds { origin: pt(o, *mp), size: size(px(time_pill_width(m, g)), px(g.h + 4.0)) }
 }
 
 /// Primary visible bounding box advertised for agent accessibility (`ListItem`)
@@ -894,7 +904,11 @@ pub fn paint(gr: &mut Painter, o: Point<Pixels>, m: &Message, laid: &Laid, pp: &
             let (g, _) = &laid.meta;
             let mr = style::snap(gr, bare_meta_rect(o, m, laid));
             fill(gr, mr, mr.size.height / 2.0, look.pill);
-            g.paint(gr, point(mr.origin.x + px(6.0), mr.origin.y + px(2.0)));
+            let mp = point(mr.origin.x + px(6.0 + eye_space(m)), mr.origin.y + px(2.0));
+            if m.views.is_some() {
+                eye(gr, point(mp.x - px(9.0), mr.center().y), look.pill_text);
+            }
+            g.paint(gr, mp);
             if m.out {
                 ticks(gr, point(mr.right() - px(6.0 + TICKS - 2.0), mr.center().y), pp.read, m.pending, look.pill_text);
             }
@@ -983,7 +997,7 @@ pub fn paint(gr: &mut Painter, o: Point<Pixels>, m: &Message, laid: &Laid, pp: &
         look.dim
     };
     if laid.meta_over {
-        let mr = Bounds { origin: point(mp.x - px(6.0), mp.y - px(2.0)), size: size(px(g.w + 12.0 + if m.out { TICKS } else { 0.0 }), px(g.h + 4.0)) };
+        let mr = Bounds { origin: point(mp.x - px(6.0 + eye_space(m)), mp.y - px(2.0)), size: size(px(time_pill_width(m, g)), px(g.h + 4.0)) };
         let mr = style::snap(gr, mr);
         fill(gr, mr, mr.size.height / 2.0, photo_pill());
     }
@@ -1248,8 +1262,7 @@ pub fn ring(gr: &mut Painter, c: Point<Pixels>, radius: f32, fraction: f32, ink:
 mod tests {
     use super::*;
 
-    /// The time and ticks on one's own message read at 4.5 to 1 on its colour, in every
-    /// look, light and dark. (Fault: 3.38 to 1 in Classic's light one.)
+    /// Check the sent message as well as its time and ticks on the blue fill.
     #[test]
     fn the_time_on_ones_own_message_reads_in_every_look() {
         use olo_kit::palette::{ThemeMode, contrast, looks, mix};
@@ -1261,10 +1274,13 @@ mod tests {
         for theme in looks::THEMES {
             for mode in [ThemeMode::Light, ThemeMode::Dark] {
                 let look = Look::of(&looks::palette(theme.id, mode));
-                let (ground, [r, g, b, a]) = (rgba(look.ours), rgba(look.ours_dim));
-                let reads = contrast(mix(ground, [r, g, b, 255], f32::from(a) / 255.0), ground);
-                if reads < 4.5 {
-                    faults.push(format!("{} {mode:?}: {reads:.2}", theme.id));
+                let ground = rgba(look.ours);
+                for (what, ink) in [("message", look.text), ("time", look.ours_dim)] {
+                    let [r, g, b, a] = rgba(ink);
+                    let reads = contrast(mix(ground, [r, g, b, 255], f32::from(a) / 255.0), ground);
+                    if reads < 4.5 {
+                        faults.push(format!("{} {mode:?} {what}: {reads:.2}", theme.id));
+                    }
                 }
             }
         }
@@ -1307,6 +1323,24 @@ mod tests {
         let ground = mix(photo, [pill.r, pill.g, pill.b, 1.0].map(|v| (v * 255.0).round() as u8), pill.a);
         let reads = contrast([255, 255, 255, 255], ground);
         assert!(reads >= 4.5, "{reads:.2} on {ground:?}");
+    }
+
+    #[test]
+    fn channel_view_count_keeps_its_eye_clear_of_the_last_word() {
+        let message = Message { text: "Morning update".into(), views: Some(18_204), ..Message::default() };
+        let look = Look::of(&olo_kit::theme::palette());
+        for col in [200., 440.] {
+            let laid = lay(&message, Place { first: true, last: true, many: false }, &look, col, "8:35 PM", None, true);
+            let (text, (x, y)) = laid.text.as_ref().unwrap();
+            let (_, (count, top)) = laid.meta;
+            // The eye is 10 pt wide and sits 4 pt before the number.
+            let left = count - 14.;
+            assert!(left >= laid.bubble.x + PAD.0, "view count outside its inset at {col}");
+            if top < y + text.h {
+                let edge = x + text.last_line().0;
+                assert!(left - edge >= 9.5, "text ends at {edge}, eye starts at {left}");
+            }
+        }
     }
 
     #[test]

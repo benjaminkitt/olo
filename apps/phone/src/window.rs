@@ -2289,6 +2289,7 @@ impl Look {
         let dark = p.mode == olo_kit::palette::ThemeMode::Dark;
         let (_, card) = style::card_paper(p);
         let ours = olo_kit::palette::mix(card, p.keyboard_navigation, if dark { 0.30 } else { 0.15 });
+        let ours = olo_kit::palette::readable(ours, p.document_text, 4.5);
         Look {
             theirs: ink.card,
             theirs_edge: ink.edge,
@@ -2351,8 +2352,7 @@ mod tel_tests {
 mod look_tests {
     use super::*;
 
-    /// The time on one's own message reads at 4.5 to 1 on its colour, in every
-    /// look, light and dark. (Fault: 3.38 to 1 in Classic's light one.)
+    /// One Dark's time was readable, but the message itself was 3.46 to 1.
     #[test]
     fn the_time_on_ones_own_message_reads_in_every_look() {
         use olo_kit::palette::{ThemeMode, contrast, looks, mix};
@@ -2363,11 +2363,15 @@ mod look_tests {
         let mut faults = Vec::new();
         for theme in looks::THEMES {
             for mode in [ThemeMode::Light, ThemeMode::Dark] {
-                let look = Look::of(&looks::palette(theme.id, mode));
-                let (ground, [r, g, b, a]) = (rgba(look.ours), rgba(look.ours_dim));
-                let reads = contrast(mix(ground, [r, g, b, 255], f32::from(a) / 255.0), ground);
-                if reads < 4.5 {
-                    faults.push(format!("{} {mode:?}: {reads:.2}", theme.id));
+                let p = looks::palette(theme.id, mode);
+                let look = Look::of(&p);
+                let ground = rgba(look.ours);
+                for (what, ink) in [("message", style::card_ink(&p).text), ("time", look.ours_dim)] {
+                    let [r, g, b, a] = rgba(ink);
+                    let reads = contrast(mix(ground, [r, g, b, 255], f32::from(a) / 255.0), ground);
+                    if reads < 4.5 {
+                        faults.push(format!("{} {mode:?} {what}: {reads:.2}", theme.id));
+                    }
                 }
             }
         }
