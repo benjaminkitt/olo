@@ -19958,9 +19958,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P2 · Synchronized subsurface uncommitted pending state re-committed on parent commit (`smithay/smithay/src/wayland/compositor/tree.rs:271`):** `commit_sync_surface_tree` commits an uncommitted child buffer/damage/scale/viewport/opacity when its parent commits; fix while preserving parent-committed subsurface position.
 - **P2 · `layout.rs` reconnected client can claim leftover closed twin within 60 s after reload (`crates/app_server/src/layout.rs:242-244,782,812-819`):** Exclude superseded closed twins for that client after a live claim while preserving disconnect recovery.
 - **P2 · `OffscreenRenderer::record` GPU allocation refusal after `before_frame` corrupts atlas uploads (`crates/interface/src/platform/blade/blade_renderer.rs:1907-2063`):** Atlas uploads are already drained into an unsubmitted frame, leaving new glyphs/pictures blank across windows and leaking frame textures.
-- **P2 (DESIGN READY) · Tracker multi-file drop near right edge piles icons up (`apps/tracker/src/desktop.rs` `place_new`):** Place dropped files in a bounded block (`ceil(sqrt(n))`..room columns), shifting left/up as needed, with overflow filling grid cells cleanly.
-- **P2 · Tracker dropping colliding filename moves existing icon before copy succeeds (`apps/tracker/src/desktop.rs:893-899,1449-1455`, `ops.rs:334-369`):** Dropping another `report.txt` commits unsuffixed placement before unique-name resolution or job success; reserve per-job pending slots and commit only successful output paths.
-- **P2 · Tracker quick delete+recreate at same path coalesces in watcher (`apps/tracker/src/desktop.rs:679-681,710-725,746-750`):** Lets a held press/click open the replacement file; track `(dev, ino)` or invalidate press/last-click on replacement/rescan.
 - **P2 · Chromecast `Channel::close()` drops `CLOSE` under `tls.try_lock()` contention with `read()` (`crates/airplay/src/cast/channel.rs:237-243,320-324,387-394`):** Racing `drop(play)` against `read()` decrypting a packet skips `CLOSE` before `tcp.shutdown` (causing 150 s test waits); coordinate shutdown without deadlocking stalled writers.
 - **P2 · AirPlay film HTTP range server reopens path per range request (`crates/airplay/src/play/serve.rs:80,255-274`):** Pin the opened regular `File` handle and serve ranges via `read_at` so mid-playback replacement cannot serve another file.
 - **P2 · Video/MP4 remaining export, trim, and read edge cases (`crates/video/src/{export.rs:551-553,598-607,625-633,657-667,read.rs:134-154,197-214,355-359,411-422,trim.rs:259,277-281,gif.rs:47}`):** (a) Cap edited PCM at final short `stts` packet duration instead of reading extra frames; (b) decode/flush HEVC reordered frames (`decode_timed`/`flush_timed`) so trailing frames aren't dropped; (c) preflight retained non-sync transitions in `trim.rs` and open source before truncating in `gif.rs`.
@@ -20073,8 +20070,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P2 (ruled) · Clean StyledEdit window with nothing only in it closes on live reread error (`apps/styled-edit/src/main.rs:3601`, `cant_open`):** Design rule: a window already showing a document stays open on a live reread error (keeping its text, no write rights over the unreadable path); a window with nothing to show (first open, or reload of an unchanged window) closes. (Extends the pre-existing FIX 3 note above with the design explicit UX rule.)
 - **P2 (candidate, unconfirmed; static check added) · Modifier-drag (`begin_press_drag`) on a window holding an active pointer lock/confine constraint (`crates/app_server/src/shell/wm.rs:278`, `shell/xdg.rs:972,1078`):** Static reading shows both `begin_press_drag` grabs start with `Focus::Clear`, causing Smithay pointer leave to deactivate pointer lock (`pointer.rs:280-299`); real non-headless relative input is still needed to verify live.
 - **P2 · Idle Codex agent (`delivers_natively: false`) can stall with messages held as `StoredInInbox`:** After an idle Codex agent returned to its prompt (`› Ask Codex to do anything`), multiple subsequent `oa tell` calls returned `StoredInInbox: kept, messages sent before it are still kept` (with a large inline review message ahead of them in the inbox) and never delivered to the idle PTY for >2 minutes until `oa stop` + `oa start`. Investigate why the inbox drainer did not wake/flush on idle transition or stalled on a large queued message.
-- **P2 · `apps/preferences/src/backup.rs:1960-1968,1850,2085` selected-input identity TOCTOU across symlink retargeting:** Input device/inode is taken from a path lookup before two later opens; retargeting a selected symlink from A to the oldest genuine automatic backup B before `inspect` reads B while protecting A, allowing prune to delete B on the import that just read it. Derive identity, manifest, and contents from one regular file handle.
-- **P2 · `apps/preferences/src/backup.rs:2967-2975` `discard_undo` refusal cleanup uses an overwriting rename into a newly created private folder:** If another same-account writer creates that destination before the rename, its file is overwritten; use a no-replace move.
 - **P2 · Viewer `leave` closes the window immediately while a picture or PDF write is still in flight when nothing is unsaved or Don't Save is answered (`apps/viewer/src/main.rs:954,964`):** Any failure from the in-flight worker is then sent to a gone window, so the person is never told a save failed. Rule: Close waits for a write still out (matching `close_after_copy` at :950) so a failure is shown in the window.
 - **Backup: TABV v2 Passwords vault cross-computer restore without legacy `PASSWORDS_KEY` (P2, pre-existing; found by review during `#198` planning on 2026-12-19).** A migrated TABV v2 vault unlocks with a login-derived wrapping value (`apps/passwords/src/vault/migrate.rs:515-524`), while Backup still models `PASSWORDS_KEY` as the vault's only key and skips cross-computer vaults whose archive lacks that item (`apps/preferences/src/backup.rs:208, 2011-2018`). Once a migrated vault's legacy key is retired, cross-computer restore skips it instead of restoring or re-wrapping cleanly.
 - **Viewer: untagged child dialogs (`New Signature`, `Adjust Size`) and delayed `Stat` replies across document switches (P2, pre-existing; found by code review during `#199` review on 2026-12-19).**
@@ -20321,19 +20316,15 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (`crates/app_server/src/shell/groups.rs:294-304`) · Bundle panel selects group front before checking `no_buffer`:** Frame rendering when a bundle loses its last drawable tab and SSD state on a later remap need a focused remap review.
 - **P3 (pre-existing, code review, `apps/armada/src/activity_preview.rs:919-936,1772-1784`, `activity_tab.rs:1888`) · Activity text preview cache ignores saved revision:** Previewing a locally edited copy, removing it, and saving the original again can keep showing the stale edited text because the text cache keys only by `(item_id, sha256)`.
 
-- **1Password support across all Olo features and Google setup fix
+- **1Password support across all Olo features
   (issue #131, medium priority, after the upcoming release).** On
   2026-12-18 Ben approved the settled design for all five remaining
   features with 1Password and scheduled the work at medium priority
   after the upcoming release: PM1 chosen manager only (Olo never opens
   the unselected manager), PM2 save new app keys in the chosen manager
   (keeping earlier items accessible with an option to copy them over),
-  and PK1 Option A (store passkeys created by Olo in 1Password). In a
-  private test home with no accounts, Add Account in Preferences ▸
-  Integrations ▸ Google opened Olo Passwords before Set Up by Hand
-  (`apps/preferences/src/google.rs:643,224`,
-  `crates/google/src/setup.rs:41-68`); give the person a choice before
-  asking either manager for anything. Build the 1Password keychain
+  and PK1 Option A (store passkeys created by Olo in 1Password).
+  Build the 1Password keychain
   service, Preferences ▸ Security ▸ Password Manager UI, Browser and
   Chrome filling/saving/passkeys, Agent Screen item sharing, remote-host
   SSH keys, and `op` in Rex in stages after the release ships, tested in
@@ -20476,15 +20467,6 @@ spaces when another filter changes. Four tests, each failing on main
   replacing a regular file before `std::fs::read` stalls the pass. Read
   bytes and mode through one regular-file handle (`open_regular`)
   without assuming a wider mode on metadata failure.
-- **Backup: selected input preview and import open the archive path with
-  blocking `File::open` (P2, pre-existing).** Preview
-  (`apps/preferences/src/backup.rs:3402,1362-1365`) and import under the
-  import lock (`:1954-1968`, then `contents` at `:1850,1342-1343`) open
-  the selected path with blocking `File::open`. If a FIFO with no writer
-  takes the selected archive's name between those reads, the worker
-  waits indefinitely without checking Stop and blocks other imports
-  (`:1957`). Open the input non-blocking and require a regular file on
-  the opened handle while preserving the intended policy for links.
 - **Armada and `oa`: direct sign-in paste form stops polling after the
   URL arrives, `submit_code` rejects a code sent to an already-ended
   sign-in, and `"New Sign-In Link"` starts over without checking the
@@ -20951,34 +20933,6 @@ spaces when another filter changes. Four tests, each failing on main
   `2.32.0`. Add `--strict`, `--no-warning` / `OP_INJECT_NO_WARNING`
   warnings, and env-file key variables (`${STAGE}_URL=...`) as a
   follow-up.
-- **Preferences Backup: closing Backup or in-place reload drops the
-  stopped-import card and tab state (P3, live QA on `a31d5d22c`).**
-  `PanelView::save_state` persists no Backup state, so closing and
-  reopening Backup or reloading Preferences in place (`SIGURG`) returns
-  to Export with an empty Import tab and loses the stopped-import card,
-  undo backup name, and remembered part selections.
-- **Preferences Backup: stopped-import card wraps raw paths mid-name,
-  mixes apostrophes, and leaves OS errors English in German (P3, live
-  QA on `a31d5d22c` and `bd15f4cb4`).**
-  `apps/preferences/src/backup.rs:2187` prints full `dest.display()`
-  paths that wrap mid-segment instead of calling
-  `crate::terminal::tilde`, mixes straight `couldn't` / `can't` /
-  `What's` (~10 UI strings including `:2187,3484,3811`) with curly
-  `backup’s`, orphans a closing `“` onto a new line at 2× in German,
-  and leaves `Permission denied (os error 13)` untranslated. Refusal
-  case 1 (`"“{}” wasn’t deleted; it is now named “{}” in the same
-  folder."`) also refers to `"the same folder"` without naming the
-  backups folder earlier in the line and combines with straight
-  `"couldn't"`. Shorten home paths (`~/.local/state/…`), name the
-  backups folder explicitly, translate the reason, and use curly
-  apostrophes across Backup UI strings.
-- **Preferences Backup: refusal messages omit underlying reason for
-  directories, stopped keyring, and truncated archives (P3,
-  pre-existing, live QA on `a31d5d22c`).** When a target vault path is
-  a folder, the undo-copy failure hides `"isn’t a plain file Backup can
-  read"`; when the login keyring is stopped, the refusal omits `"The
-  login keyring isn’t running."`; and a truncated real backup says
-  `"This isn't an Olo backup."` instead of reporting damage.
 - **Preferences Backup: German grammar error, mixed `Sie`/`du` register,
   and untranslated titles, part stems, and byte units (P3, live QA on
   `a31d5d22c`).** Fix `"wie ihn ist"` to `"wie er ist"` in
@@ -21161,20 +21115,6 @@ spaces when another filter changes. Four tests, each failing on main
   in German across all 13 catalogs); and in German 2×, the empty Agent
   Screens row reads `"Keine Bildschirme in Cedar…rket"` instead of
   wrapping cleanly.
-- **Armada: starting an agent with an unsure conversation puts raw
-  daemon `oa` CLI instructions and backticks into the status bar (P3,
-  pre-existing, live QA on `bd15f4cb4`, accepted design).** `Agent ▸
-  Start` on an agent whose conversation must be chosen displays
-  `crates/armada-core/src/follow.rs:739` raw in red (`"the conversation
-  of \`{handle}\` is unsure…"` with `oa session use` / `oa session
-  list`), and `Change Harness` Restart Now
-  (`crates/armada-core/src/change_harness.rs:77,202`,
-  `apps/armada/src/change_harness_dialog.rs:116`) surfaces the same raw
-  daemon text. Adopted design: on Start, show
-  `"{handle} wasn’t started. Choose its conversation first."` in
-  ordinary ink and open `Advanced…` at Conversation; on Change Harness
-  Restart Now, show `"Choose {handle}’s conversation in Advanced…
-  first."` across all 13 catalogs.
 - **Armada and `oa`: direct sign-in success line always says live agents
   are restarting even when Token Manager skips the restart (P3,
   pre-existing).** `apps/armadad/src/cli.rs:3926` and
@@ -21182,15 +21122,6 @@ spaces when another filter changes. Four tests, each failing on main
   completion, even when Token Manager serves Claude or Codex and
   `crates/armada-core/src/engine.rs:9189-9196` skips the rolling
   restart. Report whether a restart was actually scheduled or skipped.
-- **Armada: disconnected alert card wraps its three action buttons into
-  a cramped two-row stair-step at narrow width (P3, pre-existing, live
-  QA on `7e0d311bc`, accepted design).** At 440×520 (Dark 1.5×), the
-  disconnected card puts `Manage Hosts…` left-aligned on row 1 and `Try
-  Again` plus `Set Up Host…` right-aligned directly below with tight
-  vertical spacing. Adopted design: right-align wrapped rows, match
-  `Manage Hosts…` width to `Set Up Host…` inset by `DEFAULT_RING`, put
-  `10 pt` (`m::STACK`) between rows in 2-row and 3-row states, and put
-  `12 pt` (`m::SPACING`) above wrapped rows.
 - **Armada: opening an inline page question leaves focus on the disabled
   trigger button instead of the question's default button (P3,
   pre-existing, proposed design).** `confirmation_row`
@@ -21262,22 +21193,6 @@ spaces when another filter changes. Four tests, each failing on main
   `crates/rex-link-carried/build.rs:137` iterate `std::env::vars()` to
   strip outer Cargo and compiler flags even though only variable names
   are checked; switch to `std::env::vars_os()` checking names alone.
-- **`op`: `op run` masking pump treats read errors like EOF and masks
-  panicked stdout worker joins as success (P3, pre-existing).**
-  `apps/op/src/main.rs:1204,1217` ignores `from.read` errors and
-  `pump.join()` errors, so a successful child can exit 0 despite lost
-  output. Retry `ErrorKind::Interrupted`, propagate other read failures
-  distinctly from EOF, and do not turn a panicked worker join into `Ok`.
-- **`op`: non-UTF-8 CLI arguments panic in `std::env::args()` before
-  reporting an error (P3, pre-existing).** `apps/op/src/main.rs:52`
-  collects `std::env::args()`, panicking if a local path passed to
-  `inject -i` is not UTF-8. Switch to `std::env::args_os()` and return
-  a normal `[ERROR]` for unsupported non-UTF-8 arguments.
-- **`olo-pbpaste`: stdout write or flush errors (such as `/dev/full`)
-  exit 0 silently (P3, pre-existing).** `apps/pb/src/pbpaste.rs:17-22`
-  returns success after a failed write or flush on a nonempty clipboard.
-  Keep the quiet broken-pipe exit and report other output errors with a
-  non-zero status.
 - **Command palette: `"Search the web"` hardcodes Google instead of
   reading Browser's chosen search provider (P3, pre-existing).**
   `apps/palette/src/sources.rs:996,1014` (`Action::Search`,
@@ -21376,19 +21291,6 @@ spaces when another filter changes. Four tests, each failing on main
   Mail mailboxes, Rex lists, and the replay list pass `focused=false`
   to sidebar selection; dark looks with dark ink mix selection text
   toward white (`crates/theme/src/looks.rs:950`).
-- **Desktop icons under a small surface above the desktop (issue
-  #128, P2).** Tracker's desktop is a Background layer and learns
-  only the space that panels reserve along an edge. A Bottom-layer
-  surface that reserves nothing (a desk clock) can sit over Trash or
-  another icon and take its clicks. The lead's rule: an icon steps
-  to a free cell only while such a surface takes clicks where the
-  icon sits. A surface that lets clicks through never counts, nor
-  one that covers the whole display (Rescue). Saved places are not
-  rewritten, the icon goes back when the surface moves or closes,
-  and it stays put when no cell is free. Tracker is told only when
-  a display's covered rectangles change. Nothing Olo ships makes
-  such a surface, so it needs another program to meet. Accepted on
-  2026-12-17.
 - **A window can report its first size as settled right before it
   joins a group (P2).** A click sent then can miss. Check the order
   in `shell/groups.rs` from the first frame to the group's resize.
@@ -21440,11 +21342,6 @@ spaces when another filter changes. Four tests, each failing on main
   In a private keyring, saving a new GitHub token succeeds but a
   lookup can still return the older value in the session collection.
   Check lookup after a save and after reopening with synthetic data.
-- **A short Token Manager window can hide a result (P2).** At
-  530 × 357 points, French, Dutch, Italian, Spanish and Japanese
-  show neither the note nor the time. Use two rows when one lacks
-  room for the mark and the shortest name or for today's widest
-  time. Check both clocks and a host window in all 13 languages.
 - **Armada cannot switch projects with unreadable settings (P2).**
   The location field stays disabled. Before the sidebar changed,
   Switch Project could still open the picker. Check the current
@@ -38056,6 +37953,33 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Tracker keeps desktop icons reachable (#128, `a1a9a053f`).**~~
+  A clock that takes clicks moves only the icons it covers. They
+  return when it closes. A drop near an edge leaves room for the
+  group and commits positions only for the files that arrived.
+  A different file at the same path can't inherit the first click.
+- ~~**Backup reports a stopped import after reopening (#159,
+  `a901a0f55`).**~~ The card names the undo backup and explains the
+  failure. The same archive gets the same part choices. The preview
+  and Import share one regular file, even if a link changes. A pipe
+  can't block Import. Cleanup leaves a conflicting file alone.
+- ~~**Armada and Backup refusals (#156, `a901a0f55`).**~~ Start opens
+  Conversation when the host needs a choice. The disconnected card
+  lines up its buttons in narrow windows. Backup distinguishes a
+  folder, an unavailable keyring and a damaged archive.
+- ~~**Google setup in Integrations (#131, `a901a0f55`).**~~ Only
+  choosing agent setup can open Olo Passwords. With 1Password
+  selected, manual setup is available for new and existing accounts.
+- ~~**Token Manager at 530 × 357 points (#161, `eb50fb631`).**~~ The
+  account buttons wrap to keep the sign-in result or update time
+  visible. Tests cover both clocks and host windows in 13 languages.
+- ~~**OS Updates after scrolling (#300, `beab06183`).**~~ Package
+  and repository check boxes use the cell's current position.
+- ~~**Incomplete command output (`b4e977c2b`).**~~ `op run` keeps
+  partial secrets hidden on read errors. `op` rejects non-UTF-8
+  arguments without printing them. `pbpaste` reports failed writes
+  and flushes.
 
 - ~~**StyledEdit protects the file on disk and checks pictures on
   export (`8f19032e6`).**~~ If another program changed the file or a
