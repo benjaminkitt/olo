@@ -323,8 +323,7 @@ async fn screen_stream_dispatches_over_quic() {
             _: &[u8],
             _: rustls::pki_types::UnixTime,
         ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-            use sha2::Digest as _;
-            let got: String = sha2::Sha256::digest(end.as_ref()).iter().map(|b| format!("{b:02x}")).collect();
+            let got = olo_pqc::tls::sha256_hex(end.as_ref());
             if got == self.0 { Ok(rustls::client::danger::ServerCertVerified::assertion()) } else { Err(rustls::Error::General("wrong cert".into())) }
         }
         fn verify_tls12_signature(
@@ -484,8 +483,7 @@ async fn review_7_20_21_quic_unlinked_binary_admission_limits_and_teardown() {
             _: &[u8],
             _: rustls::pki_types::UnixTime,
         ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-            use sha2::Digest as _;
-            let got: String = sha2::Sha256::digest(end.as_ref()).iter().map(|b| format!("{b:02x}")).collect();
+            let got = olo_pqc::tls::sha256_hex(end.as_ref());
             if got == self.0 { Ok(rustls::client::danger::ServerCertVerified::assertion()) } else { Err(rustls::Error::General("wrong cert".into())) }
         }
         fn verify_tls12_signature(
@@ -701,8 +699,7 @@ async fn round3_req4_quic_dispatch_refuses_expected_options_and_mutations() {
             _: &[u8],
             _: rustls::pki_types::UnixTime,
         ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-            use sha2::Digest as _;
-            let got: String = sha2::Sha256::digest(end.as_ref()).iter().map(|b| format!("{b:02x}")).collect();
+            let got = olo_pqc::tls::sha256_hex(end.as_ref());
             if got == self.0 { Ok(rustls::client::danger::ServerCertVerified::assertion()) } else { Err(rustls::Error::General("wrong cert".into())) }
         }
         fn verify_tls12_signature(
