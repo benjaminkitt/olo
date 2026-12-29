@@ -1281,6 +1281,9 @@ impl<B: Backend + 'static> AnvilState<B> {
                     self.forget_tile(&w);
                     self.forget_own_frame(&w);
                     self.set_frame(&w, to, false);
+                    if !self.gliding(&w) {
+                        crate::shell::repeat_place_if_needed(&w);
+                    }
                     // Put on an auto-tiled display from another: it floats
                     // there too (its group with it), where it was put.
                     if self.window_output(&w).is_some_and(|o| self.auto_on(&o, self.showing(&o))) && !self.floats(&w) {

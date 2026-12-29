@@ -201,6 +201,7 @@ struct Client {
     seat: Option<wl_seat::WlSeat>,
     /// Configures received, by the window's number, not yet answered.
     configures: Vec<(usize, u32)>,
+    sizes: Vec<(ObjectId, i32, i32)>,
     synced: usize,
     /// The surfaces the pointer and the keyboard are on.
     pointer_on: Option<ObjectId>,
@@ -272,10 +273,15 @@ impl Dispatch<wl_callback::WlCallback, ()> for Client {
     }
 }
 
-// (The windows draw the size they choose: a floating window's configure
-// leaves it to them.)
+impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Client {
+    fn event(c: &mut Self, top: &xdg_toplevel::XdgToplevel, event: xdg_toplevel::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let xdg_toplevel::Event::Configure { width, height, .. } = event {
+            c.sizes.push((top.id(), width, height));
+        }
+    }
+}
+
 delegate_noop!(Client: ignore xdg_activation_v1::XdgActivationV1);
-delegate_noop!(Client: ignore xdg_toplevel::XdgToplevel);
 delegate_noop!(Client: ignore xdg_popup::XdgPopup);
 delegate_noop!(Client: xdg_positioner::XdgPositioner);
 delegate_noop!(Client: ignore wl_seat::WlSeat);
@@ -543,6 +549,50 @@ fn new_windows_open_where_the_setting_says() {
     let smaller = server.frame("olo.test.nwp.grows");
     assert!(smaller.width < moved.width && smaller.height < moved.height);
     assert_eq!((smaller.x, smaller.y), (moved.x, moved.y));
+}
+
+#[test]
+#[ignore = "live: a Wayland window that sizes itself between two Place requests"]
+fn a_repeated_place_resizes_a_window_that_grew_on_its_own() {
+    const ID: &str = "olo.test.nwp.grows";
+    let server = Server::start("2560x1600");
+    let mut app = App::connect(&server, "grows");
+    let n = app.open(ID, (300, 200), None);
+    let first = server.frame(ID);
+    let frame = Frame { x: 92, y: 128, width: first.width - 50, height: first.height - 40 };
+    let id = server.id(ID);
+    let place = || assert!(matches!(server.request(&Request::Place { id, frame }), Reply::Ok));
+    let settling = || {
+        let Reply::Windows { windows } = server.request(&Request::ListWindows) else { panic!("no windows") };
+        windows.iter().find(|w| w.id == id).unwrap().settling
+    };
+    for attempt in 1..=2 {
+        if attempt == 2 {
+            // Quick Look takes a new size of its own after a scale change.
+            app.draw(n, (340, 220));
+            assert!(server.frame(ID).width > first.width);
+        }
+        app.client.sizes.clear();
+        place();
+        place(); // The first request is still on its way.
+        app.sync();
+        assert_eq!(app.client.sizes, [(app.windows[n].toplevel.id(), 250, 160)], "Place {attempt}");
+        assert!(settling(), "Place {attempt} still awaits an answer");
+        let (_, serial) = app.client.configures.pop().expect("the size has a configure serial");
+        app.client.sizes.clear();
+        app.windows[n].xdg.ack_configure(serial);
+        app.sync();
+        place();
+        app.sync();
+        assert!(app.client.sizes.is_empty(), "the client has acknowledged the size but has yet to draw it");
+        assert!(settling(), "Place {attempt} still awaits a buffer");
+        app.draw(n, (250, 160));
+        assert_eq!(server.frame(ID), frame);
+    }
+    app.client.sizes.clear();
+    place();
+    app.sync();
+    assert!(app.client.sizes.is_empty(), "the window already fits");
 }
 
 #[test]
