@@ -977,9 +977,14 @@ impl Browser {
             "tasks" => app(AppEvent::Tasks(self.profile.clone())),
             "about-engine" => self.about_engine(cx),
             "about-desktop" => olo_kit::app_menu::open_settings("about"),
-            _ if command.starts_with("page:") => {
-                if let Some(url) = session::address(&command[5..]) {
+            _ if let Some(page) = command.strip_prefix("page:") => {
+                if let Some(url) = session::address(page) {
                     self.navigate(url.into(), cx);
+                } else if self.library.recent.iter().chain(&self.library.bookmarks).any(|place| place.url.as_str() == page)
+                    || self.library.previous.iter().flat_map(|window| &window.tabs).any(|tab| tab.address() == Some(page))
+                {
+                    // Only the library can supply a file to this command.
+                    self.navigate(page.to_owned(), cx);
                 }
             }
             _ if let Some(id) = number("tab:") => {
@@ -1146,10 +1151,12 @@ mod tests {
     }
 
     #[test]
-    fn a_local_tab_stays_awake_without_saving_its_name_or_address() {
-        let Some(opened) = window_test::open("commands::tests::a_local_tab_stays_awake_without_saving_its_name_or_address") else { return };
-        opened.commit("file:///srv/Ridge.html", "Ridge");
+    fn a_local_tab_with_a_query_stays_awake_without_saving_its_name_or_address() {
+        let Some(opened) = window_test::open("commands::tests::a_local_tab_with_a_query_stays_awake_without_saving_its_name_or_address") else { return };
+        opened.commit("file:///srv/Ridge.html?token=secret", "Ridge");
         let (sleep, saved) = opened.with(|browser, cx| {
+            let entries = vec![HistoryEntry { url: Some(browser.tab().committed.clone()), x: 0, y: 0 }];
+            browser.tab_mut().record.set_history(entries, 0);
             browser.perform("new-tab", cx);
             let sleep = browser.tab_menu(0, true).find_action("sleep-tab").unwrap().enabled;
             let snapshot = browser.snapshot();
@@ -1159,6 +1166,30 @@ mod tests {
         opened.close();
         assert!(names.iter().any(|name| name == "Ridge, Active · On this computer"), "{names:?}");
         assert!(!sleep && !saved.contains("Ridge"), "{saved}");
+    }
+
+    #[test]
+    fn a_local_bookmark_opens_the_saved_address_without_granting_a_site_origin() {
+        let Some(opened) = window_test::open("commands::tests::a_local_bookmark_opens_the_saved_address_without_granting_a_site_origin") else { return };
+        const PAGE: &str = "file:///srv/Field%20notes/Ridge%20%231%3F.html";
+        opened.commit(PAGE, "Ridge");
+        let (saved, address) = opened.with(|browser, cx| {
+            let entries = vec![HistoryEntry { url: Some(PAGE.into()), x: 0, y: 0 }];
+            let id = Some(browser.tab().id);
+            browser.event(3, Event { id, view: 7, change: Change::History { entries, at: 0 } }, cx);
+            assert!(browser.tab().origin().is_empty());
+            let saved = browser.snapshot().tabs.remove(0);
+            browser.perform("new-tab", cx);
+            if let Some(entry) = saved.entries.first() {
+                let mark = session::Place { url: entry.url.clone(), title: "Ridge".into(), folder: String::new(), visited: 0 };
+                browser.library = std::sync::Arc::new(session::Library { bookmarks: vec![mark], ..Default::default() });
+            }
+            browser.perform(&format!("page:{PAGE}"), cx);
+            (saved, browser.tab().url().to_owned())
+        });
+        opened.close();
+        assert_eq!(saved.address(), Some(PAGE));
+        assert_eq!(address, PAGE);
     }
 
     #[test]
@@ -1178,8 +1209,8 @@ mod tests {
         assert_eq!(entry, "Ridge · Stopped");
     }
 
-    /// The Hub reports no address it can save for a local page, or for one
-    /// with a query, so Duplicate Tab used to open an empty Start Page.
+    /// Duplicate Tab still needs the live address when a query keeps a
+    /// page out of the saved session.
     #[test]
     fn duplicate_tab_opens_the_same_page() {
         let Some(opened) = window_test::open("commands::tests::duplicate_tab_opens_the_same_page") else { return };

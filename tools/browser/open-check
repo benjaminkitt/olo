@@ -219,6 +219,69 @@ def by_hand(desk, site, page, dest):
     print("Went back and forward between local pages and a website")
 
 
+def saved_local_pages(desk, site):
+    home = desk.directory / "home"
+    ridge = home / "Ridge #1?.HTML"
+    summit = home / "summit.html"
+    secret = home / "private.html"
+    ridge.write_text("<!doctype html><title>Ridge survey</title>")
+    summit.write_text("<!doctype html><title>Summit</title>")
+    secret.write_text(f"""<!doctype html><title>Private notes</title>
+        <script>new Image().src = "http://127.0.0.1:{site.server_port}/private-file"</script>""")
+
+    def links():
+        return {n["value"] for n in desk.nodes() if n["role"] == "Link" and n.get("value")}
+
+    desk.launch("--private", str(secret))
+    until(lambda: "/private-file" in Site.asked, 25)
+    cache["close"](desk)
+    assert not (home / ".local/share/olo/Browser/Library.sqlite").exists(), "Private created a library"
+
+    desk.launch(str(ridge))
+    loaded(desk, "Ridge survey")
+    assert address(desk) == ridge.as_uri()
+    until(lambda: desk.control("Add Bookmark"))
+    assert desk.ask(invoke="bookmark")["ok"]
+    until(lambda: any(n["role"] == "TextInput" and n.get("name") == "Response" for n in desk.nodes()))
+    desk.drawn()
+    add = next(n for n in reversed(desk.nodes()) if n["role"] == "Button" and n.get("name") == "Add Bookmark")
+    desk.point(round(add["x"] + add["width"] / 2), round(add["y"] + add["height"] / 2))
+    until(lambda: any(i["command"] == "page:" + ridge.as_uri() for i in desk.ask(menus=True)["entries"]))
+    desk.navigate("~/summit.html")
+    loaded(desk, "Summit")
+    cache["close"](desk)
+
+    # A new process gets its history and its saved window from disk.
+    summit.write_text("<!doctype html><title>Summit revised</title>")
+    desk.launch()
+    desk.button("Review Tabs…")
+    until(lambda: links() == {summit.as_uri()})
+    desk.button("Restore Windows")
+    loaded(desk, "Summit revised")
+    desk.button("Back")
+    loaded(desk, "Ridge survey")
+    assert address(desk) == ridge.as_uri()
+    desk.button("Forward")
+    loaded(desk, "Summit revised")
+    assert desk.ask(invoke="history")["ok"]
+    until(lambda: links() == {ridge.as_uri(), summit.as_uri()})
+    desk.button("Clear History…")
+    field = until(lambda: next((n for n in desk.nodes() if n["role"] == "ComboBox" and n.get("name") == "Site"), None))
+    desk.point(round(field["x"] + field["width"] - 16), round(field["y"] + field["height"] / 2))
+    desk.key(102)
+    desk.key(108)
+    desk.key(28)
+    until(lambda: desk.window() and any(n.get("value") == "On this computer" for n in desk.nodes()))
+    desk.button("Clear History")
+    until(lambda: not links())
+    assert desk.ask(invoke="bookmarks")["ok"]
+    until(lambda: links() == {ridge.as_uri()})
+    desk.button("Ridge survey")
+    loaded(desk, "Ridge survey")
+    assert address(desk) == ridge.as_uri()
+    print("Restored local pages, traversed their history and opened the bookmark after clearing local visits.")
+
+
 def by_a_site(desk, site, page):
     base = f"http://127.0.0.1:{site.server_port}"
     Site.target = page.as_uri()
@@ -332,6 +395,8 @@ def main():
         except Exception:
             desk.shot(args.destination / "failed.png")
             raise
+    with cache["origins"](1, Site) as (site,), helper["private"]("1600x1000") as desk:
+        saved_local_pages(desk, site)
 
 
 if __name__ == "__main__":

@@ -7,8 +7,16 @@ static bool same_tab(JsonObject const& a, JsonObject const& b)
     return true;
 }
 
-// Snapshot only top-level GET addresses and the viewport. Drop the body
-// of a POST, script state, child histories and local files in the adapter.
+static bool can_save_address(URL::URL const& url)
+{
+    bool local = url.scheme() == "file"sv && url.serialized_host().is_empty();
+    return (local || url.scheme().is_one_of("http"sv, "https"sv))
+        && !url.includes_credentials() && !url.query().has_value() && !url.fragment().has_value()
+        && url.serialize().bytes().size() <= 2048;
+}
+
+// Keep only top-level GET addresses and the viewport. Never copy POST
+// bodies, script state or child histories into the snapshot.
 void Connection::view_session_history_changed(u64 view, WebView::SessionHistorySnapshot snapshot, URL::URL)
 {
     if (snapshot.current_used_step_index >= snapshot.used_steps.size())
@@ -24,12 +32,11 @@ void Connection::view_session_history_changed(u64 view, WebView::SessionHistoryS
     for (size_t i = start; i < snapshot.entries.size() && i < start + 24; ++i) {
         auto const& entry = snapshot.entries[i];
         JsonObject item;
-        if (entry.document_state.resource.has<Empty>() && entry.document_state.ever_populated
-            && entry.url.scheme().is_one_of("http"sv, "https"sv) && !entry.url.includes_credentials() && !entry.url.query().has_value() && !entry.url.fragment().has_value()) {
-            auto url = entry.url.serialize();
-            if (url.bytes().size() <= 2048)
-                item.set("url"sv, move(url));
-        }
+        // A blocked navigation can name a file. Only the Hub knows
+        // which document states actually held local content.
+        if (entry.document_state.resource.has<Empty>() && entry.document_state.ever_populated && can_save_address(entry.url)
+            && (entry.url.scheme() != "file"sv || snapshot.document_states_holding_local_file_content.contains_slow(entry.document_state.id)))
+            item.set("url"sv, entry.url.serialize());
         auto position = entry.scroll_position_data.viewport_scroll_position.value_or(Web::CSSPixelPoint {});
         item.set("x"sv, position.x().to_int());
         item.set("y"sv, position.y().to_int());
@@ -59,13 +66,17 @@ static ErrorOr<Optional<WebView::SessionHistorySnapshot>> restore(JsonObject con
         if (!text.has_value())
             return Error::from_string_literal("No history address");
         auto url = URL::Parser::basic_parse(*text);
-        if (!url.has_value() || !url->scheme().is_one_of("http"sv, "https"sv) || url->includes_credentials() || url->query().has_value() || url->fragment().has_value())
+        if (!url.has_value() || !can_save_address(*url))
             return Error::from_string_literal("Unsafe history address");
         Web::HTML::SessionHistoryEntryDescriptor entry;
         entry.step = static_cast<i32>(snapshot.entries.size());
         entry.url = url.release_value();
         entry.document_state.id = ids.allocate();
         entry.document_state.ever_populated = true;
+        // A restored entry has a fresh ID. Give the Hub its local
+        // history marker without granting the current renderer access.
+        if (entry.url.scheme() == "file"sv)
+            snapshot.document_states_holding_local_file_content.append(entry.document_state.id);
         entry.navigation_api_key = Utf16String::from_utf8(generate_random_uuid());
         entry.navigation_api_id = Utf16String::from_utf8(generate_random_uuid());
         entry.directive_state_id = ids.allocate();

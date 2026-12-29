@@ -21,8 +21,8 @@ const MAX_ENTRIES: usize = 32;
 const MAX_RECENT: usize = 256;
 const WRITE_WAIT: Duration = Duration::from_secs(2);
 
-/// A web address. Pages, notifications and saved data may name only
-/// these, so every address they supply goes through here. Typing words
+/// A web address. Pages and notifications may name only these.
+/// Saved tabs and library entries use `SavedUrl` instead. Typing words
 /// into the address field never sends them to a search provider. Search
 /// is a separate command.
 pub fn address(input: &str) -> Option<Url> {
@@ -176,18 +176,28 @@ impl TryFrom<String> for SavedUrl {
 
 impl SavedUrl {
     pub fn new(input: &str) -> Option<Self> {
-        let url = address(input)?;
-        if url.as_str() != input || url.query().is_some() || url.fragment().is_some() || input.len() > 2048 {
+        if input.len() > 2048 {
             return None;
         }
-        for segment in url.path_segments()? {
-            if segment.len() > 64
+        let url = reopen(input)?;
+        if url.as_str() != input || url.query().is_some() || url.fragment().is_some() {
+            return None;
+        }
+        let sensitive = |segment: &str| {
+            segment.len() > 64
                 || segment.contains(['=', ';', '@'])
                 || (segment.len() > 24 && segment.chars().any(|c| c.is_ascii_digit()) && segment.chars().any(|c| c.is_ascii_alphabetic()))
                 || matches!(segment.to_ascii_lowercase().as_str(), "auth" | "oauth" | "oauth2" | "sso" | "token" | "verify" | "reset" | "invite" | "callback" | "activate")
-            {
+        };
+        if url.scheme() == "file" {
+            // Validate escapes and check the name as written. The digits
+            // in %20 and %23 belong to a space and a number sign.
+            let path = olo_xdg::open::file_uri_path(input)?;
+            if path.iter().any(|name| sensitive(&name.to_string_lossy())) {
                 return None;
             }
+        } else if url.path_segments()?.any(sensitive) {
+            return None;
         }
         Some(Self(url.into()))
     }
@@ -197,9 +207,16 @@ impl SavedUrl {
     }
 
     pub fn origin(&self) -> String {
+        if self.0.starts_with("file:") {
+            return LOCAL_HISTORY.to_owned();
+        }
         Url::parse(&self.0).expect("validated saved address").origin().ascii_serialization()
     }
 }
+
+/// Clear History groups local visits together. A file has no site
+/// origin for permissions, cookies or passwords.
+pub const LOCAL_HISTORY: &str = "file://";
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Entry {
@@ -994,6 +1011,49 @@ mod tests {
         let cleared = open(temp.path(), Pending { done: true, ..Pending::default() }).pop().unwrap();
         assert!(cleared.recent.is_empty() && cleared.username_fields.is_empty());
         assert_eq!(cleared.bookmarks[0].url, a);
+    }
+
+    #[test]
+    fn an_older_library_keeps_local_pages_in_tabs_history_and_bookmarks_after_restart() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        // A profile from before the reading preferences and writer table.
+        let db = Connection::open(root.join("Library.sqlite")).unwrap();
+        db.execute_batch(r#"CREATE TABLE windows(id INTEGER PRIMARY KEY, state TEXT NOT NULL);
+            INSERT INTO windows VALUES(1,'{"window":1,"selected":0,"tabs":[{"tab":7,"title":"Charts","pinned":true,"keep_awake":false,"zoom":1.25,"entries":[{"url":"https://example.org/charts","x":0,"y":9}],"at":0}]}');
+            PRAGMA user_version=1;"#).unwrap();
+        drop(db);
+        let quit = || Pending { done: true, ..Default::default() };
+        let mut window = open(root, quit())[0].previous[0].clone();
+        let old = "https://example.org/charts";
+        let page = "file:///srv/Field%20notes/Ridge%20%231%3F.html";
+        let next = "file:///srv/field.xhtml";
+        let tab = &mut window.tabs[0];
+        assert_eq!(tab.address(), Some(old));
+        let mut entries = vec![visit(old, 9), visit(page, 147)];
+        for refused in ["file://elsewhere/ridge.html", "file:///srv/%00.html", "file:///srv/bad%zz.html", "file:///srv/a.html?token=secret", "file:///srv/a.html#secret", "about:blank"] {
+            entries.push(visit(refused, 0));
+        }
+        entries.push(visit(next, 30));
+        tab.set_history(entries, 1);
+        assert_eq!(tab.address(), Some(page));
+        let url = tab.entries[tab.at].url.clone();
+        let edits = vec![
+            Edit::Visit { url: SavedUrl::new(old).unwrap(), title: "Charts".into() },
+            Edit::Visit { url: url.clone(), title: "Ridge".into() },
+            Edit::Bookmark { url: url.clone(), title: "Ridge".into(), folder: Some("Reports".into()) },
+        ];
+        open(root, Pending { windows: HashMap::from([(1, Some(window))]), edits, ..quit() });
+        let reopened = open(root, Pending { edits: vec![Edit::Forget { origin: Some(url.origin()), since: 0 }], ..quit() });
+        let tab = &reopened[0].previous[0].tabs[0];
+        assert!(tab.pinned && tab.zoom == 1.25);
+        assert_eq!(tab.address(), Some(page));
+        assert_eq!(tab.entries.iter().map(|e| (e.url.as_str(), e.y)).collect::<Vec<_>>(), [(old, 9), (page, 147), (next, 30)]);
+        assert!(reopened[0].recent.iter().any(|p| p.url == url));
+        let clean = open(root, quit());
+        assert_eq!(clean[0].recent.iter().map(|p| p.url.as_str()).collect::<Vec<_>>(), [old]);
+        assert_eq!(clean[0].bookmarks[0].url.as_str(), page);
+        assert_eq!(clean[0].bookmarks[0].folder, "Reports");
     }
 
     #[test]
