@@ -891,6 +891,19 @@ fn check_subsurface_colours(steps: &[(&[Does], [u8; 3])]) {
     }
 }
 
+#[test]
+fn a_program_can_destroy_the_colour_object_after_its_surface() {
+    let server = Server::start_with(&[("OLO_SCREEN", "test")]);
+    let mut app = App::connect(&server, 6);
+    let qh = app.queue.handle();
+    let surface = app.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+    let colour = app.client.colors.as_ref().unwrap().get_surface(&surface, &qh, ());
+    surface.destroy();
+    colour.destroy();
+    // A protocol error here disconnects the program and all its windows.
+    app.sync();
+}
+
 /// A subsurface's program is still changing it when its parent commits.
 #[test]
 fn a_subsurfaces_new_colours_wait_for_its_own_commit() {

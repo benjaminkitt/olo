@@ -292,7 +292,9 @@ impl<B: Backend + 'static> Dispatch2<WpColorManagementSurfaceV1, AnvilState<B>> 
     ) {
         use wp_color_management_surface_v1::Request;
         let Ok(surface) = self.0.upgrade() else {
-            resource.post_error(wp_color_management_surface_v1::Error::Inert, "the surface is gone");
+            if !matches!(request, Request::Destroy) {
+                resource.post_error(wp_color_management_surface_v1::Error::Inert, "the surface is gone");
+            }
             return;
         };
         let says = |source| with_states(&surface, |s| s.cached_state.get::<SurfaceColor>().pending().0 = source);
