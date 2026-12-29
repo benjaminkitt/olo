@@ -971,6 +971,38 @@ impl Db {
         Ok(tree)
     }
 
+    /// A project must keep its old lead if the adopted fork cannot be
+    /// made writable. A terminal cannot take the lead and returns false.
+    pub(crate) fn adopt_lead(&self, tree_id: &str, handle: &str, from_fork: bool) -> Result<bool, DbError> {
+        let db = self.conn.lock().unwrap();
+        let tx = write_tx(&db)?;
+        let mut tree = Self::tree_on(&tx, tree_id)?;
+        let mut lead = read_agent(&tx, tree_id, handle)?;
+        if lead.manifest.cli == olo_armada_proto::CliKind::Command {
+            return Ok(false);
+        }
+        let changed = tree.owner_role_handle.as_deref() != Some(handle);
+        if changed {
+            tree.owner_role_handle = Some(handle.to_owned());
+            tree.agents.clear();
+            Self::write_tree(&tx, &tree)?;
+        }
+        let writable = from_fork && lead.lineage.read_only_fork;
+        if writable {
+            lead.lineage.read_only_fork = false;
+            write_agent(&tx, &lead, self.save_time())?;
+        }
+        tx.commit()?;
+        if changed {
+            self.bump_tree_version();
+        }
+        if writable {
+            self.sync_standing_approval(tree_id, handle, &lead.state);
+            self.bump_agent_version(tree_id, handle);
+        }
+        Ok(true)
+    }
+
     /// Whether another tree than `tree_id` is named `name` ([`olo_armada_proto::project::name_key`]).
     pub fn tree_name_taken(&self, name: &str, tree_id: &str) -> Result<Option<String>, DbError> {
         let key = olo_armada_proto::project::name_key(name);

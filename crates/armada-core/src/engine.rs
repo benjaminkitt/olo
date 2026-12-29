@@ -3464,7 +3464,22 @@ impl ArmadaEngine {
                             }
                             continue;
                         }
-                        let Ok(mut stored) = eng.db.get_agent(&sess.tree_id, &sess.handle) else { continue };
+                        let mut stored = match eng.db.get_agent(&sess.tree_id, &sess.handle) {
+                            Ok(stored) => stored,
+                            Err(why) => {
+                                // An ended terminal normally leaves the queue for good.
+                                // Keep its slot ready if the read can succeed on the next
+                                // pass, even when no other terminal can wake the monitor.
+                                use crate::db::DbError;
+                                use rusqlite::ErrorCode::{DatabaseLocked, OperationInterrupted, SystemIoFailure};
+                                if matches!(why, DbError::Busy)
+                                    || matches!(why, DbError::Sql(ref e) if matches!(e.sqlite_error_code(), Some(DatabaseLocked | OperationInterrupted | SystemIoFailure)))
+                                {
+                                    look.finished = false;
+                                }
+                                continue;
+                            }
+                        };
                         if !same_pty() {
                             continue;
                         }
@@ -6710,16 +6725,8 @@ impl ArmadaEngine {
     fn tree_adopt(&self, caller: &CallerContext, tree_id: String, new_owner_handle: String, from_fork: bool) -> Result<ResponseData, (String, String)> {
         let dbe = |e: crate::db::DbError| e.refusal();
         let by = self.acting(caller)?;
-        self.db.get_tree(&tree_id).map_err(dbe)?;
-        let owner = self.db.get_agent(&tree_id, &new_owner_handle).map_err(dbe)?;
-        if owner.manifest.cli == CliKind::Command {
+        if !self.db.adopt_lead(&tree_id, &new_owner_handle, from_fork).map_err(dbe)? {
             return Err(("not_an_owner".into(), format!("`{new_owner_handle}` is a terminal, and a project’s lead is an agent")));
-        }
-        // (Its owner alone changed, under the lock it is read under.)
-        let named = new_owner_handle.clone();
-        self.db.update_tree(&tree_id, |t| t.owner_role_handle = Some(named)).map_err(dbe)?;
-        if from_fork {
-            self.db.update_agent(&tree_id, &new_owner_handle, |ag| ag.lineage.read_only_fork = false).map_err(dbe)?;
         }
         let _ = self.db.record_audit(caller.user.as_ref(), "tree_adopt", &tree_id, serde_json::json!({ "owner": new_owner_handle, "from_fork": from_fork }));
         let line = if from_fork { format!("made the fork {new_owner_handle} the project’s lead") } else { format!("made {new_owner_handle} the project’s lead") };
@@ -7293,17 +7300,19 @@ impl ArmadaEngine {
     #[inline(never)]
     fn set_effort(&self, tree_id: String, handle: String, effort: olo_armada_proto::Effort) -> Result<ResponseData, (String, String)> {
         let dbe = |e: crate::db::DbError| e.refusal();
+        let terminal = self.ptys.get(&tree_id, &handle);
         let ag = self.db.get_agent(&tree_id, &handle).map_err(dbe)?;
         codex_effort::validate(&ag.manifest, Some(effort))?;
         if ag.manifest.cli == CliKind::Codex {
             return self.set_codex_effort(&ag, effort);
         }
         let allows_mid_turn = ag.manifest.cli == CliKind::Claude;
-        if ag.state.on_box() || (matches!(ag.state, AgentState::Working) && !allows_mid_turn) {
-            return Err((
-                "busy_or_on_box".into(),
-                format!("Cannot change effort while `{handle}` is {}. Use `oa assist {tree_id} {handle} --effort {}` for its next start.", ag.state.short_label(), effort.as_str()),
-            ));
+        let busy = |state: &AgentState| state.on_box() || (matches!(state, AgentState::Working) && !allows_mid_turn);
+        let refused = |state: &AgentState| {
+            ("busy_or_on_box".into(), format!("Cannot change effort while `{handle}` is {}. Use `oa assist {tree_id} {handle} --effort {}` for its next start.", state.short_label(), effort.as_str()))
+        };
+        if busy(&ag.state) {
+            return Err(refused(&ag.state));
         }
         let Some(cmd) = set_effort_command(ag.manifest.cli, effort) else {
             return Ok(ResponseData::Verb(VerbResult {
@@ -7315,18 +7324,31 @@ impl ArmadaEngine {
                 context_after: None,
             }));
         };
-        if let Some(sess) = self.ptys.get(&tree_id, &handle) {
-            let _ = sess.write_input(cmd.into_bytes());
+        #[cfg(test)]
+        follow::reached(&BEFORE_ASSIST);
+        // Keep a restart or change of program from taking the place
+        // of the terminal that this request addresses.
+        let _held = self.hold_run_queued(&tree_id, &handle, RunWork::Effort);
+        let changed = || ("agent_changed".into(), format!("The agent `{handle}` changed before the daemon could save its effort."));
+        let current = self.ptys.get(&tree_id, &handle);
+        if terminal.as_ref().map(|s| &s.pty_id) != current.as_ref().map(|s| &s.pty_id) {
+            return Err(changed());
         }
-        let (_, saved) = self.db.update_agent_if(&tree_id, &handle, |current| {
-            if current.agent_id != ag.agent_id || current.manifest.cli != ag.manifest.cli {
-                return false;
-            }
-            current.manifest.effort = Some(effort);
-            true
-        }).map_err(dbe)?;
+        let (now, saved) = self
+            .db
+            .update_agent_if(&tree_id, &handle, |current| {
+                if current.agent_id != ag.agent_id || current.manifest.cli != ag.manifest.cli || busy(&current.state) {
+                    return false;
+                }
+                current.manifest.effort = Some(effort);
+                true
+            })
+            .map_err(dbe)?;
         if !saved {
-            return Err(("agent_changed".into(), format!("The agent `{handle}` changed before the daemon could save its effort.")));
+            return Err(if busy(&now.state) { refused(&now.state) } else { changed() });
+        }
+        if let Some(sess) = terminal.filter(|s| s.is_alive()) {
+            let _ = sess.write_input(cmd.into_bytes());
         }
         Ok(ResponseData::Verb(VerbResult {
             supported: true,
@@ -21098,6 +21120,19 @@ esac
         // write access.
         let took = eng.handle(RpcEnvelope { id: 5, caller: fork_caller.clone(), request: Request::TreeAdopt { tree_id: "proj".into(), new_owner_handle: "lead-fork".into(), from_fork: true } });
         assert!(!took.ok);
+        let before = eng.db.get_tree("proj").unwrap().owner_role_handle;
+        let db = rusqlite::Connection::open(eng.db.path()).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER refuse_adoption BEFORE UPDATE OF lineage_json ON agents
+             WHEN OLD.tree_id = 'proj' AND OLD.handle = 'lead-fork'
+             BEGIN SELECT RAISE(ABORT, 'cannot make this fork writable'); END;",
+        )
+        .unwrap();
+        let failed = eng.handle(RpcEnvelope { id: 5, caller: caller.clone(), request: Request::TreeAdopt { tree_id: "proj".into(), new_owner_handle: "lead-fork".into(), from_fork: true } });
+        assert!(!failed.ok);
+        assert_eq!(eng.db.get_tree("proj").unwrap().owner_role_handle, before, "a failed adoption replaced the lead");
+        assert!(eng.db.get_agent("proj", "lead-fork").unwrap().lineage.read_only_fork);
+        db.execute_batch("DROP TRIGGER refuse_adoption").unwrap();
         assert!(eng.handle(RpcEnvelope { id: 5, caller: caller.clone(), request: Request::TreeAdopt { tree_id: "proj".into(), new_owner_handle: "lead-fork".into(), from_fork: true } }).ok);
         assert!(
             eng.handle(RpcEnvelope { id: 6, caller: fork_caller, request: Request::AgentSetWaitState { tree_id: "proj".into(), handle: "b-1".into(), wait_state: WaitState::WaitingForChecks } }).ok

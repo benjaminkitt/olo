@@ -248,6 +248,71 @@ fn the_watch_waits_for_the_start_to_save() {
 }
 
 #[test]
+fn the_last_terminal_exit_is_reported_after_one_interrupted_read() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    with_fake_claude(&eng, &dir, "exec cat", Default::default(), vec![]);
+    assert!(start(&eng, BUILDER).ok);
+    let live = hold_look(&eng);
+    ends_by_itself(&eng);
+    let exited = next_look(&eng, live);
+    // Fail SQLite's first read by the watcher of the ended terminal.
+    // There is no other agent to wake the monitor.
+    let (interrupted, read) = std::sync::mpsc::channel();
+    let mut interrupt = Some(interrupted);
+    eng.db.with_conn(|c| {
+        c.progress_handler(
+            1,
+            Some(move || {
+                if std::thread::current().name() == Some("armada-watch")
+                    && let Some(tx) = interrupt.take()
+                {
+                    let _ = tx.send(());
+                    return true;
+                }
+                false
+            }),
+        )
+        .unwrap()
+    });
+    drop(exited);
+    read.recv_timeout(REACHED_WITHIN).expect("the watcher read the ended terminal's agent");
+    eng.db.with_conn(|c| c.progress_handler(0, None::<fn() -> bool>).unwrap());
+    until("the watcher settled after the last exit", 60, &|| eng.monitor_at_rest.load(Ordering::Relaxed));
+    assert!(matches!(state_of(&eng), AgentState::Exited { .. }), "the last exit was lost on a failed read");
+    assert_eq!(events_of(&eng, EventKind::AgentExited).len(), 1);
+}
+
+#[test]
+fn an_effort_change_cannot_type_into_a_replacement_terminal() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    with_fake_claude(&eng, &dir, "exec cat", Default::default(), vec![]);
+    assert!(start(&eng, BUILDER).ok);
+    let original = eng.ptys.get("site", BUILDER).unwrap();
+    let before = eng.db.get_agent("site", BUILDER).unwrap().manifest.effort;
+    let other = eng.clone();
+    BEFORE_ASSIST.with(|cell| {
+        *cell.borrow_mut() = Some(Box::new(move || {
+            stop(&other, BUILDER);
+            assert!(start(&other, BUILDER).ok);
+        }));
+    });
+    let answer = operator(&eng, Request::VerbSetEffort { tree_id: "site".into(), handle: BUILDER.into(), effort: Effort::High });
+    let replacement = eng.ptys.get("site", BUILDER).unwrap();
+    assert_ne!(original.pty_id, replacement.pty_id);
+    replacement.write_input(b"new terminal\r".to_vec()).unwrap();
+    until("the replacement echoed input", 60, &|| replacement.active_bottom_text(20).contains("new terminal"));
+    assert!(!replacement.active_bottom_text(20).contains("/effort"), "the replacement got the earlier request");
+    assert_eq!(answer.error_code.as_deref(), Some("agent_changed"));
+    assert_eq!(eng.db.get_agent("site", BUILDER).unwrap().manifest.effort, before);
+    let fresh = operator(&eng, Request::VerbSetEffort { tree_id: "site".into(), handle: BUILDER.into(), effort: Effort::High });
+    assert!(fresh.ok, "{fresh:?}");
+    until("the current terminal received the fresh effort request", 60, &|| replacement.active_bottom_text(20).contains("/effort high"));
+    assert_eq!(eng.db.get_agent("site", BUILDER).unwrap().manifest.effort, Some(Effort::High));
+}
+
+#[test]
 fn a_saved_exit_never_names_the_replacement_terminal() {
     let (eng, dir) = test_engine();
     let _stop = StopFixture(&eng);
