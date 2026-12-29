@@ -101,6 +101,70 @@ fn a_rex_reveal_explains_hidden_files_and_selects_the_visible_ones() {
 }
 
 #[test]
+fn a_rex_reveal_keeps_the_source_through_the_listing_and_saves_the_normal_name() {
+    use serde_json::json;
+    let Some(listener) = private_rex() else { return };
+    let _lint = lint::Lint::new();
+    let mut hub = Hub::new(Default::default(), None, Notifier::new(olo_kit::proxy(), "Tracker", APP_ID));
+    let host = format!("id:reveal:{:064x}:id:Build", 1);
+    let item = fs::RexPath::new(&host, "/docs/Report 2.txt").to_path_buf();
+    let entry = json!({"name":"Report 2.txt","size":8});
+    let read = std::thread::spawn(move || found(&item, false));
+    assert!(pending(&listener, 10000));
+    let request = answer(&listener, json!({"ok":true, "host":host, "exists":true, "entry":entry}));
+    assert_eq!(request["host"], host);
+    let asked = hub.reveals.ask();
+    hub.show(asked, Shows::of([read.join().unwrap()]), true);
+    assert!(pending(&listener, 10000));
+    let later = json!({"name":"Later", "size":10});
+    let other = json!({"name":"Other", "size":11});
+    let request = answer(&listener, json!({"ok":true, "host":"id:Build", "entries":[entry, later, other]}));
+    assert_eq!(request["host"], host);
+    assert_eq!(request["path"], "/docs");
+    let shown = hub.windows.last().unwrap();
+    let window = hub.folder(shown.id).unwrap();
+    lint::until_drawn(window, "the original host’s folder", |view, _| !view.loading);
+    let (path, selected) = lint::drawn(window, |cx| cx.update_main_view(|view: &mut FolderWin, _| (view.location(), view.selected_paths())).unwrap());
+    let dir = fs::RexPath::new("id:Build", "/docs");
+    assert_eq!(path, dir.to_path_buf());
+    assert_eq!(selected, [dir.join("Report 2.txt").to_path_buf()]);
+    assert_eq!(shown.path, Some(dir.to_path_buf()));
+    let (id, window) = (shown.id, window.clone());
+
+    // The same folder is already open, with old rows under both
+    // requested names. Only the first connection answers this listing.
+    let read = |stamp: u64, name: &str| {
+        let host = format!("id:reveal:{stamp:064x}:id:Build");
+        let item = fs::RexPath::new(&host, "/docs").join(name).to_path_buf();
+        let stat = std::thread::spawn(move || found(&item, false));
+        assert!(pending(&listener, 10000));
+        let request = answer(&listener, json!({"ok":true, "host":host, "exists":true, "entry":{"name":name}}));
+        assert_eq!(request["host"], host);
+        stat.join().unwrap()
+    };
+    let asked = hub.reveals.ask();
+    let chain = hub.revealing.entry(asked).or_default().alerts.clone();
+    hub.show(asked, Shows::of([read(2, "Later"), read(3, "Other")]), true);
+    assert_eq!(hub.windows.len(), 1);
+    assert_eq!(hub.windows[0].id, id);
+    assert!(pending(&listener, 10000), "a cached folder still needs the guarded listing");
+    let waiting = lint::drawn(&window, |cx| cx.update_main_view(|view: &mut FolderWin, _| view.selected_paths()).unwrap());
+    assert_eq!(waiting, selected, "the cached rows changed before the connection was checked");
+    let request = answer(&listener, json!({"ok":true, "host":"id:Build", "entries":[later, other]}));
+    assert_eq!(request["host"], format!("id:reveal:{:064x}:id:Build", 2));
+    lint::until_drawn(&window, "the guarded relisting", |view, _| !view.loading);
+    let files = lint::drawn(&window, |cx| cx.update_main_view(|view: &mut FolderWin, _| view.selected_paths()).unwrap());
+    assert_eq!(files, [dir.join("Later").to_path_buf()]);
+    let (done, wait) = std::sync::mpsc::channel();
+    chain.when_idle(move || done.send(()).unwrap());
+    wait.recv_timeout(lint::DRAWN_GUARD).expect("the changed host was reported");
+    let alerts = chain.alerts();
+    assert_eq!(alerts.len(), 1);
+    alerts[0].close();
+    window.close();
+}
+
+#[test]
 fn a_rex_listing_keeps_the_real_replacement_character_and_counts_unreadable_names() {
     use serde_json::json;
     let Some(listener) = private_rex() else { return };

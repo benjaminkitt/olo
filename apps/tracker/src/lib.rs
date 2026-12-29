@@ -400,6 +400,9 @@ pub struct Shows {
     folders: Vec<(PathBuf, Vec<PathBuf>)>,
     /// Paths with nothing there, as the person reads them.
     nothing: Vec<String>,
+    /// Connection names for the first listing only.
+    via: HashMap<PathBuf, String>,
+    changed_host: bool,
     /// Every folder of the request read so far, in its order, and
     /// whether it was asked for itself (no file of it was): those of
     /// `folders`, and an earlier part's, whose windows this part's act
@@ -412,6 +415,8 @@ pub struct Shows {
 enum Found {
     Folder(PathBuf),
     File { folder: PathBuf, file: PathBuf },
+    Via { folder: PathBuf, file: Option<PathBuf>, source: String },
+    ChangedHost,
     Unreachable(PathBuf),
     Nothing(String),
 }
@@ -422,20 +427,34 @@ impl Shows {
         let mut shows = Shows::default();
         let (mut at, mut seen) = (HashMap::new(), HashSet::new());
         for found in found {
-            let (folder, file) = match found {
+            let (folder, file, via) = match found {
                 // (A host's path that couldn't be asked about, in its place
                 // among the folders: its window comes up where the request
                 // names it.)
-                Found::Folder(folder) | Found::Unreachable(folder) => (folder, None),
-                Found::File { folder, file } => (folder, Some(file)),
+                Found::Folder(folder) | Found::Unreachable(folder) => (folder, None, None),
+                Found::File { folder, file } => (folder, Some(file), None),
+                Found::Via { folder, file, source } => (folder, file, Some(source)),
+                Found::ChangedHost => {
+                    shows.changed_host = true;
+                    continue;
+                }
                 Found::Nothing(said) => {
                     shows.nothing.push(said);
                     continue;
                 }
             };
             let i = match at.get(&folder) {
+                Some(_) if shows.via.get(&folder) != via.as_ref() => {
+                    // An entry from another connection cannot ride along
+                    // with this folder's already requested selection.
+                    shows.changed_host = true;
+                    continue;
+                }
                 Some(&i) => i,
                 None => {
+                    if let Some(host) = via {
+                        shows.via.insert(folder.clone(), host);
+                    }
                     at.insert(folder.clone(), shows.folders.len());
                     shows.folders.push((folder, Vec::new()));
                     shows.folders.len() - 1
@@ -460,7 +479,8 @@ impl Shows {
             let (folder, named) = match found {
                 Found::Folder(folder) | Found::Unreachable(folder) => (folder, true),
                 Found::File { folder, .. } => (folder, false),
-                Found::Nothing(_) => continue,
+                Found::Via { folder, file, .. } => (folder, file.is_none()),
+                Found::Nothing(_) | Found::ChangedHost => continue,
             };
             match at.get(folder) {
                 Some(&i) => act[i].1 &= named,
@@ -482,7 +502,25 @@ fn found(path: &Path, in_parent: bool) -> Found {
         if let Some(local) = rp.local_path() {
             return found(&local, in_parent);
         }
-        return match rex::stat(&rp) {
+        let answer = rex::stat(&rp);
+        if let Some(name) = olo_kit_base::tracker::reveal_name(&rp.host) {
+            // Never retry this reveal as a new, unguarded folder lookup.
+            let Ok(st) = answer else { return Found::ChangedHost };
+            if st.host != rp.host {
+                return Found::ChangedHost;
+            }
+            let path = fs::RexPath::new(name, &st.resolved);
+            if !st.exists {
+                return Found::Nothing(path.to_uri());
+            }
+            let parent = path.parent().filter(|_| in_parent || !st.entry.as_ref().is_some_and(|e| e.is_dir));
+            let (folder, file) = match parent {
+                Some(parent) => (parent.to_path_buf(), Some(path.to_path_buf())),
+                None => (path.to_path_buf(), None),
+            };
+            return Found::Via { folder, file, source: rp.host };
+        }
+        return match answer {
             Ok(st) if st.exists => {
                 let canon = fs::RexPath::new(&st.host, &st.resolved);
                 let is_dir = st.entry.as_ref().is_some_and(|e| e.is_dir);
@@ -679,29 +717,40 @@ impl Hub {
             }
             return id;
         }
-        self.new_folder_window(path, self.default_view, (560, 380), None, |_| {})
+        self.new_folder_window(path, self.default_view, (560, 380), None, None, |_| {})
     }
 
     /// `path`'s window as a place in `act`: one open where a new one
     /// would open ([`Hub::folder_window`]) is added to it (the act brings
     /// it up, from behind another window, minimized or a tab at the back,
     /// with no raise of its own), else a new one opens in it.
-    fn reveal_folder(&mut self, path: PathBuf, act: &mut RaiseGroup) -> u64 {
+    fn reveal_folder(&mut self, path: PathBuf, act: &mut RaiseGroup, source: Option<(String, Vec<PathBuf>)>) -> u64 {
         // (Past the act's last place: brought forward as without one.)
-        if act.is_full() {
+        if act.is_full() && source.is_none() {
             return self.open_resolved_folder(path, None);
         }
         if let Some(id) = self.folder_window(&path)
             && let Some(f) = self.folder(id)
         {
             act.add(f);
+            if let Some((host, files)) = source {
+                f.messenger().send(FolderMsg::RevealFrom { folder: path, host, files });
+            }
             return id;
         }
-        self.new_folder_window(path, self.default_view, (560, 380), Some(act), |_| {})
+        self.new_folder_window(path, self.default_view, (560, 380), (!act.is_full()).then_some(act), source, |_| {})
     }
 
     /// A new folder window, at the next place of `act` if given.
-    fn new_folder_window(&mut self, path: PathBuf, view: ViewMode, (w, h): (u32, u32), act: Option<&mut RaiseGroup>, setup: impl FnOnce(&mut FolderWin) + Send + 'static) -> u64 {
+    fn new_folder_window(
+        &mut self,
+        path: PathBuf,
+        view: ViewMode,
+        (w, h): (u32, u32),
+        act: Option<&mut RaiseGroup>,
+        source: Option<(String, Vec<PathBuf>)>,
+        setup: impl FnOnce(&mut FolderWin) + Send + 'static,
+    ) -> u64 {
         let id = self.take_id();
         let (hidden, opened) = (hidden(), path.clone());
         let mut options = WindowOptions::new(fs::display_name(&path), w as f32, h as f32).min_size(240.0, 160.0);
@@ -709,7 +758,7 @@ impl Hub {
             options = options.raised_with(act);
         }
         let window = olo_kit::open_window(options, move |cx| {
-            let mut f = FolderWin::new(id, opened, view, hidden, cx);
+            let mut f = FolderWin::new_for_reveal(id, opened, view, hidden, source, cx);
             // (Its size as it's opened: what it keeps for an upgrade
             // before it has drawn and found out.)
             f.size = (w, h);
@@ -844,6 +893,9 @@ impl Hub {
     fn show_now(&mut self, asked: u64, shows: Shows, done: bool) {
         let mut shows = self.reveals.take(asked, shows, done);
         let mut alerts: Vec<AppAlert> = shows.nothing.iter().map(|shown| AppAlert::new("Tracker", "warning", &olo_kit::tr!("There’s nothing at {}.", shown), &["OK"], |_| {})).collect();
+        if shows.changed_host {
+            alerts.push(AppAlert::new("Tracker", "warning", olo_kit::words::tr("The host or its connection changed. Choose the host again."), &["OK"], |_| {}));
+        }
         // The View setting may have changed while Rex was answering.
         // Select the visible files together and say why the others have no row.
         if !hidden() {
@@ -906,8 +958,9 @@ impl Hub {
             let mut first = None;
             for slot in slots {
                 match slot {
-                    Slot::Open(folder, files) => {
-                        let id = self.reveal_folder(folder.clone(), &mut act);
+                    Slot::Open(folder, mut files) => {
+                        let source = shows.via.remove(&folder).map(|via| (via, std::mem::take(&mut files)));
+                        let id = self.reveal_folder(folder.clone(), &mut act, source);
                         request.windows.insert(folder, id);
                         first.get_or_insert(id);
                         if !files.is_empty()
@@ -1029,7 +1082,7 @@ impl Hub {
             let location = f.location_path();
             let selected = f.selected_paths();
             let sort = f.own_sort.then_some(f.sort);
-            self.new_folder_window(root, f.view, f.size, None, move |w| {
+            self.new_folder_window(root, f.view, f.size, None, None, move |w| {
                 if sort.is_some() {
                     w.sort = sort;
                 }
@@ -1070,7 +1123,7 @@ impl Hub {
                 FILE_MANAGER_ARG => {}
                 // Another window, always (not one brought forward): home.
                 "--new-window" => {
-                    self.new_folder_window(fs::home(), self.default_view, (560, 380), None, |_| {});
+                    self.new_folder_window(fs::home(), self.default_view, (560, 380), None, None, |_| {});
                     opened = true;
                 }
                 p => {
@@ -1603,7 +1656,7 @@ impl Hub {
                 None => Self::open_folder(path, None, None),
             },
             ToHub::Asked(FolderAsk::NewWindow(path, view)) => {
-                self.new_folder_window(path, view.unwrap_or(self.default_view), (560, 380), None, |_| {});
+                self.new_folder_window(path, view.unwrap_or(self.default_view), (560, 380), None, None, |_| {});
             }
             ToHub::Asked(FolderAsk::Reveal(path, in_parent)) => self.reveal(&path, in_parent),
             ToHub::RevealPaths(paths) => self.reveal_all(paths, false),

@@ -26,6 +26,8 @@ pub enum PendingSelection {
     History(PathBuf),
     Folder(PathBuf),
     Items(Vec<PathBuf>),
+    /// Only the response to this guarded listing may select these files.
+    Revealed(u64, Vec<PathBuf>),
     Restored(Vec<PathBuf>, Vec<Option<SavedIdentity>>),
 }
 
@@ -33,7 +35,7 @@ impl PendingSelection {
     fn as_slice(&self) -> &[PathBuf] {
         match self {
             Self::History(path) | Self::Folder(path) => std::slice::from_ref(path),
-            Self::Items(paths) | Self::Restored(paths, _) => paths,
+            Self::Items(paths) | Self::Revealed(_, paths) | Self::Restored(paths, _) => paths,
         }
     }
 }
@@ -179,6 +181,10 @@ impl FolderWin {
 
     /// List the root (`None`) or column `k` on a worker thread.
     pub fn request(&mut self, pane: Option<usize>) {
+        self.request_from(pane, None)
+    }
+
+    pub(crate) fn request_from(&mut self, pane: Option<usize>, source: Option<(String, Vec<PathBuf>)>) {
         // Keep the restored location and selection available immediately.
         // A deep path must not occupy a Rex connection for every ancestor.
         if let Some(k) = pane
@@ -208,11 +214,25 @@ impl FolderWin {
                 p.path.clone()
             }
         };
+        let source = source.map(|(host, files)| {
+            self.pending_select.retain(|(dir, _)| dir != &path);
+            if !files.is_empty() {
+                self.pending_select.push((path.clone(), PendingSelection::Revealed(generation, files)));
+            }
+            host
+        });
         let (hidden, counter, Loader { to }) = (self.hidden, self.listed.clone(), self.loader.clone());
         let counter = if pane.is_none() { counter } else { Arc::default() };
         std::thread::spawn(move || {
-            let (result, free_bytes, host_state, resolved, fetch_local_space) = if let Some(rex) = fs::rex_path(&path) {
-                match crate::remote::list(&rex, hidden) {
+            let (result, free_bytes, host_state, resolved, fetch_local_space) = if let Some(mut rex) = fs::rex_path(&path) {
+                let stable = source.map(|source| std::mem::replace(&mut rex.host, source));
+                let listing = crate::remote::list(&rex, hidden).and_then(|res| {
+                    if stable.as_ref().is_some_and(|expected| expected != &res.host) {
+                        return Err(olo_kit::words::tr("The host or its connection changed. Choose the host again.").to_owned());
+                    }
+                    Ok(res)
+                });
+                match listing {
                     Ok(res) => {
                         counter.fetch_add(res.entries.len() as u64, std::sync::atomic::Ordering::Relaxed);
                         let canonical = fs::RexPath::new(&res.host, &res.resolved).with_scheme(rex.scheme).to_path_buf();
@@ -708,6 +728,16 @@ impl FolderWin {
     pub(crate) fn select_pending(&mut self, k: usize, landed: bool) {
         let dir = self.column_at(k).0.to_owned();
         let Some((_, selection)) = self.pending_select.iter().find(|(d, _)| *d == dir).cloned() else { return };
+        if let PendingSelection::Revealed(generation, _) = &selection {
+            if k != 0 || *generation != self.root_generation {
+                self.pending_select.retain(|(d, _)| *d != dir);
+                return;
+            }
+            if !landed {
+                return;
+            }
+            self.active = 0;
+        }
         // Apply the saved selection once, on the complete listing. A
         // partial selection could grow while a double click is held.
         if !landed && matches!(selection, PendingSelection::Restored(..)) {
@@ -755,7 +785,7 @@ impl FolderWin {
             let expected: HashMap<_, _> = paths.iter().zip(identities).collect();
             entries.iter().enumerate().filter_map(|(i, e)| expected.get(&e.path)?.as_ref()?.matches(e).then_some(i)).collect()
         } else {
-            let folders_only = !matches!(selection, PendingSelection::Items(_));
+            let folders_only = !matches!(selection, PendingSelection::Items(_) | PendingSelection::Revealed(..));
             matching_rows(paths.iter().map(PathBuf::as_path), entries.iter().map(|e| e.path.as_path())).filter(|&i| !folders_only || entries[i].is_dir).collect()
         };
         let Some(&first) = rows.first() else { return paths.is_empty() };

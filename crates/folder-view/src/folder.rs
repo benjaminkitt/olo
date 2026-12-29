@@ -375,6 +375,12 @@ pub enum FolderMsg {
     Reload(bool),
     /// These, selected (as their listing brings them in).
     Select(Vec<PathBuf>),
+    /// A Rex file link must check this source again, even for an open folder.
+    RevealFrom {
+        folder: PathBuf,
+        host: String,
+        files: Vec<PathBuf>,
+    },
     /// A rename was refused: the item's name field again, with what was
     /// typed in it.
     EditNameAgain(PathBuf, String),
@@ -672,6 +678,12 @@ pub fn mods(m: &Modifiers) -> Mods {
 
 impl FolderWin {
     pub fn new(id: u64, path: PathBuf, view: ViewMode, hidden: bool, cx: &mut Cx<Self>) -> Self {
+        Self::new_for_reveal(id, path, view, hidden, None, cx)
+    }
+
+    /// A file link from Rex can name the connection for the initial
+    /// listing. Keep only the ordinary path in the window and its history.
+    pub fn new_for_reveal(id: u64, path: PathBuf, view: ViewMode, hidden: bool, source: Option<(String, Vec<PathBuf>)>, cx: &mut Cx<Self>) -> Self {
         let loader = Loader { to: cx.messenger() };
         let path_resolver = PathResolver::new(cx.messenger());
         let list_model = ListModel::new(true);
@@ -739,7 +751,7 @@ impl FolderWin {
             pane: None,
             hosted: None,
         };
-        w.reload(hidden);
+        w.request_from(None, source);
         w
     }
 
@@ -3984,6 +3996,11 @@ impl View for FolderWin {
                 }
             }
             FolderMsg::Select(paths) => self.select_paths(&paths),
+            FolderMsg::RevealFrom { folder, host, files } => {
+                if self.path == folder {
+                    self.request_from(None, Some((host, files)));
+                }
+            }
             FolderMsg::EditNameAgain(path, typed) => {
                 self.edit_name(&path, cx);
                 if let Some(r) = self.editing.as_ref().filter(|r| r.path == path) {

@@ -2007,15 +2007,17 @@ pub(crate) enum PaneLinkAction {
     OpenUrl,
 }
 
-/// Known host names/aliases for matching an explicit `file://HOST/…` authority
-/// Collects hostnames and unambiguous aliases valid for matching a `file://HOST/…`
-/// authority against a remote `HostRuntime`:
-/// - Actual SSH endpoint names (`target.host`, plus short DNS label if not an IP)
-///   always match this host.
-/// - Display label and key match ONLY when they do not collide with another
-///   configured host's SSH endpoint (so a host labeled `beta.example` cannot
-///   hijack `file://beta.example/…` when another host connects at `beta.example`).
+/// A remote file link can name the SSH target, its short name, or
+/// the full HostName verified for the current connection. A label
+/// or key may stand in for these unless another host uses that name.
 pub(crate) fn host_known_names_in(hosts: &HashMap<String, HostRuntime>, host_key: &str) -> Vec<String> {
+    fn connected_name(host: &HostRuntime) -> Option<&str> {
+        if host.conn_state != HostConnState::Connected || host.control.is_none() || !matches!(host.endpoint, Some(RexEndpoint::Ssh { .. })) {
+            return None;
+        }
+        let name = host.verified_ssh.as_ref()?.hostname.trim();
+        Some(name.strip_suffix('.').unwrap_or(name))
+    }
     let Some(h) = hosts.get(host_key) else { return Vec::new() };
     let mut names = Vec::new();
     let mut push = |s: &str| {
@@ -2033,6 +2035,9 @@ pub(crate) fn host_known_names_in(hosts: &HashMap<String, HostRuntime>, host_key
             push(short);
         }
     }
+    if let Some(name) = connected_name(h) {
+        push(name);
+    }
     let collides_with_other_endpoint = |candidate: &str| -> bool {
         let c = candidate.trim();
         let c = c.strip_suffix('.').unwrap_or(c);
@@ -2040,15 +2045,16 @@ pub(crate) fn host_known_names_in(hosts: &HashMap<String, HostRuntime>, host_key
             return false;
         }
         hosts.iter().any(|(k, other)| {
-            k != host_key
-                && !other.is_local
-                && matches!(&other.endpoint, Some(RexEndpoint::Ssh { target, .. }) if {
-                    let ep = target.host.trim();
-                    let ep = ep.strip_suffix('.').unwrap_or(ep);
-                    ep.eq_ignore_ascii_case(c)
-                        || (ep.parse::<std::net::IpAddr>().is_err()
-                            && ep.split_once('.').is_some_and(|(short, _)| short.eq_ignore_ascii_case(c)))
-                })
+            if k == host_key || other.is_local {
+                return false;
+            }
+            if connected_name(other).is_some_and(|name| name.eq_ignore_ascii_case(c)) {
+                return true;
+            }
+            let Some(RexEndpoint::Ssh { target, .. }) = &other.endpoint else { return false };
+            let ep = target.host.trim();
+            let ep = ep.strip_suffix('.').unwrap_or(ep);
+            ep.eq_ignore_ascii_case(c) || (ep.parse::<std::net::IpAddr>().is_err() && ep.split_once('.').is_some_and(|(short, _)| short.eq_ignore_ascii_case(c)))
         })
     };
     if !collides_with_other_endpoint(&h.label) {
@@ -8575,23 +8581,16 @@ impl RexHub {
         });
     }
 
-    /// Reveal an already-decoded absolute path from a remote `file:` URI in
-    /// Tracker using the host's immutable `id:KEY` authority (immune to host
-    /// label renames during IPC) without trimming trailing spaces.
-    fn reveal_remote_abs_path_in_tracker(&self, host_key: &str, abs_path: String, feedback: Feedback) {
+    /// Keep the source connection until Tracker has listed the folder.
+    fn reveal_remote_abs_path_in_tracker(&self, host: Result<String, &'static str>, abs_path: String, feedback: Feedback) {
         let Some(canon) = crate::links::canonical_remote_abs_for_rex(&abs_path) else {
             feedback.problem("Couldn’t open in Tracker.", format!("“{abs_path}” can’t be opened remotely via Tracker."));
             return;
         };
-        let reason = {
-            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            (!crate::files_sock::tracker_reaches(&st, host_key)).then(|| tracker_unreachable_reason(&st, host_key))
+        let target = match host {
+            Ok(host) => olo_kit_base::tracker::RexPath::new(host, &canon).to_uri(),
+            Err(why) => return feedback.problem("Couldn’t open in Tracker.", why),
         };
-        if let Some(why) = reason {
-            feedback.problem("Couldn’t open in Tracker.", why);
-            return;
-        }
-        let target = olo_kit_base::tracker::RexPath::new(format!("{KEY_AUTHORITY}{host_key}"), &canon).to_uri();
         self.rt.spawn_blocking(move || {
             if let Err(e) = olo_kit_base::tracker::open_uri(&target) {
                 feedback.problem("Couldn’t open in Tracker.", e);
@@ -8812,13 +8811,17 @@ impl RexHub {
             }
             return;
         }
-        let (is_local, policy, known_names) = {
+        let (is_local, policy, known_names, reveal) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let h = st.hosts.get(&key.host_key);
             let is_local = h.is_some_and(|h| h.is_local);
             let policy = st.settings.policy_for_host(&key.host_key, is_local);
             let known_names = host_known_names_in(&st.hosts, &key.host_key);
-            (is_local, policy, known_names)
+            let reveal = h
+                .filter(|_| !is_local && crate::links::is_file_url(&url) && crate::files_sock::tracker_reaches(&st, &key.host_key))
+                .and_then(crate::files_sock::reveal_host)
+                .ok_or_else(|| tracker_unreachable_reason(&st, &key.host_key));
+            (is_local, policy, known_names, reveal)
         };
         let name_refs: Vec<&str> = known_names.iter().map(String::as_str).collect();
         match classify_pane_link(is_local, &name_refs, &url) {
@@ -8839,7 +8842,7 @@ impl RexHub {
                 return;
             }
             PaneLinkAction::RevealRemoteAbsPath(path) => {
-                self.reveal_remote_abs_path_in_tracker(&key.host_key, path, feedback);
+                self.reveal_remote_abs_path_in_tracker(reveal, path, feedback);
                 return;
             }
             PaneLinkAction::Invalid(why) => {
@@ -15317,7 +15320,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 };
                 let (inner, ctrl, host_key) = (self.clone(), ctrl.clone(), host_key.to_owned());
                 tokio::spawn(async move {
-                    match inner.handle_client_perform(&host_key, req.action, req.args, req.session_id, req.block_id, req.requester.principal.pid, clipboard).await {
+                    match inner.handle_client_perform(&host_key, Some(&ctrl), req.action, req.args, req.session_id, req.block_id, req.requester.principal.pid, clipboard).await {
                         Some(answer) => {
                             let _ = ctrl.client_reply_ok(&req.call_id, answer).await;
                         }
@@ -15337,6 +15340,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
     async fn handle_client_perform(
         self: &Arc<Self>,
         host_key: &str,
+        sender: Option<&ControlClient>,
         action: String,
         args: Option<Value>,
         session_id: Option<String>,
@@ -15356,11 +15360,22 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
         }
 
         if action.starts_with("olo.") {
-            let (is_local, policy) = {
+            let (is_local, policy, reveal) = {
                 let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                let is_local = st.hosts.get(host_key).is_some_and(|h| h.is_local);
+                let host = st.hosts.get(host_key);
+                let is_local = host.is_some_and(|h| h.is_local);
+                let reveal = if action == "olo.open" && args.as_ref().and_then(|a| a.get("target")).and_then(Value::as_str).is_some_and(crate::links::is_file_url) {
+                    if let Some(sender) = sender
+                        && !host.and_then(|h| h.control.as_ref()).is_some_and(|c| c.same_connection(sender))
+                    {
+                        return None;
+                    }
+                    host.and_then(crate::files_sock::reveal_host)
+                } else {
+                    None
+                };
                 let policy = st.settings.policy_for_host(host_key, is_local);
-                (is_local, policy)
+                (is_local, policy, reveal)
             };
             let done = Some(json!({ "ok": true }));
             // A `rex://HOST/PATH` URI from a host (`olo open rex://…`): opened in Tracker.
@@ -15385,12 +15400,16 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 }
                 let (reachable, known_names) = {
                     let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                    let reachable = crate::files_sock::tracker_reaches(&st, host_key);
+                    if !st.settings.policy_for_host(host_key, false).allow_open_url {
+                        return None;
+                    }
+                    let reachable = reveal.is_some() && reveal == st.hosts.get(host_key).and_then(crate::files_sock::reveal_host) && crate::files_sock::tracker_reaches(&st, host_key);
                     let names = host_known_names_in(&st.hosts, host_key);
                     (reachable, names)
                 };
                 let name_refs: Vec<&str> = known_names.iter().map(String::as_str).collect();
-                match classify_remote_bridge_file_uri(host_key, reachable, &name_refs, target) {
+                let from = reveal.as_deref().and_then(|host| host.strip_prefix(KEY_AUTHORITY)).unwrap_or(host_key);
+                match classify_remote_bridge_file_uri(from, reachable, &name_refs, target) {
                     Ok(uri) => return Some(self.bridge_calls.answer(bridge::reveal_bridge_uri(uri)).await),
                     Err(stderr) => {
                         return Some(json!({ "ok": false, "stderr": format!("{stderr}\n") }));

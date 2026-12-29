@@ -199,6 +199,7 @@ fn saved_forward_can_outlive_its_session_only_when_kept() {
 mod agent_forward;
 mod alert_focus;
 mod program_panels;
+mod remote_reveal;
 
 #[test]
 fn companion_streams_follow_the_socket_chosen_for_this_control_connection() {
@@ -5272,7 +5273,7 @@ fn the_offline_bridge_keeps_arguments_and_refusals_separate_from_ui_actions() {
     let mut tested = HashSet::new();
     let mut call = |id: &'static str, args: Value| {
         tested.insert(id);
-        hub.rt.block_on(hub.inner.handle_client_perform("Studio", id.to_owned(), Some(args), None, None, None, None))
+        hub.rt.block_on(hub.inner.handle_client_perform("Studio", None, id.to_owned(), Some(args), None, None, None, None))
     };
     for id in ["olo.op", "olo.screen", "olo.get", "olo.ls", "olo.send", "olo.sync", "olo.forward", "olo.run", "olo.open"] {
         let args = if id == "olo.open" { json!({"target":"fixture"}) } else { json!({"args":[]}) };

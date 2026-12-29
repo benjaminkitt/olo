@@ -307,6 +307,20 @@ fn percent_decode(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// On a file link from a live pane, Rex asks Tracker to use this
+/// connection for the initial lookup and listing. The ordinary host
+/// name follows it, for the window, its history and bookmarks.
+pub fn reveal_host(service: u128, instance: u64, connection: u64, key: &str) -> String {
+    format!("id:reveal:{service:032x}{instance:016x}{connection:016x}:id:{key}")
+}
+
+/// The saved name of a transient reveal. Only Rex can confirm that
+/// the original connection still stands.
+pub fn reveal_name(host: &str) -> Option<&str> {
+    let (stamp, name) = host.strip_prefix("id:reveal:")?.split_once(':')?;
+    (stamp.len() == 64 && stamp.bytes().all(|b| b.is_ascii_hexdigit()) && name.starts_with("id:") && name.len() > 3).then_some(name)
+}
+
 /// Where Olo Rex listens for Tracker's remote filesystem requests (one per
 /// Wayland display, or overridden with `OLO_REX_FILES_SOCKET` for tests).
 pub fn rex_files_socket() -> PathBuf {

@@ -1242,10 +1242,17 @@ fn launch_tracker(target: &str) -> std::io::Result<()> {
 
 /// A host waiting for `olo open` needs to know whether Tracker took the request.
 pub(crate) async fn reveal_bridge_uri(target: String) -> BridgeResponse {
-    if let Err(e) = bridge_rex_path(&target) {
-        return BridgeResponse::err(e);
-    }
-    let uri = target.clone();
+    let mut shown = match bridge_rex_path(&target) {
+        Ok(path) => path,
+        Err(e) => return BridgeResponse::err(e),
+    };
+    let uri = target;
+    let target = if let Some(name) = olo_kit_base::tracker::reveal_name(&shown.host) {
+        shown.host = name.to_owned();
+        shown.to_uri()
+    } else {
+        uri.clone()
+    };
     match tokio::task::spawn_blocking(move || launch_tracker(&uri)).await {
         Ok(Ok(())) => BridgeResponse { ok: true, stdout: Some(format!("Opening {target} in Tracker\n")), ..Default::default() },
         Ok(Err(e)) => BridgeResponse::err(format!("Tracker couldn’t open {target}: {e}")),
