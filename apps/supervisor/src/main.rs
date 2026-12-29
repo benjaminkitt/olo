@@ -2694,7 +2694,7 @@ mod fixtures {
     }
 
     /// Waits until process `pid`, a test's own, has ended after `f`.
-    fn until_ended(pid: i32, f: impl FnOnce()) {
+    pub(super) fn until_ended(pid: i32, f: impl FnOnce()) {
         // SAFETY: a new descriptor, owned here at once; one descriptor open
         // for the whole poll.
         unsafe {
@@ -2856,7 +2856,8 @@ mod look_tests {
         said: std::io::Lines<std::io::BufReader<std::process::ChildStdout>>,
         /// The programs it starts beside one another wait on this pipe in
         /// `dir` for as long as it is open here.
-        beside: (PathBuf, std::fs::File),
+        beside: (PathBuf, Option<std::fs::File>),
+        threads: Option<i32>,
     }
 
     impl Shell {
@@ -2899,7 +2900,7 @@ mod look_tests {
             // SAFETY: the path is whole and outlives the call.
             assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
             let open = std::fs::File::options().read(true).write(true).open(&pipe).unwrap();
-            let mut shell = Shell { script, to, said, beside: (pipe, open) };
+            let mut shell = Shell { script, to, said, beside: (pipe, Some(open)), threads: None };
             assert_eq!(shell.says(), shell.pid());
             shell
         }
@@ -2932,9 +2933,10 @@ mod look_tests {
             let line = format!("'{}' --exact look_tests::threads_to_lower --ignored --nocapture <'{}' &\n", program.display(), self.beside.0.display());
             self.to.as_mut().unwrap().write_all(line.as_bytes()).unwrap();
             let first = thread_said(&mut self.said);
-            self.beside.1.write_all(b"\n").unwrap();
+            self.beside.1.as_mut().unwrap().write_all(b"\n").unwrap();
             let status = std::fs::read_to_string(format!("/proc/{first}/status")).unwrap();
             let pid = status.lines().find_map(|l| l.strip_prefix("Tgid:")?.trim().parse().ok()).unwrap();
+            self.threads = Some(pid);
             [pid, thread_said(&mut self.said)]
         }
 
@@ -2962,6 +2964,13 @@ mod look_tests {
 
     impl Drop for Shell {
         fn drop(&mut self) {
+            // The helper's test runner writes its result after EOF. Keep
+            // its output pipe open until the helper has finished.
+            if let Some(pid) = self.threads
+                && !std::thread::panicking()
+            {
+                fixtures::until_ended(pid, || drop(self.beside.1.take()));
+            }
             drop(self.to.take());
             let _ = self.script.wait();
         }
