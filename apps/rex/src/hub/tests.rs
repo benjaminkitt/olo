@@ -781,12 +781,15 @@ fn agent_reforward_stops_after_changed_or_revoked_host_key() {
     let host = "ssh.example:22".to_owned();
     let errors = [
         RexError::SshHostUnknown(host.clone()),
+        RexError::SshAgentIdentityChanged(host.clone()),
         RexError::SshHostChanged { host: host.clone(), line: 1, path: "known_hosts".into() },
         RexError::SshHostRevoked { host, line: 2, path: "known_hosts".into() },
         RexError::Timeout,
     ];
     let outcomes = errors.each_ref().map(|error| (agent_reforward_permanent(error, true), agent_reforward_permanent(error, false)));
-    assert_eq!(outcomes, [(true, false), (true, true), (true, true), (false, false)]);
+    assert_eq!(outcomes, [(true, false), (true, false), (true, true), (true, true), (false, false)]);
+    assert!(routes::needs_attention(&errors[1]));
+    assert!(!attach_again(&errors[1]));
 }
 
 /// Minimal RFC 3174 SHA-1 for in-process RFC 6455 WebSocket handshakes in
@@ -3316,9 +3319,13 @@ fn the_guess_at_an_agent_is_made_once_for_many_chunks() {
     // Looked at with the pane quiet: done, and the next chunk asks anew.
     assert_eq!(b.guess_now(at_once), (false, true));
     assert!(b.guess_later());
-    // A screen that asks to be answered, in its last rows (where the
-    // guess looks): the guess changes, and says so, once.
-    b.terminal.vt_write(b"\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\nClaude Code\r\nDo you want to proceed? [y/n]");
+    // Reading history must leave the live question and its status intact.
+    b.terminal.vt_write(&b"old output\r\n".repeat(40));
+    b.terminal.vt_write(b"Claude Code\r\nDo you want to proceed? [y/n]");
+    let active = b.agent_screen();
+    b.terminal.scroll_delta(-20).unwrap();
+    assert_eq!(b.terminal.viewport_row_text(11), "old output");
+    assert_eq!(b.agent_screen(), active);
     assert_eq!(b.guess_now(at_once), (true, true));
     assert_eq!(b.agent_activity, AgentActivity::Blocked);
     assert_eq!(b.guess_now(at_once), (false, true));

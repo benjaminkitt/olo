@@ -312,7 +312,13 @@ pub(super) async fn login_error(endpoint: &RexEndpoint, error: &RexError, agent:
 
 pub(super) fn needs_attention(error: &RexError) -> bool {
     match error {
-        RexError::InvalidEndpoint(_) | RexError::SshRefused(_) | RexError::SshHostUnknown(_) | RexError::SshHostChanged { .. } | RexError::SshHostRevoked { .. } | RexError::Tls(_) => true,
+        RexError::InvalidEndpoint(_)
+        | RexError::SshRefused(_)
+        | RexError::SshHostUnknown(_)
+        | RexError::SshAgentIdentityChanged(_)
+        | RexError::SshHostChanged { .. }
+        | RexError::SshHostRevoked { .. }
+        | RexError::Tls(_) => true,
         RexError::Ssh(why) => why == "SSH authentication cancelled",
         RexError::Api(api) => matches!(api.status, 401 | 403),
         _ => false,

@@ -1445,11 +1445,9 @@ impl BlockRuntime {
         self.screen_bottom(AGENT_LOOK)
     }
 
-    /// Its screen's bottom `n` rows, as text.
-    fn screen_bottom(&self, n: usize) -> String {
-        let (_, rows) = self.terminal.size();
-        let start = rows.saturating_sub(n as u16);
-        (start..rows).map(|r| self.terminal.viewport_row_text(r as u32)).collect::<Vec<_>>().join("\n")
+    /// Read the active screen even when the person is looking through history.
+    fn screen_bottom(&self, n: u16) -> String {
+        self.terminal.active_bottom_text(n, |_| true)
     }
 
     /// Whether a coding agent runs in it: its foreground program is one,
@@ -4257,7 +4255,7 @@ fn agent_reforward_permanent(error: &olo_rex_client::RexError, silent_retry: boo
     use olo_rex_client::RexError;
     error.is_agent_forwarding_unsupported()
         || matches!(error, RexError::SshHostChanged { .. } | RexError::SshHostRevoked { .. })
-        || (silent_retry && matches!(error, RexError::SshRefused(_) | RexError::SshHostUnknown(_)))
+        || (silent_retry && matches!(error, RexError::SshRefused(_) | RexError::SshHostUnknown(_) | RexError::SshAgentIdentityChanged(_)))
 }
 
 /// A terminal's stream being opened as far as its upgrade, before the
@@ -4459,7 +4457,7 @@ fn attach_again(e: &olo_rex_client::RexError) -> bool {
     match e {
         E::Api(api) => !matches!(api.status, 400 | 403 | 404),
         E::DataRejected(Reject::MalformedHandshake | Reject::WrongSubprotocol) => false,
-        E::InvalidEndpoint(_) | E::SshRefused(_) | E::SshHostUnknown(_) | E::SshHostChanged { .. } | E::SshHostRevoked { .. } | E::Tls(_) => false,
+        E::InvalidEndpoint(_) | E::SshRefused(_) | E::SshHostUnknown(_) | E::SshAgentIdentityChanged(_) | E::SshHostChanged { .. } | E::SshHostRevoked { .. } | E::Tls(_) => false,
         _ => true,
     }
 }
@@ -4861,9 +4859,9 @@ pub struct Transfer {
 pub use olo_rex_term::mouse::{Wheel, arrows, wheel_goes};
 
 /// How many of a pane's bottom rows Keep It Going and Auto Approve read.
-const AGENT_LOOK: usize = 30;
+const AGENT_LOOK: u16 = 30;
 /// How many of them what its agent is doing is read from.
-const ACTIVITY_LOOK: usize = 16;
+const ACTIVITY_LOOK: u16 = 16;
 
 /// What the person turned on for each pane (Keep It Going, Auto Approve),
 /// by its key: the same for a pane reattached, and kept over an upgrade
