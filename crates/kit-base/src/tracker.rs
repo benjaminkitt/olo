@@ -317,7 +317,9 @@ pub fn rex_files_socket() -> PathBuf {
 /// window, a file selected in its folder's, on the workspace showing (one
 /// there, else a new one). Tracker starts if it isn't running.
 pub fn open(path: &Path) -> io::Result<()> {
-    open_uri(&path.display().to_string())
+    // A replacement character could select a different file.
+    let target = path.to_str().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, crate::words::tr("Tracker needs file names in UTF-8.")))?;
+    open_uri(target)
 }
 
 /// Show a local path or `rex://HOST/PATH` URI in Tracker.

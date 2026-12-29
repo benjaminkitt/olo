@@ -805,21 +805,27 @@ def check():
     ipc(type="set_settings", settings=settings)
     switch(0)
 
-    # One folder named by two requests, the older one's missing path read
-    # late while the newer one's folder has the keyboard: the alert opens
-    # over the folder and takes the keyboard; OK gives it back.
+    # The older request's two missing paths arrive after the newer
+    # request has selected in Notes. Only the top alert gets the
+    # keyboard until the person presses OK.
     activate("Other")
     since = mark()
-    reveal([notes / "Todo.txt", "rex://held-box/home/dev/nonexistent.txt"])
+    reveal([notes / "Todo.txt", "rex://held-box/home/dev/nonexistent.txt", "rex://held-box/home/dev/nonexistent-too.txt"])
     reveal([notes / "Todo.txt"])
     wait_act("one folder named twice, the newer request up: Notes in front with the keyboard", ["Notes"])
     wait("one folder named twice: the newer request seen to take the keyboard", lambda: "Notes" in focus[since:], True)
     record("one folder named twice, the newer request up", since)
     since = mark()
     with host_answers():
-        wait_act("one folder named twice, the older request's alert: over Notes with the keyboard", ["Tracker", "Notes"])
-    wait("one folder named twice: its alert", alerts, ["nonexistent.txt"])
-    record("one folder named twice, the older request's alert", since)
+        wait_act("both older alerts over Notes", ["Tracker", "Tracker", "Notes"])
+    wait("the first older alert in front", alerts, ["nonexistent.txt", "nonexistent-too.txt"])
+    record("one folder named twice, the older request's two alerts", since)
+    top = next(w for w in windows() if w["focused"])
+    went = keyboard_since()
+    assert went == [f"Tracker #{top['id']}"], f"the delayed alerts passed the keyboard through {went}"
+    ok()
+    wait_act("the second alert over Notes", ["Tracker", "Notes"])
+    wait("the second older alert", alerts, ["nonexistent-too.txt"])
     ok()
     wait_act("one folder named twice, OK: Notes in front with the keyboard", ["Notes"])
 

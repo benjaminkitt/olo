@@ -3,7 +3,7 @@
 //! changes on disk, with the selection kept by item through it all.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -602,7 +602,10 @@ impl FolderWin {
     /// selected when that folder's listing brings them in.
     pub fn select_paths(&mut self, paths: &[PathBuf]) {
         let Some(dir) = paths.first().and_then(|p| fs::parent_of(p)) else { return };
-        let paths: Vec<PathBuf> = paths.iter().filter(|p| fs::parent_of(p).as_deref() == Some(dir.as_path())).cloned().collect();
+        // A row can satisfy only one pending selection. Counting a
+        // duplicate would reselect it after the person chose another.
+        let mut seen = HashSet::new();
+        let paths: Vec<PathBuf> = paths.iter().filter(|p| fs::parent_of(p).as_deref() == Some(dir.as_path()) && seen.insert(*p)).cloned().collect();
         let k = match self.column_of(&dir) {
             Some(k) => k,
             None if self.view == ViewMode::Columns && fs::starts_with_dir(&dir, &self.path) => {
@@ -975,6 +978,32 @@ mod tests {
             assert_eq!(paths, [path.join("first"), path.join("middle")]);
             assert!(restored);
             assert_eq!((anchor, cursor), (Some(path.join("first")), Some(path.join("first"))));
+        });
+    }
+
+    #[test]
+    fn duplicate_selection_requests_do_not_override_a_later_choice_on_refresh() {
+        crate::test_language::in_language("en", || {
+            let mut lint = olo_kit::lint::Lint::new();
+            let dir = crate::test_dir::new("selection-twice-");
+            let (built, drive) = (dir.path().to_owned(), dir.path().to_owned());
+            let (send, selected) = mpsc::channel();
+            lint.tree_after(
+                &olo_kit::WindowOptions::new("Files", 560.0, 380.0),
+                move |cx| FolderWin::new(1, built.clone(), ViewMode::List, false, cx),
+                move |view, cx| {
+                    let entry = |name: &str| Entry { path: drive.join(name), ..item(name, false, 1) };
+                    view.root_generation += 1;
+                    view.loading = false;
+                    view.entries = vec![entry("one"), entry("two")];
+                    view.select_paths(&[drive.join("one"), drive.join("one")]);
+                    assert_eq!(view.selected_paths(), [drive.join("one")]);
+                    view.list.select(1);
+                    view.apply(&[watch::Change::Item { dir: drive.clone(), path: drive.join("three"), entry: Some(entry("three")) }], cx);
+                    send.send(view.selected_paths()).unwrap();
+                },
+            );
+            assert_eq!(selected.try_recv().unwrap(), [dir.path().join("two")]);
         });
     }
 
