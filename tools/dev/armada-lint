@@ -37,8 +37,8 @@
 # shells that print a line now and then. Build olo-armada, olo-armadad and oa with
 # `tools/dev/dev-build -p olo-armada -p olo-armadad`. The lint looks in
 # ARMADA_BIN, then in the target and profile selected for tsession. Otherwise it looks
-# beside the `olo-armada` on PATH. The daemon and oa are the ones the app
-# carries for this machine where the build made them (crates/armadad-carried: static,
+# beside the `olo-armada` on PATH. The daemon doubles as oa when the app
+# carries it for this machine (crates/armadad-carried: static,
 # what a host is given; with this computer's own build the app offers "Daemon update
 # ready" in every picture, as it does for a host set up by an earlier release). What runs the app gives it
 # OLO_ARMADA_STATE_DIR and OLO_ARMADA_SOCK (tools/dev/ui-lint's "Armada" does): the
@@ -157,8 +157,8 @@ case "${bin##*/}" in
   *) daemon_dir=armadad ;;
 esac
 carried="$bin/../$daemon_dir/$(uname -m)-unknown-linux-musl/$(uname -m)-unknown-linux-musl/release"
-[ -x "$carried/olo-armadad" ] && [ -x "$carried/oa" ] && host="$carried"
 state="$HOME/.armada-lint"
+if [ "${1:-}" = end ] && [ -x "$state/host/oa" ]; then host="$state/host"; fi
 export OLO_ARMADA_STATE_DIR="$state"
 unset OLO_ARMADA_POOL_SOCK
 # When we launch the app ourselves, keep its local pool probe in the
@@ -238,6 +238,37 @@ esac
 rm -rf "$state" "$runtime"
 mkdir -p "$state" "$HOME/src/website/.armada-lint/bin"
 mkdir -m 700 "$runtime"
+# A previous build can leave both executables in the shared target.
+# Use the static daemon only if it matches what this app carries. The
+# same executable answers as oa, so the two always speak the same protocol.
+if [ -x "$carried/olo-armadad" ] && /usr/bin/python3 -I - "$bin" "$carried" "$state/host" <<'PY'
+import filecmp, mmap, os, sys
+from pathlib import Path
+
+profile, builds, host = map(Path, sys.argv[1:])
+daemon = (builds / "olo-armadad").resolve()
+app = profile / "olo-armada"
+deps = profile / "olo-armada.d"
+if not app.is_file() or not daemon.is_file() or not daemon.stat().st_size:
+    sys.exit(1)
+if deps.is_file():
+    suffix = "/out/olo-armadad-" + os.uname().machine
+    paths = [Path(p.replace("\0", " ")) for p in deps.read_text().replace("\\ ", "\0").split() if p.endswith(suffix)]
+    if len(paths) != 1 or not paths[0].is_file() or not filecmp.cmp(daemon, paths[0], shallow=False):
+        sys.exit(1)
+else:
+    # Jato can export the application without Cargo's dependency file.
+    with app.open("rb") as source, daemon.open("rb") as candidate:
+        with mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ) as image, mmap.mmap(candidate.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            if image.find(data) < 0:
+                sys.exit(1)
+host.mkdir(mode=0o700)
+(host / "olo-armadad").symlink_to(daemon)
+(host / "oa").symlink_to("olo-armadad")
+PY
+then
+  host="$state/host"
+fi
 printf '%s\n' "$OLO_ARMADA_SOCK" >"$state/sock"
 printf '%s\n' "$runtime" >"$state/run"
 # (A stand-in for each harness, first on its daemon's PATH, where a start looks for one:
