@@ -3190,7 +3190,9 @@ impl StreamScreenSource {
                 return Ok(());
             }
             if wq.control_state != ControlState::Releasing {
-                if !final_events.is_empty() && wq.control_state == ControlState::Held {
+                // Helpers that acknowledge control release their own input.
+                // Our list can be stale by the time control ends.
+                if !ctrl.explicit_control_ack.load(Ordering::Acquire) && !final_events.is_empty() && wq.control_state == ControlState::Held {
                     wq.push_input_bounded(final_events);
                 }
                 let seq = wq.alloc_control_seq();
@@ -3341,7 +3343,7 @@ impl ScreenSource for StreamScreenSource {
         let mut wq = ctrl.write_q.lock().unwrap_or_else(|e| e.into_inner());
         let had = matches!(wq.control_state, ControlState::Requested | ControlState::Held);
         if had && wq.connected && !wq.terminal {
-            if !final_events.is_empty() && wq.control_state == ControlState::Held {
+            if !ctrl.explicit_control_ack.load(Ordering::Acquire) && !final_events.is_empty() && wq.control_state == ControlState::Held {
                 wq.push_input_bounded(final_events);
             }
             let seq = wq.alloc_control_seq();
@@ -5421,6 +5423,8 @@ mod tests {
         write_server_msg(&mut host, &ServerMsg::Control { held: true, seq: seq2, reason: None }).unwrap();
         assert!(matches!(recv_within(&ev_rx, "grant 2"), LiveEvent::Control { held: true, .. }));
 
+        src.send_input(vec![SyntheticEvent::Key { key: 30, pressed: true }]);
+        assert!(matches!(read_client_msg(&mut host).unwrap(), Some(ClientMsg::Input { .. })));
         let src_w = src.clone();
         let rel_done = Arc::new(AtomicBool::new(false));
         let rel_done_w = rel_done.clone();
@@ -5428,7 +5432,6 @@ mod tests {
             src_w.release_control_and_wait(vec![SyntheticEvent::Key { key: 30, pressed: false }]).unwrap();
             rel_done_w.store(true, Ordering::SeqCst);
         });
-        assert!(matches!(read_client_msg(&mut host).unwrap(), Some(ClientMsg::Input { .. })));
         let rel_seq = match read_client_msg(&mut host).unwrap() {
             Some(ClientMsg::ControlSeq { on: false, seq }) => seq,
             other => panic!("expected ControlSeq(false), got {other:?}"),
@@ -5573,7 +5576,9 @@ mod tests {
         write_server_msg(&mut host, &ServerMsg::Control { held: true, seq: seq1, reason: None }).unwrap();
         assert!(matches!(recv_within(&ev_rx, "grant #1"), LiveEvent::Control { held: true, .. }));
 
-        src.set_controlled(false).unwrap();
+        src.send_input(vec![SyntheticEvent::Button { button: 272, pressed: true }]);
+        assert!(matches!(read_client_msg(&mut host).unwrap(), Some(ClientMsg::Input { .. })));
+        src.release_control(vec![SyntheticEvent::Button { button: 272, pressed: false }]).unwrap();
         let seq2 = match read_client_msg(&mut host).unwrap() {
             Some(ClientMsg::ControlSeq { on: false, seq }) => seq,
             other => panic!("expected release #2, got {other:?}"),
@@ -5740,10 +5745,12 @@ mod tests {
         legacy_src.set_controlled(true).unwrap();
         assert_eq!(read_client_msg(&mut live_host).unwrap(), Some(ClientMsg::Control { on: true }));
         assert!(matches!(recv_within(&lev_rx, "legacy local grant"), LiveEvent::Control { held: true, .. }));
-        legacy_src.send_input(vec![SyntheticEvent::Wheel { dx: 0, dy: 1 }]);
+        legacy_src.send_input(vec![SyntheticEvent::Key { key: 30, pressed: true }]);
         assert!(matches!(read_client_msg(&mut live_host).unwrap(), Some(ClientMsg::Input { .. })));
         let lrel = legacy_src.clone();
-        let rel_t = std::thread::spawn(move || lrel.release_control_and_wait(Vec::new()).unwrap());
+        let rel_t = std::thread::spawn(move || lrel.release_control_and_wait(vec![SyntheticEvent::Key { key: 30, pressed: false }]).unwrap());
+        let Some(ClientMsg::Input { json_events }) = read_client_msg(&mut live_host).unwrap() else { panic!("no release for a legacy helper") };
+        assert_eq!(serde_json::from_str::<Vec<SyntheticEvent>>(&json_events).unwrap(), [SyntheticEvent::Key { key: 30, pressed: false }]);
         assert_eq!(read_client_msg(&mut live_host).unwrap(), Some(ClientMsg::Control { on: false }));
         rel_t.join().unwrap();
         drop(lhandle);

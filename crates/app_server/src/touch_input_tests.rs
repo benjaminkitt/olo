@@ -2313,6 +2313,92 @@ fn each_panel_owns_its_touch_switch_and_pointer_gesture() {
 }
 
 #[test]
+fn a_disconnected_controller_cancels_only_the_contacts_it_started() {
+    use olo_protocol::{SyntheticEvent as S, TouchPhase as Phase};
+    use wl_pointer::ButtonState::{Pressed, Released};
+    isolated("input_handler::touch_input_tests::a_disconnected_controller_cancels_only_the_contacts_it_started", || {
+        let mut rig = Rig::start();
+        let panel = test_touch_device(1, "right", "DSI-2");
+        rig.add(&panel);
+        let mut left = Window::on_panel(&mut rig, 0, false);
+        let mut right = Window::on_panel(&mut rig, 1, true);
+        let touch = |slot, phase, x| S::Touch { slot, phase, x, y: 240.0, window: None };
+        let start = |rig: &mut Rig, events| {
+            let (owner, _peer) = crate::ipc::Conn::test_pair();
+            assert_eq!(rig.state.handle_ipc(Request::OwnInput, &owner), Some(Reply::Ok));
+            assert_eq!(rig.state.handle_ipc(Request::Synthetic { events }, &owner), Some(Reply::Ok));
+            owner
+        };
+        let drag = start(&mut rig, vec![touch(0, Phase::Down, 300.0), touch(0, Phase::Motion, 340.0)]);
+        assert_eq!(left.take_buttons(&mut rig), [Pressed]);
+        let duplicate = start(&mut rig, vec![touch(0, Phase::Down, 310.0)]);
+        rig.state.ipc_closed(&duplicate);
+        assert!(left.take_buttons(&mut rig).is_empty());
+        rig.state.ipc_closed(&drag);
+        assert_eq!(left.take_buttons(&mut rig), [Released]);
+        assert!(!rig.state.pointer.is_grabbed());
+
+        let native = start(&mut rig, vec![touch(0, Phase::Down, 960.0)]);
+        assert!(matches!(&right.take_touch(&mut rig)[..], [Touch::Down(_)]));
+        let pending = start(&mut rig, vec![touch(1, Phase::Down, 300.0)]);
+        rig.state.ipc_closed(&pending);
+        assert!(left.take_buttons(&mut rig).is_empty());
+        assert!(right.take_touch(&mut rig).is_empty());
+        rig.state.ipc_closed(&native);
+        assert_eq!(right.take_touch(&mut rig), [Touch::Cancel]);
+        assert!(rig.state.synthetic_input(touch(1, Phase::Down, 300.0)));
+        assert!(rig.state.synthetic_input(touch(1, Phase::Up, 300.0)));
+        assert_eq!(left.take_buttons(&mut rig), [Pressed, Released]);
+
+        rig.down(&panel, Some(0), 0.5, 0.5);
+        let [Touch::Down(id)] = right.take_touch(&mut rig)[..] else { panic!("the panel did not receive a native down") };
+        let second = start(&mut rig, vec![touch(0, Phase::Down, 960.0)]);
+        let [Touch::Down(other)] = right.take_touch(&mut rig)[..] else { panic!("no second native contact") };
+        assert_ne!(id, other);
+        rig.state.ipc_closed(&second);
+        assert_eq!(right.take_touch(&mut rig), [Touch::Up(other)]);
+        let pending = start(&mut rig, vec![touch(0, Phase::Down, 300.0)]);
+        rig.state.ipc_closed(&pending);
+        rig.up(&panel, Some(0));
+        assert_eq!(right.take_touch(&mut rig), [Touch::Up(id)]);
+    });
+}
+
+#[test]
+fn a_synthetic_touch_lift_does_not_click_where_a_mouse_moved() {
+    use olo_protocol::{SyntheticEvent as S, TouchPhase as Phase};
+    isolated("input_handler::touch_input_tests::a_synthetic_touch_lift_does_not_click_where_a_mouse_moved", || {
+        let mut rig = Rig::start();
+        let mut window = Window::on_panel(&mut rig, 0, false);
+        let touch = |phase| S::Touch { slot: 0, phase, x: 300.0, y: 240.0, window: None };
+        assert!(rig.state.synthetic_input(touch(Phase::Down)));
+        assert!(rig.state.synthetic_input(S::Move { x: 400.0, y: 240.0 }));
+        assert!(rig.state.synthetic_input(touch(Phase::Up)));
+        assert!(window.take_buttons(&mut rig).is_empty());
+    });
+}
+
+#[test]
+fn a_disconnected_controller_leaves_a_plain_senders_button_held() {
+    use olo_protocol::SyntheticEvent as S;
+    use wl_pointer::ButtonState::{Pressed, Released};
+    isolated("input_handler::touch_input_tests::a_disconnected_controller_leaves_a_plain_senders_button_held", || {
+        let mut rig = Rig::start();
+        let mut window = Window::on_panel(&mut rig, 0, false);
+        let press = |pressed| S::Button { button: BTN_LEFT, pressed };
+        assert!(rig.state.synthetic_input(S::Move { x: 300.0, y: 240.0 }));
+        assert!(rig.state.synthetic_input(press(true)));
+        let (owner, _peer) = crate::ipc::Conn::test_pair();
+        assert_eq!(rig.state.handle_ipc(Request::OwnInput, &owner), Some(Reply::Ok));
+        assert_eq!(rig.state.handle_ipc(Request::Synthetic { events: vec![press(true)] }, &owner), Some(Reply::Ok));
+        rig.state.ipc_closed(&owner);
+        assert_eq!(window.take_buttons(&mut rig), [Pressed]);
+        assert!(rig.state.synthetic_input(press(false)));
+        assert_eq!(window.take_buttons(&mut rig), [Released]);
+    });
+}
+
+#[test]
 fn native_touch_survives_the_other_panels_pointer_and_cancels_after_a_frame() {
     isolated("input_handler::touch_input_tests::native_touch_survives_the_other_panels_pointer_and_cancels_after_a_frame", || {
         let mut rig = Rig::start();

@@ -279,11 +279,8 @@ impl HeldInput {
             S::Button { button, pressed } | S::ButtonOn { button, pressed, .. } => Some((Self::Button(*button), *pressed)),
             S::SwipeBegin { .. } => Some((Self::Swipe, true)),
             S::SwipeEnd { .. } => Some((Self::Swipe, false)),
-            // (Not a finger on a touch screen: lifting one for a
-            // connection that has gone can press and let go the button
-            // under the pointer, wherever that is by then, and a finger
-            // put down twice is two to the client. Left as it was, down:
-            // TODO.)
+            // The contact itself records who started a touch. On
+            // disconnect a pending tap needs cancellation, not a lift.
             _ => None,
         }
     }
@@ -904,6 +901,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             req,
             Request::Ping
                 | Request::OwnInput
+                | Request::ReleaseInput
                 | Request::ListWindows
                 | Request::BeginOtalkLaunch
                 | Request::Announce { .. }
@@ -1828,10 +1826,14 @@ impl<B: Backend + 'static> AnvilState<B> {
                     }
                     if !self.ipc.owned_input.is_empty() {
                         let sender = self.ipc.owned_input.iter().position(|(who, _)| Rc::ptr_eq(who, conn));
-                        let seat = &self.seat;
+                        use olo_protocol::SyntheticEvent as S;
                         let seat_down = || match &e {
-                            olo_protocol::SyntheticEvent::Key { key, pressed: true } => {
-                                key.checked_add(8).is_some_and(|code| seat.get_keyboard().is_some_and(|k| k.pressed_keys().iter().any(|c| c.raw() == code)))
+                            // A raw Caps Lock can emit Ctrl, and both keys
+                            // can hold it. Each needs its own release.
+                            S::Key { key, .. } => self.remote.local_key_down(*key, || self.keymap.is_held(&[*key]) || self.hyper.held_key() == Some(*key)),
+                            S::Keysym { keysym, .. } => self.remote.local_keysym_down(*keysym),
+                            S::Button { button, .. } | S::ButtonOn { button, .. } => {
+                                self.corner_buttons.iter().any(|(device, held)| device == crate::input_handler::SYNTHETIC_DEVICE && held == button)
                             }
                             _ => false,
                         };
@@ -1862,6 +1864,13 @@ impl<B: Backend + 'static> AnvilState<B> {
             Request::OwnInput => {
                 if !self.ipc.owned_input.iter().any(|(who, _)| Rc::ptr_eq(who, conn)) {
                     self.ipc.owned_input.push((conn.clone(), Vec::new()));
+                }
+                Reply::Ok
+            }
+            Request::ReleaseInput => {
+                if self.ipc.owned_input.iter().any(|(who, _)| Rc::ptr_eq(who, conn)) {
+                    self.input_closed(conn);
+                    self.ipc.put_down.closed(conn);
                 }
                 Reply::Ok
             }
@@ -2171,6 +2180,37 @@ mod tests {
         }
         rig.until("Shift never reached the keyboard", |rig| rig.state.keymap.is_held(&[42]));
         (rig.state.ipc.owned_input[0].0.clone(), peer)
+    }
+
+    #[test]
+    fn release_input_acknowledges_only_the_keys_that_still_belong_to_the_caller() {
+        use crate::test_panels::{Rig, isolated};
+        use olo_protocol::SyntheticEvent as S;
+        isolated("ipc::tests::release_input_acknowledges_only_the_keys_that_still_belong_to_the_caller", || {
+            let mut rig = Rig::start();
+            let (owner, mut peer) = holding_shift(&mut rig);
+            let (other, _peer) = Conn::test_pair();
+            let key = |key, pressed| S::Key { key, pressed };
+            assert_eq!(rig.state.handle_ipc(Request::Synthetic { events: vec![key(30, true)] }, &owner), Some(Reply::Ok));
+            assert_eq!(rig.state.handle_ipc(Request::Synthetic { events: vec![key(42, false), key(42, true)] }, &other), Some(Reply::Ok));
+            peer.write_all(b"{\"type\":\"release_input\"}\n").unwrap();
+            let mut received = Vec::new();
+            rig.until("the controller never heard that its keys were released", |_| {
+                if let Err(e) = peer.read_to_end(&mut received) {
+                    assert_eq!(e.kind(), ErrorKind::WouldBlock);
+                }
+                received.iter().filter(|&&byte| byte == b'\n').count() >= 3
+            });
+            let last = received.as_slice().lines().last().unwrap().unwrap();
+            assert_eq!(serde_json::from_str::<Reply>(&last).unwrap(), Reply::Ok);
+            assert!(!rig.state.keymap.is_held(&[30]));
+            assert!(rig.state.keymap.is_held(&[42]));
+            // The plain sender can still release its key after a missed click.
+            assert_eq!(rig.state.handle_ipc(Request::ReleaseInput, &other), Some(Reply::Ok));
+            let events = vec![S::ButtonOn { window: u64::MAX, button: 272, pressed: true }, key(42, false)];
+            assert!(matches!(rig.state.handle_ipc(Request::Synthetic { events }, &other), Some(Reply::Error { .. })));
+            assert!(!rig.state.keymap.is_held(&[42]));
+        });
     }
 
     #[test]

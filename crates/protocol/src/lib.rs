@@ -938,21 +938,18 @@ pub enum Request {
     Synthetic {
         events: Vec<SyntheticEvent>,
     },
-    /// What this connection presses from here on ([`Request::Synthetic`]:
-    /// a key, a keysym, a button; not a finger on a touch screen) is
-    /// its own: when the connection ends, whatever of it is still down
-    /// is let go. No more than 256 at once: one more is refused, not
-    /// pressed. What was down already by a hand that owns nothing is
-    /// not its own; what another owner had and it pressed is. For
-    /// whoever holds input for as long as it lives (a viewer that has
-    /// taken control of a screen, the helper that carries a person's keys
-    /// to a host's screen): killed with a key down, it left the key down
-    /// for good, with nobody to let it go. Not the rule for every
-    /// connection: a tool that presses in one connection and lets go in
-    /// the next (`tsession down … up`, a drag in steps) keeps what it
-    /// holds. An app_server that doesn't know this answers with an
-    /// error, and things are as they were.
+    /// Track the synthetic keys, buttons and gestures this connection
+    /// presses from now on. When the controller disconnects, app_server
+    /// releases what it still owns and cancels pending taps. A second
+    /// controller can take over a key or button. A controller cannot
+    /// take ownership of a key or button already held by hand. The
+    /// connection can hold up to 256 inputs at once. An ordinary tool
+    /// can still press on one connection and release on another.
     OwnInput,
+    /// End this connection's `OwnInput` and acknowledge the releases
+    /// before another controller can take over the screen. Only an
+    /// older server that rejects this request needs explicit releases.
+    ReleaseInput,
     /// A program may control the computer (olo-portal only: its
     /// RemoteDesktop portal, once the person has said yes): the next
     /// libei connection olo-portal makes to app_server's EIS socket

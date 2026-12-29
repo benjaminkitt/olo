@@ -1813,11 +1813,14 @@ impl<B: Backend> AnvilState<B> {
     pub fn input_closed(&mut self, conn: &std::rc::Rc<crate::ipc::Conn>) {
         let Some(at) = self.ipc.owned_input.iter().position(|(who, _)| std::rc::Rc::ptr_eq(who, conn)) else { return };
         let (_, held) = self.ipc.owned_input.swap_remove(at);
+        let hand = crate::swipe::Hand::Owner(std::rc::Rc::downgrade(conn));
+        self.cancel_owned_touches(&hand);
         if !held.is_empty() {
             info!(held = held.len(), "a connection that owned its input ended with it down: let go");
-        }
-        for what in held.into_iter().rev() {
-            self.synthetic_input_by(what.release(), crate::swipe::Hand::Owner(std::rc::Rc::downgrade(conn)));
+            for what in held.into_iter().rev() {
+                self.deliver_synthetic(what.release(), hand.clone(), None);
+            }
+            self.backend_data.wake(None);
         }
     }
 
@@ -2597,6 +2600,36 @@ mod tests {
             state.power.last_activity = Instant::now() - Duration::from_secs(61);
             state.power_tick();
             assert!(state.power.display_asleep, "the lock screen keeps its minute");
+        });
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn a_disconnected_controller_releases_keys_without_waking_the_displays() {
+        use crate::test_panels::{Rig, isolated};
+        use olo_protocol::{Reply, Request, SyntheticEvent as S};
+        isolated("power::tests::a_disconnected_controller_releases_keys_without_waking_the_displays", || {
+            let mut rig = Rig::start();
+            let state = &mut rig.state;
+            state.settings.security.never_lock_by_itself = Some(true);
+            state.settings.power.display_off_minutes = 1;
+            state.settings.power.battery_display_off_minutes = None;
+            state.settings.power.lock_on_display_off = false;
+            state.settings.screen_saver.enabled = false;
+            let (owner, _peer) = crate::ipc::Conn::test_pair();
+            assert_eq!(state.handle_ipc(Request::OwnInput, &owner), Some(Reply::Ok));
+            let events = vec![S::Key { key: 42, pressed: true }, S::Keysym { keysym: u32::from('A'), pressed: true }];
+            assert_eq!(state.handle_ipc(Request::Synthetic { events }, &owner), Some(Reply::Ok));
+            let keyboard = state.seat.get_keyboard().unwrap();
+            assert!(keyboard.modifier_state().shift);
+            let idle_since = Instant::now() - Duration::from_secs(65);
+            state.power.last_activity = idle_since;
+            state.power_tick();
+            assert!(state.power.display_asleep);
+            state.ipc_closed(&owner);
+            assert!(!keyboard.modifier_state().shift);
+            assert!(state.power.display_asleep);
+            assert_eq!(state.power.last_activity, idle_since);
         });
     }
 

@@ -72,6 +72,75 @@ fn a_shortcut_pressed_for_a_program_leaves_shift_held_by_hand() {
     });
 }
 
+#[test]
+fn a_disconnected_controller_leaves_the_key_held_on_the_keyboard_alone() {
+    use olo_protocol::{Reply, Request};
+    isolated("input_handler::held_key_tests::a_disconnected_controller_leaves_the_key_held_on_the_keyboard_alone", || {
+        let mut rig = Rig::start();
+        let mut window = Window::framed(&mut rig, 0);
+        let element = rig.state.all_windows().pop().unwrap();
+        rig.state.focus_window(&element);
+        let mut settings = rig.state.settings.clone();
+        settings.keyboard.profile.hyper.key = HyperKey::Off;
+        settings.keyboard.profile.caps_lock_control = true;
+        rig.state.set_settings(settings);
+        let keyboard = test_device(1, "laptop", DeviceCapability::Keyboard);
+        let mut overlap = |physical: u32, synthetic, keyboard_first| {
+            let by_hand = |rig: &mut Rig, pressed| {
+                let data = Key { code: (physical + 8).into(), pressed, count: u32::from(pressed) };
+                rig.state.keyboard_key_to_action::<Threaded>(Ev { time: 1000, device: keyboard.clone(), data });
+            };
+            let (owner, _peer) = crate::ipc::Conn::test_pair();
+            assert_eq!(rig.state.handle_ipc(Request::OwnInput, &owner), Some(Reply::Ok));
+            if keyboard_first {
+                by_hand(&mut rig, true);
+            }
+            let events = vec![Input::Key { key: synthetic, pressed: true }];
+            assert_eq!(rig.state.handle_ipc(Request::Synthetic { events }, &owner), Some(Reply::Ok));
+            if !keyboard_first {
+                by_hand(&mut rig, true);
+            }
+            rig.state.ipc_closed(&owner);
+            let held = window.take_strokes(&mut rig);
+            by_hand(&mut rig, false);
+            (held, window.take_strokes(&mut rig))
+        };
+        // Caps Lock and Ctrl emit the same modifier but have separate releases.
+        let strokes = [overlap(SHIFT, SHIFT, false), overlap(CAPS, CAPS, true), overlap(CAPS, CTRL, true)];
+        assert_eq!(strokes, [SHIFT, CTRL, CTRL].map(|k| (vec![(k, true)], vec![(k, false)])));
+    });
+}
+
+#[test]
+fn a_disconnected_controller_keeps_raw_and_translated_shift_releases_separate() {
+    use olo_protocol::{Reply, Request};
+    isolated("input_handler::held_key_tests::a_disconnected_controller_keeps_raw_and_translated_shift_releases_separate", || {
+        let mut rig = Rig::start();
+        let mut window = Window::framed(&mut rig, 0);
+        let element = rig.state.all_windows().pop().unwrap();
+        rig.state.focus_window(&element);
+        let symbol = |pressed| Input::Keysym { keysym: 0xffe1, pressed };
+        let press = |rig: &mut Rig, event| {
+            let (owner, _peer) = crate::ipc::Conn::test_pair();
+            assert_eq!(rig.state.handle_ipc(Request::OwnInput, &owner), Some(Reply::Ok));
+            assert_eq!(rig.state.handle_ipc(Request::Synthetic { events: vec![event] }, &owner), Some(Reply::Ok));
+            owner
+        };
+        rig.state.synthetic_input(symbol(true));
+        let duplicate = press(&mut rig, symbol(true));
+        rig.state.ipc_closed(&duplicate);
+        let held = window.take_strokes(&mut rig);
+        rig.state.synthetic_input(symbol(false));
+        let released = window.take_strokes(&mut rig);
+        let first = press(&mut rig, symbol(true));
+        let second = press(&mut rig, Input::Key { key: SHIFT, pressed: true });
+        rig.state.ipc_closed(&first);
+        let raw = window.take_strokes(&mut rig);
+        rig.state.ipc_closed(&second);
+        assert_eq!([held, released, raw, window.take_strokes(&mut rig)], [true, false, true, false].map(|down| vec![(SHIFT, down)]));
+    });
+}
+
 fn button(rig: &mut Rig) {
     for pressed in [true, false] {
         assert!(rig.state.synthetic_input(Input::Button { button: 0x110, pressed }));

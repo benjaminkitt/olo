@@ -297,6 +297,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// key first (`hyper`), whose keys then go where a keyboard's go
     /// (`typed_key`).
     fn physical_key(&mut self, key: u32, pressed: bool, time: InputTime) -> KeyAction {
+        // The keymap ignores a second press. A keyboard taking over a
+        // controller's key still has to take its release with it.
+        for (_, held) in &mut self.ipc.owned_input {
+            held.retain(|h| *h != crate::ipc::HeldInput::Key(key));
+        }
         self.physical_key_from(key, pressed, time, None)
     }
 
@@ -2194,6 +2199,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 return;
             }
             if tp.slot == id {
+                // A helper lifting its last finger after losing control
+                // must not click a different target under the mouse.
+                let tap = tap && (tp.source != Source::Synthetic || self.pointer.current_location() == tp.at);
                 if !tp.pressed && tap {
                     self.pointer_button(TOUCH_POINTER_DEVICE, BTN_LEFT, wl_pointer::ButtonState::Pressed, time);
                 }
@@ -2373,6 +2381,23 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             let raw = evt.slot();
             self.cancel_touch_contacts(|contact| contact.source == source && contact.raw == raw);
         }
+    }
+
+    pub(crate) fn cancel_owned_touches(&mut self, hand: &crate::swipe::Hand) {
+        let owns = |c: &Contact| c.owner.as_ref() == Some(hand);
+        if !self.touch_screens.has_contact(owns) {
+            return;
+        }
+        // Wayland cancel ends every native contact on the seat. When
+        // someone else still has a finger down, lift only ours.
+        if self.touch_screens.has_contact(|c| c.route == Route::Native && !owns(c)) {
+            let slots: Vec<_> = self.touch_screens.contacts().iter().filter(|c| c.route == Route::Native && owns(c)).map(|c| c.raw).collect();
+            for raw in slots {
+                self.touch_up(Source::Synthetic, raw, InputTime::now(), false);
+            }
+            self.touch_frame();
+        }
+        self.cancel_touch_contacts(owns);
     }
 
     fn cancel_touch_contacts(&mut self, mut affected: impl FnMut(&Contact) -> bool) {
@@ -2741,6 +2766,18 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if !deliverable(&event, |window| crate::render::content_origin(&self.space, window).is_some()) {
             return false;
         }
+        // A repeated down belongs to the original finger. Don't let
+        // another controller turn a drag into a two-finger gesture.
+        let starting = if let S::Touch { slot, phase: olo_protocol::TouchPhase::Down, .. } = &event {
+            let raw = input::TouchSlot::from(Some(*slot));
+            let owner = matches!(hand, crate::swipe::Hand::Owner(_)).then(|| hand.clone());
+            if self.touch_screens.has_contact(|c| c.source == Source::Synthetic && (c.raw == raw || c.route == Route::Pointer && c.owner != owner)) {
+                return false;
+            }
+            Some((raw, owner))
+        } else {
+            None
+        };
         // As real input wakes the displays (`process_input_event`).
         let before = self.pointer.current_location();
         let pointing = matches!(event, S::Move { .. } | S::MoveBy { .. } | S::MoveOn { .. } | S::Scroll { .. } | S::Touch { .. });
@@ -2755,11 +2792,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if let Some(what) = counted {
             self.input_counts.note(what, std::time::Instant::now());
         }
-        if matches!(event, S::Swipe { .. } | S::SwipeBegin { .. } | S::SwipeMove { .. } | S::SwipeEnd { .. }) {
-            self.power_activity();
-            self.synthetic_swipe(event, hand);
-        } else {
-            self.synthetic_input_inner(event, remote);
+        self.power_activity();
+        self.deliver_synthetic(event, hand, remote);
+        if let Some((raw, owner)) = starting {
+            let Some(contact) = self.touch_screens.synthetic_contact(raw) else { return false };
+            contact.owner = owner;
         }
         if pointing {
             self.wake_under_pointer(before);
@@ -2769,9 +2806,19 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         true
     }
 
+    /// Deliver the event without announcing activity. Releasing a disconnected
+    /// controller's input does not mean someone is back at the keyboard.
+    pub(crate) fn deliver_synthetic(&mut self, event: olo_protocol::SyntheticEvent, hand: crate::swipe::Hand, remote: Option<u64>) {
+        use olo_protocol::SyntheticEvent as S;
+        if matches!(event, S::Swipe { .. } | S::SwipeBegin { .. } | S::SwipeMove { .. } | S::SwipeEnd { .. }) {
+            self.synthetic_swipe(event, hand);
+        } else {
+            self.synthetic_input_inner(event, remote);
+        }
+    }
+
     fn synthetic_input_inner(&mut self, event: olo_protocol::SyntheticEvent, remote: Option<u64>) {
         use olo_protocol::SyntheticEvent as S;
-        self.power_activity();
         let serial = SCOUNTER.next_serial();
         let time = InputTime::now();
         let pointer = self.pointer.clone();

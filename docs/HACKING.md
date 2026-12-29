@@ -37518,48 +37518,36 @@ Agent Screens' sidebar, and the rows and pane in Rex.
   stream ends however it ends; and what the controller still had
   pressed is let go by the screen's compositor itself
   (`Request::OwnInput`, below).
-- **What a controller still holds is let go when it goes**
-  (`Request::OwnInput`, crates/protocol; app_server's
-  `IpcState::owned_input`, `AnvilState::input_closed`). A connection
-  that says `own_input` has what it presses from then on (a key, a
-  keysym, a button; not a finger on a touch screen) kept as its own,
-  and whatever of it is still down when the connection ends, however
-  it ends, is let go, the last pressed first. The pane's local control
-  and the host's helper say it on each new input connection: killed
-  outright with a key down (the helper lets go itself at an orderly
-  end, and can't then), they left the key down in the screen for good
-  (a code review, 2026-11-27). Not the rule for every connection: a
-  tool that presses in one connection and lets go in the next
-  (`tsession down … up`, a drag in steps) keeps what it holds.
-  **Whose a thing is** (`owners_after`, one place for every owner at
-  each event): a press is the sender's own where it is this press
-  that puts the thing down, or where another owner had it (whoever
-  pressed last has it, so that two owners' Shift is let go when the
-  second ends, whichever ends first: each had lost it to the other,
-  and it stayed down for good); not where it was down already by a
-  hand that owns nothing (the person's own Shift held on a real
-  keyboard, a plain sender's: the seat is asked only then, for an
-  owner's own press of something new to it, never for a plain
-  sender's events). A letting go, and another's press, take it from
-  whoever had it. No more than 256 at once for one connection: one
-  more is **refused, not pressed** (pressed and not kept, it was down
-  with nobody to let it go), and the batch is answered with an error.
-  A finger on a touch screen is not kept at all (lifting one for a
-  connection that has gone can click whatever is under the pointer by
-  then: TODO). Nothing is looked up or kept while nobody owns input
-  (real input never passes there), and registering wakes no display.
-  **A connection's end has one way out** in app_server (`accept`'s
-  closure): of what it wrote whole before its end, **its input alone**
-  is taken first, in its order (a tool's last letting go of a key,
-  written and the socket closed at once, was dropped unread; anything
-  else asked for at an end has nobody to answer and would leave the
-  compositor carrying it for nobody: a subscription, a screen kept
-  awake, a screenshot saved), and an end found by an answer that
-  couldn't be written lets go of what the connection kept as an end
-  read does (it didn't: its keys taken, what it kept awake, stayed
-  for good). An app_server from before answers "unknown request",
-  and the pane keeps its connection and sends its input as before
-  (`review2_f4…`, whose stand-in answers so and counts the clicks).
+- **Ending control.** A pane or host helper sends `Request::OwnInput`
+  when it opens its input connection. app_server records keys, keysyms,
+  buttons and accepted touch contacts on that connection. A tool can
+  still press on one connection and release on another without claiming
+  input (`tsession down` and `up`).
+  A second controller can take over a held key or button. The last
+  press owns the release. A controller cannot claim a key the person
+  already holds. app_server checks physical keys before the keymap
+  discards duplicate presses, so a person holding Shift keeps it down
+  when the controller leaves. A raw Caps Lock mapped to Control and
+  Control itself have separate releases. A connection can keep up to
+  256 presses. app_server refuses a press over the limit.
+
+  When a controller leaves, app_server releases its remaining presses
+  in reverse order without waking the screen. It cancels an unfinished
+  tap or drag. If another source has a finger down, only the lost
+  contacts end. Otherwise the native touch sequence gets a cancel.
+  `Request::ReleaseInput` confirms that cleanup before the helper
+  unlocks control. A pane using `ControlSeq` waits for the helper's
+  acknowledgement. An older helper without that acknowledgement still
+  receives explicit releases. A helper also sends explicit releases
+  when an older app_server rejects the new request. It never replays
+  releases just because a reply went missing.
+
+  The socket reader takes one 4 KiB chunk per turn. Each request and
+  the queue of unwritten reply bytes have separate 32 MiB limits.
+  A partial reply waits for writable readiness. A write error wakes
+  the reader, which takes complete input requests already in the
+  socket before cleaning up. Once the peer leaves, the reader drops
+  other requests such as a subscription or a screenshot.
   Tried against a real headless app_server by
   `tools/dev/own-input-check`: six cases, each connection's end waited
   for (a wait that runs out is a failure), no sleeps, and no word

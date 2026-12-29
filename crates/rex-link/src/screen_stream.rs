@@ -991,7 +991,7 @@ enum SyntheticSendOutcome {
 
 /// Send one synthetic event batch, distinguishing confirmed acceptance,
 /// explicit rejection, pre-delivery write error, and ambiguous lost reply.
-fn send_synthetic_batch(conn: &mut Option<(PathBuf, IpcConn)>, shared: &Shared, batch: &[Value], timeout: Duration, retry_after_reply_err: bool) -> SyntheticSendOutcome {
+fn send_synthetic_batch(conn: &mut Option<(PathBuf, IpcConn)>, shared: &Shared, batch: &[Value], timeout: Duration) -> SyntheticSendOutcome {
     if batch.is_empty() {
         return SyntheticSendOutcome::Accepted;
     }
@@ -1002,10 +1002,7 @@ fn send_synthetic_batch(conn: &mut Option<(PathBuf, IpcConn)>, shared: &Shared, 
     for attempt in 0..2 {
         let had_existing = conn.as_ref().is_some_and(|(p, _)| *p == target);
         if !had_existing {
-            // During shutdown unwind (`retry_after_reply_err == true`), pass `None`
-            // so final held-input release batches still get their bounded timeout even
-            // after `stop_rd` fired.
-            let cancel_fd = (!retry_after_reply_err).then_some(shared.stop_rd.raw());
+            let cancel_fd = Some(shared.stop_rd.raw());
             *conn = IpcConn::connect_verified_cancellable(&target, shared.session_pid, &shared.screen_name, timeout, cancel_fd).ok().map(|c| (target.clone(), c));
             // What this connection presses is its own: the screen's
             // compositor lets go of whatever is still down when the
@@ -1048,9 +1045,6 @@ fn send_synthetic_batch(conn: &mut Option<(PathBuf, IpcConn)>, shared: &Shared, 
             }
             Err(RequestErr::ReplyFailed) => {
                 *conn = None;
-                if attempt == 0 && retry_after_reply_err {
-                    continue;
-                }
                 return SyntheticSendOutcome::ReplyLost;
             }
         }
@@ -1058,31 +1052,52 @@ fn send_synthetic_batch(conn: &mut Option<(PathBuf, IpcConn)>, shared: &Shared, 
     SyntheticSendOutcome::WriteFailed
 }
 
-/// Send release events for all held inputs in bounded chunks, returning `true`
-/// if every held input was explicitly confirmed released.
+/// Let the compositor release what this connection still owns. A newer
+/// controller or a keyboard may have taken over a key in the meantime.
 fn release_held_inputs(conn: &mut Option<(PathBuf, IpcConn)>, shared: &Shared, held: &mut HeldInputs, timeout: Duration) -> bool {
-    if held.is_empty() {
-        return true;
+    let deadline = Instant::now() + timeout;
+    let held = std::mem::take(held);
+    if conn.is_none() {
+        if held.is_empty() {
+            return true;
+        }
+        // A lost input reply may have closed the socket. An older
+        // compositor may still need the releases on a fresh connection.
+        let path = shared.socket_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        *conn = IpcConn::connect_verified_cancellable(&path, shared.session_pid, &shared.screen_name, timeout, None).ok().map(|c| (path, c));
     }
-    let releases = held.build_releases();
+    let Some((_, c)) = conn.as_mut() else { return false };
+    let mut send = |payload: &[u8]| {
+        let remaining = deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?;
+        c.set_timeout(remaining);
+        c.request(payload).ok()
+    };
+    match send(br#"{"type":"release_input"}"#) {
+        Some(v) if v["type"] == "error" && v["message"].as_str().is_some_and(|m| m == "unknown request" || m.starts_with("bad request: unknown variant `release_input`")) => {}
+        other => return other.is_some_and(|v| v["type"] == "ok"),
+    }
+    // Only this socket rejected the new request. An ambiguous release
+    // must never be sent again, especially on a different connection.
+    let mut legacy = |events: &[Value]| {
+        let request = serde_json::to_vec(&json!({ "type": "synthetic", "events": events })).ok()?;
+        match send(&request)?["type"].as_str()? {
+            "ok" => Some(true),
+            "error" => Some(false),
+            _ => None,
+        }
+    };
     let mut all_ok = true;
-    for chunk in releases.chunks(MAX_IPC_BATCH_EVENTS) {
-        if send_synthetic_batch(conn, shared, chunk, timeout, true) == SyntheticSendOutcome::Accepted {
-            held.apply_batch_in_order(chunk);
-        } else {
-            for ev in chunk {
-                if send_synthetic_batch(conn, shared, std::slice::from_ref(ev), timeout, false) == SyntheticSendOutcome::Accepted {
-                    held.apply_batch_in_order(std::slice::from_ref(ev));
-                } else {
-                    all_ok = false;
+    for chunk in held.build_releases().chunks(MAX_IPC_BATCH_EVENTS) {
+        match legacy(chunk) {
+            Some(true) => continue,
+            None => return false,
+            Some(false) => {
+                for ev in chunk {
+                    let Some(ok) = legacy(std::slice::from_ref(ev)) else { return false };
+                    all_ok &= ok;
                 }
             }
         }
-    }
-    // Never carry stale entries across independent control acquisitions (Finding 9).
-    if !held.is_empty() {
-        held.clear();
-        all_ok = false;
     }
     all_ok
 }
@@ -1236,7 +1251,7 @@ fn spawn_input_writer(shared: Arc<Shared>, mut control: ControlGuard) -> std::th
                             continue;
                         }
                         let moved_pointer = has_pointer_motion(&batch);
-                        match send_synthetic_batch(&mut conn, &shared, &batch, Duration::from_secs(5), false) {
+                        match send_synthetic_batch(&mut conn, &shared, &batch, Duration::from_secs(5)) {
                             SyntheticSendOutcome::Accepted => {
                                 held.apply_batch_in_order(&batch);
                                 if moved_pointer {

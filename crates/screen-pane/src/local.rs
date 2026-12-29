@@ -272,9 +272,26 @@ fn spawn_bound_input_worker(name: String, pinned: PinnedSession, timeout: Durati
                     send_input_to(&mut client, &pinned, &name, &Request::InsertText { text }, 1, timeout);
                 }
                 LocalInputCmd::Release { final_events, mut lock, done } => {
-                    if !final_events.is_empty() {
-                        send_input_batch_to(&mut client, &pinned, &name, final_events, timeout);
+                    if (client.is_some() || !final_events.is_empty())
+                        && let Some(c) = input_client(&mut client, &pinned, Instant::now() + timeout)
+                    {
+                        // Only the compositor knows which presses still
+                        // belong to us. A lost reply must not replay them.
+                        let result = match c.request(&Request::ReleaseInput) {
+                            Err(olo_protocol::ClientError::Server(m)) if m == "unknown request" || m.starts_with("bad request: unknown variant `release_input`") => {
+                                if final_events.is_empty() {
+                                    Ok(Reply::Ok)
+                                } else {
+                                    c.request(&Request::Synthetic { events: final_events })
+                                }
+                            }
+                            reply => reply,
+                        };
+                        if let Err(e) = result {
+                            tracing::warn!("releasing input on screen {name}: {e}");
+                        }
                     }
+                    drop(client);
                     // Drop the exclusive flock only AFTER final release events
                     // have been delivered to the bound screen session.
                     if let Some(mut l) = lock.take() {
@@ -304,33 +321,28 @@ fn send_input_batch_to(client: &mut Option<Client>, pinned: &PinnedSession, name
     send_input_to(client, pinned, name, &Request::Synthetic { events }, max_attempts, timeout)
 }
 
+fn input_client<'a>(client: &'a mut Option<Client>, pinned: &PinnedSession, deadline: Instant) -> Option<&'a mut Client> {
+    if Instant::now() >= deadline || !pinned.is_alive() {
+        *client = None;
+        return None;
+    }
+    if client.is_none() {
+        let mut fresh = pinned.connect_verified(deadline)?;
+        // A screen started before OwnInput still accepts ordinary input.
+        if matches!(fresh.request(&Request::OwnInput), Err(e) if !matches!(e, olo_protocol::ClientError::Server(_))) {
+            return None;
+        }
+        *client = Some(fresh);
+    }
+    let c = client.as_mut()?;
+    c.set_deadline(deadline);
+    Some(c)
+}
+
 fn send_input_to(client: &mut Option<Client>, pinned: &PinnedSession, name: &str, input: &Request, max_attempts: u32, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     for _ in 0..max_attempts {
-        if Instant::now() >= deadline || !pinned.is_alive() {
-            *client = None;
-            return false;
-        }
-        if client.is_none() {
-            *client = pinned.connect_verified(deadline);
-            // What this connection presses is its own: the screen's
-            // compositor lets go of whatever is still down when the
-            // connection ends, however it ends (`Request::OwnInput`: a
-            // viewer killed with a key down left it down). One that
-            // doesn't know the request says so, and things are as they
-            // were.
-            // (A compositor from before it answers "unknown request":
-            // that is an answer, and the connection is good. Taken for
-            // a failure, a screen started before an upgrade took no
-            // input at all. A code review, 2026-11-27.)
-            if let Some(fresh) = client.as_mut()
-                && matches!(fresh.request(&Request::OwnInput), Err(e) if !matches!(e, olo_protocol::ClientError::Server(_)))
-            {
-                *client = None;
-            }
-        }
-        let Some(c) = client.as_mut() else { return false };
-        c.set_deadline(deadline);
+        let Some(c) = input_client(client, pinned, deadline) else { return false };
         match c.request(input) {
             Ok(Reply::Ok) => return true,
             Err(olo_protocol::ClientError::Server(message)) => {
@@ -2895,9 +2907,13 @@ mod tests {
             writeln!(writer, "{{\"type\":\"ok\"}}").unwrap();
             writer.flush().unwrap();
             line.clear();
-            // Simulate compositor taking 60ms before reading final key-up.
-            std::thread::sleep(Duration::from_millis(60));
             let n = reader.read_line(&mut line).unwrap();
+            if line.contains("\"release_input\"") {
+                // An older compositor needs the explicit release.
+                writeln!(writer, "{{\"type\":\"error\",\"message\":\"bad request: unknown variant `release_input`, expected ...\"}}").unwrap();
+                line.clear();
+                reader.read_line(&mut line).unwrap();
+            }
             assert!(n > 0 && line.contains("\"synthetic\""), "got: {line}");
             // Control file MUST STILL EXIST when the final release arrives!
             saw_clone.store(ctrl_check.is_file(), Ordering::Release);
@@ -3044,19 +3060,27 @@ mod tests {
             src.begin_control_session(pinned, "wayland-test".into(), lock, crate::test_wait::HANG_GUARD, None).unwrap();
 
             // The compositor only answers after the UI call has returned.
-            let key_up = vec![SyntheticEvent::Key { key: 30, pressed: false }];
-            src.release_control(key_up.clone()).unwrap();
+            let key = |pressed| vec![SyntheticEvent::Key { key: 30, pressed }];
+            src.send_input(key(true));
+            src.release_control(key(false)).unwrap();
             let (peer, _) = listener.accept().unwrap();
             let mut reader = BufReader::new(peer);
-            for expected in [Request::OwnInput, Request::Synthetic { events: key_up }] {
+            for expected in [Request::OwnInput, Request::Synthetic { events: key(true) }] {
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
                 assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), expected);
                 assert!(rt.join("qa.control").exists());
                 writeln!(reader.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
             }
+            // The compositor may have reassigned the key in the meantime.
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&line).unwrap(), serde_json::json!({"type":"release_input"}));
+            assert!(rt.join("qa.control").exists());
+            writeln!(reader.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
             src.finish_control_session_with_timeout(Vec::new(), true, crate::test_wait::HANG_GUARD).unwrap();
             assert!(!rt.join("qa.control").exists());
+            assert_eq!(reader.read_line(&mut line).unwrap(), 0);
         });
 
         // Bounded RGBA reader rejects header claiming 100x100 on a 16-byte file.

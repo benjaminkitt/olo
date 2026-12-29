@@ -1462,6 +1462,7 @@ write_fixture_owner() {
         synthetic_gate: Arc<(Mutex<(bool, usize)>, Condvar)>,
         synthetic_error_count: Arc<AtomicUsize>,
         drop_after_synthetic: Arc<AtomicBool>,
+        release_input: Arc<AtomicBool>,
         stop: Arc<AtomicBool>,
     }
 
@@ -1490,6 +1491,8 @@ write_fixture_owner() {
             let synthetic_gate = Arc::new((Mutex::new((false, 0usize)), Condvar::new()));
             let synthetic_error_count = Arc::new(AtomicUsize::new(0));
             let drop_after_synthetic = Arc::new(AtomicBool::new(false));
+            let release_input = Arc::new(AtomicBool::new(false));
+            let supports_release = release_input.clone();
             let stop = Arc::new(AtomicBool::new(false));
 
             let (f, subs, shots, ins, bsz, rej, cor, se, sg, sec, das, st) = (
@@ -1513,7 +1516,8 @@ write_fixture_owner() {
                             stream.set_nonblocking(false).unwrap();
                             let (f, subs, shots, ins, bsz, rej, cor, se, sg, sec, das, st) =
                                 (f.clone(), subs.clone(), shots.clone(), ins.clone(), bsz.clone(), rej.clone(), cor.clone(), se.clone(), sg.clone(), sec.clone(), das.clone(), st.clone());
-                            std::thread::spawn(move || handle_client(stream, f, subs, shots, ins, bsz, rej, cor, se, sg, sec, das, st));
+                            let release = supports_release.load(Ordering::SeqCst);
+                            std::thread::spawn(move || handle_client(stream, f, subs, shots, ins, bsz, rej, cor, se, sg, sec, das, release, st));
                         }
                         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                             std::thread::sleep(Duration::from_millis(10));
@@ -1523,7 +1527,7 @@ write_fixture_owner() {
                 }
             });
 
-            Self { socket, backend, frame, subscribers, screenshots, inputs, batch_sizes, corrupt_shots, shot_error, synthetic_gate, synthetic_error_count, drop_after_synthetic, stop }
+            Self { socket, backend, frame, subscribers, screenshots, inputs, batch_sizes, corrupt_shots, shot_error, synthetic_gate, synthetic_error_count, drop_after_synthetic, release_input, stop }
         }
 
         fn set_corrupt_shots(&self, n: usize) {
@@ -1640,6 +1644,7 @@ write_fixture_owner() {
         synthetic_gate: Arc<(Mutex<(bool, usize)>, Condvar)>,
         synthetic_error_count: Arc<AtomicUsize>,
         drop_after_synthetic: Arc<AtomicBool>,
+        release_input: bool,
         stop: Arc<AtomicBool>,
     ) {
         let Ok(reader_stream) = stream.try_clone() else { return };
@@ -1691,6 +1696,15 @@ write_fixture_owner() {
                     }
                     if stream.write_all(b"{\"type\":\"ok\"}\n").is_err() {
                         break;
+                    }
+                }
+                Some("release_input") => {
+                    if release_input {
+                        inputs.0.lock().unwrap().push(req);
+                        inputs.1.notify_all();
+                        let _ = stream.write_all(b"{\"type\":\"ok\"}\n");
+                    } else {
+                        let _ = stream.write_all(b"{\"type\":\"error\",\"message\":\"bad request: unknown variant `release_input`, expected ...\"}\n");
                     }
                 }
                 Some("synthetic") => {
@@ -2553,6 +2567,31 @@ write_fixture_owner() {
         assert!(wait_child_timeout(&mut c1, Duration::from_secs(5)).success());
         assert!(wait_child_timeout(&mut c2, Duration::from_secs(5)).success());
         assert!(!ctl_path.exists());
+    }
+
+    #[test]
+    fn stream_releases_current_input_without_replaying_stale_keys_or_taps() {
+        let (_fixture, dir) = super::scratch::new("release-current");
+        let rt = dir.join("run");
+        std::fs::create_dir_all(&rt).unwrap();
+        let sock = rt.join("fake-rel.sock");
+        let mut stub = SessionStub::start("rel");
+        let server = FakeAppServer::start_in(&mut stub, sock.clone(), 128, 64, make_rgba(128, 64, 3));
+        server.release_input.store(true, Ordering::SeqCst);
+        write_screen_json(&rt, "rel", stub.pid(), &sock, 128, 64);
+        let mut child = spawn_stream(&dir, "rel");
+        let mut stdin = child.stdin.take().unwrap();
+        let rx = server_msg_channel(child.stdout.take().unwrap());
+        let _ = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        write_client_msg(&mut stdin, &ClientMsg::Ack { seq: 1 }).unwrap();
+        write_client_msg(&mut stdin, &ClientMsg::Control { on: true }).unwrap();
+        let events = r#"[{"type":"key","key":42,"pressed":true},{"type":"touch","slot":0,"phase":"down","x":18.0,"y":20.0}]"#;
+        write_client_msg(&mut stdin, &ClientMsg::Input { json_events: events.into() }).unwrap();
+        assert_eq!(server.wait_inputs(2, Duration::from_secs(3)).len(), 2);
+        drop(stdin);
+        assert!(wait_child_timeout(&mut child, Duration::from_secs(5)).success());
+        assert!(!rt.join("olo-screens/rel.control").exists());
+        assert_eq!(server.received_inputs()[2..], [serde_json::json!({"type":"release_input"})]);
     }
 
     /// Review 1a #2: keys and buttons left down are released when control ends
