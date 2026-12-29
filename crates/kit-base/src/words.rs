@@ -764,12 +764,7 @@ pub fn tr_together<const N: usize>(texts: [&'static str; N]) -> (&'static Langua
 /// (an alert's message, handed on as `&str`): None in English, and
 /// where the language has none.
 pub fn lookup(text: &str) -> Option<&'static str> {
-    let out = if TRANSLATING.load(Ordering::Acquire) {
-        let now = NOW.read().unwrap_or_else(|e| e.into_inner());
-        now.catalog.as_ref().and_then(|c| c.words.get(text)).map(|e| e.text).filter(|t| !t.is_empty())
-    } else {
-        None
-    };
+    let out = lookup_private(text);
     if watched() {
         note(text);
         said(out.unwrap_or(text));
@@ -778,6 +773,16 @@ pub fn lookup(text: &str) -> Option<&'static str> {
         }
     }
     out
+}
+
+/// Translate an exact match without recording the input. A protected
+/// question can already contain private names supplied by the user.
+pub fn lookup_private(text: &str) -> Option<&'static str> {
+    if !TRANSLATING.load(Ordering::Acquire) {
+        return None;
+    }
+    let now = NOW.read().unwrap_or_else(|e| e.into_inner());
+    now.catalog.as_ref().and_then(|c| c.words.get(text)).map(|e| e.text).filter(|t| !t.is_empty())
 }
 
 /// `pattern` with its `{}` filled from `parts` in turn, and `{0}`,

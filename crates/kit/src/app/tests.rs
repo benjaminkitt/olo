@@ -3,6 +3,41 @@ use crate::widgets::SCROLL_BAR;
 
 #[cfg(feature = "lint")]
 #[test]
+fn protected_questions_stay_out_of_both_word_logs() {
+    use crate::lint::{self, drawn};
+    use crate::widgets::alert::{open_app_alert, open_protected_alert};
+
+    let home = crate::test_dir::new("protected-words");
+    let seen = home.path().join("seen");
+    let unseen = home.path().join("unseen");
+    if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+        child.env_clear().env("HOME", home.path()).env("TMPDIR", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("OLO_WORDS_SEEN", &seen).env("OLO_WORDS_UNSEEN", &unseen);
+    })
+    .is_some()
+    {
+        let seen = std::fs::read_to_string(seen).unwrap();
+        let unseen = std::fs::read_to_string(unseen).unwrap();
+        assert!(seen.contains("Public example") && unseen.contains("Public update"));
+        assert!(!seen.contains("PrivateMarker") && !unseen.contains("PrivateMarker"));
+        return;
+    }
+
+    let _lint = lint::Lint::new();
+    let public = open_app_alert("Example", "info", "Public example", &["OK"], |_| {});
+    drawn(&public, |_| ());
+    public.update(|alert, cx| alert.set_message("Public update".into(), cx));
+    drawn(&public, |_| ());
+    public.close();
+
+    let private = open_protected_alert("Passwords", "warning", "Use PrivateMarker?\n\nPrivateMarker details\n• PrivateMarker value", &["Allow", "Cancel"], |_| {});
+    drawn(&private, |_| ());
+    private.update(|alert, cx| alert.set_message("PrivateMarker update".into(), cx));
+    assert!(drawn(&private, |cx| crate::agent::tree(cx).nodes.is_empty()));
+    private.close();
+}
+
+#[cfg(feature = "lint")]
+#[test]
 fn a_separate_dialog_follows_the_parent_it_was_opened_over() {
     use crate::{
         file_panel::{self, FilePanel, PanelResult},

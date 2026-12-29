@@ -262,7 +262,11 @@ impl IntoElement for ConversationField {
 /// alert's message, a description). (Agents read it as a label: text
 /// says what it is.)
 pub fn paragraph(text: impl Into<SharedString>) -> Element {
-    div().relative().w_full().line_height(olo_interface::relative(style::LINE_HEIGHT)).child(crate::words::of(text))
+    plain_paragraph(crate::words::of(text))
+}
+
+fn plain_paragraph(text: impl Into<SharedString>) -> Element {
+    div().relative().w_full().line_height(olo_interface::relative(style::LINE_HEIGHT)).child(text.into())
 }
 
 /// How far an alert's explanation is under its question ([`message`]), and its parts apart
@@ -290,7 +294,7 @@ fn lead_width(lead: &str) -> f32 {
 /// An alert's explanation: a [`paragraph`]; where it lists (a line beginning "• " or "– ",
 /// indented or not: a prune's parts, the files a removal takes), each item's text wraps under
 /// itself, not under its mark, and an empty line is [`QUESTION_GAP`] between its parts.
-fn explanation(text: &str) -> Element {
+fn explanation(text: &str, paragraph: fn(String) -> Element) -> Element {
     if !lists(text) {
         return paragraph(text.to_owned());
     }
@@ -351,10 +355,13 @@ pub fn question_height(text: &str, width: f32) -> f32 {
 /// alert's: a paragraph's text elsewhere, an answer in the palette, has
 /// paragraphs of its own.)
 pub fn message(text: impl Into<SharedString>) -> Element {
-    let text: SharedString = crate::words::of(text);
+    message_body(&crate::words::of(text), paragraph)
+}
+
+fn message_body(text: &str, paragraph: fn(String) -> Element) -> Element {
     match text.split_once("\n\n") {
-        Some((asked, rest)) => div().w_full().flex().flex_col().child(question(asked.to_owned())).child(div().h(px(QUESTION_GAP)).flex_shrink_0()).child(explanation(rest)).into_element(),
-        None => explanation(&text),
+        Some((asked, rest)) => div().w_full().flex().flex_col().child(question(asked.to_owned())).child(div().h(px(QUESTION_GAP)).flex_shrink_0()).child(explanation(rest, paragraph)).into_element(),
+        None => explanation(text, paragraph),
     }
 }
 
@@ -475,6 +482,8 @@ enum Chosen {
     Owner(WindowId, Rc<dyn Fn(&Option<usize>, &mut WindowCx)>),
     /// The program (from the alert's own looper).
     App(Arc<dyn Fn(Option<usize>) + Send + Sync>),
+    /// The question and its paragraphs must stay out of word audits.
+    Protected(Arc<dyn Fn(Option<usize>) + Send + Sync>),
 }
 
 /// An alert that answers itself unless answered in time
@@ -573,7 +582,7 @@ impl Alert {
             Chosen::Owner(owner, f) => cx.looper().defer(move |looper| {
                 olo_interface::with_window_on(looper, owner, |cx| f(&choice, cx));
             }),
-            Chosen::App(f) => f(choice),
+            Chosen::App(f) | Chosen::Protected(f) => f(choice),
         }
     }
 
@@ -630,6 +639,7 @@ impl View for Alert {
             self.buttons.iter().enumerate().map(|(i, label)| super::Button::new(label.clone()).min_width(each).default(i + 1 == n).on_click(cx.msg(AlertMessage::Choose(i))).into_element()),
         );
         let countdown = self.countdown(cx);
+        let body = if matches!(self.on_choose, Chosen::Protected(_)) { message_body(&self.message, plain_paragraph) } else { message(self.message.clone()) };
         let spare = div().flex_1();
         // A longer message can use all the spare space in the original layout.
         let spare = if self.message_changed { spare.min_h(px(m::WINDOW_INSET)) } else { spare };
@@ -649,7 +659,7 @@ impl View for Alert {
                     // (Its capitals a margin below the top, its default
                     // button's ring a margin above the foot: `MESSAGE_RISE`,
                     // `DEFAULT_RING`.)
-                    .child(div().w_full().mt(px(-MESSAGE_RISE)).child(message(self.message.clone())))
+                    .child(div().w_full().mt(px(-MESSAGE_RISE)).child(body))
                     .children(countdown)
                     .child(spare)
                     .child(row)
@@ -662,8 +672,9 @@ impl View for Alert {
 fn alert(title: &str, icon: &str, message: &str, buttons: &[&str], timeout: Option<Timeout>, on_choose: Chosen) -> (crate::WindowOptions, Alert) {
     // (In the person's language, where these are the app's own words:
     // they come as plain text, so they're found by what they say.)
-    let (title, message) = (crate::words::of_text(title), crate::words::of_text(message));
-    let (title, message): (&str, &str) = (&title, &message);
+    let title = crate::words::of_text(title);
+    let translated = if matches!(on_choose, Chosen::Protected(_)) { crate::words::lookup_private(message).map(SharedString::new) } else { Some(crate::words::of_text(message)) };
+    let (title, message): (&str, &str) = (&title, translated.as_ref().map(SharedString::as_str).unwrap_or(message));
     // Escape takes Cancel, wherever it stands; the first button where
     // none says so. (It took the first whatever it said: in an alert
     // whose Cancel is last, the default, Escape did the very thing being
@@ -1200,14 +1211,15 @@ fn app_choice(title: &str, icon: &str, message: &str, buttons: &[&str], choice: 
     let buttons: Vec<String> = buttons.iter().map(|b| b.to_string()).collect();
     let on_choose: Arc<dyn Fn(Option<usize>) + Send + Sync> = Arc::new(on_choose);
     let labels: Vec<&str> = buttons.iter().map(String::as_str).collect();
-    let (options, _) = alert(&title, &icon, &message, &labels, None, Chosen::App(on_choose.clone()));
+    let callback = move |f| if protected { Chosen::Protected(f) } else { Chosen::App(f) };
+    let (options, _) = alert(&title, &icon, &message, &labels, None, callback(on_choose.clone()));
     let build = move |cx: &mut Cx<Alert>| {
         cx.activate_window();
         if protected {
             crate::agent::protect(cx, true);
         }
         let labels: Vec<&str> = buttons.iter().map(String::as_str).collect();
-        let mut alert = alert(&title, &icon, &message, &labels, None, Chosen::App(on_choose)).1;
+        let mut alert = alert(&title, &icon, &message, &labels, None, callback(on_choose)).1;
         alert.escape = escape;
         alert.focus.focus(cx);
         alert
