@@ -20,7 +20,7 @@ use olo_kit_base::metrics as m;
 use crate::table::{Key, ON_A_WORKER, Rows, arrange, column_name, looks_like_header};
 
 /// The bar over the table (its rule inside it; on the 2-point grid).
-const BAR: f32 = m::CONTROL_HEIGHT + 2.0 * m::TIGHT + 2.0;
+pub(super) const BAR: f32 = m::TOOLBAR_HEIGHT + 2.0;
 /// The bar's left inset: the search's text under the menu bar's titles.
 const BAR_LEFT: f32 = m::WINDOW_INSET - m::TEXT_INSET;
 
@@ -90,6 +90,15 @@ impl TableView {
         self.rows = None;
         self.shown = None;
         self.scope = 0;
+    }
+
+    /// A different file has arrived. Until then the previous table
+    /// stays on screen with its search and sort order.
+    pub(super) fn start_afresh(&mut self, cx: &mut Cx<Self>) {
+        self.list.state_mut().sort = None;
+        if !self.search.read(cx).text().is_empty() {
+            self.search.update(cx, |s, cx| s.set_text("", cx));
+        }
     }
 
     /// The worker arranging rows, if any, told to stop.
@@ -174,13 +183,10 @@ impl View for TableView {
         let total = rows.len().saturating_sub(first);
         let order: Arc<Vec<usize>> = self.shown.as_ref().map(|(_, o)| o.clone()).unwrap_or_else(|| Arc::new((first..rows.len()).collect()));
         let count = if self.making.is_some() {
-            "Searching…".to_owned()
-        } else if order.len() != total {
-            format!("{} of {total} rows", order.len())
-        } else if total == 1 {
-            "1 row".to_owned()
+            olo_kit::words::tr("Searching…").to_owned()
         } else {
-            format!("{total} rows")
+            let rows = olo_kit::words::grouped_count(total as u64, "1 row", "{n} rows");
+            if order.len() == total { rows } else { olo_kit::tr!("{} of {}", olo_kit_base::numbers::integer(order.len() as u64), rows) }
         };
 
         // Each column as wide as what it holds, within reason; one of
@@ -194,7 +200,6 @@ impl View for TableView {
                 if cells > 0 && numbers * 10 >= cells * 9 { col.right() } else { col }
             })
             .collect();
-        let p = theme::palette();
         let width = f32::from(cx.viewport_size().width);
         let count_w = f32::from(style::text_width(count.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))).ceil();
         let inner = width - BAR_LEFT - m::SPACING;
@@ -202,21 +207,28 @@ impl View for TableView {
         let search_w = (inner - scope_w - count_w - 3.0 * m::SPACING).clamp(80.0, 280.0);
         let mut options: Vec<SharedString> = vec!["All Columns".into()];
         options.extend(titles.iter().map(|t| SharedString::from(t.clone())));
-        let scope = MenuField::new(format!("ql-table-scope-{}-{}", self.sheet.0, self.sheet.1), options, self.scope).width(scope_w).on_change(cx.listener(|v: &mut TableView, k: &usize, cx| {
-            v.scope = *k;
-            cx.invalidate();
-        }));
+        let scope = MenuField::new(format!("ql-table-scope-{}-{}", self.sheet.0, self.sheet.1), options, self.scope).name("Columns").width(scope_w).on_change(cx.listener(
+            |v: &mut TableView, k: &usize, cx| {
+                v.scope = *k;
+                cx.invalidate();
+            },
+        ));
         let bar_ground = canvas(move |g, b| {
             let p = theme::palette();
-            g.paint_quad(olo_kit::fill(b, style::c(p.panel_background)));
+            style::fill_rect(g, b, style::c(p.panel_background));
             style::hline_above(g, b.left(), b.right(), b.bottom(), style::shade(&p, p.panel_background, 1.2));
         })
         .absolute()
-        .size_full();
-        let label = count.clone();
+        .inset_0();
+        let label = count;
         let count_el = canvas(move |g, b| {
+            // The row's gap keeps the count clear of the column menu.
+            if b.size.width < px(count_w) {
+                return;
+            }
             let p = theme::palette();
-            let at = style::label(g, b.right(), b.center().y, Align::Right, label.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL), style::disabled_text(&p));
+            let baseline = style::baseline_at(g, b.center().y, style::PLAIN_SIZE);
+            let at = style::label_on_baseline(g, b.right(), baseline, Align::Right, label.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL), style::disabled_text(&p));
             olo_kit::agent::record(g, olo_kit::agent::Node::label(label.clone(), at));
         })
         .flex_1()
@@ -262,7 +274,6 @@ impl View for TableView {
         .on_sort(cx.listener(|_: &mut TableView, _: &(), cx| cx.invalidate()));
         // The cells line up with each other, not with the bar's search.
         let grid = canvas(|g, b| review::own_grid(g, b)).absolute().size_full();
-        let _ = p;
         div().size_full().flex().flex_col().child(bar).child(div().relative().flex_1().min_h_0().child(grid).child(list)).into_any_element()
     }
 }
@@ -270,6 +281,61 @@ impl View for TableView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_table_search_shows_its_scope_and_row_counts_in_german() {
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env("OLO_LANGUAGE", "de");
+        })
+        .is_some()
+        {
+            return;
+        }
+        olo_kit::words::set("de");
+        let _lint = olo_kit::lint::Lint::new();
+        let rows: Rows = Arc::new([["Name", "Anzahl"], ["Tee", "1"], ["Kaffee", "2"], ["Wasser", "3"]].map(|row| row.map(str::to_owned).to_vec()).to_vec());
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Table", 480.0, 320.0), TableView::new);
+        window.update(move |t, cx| t.show(rows, (1, 0), cx));
+        let drawn = || olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+        let all = drawn();
+        window.update(|t, cx| t.search.update(cx, |s, cx| s.replace_all("Tee", cx)));
+        let filtered = drawn();
+        window.close();
+        let scope = all.iter().find(|n| n.role == "ComboBox").unwrap();
+        assert_eq!(scope.name.as_deref(), Some("Spalten"));
+        assert_eq!(scope.value.as_deref(), Some("Alle Spalten"));
+        assert!(all.iter().any(|n| n.name.as_deref() == Some("3 Zeilen")));
+        assert!(filtered.iter().any(|n| n.name.as_deref() == Some("1 von 3 Zeilen")));
+    }
+
+    #[test]
+    fn the_table_search_bar_reaches_both_window_edges() {
+        let mut lint = olo_kit::lint::Lint::new();
+        let mut findings = lint.window(&olo_kit::WindowOptions::new("Table", 480.0, 320.0), |cx| {
+            let mut table = TableView::new(cx);
+            table.show(Arc::new(vec![vec!["Name".into(), "Count".into()], vec!["Tea".into(), "3".into()]]), (1, 0), cx);
+            table
+        });
+        // Quick Look puts the list against its footer. The preview
+        // here has no footer or dialog inset below the list.
+        findings.retain(|f| f.kind != "fit");
+        olo_kit::lint::assert_clean("CSV table", &findings);
+    }
+
+    #[test]
+    fn agents_read_columns_out_of_view_as_zero_width() {
+        let _lint = olo_kit::lint::Lint::new();
+        let rows: Rows = Arc::new(vec![(1..=32).map(|i| format!("Column {i}")).collect(), vec!["2".into(); 32]]);
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Table", 480.0, 320.0), TableView::new);
+        window.update(move |t, cx| t.show(rows, (1, 0), cx));
+        let nodes = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+        window.close();
+        let columns: Vec<_> = nodes.iter().filter(|n| n.role == "ColumnHeader").collect();
+        assert_eq!(columns.len(), 32);
+        assert!(columns[0].width > 0.0 && columns[0].clickable);
+        assert_eq!(columns[31].width, 0.0);
+        assert!(!columns[31].clickable);
+    }
 
     /// A late order from a worker the table no longer waits for is not
     /// taken, though the one it waits for now was asked alike (other rows,

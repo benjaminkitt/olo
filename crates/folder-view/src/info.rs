@@ -165,7 +165,6 @@ impl InfoWin {
             format!("{} ({})", fs::format_size(e.size), olo_kit::files::byte_count(e.size))
         };
         let location = fs::parent_of(&e.path).map(|p| fs::display_path(&p)).unwrap_or_default();
-        let created = if remote { None } else { std::fs::metadata(&e.path).ok().and_then(|md| md.created().ok()) };
         let mut rows = vec![("Size:", size_text)];
         match &self.trashed {
             // (In the Trash: where it was, and when it went there, not the
@@ -177,11 +176,8 @@ impl InfoWin {
             }
             None => rows.push(("Where:", location)),
         }
-        rows.extend([("Created:", fs::format_time(created)), ("Modified:", fs::format_time(e.modified)), ("Permissions:", fs::permissions_string(e.mode, e.is_dir))]);
-        if e.is_link
-            && !remote
-            && let Ok(t) = std::fs::read_link(&e.path)
-        {
+        rows.extend([("Created:", fs::format_time(e.shown.created)), ("Modified:", fs::format_time(e.modified)), ("Permissions:", fs::permissions_string(e.mode, e.is_dir))]);
+        if let Some(t) = &e.shown.link {
             rows.push(("Link to:", t.display().to_string()));
         }
         rows

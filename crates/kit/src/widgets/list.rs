@@ -1426,6 +1426,13 @@ impl<V: View> IntoElement for ColumnListView<V> {
         }
         {
             let mut m = model.0.borrow_mut();
+            if self.rows < m.rows && m.sorted.is_none() {
+                // sort_rows follows the selected and pressed items when
+                // the order changes. A plain list has only row numbers.
+                m.state.remap_rows(|r| (r < self.rows).then_some(r));
+                m.cancel_row_press();
+                m.rows_revision += 1;
+            }
             m.rows = self.rows;
             m.row_height = self.row_height;
             m.fit_columns = self.fit_columns;

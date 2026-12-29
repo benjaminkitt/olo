@@ -16984,6 +16984,21 @@ Search: words, kind:, result:, since:
 Search: words, program:, level:, since:
 Поиск: слова, program:, level:, since:
 
+All Columns
+Все столбцы
+
+No rows.
+Нет строк.
+
+No rows match.
+Нет подходящих строк.
+
+{} table, {}
+Таблица {}, {}
+
+Only the first {} of {} are shown and searched.
+Показаны только первые {0} из {1}. Поиск идёт только по ним.
+
 Searching…
 Поиск…
 

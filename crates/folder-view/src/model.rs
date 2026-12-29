@@ -128,12 +128,28 @@ fn shown_kind<'a>(e: &'a Entry, name: &mut impl FnMut(fs::Kind) -> &'static str)
 }
 
 pub fn sort_entries(entries: &mut [Entry], order: Order) {
+    use olo_kit_base::files::natural_cmp;
+
+    // Compare the stem first so Untitled.md precedes Untitled 2.md.
+    // A leading dot alone belongs to the name.
+    fn stem(entry: &Entry) -> &str {
+        let name = entry.label();
+        if !entry.is_dir
+            && let Some((base, _)) = name.rsplit_once('.')
+            && !base.is_empty()
+        {
+            base
+        } else {
+            name
+        }
+    }
+
     let mut kind_name = olo_kit_base::files::kind_names();
     entries.sort_by(|a, b| {
         // Folders first, then the chosen key; names break ties, compared
         // as shown (a launcher by its application's name).
         let folders = b.is_dir.cmp(&a.is_dir);
-        let name = || olo_kit_base::files::natural_cmp(a.label(), b.label());
+        let name = || natural_cmp(stem(a), stem(b)).then_with(|| natural_cmp(a.label(), b.label()));
         let Some((key, asc)) = order else {
             let newest = || b.modified.cmp(&a.modified).then_with(name);
             return folders.then_with(|| if a.is_dir { name() } else { newest() });
@@ -827,6 +843,17 @@ mod tests {
         assert_eq!(names(&v), ["a2", "A10", "b", "mid.txt", "new.txt", "old.txt"]);
         sort_entries(&mut v, Some((SortKey::Modified, false)));
         assert_eq!(names(&v), ["b", "a2", "A10", "new.txt", "mid.txt", "old.txt"]);
+    }
+
+    #[test]
+    fn sorting_by_name_puts_the_original_before_its_numbered_copies() {
+        let mut files = ["Untitled 10.md", ".env 2", "Untitled 2.md", ".env", "Untitled.md", "Untitled", ".env 10", "Untitled.csv"].map(|name| item(name, false, 1));
+        let mut order = [".env", ".env 2", ".env 10", "Untitled", "Untitled.csv", "Untitled.md", "Untitled 2.md", "Untitled 10.md"];
+        sort_entries(&mut files, Some((SortKey::Name, true)));
+        assert_eq!(names(&files), order);
+        order.reverse();
+        sort_entries(&mut files, Some((SortKey::Name, false)));
+        assert_eq!(names(&files), order);
     }
 
     /// By Kind, an item sorts by the kind its column shows: a broken

@@ -1258,6 +1258,7 @@ mod tests {
         std::fs::write(path("longer.txt"), (1..=150).map(|i| format!("entry {i}\n")).collect::<String>()).unwrap();
         std::fs::write(path("notes.md"), "# Notes\n\nA paragraph.\n").unwrap();
         std::fs::write(path("table.csv"), std::iter::once("name,count\n".to_owned()).chain((1..=100).map(|i| format!("row {i},{i}\n"))).collect::<String>()).unwrap();
+        std::fs::write(path("other.csv"), "City,Sales\nZurich,18\nBerlin,2\n").unwrap();
         std::fs::create_dir(path("folder")).unwrap();
         for i in 1..=4 {
             std::fs::write(path("folder").join(format!("file {i}.txt")), "x").unwrap();
@@ -1414,6 +1415,13 @@ mod tests {
         show("long.txt");
         show("table.csv");
         assert_eq!((chosen(), bar()), (vec![], Some(0.0)), "the table shown after another file");
+        // The search and sort order belong to this file, too.
+        let sorted = || seen().iter().any(|n| n.role == "ColumnHeader" && n.selected == Some(true));
+        assert_eq!((click("count"), click("TextInput"), press("7->7")), (vec![], vec![], vec![]));
+        assert_eq!((field(), sorted()), (Some("7".into()), true));
+        show("other.csv");
+        assert_eq!((field(), sorted()), (Some(String::new()), false), "the new table opens without a filter or sort");
+        assert!(seen().iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.starts_with("Zurich"))));
         ask(Box::new(|cx: &mut olo_kit::WindowCx| cx.headless_key("escape")));
         ended.recv_timeout(HANG_GUARD).expect("the second Escape put Quick Look away");
     }

@@ -903,7 +903,19 @@ impl FolderWin {
             let entry = e.clone();
             // (Drawn again when the file changes, or a picture's thumbnail
             // is made.)
-            let key = style::key((crate::folder::dated_row_key(&e), crate::thumbs::made()));
+            let offset = px(self.col_left(n));
+            let scroll = self.cols.scroll.clone();
+            let key = style::key((crate::folder::dated_row_key(&e), e.shown.created, crate::thumbs::made(), f32::from(offset).to_bits()));
+            let preview = olo_kit::canvas(move |g, b| {
+                // The painter also draws ahead of the scroll. Fit the
+                // dates to the part of the preview on screen.
+                let start = b.left() - offset - scroll.offset().x;
+                let view = Bounds::new(point(start, b.top()), size(scroll.bounds().size.width, b.size.height));
+                draw_preview(g, &e, b, b.intersect(&view));
+            })
+            .paint_key(key)
+            .watch_scroll_x(&self.cols.scroll)
+            .size_full();
             div()
                 .w(px(PREVIEW_WIDTH))
                 .h_full()
@@ -916,7 +928,7 @@ impl FolderWin {
                         }
                     }),
                 )
-                .child(olo_kit::canvas(move |g, b| draw_preview(g, &e, b)).paint_key(key).size_full())
+                .child(preview)
         });
         let rest = div().flex_1().h_full().relative().children(preview_el).child(past);
         let mut columns = div().flex_1().min_h_0().relative().bg(style::c(p.document_background)).overflow_x_scroll().track_scroll(&self.cols.scroll).child(row.child(rest).children(lines));
@@ -1033,7 +1045,7 @@ impl FolderWin {
 
 /// The preview after the last column: the picture itself or a large
 /// icon, the name and kind, and a few facts.
-fn draw_preview(g: &mut Painter, e: &Entry, rect: Bounds<Pixels>) {
+fn draw_preview(g: &mut Painter, e: &Entry, rect: Bounds<Pixels>, shown: Bounds<Pixels>) {
     let p = theme::palette();
     let area = Bounds::from_corners(point(rect.left() + px(m::WINDOW_INSET), rect.top() + px(m::WINDOW_INSET)), point(rect.right() - px(m::WINDOW_INSET), rect.bottom() - px(m::WINDOW_INSET)));
     let image_box = Bounds { origin: point(area.center().x - px(PREVIEW_IMAGE / 2.0), area.top()), size: size(px(PREVIEW_IMAGE), px(PREVIEW_IMAGE * 0.75)) };
@@ -1069,15 +1081,25 @@ fn draw_preview(g: &mut Painter, e: &Entry, rect: Bounds<Pixels>) {
     let plain = style::ui_font(FontWeight::NORMAL);
     style::label(g, area.center().x, y + px(m::LABEL_ROW / 2.0), Align::Center, e.kind_text(), style::PLAIN_SIZE, plain.clone(), style::disabled_text(&p));
     y += px(m::LABEL_ROW + m::SPACING);
-    let created = if fs::is_remote(&e.path) { None } else { std::fs::metadata(&e.path).ok().and_then(|md| md.created().ok()) };
-    let facts = [("Size", e.size_text()), ("Created", fs::format_time(created)), ("Modified", fs::format_time(e.modified))];
-    let widest = facts.iter().map(|(_, v)| style::text_width(v.clone(), style::SMALL_SIZE, plain.clone())).fold(px(0.0), |a, b| a.max(b));
-    let split = area.center().x.min(area.right() - widest - px(m::TIGHT));
+    // A narrow window can show only part of the preview beside its
+    // folder. Leave room for the longest translated key and fit the
+    // dates in the space that remains.
+    let left = shown.left() + px(m::WINDOW_INSET);
+    let right = shown.right() - px(m::WINDOW_INSET);
+    let gap = px(m::TIGHT);
+    if right - left <= gap * 2.0 {
+        return;
+    }
+    let facts =
+        [("Size:", e.size_text()), ("Created:", fs::format_time(e.shown.created)), ("Modified:", fs::format_time(e.modified))].map(|(k, v)| (olo_kit::words::label_name(olo_kit::words::tr(k)), v));
+    let keys = facts.iter().map(|(k, _)| style::text_width(*k, style::SMALL_SIZE, plain.clone())).fold(px(0.0), |a, b| a.max(b));
+    let values = facts.iter().map(|(_, v)| style::text_width(v.clone(), style::SMALL_SIZE, plain.clone())).fold(px(0.0), |a, b| a.max(b));
+    let split = shown.center().x.min((right - values - gap).max(left + keys + gap));
     for (k, v) in facts {
         let cy = y + px(m::LABEL_ROW / 2.0);
-        style::label(g, split - px(m::TIGHT), cy, Align::Right, k, style::SMALL_SIZE, plain.clone(), style::disabled_text(&p));
-        let at = style::label(g, split + px(m::TIGHT), cy, Align::Left, v.clone(), style::SMALL_SIZE, plain.clone(), style::c(p.document_text));
-        olo_kit::agent::record(g, olo_kit::agent::Node::label(v, at));
+        let key = style::label_fit(g, split - gap, cy, Align::Right, k, style::SMALL_SIZE, plain.clone(), style::disabled_text(&p), split - gap - left);
+        let value = style::label_fit(g, split + gap, cy, Align::Left, v.clone(), style::SMALL_SIZE, plain.clone(), style::c(p.document_text), right - split - gap);
+        olo_kit::agent::record(g, olo_kit::agent::Node::label(format!("{k} {v}"), key.union(&value)));
         y += px(m::LABEL_ROW);
     }
 }
@@ -1094,6 +1116,38 @@ mod tests {
             assert_eq!((column * scale).round(), column * scale);
             assert_eq!(paired_width(279., scale), None);
         }
+    }
+
+    #[test]
+    fn a_narrow_column_preview_keeps_the_date_and_its_german_label_together() {
+        crate::test_language::in_language("de", || {
+            let scratch = crate::test_dir::new("preview-dates-");
+            let path = scratch.path().join("Notes.txt");
+            std::fs::write(&path, b"Notes").unwrap();
+            let mut lint = olo_kit::lint::Lint::new();
+            for width in [420.0, 640.0] {
+                let root = scratch.path().to_owned();
+                let entry = fs::entry(&path).unwrap();
+                let date = fs::format_time(entry.modified);
+                let tree = lint.tree_after(
+                    &olo_kit::WindowOptions::new("Files", width, 380.0),
+                    move |cx| FolderWin::new(1, root.clone(), crate::ViewMode::Columns, false, cx),
+                    move |view, cx| {
+                        view.root_generation += 1;
+                        view.loading = false;
+                        view.entries = vec![entry];
+                        view.list.select(0);
+                        cx.invalidate();
+                    },
+                );
+                let label = format!("Geändert {date}");
+                let row = tree
+                    .iter()
+                    .find(|n| n.name.as_deref() == Some(label.as_str()))
+                    .unwrap_or_else(|| panic!("no {label:?} at {width} pt: {:?}", tree.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>()));
+                assert!(row.width > 0.0 && row.x + row.width <= width - m::TIGHT, "date at {}..{} in {width} pt", row.x, row.x + row.width);
+            }
+        });
     }
 
     /// A line dragged sizes the column it comes after, alone: point for

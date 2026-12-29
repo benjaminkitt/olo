@@ -16814,6 +16814,21 @@ Rechercher : mots, kind:, result:, since:
 Search: words, program:, level:, since:
 Rechercher : mots, program:, level:, since:
 
+All Columns
+Toutes les colonnes
+
+No rows.
+Aucune ligne.
+
+No rows match.
+Aucune ligne ne correspond.
+
+{} table, {}
+Tableau {}, {}
+
+Only the first {} of {} are shown and searched.
+Sur {1}, seules les {0} premières sont affichées et incluses dans la recherche.
+
 Searching…
 Recherche…
 

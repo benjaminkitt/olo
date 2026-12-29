@@ -16814,6 +16814,21 @@ Suche: Wörter, kind:, result:, since:
 Search: words, program:, level:, since:
 Suche: Wörter, program:, level:, since:
 
+All Columns
+Alle Spalten
+
+No rows.
+Keine Zeilen.
+
+No rows match.
+Keine passenden Zeilen.
+
+{} table, {}
+{}-Tabelle, {}
+
+Only the first {} of {} are shown and searched.
+Von {1} werden nur die ersten {0} angezeigt und durchsucht.
+
 Searching…
 Suche läuft …
 

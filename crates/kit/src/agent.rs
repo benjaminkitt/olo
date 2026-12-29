@@ -195,8 +195,10 @@ pub fn tree(cx: &mut WindowCx) -> WindowTree {
             value: if password { None } else { text(&n.value) },
             x: f32::from(b.origin.x),
             y: f32::from(b.origin.y),
-            width: f32::from(b.size.width),
-            height: f32::from(b.size.height),
+            // A column already clipped to zero can lie beyond the
+            // window's clip. Intersecting it again leaves a negative span.
+            width: f32::from(b.size.width).max(0.0),
+            height: f32::from(b.size.height).max(0.0),
             offscreen,
             enabled: n.enabled,
             clickable: n.clickable,

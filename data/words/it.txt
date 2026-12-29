@@ -16814,6 +16814,21 @@ Cerca: parole, kind:, result:, since:
 Search: words, program:, level:, since:
 Cerca: parole, program:, level:, since:
 
+All Columns
+Tutte le colonne
+
+No rows.
+Nessuna riga.
+
+No rows match.
+Nessuna riga corrisponde.
+
+{} table, {}
+Tabella {}, {}
+
+Only the first {} of {} are shown and searched.
+La visualizzazione e la ricerca si limitano alle prime {} di {}.
+
 Searching…
 Ricerca…
 

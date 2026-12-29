@@ -106,7 +106,7 @@ fn answer(message: &'static str, button: &'static str) {
 }
 
 /// Whether an open window says `message`.
-fn alert_up(message: &'static str) -> bool {
+pub(super) fn alert_up(message: &'static str) -> bool {
     olo_kit::ask_windows_with(HANG_GUARD, move |cx, reply| {
         cx.flush_then(move |cx| {
             let said = olo_kit::agent::tree(cx).nodes.iter().any(|n| n.name.as_deref().is_some_and(|name| name.contains(message)));
@@ -1187,21 +1187,28 @@ fn next_file_closes_the_previous_pdfs_save_as_and_export_panels() {
     window.update(|d, cx| {
         d.run("save-as", cx);
         d.run("export", cx);
+        d.run("new-signature", cx);
     });
     after(&window);
     let panels = || {
         olo_kit::ask_windows_with(HANG_GUARD, |cx, reply| {
             let title = cx.window_title().to_string();
-            if matches!(title.as_str(), "Save As" | "Export Flattened PDF") {
+            if matches!(title.as_str(), "Save As" | "Export Flattened PDF" | "New Signature" | "Adjust Size") {
                 let _ = reply.send(title);
             }
         })
     };
-    assert_eq!(panels().len(), 2);
+    assert_eq!(panels().len(), 3);
     window.update(|d, cx| d.run("next-file", cx));
     loaded(&window, "Photo.png");
     assert_eq!(shown_document(&window), ("Photo.png".into(), false));
     assert!(panels().is_empty(), "a panel for Form.pdf remained open");
+    window.update(|d, cx| d.run("resize", cx));
+    after(&window);
+    assert_eq!(panels(), ["Adjust Size"]);
+    window.update(|d, cx| d.run("prev-file", cx));
+    olo_kit::lint::until_drawn(&window, "Form.pdf again", |d, cx| matches!(&d.content, Content::Pdf(v) if v.read(cx).loaded()));
+    assert!(panels().is_empty(), "Adjust Size stayed open on Form.pdf");
     window.close();
     ended.recv_timeout(HANG_GUARD).expect("Viewer still has an open panel");
 }
@@ -1379,6 +1386,41 @@ fn export_held(video: &WindowHandle<Doc>) -> mpsc::Sender<()> {
     go
 }
 
+#[test]
+fn an_upgrade_waits_for_the_closed_editors_export_to_remove_its_draft() {
+    if !own_program("an_upgrade_waits_for_the_closed_editors_export_to_remove_its_draft") {
+        return;
+    }
+    let ended = viewer();
+    let dir = crate::test_dir::new("viewer-export-cleanup-");
+    let clip = dir.path().join("Clip.mp4");
+    video_fixture(&clip);
+    let video = cut_video(&clip);
+    let (sealed, go) = video_edit::export_hold::at_seal();
+    video.update(|d, cx| d.run("edit-export", cx));
+    answer("Frame rate", "Export");
+    sealed.recv_timeout(HANG_GUARD).expect("the export never wrote its draft");
+    let (tx, rx) = mpsc::channel();
+    video.update(move |d, _| {
+        let cancel = d.video_edit.as_ref().unwrap().exporting.as_ref().unwrap().cancel.clone();
+        tx.send((d.shared.clone(), d.busy_said.clone(), cancel)).unwrap();
+    });
+    let (shared, busy, cancel) = rx.recv_timeout(HANG_GUARD).unwrap();
+    video.close();
+    let deadline = std::time::Instant::now() + HANG_GUARD;
+    while busy.load(Ordering::Relaxed) || !cancel.load(Ordering::Relaxed) {
+        assert!(std::time::Instant::now() < deadline, "close didn't cancel the export");
+        std::thread::park_timeout(std::time::Duration::from_millis(5));
+    }
+    let waiting = shared.upgrade_waits();
+    go.send(()).unwrap();
+    ended.recv_timeout(HANG_GUARD).expect("Viewer stayed open after the draft was removed");
+    assert!(waiting, "an upgrade could interrupt cleanup");
+    assert!(!shared.upgrade_waits());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    assert!(clip.exists());
+}
+
 /// Stop Editing pressed in the video editor's “Stop editing without
 /// exporting?”, once the window has put its editor away: the press is
 /// only queued when the alert is answered.
@@ -1493,7 +1535,7 @@ fn the_acts_save_and_question_stay_the_acts_when_closed() {
     window.update(|d, cx| d.leave(After::Close, cx));
     let why = SaveWhy::Unmade("the disk is full".into());
     deliver(EditEvent::SaveFailed { id, from: first.clone(), to: first.clone(), reason: why.to_string(), why });
-    answer("“Harbour.png” couldn't be saved.", "OK");
+    answer("“Harbour.png” couldn’t be saved.", "OK");
     assert!(window.is_open(), "the window closed when its save failed");
     to_hub(ToHub::Quit);
     answer("Save changes to “Harbour.png” before quitting?", "Cancel");
@@ -1539,7 +1581,7 @@ fn a_late_export_of_a_retired_editor_closes_nothing() {
     video_fixture(&clip);
     picture_fixture(&png);
     let video = cut_video(&clip);
-    let _first_go = export_held(&video);
+    let first_go = export_held(&video);
     let (first, first_edits) = editor_of(&video);
     video.update(|d, cx| d.run("edit-done", cx));
     stop_editing(&video);
@@ -1561,6 +1603,7 @@ fn a_late_export_of_a_retired_editor_closes_nothing() {
     after(&video);
     hub(|_| ());
     assert!(still_open(&picture), "the other window closed while the video still exported");
+    first_go.send(()).unwrap();
     second_go.send(()).unwrap();
     ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t quit once the export was done");
 }

@@ -16729,6 +16729,21 @@ Search: words, kind:, result:, since:
 Search: words, program:, level:, since:
 검색: 단어, program:, level:, since:
 
+All Columns
+모든 열
+
+No rows.
+행이 없습니다.
+
+No rows match.
+일치하는 행이 없습니다.
+
+{} table, {}
+{} 표, {}
+
+Only the first {} of {} are shown and searched.
+전체 {1} 중 처음 {0}개 행만 표시하고 검색합니다.
+
 Searching…
 검색하는 중…
 

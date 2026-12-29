@@ -16729,6 +16729,21 @@ Search: words, kind:, result:, since:
 Search: words, program:, level:, since:
 検索：語句、program:、level:、since:
 
+All Columns
+すべての列
+
+No rows.
+行がありません。
+
+No rows match.
+一致する行はありません。
+
+{} table, {}
+{} 表、{}
+
+Only the first {} of {} are shown and searched.
+全{1}のうち、先頭の{0}行のみが表示と検索の対象です。
+
 Searching…
 検索中…
 

@@ -59,6 +59,10 @@ pub struct Entry {
 /// never show.)
 #[derive(Clone, Default)]
 pub struct Shown {
+    // The column preview and Get Info can draw straight from the
+    // listing, even when the item's disk has stopped answering.
+    pub(crate) created: Option<SystemTime>,
+    pub(crate) link: Option<std::sync::Arc<PathBuf>>,
     texts: std::sync::OnceLock<std::sync::Arc<ShownTexts>>,
     look: std::sync::OnceLock<u64>,
     // The worker may have started before the setting changed.
@@ -79,11 +83,10 @@ struct Modified {
     text: SharedString,
 }
 
-/// (Made of the entry's other fields: two entries alike in those are
-/// alike.)
+/// Drawing the entry may fill its text and layout caches.
 impl PartialEq for Shown {
-    fn eq(&self, _: &Shown) -> bool {
-        true
+    fn eq(&self, other: &Shown) -> bool {
+        self.created == other.created && self.link == other.link
     }
 }
 
@@ -592,6 +595,9 @@ fn entry_checked(path: &Path, launchers: Option<&LauncherRead>) -> std::io::Resu
     // (A launcher is read as it is listed, on the lister's worker: a file
     // of a few hundred bytes, and only one named `….desktop`.)
     let launcher = if is_dir || broken || downloading.is_some() { None } else { launchers.and_then(|read| crate::launchers::read(path, &read.permissions)) };
+    let link = if is_link { fs::read_link(path).ok().map(std::sync::Arc::new) } else { None };
+    let program = if is_link { link.as_deref().map(PathBuf::as_path) } else { Some(path) };
+    let icon = if is_dir || broken { None } else { program.and_then(app_icon) };
     Ok(Some(Entry {
         name,
         path: path.to_owned(),
@@ -603,12 +609,12 @@ fn entry_checked(path: &Path, launchers: Option<&LauncherRead>) -> std::io::Resu
         mode,
         // A download is the kind it will be.
         kind: kind_for(downloading.as_ref().map_or(path, |(done, _)| done.as_path()), is_dir, mode),
-        app_icon: if is_dir || broken { None } else { app_icon(path, is_link) },
+        app_icon: icon,
         launcher,
         downloading: downloading.map(|(_, total)| total),
         leads_out: None,
         ident,
-        shown: Shown { apps: launchers.map_or(0, |read| read.apps), ..Default::default() },
+        shown: Shown { created: meta.created().ok(), link, apps: launchers.map_or(0, |read| read.apps), ..Default::default() },
     }))
 }
 
@@ -646,8 +652,7 @@ pub fn refresh_launchers<'a>(entries: impl IntoIterator<Item = &'a mut Entry>) -
 }
 
 /// One of our applications' icons, for its program or a link to it.
-fn app_icon(path: &Path, is_link: bool) -> Option<&'static str> {
-    let target = if is_link { fs::read_link(path).ok()? } else { path.to_owned() };
+fn app_icon(target: &Path) -> Option<&'static str> {
     let name = target.file_name()?.to_str()?;
     olo_xdg::apps::OUR_APPS.iter().find(|(bin, _, _)| *bin == name).map(|(_, _, icon)| *icon)
 }

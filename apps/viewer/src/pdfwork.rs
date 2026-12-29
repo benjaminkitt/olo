@@ -247,7 +247,7 @@ pub fn start(path: PathBuf, send: impl Fn(Event) + Send + 'static) -> mpsc::Send
                         let (to, identity) = match olo_preview::edit::publish_bytes(&out, &to, &put, stop.as_deref()) {
                             Ok(written) => written,
                             Err(why) => {
-                                send(Event::SaveFailed { id, reason: why.to_string(), why: Some(why) });
+                                send(Event::SaveFailed { id, reason: super::save_reason(&to, &why), why: Some(why) });
                                 continue;
                             }
                         };

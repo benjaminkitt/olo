@@ -13,7 +13,10 @@ use std::{
     cmp::Reverse,
     collections::{BinaryHeap, VecDeque},
     io::BufReader,
-    sync::{Arc, atomic::Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -846,27 +849,23 @@ fn open(input: &Input) -> Result<Box<dyn Demux>, String> {
 
 /// The picture showing `at` seconds into `input` (the first after a seek
 /// there, as Viewer seeks), as RGBA: a video looked at without playing it
-/// (an agent checking what it recorded: `olo-screen video-frame`). On the
-/// caller's thread and a decoder's, done when it's out.
+/// (an agent checking what it recorded: `olo-screen video-frame`).
 pub fn picture_at(input: &Input, at: f64) -> Result<Image, String> {
-    let shared = Arc::new((Mutex::new(Shared { seek: Some(at.max(0.0)), ..Default::default() }), Condvar::new()));
-    let (s, i) = (shared.clone(), input.clone());
-    let worker = std::thread::Builder::new().name("video frame".into()).spawn(move || decode(&i, &s)).map_err(|e| e.to_string())?;
-    let (m, cv) = &*shared;
-    let mut sh = m.lock().unwrap();
-    // (The decoder says nothing as it queues: looked at now and then.)
-    while sh.queue.is_empty() && !sh.eof && sh.error.is_none() && !worker.is_finished() {
-        sh = cv.wait_timeout(sh, Duration::from_millis(10)).unwrap().0;
-    }
-    let first = sh.queue.front().map(|f| f.pic.picture(false, false, None));
-    sh.stop = true;
-    drop(sh);
-    cv.notify_all();
-    let ended = worker.join().map_err(|_| "the decoder failed".to_string())?;
-    match first {
-        Some(p) => Ok(p.into_image()),
-        None => Err(ended.err().unwrap_or_else(|| format!("nothing showing at {at} s"))),
-    }
+    one_picture(open(input)?, at, &AtomicBool::new(false))
+}
+
+pub(crate) fn edited_poster(reader: mp4::Mp4Reader<BufReader<Box<dyn ReadSeek>>>, video: media::Mp4Video, cancel: &AtomicBool) -> Result<Image, String> {
+    let movie = Mp4::from_track(reader, video)?;
+    let start = movie.time.edit.gap;
+    let end = movie.presentation_end().ok_or("no visible picture in the edit")?;
+    one_picture(Box::new(movie), start + (end - start) / 10., cancel)
+}
+
+fn one_picture(demux: Box<dyn Demux>, at: f64, cancel: &AtomicBool) -> Result<Image, String> {
+    let shared = (Mutex::new(Shared { seek: Some(at.max(0.0)), device: Device::Processor, ..Default::default() }), Condvar::new());
+    decode_stream(demux, &shared, "video frame", Some(cancel))?;
+    let frame = shared.0.lock().unwrap().queue.pop_front().ok_or_else(|| format!("nothing showing at {at} s"))?;
+    Ok(frame.pic.picture(false, false, None).into_image())
 }
 
 /// What has come before a seek's target, as the decoder goes to it.
@@ -1119,14 +1118,20 @@ fn next_time(times: &mut Pending, pts: Option<i64>) -> Option<(i64, i64)> {
         while times.peek().is_some_and(|Reverse((t, ..))| *t < pts) {
             times.pop();
         }
+        if times.peek().is_some_and(|Reverse((t, ..))| *t != pts) {
+            return None;
+        }
     }
     let Reverse((t, d, hidden)) = times.pop()?;
     (!hidden).then_some((t, d))
 }
 
 fn decode(input: &Input, shared: &(Mutex<Shared>, Condvar)) -> Result<(), String> {
+    decode_stream(open(input)?, shared, &input.name, None)
+}
+
+fn decode_stream(mut demux: Box<dyn Demux>, shared: &(Mutex<Shared>, Condvar), _name: &str, one: Option<&AtomicBool>) -> Result<(), String> {
     let (m, cv) = shared;
-    let mut demux = open(input)?;
     let codec = demux.codec();
     let (device, planes) = {
         let sh = m.lock().unwrap();
@@ -1192,6 +1197,12 @@ fn decode(input: &Input, shared: &(Mutex<Shared>, Condvar)) -> Result<(), String
         true
     };
     loop {
+        if let Some(cancel) = one {
+            let sh = m.lock().unwrap();
+            if cancel.load(Ordering::Relaxed) || sh.eof || !sh.queue.is_empty() {
+                return Ok(());
+            }
+        }
         ripen(m);
         {
             let mut sh = m.lock().unwrap();
@@ -1295,7 +1306,7 @@ fn decode(input: &Input, shared: &(Mutex<Shared>, Condvar)) -> Result<(), String
                     }
                 };
                 if let Some(e) = failed {
-                    tracing::info!("video {}: NVDEC: {e}; the processor decodes", input.name);
+                    tracing::info!("video {_name}: NVDEC: {e}; the processor decodes");
                     dec = Decoder::new(codec, demux.as_ref())?;
                     m.lock().unwrap().decoding = ON_PROCESSOR;
                     demux.seek(from);
@@ -1335,7 +1346,7 @@ fn decode(input: &Input, shared: &(Mutex<Shared>, Condvar)) -> Result<(), String
                     None => v.dec.flush(&mut va_out).err(),
                 };
                 if let Some(e) = failed {
-                    tracing::info!("video {}: VA-API: {e}; the processor decodes", input.name);
+                    tracing::info!("video {_name}: VA-API: {e}; the processor decodes");
                     dec = Decoder::new(codec, demux.as_ref())?;
                     m.lock().unwrap().decoding = ON_PROCESSOR;
                     demux.seek(from);
@@ -1522,7 +1533,12 @@ impl Mp4 {
     fn open(input: &Input) -> Result<Mp4, String> {
         let (f, size) = input.open()?;
         let reader = mp4::Mp4Reader::read_header(BufReader::new(f), size).map_err(|e| e.to_string())?;
-        let media::Mp4Video { id: track, codec, entries, hevc, colour, edit, .. } = media::mp4_video(&reader, || movie_header(input))?.ok_or("This video's format can't be played.")?;
+        let video = media::mp4_video(&reader, || movie_header(input))?.ok_or("This video's format can't be played.")?;
+        Self::from_track(reader, video)
+    }
+
+    fn from_track(reader: mp4::Mp4Reader<BufReader<Box<dyn ReadSeek>>>, video: media::Mp4Video) -> Result<Mp4, String> {
+        let media::Mp4Video { id: track, codec, entries, hevc, colour, edit, .. } = video;
         let time = Mp4Timeline::new(&reader.tracks()[&track], edit)?;
         let hevc = hevc.map(|config| (config, colour));
         Ok(Mp4 { track, codec, time, entries, hevc, colour, next: 1, reader })
@@ -1869,6 +1885,11 @@ mod tests {
         // The first visible picture starts in the middle of a dark packet.
         edit_fragment_pairs(&path, 400, 200);
         assert_eq!(all_pictures(&path), [0.0, 0.3]);
+        // Only the light fragment survives this edit. Its poster must
+        // not reveal a picture that was cut from the beginning.
+        edit_fragment_pairs(&path, 400, 600);
+        let poster = movie_info(&path).picture.unwrap();
+        assert!(poster.rgba[poster.rgba.len() / 2] > 110, "the poster shows the hidden fragment");
     }
 
     fn reordered_hevc(path: &std::path::Path) {
@@ -2028,6 +2049,9 @@ mod tests {
     fn decoder_pts_skips_suppressed_leading_pictures() {
         let mut times = Pending::from([Reverse((200, 100, false)), Reverse((0, 100, true)), Reverse((100, 100, true)), Reverse((300, 100, false))]);
         assert_eq!(next_time(&mut times, Some(200)), Some((200, 100)));
+        // A late picture has no timestamp left. The next visible one
+        // still needs its own time.
+        assert_eq!(next_time(&mut times, Some(100)), None);
         assert_eq!(next_time(&mut times, Some(300)), Some((300, 100)));
         assert!(times.is_empty());
     }

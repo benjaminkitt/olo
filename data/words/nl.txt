@@ -16814,6 +16814,21 @@ Zoek: woorden, kind:, result:, since:
 Search: words, program:, level:, since:
 Zoeken: woorden, program:, level:, since:
 
+All Columns
+Alle kolommen
+
+No rows.
+Geen rijen.
+
+No rows match.
+Geen overeenkomende rijen.
+
+{} table, {}
+{}-tabel, {}
+
+Only the first {} of {} are shown and searched.
+Van {1} worden alleen de eerste {0} getoond en doorzocht.
+
 Searching…
 Bezig met zoeken…
 

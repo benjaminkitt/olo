@@ -113,7 +113,7 @@ pub fn video(path: &Path, cancel: &Arc<AtomicBool>) -> Result<Update, String> {
     let source = Some(crate::input::Input::held(path, entry, &metadata));
     let mut m = Media { picture: None, title: name, subtitle: String::new(), rows: Vec::new(), duration: None, playable: false, video: true, note: "Video".into(), chapters: Vec::new(), source };
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let res = if matches!(ext.as_str(), "mkv" | "webm") { mkv(file, &mut m, cancel) } else { mp4(&file, metadata.len(), &mut m, cancel) };
+    let res = if matches!(ext.as_str(), "mkv" | "webm") { mkv(file, &mut m, cancel) } else { mp4(file, metadata.len(), &mut m, cancel) };
     if let Err(e) = res {
         tracing::debug!("video {}: {e}", path.display());
     }
@@ -123,8 +123,8 @@ pub fn video(path: &Path, cancel: &Arc<AtomicBool>) -> Result<Update, String> {
     Ok(Update::Body(Body::Media(m)))
 }
 
-fn mp4(file: &File, size: u64, m: &mut Media, cancel: &Arc<AtomicBool>) -> Result<(), String> {
-    let mut reader = file;
+fn mp4(file: File, size: u64, m: &mut Media, cancel: &Arc<AtomicBool>) -> Result<(), String> {
+    let mut reader: Box<dyn crate::input::ReadSeek> = Box::new(file);
     let header = moov(&mut reader, size);
     if let Some(bytes) = &header {
         m.chapters = mp4_chapters(bytes);
@@ -133,12 +133,13 @@ fn mp4(file: &File, size: u64, m: &mut Media, cancel: &Arc<AtomicBool>) -> Resul
     let mut r = mp4::Mp4Reader::read_header(BufReader::new(reader), size).map_err(|e| e.to_string())?;
     let audio = r.tracks().values().any(|t| t.media_type().ok() == Some(mp4::MediaType::AAC));
     m.duration = movie_seconds(&r);
-    let Some(Mp4Video { id, codec, width: w, height: h, entries, hevc, colour, edit }) = mp4_video(&r, || header)? else {
+    let Some(video) = mp4_video(&r, || header)? else {
         m.note = "MPEG-4 file".into();
         return Ok(());
     };
+    let (id, codec, w, h) = (video.id, video.codec, video.width, video.height);
     let t = &r.tracks()[&id];
-    m.duration = m.duration.or_else(|| edit.fragment_seconds(t));
+    m.duration = m.duration.or_else(|| video.edit.fragment_seconds(t));
     let name = match codec {
         Codec::H264 => "H.264",
         Codec::Hevc => "HEVC",
@@ -155,10 +156,18 @@ fn mp4(file: &File, size: u64, m: &mut Media, cancel: &Arc<AtomicBool>) -> Resul
     if audio {
         fmt += "; AAC audio";
     }
-    let display_colour = hevc.as_ref().map_or(colour, |config| olo_images::hevc::colour_of(config, colour));
+    let display_colour = video.hevc.as_ref().map_or(video.colour, |config| olo_images::hevc::colour_of(config, video.colour));
     m.rows.push(("Format".into(), fmt));
     m.rows.extend(colour_row(&display_colour));
     m.note = format!("{name} video, {w} × {h}");
+    if t.trak.edts.is_some() {
+        // A trim keeps earlier pictures that its decoder needs. Ask
+        // playback which picture actually shows within the edit.
+        m.playable = true;
+        m.picture = Some(crate::video::edited_poster(r, video, cancel)?);
+        return Ok(());
+    }
+    let Mp4Video { entries, hevc, colour, .. } = video;
     let count = t.sample_count();
     let target = (count / 10).max(1);
     let syncs = t.sync_samples().map_err(|e| e.to_string())?;

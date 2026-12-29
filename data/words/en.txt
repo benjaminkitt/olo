@@ -5574,6 +5574,11 @@ Search: names, CVEs, kind:, severity:, repo:
 Search: words, kind:, by:
 Search: words, kind:, result:, since:
 Search: words, program:, level:, since:
+All Columns
+No rows.
+No rows match.
+{} table, {}
+Only the first {} of {} are shown and searched.
 Searching…
 Second
 Second folder

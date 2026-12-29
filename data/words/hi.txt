@@ -16814,6 +16814,21 @@ Search: words, kind:, result:, since:
 Search: words, program:, level:, since:
 खोजें: शब्द, program:, level:, since:
 
+All Columns
+सभी कॉलम
+
+No rows.
+कोई पंक्ति नहीं है।
+
+No rows match.
+कोई पंक्ति मेल नहीं खाती।
+
+{} table, {}
+{} तालिका, {}
+
+Only the first {} of {} are shown and searched.
+{1} में से सिर्फ़ पहली {0} पंक्तियाँ दिखाई जाती हैं और खोजी जाती हैं।
+
 Searching…
 खोजा जा रहा है…
 

@@ -16814,6 +16814,21 @@ Buscar: palavras, kind:, result:, since:
 Search: words, program:, level:, since:
 Buscar: palavras, program:, level:, since:
 
+All Columns
+Todas as colunas
+
+No rows.
+Nenhuma linha.
+
+No rows match.
+Nenhuma linha corresponde à busca.
+
+{} table, {}
+Tabela {}, {}
+
+Only the first {} of {} are shown and searched.
+Das {1}, apenas as primeiras {0} aparecem na tabela e na busca.
+
 Searching…
 Buscando…
 

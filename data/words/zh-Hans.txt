@@ -16729,6 +16729,21 @@ Search: words, kind:, result:, since:
 Search: words, program:, level:, since:
 搜索：文字、program:、level:、since:
 
+All Columns
+所有列
+
+No rows.
+没有数据行。
+
+No rows match.
+没有匹配的行。
+
+{} table, {}
+{} 表格，{}
+
+Only the first {} of {} are shown and searched.
+共 {1}，仅显示和搜索前 {0} 行。
+
 Searching…
 正在搜索…
 
