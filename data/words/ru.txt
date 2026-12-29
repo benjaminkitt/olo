@@ -21124,6 +21124,9 @@ Token Manager не передал ничего для синхронизации
 Token Manager has this sign-in now. You can close this tab.
 Теперь этот вход есть у Token Manager. Вкладку можно закрыть.
 
+Token Manager is claiming a reset credit for this account. Try again when it’s done.
+Token Manager запрашивает кредит сброса для этого аккаунта. Повторите попытку после завершения запроса.
+
 Token Manager is off: clients use their own sign-ins from their next request.
 Token Manager выключен: клиенты используют собственные входы со следующего запроса.
 

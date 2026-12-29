@@ -20904,6 +20904,9 @@ Token Manager ने सिंक करने को कुछ नहीं द
 Token Manager has this sign-in now. You can close this tab.
 यह लॉगिन अब Token Manager के पास है। आप यह टैब बंद कर सकते हैं।
 
+Token Manager is claiming a reset credit for this account. Try again when it’s done.
+Token Manager इस खाते के लिए रीसेट क्रेडिट इस्तेमाल कर रहा है। यह काम पूरा होने पर फिर कोशिश करें।
+
 Token Manager is off: clients use their own sign-ins from their next request.
 Token Manager बंद है: क्लाइंट अगले अनुरोध से अपने लॉगिन इस्तेमाल करते हैं।
 

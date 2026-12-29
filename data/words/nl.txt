@@ -20904,6 +20904,9 @@ Token Manager gaf niets om te synchroniseren.
 Token Manager has this sign-in now. You can close this tab.
 Token Manager heeft deze aanmelding nu. U kunt dit tabblad sluiten.
 
+Token Manager is claiming a reset credit for this account. Try again when it’s done.
+Token Manager gebruikt nu vernieuwingstegoed voor dit account. Probeer het daarna opnieuw.
+
 Token Manager is off: clients use their own sign-ins from their next request.
 Token Manager staat uit: clients gebruiken vanaf hun volgende verzoek hun eigen aanmeldingen.
 

@@ -140,6 +140,9 @@ pub struct Pool {
     /// The saved accounts have been read (until then nothing is saved,
     /// so a keyring that isn't open yet can't cost them).
     pub loaded: bool,
+    /// Records accepted from the previous copy while the keyring
+    /// is locked. A restore never replays them onto its new rows.
+    before_open: Option<BeforeOpen>,
     /// How many times opening them has failed (`error` says why): what a
     /// sign-in kept until they're open watches, so it says why they
     /// didn't open rather than "Opening…" for ever.
@@ -290,14 +293,14 @@ impl Drop for Writer<'_> {
     }
 }
 
-/// Keep writers out between the last save and starting the next host.
-/// A failed start gives the running host its writers back.
-pub(crate) struct LastSave<'a> {
-    shared: &'a Shared,
+/// Keep writers out between the last save and starting the next copy.
+/// A failed start gives the running copy its writers back.
+pub struct LastSave {
+    shared: Arc<Shared>,
     stopped: bool,
 }
 
-impl Drop for LastSave<'_> {
+impl Drop for LastSave {
     fn drop(&mut self) {
         let mut writes = self.shared.writes.lock().unwrap();
         writes.finishing = false;
@@ -515,7 +518,6 @@ impl Shared {
         let (changed, meters) = crate::meters::and_written(changed);
         let shared = Shared::make(Saved::default(), None, Upstreams::from_env(), true, changed);
         crate::meters::start(&shared, meters);
-        shared.pool.lock().unwrap().loaded = false;
         // The clients turned off, and the pool itself, before the proxy
         // takes a request.
         for p in Provider::SERVED {
@@ -672,6 +674,7 @@ impl Shared {
             tracing::info!("pool: {elsewhere} account(s) have their sign-in kept on another computer’s Token Manager: not used here until signed in here again");
         }
         let mut dormant = false;
+        let mut booked = false;
         let ids: Vec<String> = {
             let mut p = self.pool.lock().unwrap();
             let mut ids: Vec<String> = p.saved.accounts.iter().chain(saved.accounts.iter()).map(|a| a.id.clone()).collect();
@@ -695,10 +698,20 @@ impl Shared {
             p.reset_at.clear();
             p.last_reset.clear();
             p.keeper_reset_id.clear();
+            let early = p.before_open.take();
             let at = now_ms();
             for id in &ids {
                 *p.identities.entry(id.clone()).or_default() += 1;
-                p.identity_at.insert(id.clone(), at);
+                // Opening the same vault for the first time preserves
+                // the sign-in. A restore replaces it, even for the same ID.
+                let since = if early.is_some() { p.account(id).map_or(at, |a| a.login) } else { at };
+                p.identity_at.insert(id.clone(), since);
+            }
+            if let Some(early) = early {
+                for late in early.records {
+                    booked |= Self::apply_late(&mut p, late);
+                }
+                let _ = early.ready.send(());
             }
             ids
         };
@@ -711,6 +724,9 @@ impl Shared {
         self.clients.lock().unwrap().clear();
         for id in &ids {
             self.bump_sync_gen(id);
+        }
+        if booked {
+            self.noted();
         }
         if dormant {
             tracing::info!("pool: an Antigravity account is in the vault from a build that served it: left there, never used (Token Manager serves Claude Code and Codex)");
@@ -745,7 +761,7 @@ impl Shared {
         let http = olo_net::PerNetwork::new(new_client);
         let capture_disk = lazy || store.is_some();
         let shared = Arc::new(Shared {
-            pool: Mutex::new(Pool { saved, loaded: true, ..Default::default() }),
+            pool: Mutex::new(Pool { saved, loaded: !lazy, ..Default::default() }),
             store: Mutex::new(store),
             writers: Default::default(),
             http,
@@ -872,9 +888,9 @@ impl Shared {
         Ok(Writer(self))
     }
 
-    /// Wait for a successful save with no newer work. The caller alone
-    /// retires the host. A delayed reply after a timeout cannot retire it.
-    pub(crate) fn last_save(&self, within: Duration) -> Result<LastSave<'_>, String> {
+    /// Wait for a successful save with no newer work. Hold the returned
+    /// guard until this copy retires or the new one fails to start.
+    pub fn last_save(&self, within: Duration) -> Result<LastSave, String> {
         let end = std::time::Instant::now() + within;
         let left = || end.saturating_duration_since(std::time::Instant::now());
         let late = || "Token Manager couldn’t finish saving its accounts in time.".to_owned();
@@ -886,9 +902,11 @@ impl Shared {
         if writes.finishing {
             return Err(late());
         }
+        // The desktop keeps the guard across the kit's exec callbacks.
+        let shared = self.me.get().and_then(std::sync::Weak::upgrade).ok_or("Token Manager has already stopped.")?;
         writes.finishing = true;
         drop(writes);
-        let last = LastSave { shared: self, stopped: false };
+        let last = LastSave { shared, stopped: false };
         loop {
             let writes = self.writes.lock().unwrap();
             let (writes, _) = self.idle.wait_timeout_while(writes, left(), |w| w.active != 0).unwrap();
@@ -1375,6 +1393,7 @@ impl Shared {
             error: p.error.clone(),
             save_error: p.save_error.clone(),
             loaded: p.loaded,
+            before_open: None,
             open_tries: p.open_tries,
             activity: Activity::default(),
             resets: p.resets.clone(),
@@ -1496,6 +1515,7 @@ impl Shared {
             };
             // (Not in the vault until its first save: neither served,
             // renewed nor carried meanwhile, `Pool::unsaved`.)
+            self.can_replace(&p, &account)?;
             taken_in(&mut p, &account);
             reauth_locked(&mut p, &account, credential, |a| set_said(a, said)).map(|r| ((account, r.name.clone(), true), r))
         };
@@ -1529,6 +1549,7 @@ impl Shared {
     fn reauth_with(self: &Arc<Self>, id: &str, credential: Credential, update: impl FnOnce(&mut Account)) -> Option<String> {
         let mut pool = self.pool.lock().unwrap();
         let _work = crate::ownership::admit(pool.account(id)?.provider).ok()?;
+        self.can_replace(&pool, id).ok()?;
         let r = reauth_locked(&mut pool, id, credential, update)?;
         drop(pool);
         let name = r.name.clone();
@@ -1604,6 +1625,15 @@ impl Shared {
         true
     }
 
+    /// Keep a claim on its original account until the provider replies.
+    /// An unanswered claim on disk alone must not block signing in again.
+    fn can_replace(&self, p: &Pool, id: &str) -> Result<(), String> {
+        if p.account(id).is_some_and(|a| a.redeeming.is_some()) && self.lock_for(&format!("redeem:{id}")).try_lock().is_err() {
+            return Err(/* words */ "Token Manager is claiming a reset credit for this account. Try again when it’s done.".into());
+        }
+        Ok(())
+    }
+
     /// Take an account out of the pool (not while it's serving).
     pub fn remove(&self, id: &str) -> Result<(), String> {
         {
@@ -1612,6 +1642,7 @@ impl Shared {
             if p.busy(id) {
                 return Err("It’s answering a request now; pause it and try again when that’s done.".into());
             }
+            self.can_replace(&p, id)?;
             settle_unclear_claims(&mut p, id);
             p.saved.accounts.retain(|a| a.id != id);
             p.saved.credentials.remove(id);
@@ -2059,17 +2090,23 @@ impl Shared {
         if let Some(held) = gates.iter().map(|g| g.clone().try_lock_owned().ok()).collect::<Option<Vec<_>>>() {
             return Some(held);
         }
-        // (Waited for on a thread of its own, so the wait has its limit:
-        // one that comes later is let go there.)
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::Builder::new()
-            .name("pool-claims".into())
-            .spawn(move || {
-                let held: Vec<_> = gates.into_iter().map(|g| g.blocking_lock_owned()).collect();
-                let _ = tx.send(held);
+        if within.is_zero() {
+            return None;
+        }
+        // Cancel the wait itself. A thread left waiting for Codex
+        // would keep Claude's gate long after the handover timed out.
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().ok()?;
+        runtime.block_on(async move {
+            tokio::time::timeout(within, async move {
+                let mut held = Vec::with_capacity(gates.len());
+                for gate in gates {
+                    held.push(gate.lock_owned().await);
+                }
+                held
             })
-            .ok()?;
-        rx.recv_timeout(within).ok()
+            .await
+            .ok()
+        })
     }
 
     /// Claim the credit `credit` of account `id` (None: the best manually
@@ -2580,6 +2617,14 @@ impl Shared {
                 }
             }
             return Err(Claimed::NotNow(e));
+        }
+        // A vault restored during the write may have replaced the row.
+        {
+            let p = self.pool.lock().unwrap();
+            let pending = p.account(id).and_then(|a| a.redeeming.as_ref());
+            if !p.loaded || p.identity(id) != claimed_as || pending.is_none_or(|(grant, key)| grant != &credit.id || key != &request) {
+                return Err(another());
+            }
         }
         // (When it was asked for: an Antigravity refusal recorded since
         // stands, whatever the reset clears; Astra's third review, #2.)
@@ -5203,6 +5248,8 @@ pub(crate) enum Late {
         usage: Usage,
         passed: bool,
         request: Request,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dispatched_at: Option<i64>,
     },
     /// Its meters, and a refusal's cooldown (the account's, or a model
     /// family's), as of `at`.
@@ -5223,6 +5270,11 @@ pub(crate) enum Late {
     },
 }
 
+struct BeforeOpen {
+    records: Vec<Late>,
+    ready: std::sync::mpsc::Sender<()>,
+}
+
 impl Shared {
     /// Retired: tell the copy at work `late` (`Drain::tell`); else nothing.
     fn tell_late(&self, late: &Late) {
@@ -5239,48 +5291,62 @@ impl Shared {
     /// Book what the copy handed over from tells (`Late`), as this copy
     /// books its own; what it saw before a reset confirmed here is old.
     pub(crate) fn book_late(&self, late: Late) {
-        {
-            let mut p = self.pool.lock().unwrap();
-            match late {
-                Late::Turn { id, name, provider, usage, passed, request } => {
-                    if let Some(a) = p.account_mut(&id) {
-                        if passed {
-                            a.record(&usage, &today(), request.at);
-                        }
-                        a.finished(request.clone());
-                    }
-                    p.activity.record(&request);
-                    p.served.push_back(Served { account: name, account_id: id, provider, request });
-                    while p.served.len() > 50 {
-                        p.served.pop_front();
-                    }
+        let booked = Self::apply_late(&mut self.pool.lock().unwrap(), late);
+        if booked {
+            self.noted();
+        }
+    }
+
+    fn apply_late(p: &mut Pool, late: Late) -> bool {
+        if !p.loaded {
+            return false;
+        }
+        match late {
+            Late::Turn { id, name, provider, usage, passed, request, dispatched_at } => {
+                // Older copies sent the end time and duration.
+                let at = dispatched_at.unwrap_or_else(|| request.at.saturating_mul(1000).saturating_sub(i64::try_from(request.ms).unwrap_or(i64::MAX)));
+                if p.identity_at.get(&id).is_some_and(|&r| r >= at) {
+                    return false;
                 }
-                Late::Seen { id, at, windows, cooldown, model_cooldown, paid, bucket } => {
-                    let to_ms = |v: i64| if v > 0 && v < 10_000_000_000 { v.saturating_mul(1000) } else { v };
-                    // (Of the old account's, where it was signed in as another
-                    // here since: Astra's second review, #10.)
-                    if p.reset_at.get(&id).is_some_and(|&r| to_ms(r) >= to_ms(at)) || p.identity_at.get(&id).is_some_and(|&r| r >= to_ms(at)) {
-                        return;
+                if let Some(a) = p.account_mut(&id).filter(|a| a.provider == provider) {
+                    if passed {
+                        a.record(&usage, &today(), request.at);
                     }
-                    if let Some(a) = p.account_mut(&id) {
-                        a.merge_windows(windows);
-                        if let Some(c) = cooldown {
-                            a.refuse_all(c);
-                        }
-                        if let Some((family, until)) = model_cooldown {
-                            a.refuse_model(&family, until);
-                        }
-                        if let Some((name, r)) = bucket {
-                            a.refuse_bucket(&name, &r.models, r.reset, r.until);
-                        }
-                        if let Some((family, model_only, until, meter)) = paid {
-                            a.now_paid(&family, model_only, until, &meter);
-                        }
+                    a.finished(request.clone());
+                } else {
+                    return false;
+                }
+                p.activity.record(&request);
+                p.served.push_back(Served { account: name, account_id: id, provider, request });
+                while p.served.len() > 50 {
+                    p.served.pop_front();
+                }
+            }
+            Late::Seen { id, at, windows, cooldown, model_cooldown, paid, bucket } => {
+                let to_ms = |v: i64| if v > 0 && v < 10_000_000_000 { v.saturating_mul(1000) } else { v };
+                // (Of the old account's, where it was signed in as another
+                // here since: Astra's second review, #10.)
+                if p.reset_at.get(&id).is_some_and(|&r| to_ms(r) >= to_ms(at)) || p.identity_at.get(&id).is_some_and(|&r| r >= to_ms(at)) {
+                    return false;
+                }
+                if let Some(a) = p.account_mut(&id) {
+                    a.merge_windows(windows);
+                    if let Some(c) = cooldown {
+                        a.refuse_all(c);
+                    }
+                    if let Some((family, until)) = model_cooldown {
+                        a.refuse_model(&family, until);
+                    }
+                    if let Some((name, r)) = bucket {
+                        a.refuse_bucket(&name, &r.models, r.reset, r.until);
+                    }
+                    if let Some((family, model_only, until, meter)) = paid {
+                        a.now_paid(&family, model_only, until, &meter);
                     }
                 }
             }
         }
-        self.noted();
+        true
     }
 
     /// Read what the copy this one took over from tells (`Drain::tell`),
@@ -5288,12 +5354,41 @@ impl Shared {
     pub fn follow_predecessor(self: &Arc<Self>) {
         let Some(pipe) = self.drain.told_by_predecessor() else { return };
         let weak = Arc::downgrade(self);
+        let mut opening = {
+            let mut p = self.pool.lock().unwrap();
+            (!p.loaded).then(|| {
+                let (ready, wait) = std::sync::mpsc::channel();
+                p.before_open = Some(BeforeOpen { records: Vec::new(), ready });
+                wait
+            })
+        };
         let _ = std::thread::Builder::new().name("pool-late".into()).spawn(move || {
             use std::io::BufRead as _;
             for line in std::io::BufReader::new(std::fs::File::from(pipe)).lines() {
                 let (Ok(line), Some(s)) = (line, weak.upgrade()) else { break };
                 match serde_json::from_str::<Late>(&line) {
-                    Ok(late) => s.book_late(late),
+                    Ok(late) => {
+                        if let Some(wait) = &opening {
+                            let mut p = s.pool.lock().unwrap();
+                            if let Some(early) = p.before_open.as_mut() {
+                                early.records.push(late);
+                                // Read ahead up to 128 atomic pipe messages.
+                                // Then let the pipe limit further arrivals.
+                                if early.records.len() < 128 {
+                                    continue;
+                                }
+                                drop(p);
+                                drop(s);
+                                if wait.recv().is_err() {
+                                    break;
+                                }
+                                opening = None;
+                                continue;
+                            }
+                            opening = None;
+                        }
+                        s.book_late(late);
+                    }
                     Err(e) => tracing::warn!("pool: what the copy handed over from told: {e}"),
                 }
             }
@@ -5586,7 +5681,7 @@ impl Drop for Finish {
             if let Some((windows, paid)) = late_paid {
                 s.tell_late(&Late::Seen { id: self.id.clone(), at: self.dispatched_at, windows, cooldown: None, model_cooldown: None, paid: Some(paid), bucket: None });
             }
-            s.tell_late(&Late::Turn { id: self.id.clone(), name: self.name.clone(), provider: self.provider, usage, passed, request });
+            s.tell_late(&Late::Turn { id: self.id.clone(), name: self.name.clone(), provider: self.provider, usage, passed, request, dispatched_at: Some(self.dispatched_at) });
         }
         // (What it used, bookkeeping: saved with the next, or soon.)
         s.noted();
@@ -6531,12 +6626,91 @@ mod tests {
         // A turn: its usage counted, its request among those served.
         let request =
             Request { at: now(), model: "gpt-5".into(), client: "codex".into(), outcome: Outcome::Completed, status: 200, ms: 5, usage: Usage { requests: 1, input_tokens: 11, output_tokens: 4 } };
-        s.book_late(Late::Turn { id: "a".into(), name: "a".into(), provider: Provider::Codex, usage: request.usage.clone(), passed: true, request });
+        s.book_late(Late::Turn { id: "a".into(), name: "a".into(), provider: Provider::Codex, usage: request.usage.clone(), passed: true, request, dispatched_at: None });
         let p = s.snapshot();
         assert_eq!((p.account("a").unwrap().total.input_tokens, p.served.len()), (11, 1));
     }
 
     const HANG_GUARD: Duration = Duration::from_secs(75);
+
+    #[test]
+    fn a_timed_out_handover_releases_the_other_providers_claims() {
+        let mut saved = Saved::default();
+        saved.accounts.push(Account::new("a".into(), "A".into(), Provider::Claude));
+        let s = Shared::new(saved, None, Upstreams::fake("http://127.0.0.1:0"), || {});
+        let _codex = s.claims_gate(Provider::Codex).blocking_lock_owned();
+        assert!(s.claims_closed(Duration::from_millis(100)).is_none());
+        // Claude has no credits. Its answer must not wait for Codex.
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        rt.block_on(async {
+            tokio::time::timeout(Duration::from_secs(1), s.redeem("a")).await.expect("a cancelled restart still holds Claude").expect_err("no grant");
+        });
+    }
+
+    fn previous_turn() -> serde_json::Value {
+        let usage = Usage { requests: 1, input_tokens: 11, output_tokens: 4 };
+        let request = Request { at: now(), model: "gpt-5".into(), client: "codex".into(), outcome: Outcome::Completed, status: 200, ms: 5, usage: usage.clone() };
+        serde_json::json!({"late":"turn","id":"a","name":"A","provider":Provider::Codex,"usage":usage,"passed":true,"request":request})
+    }
+
+    #[test]
+    fn the_first_vault_open_keeps_what_the_previous_copy_finished() {
+        let dir = crate::test_dir::new("pool-");
+        let path = dir.path().join("pool.vault");
+        let disk = Store::with_key(path.clone(), [7; 32]);
+        let mut saved = Saved::default();
+        let mut a = Account::new("a".into(), "A".into(), Provider::Codex);
+        a.login = now_ms() - 60_000;
+        saved.accounts.push(a);
+        disk.save(&saved).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let s = Shared::make(Saved::default(), Some(Store::with_key(path, [7; 32])), Upstreams::fake("http://127.0.0.1:0"), true, move || {
+            let _ = tx.send(());
+        });
+        let old = crate::drain::Drain::default();
+        s.drain.took_over_from(old.finishing().unwrap());
+        s.follow_predecessor();
+        old.retire();
+        let until = now() + 600;
+        let seen = serde_json::json!({"late":"seen","id":"a","at":now_ms()-10_000,"windows":[],"cooldown":until});
+        assert!(old.tell(&seen.to_string()));
+        // An older copy sends a turn without its dispatch time.
+        assert!(old.tell(&previous_turn().to_string()));
+        old.finished();
+        assert!(!s.drain.overlapping());
+        s.take_opened(None, disk.read().unwrap());
+        let end = std::time::Instant::now() + HANG_GUARD;
+        loop {
+            let snapshot = s.snapshot();
+            if !snapshot.served.is_empty() {
+                break;
+            }
+            rx.recv_timeout(end.saturating_duration_since(std::time::Instant::now())).expect("the handover sent no turn");
+        }
+        s.keep(HANG_GUARD).unwrap();
+        let saved = disk.read().unwrap();
+        let a = &saved.accounts[0];
+        assert_eq!((a.cooldown_until, a.total.input_tokens), (Some(until), 11));
+    }
+
+    #[test]
+    fn a_previous_copys_turn_does_not_count_on_a_replacement_account() {
+        let mut saved = Saved::default();
+        let mut a = Account::new("a".into(), "A".into(), Provider::Codex);
+        a.email = Some("pat@example.invalid".into());
+        saved.accounts.push(a);
+        let s = Shared::new(saved, None, Upstreams::fake("http://127.0.0.1:0"), || {});
+        let mut turn = previous_turn();
+        turn["dispatched_at"] = (now_ms() - 10_000).into();
+        let signed_in = SignedInAs { email: Some("sam@example.invalid".into()), plan: None, org: None, separate: true };
+        let credential = Credential { access: "sam".into(), refresh: None, expires_at: None, account_id: None };
+        s.reauth_as("a", credential, signed_in).unwrap();
+        s.book_late(serde_json::from_value(turn).unwrap());
+        let p = s.snapshot();
+        let a = p.account("a").unwrap();
+        assert_eq!(a.total.input_tokens, 0);
+        assert!(a.recent.is_empty());
+    }
 
     #[test]
     fn a_busy_pool_can_stop_while_requests_keep_arriving() {

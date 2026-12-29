@@ -129,6 +129,7 @@ pub enum Msg {
     /// `olo-pool --restart` over the pool's socket): a copy of this app
     /// takes over while this one finishes ([`hand_over`]).
     Restart,
+    RestartFailed,
     /// The pool turned on or off, as it was written (`clients::set_off`).
     PowerSet(bool, Result<(), String>),
     /// Codex's own service restarted (its process), or why not.
@@ -1806,7 +1807,7 @@ impl Hub {
             Act::Remove(id) => {
                 let name = self.shared.snapshot().account(&id).map(|a| a.name.clone()).unwrap_or_default();
                 let done = self.shared.remove(&id).map(|()| olo_kit::tr!("{} left Token Manager.", name).to_string());
-                self.set_note(Some(done.map_or_else(|e| (e, true), |m| (m, false)).into()));
+                self.set_note(Some(done.map_or_else(|e| (olo_kit::words::of_said(&e), true), |m| (m, false)).into()));
             }
             Act::Enable(id, on) => {
                 if let Err(why) = self.shared.set_enabled(&id, on) {
@@ -2070,7 +2071,7 @@ impl Hub {
                 // (What came of one whose account was signed in again since
                 // isn't said over the newer one's.)
                 match outcome {
-                    Err(e) if self.ops.lock().unwrap().current(op, target.as_deref()) => self.set_note(Some((e, true).into())),
+                    Err(e) if self.ops.lock().unwrap().current(op, target.as_deref()) => self.set_note(Some((olo_kit::words::of_said(&e), true).into())),
                     Err(_) => {}
                     Ok(k) => {
                         let latest = self.ops.lock().unwrap().latest_for(op, &k.id);
@@ -2113,11 +2114,19 @@ impl Hub {
                 // (Said while the copy starts; it takes the window with it.
                 // Where it couldn't start, this one serves on, and says so.)
                 self.restarting = true;
-                self.tell();
-                if hand_over(&self.shared, &self.open, &self.proxy) != Handover::Started {
-                    self.restarting = false;
-                    self.set_note(Some((said::still_running().to_owned(), true).into()));
+                let (shared, open, proxy) = (self.shared.clone(), self.open.clone(), self.proxy.clone());
+                let started = std::thread::Builder::new().name("pool-restart".into()).spawn(move || {
+                    if hand_over(&shared, &open, &proxy) != Handover::Started {
+                        proxy.send(Msg::RestartFailed);
+                    }
+                });
+                if started.is_err() {
+                    self.proxy.send(Msg::RestartFailed);
                 }
+            }
+            Msg::RestartFailed => {
+                self.restarting = false;
+                self.set_note(Some((said::still_running().to_owned(), true).into()));
             }
             Msg::PowerSet(on, done) => match done {
                 Ok(()) => {
@@ -5809,9 +5818,19 @@ pub fn start(app: &mut AppCx, hub: Hub, service: bool) {
     // are for the new version too.)
     let thaw = flags.clone();
     let failed = shared.clone();
+    let before_exec = shared.clone();
+    let held = Arc::new(std::sync::Mutex::new(None));
+    let resume = held.clone();
     olo_kit::on_upgrade_check(
-        |file| olo_token_pool::replacement::check(file, olo_token_pool::replacement::ACCOUNT_DESKTOP),
+        move |file| {
+            let lock = olo_token_pool::replacement::check(file, olo_token_pool::replacement::ACCOUNT_DESKTOP)?;
+            // The kit can still try exec after a separate copy failed
+            // to start. A claim in progress defers this attempt too.
+            *held.lock().unwrap() = Some(save_for_copy(&before_exec, Duration::ZERO)?);
+            Ok(lock)
+        },
         move || {
+            resume.lock().unwrap().take();
             thaw.thaw();
             failed.drain.end();
         },
@@ -5983,6 +6002,31 @@ fn hand_over(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy) -> Handover 
     if !shared.drain.for_a_copy(&mut cmd) {
         return Handover::InPlace;
     }
+    hand_over_when_saved(shared, Duration::from_secs(120), |held| start_copy(shared, open, proxy, exe, cmd, held))
+}
+
+struct SavedForCopy {
+    _writers: olo_token_pool::gateway::LastSave,
+    _claims: Vec<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+fn save_for_copy(shared: &Arc<Shared>, within: Duration) -> std::io::Result<SavedForCopy> {
+    let claims = shared.claims_closed(within).ok_or_else(|| std::io::Error::other("a reset claim is still under way"))?;
+    let writers = shared.last_save(store::LOCK_WAIT.saturating_add(Duration::from_secs(5))).map_err(std::io::Error::other)?;
+    Ok(SavedForCopy { _writers: writers, _claims: claims })
+}
+
+fn hand_over_when_saved(shared: &Arc<Shared>, within: Duration, start: impl FnOnce(SavedForCopy) -> Handover) -> Handover {
+    match save_for_copy(shared, within) {
+        Ok(held) => start(held),
+        Err(e) => {
+            tracing::warn!("keeping the running pool: {e}");
+            Handover::Refused
+        }
+    }
+}
+
+fn start_copy(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy, exe: olo_token_pool::replacement::Program, mut cmd: std::process::Command, held: SavedForCopy) -> Handover {
     let finishing = shared.drain.finishing();
     match &finishing {
         Some(fd) => {
@@ -5995,11 +6039,6 @@ fn hand_over(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy) -> Handover 
         }
     };
     olo_kit::instance::close();
-    let claims = shared.claims_closed(Duration::from_secs(120));
-    if claims.is_none() {
-        tracing::warn!("pool: a reset claim is still under way after two minutes; handing over beside it");
-    }
-    shared.flush();
     // (The windows' state, and the separate sign-ins in play as of now,
     // after the claims' wait, held so until the copy has them: none begun,
     // none let go meanwhile. The copy follows each on, `Hub::resume`.)
@@ -6025,6 +6064,7 @@ fn hand_over(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy) -> Handover 
         Err(e) => {
             open.thaw();
             shared.drain.finished();
+            drop(held);
             tracing::warn!("pool: couldn’t start the new version beside this one ({e}); upgrading the old way");
             olo_kit::instance::listen(crate::APP_ID, proxy.clone());
             return Handover::InPlace;
@@ -6032,6 +6072,7 @@ fn hand_over(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy) -> Handover 
     };
     tracing::info!(pid = child.id(), "pool: the new version takes every new request; finishing what this one has");
     shared.drain.retire();
+    drop(held);
     // (Each sign-in in play the copy's now, once it says it took them, its
     // wait here stopped as it is; one it didn't take ended here.)
     if let Some((r, w)) = took {
@@ -6039,7 +6080,6 @@ fn hand_over(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy) -> Handover 
         said_on(&r, TOOK_WITHIN);
     }
     let ending = open.handed_over(&hand_over_id);
-    drop(claims);
     proxy.send(Msg::HandedOver);
     proxy.send(Msg::CloseWindows);
     let weak = Arc::downgrade(shared);
@@ -6118,6 +6158,49 @@ mod tests {
     fn a_hub(proxy: Proxy) -> Hub {
         let shared = Shared::new(olo_token_pool::store::Saved::default(), None, olo_token_pool::upstream::Upstreams::fake("http://127.0.0.1:9"), || {});
         Hub::new(shared, 0, proxy)
+    }
+
+    #[test]
+    fn desktop_handover_defers_an_upgrade_during_a_claim() {
+        let shared = a_hub(listening().0).shared.clone();
+        let _claim = shared.claims_closed(Duration::ZERO).unwrap();
+        let reply = hand_over_when_saved(&shared, Duration::ZERO, |_| panic!("a copy started during a reset claim"));
+        assert!(matches!(reply, Handover::Refused));
+        assert!(!shared.drain.retired());
+    }
+
+    #[test]
+    fn desktop_handover_keeps_unsaved_accounts_here_until_the_vault_recovers() {
+        use olo_token_pool::{
+            store::{Saved, Store},
+            upstream::Upstreams,
+        };
+        let dir = Scratch::new("pool-save");
+        let folder = dir.0.path().join("vault");
+        std::fs::write(&folder, b"blocked").unwrap();
+        let store = || Store::with_key(folder.join("pool.vault"), [7; 32]);
+        let shared = Shared::new(Saved::default(), Some(store()), Upstreams::fake("http://127.0.0.1:9"), || {});
+        shared.set_never_credits(true);
+        let reply = hand_over_when_saved(&shared, Duration::from_secs(75), |_| panic!("a copy started without the account settings"));
+        assert!(matches!(reply, Handover::Refused));
+        assert!(!shared.drain.retired());
+        std::fs::remove_file(&folder).unwrap();
+        shared.keep(Duration::from_secs(75)).unwrap();
+        assert!(store().read().unwrap().never_credits);
+    }
+
+    #[test]
+    fn desktop_handover_holds_writes_until_the_copy_starts() {
+        let shared = a_hub(listening().0).shared.clone();
+        let within = Duration::from_secs(75);
+        let reply = hand_over_when_saved(&shared, within, |_held| {
+            assert!(shared.claims_closed(Duration::ZERO).is_none());
+            assert!(shared.keep(within).is_err(), "a write passed the last save");
+            Handover::InPlace
+        });
+        assert!(matches!(reply, Handover::InPlace));
+        shared.keep(within).unwrap();
+        assert!(shared.claims_closed(within).is_some());
     }
 
     fn carried(dir: &std::path::Path, target: &str, read: bool) -> Carried {

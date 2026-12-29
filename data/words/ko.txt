@@ -20794,6 +20794,9 @@ Token Manager가 동기화할 것을 주지 않았습니다.
 Token Manager has this sign-in now. You can close this tab.
 이제 Token Manager가 이 로그인을 갖고 있습니다. 이 탭을 닫아도 됩니다.
 
+Token Manager is claiming a reset credit for this account. Try again when it’s done.
+Token Manager가 이 계정의 초기화 크레딧을 신청하고 있습니다. 신청이 끝나면 다시 시도하세요.
+
 Token Manager is off: clients use their own sign-ins from their next request.
 Token Manager가 꺼져 있습니다. 클라이언트는 다음 요청부터 자체 로그인을 사용합니다.
 

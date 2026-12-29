@@ -2079,6 +2079,82 @@ async fn a_request_never_sends_an_old_sign_ins_token_as_the_new_ones() {
     assert!(got.iter().skip(1).all(|(_, t)| t == "other"), "the old sign-in's token sent after it was signed in as another: {got:?}");
 }
 
+/// A reset has left the pool. Its account has to be there when the
+/// answer arrives, even if the operator signs in again or removes it.
+#[ignore = "live: Token Manager, real processes and sockets"]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claim_awaiting_its_answer_keeps_its_account() {
+    use std::sync::{OnceLock, Weak};
+    let state = claims_state();
+    let grants = [("a", "ga")];
+    let pool: Arc<OnceLock<Weak<Shared>>> = Arc::default();
+    let attempts = Arc::new(OnceLock::new());
+    let (in_claim, tried) = (pool.clone(), attempts.clone());
+    let said = || gateway::SignedInAs { email: Some("sam@example.invalid".into()), plan: None, org: None, separate: true };
+    let replace = move |s: &Arc<Shared>| s.take_sign_in(Some("a"), account("other", 3, 18000), cred("other"), said(), |_| true);
+    let answer: Answer = Arc::new(move |_, _, _| {
+        let s = in_claim.get().unwrap().upgrade().unwrap();
+        let replaced = replace(&s).is_ok_and(|a| a.is_some());
+        let renewed_as_another = s.reauth_as("a", cred("other"), said()).is_some();
+        let removed = s.remove("a").is_ok();
+        let other_removed = s.remove("b").is_ok();
+        let _ = tried.set((replaced, renewed_as_another, removed, other_removed));
+        (200, json!({"result": "reset"}))
+    });
+    let fake = claims_fake(state.clone(), grants.to_vec(), std::time::Duration::ZERO, answer);
+    let (shared, _, _) = out_of_quota(&["a", "b"], &grants, fake).await;
+    shared.pool.lock().unwrap().account_mut("a").unwrap().email = Some("pat@example.invalid".into());
+    pool.set(Arc::downgrade(&shared)).unwrap();
+    let result = shared.redeem("a").await;
+    assert_eq!(attempts.get(), Some(&(false, false, false, true)), "a replacement or removal crossed the claim");
+    result.unwrap();
+    assert_eq!(claimed_grants(&state), ["ga"]);
+    let saved = shared.snapshot();
+    let a = saved.account("a").unwrap();
+    assert_eq!(a.email.as_deref(), Some("pat@example.invalid"));
+    assert!(a.redeeming.is_none() && a.credits.is_empty());
+    assert!(replace(&shared).unwrap().is_some(), "the claim is now settled");
+    shared.remove("a").unwrap();
+}
+
+#[ignore = "live: Token Manager, real processes and sockets"]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claim_awaiting_its_answer_blocks_sync_only_until_cancelled() {
+    let received = Arc::new(tokio::sync::Notify::new());
+    let answer = Arc::new(tokio::sync::Notify::new());
+    let (sent, wait) = (received.clone(), answer.clone());
+    let fake = Router::new().route("/api/organizations/{org}/reset_rate_limits", post(move || {
+        let (sent, wait) = (sent.clone(), wait.clone());
+        async move {
+            sent.notify_one();
+            wait.notified().await;
+            axum::Json(json!({"result":"reset"}))
+        }
+    }));
+    let (s, _, _) = out_of_quota(&["a"], &[("a", "ga")], fake).await;
+    s.pool.lock().unwrap().account_mut("a").unwrap().email = Some("pat@example.invalid".into());
+    let claiming = s.clone();
+    let claim = tokio::spawn(async move { claiming.redeem("a").await });
+    tokio::time::timeout(Duration::from_secs(10), received.notified()).await.expect("no claim reached the provider");
+
+    let incoming = |name: &str| gateway::Synced {
+        provider: Provider::Claude, name: name.into(), email: Some(format!("{name}@example.invalid")),
+        plan: None, org: None, login: now() * 1000, for_id: None, credential: cred(name),
+    };
+    let batch = vec![incoming("sam"), incoming("pat")];
+    let first = s.take(batch.clone(), "desktop");
+    claim.abort();
+    let cancelled = claim.await;
+    answer.notify_one();
+    assert!(cancelled.unwrap_err().is_cancelled());
+    assert!(first.is_err(), "Sync changed the sign-in before the answer");
+    assert_eq!(s.snapshot().saved.accounts.len(), 1, "Sync took part of a refused batch");
+    let pending = s.snapshot().account("a").unwrap().redeeming.clone();
+    assert!(pending.is_some());
+    assert_eq!(s.take(batch, "desktop").unwrap().len(), 2, "a cancelled claim still holds the account");
+    assert_eq!(s.snapshot().account("a").unwrap().redeeming, pending, "the same account needs the same request ID");
+}
+
 /// Signed in as another account while its reset claim renews its sign-in:
 /// the claim is given up, never made with the old one's grant as the new
 /// one's, nor anything of it settled on the new one (Neon's and Astra's

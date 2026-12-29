@@ -20904,6 +20904,9 @@ O Token Manager não entregou nada para sincronizar.
 Token Manager has this sign-in now. You can close this tab.
 O Token Manager já tem este login. Você pode fechar esta aba.
 
+Token Manager is claiming a reset credit for this account. Try again when it’s done.
+O Token Manager está usando um crédito de renovação para esta conta. Tente novamente quando terminar.
+
 Token Manager is off: clients use their own sign-ins from their next request.
 O Token Manager está desligado: os clientes usam os próprios logins a partir da próxima solicitação.
 

@@ -20794,6 +20794,9 @@ Token Manager 沒有交出可同步的內容。
 Token Manager has this sign-in now. You can close this tab.
 Token Manager 已收到此登入。您可以關閉此分頁。
 
+Token Manager is claiming a reset credit for this account. Try again when it’s done.
+Token Manager 正在為此帳號申請重設點數。請在申請完成後再試一次。
+
 Token Manager is off: clients use their own sign-ins from their next request.
 Token Manager 已關閉：用戶端從下一個要求起使用各自的登入。
 

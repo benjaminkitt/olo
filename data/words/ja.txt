@@ -20794,6 +20794,9 @@ Token Managerから同期するものが渡されませんでした。
 Token Manager has this sign-in now. You can close this tab.
 Token Managerがこのサインインを受け取りました。このタブは閉じてかまいません。
 
+Token Manager is claiming a reset credit for this account. Try again when it’s done.
+Token Managerがこのアカウントのリセット用クレジットを申請しています。完了してからもう一度お試しください。
+
 Token Manager is off: clients use their own sign-ins from their next request.
 Token Managerはオフです。クライアントは次のリクエストから自身のサインインを使います。
 

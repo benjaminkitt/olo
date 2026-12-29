@@ -527,7 +527,8 @@ async fn hand_over<R: Reach>(giver: Giver<'_, R>, from_name: &str, ids: Vec<Stri
     match ask_surely(to, &Ask::Take { accounts: accounts.clone(), from: from_name.to_owned() }).await {
         Ok(took) => serde_json::from_value(took["taken"].clone()).map_err(|_| olo_kit::words::tr("Token Manager there answered something else.").to_string()),
         Err(Failed::Refused(why)) => {
-            let why = why.trim_end_matches('.').to_owned();
+            let why = olo_kit::words::of_said(&why);
+            let why = why.trim_end_matches(['.', '。', '।']);
             Err(match giver.ask(Ask::Take { accounts, from: from_name.to_owned() }).await {
                 Ok(_) => olo_kit::tr!("{} couldn’t take the accounts ({}). Nothing was moved.", to_name, why).to_string(),
                 Err(_) => olo_kit::tr!("{} couldn’t take the accounts ({}). They’re still marked as given: sync them again.", to_name, why).to_string(),
