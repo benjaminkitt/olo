@@ -482,9 +482,9 @@ FILES BOTH WAYS (send a file to the person; a file the person pasted):
         A file the person pasted or dropped into your terminal is in your own folder, read-only,
         its path typed at your prompt (…/agents/ID/files/NAME): read it there, copy it to change it;
         it goes once older than the tree's retention_days, so copy what you need longer than that
-  oa file pasted TREE HANDLE [--rm NAME… | --all]
-                                                 A person's: what was pasted into an agent (name,
-        size, when), and removing it (the folder holds 4 GB)
+  oa file pasted TREE HANDLE [--rm [--] NAME… | --all]
+        List or remove files pasted into an agent’s folder (people only, 4 GB).
+        For names that start with --, put -- after --rm, as in --rm -- --draft
 
 REMOTE TOKEN MANAGER & AGENT SCREENS:
   oa pool status                                 Show accounts, quota and usage (people only)
@@ -733,8 +733,10 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
         let rest: Vec<String> = args[2..].iter().filter(|a| *a != "--json").cloned().collect();
         return crate::pin_file_cmd::run(&rest, json);
     }
-    // An MCP server can take its own --json after the separator.
-    let options = if args[0] == "mcp" { before_flags(&args).0.len() } else { args.len() };
+    // After the separator, --json can be a pasted filename or an MCP server's option.
+    let mut command = args.iter().map(String::as_str).filter(|arg| *arg != "--json");
+    let pasted = command.next() == Some("file") && command.next() == Some("pasted");
+    let options = if args[0] == "mcp" || pasted { before_flags(&args).0.len() } else { args.len() };
     let json_out = args[..options].iter().any(|a| a == "--json");
     let clean: Vec<String> = args.into_iter().enumerate().filter_map(|(i, a)| (i >= options || a != "--json").then_some(a)).collect();
     if clean.is_empty() {
@@ -810,7 +812,7 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
 
     // (`--allow-sudo` of `oa agent add`, `lead launch` and `assist`, before ARMADA-HOST-15
     // (2026-12-08): taken, and said to do nothing.)
-    if clean[0] != "daemon" && clean.iter().any(|w| w == "--allow-sudo") {
+    if clean[0] != "daemon" && !pasted && clean.iter().any(|w| w == "--allow-sudo") {
         eprintln!("note: --allow-sudo does nothing now: an agent may use sudo as the host account may");
     }
     let guarded_fill = clean[0] == "screen" && matches!(clean.get(1).map(String::as_str), Some("fill" | "paste-secret"));
@@ -2463,17 +2465,16 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 Some("rm") if args.len() > 3 => Ok(Request::DeliveryRemove { tree_id, item_ids: args[3..].to_vec() }),
                 Some("pasted") => {
                     let handle = a(3).filter(|h| !h.starts_with("--")).map(str::to_owned).ok_or("missing HANDLE")?;
-                    let all = args.iter().any(|x| x == "--all");
-                    let names: Vec<String> = args.iter().skip_while(|x| *x != "--rm").skip(1).take_while(|x| !x.starts_with("--")).cloned().collect();
-                    let rm = args.iter().any(|x| x == "--rm");
-                    match (rm, all) {
-                        (false, false) => Ok(Request::PastedList { tree_id, handle }),
-                        (true, false) if !names.is_empty() => Ok(Request::PastedRemove { tree_id, handle, agent_id: None, names, all: false }),
-                        (false, true) => Ok(Request::PastedRemove { tree_id, handle, agent_id: None, names: Vec::new(), all: true }),
-                        _ => Err("usage: oa file pasted TREE HANDLE [--rm NAME… | --all]".into()),
-                    }
+                    let (names, all) = match &args[4..] {
+                        [] => return Ok(Request::PastedList { tree_id, handle }),
+                        [all] if all == "--all" => (Vec::new(), true),
+                        [rm, sep, names @ ..] if rm == "--rm" && sep == "--" && !names.is_empty() => (names.to_vec(), false),
+                        [rm, names @ ..] if rm == "--rm" && !names.is_empty() && names.iter().all(|name| !name.starts_with("--")) => (names.to_vec(), false),
+                        _ => return Err("usage: oa file pasted TREE HANDLE [--rm [--] NAME… | --all]".into()),
+                    };
+                    Ok(Request::PastedRemove { tree_id, handle, agent_id: None, names, all })
                 }
-                _ => Err("usage: oa file send PATH… [--note TEXT] | oa file list TREE | oa file rm TREE ITEM… | oa file pasted TREE HANDLE [--rm NAME… | --all]".into()),
+                _ => Err("usage: oa file send PATH… [--note TEXT] | oa file list TREE | oa file rm TREE ITEM… | oa file pasted TREE HANDLE [--rm [--] NAME… | --all]".into()),
             }
         }
         Some("activity") => {

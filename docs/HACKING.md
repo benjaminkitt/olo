@@ -63462,7 +63462,12 @@ in it is a fixture, a demo or a painted stand-in):
     the account's can reach it); its name is made safe (its last part,
     no hidden marks, 255 bytes) and numbered " 2" where taken
     (`renameat2` with `RENAME_NOREPLACE`, through the folder's own fd:
-    never a path followed), mode 0600. A run started before the daemon
+    never a path followed), mode 0600. The daemon reserves
+    `.olo-part-` for work in progress and `.olo-message-` for long
+    messages. If a pasted name starts with either prefix, the
+    daemon drops the leading dot before numbering the file. It
+    returns the path it saved. Other dotfiles keep their names.
+    A run started before the daemon
     took files has no such folder shown, and a put to it says to
     restart it; an agent not running has the folder made by the put,
     and its next run shows it (a message with files waits in the inbox
@@ -63528,14 +63533,18 @@ in it is a fixture, a demo or a painted stand-in):
     one: a pipe's open waits for a writer.
   - *What was pasted* is a person's to list and remove, never an
     agent's: `PastedList` / `PastedRemove` (`oa file pasted TREE HANDLE
-    [--rm NAME… | --all]`; Agent ▸ Remove Pasted Files…, on for any
+    [--rm [--] NAME… | --all]`; Agent ▸ Remove Pasted Files…, on for any
     agent that takes files and not while a paste is under way: chosen,
     it reads the list then, says so where there is nothing, and
     otherwise asks in an alert saying how many and how much, Cancel the
     default; Remove takes the names the alert counted, never what was
     pasted since, through `take_away`, and on the host it was read on
     alone: another connected meanwhile, nothing is asked of it. Nothing
-    is read as an agent is shown). Names are of the folder only,
+    is read as an agent is shown). For a name starting with `--`,
+    use `--rm --` before the list. For example, `oa file pasted t b
+    --rm -- --all --json` removes the files named `--all` and
+    `--json`. If an option is invalid, `oa` sends no removal
+    request. Names are of the folder only,
     each unlinked through its descriptor; a name not there refuses the
     whole call, and a file that can't be removed is refused as
     `not_removed`. (An older host said that went well, so the app and

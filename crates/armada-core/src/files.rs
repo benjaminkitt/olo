@@ -739,10 +739,14 @@ fn scan_files(folder: &HeldDir, mut see: impl FnMut(&str, libc::stat)) -> std::i
     Ok(())
 }
 
+fn reserved_prefix(name: &str) -> bool {
+    name.starts_with(PART) || name.starts_with(MESSAGE_FILE)
+}
+
 fn pasted_files(folder: &HeldDir, handle: &str) -> Result<Vec<PastedFile>, (String, String)> {
     let mut files = Vec::new();
     scan_files(folder, |name, st| {
-        if !name.starts_with(PART) && !name.starts_with(MESSAGE_FILE) && !transcript(name) {
+        if !reserved_prefix(name) && !transcript(name) {
             files.push(PastedFile { name: name.to_owned(), size: st.st_size as u64, at_ms: st.st_mtime * 1000 });
         }
     })
@@ -1087,6 +1091,8 @@ pub(super) fn receive_bytes(reader: &mut impl std::io::Read, file: &mut impl std
 /// Part `part` of `folder` given the first free name of `name`'s ("name 2.ext", …): never
 /// over one there. Its name.
 fn place(folder: &HeldDir, part: &str, name: &str) -> std::io::Result<String> {
+    // Numbering alone would keep a reserved prefix and hide the paste from its owner.
+    let name = if reserved_prefix(name) { name.trim_start_matches('.') } else { name };
     for n in 1..=10_000 {
         let want = f::numbered(name, n);
         if transcript(&want) {
@@ -1553,6 +1559,27 @@ pub(super) mod tests {
         assert!(listed(asked(Principal::Operator, rm(&[], true))).is_empty());
         assert!(names(&folder).is_empty());
         assert!(folder.parent().unwrap().join("beside.txt").exists());
+
+        // A paste can share a name with a staged file or a long message. Keep
+        // both originals and return the names the person can list and remove.
+        for name in [".olo-part-draft", ".olo-message-id.txt", "olo-message-id.txt"] {
+            std::fs::write(folder.join(name), b"kept").unwrap();
+        }
+        let mut pasted = Vec::new();
+        for name in ["./.olo-part-draft", ".olo-message-id.txt", ".env"] {
+            let put = put(&eng, "b", name, b"new");
+            let path = std::path::PathBuf::from(put.path.expect("the path returned for a paste"));
+            assert_eq!(std::fs::read(&path).unwrap(), b"new");
+            pasted.push(path.file_name().unwrap().to_str().unwrap().to_owned());
+        }
+        let files = listed(asked(Principal::Operator, list()));
+        assert!(pasted.iter().all(|name| files.iter().any(|(file, _)| file == name)), "{pasted:?} missing from {files:?}");
+        assert_eq!(pasted, ["olo-part-draft", "olo-message-id 2.txt", ".env"]);
+        let names: Vec<_> = pasted.iter().map(String::as_str).collect();
+        assert_eq!(listed(asked(Principal::Operator, rm(&names, false))), [("olo-message-id.txt".to_owned(), 4)]);
+        for name in [".olo-part-draft", ".olo-message-id.txt", "olo-message-id.txt"] {
+            assert_eq!(std::fs::read(folder.join(name)).unwrap(), b"kept");
+        }
     }
 
     #[test]
