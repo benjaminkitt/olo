@@ -227,9 +227,8 @@ impl ArmadaApp {
         if self.host_key() != shows.host {
             return;
         }
-        if self.active_tree.as_deref() != Some(shows.tree_id.as_str())
-            && let Some(i) = self.trees.iter().position(|t| t.tree_id == shows.tree_id)
-        {
+        if self.active_tree.as_deref() != Some(shows.tree_id.as_str()) {
+            let Some(i) = self.shown_projects().position(|t| t.tree_id == shows.tree_id) else { return };
             self.message(Msg::SelectTree(i), cx);
         }
         if let Some(agent) = shows.agent {
@@ -240,9 +239,76 @@ impl ArmadaApp {
             self.pin_reveal(shows.item_id.clone(), cx);
         }
         if shows.tab == MainTab::Activity
+            && self.activity.host == shows.host
+            && self.activity.tree_id.as_ref() == Some(&shows.tree_id)
             && let Ok(seq) = shows.item_id.parse::<u64>()
         {
             self.activity_select(seq, cx);
         }
     }
+}
+
+#[test]
+fn a_filtered_notification_cannot_select_another_hosts_item() {
+    use crate::{
+        activity_tab::{Filter, tests::item},
+        heard_while_listed::{local, window_of},
+        projects::test_host::{ask, project, serve, status},
+    };
+    use olo_armada_proto::{Request, ResponseData, activity::ActivityPage};
+    fn click(app: &mut ArmadaApp, tree: &str, cx: &mut Cx<ArmadaApp>) {
+        app.show_arrival(Shows { host: app.host_key(), tree_id: tree.into(), tab: MainTab::Activity, agent: None, item_id: "7".into() }, cx);
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::TestDir::new("arrival-host");
+    let hosts = ["Office", "Studio"].map(|host| {
+        let sock = dir.join(format!("{host}.sock"));
+        let _ = serve(&sock, move |request| {
+            let mut status = status(true);
+            status.activity = true;
+            let trees = vec![project("site", "Site", 0)];
+            Ok(match request {
+                Request::Hello { .. } => ResponseData::Hello { status, profile: Default::default(), trees, presence: vec![], queued_notifications: vec![] },
+                Request::TreeList => ResponseData::Trees(trees),
+                Request::DaemonStatus => ResponseData::DaemonStatus(status),
+                Request::ActivityList { kinds, .. } if kinds.is_empty() => {
+                    let mut row = item(7);
+                    row.line = format!("{host} stopped");
+                    ResponseData::Activity(ActivityPage { items: vec![row], total: 1, ..Default::default() })
+                }
+                Request::ActivityList { .. } => ResponseData::Activity(ActivityPage::default()),
+                _ => ResponseData::Ok,
+            })
+        });
+        local(host, &sock)
+    });
+    let window = window_of(hosts.into());
+    olo_kit::lint::until_drawn(&window, "Office activity", |app, _| app.activity.listed);
+    let files_only = || {
+        ask(&window, |app, cx| app.activity_set_filter(Filter::Files, cx));
+        olo_kit::lint::until_drawn(&window, "only files", |app, _| !app.activity.asking && app.activity.items.is_empty());
+    };
+    files_only();
+    ask(&window, |app, cx| {
+        click(app, "site", cx);
+        app.message(Msg::SelectHost(1), cx);
+    });
+    olo_kit::lint::until_drawn(&window, "Studio activity", |app, _| app.connected_host_id.as_deref() == Some("Studio") && app.activity.listed);
+    ask(&window, |app, cx| app.activity_set_filter(Filter::All, cx));
+    olo_kit::lint::until_drawn(&window, "Studio's own item", |app, _| app.activity.items.iter().any(|i| i.line == "Studio stopped"));
+    assert!(ask(&window, |app, _| app.activity.selected.is_empty()), "Office selected Studio’s event 7");
+    files_only();
+    ask(&window, |app, cx| {
+        click(app, "site", cx);
+        app.activity_set_filter(Filter::All, cx);
+    });
+    olo_kit::lint::until_drawn(&window, "all items again", |app, _| !app.activity.asking && !app.activity.items.is_empty());
+    ask(&window, |app, cx| {
+        assert!(app.activity.selected.is_empty(), "clearing the filter revived the old click");
+        click(app, "gone", cx);
+        assert!(app.activity.selected.is_empty(), "a missing project selected Site’s event 7");
+        click(app, "site", cx);
+        assert!(app.activity.selected.contains(&7));
+    });
+    window.close();
 }

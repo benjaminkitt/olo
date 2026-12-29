@@ -267,7 +267,11 @@ impl ArmadaApp {
         }
         let status = (self.tab == MainTab::Board).then(|| self.board_pane.view.index());
         let job = (status == Some(BoardView::Jobs.index())).then(|| self.chosen_job()).flatten().map(|j| &j.job_id);
-        let activity = if self.tab == MainTab::Activity { self.activity.want.or_else(|| (self.activity.selected.len() == 1).then(|| *self.activity.selected.first().unwrap())) } else { None };
+        let activity = if self.tab == MainTab::Activity {
+            self.activity.want.map(|item| item.seq).or_else(|| (self.activity.selected.len() == 1).then(|| *self.activity.selected.first().unwrap()))
+        } else {
+            None
+        };
         let pin = (self.tab == MainTab::Pins).then_some(self.navigation.pin.as_ref()).flatten();
         // Files hides the agent from menu commands. Keep its ID so
         // closing the file manager after a reload returns to that agent.
@@ -397,7 +401,7 @@ impl ArmadaApp {
         if p.source.is_some() {
             return true;
         }
-        let (trees, tree, agents, pins) = if self.connected_host_id.as_ref() == Some(&d.host) && self.conn.is_some() {
+        let (trees, tree, agents, pins) = if self.foreground_host(&d.host) {
             (&self.trees, &self.active_tree, &self.agents, &self.pins)
         } else if let Some(s) = self.connections.listing(&d.host) {
             (&s.trees, &s.active_tree, &s.agents, &s.pins)
@@ -506,7 +510,7 @@ impl ArmadaApp {
             }
             return;
         };
-        let front = self.connected_host_id.as_ref() == Some(&d.host);
+        let front = self.foreground_host(&d.host);
         let listed = if front { self.active_tree.as_ref() } else { self.connections.listing(&d.host).and_then(|s| s.active_tree.as_ref()) };
         let tree = d.tree.as_ref().filter(|tree| p.source.is_some() || Some(*tree) != listed).cloned();
         let activity =
@@ -602,8 +606,7 @@ impl ArmadaApp {
     pub(super) fn visit_failed(&mut self, host: &str, cx: &mut Cx<Self>) {
         if self.navigation.pending.as_ref().is_some_and(|p| p.visits.here().to.host == host) {
             self.navigation.cancel_visit();
-            self.toast = Some((olo_kit::words::tr("Unreachable").to_owned(), true));
-            cx.invalidate();
+            self.say(olo_kit::words::tr("Unreachable").to_owned(), true, cx);
         }
     }
 
@@ -644,8 +647,7 @@ impl ArmadaApp {
             }
             Ok(Visited::Gone) => self.try_step(pending.visits, pending.by, cx),
             Err(()) => {
-                self.toast = Some((olo_kit::words::tr("Unreachable").to_owned(), true));
-                cx.invalidate();
+                self.say(olo_kit::words::tr("Unreachable").to_owned(), true, cx);
             }
         }
     }
@@ -661,7 +663,7 @@ impl ArmadaApp {
     }
 
     fn listed_jobs(&self, host: &str) -> &[JobRecord] {
-        if self.connected_host_id.as_deref() == Some(host) { &self.jobs } else { self.connections.listing(host).map_or(&[], |s| &s.jobs) }
+        if self.foreground_host(host) { &self.jobs } else { self.connections.listing(host).map_or(&[], |s| &s.jobs) }
     }
 
     fn arrive(&mut self, mut pending: Pending, mut loaded: Loaded, cx: &mut Cx<Self>) {
@@ -677,7 +679,7 @@ impl ArmadaApp {
             return;
         }
         if loaded.project.is_none() {
-            let listed = if self.connected_host_id.as_ref() == Some(&d.host) { self.active_tree.as_ref() } else { self.connections.listing(&d.host).and_then(|s| s.active_tree.as_ref()) };
+            let listed = if self.foreground_host(&d.host) { self.active_tree.as_ref() } else { self.connections.listing(&d.host).and_then(|s| s.active_tree.as_ref()) };
             if listed != d.tree.as_ref() {
                 return;
             }
@@ -704,8 +706,7 @@ impl ArmadaApp {
         let host = d.host.clone();
         self.selected_files = None;
         self.navigation.installing = Some(d.clone());
-        let changed_host = self.connected_host_id.as_ref() != Some(&host);
-        if changed_host {
+        if !self.foreground_host(&host) {
             self.connect_host(&host, cx);
         }
         if let Some(snap) = loaded.project
@@ -823,6 +824,7 @@ impl ArmadaApp {
             self.restore_pin(name, p.pin_offset, cx);
         }
         if d.tab == MainTab::Activity {
+            self.activity.want = None;
             let read = page.is_some();
             if let Some(page) = page {
                 self.activity_put_query(query, cx);
@@ -830,7 +832,6 @@ impl ArmadaApp {
             } else {
                 self.activity_search_for(query, cx);
             }
-            self.activity.want = None;
             self.activity.selected.clear();
             self.activity_sync_rows();
             // (Its row selected, or waited for where the list is still to come. In a list

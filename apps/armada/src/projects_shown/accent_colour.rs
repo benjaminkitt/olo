@@ -265,7 +265,16 @@ fn a_projects_accent_colour_is_shown_read_and_changed_from_the_project_menu() {
         app.command("project.accent.purple", cx);
         app.command("project.accent.pink", cx);
     });
-    assert!(comes_to_show(&window, &olo_kit::tr!("The project’s accent colour wasn’t changed: {}", "the store is busy")), "the refusal isn't said");
+    let refused = olo_kit::tr!("The project’s accent colour wasn’t changed: {}", "the store is busy");
+    assert!(comes_to_show(&window, &refused), "the refusal isn't said");
+    // The background Activity read can fail after the colour change.
+    ask(&window, |app, cx| {
+        use crate::activity_tab::{ActivityMsg, Asked};
+        let from = Arc::downgrade(app.conn.as_ref().unwrap());
+        let asked = Asked { wanted: app.activity.wanted, sort: app.activity_order(), past: false, restart: false, fresh: Vec::new() };
+        app.message(Msg::Activity(ActivityMsg::Listed(from, asked, Err("busy".into()))), cx);
+    });
+    assert!(shows(&window, &refused), "a background read replaced the refusal");
     assert_eq!(edits(&asked), [edit_of("shop", "pink")], "purple asked again, or pink not asked");
     assert_eq!(read(&window), (here(Some("purple")), Some(tr("Purple").to_owned())));
     // None chosen: cleared on the host, and no strip.
