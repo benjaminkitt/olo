@@ -67,6 +67,16 @@ describe the incidents in which they were used.
   whose `profile.test` is true. `tools/dev/stay-home` runs each test
   binary in an empty home by default. Pass `--populated` for a seeded home.
 
+- **Keep the screenshot tools' Python paths local to the test.**
+  On ben-pc, exporting `PYTHONPATH` and `LD_LIBRARY_PATH` for Pillow
+  before `jato dev test` changed the inputs of the compiler and the
+  C build scripts. Set them in the test runner or on the Python
+  command that takes the picture. Python's `-I` ignores `PYTHONPATH`.
+  On the interrupted run Jato 0.23.3 reported a nonempty directory
+  while restoring the previous build. With the compiler environment
+  back in place, Jato recovered the previous build on the next run.
+  The Tracker reveal test passed and the caches stayed intact.
+
 - **On NixOS, run `ui-lint` with Python that has Pillow.**
   `/usr/bin/python3` may not exist. Invoke `python3 tools/dev/ui-lint`;
   the lint starts `tsession` with that same interpreter.
