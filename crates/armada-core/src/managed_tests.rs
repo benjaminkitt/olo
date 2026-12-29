@@ -1424,6 +1424,38 @@ fn a_switch_needs_preflight_and_an_exact_reopened_roster() {
 }
 
 #[test]
+fn a_desktop_with_scheduling_permission_does_not_block_the_managed_writer() {
+    let proc = tempfile::tempdir().unwrap();
+    let dir = proc.path();
+    let root = dir.join("account");
+    fs::create_dir(&root).unwrap();
+    let denied = || writes_in(dir, &root, "CODEX_HOME", Err(io::Error::from_raw_os_error(libc::EACCES)));
+    for (name, command, permitted, desktop) in [
+        ("olo-session", "olo-session\0", 0x80_0000, true),
+        ("olo-session", "/opt/olo/olo-session\0--tty-udev\0", 0x80_0000, true),
+        ("olo-app-server", "/opt/olo/olo-app-server\0--tty-udev\0", 0x80_0000, true),
+        ("olo-session", "olo-session\0--headless\x001280x800\0", 0x80_0000, false),
+        ("olo-session", "olo-session\0", 0, false),
+        ("olo-session", "olo-session\0", 0x80_0001, false),
+        ("olo-session", "olo-session\0--tty-udev", 0x80_0000, false),
+        ("codex", "olo-session\0", 0x80_0000, false),
+        ("olo-session", "/bin/codex\0", 0x80_0000, false),
+    ] {
+        fs::write(dir.join("status"), format!("Name:\t{name}\nCapPrm:\t{permitted:016x}\nCapEff:\t0000000000800000\n")).unwrap();
+        fs::write(dir.join("cmdline"), command).unwrap();
+        if desktop {
+            assert!(!denied().unwrap(), "{command:?}");
+            let failed = writes_in(dir, &root, "CODEX_HOME", Err(io::Error::from_raw_os_error(libc::EIO)));
+            assert_eq!(failed.unwrap_err().raw_os_error(), Some(libc::EIO));
+            fs::write(dir.join("environ"), format!("CODEX_HOME={}\0", root.display())).unwrap();
+            assert!(writes_in(dir, &root, "CODEX_HOME", fs::File::open(dir.join("environ"))).unwrap());
+        } else {
+            assert_eq!(denied().unwrap_err().kind(), io::ErrorKind::PermissionDenied, "{command:?}");
+        }
+    }
+}
+
+#[test]
 fn an_unrelated_private_process_does_not_block_a_mode_change() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("cmdline");
