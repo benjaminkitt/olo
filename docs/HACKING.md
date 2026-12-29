@@ -22257,10 +22257,12 @@ is drawn and its read-back queued in the frame (`screenshot::start`,
 `render::offscreen_start`), an EGL native fence after it, and the fence's
 fd in the event loop finishes it when it signals (`headless::read_back`,
 `screenshot::finish`: mapped without waiting, copied, saved on a thread;
-with no fence to make, at once as before). The DRM backend still takes
-its shots at once (`screenshot::take`, the two together: the person's own
-Screenshot app, now and then; making it wait for a fence too needs a
-DRM seat to try it on, so it's in TODO's Blocked). Measured as above: the frame's part 5.3–5.5
+with no fence to make, at once as before). DRM batches a display's screenshots
+behind one EGL fence. A native file descriptor wakes the event loop.
+For a fence without one, the loop checks at most every 8 ms. A missing
+or replaced renderer or a 10 s timeout returns an error. Drivers
+without EGL sync support still map the pixels immediately.
+The measurements above were on the headless backend. The frame's part 5.3–5.5
 → 0.35 ms (slowest 0.4), the read-back's 1.6 ms when the fence signals
 (the copy; slowest 1.95), so a shot holds the loop about 2 ms rather than
 5.4; the round trip the same 32 ms.

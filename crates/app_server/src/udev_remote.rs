@@ -169,10 +169,10 @@ fn draw(state: &mut AnvilState<UdevData>, output: &Output) -> bool {
         warn!("remote desktop: no renderer for its display");
         return false;
     };
+    let mut pending = Vec::new();
     for shot in state.ipc.shots_for(output) {
         let overlays = if locked { crate::lock::elements(&state.lock, &mut renderer, output) } else { Vec::new() };
-        crate::screenshot::take::<_, GlesTexture>(
-            &mut state.ipc,
+        pending.push(crate::screenshot::start::<_, GlesTexture>(
             shot,
             &mut renderer,
             output,
@@ -182,8 +182,9 @@ fn draw(state: &mut AnvilState<UdevData>, output: &Output) -> bool {
             desktop_color,
             locked,
             (state.pointer.current_location(), crate::cursor::pictured(&crate::saver::shown_cursor(&state.saver, &state.cursor_status))),
-        );
+        ));
     }
+    super::submit_shots(&state.handle, &mut state.backend_data.readbacks, &mut state.ipc, primary, &mut renderer, pending);
     crate::render::let_go_of_kept_target();
     // What the service captures (and any other program's share).
     state.captures.finish();
