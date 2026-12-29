@@ -1730,4 +1730,6 @@
 ,{"time": "2026-12-29T01:52:20", "title": "Token Manager before fitting the German summary", "caption": "The last word ran into the scroll bar beside Team Plus.", "image": "2026-12-29/015220-token-manager-before-fitting-the-german-summary.png"}
 ,{"time": "2026-12-29T01:52:20", "title": "Token Manager keeps the failure count in view", "caption": "At 346 points wide both counts fit. The full totals are available in the tip and the control tree.", "image": "2026-12-29/015220-token-manager-keeps-the-failure-count-in-view.png"}
 ,{"time": "2026-12-29T01:52:58", "title": "Default Apps keeps a kind that could not be saved", "caption": "If adding a file kind fails, the panel reports the error and keeps the name, extensions and app ready for another attempt.", "image": "2026-12-29/015258-default-apps-keeps-a-kind-that-could-not-be-save.png"}
+,{"time": "2026-12-29T02:20:03", "title": "A long movie title in Deskbar", "caption": "Deskbar shortens the middle of a 3,000-character title. The receiver, playback state and controls still fit.", "image": "2026-12-29/022003-a-long-movie-title-in-deskbar.png"}
+,{"time": "2026-12-29T02:20:03", "title": "A narrow Save panel in German", "caption": "The full name fits in the field. The question wraps so the last word, “Ersetzen?”, stays visible.", "image": "2026-12-29/022003-a-narrow-save-panel-in-german.png"}
 ]

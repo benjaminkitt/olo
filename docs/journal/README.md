@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### A narrow Save panel in German
+
+*02:20*
+
+The full name fits in the field. The question wraps so the last word, “Ersetzen?”, stays visible.
+
+![A narrow Save panel in German](2026-12-29/022003-a-narrow-save-panel-in-german.png)
+
+### A long movie title in Deskbar
+
+*02:20*
+
+Deskbar shortens the middle of a 3,000-character title. The receiver, playback state and controls still fit.
+
+![A long movie title in Deskbar](2026-12-29/022003-a-long-movie-title-in-deskbar.png)
+
 ### Default Apps keeps a kind that could not be saved
 
 *01:52*
