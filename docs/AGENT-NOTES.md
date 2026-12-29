@@ -10299,6 +10299,14 @@ variables with `JATO_KEY_ENV=VAR1,VAR2`, pass runtime test settings with
 `--test-env KEY=VALUE`, and run `JATO_CACHE_TESTS=0 jato dev test -p PKG`
 for live uncached dev test runs with normal output capture.
 
+For a Doctor regression under umask 002, set the mask inside the test
+runner. Starting Jato under that mask gives every dependency a different
+build key (`build_profile_tag` in Jato's `src/command.rs`). On 2026-12-29
+the first clue was a cold rustc target probe followed by unrelated misses
+on proc-macro2 and quote. With the usual build mask, a runner that sets
+002 and then calls `exec "$@"` for Doctor kept the build warm. All four
+SSH configuration tests passed.
+
 Passing `--message-format` or `--manifest-path` bypasses the shared view.
 For launchers that need built binaries to survive subsequent dev
 commands, use `jato dev build --export-executables DIR -p PKG` (without
