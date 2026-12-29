@@ -118,6 +118,8 @@ fn sample(font: &Font, key: &Key) -> Option<Art> {
     };
     let letters = font.samples();
     let mark = proof(&letters, 18., 38.).or_else(|| proof(&letters, 15., 38.))?;
-    let name = if font.family.chars().all(|ch| ch.is_whitespace() || font.covers(ch)) { proof(&font.family, style::PLAIN_SIZE + 1., 320.) } else { None };
+    // A symbol face can map every letter of its name to ornaments.
+    // Keep its sample mark and let the list draw the name in the UI font.
+    let name = if !font.symbolic && font.family.chars().all(|ch| ch.is_whitespace() || font.covers(ch)) { proof(&font.family, style::PLAIN_SIZE + 1., 320.) } else { None };
     Some(Art { mark, name })
 }

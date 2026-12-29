@@ -92,6 +92,7 @@ pub struct Entry {
     pub weights: Vec<u16>,
     pub variable: bool,
     pub mono: bool,
+    pub symbolic: bool,
     pub sloped: bool,
     pub glyphs: u16,
     pub class: &'static str,
@@ -162,12 +163,11 @@ impl Entry {
 
 // Noto Sans Mono leaves post.isFixedPitch unset. Its OS/2 PANOSE
 // proportion names the fixed pitch even though some symbols span two cells.
-fn fixed_pitch(face: &Face<'_>) -> bool {
-    face.is_monospaced() || face.raw_face().table(Tag::from_bytes(b"OS/2")).is_some_and(|table| table.get(32) == Some(&2) && table.get(35) == Some(&9))
+fn fixed_pitch(face: &Face<'_>, os2: &[u8]) -> bool {
+    face.is_monospaced() || (os2.get(32) == Some(&2) && os2.get(35) == Some(&9))
 }
 
-fn category(face: &Face<'_>, family: &str) -> &'static str {
-    let os2 = face.raw_face().table(Tag::from_bytes(b"OS/2")).unwrap_or_default();
+fn category(os2: &[u8], family: &str) -> &'static str {
     let family = family.to_lowercase();
     match (os2.get(32), os2.get(33), os2.get(30)) {
         (Some(3), _, _) | (_, _, Some(10)) => "Script",
@@ -408,7 +408,8 @@ pub fn inspect(path: &Path, stamp: Stamp, bytes: &[u8], source: Source) -> io::R
             if coverage.is_empty() {
                 return Err(invalid());
             }
-            let class = category(&face, &family);
+            let os2 = face.raw_face().table(Tag::from_bytes(b"OS/2")).unwrap_or_default();
+            let class = category(os2, &family);
             let axes = face
                 .variation_axes()
                 .into_iter()
@@ -445,7 +446,9 @@ pub fn inspect(path: &Path, stamp: Stamp, bytes: &[u8], source: Source) -> io::R
                 weight,
                 weights,
                 variable: face.is_variable(),
-                mono: fixed_pitch(&face),
+                mono: fixed_pitch(&face, os2),
+                // OS/2 family class 12 and PANOSE family kind 5 identify symbol faces.
+                symbolic: os2.get(30) == Some(&12) || os2.get(32) == Some(&5),
                 sloped: face.is_italic() || face.is_oblique(),
                 glyphs: face.number_of_glyphs(),
                 search,

@@ -448,6 +448,34 @@ fn the_specimen_uses_the_selected_weight_and_the_glyph_grid_maps_real_characters
 }
 
 #[test]
+fn a_symbol_font_keeps_its_family_name_readable_after_the_sample_arrives() {
+    use olo_kit::{agent, lint, review};
+    // The Fedora dingbats face maps ASCII letters and digits to ornaments.
+    let path = Path::new("/usr/share/fonts/urw-base35/D050000L.otf");
+    if !path.is_file() {
+        return;
+    }
+    let _lint = lint::Lint::new();
+    let font = face(path, Source::System);
+    let name = font.family.clone();
+    let fonts = vec![font.clone(), face(&fixture(), Source::Bundled)];
+    let window = olo_kit::open_window(olo_kit::WindowOptions::new("Font Book", 860., 540.), Workspace::empty);
+    window.update(move |v, cx| {
+        v.fonts = fonts;
+        v.filter(cx);
+    });
+    lint::until_drawn(&window, "the dingbats sample", move |v, cx| {
+        let p = theme::palette();
+        [p.list_item_text, p.list_selected_item_text].into_iter().any(|ink| v.samples.get(&samples::Key::new(&font, cx.scale_factor(), ink)).is_some())
+    });
+    let rows = lint::drawn(&window, |cx| agent::tree(cx).nodes);
+    let text = lint::drawn(&window, review::drawn_text);
+    window.close();
+    let row = rows.iter().find(|r| r.role == "Row" && r.name.as_deref().is_some_and(|s| s.starts_with(name.as_str()))).unwrap();
+    assert!(text.iter().any(|t| t.label == name && (row.x..row.x + row.width).contains(&t.left) && (row.y..row.y + row.height).contains(&t.baseline)));
+}
+
+#[test]
 fn layered_color_glyphs_reach_the_proof_and_the_character_grid() {
     // The Fedora emoji fixture is optional on other desktops.
     let source = Path::new("/usr/share/fonts/google-noto-color-emoji-fonts/Noto-COLRv1.ttf");
