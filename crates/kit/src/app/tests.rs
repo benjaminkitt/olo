@@ -253,9 +253,21 @@ fn a_display_change_keeps_the_width_the_view_just_requested() {
         cx.resize_window(now(632., 518.));
     });
     lint::settle(&window);
-    let fitted = lint::drawn(&window, |cx| cx.viewport_size());
+    assert_eq!(lint::drawn(&window, |cx| cx.viewport_size()), now(632., 518.));
+
+    // At 1.25× the 630 pt window has a 788 px buffer. Fit its height
+    // here and move it to a 1.5× display. A 946 px buffer would blur.
+    lint::drawn(&window, |cx| {
+        cx.set_headless_scale(1.25);
+        cx.resize_window(now(788. / 1.25, 600.));
+    });
+    lint::until_drawn(&window, "the capped height at 1.25×", |_, cx| cx.scale_factor() == 1.25 && cx.viewport_size().height == px(518.));
+    lint::settle(&window);
+    lint::drawn(&window, |cx| cx.set_headless_scale(1.5));
+    lint::until_drawn(&window, "the 1.5× display", |_, cx| cx.scale_factor() == 1.5);
+    let drawn = lint::drawn(&window, |cx| (f32::from(cx.viewport_size().width) * cx.scale_factor()).round());
     window.close();
-    assert_eq!(fitted, now(632., 518.));
+    assert_eq!(drawn, 945.);
 }
 
 /// A fitted view chooses its layout using the room inside the Frame.

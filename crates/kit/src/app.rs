@@ -547,7 +547,15 @@ fn fitted(design: (f32, f32), narrowest: f32, fixed: bool, viewport: Size<Pixels
     // whose columns stack) is as wide as the room has for it, down to
     // that, and scrolled only down: at its own width, scrolled across,
     // its second column was cut mid-word (Opus's look, 2026-11-28).
-    let width = |down: bool| if fixed { design.0.min(room.0 - if down { bar } else { 0.0 }).max(narrowest.min(design.0)) } else { f32::from(viewport.width) };
+    let width = |down: bool| {
+        if fixed {
+            design.0.min(room.0 - if down { bar } else { 0.0 }).max(narrowest.min(design.0))
+        } else {
+            // A height change keeps the logical width. Carrying the buffer's
+            // extra fraction of a point can add a pixel on the next display.
+            f32::from(viewport.width).round()
+        }
+    };
     let mut down = need > room.1 + 0.5;
     // (The person's size is the person's: only a fixed one is held to
     // the room across, the bar down its side with it.)
