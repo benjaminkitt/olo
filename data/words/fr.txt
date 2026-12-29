@@ -37652,6 +37652,15 @@ Enregistrer les modifications de « {} » avant de revenir à la version enreg
 Save changes to “{}” before moving on?
 Enregistrer les modifications de « {} » avant de continuer ?
 
+Some folder names can’t be shown.
+Certains noms de dossier ne peuvent pas être affichés.
+
+The folder path isn’t valid UTF-8.
+Le chemin du dossier n’est pas en UTF-8 valide.
+
+The host couldn’t start reading it.
+L’hôte n’a pas pu commencer la lecture.
+
 Stop recording and save the video before logging out?
 Arrêter l’enregistrement et sauvegarder la vidéo avant de vous déconnecter ?
 

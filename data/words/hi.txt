@@ -37649,6 +37649,15 @@ Save changes to “{}” before reverting?
 Save changes to “{}” before moving on?
 आगे बढ़ने से पहले “{}” में किए बदलाव सहेजें?
 
+Some folder names can’t be shown.
+कुछ फ़ोल्डरों के नाम नहीं दिखाए जा सकते।
+
+The folder path isn’t valid UTF-8.
+फ़ोल्डर का पाथ मान्य UTF-8 में नहीं है।
+
+The host couldn’t start reading it.
+होस्ट इसे पढ़ना शुरू नहीं कर सका।
+
 Stop recording and save the video before logging out?
 लॉगआउट करने से पहले रिकॉर्डिंग रोककर वीडियो सहेजें?
 

@@ -12436,6 +12436,9 @@ Save changes to “{}” before closing?
 Save changes to “{}” before quitting?
 Save changes to “{}” before reverting?
 Save changes to “{}” before moving on?
+Some folder names can’t be shown.
+The folder path isn’t valid UTF-8.
+The host couldn’t start reading it.
 Stop recording and save the video before logging out?
 Stop recording and save the video before restarting?
 Stop recording and save the video before shutting down?

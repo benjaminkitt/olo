@@ -604,8 +604,9 @@ impl Worker<'_> {
                 gone,
                 &mut |folder, own| {
                     if let Some((journal, root)) = &journal {
-                        note_mode(journal, root, folder, own);
+                        note_mode(journal, root, folder, own)?;
                     }
+                    Ok(())
                 },
             )
         } else {
@@ -1493,7 +1494,7 @@ impl Drop for StageDirGuard {
 /// it is reached (progress, and a Stop) and may fail the walk. A `dir`
 /// already gone is not an error.
 fn remove_tree(dir: &Path, at: &mut dyn FnMut(&Path) -> io::Result<()>, check: &mut dyn FnMut() -> io::Result<()>, gone: &mut u64) -> io::Result<()> {
-    remove_tree_noting(dir, at, check, gone, &mut |_, _| {})
+    remove_tree_noting(dir, at, check, gone, &mut |_, _| Ok(()))
 }
 
 /// [`remove_tree`], `changing` told each folder whose mode the walk is
@@ -1503,7 +1504,7 @@ fn remove_tree_noting(
     at: &mut dyn FnMut(&Path) -> io::Result<()>,
     check: &mut dyn FnMut() -> io::Result<()>,
     gone: &mut u64,
-    changing: &mut dyn FnMut(&Path, &fs::OwnFolder),
+    changing: &mut dyn FnMut(&Path, &fs::OwnFolder) -> io::Result<()>,
 ) -> io::Result<()> {
     let own = match fs::OwnFolder::open(dir) {
         Ok(own) => own,
@@ -1539,10 +1540,10 @@ fn emptied(
     at: &mut dyn FnMut(&Path) -> io::Result<()>,
     check: &mut dyn FnMut() -> io::Result<()>,
     gone: &mut u64,
-    changing: &mut dyn FnMut(&Path, &fs::OwnFolder),
+    changing: &mut dyn FnMut(&Path, &fs::OwnFolder) -> io::Result<()>,
 ) -> io::Result<fs::OwnFolder> {
     if own.mode() & 0o700 != 0o700 {
-        changing(base, &own);
+        changing(base, &own)?;
     }
     let walked = own.allow(0o700).and_then(|()| own.list()).and_then(|list| walk(list, base, at, check, gone, changing));
     match walked {
@@ -1562,7 +1563,7 @@ fn walk(
     at: &mut dyn FnMut(&Path) -> io::Result<()>,
     check: &mut dyn FnMut() -> io::Result<()>,
     gone: &mut u64,
-    changing: &mut dyn FnMut(&Path, &fs::OwnFolder),
+    changing: &mut dyn FnMut(&Path, &fs::OwnFolder) -> io::Result<()>,
 ) -> io::Result<()> {
     use std::os::fd::IntoRawFd as _;
     let raw = fd.into_raw_fd();
@@ -1605,6 +1606,7 @@ fn walk(
         let leaf: &std::ffi::OsStr = std::os::unix::ffi::OsStrExt::from_bytes(name.to_bytes());
         let path = base.join(leaf);
         at(&path)?;
+        check()?;
         if unsafe { libc::unlinkat(dir_fd, name.as_ptr(), 0) } == 0 {
             *gone += 1;
             continue;
@@ -1858,8 +1860,7 @@ enum StageEntry {
 fn journal_entry(file: &mut File, entry: &StageEntry) -> io::Result<()> {
     let mut line = serde_json::to_vec(entry)?;
     line.push(b'\n');
-    let previous = file.seek(SeekFrom::End(0))?;
-    let result = (|| {
+    append_record(file, |file| {
         #[cfg(test)]
         if tests::journal_write_refused(entry) {
             file.write_all(&line[..line.len() / 2])?;
@@ -1867,8 +1868,13 @@ fn journal_entry(file: &mut File, entry: &StageEntry) -> io::Result<()> {
         }
         file.write_all(&line)?;
         file.sync_data()
-    })();
-    if let Err(error) = result {
+    })
+}
+
+/// A failed append must leave the previous records readable.
+fn append_record(file: &mut File, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    let previous = file.seek(SeekFrom::End(0))?;
+    if let Err(error) = write(file) {
         file.set_len(previous)?;
         file.seek(SeekFrom::Start(previous))?;
         file.sync_data()?;
@@ -3243,15 +3249,26 @@ fn mode_journal(item: &Path) -> Option<(PathBuf, PathBuf)> {
 
 /// `folder`'s own mode (it is `own`) kept in `journal` before the walk
 /// changes it, by its path under `root` (`olo_files::trash::mode_lines`),
-/// written through before anything is changed. Best effort: a journal that
-/// can't be written costs a mode after a crash, never the emptying.
-fn note_mode(journal: &Path, root: &Path, folder: &Path, own: &fs::OwnFolder) {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let Ok(rel) = folder.strip_prefix(root) else { return };
-    let Ok(line) = olo_files::trash::mode_lines(rel.as_os_str(), None, own, 0o700) else { return };
-    if let Ok(mut f) = sfs::OpenOptions::new().append(true).create(true).mode(0o600).open(journal) {
-        let _ = f.write_all(&line).and_then(|()| f.sync_data());
+/// written through before anything is changed. The first record also
+/// needs the names of the journal and the stage on disk.
+fn note_mode(journal: &Path, root: &Path, folder: &Path, own: &fs::OwnFolder) -> io::Result<()> {
+    let rel = folder.strip_prefix(root).map_err(io::Error::other)?;
+    let line = olo_files::trash::mode_lines(rel.as_os_str(), None, own, 0o700)?;
+    let mut file = sfs::OpenOptions::new().append(true).create(true).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(journal)?;
+    let info = file.metadata()?;
+    if !info.is_file() || info.nlink() != 1 {
+        return Err(io::ErrorKind::InvalidData.into());
     }
+    append_record(&mut file, |file| {
+        file.write_all(&line)?;
+        file.sync_data()?;
+        if info.len() == 0 {
+            let stage = journal.parent().ok_or(io::ErrorKind::InvalidInput)?;
+            File::open(stage)?.sync_all()?;
+            File::open(stage.parent().ok_or(io::ErrorKind::InvalidInput)?)?.sync_all()?;
+        }
+        Ok(())
+    })
 }
 
 /// The modes a stage keeps (`note_mode`) given back to its folders, and to
@@ -5143,15 +5160,38 @@ mod tests {
             },
             // (The Stop comes once an entry has gone: the folder is then part
             // emptied, and must still be the folder it was.)
-            &mut || if told.get() >= 1 { Err(cancelled()) } else { Ok(()) },
+            &mut || if told.get() >= 2 { Err(cancelled()) } else { Ok(()) },
             &mut 0,
         )
         .expect_err("a Stop ends it");
         assert_eq!(e.kind(), io::ErrorKind::Interrupted);
-        assert!(told.get() >= 1, "an entry was reached");
+        assert_eq!(sfs::read_dir(dir.join("box")).unwrap().count(), 1, "Stop must leave the next file untouched");
         assert_eq!(sfs::metadata(dir.join("box")).unwrap().permissions().mode() & 0o777, 0o555, "its own mode again");
         assert!(dir.join("box").exists(), "the folder survives");
         sfs::set_permissions(dir.join("box"), sfs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn empty_trash_keeps_a_locked_folder_when_its_mode_cannot_be_recorded() {
+        let scratch = crate::test_dir::new("mode-journal-");
+        let [_, _, stage] = with_a_stage(scratch.path());
+        let folder = stage.join("files/Original");
+        sfs::create_dir(&folder).unwrap();
+        sfs::write(folder.join("notes"), b"keep").unwrap();
+        sfs::set_permissions(&folder, sfs::Permissions::from_mode(0o555)).unwrap();
+        let other = scratch.path().join("other");
+        sfs::write(&other, b"unrelated").unwrap();
+        std::os::unix::fs::symlink(&other, stage.join(MODES)).unwrap();
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let worker = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        let mut gone = 0;
+        let result = worker.remove(&folder, &mut gone);
+        assert_eq!(sfs::read(&other).unwrap(), b"unrelated");
+        assert!(result.is_err());
+        assert_eq!(gone, 0);
+        assert_eq!(sfs::read(folder.join("notes")).unwrap(), b"keep");
+        assert_eq!(sfs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o555);
+        sfs::set_permissions(&folder, sfs::Permissions::from_mode(0o755)).unwrap();
     }
 
     /// An item that stopped part way — some of what was in it gone — is said
@@ -5242,7 +5282,7 @@ mod tests {
         for folder in ["Big", "Big/in%side", "Big/given"].map(|name| root.join(name)) {
             sfs::set_permissions(&folder, sfs::Permissions::from_mode(0o555)).unwrap();
             let own = fs::OwnFolder::open(&folder).unwrap();
-            note_mode(&journal, &root, &folder, &own);
+            note_mode(&journal, &root, &folder, &own).unwrap();
             own.allow(0o700).unwrap();
         }
         sfs::set_permissions(root.join("Big/given"), sfs::Permissions::from_mode(0o711)).unwrap();
@@ -5326,7 +5366,7 @@ mod tests {
         for folder in ["Big/stuck", "Big/shut"].map(|name| root.join(name)) {
             sfs::set_permissions(&folder, sfs::Permissions::from_mode(0o555)).unwrap();
             let own = fs::OwnFolder::open(&folder).unwrap();
-            note_mode(&journal, &root, &folder, &own);
+            note_mode(&journal, &root, &folder, &own).unwrap();
             own.allow(0o700).unwrap();
         }
         let mode = |p: PathBuf| sfs::metadata(p).map(|m| m.permissions().mode() & 0o7777).ok();

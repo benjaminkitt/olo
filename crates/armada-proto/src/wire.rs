@@ -141,7 +141,8 @@ pub struct DirListing {
     pub home: String,
     /// Its folders (and files, when asked for), by name; hidden ones only when asked for.
     pub entries: Vec<DirEntryInfo>,
-    /// True when it holds more than [`DirListing::MAX`] and the rest was left out.
+    /// True when the host left entries out because there were more than
+    /// [`DirListing::MAX`] or a name wasn’t UTF-8.
     #[serde(default)]
     pub truncated: bool,
 }

@@ -864,7 +864,9 @@ impl Shared {
 
     /// The stream ended: every ask waiting is told.
     fn end(&self) {
-        self.ended.store(true, Ordering::Release);
+        if self.ended.swap(true, Ordering::AcqRel) {
+            return;
+        }
         for waiter in self.waiting.lock().unwrap_or_else(|e| e.into_inner()).values() {
             waiter.end();
         }
@@ -886,12 +888,17 @@ impl Session {
         let _ = stream.set_read_timeout(None);
         let shared = Arc::new(Shared::default());
         let (asks, to_write) = mpsc::channel::<Vec<u8>>();
+        let write_shared = shared.clone();
         let mut out = stream.try_clone().map_err(|e| e.to_string())?;
         std::thread::Builder::new()
             .name("armada-folders-out".into())
             .spawn(move || {
                 for line in to_write {
                     if out.write_all(&line).is_err() {
+                        // The host can still have its sending side open.
+                        // Wake every request and the reader here.
+                        write_shared.end();
+                        let _ = out.shutdown(Shutdown::Both);
                         break;
                     }
                 }
@@ -936,7 +943,11 @@ impl Session {
             return Err(olo_kit::tr!("The names of these items are too long to send together. Choose fewer.").to_owned());
         }
         line.push(b'\n');
-        let _ = self.asks.send(line);
+        if self.shared.ended.load(Ordering::Acquire) || self.asks.send(line).is_err() {
+            self.shared.end();
+            let _ = self.stream.shutdown(Shutdown::Both);
+            return Err(olo_kit::tr!("The connection to this host ended.").to_owned());
+        }
         Ok(())
     }
 
@@ -1504,6 +1515,34 @@ mod tests {
 
     /// A file the host says is an exabyte, more than any computer has room for.
     const HUGE: &str = "films/huge.iso";
+
+    #[test]
+    fn a_failed_folders_write_releases_every_pending_request() {
+        let dir = TestDir::new("files-write");
+        let sock = dir.join("d.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let (end, wait) = mpsc::channel();
+        let host = std::thread::spawn(move || {
+            let (mut out, _) = listener.accept().unwrap();
+            out.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            BufReader::new(&out).read_line(&mut String::new()).unwrap();
+            // Keep sending open so only the writer sees the failure.
+            out.shutdown(Shutdown::Read).unwrap();
+            let hello = Said::Hello { home: "/home/sam".into(), host: "build-box".into() };
+            writeln!(out, "{}", serde_json::to_string(&hello).unwrap()).unwrap();
+            wait.recv_timeout(Duration::from_secs(5)).is_ok()
+        });
+        let user = UserIdentity { handle: "sam".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        let id = "folders-write";
+        connected(id, Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }), "/home/sam");
+        let stream = Session::open(&link(id).unwrap()).unwrap();
+        let answer = stream.ask(|id| Ask::Stat { id, path: "notes".into(), details: false }).and_then(|ask| ask.next(None, None));
+        let sent = stream.say(&Ask::Follow { dirs: Vec::new() });
+        let _ = end.send(());
+        disconnected(id);
+        assert!(host.join().unwrap(), "the app waited for the host to close its other end");
+        assert!(answer.is_err() && sent.is_err());
+    }
 
     /// The size the host says `at` is.
     fn said_size(at: &str, bytes: &[u8]) -> u64 {

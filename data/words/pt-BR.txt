@@ -37653,6 +37653,15 @@ Salvar as alterações em “{}” antes de reverter?
 Save changes to “{}” before moving on?
 Salvar as alterações em “{}” antes de continuar?
 
+Some folder names can’t be shown.
+Não foi possível mostrar alguns nomes de pasta.
+
+The folder path isn’t valid UTF-8.
+O caminho da pasta não está em UTF-8 válido.
+
+The host couldn’t start reading it.
+O host não conseguiu iniciar a leitura.
+
 Stop recording and save the video before logging out?
 Parar a gravação e salvar o vídeo antes de encerrar a sessão?
 

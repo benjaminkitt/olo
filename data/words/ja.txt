@@ -37315,6 +37315,15 @@ Save changes to “{}” before reverting?
 Save changes to “{}” before moving on?
 次へ進む前に「{}」の変更を保存しますか？
 
+Some folder names can’t be shown.
+表示できないフォルダ名があります。
+
+The folder path isn’t valid UTF-8.
+フォルダのパスが有効なUTF-8ではありません。
+
+The host couldn’t start reading it.
+ホストで読み込みを開始できませんでした。
+
 Stop recording and save the video before logging out?
 ログアウトする前に録画を停止してビデオを保存しますか？
 

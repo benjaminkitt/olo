@@ -571,7 +571,9 @@ fn reads_as(dir: &OwnedFd, name: &CStr, sha256: &str) -> bool {
 #[derive(Default)]
 struct Replaced {
     records: Vec<(usize, trash::Record)>,
-    receipts: Vec<(usize, TrashReceipt)>,
+    // A rename changes ctime. Compare the file with its stamp in
+    // the Trash if the upload has to give it back.
+    receipts: Vec<(usize, TrashReceipt, Was)>,
     /// The Trash, its folders staying as they are from the first place kept there until the batch
     /// stands or is taken back. (Let go of last: a record no item came for goes from the same folder.)
     trash: Option<trash::Kept>,
@@ -729,7 +731,14 @@ impl Batch<'_> {
         let Some(trash) = &replaced.trash else { return Ok(()) };
         for (at, record) in replaced.records.drain(..) {
             let Some((root, old)) = self.roots[at].as_ref().and_then(|root| Some((root, root.replace.as_ref()?))) else { continue };
-            let mut still = |dir: &OwnedFd, name: &CStr, _| stat_at(dir.as_raw_fd(), name).is_ok_and(|st| ident_of(&st) == ident_of(&old.0));
+            let mut in_trash = None;
+            let mut still = |dir: &OwnedFd, name: &CStr, moved: bool| {
+                let Ok(st) = stat_at(dir.as_raw_fd(), name) else { return false };
+                if moved {
+                    in_trash = Some(was(&st));
+                }
+                ident_of(&st) == ident_of(&old.0)
+            };
             let mut kept = record.place().record;
             let mut another = |record: &trash::Record| {
                 if let Some(journal) = &self.record {
@@ -743,7 +752,8 @@ impl Batch<'_> {
                 Ok(())
             };
             let receipt = trash.take_in(self.home, &self.dest.fd, OsStr::new(&root.stage.name), &root.origin(self.dest), record, &mut still, &mut another, &AtomicBool::new(false))?;
-            replaced.receipts.push((at, receipt));
+            let stamp = in_trash.ok_or_else(|| super::changes::Refused::changed(&receipt.origin))?;
+            replaced.receipts.push((at, receipt, stamp));
         }
         Ok(())
     }
@@ -757,8 +767,8 @@ impl Batch<'_> {
         for (at, root) in self.roots.iter_mut().enumerate().rev().filter_map(|(at, root)| Some((at, root.as_mut().filter(|root| root.published)?))) {
             let part = name_c(root.stage.name.as_bytes())?;
             // (One in the Trash already comes back first.)
-            let old_back = || match replaced.receipts.iter().find(|(of, _)| *of == at) {
-                Some((_, receipt)) => replaced.trash.as_ref().is_some_and(|trash| trash.give_back(receipt, dest, &part)),
+            let old_back = || match replaced.receipts.iter().find(|(of, ..)| *of == at) {
+                Some((_, receipt, stamp)) => replaced.trash.as_ref().is_some_and(|trash| trash.give_back(receipt, *stamp, dest, &part)),
                 None => true,
             };
             // (A file no program could be kept from writing to is read once more.)
@@ -2258,6 +2268,42 @@ pub(super) mod tests {
         replaced.iter().for_each(|_| host.file(b"new"));
         host.prepared();
         host
+    }
+
+    #[test]
+    fn upload_rollback_leaves_a_changed_or_unverified_item_in_the_trash() {
+        for edit in [true, false] {
+            let (engine, _dir) = fixture();
+            let mut host = replacing(&engine, &["notes"]);
+            let home = engine.home_dir.canonicalize().unwrap();
+            let trash = home.join(".local/share/Trash");
+            let original = trash.join("files/notes");
+            let record = trash.join("info/notes.trashinfo");
+            let (old, receipt) = (original.clone(), record.clone());
+            let mut failed = false;
+            let watched = disk_calls::watch(&home, move |call, path| {
+                if !failed && matches!(call, DiskCall::Sync | DiskCall::SyncDisk) && old.exists() {
+                    failed = true;
+                    if edit {
+                        edit_in_place(&old, "modified");
+                    }
+                    return Err(io::Error::from_raw_os_error(libc::EIO));
+                }
+                if failed && !edit && call == DiskCall::Look && path == receipt {
+                    return Err(io::Error::from_raw_os_error(libc::EIO));
+                }
+                Ok(())
+            });
+            host.taken();
+            let said = host.reply();
+            host.eof();
+            drop(watched);
+            assert!(matches!(&said, wire::Reply::Refused { code, .. } if code == "upload_rollback"), "{said:?}");
+            recover(&engine);
+            assert_eq!(fs::read(home.join(INBOX).join("notes")).unwrap(), b"new");
+            assert_eq!(fs::read(original).unwrap(), if edit { b"modified" } else { b"original" });
+            assert!(record.is_file());
+        }
     }
 
     /// An upload isn't put in the host's Trash through a link to it, nor in one the folder it goes to

@@ -504,12 +504,18 @@ impl Kept {
         }
     }
 
-    /// The item a receipt names moved out again to `name` in folder `dir` (held), an
-    /// upload's own name for what it had replaced: whether it is there. Its record is
-    /// [`Trash::drop_records`]' to remove.
-    pub(crate) fn give_back(&self, receipt: &TrashReceipt, dir: &OwnedFd, name: &CStr) -> bool {
-        let Ok(slot) = c(OsStr::new(&receipt.slot)) else { return false };
-        stat_at(self.files.as_raw_fd(), &slot).is_ok_and(|st| ident_of(&st) == receipt.item) && rename(&self.files, &slot, dir, name).is_ok()
+    /// Roll back a replacement only while both the file and its record
+    /// match what the upload left in the Trash. [`Trash::drop_records`]
+    /// removes the record once the file is out.
+    pub(crate) fn give_back(&self, receipt: &TrashReceipt, expected: Was, dir: &OwnedFd, name: &CStr) -> bool {
+        let raw = OsStr::new(&receipt.slot);
+        let Ok(slot) = c(raw) else { return false };
+        rename_it(
+            (&self.files, &slot),
+            (dir, name),
+            || matches!(self.item(raw), Ok(Some((st, visit))) if was(&st) == expected && ident_of(&st) == receipt.item && Some(visit) == receipt.trashed().visit),
+        )
+        .is_ok()
     }
 }
 
@@ -755,7 +761,13 @@ impl Trash {
             }
         };
         let not_back = now.give_back_left(linked, stop);
-        if stop.load(Ordering::Relaxed) { Err(Refused::stopped()) } else { Ok((turn, now, not_back)) }
+        if stop.load(Ordering::Relaxed) {
+            Err(Refused::stopped())
+        } else if let Some(error) = not_back.unreadable_modes {
+            Err(io_failed(error))
+        } else {
+            Ok((turn, now, not_back))
+        }
     }
 
     /// The turn, where no other program has it: a lock on the Trash's own folder, let go
@@ -824,11 +836,7 @@ impl Trash {
                 Removing::open(self, &name, stage, linked.clone())
             })();
             match left {
-                Ok(left) => {
-                    let (out, still_open) = left.give_all_back(stop);
-                    not_back.out.extend(out.into_iter().map(|(item, error)| ((name.clone(), Some(item)), error)));
-                    not_back.still_open.extend(still_open);
-                }
+                Ok(left) => left.give_all_back(&name, stop, &mut not_back),
                 Err(error) => {
                     tracing::warn!(%error, ?name, "what a removal left can’t be put back in the Trash");
                     not_back.out.insert((name, None), error);
@@ -1387,6 +1395,9 @@ impl Only {
 /// What removals left that couldn't be made as it was, and why.
 #[derive(Default)]
 struct NotBack {
+    /// Without a readable journal any folder in the live Trash could
+    /// still need its mode back, including one never moved to the stage.
+    unreadable_modes: Option<io::Error>,
     /// What is out of the Trash still: by the folder it is in and its name there, or by that folder
     /// alone where none in it could be looked at.
     out: HashMap<(OsString, Option<OsString>), io::Error>,
@@ -2038,30 +2049,33 @@ impl Removing {
     /// All that is here put back in the Trash: what couldn't be, and why, and the folders in the Trash
     /// that haven't their own modes again, by their inodes. Once `stop` is set the item
     /// on its way is the last, and the rest stays as it is.
-    fn give_all_back(&self, stop: &AtomicBool) -> (Vec<(OsString, io::Error)>, HashMap<u64, io::Error>) {
+    fn give_all_back(&self, stage: &OsStr, stop: &AtomicBool, not_back: &mut NotBack) {
         let goes_on = until(stop);
-        let (mut unshut, mut still_open) = (self.give_modes_back(&goes_on), HashMap::new());
-        let mut not_back = Vec::new();
+        let mut unshut = match self.give_modes_back(&goes_on) {
+            Ok(unshut) => unshut,
+            Err(error) => {
+                self.wanted.set(true);
+                tracing::warn!(%error, ?stage, "couldn’t read the modes of folders in the Trash");
+                not_back.unreadable_modes.get_or_insert(error);
+                return;
+            }
+        };
         for name in read_names_while(&self.files, &goes_on).unwrap_or_default() {
             if !goes_on() {
                 break;
             }
             // (With a folder that hasn't its own mode again it stays, with what says that.)
-            let stays = match &mut unshut {
-                Ok(unshut) => unshut.extract_if(.., |unshut| unshut.item == name).last().map(|unshut| unshut.why),
-                Err(error) => Some(same_error(error)),
-            };
+            let stays = unshut.extract_if(.., |unshut| unshut.item == name).last().map(|unshut| unshut.why);
             if let Some(error) = &stays {
                 tracing::warn!(%error, ?name, "what a removal left can’t have its folders’ own modes again");
             }
-            not_back.extend(stays.or_else(|| self.give_back_or_say(&name, None, stop)).map(|error| (name, error)));
-        }
-        match unshut {
-            Ok(unshut) if unshut.is_empty() => {}
-            unshut => {
-                self.wanted.set(true);
-                still_open.extend(unshut.into_iter().flatten().filter_map(|unshut| Some((unshut.moved?, unshut.why))));
+            if let Some(error) = stays.or_else(|| self.give_back_or_say(&name, None, stop)) {
+                not_back.out.insert((stage.to_owned(), Some(name)), error);
             }
+        }
+        if !unshut.is_empty() {
+            self.wanted.set(true);
+            not_back.still_open.extend(unshut.into_iter().filter_map(|unshut| Some((unshut.moved?, unshut.why))));
         }
         for name in read_names_while(&self.info, &goes_on).unwrap_or_default() {
             if !goes_on() {
@@ -2075,7 +2089,6 @@ impl Removing {
                 tracing::warn!(%error, ?name, "a record with no item is left out of the Trash");
             }
         }
-        (not_back, still_open)
     }
 
     /// Record `record` here, that of an item named `item` with none of that name here: that went before

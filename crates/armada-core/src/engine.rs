@@ -12728,12 +12728,17 @@ fn list_dir(home: &std::path::Path, path: Option<&str>, show_hidden: bool, with_
         return Err(format!("{} is not an absolute path", asked.display()));
     }
     let dir = std::fs::canonicalize(&asked).map_err(|e| format!("{}: {e}", asked.display()))?;
+    // FsList carries paths as text. Never let a replacement character
+    // send a project into a different folder.
+    let path = dir.to_str().ok_or(/* words */ "The folder path isn’t valid UTF-8.")?;
+    let home = home.to_str().ok_or(/* words */ "The folder path isn’t valid UTF-8.")?;
     let read = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut entries = Vec::new();
     let mut truncated = false;
-    for entry in read.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !show_hidden && name.starts_with('.') {
+    for entry in read {
+        let entry = entry.map_err(|e| format!("{path}: {e}"))?;
+        let name = entry.file_name();
+        if !show_hidden && name.as_encoded_bytes().starts_with(b".") {
             continue;
         }
         // (A link to a folder is a folder to choose; one that leads nowhere is left out.)
@@ -12741,6 +12746,10 @@ fn list_dir(home: &std::path::Path, path: Option<&str>, show_hidden: bool, with_
         if !meta.is_dir() && !with_files {
             continue;
         }
+        let Ok(name) = name.into_string() else {
+            truncated = true;
+            continue;
+        };
         if entries.len() == olo_armada_proto::DirListing::MAX {
             truncated = true;
             break;
@@ -12748,13 +12757,7 @@ fn list_dir(home: &std::path::Path, path: Option<&str>, show_hidden: bool, with_
         entries.push(olo_armada_proto::DirEntryInfo { name, is_dir: meta.is_dir() });
     }
     entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())).then_with(|| a.name.cmp(&b.name)));
-    Ok(olo_armada_proto::DirListing {
-        parent: dir.parent().map(|p| p.to_string_lossy().into_owned()),
-        path: dir.to_string_lossy().into_owned(),
-        home: home.to_string_lossy().into_owned(),
-        entries,
-        truncated,
-    })
+    Ok(olo_armada_proto::DirListing { parent: dir.parent().and_then(|p| p.to_str()).map(str::to_owned), path: path.to_owned(), home: home.to_owned(), entries, truncated })
 }
 
 /// Whether `handle` can name an agent: one that reads as nothing else. "TREE/HANDLE" names an
@@ -20895,6 +20898,24 @@ esac
         assert_eq!(inside.parent.as_deref(), Some(at_home.path.as_str()));
         assert!(list(Some("~/nowhere"), false).is_err());
         assert!(list(Some("relative/path"), false).is_err());
+
+        // The picker can send back only UTF-8 paths. A lossy name
+        // here would take it to the wrong project.
+        use std::os::unix::ffi::OsStrExt as _;
+        let raw = std::ffi::OsStr::from_bytes(b"notes\xff");
+        std::fs::create_dir(home.join("src").join(raw)).unwrap();
+        std::fs::create_dir(home.join("src/notes�")).unwrap();
+        std::os::unix::fs::symlink(raw, home.join("src/alias")).unwrap();
+        let inside = list(Some("~/src"), false).unwrap();
+        assert!(inside.truncated);
+        assert_eq!(names(&inside), ["alias", "Api", "notes�", "website"]);
+        assert!(list(Some("~/src/alias"), false).is_err());
+        let refused = eng.handle(RpcEnvelope {
+            id: 1,
+            caller: CallerContext::operator(),
+            request: Request::ProjectCreate { name: "Notes".into(), root_cwd: "~/src/alias".into(), make_folder: false, accent: None },
+        });
+        assert_eq!(refused.error_code.as_deref(), Some("folder_unreadable"));
 
         let agent = AgentManifest::minimal("t", "b-1", CliKind::Command, "/var/tmp");
         assert!(eng.handle(RpcEnvelope { id: 2, caller: CallerContext::operator(), request: Request::AgentUpsert { manifest: agent, start_now: false } }).ok);
