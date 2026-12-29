@@ -225,9 +225,12 @@ impl Session {
         want_reply: bool,
         command: &[u8],
     ) -> Result<(), crate::Error> {
-        if let Some(ref mut enc) = self.common.encrypted
-            && let Some(channel) = enc.channels.get(&channel)
-        {
+        let Some(ref mut enc) = self.common.encrypted else {
+            error!("cannot send an exec request without an encrypted SSH session");
+            return Ok(());
+        };
+        // Armada's priority cancellation can close the channel ahead of a queued exec.
+        if let Some(channel) = enc.channels.get(&channel) {
             push_packet!(enc.write, {
                 msg::CHANNEL_REQUEST.encode(&mut enc.write)?;
 
@@ -236,9 +239,7 @@ impl Session {
                 (want_reply as u8).encode(&mut enc.write)?;
                 command.encode(&mut enc.write)?;
             });
-            return Ok(());
         }
-        error!("exec");
         Ok(())
     }
 
