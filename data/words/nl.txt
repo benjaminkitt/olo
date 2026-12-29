@@ -25112,6 +25112,7 @@ one: {n} account bijgewerkt.
 other: {n} accounts bijgewerkt.
 
 {n} actions
+one: {n} actie
 other: {n} acties
 
 {n} agent screens are running. Click to watch them.
@@ -25351,6 +25352,7 @@ one: {n} minuut geleden
 other: {n} minuten geleden
 
 {n} more
+one: nog {n}
 other: nog {n}
 
 {n} more lines aren’t shown: it isn’t offered to copy.
@@ -28231,15 +28233,19 @@ New Package
 Nieuw pakket
 
 Updated {n}
+one: {n} bijgewerkt
 other: {n} bijgewerkt
 
 Installed {n}
+one: {n} geïnstalleerd
 other: {n} geïnstalleerd
 
 Removed {n}
+one: {n} verwijderd
 other: {n} verwijderd
 
 Downgraded {n}
+one: {n} teruggezet naar een vorige versie
 other: {n} teruggezet naar een vorige versie
 
 Reinstall {n} packages
@@ -28250,6 +28256,7 @@ Reinstall {}
 {} opnieuw installeren
 
 Reinstalled {n}
+one: {n} opnieuw geïnstalleerd
 other: {n} opnieuw geïnstalleerd
 
 New moon

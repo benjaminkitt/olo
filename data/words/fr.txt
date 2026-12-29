@@ -25112,6 +25112,7 @@ one: {n} compte mis à jour.
 other: {n} comptes mis à jour.
 
 {n} actions
+one: {n} action
 other: {n} actions
 
 {n} agent screens are running. Click to watch them.
@@ -25351,6 +25352,7 @@ one: il y a {n} minute
 other: il y a {n} minutes
 
 {n} more
+one: {n} de plus
 other: {n} de plus
 
 {n} more lines aren’t shown: it isn’t offered to copy.
@@ -28231,6 +28233,7 @@ New Package
 Nouveau paquet
 
 Updated {n}
+one: {n} mis à jour
 other: {n} mis à jour
 
 Installed {n}

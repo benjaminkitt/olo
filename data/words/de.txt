@@ -25112,6 +25112,7 @@ one: {n} Konto aktualisiert.
 other: {n} Konten aktualisiert.
 
 {n} actions
+one: {n} Aktion
 other: {n} Aktionen
 
 {n} agent screens are running. Click to watch them.
@@ -25351,6 +25352,7 @@ one: vor {n} Minute
 other: vor {n} Minuten
 
 {n} more
+one: {n} weiterer
 other: {n} weitere
 
 {n} more lines aren’t shown: it isn’t offered to copy.
@@ -28231,15 +28233,19 @@ New Package
 Neues Paket
 
 Updated {n}
+one: {n} aktualisiert
 other: {n} aktualisiert
 
 Installed {n}
+one: {n} installiert
 other: {n} installiert
 
 Removed {n}
+one: {n} entfernt
 other: {n} entfernt
 
 Downgraded {n}
+one: {n} zurückgestuft
 other: {n} zurückgestuft
 
 Reinstall {n} packages
@@ -28250,6 +28256,7 @@ Reinstall {}
 {} neu installieren
 
 Reinstalled {n}
+one: {n} erneut installiert
 other: {n} erneut installiert
 
 New moon

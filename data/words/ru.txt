@@ -25772,6 +25772,9 @@ many: {n} минут назад
 other: {n} минуты назад
 
 {n} more
+one: ещё {n}
+few: ещё {n}
+many: ещё {n}
 other: ещё {n}
 
 {n} more lines aren’t shown: it isn’t offered to copy.
@@ -28802,15 +28805,27 @@ New Package
 Новый пакет
 
 Updated {n}
+one: Обновлено {n}
+few: Обновлено {n}
+many: Обновлено {n}
 other: Обновлено {n}
 
 Installed {n}
+one: Установлено {n}
+few: Установлено {n}
+many: Установлено {n}
 other: Установлено {n}
 
 Removed {n}
+one: Удалено {n}
+few: Удалено {n}
+many: Удалено {n}
 other: Удалено {n}
 
 Downgraded {n}
+one: Возвращено к предыдущей версии {n}
+few: Возвращено к предыдущей версии {n}
+many: Возвращено к предыдущей версии {n}
 other: Возвращено к предыдущей версии {n}
 
 Reinstall {n} packages
@@ -28823,6 +28838,9 @@ Reinstall {}
 Переустановить {}
 
 Reinstalled {n}
+one: Переустановлено {n}
+few: Переустановлено {n}
+many: Переустановлено {n}
 other: Переустановлено {n}
 
 New moon

@@ -25112,6 +25112,7 @@ one: {n} खाता अपडेट हुआ।
 other: {n} खाते अपडेट हुए।
 
 {n} actions
+one: {n} कार्रवाई
 other: {n} कार्रवाइयाँ
 
 {n} agent screens are running. Click to watch them.
@@ -25155,6 +25156,7 @@ one: {n} बैकअप चुना गया।
 other: {n} बैकअप चुने गए।
 
 {n} banked resets
+one: {n} संचित रीसेट
 other: {n} संचित रीसेट
 
 {n} blocked
@@ -25350,6 +25352,7 @@ one: {n} मिनट पहले
 other: {n} मिनट पहले
 
 {n} more
+one: {n} और
 other: {n} और
 
 {n} more lines aren’t shown: it isn’t offered to copy.
@@ -25427,6 +25430,7 @@ one: {n} अन्य प्रोजेक्ट को आपकी ज़र�
 other: {n} अन्य प्रोजेक्ट को आपकी ज़रूरत है
 
 {n} other screens
+one: {n} अन्य स्क्रीन
 other: {n} अन्य स्क्रीन
 
 {n} overdue
@@ -25530,6 +25534,7 @@ one: किसी दूसरे प्रोजेक्ट में {n} स�
 other: दूसरे प्रोजेक्टों में {n} स्क्रीन
 
 {n} screens reloaded.
+one: {n} स्क्रीन फिर से लोड हुई।
 other: {n} स्क्रीन फिर से लोड हुईं।
 
 {n} screens shown on TVs. Click to pause or stop them.
@@ -25581,6 +25586,7 @@ one: {n} रुका, छिपा।
 other: {n} रुके, छिपे।
 
 {n} suggestions
+one: {n} सुझाव
 other: {n} सुझाव
 
 {n} sync changes to review

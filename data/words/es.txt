@@ -25112,6 +25112,7 @@ one: {n} cuenta actualizada.
 other: {n} cuentas actualizadas.
 
 {n} actions
+one: {n} acción
 other: {n} acciones
 
 {n} agent screens are running. Click to watch them.
@@ -25351,6 +25352,7 @@ one: hace {n} minuto
 other: hace {n} minutos
 
 {n} more
+one: {n} más
 other: {n} más
 
 {n} more lines aren’t shown: it isn’t offered to copy.

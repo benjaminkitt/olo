@@ -46,7 +46,8 @@
       as they were (`format!`, the literal). Then `words gather --write`.
 
   words missing LANG
-      The words of en.txt LANG's catalog doesn't have yet, one a line.
+      The words absent from LANG's catalog and counts without the
+      forms that language needs, one English key per line.
 
   words pairs LANG
       LANG's catalog as pairs: "English ||| translation", a counting
@@ -74,6 +75,7 @@ what runs past its room. See "Words in the person's language" in
 docs/HACKING.md.
 """
 import glob, os, re, subprocess, sys
+from functools import cache
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WORDS = os.path.join(ROOT, "data/words")
@@ -85,6 +87,9 @@ def english():
     # in every catalog a merge wrote.)
     seen = set()
     return [w for w in open(os.path.join(WORDS, "en.txt")).read().split("\n") if w and not (w in seen or seen.add(w))]
+
+
+FORM_TAGS = ("one:", "few:", "many:", "other:")
 
 
 def catalog(lang):
@@ -100,8 +105,43 @@ def catalog(lang):
         if len(lines) < 2:
             continue
         en, rest = lines[0], lines[1:]
-        out[en] = " ¦ ".join(rest) if rest[0].startswith(("one:", "few:", "many:", "other:")) else rest[0]
+        out[en] = " ¦ ".join(rest) if rest[0].startswith(FORM_TAGS) else rest[0]
     return out, header
+
+
+@cache
+def counted_keys(folder):
+    # A count can use a numbered slot or a pronoun ("They changed
+    # while they were read."). Any catalog can identify those keys.
+    keys = set()
+    for path in glob.glob(os.path.join(folder, "*.txt")):
+        with open(path) as f:
+            for block in f.read().split("\n\n"):
+                key, _, rest = block.partition("\n")
+                if rest.startswith(FORM_TAGS):
+                    keys.add(key)
+    return keys
+
+
+def required_forms(lang):
+    # Counting in crates/kit-base/src/words.rs, including its other fallback.
+    if lang in ("ja", "ko", "zh-Hans", "zh-Hant"):
+        return ("other",)
+    if lang == "ru":
+        return ("one", "few", "many", "other")
+    return ("one", "other")
+
+
+def forms_missing(lang, key, translation):
+    if "{n}" not in key and not translation.startswith(FORM_TAGS) and key not in counted_keys(WORDS):
+        return False
+    forms = [f.strip().partition(": ") for f in translation.split("¦")]
+    return any(not text.strip() for _, _, text in forms) or sorted(tag for tag, _, _ in forms) != sorted(required_forms(lang))
+
+
+def missing(lang):
+    have, _ = catalog(lang)
+    return [key for key in english() if key not in have or forms_missing(lang, key, have[key])]
 
 
 # Literals handed to the kit's widgets (and `tr!`), the first string
@@ -252,7 +292,7 @@ def self_test():
     """The gatherer on a tree of its own: a word handed to a widget through a helper (a
     closure's, a function's) is gathered; one a helper hands to no widget (an id) isn't."""
     import tempfile
-    global ROOT
+    global ROOT, WORDS
     producer_keys()  # Check the markers in the checkout too.
     kept = ROOT
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as d:
@@ -325,6 +365,20 @@ def self_test():
                     sys.exit(f"words self-test: FAIL: accepted {bad}")
         finally:
             ROOT = kept
+        words = WORDS
+        WORDS = d
+        try:
+            with open(os.path.join(d, "en.txt"), "w") as f:
+                f.write("for {n} days\n{n} files\n{n} folders\nThey changed.\n")
+            with open(os.path.join(d, "ru.txt"), "w") as f:
+                f.write("for {n} days\nна {n} дней\n\n{n} files\none: {n} файл\nmany: {n} файлов\nother: {n} файла\n\n")
+                f.write("{n} folders\none: {n} папка\nfew: {n} папки\nmany: {n} папок\nother: {n} папки\n\nThey changed.\nОни изменились.\n")
+            with open(os.path.join(d, "ja.txt"), "w") as f:
+                f.write("for {n} days\nother: {n} 日間\n\nThey changed.\nother: 変更されました。\n")
+            if missing("ru") != ["for {n} days", "{n} files", "They changed."] or missing("ja") != ["{n} files", "{n} folders"]:
+                sys.exit("words self-test: FAIL: wrong missing counts for Russian or Japanese")
+        finally:
+            WORDS = words
     want = {"Undo Move", "Try Again", "Disk space", "Mail Archive", "Start…", "Olo Passwords has no SSH keys to offer"} | marked
     never = {"not shown", "Archive", "internal", "not a producer", "example", "quoted", "fixture", "Lint Fixture"}
     missed, wrong = want - found, never & found
@@ -764,6 +818,9 @@ def merge(lang, files, header, *, check_only=False):
         if w not in pairs:
             continue
         tr = pairs[w]
+        if forms_missing(lang, w, tr):
+            problems.append(f"expected one entry per form ({', '.join(required_forms(lang))}): {w[:80]}")
+            continue
         # (A counting entry: `words::count`'s, its forms named, whether its count is `{n}`
         # or a place filled after, `{1}` with thousands' separators: "Copied from {0}’s
         # terminal: {1} characters" was refused, its forms' parts each taken for the whole.)
@@ -806,10 +863,8 @@ def main():
     elif cmd == "unasked":
         unasked("--no-lint" not in a)
     elif cmd == "missing" and a:
-        have, _ = catalog(a[0])
-        for w in english():
-            if w not in have:
-                print(w)
+        for w in missing(a[0]):
+            print(w)
     elif cmd == "pairs" and a:
         have, _ = catalog(a[0])
         for en, tr in have.items():
