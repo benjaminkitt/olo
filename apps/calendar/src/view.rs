@@ -135,9 +135,17 @@ pub fn body(v: &mut Calendar, cx: &mut Cx<Calendar>) -> Element {
     v.sidebar_pane.set_collapsed(!v.settings.sidebar);
     let assistant = v.assistant_pane.panes(w, MAIN_BESIDE + m::SPACING);
     let left = if assistant.width() > 0.0 { w - assistant.width() - m::SPACING } else { w };
-    let sidebar = if assistant == Panes::Pane { Panes::Rest } else { v.sidebar_pane.panes(left, MAIN_BESIDE + m::SPACING) };
     // The views' column: its toolbar, the days, the preview under them.
     let main_h = h - olo_kit::menu::BAR_HEIGHT - m::SPACING - m::WINDOW_INSET;
+    let sidebar = if assistant == Panes::Pane {
+        Panes::Rest
+    } else {
+        let bar = month_bar(main_h - 2.0 * edge(cx));
+        match v.sidebar_pane.panes(left - bar, MAIN_BESIDE + m::SPACING) {
+            Panes::Both(width) => Panes::Both(width + bar),
+            one => one,
+        }
+    };
     let preview_room = main_h - (main_h / 3.0).max(crate::preview::LEAST) - m::TIGHT >= VIEWS_BESIDE_PREVIEW;
     v.preview_fits = preview_room;
     if assistant == Panes::Pane {
@@ -161,8 +169,14 @@ pub fn body(v: &mut Calendar, cx: &mut Cx<Calendar>) -> Element {
         // hint a third of the window under days cut short: Opus's
         // review, 2026-11-28.)
         if v.settings.preview && preview_room && preview_shows(v.selected.is_some(), main_w) {
-            crate::preview::follow(v, cx);
-            main = main.child(div().w_full().h(olo_kit::relative(1.0 / 3.0)).min_h(px(crate::preview::LEAST)).flex_shrink_0().pt(px(m::TIGHT)).child(&v.preview));
+            // A new pane moves the days under the pointer. A preview
+            // already in the layout can change with the first click.
+            if let Some(at) = v.preview_after.filter(|at| main_w < PREVIEW_HINT_FROM && *at > std::time::Instant::now()) {
+                olo_kit::holds_until(at);
+            } else {
+                crate::preview::follow(v, cx);
+                main = main.child(div().w_full().h(olo_kit::relative(1.0 / 3.0)).min_h(px(crate::preview::LEAST)).flex_shrink_0().pt(px(m::TIGHT)).child(&v.preview));
+            }
         }
         row = row.child(main);
         if let Panes::Both(width) = assistant {
@@ -461,6 +475,12 @@ fn month_shows(shown: f32) -> bool {
     shown >= mini::COMPACT_HEIGHT
 }
 
+/// Only a month that scrolls with the calendars needs room for the bar.
+fn month_bar(shown: f32) -> f32 {
+    let short = shown < month_height(shown) + 2.0 * m::TIGHT + m::LABEL_ROW + m::TIGHT + 3.0 * m::MARK_ROW;
+    if short && month_shows(shown) { olo_kit::widgets::SCROLL_BAR } else { 0.0 }
+}
+
 /// Whether the title goes under the toolbar's row: there's `room`
 /// beside the arrows, Today and their gaps, and the shortest title is
 /// `shortest` wide (it and the search field at its least don't fit).
@@ -512,9 +532,14 @@ fn assistant_pane(v: &mut Calendar, column: f32, alone: bool, cx: &mut Cx<Calend
             // The events it points to, a line each: each goes to it in the
             // view.
             for event in &t.events {
-                let (href, start) = (event.href.clone(), event.start);
-                let id = format!("event-{}-{}", event.href, event.start);
-                list = list.child(div().w(px(wrap)).flex().child(LinkButton::new(event.said.clone()).cut().id(id).on_click(cx.msg_with(move |_: &ClickEvent| Msg::Reveal(href.clone(), start)))));
+                let (account, href, start) = (event.account.clone(), event.href.clone(), event.start);
+                let id = format!("event-{account}-{href}-{start}");
+                list = list.child(
+                    div()
+                        .w(px(wrap))
+                        .flex()
+                        .child(LinkButton::new(event.said.clone()).cut().id(id).on_click(cx.msg_with(move |_: &ClickEvent| Msg::Reveal(href.clone(), start, Some(account.clone()))))),
+                );
             }
             conv = conv.child(list);
         }
@@ -594,18 +619,18 @@ fn beside(v: &Calendar, p: &crate::assistant::Proposal) -> crate::assistant::Bes
     match &p.change {
         Change::Create => {
             let writable = v.writable();
-            let cal = p.dest.as_ref().and_then(|h| writable.iter().find(|(i, _)| v.book.cals[*i].kept.href == *h));
+            let cal = p.dest.as_ref().and_then(|id| writable.iter().find(|(i, _)| i == id));
             match cal {
                 Some((_, name)) => Beside { calendar: name.clone(), ..Beside::default() },
                 None => Beside { read_only: true, ..Beside::default() },
             }
         }
-        Change::Edit { href, from } | Change::Delete { href, from } => {
+        Change::Edit { .. } | Change::Delete { .. } => {
             let edit = matches!(p.change, Change::Edit { .. });
-            match v.shown.iter().find(|s| *s.href == **href && s.key().2 == *from) {
+            match p.occurrence(&v.shown) {
                 Some(s) => Beside {
                     title: Some(s.title.to_string()),
-                    calendar: v.book.cals.get(s.cal).map(|c| c.kept.name.clone()).unwrap_or_default(),
+                    calendar: v.calendar_name(&s.calendar),
                     was: if edit { was_said(s.start, s.end, s.all_day, p, v.h24) } else { None },
                     read_only: !s.editable,
                 },
@@ -704,17 +729,13 @@ fn sidebar_column(v: &mut Calendar, alone: bool, cx: &mut Cx<Calendar>) -> Eleme
             // An account's address over its calendars (with who keeps it,
             // where two accounts have the same address); one account's
             // says nothing the window doesn't.
-            let source = v.sources.iter().find(|s| s.account.id() == account);
-            let name = match source {
-                Some(s) if v.sources.iter().filter(|o| o.account.address == s.account.address).count() > 1 => format!("{} ({})", s.account.address, s.account.provider.name()),
-                Some(s) => s.account.address.clone(),
-                None => account.clone(),
-            };
             if v.sources.len() > 1 {
+                let name = v.account_name(&account);
                 list = list.child(div().pt(px(m::TIGHT)).pb(px(2.0)).child(StringView::new(name).small(true).dim(true).cut(true).height(m::LABEL_ROW)));
             }
         }
-        let shown = !v.settings.choices.hidden.contains(&cal.kept.href);
+        let shown = v.settings.choices.shows(&cal.id);
+        let id = cal.id.clone();
         let fill = style::c(p.hue(hue_of(v, i)));
         let swatch = canvas(move |g, b| {
             let r = style::snap_centred(g, b.center(), 10.0, 10.0);
@@ -733,7 +754,7 @@ fn sidebar_column(v: &mut Calendar, alone: bool, cx: &mut Cx<Calendar>) -> Eleme
                 .items_center()
                 .gap(px(m::MARK_GAP))
                 .child(swatch)
-                .child(div().flex_1().min_w_0().child(CheckBox::new(cal.kept.name.clone(), shown).id(format!("calendar-{i}")).on_toggle(cx.msg_with(move |on: &bool| Msg::Show(i, *on))))),
+                .child(div().flex_1().min_w_0().child(CheckBox::new(cal.kept.name.clone(), shown).id(format!("calendar-{i}")).on_toggle(cx.msg_with(move |on: &bool| Msg::Show(id.clone(), *on))))),
         );
     }
     let heading = div().px(px(m::TIGHT + 2.0)).pt(px(m::TIGHT)).child(StringView::new("Calendars").bold(true).height(m::LABEL_ROW));
@@ -742,14 +763,14 @@ fn sidebar_column(v: &mut Calendar, alone: bool, cx: &mut Cx<Calendar>) -> Eleme
     // whole column does, the month with them, not cut off.
     let pad = month_pad(room - 2.0 * e, month_h);
     let month = div().w_full().flex().justify_center().pt(px(pad)).pb(px(pad)).child(month);
-    let short = room < month_h + 2.0 * m::TIGHT + m::LABEL_ROW + m::TIGHT + 3.0 * m::MARK_ROW + 2.0 * e;
+    let bar = month_bar(room - 2.0 * e);
     let content = if !month_shows(room - 2.0 * e) {
         // (Not even the compact month's weeks fit: the small month
         // gives way, the calendars in its place. Cut in half under a
         // scroll bar, it looked broken (Opus's and Neon's reviews,
         // 2026-11-28); the toolbar's arrows and Today still go anywhere.)
         div().size_full().flex().flex_col().child(heading).child(div().flex_1().min_h_0().child(ScrollView::new(&v.calendars_scroll).border(false).auto_hide(true).child(list)))
-    } else if short {
+    } else if bar > 0.0 {
         // (What shows of it before it's scrolled: the small month whole,
         // and the calendars' heading under it whole or not at all, just
         // past the column's foot: a horizontal third of 1440 × 900 cut it
@@ -757,7 +778,7 @@ fn sidebar_column(v: &mut Calendar, alone: bool, cx: &mut Cx<Calendar>) -> Eleme
         let gap = fold_gap(room - 2.0 * e, month_h + 2.0 * pad, m::TIGHT + m::LABEL_ROW + m::MARK_ROW);
         div()
             .size_full()
-            .child(ScrollView::new(&v.calendars_scroll).border(false).auto_hide(true).child(div().w_full().flex().flex_col().child(month).child(div().h(px(gap))).child(heading).child(list)))
+            .child(ScrollView::new(&v.sidebar_scroll).border(false).auto_hide(true).child(div().w_full().flex().flex_col().child(month).child(div().h(px(gap))).child(heading).child(list)))
     } else {
         div().size_full().flex().flex_col().child(month).child(heading).child(div().flex_1().min_h_0().child(ScrollView::new(&v.calendars_scroll).border(false).auto_hide(true).child(list)))
     };
@@ -768,7 +789,7 @@ fn sidebar_column(v: &mut Calendar, alone: bool, cx: &mut Cx<Calendar>) -> Eleme
     // centred, the small month and the calendars on one inset (the month
     // centred across the window, the calendars at its left, looked like
     // two things; Codex, 2026-11-19).
-    let column = div().size_full().flex().justify_center().child(div().w(px(SIDEBAR)).h_full().child(content));
+    let column = div().size_full().flex().justify_center().child(div().w(px(SIDEBAR + bar)).h_full().child(content));
     div()
         .size_full()
         .flex()

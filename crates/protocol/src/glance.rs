@@ -253,8 +253,7 @@ pub struct Timeline {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Entry {
-    /// From when (seconds since 1970; on a minute, as Deskbar's clock
-    /// ticks).
+    /// When this entry takes effect, in seconds since 1970.
     pub from: i64,
     pub glance: Glance,
 }

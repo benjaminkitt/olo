@@ -6956,10 +6956,12 @@ impl Hub {
         }
     }
 
-    /// Keep Deskbar's single looper inbox timer aligned with the soonest live
-    /// deadline (cancelling it completely when no deadline remains, Astra 12).
+    /// Inbox actions and widget changes between clock ticks share a timer.
     fn sync_inbox_timer(&mut self, app: &mut olo_kit::AppCx) {
-        let next = self.model.read().glances.next_deadline();
+        let next = {
+            let model = self.model.read();
+            model.glances.next_deadline(model.clock.show_seconds)
+        };
         if self.inbox_timer.map(|(t, _)| t) == next {
             return;
         }

@@ -206,7 +206,8 @@ fn list(v: &mut Calendar, cx: &mut Cx<Calendar>, all: Vec<Line>, found: bool) ->
                         let baseline = style::baseline_at(g, mid, style::PLAIN_SIZE);
                         let calendar = v.book.cals.get(s.cal).map(|c| c.kept.name.clone()).unwrap_or_default();
                         let c = if names_shown(f32::from(right - x)) {
-                            style::label_on_baseline(g, right, baseline, style::Align::Right, calendar.clone(), style::SMALL_SIZE, regular.clone(), dim)
+                            // Keep at least half the row after the time for the event.
+                            style::label_on_baseline_fit(g, right, baseline, style::Align::Right, calendar.clone(), style::SMALL_SIZE, regular.clone(), dim, (right - x) / 2.0 - px(m::SPACING))
                         } else {
                             Bounds { origin: point(right + px(m::SPACING), mid), size: olo_kit::size(px(0.0), px(0.0)) }
                         };

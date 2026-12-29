@@ -2,10 +2,7 @@
 //! read, each in its colour, and their events' occurrences between two
 //! days on the person's own clock.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::sync::Arc;
 
 use jiff::{
     civil::{Date, DateTime},
@@ -17,9 +14,12 @@ use olo_calendar::{
 };
 use olo_theme::Hue;
 
+pub use olo_calendar::store::{CalendarId, Choices};
+
 /// A calendar kept, read.
 #[derive(Debug, Clone)]
 pub struct Cal {
+    pub id: Arc<CalendarId>,
     pub kept: Kept,
     pub events: Vec<Stored>,
 }
@@ -28,18 +28,9 @@ impl Cal {
     /// Every event of `kept` read (off the UI thread: a calendar can
     /// hold thousands).
     pub fn read(kept: Kept) -> Cal {
-        Cal { events: kept.events(), kept }
+        let id = Arc::new(CalendarId::from(&kept));
+        Cal { id, events: kept.events(), kept }
     }
-}
-
-/// What the person chose of their calendars, by each one's address:
-/// those not shown, and the colours of their own choosing (a look's
-/// colour, by name).
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-pub struct Choices {
-    pub hidden: BTreeSet<String>,
-    pub hues: BTreeMap<String, String>,
 }
 
 /// The colours calendars take in turn where their server says none.
@@ -90,6 +81,7 @@ pub fn hue_of(color: &str) -> Option<Hue> {
 pub struct Shown {
     /// Which calendar (in the book) and which event there.
     pub cal: usize,
+    pub calendar: Arc<CalendarId>,
     pub href: Arc<str>,
     pub title: Arc<str>,
     pub location: Arc<str>,
@@ -113,8 +105,8 @@ pub struct Shown {
 
 impl Shown {
     /// What tells it from every other occurrence shown (a selection's).
-    pub fn key(&self) -> (usize, Arc<str>, DateTime) {
-        (self.cal, self.href.clone(), self.id.as_ref().map_or(self.start, |w| w.local()))
+    pub fn key(&self) -> crate::Key {
+        (self.calendar.clone(), self.href.clone(), self.id.as_ref().map_or(self.start, |w| w.local()))
     }
 
     /// The days it's on: its first, and its last (an event ending at
@@ -162,6 +154,15 @@ pub struct Found {
 }
 
 impl Book {
+    pub fn position(&self, id: &CalendarId) -> Option<usize> {
+        self.cals.iter().position(|c| *c.id == *id)
+    }
+
+    /// The ordinary Show command needs an account only for shared URLs.
+    pub fn shared(&self, id: &CalendarId) -> bool {
+        self.cals.iter().any(|c| c.id.href == id.href && c.id.account != id.account)
+    }
+
     /// `cals`, with the accounts in `order` (their ids).
     pub fn new(mut cals: Vec<Arc<Cal>>, order: &[String]) -> Book {
         let place = |c: &Cal| order.iter().position(|id| *id == c.kept.account).unwrap_or(usize::MAX);
@@ -218,7 +219,7 @@ impl Book {
         let (Ok(a), Ok(b)) = (from.at(0, 0, 0, 0).to_zoned(zone.clone()), to.at(0, 0, 0, 0).to_zoned(zone.clone())) else { return Vec::new() };
         let mut out = Vec::new();
         for (i, cal) in self.cals.iter().enumerate() {
-            if choices.hidden.contains(&cal.kept.href) {
+            if !choices.shows(&cal.id) {
                 continue;
             }
             let hue = self.hue(i, choices);
@@ -265,6 +266,7 @@ impl Book {
                     let Some(it) = it else { continue };
                     out.push(Shown {
                         cal: i,
+                        calendar: cal.id.clone(),
                         href: href.clone(),
                         title: it.title,
                         location: it.location,
@@ -288,7 +290,7 @@ impl Book {
 
     /// The event an occurrence is of.
     pub fn stored(&self, shown: &Shown) -> Option<&Stored> {
-        self.cals.get(shown.cal)?.events.iter().find(|s| *s.href == *shown.href)
+        self.cals.get(self.position(&shown.calendar)?)?.events.iter().find(|s| *s.href == *shown.href)
     }
 
     /// A guest copy with only a detached occurrence still has a

@@ -741,15 +741,15 @@ impl Events {
             return Vec::new();
         }
         // (The calendars the person hides in Calendar aren't looked in.)
-        let hidden: Vec<String> = std::fs::read(olo_kit::config_dir().join("calendar.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-            .and_then(|v| v.pointer("/choices/hidden").and_then(|h| h.as_array().cloned()))
-            .map(|list| list.iter().filter_map(|h| h.as_str().map(str::to_owned)).collect())
-            .unwrap_or_default();
+        #[derive(Default, serde::Deserialize)]
+        struct Settings {
+            #[serde(default)]
+            choices: olo_calendar::store::Choices,
+        }
+        let settings: Settings = olo_kit::store::load(&olo_kit::config_dir().join("calendar.json")).unwrap_or_default();
         let h24 = olo_kit::when::twenty_four_hour();
         let now = jiff::Zoned::now();
-        event_items(&self.cals, &|href| hidden.iter().any(|h| h == href), query, &now, h24)
+        event_items(&self.cals, &settings.choices, query, &now, h24)
     }
 }
 
@@ -771,10 +771,10 @@ fn calendar_time(t: jiff::civil::Time, h24: bool) -> String {
 
 /// `query`'s events among `cals` as results: its title; when, where and
 /// in which calendar under it.
-pub fn event_items(cals: &[olo_calendar::find::Read], hidden: &dyn Fn(&str) -> bool, query: &str, now: &jiff::Zoned, h24: bool) -> Vec<Item> {
+pub fn event_items(cals: &[olo_calendar::find::Read], choices: &olo_calendar::store::Choices, query: &str, now: &jiff::Zoned, h24: bool) -> Vec<Item> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let today = now.date();
-    olo_calendar::find::find(cals, hidden, &words, now, EVENTS)
+    olo_calendar::find::find_visible(cals, choices, &words, now, EVENTS)
         .into_iter()
         .map(|f| {
             let date = calendar_day(f.start.date(), today);
@@ -784,12 +784,11 @@ pub fn event_items(cals: &[olo_calendar::find::Read], hidden: &dyn Fn(&str) -> b
                 let time = format!("{} – {}", calendar_time(f.start.time(), h24), calendar_time(f.end.time(), h24));
                 olo_kit::when::with_time(&date, &time)
             };
-            let said: Vec<&str> = [when.as_str(), f.location.as_str(), f.calendar.as_str()].into_iter().filter(|w| !w.is_empty()).collect();
+            let said: Vec<&str> = [when.as_str(), f.location.as_str(), f.calendar.as_str(), f.account.as_deref().unwrap_or_default()].into_iter().filter(|w| !w.is_empty()).collect();
             // (Found by its notes too: it answers to what was typed.)
-            Item::new(Kind::Event, f.title.clone(), Action::Spawn(vec!["olo-calendar".into(), "--show".into(), f.href.clone(), f.start.to_string()]))
-                .subtitle(said.join(" · "))
-                .icon("calendar")
-                .keywords(format!("{} {} {query}", f.location, f.calendar))
+            let mut open = vec!["olo-calendar".into()];
+            open.extend(olo_protocol::calendar::show_args(&f.href, &f.start.to_string(), f.account.as_deref()));
+            Item::new(Kind::Event, f.title.clone(), Action::Spawn(open)).subtitle(said.join(" · ")).icon("calendar").keywords(format!("{} {} {query}", f.location, f.calendar))
         })
         .collect()
 }
@@ -1369,6 +1368,24 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn shared_calendar_results_open_the_matching_account() {
+        let cals = ["a", "b"].map(|account| {
+            let mut kept = olo_calendar::store::Kept { account: account.into(), href: "https://example.org/team/".into(), name: "Team".into(), ..Default::default() };
+            let ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:call\nDTSTART:20261118T100000Z\nDTEND:20261118T110000Z\nSUMMARY:Team call\nEND:VEVENT\nEND:VCALENDAR\n";
+            kept.items.insert("https://example.org/team/call.ics".into(), olo_calendar::store::Item { etag: "1".into(), ics: ics.into() });
+            olo_calendar::find::Read::of(&kept)
+        });
+        let now = jiff::civil::date(2026, 11, 18).at(9, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
+        let both = event_items(&cals, &Default::default(), "Team", &now, true);
+        assert_ne!(both[0].action, both[1].action);
+        assert_ne!(both[0].subtitle, both[1].subtitle);
+        let choices = serde_json::from_value(serde_json::json!({"visible":{"a":{"https://example.org/team/":false}}})).unwrap();
+        let visible = event_items(&cals, &choices, "Team", &now, true);
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].action, both[1].action);
+    }
+
     /// Calendar's events as results: the title; when (today, tomorrow, a
     /// date; the year when it's another), where and which calendar under
     /// it; Return opens Calendar on that occurrence; found by its notes
@@ -1409,7 +1426,7 @@ mod tests {
         }
         let cals = [olo_calendar::find::Read::of(&kept)];
         let now = jiff::civil::date(2026, 11, 18).at(10, 30, 0, 0).to_zoned(jiff::tz::TimeZone::get("Europe/Amsterdam").unwrap()).unwrap();
-        let none = |_: &str| false;
+        let none = olo_calendar::store::Choices::default();
         let said = |query: &str, h24: bool| -> Vec<(String, String)> { event_items(&cals, &none, query, &now, h24).into_iter().map(|i| (i.title, i.subtitle)).collect() };
         assert_eq!(said("review", false), [("Design review".to_owned(), "Today, 2 PM – 3:30 PM · Room 2 · Work".to_owned()), ("Review conference".to_owned(), format!("{conference} · Work"))]);
         assert_eq!(said("standup", true), [("Standup".to_owned(), "Tomorrow, 09:30 – 10:00 · Work".to_owned())]);
@@ -1418,7 +1435,9 @@ mod tests {
         assert_eq!((found[0].kind, found[0].icon.as_deref()), (Kind::Event, Some("calendar")));
         // (Ranked by the palette's own matching: what was typed is among its words.)
         assert_eq!(ranked(&crate::rank::words("month view"), found.iter(), |_| 0).len(), 1);
-        assert!(event_items(&cals, &|_: &str| true, "review", &now, false).is_empty());
+        let mut hidden = none;
+        hidden.hidden.insert(kept.href);
+        assert!(event_items(&cals, &hidden, "review", &now, false).is_empty());
     }
 
     #[test]
