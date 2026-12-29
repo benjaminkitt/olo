@@ -4,6 +4,7 @@
 
 use std::{
     cell::RefCell,
+    collections::VecDeque,
     io::{ErrorKind, Read, Write},
     os::unix::net::{UnixListener, UnixStream},
     path::PathBuf,
@@ -32,9 +33,15 @@ enum TestPeerTrust {
     Program(&'static str),
 }
 
-/// One client connection. Writes are blocking; replies are small.
+/// Enough for a full settings edit and for another reply of the same size.
+/// An unread client cannot keep the compositor queuing events forever.
+const IPC_LIMIT: usize = 2 * olo_protocol::settings_edit::MAX_BYTES;
+
+/// One client connection. The read and write descriptors share O_NONBLOCK.
 pub struct Conn {
     stream: UnixStream,
+    pending: RefCell<VecDeque<u8>>,
+    watch_write: Option<Box<dyn Fn() -> Option<()>>>,
     dead: RefCell<bool>,
     tabs: RefCell<Option<Box<crate::shell::bundles::Offer>>>,
     launch: RefCell<Option<crate::state::LaunchReceipt>>,
@@ -49,19 +56,26 @@ pub struct Conn {
 }
 
 impl Conn {
-    #[cfg(test)]
-    pub(crate) fn test_pair() -> (Rc<Self>, UnixStream) {
-        let (stream, peer) = UnixStream::pair().unwrap();
-        let conn = Rc::new(Self {
+    fn new(stream: UnixStream) -> Self {
+        Self {
             stream,
+            pending: RefCell::default(),
+            watch_write: None,
             dead: RefCell::new(false),
             tabs: RefCell::default(),
             launch: RefCell::default(),
             keyboard_capture: Default::default(),
+            #[cfg(test)]
             peer: std::cell::Cell::new(None),
+            #[cfg(test)]
             ours: std::cell::Cell::new(None),
-        });
-        (conn, peer)
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_pair() -> (Rc<Self>, UnixStream) {
+        let (stream, peer) = UnixStream::pair().unwrap();
+        (Rc::new(Self::new(stream)), peer)
     }
 
     /// What `peer_pid` and `peer_is_ours` are told in a test.
@@ -92,10 +106,66 @@ impl Conn {
         if *self.dead.borrow() {
             return;
         }
-        let mut s = &self.stream;
-        if let Err(err) = s.write_all(line) {
-            debug!(?err, "ipc client went away");
-            *self.dead.borrow_mut() = true;
+        let first = self.pending.borrow().is_empty();
+        let left = if first {
+            let Some(n) = self.write_some(line) else { return self.disconnect() };
+            &line[n..]
+        } else {
+            line
+        };
+        if left.is_empty() {
+            return;
+        }
+        if left.len() > IPC_LIMIT - self.pending.borrow().len() {
+            return self.disconnect();
+        }
+        self.pending.borrow_mut().extend(left);
+        if first && self.watch_write.as_ref().and_then(|start| start()).is_none() {
+            self.disconnect();
+        }
+    }
+
+    fn write_some(&self, bytes: &[u8]) -> Option<usize> {
+        let mut socket = &self.stream;
+        loop {
+            match socket.write(&bytes[..bytes.len().min(256 * 1024)]) {
+                Ok(0) => return None,
+                Ok(n) => return Some(n),
+                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                Err(err) if err.kind() == ErrorKind::WouldBlock => return Some(0),
+                Err(err) => {
+                    debug!(?err, "ipc client went away");
+                    return None;
+                }
+            }
+        }
+    }
+
+    fn write_ready(&self) -> PostAction {
+        if self.is_dead() {
+            return PostAction::Remove;
+        }
+        let n = self.write_some(self.pending.borrow().as_slices().0);
+        let Some(n) = n else {
+            self.disconnect();
+            return PostAction::Remove;
+        };
+        let mut pending = self.pending.borrow_mut();
+        pending.drain(..n);
+        if pending.is_empty() {
+            *pending = VecDeque::new();
+            PostAction::Remove
+        } else {
+            PostAction::Continue
+        }
+    }
+
+    fn disconnect(&self) {
+        // A broadcast or a deferred reply can fail without another request.
+        // Wake the reader so its one exit path still releases owned input.
+        if !self.dead.replace(true) {
+            self.pending.take();
+            let _ = self.stream.shutdown(std::net::Shutdown::Both);
         }
     }
 
@@ -108,8 +178,14 @@ impl Conn {
     pub(crate) fn still_waiting(&self) -> bool {
         use std::os::fd::AsRawFd;
         let mut fd = libc::pollfd { fd: self.stream.as_raw_fd(), events: libc::POLLRDHUP, revents: 0 };
-        // SAFETY: one initialized pollfd for a live descriptor. Never wait.
-        !self.is_dead() && unsafe { libc::poll(&mut fd, 1, 0) == 0 }
+        while !self.is_dead() {
+            // SAFETY: one initialized pollfd for a live descriptor. Never wait.
+            let ready = unsafe { libc::poll(&mut fd, 1, 0) };
+            if ready >= 0 || std::io::Error::last_os_error().kind() != ErrorKind::Interrupted {
+                return ready == 0;
+            }
+        }
+        false
     }
 
     /// Whether the process at the other end is ours, running Olo's
@@ -715,47 +791,59 @@ fn accept<B: Backend + 'static>(state: &mut AnvilState<B>, stream: UnixStream) {
     let Ok(read_half) = stream.try_clone() else {
         return;
     };
-    let _ = read_half.set_nonblocking(true);
-    let conn = Rc::new(Conn {
-        stream,
-        dead: RefCell::new(false),
-        tabs: RefCell::default(),
-        launch: RefCell::default(),
-        keyboard_capture: Default::default(),
-        #[cfg(test)]
-        peer: std::cell::Cell::new(None),
-        #[cfg(test)]
-        ours: std::cell::Cell::new(None),
+    if read_half.set_nonblocking(true).is_err() {
+        return;
+    }
+    let handle = state.handle.downgrade();
+    let conn = Rc::new_cyclic(|weak: &std::rc::Weak<Conn>| {
+        let weak = weak.clone();
+        let mut conn = Conn::new(stream);
+        // A socket usually has room. Watch for writability only when a
+        // reply didn't fit, and stop watching when the queue empties.
+        conn.watch_write = Some(Box::new(move || {
+            let conn = weak.upgrade()?;
+            let writer = Generic::new(conn.stream.try_clone().ok()?, Interest::WRITE, Mode::Level);
+            handle.upgrade()?.insert_source(writer, move |_, _, _| Ok(conn.write_ready())).ok()?;
+            Some(())
+        }));
+        conn
     });
     let mut buf = Vec::<u8>::new();
+    let mut too_large = false;
     let res = state.handle.insert_source(Generic::new(read_half, Interest::READ, Mode::Level), move |_, stream: &mut NoIoDrop<UnixStream>, state| {
+        // The source is level-triggered. Leave the rest of a burst in
+        // the socket so other input gets a turn, even if this client exits.
         let mut chunk = [0u8; 4096];
-        // (Its end, read here: what it wrote whole before that is still
-        // taken, below, in its order. A last line written and the socket
-        // closed at once was dropped unread: a tool's final letting go
-        // of a key, lost. A code review, 2026-11-27.)
-        let mut ended = false;
-        loop {
-            // SAFETY: we only read; the fd stays registered until we return Remove.
-            let s = unsafe { stream.get_mut() };
-            match s.read(&mut chunk) {
-                Ok(0) => {
-                    ended = true;
-                    break;
-                }
-                Ok(n) => buf.extend_from_slice(&chunk[..n]),
-                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
-                Err(_) => {
-                    ended = true;
-                    break;
-                }
+        let n = loop {
+            match (&**stream).read(&mut chunk) {
+                Ok(n) => break n,
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(PostAction::Continue),
+                Err(_) => break 0,
             }
-        }
-        while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
-            let line: Vec<u8> = buf.drain(..=pos).collect();
-            let line = String::from_utf8_lossy(&line);
+        };
+        let ended = n == 0 || !conn.still_waiting();
+        for part in chunk[..n].split_inclusive(|&b| b == b'\n') {
+            let complete = part.strip_suffix(b"\n");
+            let bytes = complete.unwrap_or(part);
+            if too_large || bytes.len() > IPC_LIMIT - buf.len() {
+                // Discard only this line. A release can follow it, even in
+                // the same read, and the sender expects one reply per line.
+                buf.clear();
+                too_large = complete.is_none();
+                if !too_large && !ended {
+                    conn.send(&Reply::Error { message: format!("IPC request too large. Send at most {} MiB per request.", IPC_LIMIT >> 20) });
+                }
+                continue;
+            }
+            buf.extend_from_slice(bytes);
+            if complete.is_none() {
+                break;
+            }
+            let line = String::from_utf8_lossy(&buf);
             let line = line.trim();
             if line.is_empty() {
+                buf.clear();
                 continue;
             }
             match serde_json::from_str::<Request>(line) {
@@ -766,7 +854,7 @@ fn accept<B: Backend + 'static>(state: &mut AnvilState<B>, stream: UnixStream) {
                 // compositor's to carry for nobody. The confirming
                 // review: "The shared IPC reader can accept a
                 // screenshot, save it, and discard its reply.")
-                Ok(req) if ended && !matches!(req, Request::Synthetic { .. }) => {}
+                Ok(req) if (ended || conn.is_dead()) && !matches!(req, Request::Synthetic { .. }) => {}
                 Ok(Request::EditSettings { .. }) if line.len() > olo_protocol::settings_edit::MAX_BYTES => {
                     conn.send(&Reply::Error { message: "Settings edit too large.".into() });
                 }
@@ -782,16 +870,15 @@ fn accept<B: Backend + 'static>(state: &mut AnvilState<B>, stream: UnixStream) {
                 Err(_) if ended => {}
                 Err(e) => conn.send(&Reply::Error { message: format!("bad request: {e}") }),
             }
+            buf.clear();
         }
-        // One way out for a connection that has ended, however it was
-        // found to have (its end read; an answer that couldn't be
-        // written): what it kept is let go of (`ipc_closed`: what it
-        // kept awake, the keys it took, the input it owned). A
-        // connection found dead by a failed answer was dropped here
-        // with none of that: a viewer killed before its answer came
-        // left its key down for good. A code review, 2026-11-27.
-        if ended || conn.is_dead() {
-            *conn.dead.borrow_mut() = true;
+        if buf.is_empty() && buf.capacity() > chunk.len() {
+            buf = Vec::new();
+        }
+        // A failed writer can leave complete input requests in the socket.
+        // Read them before releasing the keys, grabs and power holds.
+        if n == 0 || ((ended || conn.is_dead()) && conn.peer_closed()) {
+            conn.disconnect();
             state.ipc_closed(&conn);
             return Ok(PostAction::Remove);
         }
@@ -2070,6 +2157,115 @@ mod tests {
     use olo_protocol::WindowInfo;
     use std::io::{BufRead, BufReader};
 
+    fn holding_shift(rig: &mut crate::test_panels::Rig) -> (Rc<Conn>, UnixStream) {
+        use std::os::fd::AsRawFd;
+        let (server, mut peer) = UnixStream::pair().unwrap();
+        // Keep the send buffer smaller than one reply, on any test machine.
+        let size = 4096i32;
+        // SAFETY: the socket and the integer option are live for the call.
+        assert_eq!(unsafe { libc::setsockopt(server.as_raw_fd(), libc::SOL_SOCKET, libc::SO_SNDBUF, (&raw const size).cast(), std::mem::size_of_val(&size) as _) }, 0);
+        accept(&mut rig.state, server);
+        peer.set_nonblocking(true).unwrap();
+        for request in [Request::OwnInput, Request::Synthetic { events: vec![olo_protocol::SyntheticEvent::Key { key: 42, pressed: true }] }] {
+            writeln!(peer, "{}", serde_json::to_string(&request).unwrap()).unwrap();
+        }
+        rig.until("Shift never reached the keyboard", |rig| rig.state.keymap.is_held(&[42]));
+        (rig.state.ipc.owned_input[0].0.clone(), peer)
+    }
+
+    #[test]
+    fn a_slow_reader_keeps_its_key_and_receives_complete_replies_in_order() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("ipc::tests::a_slow_reader_keeps_its_key_and_receives_complete_replies_in_order", || {
+            let mut rig = Rig::start();
+            let (conn, mut peer) = holding_shift(&mut rig);
+            let large = Reply::Error { message: "x".repeat(128 * 1024) };
+            conn.send(&large);
+            writeln!(peer, "{}", serde_json::to_string(&Request::Ping).unwrap()).unwrap();
+            rig.step();
+            let mut received = Vec::new();
+            rig.until("the end of the pending reply or the next reply never arrived", |rig| {
+                assert!(rig.state.keymap.is_held(&[42]), "a full socket released Shift");
+                if let Err(e) = peer.read_to_end(&mut received) {
+                    assert_eq!(e.kind(), ErrorKind::WouldBlock);
+                }
+                received.iter().filter(|&&byte| byte == b'\n').count() >= 4
+            });
+            let replies: Vec<Reply> = received.as_slice().lines().map(|line| serde_json::from_str(&line.unwrap()).unwrap()).collect();
+            assert_eq!(replies, [Reply::Ok, Reply::Ok, large, Reply::Pong { version: env!("CARGO_PKG_VERSION").into() }]);
+            // A later, unsolicited event can fail without another read.
+            peer.shutdown(std::net::Shutdown::Read).unwrap();
+            conn.send(&Reply::Ok);
+            rig.until("the lost writer left Shift down", |rig| rig.state.ipc.owned_input.is_empty());
+            assert!(!rig.state.keymap.is_held(&[42]));
+        });
+    }
+
+    #[test]
+    fn an_oversized_request_is_refused_but_the_next_key_release_reaches_the_seat() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("ipc::tests::an_oversized_request_is_refused_but_the_next_key_release_reaches_the_seat", || {
+            let mut rig = Rig::start();
+            let (_, mut peer) = holding_shift(&mut rig);
+            // Pad a valid request beyond the wire limit, with the next
+            // request already behind it. Never allocate the padding here.
+            let spaces = [b' '; 8192];
+            let mut left = IPC_LIMIT + spaces.len();
+            let up = Request::Synthetic { events: vec![olo_protocol::SyntheticEvent::Key { key: 42, pressed: false }] };
+            let lines = format!("{}\n{}\n", serde_json::to_string(&Request::Ping).unwrap(), serde_json::to_string(&up).unwrap());
+            let mut tail = lines.as_bytes();
+            let mut received = Vec::new();
+            rig.until("the large request blocked the following release", |_| {
+                if !tail.is_empty() {
+                    let bytes = if left > 0 { &spaces[..left.min(spaces.len())] } else { tail };
+                    match peer.write(bytes) {
+                        Ok(n) if left > 0 => left -= n,
+                        Ok(n) => tail = &tail[n..],
+                        Err(e) => assert_eq!(e.kind(), ErrorKind::WouldBlock),
+                    }
+                } else if let Err(e) = peer.read_to_end(&mut received) {
+                    assert_eq!(e.kind(), ErrorKind::WouldBlock);
+                }
+                received.iter().filter(|&&byte| byte == b'\n').count() >= 4
+            });
+            let replies: Vec<Reply> = received.as_slice().lines().map(|line| serde_json::from_str(&line.unwrap()).unwrap()).collect();
+            assert!(matches!(replies.as_slice(), [Reply::Ok, Reply::Ok, Reply::Error { message }, Reply::Ok] if message.contains("32 MiB")), "{replies:?}");
+            assert!(!rig.state.keymap.is_held(&[42]));
+        });
+    }
+
+    #[test]
+    fn an_input_burst_yields_and_keeps_the_last_complete_line_before_eof() {
+        use crate::test_panels::{Rig, isolated};
+        use std::net::Shutdown;
+        isolated("ipc::tests::an_input_burst_yields_and_keeps_the_last_complete_line_before_eof", || {
+            let mut rig = Rig::start();
+            for (x, close) in [(131.0, Shutdown::Write), (247.0, Shutdown::Both)] {
+                let (conn, mut peer) = holding_shift(&mut rig);
+                // The connection doesn't own this key, so only its final
+                // message can release it.
+                rig.state.synthetic_input(olo_protocol::SyntheticEvent::Key { key: 30, pressed: true });
+                assert!(rig.state.keymap.is_held(&[30]));
+                if close == Shutdown::Both {
+                    // Closing the reader will make this pending write fail
+                    // while earlier requests still wait in the socket.
+                    conn.send(&Reply::Error { message: "x".repeat(128 * 1024) });
+                }
+                let mut batch = format!("{}\n", serde_json::to_string(&Request::Ping).unwrap()).repeat(1024);
+                let last = Request::Synthetic { events: vec![olo_protocol::SyntheticEvent::Move { x, y: 146.0 }, olo_protocol::SyntheticEvent::Key { key: 30, pressed: false }] };
+                batch.push_str(&serde_json::to_string(&last).unwrap());
+                batch.push_str("\n{");
+                peer.write_all(batch.as_bytes()).unwrap();
+                peer.shutdown(close).unwrap();
+                rig.step();
+                assert!(rig.state.keymap.is_held(&[42]), "one dispatch took the entire burst");
+                rig.until("the last input never arrived", |rig| rig.state.ipc.owned_input.is_empty());
+                assert_eq!(rig.state.pointer.current_location(), (x, 146.0).into());
+                assert!(!rig.state.keymap.is_held(&[30, 42]));
+            }
+        });
+    }
+
     #[test]
     fn a_screenshot_preserves_the_requested_filename_bytes() {
         use crate::test_panels::{Rig, isolated, ready, test_dir};
@@ -2304,22 +2500,9 @@ mod tests {
         let mut ipc = IpcState::default();
         let mut readers = Vec::new();
         for kinds in [None, Some(vec![EventKind::OwnWindows]), Some(vec![EventKind::Focus]), Some(vec![EventKind::Settings])] {
-            let (ours, theirs) = UnixStream::pair().unwrap();
+            let (conn, theirs) = Conn::test_pair();
             theirs.set_nonblocking(true).unwrap();
-            ipc.subscribe(
-                &Rc::new(Conn {
-                    stream: ours,
-                    dead: RefCell::new(false),
-                    tabs: RefCell::default(),
-                    launch: RefCell::default(),
-                    keyboard_capture: Default::default(),
-                    #[cfg(test)]
-                    peer: std::cell::Cell::new(None),
-                    #[cfg(test)]
-                    ours: std::cell::Cell::new(None),
-                }),
-                kinds,
-            );
+            ipc.subscribe(&conn, kinds);
             readers.push(BufReader::new(theirs));
         }
         let mut sent = |ipc: &mut IpcState, windows: Vec<WindowInfo>| -> Vec<Option<Vec<u64>>> {

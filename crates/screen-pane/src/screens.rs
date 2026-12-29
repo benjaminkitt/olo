@@ -1322,18 +1322,22 @@ impl Screen {
         self.request(&Request::Synthetic { events }).map(drop)
     }
 
-    /// Type `text`: what a US keyboard types as keys, anything else (é,
-    /// emoji, CJK) put in whole as an input method would
-    /// (`Request::InsertText`), in order.
-    pub fn type_text(&self, text: &str) -> Result<(), String> {
-        for (keys, run) in runs(text) {
-            if keys {
-                self.input(type_text(run)?)?;
-            } else {
-                if let Reply::Error { message } = self.request(&Request::InsertText { text: run.to_owned() })? {
-                    return Err(format!("{run:?} couldn't be put in: {message}"));
-                }
+    /// Type what a US keyboard can as keys. Send other characters to
+    /// the input method in the same order, on the same connection.
+    pub fn type_text(&self, mut text: &str) -> Result<(), String> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        let mut client = self.client()?;
+        while !text.is_empty() {
+            // A shifted character takes four events. Split the text before
+            // expanding it so every batch ends with all its keys released.
+            let (batch, rest) = text.split_at(text.floor_char_boundary(1024));
+            for (keys, run) in runs(batch) {
+                let request = if keys { Request::Synthetic { events: type_text(run)? } } else { Request::InsertText { text: run.to_owned() } };
+                client.request(&request).map_err(|e| e.to_string())?;
             }
+            text = rest;
         }
         Ok(())
     }
@@ -4941,6 +4945,58 @@ mod tests {
         START_FIXTURE.with(|slot| slot.replace(Some(PathBuf::from("./missing-session-fixture"))));
         let error = start("valid-capture-fixture", &Options::default()).unwrap_err();
         assert!(checked.get(), "Start failed before session cleanup with {error}");
+    }
+
+    #[test]
+    fn typing_a_long_run_preserves_whole_chords_and_stops_at_a_refusal() {
+        use std::{
+            io::{BufRead as _, Write as _},
+            os::unix::net::UnixListener,
+        };
+
+        let dir = crate::test_dir::new("screen-type-");
+        let socket = dir.path().join("typing.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let screen: Screen = serde_json::from_value(serde_json::json!({
+            "name":"qa","wayland_display":"fixture","pid":1,"started":10,"width":800,"height":600,"sound":false,"scale":1.0,"olo_socket":socket
+        }))
+        .unwrap();
+        let text = format!("{}{}z{}", "A".repeat(2051), "鍵".repeat(701), "x".repeat(2048));
+        std::thread::scope(|scope| {
+            let typing = scope.spawn(|| screen.type_text(&text));
+            let (mut peer, mut request) = fixture_request(&listener, Instant::now() + crate::test_wait::HANG_GUARD).unwrap();
+            let mut letters = 0;
+            let mut inserted = String::new();
+            let chord = type_text("A").unwrap();
+            loop {
+                match request {
+                    Request::Synthetic { events } if inserted.is_empty() => {
+                        assert!(events.len() <= 4096, "a single request sent {} events", events.len());
+                        for keys in events.chunks(chord.len()) {
+                            assert_eq!(keys, chord.as_slice());
+                            letters += 1;
+                        }
+                    }
+                    Request::InsertText { text } => {
+                        assert_eq!(letters, 2051);
+                        inserted.push_str(&text);
+                    }
+                    Request::Synthetic { .. } => {
+                        assert_eq!(inserted, "鍵".repeat(701));
+                        let error = Reply::Error { message: "refused".into() };
+                        writeln!(peer.get_mut(), "{}", serde_json::to_string(&error).unwrap()).unwrap();
+                        assert_eq!(peer.read_line(&mut String::new()).unwrap(), 0, "typing continued after refusal");
+                        break;
+                    }
+                    other => panic!("unexpected request {other:?}"),
+                }
+                writeln!(peer.get_mut(), "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+                let mut line = String::new();
+                peer.read_line(&mut line).unwrap();
+                request = serde_json::from_str(&line).unwrap();
+            }
+            assert!(typing.join().unwrap().is_err());
+        });
     }
 
     #[test]
