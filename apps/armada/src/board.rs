@@ -1485,6 +1485,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_sidebar_covering_the_page_blocks_job_screen_and_vault_commands() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = TestDir::new("hidden-page-menus");
+        let window = status_window(&local_conn(dir.join("d.sock")), 407.0);
+        let offered = |window: &WindowHandle<ArmadaApp>| {
+            ask(window, |app, cx| {
+                app.tab = MainTab::Board;
+                app.board_pane.view = BoardView::Jobs;
+                let jobs = app.menus(cx).iter().any(|m| m.find_action("page.actions").is_some_and(|a| a.enabled));
+                app.tab = MainTab::Vault;
+                app.vault.storage = olo_armada_proto::VaultStorage::Unavailable;
+                let vault = app.menus(cx).iter().any(|m| m.find_action("vault.retry").is_some_and(|a| a.enabled));
+                app.tab = MainTab::Board;
+                (jobs, vault)
+            })
+        };
+        assert_eq!(offered(&window), (true, true));
+        ask(&window, |app, cx| {
+            app.message(Msg::ShowSidebar, cx);
+            assert!(app.side_pane.alone() && app.side_pane.showing());
+        });
+        let covered = offered(&window);
+        let accepted = ask(&window, |app, cx| {
+            // A menu opened before the sidebar covered its page.
+            app.tab = MainTab::Screens;
+            let accepted = app.command("screens.delete", cx);
+            app.tab = MainTab::Board;
+            app.message(Msg::SidePagePressed, cx);
+            accepted
+        });
+        assert_eq!((covered, accepted), ((false, false), false));
+        assert_eq!(offered(&window), (true, true));
+        window.close();
+    }
+
     /// Dismiss, the Moves and Show Selected Items act only on items the window shows: on
     /// Status's List or Board, with nothing in the page's place. The selection is kept while
     /// another page, another Status view, the Helm or the sidebar alone covers it. (Fault,

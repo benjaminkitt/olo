@@ -622,6 +622,7 @@ enum Msg {
     /// A screen's agent's vault, as the daemon gave it for the fill sheet.
     /// The answer to the fill sheet's asking number `.0`.
     ScreenFillItems(u64, Result<(String, VaultSnapshot), String>),
+    ScreenFillLabels(u64, HashMap<String, String>),
     CheckFillTarget,
     FillTargetChecked(u64, Result<olo_screen_fill_wire::Target, olo_screen_fill_wire::Report>),
     ScreenFillDone(u64, olo_screen_fill_wire::Report),
@@ -1266,6 +1267,7 @@ struct ArmadaApp {
     /// What the daemon's answer for the sheet's screen offers to type, worked out once as it
     /// came (worked out at each use, a redraw filtered the whole vault five times over).
     fill_offered: Vec<VaultItemSummary>,
+    fill_labels: FillLabels,
     /// The asking of [`Self::fill_asked`] still out, if one is, and whether the vault changed
     /// again since it went: one read at a time, and one more after it (each push asked
     /// again, and a burst of imports queued a read apiece on the shared workers).
@@ -1687,6 +1689,7 @@ impl ArmadaApp {
             fill_choice: None,
             fill_chosen_title: String::new(),
             fill_offered: Vec::new(),
+            fill_labels: FillLabels::default(),
             fill_out: None,
             fill_again: false,
             screen_fill: None,
@@ -4224,7 +4227,7 @@ impl ArmadaApp {
                 };
                 if !reply.ok {
                     // The host can discover a new conversation during Start.
-                    if reply.error_code.as_deref() == Some("conversation_to_choose")
+                    if matches!(reply.error_code.as_deref(), Some("conversation_to_choose" | "conversation_unread"))
                         && let Some(target) = starting
                     {
                         let text = olo_kit::tr!("{} wasn’t started. Choose its conversation first.", target.handle);
@@ -4379,10 +4382,10 @@ impl ArmadaApp {
         // (Select All over Activity's list, which selects many.)
         let select_all = select_all || (!editing_field && self.tab == MainTab::Activity && self.focused_reader(cx).is_none() && !self.activity.items.is_empty());
         // (And over the Jobs view's, which selects many too.)
-        let jobs_shown = self.tab == MainTab::Board && self.board_pane.view == crate::board::BoardView::Jobs;
+        let jobs_shown = self.tab == MainTab::Board && self.board_pane.view == crate::board::BoardView::Jobs && !self.page_actions_covered();
         let select_all = select_all || (!editing_field && jobs_shown && !self.jobs.is_empty());
         // (And over Agent Screens', which selects many too.)
-        let screens_shown = self.tab == MainTab::Screens && self.screens_ready();
+        let screens_shown = self.tab == MainTab::Screens && self.screens_ready() && !self.page_actions_covered();
         let select_all = select_all || (!editing_field && screens_shown && self.screens_pane.lists_any());
         let active_bar = self.active_message_bar(cx);
         let earlier_msg = active_bar.is_some_and(|from| self.can_step_history(from, -1));
@@ -5743,6 +5746,7 @@ impl ArmadaApp {
             self.screen_fill = Some((id.clone(), None));
             self.fill_offered.clear();
             self.fill_choice = None;
+            self.fill_labels.clear();
             self.fill_again = false;
             self.fill_target = FillTargetState::Unchecked;
             self.fill_target_ticket += 1;
@@ -5787,11 +5791,54 @@ impl ArmadaApp {
         self.screen_fill = None;
         self.fill_offered.clear();
         self.fill_choice = None;
+        self.fill_labels.clear();
         self.fill_asked += 1;
         self.fill_out = None;
         self.fill_again = false;
         self.fill_target = FillTargetState::Unchecked;
         self.fill_target_ticket += 1;
+    }
+
+    /// Only the chosen item needs its outline. Keep the field labels
+    /// here and leave the keys used by the fill request unchanged.
+    fn ask_fill_labels(&mut self, cx: &mut Cx<Self>) {
+        let item = self.fill_choice.as_ref().and_then(|(id, _)| self.fill_offered.iter().find(|item| &item.item_id == id));
+        let wanted = item.map(|item| (item.tree_id.clone(), item.item_id.clone(), item.updated_at));
+        if self.fill_labels.item == wanted {
+            return;
+        }
+        self.fill_labels.clear();
+        let (Some(item), Some(conn)) = (item, self.conn.clone()) else { return };
+        if item.source_op_ref.is_none() || item.field_keys.iter().all(|key| fill_field_title(key).is_some()) {
+            return;
+        }
+        let Some((tree, id, updated)) = wanted else { return };
+        self.fill_labels.item = Some((tree.clone(), id.clone(), updated));
+        let ticket = self.fill_labels.ticket;
+        let offered: HashSet<_> = item.field_keys.iter().cloned().collect();
+        cx.work(
+            move || {
+                let Ok(reply) = conn.call_reply(Request::VaultOutline { tree_id: tree.clone(), item_id: id.clone() }) else { return HashMap::new() };
+                let Some(ResponseData::VaultOutline(outline)) = reply.data.filter(|_| reply.ok) else { return HashMap::new() };
+                if outline.item.tree_id != tree || outline.item.item_id != id || outline.item.updated_at != updated {
+                    return HashMap::new();
+                }
+                let mut labels = HashMap::new();
+                for field in outline.fields {
+                    let label = field.label.trim();
+                    if label.is_empty() || label.eq_ignore_ascii_case(&field.key) || label == "notesPlain" || !offered.contains(&field.key) || field.public_key_of.is_some() {
+                        continue;
+                    }
+                    let shown = match field.section.as_deref().map(str::trim).filter(|section| !section.is_empty()) {
+                        Some(section) => format!("{section} · {label}"),
+                        None => label.to_owned(),
+                    };
+                    labels.insert(field.key, style::one_line(&shown).into_owned());
+                }
+                labels
+            },
+            move |labels| Msg::ScreenFillLabels(ticket, labels),
+        );
     }
 
     fn check_fill_target(&mut self, cx: &mut Cx<Self>) {
@@ -5881,7 +5928,7 @@ impl ArmadaApp {
                 // ("Choose another" over empty menus asked for what wasn't there.)
                 None if items.is_empty() => return (olo_kit::tr!("“{}” is no longer in the Vault, and there is nothing else to type.", gone), true),
                 None => return (olo_kit::tr!("“{}” is no longer in the Vault: choose another.", gone), true),
-                Some(i) if !fill_fields(i).contains(field) => return (olo_kit::tr!("“{}” no longer has a “{}” field: choose another field.", i.title, field), true),
+                Some(i) if !fill_fields(i).contains(field) => return (olo_kit::tr!("“{}” no longer has a “{}” field: choose another field.", i.title, self.fill_labels.name(i, field, None)), true),
                 Some(_) => {}
             }
         }
@@ -5938,7 +5985,8 @@ impl ArmadaApp {
         };
         let drawn = at.and_then(|at| items.get(at));
         let field_keys: Vec<String> = drawn.map(fill_fields).unwrap_or_default();
-        let fields: Vec<SharedString> = field_keys.iter().cloned().map(SharedString::from).collect();
+        let fields: Vec<SharedString> =
+            drawn.map(|item| field_keys.iter().enumerate().map(|(index, key)| SharedString::from(self.fill_labels.name(item, key, Some(index)))).collect()).unwrap_or_default();
         let f_idx = field_keys.iter().position(|f| *f == field_key).unwrap_or(olo_kit::widgets::NONE_CHOSEN);
         let (from, wrong) = self.fill_sheet_says(scr);
         let mut said = StringView::new(from).small(true).wrap(true);
@@ -5959,7 +6007,8 @@ impl ArmadaApp {
         let drawn_id = drawn.map(|i| i.item_id.clone());
         // (As wide as any field it may come to show: with no item chosen, it shrank to its
         // arrow beside the item's menu, and looked broken.)
-        let every_field: Vec<SharedString> = items.iter().flat_map(fill_fields).map(SharedString::from).collect();
+        let every_field: Vec<SharedString> =
+            items.iter().flat_map(|item| fill_fields(item).into_iter().enumerate().map(move |(index, key)| SharedString::from(self.fill_labels.name(item, &key, Some(index))))).collect();
         let field = MenuField::new("screen-fill-field", fields, f_idx)
             .room_for(every_field)
             .label("Field:")
@@ -6312,7 +6361,9 @@ impl View for ArmadaApp {
             "pins.fold-all" => self.message(Msg::Pins(crate::pins::PinsMsg::Fold(Vec::new(), Some(true))), cx),
             "pins.open-all" => self.message(Msg::Pins(crate::pins::PinsMsg::Fold(Vec::new(), Some(false))), cx),
             "integrations.servers" | "integrations.skills" => self.message(Msg::Integrations(integrations_tab::Action::View(command == "integrations.skills")), cx),
-            "screens.stop" | "screens.delete" | "screens.take-control" | "screens.release" if !self.helm.active && self.tab == MainTab::Screens => self.screens_menu_command(command, cx),
+            "screens.stop" | "screens.delete" | "screens.take-control" | "screens.release" if !self.helm.active && self.tab == MainTab::Screens && !self.page_actions_covered() => {
+                self.screens_menu_command(command, cx)
+            }
             "term.bigger" => self.message(Msg::TerminalLook(TerminalLook::Bigger), cx),
             "term.smaller" => self.message(Msg::TerminalLook(TerminalLook::Smaller), cx),
             "term.default-size" => self.message(Msg::TerminalLook(TerminalLook::DefaultSize), cx),
@@ -7765,6 +7816,12 @@ impl ArmadaApp {
                 }
                 cx.invalidate();
             }
+            Msg::ScreenFillLabels(ticket, labels) => {
+                if ticket == self.fill_labels.ticket && self.sheet == InlineSheet::FillScreenVault {
+                    self.fill_labels.names = labels;
+                    cx.invalidate();
+                }
+            }
             Msg::ScreenFillItems(asked, got) => {
                 if self.fill_out == Some(asked) {
                     self.fill_out = None;
@@ -7788,6 +7845,7 @@ impl ArmadaApp {
                                 self.fill_choice = Some((first.item_id.clone(), fill_default_field(&first)));
                                 self.fill_chosen_title = first.title;
                             }
+                            self.ask_fill_labels(cx);
                         }
                     }
                     // (Asked again as the vault changed, what it had stays: the daemon checks
@@ -8011,6 +8069,7 @@ impl ArmadaApp {
                 if let Some(item) = item {
                     self.fill_choice = Some((item.item_id.clone(), fill_default_field(&item)));
                     self.fill_chosen_title = item.title;
+                    self.ask_fill_labels(cx);
                 }
                 cx.invalidate();
             }
@@ -8018,6 +8077,7 @@ impl ArmadaApp {
                 let offered = |id: &str, field: &String| self.current_screen().is_some_and(|scr| self.vault_items_for_screen(&scr).iter().any(|i| i.item_id == id && fill_fields(i).contains(field)));
                 if let Some((id, field)) = pick.filter(|(id, field)| offered(id, field)) {
                     self.fill_choice = Some((id, field));
+                    self.ask_fill_labels(cx);
                 }
                 cx.invalidate();
             }
@@ -8661,7 +8721,7 @@ impl ArmadaApp {
                 // A late refusal must never open another agent's conversations.
                 if project == self.project_generation && self.current_agent_ref().is_some_and(|a| target.matches(self, a)) {
                     self.open_advanced(cx);
-                    self.tell_advanced(&target.tree, &target.handle, advanced::AdvancedMsg::Conversation(advanced::ConversationMsg::Show));
+                    self.tell_advanced(&target.tree, &target.handle, advanced::AdvancedMsg::Conversation(advanced::ConversationMsg::StartRefused));
                 }
             }
             Msg::StopAgent => {
@@ -10885,6 +10945,50 @@ fn send_keys(cli: Option<CliKind>) -> Vec<(&'static str, &'static str)> {
 /// Format at display time so an earlier update follows a clock change too.
 fn hhmm(at: chrono::NaiveTime) -> String {
     olo_kit::when::clock_time(at, olo_kit::when::twenty_four_hour(), false)
+}
+
+#[derive(Default)]
+struct FillLabels {
+    ticket: u64,
+    item: Option<(String, String, i64)>,
+    names: HashMap<String, String>,
+}
+
+impl FillLabels {
+    fn clear(&mut self) {
+        self.ticket += 1;
+        self.item = None;
+        self.names.clear();
+    }
+
+    fn name(&self, item: &VaultItemSummary, key: &str, index: Option<usize>) -> String {
+        if self.item.as_ref().is_some_and(|(tree, id, _)| tree == &item.tree_id && id == &item.item_id)
+            && let Some(label) = self.names.get(key)
+        {
+            return label.clone();
+        }
+        if let Some(label) = fill_field_title(key) {
+            return label.to_owned();
+        }
+        if item.source_op_ref.is_some() {
+            let field = olo_kit::tr!("Field");
+            return index.map_or_else(|| field.to_owned(), |at| format!("{field} {}", at + 1));
+        }
+        key.to_owned()
+    }
+}
+
+fn fill_field_title(key: &str) -> Option<&'static str> {
+    match key {
+        "username" => Some(olo_kit::tr!("Username")),
+        "password" => Some(olo_kit::tr!("Password")),
+        "totp" => Some(olo_kit::tr!("One-Time Code")),
+        "notes" => Some(olo_kit::tr!("Notes")),
+        "website" => Some(olo_kit::tr!("Website")),
+        "email" => Some(olo_kit::tr!("Email")),
+        "url" => Some(olo_kit::tr!("URL")),
+        _ => None,
+    }
 }
 
 /// The fields of `item` the fill sheet offers: its own, or a password where it names none.
@@ -15329,17 +15433,32 @@ mod tree_rows {
 
     #[test]
     fn start_opens_conversation_to_confirm_the_recorded_one() {
+        choose_after_start_refusal(false);
+    }
+
+    #[test]
+    fn start_afresh_is_available_after_an_unread_first_codex_report() {
+        choose_after_start_refusal(true);
+    }
+
+    fn choose_after_start_refusal(first_unread: bool) {
         let _lint = olo_kit::lint::Lint::new();
         let mut shown = agent("a", AgentState::Stopped);
-        shown.lineage.conversation_id = Some("recorded".into());
-        shown.lineage.unsure = Some(olo_armada_proto::ConversationUnsure { reported: Some("reported".into()), at_ms: 1, why: "Unsure".into(), passed_over: false });
+        if first_unread {
+            shown.cli = CliKind::Codex;
+        } else {
+            shown.lineage.conversation_id = Some("recorded".into());
+            shown.lineage.unsure = Some(olo_armada_proto::ConversationUnsure { reported: Some("reported".into()), at_ms: 1, why: "Unsure".into(), passed_over: false });
+        }
         let dir = crate::test_dir::TestDir::new("conversation-review");
         let sock = dir.join("d.sock");
         let host_agent = shown.clone();
         let asked = crate::projects::test_host::serve(&sock, move |req| match req {
+            Request::AgentStart { .. } if first_unread => Err(("conversation_unread".into(), "The first Codex report couldn't be read.".into())),
             Request::AgentStart { .. } => Err(("conversation_to_choose".into(), "Choose with `oa session use t a recorded`.".into())),
             Request::AgentSetAdvanced { .. } => Ok(ResponseData::Agent(host_agent.clone())),
             Request::InboxList { .. } => Ok(ResponseData::Inbox(Vec::new())),
+            Request::SessionList { .. } if first_unread => Ok(ResponseData::Conversations(Vec::new())),
             Request::SessionList { .. } => Ok(ResponseData::Conversations(vec![
                 olo_armada_proto::ConversationInfo { id: "recorded".into(), cli: Some(CliKind::Claude), current: true, there: true, first_words: Some("Recorded work".into()), ..Default::default() },
                 olo_armada_proto::ConversationInfo { id: "reported".into(), cli: Some(CliKind::Claude), reported: true, there: true, first_words: Some("Reported work".into()), ..Default::default() },
@@ -15370,32 +15489,38 @@ mod tree_rows {
                 _ => unreachable!(),
             }
         }
-        let until = std::time::Instant::now() + ADVANCED_HANG_GUARD;
-        loop {
-            if olo_kit::lint::nodes(&advanced).iter().any(|node| node.role == "Row" && node.name.as_deref().is_some_and(|name| name.contains("Recorded work"))) {
-                break;
+        if first_unread {
+            let button = olo_kit::lint::nodes(&advanced).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Start Afresh")).unwrap();
+            assert!(button.enabled);
+            ask(&advanced, |w, cx| w.message(advanced::AdvancedMsg::Conversation(advanced::ConversationMsg::Fresh), cx));
+        } else {
+            let until = std::time::Instant::now() + ADVANCED_HANG_GUARD;
+            loop {
+                if olo_kit::lint::nodes(&advanced).iter().any(|node| node.role == "Row" && node.name.as_deref().is_some_and(|name| name.contains("Recorded work"))) {
+                    break;
+                }
+                assert!(std::time::Instant::now() < until, "conversations were not listed");
+                std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            assert!(std::time::Instant::now() < until, "conversations were not listed");
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            let rows = olo_kit::lint::nodes(&advanced);
+            let row = |name: &str| rows.iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|words| words.contains(name))).expect("conversation row");
+            assert_eq!(row("Reported work").selected, Some(true));
+            let recorded = row("Recorded work");
+            let at = point(px(recorded.x + 12.0), px(recorded.y + recorded.height / 2.0));
+            ask(&advanced, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).unwrap();
+            ask(&advanced, move |_, cx| cx.headless_button(at, MouseButton::Left, true)).recv_timeout(WAIT).unwrap();
+            ask(&advanced, move |_, cx| cx.headless_button(at, MouseButton::Left, false)).recv_timeout(WAIT).unwrap();
+            let nodes = olo_kit::lint::nodes(&advanced);
+            assert!(nodes.iter().any(|node| node.role == "Row" && node.name.as_deref().is_some_and(|name| name.contains("Recorded work")) && node.selected == Some(true)), "{nodes:?}");
+            let button = nodes.into_iter().find(|node| node.name.as_deref() == Some("Resume This One")).expect("Resume This One");
+            assert!(button.enabled);
+            ask(&advanced, |w, cx| w.message(advanced::AdvancedMsg::Conversation(advanced::ConversationMsg::Resume), cx));
         }
-        let rows = olo_kit::lint::nodes(&advanced);
-        let row = |name: &str| rows.iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|words| words.contains(name))).expect("conversation row");
-        assert_eq!(row("Reported work").selected, Some(true));
-        let recorded = row("Recorded work");
-        let at = point(px(recorded.x + 12.0), px(recorded.y + recorded.height / 2.0));
-        ask(&advanced, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).unwrap();
-        ask(&advanced, move |_, cx| cx.headless_button(at, MouseButton::Left, true)).recv_timeout(WAIT).unwrap();
-        ask(&advanced, move |_, cx| cx.headless_button(at, MouseButton::Left, false)).recv_timeout(WAIT).unwrap();
-        let nodes = olo_kit::lint::nodes(&advanced);
-        assert!(nodes.iter().any(|node| node.role == "Row" && node.name.as_deref().is_some_and(|name| name.contains("Recorded work")) && node.selected == Some(true)), "{nodes:?}");
-        let button = nodes.into_iter().find(|node| node.name.as_deref() == Some("Resume This One")).expect("Resume This One");
-        assert!(button.enabled);
-        ask(&advanced, |w, cx| w.message(advanced::AdvancedMsg::Conversation(advanced::ConversationMsg::Resume), cx));
         let until = std::time::Instant::now() + WAIT;
         loop {
             if let Request::SessionUse { conversation_id, conversation_cli, .. } = asked.recv_timeout(until.saturating_duration_since(std::time::Instant::now())).expect("SessionUse") {
-                assert_eq!(conversation_id.as_deref(), Some("recorded"));
-                assert_eq!(conversation_cli, Some(CliKind::Claude));
+                assert_eq!(conversation_id.as_deref(), (!first_unread).then_some("recorded"));
+                assert_eq!(conversation_cli, (!first_unread).then_some(CliKind::Claude));
                 break;
             }
         }

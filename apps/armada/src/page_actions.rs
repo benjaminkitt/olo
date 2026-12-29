@@ -19,6 +19,12 @@ enum Page {
 const MOVES: [&str; 4] = ["board.decisions", "board.blocked", "board.doing", "board.next"];
 
 impl ArmadaApp {
+    /// In a narrow tile the sidebar can take the whole page. The
+    /// selection is still there when the person returns to the page.
+    pub(super) fn page_actions_covered(&self) -> bool {
+        self.side_pane.alone() && self.side_pane.showing() && matches!(self.action_page(), Page::Bar("Job" | "Screen") | Page::Vault)
+    }
+
     fn sortable_list(&self, cx: &Cx<Self>) -> Option<&ListModel> {
         if self.helm.active || self.is_disconnected() {
             return None;
@@ -67,6 +73,9 @@ impl ArmadaApp {
     }
 
     pub(super) fn page_actions(&self, view: Menu, cx: &Cx<Self>) -> Menu {
+        if self.page_actions_covered() {
+            return view;
+        }
         let view = view.separator();
         let actions = || Menu::new("Actions").open_with("Actions…", "page.actions");
         let view = match self.action_page() {
@@ -95,6 +104,9 @@ impl ArmadaApp {
     }
 
     pub(super) fn page_command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        if command != "focus.menu" && self.page_actions_covered() {
+            return false;
+        }
         let page = self.action_page();
         match command {
             "focus.menu" => return menu::focus_menu_bar(cx),

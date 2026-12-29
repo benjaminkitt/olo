@@ -4605,6 +4605,44 @@ mod tests {
     }
 
     #[test]
+    fn fill_password_uses_the_selected_items_labels() {
+        use crate::projects::test_host::{drawn_sized, serve};
+        use olo_armada_proto::{AuthLevel, UserIdentity, VaultItemOutline, VaultItemSummary};
+        const KEY: &str = "4swiyu7hilnyuazpvqf5rwozhu";
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _, dir) = screens_on_a_host(|_| (true, String::new()));
+        let item: VaultItemSummary = serde_json::from_value(serde_json::json!({
+            "tree_id":"website", "item_id":"shop", "title":"Storefront", "category":"login",
+            "created_by":"dana", "created_at":0, "updated_at":0, "source_op_ref":"op://example/shop", "field_keys":[KEY]
+        }))
+        .unwrap();
+        let snapshot = VaultSnapshot { tree_id: "website".into(), shared_with_project: true, items: vec![item.clone()], ..Default::default() };
+        let sock = dir.join("d.sock");
+        let asked = serve(&sock, move |request| match request {
+            Request::VaultOutline { tree_id, item_id } if tree_id == "website" && item_id == "shop" => {
+                let fields = vec![serde_json::from_value(serde_json::json!({"key":KEY, "label":"Recovery code", "secret":true, "empty":false})).unwrap()];
+                Ok(ResponseData::VaultOutline(VaultItemOutline { item: item.clone(), fields, files: Vec::new() }))
+            }
+            _ => Ok(ResponseData::Ok),
+        });
+        screen_tree_ask(&window, move |app, cx| {
+            let user = UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+            app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+            app.screens_select("web@r3", cx);
+            let id = app.current_screen().unwrap().screen_id;
+            app.sheet = InlineSheet::FillScreenVault;
+            app.screen_fill = Some((id.clone(), None));
+            app.handle(Msg::ScreenFillItems(app.fill_asked, Ok((id, snapshot))), cx);
+        });
+        let fields = |n: &olo_kit::commands::UiNode| n.role == "ComboBox" && n.name.as_deref() == Some(olo_kit::words::label_name(olo_kit::tr!("Field:")));
+        let (nodes, _) = drawn_sized(&window, 1060., 680., |nodes| nodes.iter().any(|node| fields(node)));
+        assert!(!nodes.iter().any(|node| node.value.as_deref() == Some(KEY)));
+        drawn_sized(&window, 1060., 680., |nodes| nodes.iter().any(|node| fields(node) && node.value.as_deref() == Some("Recovery code")));
+        window.close();
+        assert!(asked.try_iter().any(|request| matches!(request, Request::VaultOutline { .. })));
+    }
+
+    #[test]
     fn a_refused_vault_fill_keeps_the_actions_in_short_tiles() {
         use crate::projects::test_host::drawn_sized;
         use olo_screen_fill_wire::{Refusal, Report};
