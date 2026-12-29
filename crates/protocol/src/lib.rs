@@ -5450,8 +5450,15 @@ impl KeyboardSettings {
             }
             self.recorded_on = Some(waiting).filter(|w| !w.is_empty());
         }
-        let mut layouts: Vec<(String, String)> = self.recorded_on.iter().flatten().map(|r| (r.layout.clone(), r.variant.clone())).collect();
-        layouts.dedup();
+        // The first layout named gets first choice of the shortcuts.
+        // Interleaved profiles can name that layout again later.
+        let mut seen = std::collections::BTreeSet::new();
+        let mut layouts = Vec::new();
+        for r in self.recorded_on.iter().flatten() {
+            if seen.insert((&r.layout, &r.variant)) {
+                layouts.push((r.layout.clone(), r.variant.clone()));
+            }
+        }
         let mut named = false;
         for (layout, variant) in layouts {
             if let Some(letters) = letters(&KeyboardSettings { layout: layout.clone(), variant: variant.clone(), ..Default::default() }) {
@@ -6365,6 +6372,37 @@ mod tests {
         assert_eq!(sent(&|s| s.run_minutes = 10), (0, 10));
         // A client that knows the delay is taken at its word.
         assert_eq!(sent(&|s| s.lock_delay_seconds = Some(30)), (30, 6));
+    }
+
+    #[test]
+    fn a_shortcut_migration_retries_an_unavailable_layout_on_the_next_load() {
+        let mut keyboard = KeyboardSettings::default();
+        let recorded = |layout: &str, variant: &str, id: &str, keys: &str| Recorded {
+            layout: layout.into(),
+            variant: variant.into(),
+            profile: keyboard.profile.name.clone(),
+            shortcut: id.into(),
+            keys: keys.into(),
+        };
+        let first = recorded("fr", "bepo", "lock", "Cmd+L");
+        let last = recorded("fr", "bepo", "help", "Cmd+H");
+        let tags = vec![first.clone(), recorded("de", "", "read", "Cmd+R"), last.clone(), recorded("fr", "", "edit", "Cmd+E")];
+        for tag in &tags {
+            keyboard.profile.shortcuts.insert(tag.shortcut.clone(), vec![tag.keys.clone()]);
+        }
+        keyboard.recorded_on = Some(tags);
+        // The missing layout becomes available while the other layouts load.
+        // Both shortcuts on it must wait together, in their original order.
+        let available = std::cell::Cell::new(false);
+        assert!(keyboard.from_before_letters(|on| {
+            if on.layout == "de" {
+                available.set(true);
+            }
+            available.get().then(letters::Letters::default)
+        }));
+        assert_eq!(keyboard.recorded_on, Some(vec![first, last]));
+        assert!(keyboard.from_before_letters(|_| Some(letters::Letters::default())));
+        assert!(keyboard.recorded_on.is_none());
     }
 
     #[test]

@@ -632,11 +632,15 @@ impl Greeter {
                 self.failure = None;
                 self.note = Some((olo_kit::tr!("Welcome").to_owned(), false));
                 let session = self.sessions.get(self.session).map(|s| s.id.clone());
-                // (Signed in over Remote Desktop, to Olo's session, the only
-                // one offered: not a choice to remember.)
-                let remembered = if self.remote.is_some() { self.last.session.clone() } else { session.clone() };
-                let keyboard = self.keyboard.choice().cloned().or_else(|| self.last.keyboard.take());
-                self.last = Last { user: self.user().map(|u| u.name.clone()), session: remembered, keyboard };
+                self.last.user = self.user().map(|u| u.name.clone());
+                // Remote Desktop offers only Olo and may use a different
+                // keyboard. Keep both choices for the next local sign-in.
+                if self.remote.is_none() {
+                    self.last.session = session.clone();
+                    if let Some(layout) = self.keyboard.choice() {
+                        self.last.keyboard = Some(layout.clone());
+                    }
+                }
                 olo_kit::store::save_private(self.last_path.clone(), &self.last);
                 match session {
                     Some(id) => {
@@ -2115,13 +2119,13 @@ fn a_refusal_and_a_disconnect_say_why_until_the_panel_is_typed_in() {
 }
 
 /// A sign-in over Remote Desktop goes to Olo's session, the only one
-/// `olo-login` offers then, and leaves the session remembered for the
-/// next login at the computer as it was (`greeter.json`).
+/// `olo-login` offers then. It keeps both the session and the keyboard
+/// layout saved in `greeter.json` for the next login at the computer.
 #[test]
 fn a_remote_sign_in_keeps_the_remembered_session() {
     let dir = test_dir::new("greeter-choice-");
     let last_path = dir.path().join("greeter.json");
-    let old = r#"{"user":"alex","session":"gnome"}"#;
+    let old = r#"{"user":"alex","session":"gnome","keyboard":{"layout":"fr","variant":"bepo"}}"#;
     std::fs::write(&last_path, old).unwrap();
     let reader = std::fs::File::open(&last_path).unwrap();
     let last: Last = serde_json::from_str(&std::fs::read_to_string(&last_path).unwrap()).unwrap();
@@ -2131,6 +2135,12 @@ fn a_remote_sign_in_keeps_the_remembered_session() {
     let users = vec![User { name: "sam".into(), full_name: "Sam".into(), picture: None }];
     let mut greeter = Greeter { to_daemon: Some(Writer::start(Arc::new(ours), |_| {}).unwrap()), users, chosen: Some(0), checking: true, ..Greeter::new(last, last_path.clone(), [0; 3]) };
     greeter.heard(Msg::Heard(Event::Remote { device: Some(RemoteDevice { name: "laptop".into(), network: "Tailscale".into() }) }));
+    let layouts = olo_protocol::KeyboardLayouts {
+        login: vec![olo_protocol::ComputerLayout { layout: "fr".into(), variant: "bepo".into(), loads: true, latin: true }],
+        in_use: ("de".into(), String::new()),
+        ..Default::default()
+    };
+    greeter.keyboard = Keyboard::of(&layouts, Box::new(|l| format!("{l:?}")));
     greeter.heard(Msg::Heard(Event::Sessions { sessions: vec![session("olo")] }));
     greeter.heard(Msg::Heard(Event::Authenticated { login: None, by: Way::Password }));
     let mut line = String::new();
@@ -2141,10 +2151,15 @@ fn a_remote_sign_in_keeps_the_remembered_session() {
     let kept: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&last_path).unwrap()).unwrap();
     assert_eq!(kept["user"], "sam");
     assert_eq!(kept["session"], "gnome", "the remote sign-in replaced the session remembered");
+    assert_eq!(kept["keyboard"], serde_json::json!({"layout": "fr", "variant": "bepo"}));
     // The device gone, the whole list again: the remembered one chosen.
     greeter.heard(Msg::Heard(Event::Remote { device: None }));
     greeter.heard(Msg::Heard(Event::Sessions { sessions: vec![session("olo"), session("gnome")] }));
     assert_eq!(greeter.session, 1);
+    greeter.heard(Msg::Heard(Event::Authenticated { login: None, by: Way::Password }));
+    olo_kit::store::flush();
+    let local: Last = serde_json::from_slice(&std::fs::read(&last_path).unwrap()).unwrap();
+    assert_eq!(local.keyboard, Some(("de".to_owned(), String::new()).into()));
 }
 
 /// The last login's layout comes back between a password and the next: under

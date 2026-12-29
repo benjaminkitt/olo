@@ -15223,6 +15223,11 @@ such row, or another command has as much of the first (`Rows::written`). A
 name or a program alone isn't enough, because a client may have given the
 command those of another.
 
+When a command changes one field inside an object or array, app_server
+keeps the original digits of unchanged fields. A value copied from
+another command uses that command's digits for the changed field.
+`Rows::of` runs only when several candidates have different spellings.
+
 If the file can't be read when app_server starts, the person has no command
 shortcuts. If it can't be read later on, the ones app_server has keep
 working. app_server reads the file before each save, and refuses the save if

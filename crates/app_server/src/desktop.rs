@@ -979,7 +979,7 @@ fn tidied(text: &str, had: &InSettings, older: bool, undated: bool) -> std::io::
             // `Settings::migrate`.)
             settings.remove("shortcuts");
             keyboard.retain(|field, _| !["command_key", "caps_lock_control", "find_on_command_tap"].contains(&field.as_str()));
-            keyboard = fields(patched(Some(&to_raw_value(&keyboard)?), &before, &serde_json::to_value(&now.keyboard)?)?.get())?;
+            keyboard = fields(patched(Some(&to_raw_value(&keyboard)?), &before, &serde_json::to_value(&now.keyboard)?, None)?.get())?;
         }
     }
     if !gone && !named && !renamed {
@@ -991,23 +991,31 @@ fn tidied(text: &str, had: &InSettings, older: bool, undated: bool) -> std::io::
     Ok(Some((with_keyboard(settings, &keyboard)?, InSettings { said, ..left })))
 }
 
-/// `there` with whatever is another in `after` than it is in `before`. All
-/// else stays as it is written there, also what this Olo doesn't know.
-fn patched(there: Option<&serde_json::value::RawValue>, before: &serde_json::Value, after: &serde_json::Value) -> serde_json::Result<Box<serde_json::value::RawValue>> {
+/// Keep unchanged fields as written in `there`. For a change copied
+/// from another row, `copied` has the original digits of its new values.
+fn patched(
+    there: Option<&serde_json::value::RawValue>,
+    before: &serde_json::Value,
+    after: &serde_json::Value,
+    copied: Option<&serde_json::value::RawValue>,
+) -> serde_json::Result<Box<serde_json::value::RawValue>> {
     use serde_json::{
         Value,
         value::{RawValue, to_raw_value},
     };
-    let Some(there) = there else { return to_raw_value(after) };
+    let changed = || copied.map_or_else(|| to_raw_value(after), |text| Ok(text.to_owned()));
+    let Some(there) = there else { return changed() };
     if before == after {
         return Ok(there.to_owned());
     }
     match (before, after) {
         (Value::Object(had), Value::Object(has)) => {
             if let Ok(mut all) = fields(there.get()) {
+                let source = copied.map(|text| fields(text.get())).transpose()?;
                 all.retain(|field, _| has.contains_key(field) || !had.contains_key(field));
                 for (field, value) in has.iter().filter(|(field, value)| had.get(*field) != Some(*value)) {
-                    let one = patched(all.get(field).map(|one| &**one), had.get(field).unwrap_or(&Value::Null), value)?;
+                    let copy = source.as_ref().and_then(|fields| fields.get(field)).map(Box::as_ref);
+                    let one = patched(all.get(field).map(Box::as_ref), had.get(field).unwrap_or(&Value::Null), value, copy)?;
                     all.insert(field.clone(), one);
                 }
                 return to_raw_value(&all);
@@ -1017,13 +1025,20 @@ fn patched(there: Option<&serde_json::value::RawValue>, before: &serde_json::Val
             if let Ok(all) = serde_json::from_str::<Vec<Box<RawValue>>>(there.get())
                 && all.len() == had.len()
             {
-                let one = |(has, was): (&Value, Option<usize>)| was.map_or_else(|| to_raw_value(has), |at| patched(Some(&all[at]), &had[at], has));
-                return to_raw_value(&has.iter().zip(entries_before(had, has)).map(one).collect::<Result<Vec<_>, _>>()?);
+                let source = copied.map(|text| serde_json::from_str::<Vec<Box<RawValue>>>(text.get())).transpose()?;
+                let one = |(n, (has, was)): (usize, (&Value, Option<usize>))| {
+                    let copy = source.as_ref().and_then(|entries| entries.get(n)).map(Box::as_ref);
+                    match was {
+                        Some(at) => patched(Some(&all[at]), &had[at], has, copy),
+                        None => patched(None, &Value::Null, has, copy),
+                    }
+                };
+                return to_raw_value(&has.iter().zip(entries_before(had, has)).enumerate().map(one).collect::<Result<Vec<_>, _>>()?);
             }
         }
         _ => {}
     }
-    to_raw_value(after)
+    changed()
 }
 
 /// Which entry of the list `had` each of `has` was: the same one, or a profile
@@ -1126,16 +1141,26 @@ fn commands_written(commands: &[CommandShortcut], now: Option<&[CommandShortcut]
         Known(&'a CommandShortcut),
         AsWritten(Fields),
     }
+    let known = |c: &CommandShortcut| c.others.is_empty() && c.recorded_on.iter().flatten().all(|r| r.others.is_empty());
+    if commands.iter().all(known) {
+        return serde_json::to_string_pretty(commands);
+    }
     let texts: Vec<Fields> = from.and_then(|from| serde_json::from_str(from).ok()).unwrap_or_default();
     let had = from.and_then(|from| commands_in(from).ok()).unwrap_or_default();
     let list = || texts.iter().zip(&had).enumerate();
     // (The keys that wait in each row, and how that is written.)
     let texts_of = |row: &Fields| -> Vec<Box<RawValue>> { row.get("recorded_on").and_then(|all| serde_json::from_str(all.get()).ok()).unwrap_or_default() };
     let waiting: Vec<Vec<_>> = list().map(|(_, (text, had))| had.recorded_on.iter().flatten().zip(texts_of(text)).collect()).collect();
-    let rows = Rows::of(commands, now);
+    let rows = std::cell::LazyCell::new(|| Rows::of(commands, now));
+    let choose = |n, mut texts: Vec<(usize, Box<RawValue>)>| {
+        if texts.windows(2).all(|pair| pair[0].1.get() == pair[1].1.get()) {
+            return Ok(texts.pop().map(|(_, text)| text));
+        }
+        rows.written(n, texts)
+    };
     let mut written = Vec::new();
     for (n, c) in commands.iter().enumerate() {
-        if c.others.is_empty() && c.recorded_on.iter().flatten().all(|r| r.others.is_empty()) {
+        if known(c) {
             written.push(Row::Known(c));
             continue;
         }
@@ -1143,11 +1168,15 @@ fn commands_written(commands: &[CommandShortcut], now: Option<&[CommandShortcut]
         for (field, value) in &c.others {
             let there = || list().filter_map(|(at, (text, had))| Some((at, text.get(field)?, had.others.get(field)?)));
             let mut texts: Vec<_> = there().filter(|(.., had)| *had == value).map(|(at, text, _)| (at, text.clone())).collect();
-            // (A client that knows it has changed it, maybe not all of it.)
-            if texts.is_empty() {
-                texts = there().map(|(at, text, had)| Ok((at, patched(Some(text), had, value)?))).collect::<serde_json::Result<_>>()?;
+            // Reverting one field can make the whole object look equal
+            // to another command's. Its text supplies only the changed
+            // fields. Match the rest to their row, even after a rename.
+            let partial = (value.is_object() || value.is_array()) && there().any(|(_, _, had)| had != value);
+            if texts.is_empty() || partial {
+                let copied = choose(n, texts)?;
+                texts = there().map(|(at, text, had)| Ok((at, patched(Some(text), had, value, copied.as_deref())?))).collect::<serde_json::Result<_>>()?;
             }
-            if let Some(text) = rows.written(n, texts)? {
+            if let Some(text) = choose(n, texts)? {
                 row.insert(field.clone(), text);
             }
         }
@@ -1160,11 +1189,16 @@ fn commands_written(commands: &[CommandShortcut], now: Option<&[CommandShortcut]
                 let same = |all: &[KeysOn]| all.iter().filter(|other| *other == keys).count();
                 let mut texts = Vec::new();
                 for (at, row) in waiting.iter().enumerate() {
-                    let had: Vec<_> = row.iter().filter(|(had, _)| *had == keys).map(|(_, text)| (at, text.clone())).collect();
+                    let mut had: Vec<_> = row.iter().filter(|(had, _)| *had == keys).map(|(_, text)| (at, text.clone())).collect();
+                    if had.is_empty() {
+                        for (old, text) in row.iter().filter(|(old, _)| old.which() == keys.which()) {
+                            had.push((at, patched(Some(text), &serde_json::to_value(old)?, &serde_json::to_value(keys)?, None)?));
+                        }
+                    }
                     let which = if had.len() == same(all) { same(&all[..nth])..same(&all[..nth]) + 1 } else { 0..had.len() };
                     texts.extend_from_slice(&had[which]);
                 }
-                rows.written(n, texts)?.map_or_else(|| to_raw_value(keys), Ok)
+                choose(n, texts)?.map_or_else(|| to_raw_value(keys), Ok)
             };
             row.insert("recorded_on".into(), to_raw_value(&all.iter().enumerate().map(one).collect::<serde_json::Result<Vec<_>>>()?)?);
         }

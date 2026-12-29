@@ -1804,6 +1804,13 @@ fn a_command_changed_all_over_keeps_its_number_or_is_refused() {
         // The first has all this Olo doesn't know as the second has it.
         assert!(change(&|commands| commands[0].others = commands[1].others.clone()));
         assert_eq!(numbers(), are(&[("Read 1", '1'), ("Read 2", '2'), ("Read 3", '3')]));
+        // A client edits one field on a key still waiting for its layout.
+        assert!(change(&|commands| {
+            let key = &mut commands[2].recorded_on.as_mut().unwrap()[0];
+            key.others.insert("kind".into(), "chapter".into());
+        }));
+        assert_eq!(numbers(), are(&[("Read 1", '1'), ("Read 2", '2'), ("Read 3", '3')]));
+        assert_eq!(written(commands_path())[2]["recorded_on"][0]["kind"], "chapter");
         assert!(change(&|commands| (1..).zip(&mut commands[1..]).for_each(|(n, c)| renamed(c, n))));
         assert_eq!(numbers(), are(&[("Read 1", '1'), ("Other 1", '2'), ("Other 2", '3')]));
 
@@ -1855,10 +1862,15 @@ fn no_command_gets_the_number_of_another() {
         let twins = [("A", "Cmd+F7", one.as_str()), ("A", "Cmd+F8", two.as_str())];
         let parts = [since(1, "").replace("\"since\":", r#""later":{"b":1,"n":"#) + "}", since(2, "").replace("\"since\":", r#""later":{"b":1,"n":"#) + "}"];
         let parts = [("A", "Cmd+F7", parts[0].as_str()), ("B", "Cmd+F8", parts[1].as_str())];
+        let copied = [("A", "Cmd+F7", r#","later":{"copied":1,"own":184467440737095516161}"#), ("B", "Cmd+F8", r#","later":{"copied":184467440737095516162,"own":184467440737095516162}"#)];
+        let copy_one_field = |commands: &mut Vec<CommandShortcut>| {
+            let value = commands[1].others["later"]["copied"].clone();
+            commands[0].others.get_mut("later").unwrap()["copied"] = value;
+        };
         // What changes, the commands before, the change, and the numbers' last
         // digits after it (None: it is refused).
         type Case<'a> = (&'a str, [(&'a str, &'a str, &'a str); 2], &'a dyn Fn(&mut Vec<CommandShortcut>), Option<&'a str>);
-        let table: [Case<'_>; 12] = [
+        let table: [Case<'_>; 14] = [
             ("the name and the program of one that has no number", [("A", "Cmd+F7", ""), two_numbers[1]], &becomes("A", "A", "Cmd+F8"), Some("2")),
             ("of one that has a number", two_numbers, &becomes("A", "A", "Cmd+F8"), None),
             ("the name of one of its kind", of_a_kind, &becomes("A", "C", "Cmd+F9"), None),
@@ -1870,6 +1882,16 @@ fn no_command_gets_the_number_of_another() {
             ("the keys of both", twins, &|c| (0..2).for_each(|n| c[n].keys = vec![["Cmd+F9", "Cmd+F10"][n].into()]), None),
             ("one of two that look the same goes", [twins[0], ("A", "Cmd+F7", two.as_str())], &|c| drop(c.remove(0)), None),
             ("a part of what this Olo doesn't know", parts, &|c| c[1].others.get_mut("later").unwrap()["b"] = 2.into(), Some("12")),
+            ("copy one field and keep the other", copied, &copy_one_field, Some("2122")),
+            (
+                "copy a field and rename the command",
+                copied,
+                &|rows| {
+                    copy_one_field(rows);
+                    rows[0].name = "Renamed".into();
+                },
+                Some("2122"),
+            ),
             ("everything, and only spaces differ", [("A", "Cmd+F7", r#","later":{"a":1}"#), ("B", "Cmd+F8", r#","later":{ "a": 1 }"#)], &|c| be(&mut c[1], "C", "C", "Cmd+F9"), Some("--")),
         ];
         std::fs::create_dir_all(config_path().parent().unwrap()).unwrap();
@@ -1896,6 +1918,16 @@ fn no_command_gets_the_number_of_another() {
             match expected {
                 Some(expected) => assert_eq!(digits(&file()), expected, "{case}"),
                 None => assert_eq!(file(), had, "{case}"),
+            }
+            if case == "a part of what this Olo doesn't know" {
+                // Reverting the edit makes the two rounded values equal.
+                // The original digits still belong to different commands.
+                let mut back = rig.state.commands.clone();
+                back[1].others.get_mut("later").unwrap()["b"] = 1.into();
+                back.reverse();
+                assert_eq!(rig.replace_commands(back), Reply::Ok);
+                assert_eq!(digits(&file()), "21");
+                assert_eq!(written(commands_path())[0]["later"]["b"], 1);
             }
         }
         // Their keys get other names as they are brought up to date.
