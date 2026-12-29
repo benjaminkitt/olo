@@ -162,6 +162,45 @@ fn a_window_that_can_narrow_scrolls_only_down() {
     assert_eq!(scrolls_at((940.0, 520.0), 480.0, true, now(534.0, 386.0), 900.0), (true, false));
 }
 
+/// Quick Look fits the picture to a new display at the same time as
+/// its Frame sees less room for the window.
+#[cfg(feature = "lint")]
+#[test]
+fn a_display_change_keeps_the_width_the_view_just_requested() {
+    use crate::lint;
+    let mut scratch = None;
+    if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+        let home = scratch.insert(crate::test_dir::new("frame-fit-")).path();
+        child.env_clear().env("HOME", home).env("XDG_RUNTIME_DIR", home).current_dir(home);
+    })
+    .is_some()
+    {
+        return;
+    }
+    struct Picture;
+    impl View for Picture {
+        type Message = ();
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            div().size_full().into_element()
+        }
+    }
+    let _lint = lint::Lint::new();
+    lint::set_room_for_tests(Some(638.));
+    let window = open_window(WindowOptions::new("Quick Look", 792., 638.).dialog(), |_| Picture);
+    lint::settle(&window);
+    assert_eq!(lint::drawn(&window, |cx| cx.viewport_size()), now(792., 638.));
+    lint::drawn(&window, |cx| {
+        // The display notice is waiting before the resize reply.
+        lint::set_room_for_tests(Some(518.));
+        cx.send_root::<Frame>(FrameMessage::Displays);
+        cx.resize_window(now(632., 518.));
+    });
+    lint::settle(&window);
+    let fitted = lint::drawn(&window, |cx| cx.viewport_size());
+    window.close();
+    assert_eq!(fitted, now(632., 518.));
+}
+
 /// A fitted view chooses its layout using the room inside the Frame.
 /// Its bar used to make the view choose columns it had no room for,
 /// and the two layouts kept asking the window for different sizes.
