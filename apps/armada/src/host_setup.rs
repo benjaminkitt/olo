@@ -9552,34 +9552,15 @@ PROBE"#);
                 let interactive: &[&str] = if input.is_some() { &["-i"] } else { &[] };
                 return podman(&[&["exec"][..], interactive, &[&self.name, "sh", "-c", script]].concat(), input);
             }
-            let mut child = Command::new("ssh")
-                .args([
-                    "-i",
-                    &self.key.to_string_lossy(),
-                    "-p",
-                    &self.port.to_string(),
-                    "-o",
-                    "StrictHostKeyChecking=no",
-                    // (Its key known in the test host's own folder, made fresh as it starts and
-                    // removed with it. A file in the machines' root, never emptied, held every
-                    // machine's key ever started, each at its port: a new machine given one
-                    // of those ports met ssh's warning of a changed key, on standard error,
-                    // which came back with what the command said, then no JSON. The lead's
-                    // machine run of ARMADA-HOST-12: 95 keys.)
-                    "-o",
-                    format!("UserKnownHostsFile={}", self.dir.join("known_hosts").display()).as_str(),
-                    "-o",
-                    "LogLevel=ERROR",
-                    "-o",
-                    "BatchMode=yes",
-                ])
-                .arg(format!("{}@127.0.0.1", self.login))
+            // Use the same pinned host key and private SSH options as the boot check.
+            let mut child = Command::new(Self::vm_tool())
+                .args(["ssh", &self.name])
                 .arg(format!("sudo sh -c '{}'", sh_escape(script)))
                 .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
-                .expect("ssh is needed for the live host tests");
+                .expect("tools/dev/armada-vm ssh is needed for the live host tests");
             if let Some(bytes) = input {
                 child.stdin.take().unwrap().write_all(bytes).unwrap();
             }
@@ -9761,10 +9742,15 @@ PROBE"#);
         if let Some(carried) = kept.and_then(|dir| super::carried_daemon_file_in(&dir, std::env::consts::ARCH)) {
             return carried;
         }
+        native_daemon()
+    }
+
+    fn native_daemon() -> PathBuf {
         if let Some(daemon) = test_live::helper("olo-armadad") {
             assert!(daemon.is_file(), "missing {}", daemon.display());
             return daemon;
         }
+        let exe = std::env::current_exe().unwrap();
         exe.ancestors()
             .skip(1)
             .take(6)
@@ -9925,19 +9911,22 @@ PROBE"#);
         assert_eq!(host.daemon_pid(), pid, "setting up a host that is set up restarted its daemon");
     }
 
-    /// A host whose daemon is another build than the one the app carries is updated by
-    /// setting it up again, and the daemon that was running takes the new build up without
-    /// ending what it runs: the shell started under the old one is the same process after.
-    /// The older build here is this computer's own (linked to its C library), which is what
-    /// every host set up before the app carried a static daemon runs; the new one is the
-    /// static one: the path each of those hosts takes at its next update.
+    /// Hosts set up before the app carried a static daemon ran a native build. Updating
+    /// one of those hosts must keep the same shell process and its terminal contents.
     #[test]
-    #[ignore = "live: a Fedora host in a container (podman), set up over SSH"]
+    #[ignore = "live: a host set up over SSH in Podman or the VM named by OLO_ARMADA_TEST_VM"]
     fn a_host_with_another_build_of_the_daemon_is_updated_and_keeps_its_agents() {
+        let native = native_daemon();
         let host = TestHost::start("update");
         let carried = carried_daemon_file_in(&host.dir.join("daemon"), "x86_64").expect("the app carries a daemon for x86_64 hosts");
-        host.set_up_with(&tree_daemon()).unwrap_or_else(|f| panic!("setting the host up failed:\n{}", said(&f)));
+        // Keep the account's Bash on both passes. The fresh host tests cover the
+        // downloads of brush and the Agent Screens packages.
+        let downloads = &["install-shell", "install-screen-libraries"];
+        host.set_up_leaving(&native, downloads).unwrap_or_else(|f| panic!("setting the host up failed:\n{}", said(&f)));
         let old_build = host.daemon_status().and_then(|s| s["build_sha256"].as_str().map(str::to_owned)).expect("the daemon says its build");
+        assert_eq!(old_build, file_sha256_hex(&native).unwrap(), "the host did not start the native daemon");
+        let (_, shell) = host.sh("getent passwd olo-agent-armada | cut -d: -f7");
+        assert_eq!(shell.trim(), "/bin/bash", "expected the account's original shell");
         host.project("scratch");
         let (started, out) = host.oa("agent add scratch shell --cli command --cwd /home/olo-agent-armada --start");
         assert!(started, "{out}");
@@ -9961,8 +9950,9 @@ PROBE"#);
         host.oa("send scratch shell 'echo before-$((40+2))'");
         assert!(shows(&host, "before-42"), "the shell did not run what was typed");
 
-        host.set_up_with(&carried).unwrap_or_else(|f| panic!("updating the host failed:\n{}", said(&f)));
+        host.set_up_leaving(&carried, downloads).unwrap_or_else(|f| panic!("updating the host failed:\n{}", said(&f)));
         let new_build = host.daemon_status().and_then(|s| s["build_sha256"].as_str().map(str::to_owned)).expect("the daemon says its build");
+        assert_ne!(new_build, old_build, "the host is still running the same daemon build");
         assert_eq!(new_build, file_sha256_hex(&carried).unwrap(), "the running daemon is not the build the app carries (it was {old_build})");
         assert_eq!(shell_pid(&host), Some(before), "the shell did not survive the daemon's update");
         let (alive, out) = host.sh(&format!("kill -0 {before}"));
