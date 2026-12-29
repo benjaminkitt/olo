@@ -116,7 +116,7 @@ impl ArmadaEngine {
                 within: false,
             });
         }
-        goes.extend(self.sources_in_prune(tree_id, handle));
+        goes.extend(self.sources_in_prune(tree_id, handle).map_err(|e| e.refusal())?);
         goes.extend(files::pin_files::in_prune(self, tree_id, handle));
         let mut stays = vec![
             format!(/* words */ "its working folder, {}, and all in it", self.said_path(Path::new(&agent.manifest.cwd))),
@@ -176,6 +176,8 @@ impl ArmadaEngine {
         // (Its record and its ended jobs' in one transaction, which reads its jobs again under
         // its lock: one saved for it since the look refuses the prune, nothing removed. From
         // here on, whatever the database says, its files go and the audit says so.)
+        let writing = self.pin_writes.lock().unwrap_or_else(|e| e.into_inner());
+        let sources = self.source_count(tree_id, handle).map_err(dbe)?;
         let jobs = match self.db.prune_agent_and_ended_jobs(tree_id, handle).map_err(dbe)? {
             Ok(ended) => ended,
             Err(open) => {
@@ -183,12 +185,15 @@ impl ArmadaEngine {
                 return Err((code.to_owned(), why));
             }
         };
+        self.sources_end_owner(tree_id, handle);
+        drop(writing);
+        if sources > 0 {
+            let _ = self.pins_told(tree_id);
+        }
         self.endpoints.retire(tree_id, handle);
         self.clear_live_resources_any(tree_id, handle);
         self.clear_codex_filter_episode(tree_id, handle);
         self.forget_keep_going(tree_id, handle);
-        // (Its pins' runs under way ended, and their sources taken off its pins, which stay.)
-        let sources = self.sources_end_owner(tree_id, handle);
         // (The files on its pins gone, put there for the person by it: the pins stay.)
         let pin_files = files::pin_files::owner_pruned(self, tree_id, handle);
         // (Its record gone and its sources ended: every app showing it is told, where its

@@ -5536,7 +5536,7 @@ impl ArmadaEngine {
                         broadcast_state.publish_if_changed(&eng, &sess.pty_id, view, sig, sample_procs_now);
                     }
                 }));
-                if saw_alive || end_left {
+                if eng.retry_pin_writer() || saw_alive || end_left {
                     std::thread::park_timeout(Duration::from_millis(600));
                     continue;
                 }
@@ -8884,7 +8884,10 @@ impl ArmadaEngine {
                     drop(held);
                 }
                 let sent = (|| {
-                    let owner = self.db.get_agent(&tree_id, &pin.owner).map_err(|_| ("no_such_agent".to_owned(), format!("{}, who owns pin `{name}`, is no longer in the project", pin.owner)))?;
+                    let owner = self.db.get_agent(&tree_id, &pin.owner).map_err(|error| match error {
+                        crate::db::DbError::NotFound(_) => ("no_such_agent".to_owned(), format!("{}, who owns pin `{name}`, is no longer in the project", pin.owner)),
+                        error => error.refusal(),
+                    })?;
                     // (Its line is the daemon's own, the person's fields in it: typed into a
                     // command, a shell would run it. Kept on the pin, which says so.)
                     if !self.takes_own_words(&owner) {
@@ -9031,7 +9034,6 @@ impl ArmadaEngine {
                             return Ok(ResponseData::Pins(self.counted_pins(&tree_id).map_err(dbe)?));
                         };
                         self.db.save_pin(&pin).map_err(dbe)?;
-                        drop(held);
                         let about = format!("pin-ask:{}", ask.ask_id);
                         self.person_acted(
                             &tree_id,
@@ -9082,7 +9084,6 @@ impl ArmadaEngine {
                             }
                         }
                         self.db.save_pin(&pin).map_err(dbe)?;
-                        drop(held);
                     }
                 }
                 // (A new ask, in Activity's Wants You: the apps say it as they say what
@@ -9090,6 +9091,7 @@ impl ArmadaEngine {
                 if let Some(ask) = asked {
                     self.pin_asked(&tree_id, &by, &name, &pin.title, &activity::PinAsk { ask_id: ask.ask_id, why: ask.why, waits: None });
                 }
+                drop(held);
                 let pins = self.pins_told(&tree_id).map_err(|e| e.refusal_once_kept())?;
                 Ok(ResponseData::Pins(pins))
             }

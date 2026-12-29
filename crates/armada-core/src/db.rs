@@ -2242,6 +2242,14 @@ impl Db {
             })
             .optional()?;
         let Some((head, total, from, by, by_from, by_person, number)) = head.filter(|(h, ..)| h.act == act::PIN_CHANGED) else { return Ok(None) };
+        // act_n is cumulative. The first surviving event tells us how
+        // many changes expired before it, including grouped changes.
+        let (from, expired): (i64, i64) = c
+            .prepare_cached(
+                "SELECT seq, CASE WHEN seq = ?3 THEN 0 ELSE MAX(0, COALESCE(act_n, 1) - COALESCE(json_extract(payload_json, '$.count'), 1)) END
+             FROM events WHERE tree_id = ?1 AND act_key = ?2 AND act = 'pin_changed' AND seq BETWEEN ?3 AND ?4 ORDER BY seq LIMIT 1",
+            )?
+            .query_row(params![tree_id, name, from, head.seq as i64], |r| Ok((r.get(0)?, r.get(1)?)))?;
         // (Seen up to its newest seen: what came after is news, however many.)
         let seen: Option<(i64, i64)> = c
             .prepare_cached(
@@ -2250,16 +2258,18 @@ impl Db {
             )?
             .query_row(params![tree_id, person, name, from, to as i64], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
-        let (seen_seq, seen_n) = seen.unwrap_or((from - 1, 0));
+        let (seen_seq, seen_n) = seen.unwrap_or((from - 1, expired));
         let unseen_from: Option<i64> = if seen_seq >= head.seq as i64 {
             None
+        } else if seen_seq < from {
+            Some(from)
         } else {
             c.prepare_cached("SELECT seq FROM events WHERE tree_id = ?1 AND act_key = ?2 AND act = 'pin_changed' AND seq > ?3 ORDER BY seq LIMIT 1")?.query_row(params![tree_id, name, seen_seq], |r| r.get(0)).optional()?
         };
         Ok(Some(PinRun {
             head,
             by_person,
-            total: total.max(1) as u64,
+            total: (total - expired).max(1) as u64,
             from: from as u64,
             by,
             by_from: by_from as u64,
@@ -2739,14 +2749,23 @@ impl Db {
             let mut items: BTreeSet<u64> = seqs.iter().copied().collect();
             for (key, from, first) in runs {
                 let mut run: Vec<(i64, bool, bool, bool)> = Vec::new();
-                let mut rows = changes.query(params![tree_id, key, person, from, if anew { from } else { first }])?;
-                while let Some(r) = rows.next()?.filter(|r| r.get(1) == Ok(true)) {
+                let mut rows = changes.query(params![tree_id, key, person, from, if anew || read { from } else { first }])?;
+                while let Some(r) = rows.next()? {
+                    if !r.get::<_, bool>(1)? {
+                        break;
+                    }
                     run.push((r.get(0)?, r.get(2)?, r.get(3)?, r.get(4)?));
                 }
                 let gone = run.last().is_some_and(|(_, archived, ..)| *archived);
                 // (Their own as far as nobody else's news comes between.)
                 let mut next = true;
                 for (seq, archived, kept, own) in run {
+                    if read && seq < first {
+                        if kept {
+                            items.insert(seq as u64);
+                        }
+                        continue;
+                    }
                     let before = past.get(&key).is_none_or(|past| (seq as u64) < *past);
                     let marked = if anew { back || !(gone || archived) } else { seq > first && (before && (read && kept || sees && own && next) || back && archived) };
                     next = marked || items.contains(&(seq as u64)) || next && archived;
@@ -4684,7 +4703,17 @@ fn write_agent(c: &Connection, agent: &StoredAgent, now: i64) -> Result<i64, DbE
 /// a person removes it.)
 fn forget_agent(tx: &rusqlite::Transaction<'_>, tree_id: &str, handle: &str) -> Result<usize, DbError> {
     let now = now_ms();
-    let n = tx.execute("DELETE FROM agents WHERE tree_id = ?1 AND handle = ?2", params![tree_id, handle])?;
+    let removed = tx.query_row("DELETE FROM agents WHERE tree_id = ?1 AND handle = ?2 RETURNING agent_id", params![tree_id, handle], |r| r.get::<_, String>(0)).optional()?;
+    // The source runs as its owner. Never leave a command for a
+    // replacement agent if a pin can't be read or updated.
+    if let Some(id) = &removed {
+        pin_board::agent_left(tx, tree_id, id)?;
+        tx.execute(
+            "UPDATE pins SET pin_json = json_remove(pin_json, '$.source', '$.source_state')
+             WHERE tree_id = ?1 AND json_extract(pin_json, '$.source.set_by') = ?2",
+            params![tree_id, handle],
+        )?;
+    }
     // (Its mail goes with it: kept by the name, a message queued while it was stopped was
     // the next one's of that name, a person's terminal's too, and typed into its shell. What
     // of it is a message, or a reply of its own, stays in Activity, no agent's.)
@@ -4700,7 +4729,7 @@ fn forget_agent(tx: &rusqlite::Transaction<'_>, tree_id: &str, handle: &str) -> 
         tree.owner_role_handle = None;
         tx.execute("UPDATE trees SET manifest_json = ?2, updated_at = ?3 WHERE tree_id = ?1", params![tree_id, serde_json::to_string(&tree)?, now])?;
     }
-    Ok(n)
+    Ok(usize::from(removed.is_some()))
 }
 
 /// The jobs of tree `tree_id` that `handle` asked for ([`JobRecord::requested_by`]).
@@ -4881,7 +4910,7 @@ fn inbox_kind_str(kind: InboxKind) -> &'static str {
 fn init_schema(c: &Connection) -> Result<(), rusqlite::Error> {
     init_tables(c)?;
     // (Agent Pins' board and comments, kept beside the pins: a store from before has none.)
-    c.execute_batch(pin_board::SCHEMA)?;
+    pin_board::init(c)?;
     // An empty project key has always meant every project. Keep the original
     // IDs, revisions and copy records until the skill files are safe.
     if c.prepare("SELECT 1 FROM integrations LIMIT 1")?.exists([])? {
