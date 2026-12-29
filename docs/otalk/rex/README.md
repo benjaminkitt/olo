@@ -138,6 +138,13 @@ dark palettes and the effective shortcuts. A shared setup pane follows
 the server's step and generation. An ordinary workspace can also show
 the guide above its terminal.
 
+`TerminalTool("agents")` opens a local review window. Rex recognizes
+both shipped versions of `olo-rex/SKILL.md`, with or without the
+session naming instructions. It checks the selected file again before
+saving. If the file changed, use **Scan Again** to see its current
+state. The choice applies to the agents listed for that folder. Each
+agent decides how to follow the instructions when it reads the skill.
+
 `TerminalTool("migration")` opens the appearance preview.
 `TerminalTool("migration-agent")` opens a separate prompt editor. A
 source change saves the previous draft for the life of that editor.
@@ -339,7 +346,7 @@ Undo history and runs on its own.
 | `rendering-srgb` | Start the software desktop without Wayland color management. Request Display P3 and compare the sRGB fallback with the expected colors. |
 | `terminal-marks` | Load a test font for U+3000 and 界, check the last column and drag a selection to the bottom of a full-screen terminal. |
 | `terminal-coding` | Resize a review list and its draft prompt. Check both borders, the selected file, the cursor, wide letters and combining marks. Return to the original width and compare the pixels. |
-| `agents` | Preview a skill, cancel, install, compare the file with the preview and undo in a disposable home. |
+| `agents` | Install a shared skill in a disposable home. Test Cancel and Undo, change session naming in both directions across a client restart and keep an edit made after review. |
 | `setup` | Check all six setup pages. When run alone, follow the shared page in a server pane and resize it. |
 | `migration` | Review a conflicting size, cancel, import, then undo. Check that the input file, grants and tabs are unchanged. |
 | `migration-agent`, `migration-copy` | Compare every input byte in a private split. Choose a stand-in with `--migration-agent claude`, `codex` or `pi`. The copy case uses OpenCode. |
@@ -352,6 +359,14 @@ Run each of those by itself. Include `olo-tracker` for drag and remote-drag,
 `olo-preferences` for hosts, quick, setup, profile-upgrade or restart and `olo-session` for sessions,
 tab-return, quick-reload, reload-hosts or reload. The remote-files case needs `olo-pbcopy`. The notifications
 case needs `olo-notifications` and `olo-fakesound`.
+
+For `agents`, add `--codex-bin /absolute/path/to/codex` to check
+discovery with a trusted standalone Linux executable. The driver starts
+a fresh Codex app server on standard input and output in the offline
+test desktop. It requests `skills/list` after Install, Undo, restart and
+Update. The report in `codex-discovery.json` counts the matches for
+`olo-rex`. This check sends no prompt and uses no account.
+
 The SSH case uses the OpenSSH test tools in an isolated network
 with its own account, socket, home and keys.
 

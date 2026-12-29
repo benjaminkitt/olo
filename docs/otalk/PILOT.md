@@ -242,6 +242,18 @@ Keep the profile. Use these commands on subsequent launches.
 settings and pairing. Close saves your place. Next never grants access,
 edits a file or starts an agent.
 
+On **Choose your coding agents**, open **Set Up Coding Agents…**.
+Check the folder and read the instructions before choosing **Install
+Skill**. Agents listed together share that file. **Ask agents to name
+new sessions** starts off. Turn it on to include instructions for naming
+an unnamed session when an agent starts a task.
+
+To change that choice later, reopen **Set Up Coding Agents…**, select
+the same group and change the checkbox. Review the end of the preview,
+then choose **Update Skill**. Cancel leaves the file unchanged. Rex
+leaves personal edits and linked files alone. **Undo Setup** can remove
+only a skill installed from the current window.
+
 On **Bring your settings**, choose **Import Settings…** to review
 colors and fonts from a file. You can choose which changes to keep.
 **Replace my choices** lets you include conflicting settings. **Undo

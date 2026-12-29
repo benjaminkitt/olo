@@ -58,6 +58,8 @@ Use --client-case menu-languages to switch the running desktop through
 all installed languages and operate Status from the native View menu.
 Use --client-case profile-upgrade with olo-preferences to open each saved
 format, inspect it with the keyboard, make one change and reopen the same tab.
+Use --client-case agents to inspect session naming across a client restart.
+Add --codex-bin to check skill discovery offline with a local Codex executable.
 Use --client-case server-restart-host with a second host selected. The
 local restart must leave that host's client and program running.
 Use --client-case server-restart alone to cancel and retry a restart on a
@@ -4266,109 +4268,6 @@ def exercise_intents(session, title, target, intent, sample):
     print("Checked all six local Rex intents and returned to Studio.", flush=True)
 
 
-def exercise_agent_setup(session, title, studio, intent):
-    """Review the exact file before consenting. The desktop owns a separate home."""
-    root = WORK / "desk"
-    home = root / "desks" / session.name / "home"
-    desktop = session.desktop()
-    check(session.args.client_case == ["agents"] and Path.cwd() == WORK == Path("/work")
-          and session.profile.resolve(strict=True) == root / "profile"
-          and home == home.resolve(strict=True) == Path(desktop["HOME"])
-          and desktop["OLO_TEST_DESKTOP"] == session.name and session.private_socket().is_socket()
-          and (WORK / "rex.sock").is_socket() and os.getuid() != 0, "Expected a disposable Rex client.")
-    config = session.ipc("get_settings")["settings"]["rex"]
-    tabs = [w["window_id"] for w in view(studio)["windows"]]
-    owner = session.front(title)
-    dialog = "Set Up Coding Agents"
-    skill = home / ".agents/skills/olo-rex/SKILL.md"
-    check(not os.path.lexists(home / ".agents"), "Expected a new test home.")
-    opened = intent("RunRexActionIntent", action="client.agents.setup")
-    check(opened["result"] == "actions", "Coding agent setup did not open.")
-    session.click("Set Up Coding Agents…", title)
-    window, _ = session.find("Install Skill", dialog, role="Button", enabled=False)
-    check(window["pid"] == owner["pid"], "Unexpected owner of agent setup.")
-    session.find("Scan Again", dialog, role="Button", enabled=True)
-    session.snapshot("agents-empty", dialog)
-    (home / ".codex").mkdir(mode=0o700)
-    session.click("Scan Again", dialog)
-    session.find("Install Skill", dialog, role="Button", enabled=True)
-    session.find(str(skill), dialog, role="Label")
-    _, document = session.find(lambda n: n.get("value", "").startswith("---\nname: olo-rex\n"), dialog, role="Document")
-    option = "Ask agents to name new sessions"
-    _, names = session.find(option, dialog, role="CheckBox", enabled=True)
-    check(not names["checked"] and "session rename" not in document["value"], "Session naming must start off.")
-    # The Document node leaves off the final line terminator.
-    preview = document["value"].removesuffix("\n").encode() + b"\n"
-    session.snapshot("agents-preview", dialog)
-    session.click(option, dialog, "CheckBox")
-    session.find(lambda n: "session rename" in n.get("value", ""), dialog, role="Document")
-    session.click("Cancel", dialog)
-    wait_for("cancelled agent setup", lambda: all(w["title"] != dialog for w in session.screen()))
-    check(not os.path.lexists(home / ".agents"), "Preview wrote to the skill folder.")
-    session.click("Set Up Coding Agents…", title)
-    session.find(str(skill), dialog, role="Label")
-    _, names = session.find(option, dialog, role="CheckBox", enabled=True)
-    check(not names["checked"], "A discarded naming choice survived Cancel.")
-    session.click("Install Skill", dialog)
-    session.find("Undo Setup", dialog, role="Button", enabled=True)
-    check(skill.resolve(strict=True) == skill and skill.read_bytes() == preview
-          and skill.stat().st_mode & 0o777 == 0o600, "Installed skill differs from the approved text or permissions.")
-    session.snapshot("agents-installed", dialog)
-    session.click("Undo Setup", dialog)
-    session.find("Install Skill", dialog, role="Button", enabled=True)
-    check(not os.path.lexists(home / ".agents") and not list((home / ".codex").iterdir()), "Undo left agent files behind.")
-    config_home = Path(desktop["XDG_CONFIG_HOME"])
-    check(config_home.resolve(strict=True) == home.parent / "config", "Expected private OpenCode settings.")
-    (config_home / "opencode").mkdir(mode=0o700)
-    session.click("Scan Again", dialog)
-    session.find(lambda n: "Codex, OpenCode" in (n.get("name"), n.get("value")), dialog)
-    session.click(option, dialog, "CheckBox")
-    _, labeled = session.find(lambda n: "session rename" in n.get("value", ""), dialog, role="Document")
-    session.click("Install Skill", dialog)
-    session.find("Undo Setup", dialog, role="Button", enabled=True)
-    session.find(option, dialog, role="CheckBox", enabled=False)
-    named = labeled["value"].removesuffix("\n").encode() + b"\n"
-    check(skill.read_bytes() == named, "The naming instructions changed.")
-    session.snapshot("agents-shared", dialog)
-    session.click("Undo Setup", dialog)
-    session.find("Install Skill", dialog, role="Button", enabled=True)
-    check(not os.path.lexists(home / ".agents") and not list((config_home / "opencode").iterdir()), "Extra OpenCode files remained.")
-    session.click("Cancel", dialog)
-    wait_for("closing agent setup", lambda: all(w["title"] != dialog for w in session.screen()))
-
-    # Simulate a previous setup without giving this window an Undo receipt.
-    check(not os.path.lexists(home / ".agents") and skill.resolve() == skill
-          and session.private_socket().is_socket(), "Expected an unused private skill folder.")
-    skill.parent.mkdir(parents=True, mode=0o700)
-    with skill.open("xb") as fixture:
-        fixture.write(named)
-    before = skill.stat()
-    session.click("Set Up Coding Agents…", title)
-    panel, _ = session.find(str(skill), dialog, role="Label")
-    check(panel["pid"] == owner["pid"], "Unexpected owner of the reopened skill preview.")
-    _, names = session.find(option, dialog, role="CheckBox", enabled=False)
-    session.find("Install Skill", dialog, role="Button", enabled=False)
-    try:
-        check(names["checked"] and not session.locate("Undo Setup", dialog, role="Button"),
-              "Setup forgot the installed naming choice or offered to remove an existing skill.")
-        session.find("The skill is installed. The next agent session can use it.", dialog, role="Label")
-        session.find(lambda n: n.get("value", "").removesuffix("\n").encode() + b"\n" == named, dialog, role="Document")
-    finally:
-        session.snapshot("agents-reopened", dialog)
-    session.click("Cancel", dialog)
-    session.gone(dialog)
-    check(os.path.samestat(before, skill.stat()) and before.st_mtime_ns == skill.stat().st_mtime_ns
-          and skill.read_bytes() == named, "Review changed the previously installed skill.")
-    session.click("Close", title)
-    wait_for("the terminal", lambda: session.locate(lambda n: True, title, role="Terminal"))
-    check(config == session.ipc("get_settings")["settings"]["rex"]
-          and tabs == [w["window_id"] for w in view(studio)["windows"]], "Setup changed grants or sessions.")
-    save_report("agent-setup", dict(preview_bytes=len(preview), cancel=True, installed=True, undone=True,
-                                   session_names="opt-in", shared=["Codex", "OpenCode"], grants_unchanged=True,
-                                   existing_names=True, existing_unchanged=True))
-    print("Checked skill preview, Cancel, private installation and Undo.", flush=True)
-
-
 def setup_sync(session, title, studio, intent):
     """Read setup from the private server and observe edits from a second client."""
     owner = session.front(title)
@@ -5120,7 +5019,9 @@ def workspace(args):
         if requested("layer"):
             exercise_layer(session, title, target, intent, sample)
         if args.client_case == ["agents"]:
-            exercise_agent_setup(session, title, target, intent)
+            agents = runpy.run_path(str(Path(__file__).with_name("otalk-rex-agents")))
+            agents["exercise"](session, title, target, intent, connected, check=check, wait_for=wait_for,
+                               save_report=save_report, view=view, sessions=sessions)
         if args.client_case in (["migration"], ["migration-agent"], ["migration-copy"]):
             migration = runpy.run_path(str(Path(__file__).with_name("otalk-rex-migration")))
             migration["exercise"](session, title, target, intent, check=check, wait_for=wait_for, save_report=save_report,
@@ -5360,7 +5261,7 @@ STANDALONE = {
     "tab-controls": ("lifecycle",),
     "tab-limit": ("lifecycle",),
     "tab-undo": ("lifecycle",),
-    "agents": (), "appearance": ("appearance",), "child-exit": ("close", "groups"),
+    "agents": ("agents",), "appearance": ("appearance",), "child-exit": ("close", "groups"),
     "appearance-restart": ("appearance-restart",),
     "split-input": ("split-input",),
     "terminal-coding": ("split-input", "coding"),
@@ -5429,6 +5330,7 @@ def main():
     parser.add_argument("--client-case", action="append", choices=sorted(STANDALONE.keys() | REPEATABLE.keys()),
                         help="run one workflow or repeat for compatible cases on the same private desktop")
     parser.add_argument("--server-bin", type=Path, help="use a trusted absolute path to a specific Linux Rex executable")
+    parser.add_argument("--codex-bin", type=Path, help="read the skill list with this standalone Codex binary during the agents case")
     parser.add_argument("--fixture-only", action="store_true", help="check the scratch server and fake harnesses only")
     parser.add_argument("--startup-only", action="store_true", help="check a pinned server's startup report in a fresh home")
     parser.add_argument("--identity-only", action="store_true", help="check whether the private peer returns an account, without recording it")
@@ -5477,6 +5379,11 @@ def main():
         parser.error("--client-case requires --client")
     if args.migration_agent and args.client_case != ["migration-agent"]:
         parser.error("--migration-agent requires --client-case migration-agent")
+    if args.codex_bin:
+        if args.client_case != ["agents"]:
+            parser.error("--codex-bin requires --client-case agents")
+        if not args.codex_bin.is_absolute() or not args.codex_bin.is_file() or not os.access(args.codex_bin, os.X_OK):
+            parser.error("Supply an absolute path to a trusted standalone Codex executable.")
     if args.server_bin and (not args.server_bin.is_absolute() or not args.server_bin.is_file()):
         parser.error("Supply an absolute path to the server executable.")
     if args.client_case == ["browser-keys"] and (not args.server_bin or any(
@@ -5600,6 +5507,8 @@ def sandbox(scratch, out, args, *, serve=False, files=None, worklist=None):
         extra = drivers(args)
     for name in ["otalk-rex", "otalk", "tsession", "tsession-paths", "dev-build", *extra]:
         cmd += ["--ro-bind", ROOT / "tools/dev" / name, "/src/tools/dev/" + name]
+    if args.client_case == ["agents"] and args.codex_bin:
+        cmd += ["--ro-bind", args.codex_bin.resolve(strict=True), "/opt/olo-check/codex"]
     if args.client_case == ["ssh"]:
         cmd += ["--ro-bind", ROOT / "crates/rex/tests/remote/fixture.py", "/fixture.py"]
         runpy.run_path(str(ROOT / "tools/dev/otalk-rex-ssh"))["mount"](cmd, scratch)

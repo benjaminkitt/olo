@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-28
 
+### Change session naming after setup in Rex
+
+*20:56*
+
+The preview scrolls to the instructions that will change. Update Skill saves the choice for Codex and OpenCode, which share this file. Cancel keeps the existing instructions.
+
+![Change session naming after setup in Rex](2026-12-28/205645-change-session-naming-after-setup-in-rex.png)
+
+### Before the fix, Rex locked session naming
+
+*20:34*
+
+Reopening Set Up Coding Agents showed the saved choice. The checkbox was disabled, so the only way to change the instructions was to edit the skill outside Rex.
+
+![Before the fix, Rex locked session naming](2026-12-28/203441-before-the-fix-rex-locked-session-naming.png)
+
 ### Rex selects the session with the full name
 
 *19:52*
