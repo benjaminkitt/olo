@@ -56,6 +56,8 @@ struct Live {
     ready: Option<olo_armada_proto::quick::Notice>,
     ports: Option<Box<ServerPush>>,
     dirty_trees: bool,
+    /// The window left during a project read or before a failed read was retried.
+    incomplete_project: bool,
     dirty_jobs: bool,
     dirty_slots: bool,
     unread: bool,
@@ -823,6 +825,7 @@ impl ArmadaApp {
                     ready: None,
                     ports: None,
                     dirty_trees: false,
+                    incomplete_project: false,
                     dirty_jobs: false,
                     dirty_slots: false,
                     unread: false,
@@ -1083,6 +1086,7 @@ impl ArmadaApp {
         let heard =
             first.unwrap_or_else(|| live.present.map(|conn| ServerPush::Present { conn }).into_iter().chain(live.ready.clone().map(ServerPush::Quick)).chain(live.ports.as_deref().cloned()).collect());
         let dirty_trees = std::mem::take(&mut live.dirty_trees);
+        let incomplete_project = std::mem::take(&mut live.incomplete_project);
         let dirty_jobs = std::mem::take(&mut live.dirty_jobs);
         let dirty_slots = std::mem::take(&mut live.dirty_slots);
         let dirty_unread = std::mem::take(&mut live.unread);
@@ -1112,8 +1116,10 @@ impl ArmadaApp {
             self.probe_pool(crate::providers::Asked::WithListing, cx);
         }
         self.sync_screens_visibility(cx);
-        // (Left before its host could say its pins: asked again.)
-        if returned && self.pins_pane.unsure {
+        // A push can supply the pins while the agents are still missing.
+        if returned && incomplete_project {
+            self.message(Msg::ReadProjectAgain, cx);
+        } else if returned && self.pins_pane.unsure {
             self.refresh_project(cx);
         }
         if dirty_trees {
@@ -1150,6 +1156,7 @@ impl ArmadaApp {
                 // A lost foreground visit can outlast a new connection to the same host.
                 if self.conn.as_ref().is_some_and(|conn| Arc::ptr_eq(conn.calls(), live.payload.conn.calls())) {
                     host.project = self.active_tree.clone();
+                    live.incomplete_project = self.reading_project || self.project_unread.is_some();
                     // Carry deferred or in-flight jobs/slots refreshes onto the parked host so
                     // returning via `SelectHost` flushes them once Board > Jobs/Fleet is open.
                     let pending_reload = self.board_pane.fleet.has_pending_reload();

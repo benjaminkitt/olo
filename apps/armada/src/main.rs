@@ -11645,6 +11645,12 @@ fn format_tokens(n: u64) -> String {
     }
 }
 
+fn upgrade_busy() -> bool {
+    // Continue taking Activity marks during a download. Once it ends,
+    // finish sending the marks before the app is replaced.
+    home_ops::downloading() || activity_marks::hold_upgrade()
+}
+
 fn main() {
     olo_crash::install();
     if std::env::args().nth(1).as_deref() == Some("--elevation-payload-digests") {
@@ -11683,6 +11689,7 @@ fn main() {
     };
 
     olo_kit::on_upgrade(|windows| {
+        private_login::finish();
         if windows.len() == 1 {
             return windows.into_iter().next();
         }
@@ -11690,14 +11697,12 @@ fn main() {
         main.manage_hosts = windows.iter().find_map(|s| serde_json::from_str(s).ok());
         serde_json::to_string(&main).ok()
     });
-    // (Marks on Activity's items still on their way go first, as they do before the app ends.)
-    olo_kit::upgrade_waits_while(activity_marks::hold_upgrade);
+    olo_kit::on_upgrade_due(activity_marks::upgrade_due);
+    olo_kit::upgrade_waits_while(upgrade_busy);
     olo_kit::on_upgrade_failed(activity_marks::upgrade_failed);
     let restored: Option<SavedWindowState> = olo_kit::restored_state().and_then(|s| serde_json::from_str(&s).ok());
 
     olo_kit::run(APP_ID, move |_app| {
-        // (A new version waits for a download to end: it would begin without it.)
-        olo_kit::upgrade_waits_while(home_ops::downloading);
         // What a download left that a crash cut short, and a run that ended as its Viewer
         // did, removed off the looper.
         let config::AppFiles { downloads, looks, .. } = config::AppFiles::the_accounts();
@@ -11712,6 +11717,7 @@ fn main() {
         let opts = WindowOptions { min_size: Some((MIN_WIDTH, MIN_HEIGHT)), keep_size: Some(SharedString::from("main")), ..WindowOptions::new("Olo Agent Armada", 1060.0, 680.0) };
         open_window(opts, move |cx| ArmadaApp::new(restored, cx));
     });
+    private_login::finish();
     activity_marks::finish(activity_marks::MOST);
 }
 
@@ -17523,6 +17529,7 @@ mod projects_shown {
     /// "Terminals" it keeps with no agents is a project like any.
     #[test]
     fn no_terminal_or_lead_starts_without_a_project() {
+        use olo_kit::words::tr;
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("no-project-test");
         let sock = dir.join("d.sock");
@@ -17530,11 +17537,11 @@ mod projects_shown {
         let asked = host(&sock, trees.clone(), false, None);
         let window = window_on(vec![local_host("box", &sock)], None);
         assert!(comes_to(&window, "box", None), "the window isn't on the host, with no project");
-        assert!(shows(&window, "No Projects Yet") && shows(&window, "New Project…"), "the window doesn't say to make a project first");
-        assert!(shows(&window, "No Project on box"), "the empty tree of terminals is listed as a project");
+        assert!(shows(&window, tr("No Projects Yet")) && shows(&window, tr("New Project…")), "the window doesn't say to make a project first");
+        assert!(shows(&window, &olo_kit::tr!("{} on {}", tr("No Project"), "box")), "the empty tree of terminals is listed as a project");
         for command in ["terminal.new", "lead.launch", "terminal.new_in"] {
             ask(&window, move |app, cx| app.command(command, cx));
-            assert!(comes_to_show(&window, "Create a project first: Project ▸ New Project…"), "{command} with no project said nothing");
+            assert!(comes_to_show(&window, tr("Create a project first: Project ▸ New Project…")), "{command} with no project said nothing");
             ask(&window, |app, _| app.toast = None);
         }
         assert_eq!(opened(&asked), [], "something was opened with no project");
@@ -17543,7 +17550,7 @@ mod projects_shown {
         *trees.lock().unwrap() = vec![project("site", "Site", 0)];
         ask(&window, |app, cx| app.message(Msg::Push(Box::new(ServerPush::TreesUpdated(vec![project("site", "Site", 0)]))), cx));
         assert!(comes_to(&window, "box", Some("site")));
-        assert!(comes_to_show(&window, "Site on box") && comes_to_show(&window, "Launch Lead Agent…"));
+        assert!(comes_to_show(&window, &olo_kit::tr!("{} on {}", "Site", "box")) && comes_to_show(&window, tr("Launch Lead Agent…")));
         ask(&window, |app, cx| app.command("terminal.new", cx));
         let until = std::time::Instant::now() + WAIT;
         let mut seen = Vec::new();
@@ -17572,7 +17579,10 @@ mod projects_shown {
             app.selected_agent = None;
             app.command("lead.launch", cx);
         });
-        assert!(comes_to_show(&window, "“Site” already has a lead, lead-fork: a project has one. For another lead, make another project."), "Launch Lead Agent… didn't show the fork made the lead");
+        assert!(
+            comes_to_show(&window, &olo_kit::tr!("“{}” already has a lead, {}: a project has one. For another lead, make another project.", "Site", "lead-fork")),
+            "Launch Lead Agent… didn't show the fork made the lead"
+        );
         assert_eq!(ask(&window, |app, _| app.selected_agent.clone()).as_deref(), Some("lead-fork"));
 
         // And "Terminals" with no agents, listed only where the daemon kept it for what a
@@ -17580,7 +17590,7 @@ mod projects_shown {
         // every host, its Vault items out of the app's reach.)
         ask(&window, |app, cx| app.message(Msg::SelectTree(1), cx));
         assert!(comes_to(&window, "kept", Some("terminals")), "the Terminals its daemon kept can't be chosen");
-        assert!(comes_to_show(&window, "Terminals on kept"));
+        assert!(comes_to_show(&window, &olo_kit::tr!("{} on {}", "Terminals", "kept")));
         window.close();
     }
 
@@ -17642,6 +17652,7 @@ mod projects_shown {
     #[test]
     fn a_question_in_the_page_shuts_the_location_field() {
         use crate::projects::test_host::{choose, open_field, read_menu};
+        use olo_kit::words::tr;
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("question-shut-test");
         let (sock_a, sock_b) = (dir.join("a.sock"), dir.join("b.sock"));
@@ -17666,17 +17677,17 @@ mod projects_shown {
         let open = |title: &'static str| olo_kit::ask_windows(WAIT, |cx| Some(cx.window_title().to_string())).iter().any(|t| t == olo_kit::words::tr(title));
         for row in ["2", "3", "new", "hosts"] {
             asks(&window, false);
-            let menu = open_field(&window, "Switch project").expect("the location field opened no menu");
-            assert_eq!(read_menu(&menu), ["Helm", "-", "# a", "✓ Shop", "Site", "# b", "No Project", "-", "New Project…", "Manage Hosts…"]);
+            let menu = open_field(&window, tr("Switch project")).expect("the location field opened no menu");
+            assert_eq!(read_menu(&menu), [tr("Helm"), "-", "# a", "✓ Shop", "Site", "# b", tr("No Project"), "-", tr("New Project…"), tr("Manage Hosts…")]);
             asks(&window, true);
             choose(&window, row);
             assert_eq!(here(&window), asked_of_shop, "row {row} of a menu open as the question came");
             assert!(!open("New Project") && !open("Manage Hosts"), "row {row} of a menu open as the question came opened a window");
         }
         // The question open: a press, the command and Go's item open nothing.
-        let field = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some("Switch project")).expect("the location field");
+        let field = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(tr("Switch project"))).expect("the location field");
         assert!(!field.enabled, "the location field takes a press while the page asks");
-        assert!(open_field(&window, "Switch project").is_none(), "a press opened the field's menu while the page asks");
+        assert!(open_field(&window, tr("Switch project")).is_none(), "a press opened the field's menu while the page asks");
         ask(&window, |app, cx| app.command("project.switch", cx));
         assert!(ask(&window, |_, cx| olo_kit::menu::shown(cx).is_none()), "Switch Project… opened the field's menu while the page asks");
         let item = ask(&window, |app, cx| app.menus(cx).iter().flat_map(|m| m.entries(APP_ID).entries).find(|e| e.command == "project.switch").map(|e| e.enabled));
@@ -17710,7 +17721,7 @@ mod projects_shown {
         // Hosts… open their windows.
         asks(&window, false);
         for (row, title) in [("new", "New Project"), ("hosts", "Manage Hosts")] {
-            open_field(&window, "Switch project").expect("the location field opened no menu with no question");
+            open_field(&window, tr("Switch project")).expect("the location field opened no menu with no question");
             choose(&window, row);
             ask(&window, |_, _| ());
             let until = std::time::Instant::now() + WAIT;
@@ -18963,6 +18974,7 @@ mod projects_shown {
     /// two projects in one list, 2026-12-10.)
     #[test]
     fn a_project_chosen_shows_nothing_of_the_last() {
+        use olo_kit::words::tr;
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("project-switch-test");
         let sock = dir.join("d.sock");
@@ -18980,7 +18992,7 @@ mod projects_shown {
         ask(&window, |app, cx| app.message(Msg::SelectTree(1), cx));
         assert_eq!(rows_and_front(&window), (Vec::new(), false, None), "the frame after Shop was chosen lists Website's agents, or shows one");
         assert!(!shows_any(&window, "site-"), "the frame after Shop was chosen shows something of Website's agents");
-        assert!(shows(&window, "Shop on box") && shows(&window, "Reading Project…"), "the frame after Shop was chosen doesn't say it is read");
+        assert!(shows(&window, &olo_kit::tr!("{} on {}", "Shop", "box")) && shows(&window, tr("Reading Project…")), "the frame after Shop was chosen doesn't say it is read");
 
         // News of an agent of each, heard before Shop's listing.
         ask(&window, |app, cx| {
@@ -19056,6 +19068,7 @@ mod projects_shown {
     /// on, with nothing to press, till the host was changed.)
     #[test]
     fn a_project_not_read_says_so_and_is_read_again() {
+        use olo_kit::words::tr;
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("project-unread-test");
         let sock = dir.join("d.sock");
@@ -19064,13 +19077,50 @@ mod projects_shown {
         assert!(comes_to_rows(&window, &["site-lead", "site-builder"], false, Some("site-lead")), "Website's agents aren't listed");
         host.refusing.store(true, std::sync::atomic::Ordering::SeqCst);
         ask(&window, |app, cx| app.message(Msg::SelectTree(1), cx));
-        assert!(comes_to_show(&window, "Couldn’t Read Project"), "a read of Shop that failed isn't said");
-        assert!(shows(&window, "Try Again") && !shows(&window, "Reading Project…"), "a read of Shop that failed is still said to be read, or has no Try Again");
+        assert!(comes_to_show(&window, tr("Couldn’t Read Project")), "a read of Shop that failed isn't said");
+        assert!(shows(&window, tr("Try Again")) && !shows(&window, tr("Reading Project…")), "a read of Shop that failed is still said to be read, or has no Try Again");
         host.refusing.store(false, std::sync::atomic::Ordering::SeqCst);
         ask(&window, |app, cx| app.message(Msg::ReadProjectAgain, cx));
         assert!(comes_to_rows(&window, &["shop-lead", "shop-builder"], false, Some("shop-lead")), "Try Again didn't read Shop");
-        assert!(!shows(&window, "Couldn’t Read Project"), "Shop read again is still said not read");
+        assert!(!shows(&window, tr("Couldn’t Read Project")), "Shop read again is still said not read");
         window.close();
+    }
+
+    #[test]
+    fn returning_to_a_host_reads_an_incomplete_project_even_when_its_pins_arrived() {
+        use std::sync::atomic::Ordering;
+        let _lint = olo_kit::lint::Lint::new();
+        for refused in [true, false] {
+            let dir = crate::test_dir::TestDir::new("project-return");
+            let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
+            let first = two_projects(&a);
+            let _other = host(&b, Arc::new(Mutex::new(vec![project("lab", "Lab", 0)])), true, None);
+            let window = window_on(vec![local_host("a", &a), local_host("b", &b)], None);
+            assert!(comes_to_rows(&window, &["site-lead", "site-builder"], false, Some("site-lead")));
+            first.held.store(true, Ordering::SeqCst);
+            first.refusing.store(refused, Ordering::SeqCst);
+            ask(&window, |app, cx| app.message(Msg::SelectTree(1), cx));
+            if refused {
+                assert!(comes_to_show(&window, olo_kit::words::tr("Couldn’t Read Project")));
+            }
+            // A push tells us the pins before the agents have been listed.
+            // Nothing changes on this host while the other one is shown.
+            ask(&window, |app, cx| {
+                app.message(Msg::Push(Box::new(ServerPush::PinsUpdated { tree_id: "shop".into(), pins: Vec::new(), bands: Vec::new() })), cx);
+                app.message(Msg::SelectHost(1), cx);
+            });
+            assert!(comes_to(&window, "b", Some("lab")));
+            first.refusing.store(false, Ordering::SeqCst);
+            ask(&window, |app, cx| app.message(Msg::SelectHost(0), cx));
+            assert!(comes_to(&window, "a", Some("shop")));
+            assert!(shows(&window, olo_kit::words::tr("Reading Project…")), "the empty list looked complete, refused={refused}");
+            first.held.store(false, Ordering::SeqCst);
+            for _ in 0..2 {
+                let _ = first.go.send(());
+            }
+            assert!(comes_to_rows(&window, &["shop-lead", "shop-builder"], false, Some("shop-lead")));
+            window.close();
+        }
     }
 
     fn wait_for_row(window: &WindowHandle<ArmadaApp>, agent: &str) {

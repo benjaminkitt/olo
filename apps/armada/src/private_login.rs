@@ -1,5 +1,5 @@
-//! The sign-in window has its own terminal and no saved state. Disposing
-//! it drops the connection and the only copy of the reconnect key here.
+//! The sign-in window has its own terminal and no saved state. Closing
+//! it cancels the sign-in before the app gives up the reconnect key.
 use crate::{terminal_view::TerminalView, transport::ArmadaConn};
 use olo_armada_proto::{CliKind, account_login::{Kind, MAX_BYTES}};
 use olo_rex_term::settings::TermLook;
@@ -12,7 +12,10 @@ use std::{
     net::Shutdown,
     os::unix::net::UnixStream,
     rc::Rc,
-    sync::{Arc, Mutex, mpsc::{self, SyncSender}},
+    sync::{
+        Arc, Mutex, Weak,
+        mpsc::{self, SyncSender},
+    },
     thread,
 };
 use zeroize::Zeroizing;
@@ -31,11 +34,52 @@ struct Sender {
     last: Arc<Mutex<Option<Kind>>>,
 }
 
+impl Sender {
+    fn discard(&self, kind: Kind) {
+        let mut last = self.last.lock().unwrap();
+        if last.is_some() {
+            return;
+        }
+        *last = Some(kind);
+        // Wake an idle writer. A busy one sees the request before its next write.
+        let _ = self.queue.try_send((kind, Zeroizing::new(Vec::new())));
+    }
+}
+
+// The window owns the connection. A lost connection drops the sender
+// and leaves the window free to reconnect with its key.
+struct Writing {
+    sender: Weak<Sender>,
+    ended: mpsc::Receiver<()>,
+}
+
+static WRITERS: Mutex<Vec<Writing>> = Mutex::new(Vec::new());
+
+/// On the way out, or just before exec, cancel every connected sign-in.
+/// All writers share one deadline, even if a host stops reading.
+pub(super) fn finish() {
+    finish_within(std::time::Duration::from_secs(1));
+}
+
+fn finish_within(limit: std::time::Duration) -> bool {
+    let writers = std::mem::take(&mut *WRITERS.lock().unwrap());
+    let deadline = std::time::Instant::now() + limit;
+    for writer in &writers {
+        if let Some(sender) = writer.sender.upgrade() {
+            sender.discard(Kind::Cancel);
+        }
+    }
+    writers.into_iter().all(|w| {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        !matches!(w.ended.recv_timeout(left), Err(mpsc::RecvTimeoutError::Timeout))
+    })
+}
+
 struct Dialog {
     program: CliKind,
     dial: Dial,
     terminal: Child<TerminalView>,
-    sender: Option<Sender>,
+    sender: Option<Arc<Sender>>,
     phase: Kind,
     key: Option<Bytes>,
     epoch: u64,
@@ -78,6 +122,12 @@ pub(super) fn open(program: CliKind, look: TermLook, connection: impl Fn() -> Op
     });
 }
 
+impl Drop for Dialog {
+    fn drop(&mut self) {
+        self.discard(Kind::Cancel);
+    }
+}
+
 impl Dialog {
     fn new(program: CliKind, dial: Dial, cx: &mut Cx<Self>) -> Self {
         let (typed, resized) = (cx.view_ref(), cx.view_ref());
@@ -101,17 +151,28 @@ impl Dialog {
         let (epoch, dial, key, inbox) = (self.epoch, self.dial.clone(), self.key.clone(), cx.messenger());
         let (tx, rx) = mpsc::sync_channel::<(Kind, Bytes)>(16);
         let last = Arc::new(Mutex::new(None));
-        self.sender = Some(Sender { queue: tx, last: last.clone() });
+        let sender = Arc::new(Sender { queue: tx, last: last.clone() });
+        let (done, ended) = mpsc::channel();
+        {
+            let mut writers = WRITERS.lock().unwrap();
+            writers.retain(|w| matches!(w.ended.try_recv(), Err(mpsc::TryRecvError::Empty)));
+            writers.push(Writing { sender: Arc::downgrade(&sender), ended });
+        }
+        self.sender = Some(sender);
         thread::spawn(move || {
             let _ = (|| -> io::Result<()> {
                 let mut stream = dial()?;
                 if let Some(key) = key {
                     Kind::Attach.send(&mut stream, &key)?;
+                } else if last.lock().unwrap().is_some() {
+                    return Ok(());
                 } else {
                     Kind::Start.send(&mut stream, &[])?;
                 }
                 let mut writer = stream.try_clone()?;
                 thread::spawn(move || {
+                    // Dropping this wakes finish, including on a failed dial or write.
+                    let _done = done;
                     while let Ok((kind, bytes)) = rx.recv() {
                         // (The last word goes in place of what is still queued.)
                         let word = *last.lock().unwrap();
@@ -147,11 +208,9 @@ impl Dialog {
     // has nothing to tell. The daemon ends the sign-in's terminal at its
     // deadline, and a save the pool has a receipt for stays for a retry.)
     fn discard(&mut self, kind: Kind) {
-        let Some(sender) = self.sender.take() else { return };
-        *sender.last.lock().unwrap() = Some(kind);
-        // (This wakes a writer waiting on an empty queue. With the queue
-        // full the writer is busy, and finds the word before its next.)
-        let _ = sender.queue.try_send((kind, Zeroizing::new(Vec::new())));
+        if let Some(sender) = self.sender.take() {
+            sender.discard(kind);
+        }
     }
 
     // Whether the dialog shows the terminal, not a card.
@@ -187,7 +246,7 @@ impl Dialog {
     }
 
     fn queue(&mut self, kind: Kind, data: Bytes, cx: &mut Cx<Self>) {
-        let Some(Sender { queue: tx, .. }) = &self.sender else { return };
+        let Some(Sender { queue: tx, .. }) = self.sender.as_deref() else { return };
         let sent = if kind == Kind::Input {
             data.chunks(MAX_BYTES).all(|chunk| tx.try_send((kind, Zeroizing::new(chunk.to_vec()))).is_ok())
         } else {
@@ -619,6 +678,9 @@ fn cancel_reaches_the_daemon_ahead_of_a_full_queue() {
         tx.send(()).unwrap();
     });
     rx.recv_timeout(HANG_GUARD).unwrap();
+    // The socket still cannot take the rest of the first write. An app
+    // leaving now must be able to stop waiting for it.
+    assert!(!finish_within(Duration::ZERO));
     server.read_exact(&mut vec![0; long]).unwrap();
     let mut after = Vec::new();
     loop {
@@ -757,6 +819,29 @@ mod edit_keys {
             let (kind, bytes) = Kind::read(&mut *server).unwrap();
             if kind != Kind::Size { return (kind, bytes.to_vec()) }
         }
+    }
+
+    #[test]
+    fn closing_armada_after_a_reconnect_cancels_the_private_sign_in() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (win, mut peers) = dialog(CliKind::Codex, 2);
+        from_daemon(&win, Kind::Key, &[7; 32]);
+        drop(peers.remove(0));
+        olo_kit::lint::until_drawn(&win, "the lost connection", |dlg, _| dlg.disconnected);
+        on(&win, |dlg, cx| dlg.message(Msg::Again, cx));
+        assert_eq!(heard(&mut peers[0]), (Kind::Attach, vec![7; 32]));
+        from_daemon(&win, Kind::Key, &[7; 32]);
+        // Closing the whole app disposes the dialog without its Cancel button.
+        win.close();
+        assert_eq!(heard(&mut peers[0]).0, Kind::Cancel);
+
+        // During an upgrade exec replaces the app with the dialog still open.
+        let (win, mut peers) = dialog(CliKind::Codex, 1);
+        from_daemon(&win, Kind::Key, &[8; 32]);
+        assert!(on(&win, |dlg, cx| dlg.save_state(cx).is_none()));
+        finish();
+        assert_eq!(heard(&mut peers[0]).0, Kind::Cancel);
+        win.close();
     }
 
     // Lists each Edit menu item by its command, with whether it is on and
