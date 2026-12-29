@@ -1237,6 +1237,7 @@ mod tests {
     /// size come back with the window. The tab's badge counts the decisions that wait.
     #[test]
     fn what_is_selected_goes_with_a_message_to_its_owner_or_the_lead() {
+        use crate::projects::test_host::calls_of;
         let _lint = olo_kit::lint::Lint::new();
         let dir = TestDir::new("status-bar-test");
         let sock = dir.join("d.sock");
@@ -1378,30 +1379,27 @@ mod tests {
             cx.invalidate();
         });
 
-        // Dismiss: several asked first, the count said, nothing taken until it is said.
+        // Wait for every call the command started before checking which
+        // entries the host was asked to remove. Typing notices can arrive too.
+        let removed = || {
+            asked
+                .try_iter()
+                .filter_map(|request| match request {
+                    Request::BoardRemove { entry_id, .. } => Some(entry_id),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
         select(&window, &[0, 2]);
-        ask(&window, |app, cx| app.message(Msg::DismissSelectedBoardEntries, cx));
+        calls_of(&window, |app, cx| app.message(Msg::DismissSelectedBoardEntries, cx));
         assert!(shows(&window, "Dismiss 2 items?"), "no question for two");
-        // (Other asks pass meanwhile: the person's typing is told, as any.)
-        let early: Vec<Request> = std::iter::from_fn(|| asked.recv_timeout(std::time::Duration::from_millis(300)).ok()).collect();
-        assert!(!early.iter().any(|r| matches!(r, Request::BoardRemove { .. })), "dismissed before the person said so");
-        ask(&window, |app, cx| app.message(Msg::ExecuteConfirm, cx));
-        let mut removed = Vec::new();
-        while removed.len() < 2 {
-            if let Request::BoardRemove { entry_id, .. } = asked.recv_timeout(WAIT).expect("both dismissed") {
-                removed.push(entry_id);
-            }
-        }
-        assert_eq!(removed, ["e1", "e3"]);
+        assert!(removed().is_empty(), "dismissed before the person said so");
+        calls_of(&window, |app, cx| app.message(Msg::ExecuteConfirm, cx));
+        assert_eq!(removed(), ["e1", "e3"]);
         // One: at once.
         select(&window, &[1]);
-        ask(&window, |app, cx| app.message(Msg::DismissSelectedBoardEntries, cx));
-        let one = loop {
-            if let Request::BoardRemove { entry_id, .. } = asked.recv_timeout(WAIT).expect("one dismissed at once") {
-                break entry_id;
-            }
-        };
-        assert_eq!(one, "e2");
+        calls_of(&window, |app, cx| app.message(Msg::DismissSelectedBoardEntries, cx));
+        assert_eq!(removed(), ["e2"]);
 
         // The draft and the pane's size come back with the window.
         write(&window, "Kept for later");
