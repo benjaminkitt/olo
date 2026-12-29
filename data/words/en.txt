@@ -1810,6 +1810,10 @@ Disk Space
 Disk Usage
 Disk:
 DiskBackup
+DiskBackup can’t use the “config” file here. Choose another folder.
+DiskBackup couldn’t open “config” in {}. Passwords couldn’t provide a key ({}).
+None of the keys in Passwords could open “config” in {}.
+DiskBackup is already setting up a backup. Try again when it finishes.
 DiskBackup backs up to a Google account’s Drive through that account’s own app, which Olo makes once for each account you connect (Mail and Calendar sign in through it too). Connect yours in Preferences ▸ Integrations ▸ Google: it shows here as soon as it’s connected.
 DiskBackup backs up to its Drive and couldn’t stop: {}
 DiskBackup copies your files, encrypted, every hour, and keeps older copies too, so any file can be brought back as it was. Where should the backups go?

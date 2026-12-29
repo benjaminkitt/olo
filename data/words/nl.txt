@@ -5469,6 +5469,18 @@ Schijf:
 DiskBackup
 DiskBackup
 
+DiskBackup can’t use the “config” file here. Choose another folder.
+DiskBackup kan het bestand ‘config’ hier niet gebruiken. Kies een andere map.
+
+DiskBackup couldn’t open “config” in {}. Passwords couldn’t provide a key ({}).
+DiskBackup kon ‘config’ in {} niet openen. Passwords kon geen sleutel leveren ({}).
+
+None of the keys in Passwords could open “config” in {}.
+Geen van de sleutels in Passwords kon ‘config’ in {} openen.
+
+DiskBackup is already setting up a backup. Try again when it finishes.
+DiskBackup stelt al een reservekopie in. Probeer het daarna opnieuw.
+
 DiskBackup backs up to a Google account’s Drive through that account’s own app, which Olo makes once for each account you connect (Mail and Calendar sign in through it too). Connect yours in Preferences ▸ Integrations ▸ Google: it shows here as soon as it’s connected.
 DiskBackup gebruikt een eigen app om back-ups in uw Google Drive te bewaren. Olo maakt die app één keer per gekoppeld account. Mail en Agenda gebruiken hem ook. Koppel uw account in Voorkeuren ▸ Integraties ▸ Google. Het verschijnt dan direct hier.
 

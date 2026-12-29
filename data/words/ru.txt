@@ -5533,6 +5533,18 @@ Disk:
 DiskBackup
 DiskBackup
 
+DiskBackup can’t use the “config” file here. Choose another folder.
+DiskBackup не может использовать файл «config» в этой папке. Выберите другую папку.
+
+DiskBackup couldn’t open “config” in {}. Passwords couldn’t provide a key ({}).
+DiskBackup не удалось открыть «config» в {}. Не удалось получить ключ из Passwords ({}).
+
+None of the keys in Passwords could open “config” in {}.
+Ни один из ключей в Passwords не подошёл для открытия «config» в {}.
+
+DiskBackup is already setting up a backup. Try again when it finishes.
+DiskBackup уже настраивает резервное копирование. Повторите попытку после завершения настройки.
+
 DiskBackup backs up to a Google account’s Drive through that account’s own app, which Olo makes once for each account you connect (Mail and Calendar sign in through it too). Connect yours in Preferences ▸ Integrations ▸ Google: it shows here as soon as it’s connected.
 DiskBackup сохраняет копии на Google Drive через отдельное приложение для каждой учётной записи. Olo создаёт его один раз; Mail и Календарь также используют его для входа. Подключите учётную запись в разделе «Настройки ▸ Интеграции ▸ Google», и она появится здесь.
 

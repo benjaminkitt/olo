@@ -57,13 +57,22 @@ impl LocalStore {
 
 impl Store for LocalStore {
     fn put(&self, name: &str, data: &[u8]) -> io::Result<()> {
+        use std::io::Write;
+
         let path = self.path(name)?;
         let dir = path.parent().unwrap_or(Path::new("/"));
         std::fs::create_dir_all(dir)?;
+        if name == "config" {
+            // Another setup may have finished since the folder was checked.
+            let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+            tmp.write_all(data)?;
+            tmp.as_file().sync_all()?;
+            tmp.persist_noclobber(path).map_err(|e| e.error)?;
+            return Ok(());
+        }
         // Whole or not at all: written aside, synced, then named.
         let tmp = dir.join(format!(".{}.part", path.file_name().unwrap_or_default().to_string_lossy()));
         {
-            use std::io::Write;
             let mut f = std::fs::File::create(&tmp)?;
             f.write_all(data)?;
             f.sync_all()?;
@@ -72,7 +81,21 @@ impl Store for LocalStore {
     }
 
     fn get(&self, name: &str) -> io::Result<Vec<u8>> {
-        std::fs::read(self.path(name)?)
+        let path = self.path(name)?;
+        if name != "config" {
+            return std::fs::read(path);
+        }
+        use std::{io::Read, os::unix::fs::OpenOptionsExt};
+        let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(crate::repo::invalid_config());
+        }
+        let mut bytes = Vec::new();
+        file.take(crate::repo::MAX_CONFIG + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > crate::repo::MAX_CONFIG {
+            return Err(crate::repo::invalid_config());
+        }
+        Ok(bytes)
     }
 
     fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
