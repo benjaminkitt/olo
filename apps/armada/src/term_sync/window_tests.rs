@@ -3071,6 +3071,9 @@ fn a_job_whose_program_has_ended_keeps_its_picture_and_takes_no_keys() {
                 let snapshot = Attach::Snapshot { pty_id: pty.clone(), seq: Some(4), bytes: term.encode_snapshot().unwrap(), ended: false };
                 let asked = ask(&window, |app, _| app.job_terminal_asked()).expect("its attach is out");
                 wrong.unless(with_a_press_behind(Msg::Jobs(JobsMsg::Attached(format!("j{n}"), asked, snapshot))), neither, &format!("{how}, the question open and unlocked"));
+                // The window already has this reply. Close the pending request so
+                // the next job can attach on the same legacy connection.
+                host.answer(true, n, Err("drop_reply"));
             }
             _ => host.snapshot(n, &pty, &says, 4),
         }

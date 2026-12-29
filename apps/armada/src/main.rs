@@ -12836,17 +12836,15 @@ mod tree_rows {
         // (At `width` and `scale`, with `unseen` items on Activity: the form, every page's
         // name drawn whole.)
         let at = |width: f32, scale: f32, unseen: u32| -> Form {
-            let until = std::time::Instant::now() + WAIT;
-            while !ask(&window, move |app, cx| {
+            window.update(move |app, cx| {
                 app.activity.unseen = unseen;
                 cx.set_headless_scale(scale);
                 cx.resize_window(olo_kit::size(px(width), px(800.0)));
                 cx.invalidate();
-                cx.scale_factor() == scale && (f32::from(cx.viewport_size().width) - width).abs() * scale < 1.0
-            }) {
-                assert!(std::time::Instant::now() < until, "{scale}×: the window never took {width}");
-                std::thread::sleep(Duration::from_millis(5));
-            }
+            });
+            olo_kit::lint::until_drawn(&window, &format!("the pages at width {width}, {scale}×"), move |_, cx| {
+                !cx.resize_pending() && cx.scale_factor() == scale && (f32::from(cx.viewport_size().width) - width).abs() * scale < 1.0
+            });
             let drawn = {
                 let (tx, rx) = mpsc::channel();
                 window.with(move |cx| {
@@ -14547,14 +14545,8 @@ mod tree_rows {
                 let me = crate::config::LocalUserConfig { handle: "dana".into(), email: String::new(), display_name: "dana".into() };
                 let config = ClientConfig { hosts: Vec::new(), active_host_id: None, user: me, ..Default::default() };
                 let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 720.0), move |cx| ArmadaApp::with_config(None, config, cx));
-                let until = std::time::Instant::now() + WAIT;
-                while !ask(&window, move |_, cx| {
-                    cx.set_headless_scale(scale);
-                    cx.scale_factor() == scale
-                }) {
-                    assert!(std::time::Instant::now() < until, "{scale}×: the window never took the scale");
-                    std::thread::sleep(Duration::from_millis(20));
-                }
+                window.with(move |cx| cx.set_headless_scale(scale));
+                olo_kit::lint::until_drawn(&window, &format!("the Agent tab at {scale}×"), move |_, cx| cx.scale_factor() == scale);
                 let mut asking = b3_agent("a");
                 asking.updated_at = 1;
                 match boxed {
@@ -14576,22 +14568,13 @@ mod tree_rows {
                     app.sync_terminal_for_selected(cx);
                     app.message(Msg::Push(Box::new(ServerPush::AgentUpdated(asking))), cx);
                 });
-                let until = std::time::Instant::now() + WAIT;
-                while !olo_kit::lint::nodes(&window).iter().any(|n| n.role == "Button" && matches!(n.name.as_deref(), Some("Answer in Terminal" | "Allow Once" | "Review Request…" | "Make It the Lead"))) {
-                    assert!(std::time::Instant::now() < until, "{scale}×, {what}: no card");
-                    ask(&window, |_, _| ());
-                    std::thread::sleep(Duration::from_millis(20));
-                }
+                olo_kit::lint::until_drawn(&window, &format!("the card for {what} at {scale}×"), |_, cx| {
+                    olo_kit::agent::tree(cx).nodes.iter().any(|n| n.role == "Button" && matches!(n.name.as_deref(), Some("Answer in Terminal" | "Allow Once" | "Review Request…" | "Make It the Lead")))
+                });
                 for height in (MIN_HEIGHT as u32..=720).step_by(2) {
                     let height = height as f32;
-                    ask(&window, move |_, cx| cx.resize_window(olo_kit::size(px(1060.0), px(height))));
-                    // (Given on the display's thread: drawn at it a flush after it has come.)
-                    let until = std::time::Instant::now() + WAIT;
-                    while ask(&window, |_, cx| f32::from(cx.viewport_size().height)) != height {
-                        assert!(std::time::Instant::now() < until, "{scale}×: the window never given {height}");
-                        std::thread::sleep(Duration::from_millis(2));
-                    }
-                    ask(&window, |_, _| ());
+                    window.with(move |cx| cx.resize_window(olo_kit::size(px(1060.0), px(height))));
+                    olo_kit::lint::until_drawn(&window, &format!("the Agent tab {height} tall at {scale}×"), move |_, cx| !cx.resize_pending() && f32::from(cx.viewport_size().height) == height);
                     let nodes = olo_kit::lint::nodes(&window);
                     let named = |name: &str| nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(name));
                     let send = named("Send").expect("its message bar");

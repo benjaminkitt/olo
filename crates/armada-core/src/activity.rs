@@ -9715,17 +9715,13 @@ mod tests {
         let made = std::time::Instant::now();
         let agent = eng.db.get_agent("site", "b-2").unwrap();
         let kind = serde_json::to_string(&EventKind::PeerMessage).unwrap();
+        // Keep 5,000 unlisted messages between each pair of files. SQLite
+        // can insert each block in one statement.
+        let messages = r#"WITH RECURSIVE batch(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM batch WHERE n < 5000)
+            INSERT INTO events(ts, tree_id, agent_id, handle, kind, summary, payload_json)
+            SELECT ?1, 'site', ?2, 'b-2', ?3, 'message to lead', '{"to":"lead"}' FROM batch"#;
         for block in 0..200 {
-            eng.db.with_conn(|c| {
-                let tx = c.transaction().unwrap();
-                {
-                    let mut add = tx.prepare("INSERT INTO events(ts, tree_id, agent_id, handle, kind, summary, payload_json) VALUES(?1, 'site', ?2, 'b-2', ?3, 'message to lead', '{\"to\":\"lead\"}')").unwrap();
-                    for _ in 0..5_000 {
-                        add.execute(rusqlite::params![now_ms(), agent.agent_id, kind]).unwrap();
-                    }
-                }
-                tx.commit().unwrap();
-            });
+            assert_eq!(eng.db.with_conn(|c| c.execute(messages, rusqlite::params![now_ms(), agent.agent_id, kind]).unwrap()), 5_000);
             let item = format!("f-{block}");
             eng.db.append_event("site", Some(&agent.agent_id), Some("b-2"), EventKind::FileSent, "sent", serde_json::json!({ "item_id": item, "name": "out.log", "size": 10 }), None).unwrap();
             eng.db.append_event("calm", Some(&calm.agent_id), Some("b-2"), EventKind::FileSent, "sent", serde_json::json!({ "item_id": item, "name": "out.log", "size": 10 }), None).unwrap();

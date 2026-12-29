@@ -18529,10 +18529,7 @@ esac
         until("each showing what reads as a box", 30, &|| ["sh-a", "sh-r"].iter().all(|h| screen_of(h).contains("Esc to cancel")));
         // (Ten looks of the watch more: Auto Approve with no countdown, and an allow rule,
         // answer at their first.)
-        for _ in 0..10 {
-            let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
-            until("a look of the watch", 10, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
-        }
+        watch_starts(&eng, 10);
         let seen: Vec<_> = ["sh-a", "sh-r"].iter().map(|h| (h, eng.db.get_agent("t", h).unwrap().state, screen_of(h))).collect();
         for (handle, state, screen) in &seen {
             assert!(!screen.contains("got<"), "{handle} was typed at:\n{screen}\n{seen:#?}");
@@ -25660,12 +25657,8 @@ mv "$OLO_ARMADA_AGENT.part" "$OLO_ARMADA_AGENT.env"
     /// and `HANDLE.env`, each written whole and then named, `HANDLE.env` last: a test that
     /// waits for `HANDLE.env` reads both whole (`env` writes through a 4 KB buffer: an
     /// environment larger than that comes in two writes, and a read between them would find
-    /// only the first). A box once `HANDLE.box` is there; blanked a moment once
-    /// `HANDLE.blink` is, then drawn again; blank for good once `HANDLE.blank` is. What has
-    /// come is taken in one read and drawn at once, as Claude Code takes a paste: read a
-    /// byte at a time, each drawn, a run's rules and first message (~1,700 bytes since they
-    /// name the agent's own folder) took it more than `TAKEN_WITHIN`, and the daemon rightly
-    /// gave them as left in its field, before any was logged (2026-12-08).
+    /// only the first). The stand-in draws each paste in one go. Drawing the rules
+    /// and first message one byte at a time took longer than `TAKEN_WITHIN`.
     const ROADS_FAKE: &str = r#"at="$PWD/$OLO_ARMADA_AGENT"
 for a in "$@"; do printf '%s\n' "$a"; done > "$at.argv.part"
 mv "$at.argv.part" "$at.argv"
@@ -25678,13 +25671,9 @@ draw() {
   if [ -n "$line" ]; then printf '❯\302\240%s\r\n' "$line"; else printf '❯\302\240\033[2mTry "fix lint errors"\033[22m\r\n'; fi
   printf '%s\r\n  ? for shortcuts\r\n' "$rule"
 }
-box() { printf '\033[2J\033[H✶ Running…\r\n\r\n Bash command\r\n\r\n   make deploy\r\n   Deploy it\r\n\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n\r\n Esc to cancel · Tab to amend\r\n'; }
 stty raw -echo
 line=
 draw
-( while [ ! -f "$at.box" ]; do sleep 0.1; done; box
-  while [ ! -f "$at.blink" ]; do sleep 0.1; done; printf '\033[2J\033[H'; sleep 1; box
-  while [ ! -f "$at.blank" ]; do sleep 0.1; done; printf '\033[2J\033[H' ) &
 while :; do
   chunk=$(dd bs=4096 count=1 2>/dev/null | tr -d '\n')
   while [ -n "$chunk" ]; do
@@ -25964,7 +25953,8 @@ done"#;
         }
         let r = send_to(&eng, "hooked", &"x".repeat(deliver::HOOK_CONTEXT_MAX + 100));
         assert_eq!((r.status.clone(), r.kept_because), (DeliveryStatus::StoredInInbox, Some(olo_armada_proto::KeptBecause::TextNotKept)), "{r:?}");
-        std::thread::sleep(Duration::from_secs(6));
+        // Give the monitor two more chances to deliver the same blocked message.
+        three_looks(&eng);
         assert!(!log().contains("typed: "), "a line typed for what no road could give: {}", log());
         let told: Vec<_> = events_of(&eng, EventKind::DaemonNotice).into_iter().filter(|e| e.payload["kept_because"] == "text_not_kept").collect();
         assert!(told.len() == 1 && told[0].payload["msg_id"] == r.msg_id.as_str(), "{told:?}");
@@ -26553,7 +26543,8 @@ done"#;
         assert_eq!((first.status, first.via), (DeliveryStatus::Delivered, Some(olo_armada_proto::DeliveryRoad::Typed)));
         until("the second never typed", 10, &|| std::fs::read_to_string(work.join("got")).is_ok_and(|g| g.lines().count() == 2));
         assert_eq!(std::fs::read_to_string(work.join("got")).unwrap(), "first\nsecond\n");
-        std::thread::sleep(Duration::from_secs(4));
+        eng.turn_clock(deliver::TAKEN_WITHIN.as_millis() as i64);
+        three_looks(&eng);
         assert!(!events_of(&eng, EventKind::DaemonNotice).iter().any(|e| e.handle.as_deref() == Some("cmd")), "a notice of what was typed");
         let _ = eng.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "cmd".into(), tree_subtree: false } });
         let _ = std::fs::remove_dir_all(&dir);
@@ -26598,29 +26589,33 @@ done"#;
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A tool's box over looks that read nothing (a frame drawn again) stands, its id kept,
-    /// no "idle" told: a moment of it (item 41: one blank look told "idle", and the box drawn
-    /// again was raised again under a new id). Blank for longer, it is gone: idle.
+    /// A brief blank frame during a redraw must keep the approval's ID.
+    /// If the screen stays blank, the agent goes idle.
     #[test]
     fn a_box_stands_over_a_blank_moment_and_is_gone_after_one() {
-        let (eng, dir, work) = roads_agents(&[("boxed", vec!["--bare".into()])]);
-        // (Its clock held: its blank moment, a second on the stand-in's, is none on the
-        // engine's, however slowly the stand-in draws it again; blank for good, the clock is
-        // turned past `BOX_KEPT_BLANK`.)
+        let (eng, dir, work) = roads_agents_of(SHOWS, &[("boxed", vec!["--bare".into()])]);
         eng.hold_clock();
         let state = || eng.db.get_agent("site", "boxed").unwrap().state;
-        until("not at its prompt", 20, &|| matches!(state(), AgentState::Idle));
-        std::fs::write(work.join("boxed.box"), "").unwrap();
+        let screen = || eng.ptys.get("site", "boxed").unwrap().active_bottom_text(40);
+        show(&work, 0, CLAUDE_IDLE);
+        until("the first prompt", WATCH_HANG_GUARD_SECS, &|| matches!(state(), AgentState::Idle));
+        let dialog = bash_box("make deploy");
+        show(&work, 1, &dialog);
         until("its box never raised", 10, &|| matches!(state(), AgentState::WaitingApproval(_)));
         let AgentState::WaitingApproval(asked) = state() else { unreachable!() };
         let idle_before = events_of(&eng, EventKind::AgentIdle).iter().filter(|e| e.handle.as_deref() == Some("boxed")).count();
-        std::fs::write(work.join("boxed.blink"), "").unwrap();
-        std::thread::sleep(Duration::from_secs(3));
+        // Hold the clock until the monitor has seen both the blank screen and the redraw.
+        show(&work, 2, "");
+        until("the blank screen", WATCH_HANG_GUARD_SECS, &|| screen().trim().is_empty());
+        three_looks(&eng);
+        show(&work, 3, &dialog);
+        until("the redrawn approval", WATCH_HANG_GUARD_SECS, &|| screen().contains("Esc to cancel"));
+        three_looks(&eng);
         assert!(matches!(state(), AgentState::WaitingApproval(b) if b.approval_id == asked.approval_id), "{:?}", state());
         let raised = events_of(&eng, EventKind::ApprovalNeeded).iter().filter(|e| e.handle.as_deref() == Some("boxed")).count();
         let idle = || events_of(&eng, EventKind::AgentIdle).iter().filter(|e| e.handle.as_deref() == Some("boxed")).count();
         assert_eq!((raised, idle()), (1, idle_before), "told for a blank moment");
-        std::fs::write(work.join("boxed.blank"), "").unwrap();
+        show(&work, 4, "");
         turned_until(&eng, "a box blank for good still stood", &|| idle() > idle_before);
         let _ = eng.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "boxed".into(), tree_subtree: false } });
         let _ = std::fs::remove_dir_all(&dir);
@@ -27873,12 +27868,6 @@ while chunk := os.read(0, 4096):
         let dana = CallerContext { user: Some(user), ..CallerContext::operator() };
         let ask = |request: Request| eng.handle(RpcEnvelope { id: 3, caller: dana.clone(), request });
         let key = ("site".to_owned(), "cx".to_owned());
-        let looks = |n: usize| {
-            for _ in 0..=n {
-                let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
-                until("a look of the watch", 10, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
-            }
-        };
         let refusals = || events_of(&eng, EventKind::DaemonNotice).into_iter().filter(|e| e.payload["codex_flag_refused"] == true).count();
         let exits = || events_of(&eng, EventKind::AgentExited).into_iter().filter(|e| e.handle.as_deref() == Some("cx")).count();
         let named =
@@ -27893,14 +27882,14 @@ while chunk := os.read(0, 4096):
         let held = eng.hold_run_queued("site", "cx", RunWork::Start);
         until("its refusal seen", 10, &|| refusals() == 1);
         let people = named();
-        looks(2);
+        three_looks(&eng);
         assert_eq!(exits(), 0, "its end told while it starts again");
         assert_eq!(eng.db.get_agent("site", "cx").unwrap().state, AgentState::Starting, "its row meanwhile");
         assert_eq!(codex_runs(&log).len(), 1);
         drop(held);
         until("started again", 10, &|| codex_runs(&log).len() == 2);
         until("its terminal let go", 10, &|| eng.starting_again.lock().unwrap().is_empty());
-        looks(2);
+        three_looks(&eng);
         assert_eq!((codex_runs(&log).len(), exits(), refusals()), (2, 0, 1), "started again more than once, or its end told");
         let started = events_of(&eng, EventKind::AgentStarted).into_iter().filter(|e| e.handle.as_deref() == Some("cx")).collect::<Vec<_>>();
         assert!(started.len() == 2 && started[0].payload.get("by_person").is_some() && started[1].payload.get("by_person").is_none(), "{started:?}");
@@ -27927,7 +27916,7 @@ while chunk := os.read(0, 4096):
             assert!(stop.join().unwrap());
         });
         until("its terminal let go", 10, &|| eng.starting_again.lock().unwrap().is_empty());
-        looks(2);
+        three_looks(&eng);
         assert_eq!(codex_runs(&log).len(), 1, "started again after a person's stop");
         assert_eq!(eng.db.get_agent("site", "cx").unwrap().state, AgentState::Stopped);
         assert_eq!(exits(), 0);
@@ -28215,7 +28204,7 @@ exec cat > "$PWD/keys""#;
         show(&work, 0, &bash_box("make deploy-everything"));
         let count = bash_countdown(&eng, "make deploy-everything", held.request);
         assert!(count.yes && (5_000..=10_000).contains(&count.left_ms), "{count:?}");
-        std::thread::sleep(Duration::from_secs(1));
+        three_looks(&eng);
         assert!(!first.is_finished(), "answered before its countdown ended");
         assert_eq!((raised(), standing_boxes(&eng)), (0, 0), "a box counted down over was raised");
         eng.turn_clock(10_000);
@@ -28237,7 +28226,7 @@ exec cat > "$PWD/keys""#;
         assert!(view().auto_answer.is_none());
         until("raised once stopped", 30, &|| raised() == 1 && standing_boxes(&eng) == 1);
         eng.turn_clock(30_000);
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert!(view().state.on_box() && keys().is_empty(), "a stopped box was answered: {:?}", keys());
         show(&work, 3, CLAUDE_IDLE);
         until("stopped box gone", 30, &|| !view().state.on_box());
@@ -28622,10 +28611,7 @@ exec cat > "$PWD/keys""#;
         show(&work, 0, screen.trim_end_matches('\n'));
         until("the Command Center was read as a person's", 30, &|| matches!(view().state, AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(dialog)));
         eng.turn_clock(10_000);
-        for _ in 0..2 {
-            let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
-            until("the watcher checked the Command Center", 30, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
-        }
+        watch_starts(&eng, 2);
         let now = view();
         assert!(matches!(&now.state, AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(dialog)) && now.auto_answer.is_none(), "{:?} {:?}", now.state, now.auto_answer);
         assert_eq!(std::fs::read_to_string(work.join("keys")).unwrap_or_default(), "");
@@ -28670,12 +28656,6 @@ exec cat > "$PWD/keys""#;
         let left = || events_of(&eng, EventKind::DaemonNotice).into_iter().filter(|e| e.summary.starts_with("Auto Approve left cx's box for a person")).map(|e| e.summary).collect::<Vec<_>>();
         let raised = || events_of(&eng, EventKind::ApprovalNeeded).into_iter().filter(|e| e.handle.as_deref() == Some("cx")).count();
         let keys = || std::fs::read_to_string(work.join("keys")).unwrap_or_default();
-        let looks = |n: usize| {
-            for _ in 0..n {
-                let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
-                until("a look of the watch", 10, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
-            }
-        };
         let hooked = |report: serde_json::Value| eng.handle(RpcEnvelope { id: 9, caller: agent_caller(&eng, "site", "cx"), request: Request::AgentHook { harness: CliKind::Codex, report } });
         for (n, (command, why)) in [("make deploy-one", "its Codex run took no hooks"), ("make deploy-two", "its box doesn’t show what its hook reported")].into_iter().enumerate() {
             if n == 1 {
@@ -28696,7 +28676,7 @@ exec cat > "$PWD/keys""#;
             assert!(left()[n].contains(why), "{command}: {:?}", left());
             until(&format!("{command} raised"), 30, &|| raised() == n + 1);
             eng.turn_clock(10_000);
-            looks(5);
+            watch_starts(&eng, 5);
             assert_eq!(keys(), "", "{command}: typed at");
             assert_eq!(left().len(), n + 1, "{command}: said again");
         }
@@ -28739,12 +28719,6 @@ exec cat > "$PWD/keys""#;
         assert!(!stored().lineage.started_with.unwrap().codex_hooks, "its stand-in took Codex's hooks");
         let left = || events_of(&eng, EventKind::DaemonNotice).into_iter().filter(|e| e.summary.starts_with("An allow rule left cx's box for a person")).map(|e| e.summary).collect::<Vec<_>>();
         let keys = || std::fs::read_to_string(work.join("keys")).unwrap_or_default();
-        let looks = |n: usize| {
-            for _ in 0..n {
-                let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
-                until("a look of the watch", 10, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
-            }
-        };
         let hooked = |report: serde_json::Value| eng.handle(RpcEnvelope { id: 9, caller: agent_caller(&eng, "site", "cx"), request: Request::AgentHook { harness: CliKind::Codex, report } });
         for (n, (command, why)) in [("make deploy-one", "its Codex run took no hooks, so no box of it reports its words to Auto Approve: each is a person’s"), ("make deploy-two", "its box doesn’t show what its hook reported")].into_iter().enumerate() {
             if n == 1 {
@@ -28760,7 +28734,7 @@ exec cat > "$PWD/keys""#;
                 left().len() == n + 1
             });
             assert!(left()[n].contains(why), "{command}: {:?}", left());
-            looks(5);
+            watch_starts(&eng, 5);
             assert_eq!(keys(), "", "{command}: typed at");
             assert_eq!(left().len(), n + 1, "{command}: said again");
         }
@@ -28808,10 +28782,7 @@ exec cat > "$PWD/keys""#;
         show(&work, 0, &codex_box("make deploy-one"));
         until("read as its box", 30, &|| matches!(&stored().state, AgentState::WaitingApproval(b) if b.command.as_deref() == Some("make deploy-one")));
         eng.turn_clock(10_000);
-        for _ in 0..5 {
-            let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
-            until("a look of the watch", 10, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
-        }
+        watch_starts(&eng, 5);
         assert_eq!(std::fs::read_to_string(work.join("keys")).unwrap_or_default(), "", "typed at");
         assert!(!events_of(&eng, EventKind::ApprovalResolved).iter().any(|e| e.handle.as_deref() == Some("pi-1")), "answered");
         let _ = eng.handle(RpcEnvelope { id: 5, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "pi-1".into(), tree_subtree: false } });
@@ -28841,13 +28812,27 @@ exec cat > "$PWD/keys""#;
         format!("{}{text}", "\n".repeat(24usize.saturating_sub(text.lines().count())))
     }
 
-    /// The heartbeat changes at the start of a pass. Three changes
-    /// leave two complete passes to catch a repeated key or event.
-    fn three_looks(eng: &Arc<ArmadaEngine>) {
-        for _ in 0..3 {
-            let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
-            until("a look of the watch", WATCH_HANG_GUARD_SECS, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
+    /// Request a scan as a Codex menu would. A monitor that hasn't started
+    /// yet will scan the terminal on its first pass.
+    fn wake_monitor(eng: &ArmadaEngine) {
+        if let Some(monitor) = eng.monitor_thread.get() {
+            monitor.unpark();
         }
+    }
+
+    /// The heartbeat marks the start of a scan, so two changes guarantee
+    /// a full scan after the redraw.
+    fn watch_starts(eng: &ArmadaEngine, count: usize) {
+        for _ in 0..count {
+            let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
+            wake_monitor(eng);
+            until("the next terminal scan", WATCH_HANG_GUARD_SECS, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
+        }
+    }
+
+    /// Leave two complete passes to catch a repeated key or event.
+    fn three_looks(eng: &Arc<ArmadaEngine>) {
+        watch_starts(eng, 3);
     }
 
     /// A message from sam, a person, to `pi-1`: its receipt.
@@ -28874,6 +28859,7 @@ exec cat > "$PWD/keys""#;
         let stored = || eng.db.get_agent("site", "pi-1").unwrap();
         let keys = || std::fs::read_to_string(work.join("keys")).unwrap_or_default();
         show(&work, 0, &at_foot(&format!("● Codex stopped on this, and I left it for you:\n\n{}\n\nNothing else is waiting.\n❯ ", codex_box("make deploy-two"))));
+        until("Pi drew the prompt below the quoted dialog", WATCH_HANG_GUARD_SECS, &|| eng.ptys.get("site", "pi-1").unwrap().active_bottom_text(24).trim_end().ends_with('❯'));
         three_looks(&eng);
         let given = sent_to_pi(&eng, "ana-asks-for-the-notes");
         assert_ne!(given.status, DeliveryStatus::HeldWaitingApproval, "{given:?}");
@@ -28904,6 +28890,7 @@ exec cat > "$PWD/keys""#;
         let stored = || eng.db.get_agent("site", "pi-1").unwrap();
         let keys = || std::fs::read_to_string(work.join("keys")).unwrap_or_default();
         show(&work, 0, &at_foot("● Which file shall I open?\n\n❯ 1. notes.md\n  2. plan.md\n  3. todo.md"));
+        until("Pi drew the file chooser", WATCH_HANG_GUARD_SECS, &|| eng.ptys.get("site", "pi-1").unwrap().active_bottom_text(24).contains("3. todo.md"));
         three_looks(&eng);
         let kept = sent_to_pi(&eng, "dana-asks-for-the-plan");
         assert!(matches!(kept, SendReceipt { status: DeliveryStatus::StoredInInbox, kept_because: Some(olo_armada_proto::KeptBecause::NoPrompt), .. }), "{kept:?}");
@@ -28930,6 +28917,7 @@ exec cat > "$PWD/keys""#;
         let stored = || eng.db.get_agent("site", "pi-1").unwrap();
         let keys = || std::fs::read_to_string(work.join("keys")).unwrap_or_default();
         show(&work, 0, &at_foot("  Would you like to run the following command?\n\n  $ cat <<EOF > notes.txt\n  > Deploy notes for ana\n  EOF\n\n  1. Run it\n  2. Skip it"));
+        until("Pi drew the command approval", WATCH_HANG_GUARD_SECS, &|| eng.ptys.get("site", "pi-1").unwrap().active_bottom_text(24).contains("2. Skip it"));
         three_looks(&eng);
         let held = sent_to_pi(&eng, "kim-asks-for-the-notes");
         assert_eq!(held.status, DeliveryStatus::HeldWaitingApproval, "{held:?}");
@@ -29012,8 +29000,22 @@ exec cat > "$PWD/keys""#;
             b
         }
 
-        fn keys(&self) -> String {
+        fn raw_keys(&self) -> String {
             std::fs::read_to_string(self.work.join("keys")).unwrap_or_default()
+        }
+
+        fn keys(&self) -> String {
+            self.raw_keys().replace('\x1d', "")
+        }
+
+        // The watcher can finish before cat has recorded a key. While
+        // the next scan is held, queue a marker behind any pending input.
+        fn recorded_keys(&self) -> String {
+            let markers = || self.raw_keys().matches('\x1d').count();
+            let before = markers();
+            self.terminal().write_input(vec![0x1d]).unwrap();
+            until("the stand-in recorded all pending keys", 30, &|| markers() > before);
+            self.keys()
         }
 
         fn expect_keys(&self, expected: &str) {
@@ -29062,6 +29064,9 @@ exec cat > "$PWD/keys""#;
         fn advance(&self, next: &deliver::AgentHold, current: &deliver::AgentHold) {
             next.hold(self.agent.clone());
             current.let_go();
+            if std::ptr::eq(next, &self.eng.look_hold) {
+                wake_monitor(self.eng);
+            }
             assert!(next.reached(WATCH_HANG_GUARD_SECS), "watch did not reach ag");
         }
 
@@ -29075,9 +29080,9 @@ exec cat > "$PWD/keys""#;
             for _ in 0..3 {
                 self.eng.turn_clock(10_000);
                 self.pass();
-                assert_eq!(self.keys(), expected);
                 assert_eq!(self.resolved().len(), events);
             }
+            assert_eq!(self.recorded_keys(), expected);
         }
 
         fn policy(&self, auto: bool, prefix: &str) {
@@ -29120,7 +29125,7 @@ exec cat > "$PWD/keys""#;
         for _ in 0..5 {
             ag.pass();
         }
-        assert_eq!(ag.keys(), "", "typed at what its manifest denies");
+        assert_eq!(ag.recorded_keys(), "", "typed at what its manifest denies");
         assert!(ag.resolved().is_empty());
         // Leave the same box standing after the rule's first answer.
         ag.paint("cargo check");
@@ -29408,6 +29413,7 @@ exec cat > "$PWD/keys""#;
                         eng.look_hold.hold(ag.agent.clone());
                         eng.agy_manual_hold.let_go();
                         hold.let_go();
+                        wake_monitor(&eng);
                         let reply = first.join().unwrap();
                         assert!(claimed && unchanged && reply.ok, "{stage} {claimed} {unchanged} {:?}", reply.error);
                         assert_eq!(other.unwrap().error_code.as_deref(), Some("box_changed"));
@@ -30003,9 +30009,9 @@ exec cat > "$PWD/keys""#;
         // (Auto Approve's countdown, a second by the engine's clock, turned well past after a
         // few looks: a countdown its menu had started would have answered it, and one started
         // later would show in its view.)
-        std::thread::sleep(Duration::from_secs(1));
+        three_looks(&eng);
         eng.turn_clock(5_000);
-        std::thread::sleep(Duration::from_secs(1));
+        three_looks(&eng);
         assert_eq!(keys(), typed, "typed into its menu");
         assert!(eng.view_of(&eng.db.get_agent("site", "b-1").unwrap()).auto_answer.is_none() && state().limit_menu_stands());
         let told_at_menu = told();
@@ -30016,7 +30022,7 @@ exec cat > "$PWD/keys""#;
         draw(&line);
         until("its line read, the menu gone", 30, &|| matches!(state(), AgentState::QuotaExhausted { dialog: None, .. }));
         assert_eq!(send(&other, "b-1", "third, an agent's at its line"), (DeliveryStatus::StoredInInbox, Some(KeptBecause::OutOfQuota)));
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!(keys(), typed, "typed for an agent while out of quota");
         assert!(kept().iter().any(|b| b.contains("second, an agent's at its menu")) && kept().iter().any(|b| b.contains("third, an agent's at its line")), "{:?}", kept());
         assert_eq!(told().len(), 1, "told again as its menu went");
@@ -30026,7 +30032,7 @@ exec cat > "$PWD/keys""#;
         until("its line typed for a person's message", 15, &|| lines_typed() == 2);
         let got = given();
         assert!(got.contains("fourth, sam's, at its line") && !got.contains("third, an agent's at its line") && !got.contains("second, an agent's at its menu"), "{got}");
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!(lines_typed(), 2, "its line typed again for what an agent sent");
         assert!(kept().iter().any(|b| b.contains("second, an agent's at its menu")) && kept().iter().any(|b| b.contains("third, an agent's at its line")), "{:?}", kept());
         // (Its line still over its prompt, its reset to come: out of quota still.)
@@ -30039,7 +30045,7 @@ exec cat > "$PWD/keys""#;
         let typed = keys();
         assert_eq!(send(&other, "b-1", "fifth, an agent's past its reset").1, Some(KeptBecause::PersonsDialog));
         assert_eq!(send(&sam, "b-1", "sixth, sam's past its reset").1, Some(KeptBecause::PersonsDialog));
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!(keys(), typed, "typed into its menu once its reset passed");
         // (Keep It Going's nudge waited at its line too.)
         assert_eq!(kept().len(), 5, "{:?}", kept());
@@ -30053,15 +30059,11 @@ exec cat > "$PWD/keys""#;
         // The hook can empty the inbox before the watcher saves Working for
         // that delivery. Idle then still belongs to the previous scan. The
         // heartbeat starts a scan, so let the current one finish first.
-        let next_scan = || {
-            let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
-            until("the next scan after delivery", DELIVERY_HANG_GUARD_SECS, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
-        };
-        next_scan();
+        watch_starts(&eng, 1);
         // The prompt still shows the expired limit. It should read idle
         // on the first full scan after delivery and stay idle on the next.
         for _ in 0..2 {
-            next_scan();
+            watch_starts(&eng, 1);
             assert_eq!(state(), AgentState::Idle);
             assert_eq!(lines_typed(), 3, "typed another line after delivery");
         }
@@ -30195,7 +30197,7 @@ exec cat > "$PWD/keys""#;
         // Its line alone, its menu never up: out of quota, not idle; nothing typed for it.
         show(&work, 1, &line);
         until("its line alone read out of quota", 30, &|| matches!(state(), AgentState::QuotaExhausted { dialog: None, .. }));
-        std::thread::sleep(Duration::from_secs(1));
+        three_looks(&eng);
         assert!(matches!(state(), AgentState::QuotaExhausted { dialog: None, .. }), "{:?}", state());
         assert_eq!(keys(), "", "typed for an agent's at its line");
         // A turn under its line: no longer out of quota, and no longer marked.
@@ -30579,9 +30581,9 @@ exec cat > "$PWD/keys""#;
         let reminder = ask(&eng, &lead, Request::ReminderAdd { tree_id: "site".into(), handle: "ag".into(), text: "a reminder at its line".into(), give_now: true, place: None });
         assert!(matches!(&reminder.data, Some(ResponseData::Reminder { given: Some(r), .. }) if r.kept_because == Some(KeptBecause::OutOfQuota)), "{reminder:?}");
         eng.keep_going(&eng.db.get_agent("site", "ag").unwrap());
-        std::thread::sleep(Duration::from_secs(1));
+        three_looks(&eng);
         eng.turn_clock(5_000);
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!(keys(), "", "typed at its line");
         assert!(eng.view_of(&eng.db.get_agent("site", "ag").unwrap()).auto_answer.is_none());
         assert_eq!(told(), 1);
@@ -30603,7 +30605,7 @@ exec cat > "$PWD/keys""#;
         send(&sam, "second, sam's, at its line");
         until("sam's typed", 15, &|| keys().contains("second, sam's, at its line"));
         until("sam's given", 10, &|| !kept().iter().any(|b| b.contains("second, sam's, at its line")));
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert!(!keys().contains("first, an agent's at its line") && !keys().contains("a reminder at its line"), "typed with a person's: {}", keys());
         // (The reminder given now waits as itself, kept for good: its pinned entry.)
         let waiting = || eng.db.list_undelivered_inbox("site", "ag").unwrap().into_iter().map(|i| i.body).collect::<Vec<_>>();
@@ -30643,7 +30645,7 @@ exec cat > "$PWD/keys""#;
         let AgentState::QuotaExhausted { reset_at: Some(reset), .. } = state() else { panic!("{:?}", state()) };
         eng.turn_clock(reset - eng.clock_ms() + 60_000);
         until("idle past its reset", 30, &|| state() == AgentState::Idle);
-        std::thread::sleep(Duration::from_millis(1500));
+        three_looks(&eng);
         assert_eq!(state(), AgentState::Idle, "its record's turn read as work past its reset");
         assert_eq!(eng.db.get_agent("site", "ag").unwrap().lineage.conversation_id.as_deref(), Some(cid), "without its conversation, no record was read");
         assert!(ask(&eng, &lead, Request::SendKey { tree_id: "site".into(), handle: "ag".into(), key: "x".into() }).ok);
@@ -30685,7 +30687,7 @@ exec cat > "$PWD/keys""#;
         assert_eq!(hook(&eng, bash_asked("make deploy-everything")), None, "a 5 s hook held");
         show(&work, 0, &bash_box("make deploy-everything"));
         until("its countdown", 30, &|| standing("make deploy-everything") && view().auto_answer.is_some());
-        std::thread::sleep(Duration::from_secs(1));
+        three_looks(&eng);
         assert!(keys().is_empty(), "answered before its countdown ended");
         eng.turn_clock(10_000);
         until("its answer", 30, &|| !keys().is_empty());
@@ -30734,7 +30736,7 @@ exec cat > "$PWD/keys""#;
         turned_until(&eng, "the unreported box", &|| standing("make unreported"));
         turned_until(&eng, "said", &|| left() == before + 1);
         eng.turn_clock(60_000);
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!((keys().as_str(), left()), ("1\r", before + 1), "the unreported box was answered, or said again");
 
         // Nothing keeps a box quiet past its countdown. The same box, its request one its
@@ -30755,7 +30757,7 @@ exec cat > "$PWD/keys""#;
         let (keys_before, left_before) = (keys().len(), left());
         eng.turn_clock(10_000);
         let due = eng.clock_ms();
-        std::thread::sleep(Duration::from_secs(1));
+        three_looks(&eng);
         assert_eq!((raised(), standing_boxes(&eng), left()), (0, 0, left_before), "left before a few seconds past its time");
         // (A person's `OVERDUE_FOR`, 5 s by the engine's clock, after the look that first
         // finds it due: its clock turned in steps till then, whenever that look comes. Turned
@@ -30870,7 +30872,7 @@ exec cat > "$PWD/keys""#;
         until("left and said", 30, &|| left() == left_before + 1);
         until("raised", 30, &|| raised() == 1);
         eng.turn_clock(60_000);
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!((&keys()[before..], left(), answered_no()), ("\x1b[B", left_before + 1, 1), "typed on with its mark on another answer, or said again");
         idle(4);
 
@@ -30884,7 +30886,7 @@ exec cat > "$PWD/keys""#;
         eng.turn_clock(1_600);
         until("its kept box's countdown", 30, &|| view().auto_answer.as_ref().is_some_and(|a| !a.yes));
         eng.turn_clock(2_300);
-        std::thread::sleep(Duration::from_secs(1));
+        three_looks(&eng);
         assert_eq!(keys().len(), before, "a kept box answered 3.9 s after its allow");
         eng.turn_clock(100);
         until("its moves", 30, &|| keys().len() > before);
@@ -30919,7 +30921,7 @@ exec cat > "$PWD/keys""#;
         // (Its box drawn on after the press, at 0 s: never pressed again, a "1" typed into
         // its prompt; a person's once it has stood a moment, and said.)
         let left_before = left();
-        std::thread::sleep(Duration::from_secs(3));
+        three_looks(&eng);
         assert_eq!(&keys()[before..], "1\r", "pressed again while its box was still drawn");
         eng.turn_clock(2_000);
         until("left once it stood on", 30, &|| left() == left_before + 1);
@@ -30937,9 +30939,9 @@ exec cat > "$PWD/keys""#;
         assert!(set(&person("zoe"), olo_armada_proto::KeptPrompt::Leave, Some(10)).ok);
         let before = keys().len();
         kept(10, "make deploy-third", 1);
-        std::thread::sleep(Duration::from_secs(3));
+        three_looks(&eng);
         eng.turn_clock(60_000);
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!(keys().len(), before, "a box left to Claude Code was answered");
         assert!(view().state.on_box() && view().auto_answer.is_none());
 
@@ -31023,10 +31025,7 @@ exec cat > "$PWD/keys""#;
         until("left for a person", 30, &|| left().len() == 1);
         assert_eq!(left()[0], "An allow rule left b-1's box for a person: Claude Code kept it after its hook’s allow");
         eng.turn_clock(10_000);
-        for _ in 0..5 {
-            let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
-            until("a look of the watch", 10, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
-        }
+        watch_starts(&eng, 5);
         assert_eq!((&keys()[before..], left().len(), pressed()), ("", 1, 0), "typed at, or said again");
         let _ = ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false });
         let _ = std::fs::remove_dir_all(&dir);
@@ -31069,19 +31068,19 @@ exec cat > "$PWD/keys""#;
                 done
             })
         };
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!(nudges(), 0, "nudged before its wait");
         for n in 1..=3 {
             turned_until("a nudge", &|| nudges() == n);
         }
         // (The third said, its wait not passed: no rest yet, in its view or in its tree.)
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!((view().keep_going_rested, rested().len()), (None, 0), "a rest said before the next was due");
         turned_until("its rest told", &|| rested().len() == 1);
         assert_eq!(rested()[0].summary, "Keep It Going: said 3 times in a row, waiting for kg to work");
         until("its view", 30, &|| view().keep_going_rested == Some(3));
         eng.turn_clock(600_000);
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!((nudges(), rested().len()), (3, 1), "nudged or told again at rest");
 
         let zoe = UserIdentity { handle: "zoe".into(), email: String::new(), display_name: "Zoe".into(), auth_level: AuthLevel::LocalPeer { uid: 1000 } };
@@ -31101,7 +31100,7 @@ exec cat > "$PWD/keys""#;
         );
         assert!(sent.ok, "{:?}", sent.error);
         until("counted from nothing", 30, &|| view().keep_going_rested.is_none());
-        std::thread::sleep(Duration::from_secs(2));
+        three_looks(&eng);
         assert_eq!(nudges(), 3, "nudged at once after a message: its quiet is from the message");
         turned_until("nudged again", &|| nudges() == 4);
         let _ = ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "kg".into(), tree_subtree: false });

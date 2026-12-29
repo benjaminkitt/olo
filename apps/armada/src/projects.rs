@@ -245,24 +245,29 @@ pub(crate) mod test_host {
             }
             cx.invalidate();
         });
+        // The display sends the new size on another thread. Once it arrives, compare
+        // two flushed trees and check the Section menu against the same frame's tabs.
+        let what = format!("Armada to draw the requested controls at {width} × {height}");
+        olo_kit::lint::until_drawn(window, &what, |_, cx| !cx.resize_pending());
         let until = std::time::Instant::now() + WAIT;
-        let mut last = Vec::new();
+        let mut last = None;
         loop {
-            // (The size comes from the display's thread, and a tree is the last frame's: till
-            // both have come, what is read is the last size's. So a tree read twice alike once
-            // the size has come, its tabs' form (the pop-up named Section in the person's
-            // language, folded) the one the window has now, and `found` in it.)
-            if !ask(window, |_, cx| cx.resize_pending()) {
-                let nodes = olo_kit::lint::nodes(window);
+            let (nodes, tabs_folded) = olo_kit::lint::drawn(window, |cx| {
+                let tabs_folded = cx.update_main_view::<crate::ArmadaApp, _>(|app, _| app.tabs_folded).expect("Armada's main view");
+                (olo_kit::agent::tree(cx).nodes, tabs_folded)
+            });
+            assert!(std::time::Instant::now() < until, "waiting for {what}: {:?}", nodes.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>());
+            if last.as_ref() == Some(&nodes) {
                 let folded = nodes.iter().any(|n| n.role == "ComboBox" && n.name.as_deref() == Some(olo_kit::words::tr("Section")));
-                if nodes == last && folded == ask(window, |app, _| app.tabs_folded) && found(&nodes) {
+                if folded == tabs_folded && found(&nodes) {
                     return (nodes, folded);
                 }
-                assert!(std::time::Instant::now() < until, "drawn {width} × {height}, never as asked: {:?}", nodes.iter().filter_map(|n| n.name.clone()).collect::<Vec<_>>());
-                last = nodes;
+                // Some pages still await a worker. Sleep until the window changes.
+                olo_kit::lint::until_drawn(window, &what, move |app, cx| app.tabs_folded != tabs_folded || olo_kit::agent::tree(cx).nodes != nodes);
+                last = None;
+            } else {
+                last = Some(nodes);
             }
-            assert!(std::time::Instant::now() < until, "never given {width} × {height}");
-            std::thread::sleep(Duration::from_millis(20));
         }
     }
 

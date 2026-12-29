@@ -401,10 +401,7 @@ impl CodexWaitPty {
     }
 
     fn wait_for_redraw_check(&self) {
-        for _ in 0..2 {
-            let at = self.eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
-            until("the watcher checked the redrawn menu", HANG_GUARD_SECS, &|| self.eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
-        }
+        watch_starts(&self.eng, 2);
     }
 
     fn type_choice(&self, writer: Option<&str>, seq: u64, bytes: &[u8]) -> RpcReply {
@@ -419,6 +416,7 @@ impl CodexWaitPty {
         let hold = &self.eng.look_hold;
         hold.hold(("site".into(), "builder".into()));
         let watch = HeldDelivery(hold);
+        wake_monitor(&self.eng);
         assert!(hold.reached(HANG_GUARD_SECS));
         watch
     }
@@ -481,9 +479,11 @@ impl CodexWaitPty {
         }
 
         self.draw("rate-drawing");
+        until("the first two choices", HANG_GUARD_SECS, &|| self.visible(|s| s.contains("2. Keep current model") && !s.contains("3. Keep current model")));
         self.eng.turn_clock(2_000);
         self.wait_for_redraw_check();
         self.draw("menu");
+        until("the full rate-limit menu", HANG_GUARD_SECS, &|| self.visible(|s| s.contains("3. Keep current model")));
         self.wait_for_redraw_check();
         let agent = self.agent_view();
         assert!(agent.auto_approve && agent.auto_answer.is_none());
