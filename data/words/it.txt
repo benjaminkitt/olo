@@ -23958,6 +23958,31 @@ olo-complete non ha risposto durante l’addestramento.
 olo-complete didn’t start: Deskbar’s Upgrade installs it.
 olo-complete non si è avviato. Scegli Aggiorna Olo nella Deskbar per installarlo.
 
+Terminal Daemon
+Servizio di Terminal
+
+{n} shells
+one: {n} shell
+other: {n} shell
+
+Here in Terminal
+Qui
+
+Elsewhere
+Altrove
+
+Not shown
+Non visibile
+
+olo-termd isn’t running.
+olo-termd non è in esecuzione.
+
+olo-termd isn’t responding.
+olo-termd non risponde.
+
+Couldn’t start olo-termd. {}
+Impossibile avviare olo-termd. {}
+
 olo-termd is running (process {}, up {}).
 olo-termd è in esecuzione (processo {}, attivo da {}).
 

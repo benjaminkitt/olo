@@ -24196,6 +24196,33 @@ olo-complete не ответил во время обучения.
 olo-complete didn’t start: Deskbar’s Upgrade installs it.
 Не удалось запустить olo-complete. Установите его командой «Обновить» в Deskbar.
 
+Terminal Daemon
+Служба Terminal
+
+{n} shells
+one: {n} оболочка
+few: {n} оболочки
+many: {n} оболочек
+other: {n} оболочки
+
+Here in Terminal
+Здесь
+
+Elsewhere
+В другом окне
+
+Not shown
+Не показана
+
+olo-termd isn’t running.
+olo-termd не запущен.
+
+olo-termd isn’t responding.
+olo-termd не отвечает.
+
+Couldn’t start olo-termd. {}
+Не удалось запустить olo-termd. {}
+
 olo-termd is running (process {}, up {}).
 olo-termd работает (процесс {}, время работы {}).
 

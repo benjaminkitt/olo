@@ -7944,6 +7944,14 @@ olo-armadad running
 olo-armadad v{} active
 olo-complete didn't answer while learning.
 olo-complete didn’t start: Deskbar’s Upgrade installs it.
+Terminal Daemon
+{n} shells
+Here in Terminal
+Elsewhere
+Not shown
+olo-termd isn’t running.
+olo-termd isn’t responding.
+Couldn’t start olo-termd. {}
 olo-termd is running (process {}, up {}).
 on
 on Olo’s fan curve

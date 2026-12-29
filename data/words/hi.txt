@@ -23958,6 +23958,31 @@ olo-complete didn't answer while learning.
 olo-complete didn’t start: Deskbar’s Upgrade installs it.
 olo-complete शुरू नहीं हुआ। Deskbar का अपग्रेड इसे इंस्टॉल करेगा।
 
+Terminal Daemon
+Terminal की पृष्ठभूमि सेवा
+
+{n} shells
+one: {n} शेल
+other: {n} शेल
+
+Here in Terminal
+यहाँ
+
+Elsewhere
+दूसरी जगह
+
+Not shown
+छिपा हुआ
+
+olo-termd isn’t running.
+olo-termd नहीं चल रहा है।
+
+olo-termd isn’t responding.
+olo-termd जवाब नहीं दे रहा है।
+
+Couldn’t start olo-termd. {}
+olo-termd शुरू नहीं हो सका। {}
+
 olo-termd is running (process {}, up {}).
 olo-termd चल रहा है (प्रक्रिया {}, अवधि {})।
 

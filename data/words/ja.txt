@@ -23839,6 +23839,30 @@ olo-complete didn't answer while learning.
 olo-complete didn’t start: Deskbar’s Upgrade installs it.
 olo-completeが起動しませんでした。Deskbarの「Oloを更新」でインストールできます。
 
+Terminal Daemon
+Terminalサービス
+
+{n} shells
+other: シェル{n}件
+
+Here in Terminal
+ここ
+
+Elsewhere
+別の場所
+
+Not shown
+非表示
+
+olo-termd isn’t running.
+olo-termdは停止しています。
+
+olo-termd isn’t responding.
+olo-termdが応答しません。
+
+Couldn’t start olo-termd. {}
+olo-termdを起動できませんでした。{}
+
 olo-termd is running (process {}, up {}).
 olo-termdは実行中です（プロセス{}、稼働時間{}）。
 

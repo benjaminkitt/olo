@@ -23839,6 +23839,30 @@ olo-complete didn't answer while learning.
 olo-complete didn’t start: Deskbar’s Upgrade installs it.
 olo-complete 未启动。可在 Deskbar 中选择“升级”来安装。
 
+Terminal Daemon
+Terminal 后台服务
+
+{n} shells
+other: {n} 个 shell
+
+Here in Terminal
+这里
+
+Elsewhere
+其他位置
+
+Not shown
+未显示
+
+olo-termd isn’t running.
+olo-termd 未运行。
+
+olo-termd isn’t responding.
+olo-termd 无响应。
+
+Couldn’t start olo-termd. {}
+无法启动 olo-termd。{}
+
 olo-termd is running (process {}, up {}).
 olo-termd 正在运行（进程 {}，已运行 {}）。
 
