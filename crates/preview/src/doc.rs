@@ -564,7 +564,9 @@ pub fn rich(doc: olo_richtext::Document) -> Vec<Block> {
                 let url = b.link.clone().filter(|_| b.link == s.link);
                 out.push(Span { text: " ".into(), link: url.is_some(), url, ..Default::default() });
             }
-            out.push(Span { text: s.text.clone(), bold: s.bold, italic: s.italic, code: s.monospace, strike: s.strike, link: s.link.is_some(), url: s.link.clone() });
+            // Show tabs as four spaces, as the plain text preview does.
+            let text = s.text.replace('\t', "    ");
+            out.push(Span { text, bold: s.bold, italic: s.italic, code: s.monospace, strike: s.strike, link: s.link.is_some(), url: s.link.clone() });
             before = Some(s);
         }
         out
@@ -619,7 +621,9 @@ pub fn rich(doc: olo_richtext::Document) -> Vec<Block> {
         let text = spans(&p.spans);
         if let Some(l) = p.list {
             let level = (l.level as usize).min(8);
-            counts[level] += 1;
+            if l.numbered {
+                counts[level] += 1;
+            }
             counts[level + 1..].iter_mut().for_each(|c| *c = 0);
             let marker = if l.numbered { format!("{}.", counts[level]) } else { "•".into() };
             blocks.push(Block::Item(level as u8, marker, text));
@@ -950,6 +954,7 @@ mod tests {
                 para(rt::Kind::Body, ""),
                 item(true, 0, "one"),
                 item(true, 1, "one.one"),
+                item(false, 0, "aside"),
                 item(true, 0, "two"),
                 para(rt::Kind::Quote, "Quoted"),
                 para(rt::Kind::Code, "let a = 1;"),
@@ -971,11 +976,21 @@ mod tests {
         // (The empty paragraph is spacing.)
         assert!(matches!(&b[2], Block::Item(0, m, s) if m == "1." && plain(s) == "one"));
         assert!(matches!(&b[3], Block::Item(1, m, _) if m == "1."));
-        assert!(matches!(&b[4], Block::Item(0, m, _) if m == "2."));
-        assert!(matches!(&b[5], Block::QuoteStart(None)));
-        assert!(matches!(&b[7], Block::QuoteEnd));
-        assert!(matches!(&b[8], Block::Code { lines, .. } if lines.len() == 2));
-        assert!(matches!(&b[9], Block::Table { rows, .. } if rows.len() == 2 && plain(&rows[1][1]) == "2"));
+        assert!(matches!(&b[4], Block::Item(0, m, _) if m == "•"));
+        assert!(matches!(&b[5], Block::Item(0, m, _) if m == "2."));
+        assert!(matches!(&b[6], Block::QuoteStart(None)));
+        assert!(matches!(&b[8], Block::QuoteEnd));
+        assert!(matches!(&b[9], Block::Code { lines, .. } if lines.len() == 2));
+        assert!(matches!(&b[10], Block::Table { rows, .. } if rows.len() == 2 && plain(&rows[1][1]) == "2"));
+    }
+
+    #[test]
+    fn a_rich_text_tab_leaves_space_before_the_formatted_word() {
+        let doc = olo_richtext::read_rtf(br"{\rtf1\ansi Price\tab {\b Total}}").unwrap();
+        let b = rich(doc);
+        let Block::Para(text) = &b[0] else { panic!("the paragraph is missing") };
+        assert_eq!(plain(text), "Price    Total");
+        assert!(text.last().is_some_and(|s| s.bold && s.text == "Total"));
     }
 
     /// A picture in a Word, OpenDocument or Rich Text document's text
