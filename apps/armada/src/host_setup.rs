@@ -1175,6 +1175,10 @@ pub struct SetupFailure {
     pub completed_steps: Vec<String>,
 }
 
+fn system_name(kernel: &str) -> &str {
+    if kernel == "Darwin" { "macOS" } else { kernel }
+}
+
 /// Pure planner: turns a read-only [`HostProbe`] + [`SetupRequest`] into the
 /// exact minimal idempotent list of steps needed to bring the host online.
 pub fn plan_setup(probe: &HostProbe, req: &SetupRequest) -> Result<Vec<SetupStep>, CantReason> {
@@ -1196,7 +1200,7 @@ pub(crate) fn plan_setup_for_release(
 ) -> Result<Vec<SetupStep>, CantReason> {
     if probe.os != "Linux" {
         return Err(CantReason {
-            title: olo_kit::tr!("{} hosts are not supported yet", probe.os),
+            title: olo_kit::tr!("{} hosts are not supported yet", system_name(&probe.os)),
             detail: olo_kit::words::tr("Olo Agent Armada's host daemon (olo-armadad) runs on Linux with systemd. Choose a Linux host over SSH or run on a Linux machine.").into(),
         });
     }
@@ -5142,7 +5146,10 @@ pub fn deprovision_leaves_sudoers(probe: &DeprovisionProbe, removes_user: bool) 
 /// Olo Rex and pre-existing user settings (such as pre-existing linger) are never disturbed.
 pub fn plan_deprovision(probe: &DeprovisionProbe, req: &DeprovisionRequest) -> Result<Vec<DeprovisionStep>, CantReason> {
     if probe.os != "Linux" {
-        return Err(CantReason { title: olo_kit::tr!("{} hosts cannot be deprovisioned automatically", probe.os), detail: olo_kit::words::tr("Automatic host deprovisioning supports Linux hosts with systemd.").into() });
+        return Err(CantReason {
+            title: olo_kit::tr!("{} hosts cannot be deprovisioned automatically", system_name(&probe.os)),
+            detail: olo_kit::words::tr("Automatic host deprovisioning supports Linux hosts with systemd.").into(),
+        });
     }
 
     let mut steps = Vec::new();
@@ -7456,7 +7463,8 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
         let mut probe = sample_probe(false);
         probe.os = "Darwin".into();
         let req = sample_req(SetupTarget::Remote { address: "sam@mac".into(), auth: SshAuth::Auto }, SetupMode::DedicatedUser);
-        assert!(plan_setup(&probe, &req).is_err());
+        let refusal = plan_setup(&probe, &req).err().expect("a Mac cannot run the host daemon");
+        assert!(refusal.title.contains("macOS"), "{}", refusal.title);
 
         let mut no_sudo = sample_probe(false);
         no_sudo.has_sudo = false;

@@ -4354,6 +4354,7 @@ impl ArmadaApp {
         let mut cut_files = false;
         let (copy, paste, select_all) = match edit_field {
             Some(target) => target.edit_state(cx),
+            None if let Some((copy, paste)) = self.job_output_edit_state(cx) => (copy, paste, true),
             None if let Some(reader) = self.focused_reader(cx).map(|r| r.read(cx)) => (!reader.selected_text().is_empty(), false, !reader.text().is_empty()),
             None if self.focused_reference_agent(cx).is_some() => (true, false, false),
             None if self.vault_details_copyable(cx).is_some() => (true, false, false),
@@ -6207,6 +6208,13 @@ impl View for ArmadaApp {
             }
             "terminal.select_all" if let Some(target) = self.edit_field(cx) => target.select_all(cx),
             "terminal.select_all" if let Some(reader) = self.focused_reader(cx) => reader.update(cx, |v, cx| v.select_all(cx)),
+            cmd @ ("terminal.copy" | "terminal.paste" | "terminal.select_all") if let Some((copy, paste)) = self.job_output_edit_state(cx) => match cmd {
+                "terminal.copy" if copy => self.jobs_pane.output.update(cx, |term, cx| term.copy(cx)),
+                "terminal.paste" if paste => self.jobs_pane.output.update(cx, |term, cx| term.paste(cx)),
+                "terminal.select_all" => self.jobs_pane.output.update(cx, |term, cx| term.select_all(cx)),
+                _ => return false,
+            },
+            "terminal.copy" | "terminal.paste" if self.tab == MainTab::Board && self.board_pane.view == crate::board::BoardView::Jobs => return false,
             "terminal.select_all" if self.tab == MainTab::Activity => self.activity_select_all(cx),
             "terminal.select_all" if self.tab == MainTab::Board && self.board_pane.view == crate::board::BoardView::Jobs => self.message(Msg::Jobs(crate::jobs_view::JobsMsg::SelectAll), cx),
             "terminal.select_all" if self.tab == MainTab::Screens => self.message(Msg::Screens(crate::screens_tab::ScreensMsg::SelectAll), cx),
@@ -9186,7 +9194,15 @@ impl ArmadaApp {
         let (shown_title, said) = (olo_kit::words::of(title.clone()), olo_kit::words::of(SAID));
         // (The connection's words, kept in English where they are matched and read back (a
         // host's key in them): in the person's language on the card, measured as drawn.)
-        let error_said = self.connection_error.as_deref().map(olo_kit::words::of_said);
+        let error_said = self.connection_error.as_deref().map(|message| {
+            // Manage Hosts keeps the full diagnostic, including the socket path.
+            if let Some(host) = active.filter(|host| host.is_local())
+                && let Some((_, cause)) = message.strip_prefix("cannot connect to ").and_then(|text| text.rsplit_once(": "))
+            {
+                return olo_kit::tr!("cannot connect to {}: {}", olo_kit::tr!("“{}”", host.shown_label()), cause);
+            }
+            olo_kit::words::of_said(message)
+        });
         let default = self.page_default();
         let ring = if default { olo_kit::widgets::DEFAULT_RING } else { 0.0 };
         let measure = |width: f32| DisconnectedCard::measure(&shown_title, &said, error_said.as_deref(), width, ring);
@@ -9403,6 +9419,18 @@ impl ArmadaApp {
         .absolute()
         .inset_0();
 
+        // (Who else is connected: their marks at the line's end, pressed for the list of
+        // them, each mark's tip the person. Alone, nothing: the line as it was.)
+        let marks = if self.conn.is_some() { self.people.marks() } else { &[] };
+        let who_w = if marks.is_empty() { 0.0 } else { olo_kit::person::StackButton::width(marks.len()) + m::SPACING };
+        let message_width = (!right_text.is_empty() && !narrow).then(|| {
+            // Leave the connection label up to two fifths of the line.
+            // A shorter label gives the rest to the message.
+            let room = (win_w - 2.0 * inset - m::SPACING - who_w).max(0.0);
+            let width = |text: &str| f32::from(style::text_width(text.to_owned(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))) + 1.0;
+            let needed = width(&right_text);
+            if needed <= room * 0.6 { needed } else { needed.min(room - width(&left_text).min(room * 0.4)) }
+        });
         let mut row = div()
             .relative()
             .w_full()
@@ -9416,17 +9444,8 @@ impl ArmadaApp {
             .flex_shrink_0()
             .child(bg)
             .child(div().flex_1().min_w_0().child(said(left_text, left_color, false, left_tip)));
-        // (Who else is connected: their marks at the line's end, pressed for the list of
-        // them, each mark's tip the person. Alone, nothing: the line as it was.)
-        let marks = if self.conn.is_some() { self.people.marks() } else { &[] };
-        let who_w = if marks.is_empty() { 0.0 } else { olo_kit::person::StackButton::width(marks.len()) + m::SPACING };
-        if !right_text.is_empty() && !narrow {
-            // (As wide as it is, to three fifths of the row, then cut where a word ends, its
-            // whole in a tip: a long one, an error the host's shell said, ran off the
-            // window's edge, the host's line squeezed to "…" beside it.)
-            let room = (win_w - 2.0 * inset - m::SPACING - who_w).max(0.0);
-            let natural = f32::from(style::text_width(right_text.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))) + 1.0;
-            row = row.child(div().flex_shrink_0().w(px(natural.min(room * 0.6))).child(said(right_text, right_color, true, right_tip)));
+        if let Some(width) = message_width {
+            row = row.child(div().flex_shrink_0().w(px(width)).child(said(right_text, right_color, true, right_tip)));
         }
         if !marks.is_empty() {
             let names: Vec<&str> = marks.iter().map(|s| s.name.as_ref()).collect();
@@ -12308,6 +12327,33 @@ mod tree_rows {
         window.close();
     }
 
+    #[test]
+    fn the_job_archive_shortcut_follows_the_selected_jobs_state() {
+        use olo_protocol::shortcuts::Platform;
+        let Some(platform) = crate::command_keys::keys_of_run("tree_rows::the_job_archive_shortcut_follows_the_selected_jobs_state") else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        for archived in [false, true] {
+            let job: JobRecord = serde_json::from_value(serde_json::json!({
+                "job_id":"ship","tree_id":"t","requested_by":"b-1","name":"ship","command":["make","ship"],
+                "cwd":"/var/tmp","status":"succeeded","created_at":1,"started_at":2,"archived_at":archived.then_some(3)
+            }))
+            .unwrap();
+            let (window, asked, _dir) = app_on_a_host_with_jobs(1060., 680., vec![job]);
+            ask(&window, move |app, cx| {
+                app.status.as_mut().unwrap().job_archive = true;
+                app.tab = MainTab::Board;
+                app.board_pane.view = crate::board::BoardView::Jobs;
+                app.visit_jobs(Some("ship".into()), if archived { "status:archived".into() } else { String::new() }, None, cx);
+                cx.invalidate();
+            });
+            ask(&window, move |_, cx| if platform == Platform::Windows { cx.headless_key("ctrl-alt-j") } else { cx.headless_command_key("ctrl-alt-shift-j") }).recv_timeout(WAIT).unwrap();
+            ask(&window, |_, cx| cx.headless_key("a")).recv_timeout(WAIT).unwrap();
+            let request = std::iter::from_fn(|| asked.recv_timeout(Duration::from_secs(5)).ok()).find(|r| matches!(r, Request::JobArchive { .. }));
+            window.close();
+            assert!(matches!(request, Some(Request::JobArchive { job_ids, archived: mark }) if job_ids == ["ship"] && mark != archived), "archived {archived}");
+        }
+    }
+
     /// The app on a stand-in host whose project `t` is in front, and what the host is asked
     /// from then on: every request answered, none acted on.
     fn app_on_a_host(width: f32, height: f32) -> (WindowHandle<ArmadaApp>, mpsc::Receiver<Request>, crate::test_dir::TestDir) {
@@ -13436,7 +13482,8 @@ mod tree_rows {
             cx.invalidate();
         });
         let said = read(olo_kit::lint::nodes(&window));
-        assert!(said.iter().any(|s| s.starts_with(&shown)), "the card's well isn't in German: {said:?}");
+        assert!(said.iter().any(|s| s.starts_with("keine Verbindung zu ") && s.contains("Dieser Computer")), "the card didn't name the local host in German: {said:?}");
+        assert!(!said.iter().any(|s| s.contains(&*sock.to_string_lossy())), "the card exposed its socket path: {said:?}");
         assert!(!said.iter().any(|s| s.contains("cannot connect to")), "the card says the English too: {said:?}");
         assert_eq!(ask(&window, |app, _| app.connection_error.clone()), Some(failed.clone()), "the words kept are no longer the ones made");
         window.close();
@@ -22225,7 +22272,41 @@ mod heard_while_listed {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(std::fs::read_to_string(sock.with_extension("taken")).unwrap(), "2\n", "a copy offered while the job's terminal was locked was taken");
+        let writes = ask(&window, |app, cx| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            app.pty_tx = tx;
+            app.jobs_pane.output.focus(cx);
+            rx
+        });
+        let edit = |command: &'static str| {
+            ask(&window, move |app, cx| {
+                let enabled = app.menus(cx).iter().any(|menu| menu.find_action(command).is_some_and(|item| item.enabled));
+                enabled && app.command(command, cx)
+            })
+        };
+        assert!(edit("terminal.paste"), "Paste must reach the unlocked job");
+        let write = writes.recv_timeout(WAIT).expect("the job receives its paste");
+        assert_eq!((write.handle.as_str(), write.bytes.as_slice()), ("job:j1", &b"copy-2"[..]));
+        ask(&window, |app, cx| app.jobs_pane.output.update(cx, |term, cx| term.select_all(cx)));
+        assert!(edit("terminal.copy"), "Copy must reach the job’s selection");
+        assert!(clipboard().is_some_and(|text| text.contains("Apply?")), "the clipboard should contain the job’s prompt");
         window.close();
+    }
+
+    #[test]
+    fn a_status_message_uses_the_space_beside_a_short_connection_label() {
+        const SAID: &str = "Armada couldn’t save the three selected files. Choose another folder and try again.";
+        let _lint = olo_kit::lint::Lint::new();
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = open_window(WindowOptions::new("Olo Agent Armada", 590., 480.), move |cx| ArmadaApp::with_config(None, config, cx));
+        let needed = ask(&window, |app, cx| {
+            app.connecting = false;
+            app.say(SAID.to_owned(), true, cx);
+            f32::from(style::text_width(SAID, style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL)))
+        });
+        let message = olo_kit::lint::nodes(&window).into_iter().find(|n| n.name.as_deref() == Some(SAID)).unwrap();
+        window.close();
+        assert!(message.width + 0.5 >= needed, "message needs {needed} pt, got {} pt", message.width);
     }
 
     /// What a host pushes as the window lists it again (Refresh, and after each thing done

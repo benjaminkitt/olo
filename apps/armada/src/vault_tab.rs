@@ -303,6 +303,11 @@ impl ArmadaApp {
     /// Import into the Vault's window, for project `tree_id`'s.
     pub(crate) fn open_vault_import(&mut self, conn: Arc<ArmadaConn>, tree_id: String, landed: crate::vault_import_dialog::OnVaultImported) {
         let host = self.host_key();
+        self.vault_pane.imports.retain(|import| import.window.is_open());
+        let open = self.vault_pane.imports.iter().find(|import| import.host == host && import.tree == tree_id);
+        if olo_kit::raise(open.map(|import| &import.window)) {
+            return;
+        }
         // (Where the Vault can't say what it keeps, an item is sent whole: refused, it is
         // said why, and nothing is left out unsaid.)
         let to = self.vault_import_target(&host, &tree_id).unwrap_or_else(|| Target { conn, host: self.vault_host_name(), reach: VaultReach::of(&self.vault), keeps: Keeps::Whole });
@@ -877,24 +882,26 @@ impl ArmadaApp {
         let has_item = !self.selected_vault_items.is_empty() && !self.vault.items.is_empty() && ready;
         let idle = self.pending_confirm.is_none() && self.sheet == InlineSheet::None;
         let tip = |button: Button| if has_project { button } else { button.tip("A Vault is a project’s: launch a lead agent to make this host’s first project.") };
-        let mut footer = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(px(m::TIGHT))
-            .w_full()
-            .flex_shrink_0()
-            .child(tip(Button::new("Add Item…").default(has_project && self.vault.items.is_empty() && self.page_default()).enabled(can_add).on_click(cx.msg(Msg::OpenVaultAddDialog))));
-        if self.vault.supports_key_use {
-            footer = footer.child(Button::new("Edit…").enabled(has_item && idle && self.selected_vault_items.len() == 1).on_click(cx.msg(Msg::VaultEdit)));
-        }
-        if avail_w >= 380.0 {
-            footer = footer.child(tip(Button::new("Import from Passwords…").enabled(can_add).on_click(cx.msg(Msg::OpenVaultImportDialog))));
-        }
-        if storage == VaultStorage::Service {
+        let add = tip(Button::new("Add Item…").default(has_project && self.vault.items.is_empty() && self.page_default()).enabled(can_add).on_click(cx.msg(Msg::OpenVaultAddDialog)));
+        let mut room = avail_w - self.page_insets() - add.natural_width();
+        let mut fit = |button: Button| {
+            let need = m::TIGHT + button.natural_width();
+            if need > room {
+                return None;
+            }
+            room -= need;
+            Some(button)
+        };
+        // Reserve the project’s Edit and Share controls before fitting
+        // the longer Import label between them.
+        let edit = self.vault.supports_key_use.then(|| Button::new("Edit…").enabled(has_item && idle && self.selected_vault_items.len() == 1).on_click(cx.msg(Msg::VaultEdit))).and_then(&mut fit);
+        let share = (storage == VaultStorage::Service).then(|| Button::new("Share").menu().enabled(has_item && idle)).and_then(&mut fit);
+        let import = fit(tip(Button::new("Import from Passwords…").enabled(can_add).on_click(cx.msg(Msg::OpenVaultImportDialog))));
+        let remove = import.as_ref().and_then(|_| fit(Button::new(self.remove_vault_label()).enabled(has_item && idle).on_click(cx.msg(Msg::RemoveSelectedVaultItem))));
+        let mut footer = div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().flex_shrink_0().child(add).children(edit).children(import);
+        if let Some(share) = share {
             let view = cx.view_ref();
-            footer = footer.child(Button::new("Share").menu().enabled(has_item && idle).on_click(move |_, wcx| {
+            footer = footer.child(share.on_click(move |_, wcx| {
                 let bounds = wcx.listener_bounds();
                 olo_kit::menu::popup(wcx, share_menu(true), bounds, olo_kit::Corner::BottomLeft, move |command, wcx| {
                     if let Some(choice) = ShareChoice::from_command(command) {
@@ -903,15 +910,21 @@ impl ArmadaApp {
                 });
             }));
         }
-        if avail_w >= 620.0 {
-            footer = footer.child(Button::new(self.remove_vault_label()).enabled(has_item && idle).on_click(cx.msg(Msg::RemoveSelectedVaultItem)));
-        }
-        footer = footer.child(div().flex_1().min_w_0());
-        if avail_w >= 820.0 && let Some(at) = self.last_updated {
-            footer = footer.child(StringView::new(olo_kit::tr!("Updated {}", crate::hhmm(at))).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW));
-        }
-        if avail_w >= 700.0 {
-            footer = footer.child(Button::new("Refresh").on_click(cx.listener(|this, _, cx| this.refresh_live(cx))));
+        if let Some(remove) = remove {
+            footer = footer.child(remove);
+            let refresh = Button::new("Refresh").on_click(cx.listener(|this, _, cx| this.refresh_live(cx)));
+            room -= refresh.natural_width() + 2. * m::TIGHT;
+            if room >= 0. {
+                footer = footer.child(div().flex_1().min_w_0());
+                if let Some(at) = self.last_updated {
+                    let text = olo_kit::tr!("Updated {}", crate::hhmm(at));
+                    let width = f32::from(style::text_width(text.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))).ceil();
+                    if width + m::TIGHT <= room {
+                        footer = footer.child(StringView::new(text).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW));
+                    }
+                }
+                footer = footer.child(refresh);
+            }
         }
         page.child(footer).into_element()
     }
@@ -972,6 +985,40 @@ impl View for CustomShare {
 mod tests {
     use super::*;
     use crate::projects::test_host::{ask, columns, folded_and_not};
+
+    #[test]
+    fn vault_footer_actions_stay_on_one_line_as_the_window_narrows() {
+        use crate::projects::test_host::{alone_in_each, drawn_sized};
+        if alone_in_each(&["en", "de", "ru"], "vault_tab::tests::vault_footer_actions_stay_on_one_line_as_the_window_narrows").is_none() {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = open_window(WindowOptions::new("Olo Agent Armada", 1060., 680.), move |cx| ArmadaApp::with_config(None, config, cx));
+        ask(&window, |app, cx| {
+            app.connecting = true;
+            app.active_tree = Some("t".into());
+            app.vault = VaultSnapshot { tree_id: "t".into(), shared_with_project: true, storage: VaultStorage::Service, supports_key_use: true, ..Default::default() };
+            app.vault_changed();
+            app.tab = MainTab::Vault;
+            app.last_updated = chrono::NaiveTime::from_hms_opt(13, 48, 0);
+            app.side_pane.set_collapsed(true);
+            cx.invalidate();
+        });
+        let labels = ["Add Item…", "Edit…", "Import from Passwords…", "Share", "Remove Item…", "Refresh"].map(olo_kit::words::tr);
+        for width in [1060., 820., 700., 620., 512., 430., 400., 380., MIN_WIDTH] {
+            let (nodes, _) = drawn_sized(&window, width, 680., |nodes| nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(labels[0])));
+            let buttons: Vec<_> = nodes.iter().filter(|n| n.role == "Button" && n.name.as_deref().is_some_and(|word| labels.contains(&word))).collect();
+            let add = buttons.iter().find(|n| n.name.as_deref() == Some(labels[0])).unwrap();
+            if width == 1060. {
+                assert_eq!(buttons.len(), labels.len(), "{labels:?}");
+            }
+            for button in &buttons {
+                assert!(!button.offscreen && (add.y - button.y).abs() < 1. && button.x + button.width <= width + 0.5, "at {width} pt: {button:?}, Add at {}", add.y);
+            }
+        }
+        window.close();
+    }
 
     /// The Vault's columns are laid out for the page's own width, its tabs folded into their
     /// pop-up or not: a page as wide either way has the same columns, each as wide. (Fault:
@@ -1041,8 +1088,21 @@ mod tests {
             assert!(std::time::Instant::now() < until, "the open window never heard of the update");
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        import.close();
+        olo_kit::lint::settle(&import);
+        let close = olo_kit::lint::nodes(&import).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Close")).unwrap();
+        let bottom = ask(&import, |_, cx| f32::from(cx.viewport_size().height)) - close.y - close.height;
+        let open = ask(&window, |app, cx| {
+            app.message(Msg::OpenVaultImportDialog, cx);
+            app.vault_pane.imports.iter().filter(|i| i.window.is_open()).count()
+        });
+        let (send, queued) = std::sync::mpsc::channel();
+        import.update(move |_, cx| send.send(cx.headless_key("escape")).unwrap());
+        queued.recv_timeout(WAIT).unwrap().recv_timeout(WAIT).unwrap();
+        let (send, replied) = std::sync::mpsc::channel();
+        import.update(move |_, _| send.send(()).unwrap());
+        let closed = replied.recv_timeout(WAIT) == Err(std::sync::mpsc::RecvTimeoutError::Disconnected);
         window.close();
+        assert!(open == 1 && closed && bottom <= m::WINDOW_INSET + 2., "{open} imports open, Escape closed the first {closed}, {bottom} pt under Close");
     }
 
     /// The question about removing several items goes with the selection it was asked over.

@@ -302,7 +302,7 @@ fn narrow(items: &[OpItemOverview], haystacks: &[String], query: &str, vault: Op
 
 impl VaultImportDialog {
     pub(crate) fn open(to: Target, tree_id: String, on_imported: OnVaultImported) -> WindowHandle<Self> {
-        let opts = WindowOptions::new("Import into the Vault", 640.0, 480.0).dialog().child().fits_content();
+        let opts = WindowOptions { fixed: true, ..WindowOptions::new("Import into the Vault", 640.0, 1.0).dialog().child().fits_content() };
         open_window(opts, move |cx| Self::new(to, tree_id, on_imported, cx))
     }
 
@@ -877,6 +877,12 @@ impl View for VaultImportDialog {
             .flex_col()
             .gap(px(m::SPACING))
             .p(px(m::WINDOW_INSET))
+            .on_window_key_down(cx.listener(|_, e: &olo_kit::KeyDownEvent, cx| {
+                if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() {
+                    cx.stop_propagation();
+                    cx.close_window();
+                }
+            }))
             .on_bounds_changed(cx.msg_with(move |b: &Bounds<Pixels>| VaultImportMsg::Laid(f32::from(b.size.height) - list_tall)))
             .child(StringView::new(self.to.reach.importing()).wrap(true))
             .children(less.map(|less| StringView::new(less).wrap(true)))

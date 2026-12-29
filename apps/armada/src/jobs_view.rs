@@ -317,6 +317,7 @@ pub(crate) struct JobsPane {
     pub(crate) output: Child<TerminalView>,
     pub(super) output_drawn: bool,
     pub(super) output_lock: Rc<std::cell::RefCell<terminal_view::Lock>>,
+    output_selected: Rc<std::cell::Cell<bool>>,
     shown: Output,
     saving: Option<Saving>,
     /// The jobs listed, as indexes of the app's, in the list's order: made once a drawing.
@@ -409,6 +410,7 @@ impl JobsPane {
             sort: kept.sort,
             columns: Vec::new(),
             output_lock: output.read(cx).lock_flag(),
+            output_selected: output.read(cx).selection_flag(),
             output,
             output_drawn: false,
             shown: Output::None,
@@ -2008,6 +2010,17 @@ impl ArmadaApp {
                 terminal_view::Lock::Unlocked(_) => true,
                 _ => false,
             }
+    }
+
+    /// A key can ask the menu for its shortcut while the terminal is handling it.
+    /// Read its selection and lock through the flags it keeps for that purpose.
+    pub(super) fn job_output_edit_state(&self, cx: &Cx<Self>) -> Option<(bool, bool)> {
+        let pane = &self.jobs_pane;
+        if self.helm.active || self.tab != MainTab::Board || self.board_pane.view != crate::board::BoardView::Jobs || !pane.output_drawn || !pane.output.is_focused(cx) {
+            return None;
+        }
+        let paste = matches!(&*pane.output_lock.borrow(), terminal_view::Lock::Unlocked(_)) && self.job_lock_visible() && self.job_terminal_target().is_some() && olo_kit::clipboard::has_text();
+        Some((pane.output_selected.get(), paste))
     }
 
     /// The terminal that what is typed in the job shown live goes to: the one its pane holds
