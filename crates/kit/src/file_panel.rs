@@ -85,7 +85,8 @@ fn kind_width() -> f32 {
     {
         return width;
     }
-    let widest = Kind::ALL.into_iter().map(|kind| f32::from(style::text_width(kind.display_name(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)))).fold(0.0, f32::max);
+    let labels = Kind::ALL.into_iter().map(Kind::display_name).chain(KindLabel::ALL.map(KindLabel::name));
+    let widest = labels.map(|label| f32::from(style::text_width(label, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)))).fold(0.0, f32::max);
     let width = (widest.ceil() + 2.0 * m::CELL_INSET).clamp(96.0, 132.0);
     SAVED.set(Some((language, width)));
     width
@@ -585,6 +586,39 @@ pub fn show_here(cx: &mut olo_interface::WindowCx, title: impl Into<SharedString
     })
 }
 
+/// Extra descriptions for the Kind column. The panel still opens the
+/// file by its own name and never offers a launcher's command.
+#[derive(Debug, Clone, Copy, Hash)]
+enum KindLabel {
+    Launcher,
+    BrokenLauncher,
+    Downloading,
+}
+
+impl KindLabel {
+    const ALL: [Self; 3] = [Self::Launcher, Self::BrokenLauncher, Self::Downloading];
+
+    fn read(path: &Path) -> Option<Self> {
+        let name = path.file_name()?.as_encoded_bytes();
+        if name.ends_with(files::DOWNLOADING.as_bytes()) {
+            return Some(Self::Downloading);
+        }
+        if !name.ends_with(b".desktop") {
+            return None;
+        }
+        let entry = olo_xdg::launcher::read(path)?;
+        Some(if olo_xdg::launcher::missing_program(&entry).is_some() { Self::BrokenLauncher } else { Self::Launcher })
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Launcher => crate::tr!("Launcher"),
+            Self::BrokenLauncher => crate::tr!("Broken Launcher"),
+            Self::Downloading => crate::words::tr_keyed("File Downloading", "Downloading"),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Item {
     raw_name: OsString,
@@ -594,6 +628,7 @@ pub struct Item {
     size: u64,
     modified: Option<SystemTime>,
     kind: Kind,
+    label: Option<KindLabel>,
     /// Which filters it matches, a bit each (worked out with the listing,
     /// off the looper, so choosing another filter is instant).
     fits: u64,
@@ -969,8 +1004,6 @@ impl PanelView {
             None => list.focus(cx),
         }
         let dir = panel.dir.clone();
-        // (A panel opened again for the same save, its question asked.)
-        let again = panel.again.map(|a| (panel.dir.join(&panel.name), a));
         let exported = cx.messenger();
         cx.export_handle(move |handle| {
             exported.send(PanelMsg::Exported(handle));
@@ -1016,9 +1049,14 @@ impl PanelView {
             at_rest: Vec::new(),
         };
         v.go(dir, false, cx);
-        // A missing initial folder falls back to Home. Never ask the
-        // original question about a different file there.
-        v.reopening = again;
+        // A restored question must pass the same name check as Save.
+        // Otherwise Return could replace a file outside this folder.
+        if let Some(again) = v.panel.again
+            && let Some(field) = &v.name
+            && v.valid_save_name(field.read(cx).text())
+        {
+            v.reopening = Some((v.panel.dir.join(&v.panel.name), again));
+        }
         v
     }
 
@@ -1189,10 +1227,12 @@ impl PanelView {
         // Folders first, then by the column chosen (by name until one
         // is): Name, Kind, Size, Modified.
         let (col, asc) = sort.unwrap_or((0, true));
-        let mut kind_name = files::kind_names();
+        let mut ordinary = files::kind_names();
+        let labels = KindLabel::ALL.map(KindLabel::name);
+        let mut kind_name = |item: &Item| item.label.map_or_else(|| ordinary(item.kind), |label| labels[label as usize]);
         items.sort_by(|a, b| {
             let by = match col {
-                1 => kind_name(a.kind).cmp(kind_name(b.kind)),
+                1 => kind_name(a).cmp(kind_name(b)),
                 2 => a.size.cmp(&b.size),
                 3 => a.modified.cmp(&b.modified),
                 _ => std::cmp::Ordering::Equal,
@@ -1395,20 +1435,20 @@ impl PanelView {
                     });
                     return;
                 }
-                // Register before reading. Setting a watch also looks
-                // up the folder and its parent on disk.
-                let watch = if let Some(watch) = watch {
-                    watch.set([dir.clone()]);
-                    Some(watch)
-                } else {
-                    let changed = send.clone();
-                    olo_kit_base::watch::watch([dir.clone()], move |_| {
+                // A move of an ancestor leaves the folder itself intact.
+                // Follow the path too, and refresh only for this folder.
+                let dirs = dir.ancestors().take_while(|p| *p == dir.as_path() || p.parent().is_some()).map(Path::to_owned);
+                let shown = dir.clone();
+                let changed = send.clone();
+                let next = olo_kit_base::watch::watch(dirs, move |paths| {
+                    if paths.contains(&shown) {
                         changed.send(PanelMsg::Changed);
-                    })
-                };
+                    }
+                });
+                drop(watch);
                 view.update(move |v, _| {
                     if v.visit == visit {
-                        v.watch = watch;
+                        v.watch = next;
                     }
                 });
             }
@@ -1676,10 +1716,11 @@ impl PanelView {
         // Over the panel (else it opens wherever a new window would); its arrows' asks
         // are each a step through the panel's list.
         let steps = cx.messenger();
-        self.look = crate::look::Look::open(&path, self.over.as_deref(), move |said| {
-            if let crate::look::Said::Step(by) = said {
+        self.look = crate::look::Look::open_from_panel(&path, self.over.as_deref(), move |said| match said {
+            crate::look::Said::Step(by) => {
                 steps.send(PanelMsg::LookStep(by));
             }
+            crate::look::Said::NotStarted => tracing::warn!("file panel: couldn't start Viewer"),
         });
         if self.look.is_none() {
             tracing::warn!("file panel: no olo-viewer to look with");
@@ -1728,21 +1769,43 @@ impl PanelView {
     /// Quick Look, Open With ▸ (`open_with`), Show in Tracker.
     fn context_menu(&mut self, at: Point<Pixels>, cx: &mut Cx<Self>) {
         let chosen: Vec<Item> = self.list.state().selected.iter().filter_map(|&i| self.items.get(i)).cloned().collect();
-        let Some(first) = chosen.first() else { return };
+        if chosen.is_empty() {
+            return;
+        }
+        self.location_request += 1;
+        self.menu_for = None;
+        let (visit, request) = (self.visit, self.location_request);
         let entries = chosen.iter().map(|it| (self.panel.dir.join(&it.raw_name), it.is_dir)).collect::<Vec<_>>();
+        let view = cx.view_handle();
+        // Even a cached list of handlers checks the associations on disk.
+        olo_app::pool::run(move || {
+            let kind = open_with::kind_of(chosen.iter().map(|it| (it.name.as_str(), it.is_dir)));
+            let submenu = kind.as_deref().and_then(open_with::menu);
+            view.update(move |v, cx| {
+                if v.visit == visit && v.location_request == request && v.on_done.is_some() {
+                    v.show_context_menu(at, RowMenu { kind, entries }, submenu, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn show_context_menu(&mut self, at: Point<Pixels>, target: RowMenu, submenu: Option<Menu>, cx: &mut Cx<Self>) {
+        if !self.menu_items_present(&target) {
+            return;
+        }
         let mut m = Menu::new("");
-        let one_utf8 = entries.len() == 1 && entries[0].0.to_str().is_some();
-        if one_utf8 && !first.is_dir {
+        let one_utf8 = target.entries.len() == 1 && target.entries[0].0.to_str().is_some();
+        if one_utf8 && !target.entries[0].1 {
             m = m.item("Quick Look", "quick-look");
         }
-        let kind = open_with::kind_of(chosen.iter().map(|it| (it.name.as_str(), it.is_dir)));
-        if let Some(sub) = kind.as_deref().and_then(open_with::menu) {
+        if let Some(sub) = submenu {
             m = m.submenu(sub);
         }
         if one_utf8 {
             m = m.separator().item("Show in Tracker", olo_kit_base::tracker::COMMAND);
         }
-        let target = Rc::new(RowMenu { kind, entries });
+        let target = Rc::new(target);
         self.menu_for = Some(target.clone());
         let visit = self.visit;
         let chose = cx.listener(move |v, command: &str, cx| {
@@ -1753,16 +1816,20 @@ impl PanelView {
         menu::context_menu(cx, m, at, chose);
     }
 
-    fn menu_chose(&mut self, command: &str, cx: &mut Cx<Self>) {
-        let Some(target) = self.menu_for.take() else { return };
+    fn menu_items_present(&self, target: &RowMenu) -> bool {
         let mut missing: HashSet<_> = target.entries.iter().filter_map(|(path, is_dir)| path.file_name().map(|name| (name, *is_dir))).collect();
         for it in self.items.iter() {
             missing.remove(&(it.raw_name.as_os_str(), it.is_dir));
             if missing.is_empty() {
-                break;
+                return true;
             }
         }
-        if !missing.is_empty() {
+        false
+    }
+
+    fn menu_chose(&mut self, command: &str, cx: &mut Cx<Self>) {
+        let Some(target) = self.menu_for.take() else { return };
+        if !self.menu_items_present(&target) {
             return;
         }
         match command {
@@ -1770,9 +1837,14 @@ impl PanelView {
             olo_kit_base::tracker::COMMAND => {
                 if let Some((p, _)) = target.entries.first()
                     && p.to_str().is_some()
-                    && let Err(e) = olo_kit_base::tracker::open(p)
                 {
-                    tracing::warn!("file panel: show in Tracker: {e}");
+                    let path = p.clone();
+                    olo_app::pool::run(move || {
+                        if let Err(e) = olo_kit_base::tracker::open(&path) {
+                            tracing::warn!("file panel: show in Tracker: {e}");
+                        }
+                    })
+                    .detach();
                 }
             }
             c if open_with::is_command(c) => {
@@ -2506,16 +2578,16 @@ impl View for PanelView {
                     );
                     cell.say(text);
                 }
-                1 => cell.text(g, it.kind.display_name()),
+                1 => cell.text(g, it.label.map_or_else(|| it.kind.display_name(), KindLabel::name)),
                 2 if !it.is_dir => cell.text(g, files::format_size(it.size)),
                 2 => cell.text(g, "—"),
                 _ => cell.text(g, files::format_time(it.modified)),
             }
         })
         .row_key(|v: &PanelView, row| {
-            v.items
-                .get(row)
-                .map_or(0, |it| style::key((&it.raw_name, it.difference.key(), it.is_dir, it.size, it.modified, files::time_format(), v.naming.as_ref().is_some_and(|n| n.folder.raw == it.raw_name))))
+            v.items.get(row).map_or(0, |it| {
+                style::key((&it.raw_name, it.difference.key(), it.is_dir, it.size, it.modified, it.label, files::time_format(), v.naming.as_ref().is_some_and(|n| n.folder.raw == it.raw_name)))
+            })
         })
         .type_select(|v: &PanelView, row| v.items.get(row).map(|it| SharedString::from(it.name.clone())).unwrap_or_default())
         .empty_text(message)
@@ -2766,7 +2838,8 @@ fn read(dir: &Path, filters: &[Filter]) -> Result<Vec<Item>, String> {
         if raw_name.as_encoded_bytes().starts_with(b".") {
             continue;
         }
-        let Ok(meta) = std::fs::metadata(e.path()) else { continue };
+        let path = e.path();
+        let Ok(meta) = std::fs::metadata(&path) else { continue };
         let is_dir = meta.is_dir();
         let mut fits = 0;
         if !is_dir && !filters.is_empty() {
@@ -2783,7 +2856,8 @@ fn read(dir: &Path, filters: &[Filter]) -> Result<Vec<Item>, String> {
         items.push(Item {
             difference: Default::default(),
             fits,
-            kind: files::kind_for(&e.path(), is_dir, meta.permissions().mode()),
+            kind: files::kind_for(&path, is_dir, meta.permissions().mode()),
+            label: if meta.is_file() { KindLabel::read(&path) } else { None },
             raw_name,
             name,
             is_dir,

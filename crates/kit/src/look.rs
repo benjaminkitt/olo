@@ -62,7 +62,13 @@ impl Look {
     /// window opens), `said` called with what it says. None where there is no Viewer or the
     /// path isn't one it reads (not UTF-8, or with a line break in it).
     pub fn open(path: &Path, over: Option<&str>, said: impl Fn(Said) + Send + 'static) -> Option<Look> {
-        Look::start(olo_xdg::find_program("olo-viewer")?, path, over, None, Box::new(()), said)
+        Look::start(Some(olo_xdg::find_program("olo-viewer")?), path, over, None, Box::new(()), said)
+    }
+
+    /// File panels answer Space on the window thread. Let the look's
+    /// worker search for Viewer and report a missing one through `said`.
+    pub(crate) fn open_from_panel(path: &Path, over: Option<&str>, said: impl Fn(Said) + Send + 'static) -> Option<Look> {
+        Look::start(None, path, over, None, Box::new(()), said)
     }
 
     /// [`Look::open`] for a file that isn't the person's own to change where it is, such as
@@ -76,25 +82,33 @@ impl Look {
     /// runs, though the app may have ended by then: a lock on the folder of the copies says
     /// that they are still in use.
     pub fn open_copy(path: &Path, kept: impl Send + 'static, lock: Option<OwnedFd>, over: Option<&str>, said: impl Fn(Said) + Send + 'static) -> Option<Look> {
-        Look::start(olo_xdg::find_program("olo-viewer")?, path, over, Some(lock), Box::new(kept), said)
+        Look::start(Some(olo_xdg::find_program("olo-viewer")?), path, over, Some(lock), Box::new(kept), said)
     }
 
     /// `copy`: it only shows, and the lock it holds.
-    fn start(program: PathBuf, path: &Path, over: Option<&str>, copy: Option<Option<OwnedFd>>, kept: Kept, said: impl Fn(Said) + Send + 'static) -> Option<Look> {
+    fn start(program: Option<PathBuf>, path: &Path, over: Option<&str>, copy: Option<Option<OwnedFd>>, kept: Kept, said: impl Fn(Said) + Send + 'static) -> Option<Look> {
         let first = line_of(path)?.to_owned();
-        let mut viewer = Command::new(program);
-        viewer.args(["--look", "--follow"]).args(copy.is_some().then_some("--view-only")).args(over.map(|h| format!("--over={h}"))).arg(path).stdin(Stdio::piped()).stdout(Stdio::piped());
-        if let Some(lock) = copy.flatten() {
-            // SAFETY: one fcntl, which may be called after a fork, on a descriptor the
-            // closure owns.
-            unsafe { viewer.pre_exec(move || if libc::fcntl(lock.as_raw_fd(), libc::F_SETFD, 0) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }) };
-        }
+        let over = over.map(|h| format!("--over={h}"));
         let (to, told) = channel();
         let look = Look { to: to.clone(), up: Arc::new(AtomicBool::new(true)) };
         let up = look.up.clone();
         std::thread::Builder::new()
             .name("look".into())
             .spawn(move || {
+                let program = program.or_else(|| olo_xdg::find_program("olo-viewer"));
+                if !up.load(Ordering::Acquire) {
+                    return;
+                }
+                let Some(program) = program else {
+                    up.store(false, Ordering::Release);
+                    return said(Said::NotStarted);
+                };
+                let mut viewer = Command::new(program);
+                viewer.args(["--look", "--follow"]).args(copy.is_some().then_some("--view-only")).args(over).arg(&first).stdin(Stdio::piped()).stdout(Stdio::piped());
+                if let Some(lock) = copy.flatten() {
+                    // SAFETY: the closure owns the descriptor across the fork.
+                    unsafe { viewer.pre_exec(move || if libc::fcntl(lock.as_raw_fd(), libc::F_SETFD, 0) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }) };
+                }
                 let started = run(viewer, (first, kept), to, &told, &said);
                 up.store(false, Ordering::Release);
                 if !started {
@@ -124,6 +138,7 @@ impl Look {
 
 impl Drop for Look {
     fn drop(&mut self) {
+        self.up.store(false, Ordering::Release);
         let _ = self.to.send(Told::PutAway);
     }
 }
@@ -231,7 +246,7 @@ mod tests {
             (kept, gone)
         };
         let ((first, first_gone), (second, second_gone)) = (kept(), kept());
-        let look = Look::start(viewer.clone(), &at("a.txt"), None, Some(None), Box::new(first), |_| ()).unwrap();
+        let look = Look::start(Some(viewer.clone()), &at("a.txt"), None, Some(None), Box::new(first), |_| ()).unwrap();
         assert!(look.show(&at("b.txt"), second), "the Viewer isn’t up");
         assert_eq!(first_gone.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty), "gone before the next was shown");
         lets_go();
@@ -243,7 +258,7 @@ mod tests {
 
         std::fs::set_permissions(&viewer, std::fs::Permissions::from_mode(0o644)).unwrap();
         let ((copy, copy_gone), (says, said)) = (kept(), channel());
-        let _look = Look::start(viewer, &at("a.txt"), None, Some(None), Box::new(copy), move |s| {
+        let _look = Look::start(Some(viewer), &at("a.txt"), None, Some(None), Box::new(copy), move |s| {
             let _ = says.send(s);
         })
         .unwrap();
