@@ -494,6 +494,9 @@ impl ArmadaApp {
         row.attached = row.parked.remove(&key).unwrap_or_default();
         if let Some(draft) = draft {
             self.message_row(from).field.update(cx, move |f, cx| {
+                // The field moves between agents. Its undo history and
+                // any pending paste belong to the draft we just parked.
+                f.clear_secret(cx);
                 f.set_text(draft, cx);
                 f.caret_to_end(cx);
             });
@@ -2242,11 +2245,32 @@ mod tests {
         // Leaving the bar (switching to agent b): b sees none of a's history; returning to a
         // resets recalled_edits so entry 0 is original again.
         ask(&window, |app, cx| {
+            app.agent_message.field.update(cx, |field, cx| {
+                field.replace_all("an earlier draft for a", cx);
+                field.replace_all("First task edited", cx);
+                field.replace_all("a later draft for a", cx);
+                field.undo_step(cx);
+                assert!(field.can_undo() && field.can_redo());
+            });
+        });
+        ask(&window, |app, cx| {
             app.selected_agent = Some("b".into());
             cx.invalidate();
         });
         assert!(!btn(&window, "Earlier message").enabled, "agent a's history leaked into agent b");
         assert!(!btn(&window, "Later message").enabled);
+        let (initial, undone, redone) = ask(&window, |app, cx| {
+            app.agent_message.field.update(cx, |field, cx| {
+                let initial = field.text().to_owned();
+                field.undo_step(cx);
+                let undone = field.text().to_owned();
+                field.redo_step(cx);
+                (initial, undone, field.text().to_owned())
+            })
+        });
+        assert_eq!(initial, "");
+        assert_eq!(undone, "", "Undo brought agent a's draft into b's message");
+        assert_eq!(redone, "", "Redo brought agent a's draft into b's message");
 
         ask(&window, |app, cx| {
             app.selected_agent = Some("a".into());

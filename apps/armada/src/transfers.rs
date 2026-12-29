@@ -254,7 +254,11 @@ pub(crate) const TAKE_AWAY_WITHIN: Duration = Duration::from_secs(10);
 /// The files an alert named (`here`, as read when it was asked for) taken away: those
 /// alone, never what was pasted since; one already gone doesn't refuse the rest.
 fn remove_named(conn: &Arc<ArmadaConn>, here: &PastedHere) -> Result<(), String> {
-    remove_files(conn, &here.tree_id, &here.handle, here.agent_id.clone(), here.files.iter().map(|p| p.name.clone()).collect()).map(drop).map_err(|(_, why)| why)
+    let left = remove_files(conn, &here.tree_id, &here.handle, here.agent_id.clone(), here.files.iter().map(|p| p.name.clone()).collect()).map_err(|(_, why)| why)?;
+    match left_said(&here.handle, &left) {
+        Some(why) => Err(why),
+        None => Ok(()),
+    }
 }
 
 /// The files of `sources` put in `target`'s agent's folder on the host (up to 6 parallel
@@ -1247,6 +1251,8 @@ impl ArmadaApp {
             let left = uploaded.left.len();
             let said = if left == 0 {
                 olo_kit::tr!("Upload stopped: nothing of it is left on the host.").to_owned()
+            } else if left == 1 {
+                format!("{} {}", olo_kit::tr!("Upload stopped."), olo_kit::tr!("One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.", target.handle))
             } else {
                 // (Those that had arrived are taken away as it stops: these couldn't be.)
                 olo_kit::tr!(
@@ -1638,6 +1644,7 @@ mod tests {
         let file = |name: &str| PastedFile { name: name.into(), size: 1, at_ms: 0 };
         // (Read for the alert: a.txt and c.txt. Since then c.txt went and b.txt came.)
         let alert = PastedHere { host: String::new(), tree_id: "t".into(), handle: "a".into(), agent_id: None, files: vec![file("a.txt"), file("c.txt")] };
+        let earlier = alert.clone();
         let mut files = vec![file("a.txt"), file("b.txt")];
         std::thread::scope(|scope| {
             let listener = UnixListener::bind(&sock).unwrap();
@@ -1665,6 +1672,19 @@ mod tests {
             }
         });
         assert_eq!(files, [file("b.txt")]);
+        // An older host can report success but list a file it could not
+        // remove. The warning should name only survivors from the alert.
+        let sock = dir.join("older.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let warning = std::thread::scope(|scope| {
+            let removed = scope.spawn(move || remove_named(&conn(sock), &earlier));
+            let (mut stream, env) = request(&listener);
+            assert!(matches!(env.request, Request::PastedRemove { all: false, .. }));
+            let reply = RpcReply::ok(env.id, ResponseData::Pasted { files: vec![file("b.txt"), file("a.txt")], retention_days: 30 });
+            writeln!(stream, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+            removed.join().unwrap().expect_err("the host left a.txt in the agent’s folder")
+        });
+        assert!(warning.contains("a.txt") && !warning.contains("b.txt") && !warning.contains("c.txt"), "{warning}");
     }
 
     fn target() -> Target {
