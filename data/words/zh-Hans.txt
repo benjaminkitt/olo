@@ -10909,6 +10909,27 @@ Login Keyring
 Login Window
 登录窗口
 
+Log Viewer
+日志查看器
+
+Log Level
+级别
+
+Info
+信息
+
+Debug
+调试
+
+{n} lines
+other: {n} 行
+
+{n} warnings
+other: {n} 条警告
+
+{n} errors
+other: {n} 个错误
+
 Logs
 Logs
 
@@ -12930,6 +12951,9 @@ Not raised: no sudo here
 
 Not recognised. Try again
 未识别，请重试
+
+Software updates and Reload Olo need an Olo session.
+更新软件和重新载入 Olo 需要 Olo 会话。
 
 Not running under olo-session.
 未在 olo-session 中运行。
@@ -36048,6 +36072,39 @@ Lets each pane have its own session; SSH’s default is ten per connection.
 
 Lets xdg-open, notify-send, op and clipboard commands act here.
 在此处执行 xdg-open、notify-send、op 和剪贴板命令。
+
+No screens.
+没有屏幕。
+
+Update Olo’s helper on this host to view screens live in Olo Rex Client.
+更新此主机上的 Olo 助手，即可在 Olo Rex Client 中实时查看屏幕。
+
+Opens the screen live in Olo Rex Client.
+在 Olo Rex Client 中实时显示屏幕。
+
+Quits everything running on the screen. The screen stays in the list, stopped.
+退出屏幕上运行的所有程序。已停止的屏幕会保留在列表中。
+
+Install puts the typing helper there first (the Rex tab’s).
+安装时会先添加“Rex”标签页中的输入助手。
+
+needs the typing helper first
+需要先安装输入助手
+
+Needs the typing helper first.
+需要先安装输入助手。
+
+You can choose this once Agent Screens are installed.
+安装智能体屏幕后即可选择此项。
+
+Install Agent Screens above to choose this.
+请先在上方安装智能体屏幕，再选择此项。
+
+Agent Screens can’t run on this host.
+此主机无法运行智能体屏幕。
+
+Keeps working with this computer off.
+此电脑关机后仍可运行。
 
 Look at Screen
 查看屏幕

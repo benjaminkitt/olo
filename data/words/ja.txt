@@ -10909,6 +10909,27 @@ Login Keyring
 Login Window
 ログインウィンドウ
 
+Log Viewer
+ログビューア
+
+Log Level
+レベル
+
+Info
+情報
+
+Debug
+デバッグ
+
+{n} lines
+other: {n} 行
+
+{n} warnings
+other: 警告 {n} 件
+
+{n} errors
+other: エラー {n} 件
+
 Logs
 Logs
 
@@ -12930,6 +12951,9 @@ Not raised: no sudo here
 
 Not recognised. Try again
 認識できません。もう一度お試しください
+
+Software updates and Reload Olo need an Olo session.
+ソフトウェアの更新と Olo の再読み込みには、Olo セッションが必要です。
 
 Not running under olo-session.
 olo-sessionの外で実行しています。
@@ -36048,6 +36072,39 @@ Lets each pane have its own session; SSH’s default is ten per connection.
 
 Lets xdg-open, notify-send, op and clipboard commands act here.
 xdg-open、notify-send、op、クリップボードのコマンドをここで実行します。
+
+No screens.
+画面はありません。
+
+Update Olo’s helper on this host to view screens live in Olo Rex Client.
+Olo Rex Client で画面をライブ表示するには、このホストの Olo ヘルパーを更新してください。
+
+Opens the screen live in Olo Rex Client.
+Olo Rex Client で画面をライブ表示します。
+
+Quits everything running on the screen. The screen stays in the list, stopped.
+画面上のすべてのプログラムを終了します。停止した画面はリストに残ります。
+
+Install puts the typing helper there first (the Rex tab’s).
+最初に「Rex」タブの入力ヘルパーをインストールします。
+
+needs the typing helper first
+先に入力ヘルパーが必要です
+
+Needs the typing helper first.
+先に入力ヘルパーが必要です。
+
+You can choose this once Agent Screens are installed.
+エージェント画面のインストール後に選択できます。
+
+Install Agent Screens above to choose this.
+選択するには、上でエージェント画面をインストールしてください。
+
+Agent Screens can’t run on this host.
+このホストではエージェント画面を実行できません。
+
+Keeps working with this computer off.
+このコンピュータがオフでも動作します。
 
 Look at Screen
 画面を見る

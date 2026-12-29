@@ -10989,6 +10989,30 @@ Aanmeldsleutelbos
 Login Window
 Aanmeldvenster
 
+Log Viewer
+Logboekweergave
+
+Log Level
+Niveau
+
+Info
+Info
+
+Debug
+Foutopsporing
+
+{n} lines
+one: {n} regel
+other: {n} regels
+
+{n} warnings
+one: {n} waarschuwing
+other: {n} waarschuwingen
+
+{n} errors
+one: {n} fout
+other: {n} fouten
+
 Logs
 Logs
 
@@ -13010,6 +13034,9 @@ Niet verhoogd: hier geen sudo
 
 Not recognised. Try again
 Niet herkend. Probeer het opnieuw
+
+Software updates and Reload Olo need an Olo session.
+Voor software-updates en het herladen van Olo hebt u een Olo-sessie nodig.
 
 Not running under olo-session.
 Draait buiten olo-session.
@@ -36389,6 +36416,39 @@ Elk paneel krijgt een sessie. SSH staat er standaard tien per verbinding toe.
 
 Lets xdg-open, notify-send, op and clipboard commands act here.
 Voert xdg-open, notify-send, op en klembordopdrachten hier uit.
+
+No screens.
+Geen schermen.
+
+Update Olo’s helper on this host to view screens live in Olo Rex Client.
+Werk de Olo-hulp op deze host bij om schermen live te bekijken in Olo Rex Client.
+
+Opens the screen live in Olo Rex Client.
+Toont het scherm live in Olo Rex Client.
+
+Quits everything running on the screen. The screen stays in the list, stopped.
+Sluit alle programma’s op het scherm. Het gestopte scherm blijft in de lijst staan.
+
+Install puts the typing helper there first (the Rex tab’s).
+Eerst wordt de typhulp van het tabblad Rex geïnstalleerd.
+
+needs the typing helper first
+vereist eerst de typhulp
+
+Needs the typing helper first.
+Vereist eerst de typhulp.
+
+You can choose this once Agent Screens are installed.
+U kunt dit kiezen zodra Agentschermen is geïnstalleerd.
+
+Install Agent Screens above to choose this.
+Installeer hierboven Agentschermen om dit te kiezen.
+
+Agent Screens can’t run on this host.
+Agentschermen kan niet op deze host worden uitgevoerd.
+
+Keeps working with this computer off.
+Blijft werken als deze computer uitstaat.
 
 Look at Screen
 Scherm bekijken

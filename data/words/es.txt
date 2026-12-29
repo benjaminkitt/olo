@@ -10989,6 +10989,30 @@ Llavero de inicio de sesión
 Login Window
 Ventana de inicio de sesión
 
+Log Viewer
+Visor de registros
+
+Log Level
+Nivel
+
+Info
+Info
+
+Debug
+Depuración
+
+{n} lines
+one: {n} línea
+other: {n} líneas
+
+{n} warnings
+one: {n} advertencia
+other: {n} advertencias
+
+{n} errors
+one: {n} error
+other: {n} errores
+
 Logs
 Logs
 
@@ -13010,6 +13034,9 @@ Sin subir: aquí no hay sudo
 
 Not recognised. Try again
 No reconocido. Inténtalo de nuevo
+
+Software updates and Reload Olo need an Olo session.
+Para actualizar el software y recargar Olo se necesita una sesión de Olo.
 
 Not running under olo-session.
 No funciona bajo olo-session.
@@ -36389,6 +36416,39 @@ Cada panel tiene su sesión. SSH permite diez por conexión de forma predetermin
 
 Lets xdg-open, notify-send, op and clipboard commands act here.
 Ejecuta aquí xdg-open, notify-send, op y los comandos del portapapeles.
+
+No screens.
+No hay pantallas.
+
+Update Olo’s helper on this host to view screens live in Olo Rex Client.
+Actualice el asistente de Olo en este host para ver las pantallas en directo en Olo Rex Client.
+
+Opens the screen live in Olo Rex Client.
+Muestra la pantalla en directo en Olo Rex Client.
+
+Quits everything running on the screen. The screen stays in the list, stopped.
+Cierra todo lo que se ejecuta en la pantalla. La pantalla detenida sigue en la lista.
+
+Install puts the typing helper there first (the Rex tab’s).
+Al instalar, se añade primero el asistente de escritura de la pestaña Rex.
+
+needs the typing helper first
+primero necesita el asistente de escritura
+
+Needs the typing helper first.
+Primero necesita el asistente de escritura.
+
+You can choose this once Agent Screens are installed.
+Podrá elegir esta opción cuando se instale Pantallas de agentes.
+
+Install Agent Screens above to choose this.
+Instale Pantallas de agentes arriba para elegir esta opción.
+
+Agent Screens can’t run on this host.
+Pantallas de agentes no puede ejecutarse en este host.
+
+Keeps working with this computer off.
+Sigue funcionando aunque apague este equipo.
 
 Look at Screen
 Ver pantalla

@@ -10989,6 +10989,30 @@ Portachiavi di accesso
 Login Window
 Finestra di accesso
 
+Log Viewer
+Visualizzatore registri
+
+Log Level
+Livello
+
+Info
+Info
+
+Debug
+Debug
+
+{n} lines
+one: {n} riga
+other: {n} righe
+
+{n} warnings
+one: {n} avviso
+other: {n} avvisi
+
+{n} errors
+one: {n} errore
+other: {n} errori
+
 Logs
 Logs
 
@@ -13010,6 +13034,9 @@ Non alzati: qui niente sudo
 
 Not recognised. Try again
 Non riconosciuto. Riprova
+
+Software updates and Reload Olo need an Olo session.
+Per aggiornare il software e ricaricare Olo serve una sessione Olo.
 
 Not running under olo-session.
 Eseguito al di fuori di olo-session.
@@ -36389,6 +36416,39 @@ Ogni riquadro ha una sessione. SSH ne consente dieci per connessione di norma.
 
 Lets xdg-open, notify-send, op and clipboard commands act here.
 Esegue qui xdg-open, notify-send, op e i comandi degli appunti.
+
+No screens.
+Nessuno schermo.
+
+Update Olo’s helper on this host to view screens live in Olo Rex Client.
+Aggiorna l’assistente di Olo su questo host per vedere gli schermi in diretta in Olo Rex Client.
+
+Opens the screen live in Olo Rex Client.
+Mostra lo schermo in diretta in Olo Rex Client.
+
+Quits everything running on the screen. The screen stays in the list, stopped.
+Chiude tutti i programmi sullo schermo. Lo schermo resta nell’elenco come arrestato.
+
+Install puts the typing helper there first (the Rex tab’s).
+L’installazione aggiunge prima l’assistente di digitazione della scheda Rex.
+
+needs the typing helper first
+serve prima l’assistente di digitazione
+
+Needs the typing helper first.
+Serve prima l’assistente di digitazione.
+
+You can choose this once Agent Screens are installed.
+Puoi scegliere questa opzione dopo l’installazione di Schermi agente.
+
+Install Agent Screens above to choose this.
+Installa Schermi agente qui sopra per scegliere questa opzione.
+
+Agent Screens can’t run on this host.
+Schermi agente non può essere eseguito su questo host.
+
+Keeps working with this computer off.
+Continua a funzionare anche a computer spento.
 
 Look at Screen
 Mostra schermo

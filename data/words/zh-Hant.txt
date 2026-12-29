@@ -10909,6 +10909,27 @@ Login Keyring
 Login Window
 登入視窗
 
+Log Viewer
+記錄檢視器
+
+Log Level
+等級
+
+Info
+資訊
+
+Debug
+偵錯
+
+{n} lines
+other: {n} 行
+
+{n} warnings
+other: {n} 則警告
+
+{n} errors
+other: {n} 個錯誤
+
 Logs
 Logs
 
@@ -12930,6 +12951,9 @@ Not raised: no sudo here
 
 Not recognised. Try again
 未辨識，請再試一次
+
+Software updates and Reload Olo need an Olo session.
+更新軟體和重新載入 Olo 需要 Olo 工作階段。
 
 Not running under olo-session.
 未在 olo-session 中執行。
@@ -36048,6 +36072,39 @@ Lets each pane have its own session; SSH’s default is ten per connection.
 
 Lets xdg-open, notify-send, op and clipboard commands act here.
 在此執行 xdg-open、notify-send、op 和剪貼簿指令。
+
+No screens.
+沒有螢幕。
+
+Update Olo’s helper on this host to view screens live in Olo Rex Client.
+更新此主機上的 Olo 輔助程式，即可在 Olo Rex Client 中即時查看螢幕。
+
+Opens the screen live in Olo Rex Client.
+在 Olo Rex Client 中即時顯示螢幕。
+
+Quits everything running on the screen. The screen stays in the list, stopped.
+結束螢幕上執行的所有程式。已停止的螢幕會保留在列表中。
+
+Install puts the typing helper there first (the Rex tab’s).
+安裝時會先加入「Rex」標籤頁中的輸入輔助程式。
+
+needs the typing helper first
+需先安裝輸入輔助程式
+
+Needs the typing helper first.
+需先安裝輸入輔助程式。
+
+You can choose this once Agent Screens are installed.
+安裝代理螢幕後即可選取此項。
+
+Install Agent Screens above to choose this.
+請先在上方安裝代理螢幕，再選取此項。
+
+Agent Screens can’t run on this host.
+此主機無法執行代理螢幕。
+
+Keeps working with this computer off.
+此電腦關機後仍可運作。
 
 Look at Screen
 檢視螢幕

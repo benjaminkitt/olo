@@ -3634,6 +3634,13 @@ Log Out…
 Login
 Login Keyring
 Login Window
+Log Viewer
+Log Level
+Info
+Debug
+{n} lines
+{n} warnings
+{n} errors
 Logs
 Long
 Longest window title
@@ -4308,6 +4315,7 @@ Not paired
 Not pasted: it’s more than a terminal takes at once ({}).
 Not raised: no sudo here
 Not recognised. Try again
+Software updates and Reload Olo need an Olo session.
 Not running under olo-session.
 Not running: Codex starts it with its first window.
 Not saved on this computer
@@ -12014,6 +12022,17 @@ Keeps working with this computer off. You can’t watch it from here.
 Last sync
 Lets each pane have its own session; SSH’s default is ten per connection.
 Lets xdg-open, notify-send, op and clipboard commands act here.
+No screens.
+Update Olo’s helper on this host to view screens live in Olo Rex Client.
+Opens the screen live in Olo Rex Client.
+Quits everything running on the screen. The screen stays in the list, stopped.
+Install puts the typing helper there first (the Rex tab’s).
+needs the typing helper first
+Needs the typing helper first.
+You can choose this once Agent Screens are installed.
+Install Agent Screens above to choose this.
+Agent Screens can’t run on this host.
+Keeps working with this computer off.
 Look at Screen
 Needs my attention
 No matching hosts

@@ -10989,6 +10989,30 @@ Anmelde-Schlüsselbund
 Login Window
 Anmeldefenster
 
+Log Viewer
+Protokollanzeige
+
+Log Level
+Stufe
+
+Info
+Info
+
+Debug
+Debug
+
+{n} lines
+one: {n} Zeile
+other: {n} Zeilen
+
+{n} warnings
+one: {n} Warnung
+other: {n} Warnungen
+
+{n} errors
+one: {n} Fehler
+other: {n} Fehler
+
 Logs
 Logs
 
@@ -13010,6 +13034,9 @@ Nicht angehoben: hier kein sudo
 
 Not recognised. Try again
 Nicht erkannt. Versuchen Sie es erneut
+
+Software updates and Reload Olo need an Olo session.
+Für Softwareupdates und „Olo neu laden“ brauchen Sie eine Olo-Sitzung.
 
 Not running under olo-session.
 Läuft nicht unter olo-session.
@@ -36389,6 +36416,39 @@ Jeder Bereich erhält eine Sitzung. SSH erlaubt normalerweise zehn pro Verbindun
 
 Lets xdg-open, notify-send, op and clipboard commands act here.
 Führt xdg-open, notify-send, op und Befehle für die Zwischenablage hier aus.
+
+No screens.
+Keine Bildschirme.
+
+Update Olo’s helper on this host to view screens live in Olo Rex Client.
+Aktualisieren Sie das Olo-Hilfsprogramm auf diesem Host, um Bildschirme live in Olo Rex Client zu sehen.
+
+Opens the screen live in Olo Rex Client.
+Zeigt den Bildschirm live in Olo Rex Client.
+
+Quits everything running on the screen. The screen stays in the list, stopped.
+Beendet alle Programme auf dem Bildschirm. Der gestoppte Bildschirm bleibt in der Liste.
+
+Install puts the typing helper there first (the Rex tab’s).
+Die Installation richtet zuerst die Tipphilfe aus dem Tab „Rex“ ein.
+
+needs the typing helper first
+benötigt zuerst die Tipphilfe
+
+Needs the typing helper first.
+Benötigt zuerst die Tipphilfe.
+
+You can choose this once Agent Screens are installed.
+Nach der Installation von Agenten-Bildschirmen können Sie das auswählen.
+
+Install Agent Screens above to choose this.
+Installieren Sie oben Agenten-Bildschirme, um das auszuwählen.
+
+Agent Screens can’t run on this host.
+Agenten-Bildschirme können auf diesem Host nicht laufen.
+
+Keeps working with this computer off.
+Läuft auch bei ausgeschaltetem Computer weiter.
 
 Look at Screen
 Bildschirm ansehen

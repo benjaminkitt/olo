@@ -10989,6 +10989,30 @@ Trousseau de session
 Login Window
 Fenêtre de connexion
 
+Log Viewer
+Visionneuse de journaux
+
+Log Level
+Niveau
+
+Info
+Info
+
+Debug
+Débogage
+
+{n} lines
+one: {n} ligne
+other: {n} lignes
+
+{n} warnings
+one: {n} avertissement
+other: {n} avertissements
+
+{n} errors
+one: {n} erreur
+other: {n} erreurs
+
 Logs
 Logs
 
@@ -13010,6 +13034,9 @@ Non relevées : pas de sudo ici
 
 Not recognised. Try again
 Non reconnu. Réessayez
+
+Software updates and Reload Olo need an Olo session.
+La mise à jour des logiciels et le rechargement d’Olo nécessitent une session Olo.
 
 Not running under olo-session.
 Ne tourne pas sous olo-session.
@@ -36389,6 +36416,39 @@ Chaque volet a sa session. SSH en autorise dix par connexion par défaut.
 
 Lets xdg-open, notify-send, op and clipboard commands act here.
 Exécute ici xdg-open, notify-send, op et les commandes du presse-papiers.
+
+No screens.
+Aucun écran.
+
+Update Olo’s helper on this host to view screens live in Olo Rex Client.
+Mettez à jour l’assistant Olo sur cet hôte pour voir les écrans en direct dans Olo Rex Client.
+
+Opens the screen live in Olo Rex Client.
+Affiche l’écran en direct dans Olo Rex Client.
+
+Quits everything running on the screen. The screen stays in the list, stopped.
+Ferme tous les programmes de l’écran. L’écran arrêté reste dans la liste.
+
+Install puts the typing helper there first (the Rex tab’s).
+L’installation ajoute d’abord l’assistant de frappe de l’onglet Rex.
+
+needs the typing helper first
+nécessite d’abord l’assistant de frappe
+
+Needs the typing helper first.
+Nécessite d’abord l’assistant de frappe.
+
+You can choose this once Agent Screens are installed.
+Vous pourrez choisir cette option après l’installation d’Écrans d’agents.
+
+Install Agent Screens above to choose this.
+Pour choisir cette option, installez Écrans d’agents ci-dessus.
+
+Agent Screens can’t run on this host.
+Écrans d’agents ne peut pas fonctionner sur cet hôte.
+
+Keeps working with this computer off.
+Fonctionne même si cet ordinateur est éteint.
 
 Look at Screen
 Voir l’écran
