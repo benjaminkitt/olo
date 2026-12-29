@@ -4745,7 +4745,7 @@ mod tests {
     /// older app's list of sent files still answers.
     #[test]
     fn activity_lists_what_concerns_a_person_as_it_stands_now() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         let asked = AgentState::WaitingApproval(ApprovalBox {
             approval_id: "ap-1".into(),
@@ -4898,12 +4898,11 @@ mod tests {
         // (An older app asks for what was sent as it did.)
         let Ok(ResponseData::Deliveries(sent)) = ask(&eng, &kim, Request::DeliveryList { tree_id: "site".into() }) else { panic!("no deliveries") };
         assert_eq!(sent.iter().map(|d| d.item_id.as_str()).collect::<Vec<_>>(), vec!["kept"]);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn pin_updates_reach_both_windows_and_hold_presses_until_publish_or_expiry() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         for handle in ["lead", "b-1", "b-2"] {
             let mut agent = eng.db.get_agent("site", handle).unwrap();
@@ -4971,7 +4970,6 @@ mod tests {
         ask(&eng, &owner, report(None, false)).unwrap();
         ask(&eng, &op, set(None, Some("b-2".into()))).unwrap();
         assert!(listed().is_none());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A pin changed every 100 ms for 3 s is one event and one item: the first change told
@@ -4980,7 +4978,7 @@ mod tests {
     /// counted changes and all, isn't told of them again once written.
     #[test]
     fn a_pin_changed_every_100_ms_for_3_s_is_one_event_one_item_and_a_push_a_second() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         let b1 = agent_caller(&eng, "site", "b-1");
         let pushes = eng.subscribe_push();
@@ -5036,7 +5034,6 @@ mod tests {
         assert_eq!(changed().iter().map(|e| e.payload["count"].as_u64()).collect::<Vec<_>>(), vec![Some(1), Some(29)]);
         assert_eq!(items(&eng), vec!["b-1 changed the pin “Build” 30 times".to_owned(), "b-1 pinned “Build”".to_owned()]);
         assert_eq!(list(&eng, &ana, &[], false).unseen, 0);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A job's end is the person's to hear where it failed, whoever asked for it, and where a
@@ -5204,7 +5201,7 @@ mod tests {
     /// put.
     #[test]
     fn marks_are_each_persons_own() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         let seq = event(&eng, "b-2", EventKind::AgentExited, "exited", serde_json::json!({ "code": 1 }));
         let ana = person("ana");
@@ -5219,7 +5216,6 @@ mod tests {
         let refused =
             ask(&eng, &agent_caller(&eng, "site", "lead"), Request::ActivityMark { tree_id: "site".into(), seqs: vec![seq], seen: Some(true), archived: None, counted_to: None, unread: None });
         assert!(refused.is_err_and(|e| e.contains("persons_marks")));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A turn's end told again with its words (`corrects`: its record wrote them after its
@@ -5282,7 +5278,7 @@ mod tests {
     /// sibling's; the lead lists the tree's.
     #[test]
     fn an_agent_lists_its_own_and_those_below_it() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         for handle in ["b-1", "b-2", "c-1"] {
             event(&eng, handle, EventKind::AgentExited, "exited", serde_json::json!({ "code": 2 }));
@@ -5295,7 +5291,6 @@ mod tests {
         };
         assert_eq!(by("b-1"), vec!["b-2", "b-1"]);
         assert_eq!(by("lead"), vec!["c-1", "b-2", "b-1"]);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Pin `name`'s changes as the pin writer writes them, a minute's at a time: `count`
@@ -5368,7 +5363,7 @@ mod tests {
     /// changes are still counted, it is new again with those after alone.
     #[test]
     fn a_pins_changes_are_one_row_new_again_when_it_changes_after_being_seen() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         pin(&eng, "build");
         let b1 = agent_caller(&eng, "site", "b-1");
@@ -5446,7 +5441,6 @@ mod tests {
         assert_eq!((pins(&eng)[0].1, told()), (true, 1), "{:?}", pins(&eng));
         change(34);
         assert_eq!((pins(&eng)[0].clone(), told()), ((changed(1), false, 1), 1));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A mark says how far the person had seen: a change that comes while it is on its way stays
@@ -5456,7 +5450,7 @@ mod tests {
     /// than its row, whose mark leaves it new each time.)
     #[test]
     fn a_change_that_comes_while_a_mark_is_on_its_way_stays_new() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         pin(&eng, "build");
         let b1 = agent_caller(&eng, "site", "b-1");
@@ -5498,7 +5492,6 @@ mod tests {
         assert!(row().0);
         mark(second);
         assert!(row().0);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Lets go of what a test holds as it goes, where the test fails too.
@@ -7637,7 +7630,7 @@ mod tests {
     /// (The next change replaced them, and they were never written.)
     #[test]
     fn a_pins_changes_counted_past_their_minute_are_written_before_the_next() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         pin(&eng, "build");
         // (The writer said to be there, and none started: nothing but the next change can
@@ -7658,7 +7651,6 @@ mod tests {
         change(4);
         let items = list(&eng, &person("kim"), &[ActivityKind::Pin], false).items;
         assert_eq!((items[0].line.as_str(), items[0].count), ("b-1 changed the pin “build” 4 times", 4));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A pin's row a person keeps unread stays so as the pin changes on: through changes
@@ -7668,7 +7660,7 @@ mod tests {
     /// it.)
     #[test]
     fn a_pins_row_kept_unread_stays_so_as_the_pin_changes() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         pin(&eng, "build");
         // (No writer thread: what is counted is written when the test says.)
@@ -7743,7 +7735,6 @@ mod tests {
         assert_eq!((row(true).seen, row(true).kept_unread), (true, false), "archived, it is seen");
         mark_by(row(true).seqs, false);
         assert_eq!((row(true).seen, row(true).kept_unread), (true, false), "asked unread once it is archived");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The next of the pins' counted changes to be taken are held, not written yet: whose they
@@ -7977,7 +7968,7 @@ mod tests {
     /// with the row; or a look, by its number, reading what they keep unread.)
     #[test]
     fn a_mark_by_number_is_on_what_its_list_had_and_no_more() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let kim = person("kim");
@@ -8016,7 +8007,6 @@ mod tests {
                 assert_eq!((marked, changes_stand(&eng, &kim, &name)), (stands.clone(), stands), "{name}");
             }
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A mark that comes just as a pin's counted changes are written, taken from those
@@ -8028,7 +8018,7 @@ mod tests {
     #[test]
     fn a_mark_that_comes_as_a_pins_counted_changes_are_written_is_on_them_too() {
         use crate::engine::tests::until;
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         let (b1, kim) = (agent_caller(&eng, "site", "b-1"), person("kim"));
         // (Each on a pin of its own, seen and then changed: the mark made on that change, who
@@ -8062,7 +8052,6 @@ mod tests {
         });
         // (The one change is new, before it is written and after.)
         assert_eq!(stands, marks.map(|(name, ..)| (name, changed_once(name), changed_once(name))));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A mark that waits for its turn is on none of the pin's changes made meanwhile, whether
@@ -8073,7 +8062,7 @@ mod tests {
     /// on a row kept unread it took each later change with it, as one of those kept so.)
     #[test]
     fn a_mark_that_waits_is_on_no_change_made_since_it_came() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         // (No writer thread: what is counted is written when the test says.)
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -8114,7 +8103,6 @@ mod tests {
             }
         }
         assert_eq!(stands, expected);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A mark that comes while a pin's change is written at once, no list having shown it, is
@@ -8124,7 +8112,7 @@ mod tests {
     #[test]
     fn a_mark_is_on_no_change_being_written_that_no_list_had_shown() {
         use crate::engine::tests::until;
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let kim = person("kim");
@@ -8155,7 +8143,6 @@ mod tests {
             (name, changes_stand(&eng, &kim, name))
         });
         assert_eq!(stands, marks.map(|(name, ..)| (name, changed_once(name))));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Of two marks that undo each other, from two of a person's apps, the one that came later
@@ -8165,7 +8152,7 @@ mod tests {
     #[test]
     fn the_later_of_two_marks_stands_whichever_has_its_turn_first() {
         use crate::engine::tests::until;
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let kim = person("kim");
@@ -8202,7 +8189,6 @@ mod tests {
             (name, stand.clone(), stand)
         });
         assert_eq!(stands, expected);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A change someone else makes after a person archived the pin's row, within the same
@@ -8226,7 +8212,7 @@ mod tests {
             Write,
         }
         use Do::*;
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         // (No writer thread: what is counted is written when the test says.)
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -8301,7 +8287,6 @@ mod tests {
         let counted = stand();
         eng.write_counted_pin_changes();
         assert_eq!((counted, stand()), (expected.clone(), expected));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A person's look at a row, or Mark as Read, has their own changes written since their
@@ -8309,7 +8294,7 @@ mod tests {
     /// stayed new for the person's own one after it, said to them as news.)
     #[test]
     fn a_row_read_is_not_new_for_the_persons_own_changes_since() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let (b1, kim) = (agent_caller(&eng, "site", "b-1"), person("kim"));
@@ -8329,7 +8314,6 @@ mod tests {
         let last_kims = |name: &str, n: u32| format!("The pin “{name}” was changed {n} times, last by kim");
         let expected = [("look", true, 2), ("read", true, 3), ("back", true, 2), ("news", false, 2)];
         assert_eq!(stands, expected.map(|(name, seen, n)| (name, vec![(false, seen, false, last_kims(name, n))])));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Changes the host can't write are kept, with who has seen or archived what of them, and
@@ -8339,7 +8323,7 @@ mod tests {
     /// Archive was said to be done; so was a change that is written at once.)
     #[test]
     fn changes_that_cant_be_written_are_kept_with_what_people_marked_of_them() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let (lead, kim) = (agent_caller(&eng, "site", "lead"), person("kim"));
@@ -8396,7 +8380,6 @@ mod tests {
         let counted = vec![(true, true, false, "The pin “counted” was changed 3 times, last by lead".to_owned())];
         let rows = [counted, news("b-1 changed the pin “at-once”"), news("b-1 changed the pin “looked”"), twice("seen", true), twice("unread", false)];
         assert_eq!((archived, kept, before, written, events()), ([true, false, false], rows.clone(), [1, 1], rows, [2, 2]));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A change that can't be written as it is made is on its pin's row till it is: back in
@@ -8406,7 +8389,7 @@ mod tests {
     /// with the row, or on none, till its minute was up; or read before anyone could see it.)
     #[test]
     fn a_change_that_cant_be_written_is_on_its_pins_row_till_it_is() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let (agent, kim) = (agent_caller(&eng, "site", "b-1"), person("kim"));
@@ -8441,7 +8424,6 @@ mod tests {
         let own = vec![(true, true, false, "The pin “own” was changed 2 times, last by kim".to_owned())];
         let rows = |sourced| [changed_once("archived"), own.clone(), changed_once("late-look"), changed_once("long-ago"), sourced];
         assert_eq!((kept, stand()), ((rows(Vec::new()), 3), (rows(changed_once("sourced")), 4)));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A row that is back with a change the host couldn't write is kept unread as any other: what
@@ -8450,7 +8432,7 @@ mod tests {
     /// on nothing and said it was done, and the next look read the row.)
     #[test]
     fn a_row_back_with_a_change_that_cant_be_written_is_kept_unread() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let kim = person("kim");
@@ -8474,7 +8456,6 @@ mod tests {
         });
         let kept = vec![(false, false, true)];
         assert_eq!(found, [(kept.clone(), kept.clone()), (kept.clone(), vec![(false, true, false)]), (kept, vec![(true, true, false)])]);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A pin whose row the person keeps unread in Activity is new to them on Agent Pins till
@@ -8484,7 +8465,7 @@ mod tests {
     /// its dot came back each time and the app told the host again.)
     #[test]
     fn a_pin_kept_unread_in_activity_is_new_till_looked_at_and_when_it_changes() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let kim = person("kim");
@@ -8529,7 +8510,6 @@ mod tests {
             again
         });
         assert_eq!(found, [vec![[false; 2]], vec![[false; 2]; 6]]);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A pin's changes are its own: none is the next one's by its name. Where they can't be
@@ -8538,7 +8518,7 @@ mod tests {
     /// under the old one's title.)
     #[test]
     fn a_removed_pins_changes_are_never_the_next_ones_by_its_name() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let (b1, kim) = (agent_caller(&eng, "site", "b-1"), person("kim"));
@@ -8565,7 +8545,6 @@ mod tests {
         use EventKind::{PinAdded, PinChanged, PinRemoved};
         assert_eq!(told(), [PinAdded, PinChanged, PinRemoved, PinAdded, PinChanged]);
         assert_eq!(changes_stand(&eng, &kim, "build"), changed_once("build"));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// An agent's answer changes the pin it was given on, and is told of that one: never of the
@@ -8575,7 +8554,7 @@ mod tests {
     #[test]
     fn an_answer_is_told_of_the_pin_it_was_given_on_and_never_of_the_next_by_its_name() {
         let answered = [false, true].map(|fails| {
-            let (eng, dir) = test_engine();
+            let (eng, _dir) = test_engine();
             site(&eng);
             eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
             let (b1, kim) = (agent_caller(&eng, "site", "b-1"), person("kim"));
@@ -8618,7 +8597,6 @@ mod tests {
             });
             eng.write_counted_pin_changes();
             let stands = changes_stand(&eng, &kim, "build");
-            let _ = std::fs::remove_dir_all(dir);
             stands
         });
         assert_eq!(answered, [Vec::new(), Vec::new()]);
@@ -8631,7 +8609,7 @@ mod tests {
     #[test]
     fn a_mark_is_on_the_persons_own_changes_among_those_no_list_has_had() {
         use crate::engine::tests::until;
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let kim = person("kim");
@@ -8684,7 +8662,6 @@ mod tests {
             (name, marked, changes_stand(&eng, &kim, name))
         });
         assert_eq!(stands, marks.map(|(name, _)| (name, changed_once(name), changed_once(name))));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A mark that comes while changes are being written is on what the lists had shown, and
@@ -8696,7 +8673,7 @@ mod tests {
     #[test]
     fn a_mark_is_on_no_change_counted_while_others_are_written() {
         use crate::engine::tests::until;
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let kim = person("kim");
@@ -8781,7 +8758,6 @@ mod tests {
         let counted = row().seen;
         eng.write_counted_pin_changes();
         assert_eq!((new, counted, row().seen), (true, true, true));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A reference copied from a pin's row while changes are counted on it shows that row once
@@ -8790,7 +8766,7 @@ mod tests {
     /// change before them, another's, under the old title.)
     #[test]
     fn a_reference_copied_while_changes_are_counted_shows_them_once_written() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let (lead, b1, kim, sam) = (agent_caller(&eng, "site", "lead"), agent_caller(&eng, "site", "b-1"), person("kim"), person("sam"));
@@ -8822,7 +8798,6 @@ mod tests {
             said("b-1 changed the pin “build”", Some("b-1"), None),
         ];
         assert_eq!((lines, &written, &since), (expected, &counted, &counted));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// So does a reference to a pin that was removed before the host could write those changes:
@@ -8831,7 +8806,7 @@ mod tests {
     /// old title.)
     #[test]
     fn a_reference_to_a_pin_removed_before_its_changes_were_written_shows_them() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let (b1, kim, sam) = (agent_caller(&eng, "site", "b-1"), person("kim"), person("sam"));
@@ -8856,7 +8831,6 @@ mod tests {
         });
         let both = |line: &str| (line.to_owned(), line.to_owned());
         assert_eq!(found, [both("sam changed the pin “Nightly build”"), both("b-1 changed the pin “not-shown”")]);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A mark is on a change counted as another pin's are written once a person was given the
@@ -8865,7 +8839,7 @@ mod tests {
     /// look, or their Archive, take a change that nobody had seen.)
     #[test]
     fn a_mark_takes_only_the_changes_a_person_was_given() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let [lead, b1, c1] = ["lead", "b-1", "c-1"].map(|handle| agent_caller(&eng, "site", handle));
@@ -8905,14 +8879,13 @@ mod tests {
         });
         let news = ["look", "archive"].map(|marks| reads.map(|(case, _, who, _)| (vec![(false, false, false, format!("{who} changed the pin “{case}-{marks}”"))], Some(true))));
         assert_eq!(stands, news);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// However many changes two agents make by turns, they wait as one event, after a person's
     /// own before them, though no list has had them. (Fault: each was an event of its own.)
     #[test]
     fn changes_made_by_turns_wait_as_few_events() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let (makers, kim) = (["b-1", "lead"].map(|handle| agent_caller(&eng, "site", handle)), person("kim"));
@@ -8929,7 +8902,6 @@ mod tests {
         // (The first change, kim's own and the forty; those are news to kim.)
         let news = vec![(false, false, false, "The pin “build” was changed 40 times, last by lead".to_owned())];
         assert_eq!((events, changes_stand(&eng, &kim, "build")), (3, news));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// What a person's answer read of a pin's changes is given them with it, by a list with
@@ -8940,7 +8912,7 @@ mod tests {
     /// them, or their own change after it, and out of what a reference to the row shows.)
     #[test]
     fn a_person_is_given_what_their_answer_read_whatever_comes_before_it() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let (lead, kim, sam) = (agent_caller(&eng, "site", "lead"), person("kim"), person("sam"));
@@ -9002,7 +8974,6 @@ mod tests {
             }
         }
         assert_eq!(found, expected);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A person given a pin's row as the changes on it are being written has had them: their
@@ -9011,7 +8982,7 @@ mod tests {
     /// stayed new after the mark, which said nothing of it.)
     #[test]
     fn a_row_given_as_its_changes_are_written_is_marked_with_them() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let (lead, kim, sam) = (agent_caller(&eng, "site", "lead"), person("kim"), person("sam"));
@@ -9054,7 +9025,6 @@ mod tests {
             _ => (name, both(), vec![(name.starts_with("archive"), true, both())]),
         });
         assert_eq!(found, expected);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// However often the host can't write a pin's changes, nor read which event is its newest,
@@ -9063,7 +9033,7 @@ mod tests {
     /// time, and every mark on the project's pins went through them all.)
     #[test]
     fn a_host_that_fails_again_and_again_keeps_the_event_changes_were_on_once() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let sam = person("sam");
@@ -9083,7 +9053,6 @@ mod tests {
         };
         let found: Vec<_> = (0..10).map(tries).collect();
         assert_eq!(found, [(1, 0); 10]);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A reference to a pin's row shows none of its counted changes that no one was given on that
@@ -9093,7 +9062,7 @@ mod tests {
     /// had seen on it.)
     #[test]
     fn a_reference_shows_no_change_that_no_one_was_given_on_its_row() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let (lead, sam) = (agent_caller(&eng, "site", "lead"), person("sam"));
@@ -9130,7 +9099,6 @@ mod tests {
             shown_line(&eng, &lead, row[0]).replace(name, "it")
         });
         assert_eq!(found, cases.map(|name| if name == "given-before" { "b-1 changed the pin “it” 2 times" } else { "b-1 changed the pin “it”" }));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A reference to a pin's row shows the changes a person was given on it also while the host
@@ -9140,7 +9108,7 @@ mod tests {
     /// one that never could be kept every other pin's from being.)
     #[test]
     fn a_reference_shows_what_was_given_though_the_host_couldnt_say_so_at_first() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let (lead, kim, sam) = (agent_caller(&eng, "site", "lead"), person("kim"), person("sam"));
@@ -9192,7 +9160,6 @@ mod tests {
         });
         let both = || "The pin “it” was changed 2 times, last by kim".to_owned();
         assert_eq!(found, std::array::from_fn(|_| (both(), both())));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// References are followed while another program is writing to the host's database, however
@@ -9200,7 +9167,7 @@ mod tests {
     /// end, five seconds at a time or for minutes, to write another pin's changes first.)
     #[test]
     fn references_are_followed_while_the_database_is_being_written() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let (lead, kim, sam) = (agent_caller(&eng, "site", "lead"), person("kim"), person("sam"));
@@ -9238,7 +9205,6 @@ mod tests {
         sql.execute_batch("ROLLBACK").unwrap();
         let Ok(ResponseData::ActivityShown(shown)) = shown else { panic!("not shown") };
         assert_eq!(shown.items.iter().map(|i| i.item.seq).collect::<HashSet<u64>>(), rows.into_iter().collect());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Changes counted on a row that the project's retention takes are on a list still, whether
@@ -9249,7 +9215,7 @@ mod tests {
     /// nor was any made since, for up to a minute.)
     #[test]
     fn changes_counted_on_a_row_retention_takes_stay_on_a_list() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let (kim, sam) = (person("kim"), person("sam"));
@@ -9339,7 +9305,6 @@ mod tests {
             _ => (times(2), times(3)),
         });
         assert_eq!(found, expected);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A person's Archive of a pin's row takes the changes counted on it also where the
@@ -9348,7 +9313,7 @@ mod tests {
     #[test]
     fn an_archive_takes_what_was_counted_on_a_row_retention_takes_meanwhile() {
         use crate::engine::tests::until;
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let kim = person("kim");
@@ -9377,7 +9342,6 @@ mod tests {
         assert_eq!(row.line, "b-1 changed the pin “build” 2 times");
         // (The change is written once the event it was counted on is gone: a run of its own.)
         assert_eq!((archived, changes_stand(&eng, &kim, "build")), (vec![(true, true, false, "b-1 changed the pin “build”".to_owned())], changed_once("build")));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A person's look at a pin's row, or their Archive of it, takes the changes they had there
@@ -9393,7 +9357,7 @@ mod tests {
     #[test]
     fn a_mark_takes_what_was_on_a_row_retention_takes_though_it_couldnt_be_written_then() {
         use crate::engine::tests::until;
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let (b1, kim) = (agent_caller(&eng, "site", "b-1"), person("kim"));
@@ -9497,7 +9461,6 @@ mod tests {
             _ => (name, vec![(name.starts_with("archive"), true, times(2))], vec![(false, false, times(1))]),
         });
         assert_eq!(found, expected);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A list has every change of a pin's row also where the project's retention comes to take
@@ -9507,7 +9470,7 @@ mod tests {
     #[test]
     fn a_list_has_all_a_row_says_though_retention_comes_as_it_reads() {
         use crate::engine::tests::until;
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let (kim, sam) = (person("kim"), person("sam"));
@@ -9543,7 +9506,6 @@ mod tests {
         mark_as(&eng, &kim, &row.seqs, LOOK);
         let times = |n: u32| format!("b-1 changed the pin “build” {n} times");
         assert_eq!((row.line, changes_stand(&eng, &kim, "build")), (times(3), vec![(false, true, false, times(2))]));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A pin made again by the name of one removed is another: what the earlier one's changes are
@@ -9554,7 +9516,7 @@ mod tests {
     /// later one's were counted with them.)
     #[test]
     fn a_look_at_a_pin_made_again_takes_nothing_of_the_earlier_one() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let (b1, kim) = (agent_caller(&eng, "site", "b-1"), person("kim"));
@@ -9580,7 +9542,6 @@ mod tests {
         assert_eq!(rows(), [changed(false), made(), made()]);
         let Ok(ResponseData::ActivityShown(shown)) = ask(&eng, &kim, Request::ActivityShow { tree_id: "site".into(), seqs: vec![earlier] }) else { panic!("not shown") };
         assert_eq!((shown.items[0].item.seen, shown.items[0].item.line.as_str()), (false, "b-1 changed the pin “build”"));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A pin's row stays to a person what they made it where the project's retention takes its
@@ -9589,7 +9550,7 @@ mod tests {
     /// the event, and the row they had read or archived was back as new.)
     #[test]
     fn a_row_stays_as_it_was_marked_when_retention_takes_its_newest_event() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let kim = person("kim");
@@ -9617,7 +9578,6 @@ mod tests {
             (name, changes_stand(&eng, &kim, name).into_iter().map(|(archived, seen, kept, _)| (archived, seen, kept)).collect::<Vec<_>>())
         });
         assert_eq!(stood, cases.map(|(name, _, _, is)| (name, vec![is])));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The apps hear of a pin's counted changes as its row first has any, and as it says
@@ -9626,7 +9586,7 @@ mod tests {
     /// its minute was up.)
     #[test]
     fn apps_hear_of_a_counted_change_that_its_row_says_anew() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let (b1, sam) = (agent_caller(&eng, "site", "b-1"), person("sam"));
@@ -9661,7 +9621,6 @@ mod tests {
             heard.push((step, pushes.try_iter().filter(|p| matches!(p, ServerPush::PinNews { name, .. } if name == "build")).count()));
         }
         assert_eq!(heard, [("b-1", 1), ("b-1", 0), ("renamed", 1), ("b-1", 0), ("sam", 1), ("sam", 0), ("b-1", 1), ("b-1", 0)]);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Where the host can't read who has a row archived, an agent's change after an Archive
@@ -9669,7 +9628,7 @@ mod tests {
     /// change stayed in the archive till its minute was up.)
     #[test]
     fn a_row_comes_back_where_who_archived_it_cant_be_read() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let kim = person("kim");
@@ -9682,7 +9641,6 @@ mod tests {
         mark_as(&eng, &kim, &listed, ARCHIVE);
         change_pin(&eng, "build", 2);
         assert_eq!(changes_stand(&eng, &kim, "build"), changed_once("build"));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The account's marks carried over to a person of this computer are theirs on what is
@@ -9693,7 +9651,7 @@ mod tests {
     /// was up.)
     #[test]
     fn marks_carried_over_are_on_what_is_counted_too() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let (account, kim) = (CallerContext::operator(), local("kim"));
@@ -9717,7 +9675,6 @@ mod tests {
         let seen = vec![(false, true, false, "b-1 changed the pin “seen” 2 times".to_owned())];
         let expected = ([back("before"), back("after"), seen.clone()], [gone("before"), gone("after"), seen]);
         assert_eq!((counted, (stand(&kim), stand(&account))), (expected.clone(), expected));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A pin's row says who changed it last, under what title and when, and is found and
@@ -9727,7 +9684,7 @@ mod tests {
     /// made just after midnight, and it was "since" a time later than its own.)
     #[test]
     fn a_pins_row_is_of_its_newest_change_counted_or_written() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let (kim, sam) = (person("kim"), person("sam"));
@@ -9785,7 +9742,6 @@ mod tests {
         // (b-1 pinned it.)
         let expected = (row, [1, 0, 1, 1], vec![("b-1".to_owned(), 1), ("sam".to_owned(), 1)]);
         assert_eq!((counted, stand()), (expected.clone(), expected));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// What is made as a person archives a pin's row: their own change, written since their
@@ -9797,7 +9753,7 @@ mod tests {
     #[test]
     fn an_archive_takes_the_persons_own_changes_since_and_no_one_elses() {
         use crate::engine::tests::until;
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let kim = person("kim");
@@ -9854,7 +9810,6 @@ mod tests {
             ("news-as-it-writes", changed_once("news-as-it-writes")),
         ];
         assert_eq!(stands, expected.map(|(name, stand)| (name, stand.clone(), stand)));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Changes counted together are written, told and listed as theirs who made them, where a
@@ -9866,7 +9821,7 @@ mod tests {
     /// was written or, where no one looked between, for good.)
     #[test]
     fn changes_counted_together_stay_theirs_who_made_them() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let (lead, kim, sam) = (agent_caller(&eng, "site", "lead"), person("kim"), person("sam"));
@@ -9943,7 +9898,6 @@ mod tests {
         ];
         // (As they are listed before they are written and after, and as they are stored and told.)
         assert_eq!((counted, written, told), (rows.clone(), rows, expected.to_vec()));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A list asked for as a pin's counted changes are written has them, so a look at it
@@ -9952,7 +9906,7 @@ mod tests {
     #[test]
     fn a_list_asked_for_as_a_pins_counted_changes_are_written_has_them() {
         use crate::engine::tests::until;
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         pin(&eng, "build");
         change_pin(&eng, "build", 1);
@@ -9974,7 +9928,6 @@ mod tests {
         });
         let twice = |seen: bool| vec![(false, seen, false, "b-1 changed the pin “build” 2 times".to_owned())];
         assert_eq!((shown, changes_stand(&eng, &kim, "build")), (twice(false), twice(true)));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// What is still asked of the person is listed however far back it was asked: a
@@ -9982,7 +9935,7 @@ mod tests {
     /// pin changes, and 5,000 items more than the list reaches).
     #[test]
     fn what_is_still_asked_is_listed_however_far_back() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         let b1 = agent_caller(&eng, "site", "b-1");
         ask(&eng, &b1, Request::BoardAdd { tree_id: "site".into(), section: BoardSection::DecisionsForOwner, text: "Ship on Friday?".into(), owner: None }).unwrap();
@@ -10016,7 +9969,6 @@ mod tests {
         let refused =
             ask(&eng, &kim, Request::ActivityMark { tree_id: "site".into(), seqs, seen: Some(true), archived: None, counted_to: None, unread: None }).expect_err("more than a list reaches, marked");
         assert!(refused.contains("at most 5000 items are marked at once"), "{refused}");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A list costs what it lists, not what the tree has done: a tree of a million events
@@ -10028,7 +9980,7 @@ mod tests {
     /// every event of the tree was read under the lock: 0.9 s at 1.35 million.)
     #[test]
     fn a_list_costs_what_it_lists_not_what_the_tree_has_done() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         // (The same 200 alone, in a tree of their own.)
         project(&eng, "calm");
@@ -10110,7 +10062,6 @@ mod tests {
         assert!(within(site.1.0, calm.1.0), "the reach held the lock for {} steps, the 200 alone {}", site.1.0, calm.1.0);
         assert!(within(site.2.0, calm.2.0), "the search cost {} steps, the 200 alone {}", site.2.0, calm.2.0);
         assert!(within(site.3.0, calm.3.0), "a search's step held the lock for {} steps, the 200 alone {}", site.3.0, calm.3.0);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The steps SQLite's machine has taken so far on the daemon's one connection, asked by
@@ -10141,7 +10092,7 @@ mod tests {
     /// every other write waiting.)
     #[test]
     fn a_mark_reads_each_run_of_a_pins_changes_once() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         let kim = person("kim");
         let run = |n: usize, name: &str| {
@@ -10175,14 +10126,13 @@ mod tests {
         eprintln!("{N} changes of one run marked by its newest in {newest} steps, by all of them in {all}; {N} runs of one in {each}");
         assert!(all <= 2 * newest, "named each, {N} changes of one run cost {all} steps, by the newest {newest}");
         assert!(each <= 2 * all, "{N} runs of one change cost {each} steps, one run of {N} {all}");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A person's marks go with their events, whatever removes them; a mark asked of
     /// another tree's event changes nothing of it.
     #[test]
     fn marks_go_with_their_events_and_stay_in_their_tree() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         let seq = event(&eng, "b-2", EventKind::AgentExited, "exited", serde_json::json!({ "code": 1 }));
         let ana = person("ana");
@@ -10195,7 +10145,6 @@ mod tests {
         assert_eq!(marks(&eng), 1);
         eng.db.with_conn(|c| c.execute("DELETE FROM events WHERE seq = ?1", [seq as i64]).unwrap());
         assert_eq!(marks(&eng), 0);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A row the list counts is always said, so it can be seen and marked: two approvals as
@@ -10206,7 +10155,7 @@ mod tests {
     /// it stood". Marked seen by a person, nothing is left unseen.
     #[test]
     fn what_an_older_build_wrote_is_said_and_can_be_marked_seen() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         let older = |id: &str| serde_json::json!({ "kind": "waiting_approval", "approval_id": id, "summary": "Run make?", "raw_box": "", "raised_at": 1 });
         let answered = event(&eng, "b-1", EventKind::ApprovalNeeded, "b-1 needs approval: Run make?", older("a-old"));
@@ -10244,7 +10193,6 @@ mod tests {
         ask(&eng, &ana, Request::ActivityMark { tree_id: "site".into(), seqs: vec![answered, standing, unread], seen: Some(true), archived: None, counted_to: None, unread: None }).unwrap();
         let page = list(&eng, &ana, &[], false);
         assert_eq!((page.total, page.items.len(), page.unseen), (3, 3, 0));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A host's database from before Activity's columns lists its events as a new one does
@@ -10337,7 +10285,6 @@ mod tests {
         for eng in [last, again, eng] {
             super::super::tests::ended(eng);
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -11474,7 +11421,7 @@ mod tests {
     /// only what it may see, and can't search by a person's marks.
     #[test]
     fn a_search_finds_the_whole_history_by_words_who_and_when() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         let kim = person("kim");
         let old = event(&eng, "b-2", EventKind::FileSent, "sent", serde_json::json!({ "item_id": "gone", "name": "Quarterly-Report.pdf", "size": 10 }));
@@ -11532,7 +11479,6 @@ mod tests {
         assert_eq!(found(&find("quarterly kind:archived")), vec![old]);
         assert_eq!(found(&find("quarterly kind:files,archived")), vec![old]);
         super::super::tests::ended(eng);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Past the newest 5,000 items: a search of a kind alone, or of the archived, finds the
@@ -11544,7 +11490,7 @@ mod tests {
     /// kept unread left the tab's count at the next list; `--archived` lost beside `kind:`.)
     #[test]
     fn past_the_list_a_kind_is_found_and_the_counts_are_whole() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         let kim = person_now("kim");
         let file = |handle: &str, id: &str| event(&eng, handle, EventKind::FileSent, "sent", serde_json::json!({ "item_id": id, "name": format!("{id}.txt"), "size": 3 }));
@@ -11632,7 +11578,6 @@ mod tests {
         assert_eq!(eng.db.purge_retention("site", 2).unwrap().0, 1);
         assert_eq!(count("kind:files"), (ACTIVITY_REACH + 3, 2, 1, 1, ACTIVITY_REACH, 0), "removed by its age");
         super::super::tests::ended(eng);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The items older than the list reaches are counted by a thread, and no list waits for
@@ -11645,7 +11590,7 @@ mod tests {
     #[test]
     fn older_items_are_counted_apart_from_the_list_and_spoiled_by_their_own_changes_alone() {
         use std::sync::atomic::{AtomicBool, Ordering};
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         project(&eng, "yard");
         let kim = person_now("kim");
@@ -11722,7 +11667,6 @@ mod tests {
         };
         assert_eq!(now, (all - gone, gone), "what was archived as it was counted");
         super::super::tests::ended(eng);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Every word a row of the list shows finds that row: a file and its note, a pin and its
@@ -11731,7 +11675,7 @@ mod tests {
     /// say each kind and each who as the Who column does.
     #[test]
     fn every_word_a_row_shows_finds_it_and_the_counts_say_each_kind_and_who() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         let sam = person_now("sam");
         let kept = Delivery {
@@ -11807,7 +11751,6 @@ mod tests {
         assert_eq!(found(&search(&eng, &sam, "reykjavik", None).unwrap()), vec![asked]);
         assert_eq!(found(&search(&eng, &sam, "montevideo", None).unwrap()), vec![approval]);
         super::super::tests::ended(eng);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// An older database's events are given the words a search reads after the daemon has
@@ -11866,7 +11809,6 @@ mod tests {
             super::super::tests::ended(eng);
         }
         assert!(!pushes.try_iter().any(|p| matches!(p, ServerPush::ActivityRead { .. })), "told more than once");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// `oa activity TREE show SEQ` says an item whole to whoever may see it, however far back:
@@ -11876,7 +11818,7 @@ mod tests {
     /// once are refused.
     #[test]
     fn show_says_an_item_whole_to_whoever_may_see_it() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         let sam = person_now("sam");
         // (Each by `oa`, which says its wire.)
@@ -11962,7 +11904,6 @@ mod tests {
         assert_eq!(to_d1.items[0].files_in.as_deref(), Some(folder.to_str().unwrap()));
         assert_eq!(show(&b1, vec![message]).items[0].files_in, None);
         super::super::tests::ended(eng);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A search by what is new finds what its asker still draws new: what the person hasn't
@@ -11974,7 +11915,7 @@ mod tests {
     /// later, found none of the rows drawn new.)
     #[test]
     fn a_search_by_new_finds_what_its_asker_still_draws_new() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         let kim = person_now("kim");
         let file = |id: &str| event(&eng, "b-1", EventKind::FileSent, "sent", serde_json::json!({ "item_id": id, "name": format!("{id}.txt"), "size": 3 }));
@@ -12017,7 +11958,6 @@ mod tests {
         assert!(by("is:new", &many).unwrap_err().contains("too_many"));
         assert!(by("is:new", &many[1..]).is_ok());
         super::super::tests::ended(eng);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// An item a person keeps unread stays new for them, however the app marks what they
@@ -12026,7 +11966,7 @@ mod tests {
     /// one says it is read.
     #[test]
     fn an_item_kept_unread_stays_new_till_read_or_archived() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         site(&eng);
         let kim = person_now("kim");
         let file = event(&eng, "b-1", EventKind::FileSent, "sent", serde_json::json!({ "item_id": "f-1", "name": "a.txt", "size": 3 }));
@@ -12082,6 +12022,5 @@ mod tests {
         eng.db.with_conn(|c| c.execute("UPDATE activity_marks SET seen_at = 1 WHERE seq = ?1", [stop as i64]).unwrap());
         assert_eq!(row(stop, false), (true, false, 0));
         super::super::tests::ended(eng);
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

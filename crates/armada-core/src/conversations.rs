@@ -1589,7 +1589,7 @@ pub(crate) mod tests {
     /// The workspace's folder for temporary files. (Its access times count only where its
     /// file system keeps them: not on a `noatime` one, as this host's `/var/tmp` is.)
     fn scratch_dir() -> crate::engine::tests::TestDir {
-        crate::engine::tests::TestDir(std::env::temp_dir().join(format!("olo-conversations-test-{}", new_id())))
+        crate::engine::tests::TestDir::at(std::env::temp_dir().join(format!("olo-conversations-test-{}", new_id())))
     }
 
     #[test]

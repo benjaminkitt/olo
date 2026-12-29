@@ -358,14 +358,13 @@ impl Endpoint {
         self.closed.load(Ordering::SeqCst)
     }
 
-    /// Ends this run's sockets: no more connections taken, the ones open cut, the folders
-    /// removed, the supervisor's channel closed.
-    pub fn close(&self) {
+    /// Stop both listeners and cut open connections once, even if two callers race.
+    fn stop_serving(&self) -> bool {
         // (Marked closed under the registry's lock: a connection is registered under it only
         // while open, so none taken as it closed is missed by the cut below.)
         let mut connections = self.connections.lock().unwrap_or_else(|e| e.into_inner());
         if self.closed.swap(true, Ordering::SeqCst) {
-            return;
+            return false;
         }
         let (daemon, keys) = self.listeners();
         // SAFETY: shutting down listening sockets we own wakes their accept().
@@ -376,7 +375,14 @@ impl Endpoint {
         for (_, conn) in connections.drain() {
             let _ = conn.shutdown(std::net::Shutdown::Both);
         }
-        drop(connections);
+        true
+    }
+
+    /// End this run's sockets and supervisor channel, then remove the run's folders.
+    pub fn close(&self) {
+        if !self.stop_serving() {
+            return;
+        }
         if let Some(waiter) = self.waiter.lock().unwrap_or_else(|e| e.into_inner()).take() {
             waiter.end();
         }
@@ -517,6 +523,31 @@ pub struct Endpoints {
     retry_socket_watches: AtomicBool,
     #[cfg(test)]
     pub(crate) before_socket_watch: Mutex<Option<Box<dyn FnOnce(&Path) -> std::io::Result<()> + Send>>>,
+    #[cfg(test)]
+    listeners: Mutex<Vec<std::thread::JoinHandle<()>>>,
+}
+
+// A daemon hands its listeners to the next build across exec. A unit
+// test drops the engine and keeps this process alive for the next test.
+// Stop the listeners without removing any run's files on disk.
+#[cfg(test)]
+impl Drop for Endpoints {
+    fn drop(&mut self) {
+        for ep in self.map.get_mut().unwrap_or_else(|e| e.into_inner()).values() {
+            ep.stop_serving();
+        }
+        let until = Instant::now() + Duration::from_secs(5);
+        for listener in self.listeners.get_mut().unwrap_or_else(|e| e.into_inner()).drain(..) {
+            while !listener.is_finished() {
+                if Instant::now() >= until {
+                    eprintln!("timed out waiting for {:?} to stop accepting connections", listener.thread().name());
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let _ = listener.join();
+        }
+    }
 }
 
 /// What a run's screens are kept in, in its runtime folder (`olo-screen`'s own name).
@@ -876,6 +907,8 @@ impl Endpoints {
             retry_socket_watches: AtomicBool::new(false),
             #[cfg(test)]
             before_socket_watch: Mutex::new(None),
+            #[cfg(test)]
+            listeners: Mutex::new(Vec::new()),
         }
     }
 
@@ -1631,7 +1664,9 @@ fn serve(engine: Weak<ArmadaEngine>, ep: Arc<Endpoint>) {
 /// Takes connections on `listener`, `ep`'s daemon socket or (`keys`) its SSH agent, till
 /// the run is closed or the socket made again in its place ([`Endpoints::mend`]).
 fn serve_one(engine: Weak<ArmadaEngine>, ep: Arc<Endpoint>, keys: bool, listener: Arc<UnixListener>) {
-    let _ = std::thread::Builder::new().name(if keys { "agent-keys" } else { "agent-rpc" }.into()).spawn(move || {
+    #[cfg(test)]
+    let owner = engine.clone();
+    let _serving = std::thread::Builder::new().name(if keys { "agent-keys" } else { "agent-rpc" }.into()).spawn(move || {
         let current = || {
             let l = ep.listening.lock().unwrap_or_else(|e| e.into_inner());
             Arc::ptr_eq(if keys { &l.keys } else { &l.daemon }, &listener)
@@ -1715,6 +1750,10 @@ fn serve_one(engine: Weak<ArmadaEngine>, ep: Arc<Endpoint>, keys: bool, listener
             }
         }
     });
+    #[cfg(test)]
+    if let (Some(engine), Ok(listener)) = (owner.upgrade(), _serving) {
+        engine.endpoints.listeners.lock().unwrap_or_else(|e| e.into_inner()).push(listener);
+    }
 }
 
 /// What a connection to the daemon's own socket says first to have a command of Olo's
@@ -2091,6 +2130,29 @@ fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Prin
 mod tests {
     use super::*;
     use olo_armada_proto::Request;
+
+    #[test]
+    fn dropping_the_engine_stops_both_agent_listeners() {
+        let dir = crate::engine::tests::short_test_dir("listeners");
+        let run = dir.join("run");
+        make_private_dir(&run).unwrap();
+        let engine = ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), dir.join("home"), "olo-agent-armada".into(), run).unwrap();
+        let endpoint = engine.endpoints.open(&engine, "site", "qa", "test-agent", false).unwrap();
+        let sockets = [endpoint.daemon_socket(), endpoint.keys_socket()];
+        let run = Arc::downgrade(&endpoint);
+        drop(endpoint);
+        drop(engine);
+
+        // A watcher can be finishing a request when the test lets go.
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while run.strong_count() != 0 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        for socket in sockets {
+            assert!(UnixStream::connect(&socket).is_err(), "{} still accepts new clients after its engine is gone", socket.display());
+        }
+        assert!(run.upgrade().is_none(), "an agent listener still holds the run");
+    }
 
     #[test]
     fn account_screen_watch_requires_a_private_runtime_and_a_safe_child() {
