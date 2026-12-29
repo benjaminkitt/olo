@@ -37662,6 +37662,9 @@ La ruta de la carpeta no es UTF-8 válido.
 The host couldn’t start reading it.
 El equipo remoto no ha podido iniciar la lectura.
 
+Download the latest Olo Agent Armada AppImage from GitHub Releases.
+Descarga la última AppImage de Olo Agent Armada de GitHub Releases.
+
 Stop recording and save the video before logging out?
 ¿Detener la grabación y guardar el vídeo antes de cerrar sesión?
 

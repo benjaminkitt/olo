@@ -37662,6 +37662,9 @@ O caminho da pasta não está em UTF-8 válido.
 The host couldn’t start reading it.
 O host não conseguiu iniciar a leitura.
 
+Download the latest Olo Agent Armada AppImage from GitHub Releases.
+Baixe a AppImage mais recente do Olo Agent Armada em GitHub Releases.
+
 Stop recording and save the video before logging out?
 Parar a gravação e salvar o vídeo antes de encerrar a sessão?
 

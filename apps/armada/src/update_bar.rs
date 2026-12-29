@@ -88,6 +88,8 @@ pub struct UpdateCheck<'a> {
     pub project: Option<&'a str>,
     /// Human-readable release name of this desktop app (`v2026.12.10.3`), or `None` in dev builds.
     pub app_release: Option<&'a str>,
+    /// A standalone Linux AppImage updates separately from Olo Desktop.
+    pub appimage: bool,
     /// Whether this Olo desktop has a session `Heard` file (false on standalone desktops).
     pub has_heard_file: bool,
     /// Newer Olo release tag `Y` read from the Olo session's `Heard` file, or `None`.
@@ -112,7 +114,11 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
         && compare_release_tags(host_r, app_r) == std::cmp::Ordering::Greater
     {
         let summary = olo_kit::tr!("This host runs Olo {}, newer than this app ({})", host_r, app_r);
-        let detail = olo_kit::tr!("This host runs Olo {}, newer than this app ({}). Update this computer before updating this host.", host_r, app_r);
+        let detail = if check.appimage {
+            format!("{summary}\n{}", olo_kit::words::tr("Download the latest Olo Agent Armada AppImage from GitHub Releases."))
+        } else {
+            olo_kit::tr!("This host runs Olo {}, newer than this app ({}). Update this computer before updating this host.", host_r, app_r)
+        };
         let (button_label, action) = if check.has_heard_file || check.desktop_newer.is_some() {
             (Some(olo_kit::words::tr("Software Update…").to_owned()), Some(UpdateAction::OpenAboutOlo))
         } else {
@@ -482,6 +488,7 @@ impl ArmadaApp {
 
     /// Compute the current Update bar banner for the connected host, if any.
     pub(crate) fn host_update_banner(&self) -> Option<HostUpdateBanner> {
+        static APPIMAGE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_some_and(|file| !file.is_empty()));
         let app_release = self.app_release_display();
         let pool_stands = self.pool_pane.stands.as_ref().and_then(|r| r.as_ref().ok());
         let screens_helper = self.screens_update_helper_state();
@@ -503,6 +510,7 @@ impl ArmadaApp {
             screen_details: &screen_details,
             project: self.active_tree.as_deref(),
             app_release: app_release.as_deref(),
+            appimage: self.standalone && *APPIMAGE,
             has_heard_file: !self.standalone && self.desktop_heard_exists,
             desktop_newer: self.desktop_heard_newer.as_deref(),
         })
@@ -940,6 +948,12 @@ mod tests {
         assert_eq!(b.summary, "This host runs Olo v2026.12.11, newer than this app (v2026.12.10.3)");
         assert_eq!(b.action, None);
         assert_eq!(b.button_label, None);
+
+        let standalone = compute_host_update(&UpdateCheck { connected: true, status: Some(&st_newer), app_release: Some("v2026.12.10.3"), appimage: true, ..Default::default() }).unwrap();
+        assert_eq!(standalone.summary, b.summary);
+        assert!(standalone.action.is_none() && standalone.button_label.is_none());
+        assert!(standalone.detail.contains("AppImage") && standalone.detail.contains("GitHub Releases"), "{}", standalone.detail);
+        assert!(!b.detail.contains("AppImage"));
 
         // 2. App older than host WITH a Heard file: offers Software Update…, still never Update….
         let b = compute_host_update(&UpdateCheck {

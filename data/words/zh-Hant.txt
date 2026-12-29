@@ -37324,6 +37324,9 @@ The folder path isn’t valid UTF-8.
 The host couldn’t start reading it.
 主機無法開始讀取。
 
+Download the latest Olo Agent Armada AppImage from GitHub Releases.
+請從 GitHub Releases 下載最新的 Olo Agent Armada AppImage。
+
 Stop recording and save the video before logging out?
 登出前要停止錄製並儲存影片嗎？
 
