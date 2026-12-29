@@ -25,15 +25,18 @@ pub(super) struct Ownership {
     /// How many times a mode change was saved ([`ArmadaEngine::save_mode_change`]).
     pub(super) mode_saves: std::sync::atomic::AtomicU64,
     refresh: Mutex<Refresh>,
-    files: OnceLock<Option<olo_watch::Watch>>,
-    stream: Mutex<Option<UnixStream>>,
+    files: OnceLock<olo_watch::Watch>,
+    stream: Mutex<Option<Subscription>>,
 }
 
-impl Drop for Ownership {
+struct Subscription {
+    stamp: crate::pool::SocketStamp,
+    stream: Arc<UnixStream>,
+}
+
+impl Drop for Subscription {
     fn drop(&mut self) {
-        if let Some(stream) = self.stream.lock().unwrap().take() {
-            let _ = stream.shutdown(std::net::Shutdown::Both);
-        }
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
     }
 }
 
@@ -262,41 +265,48 @@ impl ArmadaEngine {
     /// A first change can arrive while a direct sign-in is waiting
     /// for a code. Watch for it before opening that prompt.
     pub(crate) fn watch_account_files(&self) {
+        if self.ownership.files.get().is_some() {
+            return;
+        }
         let Some(socket) = self.pool.host() else { return };
         let Some(folder) = self.pool.folder(&self.home_dir) else { return };
         let weak = self.self_weak.lock().unwrap().clone();
-        self.ownership.files.get_or_init(|| {
-            let target = weak;
-            olo_watch::watch([socket, folder.join("pool.accounts"), folder.join("pool-clients.json")], move |_| {
-                let engine = target.clone();
-                std::thread::spawn(move || {
-                    if let Some(engine) = engine.upgrade() {
-                        engine.account_holds();
-                        engine.account_roster_changed();
-                    }
-                });
-            })
+        let watch = olo_watch::watch([socket, folder.join("pool.accounts"), folder.join("pool-clients.json")], move |_| {
+            let engine = weak.clone();
+            std::thread::spawn(move || {
+                if let Some(engine) = engine.upgrade() {
+                    engine.account_holds();
+                    engine.account_roster_changed();
+                }
+            });
         });
+        // A later refresh can retry if inotify ran out of watches.
+        if let Some(watch) = watch {
+            let _ = self.ownership.files.set(watch);
+        }
     }
 
-    /// The socket file can outlive the listener. Its watch ends on
-    /// disconnect. The file watch above sees a new listener arrive.
+    /// The host can replace the socket while its previous listener still
+    /// serves connections. Subscribe to the one that owns the path now.
     fn watch_ownership(&self) {
         self.watch_account_files();
         let Some(socket) = self.pool.host() else { return };
         let weak = self.self_weak.lock().unwrap().clone();
         let mut watch = self.ownership.stream.lock().unwrap();
-        if watch.is_some() {
+        let stamp = crate::pool::socket_stamp(&socket);
+        if watch.as_ref().is_some_and(|current| Some(current.stamp) == stamp) {
             return;
         }
-        let Ok(mut stream) = UnixStream::connect(socket) else { return };
-        if stream.write_all(b"{\"do\":\"watch\"}\n").is_err() {
+        watch.take();
+        let Some(stamp) = stamp else { return };
+        let Ok(mut stream) = crate::pool::connect_to(&socket) else { return };
+        if crate::pool::socket_stamp(&socket) != Some(stamp) || stream.set_write_timeout(Some(Duration::from_secs(1))).is_err() || stream.write_all(b"{\"do\":\"watch\"}\n").is_err() {
             return;
         }
-        let Ok(copy) = stream.try_clone() else { return };
-        *watch = Some(copy);
-        std::thread::spawn(move || {
-            let mut reader = BufReader::new(stream);
+        let stream = Arc::new(stream);
+        *watch = Some(Subscription { stamp, stream: stream.clone() });
+        let started = std::thread::Builder::new().name("pool-ownership".into()).spawn(move || {
+            let mut reader = BufReader::new(stream.as_ref());
             let mut last = None;
             loop {
                 let mut line = String::new();
@@ -313,10 +323,18 @@ impl ArmadaEngine {
                 }
             }
             if let Some(engine) = weak.upgrade() {
+                if !engine.ownership.stream.lock().unwrap().as_ref().is_some_and(|current| Arc::ptr_eq(&current.stream, &stream)) {
+                    return;
+                }
+                // A peer that rejects watches must not cause an immediate
+                // reconnect loop. Refresh once before retiring this stream.
                 engine.account_holds();
-                engine.ownership.stream.lock().unwrap().take();
+                engine.ownership.stream.lock().unwrap().take_if(|current| Arc::ptr_eq(&current.stream, &stream));
             }
         });
+        if started.is_err() {
+            watch.take();
+        }
     }
 
     pub(super) fn pool_for_requests(&self) -> PoolAt {

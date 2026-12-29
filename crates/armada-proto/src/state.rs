@@ -357,6 +357,10 @@ pub struct AgentView {
     /// provider's key may be one). None from a daemon from before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub env_names: Vec<String>,
+    /// Whether this agent's PI_CODING_AGENT_DIR matches the host's Pi folder.
+    /// The daemon compares the paths without sending either one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pi_default_folder: bool,
     /// The tools its harness is denied (`policy.deny_tools`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deny_tools: Vec<String>,

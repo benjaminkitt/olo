@@ -47,6 +47,24 @@ pub enum PoolAt {
 
 pub(crate) const PROGRAMS: [CliKind; 3] = [CliKind::Claude, CliKind::Codex, CliKind::Antigravity];
 
+pub(crate) type SocketStamp = (u64, u64, i64, i64);
+
+pub(crate) fn socket_stamp(path: &Path) -> Option<SocketStamp> {
+    use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
+    let meta = std::fs::metadata(path).ok()?;
+    meta.file_type().is_socket().then(|| (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()))
+}
+
+/// Linux returns WouldBlock when a Unix listener's queue is full.
+/// A blocking connect can wait forever before the reply timeout starts.
+pub(crate) fn connect_to(path: impl AsRef<Path>) -> std::io::Result<UnixStream> {
+    let socket = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)?;
+    socket.set_nonblocking(true)?;
+    socket.connect(&socket2::SockAddr::unix(path)?)?;
+    socket.set_nonblocking(false)?;
+    Ok(socket.into())
+}
+
 impl PoolAt {
     /// A named test socket has its own markers beside it. No isolated
     /// daemon ever looks in the account's configuration folder.
@@ -190,11 +208,10 @@ impl PoolAt {
     fn connect(&self) -> Result<UnixStream, String> {
         match self {
             PoolAt::Nowhere => Err(NOWHERE.to_owned()),
-            PoolAt::Account(olo) => [olo.join("pool-host.sock"), olo.join("pool.sock")]
-                .iter()
-                .find_map(|path| UnixStream::connect(path).ok())
-                .ok_or_else(|| "No Token Manager answered. Check Token Manager or the host service.".to_owned()),
-            PoolAt::Named(sock) => UnixStream::connect(sock).map_err(|e| format!("No Token Manager answers at {} ({POOL_SOCK_ENV}): {e}", sock.display())),
+            PoolAt::Account(olo) => connect_to(olo.join("pool-host.sock"))
+                .or_else(|e| if e.kind() == std::io::ErrorKind::WouldBlock { Err(e) } else { connect_to(olo.join("pool.sock")) })
+                .map_err(|_| "No Token Manager answered. Check Token Manager or the host service.".to_owned()),
+            PoolAt::Named(sock) => connect_to(sock).map_err(|e| format!("No Token Manager answers at {} ({POOL_SOCK_ENV}): {e}", sock.display())),
         }
     }
 
@@ -332,6 +349,22 @@ fn read_status(said: &Value, proxy_port: u64, now: i64) -> PoolStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_pool_accept_queue_cannot_block_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pool.sock");
+        let listener = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None).unwrap();
+        listener.bind(&socket2::SockAddr::unix(&path).unwrap()).unwrap();
+        listener.listen(0).unwrap();
+        let _queued = UnixStream::connect(&path).unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        let caller = std::thread::spawn(move || send.send(PoolAt::Named(path).switches()).unwrap());
+        let answer = receive.recv_timeout(Duration::from_secs(2));
+        drop(listener);
+        caller.join().unwrap();
+        assert!(matches!(answer, Ok(TokenPool::Unavailable)), "a full queue held the caller past its reply deadline");
+    }
 
     /// What the pool says of its accounts is what Armada shows of them: what each has
     /// left (its fullest window's), when that comes back, what it did in the last hour,

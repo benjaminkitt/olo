@@ -406,8 +406,7 @@ pub struct ScreenManager {
     /// Per-run `list_for` cache keyed by `(run_dir, screens_state_dir)`, validated by
     /// lightweight directory mtime stamps and cleared on mutations or inotify events.
     listed_for: Mutex<ListedFor>,
-    /// What the installed `olo-screen` supports, cached by `(len, modified)`.
-    tool_caps: Mutex<Option<((u64, std::time::SystemTime), ToolCaps)>>,
+    tool_caps: Mutex<Option<(crate::host_sync::FileStamp, ToolCaps)>>,
 }
 
 #[derive(Default)]
@@ -776,10 +775,8 @@ impl ScreenManager {
         };
         let asked = Instant::now();
         let owned = self.db.list_screens().unwrap_or_default();
-        let answered = match self.tool(&["list"]).and_then(|mut tool| tool.output().map_err(|e| e.to_string())) {
-            Ok(out) if out.status.success() => parse_screen_list(&out.stdout),
-            _ => None,
-        };
+        let answered =
+            self.tool(&["list"]).ok().and_then(|mut tool| crate::host_sync::run_command_bounded(&mut tool, Duration::from_secs(5), 4 * 1024 * 1024)).and_then(|bytes| parse_screen_list(&bytes));
         let mut listed = self.listed.lock().unwrap_or_else(|e| e.into_inner());
         if generation < listed.watermark {
             return match &listed.verified {
@@ -980,11 +977,10 @@ impl ScreenManager {
         Ok(info)
     }
 
-    /// Capabilities of the host's installed `olo-screen`, cached by `(len, modified)`.
+    /// Capabilities of the installed `olo-screen`.
     fn tool_caps(&self) -> Option<ToolCaps> {
         let program = self.program();
-        let meta = std::fs::metadata(&program).ok()?;
-        let key = (meta.len(), meta.modified().ok()?);
+        let key = crate::host_sync::FileStamp::read(&program)?;
         let mut known = self.tool_caps.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((of, caps)) = &*known
             && *of == key
@@ -992,6 +988,9 @@ impl ScreenManager {
             return Some(*caps);
         }
         let caps = inspect_program(&program)?;
+        if crate::host_sync::FileStamp::read(&program) != Some(key) {
+            return None;
+        }
         *known = Some((key, caps));
         Some(caps)
     }

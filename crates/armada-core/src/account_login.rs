@@ -576,7 +576,7 @@ impl Stage {
         let id = format!("{:016x}", u64::from_le_bytes(id));
         let program = lease.program.as_str();
         let root = pool.folder(&lease.engine.home_dir).ok_or(io::ErrorKind::NotFound)?.join("managed").join(program).join(format!(".login-{id}"));
-        let mut stream = UnixStream::connect(pool.host().ok_or(io::ErrorKind::NotFound)?)?;
+        let mut stream = crate::pool::connect_to(pool.host().ok_or(io::ErrorKind::NotFound)?)?;
         *session.pool.lock().unwrap() = Some(stream.try_clone()?);
         if session.stop.load(Ordering::Acquire) || Instant::now() >= deadline {
             return Err(io::ErrorKind::Interrupted.into());

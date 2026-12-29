@@ -1536,6 +1536,7 @@ impl Db {
             tags: a.manifest.tags.clone(),
             // (The names alone: a value may be a provider's key.)
             env_names: a.manifest.env.keys().cloned().collect(),
+            pi_default_folder: false,
             deny_tools: a.manifest.policy.deny_tools.clone(),
             flags: a.manifest.flags.clone(),
             cli: a.manifest.cli,
@@ -3380,7 +3381,7 @@ impl Db {
             let c = self.read_conn();
             c.query_row("SELECT record_json FROM jobs WHERE job_id = ?1", params![job_id], |r| r.get(0)).optional()?
         };
-        Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
+        Ok(raw.as_deref().map(serde_json::from_str).transpose()?)
     }
 
     pub fn list_inbox(&self, tree_id: &str, handle: &str, pinned_only: bool) -> Result<Vec<InboxItem>, DbError> {
@@ -3624,8 +3625,10 @@ impl Db {
     pub fn list_pins(&self, tree_id: &str) -> Result<Vec<olo_armada_proto::PinInfo>, DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = c.prepare("SELECT pin_json FROM pins WHERE tree_id = ?1 ORDER BY created_at DESC, name")?;
-        let rows = stmt.query_map(params![tree_id], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
-        let mut pins: Vec<olo_armada_proto::PinInfo> = rows.iter().filter_map(|json| serde_json::from_str(json).ok()).collect();
+        let mut pins = Vec::new();
+        for row in stmt.query_map(params![tree_id], |r| r.get::<_, String>(0))? {
+            pins.push(serde_json::from_str(&row?)?);
+        }
         pin_board::fill(&c, tree_id, None, &mut pins)?;
         Ok(pins)
     }
@@ -3651,7 +3654,7 @@ impl Db {
         let mut stmt = c.prepare("SELECT pin_json FROM pins WHERE tree_id = ?1 AND name = ?2")?;
         let mut rows = stmt.query_map(params![tree_id, name], |r| r.get::<_, String>(0))?;
         let mut pin: Option<olo_armada_proto::PinInfo> = match rows.next() {
-            Some(json) => serde_json::from_str(&json?).ok(),
+            Some(json) => Some(serde_json::from_str(&json?)?),
             None => None,
         };
         if let Some(pin) = pin.as_mut() {

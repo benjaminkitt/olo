@@ -5604,6 +5604,9 @@ impl ArmadaEngine {
         let pty_id = live.as_ref().map(|s| s.pty_id.clone());
         let pid = live.as_ref().filter(|s| s.is_alive()).map(|s| s.pid);
         let mut view = self.db.to_agent_view(stored, pty_id, pid);
+        if view.cli == CliKind::Pi {
+            view.pi_default_folder = self.uses_default_pi_folder(&stored.manifest);
+        }
         if let Some(live_sess) = live.as_ref().filter(|s| s.is_alive()) {
             // For live runs, rely exclusively on the pty_id-scoped live_resources entry
             // (defaulting to zero on a miss) so a stale in-flight look from a predecessor
@@ -6676,6 +6679,7 @@ impl ArmadaEngine {
         let tree = self.db.get_tree(&tree_id).map_err(dbe)?;
         let agents = self.db.list_stored_agents(Some(&tree_id)).map_err(dbe)?;
         let mut views = Vec::new();
+        let mut held = Vec::new();
         for stored in agents {
             if let Some(ref t) = tag
                 && !stored.manifest.tags.iter().any(|x| x == t)
@@ -6717,10 +6721,17 @@ impl ArmadaEngine {
                     views.push(self.view_of(&now));
                     continue;
                 }
+                Err((code, why)) if code == "account_hold" => {
+                    held.push(format!("Couldn’t start `{}`. {why}", stored.manifest.handle));
+                    continue;
+                }
                 started => started?,
             };
             self.last_provider_start.lock().unwrap().insert(provider, Instant::now());
             views.push(view);
+        }
+        if !held.is_empty() {
+            return Err(("account_hold".into(), held.join("\n")));
         }
         Ok(ResponseData::Agents(views))
     }
@@ -9597,10 +9608,13 @@ impl ArmadaEngine {
                         }
                         // (Its sockets where they fit, or it isn't opened, its agent running on.)
                         crate::screens::sockets_fit(&ep.run, &crate::screens::screen_name(&name)).map_err(|e| ("screen_error".to_owned(), e))?;
-                        let agent = self.db.get_agent_by_id(&ep.agent_id).map_err(dbe)?;
                         let run = self.agent_screens_run(&ep)?;
                         let ctx = run.as_ctx();
-                        let running = self.screens.list_for(&ctx).iter().filter(|s| s.running).count() as u32;
+                        let _start = ctx.supervisor.screen_start.lock().unwrap_or_else(|e| e.into_inner());
+                        let agent = self.db.get_agent_by_id(&ep.agent_id).map_err(dbe)?;
+                        let listed =
+                            self.screens.list_for_checked(&ctx).ok_or_else(|| ("screen_error".to_owned(), format!("Couldn’t list the screens for `{}` to check its limit. Try again.", ep.handle)))?;
+                        let running = listed.iter().filter(|s| s.running).count() as u32;
                         if running >= agent.manifest.policy.max_screens {
                             return Err(("max_screens_exceeded".into(), format!("agent `{}` is limited to {} Agent Screen(s)", ep.handle, agent.manifest.policy.max_screens)));
                         }
@@ -18169,6 +18183,55 @@ esac
             })
             .last();
         assert!(pushed.is_some_and(|rows| rows.iter().any(|s| s.screen_id == "qa" && s.running)), "the old completed watch overtook the newer request");
+    }
+
+    #[test]
+    fn screen_limit_needs_a_verified_list() {
+        use std::io::{BufRead as _, Write as _};
+        let (engine, _dir) = test_engine();
+        crate::screens::tests::stand_in_olo(&engine.home_dir);
+        let mut manifest = AgentManifest::minimal("t", "lead", CliKind::Claude, engine.home_dir.to_str().unwrap());
+        manifest.policy.max_screens = 1;
+        let agent = engine.db.upsert_agent(&manifest).unwrap();
+        let endpoint = engine.endpoints.open(&engine, "t", "lead", &agent.agent_id, true).unwrap();
+        let stream = std::os::unix::net::UnixStream::from(endpoint.take_supervised().unwrap().try_clone().unwrap());
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        stream.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+        let seen = std::thread::scope(|scope| {
+            let peer = scope.spawn(|| {
+                let mut reader = std::io::BufReader::new(&stream);
+                let mut line = String::new();
+                let mut starts = 0;
+                let mut answers = [(1, ""), (0, r#"[{"name":"first"}]"#), (0, r#"[{"name":"first","state":"running"}]"#)].into_iter();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+                    let ask: olo_armada_pty::SuperviseAsk = serde_json::from_str(&line).unwrap();
+                    line.clear();
+                    let (code, stdout) = if ask.argv[1] == "start" {
+                        starts += 1;
+                        (1, "")
+                    } else {
+                        answers.next().unwrap()
+                    };
+                    let reply = olo_armada_pty::SuperviseAnswer { id: ask.id, code, stdout: stdout.into(), stderr: String::new() };
+                    writeln!(&stream, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+                }
+                starts
+            });
+            let answers = [1, 2, 3].map(|id| {
+                engine
+                    .handle(RpcEnvelope {
+                        id,
+                        caller: agent_caller(&engine, "t", "lead"),
+                        request: Request::ScreenCreate { name: "second".into(), width: 1280, height: 800, assign_agent: Some("lead".into()), initial_command: None },
+                    })
+                    .error_code
+            });
+            engine.endpoints.retire_run("t", "lead", endpoint.spawn);
+            drop(endpoint);
+            (peer.join().unwrap(), answers)
+        });
+        assert_eq!(seen.0, 0, "a failed or malformed listing let the agent start another screen");
+        assert_eq!(seen.1, ["screen_error", "screen_error", "max_screens_exceeded"].map(|code| Some(code.to_owned())));
     }
 
     #[test]

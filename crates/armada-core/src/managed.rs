@@ -201,7 +201,7 @@ impl Selection<'_> {
             { Ok(Vec::new()) }
             #[cfg(not(test))]
             {
-                let stream = UnixStream::connect(pool.host().ok_or(Retry)?).map_err(|_| Retry)?;
+                let stream = super::connect_to(pool.host().ok_or(Retry)?).map_err(|_| Retry)?;
                 let (host, _) = crate::endpoints::peer_cred(&stream).ok_or(Uncertain)?;
                 let mut pids = processes(&[])?;
                 pids.retain(|&pid| pid != host as i32);
@@ -258,7 +258,7 @@ impl Selection<'_> {
         let request = json!({"do":action,"run":{
             "provider":self.cli.as_str(), "generation":self.generation, "id":self.id, "operation":self.operation
         }});
-        let mut socket = UnixStream::connect(pool.host().ok_or(Retry)?).map_err(|_| Retry)?;
+        let mut socket = super::connect_to(pool.host().ok_or(Retry)?).map_err(|_| Retry)?;
         socket.set_read_timeout(Some(WITHIN)).map_err(|_| Retry)?;
         socket.set_write_timeout(Some(WITHIN)).map_err(|_| Retry)?;
         writeln!(socket, "{request}").map_err(|_| Retry)?;
@@ -641,7 +641,7 @@ impl Session {
     pub(crate) unsafe fn adopt(engine: &Arc<crate::ArmadaEngine>, pool: &PoolAt, home: &Path, selection: Selection<'_>, writer: WriterFile) -> Result<Self> {
         let cli = selection.cli;
         let root = selection.root(pool, home)?;
-        let host = UnixStream::connect(pool.host().ok_or(Retry)?).map_err(|_| Retry)?;
+        let host = super::connect_to(pool.host().ok_or(Retry)?).map_err(|_| Retry)?;
         // SAFETY: the caller has supplied its inherited descriptor.
         let mut stream = unsafe { writer.take(&host)? };
         stream.write_all(b"S").map_err(|_| Retry)?;
@@ -746,7 +746,7 @@ impl Launch<'_> {
                 report(state);
             };
             let session = launch.prepare_with(&mut cfg, &mut store, stop.clone(), outcome, install, move || {
-                let host = UnixStream::connect(&socket).map_err(|_| Retry)?;
+                let host = super::connect_to(&socket).map_err(|_| Retry)?;
                 let (pid, _) = crate::endpoints::peer_cred(&host).ok_or(Uncertain)?;
                 #[cfg(not(test))]
                 let mut pids = processes(&roots)?;
@@ -871,7 +871,7 @@ impl PoolAt {
         let request = json!({"do":"native_switch", "change":{
             "provider":cli.as_str(), "generation":generation, "operation":change.operation, "from":change.from, "to":change.to
         }});
-        let mut socket = UnixStream::connect(self.host().ok_or(Retry)?).map_err(|_| Retry)?;
+        let mut socket = super::connect_to(self.host().ok_or(Retry)?).map_err(|_| Retry)?;
         socket.set_read_timeout(Some(WITHIN)).map_err(|_| Retry)?;
         socket.set_write_timeout(Some(WITHIN)).map_err(|_| Retry)?;
         writeln!(socket, "{request}").map_err(|_| Retry)?;

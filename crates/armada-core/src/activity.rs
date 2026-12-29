@@ -5218,6 +5218,10 @@ mod tests {
     }
 
     fn pin(eng: &Arc<ArmadaEngine>, name: &str) {
+        set_pin(eng, name).unwrap();
+    }
+
+    fn set_pin(eng: &Arc<ArmadaEngine>, name: &str) -> Result<ResponseData, String> {
         let b1 = agent_caller(eng, "site", "b-1");
         ask(
             eng,
@@ -5236,7 +5240,6 @@ mod tests {
                 board: None,
             },
         )
-        .unwrap();
     }
 
     /// A page says the newest `PINS_NEW_MOST` pins new to the person, two events each at
@@ -6129,6 +6132,48 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_damaged_pin_cannot_be_replaced_or_dropped_from_the_board() {
+        let at = Late::new();
+        pin(&at.eng, "notes");
+        at.settled();
+        at.eng.db.pin_band_add("site", PinBand { name: "Today".into(), folded: false, folded_by: Default::default() }, 0).unwrap();
+        let mut build = at.eng.db.get_pin("site", "build").unwrap().unwrap();
+        build.band = Some("Today".into());
+        at.eng.db.save_pin(&build).unwrap();
+        let kim = person("kim");
+        let db = rusqlite::Connection::open(at.eng.db.path()).unwrap();
+        let read = || db.query_row("SELECT pin_json FROM pins WHERE tree_id = 'site' AND name = 'build'", [], |row| row.get::<_, String>(0)).unwrap();
+        let put = |data: &str| assert_eq!(db.execute("UPDATE pins SET pin_json = ?1 WHERE tree_id = 'site' AND name = 'build'", [data]).unwrap(), 1);
+        let original = read();
+        let pushes = at.eng.subscribe_push();
+        at.writer_asleep(|| {
+            put("{}");
+            let list = ask(&at.eng, &kim, Request::PinList { tree_id: "site".into() });
+            let told = at.eng.pins_told("site");
+            let rename = ask(&at.eng, &kim, Request::PinBands { tree_id: "site".into(), ask: PinBandAsk::Rename { name: "Today".into(), to: "Yesterday".into() } });
+            let fold = ask(&at.eng, &kim, Request::PinFold { tree_id: "site".into(), names: vec![], fold: Some(true), ids: vec![], mine: false, bands: vec![] });
+            let change = set_pin(&at.eng, "build");
+            assert_eq!(at.eng.db.pin_bands("site").unwrap()[0].name, "Today");
+            assert!(!at.eng.db.get_pin("site", "notes").unwrap().unwrap().is_folded_for(None));
+            assert_eq!(read(), "{}", "PinSet overwrote a pin that the daemon could not read");
+            for answer in [rename, fold, change, list] {
+                assert!(answer.unwrap_err().contains("db_error"));
+            }
+            assert!(told.is_err());
+            put(&original);
+        });
+        at.settled();
+        let mut boards = pushes.try_iter().filter_map(|push| match push {
+            ServerPush::PinsUpdated { pins, .. } => Some(pins),
+            _ => None,
+        });
+        let mut names: Vec<_> = boards.next().expect("the repaired board was never sent").into_iter().map(|pin| pin.name).collect();
+        names.sort();
+        assert_eq!(names, ["build", "notes"]);
+        assert!(boards.next().is_none());
+    }
+
     /// What is done of a project's pins is told to its apps, whatever couldn't be read or saved
     /// after it: right after another push too, the last they are told is what is kept. (Faults: a
     /// band renamed, one pin of two folded, a comment and a press were saved and refused, and told
@@ -6715,7 +6760,7 @@ mod tests {
     #[test]
     fn a_pin_removed_takes_what_cannot_be_read_of_its_thread() {
         const BYTES: &str = "pin = CAST(pin AS BLOB)";
-        let cases: [(&str, &str, &[&str]); 9] = [
+        let cases: [(&str, &str, &[&str]); 11] = [
             ("pin_comments", BYTES, &["lead"]),
             ("pin_comments", "pin = X'00'", &["lead"]),
             // (For nobody: no receipt says which pin it is on.)
@@ -6723,6 +6768,9 @@ mod tests {
             ("pin_comment_receipts", BYTES, &["lead"]),
             ("pin_comment_receipts", "pin = X'00'", &["lead"]),
             ("pin_comment_receipts", "comment = X'00'", &["lead"]),
+            // A damaged receipt must never claim another pin's comment.
+            ("pin_comment_receipts", "comment = CAST((SELECT id FROM pin_comments WHERE pin = 'build') AS BLOB)", &["lead"]),
+            ("pin_comment_receipts", "comment = (SELECT id FROM pin_comments WHERE pin = 'build'), recipient = 'other'", &["lead"]),
             ("pin_threads", BYTES, &["lead"]),
             ("pin_comment_seen", BYTES, &["lead"]),
             ("pin_person_folds", BYTES, &["lead"]),

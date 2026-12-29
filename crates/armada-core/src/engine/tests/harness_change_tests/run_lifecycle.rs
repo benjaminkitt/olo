@@ -60,7 +60,10 @@ fn job_lookup_distinguishes_database_failure_from_absence() {
     let job = olo_armada_proto::job_handle("test");
     let code = || eng.pty_target(&CallerContext::operator(), "t", &job).err().unwrap().0;
     assert_eq!(code(), "no_job");
-    rusqlite::Connection::open(eng.db.path()).unwrap().execute_batch("ALTER TABLE jobs RENAME TO unavailable").unwrap();
+    let db = rusqlite::Connection::open(eng.db.path()).unwrap();
+    db.execute("INSERT INTO jobs(job_id, tree_id, record_json, updated_at) VALUES ('test', 't', '{}', 0)", []).unwrap();
+    assert_eq!(code(), "db_error", "a damaged job was reported as missing");
+    db.execute_batch("ALTER TABLE jobs RENAME TO unavailable").unwrap();
     assert!(eng.db.get_job("test").is_err());
     assert_eq!(code(), "db_error");
 }
