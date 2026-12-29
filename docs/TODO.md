@@ -19999,8 +19999,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P2 · Agent Pins submission, source-revision, and attachment pre-existing races (`apps/armada/src/{pins.rs:1012-1027,1257-1288,1327-1342,1421,1462,1564,2754-2760,2787,pins/forms.rs:12-19,37-38,pin_attach.rs:304-309}`, `crates/armada-core/src/{engine.rs:7685,10045,pin_source.rs:658-661,709-733}`, `crates/armada-proto/src/pin_view.rs:594-611`):** (a) Compare submitted field revision before clearing a non-keep field on Send success so edits typed during a slow Send are not wiped; (b) guard duplicate field/select IDs and reserve `"row"` cleanly; (c) bind pin source Update Now and Stop Updating alerts to `source.set_at` (not `PinOf` alone, since replacing a pin's source command keeps the same pin `created_at`; pin-creation identity checks landed in `53021ad10`, `069f3838e`); (d) skip attachment pruning on failed/unknown `PinList` replies and include grid cell counts when checking attach-block visibility in `pin_view.rs`.
 - **P2 (DESIGN READY) · `olo-portal` Remote Control dialog & screen picker default to `Allow` with immediate focus (`apps/portal/src/{access.rs:251-255,ui.rs:69,picker.rs:350}`):** Pressing Return while typing can grant computer control unintentionally; make the refusing button default, have Return and Escape refuse, and ignore `Allow` clicks/keys for the first 0.5 s (matching Rex's Run Command sheet).
 - **P2 · `olo-portal` reload deferred during active screen share leaves dialogs broken (`apps/portal`):** While a screen share keeps the old `olo-portal` alive across `app_server` reload, the old process has no compositor windows, so portal dialogs (including file panels) cannot open until the share ends.
-- **P2 · `olo-portal` second `--bus` launch clears `sharing.json` before bus ownership (`apps/portal/src/{main.rs:480,portal.rs:488,520,530}`, `crates/protocol/src/sharing.rs:57,87-90`):** Defer clearing shared display `sharing.json` until bus connection and name ownership succeed.
-- **P2 · `olo-portal` screen picker falls back to another same-title window if the selected window closes before Share (`crates/capture/src/lib.rs:94-106`, `apps/portal/src/{portal.rs:228,251,261,main.rs:193}`):** Require exact window IDs for initial picker shares and thumbnails, reserving name fallback for `again()` with `id == 0`.
 - **P2 · `crates/armada-core` tests embed a host account name in 52 places across 14 files (`crates/armada-core/src/{account_admission_tests,activity,endpoints,engine,files,integration_tests,managed_tests,pin_source,programs,scrollback,skills,slot_size,vault_wire}.rs`, `engine/tests/rules_folder.rs`):** Replace all occurrences with a fictional test username (e.g. `"kim"` or `"ada"`).
 - **P2 · Text engine missing Unicode Bidirectional Algorithm (UBA) run reordering (`crates/interface/src/platform/linux/text_system.rs:782-816`):** Font-split runs (Noto Sans spaces + fallback Hebrew/Arabic words) place RTL words left-to-right; fix run reordering alongside bidi caret, selection, and wrapping.
 - **P2 · Login screen cannot change an expired password (`crates/greet/src/pam.rs`):** Handle `PAM_NEW_AUTHTOK_REQD` via `pam_chauthtok` so users with expired passwords can sign in at the login screen.
@@ -38144,6 +38142,20 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Screen sharing keeps the selected window and the Stop action (`5bf871685`).**~~
+  If a window closes before Share, the portal refuses to capture a
+  different window with the same title. A second portal that cannot
+  acquire the bus name leaves the running portal's shares in Deskbar.
+  Both regression tests failed before the fix and passed after it.
+- ~~**Activity Monitor tree clicks after scrolling (#300, `e07129b51`).**~~
+  The process list locates a triangle at the time of the click. The
+  headless test folds and reopens a branch after scrolling down and
+  sideways.
+- ~~**NixOS portal discovery (#306, `a291eb0c1`).**~~
+  Olo's service drop-in clears the NixOS backend directory override for
+  xdg-desktop-portal. The session test checks the file Olo writes.
+  A full NixOS login still needs a screen sharing check.
 
 - ~~**Armada threaded `oa` replies, expandable Messages drawer, and linked Activity Messages (`b33062ce9`).**~~
   Added `oa reply ID TEXT` and `oa thread ID`, one-time turn-end unanswered-reply reminders (`InboxKind::ReplyUnanswered`) with last-terminal-words fallback and original-event-scoped `stood_in` corrections across overlapping Claude previews, expandable Messages drawer above the agent message bar, `Activity ▸ Messages` with thread jump and per-agent visibility (`MayRead`), `TextField::owner_pastes` draft-bound clipboard paste, `PastedRemove` unlink failure reporting, 13-language localization, 3 journal screenshots, and `oa tell --to-session` (keeping `--reply-to`), plus `fleet.rs` `"You → ..."` attribution.
