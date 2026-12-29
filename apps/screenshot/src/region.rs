@@ -64,9 +64,9 @@ fn keep_shape(a: Point<Pixels>, z: Point<Pixels>, ratio: f32) -> Point<Pixels> {
 /// drawn), or None if it couldn't be taken.
 struct Frozen(Option<String>, Option<(image::RgbaImage, Arc<RenderImage>)>);
 
-/// The part chosen: the output's picture and a rectangle in its pixels,
-/// and which output that is.
-type Cut = (Arc<image::RgbaImage>, [u32; 4], Option<String>);
+/// The output's picture, the selected rectangle in pixels, the name
+/// of the output and the number of pixels per point when selected.
+type Cut = (Arc<image::RgbaImage>, [u32; 4], Option<String>, f64);
 
 /// What the overlays (one a screen, each on a looper of its own) share.
 struct Shared {
@@ -183,7 +183,7 @@ impl Overlay {
         let y = ((f32::from(s.top() - bounds.top()) * k).round() as u32).min(ih - 1);
         let w = ((f32::from(s.size.width) * k).round() as u32).clamp(1, iw - x);
         let h = ((f32::from(s.size.height) * k).round() as u32).clamp(1, ih - y);
-        Some((self.image.clone(), [x, y, w, h], self.output.clone()))
+        Some((self.image.clone(), [x, y, w, h], self.output.clone(), f64::from(k)))
     }
 
     fn pressed(&mut self, e: &MouseDownEvent, cx: &mut Cx<Self>) {
@@ -490,11 +490,12 @@ fn freeze(cut: Arc<Mutex<Option<Cut>>>, pick: Option<Arc<Mutex<Option<[u8; 3]>>>
 pub fn run(to: Option<(&Path, capture::Format)>) -> Result<Option<(PathBuf, olo_protocol::notifications::FileId, Option<String>)>, String> {
     let cut: Arc<Mutex<Option<Cut>>> = Arc::default();
     freeze(cut.clone(), None);
-    let Some((image, [x, y, w, h], display)) = cut.lock().unwrap_or_else(|e| e.into_inner()).take() else { return Ok(None) };
+    let Some((image, [x, y, w, h], display, scale)) = cut.lock().unwrap_or_else(|e| e.into_inner()).take() else { return Ok(None) };
     let settings = Settings::load();
     let crop = image::imageops::crop_imm(image.as_ref(), x, y, w, h).to_image();
     let png = capture::scratch_path();
-    crop.save_with_format(&png, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    let file = std::fs::File::create(&png).map_err(|e| e.to_string())?;
+    olo_xdg::write_screenshot_png(std::io::BufWriter::new(file), crop.dimensions(), &crop, scale).map_err(|e| e.to_string())?;
     let shot = Shot { png: png.clone(), image: Arc::new(crop) };
     let r = match to {
         Some((path, format)) => capture::save(&shot, path, format),
@@ -510,7 +511,7 @@ pub fn run(to: Option<(&Path, capture::Format)>) -> Result<Option<(PathBuf, olo_
 pub fn pick_region() -> Option<(Option<String>, [u32; 4])> {
     let cut: Arc<Mutex<Option<Cut>>> = Arc::default();
     freeze(cut.clone(), None);
-    let (_, rect, output) = cut.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+    let (_, rect, output, _) = cut.lock().unwrap_or_else(|e| e.into_inner()).take()?;
     Some((output, rect))
 }
 

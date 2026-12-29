@@ -11,7 +11,7 @@
 
 use std::{
     collections::HashMap,
-    io::{BufReader, Read},
+    io::{BufRead, BufReader, Read, Seek},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
 };
@@ -19,16 +19,39 @@ use std::{
 use olo_kit::RenderImage;
 use olo_xdg::file;
 
+/// Natural dimensions in points, before fitting to a page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImageSize(f32, f32);
+
+impl ImageSize {
+    fn new(pixels: (u32, u32), per_metre: Option<(u32, u32)>) -> Self {
+        let dpi = |ppm: u32| {
+            // PNG rounds to a whole pixel per metre. Recover whole DPI when
+            // the rounding error could otherwise change a half-point tie.
+            let n = ppm as f64 * 0.0254;
+            if (n - n.round()).abs() <= 0.0254 / 2.0 { n.round() as f32 } else { n as f32 }
+        };
+        let (x, y) = per_metre.map_or((96.0, 96.0), |(x, y)| (dpi(x), dpi(y)));
+        Self(pixels.0.max(1) as f32 * 72.0 / x, pixels.1.max(1) as f32 * 72.0 / y)
+    }
+}
+
+impl From<(u32, u32)> for ImageSize {
+    fn from(pixels: (u32, u32)) -> Self {
+        Self::new(pixels, None)
+    }
+}
+
 #[cfg(test)]
 #[path = "../../../tools/dev/test_invocation.rs"]
 mod test_invocation;
 
 /// A picture decoded on a worker (sent to the app).
-pub struct Loaded(pub PathBuf, pub Result<Arc<RenderImage>, String>);
+pub struct Loaded(pub PathBuf, pub Result<(Arc<RenderImage>, ImageSize), String>);
 
 enum Slot {
     Loading,
-    Ready(Arc<RenderImage>),
+    Ready(Arc<RenderImage>, ImageSize),
     Failed,
 }
 
@@ -44,9 +67,8 @@ pub struct Pictures {
     pasted: Pasted,
 }
 
-/// A pasted picture decoded whole, and its size in pixels as its file has
-/// it: None when it can't be read.
-pub type Decoded = Option<(Arc<RenderImage>, (u32, u32))>;
+/// A decoded picture and its natural size on paper.
+pub type Decoded = Option<(Arc<RenderImage>, ImageSize)>;
 
 /// The pictures pasted in a window, each decoded once, on the worker of
 /// the paste that first asks for it. A paste of the same picture while it
@@ -125,8 +147,13 @@ impl Pictures {
     /// `path`'s picture once it's loaded (its loading started the first
     /// time it's asked for; one on the web fetched first).
     pub fn image(&mut self, path: &Path) -> Option<Arc<RenderImage>> {
+        self.image_sized(path).map(|(image, _)| image)
+    }
+
+    /// Layout uses the original dimensions even when the drawing is a thumbnail.
+    pub fn image_sized(&mut self, path: &Path) -> Decoded {
         match self.slots.get(path) {
-            Some(Slot::Ready(t)) => Some(t.clone()),
+            Some(Slot::Ready(t, size)) => Some((t.clone(), *size)),
             Some(_) => None,
             None => {
                 self.slots.insert(path.to_owned(), Slot::Loading);
@@ -135,8 +162,8 @@ impl Pictures {
                     let url = self.web.get(&path).cloned();
                     std::thread::spawn(move || {
                         let r = match url {
-                            Some(url) if !path.exists() => fetch(&url, &path).and_then(|_| decode(&path)),
-                            _ => decode(&path),
+                            Some(url) if !path.exists() => fetch(&url, &path).and_then(|_| decode_sized(&path)),
+                            _ => decode_sized(&path),
                         };
                         send(Loaded(path, r));
                     });
@@ -155,7 +182,7 @@ impl Pictures {
     /// A worker's picture, kept.
     pub fn loaded(&mut self, l: Loaded) {
         let slot = match l.1 {
-            Ok(image) => Slot::Ready(image),
+            Ok((image, size)) => Slot::Ready(image, size),
             Err(_) => Slot::Failed,
         };
         self.slots.insert(l.0, slot);
@@ -203,49 +230,52 @@ fn fetch(url: &str, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn decode(path: &Path) -> Result<Arc<RenderImage>, String> {
-    decode_sized(path).map(|(image, _)| image)
-}
-
-/// The picture at `path` decoded whole, as it's drawn, and its size in
-/// pixels as its file has it. On a worker.
-pub fn decode_sized(path: &Path) -> Result<(Arc<RenderImage>, (u32, u32)), String> {
+/// Decode the picture and read its density from the same file on a worker.
+pub fn decode_sized(path: &Path) -> Result<(Arc<RenderImage>, ImageSize), String> {
     #[cfg(test)]
     tests::DECODED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let (img, _) = olo_images::open(path)?;
-    let px = (img.width(), img.height());
+    let mut file = olo_images::open_regular(path).map_err(|e| e.to_string())?;
+    let (img, format) = olo_images::open_file(&file, path)?;
+    let pixels = (img.width(), img.height());
+    let mut size = ImageSize::from(pixels);
+    if format == "PNG"
+        && file.rewind().is_ok()
+        && let Some(header) = olo_xdg::png_size(BufReader::new(file.take(MOST_LOCAL_BYTES)))
+    {
+        // The decoder may have turned the picture to match its orientation.
+        size = ImageSize::new(pixels, header.per_metre.map(|(x, y)| if header.pixels == pixels { (x, y) } else { (y, x) }));
+    }
     let img = if img.width().max(img.height()) > MOST { img.thumbnail(MOST, MOST) } else { img };
     // (The kit's pictures are BGRA, alpha straight.)
     let mut bgra = img.to_rgba8();
     for p in bgra.pixels_mut() {
         p.0.swap(0, 2);
     }
-    Ok((Arc::new(RenderImage::new([image::Frame::new(bgra)])), px))
+    Ok((Arc::new(RenderImage::new([image::Frame::new(bgra)])), size))
 }
 
-/// The points a picture `px` pixels big takes: its pixels at 96 to the
-/// inch (as Word and web pages take them), no wider than `room` points
-/// nor taller than `tall` (its shape kept).
-pub fn fit(px: (u32, u32), room: f32, tall: f32) -> (f32, f32) {
-    let (w, h) = (px.0.max(1) as f32 * 0.75, px.1.max(1) as f32 * 0.75);
+/// Fit the picture's size on paper into the available points. Use 96
+/// pixels per inch for pictures that give no physical dimensions.
+pub fn fit(size: ImageSize, room: f32, tall: f32) -> (f32, f32) {
+    let ImageSize(w, h) = size;
     let k = (room / w).min(tall / h).min(1.0);
     ((w * k).round().max(1.0), (h * k).round().max(1.0))
 }
 
-/// A picture file's size in pixels (from its header when the image crate
+/// A picture file's size in points (from its header when the image crate
 /// knows the format, else decoded), when it is a plain file: opened
 /// without waiting, so a pipe or a device put there in a picture's place
 /// holds up no worker (the Save panel's note, a save's, a read's). On a
 /// worker.
-pub fn pixels(path: &Path) -> Option<(u32, u32)> {
+pub fn natural_size(path: &Path) -> Option<ImageSize> {
     let mut file = file::open_regular(path).ok()?;
     let len = file.metadata().ok()?.len().min(MOST_LOCAL_BYTES);
-    let header = image::ImageReader::new(BufReader::new((&mut file).take(len))).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok());
+    let header = header_size(BufReader::new((&mut file).take(len)));
     #[cfg(test)]
     tests::after_dimension_probe(path);
     header.or_else(|| {
         let data = file::read_bounded(file, MOST_LOCAL_BYTES).ok()?;
-        olo_images::open_bytes(&data, path).ok().map(|(i, _)| (i.width(), i.height()))
+        olo_images::open_bytes(&data, path).ok().map(|(i, _)| (i.width(), i.height()).into())
     })
 }
 
@@ -258,20 +288,27 @@ pub fn readable(path: &Path) -> Option<Vec<u8>> {
 }
 
 /// A picture a Markdown save can put in its folder, with its size in
-/// pixels: its bytes as `readable` gives them, of a size StyledEdit can
+/// points: its bytes as `readable` gives them, of a size StyledEdit can
 /// read. The Save panel's note and the save ask this one question of
 /// each picture, in the folder or not. On a worker.
-pub fn usable(path: &Path) -> Option<(Vec<u8>, (u32, u32))> {
+pub fn usable(path: &Path) -> Option<(Vec<u8>, ImageSize)> {
     let data = readable(path)?;
-    let px = size_of(&data, path)?;
-    Some((data, px))
+    let size = size_of(&data, path)?;
+    Some((data, size))
 }
 
-/// The size in pixels of the picture `data`, read from `path`: from its
+/// The size in points of the picture `data`, read from `path`: from its
 /// header when the image crate knows the format, else decoded.
-pub fn size_of(data: &[u8], path: &Path) -> Option<(u32, u32)> {
-    let header = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok());
-    header.or_else(|| olo_images::open_bytes(data, path).ok().map(|(i, _)| (i.width(), i.height())))
+pub fn size_of(data: &[u8], path: &Path) -> Option<ImageSize> {
+    header_size(std::io::Cursor::new(data)).or_else(|| olo_images::open_bytes(data, path).ok().map(|(i, _)| (i.width(), i.height()).into()))
+}
+
+fn header_size(input: impl BufRead + Seek) -> Option<ImageSize> {
+    let reader = image::ImageReader::new(input).with_guessed_format().ok()?;
+    match reader.format() {
+        Some(image::ImageFormat::Png) => olo_xdg::png_size(reader.into_inner()).map(|size| ImageSize::new(size.pixels, size.per_metre)),
+        _ => reader.into_dimensions().ok().map(Into::into),
+    }
 }
 
 /// The bytes `path` goes into a Word, OpenDocument or RTF file or a web
@@ -696,8 +733,8 @@ pub(crate) mod tests {
         std::os::unix::fs::symlink(&original, &alias).unwrap();
         std::fs::write(&replacement, drawing.replace("\"w\":512,\"h\":512", "\"w\":128,\"h\":96")).unwrap();
         DIMENSION_SWAP.replace(Some(replacement));
-        assert_eq!(pixels(&alias), Some((512, 512)));
-        assert_eq!(pixels(&alias), Some((128, 96)));
+        assert_eq!(natural_size(&alias), Some((512, 512).into()));
+        assert_eq!(natural_size(&alias), Some((128, 96).into()));
     }
 
     #[test]
@@ -715,9 +752,9 @@ pub(crate) mod tests {
     #[test]
     fn fitting() {
         // 96 to the inch, and kept within the room, its shape kept.
-        assert_eq!(fit((96, 48), 468.0, 600.0), (72.0, 36.0));
-        assert_eq!(fit((1248, 624), 468.0, 600.0), (468.0, 234.0));
-        assert_eq!(fit((100, 2000), 468.0, 600.0), (30.0, 600.0));
+        assert_eq!(fit((96, 48).into(), 468.0, 600.0), (72.0, 36.0));
+        assert_eq!(fit((1248, 624).into(), 468.0, 600.0), (468.0, 234.0));
+        assert_eq!(fit((100, 2000).into(), 468.0, 600.0), (30.0, 600.0));
     }
 
     /// `hold` keeps pictures in `holding()`, which is the account's cache unless

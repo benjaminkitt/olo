@@ -297,6 +297,41 @@ pub struct Image {
     pub premultiplied: bool,
 }
 
+/// A screenshot has one device pixel per sample. Record the display's
+/// density so documents can place the same region at the same size.
+pub fn write_screenshot_png(out: impl io::Write, (width, height): (u32, u32), rgba: &[u8], scale: f64) -> io::Result<()> {
+    let mut encoder = png::Encoder::new(out, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fast);
+    encoder.set_filter(png::Filter::Adaptive);
+    let ppm = (96.0 * scale / 0.0254).round() as u32;
+    if ppm > 0 {
+        encoder.set_pixel_dims(Some(png::PixelDimensions { xppu: ppm, yppu: ppm, unit: png::Unit::Meter }));
+    }
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(rgba)?;
+    writer.finish()?;
+    Ok(())
+}
+
+pub struct PngSize {
+    pub pixels: (u32, u32),
+    pub per_metre: Option<(u32, u32)>,
+}
+
+/// Read up to the image data. A unitless pHYs gives only the pixel
+/// aspect ratio, so it cannot tell us the size on paper.
+pub fn png_size(input: impl io::BufRead + Seek) -> Option<PngSize> {
+    let mut decoder = png::Decoder::new(input);
+    decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(true);
+    let reader = decoder.read_info().ok()?;
+    let info = reader.info();
+    let per_metre = info.pixel_dims.filter(|d| d.unit == png::Unit::Meter && d.xppu > 0 && d.yppu > 0).map(|d| (d.xppu, d.yppu));
+    Some(PngSize { pixels: info.size(), per_metre })
+}
+
 impl Image {
     /// Convert to premultiplied alpha (what compositors and tiny-skia want).
     pub fn into_premultiplied(mut self) -> Image {

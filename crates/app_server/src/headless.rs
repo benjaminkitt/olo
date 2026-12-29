@@ -1041,7 +1041,7 @@ fn frames_due(state: &mut AnvilState<HeadlessData>) -> std::time::Instant {
                 None => Err("the display could not draw its picture".into()),
             };
             let hdr = matches!(crate::color::drawing(&screen.output), crate::color::Drawing::Hdr { .. });
-            crate::screenshot::save_taken(&mut state.ipc, shot, img, state.white_point, hdr);
+            crate::screenshot::save_taken(&mut state.ipc, shot, img, screen.output.current_scale().fractional_scale(), state.white_point, hdr);
         }
         // (A resting look that found only the keep-warm pixel changed
         // rests on.)

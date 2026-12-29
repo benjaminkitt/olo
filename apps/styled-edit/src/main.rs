@@ -187,10 +187,10 @@ enum DocMsg {
     /// A check of the file on a worker, numbered by `DocView::stamps`.
     Stamped(PathBuf, u64, StampFor, std::io::Result<Stamp>),
     /// A picture to put in at the selection: its file, its size in
-    /// pixels (none: it can't be read), the text pasted with it, which
+    /// points (none: it can't be read), the text pasted with it, which
     /// goes in instead when it can't, and the picture decoded, when its
     /// worker decoded it (a paste's), so it isn't decoded again.
-    Picture(PathBuf, Option<(u32, u32)>, Option<String>, Option<Arc<olo_kit::RenderImage>>),
+    Picture(PathBuf, Option<pictures::ImageSize>, Option<String>, Option<Arc<olo_kit::RenderImage>>),
     PicturePasteFailed(std::io::Error),
     /// One of its pictures decoded: drawn from now on.
     PictureLoaded(pictures::Loaded),
@@ -695,9 +695,8 @@ impl Styled<'_> {
     /// A Markdown picture's size, if it's loaded (fit to the text).
     fn picture_size(pictures: &RefCell<pictures::Pictures>, folder: Option<&Path>, width: f32, src: &str) -> Option<(f32, f32)> {
         let path = Styled::picture_path(pictures, folder, src)?;
-        let img = pictures.borrow_mut().image(&path)?;
-        let s = img.size(0);
-        Some(pictures::fit((s.width.0.max(1) as u32, s.height.0.max(1) as u32), width.max(40.0), 600.0))
+        let (_, size) = pictures.borrow_mut().image_sized(&path)?;
+        Some(pictures::fit(size, width.max(40.0), 600.0))
     }
 }
 
@@ -932,8 +931,8 @@ impl EditorHost for DocView {
                 // Only a picture that fails to decode can fall back to
                 // its text. A storage error leaves the selection intact.
                 let decoded = pasted.decoded(&path);
-                let px = decoded.as_ref().map(|d| d.1);
-                to.send(DocMsg::Picture(path, px, text, decoded.map(|d| d.0)));
+                let size = decoded.as_ref().map(|d| d.1);
+                to.send(DocMsg::Picture(path, size, text, decoded.map(|d| d.0)));
             });
         }
         cx.invalidate();
@@ -3865,13 +3864,13 @@ impl DocView {
                 };
                 self.error(format!("{}\n\n{why}", olo_kit::words::tr("The picture couldn’t be pasted.")), cx);
             }
-            DocMsg::Picture(path, px, text, decoded) => {
+            DocMsg::Picture(path, size, text, decoded) => {
                 // (Chosen while the document could be changed. It can't
                 // be now: the picture is left out.)
                 if !self.editable() {
                     return;
                 }
-                let Some(px) = px else {
+                let Some(size) = size else {
                     // (Pasted with its text: the text goes in instead, as
                     // a Paste of it would put it. An empty text is none,
                     // and the alert says why nothing went in.)
@@ -3881,9 +3880,9 @@ impl DocView {
                     return self.error(olo_kit::tr!("“{}” isn't a picture StyledEdit can read.", file_name(&path)), cx);
                 };
                 if let Some(image) = decoded {
-                    self.pictures.borrow_mut().loaded(pictures::Loaded(path.clone(), Ok(image)));
+                    self.pictures.borrow_mut().loaded(pictures::Loaded(path.clone(), Ok((image, size))));
                 }
-                let (width, height) = pictures::fit(px, PICTURE_ROOM.0, PICTURE_ROOM.1);
+                let (width, height) = pictures::fit(size, PICTURE_ROOM.0, PICTURE_ROOM.1);
                 let alt = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                 let sel = self.bytes();
                 let pic = doc::Picture { path, width, height, alt };
@@ -5762,8 +5761,8 @@ impl DocView {
     fn put_picture(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
         let to = cx.messenger();
         std::thread::spawn(move || {
-            let px = pictures::pixels(&path);
-            to.send(DocMsg::Picture(path, px, None, None));
+            let size = pictures::natural_size(&path);
+            to.send(DocMsg::Picture(path, size, None, None));
         });
         cx.activate_window();
     }
@@ -9328,7 +9327,7 @@ mod tests {
         // were open about the first file are answered, Revert and Don’t
         // Save: both are about a document this no longer is (Don't Save
         // asks again, E14).
-        window.messenger().send(DocMsg::Picture(dir.join("Photo.png"), Some((64, 48)), None, None));
+        window.messenger().send(DocMsg::Picture(dir.join("Photo.png"), Some((64, 48).into()), None, None));
         let with_picture = on(&window, |d, _| (d.doc.text().to_owned(), d.doc.generation, d.doc.edited()));
         assert!(with_picture.2, "the picture didn’t come into the document");
         on(&window, move |d, cx| {
@@ -9424,6 +9423,28 @@ mod tests {
             cx.invalidate();
         });
         assert!(says("1 von 2 Wörtern"), "{:?}", said());
+        window.close();
+    }
+
+    #[test]
+    fn pasting_a_screenshot_keeps_its_size_across_display_scales() {
+        if crate::pictures::tests::own_cache("tests::pasting_a_screenshot_keeps_its_size_across_display_scales").is_some() {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let window = open(None);
+        for (index, scale) in [1.0, 1.25, 1.5, 1.75, 2.0].into_iter().enumerate() {
+            let pixels = ((200.0 * scale) as u32, (100.0 * scale) as u32);
+            let mut png = Vec::new();
+            olo_xdg::write_screenshot_png(&mut png, pixels, &vec![255; (pixels.0 * pixels.1 * 4) as usize], scale).unwrap();
+            let picture = olo_kit::Image::from_bytes(olo_kit::ImageFormat::Png, png.clone());
+            let item = ClipboardItem::from_entries(vec![ClipboardEntry::Image(picture)]);
+            on(&window, move |d, cx| olo_kit::editor::paste_read(d, 0, item, cx));
+            olo_kit::lint::until_drawn(&window, "the pasted screenshot", move |d, _| d.doc.pictures_in(0..d.doc.text().len()).len() == index + 1);
+            let picture = on(&window, |d, _| d.doc.pictures_in(0..d.doc.text().len()).last().unwrap().1.clone());
+            assert_eq!((picture.width, picture.height), (150.0, 75.0), "scale {scale}");
+            assert!(std::fs::read(&picture.path).unwrap() == png);
+        }
         window.close();
     }
 
@@ -9865,7 +9886,7 @@ mod tests {
         // What was begun before finishes now: the picture chosen in
         // Insert Picture arrives, and OK is pressed in Header & Footer.
         // Neither changes a document that can't be changed any more.
-        window.messenger().send(DocMsg::Picture(dir.join("Photo.png"), Some((64, 48)), None, None));
+        window.messenger().send(DocMsg::Picture(dir.join("Photo.png"), Some((64, 48).into()), None, None));
         on(&window, |d, cx| {
             let margins = d.margins.expect("Header & Footer is open");
             margins.update(cx, |m, cx| m.done(true, cx));

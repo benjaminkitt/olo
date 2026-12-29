@@ -176,8 +176,8 @@ fn markdown(source: &str, dir: Option<&std::path::Path>, mut unread: Option<&mut
                 // A file here (not a web address), as big as it is, its
                 // name's %XX read back (as the Markdown window reads it).
                 let Some(path) = crate::markdown_picture(&url, dir) else { continue };
-                if let Some(px) = crate::pictures::pixels(&path) {
-                    let (width, height) = crate::pictures::fit(px, 468.0, 600.0);
+                if let Some(size) = crate::pictures::natural_size(&path) {
+                    let (width, height) = crate::pictures::fit(size, 468.0, 600.0);
                     let picture = crate::doc::Picture { path, width, height, alt };
                     let style = Style { picture: Some(picture), ..b.base() };
                     b.text(&olo_kit::editor::PICTURE.to_string(), &style);
