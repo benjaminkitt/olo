@@ -19818,9 +19818,7 @@ spaces when another filter changes. Four tests, each failing on main
 - **P2 · Armada Providers: column divider drag hides account list rows (`apps/armada/src/provider_accounts.rs:509,573-584,601-608`, `providers.rs:1038,1057-1058`):** Widening the Account or Program column divider pushes later columns off-screen or breaks row layout in narrow windows.
 - **Feature request · Update the standalone Linux Armada AppImage in place.** The update message now directs people to the AppImage on GitHub Releases.
 - **P2 · Agent Screens `rex-link` and `apps/rex` ownership and inspection gaps (`crates/rex-link/src/screens.rs:1378,3445-3500,3595-3865,4717-4919`, `screen_follow.rs:835-979`, `apps/rex/src/screens_sock.rs:118-142,702-755,838-1011,1161,1429-1446,2268-2370`, `crates/screen-pane/src/screens.rs:694-1036,1269-1348,1619-1637`):** (a) `find_running_screen_pinned_in`, `screen_follow`, `strays`, and `apps/rex` inventory/watch collapse indeterminate `/proc` identity during `exec_self` (or nonpositive damaged PID `0`/`-1`) to `Stopped`/`Gone`; (b) bridged `browser` command is missing from Rex/`rex-link` owner-action dispatch; (c) `owner_matches_running` accepts legacy owners lacking PID/started/ticks, letting stale state owners claim a live screen; (d) Rex bridge mutation guard can skip generation check on `Unverified` or let delayed owned Start overwrite a newer controller; (e) `rex-link` host wrapper still handles Start's answer/keeper, guarded lifecycle commands, and history bookkeeping outside `olo-screen` (`51e0117e7` moved generation-checked owner bookkeeping and ordinary command forwarding into `olo-screen` and fixed stopped-screen `Follow` active-runtime/persistent reads); (f) forced Stop stops only one descendant snapshot and can miss externally `SIGSTOP`ed supervisors or newly spawned helpers; (g) `running_screens` misses non-default/legacy runtime paths under custom runtime roots.
-- **P2 · Agent Screens history, replay, and codec edge cases (`crates/screen-codec/src/olof.rs:196-203,472-496,539-543`, `history_files.rs:504-507`, `crates/screen-pane/src/history.rs:280-288,511-631,734-806,913-914`, `replay.rs:46,63-87,273-274,748-859,985-1011`, `stream.rs:99,2413-2596,2943-3037`, `local.rs:1287-1326`, `crates/rex-link/src/screens.rs:2222-3242`, `screen_follow.rs:659-799`, `screen_history.rs:319-357`):** (a) `olof.rs` allocates up to `MAX_RECORD_BYTES` (~1.25 GiB) before checking record dimensions, and `segments_in` swallows directory/stat errors; (b) Clear cleanup failure on `.clear-stage-*` leaves orphaned staged files; (c) age pruning filters by start `at` rather than end `at + ms`, letting Last Used roll backwards; (d) legacy `{"at":0,"kind":"click"}` collides with empty-history sentinel `0`; (e) `effective_action_times` is unsorted under overlapping or out-of-order actions, breaking `partition_point`; (f) 50,000-row trim drops the front of local `PendingHistory` and remote snapshots, shifting `--part` export indices; (g) `Failed` before `Loaded` leaves a stale error banner, and same-inode/same-size in-place rewrites or local recovery resets after truncating a corrupt trailing row drop or miss rows; (h) `Reader::more_file_checked` returns a partial prefix on >16 MiB files while `read_in` rejects them, and Rex probes disagree on legacy/placeholder/unterminated rows.
 - **P2 · Agent Screens IPC, non-UTF-8 state paths, and Armada local setup lifecycle (`crates/protocol/src/lib.rs`, `crates/app_server/src/ipc.rs`, `apps/screen/src/main.rs:554,568,957-958,1507`, `apps/armada/src/screens_tab.rs:492-501,574-579,2133-2144`, `connections.rs:744-752,1147-1160,1215`):** (a) Add raw-byte `Request::ScreenshotBytes` (deferred to avoid `#162` protocol conflict) so screenshots avoid UTF-8 path round-tripping; (b) tighten `olo-screen give --workspace N` / `--display` error handling when workspace index exceeds count; (c) non-UTF-8 `XDG_STATE_HOME` fails verified state-dir checks in `apps/screen/src/main.rs`; (d) in Armada, a local first-time Agent Screens Set Up finishing while disconnected drops its refresh, and closing the main window during silent local setup leaves the setup child uncancelled.
-- **P2 · Test-child isolation across ~30 crate and app tests (`apps/{armada,armadad,calendar,deskbar,installer,logs,mail,notifications,passwords,preferences,styled-edit,tracker}`, `crates/{kit,screen-pane}`):** Roughly 30 remaining test helpers enter their isolated-child branch whenever an environment variable is set instead of verifying parent PID, test name, and exact child argv, so an inherited variable breaks test execution or mutates parent state.
 - **Portal logout and session monitoring (feature, #225 follow-up).**
   Olo reports logout inhibition as unsupported, including mixed
   requests, and keeps no partial wake lock (`b314ca206`). The portal
@@ -19839,7 +19837,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P2 · Viewer and Save All, Doctor BBRv3 upgrade, and Release VM tooling (`apps/preferences/src/{server.rs:67-76,308-321,main.rs:441-462,backup.rs:2383-2419,4465-4467}`, `crates/app_server/src/ipc.rs:826-838,1590-1591`, `crates/system/src/{audio.rs:22-30,858-866,recording.rs:587-595}`, `crates/kit-base/src/clipboard.rs:128-147,236-248`, `crates/kit/src/save_all.rs`, `apps/viewer/src/main.rs:654-672,745-768,1169-1171,1396-1411,1425-1433`, `crates/watch/src/lib.rs:175-184,324-332`, `apps/passwords/src/vault/migrate.rs`, `apps/doctor/src/checks.rs:5095-5139`, `apps/bbr3/src/main.rs:125-150`, `tools/publish-release.sh`):** (Login/Greeter `EMFILE` accept loop, expired/locked PAM refusal wording, and silent return to greeter landed in `a7c32f2f3`, `1fc809e25`, `7c4cd5408`, `5e9e35887`.) (d) Viewer & Save All: pressing Quit right after Stop in Viewer can raise an already-closing Save All question window and do nothing (`stop_after_encoding_publishes_no_video` `2/60`); (f) Doctor & BBRv3: computers already running BBRv3 aren't told to refresh `olo-bbr3` and restart after upgrade; compare `/sys/module/tcp_bbr3/srcversion` against the installed module, refresh Doctor's upgrade wording (which currently omits older builds/leak fix), and note both steps in the next release notes; (g) Release tooling: `publish-release.sh` Step 10 (`host-upgrade`) fails under `OLO_RELEASE_MACHINE=1` while holding heavy build slots during Step 7 GitHub upload.
 - **P2 · Armada busy-terminal follow-ups and pre-existing presence/board races (`crates/armada-core/src/{engine.rs:6398-6440,6494-6507,6631-6641,presence.rs:490-587}`, `apps/armada/src/{terminal_view/picture.rs:90-94,163-186,term_sync.rs:66-69,312-341,421-431}`):** (a) Move scoped terminal output onto a dedicated QUIC stream (or trim per-stream buffering) so control pushes bypass in-flight 8 MiB QUIC stream buffers; (b) allow interrupting a continuously flooding terminal (`Ctrl+C`) instead of dropping held input after 2 s while `attached_pty` stays `None`; (c) bound manifest project IDs in `tree_create` to 160 bytes so `PresenceSays` never exceeds `SAYS_LINE_MOST`; (d) handle >8 MiB post-snapshot contiguous output in `TermSync::keep` without evicting the first post-snapshot change; (`JobsPane` `view_seq` landed in `97d6581a9`); (f) recompute and republish `PresenceUpdated` to surviving peers after evicting a full-queue peer; (g) serialize `BoardAdd`/`BoardRemove`/`BoardMove` read+publish (or tag snapshots with a monotonic revision).
 - **P2 · Armada daemon `ResumeMismatch`, monitor stall, and conversation/import safety (`crates/armada-core/src/{engine.rs:2064-2069,2360,2980-3000,8998,10989-11007}`, `conversations.rs:58-61,96-98,136-137,176-180,283-294,409-416,526-530,621,677-687,761-764`, `harness.rs:421,485-544,747-748,1458-1460,1558-1595,1625-1658,1721-1828,1923-1932,3321-3322`, `change_harness.rs:345-390,595-604`, `follow.rs:418-447,1556-1576,1668-1669,1757-1787`):** (a) Keep `ResumeMismatch` sticky instead of letting the next watcher tick overwrite it; (b) canonicalize symlinked/relative `HOME`/`CODEX_HOME`/`sessions` paths before comparing against `/proc/PID/fd` in `held_now`; (c) stop `TurnRecord::unavailable` from leaving an agent stuck `working` when its Codex rollout disappears mid-turn, and handle open turns crossing daemon handoff with an empty/incomplete rollout; (d) isolate `armada-monitor` rollout reads so one stalled disk cannot stall all agents; (e) use JSON-safe escaping in `paths_moved` for paths containing `"` or `\`; (f) avoid reopening by path in `conversations::find`, before-resume backup, and `handover_words` (use verified descriptors and check header/stamp), verify Pi import header ID and exact suffix, refuse/rewrite incompatible `--target-cwd` on Antigravity import, keep Antigravity WAL read failures distinct from confirmed different folders, verify historical Codex headers in `session list`, and handle same-length in-place Codex header rewrites.
-- **P2 · Supervisor, Terminal foreground builds, and power budget follow-ups (`apps/supervisor/src/{main.rs:164-167,413-445,497-541,861-878,981-996,1025-1039,1194-1198}`, `group.rs:181-207,403-428`, `power_budget.rs:27-77`, `apps/deskbar/src/{main.rs:6536,status.rs:610-615}`, `apps/terminal`, `crates/system/src/session_groups.rs:63-65`):** (a) Count what the front Olo Terminal's visible tab is running as the active app's so builds typed into foreground Terminal are not lowered; (b) release a foreground build's orphaned child that became a terminal busy job (preserving its scheduling class and child records) when the build name is removed or limits turn off; (c) key `raised`/`raise_again`/`realtime` caches by `(pid/tid, start_time)`; (d) distinguish transient `/proc/PID/cgroup` and systemd `CPUWeight` errors from confirmed other-group / custom-weight states; (e) check focused siblings outside a listed program's ancestry before lowering a shared service unit; (f) fix `power_budget` watch-before-read, ignored save failure, and startup/systemd restore gaps; (g) move Deskbar's initial `performance.json` read off startup UI construction onto the supervisor worker thread.
 - **P2 · Browser session and local error pages.** (a) Save and reopen local `file://` tabs through `session::reopen` across restarts/upgrades (keeping History and Bookmarks excluding local pages); (b) skip Ladybird's same-document `#fragment` check on `about:error` documents so failed pages with `#section` reload cleanly (and wire `"Try again"` / Web Inspector reload).
 - **P2 · Armada Copy/Move Name Conflicts alert opens without keyboard focus (`apps/armada/src/home_ops.rs:1262,1275`):** `cx.activate_window()` is called on the parent Armada window after `open_alert(...)`, stealing keyboard focus back from the alert so Tab, Return, and Escape act on the window behind (pointer still works, and Upload Name Conflicts at `home_upload.rs:845` keeps focus); activate the parent before opening the alert.
 - **P2 · Armada handover, conversation selection, and rollout scan follow-ups (`crates/armada-core/src/{follow.rs:321,364-383,1411,1630,1664-1696,1716,deliver.rs:1964,2081,2319,engine.rs:8653-8665,9142,db.rs:3049,3078-3083,3292,conversations.rs:453-454,555}`, `apps/armada/src/advanced/conversation_pane.rs:360,380`):** (a) Extend the waiting-handover `session_use` exception to sibling start refusals that ask for a choice (`not_its_conversation` / `codex_unverified` / `MANAGED_UNVERIFIED`); (b) recover unconfirmed Codex typed handover drafts (`handing=1`) on run retirement so they do not hide from the queue and block later messages until reconciliation; (c) enable `Start Afresh` in `conversation_pane.rs` when an unread first Codex report blocks start, and scan `store.claude_projects()` in `follow.rs:1630` for managed `/clear` candidates without leaking personal `.claude/projects`; (d) enforce waiting-handover checks on same-harness `session_import` (rollout FIFO stalls tracked in the lineage/follow P2 above).
@@ -19849,7 +19846,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P2 · Login screen cannot change an expired password (`crates/greet/src/pam.rs`):** Handle `PAM_NEW_AUTHTOK_REQD` via `pam_chauthtok` so users with expired passwords can sign in at the login screen.
 - **P2 · Passwords does not register `on_session_ending` (`apps/passwords`, `crates/interface/src/app.rs:889`):** Log Out, Restart, and Shut Down close Passwords without asking about an unsaved draft (needs design).
 - **P2 · Olo Doctor scan vs concurrent undo add and `remove(id)` by ID alone (`apps/doctor/src/{checks.rs:931,applied.rs:208-225,app.rs:1201}`):** Snapshot history before scanning so a concurrent fix's undo isn't pruned as stale, and bind `remove` to the exact undone entry.
-- **P2 · Supervisor partial-scan protection misses `passed`/`unread` PIDs when `cut_short == false` (`apps/supervisor/src/main.rs:1536,1748,1770,2020,2031`, `sample.rs:630`):** Include `!look.passed.is_empty() || !look.unread.is_empty()` in foreground-ancestry, zombie-age, and findings carryover checks.
 - **P2 · `rex-link` under `hidepid=2` treats hidden live leader `/proc/<pid>/stat` `ENOENT` as `DeadOrUnrelated` (`crates/rex-link/src/screens.rs:1209,2050,2144-2155,3281`):** Separate missing `/proc` data from proven identity mismatch, requiring `pidfd` exit or returning `Unverifiable`.
 - **P2 · Armada `pasted_names` includes `handover-*.txt` and `account-*.jsonl` (`crates/armada-core/src/files.rs:693,736,750`):** `Remove Pasted Files…` and `oa file pasted --all` can count and delete Change Harness handover files; exclude Olo-generated handover/account files.
 - **P2 · Armada `TAKEN_WITHIN` 3 s expiry lets late Claude `UserPromptSubmit` sweep agent messages alongside quota-restricted human mail (`crates/armada-core/src/deliver.rs:197,1533-1539,2195-2200,2384`):** Keep the typed-origin bound so a delayed prompt hook under load cannot release peer/lead messages to an out-of-quota agent.
@@ -19916,7 +19912,6 @@ spaces when another filter changes. Four tests, each failing on main
 - P2 (pre-existing, `crates/pool/src/managed.rs:351,367-369,394-407,458,1131`): A second independent edit of the same file during one quota check can leave the check without a repair copy (`.original-NAME` was renamed away on the first conflict, so moving `NAME.before-check` back and editing again before `F` fails `fingerprint` with `Invalid`/`incomplete` and leaves nothing to restore). Keep a private source copy until reconciliation succeeds and publish a separate no-replace copy beside the edited file.
 - P2 (pre-existing, `crates/armada-core/src/projects.rs:77-100` & `db.rs:517-537`, code review): A direct `project_edit` checks lead authorization before resolving the folder and taking the update lock, so a concurrent change of lead (`engine.rs:4783`) can complete while the former lead's rename/folder/accent edit still lands (lead manifests separately recheck under the write lock at `db.rs:640-647`).
 - **P2 (non-Linux / macOS) · `display.rs:382,394` and `platform/macos/mod.rs:78,81` disagree on `session_lock` callback arguments:** Pre-existing macOS compile mismatch outside the Linux release.
-- **P2 (pre-existing, code review) · Non-reveal Tracker launch path & `FolderAsk::Open` run `is_dir`, `fs::entry`, and `canonicalize` on the hub (`apps/tracker/src/main.rs:505,733-735,1228`):** A stalled mount holds up Tracker requests behind it; move non-reveal argument resolution and `FolderAsk::Open` off the hub looper as `--reveal` now does.
 - **P2 (pre-existing, code review) · `apps/armada/src/host_setup.rs:2312-2315,2390-2433` `Runner::Local` ignores its `timeout` parameter:** A local Set Up process that never exits or closes output can hold the step indefinitely (so local tests pass `HANG_GUARD` without enforcing it). Bound local command execution covering pipes, child cleanup, and a stalled fixture.
 - **P2 (non-Linux / macOS, pre-existing, code review) · `crates/interface/src/app.rs:412` & `window.rs:1507` call `client.after_input` which `MacClient` (`platform/macos/mod.rs:378-405`) lacks:** Gate on Linux or add a no-op on `MacClient` so macOS compiles cleanly.
 - **P2 (pre-existing, review) · `crates/interface/src/window.rs:3135-3145` `resize_window` to current size leaves `resize_pending()` true:** Headless display emits no configure for a no-op resize, so `resize_pending()` stays true indefinitely (blocking offscreen drawing/tests waiting on it).
@@ -19927,7 +19922,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P2 (pre-existing perf, code review) · `apps/styled-edit/src/convert.rs:617-624,662,670,712,759` `to_markdown` O(paragraphs × runs) scan:** Walking all runs per paragraph/table cell and scanning `raw` indices per piece scales quadratically on long documents; replace with a forward run cursor and per-piece picture flag.
 - **P3 (pre-existing, code review) · `apps/styled-edit/src/main.rs:4287-4305` non-PDF Export uses plain `std::fs::write` after panel close:** Does not guard against concurrent replacement (outside P2's save roads); migrate Export to safe replace road.
 - **P2 (pre-existing, code review, base `7ec5119ff` `connections.rs:739,771`, `main.rs:2357,6805`) · Armada `leave_host` caches an incomplete/empty project snapshot while a newly selected project's read is still in flight or failed:** Returning to host A with no background push applies the empty cached listing as complete and skips refreshing, leaving the project showing no agents until manual refresh. Mark cached snapshots incomplete/dirty when leaving while `reading_project` or `project_unread` is set.
-- **P2 (pre-existing, code review, base `89a1cd585`) · `crates/kit-base/src/tracker.rs:319-325` and `apps/tracker/src/main.rs:1595-1596` lossy `display().to_string()` on Show in Tracker:** A non-UTF-8 filename (`\xE9.txt`) beside a `U+FFFD` namesake makes Show in Tracker select the wrong file; migrate Tracker reveal/open paths to byte-preserving transport (or skip unrepresentable paths cleanly).
 - **P2 (pre-existing, review & design review, `crates/app_server/src/shell/wm.rs:534` `restore_window` & `desktop.rs:1921` `focus_parent_or_topmost`) · Giving the keyboard to a window that has an open modal alert over it (via Activate / `restore_window`, or when one of multiple sibling alerts closes) leaves the keyboard on the parent underneath its alert:** Unify under one rule: whenever keyboard focus would go to a parent that still has an alert/dialog open over it, pass keyboard focus to the topmost remaining alert/dialog (NOT non-question panels such as Find). Prioritize first among RaiseGroup follow-ups.
 - **P2 (pre-existing, code review &, base `5383ec96c`, `crates/app_server/src/shell/groups.rs:247,303,335`, `shell/element.rs:122-125,586-591`, `shell/mod.rs:348-353`) · Tab-group `fronting` / delayed resize policy shows wrong-sized new front tab before resize finishes:** When a new tab with a smaller first buffer joins an existing larger group (without a frame callback, or if an unchanged-size root commit clears `fronting` early, or after the 100 ms cap), `mark_behind` immediately makes the small tab front and hides the previous tab; check delayed resize in the rig and settle the visible transition/timeout with design review.
 - **P2 (narrowed after `b0b308693` and `2077f5ac6`, `crates/app_server/src/shell/groups.rs`) · Toplevel unmapped with a null buffer and mapped again loses its tab group:** SSD frame preservation on null-buffer remap is fixed (`ToplevelSurface::has_decoration` and `decoration_destroyed`); verify and preserve tab-group membership on remap alongside the null-buffer group-frame P2s below.
@@ -19951,12 +19945,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P2 (pre-existing, code review, `vendor/russh/src/keys/known_hosts.rs:58-66` & rotation TODO) · Old ordinary pin that is also `@revoked` still triggers `KeyChanged` for a valid replacement pin of the same algorithm:** `known_host_keys_path` filters out revoked ordinary pins, while `check_host_key` checks `keys.ordinary` including the revoked pin; handle cleanly alongside same-algorithm key rotation.
 - **P2 (pre-existing, review & design review, `apps/chrome/src/choose.rs` `match_window_emails`) · Chrome link picker can label an unpaired private window tile with a regular profile's email:** When one unmatched tile and one regular profile window share dimensions, `match_window_emails` falls back to matching by size alone, captioning a private window with an account's email address (though the pick still targets the chosen window); fix so unpaired private tiles never inherit a regular profile's email.
 - **P2 (pre-existing, code review, `crates/interface/src/platform/linux/wayland/client.rs:1607-1609,3178-3179`, `wayland/clipboard.rs:180-199`) · Linger exit stops the loop immediately and can drop an accepted `Send` write queued in the same dispatch:** Withdrawal or current cancellation while lingering stops the calloop immediately before a queued writable callback drains its bytes; add a bounded drain of accepted in-flight writes on linger exit.
-- **P2 (pre-existing, review, `crates/app_server/src/udev.rs:2906-2918`, `connector_scanner.rs:59-62`, `drm_scanner.rs:106-139`) · A display connected with no free CRTC stays unconfigured after another display unplugs unless its modes also change:** `Connected` with `crtc == None` is ignored; when a sibling unplug frees a CRTC and the scanner assigns it to the still-connected display, the scanner emits no `Changed` event if the mode list is unchanged, so the waiting display never triggers setup.
-- **P2 (pre-existing, review, `crates/app_server/src/udev.rs:2774-2789,2830-2863`) · Tiled-display whole-panel failure leaves covered sibling tiles dark after unplug:** `tile_to_show` disconnects working sibling tiles before the connector offering the whole panel has initialized a DRM output; if the whole-panel connector fails setup, unplugging it later does not restore the covered siblings because the restore path requires a removed surface.
-- **P2 (pre-existing, code review, `crates/app_server/src/udev.rs:2494-2498,2510,2561-2569,2950`) · Transient `get_connector` error during EDID identification timer drops both `identifying` and retry state:** When an external monitor awaiting retry gets `Changed` with modes but no EDID, a single transient `get_connector` error on the 100 ms `identify_again` timer drops `identifying` without reinstating retry, leaving the display dark even on later `Changed`; keep a bounded probe or reinstate retry on query error.
-- **P2 (pre-existing, code review, `crates/app_server/src/udev.rs:2495,2606-2608,2750-2772,2959`, `desktop.rs:3000-3005`) · Deferred EDID publication in `identify_again` skips `displays_settled()`:** `device_changed` already settled the old layout before the 100 ms EDID timer fired; a returning monitor published in `identify_again` can remain placed on the right instead of its saved position with windows stranded on the other screen until another hotplug.
-- **P2 (pre-existing, code review, `crates/app_server/src/udev.rs:2614-2618,2693`, `desktop.rs:795-805`) · `settle_scale` persists a default scale for a rejected fallback mode before DRM accepts the output:** A new 309×174 mm display with `keeps_displays == false` can save 1× for a rejected 1280×720 fallback so the later accepted 1920×1080 mode never gets 1.25×; commit new scale only after DRM accepts the output.
-- **P2 (pre-existing, code review, `smithay/smithay-drm-extras/src/drm_scanner/connector_scanner.rs:49-68,84-88`, `crtc_mapper.rs:98`) · `Connected -> Unknown -> Disconnected` (or disappearance) frees the CRTC without emitting a removal event:** The old surface can remain mapped and block CRTC reuse.
 - **P2 (reload focus race, live QA FINDING 092, `app_server` tab-group restore) · In-place session reload can give keyboard focus to a hidden Tracker tab behind its group's front tab:** Seen 1/3 times during `SIGHUP` reload with StyledEdit's Save All report open and a 6-tab Tracker group behind it; StyledEdit's new open-error alert appeared in front with a grey tab while Tracker's hidden `delta` tab held keyboard focus even though `gamma` remained the visible front tab (clicking the group restored consistency).
 - **P2 (pre-existing pin Return handling, live QA FINDING 098, `apps/armada/src/pins.rs:2125`) · On Agent Pins, pressing Return with focus on another pin's button or disclosure triangle triggers whichever pin has a `.default(true)` button:** Because `Button::default(true)` registers a window-wide Return handler, pressing Return while focused on the Decisions pin's Decline button or a disclosure triangle fires Standup's `Send Note` instead, sending an empty note to `b-api` (4/4); scope pin default-button Return to focus within that pin (or its input field) and let Return on a focused button/disclosure act on the focused control (needs Fable ruling).
 - **P2 (pre-existing, live QA FINDING 101, `apps/diskbackup`) · DiskBackup first setup leaves an orphan encrypted `config` when keyring fails, blocking all retries on that folder (and mistakes any `config` file for a backup):** With no keyring available, DiskBackup writes an encrypted `config` into the chosen folder before failing to store the key; every subsequent attempt on that folder is refused as an existing backup whose key is missing, and any folder containing an unrelated file named `config` triggers the same error (file left untouched; red error lines also start lowercase and mix straight/curly apostrophes).
@@ -20008,7 +19996,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 · Localize StyledEdit's picture folder name and numbered picture names (`apps/styled-edit/src/pictures.rs:227`):** `format!("{stem} pictures")` and `"Picture 1.png"` are currently English in every desktop language (e.g. `"Reiseplan pictures"` on German). Move both words into the 13 catalogs together (safe as filenames) in a dedicated item.
 - **P3 · Read-only terminal with mouse tracking left enabled swallows ordinary wheel scroll (`apps/armada/src/terminal_view.rs:1539-1566,1413-1429`, `crates/rex-term/src/mouse.rs:25-35`):** If a sign-in exits with mouse tracking on the primary screen, ordinary scroll wheel goes to `Report` (cannot scroll back, and clears selection before `may_send` drops it). In a read-only terminal, route wheel to local history on primary screen and ignore on alternate screen.
 - **P3 · `app_server` `place` IPC on a background tab brings content forward without moving focus/yellow tab:** Calling `{"type":"place","id":<behind>,"frame":{...}}` on a window behind in a tab group sets stack 0 for its content while leaving keyboard focus and the yellow tab on the other window, routing keyboard input to a hidden window.
-- **P3 · Flaky clock-based test in `olo-notifications` (`waiting::tests::what_waits_in_apps_is_the_apps_own`, `waiting.rs:385`):** Sleeps 300 ms before reloading store; trips under host load. Replace sleep with event/channel synchronization.
 - **P3 · `tools/dev/words gather` hardcodes `/var/tmp/olo-words` instead of `$TMPDIR`:** Respect `$TMPDIR` so temporary files stay inside the agent's temp folder.
 - **P3 · StyledEdit & kit test clippy warnings:** `apps/styled-edit/src/doc/attributes.rs:56` (items after test module), `apps/styled-edit/src/doc.rs:1657` (single range in slice), `apps/styled-edit/src/doc.rs:1670` (needless range loop), and `crates/kit/src/widgets/text_field.rs:367` (`from_shown`).
 - **P3 · `crates/app_server` `place` in a tab group leaves focus and yellow tab on the other window:** Reported during Save All 1a Tracker review (when placing/activating in a tab group, focus and the yellow tab stay on the other window).
@@ -20017,8 +20004,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (feature) · Quick Look & Viewer omit all pictures from office documents (`.docx`, `.odt`, `.rtf`) without indication:** `crates/preview/src/doc.rs:544` skips picture paragraphs and inline pictures without showing them or noting figures are omitted.
 - **P3 · `crates/preview/src/kit/mod.rs:19,2743` pre-existing rustfmt formatting drift (introduced in `3a4182b52`):** Clean up the 2 formatting hunks separately.
 - **P3 (test hygiene, pre-existing, review) · Polling-loop test waits in `apps/armada/src/`:** `host_setup.rs:7456` (`try_wait` loop), `host_setup.rs:8574` (250 ms sleep loop), and `main.rs:11302` (2 ms sleep loop) poll with sleeps instead of waiting on events/channels; replace with event-driven waits.
-- **P3 (pre-existing, review) · Missing catalog string `"There’s nothing at {}."` in Tracker (and `tools/dev/words gather` backlog):** `"There’s nothing at {}."` in `apps/tracker/src/main.rs` is absent from `data/words/en.txt` and all 12 catalogs (alongside ~520 other untranslated strings reported by `tools/dev/words gather`).
-- **P3 (pre-existing, code review) · `crates/folder-view/src/model.rs:544-573` pending-selection count check doesn't deduplicate `pending`:** If any caller passes duplicate paths in `FolderMsg::Select`, `selected_rows.len() == pending.len()` stays false and retries the stale selection on a later folder update. Deduplicate `pending` inside `folder-view` too.
 - **P3 (pre-existing, code review &) · Additional Armada test-harness hygiene (`apps/armada/src/`):** (a) `host_setup.rs:7457-7467` waits for exit before draining pipes (fix alongside replacing the poll); (b) `term_sync/window_tests.rs:40-58,103-105,376-380,400-406,429,439` detaches `PtyHost` listener thread with no drop cleanup, `answered_all` falls through silently on timeout, and two negative assertions rely on 500 ms silence; (c) `main.rs:12198-12205` scale loop continues past `WAIT` expiry without confirming scale change; (d) `pins/blocks.rs:1257-1271` `follows_the_clock` relies on 10 real seconds / 50 ms polling instead of a controlled clock.
 - **P3 (pre-existing bugs reported by contributor in PR #148, verify and queue):** (a) Turning Page View on in StyledEdit also turns wrapping on without marking the document edited; (b) Find options are forgotten when StyledEdit quits; (c) Spelling falls back to US English without saying so; (d) Terminal's starting folder in Preferences is not validated; (e) Defaults on Tracker's Preferences page also resets settings the page doesn't show; (f) In Russian (`data/words/ru.txt`), "Default Apps" and the "Defaults" button use the same words.
 - **P3 (pre-existing, code review) · `crates/interface/src/platform/linux/wayland/window.rs:703,828,888,582-655` leaks Wayland role/surface when `BladeRenderer::new` fails:** On renderer error, `WaylandWindow` is never returned so `WaylandWindow::drop` never destroys the already-announced `xdg_toplevel`/`wl_surface`; add an unwind guard to destroy them on error.
@@ -20031,11 +20016,8 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (pre-existing, review) · 53 pre-existing clippy warnings in `crates/kit` lib tests and Armada `tsession review` near-level findings:** Clean up old kit test clippy warnings and audit Armada near-level findings (`"With open requests"` / `"Projects (3)"`, `"Cedar Market"` / `"lead"` at 1.25×/1.75×, `"Manage Hosts…"` / `"Billing on This Computer"`, tile head `"Starting"` / `"Open"`, `"Agent (1)"` / `"lead"` in folded window).
 - **P3 (pre-existing, code review & design review, base `7ec5119ff`) · `apps/armada/src/main.rs:1945,5315,5443,6361` `say()` status messages hidden below 270 pt and in horizontal-third tiling (`1280×800`), plus late folder-change failure (`ProjectMoved`) shown on wrong project:** Below 270 pt and in standard horizontal-third layout (`273 pt`), there is no status strip so every `say()` refusal/error goes unseen (needs design); and a late `ProjectMoved` error displays after switching projects without naming the project. Also audit Armada's `Agent` menu when the selected agent changes underneath an open menu inside one project.
 - **P3 (pre-existing, code review, base `7ec5119ff`) · Polling test helpers in `apps/armada/src/projects.rs:200,249,407` and `crates/kit/src/lint.rs:218-227`:** Existing helpers poll with sleeps or treat 100 ms silence as no request; migrate to event-driven waits.
-- **P3 (pre-existing, live QA `FINDING 080` on `724c44eae`) · `crates/preview/src/doc.rs:602-606` numbered list count increments on bullet items:** In Quick Look/Viewer previews of `.docx`/`.odt`/`.rtf`, `counts[level]` increments for every list item including bullets, so a numbered list after a bullet starts at `2.` instead of `1.`.
-- **P3 (pre-existing, live QA `FINDING 029` on `724c44eae`) · Tab characters (`\tab`) in formatted `.rtf` previews render as missing-glyph boxes in Viewer and Quick Look:** Reproduced on `crates/richtext/testdata/rtf-mark-1.rtf`.
 - **P3 (pre-existing, live QA `FINDING 081` on `724c44eae`) · `crates/app_server/src/shell/deco.rs` (`GroupTitle::label`) crowded tab-group elision produces unreadable `"….…t"` / `"…-…t"`:** When narrow tabs share a common prefix/suffix (e.g. `legacy.txt` and `legacy-bad.txt` in a 9-tab 652 pt group), eliding both sides leaves only the single differing punctuation character surrounded by ellipses.
 - **P3 (pre-existing, reported in PR #150) · Preferences settings index:** Preferences' settings index does not index table column titles (so Palette search cannot find e.g. `"Always float"` / `"Always private"`). (`olo-palette` `events_as_results` non-US `LC_TIME` landed in `5e9e35887`.)
-- **P3 (pre-existing, live QA `FINDING 083` on `724c44eae`) · Deskbar `"Workspace 1"` heading untranslated and 12h clock `"7:27 AM"` beside `"Sa. 19. Dez."` under German (`OLO_LANGUAGE=de`):** Note: `ask_to_save` German translation is already fixed in Save All stage 1a (`26cff4751`), and StyledEdit `"Untitled N"` localization lands in Save All stage 1b (P6); only Deskbar's `"Workspace 1"` heading and German clock format remain.
 - **P3 (polish, live QA `FINDING 030` on `724c44eae` / `8529eb4eb` + `5ccf88a5f`) · Armada Add Account ignores Esc on final single-button Close cards (`"Account added"` and `"This account is already active."`):** Return closes them and Esc closes `"Sign-in ended"` / `"No account added"`, so Esc should dismiss these final single-button Close cards consistently too.
 - **P3 (pre-existing layout, live QA `FINDING 086` on `724c44eae`) · Armada Add Account keeps stale horizontal `Frame` scroll offset when switching pages on narrow screens:** Scrolling right on the ended terminal page and then advancing to the `"No account added"` card leaves the new card scrolled right with its warning icon and title clipped on the left; reset scroll offset on page transition.
 - **P3 (pre-existing hygiene, live QA) · `olo-screen delete` leaves 3 zero-byte lock files per screen name in the runtime `olo-screens` folder:** Clean up the per-screen lock files on `delete` so unique screen names don't accumulate stale lock files.
@@ -20052,7 +20034,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (edge-case follow-up, design review) · Multi-folder reveal starting with an All-Workspaces window leaves later Tracker-workspace folders unseen:** When Tracker is assigned to workspace 2, the display shows workspace 1, and a multi-folder reveal puts an existing All-Workspaces folder first alongside new folders on workspace 2, the display follows the front window and stays on 1; switching to Tracker's workspace whenever any folder of the act isn't on the showing workspace fixes it (remove if included for free in Part 5 FIX 1).
 - **P3 (pre-existing, design review, `crates/interface/src/platform.rs:468-474`) · Kit/interface has no call to notify the input method that a composition stopped (`B_INPUT_METHOD_STOPPED`):** Paste and Cut during an active composition drop the mark without notifying the IME, and with an IME-stop call, Undo during a composition could cancel the composition alone instead of doing nothing. Queue platform IME-stop notification and update Paste/Cut/Undo together.
 - **P3 (pre-existing, review) · `olo_kit::instance::listen` fails silently when launch socket path exceeds Unix 107-byte limit (long `XDG_RUNTIME_DIR`):** A subsequent launch then starts a second instance instead of forwarding, hanging forwarded reveals/activations. Log or fall back cleanly when the socket path exceeds `sun_path` capacity.
-- **P3 (kit UX polish, design review) · `crates/kit/src/go_to.rs` (`shown`) / `crates/kit/src/widgets/banner.rs` (`alert_card`): ultra-long shown paths (>~1,000 chars) push Save panel card buttons below the 560×420 edge:** Add a kit middle-elision helper at folder boundaries for sentences that show paths (to be designed by design review when taken up).
 - **P3 (pre-existing, design review, `crates/kit/src/widgets/text_field.rs:725`) · Single-line Paste turns leading/trailing line breaks into leading/trailing spaces and leaves U+2028/U+2029 unchanged:** Drop leading/trailing line breaks when pasting into a one-line field (only interior breaks become spaces) and check/handle U+2028/U+2029.
 - **P3 (pre-existing test tooling, review) · Seven kit menu tests hard-code English words and fail when `OLO_LANGUAGE` is set (`crates/kit/src/menu.rs:3220,3240,3269,3283,3813,3922,3981`):** `move_to_window…`, `airplay_lists…`, `sorted_by_what_they_say…`, `the_verb_is_the_menus`, `a_field_asked_to_open_below…`, `typing_in_an_open_menu…`, and `a_field_of_several…` compare untranslated English strings; either run each under `in_language("en", …)` or translate expected strings with `tr`.
 - **P3 (pre-existing test tooling, code review) · `apps/armada/src/projects.rs:136-159` `serve_on` detaches listener threads without shutdown, and `comes_to`/`comes_to_show`/`drawn_sized` still poll at 20 ms (`main.rs:15125-35`, `projects.rs:193-202,232-249`):** Give `serve_on` a drop handle that wakes/closes its accept loop and migrate the remaining 20 ms test-helper sleeps to event-driven flush waits.
@@ -20064,7 +20045,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (pre-existing localization/copy, design review, base `89a1cd585`, `crates/richtext/src/rtf.rs:708`, `apps/styled-edit/src/main.rs:3023`) · `NOT_RTF` (“This isn't an RTF document.”) is uncatalogued English with a straight apostrophe, and failed `.rtf` Open says “couldn't be imported” instead of “couldn’t be opened”:** Catalog the error across all 13 languages with typographic apostrophes and use “couldn’t be opened” for files opened directly rather than through File ▸ Import.
 - **P3 (pre-existing, code review, base `89a1cd585:289-294,338-351`, `apps/styled-edit/src/convert.rs:323-328,386-406,475-482`) · Table cell containing a separately styled `"\t"` span splits two cells into three:** `Builder::push` converts tabs inside cell text to spaces except when the whole span equals `"\t"` (reused for the cell-boundary separator); distinguish cell boundaries from in-cell tab text.
 - **P3 (pre-existing, review & design review) · A window opened outside an act (e.g. Tracker New Window with a group on screen, or Deskbar Restore of a minimized grouped window) joins its app's group at the next tick and can show briefly on a step of its own:** Extend RaiseGroup FIX 2's first-content group-frame placement to non-act grouped windows and restores.
-- **P3 (edge-case follow-up, review, `apps/tracker/src/main.rs`) · An older reveal request's lone alerts (no folder) read after a newer request was asked open outside an act, letting keyboard focus pass through the lower alert first.**
 - **P3 (pre-existing layout, review, `tsession review`) · Tracker's column preview clips Created and Modified dates at the window's edge in a quarter-width tile without an ellipsis (`style::fit`).**
 - **P3 (pre-existing test tooling, code review, `apps/styled-edit/src/pictures.rs`) · `pictures::tests::own_cache` clears `OLO_LANGUAGE` when spawning the child test process:** Under `OLO_LANGUAGE=de`, StyledEdit tests wrapped in `own_cache` run in English instead of German; preserve `OLO_LANGUAGE` (or pass it through when set).
 - **P3 (pre-existing test tooling, review, `apps/styled-edit/src/pictures.rs`) · `finish_child` hang guard leaves a hanging child test's `$TMPDIR` folder behind:** Have the parent create and clean up the scratch folder (as `own_cache` does) rather than creating it inside the killed child.
@@ -20072,9 +20052,7 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (pre-existing doc comment, code review, base `5383ec96c`, `crates/app_server/src/shell/groups.rs:405-415`) · The “smallest frame” doc comment belongs to `least_frame` but sits on `may_group`.**
 - **P3 (pre-existing, review & design review, `crates/app_server/src/overview.rs:805`) · Overview lists both the new fronting tab and the previous front tab of a group while `Decoration::fronting` waits for its first frame/resize:** `overview.rs:805` filters only `behind` windows, not `fronting` windows; design rule: the overview shows a group as its frame shows it (the old front until the new tab shows).
 - **P3 (pre-existing perf, code review, base `89a1cd585`, `apps/styled-edit/src/convert.rs:493,534,594,649-657`) · Rich Text conversion scans runs from the start for each paragraph, cell, and tab lookup:** Scales quadratically on long documents (same class as the queued `to_markdown` run scan).
-- **P3 (pre-existing, review & code review, base `89a1cd585`, `crates/preview/src/doc.rs:612-614`) · Quick Look rich preview counts a bullet list item toward the next numbered list item at the same level.**
 - **P3 (pre-existing, review, base `8ba490709`, `apps/styled-edit/src/main.rs:3158`) · Opening a missing `.rtf` from the command line shows raw English `io::Error` (`No such file or directory (os error 2)`) with a straight apostrophe in `"couldn't"` and differs from a missing `.md` (which opens a new document under that name).**
-- **P3 (pre-existing, code review, `apps/tracker/src/main.rs:515-520,601-606`) · Tracker `--reveal FOLDER` on an already-open folder raises it without clearing its existing selection (qualify E7's "nothing selected" promise or decide whether `--reveal FOLDER` should keep/clear prior selection).**
 - **P3 (non-Linux / macOS, code review, `crates/kit-base/src/notify_nonlinux.rs:45-50,95-118`) · Non-Linux notification shim lacks `Note::shows` and `Notifier::sync` and takes `Vec` for `runs`.**
 - **P3 (pre-existing, design review, `crates/kit/src/widgets/alert/save_all.rs:953-958`) · Save All failure report caps its list by row count (8) rather than height, so up to 8 failed rows with multi-line reasons overflow a short/2× screen and scroll the outer window Frame (hiding OK); cap the list by height so the list scrolls and OK stays in sight.**
 - **P3 (pre-existing, review, `vendor/russh/src/keys/known_hosts.rs:93-99`) · `russh` ignores `@cert-authority` lines, splits fields on single spaces only (ignoring tabs or multiple spaces), and does not match wildcard or negated host patterns (`*.example.com`, `!host`) in `known_hosts` (fails closed as unknown host).**
@@ -20117,7 +20095,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (pre-existing, code review, `crates/interface/src/clipboard.rs:28-41,69-78`, `client.rs:3175-3180,2806-2818`) · `Cancelled` clears the Wayland pair without refreshing the top-level clipboard cache:** When another app takes focus and copies, Smithay sends `Selection` only to the focused client; the old app keeps its cached owned payload/types until a later refresh (late Wayland `Send`s still close cleanly).
 - **P3 (pre-existing, review, `apps/screen/src/main.rs:1681-1707`) · `olo-screen` falls through to a menu-label alias lookup after a refused exact command:** If an exact command is refused (for example because its menu item is disabled) and another enabled menu item's label normalizes to that same input, `olo-screen` can invoke the second command instead of reporting the refusal of the exact command.
 - **P3 (cosmetic flash, live QA FINDING 091, `app_server` tab groups) · Returning to a workspace with a Tracker tab group briefly shows only the front tab at the left edge for 2-3 frames (~50 ms) before drawing the full tab bar:** Seen 3/3 times on Deskbar pick (grey lone tab) and Ctrl+1 (yellow lone tab) after resizing a 6-folder group and returning from workspace 2; content itself is whole at the new size every frame.
-- *(Note: code review also noted the `Connected` with `crtc: None` -> CRTC freed by sibling unplug silent reassignment gap at `udev.rs:2938-2953` / `drm_scanner.rs:118-136` / `crtc_mapper.rs:98-120`, already recorded above from review.)*
 - **P3 (words, live QA FINDING 093, `olo-styled-edit`) · StyledEdit open-error alert shows raw Rust `io::Error` text and straight apostrophe:** Reads `“Plan.md” couldn't be opened. Is a directory (os error 21)` instead of plain localized words with typographic apostrophe (same class as finding 088 on the save path).
 - **P3 (shortcut clash, live QA FINDING 094, `olo-styled-edit`) · `⌘E` is bound to both `Edit ▸ Find Selection` and `Font ▸ Code` in Markdown windows:** Since Markdown is now the default format, every new StyledEdit window has this collision; pressing `⌘E` runs `Find Selection` and `Font ▸ Code` never receives it.
 - **P3 (Save All UX, live QA FINDING 095, `olo-styled-edit`) · Save All dialog still shows an already-known externally-changed file as a normal in-place save:** After a first Save All reports `"Notes.md" changed outside this window`, invoking Quit or Close All again still lists the row as a plain in-place save (`Notes.md NoXattr`) and fails again instead of noting the conflict on the row (nothing is overwritten; Save As / Revert work).
@@ -20136,7 +20113,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (test hygiene, `apps/armada/src/board.rs:1233`) · Existing Status board test sleeps 300 ms to assert nothing was dismissed early:** Replace clock-based negative assertion with event/message ordering.
 - **P3 (UX design item, design review, `apps/browser`) · Reload during a stalled initial load could restart the requested address directly:** Today Stop then Reload retries a stalled initial load; consider letting Reload during an initial load restart the requested address in one key as other browsers do (separate behavioral design change).
 - **P3 (`crates/app_server/src/shell/tiling.rs:2719-2723`) · Show Desktop minimizes visible windows one by one from the front:** With two ordinary windows and the front one focused, the second window receives a transient keyboard enter before it too is hidden; batch via `minimize_mapped` like Hide App.
-- **P3 (unconfirmed timing observation, review, `tools/browser/adapter/Adapter.cpp:90-99`, `Commands.inc:497-508`, `apps/browser/src/events.rs`) · Related popup view finishing before adapter bind may leave `tab.committed` unset:** The adapter drops events before binding and binds an existing popup via a state snapshot, whereas Browser records `tab.committed` on `ViewTopLevelNavigationCommit` / `ViewLoadFinish`; verify whether a fast popup finishing before bind leaves `committed` empty and populate it from the initial non-`about:blank` snapshot if reproduced.
 - **P3 (optional Browser C++ adapter refinement, review, `tools/browser/adapter/{Adapter.cpp,Commands.inc,Related.inc}`) · Replay unbound top-level commit on related-view adoption:** Next time `tools/browser/build-engine` rebuilds the pinned engine set, retain an unbound child's top-level commit in `Page` and emit `view_top_level_navigation_commit` on adoption so even an adopted child still loading subresources knows its committed address before `ViewLoadFinish`.
 - **P3 (flaky test at top of hour, `apps/kache/src/data.rs:1082-1100`) · `data::tests::passed_through_by_why` fails during the first 60 seconds of every hour (`XX:00:00`-`XX:00:59`):** Computes `now = now_ms()`, puts events at `now - 60_000`, and asserts `d.hours[23] == [0, 0, 3, 4]`, which lands in `d.hours[22]` whenever the wall clock is within 60 s after an hour boundary; use a fixed deterministic timestamp (e.g., mid-hour) instead of `now_ms()`.
 - **P3 (flaky real-clock test under load, `crates/rex/src/ssh.rs:7335-7365`) · `put_stream_drain_renews_pre_exit_only_and_fixes_post_exit_deadline` times out under heavy parallel load:** Uses real `tokio::time::sleep(60 ms)` against a 180 ms idle deadline; switch to paused Tokio virtual time (`tokio::time::pause()`) or generous/deterministic synchronization.
@@ -20410,62 +20386,6 @@ spaces when another filter changes. Four tests, each failing on main
   `host_wizard.rs:190-194`, or directly from Manage Hosts in
   `host_dialog.rs:637-648`) keeps no handle and opens duplicate wizards
   on the same frame.
-- **Browser: a second copy's Start Page says "Browser closed
-  unexpectedly" while the first copy is running (P2, pre-existing, live
-  QA on `00e498da3`).** Starting a second Browser copy via Deskbar ▸
-  Browser ▸ New Instance shows "Browser closed unexpectedly" on its
-  Start Page and offers the running copy's tabs to restore alongside
-  Start Fresh.
-- **Browser: retired tabs after engine loss report "Throttled ·
-  Loading…" in the Tabs menu and accessibility names (P2, live QA on
-  `922220398`).** `protect()` (`apps/browser/src/tabs.rs:245-277`) never
-  checks `error` (only `deadline()` at `:281` does), and `Tab::lost`
-  resets `view = 0` while leaving `life = Throttled`. A hidden retired
-  tab with `view == 0` therefore gets "Loading…" alongside the old
-  `life` label in the Tabs menu (`commands.rs:466-467`) and tab
-  accessibility labels (`ui.rs:484,492`), whereas All Tabs
-  (`ui.rs:164-168`) shows only the label and `life`. Show the stopped or
-  error state instead of "Throttled · Loading…".
-- **Browser: narrow or short panels drop to 6 pt insets (P2, live QA on
-  `922220398`).** `apps/browser/src/ui.rs:884-885,1060,1069` switches on
-  `narrow || compact` (`width < 560.` or `height < 326.`) and cuts panel
-  insets from 16 pt (`WINDOW_INSET`) to 6 pt, causing `window-edge`
-  layout review errors in narrow tiles (thirds and quarters) and on wide
-  short panels across Downloads, History, Bookmarks, Site Permissions,
-  Suggestions, and Recovery. Keep proper window insets in both
-  dimensions and check every tiled size.
-- **Browser: a second copy opening an already-used profile fails with
-  "Ladybird stopped (exit status: 1)" (P2, pre-existing, separate from
-  `d1772417c`, confirmed via Deskbar ▸ Browser ▸ New Instance in live QA
-  on `00e498da3`).** Opening a profile already held by a first Browser
-  copy in a second copy lands on "Browser could not open the page." /
-  "Ladybird stopped (exit status: 1)" without explaining that another
-  copy holds the profile, and Reload keeps failing until the first copy
-  releases it.
-- **Deskbar and Browser: red unread dot appears beside the blue download
-  progress bar (P2, live QA on `922220398`).**
-  `apps/browser/src/downloads.rs:221` sets `count-visible: true` while
-  downloads run, making Deskbar (`apps/deskbar/src/main.rs:2094`,
-  `:5210` onward when `unread_dots` is on; design note at `:112-117`)
-  draw the red "unread or waiting" dot beside the blue progress bar even
-  though nothing is unread or waiting for input.
-- **Preferences ▸ Browser ▸ Downloads: false copy promises a Save panel
-  that never opens (P2, live QA on `922220398`).**
-  `apps/preferences/src/browser.rs:238` states "Browser asks where to
-  save each file. The file panel starts in your Downloads folder.",
-  while today's pinned engine saves directly to `~/Downloads` without
-  asking. Update the copy across all 13 catalogs to match current
-  behavior ("Browser saves each file in your Downloads folder.") until
-  per-download prompting is wired up.
-- **Browser: close-downloads prompt says "Closing Browser now" when
-  another window stays open, and uses mismatched byte formatting (P2,
-  live QA on `922220398`).** `apps/browser/src/prompt.rs:107` says
-  "Closing Browser now will stop unfinished downloads." even when a
-  private window keeps Browser open, and `apps/browser/src/closing.rs:51-54`
-  formats sizes as "10.2 MB / 30.0 MB" while Downloads
-  (`apps/browser/src/ui.rs:1021-1024`) uses "6.6 of 30 MB". Distinguish
-  closing a profile's windows from quitting Browser and match Downloads'
-  format across all 13 catalogs.
 - **Kit sidebar: keyboard focus is omitted from `agent::Node` (P2, live
   QA on `922220398`).** `crates/kit/src/widgets/sidebar.rs:629-638` sets
   `selected: Some(selected)` on sidebar rows without setting `focused`
@@ -20545,18 +20465,6 @@ spaces when another filter changes. Four tests, each failing on main
   with 8 pictures) because the folded tab does not hold the images
   before the render deadline. Wait cleanly for pin pictures or load
   them independently of the folded tab's cache.
-- **Browser: hovered link URL stays stuck in the status bar after
-  opening Downloads (P3, live QA on `922220398`).** Opening Downloads
-  covers the page without clearing the last hovered link URL or hand
-  cursor (`apps/browser/src/events.rs:373`, `ui.rs:613`).
-- **Browser: Downloads says "No downloads yet." after prior-session
-  downloads (P3, live QA on `922220398`).**
-  `apps/browser/src/ui.rs:1007` shows "No downloads yet." in a fresh
-  session even when files were downloaded in a previous run. It already
-  routes through `tr` via `StringView::new`
-  (`crates/kit/src/widgets/views.rs:42-44`, `words.rs:32-40`) with the
-  key in all 13 catalogs; update the wording and catalog keys across all
-  13 languages.
 - **Animated GIF playback across Olo image surfaces (P3 feature request,
   from Ben 2026-12-18).** Decode multi-frame GIFs off the UI thread with
   frame delays, disposal modes, loop counts, and bounded memory across
@@ -20719,11 +20627,6 @@ spaces when another filter changes. Four tests, each failing on main
   validation. (2) Add a short public `CONTRIBUTING.md` once PR #145
   (`Contribute`) lands so external agent briefs do not point to internal
   `CLAUDE.md` rules.
-- **Browser: `memory.rs` watch-exhaustion handoff fallback (P3, from
-  review of `d1772417c`).** When `inotify` refuses a second copy's watch
-  (`apps/browser/src/memory.rs:157-175`), quitting the first copy cannot
-  hand off the page limit until a watch succeeds; retry off the UI
-  thread on the next engine attachment when coverage was missing.
 - **`op` CLI: 1Password CLI 2.43.0 parity deferrals (`--strict`,
   `--no-warning`, and env-file key variables) (P3, follow-up from
   `5367b7785`).** `apps/op/src/main.rs` currently models 1Password CLI
@@ -20931,29 +20834,12 @@ spaces when another filter changes. Four tests, each failing on main
   Backup (examples include `apps/preferences/src/backup.rs:819,1083,
   1173,1347,1352,1488,1871,1877,1919,1930,2187,2230,2243,2246,2256,2271,
   2278,2499,3484,3811`); sweep keys consistently across all 13 catalogs.
-- **Carried build scripts: `std::env::vars()` panics on unrelated
-  non-UTF-8 environment values (P3, pre-existing).**
-  `apps/pool/build.rs:91`, `crates/armadad-carried/build.rs:157`,
-  `crates/diskbackup-host/build.rs:75`, and
-  `crates/rex-link-carried/build.rs:137` iterate `std::env::vars()` to
-  strip outer Cargo and compiler flags even though only variable names
-  are checked; switch to `std::env::vars_os()` checking names alone.
 - **Command palette: `"Search the web"` hardcodes Google instead of
   reading Browser's chosen search provider (P3, pre-existing).**
   `apps/palette/src/sources.rs:996,1014` (`Action::Search`,
   `apps/palette/src/main.rs:422,633`) builds a fixed Google query URL
   without consulting `BrowserSettings` (`browser.search` / provider).
   Read Browser's selected search provider when constructing the URL.
-- **Screenshot and StyledEdit: pasted screenshot size doubles at 2×
-  because Screenshot writes no PNG `pHYs` density and StyledEdit assumes
-  96 DPI (P3, pre-existing).** PNG encoding in
-  `apps/screenshot/src/region.rs:489-493` (region shots) and
-  `crates/app_server/src/screenshot.rs:354` (ordinary shots, copied by
-  `apps/screenshot/src/capture.rs:277-279`) writes no `pHYs` chunk and
-  `apps/styled-edit/src/pictures.rs:165-171` (`fit`) assumes 96 px/in,
-  so a 200×100 pt region captured at 2× (400×200 px) pastes at
-  300×150 pt instead of 150×75 pt. Record capture scale in PNG `pHYs`
-  and honor image density in `fit`.
 - **Armada tests: `removed` helper sleeps 100 ms and `test_host::serve_on`
   leaks its accept thread until test exit (P3, pre-existing).**
   `apps/armada/src/main.rs:15062` calls
@@ -21075,10 +20961,6 @@ spaces when another filter changes. Four tests, each failing on main
   The next notice for it can then skip a refresh. Check the count
   and the row on return. Agent Pins can also keep a stale “New” or
   “Changed” mark after the host has heard that the pin was seen.
-- **A private Browser folder can outlive a stopped worker (P2).**
-  Seen twice in about 173 checks. A file made as the Hub stops
-  could explain why removal sometimes fails with “Directory not
-  empty”. Verify that order and check the folder before relaunch.
 - **Browser can stay open after a close request (P2).** In two
   trials the window and seven processes were still there 15 seconds
   after the server acknowledged Close. The full check has yet to
@@ -21369,11 +21251,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **A test of a whole app moving can pass while its child panics
   (P3).** In `a_whole_app_replies_before_it_leaves` hold the child's
   input open until it exits. Give the wait a named hang guard.
-- **An agent's test of an older daemon stops too early (P3).** In
-  `pin_cmd.rs` the check for a person's press refuses the test
-  before it asks the fake daemon its version. Reproduced in the
-  same test binary with and without the agent setting. Isolate the
-  fixture and keep the refusal for real agent calls.
 - **Backup mixes languages in German (P3).** The Import tab says
   “on another computer” and “bytes” in English. Check the form of
   address in the footer and the refusal together. At 1.5× and 2×
@@ -21396,10 +21273,6 @@ spaces when another filter changes. Four tests, each failing on main
   that never answers can leave the app running with no window.
   Test Quit during a write and an import that answers before the
   last close. A cancelled Quit does not bring back a dropped import.
-- **Tracker opens a folder in silence when the file is gone (P3).**
-  Move a file after its notification arrives and choose Show in
-  Tracker. Check the empty selection and what the folder can say
-  about the missing file. Screenshot and Browser use the same path.
 - **Armada's attachment row (P3).** A file's size reads "(4 bytes)"
   in every language (`apps/armada/src/attachments.rs`, with the words
   from `crates/armada-proto/src/files.rs`), and at 1.5× a name is
@@ -21414,9 +21287,6 @@ spaces when another filter changes. Four tests, each failing on main
   value already written as a size. The Network card labels both the
   rates and the totals Received and Sent. German, French and Russian
   dates end in "AM".
-- **Tracker's Get Info labels stay English (P3).** Its labels are not
-  taken from the catalogs in any language
-  (`apps/tracker/src/panels.rs`). Found on 2026-12-17.
 - **Armada one-click harness install and Customize settings (requests 272, 273).**
   Single `Install…` button on the Providers tab that installs the harness
   and Olo's skills together, changes to `Customize…` once installed, lets
@@ -21523,11 +21393,6 @@ spaces when another filter changes. Four tests, each failing on main
   only when a person presses Update or the release changes, by design;
   a failure that was only the network stays failed after the route comes
   back. Try once more when a route returns, for a network failure alone.
-- **A held manual Agent Screens retry asks twice (HOST-SYNC-RETRY-TWICE,
-  P3)**: a retry that starts an idle host sync worker sets
-  `retry_requested` first; if a running screen holds that attempt, the
-  wait at `crates/armada-core/src/host_sync.rs:424` takes the same flag
-  and asks once more before it waits. One extra request, no loop.
 - **The tiled lint misses a panel collapsed to nothing (UI-LINT-HIDDEN-TEXT,
   P3)**: in a quarter at 3024 × 1890 at 2× the lint flagged only a scroll
   bar 4 points past Armada's Screens window while the tabs' panel was
@@ -21746,11 +21611,6 @@ spaces when another filter changes. Four tests, each failing on main
   The first stage landed in `fe3d581fc`. Where names would crowd out
   the pictures the pictures keep that space. Live pictures and
   controls in the bundle follow.
-- **Same name in two launchers (from issue #74, normal).** In Deskbar
-  and the Command Palette qualify the other app only where its name
-  matches an installed Olo app. Keep both launchable. Check translated
-  matches and two external apps with the same name. The reporter has
-  been invited to send the change.
 - **Progress in dialogs (Ben, 2026-12-13, A, lower priority).**
   Build the shared kit pattern first. When switching an agent's
   harness, replace the question and buttons in place with the action
@@ -25034,8 +24894,6 @@ spaces when another filter changes. Four tests, each failing on main
     - opus-look 2: "If a fresh sign-in is what gets Google to create the
       project, say so in the button's tooltip … If it isn't, Sign In… is
       the wrong action for this row."
-- **Rex: Permanent fix for forwarded SSH agent dropping while QUIC stays connected (Ben, 2026-11-29; `crates/rex/src/ssh.rs:1637-1680`, `apps/rex/src/hub.rs:8008,10144`):**
-  - `SshSessionPool::forward_agent` starts `AGENT_KEPT` (`ln -sfn "$SSH_AUTH_SOCK" ~/.local/state/olo-rex/agent.sock && exec cat`) and stores the `GuardedChannel` passively in `self.agent_channels` without watching it for EOF/close. When the SSH session drops while Rex's QUIC control link remains alive, `sshd` removes `~/.ssh/agent/s.*.sshd.*` and Rex never re-forwards until `allow_ssh_agent` is toggled or the host reconnects. Watch the `AGENT_KEPT` channel for EOF/close (and primary SSH reconnect) and re-forward with bounded backoff while connected and `allow_ssh_agent` is enabled (zero polling).
 - ~~**Rex: Cmd+click on OSC 8 / plain `file://` links in remote panes opens local Viewer ("can't be found") instead of resolving on the remote host (Ben, 2026-11-29)**~~ — **Done (2026-11-29)**: RFC 8089 `file://` & `file:/` parsing in Rex (`apps/rex/src/{links,hub,ui,files_sock}.rs`), `olo-kit-base` (`RexPath::new` preserving exact trailing spaces/newlines), and `olo-xdg` (`parse_local_file_url` with `gethostname()` parity, `InvalidInput` before MIME/handler lookup, FIFO-safe `mime::for_path`, `Handler::Entry` non-UTF-8 Olo guard, word-level `%F`/`%U` expansion, relative `%u` resolution). Non-critical follow-ups from Round 2 (`astra-4b6d7b0f65`):
   - Include established SSH connection's verified hostname (from `crates/rex/src/ssh.rs:1034`) in `host_known_names_in` for SSH `HostName` aliases (#10).
   - Await `tracker::open_uri` on a blocking worker in remote `olo.open` RPC so launch errors return `ok: false` instead of detached logging (#9).
@@ -37655,6 +37513,55 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Save As and document previews (`2e49a2da7`, `b911e4382`,
+  `b197755a7`).**~~ A long path scrolls inside the confirmation.
+  Cancel and Replace stayed visible in a 560 by 420 window at five
+  scales in all three themes. Cancel left the original untouched.
+  A bullet between numbered paragraphs no longer takes a number.
+  Formatted text keeps its tab spacing. A screenshot pasted into
+  StyledEdit keeps its size at each display scale.
+- ~~**Tracker and Deskbar (`5902764f1`, `3067b9a72`,
+  `1453cd885`).**~~ Tracker resolves folders off the event loop and
+  keeps filenames distinct even when they look alike on screen.
+  An alert about a missing file takes focus only when it comes to
+  the front. A repeated path counts once. Showing an open folder
+  leaves its selection alone. Get Info translates its labels and
+  all 13 catalogs have the missing destination message. Deskbar
+  uses the German workspace heading and clock, names windowless
+  programs at logout and no longer marks a download as unread.
+- ~~**Browser windows and private data (`a4a0ba7db`).**~~ A second
+  copy explains which profile is in use. Reload worked after the
+  first copy quit. The private checks covered two unsaved drafts,
+  an engine crash, 30 restored tabs and a worker still writing at
+  shutdown. A new engine retries a missing memory watch. Narrow
+  panels keep their margins. Downloads describe the current
+  session, the save location and which window is closing. The
+  link under the pointer clears when a panel opens. The finished
+  popup test also passed with the earlier fix in `902176c69`.
+- ~~**Agent Screens, Terminal and Supervisor (`221d3713f`,
+  `80058f4c9`).**~~ Replay keeps the original action numbers after
+  trimming and reads corrected rows after an in-place rewrite.
+  Frame dimensions are checked before allocating the payload.
+  Supervisor protects work in the visible Terminal tab and keeps
+  track of skipped processes during a scan. Its tests covered
+  recycled process IDs, a missing group, limits after a restart
+  and a failed save. Deskbar reads the limits on a worker.
+- ~~**Displays (`edf43ff9c`, `3b391ce80`, `b5090c570`,
+  `f89418a93`).**~~ A waiting display can use a controller freed
+  by another display. A failed connector read preserves the
+  current output until the next scan. Tests also covered removing
+  a display after an unknown reading, a tiled panel and saving
+  the scale only after the display accepts a mode.
+- ~~**Rex, launchers and test isolation.**~~ The SSH agent watch
+  notices a closed channel while QUIC stays up (`862828485`).
+  The host sync tests covered a held retry (`7075c340c`). Deskbar
+  and the Command Palette distinguish installed apps with the
+  same translated name (`f0a624fdc`). Child tests verify their
+  caller and command line (`a88ca025a`). Notifications waits for
+  the saved settings (`76ade6a2b`), the old daemon test runs in
+  a clean environment (`df9395ee7`) and the four carried builds
+  inspect variable names without decoding values (`0f50d8fa8`).
 
 - ~~**Tracker and the file panel (`fc8189604`, `d62367ef2`,
   `25831ad3b`).**~~ Quick Look refits the same picture on a scale
