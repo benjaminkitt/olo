@@ -2433,7 +2433,7 @@ fn parse_proc_stat(stat: &[u8]) -> Option<(u8, i32, u64)> {
     Some((*state, ppid, start_ticks))
 }
 
-fn read_proc_stat(pid: i32) -> io::Result<(u8, i32, u64)> {
+pub(crate) fn read_proc_stat(pid: i32) -> io::Result<(u8, i32, u64)> {
     let stat = std::fs::read(format!("/proc/{pid}/stat"))?;
     parse_proc_stat(&stat).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "malformed process stat"))
 }

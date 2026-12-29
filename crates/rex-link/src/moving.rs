@@ -2651,8 +2651,7 @@ fn codex_daemon() -> Option<i32> {
     let v: serde_json::Value = serde_json::from_slice(&std::fs::read(codex_home().join("app-server-daemon/daemon.pid")).ok()?).ok()?;
     let pid = i32::try_from(v["pid"].as_i64()?).ok()?;
     let ticks = v["processIdentity"]["startTicks"].as_u64()?;
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let start: u64 = stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()?;
+    let start = crate::procs::proc_stat_of(pid)?.start_ticks;
     let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
     (start == ticks && cmdline.split(|&b| b == 0).any(|w| w == b"app-server")).then_some(pid)
 }
