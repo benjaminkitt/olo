@@ -62,16 +62,50 @@ fn held_open(path: &std::path::Path) -> std::fs::File {
     std::fs::OpenOptions::new().read(true).write(true).open(path).unwrap()
 }
 
+#[path = "../../../../../tools/dev/test_invocation.rs"]
+mod login_invocation;
+
+const TEST: &str = "engine::tests::login_tests::only_the_person_can_return_to_the_terminal_and_replacement_waits";
+const CLIENT: login_invocation::Invocation<'static> = login_invocation::Invocation { marker: "OLO_TEST_LOGIN_CHILD", test: TEST, args: &["--exact", TEST, "--ignored"] };
+
+// The socket belongs to this process. Dropping its connection and losing
+// the whole process must be distinguishable. Nothing private goes through
+// arguments, environment or files, including during a handoff.
+fn local_client() {
+    use std::os::fd::AsFd;
+    let control = UnixStream::from(std::io::stdin().as_fd().try_clone_to_owned().unwrap());
+    control.set_read_timeout(Some(HANG_GUARD)).unwrap();
+    let mut control = BufReader::new(control);
+    let mut app = UnixStream::connect("login.sock").unwrap();
+    app.set_read_timeout(Some(HANG_GUARD)).unwrap();
+    control.get_mut().write_all(b"+").unwrap();
+    let mut header = String::new();
+    control.read_line(&mut header).unwrap();
+    app.write_all(header.as_bytes()).unwrap();
+    Kind::Start.send(&mut app, &[]).unwrap();
+    let key = expect(&mut app, Kind::Key);
+    expect(&mut app, Kind::Output);
+    Kind::Key.send(control.get_mut(), &key).unwrap();
+    if control.read_exact(&mut [0]).is_ok() {
+        drop(app);
+        let _ = control.read_exact(&mut [0]);
+    }
+}
+
 #[test]
 #[ignore = "live: a private sign-in with a stand-in program and a private pool socket"]
 fn only_the_person_can_return_to_the_terminal_and_replacement_waits() {
+    if CLIENT.is_child() {
+        return local_client();
+    }
     let Some(root) = isolated_pool("login_tests::only_the_person_can_return_to_the_terminal_and_replacement_waits", &["private"]) else { return };
     let (state, home, run) = (root.join("state"), root.join("home"), root.join("run"));
     std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(&run).unwrap();
     let socket = root.join("pool.sock");
     let temp = crate::temp::AccountTemp::find(&home, &state, None);
     std::fs::write(root.join("pool-clients.json"), r#"{"accounts_required":true}"#).unwrap();
-    let eng = ArmadaEngine::open_with(state.clone(), root.join("daemon.sock"), home.clone(), "sam".into(), run.clone(), run.join("olo-armada"), temp, crate::pool::PoolAt::Named(socket.clone())).unwrap();
+    let eng =
+        ArmadaEngine::open_with(state.clone(), root.join("daemon.sock"), home.clone(), "sam".into(), run.clone(), run.join("olo-armada"), temp, crate::pool::PoolAt::Named(socket.clone())).unwrap();
     project(&eng, "site");
     let host = UnixListener::bind(socket).unwrap();
     let (capture, captured) = mpsc::channel();
@@ -296,6 +330,60 @@ printf 'finished\n'
         until("deferred replacement went ahead", HANG_GUARD.as_secs(), &|| eng.replace_after_login(false).is_some());
         refused(connect(&eng, &open, Principal::Operator, true, Some(&key)));
     }
+    let listener = UnixListener::bind(root.join("login.sock")).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    for handoff in [true, false] {
+        let open = Open { program: CliKind::Codex, version: 2, user: user.clone(), ticket: ticket.clone() };
+        let (mut control, client) = UnixStream::pair().unwrap();
+        control.set_read_timeout(Some(pool_wait())).unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        let mut child = CLIENT.prepare(child.current_dir(&root).env_clear().stdin(std::os::fd::OwnedFd::from(client))).spawn().unwrap();
+        control.read_exact(&mut [0]).unwrap();
+        let (daemon, _) = listener.accept().unwrap();
+        daemon.set_nonblocking(false).unwrap();
+        let known = crate::endpoints::peer_pidfd(&daemon).is_some();
+        let engine = eng.clone();
+        let (done, served) = mpsc::channel();
+        std::thread::spawn(move || {
+            crate::endpoints::serve_rpc(&engine, daemon, Principal::Operator, true);
+            let _ = done.send(());
+        });
+        writeln!(control, "{HEADER} {}", serde_json::to_string(&open).unwrap()).unwrap();
+        let key = expect(&mut control, Kind::Key);
+        let reattach = || {
+            until("the previous client detached", HANG_GUARD.as_secs(), &|| eng.sign_ins.detached(open.program));
+            let mut next = connect(&eng, &open, Principal::Operator, true, Some(&key));
+            assert!(expect(&mut next, Kind::Key) == key);
+            expect(&mut next, Kind::Output);
+            next
+        };
+        let mut next = handoff.then(|| {
+            control.write_all(b"-").unwrap();
+            reattach()
+        });
+        child.kill().unwrap();
+        test_child::wait_until(&mut child, std::time::Instant::now() + pool_wait()).expect("the login client did not exit");
+        served.recv_timeout(pool_wait()).expect("the old connection did not finish");
+        if !known && !handoff {
+            // Without a process identity, keep the usual reconnect rule.
+            next = Some(reattach());
+        }
+        if let Some(mut next) = next {
+            Kind::Input.send(&mut next, b"done\n").unwrap();
+            loop {
+                let (kind, _) = Kind::read(&mut next).unwrap();
+                if kind == Kind::Exited {
+                    break;
+                }
+                assert_eq!(kind, Kind::Output);
+            }
+            Kind::Cancel.send(&mut next, &[]).unwrap();
+            expect(&mut next, Kind::NoAccount);
+        }
+        assert_eq!(captured.recv_timeout(Duration::from_secs(5)).expect("the crashed local client left its sign-in staged"), 0);
+        until("the sign-in released the program", HANG_GUARD.as_secs(), &|| eng.choose_account(open.program).is_some());
+    }
+
     // A program removed after Add Account was offered does not create a
     // sign-in session. Only a client that asked for a reason receives one.
     eng.agy_auth.override_cli(CliKind::Claude, root.join("missing-program"));

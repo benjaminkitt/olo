@@ -65,8 +65,79 @@ struct Session {
     events: SyncSender<Event>,
     stop: AtomicBool,
     pool: Mutex<Option<UnixStream>>,
-    attached: AtomicBool,
+    visit: Mutex<Visit>,
     recheck: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+#[derive(Default)]
+enum Visit {
+    #[default]
+    Away,
+    Attached,
+    // Dropping the socket wakes the previous reader on reattachment
+    // or when the sign-in finishes. Each disconnect gets its own pair.
+    Waiting(Arc<UnixStream>),
+}
+
+impl Session {
+    fn attach(&self) -> bool {
+        let mut visit = self.visit.lock().unwrap();
+        if matches!(*visit, Visit::Attached) {
+            return false;
+        }
+        *visit = Visit::Attached;
+        true
+    }
+
+    fn detach(self: Arc<Self>, peer: Option<olo_armada_proto::Asker>) {
+        if self.events.send(Event::Disconnect).is_err() {
+            return;
+        }
+        let Some((peer, (wait, wake))) = peer.and_then(|p| UnixStream::pair().ok().map(|pair| (p, pair))) else {
+            *self.visit.lock().unwrap() = Visit::Away;
+            return;
+        };
+        let wake = Arc::new(wake);
+        let mine = Arc::downgrade(&wake);
+        *self.visit.lock().unwrap() = Visit::Waiting(wake);
+        // Waiting must not keep the session or its key alive.
+        let login = Arc::downgrade(&self);
+        drop(self);
+        if !local_client_exited(peer, wait) {
+            return;
+        }
+        let Some(login) = login.upgrade() else { return };
+        {
+            let mut visit = login.visit.lock().unwrap();
+            // A new process might already have attached and gone away.
+            if !matches!(&*visit, Visit::Waiting(current) if mine.ptr_eq(&Arc::downgrade(current))) {
+                return;
+            }
+            // Reserve this visit until the worker has discarded the sign-in.
+            *visit = Visit::Attached;
+        }
+        let _ = login.events.send(Event::Command(Kind::Cancel, Zeroizing::new(Vec::new())));
+    }
+}
+
+// Socket EOF alone is not proof of a crash. A dying process can close its
+// files before its pidfd signals exit, so wait for the first of the two
+// descriptors. A failed wait leaves the ordinary reconnect deadline intact.
+fn local_client_exited(peer: olo_armada_proto::Asker, wait: UnixStream) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut fds = [libc::pollfd { fd: peer.0.as_raw_fd(), events: libc::POLLIN, revents: 0 }, libc::pollfd { fd: wait.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
+    let by = Instant::now() + DEADLINE;
+    loop {
+        let remaining = by.saturating_duration_since(Instant::now());
+        // SAFETY: both descriptors stay open and poll can only fill these two entries.
+        let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, remaining.as_millis() as i32) };
+        if ready >= 0 {
+            return ready > 0 && fds[0].revents & libc::POLLIN != 0 && fds[1].revents == 0;
+        }
+        if remaining.is_zero() || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return false;
+        }
+    }
 }
 
 enum Event {
@@ -238,6 +309,12 @@ impl ArmadaEngine {
         if out.set_read_timeout(None).is_err() || !self.login_person(&open) {
             return;
         }
+        // A remote socket belongs to the bridge. Its exit can mean the
+        // network went away while the app still has its key.
+        let peer = match &open.user.auth_level {
+            olo_armada_proto::AuthLevel::LocalPeer { .. } => crate::endpoints::peer_pidfd(&out),
+            _ => None,
+        };
         let session = match action {
             Kind::Start => self.begin_login(&open, &out),
             Kind::Attach => self.sign_ins.0.lock().unwrap().live.get(&open.program).filter(|s| s.owner == open.user && bytes[..] == s.key[..]).cloned(),
@@ -245,7 +322,7 @@ impl ArmadaEngine {
         };
         let Some(s) = session else { return };
         drop(bytes);
-        if s.attached.swap(true, Ordering::AcqRel) {
+        if !s.attach() {
             return;
         }
         if s.events.send(Event::Connect(out, open.version)).is_err() {
@@ -256,8 +333,8 @@ impl ArmadaEngine {
                 break;
             }
         }
-        let _ = s.events.send(Event::Disconnect);
-        s.attached.store(false, Ordering::Release);
+        drop(reader);
+        s.detach(peer);
     }
 
     fn begin_login(self: &Arc<Self>, open: &Open, out: &UnixStream) -> Option<Arc<Session>> {
@@ -276,7 +353,7 @@ impl ArmadaEngine {
         let mut key = Zeroizing::new([0; wire::KEY_BYTES]);
         getrandom::fill(&mut *key).ok()?;
         let (tx, rx) = mpsc::sync_channel(EVENTS);
-        let session = Arc::new(Session { owner: open.user.clone(), key, stop: false.into(), pool: Mutex::default(), attached: false.into(), recheck: Mutex::default(), events: tx });
+        let session = Arc::new(Session { owner: open.user.clone(), key, stop: false.into(), pool: Mutex::default(), visit: Mutex::default(), recheck: Mutex::default(), events: tx });
         {
             let mut book = self.sign_ins.0.lock().unwrap();
             if book.pending || book.replacing || book.choosing.contains(&program) || book.live.contains_key(&program) { return None }
@@ -726,7 +803,7 @@ impl Sessions {
         events.send(Event::Time(Instant::now() + DEADLINE)).unwrap();
     }
     pub(super) fn detached(&self, cli: CliKind) -> bool {
-        self.0.lock().unwrap().live.get(&cli).is_some_and(|s| !s.attached.load(Ordering::Acquire))
+        self.0.lock().unwrap().live.get(&cli).is_some_and(|s| !matches!(*s.visit.lock().unwrap(), Visit::Attached))
     }
     // Runs `then` on the next sign-in's worker once it has freed its
     // program, before the app hears the outcome.
@@ -756,10 +833,8 @@ impl ArmadaEngine {
         let daemon = pool.try_clone().unwrap();
         let (events, _rx) = mpsc::sync_channel(1);
         events.send(Event::Disconnect).unwrap();
-        let session = Arc::new(Session {
-            owner: user, key: Zeroizing::new([0; wire::KEY_BYTES]), events,
-            stop: false.into(), pool: Mutex::new(Some(pool)), attached: false.into(), recheck: Mutex::default(),
-        });
+        let session =
+            Arc::new(Session { owner: user, key: Zeroizing::new([0; wire::KEY_BYTES]), events, stop: false.into(), pool: Mutex::new(Some(pool)), visit: Mutex::default(), recheck: Mutex::default() });
         assert!(self.sign_ins.0.lock().unwrap().live.insert(program, session).is_none());
         let _lease = Lease { engine: self.clone(), program, released: None };
         run(peer, daemon);
