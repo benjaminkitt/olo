@@ -54,6 +54,8 @@ a detached tab and Quick Terminal open. Check session links during a
 restart, from each pinned shell and after closing the detached window.
 Use --client-case reload-hosts with olo-session to reload the desktop
 with one active port forward and a second host left disconnected.
+Use --client-case menu-languages to switch the running desktop through
+all installed languages and operate Status from the native View menu.
 Use --client-case server-restart-host with a second host selected. The
 local restart must leave that host's client and program running.
 Use --client-case server-restart alone to cancel and retry a restart on a
@@ -1538,6 +1540,64 @@ def exercise_preference_views(session, owner, path, action):
     set_value(feedback)
     check(json.loads(path.read_text())["choices"]["values"] == original, "A visual check left changed client settings.")
     save_report("preferences-views", evidence)
+
+
+def set_language(session, code):
+    settings = session.ipc("get_settings")["settings"]
+    if settings["language"] != code:
+        session.ipc("set_settings", settings=dict(settings, language=code))
+
+
+def exercise_menu_languages(session, owner, target, invoke):
+    """Keep native and OTalk commands together through live language changes."""
+    desk = session.desktop()
+    check(session.args.client_case == ["menu-languages"] and WORK == Path.cwd() == Path("/work")
+          and desk.get("OLO_TEST_DESKTOP") == session.name and not desk.get("OLO_REAL_SESSION")
+          and session.scratch == WORK / "desk" and session.private_socket().is_socket()
+          and Path(f"/proc/{owner['pid']}/exe").samefile(session.client_binary), "Use the private OTalk desktop.")
+    surface = owner["surface"]
+    words = Path("/src/data/words")
+    titles = {"": ("View", "This computer")}
+    for path in sorted(words.glob("*.txt")):
+        if path.stem != "en":
+            lines = path.read_text().splitlines()
+            titles[path.stem] = (lines[lines.index("View") + 1], lines[lines.index("This computer") + 1])
+    check("de" in titles, "The desktop word catalogs are missing.")
+    initial = session.ipc("get_settings")["settings"]["language"]
+    results = []
+
+    def menu():
+        return session.menu(menus_window=surface)["entries"]
+
+    def status():
+        [item] = [e for e in menu() if e["command"] == "otalk:status" and e["enabled"]]
+        return item["checked"]
+
+    try:
+        for code, (caption, local) in titles.items():
+            set_language(session, code)
+            entries = wait_for(f"View in {code or 'English'}", lambda: (rows := menu()) and any(
+                e["command"] == "activity.window" and e["path"] == [caption] for e in rows) and rows, 8)
+            for command in ("activity.window", "otalk:tabs", "otalk:status"):
+                paths = [e["path"] for e in entries if e["command"] == command]
+                check(paths == [[caption]], f"Expected {command} under {caption}. Found {paths}.")
+            for expected in (False, True):
+                check(session.menu(invoke_window=dict(surface=surface, command="otalk:status"))["ok"], "Rex declined Status.")
+                wait_for("the updated Status check mark", lambda: status() == expected, 5)
+            listing = invoke("inventory")
+            [host] = listing["hosts"]
+            check(listing["current"]["id"] == target, "Changing the language replaced the selected session.")
+            [tree] = [t for t in session.menu(tree=True) if t.get("surface") == surface]
+            check(host["name"] == local and any(n.get("name") == local and not n.get("offscreen") for n in tree["nodes"]),
+                  f"Expected {local} in the sidebar and host list. Got {host['name']}.")
+            if code == "de":
+                session.snapshot("translated-menu", owner["title"])
+            results.append(dict(language=code or "en", menu=caption, host=local, status=True))
+    finally:
+        set_language(session, initial)
+    save_report("menu-languages", results)
+    check(not session.failures, f"Review the translated menu layouts in {session.failures}.")
+    print(f"Checked View and Status in {len(results)} languages on one window.", flush=True)
 
 
 def exercise_links(session, title, target, intent, instance):
@@ -4619,25 +4679,36 @@ def exercise_startup(session, title, target, intent, invoke):
     pid = int(session.launch("open", "rex").split()[-1])
     check(pid != first["pid"], "The first client did not exit.")
 
-    def hidden():
+    def hidden(label=None):
         check(not any(w.get("pid") == pid for w in session.screen()), "The background launch showed a window.")
         try:
             running = invoke("inventory")
         except (ValueError, OSError, RuntimeError):
             return False
-        return any(h["id"] == "local" and h["connected"] for h in running["hosts"])
+        return any(h["id"] == "local" and h["connected"] and (label is None or h["name"] == label)
+                   for h in running["hosts"])
 
     wait_for("the background client to connect", hidden, 12)
     check(Path(f"/proc/{pid}/exe").samefile(session.program) and hidden(), "The wrong client started.")
+    initial = session.ipc("get_settings")["settings"]["language"]
+    try:
+        for code, label in (("de", "Dieser Computer"), ("", "This computer")):
+            set_language(session, code)
+            wait_for(f"the background inventory to say {label}", lambda: hidden(label), 6)
+    finally:
+        set_language(session, initial)
     session.launch("open", "rex", "--new-window")
     raised = session.front(title)
     check(raised["pid"] == pid and raised["focused"], "An explicit window started a second client.")
+    # The opening window can have a surface before the workspace accepts intents.
+    wait_for("the new workspace to publish its commands", lambda: any(
+        entry["command"] == "activity.window" for entry in session.menu(menus_window=raised["surface"]).get("entries", [])), 10)
     current = intent("OpenRexSessionIntent", session={"host": "local", "id": target})["session"]
     check(current["id"] == target and current["window_id"] == original["active_window_id"]
           and [w["window_id"] for w in view(target)["windows"]] == [w["window_id"] for w in original["windows"]],
           "The background launch lost the session or changed its tabs.")
     set_visible(True)
-    save_report("startup", dict(hidden=True, activated=True, same_client=True, same_tabs=True, restored=True))
+    save_report("startup", dict(hidden=True, background_language=True, activated=True, same_client=True, same_tabs=True, restored=True))
 
 
 def exercise_restart(session, title, intent, target):
@@ -4889,6 +4960,9 @@ def workspace(args):
         window = before["windows"][0]
         current = session.menu(menus_window=active["surface"])["entries"]
         save_report("menus", current)
+        if args.client_case == ["menu-languages"]:
+            exercise_menu_languages(session, active, target, invoke)
+            return
         session.snapshot("terminal", title)
         clients = rpc("client.list", session_id=target)["clients"]
         save_report("clients", clients)
@@ -5247,6 +5321,7 @@ def exercise():
 # Each case lists only the extra drivers mounted in the test desktop.
 # The default workspace run uses the drivers for commands, files and activity.
 STANDALONE = {
+    "menu-languages": (),
     "reload-hosts": ("hosts", "open-url", "reload-hosts"),
     "browser-keys": ("browser-keys",),
     "files-unlisted": ("files",),

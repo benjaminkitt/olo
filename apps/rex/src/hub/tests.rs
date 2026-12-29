@@ -119,6 +119,31 @@ fn what_a_host_is_offered_of_the_keys_is_said() {
 
 use super::*;
 
+#[test]
+fn changing_language_renames_only_the_generated_local_host() {
+    let mut state = HubState::test_empty();
+    let mut home = HostRuntime::test_connected("local", HashMap::new());
+    home.is_local = true;
+    home.label = "This computer".into();
+    state.hosts.insert("local".into(), home);
+    let mut named = HostRuntime::test_connected("desk", HashMap::new());
+    named.label = "This computer".into();
+    state.hosts.insert("desk".into(), named);
+    let before = state.topology_rev;
+    state.set_local_host_label("Dieser Computer");
+    state.set_local_host_label("Dieser Computer");
+    assert_eq!(state.hosts["desk"].label, "This computer");
+    assert_eq!(state.hosts["local"].label, "Dieser Computer");
+    assert_eq!(state.topology_rev, before + 1);
+
+    let home = state.hosts.get_mut("local").unwrap();
+    home.is_local = false;
+    home.label = "remote.home".into();
+    state.set_local_host_label("This computer");
+    assert_eq!(state.hosts["local"].label, "remote.home");
+    assert_eq!(state.topology_rev, before + 1);
+}
+
 fn saved_port() -> SavedForward {
     SavedForward {
         host_key: "meridian".into(),

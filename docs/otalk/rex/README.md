@@ -302,9 +302,10 @@ Undo history and runs on its own.
 | `windows` | Check full screen and a second workspace. Hide both workspaces with Preferences, Shortcuts and Diagnostics open. Keep focus on a pending Close Tab question. |
 | `program-panels` | Run the bridge in two private terminals. Exercise the four examples, a rejected update, decisions, a sibling pane and program exit. This case needs Preferences and runs at one scale. |
 | `share-window` | Start a private ScreenCast portal. Cancel the picker, share only the Studio test window without control, then cancel a second time. Run this case alone at one scale. |
-| `startup` | Background launch with no workspace, followed by an explicit window in the same process |
+| `startup` | Launch without a workspace, switch the language twice, check the host inventory and open a window in the same process. |
 | `terminal` | Copy Mode, prompt jumps, scroll distances and retained selection when Find shortens the grid |
 | `commands` | The keymap recorder, mode and prefix handling, raw terminal bytes and picker destinations |
+| `menu-languages` | Switch one running window through every desktop language. Check that Activity Window, Tabs and Status share the View menu, toggle Status twice and compare the local computer’s name in the sidebar and agent inventory. |
 | `key-owners` | Palette ownership in two workspaces, modes in separate clients and competing shortcut edits |
 | `settings` | All 88 reference settings and the local Undo Close limit, reset and revert, a new client process and changes to the rendered terminal |
 | `appearance` | Exercise font keys, temporary controls, full screen, gestures and themes across two windows. |

@@ -3709,6 +3709,17 @@ impl HubState {
         self.topology_rev = self.topology_rev.wrapping_add(1);
     }
 
+    pub(crate) fn set_local_host_label(&mut self, label: &str) {
+        // A custom home server also has the key "local". Keep its address.
+        if let Some(host) = self.hosts.get_mut("local")
+            && host.is_local
+            && host.label != label
+        {
+            label.clone_into(&mut host.label);
+            self.bump_topology();
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn test_empty() -> Self {
         Self {

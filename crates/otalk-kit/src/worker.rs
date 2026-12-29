@@ -116,6 +116,7 @@ pub(crate) struct Picture {
     pub(crate) transient: bool,
     pub(crate) previews: Arc<std::collections::HashMap<String, Arc<olo_kit::RenderImage>>>,
     pub(crate) view: Arc<View>,
+    pub(crate) command_title: Option<Arc<str>>,
     pub(crate) state: Arc<Value>,
     pub(crate) events: Arc<BTreeSet<String>>,
     pub(crate) revision: String,
@@ -132,6 +133,7 @@ pub(crate) struct Worker {
     revision: String,
     events: Arc<BTreeSet<String>>,
     shown: Arc<View>,
+    command_title: Option<Arc<str>>,
     shown_size: (f32, f32),
     clock: i64,
     inspector: Option<Inspector>,
@@ -367,6 +369,16 @@ impl Request {
             if let Some((profile, app)) = &self.options.authoring {
                 vm.catalog.refresh(|language| Catalog::load(profile, app, &vm.revision, language));
             }
+            // The app and desktop can translate the same menu title differently.
+            // Keep its source caption with the frame that owns the callbacks.
+            let command_title = if self.options.foundation != crate::Foundation::None {
+                view.command_menu().map(|menu| {
+                    let title = menu.menu_caption();
+                    vm.command_title.as_ref().filter(|s| s.as_ref() == title).cloned().unwrap_or_else(|| Arc::from(title))
+                })
+            } else {
+                None
+            };
             vm.catalog.translate(&mut view, vm.vm.program());
             if self.options.embedded {
                 prepare_sample(&mut view.nodes);
@@ -383,6 +395,7 @@ impl Request {
                 }
                 probe = None;
             }
+            vm.command_title = command_title;
             vm.shown = Arc::new(view);
             vm.shown_size = (w, h);
             if !switching {
@@ -511,6 +524,7 @@ impl Worker {
             used_pending,
             sensitive: false,
             shown: Arc::default(),
+            command_title: None,
             shown_size: (0., 0.),
         }))
     }
@@ -553,6 +567,7 @@ impl Worker {
             transient,
             previews: Arc::new(previews),
             view: self.shown.clone(),
+            command_title: self.command_title.clone(),
             sensitive: self.sensitive,
             state,
             events: self.events.clone(),

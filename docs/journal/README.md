@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-28
 
+### Rex keeps View commands together in every language
+
+*19:13*
+
+OTalk matches the original menu title before comparing translations. Activity Window, Tabs and Status now share “Darstellung” in German.
+
+![Rex keeps View commands together in every language](2026-12-28/191356-rex-keeps-view-commands-together-in-every-langua.png)
+
+### Before the fix, Rex had two View menus in German
+
+*19:13*
+
+Rex put Activity Window under “Darstellung”. OTalk put Tabs and Status in a separate “Ansicht” menu after the Agents menu.
+
+![Before the fix, Rex had two View menus in German](2026-12-28/191356-before-the-fix-rex-had-two-view-menus-in-german.png)
+
 ### Appearance fits a scheduled Night Mode
 
 *11:43*

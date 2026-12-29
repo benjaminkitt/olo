@@ -92,8 +92,8 @@ mod windows;
 #[path = "workspace/actions.rs"]
 pub(crate) mod workspace_actions;
 
-pub(crate) use windows::{open_tool_window, tool_confirmation};
 pub(crate) use providers::{Destination, ProviderError, ProviderRun, request_action};
+pub(crate) use windows::{open_tool_window, tool_confirmation};
 
 pub const APP_ID: &str = "olo.rex";
 const STATUS_ROW_H: f32 = 18.0;
@@ -265,17 +265,11 @@ fn tab_agent_panes(hub: &RexHub, host_key: &str, session_id: &str, w: &olo_rex_c
 /// bar when the sender supplied a usable total.
 fn transfer_said(t: crate::hub::Transfer) -> Element {
     // Limit the filename so Stop stays within reach.
-    let mut row = div()
-        .flex_shrink_0()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(m::TIGHT))
-        .child({
-            // (Its own width, measured: a cut line has none of its own.)
-            let wide = f32::from(style::text_width(t.said.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))).ceil().min(260.0);
-            div().w(px(wide)).child(StringView::new(t.said).size(style::SMALL_SIZE).height(m::LABEL_ROW).cut(true))
-        });
+    let mut row = div().flex_shrink_0().flex().flex_row().items_center().gap(px(m::TIGHT)).child({
+        // (Its own width, measured: a cut line has none of its own.)
+        let wide = f32::from(style::text_width(t.said.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))).ceil().min(260.0);
+        div().w(px(wide)).child(StringView::new(t.said).size(style::SMALL_SIZE).height(m::LABEL_ROW).cut(true))
+    });
     let amount = if t.total > 0 && t.done <= t.total {
         let fraction = t.done as f32 / t.total as f32;
         let bar = canvas(move |g, b| {
@@ -1893,6 +1887,7 @@ pub struct RexWindow {
     /// its own terminal colours' id (another theme in the same mode is
     /// another look).
     pub last_look: Option<(olo_theme::ThemeMode, String)>,
+    last_language: &'static str,
 }
 
 fn selected_block(session: &olo_rex_client::SessionView) -> Option<&str> {
@@ -3328,6 +3323,7 @@ impl RexWindow {
             file_menu: files::FileMenu::default(),
             unread_marked: false,
             last_look: None,
+            last_language: "",
         }
     }
 
@@ -3419,6 +3415,7 @@ impl RexWindow {
             file_menu: files::FileMenu::default(),
             unread_marked: false,
             last_look: None,
+            last_language: "",
         }
     }
 
@@ -5387,9 +5384,7 @@ impl RexWindow {
                     if crate::alternate::profile().is_some() {
                         // Canceling a dialog over this pane does not revisit
                         // its tab. Other activity still becomes read.
-                        let resumed = covered.is_some_and(|previous| {
-                            pane.as_ref().and_then(|key| state.blocks.get(key)).is_some_and(|live| previous.ptr_eq(&Arc::downgrade(live)))
-                        });
+                        let resumed = covered.is_some_and(|previous| pane.as_ref().and_then(|key| state.blocks.get(key)).is_some_and(|live| previous.ptr_eq(&Arc::downgrade(live))));
                         read = state.seen_in_tab(host, session, resumed);
                     } else {
                         state.tab_seen(host, session);
@@ -8199,6 +8194,14 @@ impl View for RexWindow {
     }
 
     fn body(&mut self, cx: &mut olo_kit::Cx<Self>) -> Element {
+        // The kit redraws every window after loading the new language.
+        // The sidebar and automation read the same generated host name.
+        let language = olo_kit::words::current().code;
+        if self.last_language != language {
+            self.last_language = language;
+            let label = olo_kit::words::tr("This computer");
+            the_hub().state.lock().unwrap_or_else(|e| e.into_inner()).set_local_host_label(label);
+        }
         if self.role == WinRole::Workspace { self.render_workspace(cx) } else { self.render_secondary_panel(cx) }
     }
 }
