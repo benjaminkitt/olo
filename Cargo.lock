@@ -8507,6 +8507,7 @@ dependencies = [
  "olo-crash",
  "olo-protocol",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -9417,6 +9418,7 @@ dependencies = [
  "futures-channel",
  "image",
  "libc",
+ "olo-bus",
  "olo-chime",
  "olo-crash",
  "olo-kit",

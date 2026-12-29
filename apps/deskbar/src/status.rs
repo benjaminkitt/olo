@@ -352,6 +352,14 @@ enum Ask {
 static ASKS: OnceLock<Sender<Ask>> = OnceLock::new();
 
 impl Supervisor {
+    fn start<F: Fn(Status) + Send + 'static>(settings: PathBuf, state: PathBuf, shared: Arc<Shared<F>>) -> std::io::Result<Sender<Ask>> {
+        let (asks, asked) = channel();
+        // The first status update queues Ask::Read along with later
+        // changes. Opening performance.json can wait for a mounted home.
+        std::thread::Builder::new().name("deskbar-supervisor".into()).spawn(move || Self::follow(asked, &settings, &state, &shared))?;
+        Ok(asks)
+    }
+
     /// By its settings and its state, as they are read now. Settings that
     /// can't be read don't mean the defaults: the supervisor goes on by
     /// those it had, so it is on while it runs.
@@ -487,14 +495,6 @@ pub fn upgrade_shown(s: &Status) -> bool {
     !s.upgrade.is_empty() || s.upgrade_waiting || s.upgrade_offer.release.is_some() || s.upgrade_offer.installing.is_some()
 }
 
-/// The agent screens running: those `olo-screen` lists in
-/// `$XDG_RUNTIME_DIR/olo-screens` whose session is still alive (as its
-/// `Screen::alive` judges), leaving out the screen this Deskbar is on.
-fn screens_dir() -> PathBuf {
-    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    olo_xdg::legacy::runtime_file(&dir, "olo-screens")
-}
-
 /// A screen's own file in the screens' folder (not a viewer's frame).
 fn screen_inventory_changed(screens: &std::path::Path, changed: &[PathBuf]) -> bool {
     let mut children = changed.iter().filter(|p| p.parent() == Some(screens)).peekable();
@@ -580,6 +580,17 @@ fn links_cell() -> &'static Mutex<olo_system::network::Links> {
 
 pub fn links() -> olo_system::network::Links {
     links_cell().lock().unwrap().clone()
+}
+
+/// Read the status file before taking the tray lock. A read error leaves
+/// the recording light and its controls as they were.
+fn recording_update(changed: bool) -> impl FnOnce(&mut Status) {
+    let recorded = changed.then(olo_protocol::recording::try_going);
+    move |s| {
+        if let Some(Ok(r)) = recorded {
+            s.recording = r;
+        }
+    }
 }
 
 /// Apply `update` to the current status and send it if it changed
@@ -686,7 +697,7 @@ pub fn spawn(send: impl Fn(Status) + Send + 'static) {
     }) {
         tracing::debug!("NetworkManager: {e}");
     }
-    let (notes, screens, upgrades, sharing) = (NotificationState::path(), screens_dir(), upgrade_path(), olo_protocol::SharingState::path());
+    let (notes, screens, upgrades, sharing) = (NotificationState::path(), olo_kit::moving::screens_dir(), upgrade_path(), olo_protocol::SharingState::path());
     use olo_protocol::performance::{PerformanceSettings, SupervisorState};
     let (perf, supervising) = (PerformanceSettings::path(), SupervisorState::path());
     let pods = olo_protocol::airpods::AirPodsState::path();
@@ -700,26 +711,29 @@ pub fn spawn(send: impl Fn(Status) + Send + 'static) {
     // nor offers to disconnect it.)
     let here = olo_xdg::session::real();
     let (backup_state, backup_settings) = (olo_protocol::diskbackup::State::path(), olo_protocol::diskbackup::Settings::path());
-    let display = olo_protocol::recording::this_display();
-    let recording = olo_protocol::recording::path_for(&display);
+    let recording = olo_protocol::recording::path_for(&olo_protocol::recording::this_display());
     let airplay = olo_protocol::airplay::dir();
     let paired = olo_protocol::airplay::pairings_path();
     let installed = olo_xdg::find_program("olo-supervisor").is_some();
-    let (asks, asked) = channel();
-    if installed {
-        // (The first time with the rest, below.)
-        shared.lock().unwrap().0.supervisor = Some(Supervisor::read(PerformanceSettings::read_from(&perf), &SupervisorState::load()));
-        let _ = ASKS.set(asks.clone());
-        let (settings, state, shared) = (perf.clone(), supervising.clone(), shared.clone());
-        if let Err(e) = std::thread::Builder::new().name("deskbar-supervisor".into()).spawn(move || Supervisor::follow(asked, &settings, &state, &shared)) {
-            tracing::warn!("the supervisor isn't followed: {e}");
+    let asks = if installed {
+        match Supervisor::start(perf.clone(), supervising.clone(), shared.clone()) {
+            Ok(asks) => {
+                let _ = ASKS.set(asks.clone());
+                Some(asks)
+            }
+            Err(e) => {
+                tracing::warn!("the supervisor isn't followed: {e}");
+                None
+            }
         }
-    }
+    } else {
+        None
+    };
     let read = {
         let (notes, screens, upgrades, sharing, shared) = (notes.clone(), screens.clone(), upgrades.clone(), sharing.clone(), shared.clone());
         let (perf, supervising, pods, voice, doctor) = (perf.clone(), supervising.clone(), pods.clone(), voice.clone(), doctor.clone());
         let (phone, remote) = (phone.clone(), remote.clone());
-        let (recording, display, airplay, paired) = (recording.clone(), display.clone(), airplay.clone(), paired.clone());
+        let (recording, airplay, paired) = (recording.clone(), airplay.clone(), paired.clone());
         let (backup_state, backup_settings) = (backup_state.clone(), backup_settings.clone());
         move |changed: &[PathBuf]| {
             let all = changed.is_empty();
@@ -733,19 +747,17 @@ pub fn spawn(send: impl Fn(Status) + Send + 'static) {
             let the_phone = (all || changed.contains(&phone)).then(|| Some(olo_protocol::phone::PhoneState::load()).filter(phone_shown));
             let voice_settings = (all || changed.contains(&voice)).then(olo_protocol::voice::Settings::load);
             let found = (all || changed.contains(&doctor)).then(olo_protocol::doctor::DoctorFound::load);
-            let recorded = (all || changed.contains(&recording)).then(|| olo_protocol::recording::going_on(&display));
+            let recording = recording_update(all || changed.contains(&recording));
             // (Each play says how it goes in a file of its own in the folder.)
             let plays = (all || changed.iter().any(|p| p.starts_with(&airplay))).then(olo_protocol::airplay::all);
             let receivers = (all || changed.contains(&paired)).then(olo_protocol::airplay::paired);
             let backed_up = (all || changed.contains(&backup_state) || changed.contains(&backup_settings)).then(backup);
-            let supervisor = (installed && (all || changed.contains(&perf) || changed.contains(&supervising))).then(|| Supervisor::changed(&asks, &perf, &supervising)).flatten();
+            let supervisor = asks.as_ref().filter(|_| all || changed.contains(&perf) || changed.contains(&supervising)).and_then(|asks| Supervisor::changed(asks, &perf, &supervising));
             publish(&shared, |s| {
                 if supervisor.is_some() {
                     s.supervisor = supervisor;
                 }
-                if let Some(r) = recorded {
-                    s.recording = r;
-                }
+                recording(s);
                 if let Some(p) = plays {
                     s.airplay = p;
                 }
@@ -1608,28 +1620,50 @@ mod tests {
     }
 
     #[test]
-    fn a_relative_runtime_dir_does_not_make_deskbar_follow_an_absent_service() {
-        use std::{env, ffi::OsStr, process::Command};
-
-        const CHILD: &str = "OLO_TEST_DESKBAR_RUNTIME_WATCH_CHILD";
-        if env::var_os(CHILD).as_deref() == Some(OsStr::new("1")) {
-            let mut missing = olo_protocol::doctor::DoctorFound::path();
-            missing.set_file_name(format!("olo-deskbar-absent-service-{}.json", std::process::id()));
-            assert!(!missing.exists());
-            assert_eq!(followed_service_paths([(missing, true)], false).next(), None);
+    fn an_unreadable_recording_status_keeps_the_tray_light_on() {
+        let mut scratch = None;
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let root = scratch.insert(crate::test_dir::new("deskbar-recording-")).path();
+            child.env_clear().env("HOME", root).env("XDG_RUNTIME_DIR", root).env("TMPDIR", root);
+        })
+        .is_some()
+        {
             return;
         }
+        let path = olo_protocol::recording::path_for(&olo_protocol::recording::this_display());
+        let (send, tray) = std::sync::mpsc::channel();
+        let shared = Mutex::new((Status::default(), None, move |s: Status| send.send(s.recording).unwrap()));
+        let report = |paused: bool| {
+            let status = serde_json::json!({"pid": std::process::id(), "path": "clip.mp4", "started": 1, "what": "display", "paused": paused});
+            std::fs::write(&path, status.to_string()).unwrap();
+            publish(&shared, recording_update(true));
+            assert_eq!(tray.try_recv().unwrap().unwrap().paused, paused);
+        };
+        report(false);
+        std::fs::write(&path, b"{").unwrap();
+        publish(&shared, recording_update(true));
+        assert!(tray.try_recv().is_err(), "a read failure turned off the recording light");
+        report(true);
+        std::fs::remove_file(&path).unwrap();
+        publish(&shared, recording_update(true));
+        assert_eq!(tray.try_recv().unwrap(), None);
+    }
 
-        let scratch = crate::test_dir::new("deskbar-runtime-watch-");
-        let output = Command::new(env::current_exe().unwrap())
-            .args(["--exact", "status::tests::a_relative_runtime_dir_does_not_make_deskbar_follow_an_absent_service"])
-            .current_dir(scratch.path())
-            .env(CHILD, "1")
-            .env("XDG_RUNTIME_DIR", "relative-runtime")
-            .env("TMPDIR", scratch.path())
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    #[test]
+    fn a_relative_runtime_dir_does_not_make_deskbar_follow_an_absent_service() {
+        let mut dir = None;
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let root = dir.insert(crate::test_dir::new("deskbar-runtime-watch-")).path();
+            child.current_dir(root).env("XDG_RUNTIME_DIR", "relative-runtime").env("TMPDIR", root);
+        })
+        .is_some()
+        {
+            return;
+        }
+        let mut missing = olo_protocol::doctor::DoctorFound::path();
+        missing.set_file_name(format!("olo-deskbar-absent-service-{}.json", std::process::id()));
+        assert!(!missing.exists());
+        assert_eq!(followed_service_paths([(missing, true)], false).next(), None);
     }
 
     /// DiskBackup's state is followed while it shows here and not
@@ -1708,6 +1742,46 @@ mod tests {
         let mut more = one.clone();
         more.findings.push(finding(0.5, "92%"));
         assert_ne!(Supervisor::shown(true, &more), Supervisor::shown(true, &one));
+    }
+
+    #[test]
+    fn deskbar_starts_while_the_supervisor_waits_for_settings() {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+
+        let dir = crate::test_dir::new("supervisor-start-");
+        let settings = dir.path().join("performance.json");
+        let state = dir.path().join("state.json");
+        let path = std::ffi::CString::new(settings.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: path is a terminated name in the private test directory.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        let (ready, started) = channel();
+        let (send, received) = channel();
+        let shared = Arc::new(Mutex::new((Status::default(), None::<Status>, move |s: Status| {
+            let _ = send.send(s);
+        })));
+        let first = settings.clone();
+        let caller = std::thread::spawn(move || {
+            let asks = Supervisor::start(first.clone(), state.clone(), shared).unwrap();
+            Supervisor::changed(&asks, &first, &state);
+            let _ = ready.send(asks);
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut writer = loop {
+            match std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&settings) {
+                Ok(file) => break file,
+                Err(e) if e.raw_os_error() == Some(libc::ENXIO) && std::time::Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+                Err(e) => panic!("waiting for the supervisor's settings reader: {e}"),
+            }
+        };
+        let running = started.recv_timeout(Duration::from_secs(4));
+        std::fs::remove_file(&settings).unwrap();
+        writer.write_all(br#"{"enabled":false}"#).unwrap();
+        drop(writer);
+        caller.join().unwrap();
+        let _worker = running.expect("the first settings read held up Deskbar");
+        let status = received.recv_timeout(Duration::from_secs(10)).expect("the supervisor never published its first reading");
+        assert!(!status.supervisor.unwrap().on);
     }
 
     /// A damaged settings file is no choice of the person's: the tray and

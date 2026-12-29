@@ -112,6 +112,47 @@ fn by(at: Point<Pixels>, x: f32, y: f32) -> Point<Pixels> {
     point(at.x + px(x), at.y + px(y))
 }
 
+struct SlowFile {
+    path: PathBuf,
+    started: std::sync::mpsc::Sender<()>,
+    resume: std::sync::mpsc::Receiver<()>,
+}
+
+static SLOW_FILE: std::sync::Mutex<Option<SlowFile>> = std::sync::Mutex::new(None);
+
+pub(super) fn before_checking_program(path: &std::path::Path) {
+    let file = SLOW_FILE.lock().unwrap().take_if(|file| file.path == path);
+    if let Some(file) = file {
+        let _ = file.started.send(());
+        let _ = file.resume.recv_timeout(DRAWN_GUARD);
+    }
+}
+
+#[test]
+fn a_slow_program_lookup_leaves_the_bar_free_to_cancel_the_drag() {
+    let bar = Bar::open(Spot::TopRight);
+    let dir = test_dir::new("slow-program-");
+    let path = dir.path().join("beta");
+    std::fs::write(&path, b"").unwrap();
+    let entry = DesktopEntry { id: "test.beta".into(), name: "Beta".into(), exec: Some(format!("\"{}\"", path.display())), ..Default::default() };
+    bar.model.read().launchers.entries.insert(entry.id.clone(), Some(entry));
+    let (started, checking) = std::sync::mpsc::channel();
+    let (release, resume) = std::sync::mpsc::channel();
+    *SLOW_FILE.lock().unwrap() = Some(SlowFile { path, started, resume });
+    let off = by(bar.at("Beta"), -400., 0.);
+    bar.hold("Beta", &[off]);
+    checking.recv_timeout(DRAWN_GUARD).expect("the drag never looked up the program");
+    let (sent, cancelled) = std::sync::mpsc::channel();
+    bar.window.update(move |bar, cx| {
+        let _ = sent.send(bar.cancel_drag(cx) && !bar.model.read().windows.is_empty());
+    });
+    let result = cancelled.recv_timeout(Duration::from_secs(4));
+    let _ = release.send(());
+    assert!(result.expect("the program lookup blocked Deskbar"));
+    bar.release(off);
+    assert_eq!(bar.names(), ["Alpha", "Beta", "Gamma", "Delta"]);
+}
+
 #[test]
 fn an_application_dragged_along_its_list_takes_its_place_there() {
     let bar = Bar::open(Spot::TopRight);

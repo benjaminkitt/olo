@@ -161,7 +161,7 @@ pub fn note(number: u32, replaces: bool, app_id: &str, gtk_id: &str, n: &HashMap
         let get = |k: &str| b.get(k).and_then(|v| String::try_from(v.try_clone().ok()?).ok());
         let (Some(label), Some(name)) = (get("label"), get("action")) else { continue };
         if let Some(a) = action(name, b.get("target")) {
-            actions.push((format!("gtk-{}", buttons.len()), label));
+            actions.push((format!("gtk-{}", buttons.len()), olo_kit::style::one_line(&label).into_owned()));
             buttons.push(a);
         }
     }
@@ -280,7 +280,7 @@ mod tests {
     #[test]
     fn gnotification() {
         let mut button = HashMap::new();
-        button.insert("label".to_owned(), v("Reply"));
+        button.insert("label".to_owned(), v("Reply\r\nto Ada"));
         button.insert("action".to_owned(), v("app.reply"));
         button.insert("target".to_owned(), v(Value::Value(Box::new(Value::from("thread-7")))));
         let mut other = HashMap::new();
@@ -303,7 +303,7 @@ mod tests {
         assert_eq!(note.icon.as_deref(), Some("mail-unread"));
         assert_eq!(note.desktop_entry.as_deref(), Some("org.example.Chat"));
         // Only app actions become buttons.
-        assert_eq!(note.actions, vec![("default".to_owned(), String::new()), ("gtk-0".to_owned(), "Reply".to_owned())]);
+        assert_eq!(note.actions, vec![("default".to_owned(), String::new()), ("gtk-0".to_owned(), "Reply to Ada".to_owned())]);
         let mut reg = Registry::default();
         reg.by_id.insert(5, origin);
         reg.set_token(5, "tok");

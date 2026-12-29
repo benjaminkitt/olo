@@ -348,8 +348,8 @@ impl RunningScreen {
     }
 }
 
-/// The folder agent screens are listed in.
-fn screens_dir() -> std::path::PathBuf {
+/// The folder to watch for changes to [`screens`].
+pub fn screens_dir() -> std::path::PathBuf {
     olo_xdg::legacy::runtime_file(&olo_xdg::runtime_dir(), "olo-screens")
 }
 

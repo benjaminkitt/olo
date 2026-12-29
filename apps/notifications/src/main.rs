@@ -47,6 +47,9 @@ mod test_child;
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
 #[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+#[cfg(test)]
 #[path = "../../../tools/dev/test_language.rs"]
 mod test_language;
 
@@ -128,6 +131,8 @@ pub struct Card {
     /// A reply has been begun in its field (the banners' view keeps the
     /// field): it stays while one has.
     pub replying: bool,
+    /// The drag of this card's picture. A replacement starts with none.
+    drag: Option<u64>,
 }
 
 impl Card {
@@ -140,7 +145,7 @@ impl Card {
     }
 
     fn new(note: Note, saved: bool) -> Self {
-        Self { note, saved, until: None, picture: None, replying: false }
+        Self { note, saved, until: None, picture: None, replying: false, drag: None }
     }
 }
 
@@ -193,8 +198,6 @@ pub struct Notifications {
     pub fits: usize,
     /// The card under the pointer: it stays while it is.
     pub hovered: Option<u32>,
-    /// The card whose picture is being dragged out: it stays while it is.
-    pub dragging: Option<u32>,
     /// When the cards are next looked at for one whose time is up.
     expiry: Option<Instant>,
     pending: HashMap<u64, Pending>,
@@ -208,8 +211,8 @@ pub struct Notifications {
     pub waiting: waiting::WaitingApps,
     /// Who sent each notification still open at its app (its id: the
     /// sender's unique name on the bus), to know when that app has gone
-    /// ([`Notifications::sender_gone`]). Not kept: after a restart none is
-    /// open at its app.
+    /// ([`Notifications::sender_gone`]). An upgrade can reconnect to a
+    /// sender that still owns its unique name on the same bus.
     senders: HashMap<u32, String>,
     /// The generation of each note its sender has now (`Note::generation`), for
     /// telling its close (`queue_closed`).
@@ -348,7 +351,6 @@ impl Notifications {
             cards: Vec::new(),
             fits: SHOWN,
             hovered: None,
-            dragging: None,
             expiry: None,
             pending: HashMap::new(),
             next_tag: 0,
@@ -377,6 +379,42 @@ impl Notifications {
             clear_batches: VecDeque::new(),
             pending_closes: Vec::new(),
         }
+    }
+
+    fn upgrade_state(&self) -> Option<String> {
+        let history = self.history_win.as_ref().is_some_and(|w| w.is_open());
+        let mut state = if history { serde_json::json!({ "history": true, "search": self.view.search, "folded": self.view.folded, "selected": self.view.selected }) } else { serde_json::json!({}) };
+        // Keep only identities. The note and its actions already live in
+        // history. A transient replacement must not revive its predecessor.
+        let notes: HashMap<_, _> = self.history.entries.iter().filter(|e| e.live && e.uid != 0).filter_map(|e| Some((e.id, (e.uid, self.senders.get(&e.id)?.clone())))).collect();
+        if !notes.is_empty()
+            && let Some(bus) = self.bus.lock().unwrap().as_ref()
+        {
+            state["owners"] = serde_json::json!(server::Handoff { bus: bus.connection().server_guid().to_owned(), notes, next: self.next_id.load(std::sync::atomic::Ordering::Relaxed) });
+        }
+        (history || state.get("owners").is_some()).then(|| state.to_string())
+    }
+
+    fn handoff(&self, state: Option<&serde_json::Value>) -> server::Handoff {
+        let mut saved: server::Handoff = state.and_then(|s| s.get("owners")).and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or_default();
+        saved.notes.retain(|id, (uid, _)| *uid != 0 && self.history.newest(*id).is_some_and(|e| e.uid == *uid));
+        saved
+    }
+
+    fn reconnect(&mut self, claims: Vec<server::Claim>) {
+        for server::Claim { id, uid, sender, generation } in claims {
+            let Some(e) = self.history.newest_mut(id).filter(|e| e.uid == uid) else { continue };
+            e.live = true;
+            if let Some(card) = self.cards.iter_mut().chain(&mut self.held).find(|c| c.saved && c.note.id == id) {
+                card.note.sender = Some(sender.clone());
+                card.note.generation = generation;
+                card.note.actions = e.actions_now();
+            }
+            self.senders.insert(id, sender);
+            self.gens.insert(id, generation);
+        }
+        self.publish(false);
+        self.changed();
     }
 
     fn bus(&self, f: impl FnOnce(&Bus)) {
@@ -597,12 +635,18 @@ impl Notifications {
         // the same app takes the earlier one's place.
         if self.settings.one_of_each && !note.replaces {
             let text = markup::plain(&note.body);
-            let earlier = store::same_as(&self.history, &self.cards.iter().map(|c| &c.note).collect::<Vec<_>>(), &note.app_name, &note.summary, &text, note.id);
+            let mut earlier = self.history.replace_repeats(&note.app_name, &note.summary, &text, note.id);
+            // A transient replacement can share a number with a pinned
+            // or unrelated history entry. Compare its own text separately.
+            earlier.retain(|id| !self.unsaved_banner(*id));
+            for c in self.cards.iter().chain(&self.held).filter(|c| !c.saved) {
+                let old = &c.note;
+                if old.id != note.id && old.app_name == note.app_name && old.summary == note.summary && markup::plain(&old.body) == text {
+                    earlier.push(old.id);
+                }
+            }
             for id in earlier {
                 self.take(id);
-                // (To the Cleared list, saying why: not gone without a trace.)
-                let gone: Vec<Entry> = self.history.take_out(|_, e| e.id != id).into_iter().map(|(_, e)| e).collect();
-                self.to_archive(gone, store::Why::Replaced);
                 self.queue_closed(id, Reason::Expired);
             }
         }
@@ -1044,11 +1088,10 @@ impl Notifications {
         }
     }
 
-    /// A card being used: under the pointer, a reply begun in it, or its
-    /// picture being dragged out. It stays, and has its time again once
-    /// it isn't (`hover`, `typed`, `drag`).
+    /// A card stays up while the pointer is over it, while it has a
+    /// draft reply or while its picture is being dragged.
     fn held(&self, c: &Card) -> bool {
-        Some(c.note.id) == self.hovered || c.replying || Some(c.note.id) == self.dragging
+        Some(c.note.id) == self.hovered || c.replying || c.drag.is_some()
     }
 
     /// Cards whose time is up go (not one being used).
@@ -1067,7 +1110,7 @@ impl Notifications {
     /// A reply typed in note `id`'s card changed: emptied, the card has
     /// its time again (a moment, as when the pointer leaves it).
     pub fn typed(&mut self, id: u32, empty: bool) {
-        let Some(card) = self.cards.iter_mut().find(|c| c.note.id == id) else { return };
+        let Some(card) = self.cards.iter_mut().find(|c| c.note.id == id && c.note.reply.is_some()) else { return };
         card.replying = !empty;
         if empty && card.until.is_some_and(|u| u < Instant::now() + Duration::from_secs(2)) {
             let at = Instant::now() + Duration::from_secs(2);
@@ -1111,17 +1154,26 @@ impl Notifications {
         }
     }
 
-    /// Card `id`'s picture is being dragged out (None: the drag is
-    /// over): it stays while it is, and has a moment after, as when the
-    /// pointer leaves it. (A drag takes the pointer without its leaving
-    /// being told: it's taken to be over no card now.)
-    pub fn drag(&mut self, id: Option<u32>) {
-        let was = std::mem::replace(&mut self.dragging, id);
-        if let Some(left) = was.filter(|_| id.is_none()) {
-            self.hovered = None;
-            self.a_moment_more(left);
-        }
+    /// Hold the card only while its own picture is being dragged.
+    pub fn begin_drag(&mut self, id: u32, generation: u64) -> Option<u64> {
+        let card = self.cards.iter_mut().find(|c| c.note.id == id && c.note.generation == generation)?;
+        let tag = self.next_tag;
+        self.next_tag += 1;
+        card.drag = Some(tag);
         self.changed();
+        Some(tag)
+    }
+
+    pub fn finish_drag(&mut self, id: u32, tag: u64, dropped: bool) {
+        let Some(card) = self.cards.iter_mut().find(|c| c.note.id == id && c.drag == Some(tag)) else { return };
+        card.drag = None;
+        self.hovered = None;
+        if dropped {
+            self.dropped(id);
+        } else {
+            self.a_moment_more(id);
+            self.changed();
+        }
     }
 
     /// Card `id`'s picture was dropped somewhere as its file: it has
@@ -1129,7 +1181,6 @@ impl Notifications {
     /// nothing to its app (still open there: its actions run from the
     /// list).
     pub fn dropped(&mut self, id: u32) {
-        self.dragging = None;
         self.hovered = None;
         if self.unsaved_banner(id) {
             self.remove(id, Reason::Dismissed);
@@ -1156,7 +1207,12 @@ impl Notifications {
         if key == "default" {
             return None;
         }
-        self.runs_of(id, key)
+        let action = self.runs_of(id, key)?;
+        // A running reminder service handles its own Show button.
+        if key == "show" && matches!(own_program(action.0.as_deref()), Some("olo-calendar" | "olo-todo")) && self.open_at_app(id) {
+            return None;
+        }
+        Some(action)
     }
 
     /// What note `id`'s action `key` does now that it isn't open at its
@@ -1339,6 +1395,9 @@ impl Notifications {
 
     /// The reply typed into note `id`'s card: sent, and the card goes.
     pub fn reply(&mut self, id: u32, text: &str) {
+        if !self.cards.iter().any(|c| c.note.id == id && c.note.reply.is_some()) {
+            return;
+        }
         self.bus(|b| b.replied(id, text));
         self.remove(id, Reason::Dismissed);
     }
@@ -1739,6 +1798,7 @@ impl Notifications {
                 }
                 self.seen(&read);
             }
+            Msg::In(In::Reconnected(claims)) => self.reconnect(claims),
             Msg::In(In::Show(note)) => self.show(*note),
             Msg::In(In::Close(id)) => self.remove(id, Reason::Closed),
             Msg::In(In::PutAway(app, done)) => self.put_away(&app, done),
@@ -2088,10 +2148,8 @@ fn put_card(cards: &mut Vec<Card>, card: Card) {
     };
     let old = &mut cards[at];
     let moves = card.note.own && !old.note.own;
-    old.saved = card.saved;
-    old.note = card.note;
-    old.until = card.until;
-    old.picture = card.picture;
+    let replying = old.replying && card.note.reply.is_some();
+    *old = Card { replying, ..card };
     if moves {
         let card = cards.remove(at);
         let to = cards.iter().take_while(|c| c.note.own).count();
@@ -2146,10 +2204,15 @@ impl ScreenNow {
     /// (Show on TV): a display shown on a room's TV has the banners in it.
     /// As with the portal's shares, a window shown alone counts too. A film
     /// played on a receiver doesn't.
-    pub fn read() -> ScreenNow {
-        let going = olo_protocol::recording::going_on(&olo_protocol::recording::this_display());
-        let shared = !olo_protocol::sharing::SharingState::load().shares.is_empty() || olo_protocol::airplay::all().iter().any(|p| p.live);
-        ScreenNow { shared, recording: going.as_ref().is_some_and(|g| g.recording), reserved: going.is_some() }
+    pub fn read(mut self) -> ScreenNow {
+        // A failed read doesn't end a countdown or a recording. Keep the
+        // last answer for each while still picking up changes to shares.
+        if let Ok(going) = olo_protocol::recording::try_going() {
+            self.recording = going.as_ref().is_some_and(|g| g.recording);
+            self.reserved = going.is_some();
+        }
+        self.shared = !olo_protocol::sharing::SharingState::load().shares.is_empty() || olo_protocol::airplay::all().iter().any(|p| p.live);
+        self
     }
 }
 
@@ -2237,12 +2300,13 @@ fn start_minutes(screen: ScreenWatch, looper: &mut olo_kit::app_kit::Looper) {
 
 /// The watcher and the bus read and publish in order. The UI only takes the
 /// snapshot lock, so it never waits for either thread to read the files.
-fn watch_screen(screen: SharedScreen, proxy: olo_kit::Proxy, read: impl FnMut() -> ScreenNow + Send + 'static) -> ScreenWatch {
+fn watch_screen(screen: SharedScreen, proxy: olo_kit::Proxy, read: impl FnMut(ScreenNow) -> ScreenNow + Send + 'static) -> ScreenWatch {
     let reader = Mutex::new(read);
     let current = screen.clone();
     let refresh = Arc::new(move || {
         let mut read = reader.lock().unwrap();
-        let now = read();
+        let previous = *screen.lock().unwrap();
+        let now = read(previous);
         *screen.lock().unwrap() = now;
     });
     let paths = [olo_protocol::sharing::SharingState::path(), olo_protocol::recording::path_for(&olo_protocol::recording::this_display()), olo_protocol::airplay::dir()];
@@ -2526,6 +2590,8 @@ fn main() -> std::process::ExitCode {
         let proxy = olo_kit::proxy();
         let _ = REFRESH.set(proxy.clone());
         let mut n = Notifications::load(proxy.clone());
+        let restored = olo_kit::restored_state().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+        let handoff = n.handoff(restored.as_ref());
         warm_app_icons(n.history.entries.iter().map(|e| (e.desktop_entry.clone(), e.app.clone())).collect(), || {});
         let screen = watch_screen(n.screen.clone(), proxy.clone(), ScreenNow::read);
         let refresh_screen = screen.refresh.clone();
@@ -2539,7 +2605,7 @@ fn main() -> std::process::ExitCode {
                 let mut said = false;
                 loop {
                     let (to_ui, refresh_screen) = (to_ui.clone(), refresh_screen.clone());
-                    match Bus::serve(address.as_deref(), bus_ids.clone(), shared.clone(), move |m| {
+                    match Bus::serve(address.as_deref(), bus_ids.clone(), shared.clone(), &handoff, &slot, move |m| {
                         if let In::Show(n) = &m {
                             // Its app's icons, by the time it shows.
                             warm_app_icons(vec![(n.desktop_entry.clone(), n.app_name.clone())], || {});
@@ -2551,10 +2617,7 @@ fn main() -> std::process::ExitCode {
                         }
                         to_ui.send(Msg::In(m))
                     }) {
-                        Ok(b) => {
-                            *slot.lock().unwrap() = Some(b);
-                            return;
-                        }
+                        Ok(()) => return,
                         Err(e) if !said => {
                             eprintln!("olo-notifications: can't serve {} yet ({e}); trying every 30 s", server::NAME);
                             said = true;
@@ -2610,10 +2673,9 @@ fn main() -> std::process::ExitCode {
         let saving = shared.clone();
         olo_kit::on_upgrade(move |_| {
             store::flush_writes();
-            let n = saving.lock().unwrap();
-            n.history_win.as_ref().filter(|w| w.is_open()).map(|_| serde_json::json!({ "history": true, "search": n.view.search, "folded": n.view.folded, "selected": n.view.selected }).to_string())
+            saving.lock().unwrap().upgrade_state()
         });
-        if let Some(state) = olo_kit::restored_state().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        if let Some(state) = restored
             && state["history"] == true
         {
             with(&shared, |n| {
@@ -2790,13 +2852,13 @@ mod tests {
 
     // The service reads settings and writes Deskbar's state in the session's folders.
     pub(super) fn with_banners(test: impl FnOnce(&mut Notifications)) {
-        const CHILD: &str = "OLO_TEST_BANNERS";
-        if std::env::var_os(CHILD).is_none() {
+        let thread = std::thread::current();
+        let name = thread.name().unwrap();
+        let invocation = test_invocation::Invocation { marker: "OLO_TEST_BANNERS", test: name, args: &["--exact", name, "--nocapture"] };
+        if !invocation.is_child() {
             let dir = test_dir::new("banners-");
-            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
-                .env_clear()
-                .env(CHILD, "1")
+            let mut child = invocation
+                .prepare(std::process::Command::new(std::env::current_exe().unwrap()).env_clear())
                 .env("HOME", dir.path())
                 .env("XDG_RUNTIME_DIR", dir.path())
                 .env("TMPDIR", dir.path())
@@ -2811,6 +2873,34 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_recording_status_keeps_banners_out_of_the_recording() {
+        with_banners(|n| {
+            let path = olo_protocol::recording::path_for(&olo_protocol::recording::this_display());
+            let screen = watch_screen(n.screen.clone(), olo_kit::Proxy::new(|_| {}), ScreenNow::read);
+            for recording in [false, true] {
+                let status = serde_json::json!({"pid": std::process::id(), "path": "clip.mp4", "started": 1, "what": "display", "recording": recording});
+                std::fs::write(&path, status.to_string()).unwrap();
+                (screen.refresh)();
+                n.tick();
+                assert_eq!(n.quiet(), recording);
+                std::fs::write(&path, b"{").unwrap();
+                (screen.refresh)();
+                n.tick();
+                if recording {
+                    n.show(unread(2, 1).to_note(None));
+                } else {
+                    n.show(Entry { desktop_entry: Some("olo-screenshot".into()), ..unread(1, 1) }.to_note(None));
+                }
+                assert!(n.cards.is_empty(), "a read error released a banner during the countdown or recording");
+            }
+            std::fs::remove_file(path).unwrap();
+            (screen.refresh)();
+            n.show(unread(3, 1).to_note(None));
+            assert_eq!(n.cards.len(), 1, "banners return after recording ends");
+        });
+    }
+
+    #[test]
     fn sharing_quiet_follows_a_share_started_during_the_initial_read() {
         use olo_protocol::sharing::{Share, SharingState};
         with_banners(|n| {
@@ -2819,8 +2909,8 @@ mod tests {
                 let _ = tx.send(());
             });
             let mut first = true;
-            let screen = watch_screen(n.screen.clone(), proxy, move || {
-                let now = ScreenNow::read();
+            let screen = watch_screen(n.screen.clone(), proxy, move |previous| {
+                let now = previous.read();
                 if std::mem::take(&mut first) {
                     SharingState { pid: std::process::id(), shares: vec![Share::default()] }.save().unwrap();
                 }
@@ -2987,6 +3077,85 @@ mod tests {
             store::flush_writes();
             let saved = History::load(Some(History::path()));
             assert!(saved.newest(1).is_some_and(|e| e.unread && !e.shown));
+        });
+    }
+
+    #[test]
+    fn one_of_each_keeps_pins_and_separates_transient_replacements_from_history() {
+        with_banners(|n| {
+            let note = |id, title: &str| {
+                let entry = Entry { summary: title.into(), ..unread(id, 1) };
+                Note { sender: Some(":1.4".into()), generation: 1, ..entry.to_note(None) }
+            };
+            n.show(note(1, "Report"));
+            n.control(Control::Pin(1, true));
+            n.show(note(2, "Report"));
+            assert!(n.history.newest(1).is_some_and(|e| e.pinned));
+            assert!(n.cards.iter().any(|c| c.note.id == 1));
+
+            n.show(Note { replaces: true, transient: true, generation: 2, ..note(1, "Exporting") });
+            n.show(note(3, "Exporting"));
+            assert!(!n.cards.iter().any(|c| c.note.id == 1));
+            assert!(n.history.newest(1).is_some_and(|e| e.pinned && e.summary == "Report"));
+            assert_eq!(n.pending_closes, [(1, Some(2), Reason::Expired)]);
+
+            n.show(Note { replaces: true, transient: true, generation: 3, ..note(2, "Printing") });
+            n.show(Note { transient: true, ..note(4, "Report") });
+            assert!(n.cards.iter().any(|c| c.note.id == 2 && c.note.summary == "Printing"));
+            assert!(n.history.newest(2).is_none());
+            store::flush_writes();
+            let saved = History::load(Some(History::path()));
+            assert!(saved.newest(1).is_some_and(|e| e.pinned));
+            assert!(saved.newest(2).is_none(), "a repeated entry came back at restart");
+        });
+    }
+
+    #[test]
+    fn a_replacement_without_a_reply_field_can_expire() {
+        with_banners(|n| {
+            n.show(Note { reply: Some("Reply".into()), ..unread(1, 1).to_note(None) });
+            n.typed(1, false);
+            n.show(Note { replaces: true, ..unread(1, 2).to_note(Some(Duration::ZERO)) });
+            n.fits = 1;
+            n.expire();
+            assert!(n.cards.is_empty(), "the previous reply kept the new card on screen");
+        });
+    }
+
+    #[test]
+    fn dropping_a_picture_does_not_read_the_replacement_note() {
+        with_banners(|n| {
+            n.show(Note { generation: 1, ..unread(1, 1).to_note(None) });
+            let first = n.begin_drag(1, 1).unwrap();
+            n.show(Note { generation: 2, replaces: true, ..unread(1, 2).to_note(None) });
+            assert!(n.begin_drag(1, 1).is_none());
+            let second = n.begin_drag(1, 2).unwrap();
+            n.finish_drag(1, first, true);
+            assert!(n.history.newest(1).is_some_and(|e| e.unread && e.shown));
+            assert_eq!(n.cards.len(), 1);
+            n.finish_drag(1, second, true);
+            assert!(n.history.newest(1).is_some_and(|e| !e.unread && !e.shown));
+        });
+    }
+
+    #[test]
+    fn reminder_show_still_opens_the_record_after_its_service_restarts() {
+        with_banners(|n| {
+            for (id, entry, show) in [(1, "olo-todo", vec!["--show", "todo-1"]), (2, "olo-calendar", vec!["--show", "work.ics", "2026-11-18T14:00:00"])] {
+                let show: Vec<String> = show.into_iter().map(str::to_owned).collect();
+                let reminder = Entry { desktop_entry: Some(entry.into()), show: show.clone(), actions: vec![("show".into(), "Show".into()), ("done".into(), "Done".into())], ..unread(id, 1) };
+                n.show(Note { sender: Some(":1.7".into()), ..reminder.to_note(None) });
+                assert!(n.runs_own(id, "show").is_none(), "a live action goes to its sender");
+                n.sender_gone(":1.7");
+                let card = n.cards.iter().find(|c| c.note.id == id).unwrap();
+                assert_eq!(card.note.actions, [("show".to_owned(), "Show".to_owned())]);
+                assert_eq!(n.runs_of(id, "show").unwrap().2, show);
+                store::flush_writes();
+                let history = History::load(Some(History::path()));
+                let saved = history.newest(id).unwrap();
+                assert_eq!(saved.actions_now(), card.note.actions);
+                assert_eq!(saved.runs_for("show"), Some(show.as_slice()));
+            }
         });
     }
 
@@ -3257,8 +3426,8 @@ mod tests {
     fn invoke_on_a_live_show_note_and_a_gtk_note_kept_nowhere() {
         // A live Rex note's click: its `x-olo-show` is for after, not its own run.
         let show = vec!["--session".to_owned(), "host".into(), "s1".into()];
-        assert_eq!(server::runs_for(&[], &show, "default"), Some(show.as_slice()), "what a click shows once its app has gone");
-        let own = |key: &str| key != "default" && server::runs_for(&[("copy".into(), vec!["--saved".into()])], &show, key).is_some();
+        assert_eq!(server::runs_for(&[], &show, "default", None), Some(show.as_slice()), "what a click shows once its app has gone");
+        let own = |key: &str| key != "default" && server::runs_for(&[("copy".into(), vec!["--saved".into()])], &show, key, None).is_some();
         assert!(!own("default"));
         assert_eq!(dispatch(true, own("default")), Dispatch::ToApp);
         assert_eq!(dispatch(false, own("default")), Dispatch::Gone);
@@ -3763,28 +3932,28 @@ mod tests {
                 started: 1,
                 live,
             };
-            assert!(!ScreenNow::read().shared, "nothing is shared or shown yet");
+            assert!(!ScreenNow::default().read().shared, "nothing is shared or shown yet");
             play(false).write().expect("write the film's play");
-            assert!(!ScreenNow::read().shared, "a film playing on a receiver isn't a share");
+            assert!(!ScreenNow::default().read().shared, "a film playing on a receiver isn't a share");
             play(true).write().expect("write the live show's play");
-            assert!(ScreenNow::read().shared, "a screen shown live on a receiver is");
+            assert!(ScreenNow::default().read().shared, "a screen shown live on a receiver is");
             // A FIFO left among the plays is skipped, not waited on: the
             // centre reads the folder as each notification comes.
             use std::os::unix::ffi::OsStrExt as _;
             let fifo = std::ffi::CString::new(olo_protocol::airplay::dir().join("stray.json").as_os_str().as_bytes()).expect("the FIFO's path");
             assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0, "make a FIFO among the plays");
-            assert!(ScreenNow::read().shared, "a screen shown live on a receiver is, a FIFO beside its play");
+            assert!(ScreenNow::default().read().shared, "a screen shown live on a receiver is, a FIFO beside its play");
             // A title as long as the command line allows, written as
             // olo-airplay writes it: still a play, read in full.
             let long = olo_protocol::airplay::Playing { title: "\"".repeat(33_000), ..play(true) };
             long.write().expect("write the play with a long title");
-            assert!(ScreenNow::read().shared, "a screen shown live under a long title is");
+            assert!(ScreenNow::default().read().shared, "a screen shown live under a long title is");
             assert!(olo_protocol::airplay::all().iter().any(|p| p.title == long.title), "the play with a long title is read");
             // A file over the limit is skipped, though it says it plays.
             let mut over = serde_json::to_vec(&play(true)).expect("the play, in JSON");
             over.resize(8 * 1024 * 1024 + 1, b' ');
             std::fs::write(olo_protocol::airplay::path_of(std::process::id()), over).expect("write a play over the limit");
-            assert!(!ScreenNow::read().shared, "a play's file over the limit is skipped");
+            assert!(!ScreenNow::default().read().shared, "a play's file over the limit is skipped");
             return;
         }
         let dir = tempfile::tempdir().expect("a runtime folder");

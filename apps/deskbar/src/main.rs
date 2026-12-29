@@ -36,6 +36,9 @@
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
 #[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+#[cfg(test)]
 #[path = "../../../tools/dev/test_live.rs"]
 mod test_live;
 
@@ -530,6 +533,8 @@ fn lone_program(entry: &DesktopEntry) -> Option<PathBuf> {
         return None;
     }
     let path = std::path::Path::new(&program);
+    #[cfg(test)]
+    drag_test::before_checking_program(path);
     if path.is_absolute() { path.is_file().then(|| path.to_owned()) } else { olo_xdg::find_program(&program) }
 }
 
@@ -1243,15 +1248,6 @@ impl Deskbar {
             return Some(Handler::Ours("olo-preferences"));
         }
         self.launchers.entry(&app_id).filter(|e| e.exec.is_some()).map(|e| Handler::Entry(Box::new(e)))
-    }
-
-    /// The program of the team `key`, to drag out as a link: ours, or an
-    /// installed application whose command is a program alone.
-    fn program(&mut self, key: &str) -> Option<PathBuf> {
-        match self.handler(key)? {
-            Handler::Ours(bin) => olo_xdg::find_program(bin),
-            Handler::Entry(e) => lone_program(&e),
-        }
     }
 
     /// The display whose applications a bar on `output` shows.
@@ -2948,9 +2944,7 @@ fn launch_entry(entry: DesktopEntry, mode: olo_protocol::launch::Mode, access: O
 /// app_server asked, a second at most each.
 fn on_a_screen(what: &Chosen) -> Option<(olo_kit::moving::RunningScreen, String, Vec<u64>)> {
     for s in olo_kit::moving::screens() {
-        let Ok(c) = olo_protocol::Client::connect_to(&s.olo_socket) else { continue };
-        let mut c = c.answers_within(std::time::Duration::from_secs(1));
-        let Ok(olo_protocol::Reply::Windows { windows }) = c.request(&olo_protocol::Request::ListWindows) else { continue };
+        let Some(windows) = screen_windows(&s.olo_socket) else { continue };
         // (Not one whose own connection is here still, its windows on the
         // screen lent one by one: what it opens now opens here.)
         let theirs: Vec<&olo_protocol::WindowInfo> = windows.iter().filter(|w| what.is(&w.app_id)).filter(|w| w.pid.and_then(|p| olo_kit::moving::opens_here(p as u32)) != Some(true)).collect();
@@ -2961,6 +2955,12 @@ fn on_a_screen(what: &Chosen) -> Option<(olo_kit::moving::RunningScreen, String,
         }
     }
     None
+}
+
+fn screen_windows(socket: &std::path::Path) -> Option<Vec<WindowInfo>> {
+    let mut c = Client::connect_to_until(socket, Instant::now() + Duration::from_secs(1)).ok()?;
+    let Reply::Windows { windows } = c.request(&Request::ListWindows).ok()? else { return None };
+    Some(windows)
 }
 
 /// Tracker, which draws the desktop: part of the desktop shell, as
@@ -3655,8 +3655,15 @@ struct Press {
     name: String,
     /// Where the pointer is, once it has moved far enough to be a drag.
     now: Option<Point<Pixels>>,
-    /// It was taken out of the bar and has no program to link to.
-    no_link: bool,
+    link: ProgramLink,
+}
+
+#[derive(Clone)]
+enum ProgramLink {
+    Unknown,
+    Checking(Arc<()>),
+    Ready(PathBuf),
+    Unavailable,
 }
 
 /// An application's row or button, as last drawn.
@@ -3806,6 +3813,8 @@ enum BarMsg {
     /// A card's picture file was looked at (`begin_picture_press`): the file,
     /// and whether it is still the one its notification came with.
     PictureFound(String, olo_protocol::notifications::FileId, bool),
+    /// The executable for this drag, if it can be linked.
+    ProgramFound(Arc<()>, Option<PathBuf>),
     /// The picture of note `.0`'s card, dragged out, was dropped as this
     /// (None: nowhere).
     PictureDropped(u32, Option<olo_kit::DragAction>),
@@ -3890,23 +3899,46 @@ impl BarView {
             cx.set_layer_keyboard(LayerKeyboard::Exclusive);
         }
         press.now = Some(e.position);
-        if off && !press.no_link {
-            let program = self.model.read().program(&press.team);
-            match program {
-                Some(program) => {
-                    let mut drag = dnd::as_link(dnd::files(&[program], true, false));
-                    drag.icon = dnd::picture(cx, &press.icon, 32.0, Some(&press.name), point(px(16.0), px(16.0)));
-                    self.end_app_press(cx);
-                    cx.invalidate();
-                    dnd::start(cx, drag, |_| BarMsg::Changed);
-                    return;
+        if off {
+            if matches!(press.link, ProgramLink::Unknown) {
+                // Copy the launcher under the model lock. Looking in PATH
+                // or checking the file can wait for a mounted drive.
+                let handler = self.model.read().handler(&press.team);
+                if let Some(handler) = handler {
+                    let request = Arc::new(());
+                    press.link = ProgramLink::Checking(request.clone());
+                    cx.work(
+                        move || match handler {
+                            Handler::Ours(bin) => olo_xdg::find_program(bin),
+                            Handler::Entry(entry) => lone_program(&entry),
+                        },
+                        move |program| BarMsg::ProgramFound(request, program),
+                    );
+                } else {
+                    press.link = ProgramLink::Unavailable;
                 }
-                None => press.no_link = true,
+            } else {
+                self.drag_program(cx);
             }
         }
         if self.app_drop() != was {
             cx.invalidate();
         }
+    }
+
+    /// The pointer can return to the bar while the worker looks up the
+    /// file. In that case keep it for the next move off the bar.
+    fn drag_program(&mut self, cx: &mut Cx<Self>) {
+        let Some(press) = &self.press else { return };
+        let ProgramLink::Ready(program) = &press.link else { return };
+        if !press.now.is_some_and(|at| self.off_bar(at)) || !self.model.read().windows.iter().any(|w| team_key(w) == press.team) {
+            return;
+        }
+        let mut drag = dnd::as_link(dnd::files(std::slice::from_ref(program), true, false));
+        drag.icon = dnd::picture(cx, &press.icon, 32.0, Some(&press.name), point(px(16.0), px(16.0)));
+        self.end_app_press(cx);
+        cx.invalidate();
+        dnd::start(cx, drag, |_| BarMsg::Changed);
     }
 
     /// The button let go at `at`: a dragged application takes its place.
@@ -4538,6 +4570,13 @@ impl View for BarView {
                 cx.invalidate();
             }
             BarMsg::PictureFound(file, id, still) => self.picture_found = Some((file, id, still)),
+            BarMsg::ProgramFound(request, program) => {
+                let Some(press) = &mut self.press else { return };
+                if matches!(&press.link, ProgramLink::Checking(pending) if Arc::ptr_eq(pending, &request)) {
+                    press.link = program.map_or(ProgramLink::Unavailable, ProgramLink::Ready);
+                    self.drag_program(cx);
+                }
+            }
             // Dropped somewhere as its file: it has been used, so it is
             // read, as when dragged out of its banner (its card leaves the
             // Inbox; the notification stays in the history).
@@ -5949,7 +5988,7 @@ impl Deskbar {
             icon: team.icon.clone().unwrap_or_else(|| "application".into()),
             name: team.name.clone(),
             now: None,
-            no_link: false,
+            link: ProgramLink::Unknown,
         };
         let mut row = hit(view, &key, r, (!show_name).then(|| team.name.clone()))
             .on_any_button(move |e, cx| match button(e) {
@@ -7170,6 +7209,30 @@ fn bar_displays(outputs: &[OutputInfo], main_only: bool) -> Vec<Option<String>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_screen_with_a_full_socket_queue_does_not_hold_up_an_app_launch() {
+        use std::os::{
+            fd::AsRawFd,
+            unix::net::{UnixListener, UnixStream},
+        };
+
+        let dir = test_dir::with_limit("deskbar-screen-", 100);
+        let path = dir.path().join("screen");
+        let listener = UnixListener::bind(&path).unwrap();
+        // SAFETY: the listener stays open. Backlog zero admits one pending
+        // connection on Linux, so the next connect has to wait.
+        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+        let _pending = UnixStream::connect(&path).unwrap();
+        let (done, wait) = std::sync::mpsc::channel();
+        let query = std::thread::spawn(move || {
+            let _ = done.send(screen_windows(&path));
+        });
+        let result = wait.recv_timeout(Duration::from_secs(4));
+        drop(listener);
+        query.join().unwrap();
+        assert!(result.expect("launch waited for a screen to accept a connection").is_none());
+    }
 
     #[test]
     fn a_reconnecting_bar_waits_for_both_snapshots_and_follows_the_main_display() {

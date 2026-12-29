@@ -134,7 +134,7 @@ pub struct Note {
 impl Note {
     /// What action `key` does once the note is no longer open at its app.
     pub fn runs_for(&self, key: &str) -> Option<&[String]> {
-        runs_for(&self.runs, &self.show, key)
+        runs_for(&self.runs, &self.show, key, self.desktop_entry.as_deref())
     }
 
     /// Whether the note goes with its sender. One that says how far a
@@ -152,7 +152,7 @@ impl Note {
     /// on it shows what it's about.
     pub fn no_longer_open(&mut self) {
         let (runs, show) = (&self.runs, &self.show);
-        self.actions.retain(|(k, _)| k != "default" && runs_for(runs, show, k).is_some());
+        self.actions.retain(|(k, _)| k != "default" && runs_for(runs, show, k, self.desktop_entry.as_deref()).is_some());
         self.reply = None;
     }
 }
@@ -160,9 +160,14 @@ impl Note {
 /// What action `key` does once a note is no longer open at its app: a
 /// click (`default`), what shows what it's about; another, what it said
 /// that one runs.
-pub fn runs_for<'a>(runs: &'a [(String, Vec<String>)], show: &'a [String], key: &str) -> Option<&'a [String]> {
+pub fn runs_for<'a>(runs: &'a [(String, Vec<String>)], show: &'a [String], key: &str, entry: Option<&str>) -> Option<&'a [String]> {
     if key == "default" {
         return (!show.is_empty()).then_some(show);
+    }
+    // Calendar and To-Do use the same --show destination for a click
+    // and for Show. Done and In an Hour need the original service.
+    if key == "show" && matches!(crate::own_program(entry), Some("olo-calendar" | "olo-todo")) && crate::relaunch_allowed(entry, show) {
+        return Some(show);
     }
     runs.iter().find(|(k, _)| k == key).map(|(_, args)| args.as_slice())
 }
@@ -181,6 +186,7 @@ const MAX_BATCH_ID_LEN: usize = 128;
 /// What the bus asks of the UI.
 #[derive(Debug)]
 pub enum In {
+    Reconnected(Vec<Claim>),
     Show(Box<Note>),
     Close(u32),
     /// A connection that sent notifications left the bus (its unique
@@ -302,6 +308,23 @@ impl Owners {
 }
 
 pub(crate) type SharedOwners = std::sync::Arc<olo_sync::Mutex<Owners>>;
+
+/// The bus and unique names that owned live history entries before
+/// re-exec. The uid distinguishes a saved entry from a reused number.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct Handoff {
+    pub bus: String,
+    pub notes: HashMap<u32, (u64, String)>,
+    pub next: u32,
+}
+
+#[derive(Debug)]
+pub struct Claim {
+    pub id: u32,
+    pub uid: u64,
+    pub sender: String,
+    pub generation: u64,
+}
 
 struct Service {
     next: std::sync::Arc<AtomicU32>,
@@ -1177,19 +1200,29 @@ impl Bus {
 
     /// Serve notifications on the session bus (or `address`, for tests).
     /// Fails if another notification service has the name.
-    /// Ids start at `first` (after the history's, so they stay unique
-    /// across a restart).
+    /// On upgrade, restore live senders before accepting new requests.
     pub fn serve(
         address: Option<&str>,
         next: std::sync::Arc<AtomicU32>,
         (snapshot, archived): (std::sync::Arc<olo_sync::Mutex<String>>, std::sync::Arc<olo_sync::Mutex<String>>),
+        handoff: &Handoff,
+        slot: &std::sync::Arc<olo_sync::Mutex<Option<Bus>>>,
         to_ui: impl Fn(In) + Send + Sync + 'static,
-    ) -> zbus::Result<Bus> {
+    ) -> zbus::Result<()> {
         let builder = match address {
             Some(a) => zbus::blocking::connection::Builder::address(a)?,
             None => zbus::blocking::connection::Builder::session()?,
         };
-        let to_ui: std::sync::Arc<dyn Fn(In) + Send + Sync> = std::sync::Arc::new(to_ui);
+        // A client can call as soon as the bus grants the name. Queue
+        // restored ownership on the app looper before its first call.
+        let ready = std::sync::Arc::new(std::sync::OnceLock::new());
+        let deliver = std::sync::Arc::new(to_ui);
+        let (gate, post) = (ready.clone(), deliver.clone());
+        let to_ui: std::sync::Arc<dyn Fn(In) + Send + Sync> = std::sync::Arc::new(move |event| {
+            if *gate.wait() {
+                post(event);
+            }
+        });
         let ui = to_ui.clone();
         let senders: Senders = Default::default();
         let owners: SharedOwners = Default::default();
@@ -1206,43 +1239,65 @@ impl Bus {
         };
         let gtk: crate::gtk::Shared = Default::default();
         let ui = to_ui.clone();
-        let gtk_service = crate::gtk::Service { next, registry: gtk.clone(), to_ui: Box::new(move |m| ui(m)) };
+        let gtk_service = crate::gtk::Service { next: next.clone(), registry: gtk.clone(), to_ui: Box::new(move |m| ui(m)) };
         let to_ui_gone = to_ui.clone();
         let controls = Controls::new(snapshot, archived, to_ui);
         let conn = builder.method_timeout(CALL_TIMEOUT).serve_at(PATH, service)?.serve_at(crate::gtk::PATH, gtk_service)?.serve_at(CONTROL_PATH, controls)?.build()?;
-        // Senders followed before the name is ours: one that sends and
-        // leaves at once is heard leaving. Not followed, the service isn't
-        // served (its start tries again): a note with no close box would
-        // stay when its sender left unheard.
-        follow_senders(&conn, senders, deskbars, owners.clone(), to_ui_gone)?;
-        // (The builder's `name` counts "someone else has it" as success.)
-        let flags = zbus::fdo::RequestNameFlags::DoNotQueue.into();
-        match conn.request_name_with_flags(NAME, flags)? {
-            zbus::fdo::RequestNameReply::PrimaryOwner | zbus::fdo::RequestNameReply::AlreadyOwner => {}
-            _ => return Err(zbus::Error::NameTaken),
+        if conn.server_guid() == handoff.bus {
+            next.fetch_max(handoff.next, Ordering::Relaxed);
         }
-        // GLib's interface too, so GApplication apps use it (their actions
-        // then reach the app even after it quit). Not ours if a GNOME Shell
-        // has it.
-        if let Err(e) = conn.request_name_with_flags(crate::gtk::NAME, flags) {
-            tracing::info!("notifications: no {}: {e}", crate::gtk::NAME);
-        }
-        let (signals, rx) = std::sync::mpsc::channel::<BusSignal>();
-        let sig_conn = conn.clone();
-        let sig_owners = owners.clone();
-        let _ = std::thread::Builder::new().name("notes-signals".into()).spawn(move || {
-            for sig in rx {
-                let Some(to) = told_to(&sig_owners, &sig) else { continue };
-                let to = Some(to.as_str());
-                let _ = match sig {
-                    BusSignal::Closed(id, _, reason) => sig_conn.emit_signal(to, PATH, NAME, "NotificationClosed", &(id, reason as u32)),
-                    BusSignal::Action(id, key) => sig_conn.emit_signal(to, PATH, NAME, "ActionInvoked", &(id, key)),
-                    BusSignal::ActivationToken(id, token) => sig_conn.emit_signal(to, PATH, NAME, "ActivationToken", &(id, token)),
-                    BusSignal::Replied(id, text) => sig_conn.emit_signal(to, PATH, NAME, "NotificationReplied", &(id, text)),
-                };
+        // Neither public name should appear until both workers are ready.
+        let register = || -> zbus::Result<_> {
+            let claims = follow_senders(&conn, senders, deskbars, owners.clone(), to_ui_gone, handoff)?;
+            let (signals, rx) = std::sync::mpsc::channel::<BusSignal>();
+            let sig_conn = conn.clone();
+            let sig_owners = owners.clone();
+            std::thread::Builder::new()
+                .name("notes-signals".into())
+                .spawn(move || {
+                    for sig in rx {
+                        let Some(to) = told_to(&sig_owners, &sig) else { continue };
+                        let to = Some(to.as_str());
+                        let _ = match sig {
+                            BusSignal::Closed(id, _, reason) => sig_conn.emit_signal(to, PATH, NAME, "NotificationClosed", &(id, reason as u32)),
+                            BusSignal::Action(id, key) => sig_conn.emit_signal(to, PATH, NAME, "ActionInvoked", &(id, key)),
+                            BusSignal::ActivationToken(id, token) => sig_conn.emit_signal(to, PATH, NAME, "ActivationToken", &(id, token)),
+                            BusSignal::Replied(id, text) => sig_conn.emit_signal(to, PATH, NAME, "NotificationReplied", &(id, text)),
+                        };
+                    }
+                })
+                .map_err(|e| zbus::Error::Failure(format!("no thread to send notification signals: {e}")))?;
+            // (The builder's `name` counts "someone else has it" as success.)
+            let flags = zbus::fdo::RequestNameFlags::DoNotQueue.into();
+            match conn.request_name_with_flags(NAME, flags)? {
+                zbus::fdo::RequestNameReply::PrimaryOwner | zbus::fdo::RequestNameReply::AlreadyOwner => {}
+                _ => return Err(zbus::Error::NameTaken),
             }
-        });
-        Ok(Bus { conn, gtk, signals })
+            // GLib's interface too, so GApplication apps use it (their actions
+            // then reach the app even after it quit). Not ours if a GNOME Shell
+            // has it.
+            if let Err(e) = conn.request_name_with_flags(crate::gtk::NAME, flags) {
+                tracing::info!("notifications: no {}: {e}", crate::gtk::NAME);
+            }
+            Ok((signals, claims))
+        };
+        match register() {
+            Ok((signals, claims)) => {
+                *slot.lock().unwrap() = Some(Bus { conn, gtk, signals });
+                if !claims.is_empty() {
+                    deliver(In::Reconnected(claims));
+                }
+                let _ = ready.set(true);
+                Ok(())
+            }
+            Err(error) => {
+                let _ = ready.set(false);
+                // A subscription owns a connection too. Close it on a
+                // failed attempt before the next one subscribes.
+                let _ = conn.close();
+                Err(error)
+            }
+        }
     }
 
     /// Note `id` closed (`generation`: the generation of it that closed, from its
@@ -1298,10 +1353,33 @@ type Deskbars = std::sync::Arc<olo_sync::Mutex<HashMap<String, bool>>>;
 /// Tell the UI of each connection that leaves the bus having sent
 /// notifications (asleep between them; any other leaving is passed over
 /// here): what it sent stops being open at its app.
-fn follow_senders(conn: &zbus::blocking::Connection, senders: Senders, deskbars: Deskbars, owners: SharedOwners, to_ui: std::sync::Arc<dyn Fn(In) + Send + Sync>) -> zbus::Result<()> {
+fn follow_senders(
+    conn: &zbus::blocking::Connection,
+    senders: Senders,
+    deskbars: Deskbars,
+    owners: SharedOwners,
+    to_ui: std::sync::Arc<dyn Fn(In) + Send + Sync>,
+    handoff: &Handoff,
+) -> zbus::Result<Vec<Claim>> {
     let dbus = zbus::blocking::fdo::DBusProxy::new(conn)?;
     // (Only names left without an owner: a connection gone.)
     let changes = dbus.receive_name_owner_changed_with_args(&[(2, "")])?;
+    // Subscribe before taking the snapshot so a departure cannot fall
+    // between the two. A fresh bus can reuse a previous bus's names.
+    let mut claims = Vec::new();
+    if conn.server_guid() == handoff.bus && !handoff.notes.is_empty() {
+        let live = dbus.list_names()?;
+        let mut tracked = senders.lock().unwrap();
+        let mut owners = owners.lock().unwrap();
+        for (&id, (uid, sender)) in &handoff.notes {
+            if !sender.starts_with(':') || !live.iter().any(|n| n.as_str() == sender) {
+                continue;
+            }
+            tracked.insert(sender.clone(), true);
+            let generation = owners.claim(id, Some(sender.clone()));
+            claims.push(Claim { id, uid: *uid, sender: sender.clone(), generation });
+        }
+    }
     let followed = std::thread::Builder::new().name("notes-senders".into()).spawn(move || {
         for c in changes {
             let Ok(args) = c.args() else { continue };
@@ -1321,7 +1399,7 @@ fn follow_senders(conn: &zbus::blocking::Connection, senders: Senders, deskbars:
         }
     });
     followed.map_err(|e| zbus::Error::Failure(format!("no thread to follow senders: {e}")))?;
-    Ok(())
+    Ok(claims)
 }
 
 /// Bound calls to the notification service and to tray apps.
@@ -1345,6 +1423,134 @@ pub fn call(address: Option<&str>, method: &str, body: &(impl serde::Serialize +
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn private_bus() -> (tempfile::TempDir, String) {
+        let dir = crate::test_dir::with_limit("notes-bus-", 103);
+        let address = format!("unix:path={}/bus", dir.path().display());
+        let mut broker = zbus::block_on(olo_bus::bus::Bus::for_address(Some(&address))).unwrap();
+        // The private child has the lifetime of this bus.
+        std::thread::spawn(move || zbus::block_on(broker.run()).unwrap());
+        (dir, address)
+    }
+
+    fn start_service(n: &mut crate::Notifications, address: &str, state: Option<&str>) -> std::sync::mpsc::Receiver<In> {
+        let (post, incoming) = std::sync::mpsc::channel();
+        let handoff = n.handoff(state.map(|s| serde_json::from_str(s).unwrap()).as_ref());
+        Bus::serve(Some(address), n.next_id.clone(), (n.snapshot.clone(), n.archived_snapshot.clone()), &handoff, &n.bus, move |event| {
+            let _ = post.send(event);
+        })
+        .unwrap();
+        for event in incoming.try_iter() {
+            n.message(crate::Msg::In(event));
+        }
+        incoming
+    }
+
+    #[test]
+    fn a_banner_menu_action_keeps_its_note_and_key_in_the_tree() {
+        use olo_kit::lint::{Lint, drawn};
+
+        crate::tests::with_banners(|_| {
+            let _program = Lint::new();
+            let (_dir, address) = private_bus();
+            let mut n = crate::Notifications::load(olo_kit::Proxy::new(|_| {}));
+            let events = start_service(&mut n, &address, None);
+            let owner = zbus::blocking::connection::Builder::address(address.as_str()).unwrap().method_timeout(CALL_TIMEOUT).build().unwrap();
+            let proxy = zbus::blocking::Proxy::new(&owner, NAME, PATH, NAME).unwrap();
+            let hints = HashMap::from([("suppress-sound", OwnedValue::from(true))]);
+            let actions: Vec<_> = (1..=9).flat_map(|i| [format!("sheet:{i}"), format!("Go to sheet {i}")]).collect();
+            let id: u32 = proxy.call("Notify", &("Sketch", 0u32, "", "Drawing", "", actions, hints, 0i32)).unwrap();
+            n.message(crate::Msg::In(events.recv_timeout(CALL_TIMEOUT).unwrap()));
+            let shared = std::sync::Arc::new(olo_sync::Mutex::new(n));
+            let model = shared.clone();
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Banner", crate::WIDTH, 280.), move |cx| crate::banners::Banners::new(model, cx));
+            let nodes = drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+            let last = nodes.iter().find(|node| node.name.as_deref() == Some("Go to sheet 9")).expect("the tree lost a menu action");
+            assert!(last.role == "MenuItem" && !last.clickable);
+            let value: serde_json::Value = serde_json::from_str(last.value.as_deref().unwrap()).unwrap();
+            window.close();
+            let mut invoked = proxy.receive_signal("ActionInvoked").unwrap();
+            let (send, action) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let signal = invoked.next().unwrap();
+                let _ = send.send(signal.body().deserialize::<(u32, String)>().unwrap());
+            });
+            shared.lock().unwrap().control(Control::Invoke(value["id"].as_u64().unwrap() as u32, value["action"].as_str().unwrap().into()));
+            assert_eq!(action.recv_timeout(CALL_TIMEOUT).unwrap(), (id, "sheet:9".to_owned()));
+        });
+    }
+
+    #[test]
+    fn only_the_live_sender_can_replace_or_close_a_note_after_an_upgrade() {
+        use crate::{Msg, Notifications};
+        use std::sync::mpsc;
+        use zbus::blocking::{Connection, connection::Builder};
+
+        crate::tests::with_banners(|before| {
+            let (_dir, address) = private_bus();
+            let connect = || Builder::address(address.as_str()).unwrap().method_timeout(CALL_TIMEOUT).build().unwrap();
+            let owner = connect();
+            let stranger = connect();
+            let notify = |app: &Connection, replaces: u32| {
+                let hints = HashMap::from([("suppress-sound", OwnedValue::from(true))]);
+                let body = ("Sketch", replaces, "", "An unsaved drawing", "", vec!["show", "Show"], hints, 0i32);
+                app.call_method(Some(NAME), PATH, Some(NAME), "Notify", &body).unwrap().body().deserialize::<u32>().unwrap()
+            };
+            let close = |app: &Connection, id: u32| {
+                app.call_method(Some(NAME), PATH, Some(NAME), "CloseNotification", &(id,)).unwrap();
+            };
+            let start = |n: &mut Notifications, state: Option<&str>| start_service(n, &address, state);
+            let stop = |n: &mut Notifications| {
+                let bus = n.bus.lock().unwrap().take().unwrap();
+                bus.conn.release_name(NAME).unwrap();
+                bus.conn.close().unwrap();
+            };
+            let events = start(before, None);
+            let id = notify(&owner, 0);
+            before.message(Msg::In(events.recv_timeout(CALL_TIMEOUT).unwrap()));
+            crate::store::flush_writes();
+            let state = before.upgrade_state();
+            stop(before);
+            for problem in ["other bus", "different entry", "sender gone"] {
+                let mut bad: serde_json::Value = serde_json::from_str(state.as_deref().unwrap()).unwrap();
+                let key = id.to_string();
+                match problem {
+                    "other bus" => bad["owners"]["bus"] = serde_json::json!("a different bus"),
+                    "different entry" => bad["owners"]["notes"][&key][0] = serde_json::json!(u64::MAX),
+                    _ => bad["owners"]["notes"][&key][1] = serde_json::json!(":999.1000"),
+                }
+                let mut stale = Notifications::load(olo_kit::Proxy::new(|_| {}));
+                let events = start(&mut stale, Some(&bad.to_string()));
+                assert!(!stale.open_at_app(id), "{problem}");
+                close(&owner, id);
+                assert_ne!(notify(&owner, id), id, "{problem}");
+                assert!(matches!(events.recv_timeout(CALL_TIMEOUT).unwrap(), In::Show(note) if note.id != id));
+                stop(&mut stale);
+            }
+            let mut after = Notifications::load(olo_kit::Proxy::new(|_| {}));
+            after.restore_banners();
+            let events = start(&mut after, state.as_deref());
+            assert!(after.open_at_app(id), "the upgrade lost the sender");
+            assert!(after.history.newest(id).unwrap().actions_now().iter().any(|(key, _)| key == "show"));
+            let service = zbus::blocking::Proxy::new(&owner, NAME, PATH, NAME).unwrap();
+            let mut actions = service.receive_signal("ActionInvoked").unwrap();
+            let (send, received) = mpsc::channel();
+            std::thread::spawn(move || {
+                let signal = actions.next().unwrap();
+                let _ = send.send(signal.body().deserialize::<(u32, String)>().unwrap());
+            });
+            after.bus(|b| b.action(id, "show"));
+            assert_eq!(received.recv_timeout(CALL_TIMEOUT).unwrap(), (id, "show".to_owned()));
+            close(&stranger, id);
+            assert_ne!(notify(&stranger, id), id);
+            assert!(matches!(events.recv_timeout(CALL_TIMEOUT).unwrap(), In::Show(note) if note.id != id));
+            assert_eq!(notify(&owner, id), id);
+            assert!(matches!(events.recv_timeout(CALL_TIMEOUT).unwrap(), In::Show(note) if note.id == id));
+            close(&owner, id);
+            assert!(matches!(events.recv_timeout(CALL_TIMEOUT).unwrap(), In::Close(note) if note == id));
+            stop(&mut after);
+        });
+    }
 
     #[test]
     fn waiting_rows_open_the_senders_tray_and_only_a_success_puts_the_clicked_card_off() {

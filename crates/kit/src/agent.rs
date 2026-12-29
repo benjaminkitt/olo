@@ -475,6 +475,10 @@ fn menus(surface: Option<u32>) -> Menus {
             return Some((cx.is_window_active(), Vec::new()));
         }
         let menus = crate::menu::window_menus(cx);
+        // A dynamic menu can switch the window to a private document.
+        if protected(cx) {
+            return Some((cx.is_window_active(), Vec::new()));
+        }
         (!menus.is_empty()).then(|| (cx.is_window_active(), menus))
     });
     found.sort_by_key(|(active, _)| !*active);
@@ -902,6 +906,16 @@ mod tests {
         assert_eq!(ask("save"), Some(InvocationResult::Handled(false)));
         assert_eq!(on(&window, |cx| cx.window_state::<MenuState>().asked), Some(before));
         assert_eq!(calls.load(Relaxed), 4);
+        on(&window, |cx| {
+            protect(cx, false);
+            crate::menu::offer_asked(cx, offered(), |cx| {
+                protect(cx, true);
+                Some(offered())
+            });
+        })
+        .unwrap();
+        assert!(menus(None).entries.is_empty(), "a menu refresh made the document private");
+        assert!(on(&window, protected).unwrap());
         window.close();
     }
 
