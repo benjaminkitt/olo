@@ -41254,6 +41254,12 @@ Vor dem Ausschalten die Aufnahme beenden und das Video sichern?
 Screenshot can’t find the original file. It may have moved or changed.
 Bildschirmfoto findet die Originaldatei nicht. Sie wurde möglicherweise verschoben oder geändert.
 
+An encoder failed. Recording continued with {}.
+Ein Encoder ist ausgefallen. Die Aufnahme wurde mit {} fortgesetzt.
+
+The recording stopped early. The part recorded so far was saved.
+Die Aufnahme endete vorzeitig. Der bisher aufgenommene Teil wurde gesichert.
+
 Save changes to “{}” before logging out?
 Änderungen an „{}“ vor dem Abmelden sichern?
 

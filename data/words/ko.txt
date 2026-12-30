@@ -40870,6 +40870,12 @@ Stop recording and save the video before shutting down?
 Screenshot can’t find the original file. It may have moved or changed.
 스크린샷이 원본 파일을 찾을 수 없습니다. 파일이 이동되었거나 변경되었을 수 있습니다.
 
+An encoder failed. Recording continued with {}.
+인코더에 문제가 생겨 {}(으)로 녹화를 계속했습니다.
+
+The recording stopped early. The part recorded so far was saved.
+녹화가 일찍 중단되었습니다. 그때까지 녹화한 부분은 저장되었습니다.
+
 Save changes to “{}” before logging out?
 로그아웃하기 전에 ‘{}’의 변경 내용을 저장할까요?
 

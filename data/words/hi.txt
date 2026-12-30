@@ -41254,6 +41254,12 @@ Stop recording and save the video before shutting down?
 Screenshot can’t find the original file. It may have moved or changed.
 स्क्रीनशॉट को मूल फ़ाइल नहीं मिली। हो सकता है कि इसे कहीं और ले जाया गया हो या इसमें बदलाव हुआ हो।
 
+An encoder failed. Recording continued with {}.
+एक एन्कोडर ने काम करना बंद कर दिया। {} के साथ रिकॉर्डिंग जारी रही।
+
+The recording stopped early. The part recorded so far was saved.
+रिकॉर्डिंग समय से पहले रुक गई। अब तक रिकॉर्ड किया गया हिस्सा सहेज लिया गया है।
+
 Save changes to “{}” before logging out?
 लॉगआउट करने से पहले “{}” में किए बदलाव सहेजें?
 

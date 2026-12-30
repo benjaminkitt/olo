@@ -41254,6 +41254,12 @@ Parar a gravação e salvar o vídeo antes de desligar o computador?
 Screenshot can’t find the original file. It may have moved or changed.
 Captura de tela não encontrou o arquivo original. Ele pode ter sido movido ou alterado.
 
+An encoder failed. Recording continued with {}.
+Um codificador falhou. A gravação continuou com {}.
+
+The recording stopped early. The part recorded so far was saved.
+A gravação terminou antes da hora. A parte já gravada foi salva.
+
 Save changes to “{}” before logging out?
 Salvar as alterações em “{}” antes de encerrar a sessão?
 

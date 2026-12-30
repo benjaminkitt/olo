@@ -41254,6 +41254,12 @@ Interrompere la registrazione e salvare il video prima di spegnere il computer?
 Screenshot can’t find the original file. It may have moved or changed.
 Istantanea dello schermo non trova il file originale. Potrebbe essere stato spostato o modificato.
 
+An encoder failed. Recording continued with {}.
+Un codificatore ha smesso di funzionare. La registrazione è proseguita con {}.
+
+The recording stopped early. The part recorded so far was saved.
+La registrazione si è interrotta in anticipo. La parte già registrata è stata salvata.
+
 Save changes to “{}” before logging out?
 Salvare le modifiche a “{}” prima di terminare la sessione?
 

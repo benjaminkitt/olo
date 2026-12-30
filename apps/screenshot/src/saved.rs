@@ -186,11 +186,12 @@ fn dimensions_of(file: &std::sync::Arc<std::fs::File>) -> Option<(u32, u32)> {
 
 /// "4.2 MB".
 fn bytes(n: u64) -> String {
+    use olo_kit::files::{SizeUnit, byte_count};
     match n {
-        n if n >= 1 << 30 => format!("{:.1} GB", n as f64 / f64::from(1u32 << 30)),
-        n if n >= 1 << 20 => format!("{:.1} MB", n as f64 / f64::from(1u32 << 20)),
-        n if n >= 1 << 10 => format!("{} KB", n >> 10),
-        n => format!("{n} bytes"),
+        n if n >= 1 << 30 => SizeUnit::Gigabyte.format(n as f64 / f64::from(1u32 << 30), 1),
+        n if n >= 1 << 20 => SizeUnit::Megabyte.format(n as f64 / f64::from(1u32 << 20), 1),
+        n if n >= 1 << 10 => SizeUnit::Kilobyte.format((n >> 10) as f64, 0),
+        n => byte_count(n),
     }
 }
 
@@ -203,6 +204,17 @@ fn details((width, height): (u32, u32), size: u64) -> String {
     }
     said.push(bytes(size));
     said.join(" · ")
+}
+
+fn recording_problem(fallback: Option<&str>, stopped_early: bool) -> Option<String> {
+    let mut said = Vec::new();
+    if let Some(encoder) = fallback {
+        said.push(olo_kit::tr!("An encoder failed. Recording continued with {}.", encoder));
+    }
+    if stopped_early {
+        said.push(olo_kit::words::tr("The recording stopped early. The part recorded so far was saved.").to_owned());
+    }
+    (!said.is_empty()).then(|| said.join("\n"))
 }
 
 /// An entry in a new private directory. Keep the directory open in case
@@ -656,12 +668,12 @@ impl Saved<'_> {
         let Some(p) = self.path.to_str() else { return note.shown_only() };
         let Some(receipt) = self.receipt else { return note.file(self.path).shown_only() };
         let args = |action: &str| ["--saved".to_owned(), action.to_owned(), p.to_owned(), receipt.to_string()];
-        note = note.file_as(self.path, receipt).action("default", "Open").shows(args("open")).action("copy", "Copy").runs("copy", args("copy"));
+        note = note.file_as(self.path, receipt).action("default", olo_kit::words::tr("Open")).shows(args("open")).action("copy", olo_kit::words::tr("Copy")).runs("copy", args("copy"));
         // (A video's, in Viewer's editor: a GIF opens there as a picture.)
         if self.kind == Kind::Recording {
-            note = note.action("edit", "Edit").runs("edit", args("edit"));
+            note = note.action("edit", olo_kit::words::tr("Edit")).runs("edit", args("edit"));
         }
-        note.action("show", "Show in Tracker").runs("show", args("show")).action("delete", "Delete").runs("delete", args("delete")).apart("delete")
+        note.action("show", olo_kit::words::tr("Show in Tracker")).runs("show", args("show")).action("delete", olo_kit::words::tr("Delete")).runs("delete", args("delete")).apart("delete")
     }
 }
 
@@ -719,16 +731,9 @@ pub fn prepare(path: &Path, identity: Identity, kind: Kind, made: Option<&crate:
         (Kind::Recording | Kind::Gif, Some(f)) => FileId::of_file(f).and_then(|id| poster(f, &path, kind, id, seconds)),
         (_, None) => None,
     };
-    let problem = made.and_then(|m| {
-        let mut said = Vec::new();
-        if m.encoder_note.is_some() {
-            said.push(format!("An encoder failed; finished on {}.", m.encoder));
-        }
-        if m.stopped_early.is_some() {
-            said.push("Stopped early: the encoder failed. What was recorded is kept.".to_owned());
-        }
-        (!said.is_empty()).then(|| said.join("\n"))
-    });
+    // A capture from a shortcut need not have opened a window.
+    olo_kit::words::choose();
+    let problem = made.and_then(|m| recording_problem(m.encoder_note.as_ref().map(|_| m.encoder.as_str()), m.stopped_early.is_some()));
     let length = seconds.filter(|_| kind.plays());
     let note = Saved { path: &path, kind, receipt, picture, details: details(dims, size), length, problem }.note();
     Some(Prepared { note, path, receipt })
@@ -934,6 +939,35 @@ mod tests {
             v.sort();
             v
         }
+    }
+
+    #[test]
+    fn the_recording_banner_translates_its_actions_and_keeps_the_saved_file_commands() {
+        crate::test_language::in_language("de", || {
+            let path = Path::new("/Videos/O'Neil.mp4");
+            let note = Saved {
+                path,
+                kind: Kind::Recording,
+                receipt: Some(FileId(66305, 42, 7)),
+                picture: None,
+                details: details((1280, 800), 4_400_000),
+                length: Some(6.0),
+                problem: recording_problem(Some("Open"), true),
+            }
+            .note();
+            assert_eq!(note.summary, "O'Neil.mp4");
+            assert_eq!(
+                note.body,
+                "1280 × 800 · 4,2 MB\nEin Encoder ist ausgefallen. Die Aufnahme wurde mit Open fortgesetzt.\nDie Aufnahme endete vorzeitig. Der bisher aufgenommene Teil wurde gesichert."
+            );
+            let actions: Vec<_> = note.actions.iter().map(|(k, l)| (k.as_str(), l.as_str())).collect();
+            assert_eq!(actions, [("default", "Öffnen"), ("copy", "Kopieren"), ("edit", "Bearbeiten"), ("show", "In Tracker zeigen"), ("delete", "Löschen")]);
+            assert_eq!(note.shows, ["--saved", "open", "/Videos/O'Neil.mp4", "66305-42-7"]);
+            for action in ["copy", "edit", "show", "delete"] {
+                let args = &note.runs.iter().find(|(key, _)| key == action).unwrap().1;
+                assert_eq!(args.as_slice(), ["--saved", action, "/Videos/O'Neil.mp4", "66305-42-7"]);
+            }
+        });
     }
 
     #[test]

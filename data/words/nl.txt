@@ -41254,6 +41254,12 @@ De opname stoppen en de video bewaren voordat u de computer uitzet?
 Screenshot can’t find the original file. It may have moved or changed.
 Schermafdruk kan het oorspronkelijke bestand niet vinden. Het is mogelijk verplaatst of gewijzigd.
 
+An encoder failed. Recording continued with {}.
+Een encoder is uitgevallen. De opname ging verder met {}.
+
+The recording stopped early. The part recorded so far was saved.
+De opname is voortijdig gestopt. Het opgenomen deel is bewaard.
+
 Save changes to “{}” before logging out?
 Wijzigingen in ‘{}’ opslaan voordat u zich afmeldt?
 

@@ -41254,6 +41254,12 @@ Arrêter l’enregistrement et sauvegarder la vidéo avant de éteindre l’ordi
 Screenshot can’t find the original file. It may have moved or changed.
 Capture d’écran ne trouve pas le fichier d’origine. Il a peut-être été déplacé ou modifié.
 
+An encoder failed. Recording continued with {}.
+Un encodeur a échoué. L’enregistrement s’est poursuivi avec {}.
+
+The recording stopped early. The part recorded so far was saved.
+L’enregistrement s’est arrêté prématurément. La partie déjà enregistrée a été sauvegardée.
+
 Save changes to “{}” before logging out?
 Enregistrer les modifications de « {} » avant de vous déconnecter ?
 
