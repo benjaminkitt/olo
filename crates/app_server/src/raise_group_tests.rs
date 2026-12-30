@@ -811,6 +811,33 @@ fn showing_the_desktop_does_not_hide_or_focus_the_other_display() {
 }
 
 #[test]
+fn showing_the_desktop_skips_a_hidden_dialog_moved_with_its_document() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::showing_the_desktop_skips_a_hidden_dialog_moved_with_its_document", || {
+        let mut rig = Rig::start();
+        rig.state.settings.tiling.ungrouped_apps.push("olo.test.editor".into());
+        let mut editor = Program::connect(&mut rig, "olo.test.editor", false);
+        let other = editor.open(&mut rig);
+        let (document, panel) = (editor.surface(), editor.surface());
+        let owner = editor.make(&mut rig, document);
+        editor.begin_child(&mut rig, panel, Some(document));
+        let dialog = editor.drawn(&mut rig, panel);
+        let move_over = |id| Request::MoveToWorkspace { id, index: 0, output: Some("DSI-2".into()) };
+        let toggle = || Request::RunShortcut { id: "show-desktop".into(), window: None, output: None };
+        rig.request_ok(move_over(other));
+        rig.request_ok(Request::Activate { id: dialog });
+        rig.request_ok(toggle());
+        assert!(listed(&mut rig, owner).minimized && listed(&mut rig, dialog).minimized);
+        rig.request_ok(move_over(owner));
+        assert_eq!(listed(&mut rig, dialog).output.as_deref(), Some("DSI-2"));
+        rig.request_ok(Request::Activate { id: other });
+        rig.request_ok(toggle());
+        assert!(front(&rig).is_empty(), "the second display restored a dialog hidden on the first");
+        rig.request_ok(toggle());
+        assert_eq!((front(&rig), focused(&rig)), (vec![other], Some(other)));
+    });
+}
+
+#[test]
 fn showing_the_desktop_leaves_manually_minimized_windows_alone() {
     isolated("input_handler::touch_input_tests::raise_group_tests::showing_the_desktop_leaves_manually_minimized_windows_alone", || {
         let mut rig = Rig::start();

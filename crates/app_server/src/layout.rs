@@ -1850,8 +1850,13 @@ impl<B: Backend + 'static> AnvilState<B> {
             // Where its parent is is where it comes back, minimized or
             // not: never left naming a display its parent has left
             // (`display_of` reads `parked_on`).
+            let output = display.name();
+            if window.meta().workspace.get() != Some(ws) || window.meta().parked_on.borrow().as_ref() != Some(&output) {
+                // Show Desktop on the destination never hid this child.
+                window.meta().hidden_for_desktop.set(None);
+            }
             window.meta().workspace.set(Some(ws));
-            *window.meta().parked_on.borrow_mut() = Some(display.name());
+            *window.meta().parked_on.borrow_mut() = Some(output);
             if !there && !window.meta().minimized.get() {
                 // (Back with its parent; over it, without the keyboard.)
                 self.unpark(window);
