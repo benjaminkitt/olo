@@ -124,7 +124,7 @@ impl TerminalView {
 
     pub(crate) fn interrupt_paste(&mut self, cx: &mut Cx<Self>) {
         if self.pastes.waiting() || self.held.as_ref().is_some_and(|h| !h.pastes.is_empty()) {
-            self.show_notice(olo_kit::tr!("Paste cancelled.").into(), cx);
+            self.show_notice(olo_kit::tr!("Paste canceled.").into(), cx);
         }
         self.end_visit();
     }
@@ -229,7 +229,7 @@ impl TerminalView {
         self.held_rev = self.held_rev.wrapping_add(1);
         if !loaded {
             if !held.pastes.is_empty() || self.pastes.waiting() {
-                self.show_notice(olo_kit::tr!("Paste cancelled.").into(), cx);
+                self.show_notice(olo_kit::tr!("Paste canceled.").into(), cx);
             }
             if self.blank {
                 self.empty(cx);

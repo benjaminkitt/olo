@@ -919,7 +919,7 @@ impl View for Author {
                 self.exporting = None;
                 self.status = match outcome {
                     Ok(true) => "Layer exported.".into(),
-                    Ok(false) => "Export cancelled.".into(),
+                    Ok(false) => "Export canceled.".into(),
                     Err(s) => s,
                 };
                 cx.invalidate();

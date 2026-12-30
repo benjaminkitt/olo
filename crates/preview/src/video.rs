@@ -2661,7 +2661,7 @@ mod tests {
         let dir = std::path::PathBuf::from(std::env::var("OLO_SAMPLES").expect("OLO_SAMPLES"));
         let path = dir.join("bear-1280x720-hevc-10bit-hdr10.mp4");
         let Ok(crate::load::Update::Body(crate::load::Body::Media(m))) = media::video(&path, &Arc::new(std::sync::atomic::AtomicBool::new(false))) else { panic!("no facts") };
-        let colour = m.rows.iter().find(|r| r.0 == "Colour").map(|r| r.1.as_str());
+        let colour = m.rows.iter().find(|r| r.0 == "Color").map(|r| r.1.as_str());
         assert_eq!(colour, Some("HDR (PQ), BT.2020"), "{:?}", m.rows);
         let input = Input::file(&path);
         assert!(picture_at(&input, 1.0).unwrap().p3);

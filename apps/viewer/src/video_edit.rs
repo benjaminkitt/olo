@@ -866,7 +866,7 @@ impl Doc {
                         e.exported = Some(edits);
                         format!("Exported “{}”.", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
                     }
-                    Err(err) if err == "cancelled" => olo_kit::words::tr("Export cancelled.").into(),
+                    Err(err) if err == "cancelled" => olo_kit::words::tr("Export canceled.").into(),
                     Err(err) => olo_kit::tr!("The export failed: {}", err),
                 });
                 self.settled(cx);

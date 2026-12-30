@@ -149,7 +149,7 @@ impl Registry {
         };
         let _lock = self.lock(app)?;
         let current = self.pending(app, &draft.id)?;
-        ensure!(current.attempt == pending.attempt && current.events.last().is_some_and(|e| e.phase == Phase::Checking), "This check was cancelled or superseded.");
+        ensure!(current.attempt == pending.attempt && current.events.last().is_some_and(|e| e.phase == Phase::Checking), "This check was canceled or superseded.");
         match result {
             Ok(candidate) => {
                 let phases: &[Phase] = if editor.is_err() {

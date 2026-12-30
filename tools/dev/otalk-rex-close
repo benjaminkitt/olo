@@ -188,7 +188,7 @@ def exercise_close(session, title, studio, sample, intent, client_id, revision, 
                     if approve or "cancel" not in str(error).lower():
                         raise
                 else:
-                    check(approve, "Return should have cancelled the close.")
+                    check(approve, "Return should have canceled the close.")
             finally:
                 if any(all(w.get(k) == prompt[k] for k in identity) for w in session.screen()):
                     session.ipc("close", id=prompt["id"])

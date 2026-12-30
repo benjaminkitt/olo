@@ -227,7 +227,7 @@ impl Row {
                 What::Updated => format!("{} · {}", tr("Updated"), object),
                 What::Renamed => format!("{} · {}", tr("Renamed"), object),
                 What::Passed => olo_kit::tr!("Job {} passed", object),
-                What::Cancelled => olo_kit::tr!("Job {} was cancelled", object),
+                What::Cancelled => olo_kit::tr!("Job {} was canceled", object),
                 What::Failed => format!("{} · {}", tr("Job failed"), object),
             };
             row.at = m.at;

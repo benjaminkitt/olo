@@ -59,7 +59,7 @@ def exercise(desk, root, pictures, https):
         desk.key(49)
         desk.wait_title("North ridge")
         desktop["until"](lambda: painted((37, 71, 96)), 20)
-        print("Browser opened the local page and changed its title and colour on N.")
+        print("Browser opened the local page and changed its title and color on N.")
         if https:
             desk.navigate("https://example.com/")
             desk.wait_title("Example Domain", 30)

@@ -161,7 +161,10 @@ impl HostFixture {
                                 ResponseData::Agents(agents)
                             }
                             Request::BoardGet { .. } => ResponseData::Board(Vec::new()),
-                            Request::JobList { .. } if jobs => ResponseData::Jobs(vec![build(292)]),
+                            Request::JobList { .. } if jobs => {
+                                let stopped = JobRecord { status: JobStatus::Cancelled, exit_code: None, ..build(293) };
+                                ResponseData::Jobs(vec![stopped, build(292)])
+                            }
                             Request::JobHistory { before, .. } if jobs => {
                                 use olo_armada_proto::helm::{HistoryPage, Run};
                                 let last = before.map_or(291, |(at, _)| at - 1);
@@ -238,8 +241,16 @@ fn helm_opens_the_oldest_of_290_failures_without_merging_another_exit_or_host() 
         app.command("helm", cx);
         app.message(Msg::Helm(helm::Message::Page(helm::Page::History)), cx);
     });
-    assert!(comes_to_show(&window, "289 runs loaded"));
+    assert!(comes_to_show(&window, "290 runs loaded"));
     assert!(comes_to_show(&window, "Older hosts"));
+    for query in ["cancelled", "canceled", ""] {
+        ask(&window, move |app, cx| {
+            app.helm.search.update(cx, |field, cx| field.set_text(query.to_owned(), cx));
+            app.message(Msg::Helm(helm::Message::Search), cx);
+        });
+        assert!(comes_to_show(&window, if query.is_empty() { "290 runs loaded" } else { "1 run loaded" }));
+        assert!(comes_to_show(&window, "run-293"));
+    }
     let node = |words: &str| olo_kit::lint::nodes(&window).into_iter().find(|n| (n.role == "Row" || n.role == "Button") && n.name.as_deref().is_some_and(|s| s.contains(words))).unwrap();
     let click = |words: &str| {
         let row = node(words);
@@ -262,7 +273,7 @@ fn helm_opens_the_oldest_of_290_failures_without_merging_another_exit_or_host() 
     assert!(comes_to_show(&window, "Archive on Workshop"));
     assert_eq!(node("run-289").selected, Some(true));
     click("Load earlier runs");
-    assert!(comes_to_show(&window, "292 recent runs"));
+    assert!(comes_to_show(&window, "293 recent runs"));
     let chosen = node("run-289");
     assert_eq!((chosen.selected, chosen.y), (Some(true), y));
     assert!(comes_to_show(&window, "Show all 290 runs"));

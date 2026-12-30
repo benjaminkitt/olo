@@ -2964,8 +2964,8 @@ pub fn how_it_ended(job: &JobRecord) -> String {
     match job.status {
         JobStatus::Succeeded => "succeeded (exit 0)".into(),
         JobStatus::Cancelled => match &job.cancelled_by {
-            Some(by) => format!("was cancelled by {by}"),
-            None => "was cancelled".into(),
+            Some(by) => format!("was canceled by {by}"),
+            None => "was canceled".into(),
         },
         _ => match job.signal {
             Some(sig) => format!("failed: ended by signal {sig} ({}, exit {code})", signal_name(sig)),

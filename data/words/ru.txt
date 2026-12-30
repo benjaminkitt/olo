@@ -1144,10 +1144,10 @@ After
 After BeOS: glossy, bright and friendly.
 В духе BeOS: блеск, яркие цвета и дружелюбный вид.
 
-After BeOS: glossy, bright and friendly. Sky grey by day and ocean blue by night.
+After BeOS: glossy, bright and friendly. Sky gray by day and ocean blue by night.
 В духе BeOS: блеск, яркие цвета и дружелюбный вид. Днём — серо-голубые тона, ночью — морская синева.
 
-After Mac OS 9: black outlines, lilac greys.
+After Mac OS 9: black outlines, lilac grays.
 В духе Mac OS 9: чёрные контуры и серые тона с сиреневым оттенком.
 
 After Mac OS X's Aqua: shinier and bluer, with soft outlines.
@@ -1174,7 +1174,7 @@ few: Через {n} секунды
 many: Через {n} секунд
 other: Через {n} секунды
 
-Afterwards, {} is stopped; its files stay where they are.
+Afterward, {} is stopped; its files stay where they are.
 После этого {} останавливается; его файлы остаются на месте.
 
 Again
@@ -1792,10 +1792,10 @@ Another program is using {}.
 Another program set the fans’ curves
 Кривые вентиляторов задала другая программа
 
-Another program’s photo was cancelled because Camera’s window was out of sight.
+Another program’s photo was canceled because Camera’s window was out of sight.
 Фото другой программы отменено, потому что окна «Камеры» не было видно.
 
-Another program’s video was cancelled because Camera’s window was out of sight.
+Another program’s video was canceled because Camera’s window was out of sight.
 Видео другой программы отменено, потому что окна «Камеры» не было видно.
 
 Another skill of this name is there
@@ -2113,7 +2113,7 @@ Arranging
 Arrived out of order
 Получено не по порядку
 
-As BeOS R5 drew its icons: flat faces in its 8-bit colours, black outlines.
+As BeOS R5 drew its icons: flat faces in its 8-bit colors, black outlines.
 Как у значков BeOS R5: плоские заливки в 8-битной палитре и чёрные контуры.
 
 As Board
@@ -2374,7 +2374,7 @@ At the start
 At the time it's due
 В назначенный срок
 
-At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 При такой плотности хинтинг выравнивает штрихи и базовую линию текста по целым пикселям. Текст остаётся чётким, без цветных ореолов.
 
 At {}
@@ -2386,7 +2386,7 @@ At {} pixels per inch, each pixel's red, green and blue stripes are drawn separa
 At {} pixels per inch, pixels are too small to see: text is drawn exactly as designed, as macOS does on Retina displays.
 При {} пикселях на дюйм отдельные пиксели слишком малы, чтобы их различить. Текст рисуется точно по контурам шрифта, как в macOS на дисплеях Retina.
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 При {} пикселях на дюйм хинтинг выравнивает штрихи и базовую линию текста по целым пикселям. Текст остаётся чётким, без цветных ореолов.
 
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as it's turned so its stripes run down.
@@ -2395,7 +2395,7 @@ At {} pixels per inch, text is hinted so its stems and baseline fall on whole pi
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as its pixels have no stripes to draw with.
 При {} пикселях на дюйм хинтинг выравнивает штрихи и базовую линию текста по целым пикселям. У пикселей нет полос, которые можно нарисовать отдельно.
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its colour stripes isn't known.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its color stripes isn't known.
 При {} пикселях на дюйм хинтинг выравнивает штрихи и базовую линию текста по целым пикселям. Порядок цветных полос неизвестен, поэтому они не рисуются отдельно.
 
 At {}. Give it the code from {}?
@@ -2890,10 +2890,10 @@ Bluetooth couldn't be turned on or off.
 Bluetooth couldn’t open the phone’s messages ({}).
 Не удалось открыть сообщения телефона по Bluetooth ({}).
 
-Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enrol them again here.
+Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enroll them again here.
 Сопряжения Bluetooth и отпечатки Touch ID привязаны к компьютеру. На этом компьютере устройства нужно сопрячь, а отпечатки зарегистрировать заново.
 
-Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enrol them again here.
+Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enroll them again here.
 Устройства Bluetooth, сети Wi-Fi и отпечатки Touch ID привязаны к компьютеру. Здесь необходимо заново выполнить сопряжение, подключиться к сетям и зарегистрировать отпечатки.
 
 Bluetooth is off.
@@ -3256,13 +3256,13 @@ few: Отменить {n} задания?
 many: Отменить {n} заданий?
 other: Отменить {n} задания?
 
-Cancelled
+Canceled
 Отменено
 
-Cancelled the job {}.
+Canceled the job {}.
 Задание {} отменено.
 
-Cancelled {n} jobs.
+Canceled {n} jobs.
 one: Отменено {n} задание.
 few: Отменено {n} задания.
 many: Отменено {n} заданий.
@@ -4117,16 +4117,13 @@ Colors
 Colors in:
 Цвета в:
 
-Colour
-Цвет
-
-Colour:
+Color:
 Цвет:
 
-Coloured by use: green unused, red used up.
+Colored by use: green unused, red used up.
 Цвет зависит от расхода: зелёный — ничего не потрачено, красный — всё израсходовано.
 
-Colours:
+Colors:
 Цвета:
 
 Column View
@@ -5530,7 +5527,7 @@ Desktop (Preferences)
 Desktop Background
 Фон рабочего стола
 
-Desktop Colour
+Desktop Color
 Цвет рабочего стола
 
 Destination
@@ -5626,7 +5623,7 @@ Existing {} account was left untouched.
 A new sign-in replaced this one.
 Эта попытка входа завершена, так как началась новая.
 
-Sign-in cancelled. Existing {} account unchanged.
+Sign-in canceled. Existing {} account unchanged.
 Вход отменён. Текущая учётная запись {} не изменилась.
 
 {} sign-in timed out after 10 minutes.
@@ -6880,7 +6877,7 @@ Export Video
 Export Video…
 Экспортировать видео…
 
-Export cancelled.
+Export canceled.
 Экспорт отменён.
 
 Exporting… {}%
@@ -7060,10 +7057,10 @@ Fastmail отклонил адрес и пароль приложения: {}
 Favorites
 Избранное
 
-Favour the front app as you type and click
+Favor the front app as you type and click
 Отдавать приоритет приложению на переднем плане после каждого нажатия и щелчка
 
-Favoured
+Favored
 С повышенным приоритетом
 
 Feb
@@ -7177,7 +7174,7 @@ Fill It In
 Fill Password…
 Ввести пароль…
 
-Fill the chosen tab with its group’s colour
+Fill the chosen tab with its group’s color
 Заливать выбранную вкладку цветом её группы
 
 Filter
@@ -8371,7 +8368,7 @@ How fast it runs now
 How loud this microphone is gets measured as you talk on a call, or with Try It.
 Уровень измеряется во время звонка или проверки.
 
-How many are due today, and the first of them, the overdue first, each in its list's colour.
+How many are due today, and the first of them, the overdue first, each in its list's color.
 Сколько задач на сегодня и первые из них, сначала просроченные, каждая цветом своего списка.
 
 How the host knew them isn’t kept with this
@@ -8599,7 +8596,7 @@ Importing {} of {}…
 Import…
 Импортировать…
 
-In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.
+In a dimmed shade, so the chosen tab stands out in dark colors. A tab in no group keeps the terminal’s colors.
 Приглушённым оттенком, чтобы выбранная вкладка выделялась в тёмных цветах. Вкладка вне группы сохраняет цвета терминала.
 
 In Downloads ▸ Rex ▸ {}.
@@ -8806,7 +8803,7 @@ Index file (Btrfs)
 Info and Above
 Info и выше
 
-Ink Colour
+Ink Color
 Цвет чернил
 
 Input
@@ -10303,7 +10300,7 @@ The selected jobs had already ended.
 The job had already ended.
 Задание уже завершилось.
 
-Job {} was cancelled
+Job {} was canceled
 Задание {} отменено
 
 Jobs
@@ -10600,10 +10597,10 @@ Keys and Typing
 Key’s PIN:
 PIN-код ключа:
 
-Kilometres
+Kilometers
 Километры
 
-Kilometres an Hour
+Kilometers an Hour
 Километры в час
 
 Kind
@@ -11896,10 +11893,10 @@ Message…
 Meter
 Индикатор
 
-Metres
+Meters
 Метры
 
-Metres a Second
+Meters a Second
 Метры в секунду
 
 Mice
@@ -11920,7 +11917,7 @@ Miles
 Miles an Hour
 Мили в час
 
-Millimetres
+Millimeters
 Миллиметры
 
 Mini Icon View
@@ -13456,7 +13453,7 @@ Not reached over SSH
 Not read
 Ещё не прочитаны
 
-Not recognised. Try again
+Not recognized. Try again
 Не распознано. Попробуйте снова
 
 Software updates and Reload Olo need an Olo session.
@@ -14446,7 +14443,7 @@ One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 Если уведомление видно или не прочитано, такое же (приложение, заголовок и текст) заменит его.
 
-One of the colours things are told apart by: tags, graphs, a tab group's colour, Terminal's {}.
+One of the colors things are told apart by: tags, graphs, a tab group's color, Terminal's {}.
 Один из цветов для различения меток, графиков, групп вкладок и {} в Terminal.
 
 One of {}'s quotas
@@ -18565,7 +18562,7 @@ Slow
 Slower
 Медленнее
 
-Slower, cooler and quieter: the processors favour saving energy and the firmware lowers its power limits. The battery lasts longest.
+Slower, cooler and quieter: the processors favor saving energy and the firmware lowers its power limits. The battery lasts longest.
 Медленнее, прохладнее и тише: процессоры отдают предпочтение экономии, а прошивка снижает пределы мощности. Батарея работает дольше всего.
 
 Slowest
@@ -18649,7 +18646,7 @@ Sol 6.1
 Some accounts connected weren’t allowed Google Drive: sign in again there, and allow it.
 У некоторых подключённых аккаунтов нет доступа к Google Drive. Войдите в них снова и разрешите доступ.
 
-Some files couldn’t be labelled for SELinux: {}
+Some files couldn’t be labeled for SELinux: {}
 Не удалось пометить некоторые файлы для SELinux: {}
 
 Some items are left out…
@@ -23725,7 +23722,7 @@ What's due after today, the soonest first, each by its day.
 What's due today, and anything overdue, shows here.
 Здесь показаны задачи на сегодня и все просроченные.
 
-What's made for sRGB (nearly everything) looks as it was made; wider colours are for what has them.
+What's made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
 Содержимое в sRGB (почти всё) выглядит так, как задумано. Более широкая палитра используется для материалов с расширенным цветовым охватом.
 
 What's next (or on now): when, what and where, and what comes after it.
@@ -23734,7 +23731,7 @@ What's next (or on now): when, what and where, and what comes after it.
 What's on the Clipboard
 Содержимое буфера обмена
 
-What's still to come today, in order, each in its calendar's colour; then the days after.
+What's still to come today, in order, each in its calendar's color; then the days after.
 Оставшиеся события дня по порядку, каждое в цвете календаря. Затем — события следующих дней.
 
 What's unread and what waits in apps, as cards to work through.
@@ -24304,7 +24301,7 @@ Your backups are encrypted before they leave this computer. Their key is kept in
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
 В браузере был выполнен вход в ту учётную запись. Сначала выйдите из неё там или выберите «Учётные записи» ▸ «Скопировать ссылку для входа», когда страница откроется, и вставьте ссылку в приватное окно.
 
-Your face wasn’t recognised. Type your password.
+Your face wasn’t recognized. Type your password.
 Лицо не распознано. Введите пароль.
 
 Your face wasn’t seen well enough: sit facing the camera, at arm’s length, and try again.
@@ -24688,13 +24685,13 @@ bell rang
 brush {} is downloaded from its project on GitHub, checked against the build Olo knows, and tried before the account is given it. Your own account’s shell is not changed.
 brush {} загружается из его проекта на GitHub, сверяется со сборкой, известной Olo, и проверяется, прежде чем учётная запись его получит. Оболочка вашей собственной учётной записи не меняется.
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
 Серая подсказка brush после введённого текста. Её строит небольшая модель ваших команд на этом компьютере. Текущая оболочка — {}. Через Olo Doctor её можно сменить на brush.
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
 Серая подсказка brush после введённого текста. Небольшая модель учится на ваших командах прямо на компьютере, учитывая введённый текст, папку, предыдущие команды, час и день.
 
-brush’s grey hints, from a tiny model of your own commands
+brush’s gray hints, from a tiny model of your own commands
 серые подсказки brush от небольшой модели ваших команд
 
 built most, the last 24 hours
@@ -24712,16 +24709,16 @@ by {}, {}
 bypassing Token Manager
 в обход Token Manager
 
-cancelled
+canceled
 отменено
 
-cancelled before it started
+canceled before it started
 отменено до запуска
 
-cancelled by {}
+canceled by {}
 отменено: {}
 
-cancelled by {} before it started
+canceled by {} before it started
 отменено до запуска: {}
 
 cannot connect to {}: {}
@@ -29053,7 +29050,7 @@ Token Manager на {} — от более старого Olo. Обновите �
 {}’s conversation is chosen here once the host has this version of Olo Agent Armada.
 Беседа {} выбирается здесь, когда на хосте будет эта версия Olo Agent Armada.
 
-{}’s data centre
+{}’s data center
 Центр обработки данных {}
 
 {}’s identity couldn’t be checked ({}). Nothing was sent to it.
@@ -29791,10 +29788,10 @@ Vertical BGR stripes
 None (no stripes to use)
 Нет пригодных полос
 
-Grey-scale, hinted
+Grayscale, hinted
 Градации серого с хинтингом
 
-Grey-scale, as designed
+Grayscale, as designed
 Градации серого без хинтинга
 
 Dry
@@ -31000,7 +30997,7 @@ Versions
 Installed as
 Причина
 
-Licence
+License
 Лицензия
 
 Home page
@@ -31777,10 +31774,10 @@ Swipe your finger or enter your password
 Touch ID or enter your password
 Используйте Touch ID или введите пароль
 
-Fingerprint not recognised
+Fingerprint not recognized
 Отпечаток пальца не распознан
 
-Your face wasn’t recognised.
+Your face wasn’t recognized.
 Не удалось распознать лицо.
 
 This computer is locked.
@@ -32104,7 +32101,7 @@ Olo's boot splash couldn't be drawn
 Olo couldn't be made your session ({}): choose it from the login screen's gear.
 Не удалось назначить Olo сеансом по умолчанию ({}). Выберите Olo в меню с шестерёнкой на экране входа.
 
-Read Olo’s licence. To install Olo, you must agree to it.
+Read Olo’s license. To install Olo, you must agree to it.
 Прочитайте лицензию Olo. Для установки необходимо принять её условия.
 
 Olo installs in your home folder (~/.local). Choose Olo or your current desktop each time you log in.
@@ -32482,7 +32479,7 @@ GNOME's power daemon ({})
 GNOME's XSettings daemon ({})
 Служба XSettings GNOME ({})
 
-GNOME's colour daemon ({})
+GNOME's color daemon ({})
 Служба цвета GNOME ({})
 
 GNOME's dconf service ({}), where olo-dconf answers
@@ -33247,7 +33244,7 @@ A program that follows files as they change is told of each, and up to {} may wa
 Only {} files may be open at once on this computer
 На этом компьютере можно открыть одновременно лишь {} файлов
 
-Every program's open files count towards this computer's {}. With none left, no program can open a file.
+Every program's open files count toward this computer's {}. With none left, no program can open a file.
 Все открытые файлы программ учитываются в общем лимите компьютера ({}). Когда лимит исчерпан, ни одна программа не может открыть новый файл.
 
 Olo's limits on following files are an older Olo's
@@ -33454,7 +33451,7 @@ The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 Сеанс не разделён. Он начался до изменения или экран входа пропустил разделение. Войдите снова через экран Olo. Если ничего не изменится, причина будет в журнале (journalctl -t olo-login).
 
-Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterward: log out and in again, or restart.
 Экран входа Olo может отделить рабочий стол от фоновой работы. Тогда фоновые программы займут только свободные процессоры и первыми освободят память при её нехватке ({}, «{}»). Исправление записывает настройку, без которой systemd не сохраняет разделение. Она действует со следующего сеанса. Войдите снова или перезагрузите компьютер.
 
 Background programs can't be kept apart from the desktop
@@ -33820,13 +33817,13 @@ The NVIDIA driver package ({}) is installed. Restart the computer. If the card s
 Secure Boot is on. Check that the kernel trusts the key used to sign the module.
 Безопасная загрузка включена. Проверьте, доверяет ли ядро ключу, которым подписан модуль.
 
-The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 Olo Doctor установит драйвер NVIDIA ({} из системных репозиториев) и заголовочные файлы для сборки драйвера под это ядро. Затем перезагрузите компьютер. Когда компьютер предложит зарегистрировать ключ подписи драйвера, сделайте это (Secure Boot).
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
 Olo Doctor установит драйвер NVIDIA ({} из системных репозиториев) и заголовочные файлы для сборки драйвера под это ядро. Затем перезагрузите компьютер.
 
-The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 Olo Doctor установит драйвер NVIDIA для этого ядра ({} из системного репозитория NVIDIA). Затем перезагрузите компьютер. Когда компьютер предложит зарегистрировать ключ подписи драйвера, сделайте это (Secure Boot).
 
 The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done.
@@ -33853,7 +33850,7 @@ Intel's video driver is installed: H.264, HEVC, VP9 and AV1 play on the Intel GP
 Intel graphics can't decode videos
 Графический процессор Intel не может декодировать видео
 
-Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.
+Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterward decode on the Intel GPU, with a quarter of a core.
 Видеодрайвер Intel ({}) не установлен. Поэтому видео декодирует центральный процессор (целое ядро для 4K при 60 кадрах в секунду) или для этого просыпается видеокарта NVIDIA. Olo Doctor установит драйвер из системных репозиториев. После этого открываемые видео будет декодировать графический процессор Intel, занимая четверть ядра.
 
 Install the Video Driver
@@ -33868,10 +33865,10 @@ Fedora's driver for the Intel graphics leaves out H.264 and HEVC (for their pate
 Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says.
 Добавьте репозитории «free» и «nonfree» из RPM Fusion и установите {} по инструкции на rpmfusion.org.
 
-The fix installs it ({}, from RPM Fusion); videos opened afterwards use it.
+The fix installs it ({}, from RPM Fusion); videos opened afterward use it.
 Olo Doctor установит драйвер ({} из RPM Fusion). Видео, открытые после установки, будут использовать этот драйвер.
 
-The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it.
+The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterward use it.
 Olo Doctor подключит репозитории RPM Fusion с помощью пакетов выпуска по инструкции на rpmfusion.org и установит драйвер ({}). Видео, открытые после установки, будут использовать этот драйвер.
 
 Install the Full Video Driver
@@ -34546,7 +34543,7 @@ Browser can be moved once its private windows are closed.
 Browser can be moved once the windows of its other profiles are closed.
 Чтобы переместить Browser, закройте окна других профилей.
 
-Browser cancelled the request because the window was not visible.
+Browser canceled the request because the window was not visible.
 Browser отменил запрос, так как окно не было видно.
 
 Browser cannot grant this permission.
@@ -36883,7 +36880,7 @@ Auto-tiling
 Banners and Deskbar
 Баннеры и Deskbar
 
-Bell count colour:
+Bell count color:
 Цвет счётчика на колокольчике:
 
 Between windows
@@ -38878,7 +38875,7 @@ app_server ещё не сообщил об экранах или у сеанса
 Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
 При каждом пропуске кадра app_server записывает общее время отрисовки и время каждого этапа, задержку показа после vblank и другие причины задержки. Откройте Logs и отфильтруйте записи по слову «frames». Запись ведётся до перезапуска app_server.
 
-brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush’s gray hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
 Серые подсказки в brush может давать небольшая модель ваших команд на этом компьютере. Она учитывает ввод, папку, предыдущие команды в этой оболочке, время и день недели. Включите её в разделе «Настройки» ▸ «Terminal».
 
 On, but olo-complete isn’t running: brush starts it as you next type in it.
@@ -39055,7 +39052,7 @@ The Vault changed. Open the item again.
 This signing request expired.
 Срок этого запроса подписи истёк.
 
-This signing request was answered or cancelled.
+This signing request was answered or canceled.
 На запрос подписи уже ответили или его отменили.
 
 {n} signing requests
@@ -40435,28 +40432,28 @@ Cancel Shut Down
 {} isn’t answering.
 {} не отвечает.
 
-Log out cancelled
+Log out canceled
 Выход отменён
 
-Restart cancelled
+Restart canceled
 Перезапуск отменён
 
-Shut down cancelled
+Shut down canceled
 Выключение отменено
 
 {} stopped before it answered.
 Приложение {} завершилось, не ответив.
 
-Accent Colour
+Accent Color
 Акцентный цвет
 
-Accent colour:
+Accent color:
 Акцентный цвет:
 
-The project’s accent colour wasn’t changed: {}
+The project’s accent color wasn’t changed: {}
 Акцентный цвет проекта не изменён: {}
 
-The accent colour of “{}” wasn’t changed: {}
+The accent color of “{}” wasn’t changed: {}
 Акцентный цвет проекта «{}» не изменён: {}
 
 {} on {}, {}
@@ -40468,10 +40465,10 @@ The accent colour of “{}” wasn’t changed: {}
 Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
 Используйте «{}» только в сети, которой доверяете. Другое устройство в ней может ответить вместо него и получить то, что вы воспроизводите или показываете.
 
-{} changed the accent colour of the project “{}” to {}
+{} changed the accent color of the project “{}” to {}
 {}: акцентный цвет проекта «{}» изменён на {}
 
-{} removed the accent colour of the project “{}”
+{} removed the accent color of the project “{}”
 {}: акцентный цвет проекта «{}» удалён
 
 Rich Text (RTF)
@@ -40483,7 +40480,7 @@ fonts
 text sizes
 размеры текста
 
-colours
+colors
 цвета
 
 underline
@@ -41584,7 +41581,7 @@ Bright colors for bold text
 Cancel Update Review
 Отменить просмотр обновления
 
-Cancelled before changing Rex.
+Canceled before changing Rex.
 Действие отменено. Rex не изменён.
 
 Change Channel
@@ -42688,10 +42685,10 @@ Create an invitation, then compare the codes on both devices before you accept.
 Display P3 when available
 Использовать Display P3 при наличии
 
-Forward selection cancelled.
+Forward selection canceled.
 Выбор перенаправления отменён.
 
-Host selection cancelled.
+Host selection canceled.
 Выбор узла отменён.
 
 Hosts ({}/{})
@@ -42778,7 +42775,7 @@ The managed service didn’t confirm the restart. Check its Server window.
 The proxy returned an incomplete HTTP response.
 Прокси-сервер вернул неполный ответ HTTP.
 
-The request was cancelled.
+The request was canceled.
 Запрос отменён.
 
 The selected host is unavailable.
@@ -43444,7 +43441,7 @@ Place in Tab
 Place the prompt, then press Return in the terminal to send it.
 Вставьте запрос и нажмите Enter в терминале для отправки.
 
-Placing the prompt was cancelled.
+Placing the prompt was canceled.
 Вставка запроса отменена.
 
 Prompt
@@ -43675,7 +43672,7 @@ Opening Rex…
 Opening app…
 Открытие приложения…
 
-Opening cancelled.
+Opening canceled.
 Открытие отменено.
 
 Opening preview…
@@ -43708,7 +43705,7 @@ Resume Latest
 Review failed
 Ошибка проверки
 
-Saving cancelled.
+Saving canceled.
 Сохранение отменено.
 
 Switch…
@@ -43849,7 +43846,7 @@ Open Split
 Open Split starts the agent on the right. You choose when to send the prompt.
 Кнопка «Открыть панель» запускает агента справа. Вы сами решаете, когда отправить запрос.
 
-Opening the agent was cancelled.
+Opening the agent was canceled.
 Открытие агента отменено.
 
 Opening {} on the right…
@@ -43933,7 +43930,7 @@ Copy Mode closed.
 Copy Pane Link
 Копировать ссылку на панель
 
-Copy movement cancelled.
+Copy movement canceled.
 Перемещение в режиме копирования отменено.
 
 Could not attach to the destination. {}
@@ -44248,7 +44245,7 @@ This window is already closing.
 Too many file transfers are in progress.
 Одновременно передаётся слишком много файлов.
 
-Transfer cancelled.
+Transfer canceled.
 Передача отменена.
 
 Unknown program
@@ -44512,10 +44509,10 @@ No available viewer can open this selection.
 No file block was created.
 Блок файлов не создан.
 
-Opening the link was cancelled.
+Opening the link was canceled.
 Открытие ссылки отменено.
 
-Paste cancelled.
+Paste canceled.
 Вставка отменена.
 
 Return to the shell prompt before changing folders.

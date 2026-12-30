@@ -104,7 +104,7 @@ async fn cancelling_open_link_differs_from_a_failure_after_confirmation() {
                     assert_eq!(reason, "The selected host changed.");
                 } else {
                     assert_eq!(status, Status::Cancelled);
-                    assert_eq!(reason, "Opening the link was cancelled.");
+                    assert_eq!(reason, "Opening the link was canceled.");
                 }
             })
             .await;

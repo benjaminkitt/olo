@@ -44,7 +44,7 @@ fn call(conn: &zbus::blocking::Connection, method: &str, token: &str, body: &(im
     let (code, results): (u32, HashMap<String, OwnedValue>) = message.body().deserialize().map_err(|e| e.to_string())?;
     match code {
         0 => Ok(results),
-        1 => Err(format!("{method}: cancelled")),
+        1 => Err(format!("{method}: canceled")),
         _ => Err(format!("{method}: failed")),
     }
 }

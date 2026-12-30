@@ -2468,7 +2468,7 @@ fn status(json: bool) -> std::process::ExitCode {
     }
     println!("On. Memory: {:.0}% available, stalls {:.0}%.", s.memory_available, s.memory_stall);
     if let Some((pid, app)) = &s.favoured {
-        println!("Favoured: {app} ({pid}).");
+        println!("Favored: {app} ({pid}).");
     }
     println!("Lowered ({}):", s.lowered.len());
     for l in &s.lowered {

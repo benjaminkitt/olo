@@ -374,15 +374,15 @@ Administrator Commands
 Advanced…
 After
 After BeOS: glossy, bright and friendly.
-After BeOS: glossy, bright and friendly. Sky grey by day and ocean blue by night.
-After Mac OS 9: black outlines, lilac greys.
+After BeOS: glossy, bright and friendly. Sky gray by day and ocean blue by night.
+After Mac OS 9: black outlines, lilac grays.
 After Mac OS X's Aqua: shinier and bluer, with soft outlines.
 After a minute
 After tap and drag:
 After the active window
 After {n} minutes
 After {n} seconds
-Afterwards, {} is stopped; its files stay where they are.
+Afterward, {} is stopped; its files stay where they are.
 Again
 Again:
 Against Cloudflare’s speed test servers: four connections each way, eight seconds each.
@@ -587,8 +587,8 @@ Another program has the phone’s message profiles (BlueFerry’s or GNOME’s o
 Another program is changing packages (pacman, perhaps in a terminal). Try again once it’s done.
 Another program is using {}.
 Another program set the fans’ curves
-Another program’s photo was cancelled because Camera’s window was out of sight.
-Another program’s video was cancelled because Camera’s window was out of sight.
+Another program’s photo was canceled because Camera’s window was out of sight.
+Another program’s video was canceled because Camera’s window was out of sight.
 Another skill of this name is there
 Answer
 Answer 1Password’s op command
@@ -693,7 +693,7 @@ Armada will move the Vault. Backups made before the move may still contain the o
 Armada will remove the custom launch arguments.
 Arranging
 Arrived out of order
-As BeOS R5 drew its icons: flat faces in its 8-bit colours, black outlines.
+As BeOS R5 drew its icons: flat faces in its 8-bit colors, black outlines.
 As Board
 As It Should Be ({})
 As List
@@ -780,14 +780,14 @@ At the Start
 At the Top
 At the start
 At the time it's due
-At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 At {}
 At {} pixels per inch, each pixel's red, green and blue stripes are drawn separately, as ClearType does: a third of a pixel's sharpness across.
 At {} pixels per inch, pixels are too small to see: text is drawn exactly as designed, as macOS does on Retina displays.
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as it's turned so its stripes run down.
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as its pixels have no stripes to draw with.
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its colour stripes isn't known.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its color stripes isn't known.
 At {}. Give it the code from {}?
 Attach
 Attach Files
@@ -945,8 +945,8 @@ Blue:
 Bluetooth
 Bluetooth couldn't be turned on or off.
 Bluetooth couldn’t open the phone’s messages ({}).
-Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enrol them again here.
-Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enrol them again here.
+Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enroll them again here.
+Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enroll them again here.
 Bluetooth is off.
 Bluetooth isn’t answering.
 Bluetooth isn’t running on this computer.
@@ -1065,9 +1065,9 @@ Cancel echo from the speakers
 Cancel the job {}?
 Cancel {n} Jobs
 Cancel {n} jobs?
-Cancelled
-Cancelled the job {}.
-Cancelled {n} jobs.
+Canceled
+Canceled the job {}.
+Canceled {n} jobs.
 Cannot download olo-armadad on this host
 Can’t Reach Olo Agent Armada on This Computer
 Can’t Reach Screens on This Computer
@@ -1346,10 +1346,9 @@ Collector: {} — {}
 Color
 Colors
 Colors in:
-Colour
-Colour:
-Coloured by use: green unused, red used up.
-Colours:
+Color:
+Colored by use: green unused, red used up.
+Colors:
 Column View
 Columns
 Command
@@ -1807,7 +1806,7 @@ Deskbar: a {} widget measured “{}”, which this computer hasn’t; it measure
 Desktop
 Desktop (Preferences)
 Desktop Background
-Desktop Colour
+Desktop Color
 Destination
 Details
 Developer Tools
@@ -1838,7 +1837,7 @@ Open the URL in your browser and enter the one-time code shown above. Sign-in fi
 Exchanging authorization code with {}…
 Existing {} account was left untouched.
 A new sign-in replaced this one.
-Sign-in cancelled. Existing {} account unchanged.
+Sign-in canceled. Existing {} account unchanged.
 {} sign-in timed out after 10 minutes.
 {} sign-in exited before completing (exit {}).
 Provider rejected that authorization code. Try signing in again or paste a fresh code.
@@ -2245,7 +2244,7 @@ Export Flattened PDF
 Export Flattened PDF…
 Export Video
 Export Video…
-Export cancelled.
+Export canceled.
 Exporting… {}%
 Export…
 Expression
@@ -2302,8 +2301,8 @@ Fastest
 Fastmail
 Fastmail didn’t take the address and app password: {}
 Favorites
-Favour the front app as you type and click
-Favoured
+Favor the front app as you type and click
+Favored
 Feb
 Fedora
 Fedora {} is out too: after this upgrade, the next.
@@ -2341,7 +2340,7 @@ Files: {}
 File…
 Fill It In
 Fill Password…
-Fill the chosen tab with its group’s colour
+Fill the chosen tab with its group’s color
 Filter
 Filter…
 Find
@@ -2739,7 +2738,7 @@ How cloudy will it be tomorrow?
 How cold will it get tonight?
 How fast it runs now
 How loud this microphone is gets measured as you talk on a call, or with Try It.
-How many are due today, and the first of them, the overdue first, each in its list's colour.
+How many are due today, and the first of them, the overdue first, each in its list's color.
 How the host knew them isn’t kept with this
 How warm will it get today?
 How windy will it be today?
@@ -2813,7 +2812,7 @@ Imported “{}” into the Vault: every agent of this project can use it.
 Imported “{}” into the Vault: only this project’s lead can use it until this host is set up again.
 Importing {} of {}…
 Import…
-In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.
+In a dimmed shade, so the chosen tab stands out in dark colors. A tab in no group keeps the terminal’s colors.
 In Downloads ▸ Rex ▸ {}.
 In Google Cloud, signed in as the account, make its app, “Olo (its address)”:
 In HDR on a display whose HDR is on: its lights shine brighter than the rest.
@@ -2878,7 +2877,7 @@ Indent Less
 Indent More
 Index file (Btrfs)
 Info and Above
-Ink Colour
+Ink Color
 Input
 Input level
 Inputs
@@ -3357,7 +3356,7 @@ Job {} passed
 Job {} started
 The selected jobs had already ended.
 The job had already ended.
-Job {} was cancelled
+Job {} was canceled
 Jobs
 Jobs List
 Join
@@ -3456,8 +3455,8 @@ Keyboards
 Keys
 Keys and Typing
 Key’s PIN:
-Kilometres
-Kilometres an Hour
+Kilometers
+Kilometers an Hour
 Kind
 Kind:
 Kitty images:
@@ -3880,15 +3879,15 @@ Messages are coming. Contacts follow once Sync Contacts is on.
 Messages: each as it comes, answered in place
 Message…
 Meter
-Metres
-Metres a Second
+Meters
+Meters a Second
 Mice
 Microphone boost:
 Microphone:
 Middle click (three: secondary)
 Miles
 Miles an Hour
-Millimetres
+Millimeters
 Mini Icon View
 Mirror of {}
 Misses
@@ -4399,7 +4398,7 @@ Not pasted: it’s more than a terminal takes at once ({}).
 Not raised: no sudo here
 Not reached over SSH
 Not read
-Not recognised. Try again
+Not recognized. Try again
 Software updates and Reload Olo need an Olo session.
 Not running under olo-session.
 Not running: Codex starts it with its first window.
@@ -4729,7 +4728,7 @@ One an hour for:
 One differs from the next by
 One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
-One of the colours things are told apart by: tags, graphs, a tab group's colour, Terminal's {}.
+One of the colors things are told apart by: tags, graphs, a tab group's color, Terminal's {}.
 One of {}'s quotas
 One-Time Code
 One-Time Codes
@@ -6093,7 +6092,7 @@ Slots
 Slots & Locks
 Slow
 Slower
-Slower, cooler and quieter: the processors favour saving energy and the firmware lowers its power limits. The battery lasts longest.
+Slower, cooler and quieter: the processors favor saving energy and the firmware lowers its power limits. The battery lasts longest.
 Slowest
 Slowest compiles
 Small
@@ -6121,7 +6120,7 @@ Software Update…
 Software can't be installed here
 Sol 6.1
 Some accounts connected weren’t allowed Google Drive: sign in again there, and allow it.
-Some files couldn’t be labelled for SELinux: {}
+Some files couldn’t be labeled for SELinux: {}
 Some items are left out…
 Some items may still be in “{}”, but Tracker couldn’t read that folder.
 Some of what changed takes effect only once the computer starts again.
@@ -7791,10 +7790,10 @@ What {} must not forget: given to it again each time it compacts its context, so
 What's checked off shows here, the newest first.
 What's due after today, the soonest first, each by its day.
 What's due today, and anything overdue, shows here.
-What's made for sRGB (nearly everything) looks as it was made; wider colours are for what has them.
+What's made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
 What's next (or on now): when, what and where, and what comes after it.
 What's on the Clipboard
-What's still to come today, in order, each in its calendar's colour; then the days after.
+What's still to come today, in order, each in its calendar's color; then the days after.
 What's unread and what waits in apps, as cards to work through.
 What's waiting (red)
 Whatever the model says: it adds palms, never takes these away.
@@ -7983,7 +7982,7 @@ Your agents and repositories:
 Your backups are encrypted before they leave this computer, with a key only this computer has. Keep it in Passwords too, or they can’t be read anywhere else.
 Your backups are encrypted before they leave this computer. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
-Your face wasn’t recognised. Type your password.
+Your face wasn’t recognized. Type your password.
 Your face wasn’t seen well enough: sit facing the camera, at arm’s length, and try again.
 Your home folder
 Your home folder is backed up every hour, leaving out what can be downloaded or built again. Once it’s set up, you can change any of it.
@@ -8106,18 +8105,18 @@ behind
 being controlled
 bell rang
 brush {} is downloaded from its project on GitHub, checked against the build Olo knows, and tried before the account is given it. Your own account’s shell is not changed.
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
-brush’s grey hints, from a tiny model of your own commands
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
+brush’s gray hints, from a tiny model of your own commands
 built most, the last 24 hours
 busy
 by {}, of {}
 by {}, {}
 bypassing Token Manager
-cancelled
-cancelled before it started
-cancelled by {}
-cancelled by {} before it started
+canceled
+canceled before it started
+canceled by {}
+canceled by {} before it started
 cannot connect to {}: {}
 can’t apply here
 can’t be offered to SSH: {}
@@ -9394,7 +9393,7 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {}’s command is taken off:
 {}’s command, not a job
 {}’s conversation is chosen here once the host has this version of Olo Agent Armada.
-{}’s data centre
+{}’s data center
 {}’s identity couldn’t be checked ({}). Nothing was sent to it.
 {}’s package manager checked Rex’s repository when this window opened.
 {}’s quota was reset.
@@ -9635,8 +9634,8 @@ BGR stripes
 Vertical RGB stripes
 Vertical BGR stripes
 None (no stripes to use)
-Grey-scale, hinted
-Grey-scale, as designed
+Grayscale, hinted
+Grayscale, as designed
 Dry
 storms {}%
 cloud {}% from {}
@@ -10020,7 +10019,7 @@ Disk space
 Disk volume {} uses {}-bit encryption
 Versions
 Installed as
-Licence
+License
 Home page
 Issued
 Fixes
@@ -10272,8 +10271,8 @@ Can’t check passwords ({})
 Can’t unlock
 Swipe your finger or enter your password
 Touch ID or enter your password
-Fingerprint not recognised
-Your face wasn’t recognised.
+Fingerprint not recognized
+Your face wasn’t recognized.
 This computer is locked.
 until {}
 now, until {}
@@ -10381,7 +10380,7 @@ Try again, or leave it out: Olo is on the login screen's session menu either way
 Try again, or leave it out.
 Olo's boot splash couldn't be drawn
 Olo couldn't be made your session ({}): choose it from the login screen's gear.
-Read Olo’s licence. To install Olo, you must agree to it.
+Read Olo’s license. To install Olo, you must agree to it.
 Olo installs in your home folder (~/.local). Choose Olo or your current desktop each time you log in.
 Olo installs in your home folder (~/.local). Choose Olo or GNOME each time you log in.
 The new version will replace Olo {}.
@@ -10503,7 +10502,7 @@ GNOME's keyboard settings daemon ({})
 GNOME's media keys daemon ({})
 GNOME's power daemon ({})
 GNOME's XSettings daemon ({})
-GNOME's colour daemon ({})
+GNOME's color daemon ({})
 GNOME's dconf service ({}), where olo-dconf answers
 GNOME's portal backend ({}), where olo-portal is the backend
 GTK's portal backend ({}), where olo-portal is the backend
@@ -10747,7 +10746,7 @@ Every program that follows files as they change (Tracker, Preferences, Calendar,
 Only {} changes may wait for a program that follows files
 A program that follows files as they change is told of each, and up to {} may wait for it to read them. Past that, it has to look at every file again.
 Only {} files may be open at once on this computer
-Every program's open files count towards this computer's {}. With none left, no program can open a file.
+Every program's open files count toward this computer's {}. With none left, no program can open a file.
 Olo's limits on following files are an older Olo's
 Olo keeps how many programs may follow files as they change, and how many files, in /{}, which is read as the computer starts. What is there gives fewer than Olo gives now, so the next start would have fewer again.
 Raise the Limit lets programs follow as many files as they need, with up to {} changes waiting for each, now and at every start (a file followed holds a little of the kernel's memory, and only while it's followed).
@@ -10816,7 +10815,7 @@ The desktop and background work are kept apart
 This session is divided in two. Background programs can be given only the processors and the memory the desktop isn't using ({}, {}).
 The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
-Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterward: log out and in again, or restart.
 Background programs can't be kept apart from the desktop
 Let Olo Divide Sessions
 Olo's window server waits its turn among the programs that draw with the Intel GPU. Moved to the front, its drawing goes ahead of theirs.
@@ -10938,9 +10937,9 @@ Olo and its apps run on the other graphics, so nothing is missing day to day; an
 Olo and its apps run on the {} graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
 The NVIDIA driver package ({}) is installed. Restart the computer. If the card still has no active driver, check that the NVIDIA module was built and loaded for the current kernel.
 Secure Boot is on. Check that the kernel trusts the key used to sign the module.
-The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
-The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done.
 Install NVIDIA's Driver
 NVIDIA's driver isn't in any repository this computer uses: turn on Arch's extra repository in /etc/pacman.conf, and Olo Doctor can install it.
@@ -10949,13 +10948,13 @@ No driver is active for the NVIDIA graphics card
 Intel graphics decodes every video
 Intel's video driver is installed: H.264, HEVC, VP9 and AV1 play on the Intel GPU.
 Intel graphics can't decode videos
-Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.
+Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterward decode on the Intel GPU, with a quarter of a core.
 Install the Video Driver
 RPM Fusion's full driver for it is installed: H.264, HEVC, VP9 and AV1 play on the Intel GPU.
 Fedora's driver for the Intel graphics leaves out H.264 and HEVC (for their patents), so those videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. RPM Fusion's full driver decodes them on the Intel GPU, with a quarter of a core.
 Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says.
-The fix installs it ({}, from RPM Fusion); videos opened afterwards use it.
-The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it.
+The fix installs it ({}, from RPM Fusion); videos opened afterward use it.
+The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterward use it.
 Install the Full Video Driver
 Intel graphics can't decode H.264 and HEVC
 Windows' graphics memory stays in memory
@@ -11178,7 +11177,7 @@ Browser saves downloads in your Downloads folder.
 Browser can be moved once its private windows and the windows of its other profiles are closed.
 Browser can be moved once its private windows are closed.
 Browser can be moved once the windows of its other profiles are closed.
-Browser cancelled the request because the window was not visible.
+Browser canceled the request because the window was not visible.
 Browser cannot grant this permission.
 Browser can’t save bookmarks, history or tabs.
 Browser cleared this site’s data.
@@ -11945,7 +11944,7 @@ Apply immediately
 At screen edges
 Auto-tiling
 Banners and Deskbar
-Bell count colour:
+Bell count color:
 Between windows
 Choose Current workspace to remove only the workspace rule.
 Opacity
@@ -12606,7 +12605,7 @@ unlimited
 GPU Clock
 app_server hasn't said yet, or this session has no displays of its own (a headless one).
 Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
-brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush’s gray hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
 On, but olo-complete isn’t running: brush starts it as you next type in it.
 TCP's bytes, each second
 TCP's bytes, each second (other users' need full access)
@@ -12665,7 +12664,7 @@ Stop sharing this item before changing Key Use.
 Tags
 The Vault changed. Open the item again.
 This signing request expired.
-This signing request was answered or cancelled.
+This signing request was answered or canceled.
 {n} signing requests
 {} on {} · Run {}
 {} wants to sign {} {}
@@ -13094,23 +13093,23 @@ Cancel Log Out
 Cancel Restart
 Cancel Shut Down
 {} isn’t answering.
-Log out cancelled
-Restart cancelled
-Shut down cancelled
+Log out canceled
+Restart canceled
+Shut down canceled
 {} stopped before it answered.
-Accent Colour
-Accent colour:
-The project’s accent colour wasn’t changed: {}
-The accent colour of “{}” wasn’t changed: {}
+Accent Color
+Accent color:
+The project’s accent color wasn’t changed: {}
+The accent color of “{}” wasn’t changed: {}
 {} on {}, {}
 {} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what's sent to it.
 Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
-{} changed the accent colour of the project “{}” to {}
-{} removed the accent colour of the project “{}”
+{} changed the accent color of the project “{}” to {}
+{} removed the accent color of the project “{}”
 Rich Text (RTF)
 fonts
 text sizes
-colours
+colors
 underline
 alignment
 indents
@@ -13464,7 +13463,7 @@ Bold and italic
 Bottom
 Bright colors for bold text
 Cancel Update Review
-Cancelled before changing Rex.
+Canceled before changing Rex.
 Change Channel
 Change Rex channel
 Channel:
@@ -13832,8 +13831,8 @@ Couldn’t reach the desktop settings service.
 Couldn’t restore the forward
 Create an invitation, then compare the codes on both devices before you accept.
 Display P3 when available
-Forward selection cancelled.
-Host selection cancelled.
+Forward selection canceled.
+Host selection canceled.
 Hosts ({}/{})
 Keep related terminals together in a session. You can leave setup at any time and return from the Olo Rex Client menu.
 Listed host
@@ -13862,7 +13861,7 @@ The host or its connection changed. Choose the host again.
 The host was disconnected.
 The managed service didn’t confirm the restart. Check its Server window.
 The proxy returned an incomplete HTTP response.
-The request was cancelled.
+The request was canceled.
 The selected host is unavailable.
 The sign-in message was too long.
 The workspace closed.
@@ -14084,7 +14083,7 @@ Open setup in the OTalk Rex client.
 Opening {} in a new tab…
 Place in Tab
 Place the prompt, then press Return in the terminal to send it.
-Placing the prompt was cancelled.
+Placing the prompt was canceled.
 Prompt
 Reading settings…
 Removing the skill…
@@ -14161,7 +14160,7 @@ Open App
 Open in Rex
 Opening Rex…
 Opening app…
-Opening cancelled.
+Opening canceled.
 Opening preview…
 Opening request…
 Opening the tab in Rex…
@@ -14172,7 +14171,7 @@ Reopen this request’s {} terminal.
 Resume Draft
 Resume Latest
 Review failed
-Saving cancelled.
+Saving canceled.
 Switch…
 Terminal width
 The local Rex server did not answer.
@@ -14219,7 +14218,7 @@ Help me bring my {} keyboard shortcuts to Olo Rex Client. Run `rex skill show` t
 Migrate Shortcuts
 Open Split
 Open Split starts the agent on the right. You choose when to send the prompt.
-Opening the agent was cancelled.
+Opening the agent was canceled.
 Opening {} on the right…
 Place in Pane
 Rex couldn’t confirm the selected pane in time.
@@ -14247,7 +14246,7 @@ Copied to the clipboard.
 Copied {} of {} items. {}
 Copy Mode closed.
 Copy Pane Link
-Copy movement cancelled.
+Copy movement canceled.
 Could not attach to the destination. {}
 Couldn’t check the session’s programs. {}
 Couldn’t close the session.
@@ -14352,7 +14351,7 @@ This server cannot undo a close.
 This server cannot undo the close.
 This window is already closing.
 Too many file transfers are in progress.
-Transfer cancelled.
+Transfer canceled.
 Unknown program
 Upload Folder
 Upload to {} in {}.
@@ -14440,8 +14439,8 @@ Invalid selection index.
 Missing source file.
 No available viewer can open this selection.
 No file block was created.
-Opening the link was cancelled.
-Paste cancelled.
+Opening the link was canceled.
+Paste canceled.
 Return to the shell prompt before changing folders.
 Rex can’t change folders in this program. Use Insert Path instead.
 Rex can’t display this kind of pane ({}).

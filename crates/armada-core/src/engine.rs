@@ -10340,12 +10340,14 @@ impl ArmadaEngine {
             }
             let engine = self.self_weak.lock().unwrap().upgrade().ok_or_else(|| refused("The daemon is ending.".into()))?;
             let stop = held.writer_cancel().map_err(|e| refused(e.to_string()))?;
-            let (start, store) = held.outside_run(|| {
-                let start = engine.reserve_account(&stored, &stop)?;
-                let store = start.prepare(&engine, &stored, stop.clone())?;
-                Ok::<_, String>((start, store))
-            }).map_err(refused)?;
-            stop.wait(None).map_err(|_| refused("The managed start was cancelled.".into()))?;
+            let (start, store) = held
+                .outside_run(|| {
+                    let start = engine.reserve_account(&stored, &stop)?;
+                    let store = start.prepare(&engine, &stored, stop.clone())?;
+                    Ok::<_, String>((start, store))
+                })
+                .map_err(refused)?;
+            stop.wait(None).map_err(|_| refused("The managed start was canceled.".into()))?;
             // (Opened again, no lock held: it can have waited long for its last run to be
             // saved, and its folder have been replaced meanwhile.)
             own = open_folder()?;
@@ -10833,7 +10835,7 @@ impl ArmadaEngine {
             held.outside_run(|| {
                 start.configure(self, &stored, &mut cfg, resume_id.as_deref(), &ep.run.join(integrations::AGY_SETTINGS)).map_err(refused)?;
                 let cancel = cancel.as_ref().unwrap();
-                let wanted = |event: Option<&std::os::fd::OwnedFd>| cancel.wait(event).map_err(|_| refused("The managed start was cancelled.".into()));
+                let wanted = |event: Option<&std::os::fd::OwnedFd>| cancel.wait(event).map_err(|_| refused("The managed start was canceled.".into()));
                 // (The forking thread is waited for first, which a job can hold as long as its
                 // own folder does, and its account is asked about, which can wait for the pool.
                 // Its folder is looked at next, with no lock held, since that takes as long as
@@ -19245,7 +19247,7 @@ esac
         let Some(ResponseData::Project { trees, .. }) = made.data else { panic!("not made: {:?}", made.error) };
         assert_eq!(trees.iter().find(|t| t.tree_id == "shop").and_then(|t| t.accent.as_deref()), Some("teal"));
         let refused = ask(&eng, &op, Request::ProjectCreate { name: "Docs".into(), root_cwd: "~/docs".into(), make_folder: true, accent: Some("blue".into()) });
-        assert_eq!((refused.error_code.as_deref(), refused.error.as_deref()), (Some("invalid_accent"), Some("There’s no accent colour “blue”. Choose teal, purple, pink or none.")));
+        assert_eq!((refused.error_code.as_deref(), refused.error.as_deref()), (Some("invalid_accent"), Some("There’s no accent color “blue”. Choose teal, purple, pink or none.")));
         assert!(eng.db.get_tree("docs").is_err() && !home.join("docs").exists(), "made with a colour refused");
 
         // (A colour given again as it was: answered with the projects, and no app told.)
@@ -24747,7 +24749,7 @@ read -r later
             until("the stop never waited for the start", 60, &|| eng.runs_held.lock().unwrap().get(&key).is_some_and(|q| q.stops_waiting != 0));
             eng.folder_hold.let_go();
             let started = answer.recv_timeout(Duration::from_secs(30)).ok().and_then(|started| started.error);
-            assert_eq!((change.is_some(), started.as_deref()), (true, Some("The managed start was cancelled.")));
+            assert_eq!((change.is_some(), started.as_deref()), (true, Some("The managed start was canceled.")));
             drop(change);
             assert!(stopped.join().unwrap().ok);
         });
@@ -24898,7 +24900,7 @@ read -r later
                     let change = taken.recv_timeout(Duration::from_secs(20)).ok();
                     scope.spawn(stop);
                     let stopped = answer.recv_timeout(Duration::from_secs(20)).ok().and_then(|started| started.error);
-                    assert_eq!((change.is_some(), stopped.as_deref()), (true, Some("The managed start was cancelled.")));
+                    assert_eq!((change.is_some(), stopped.as_deref()), (true, Some("The managed start was canceled.")));
                     drop(change);
                     // (However many are stopped, the forking thread has the job alone to do.)
                     let left = [(); 3].map(|()| {
@@ -24906,7 +24908,7 @@ read -r later
                         let started = scope.spawn(start);
                         until("the start never came to the forking thread", 60, &|| eng.ptys.asked_for() > before);
                         stop();
-                        assert_eq!(started.join().unwrap().error.as_deref(), Some("The managed start was cancelled."));
+                        assert_eq!(started.join().unwrap().error.as_deref(), Some("The managed start was canceled."));
                         eng.ptys.asked_for()
                     });
                     drop(job);

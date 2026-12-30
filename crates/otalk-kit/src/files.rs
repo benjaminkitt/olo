@@ -269,7 +269,7 @@ impl Files for Choices {
         let mut grants = self.grants.lock().map_err(|_| "The file panel stopped.")?;
         let grant = grants.get_mut(file).filter(|g| g.write).ok_or("Choose a file in the Save panel first.")?;
         if self.cancel.stop.load(Ordering::Relaxed) {
-            return Err("Save was cancelled.".into());
+            return Err("Save was canceled.".into());
         }
         Ok(grant.save(text.as_bytes()).err())
     }

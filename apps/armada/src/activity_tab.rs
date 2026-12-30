@@ -1068,7 +1068,7 @@ fn activity_line(item: &ActivityItem, wording: &olo_armada_proto::activity::Acti
         }
         W::JobResult { name, status, code } => match status {
             JobStatus::Succeeded => tr!("Job {} passed", name),
-            JobStatus::Cancelled => tr!("Job {} was cancelled", name),
+            JobStatus::Cancelled => tr!("Job {} was canceled", name),
             _ => match code {
                 Some(code) => tr!("Job {} failed (exit {})", name, code),
                 None => tr!("Job {} failed (no exit code)", name),
@@ -1115,9 +1115,9 @@ fn activity_line(item: &ActivityItem, wording: &olo_armada_proto::activity::Acti
             // (In English the host's own word for the colour, “teal”; in another language
             // the catalog's “Teal”, so the line has no English word in it.)
             let colour = crate::accent::hue(Some(accent)).filter(|_| words::current().code != "en").map_or_else(|| accent.clone(), |hue| crate::accent::said(hue).to_string());
-            tr!("{} changed the accent colour of the project “{}” to {}", who, name, colour)
+            tr!("{} changed the accent color of the project “{}” to {}", who, name, colour)
         }
-        W::RemovedAccent { name } => tr!("{} removed the accent colour of the project “{}”", who, name),
+        W::RemovedAccent { name } => tr!("{} removed the accent color of the project “{}”", who, name),
         W::SetScrollback { lines } => words::fill(&words::grouped_count(u64::from(*lines), "{} set scrollback on this host to {n} lines.", "{} set scrollback on this host to {n} lines."), &[&who]),
         W::AppliedManifest { name } => tr!("{} changed the project “{}” from a manifest", who, name),
         W::MadeLead { handle, fork: true } => tr!("{} made the fork {} the project’s lead", who, handle),
@@ -1208,8 +1208,8 @@ fn translated_activity(item: &ActivityItem) -> Option<String> {
         let job = line.strip_prefix("job ")?;
         return if let Some(name) = job.strip_suffix(" passed") {
             Some(tr!("Job {} passed", name))
-        } else if let Some(name) = job.strip_suffix(" was cancelled") {
-            Some(tr!("Job {} was cancelled", name))
+        } else if let Some(name) = job.strip_suffix(" was canceled").or_else(|| job.strip_suffix(" was cancelled")) {
+            Some(tr!("Job {} was canceled", name))
         } else if let Some(name) = job.strip_suffix(" may be waiting at its terminal for an answer") {
             Some(tr!("Job {} may be waiting for an answer in its terminal", name))
         } else if let Some(name) = job.strip_suffix(" failed (no exit code)") {
@@ -1815,7 +1815,9 @@ impl ArmadaApp {
             // (In English too: an account's row has its reset in local time, and a message's
             // its words with none of their Markdown marks.)
             use olo_armada_proto::activity::ActivityWording as W;
-            let ours = matches!(item.wording.as_deref(), Some(W::Account { .. } | W::Message { .. } | W::Replied { .. }));
+            // Older hosts also send the previous English spelling in the event's line.
+            let ours = matches!(item.wording.as_deref(), Some(W::Account { .. } | W::Message { .. } | W::Replied { .. } | W::ChangedAccent { .. } | W::RemovedAccent { .. }))
+                || (item.kind == ActivityKind::Job && item.line.ends_with(" was cancelled"));
             if (translate || ours)
                 && let Some(line) = translated_activity(item)
             {
@@ -3675,9 +3677,9 @@ pub(crate) mod tests {
             ("dana made the project “Maple”, in ~/src", W::MadeProject { name: "Maple".into(), folder: "~/src".into() }),
             ("dana renamed the project “Oak” to “Maple”", W::RenamedProject { from: "Oak".into(), to: "Maple".into() }),
             ("dana changed the folder of the project “Maple” to ~/src", W::MovedProject { name: "Maple".into(), folder: "~/src".into() }),
-            ("dana changed the accent colour of the project “Maple” to teal", W::ChangedAccent { name: "Maple".into(), accent: "teal".into() }),
-            ("dana changed the accent colour of the project “Maple” to orange", W::ChangedAccent { name: "Maple".into(), accent: "orange".into() }),
-            ("dana removed the accent colour of the project “Maple”", W::RemovedAccent { name: "Maple".into() }),
+            ("dana changed the accent color of the project “Maple” to teal", W::ChangedAccent { name: "Maple".into(), accent: "teal".into() }),
+            ("dana changed the accent color of the project “Maple” to orange", W::ChangedAccent { name: "Maple".into(), accent: "orange".into() }),
+            ("dana removed the accent color of the project “Maple”", W::RemovedAccent { name: "Maple".into() }),
             ("dana set scrollback on this host to 25,000 lines.", W::SetScrollback { lines: 25_000 }),
             ("dana changed the project “Maple” from a manifest", W::AppliedManifest { name: "Maple".into() }),
             ("dana made the fork studio the project’s lead", W::MadeLead { handle: agent(), fork: true }),
@@ -5282,8 +5284,8 @@ pub(crate) mod tests {
             (ActivityKind::Agent, "ana", "ana started: folder hooks", "Start von ana · Die Einstellungen dieses Ordners führen 1 Programm aus: check"),
             (ActivityKind::People, "dana", "dana started lead", "dana hat lead gestartet"),
             (ActivityKind::People, "dana", "dana made the project “Website”, in ~/src", "dana hat das Projekt „Website“ in ~/src erstellt"),
-            (ActivityKind::People, "dana", "dana changed the accent colour of the project “Website” to teal", "dana hat die Akzentfarbe des Projekts „Website“ auf Blaugrün geändert"),
-            (ActivityKind::People, "dana", "dana removed the accent colour of the project “Website”", "dana hat die Akzentfarbe des Projekts „Website“ entfernt"),
+            (ActivityKind::People, "dana", "dana changed the accent color of the project “Website” to teal", "dana hat die Akzentfarbe des Projekts „Website“ auf Blaugrün geändert"),
+            (ActivityKind::People, "dana", "dana removed the accent color of the project “Website”", "dana hat die Akzentfarbe des Projekts „Website“ entfernt"),
         ];
         ask(&window, move |app, cx| {
             app.connecting = true;
@@ -5319,9 +5321,11 @@ pub(crate) mod tests {
                         };
                     } else if line == "dana started lead" {
                         wire["wording"] = serde_json::json!({"kind":"later", "handle":"lead"});
-                    } else if line.contains("changed the accent colour") {
+                    } else if line.contains("changed the accent color") {
+                        wire["line"] = "dana changed the accent colour of the project “Website” to teal".into();
                         wire["wording"] = serde_json::json!({"kind":"changed_accent", "name":"Website", "accent":"teal"});
-                    } else if line.contains("removed the accent colour") {
+                    } else if line.contains("removed the accent color") {
+                        wire["line"] = "dana removed the accent colour of the project “Website”".into();
                         wire["wording"] = serde_json::json!({"kind":"removed_accent", "name":"Website"});
                     }
                     serde_json::from_value::<ActivityItem>(wire).unwrap()

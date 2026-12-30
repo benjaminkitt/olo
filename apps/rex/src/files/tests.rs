@@ -452,7 +452,7 @@ fn a_cross_host_drop_keeps_source_paths_private_and_stops_from_either_pane() {
                     }
                 };
                 let (result, _) = tokio::join!(target.drop_from(source.clone(), drag.unwrap(), (8, 1)), response);
-                let reason = if case == "invalid request" { "The pane requested an invalid set of files." } else { "Transfer cancelled." };
+                let reason = if case == "invalid request" { "The pane requested an invalid set of files." } else { "Transfer canceled." };
                 assert_eq!(result.unwrap_err(), reason);
                 assert!(left.try_recv().is_err() && right.try_recv().is_err());
                 assert!(source.job_id().is_none() && target.job_id().is_none());
@@ -509,7 +509,7 @@ fn an_internal_drag_needs_the_compositor_copy_and_the_same_live_panes() {
                     () = peer => unreachable!(),
                 };
                 match case {
-                    "cancelled" => assert_eq!(result.unwrap_err(), "Transfer cancelled."),
+                    "cancelled" => assert_eq!(result.unwrap_err(), "Transfer canceled."),
                     "expired" => assert_eq!(result.unwrap_err(), "This drag has expired. Drag the files again."),
                     "target changed" => assert_eq!(result.unwrap_err(), CHANGED),
                     _ => result.unwrap(),

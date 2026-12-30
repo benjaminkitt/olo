@@ -29,7 +29,7 @@ pub fn run(mut choices: Choices, given: Option<String>, agreed: bool) -> std::pr
     println!("Olo Installer\n");
     if !agreed {
         println!("{}", LICENCE.trim_end());
-        print!("\nType \"agree\" to agree to the licence and install Olo: ");
+        print!("\nType \"agree\" to agree to the license and install Olo: ");
         let _ = std::io::stdout().flush();
         let mut line = String::new();
         if std::io::stdin().lock().read_line(&mut line).is_err() || line.trim() != "agree" {

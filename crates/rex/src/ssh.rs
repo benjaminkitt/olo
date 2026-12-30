@@ -4360,7 +4360,7 @@ async fn authenticate(
 }
 
 fn cancelled() -> RexError {
-    RexError::Ssh("SSH authentication cancelled".into())
+    RexError::Ssh("SSH authentication canceled".into())
 }
 
 fn shell_escape(s: &str) -> String {

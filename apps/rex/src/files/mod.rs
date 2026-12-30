@@ -20,7 +20,7 @@ pub(crate) use preview::CacheEntry;
 pub(crate) use provider::{DragFolder, DragItems};
 pub(crate) use visible::VisibleLink;
 
-pub(crate) const TRANSFER_CANCELLED: &str = "Transfer cancelled.";
+pub(crate) const TRANSFER_CANCELLED: &str = "Transfer canceled.";
 const CHANGED: &str = "That pane or its connection changed.";
 const NO_LINKS: &str = "This host can’t open links on this desktop.";
 const TERMINAL: &str = "com.superlogical.terminal";

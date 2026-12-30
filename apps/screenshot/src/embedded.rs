@@ -420,7 +420,7 @@ impl CaptureSession {
 
     fn fail(&mut self, message: &str) {
         self.finish(message);
-        self.failed = message != "Cancelled";
+        self.failed = message != "Canceled";
     }
 
     fn suggest(&self, cx: &mut Cx<Self>) {
@@ -515,7 +515,7 @@ impl CaptureSession {
             q.close();
         }
         if !yes {
-            self.finish("Cancelled");
+            self.finish("Canceled");
             return;
         }
         match pending {
@@ -795,7 +795,7 @@ impl View for CaptureSession {
             Event::Record(cmd) => self.record(cmd, cx),
             Event::Recording(Ok(made)) => {
                 self.recorded = made;
-                self.finish(if made { "Recording finished" } else { "Cancelled" });
+                self.finish(if made { "Recording finished" } else { "Canceled" });
             }
             Event::Control(Ok(())) => self.finish(""),
             Event::Folder(Err(e)) | Event::Taken(Err(e)) | Event::Destination(Err(e)) | Event::Saved(Err(e)) | Event::Recording(Err(e)) | Event::Control(Err(e)) => {

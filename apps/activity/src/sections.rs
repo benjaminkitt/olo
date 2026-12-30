@@ -1290,7 +1290,7 @@ fn ai(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
         } else {
             (
                 "Off",
-                "brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.",
+                "brush’s gray hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.",
             )
         };
         let card = Card::new("ai-commands", "Command Suggestions")
@@ -1312,7 +1312,7 @@ fn ai(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
     let mut out = vec![
         Card::new("ai-commands", "Command Suggestions")
             .figure(figure)
-            .caption_within("brush’s grey hints, from a tiny model of your own commands", inner)
+            .caption_within("brush’s gray hints, from a tiny model of your own commands", inner)
             .child(facts(rows, inner))
             .child(div().h(px(m::SPACING)))
             .child(buttons(vec![terminal_preferences(app)]))
@@ -2104,7 +2104,7 @@ fn supervisor(app: &Activity, me: &Me, inner: f32, _: &Cx<Activity>) -> Vec<Elem
     let favoured = st.favoured.as_ref().map_or_else(|| "—".to_owned(), |(pid, app_id)| format!("{app_id} ({pid})"));
     let mut rows: Vec<(String, String)> = if st.running {
         vec![
-            (tr("Favoured").into(), favoured),
+            (tr("Favored").into(), favoured),
             (
                 olo_kit::words::tr("Olo's own").into(),
                 match st.raised.len() {

@@ -1134,10 +1134,10 @@ Después
 After BeOS: glossy, bright and friendly.
 Inspirado en BeOS: brillante, luminoso y amable.
 
-After BeOS: glossy, bright and friendly. Sky grey by day and ocean blue by night.
+After BeOS: glossy, bright and friendly. Sky gray by day and ocean blue by night.
 Inspirado en BeOS: brillante, luminoso y amable. Gris cielo de día y azul océano de noche.
 
-After Mac OS 9: black outlines, lilac greys.
+After Mac OS 9: black outlines, lilac grays.
 Inspirado en Mac OS 9: contornos negros, grises lila.
 
 After Mac OS X's Aqua: shinier and bluer, with soft outlines.
@@ -1160,7 +1160,7 @@ After {n} seconds
 one: Al cabo de {n} segundo
 other: Al cabo de {n} segundos
 
-Afterwards, {} is stopped; its files stay where they are.
+Afterward, {} is stopped; its files stay where they are.
 Después, {} se detiene; sus archivos se quedan donde están.
 
 Again
@@ -1776,10 +1776,10 @@ Otro programa está usando {}.
 Another program set the fans’ curves
 Otro programa fijó las curvas de los ventiladores
 
-Another program’s photo was cancelled because Camera’s window was out of sight.
+Another program’s photo was canceled because Camera’s window was out of sight.
 Se canceló la foto de otro programa porque la ventana de Cámara no estaba a la vista.
 
-Another program’s video was cancelled because Camera’s window was out of sight.
+Another program’s video was canceled because Camera’s window was out of sight.
 Se canceló el vídeo de otro programa porque la ventana de Cámara no estaba a la vista.
 
 Another skill of this name is there
@@ -2095,7 +2095,7 @@ Organizar
 Arrived out of order
 Llegados desordenados
 
-As BeOS R5 drew its icons: flat faces in its 8-bit colours, black outlines.
+As BeOS R5 drew its icons: flat faces in its 8-bit colors, black outlines.
 Como BeOS R5 dibujaba sus iconos: caras planas en sus colores de 8 bits y contornos negros.
 
 As Board
@@ -2356,7 +2356,7 @@ Al empezar
 At the time it's due
 Al vencer
 
-At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 A esta densidad, se ajustan los trazos y la línea base del texto a píxeles enteros. Así el texto queda nítido y sin bordes de color.
 
 At {}
@@ -2368,7 +2368,7 @@ A {} píxeles por pulgada, se dibujan por separado las franjas roja, verde y azu
 At {} pixels per inch, pixels are too small to see: text is drawn exactly as designed, as macOS does on Retina displays.
 A {} píxeles por pulgada, los píxeles son demasiado pequeños para distinguirlos. El texto se dibuja tal como se diseñó, como en las pantallas Retina de macOS.
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 A {} píxeles por pulgada, se ajustan los trazos y la línea base del texto a píxeles enteros. Así el texto queda nítido y sin bordes de color.
 
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as it's turned so its stripes run down.
@@ -2377,7 +2377,7 @@ A {} píxeles por pulgada, se ajustan los trazos y la línea base del texto a p�
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as its pixels have no stripes to draw with.
 A {} píxeles por pulgada, se ajustan los trazos y la línea base del texto a píxeles enteros. Los píxeles carecen de franjas que se puedan dibujar por separado.
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its colour stripes isn't known.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its color stripes isn't known.
 A {} píxeles por pulgada, se ajustan los trazos y la línea base del texto a píxeles enteros. No se conoce el orden de las franjas de color, así que no se dibujan por separado.
 
 At {}. Give it the code from {}?
@@ -2858,10 +2858,10 @@ No se pudo activar ni desactivar Bluetooth.
 Bluetooth couldn’t open the phone’s messages ({}).
 Bluetooth no pudo abrir los mensajes del teléfono ({}).
 
-Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enrol them again here.
+Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enroll them again here.
 Los dispositivos Bluetooth y las huellas de Touch ID pertenecen a cada ordenador: enlázalos y regístralos de nuevo aquí.
 
-Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enrol them again here.
+Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enroll them again here.
 Los dispositivos Bluetooth, las redes Wi-Fi y las huellas de Touch ID pertenecen a cada ordenador: enlaza, conéctate y regístralos de nuevo aquí.
 
 Bluetooth is off.
@@ -3220,13 +3220,13 @@ Cancel {n} jobs?
 one: ¿Cancelar {n} trabajo?
 other: ¿Cancelar {n} trabajos?
 
-Cancelled
+Canceled
 Cancelado
 
-Cancelled the job {}.
+Canceled the job {}.
 Trabajo {} cancelado.
 
-Cancelled {n} jobs.
+Canceled {n} jobs.
 one: {n} trabajo cancelado.
 other: {n} trabajos cancelados.
 
@@ -4069,16 +4069,13 @@ Colores
 Colors in:
 Colores en:
 
-Colour
-Color
-
-Colour:
+Color:
 Color:
 
-Coloured by use: green unused, red used up.
+Colored by use: green unused, red used up.
 Coloreado según el uso: verde sin usar, rojo agotado.
 
-Colours:
+Colors:
 Colores:
 
 Column View
@@ -5462,7 +5459,7 @@ Escritorio (Preferencias)
 Desktop Background
 Fondo del escritorio
 
-Desktop Colour
+Desktop Color
 Color del escritorio
 
 Destination
@@ -5556,7 +5553,7 @@ La cuenta actual de {} no ha cambiado.
 A new sign-in replaced this one.
 Otro inicio de sesión ha sustituido a este.
 
-Sign-in cancelled. Existing {} account unchanged.
+Sign-in canceled. Existing {} account unchanged.
 Inicio de sesión cancelado. La cuenta actual de {} no ha cambiado.
 
 {} sign-in timed out after 10 minutes.
@@ -6788,7 +6785,7 @@ Exportar vídeo
 Export Video…
 Exportar vídeo…
 
-Export cancelled.
+Export canceled.
 Exportación cancelada.
 
 Exporting… {}%
@@ -6962,10 +6959,10 @@ Fastmail no aceptó la dirección y la contraseña de app: {}
 Favorites
 Favoritos
 
-Favour the front app as you type and click
+Favor the front app as you type and click
 Favorecer la app en primer plano tras cada tecla y clic
 
-Favoured
+Favored
 Favorecido
 
 Feb
@@ -7079,7 +7076,7 @@ Rellenarlo
 Fill Password…
 Escribir contraseña…
 
-Fill the chosen tab with its group’s colour
+Fill the chosen tab with its group’s color
 Rellenar la pestaña elegida con el color de su grupo
 
 Filter
@@ -8273,7 +8270,7 @@ Qué tan rápido va ahora
 How loud this microphone is gets measured as you talk on a call, or with Try It.
 Lo alto que suena este micrófono se mide mientras hablas en una llamada, o con Probar.
 
-How many are due today, and the first of them, the overdue first, each in its list's colour.
+How many are due today, and the first of them, the overdue first, each in its list's color.
 Cuántas vencen hoy y las primeras de ellas, las vencidas primero, cada una con el color de su lista.
 
 How the host knew them isn’t kept with this
@@ -8497,7 +8494,7 @@ Importando {} de {}…
 Import…
 Importar…
 
-In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.
+In a dimmed shade, so the chosen tab stands out in dark colors. A tab in no group keeps the terminal’s colors.
 En un tono atenuado, para que la pestaña elegida destaque con colores oscuros. Una pestaña sin grupo conserva los colores del terminal.
 
 In Downloads ▸ Rex ▸ {}.
@@ -8696,7 +8693,7 @@ Archivo de índice (Btrfs)
 Info and Above
 Info y superior
 
-Ink Colour
+Ink Color
 Color de tinta
 
 Input
@@ -10153,7 +10150,7 @@ Los trabajos seleccionados ya habían terminado.
 The job had already ended.
 El trabajo ya había terminado.
 
-Job {} was cancelled
+Job {} was canceled
 El trabajo {} se canceló
 
 Jobs
@@ -10450,10 +10447,10 @@ Teclas y escritura
 Key’s PIN:
 PIN de la llave:
 
-Kilometres
+Kilometers
 Kilómetros
 
-Kilometres an Hour
+Kilometers an Hour
 Kilómetros por hora
 
 Kind
@@ -11730,10 +11727,10 @@ Mensaje…
 Meter
 Medidor
 
-Metres
+Meters
 Metros
 
-Metres a Second
+Meters a Second
 Metros por segundo
 
 Mice
@@ -11754,7 +11751,7 @@ Millas
 Miles an Hour
 Millas por hora
 
-Millimetres
+Millimeters
 Milímetros
 
 Mini Icon View
@@ -13288,7 +13285,7 @@ Sin conexión SSH
 Not read
 Sin leer
 
-Not recognised. Try again
+Not recognized. Try again
 No reconocido. Inténtalo de nuevo
 
 Software updates and Reload Olo need an Olo session.
@@ -14278,7 +14275,7 @@ Puede que quede un archivo en la carpeta de {}: Agente ▸ Quitar archivos pegad
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 Otra igual de la misma app (mismo título y texto) sustituye a la anterior mientras esta siga visible o sin leer.
 
-One of the colours things are told apart by: tags, graphs, a tab group's colour, Terminal's {}.
+One of the colors things are told apart by: tags, graphs, a tab group's color, Terminal's {}.
 Uno de los colores por los que se distinguen las cosas: etiquetas, gráficas, el color de un grupo de pestañas, el {} de Terminal.
 
 One of {}'s quotas
@@ -18379,7 +18376,7 @@ Lento
 Slower
 Más lento
 
-Slower, cooler and quieter: the processors favour saving energy and the firmware lowers its power limits. The battery lasts longest.
+Slower, cooler and quieter: the processors favor saving energy and the firmware lowers its power limits. The battery lasts longest.
 Más lento, fresco y silencioso: los procesadores priorizan el ahorro y el firmware rebaja sus límites de energía. La batería dura más.
 
 Slowest
@@ -18463,7 +18460,7 @@ Sol 6.1
 Some accounts connected weren’t allowed Google Drive: sign in again there, and allow it.
 A algunas cuentas conectadas no se les permitió Google Drive: vuelve a iniciar sesión allí y permítelo.
 
-Some files couldn’t be labelled for SELinux: {}
+Some files couldn’t be labeled for SELinux: {}
 Algunos archivos no se pudieron etiquetar para SELinux: {}
 
 Some items are left out…
@@ -23495,7 +23492,7 @@ Lo que vence después de hoy, lo más próximo primero, cada tarea con su día.
 What's due today, and anything overdue, shows here.
 Aquí aparecen las tareas vencidas y las que vencen hoy.
 
-What's made for sRGB (nearly everything) looks as it was made; wider colours are for what has them.
+What's made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
 Lo hecho para sRGB (casi todo) se ve como se hizo; los colores más amplios son para lo que los tiene.
 
 What's next (or on now): when, what and where, and what comes after it.
@@ -23504,7 +23501,7 @@ Lo siguiente (o lo de ahora): cuándo, qué y dónde, y lo que viene después.
 What's on the Clipboard
 Contenido del portapapeles
 
-What's still to come today, in order, each in its calendar's colour; then the days after.
+What's still to come today, in order, each in its calendar's color; then the days after.
 Lo que queda por hoy, en orden, cada cosa con el color de su calendario; luego los días siguientes.
 
 What's unread and what waits in apps, as cards to work through.
@@ -24072,7 +24069,7 @@ Tus copias se cifran antes de salir de este ordenador. Su clave se guarda en Pas
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
 Tu navegador tenía la sesión iniciada con esa cuenta. Cierra antes esa sesión allí, o elige Cuentas ▸ Copiar enlace de inicio de sesión cuando se abra la página y pégalo en una ventana privada.
 
-Your face wasn’t recognised. Type your password.
+Your face wasn’t recognized. Type your password.
 No se reconoció tu cara. Escribe tu contraseña.
 
 Your face wasn’t seen well enough: sit facing the camera, at arm’s length, and try again.
@@ -24446,13 +24443,13 @@ sonó la campana
 brush {} is downloaded from its project on GitHub, checked against the build Olo knows, and tried before the account is given it. Your own account’s shell is not changed.
 brush {} se descarga de su proyecto en GitHub, se comprueba con la compilación que Olo conoce y se prueba antes de dárselo a la cuenta. El shell de tu propia cuenta no se cambia.
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
 La pista gris de brush tras lo que escribes, de un modelo diminuto de tus propios comandos en este ordenador. Tu shell es {}: Olo Doctor la cambia a brush (una sugerencia).
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
 La pista gris de brush tras lo que escribes, de un modelo diminuto de tus propios comandos en este ordenador: pondera lo escrito, la carpeta, los comandos anteriores, la hora y el día, y aprende sobre la marcha.
 
-brush’s grey hints, from a tiny model of your own commands
+brush’s gray hints, from a tiny model of your own commands
 Las sugerencias grises de brush, de un modelo diminuto de tus propias órdenes
 
 built most, the last 24 hours
@@ -24470,16 +24467,16 @@ por {}, {}
 bypassing Token Manager
 evita Token Manager
 
-cancelled
+canceled
 cancelado
 
-cancelled before it started
+canceled before it started
 cancelado antes de empezar
 
-cancelled by {}
+canceled by {}
 cancelado por {}
 
-cancelled by {} before it started
+canceled by {} before it started
 cancelado por {} antes de empezar
 
 cannot connect to {}: {}
@@ -28477,7 +28474,7 @@ Comando de {}, no es un trabajo
 {}’s conversation is chosen here once the host has this version of Olo Agent Armada.
 La conversación de {} se elige aquí cuando el host tenga esta versión de Olo Agent Armada.
 
-{}’s data centre
+{}’s data center
 Centro de datos de {}
 
 {}’s identity couldn’t be checked ({}). Nothing was sent to it.
@@ -29205,10 +29202,10 @@ Franjas BGR verticales
 None (no stripes to use)
 Ninguna (sin franjas aprovechables)
 
-Grey-scale, hinted
+Grayscale, hinted
 Escala de grises con ajuste al píxel
 
-Grey-scale, as designed
+Grayscale, as designed
 Escala de grises según el diseño
 
 Dry
@@ -30378,7 +30375,7 @@ Versiones
 Installed as
 Motivo
 
-Licence
+License
 Licencia
 
 Home page
@@ -31141,10 +31138,10 @@ Desliza el dedo o escribe tu contraseña
 Touch ID or enter your password
 Usa Touch ID o escribe tu contraseña
 
-Fingerprint not recognised
+Fingerprint not recognized
 Huella no reconocida
 
-Your face wasn’t recognised.
+Your face wasn’t recognized.
 No se reconoció tu rostro.
 
 This computer is locked.
@@ -31468,7 +31465,7 @@ No se pudo dibujar la pantalla de arranque de Olo.
 Olo couldn't be made your session ({}): choose it from the login screen's gear.
 No se pudo establecer Olo como sesión ({}). Elígelo en el engranaje de la pantalla de inicio de sesión.
 
-Read Olo’s licence. To install Olo, you must agree to it.
+Read Olo’s license. To install Olo, you must agree to it.
 Lee la licencia de Olo. Debes aceptarla para instalar Olo.
 
 Olo installs in your home folder (~/.local). Choose Olo or your current desktop each time you log in.
@@ -31838,7 +31835,7 @@ Servicio de energía de GNOME ({})
 GNOME's XSettings daemon ({})
 Servicio XSettings de GNOME ({})
 
-GNOME's colour daemon ({})
+GNOME's color daemon ({})
 Servicio de color de GNOME ({})
 
 GNOME's dconf service ({}), where olo-dconf answers
@@ -32581,7 +32578,7 @@ El programa recibe un aviso por cada cambio en los archivos que vigila. Si se ac
 Only {} files may be open at once on this computer
 Solo puede haber {} archivos abiertos a la vez en este equipo
 
-Every program's open files count towards this computer's {}. With none left, no program can open a file.
+Every program's open files count toward this computer's {}. With none left, no program can open a file.
 Los archivos abiertos de todos los programas cuentan para el límite de {} del equipo. Al alcanzarlo, ningún programa puede abrir otro archivo.
 
 Olo's limits on following files are an older Olo's
@@ -32788,7 +32785,7 @@ Se instaló el ajuste de delegación de sesiones
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 Esta sesión no está dividida. Empezó antes del cambio o la pantalla de acceso lo omitió. Vuelva a entrar desde la pantalla de Olo. Si sigue igual, consulte el motivo en el diario (journalctl -t olo-login).
 
-Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterward: log out and in again, or restart.
 La pantalla de acceso de Olo puede separar el escritorio del trabajo de fondo. Así los programas en segundo plano usan la CPU libre y ceden memoria primero cuando escasea ({}, «{}»). La corrección añade el ajuste que necesita systemd para conservar la división en sesiones nuevas. Vuelva a iniciar sesión o reinicie.
 
 Background programs can't be kept apart from the desktop
@@ -33154,13 +33151,13 @@ El paquete del controlador de NVIDIA ({}) está instalado. Reinicie el equipo. S
 Secure Boot is on. Check that the kernel trusts the key used to sign the module.
 El arranque seguro está activado. Compruebe que el núcleo confíe en la clave con la que se firmó el módulo.
 
-The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 La corrección instala el controlador de NVIDIA ({} de los repositorios del sistema) y las cabeceras del núcleo para compilarlo para este núcleo. Reinicie al terminar. Registre la clave de firma del controlador cuando se lo pida el equipo (arranque seguro).
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
 La corrección instala el controlador de NVIDIA ({} de los repositorios del sistema) y las cabeceras del núcleo para compilarlo para este núcleo. Reinicie al terminar.
 
-The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 La corrección instala el controlador de NVIDIA compilado para este núcleo ({} del repositorio de NVIDIA del sistema). Reinicie al terminar. Registre la clave de firma del controlador cuando se lo pida el equipo (arranque seguro).
 
 The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done.
@@ -33187,7 +33184,7 @@ El controlador de vídeo de Intel está instalado. La GPU de Intel reproduce H.2
 Intel graphics can't decode videos
 Los gráficos de Intel no pueden decodificar vídeos
 
-Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.
+Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterward decode on the Intel GPU, with a quarter of a core.
 El controlador de vídeo de Intel ({}) no está instalado. Para decodificar los vídeos se usa el procesador (un núcleo entero para 4K a 60 fotogramas por segundo) o se activa la tarjeta NVIDIA. La corrección instala el controlador desde los repositorios del sistema. La GPU de Intel decodificará los vídeos que abra después con un cuarto de núcleo.
 
 Install the Video Driver
@@ -33202,10 +33199,10 @@ Por las patentes, el controlador de Intel de Fedora no incluye H.264 ni HEVC. Pa
 Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says.
 Añada los repositorios «free» y «nonfree» de RPM Fusion e instale {} según las instrucciones de rpmfusion.org.
 
-The fix installs it ({}, from RPM Fusion); videos opened afterwards use it.
+The fix installs it ({}, from RPM Fusion); videos opened afterward use it.
 La corrección instala el controlador ({} de RPM Fusion). Los vídeos que abra después lo usarán.
 
-The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it.
+The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterward use it.
 La corrección añade los repositorios de RPM Fusion con los paquetes de versión indicados en rpmfusion.org e instala el controlador ({}). Los vídeos que abra después lo usarán.
 
 Install the Full Video Driver
@@ -33876,7 +33873,7 @@ Para mover Browser, cierra sus ventanas privadas.
 Browser can be moved once the windows of its other profiles are closed.
 Para mover Browser, cierra las ventanas de los otros perfiles.
 
-Browser cancelled the request because the window was not visible.
+Browser canceled the request because the window was not visible.
 Browser canceló la solicitud porque la ventana no estaba visible.
 
 Browser cannot grant this permission.
@@ -36189,7 +36186,7 @@ Mosaico automático
 Banners and Deskbar
 Avisos y Deskbar
 
-Bell count colour:
+Bell count color:
 Color del contador de la campana:
 
 Between windows
@@ -38176,7 +38173,7 @@ app_server aún no ha informado de las pantallas o esta sesión no tiene pantall
 Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
 Por cada fotograma perdido, app_server registra el tiempo de dibujo total y por fase, el retraso desde el intervalo vertical y otras demoras. Abra Logs y filtre por “frames”. El registro continúa hasta que se reinicie app_server.
 
-brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush’s gray hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
 La sugerencia gris de brush puede venir de un pequeño modelo local de sus comandos. Tiene en cuenta lo que escribe, la carpeta, los comandos anteriores en esa consola, la hora y el día. Actívelo en Preferencias ▸ Terminal.
 
 On, but olo-complete isn’t running: brush starts it as you next type in it.
@@ -38353,7 +38350,7 @@ La bóveda ha cambiado. Vuelva a abrir el elemento.
 This signing request expired.
 Esta solicitud de firma ha caducado.
 
-This signing request was answered or cancelled.
+This signing request was answered or canceled.
 Ya se respondió a esta solicitud de firma o se canceló.
 
 {n} signing requests
@@ -39671,28 +39668,28 @@ Cancelar apagado
 {} isn’t answering.
 {} no responde.
 
-Log out cancelled
+Log out canceled
 Cierre de sesión cancelado
 
-Restart cancelled
+Restart canceled
 Reinicio cancelado
 
-Shut down cancelled
+Shut down canceled
 Apagado cancelado
 
 {} stopped before it answered.
 {} se detuvo antes de responder.
 
-Accent Colour
+Accent Color
 Color de acento
 
-Accent colour:
+Accent color:
 Color de acento:
 
-The project’s accent colour wasn’t changed: {}
+The project’s accent color wasn’t changed: {}
 El color de acento del proyecto no se cambió: {}
 
-The accent colour of “{}” wasn’t changed: {}
+The accent color of “{}” wasn’t changed: {}
 El color de acento de «{}» no se cambió: {}
 
 {} on {}, {}
@@ -39704,10 +39701,10 @@ El color de acento de «{}» no se cambió: {}
 Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
 Usa «{}» solo en una red de confianza. Otro dispositivo de esa red podría responder en su lugar y recibir lo que reproduzcas o muestres.
 
-{} changed the accent colour of the project “{}” to {}
+{} changed the accent color of the project “{}” to {}
 {} cambió el color de acento del proyecto «{}» a {}
 
-{} removed the accent colour of the project “{}”
+{} removed the accent color of the project “{}”
 {} quitó el color de acento del proyecto «{}»
 
 Rich Text (RTF)
@@ -39719,7 +39716,7 @@ tipos de letra
 text sizes
 tamaños de texto
 
-colours
+colors
 colores
 
 underline
@@ -40794,7 +40791,7 @@ Colores vivos para la negrita
 Cancel Update Review
 Cancelar revisión de la actualización
 
-Cancelled before changing Rex.
+Canceled before changing Rex.
 Se canceló la operación antes de modificar Rex.
 
 Change Channel
@@ -41898,10 +41895,10 @@ Crea una invitación y compara los códigos de ambos dispositivos antes de acept
 Display P3 when available
 Display P3 cuando esté disponible
 
-Forward selection cancelled.
+Forward selection canceled.
 Se canceló la selección del reenvío.
 
-Host selection cancelled.
+Host selection canceled.
 Se canceló la selección del host.
 
 Hosts ({}/{})
@@ -41988,7 +41985,7 @@ El servicio gestionado no confirmó el reinicio. Comprueba la ventana Servidor.
 The proxy returned an incomplete HTTP response.
 El proxy envió una respuesta HTTP incompleta.
 
-The request was cancelled.
+The request was canceled.
 Se canceló la solicitud.
 
 The selected host is unavailable.
@@ -42654,7 +42651,7 @@ Insertar en pestaña
 Place the prompt, then press Return in the terminal to send it.
 Inserta las instrucciones y pulsa Intro en el terminal para enviarlas.
 
-Placing the prompt was cancelled.
+Placing the prompt was canceled.
 Se canceló la inserción de instrucciones.
 
 Prompt
@@ -42885,7 +42882,7 @@ Abriendo Rex…
 Opening app…
 Abriendo aplicación…
 
-Opening cancelled.
+Opening canceled.
 Apertura cancelada.
 
 Opening preview…
@@ -42918,7 +42915,7 @@ Retomar último
 Review failed
 Error de revisión
 
-Saving cancelled.
+Saving canceled.
 Guardado cancelado.
 
 Switch…
@@ -43059,7 +43056,7 @@ Abrir panel
 Open Split starts the agent on the right. You choose when to send the prompt.
 “Abrir panel” inicia el agente a la derecha. Tú decides cuándo enviar las instrucciones.
 
-Opening the agent was cancelled.
+Opening the agent was canceled.
 Se canceló la apertura del agente.
 
 Opening {} on the right…
@@ -43143,7 +43140,7 @@ Se ha cerrado el modo de copia.
 Copy Pane Link
 Copiar enlace del panel
 
-Copy movement cancelled.
+Copy movement canceled.
 Movimiento cancelado en el modo de copia.
 
 Could not attach to the destination. {}
@@ -43458,7 +43455,7 @@ Esta ventana ya se está cerrando.
 Too many file transfers are in progress.
 Hay demasiadas transferencias de archivos en curso.
 
-Transfer cancelled.
+Transfer canceled.
 Transferencia cancelada.
 
 Unknown program
@@ -43722,10 +43719,10 @@ Ningún visor disponible puede abrir esta selección.
 No file block was created.
 No se creó ningún bloque de archivos.
 
-Opening the link was cancelled.
+Opening the link was canceled.
 Se canceló la apertura del enlace.
 
-Paste cancelled.
+Paste canceled.
 Pegado cancelado.
 
 Return to the shell prompt before changing folders.

@@ -1129,10 +1129,10 @@ After
 After BeOS: glossy, bright and friendly.
 BeOS처럼 밝고 친근한 유광 디자인입니다.
 
-After BeOS: glossy, bright and friendly. Sky grey by day and ocean blue by night.
+After BeOS: glossy, bright and friendly. Sky gray by day and ocean blue by night.
 BeOS처럼 밝고 친근한 유광 디자인입니다. 낮에는 하늘빛 회색, 밤에는 짙은 바다색입니다.
 
-After Mac OS 9: black outlines, lilac greys.
+After Mac OS 9: black outlines, lilac grays.
 Mac OS 9처럼 검은 테두리와 옅은 보랏빛 회색을 씁니다.
 
 After Mac OS X's Aqua: shinier and bluer, with soft outlines.
@@ -1153,7 +1153,7 @@ other: {n}분 후
 After {n} seconds
 other: {n}초 후
 
-Afterwards, {} is stopped; its files stay where they are.
+Afterward, {} is stopped; its files stay where they are.
 그 후 {}은(는) 중지되며, 파일은 그대로 남습니다.
 
 Again
@@ -1768,10 +1768,10 @@ Another program is using {}.
 Another program set the fans’ curves
 다른 프로그램이 팬 곡선을 설정함
 
-Another program’s photo was cancelled because Camera’s window was out of sight.
+Another program’s photo was canceled because Camera’s window was out of sight.
 카메라 창이 보이지 않아 다른 프로그램의 사진을 취소했습니다.
 
-Another program’s video was cancelled because Camera’s window was out of sight.
+Another program’s video was canceled because Camera’s window was out of sight.
 카메라 창이 보이지 않아 다른 프로그램의 비디오를 취소했습니다.
 
 Another skill of this name is there
@@ -2086,7 +2086,7 @@ Arranging
 Arrived out of order
 순서가 바뀌어 도착
 
-As BeOS R5 drew its icons: flat faces in its 8-bit colours, black outlines.
+As BeOS R5 drew its icons: flat faces in its 8-bit colors, black outlines.
 BeOS R5 아이콘처럼 8비트 단색 면에 검은 테두리를 씁니다.
 
 As Board
@@ -2347,7 +2347,7 @@ At the start
 At the time it's due
 마감 시간에
 
-At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 이 픽셀 밀도에서는, 힌팅을 적용해 글자의 획과 기준선을 픽셀 경계에 맞춥니다. 색 번짐 없이 글자가 선명해집니다.
 
 At {}
@@ -2359,7 +2359,7 @@ At {} pixels per inch, each pixel's red, green and blue stripes are drawn separa
 At {} pixels per inch, pixels are too small to see: text is drawn exactly as designed, as macOS does on Retina displays.
 인치당 {}픽셀에서는 개별 픽셀이 눈에 띄지 않을 만큼 작습니다. macOS의 Retina 디스플레이처럼 글자를 설계한 모양 그대로 그립니다.
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 인치당 {}픽셀에서는, 힌팅을 적용해 글자의 획과 기준선을 픽셀 경계에 맞춥니다. 색 번짐 없이 글자가 선명해집니다.
 
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as it's turned so its stripes run down.
@@ -2368,7 +2368,7 @@ At {} pixels per inch, text is hinted so its stems and baseline fall on whole pi
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as its pixels have no stripes to draw with.
 인치당 {}픽셀에서는, 힌팅을 적용해 글자의 획과 기준선을 픽셀 경계에 맞춥니다. 픽셀에 색 줄무늬가 없어 줄무늬별로 그리지 않습니다.
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its colour stripes isn't known.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its color stripes isn't known.
 인치당 {}픽셀에서는, 힌팅을 적용해 글자의 획과 기준선을 픽셀 경계에 맞춥니다. 색 줄무늬의 순서를 알 수 없어 따로 그리지 않습니다.
 
 At {}. Give it the code from {}?
@@ -2842,10 +2842,10 @@ Bluetooth를 켜거나 끌 수 없습니다.
 Bluetooth couldn’t open the phone’s messages ({}).
 Bluetooth에서 휴대전화의 메시지를 열 수 없습니다({}).
 
-Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enrol them again here.
+Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enroll them again here.
 Bluetooth 기기와 Touch ID 지문은 컴퓨터별로 관리합니다. 여기서 다시 페어링하고 지문을 등록하세요.
 
-Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enrol them again here.
+Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enroll them again here.
 Bluetooth 기기, Wi-Fi 네트워크, Touch ID 지문은 컴퓨터별로 관리합니다. 여기서 다시 페어링하고 네트워크에 연결한 뒤 지문을 등록하세요.
 
 Bluetooth is off.
@@ -3202,13 +3202,13 @@ other: 작업 {n}개 취소
 Cancel {n} jobs?
 other: 작업 {n}개를 취소할까요?
 
-Cancelled
+Canceled
 취소됨
 
-Cancelled the job {}.
+Canceled the job {}.
 작업 {}을(를) 취소했습니다.
 
-Cancelled {n} jobs.
+Canceled {n} jobs.
 other: 작업 {n}개를 취소했습니다.
 
 Cannot download olo-armadad on this host
@@ -4045,16 +4045,13 @@ Colors
 Colors in:
 색상 기준:
 
-Colour
-색상
-
-Colour:
+Color:
 색상:
 
-Coloured by use: green unused, red used up.
+Colored by use: green unused, red used up.
 사용량에 따라 미사용은 초록색, 모두 사용하면 빨간색입니다.
 
-Colours:
+Colors:
 색상:
 
 Column View
@@ -5428,7 +5425,7 @@ Desktop (Preferences)
 Desktop Background
 데스크톱 배경
 
-Desktop Colour
+Desktop Color
 데스크톱 색상
 
 Destination
@@ -5521,7 +5518,7 @@ Existing {} account was left untouched.
 A new sign-in replaced this one.
 새 로그인이 시작되어 이 로그인이 종료되었습니다.
 
-Sign-in cancelled. Existing {} account unchanged.
+Sign-in canceled. Existing {} account unchanged.
 로그인을 취소했습니다. 기존 {} 계정은 변경되지 않았습니다.
 
 {} sign-in timed out after 10 minutes.
@@ -6742,7 +6739,7 @@ Export Video
 Export Video…
 동영상 내보내기…
 
-Export cancelled.
+Export canceled.
 내보내기를 취소했습니다.
 
 Exporting… {}%
@@ -6913,10 +6910,10 @@ Fastmail이 주소와 앱 암호를 받아들이지 않았습니다: {}
 Favorites
 즐겨찾기
 
-Favour the front app as you type and click
+Favor the front app as you type and click
 키 입력과 클릭 뒤에 앞쪽 앱 우선
 
-Favoured
+Favored
 우선
 
 Feb
@@ -7030,7 +7027,7 @@ Fill It In
 Fill Password…
 암호 입력…
 
-Fill the chosen tab with its group’s colour
+Fill the chosen tab with its group’s color
 선택한 탭을 그룹 색으로 채우기
 
 Filter
@@ -8224,7 +8221,7 @@ How fast it runs now
 How loud this microphone is gets measured as you talk on a call, or with Try It.
 통화 중 말할 때나 ‘시험해 보기’를 사용할 때 마이크 음량을 측정합니다.
 
-How many are due today, and the first of them, the overdue first, each in its list's colour.
+How many are due today, and the first of them, the overdue first, each in its list's color.
 오늘 마감인 할 일의 수와 그중 처음 몇 개를, 기한 지난 것부터, 각각 목록의 색으로 보여 줍니다.
 
 How the host knew them isn’t kept with this
@@ -8446,7 +8443,7 @@ Importing {} of {}…
 Import…
 가져오기…
 
-In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.
+In a dimmed shade, so the chosen tab stands out in dark colors. A tab in no group keeps the terminal’s colors.
 어두운 색에서도 선택한 탭이 눈에 띄도록 흐린 색조로 채웁니다. 그룹에 없는 탭은 터미널 색을 유지합니다.
 
 In Downloads ▸ Rex ▸ {}.
@@ -8641,7 +8638,7 @@ Index file (Btrfs)
 Info and Above
 Info 이상
 
-Ink Colour
+Ink Color
 잉크 색상
 
 Input
@@ -10078,7 +10075,7 @@ The selected jobs had already ended.
 The job had already ended.
 작업이 이미 끝났습니다.
 
-Job {} was cancelled
+Job {} was canceled
 작업 {} 취소됨
 
 Jobs
@@ -10375,10 +10372,10 @@ Keys and Typing
 Key’s PIN:
 키의 PIN:
 
-Kilometres
+Kilometers
 킬로미터
 
-Kilometres an Hour
+Kilometers an Hour
 시속 킬로미터
 
 Kind
@@ -11647,10 +11644,10 @@ Message…
 Meter
 계기
 
-Metres
+Meters
 미터
 
-Metres a Second
+Meters a Second
 초속 미터
 
 Mice
@@ -11671,7 +11668,7 @@ Miles
 Miles an Hour
 시속 마일
 
-Millimetres
+Millimeters
 밀리미터
 
 Mini Icon View
@@ -13204,7 +13201,7 @@ SSH로 연결되지 않음
 Not read
 아직 읽지 않음
 
-Not recognised. Try again
+Not recognized. Try again
 인식하지 못했습니다. 다시 시도하세요
 
 Software updates and Reload Olo need an Olo session.
@@ -14194,7 +14191,7 @@ One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 같은 앱에서 제목과 내용이 같으면 표시 중이거나 읽지 않은 알림을 교체합니다.
 
-One of the colours things are told apart by: tags, graphs, a tab group's colour, Terminal's {}.
+One of the colors things are told apart by: tags, graphs, a tab group's color, Terminal's {}.
 태그, 그래프, 탭 그룹, Terminal의 {} 등 항목을 구분할 때 쓰는 색상입니다.
 
 One of {}'s quotas
@@ -18286,7 +18283,7 @@ Slow
 Slower
 더 느리게
 
-Slower, cooler and quieter: the processors favour saving energy and the firmware lowers its power limits. The battery lasts longest.
+Slower, cooler and quieter: the processors favor saving energy and the firmware lowers its power limits. The battery lasts longest.
 속도와 발열, 소음을 낮춥니다. 프로세서는 절전을 우선하고 펌웨어는 전력 한도를 낮춰 배터리가 가장 오래갑니다.
 
 Slowest
@@ -18370,7 +18367,7 @@ Sol 6.1
 Some accounts connected weren’t allowed Google Drive: sign in again there, and allow it.
 일부 연결된 계정에 Google Drive 권한이 없습니다. 해당 계정에 다시 로그인해 허용하세요.
 
-Some files couldn’t be labelled for SELinux: {}
+Some files couldn’t be labeled for SELinux: {}
 일부 파일에 SELinux 레이블을 붙이지 못했습니다: {}
 
 Some items are left out…
@@ -23380,7 +23377,7 @@ What's due after today, the soonest first, each by its day.
 What's due today, and anything overdue, shows here.
 오늘 마감인 일과 기한이 지난 일이 표시됩니다.
 
-What's made for sRGB (nearly everything) looks as it was made; wider colours are for what has them.
+What's made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
 sRGB용 콘텐츠(거의 모든 콘텐츠)는 원래 의도한 색으로 표시합니다. 넓은 색 영역은 이를 지원하는 콘텐츠에만 적용합니다.
 
 What's next (or on now): when, what and where, and what comes after it.
@@ -23389,7 +23386,7 @@ What's next (or on now): when, what and where, and what comes after it.
 What's on the Clipboard
 클립보드 내용
 
-What's still to come today, in order, each in its calendar's colour; then the days after.
+What's still to come today, in order, each in its calendar's color; then the days after.
 오늘 남은 일정을 캘린더 색상으로 시간순으로 표시하고 이후 날짜의 일정도 보여 줍니다.
 
 What's unread and what waits in apps, as cards to work through.
@@ -23956,7 +23953,7 @@ Your backups are encrypted before they leave this computer. Their key is kept in
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
 브라우저가 그 계정으로 로그인되어 있었습니다. 먼저 그곳에서 로그아웃하거나, 페이지가 열리면 계정 ▸ 로그인 링크 복사를 선택해 개인 정보 보호 윈도우에 붙여 넣으세요.
 
-Your face wasn’t recognised. Type your password.
+Your face wasn’t recognized. Type your password.
 얼굴을 인식하지 못했습니다. 암호를 입력하세요.
 
 Your face wasn’t seen well enough: sit facing the camera, at arm’s length, and try again.
@@ -24325,13 +24322,13 @@ bell rang
 brush {} is downloaded from its project on GitHub, checked against the build Olo knows, and tried before the account is given it. Your own account’s shell is not changed.
 brush {}은(는) GitHub의 프로젝트에서 내려받아, Olo가 아는 빌드와 대조하고, 계정에 지정하기 전에 시험해 봅니다. 내 계정의 셸은 바뀌지 않습니다.
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
 이 컴퓨터에서 내 명령으로 만든 작은 모델이 입력 뒤에 회색 힌트를 표시합니다. 현재 셸은 {}입니다. Olo Doctor에서 권장 셸인 brush로 바꿀 수 있습니다.
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
 이 컴퓨터에서 내 명령으로 만든 작은 모델이 brush 입력 뒤에 회색 힌트를 표시합니다. 입력 내용, 폴더, 이전 명령, 시간과 요일을 고려하며 사용할수록 학습합니다.
 
-brush’s grey hints, from a tiny model of your own commands
+brush’s gray hints, from a tiny model of your own commands
 내 명령으로 만든 작은 모델의 brush 회색 힌트
 
 built most, the last 24 hours
@@ -24349,16 +24346,16 @@ by {}, {}
 bypassing Token Manager
 Token Manager를 우회하는 중
 
-cancelled
+canceled
 취소됨
 
-cancelled before it started
+canceled before it started
 시작 전에 취소됨
 
-cancelled by {}
+canceled by {}
 {}이(가) 취소함
 
-cancelled by {} before it started
+canceled by {} before it started
 시작 전에 {}이(가) 취소함
 
 cannot connect to {}: {}
@@ -28189,7 +28186,7 @@ RAM의 {}%
 {}’s conversation is chosen here once the host has this version of Olo Agent Armada.
 호스트에 이 버전의 Olo Agent Armada가 있으면 {}의 대화를 여기서 선택합니다.
 
-{}’s data centre
+{}’s data center
 {} 데이터 센터
 
 {}’s identity couldn’t be checked ({}). Nothing was sent to it.
@@ -28912,10 +28909,10 @@ Vertical BGR stripes
 None (no stripes to use)
 사용할 수 있는 줄무늬 없음
 
-Grey-scale, hinted
+Grayscale, hinted
 회색조, 힌팅 적용
 
-Grey-scale, as designed
+Grayscale, as designed
 회색조, 원래 글자 모양 유지
 
 Dry
@@ -30067,7 +30064,7 @@ Versions
 Installed as
 설치 이유
 
-Licence
+License
 라이선스
 
 Home page
@@ -30823,10 +30820,10 @@ Swipe your finger or enter your password
 Touch ID or enter your password
 Touch ID를 사용하거나 암호를 입력하세요
 
-Fingerprint not recognised
+Fingerprint not recognized
 지문을 인식하지 못했습니다
 
-Your face wasn’t recognised.
+Your face wasn’t recognized.
 얼굴을 인식하지 못했습니다.
 
 This computer is locked.
@@ -31150,7 +31147,7 @@ Olo 시작 화면을 그릴 수 없습니다.
 Olo couldn't be made your session ({}): choose it from the login screen's gear.
 Olo를 세션으로 설정하지 못했습니다({}). 로그인 화면의 톱니바퀴 메뉴에서 Olo를 선택하세요.
 
-Read Olo’s licence. To install Olo, you must agree to it.
+Read Olo’s license. To install Olo, you must agree to it.
 Olo 라이선스를 읽어 보세요. Olo를 설치하려면 라이선스에 동의해야 합니다.
 
 Olo installs in your home folder (~/.local). Choose Olo or your current desktop each time you log in.
@@ -31516,7 +31513,7 @@ GNOME 전원 데몬 ({})
 GNOME's XSettings daemon ({})
 GNOME XSettings 데몬 ({})
 
-GNOME's colour daemon ({})
+GNOME's color daemon ({})
 GNOME 색상 데몬 ({})
 
 GNOME's dconf service ({}), where olo-dconf answers
@@ -32248,7 +32245,7 @@ A program that follows files as they change is told of each, and up to {} may wa
 Only {} files may be open at once on this computer
 이 컴퓨터에서는 파일을 동시에 {}개만 열 수 있습니다
 
-Every program's open files count towards this computer's {}. With none left, no program can open a file.
+Every program's open files count toward this computer's {}. With none left, no program can open a file.
 모든 프로그램에서 연 파일 수의 합이 이 컴퓨터의 한도인 {}개에 이르면 어떤 프로그램도 파일을 더 열 수 없습니다.
 
 Olo's limits on following files are an older Olo's
@@ -32455,7 +32452,7 @@ The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 설정 이전에 시작했거나 로그인 화면에서 분할을 건너뛰어 이 세션은 나뉘지 않았습니다. Olo 로그인 화면에서 다시 로그인하세요. 여전히 같다면 저널에서 이유를 확인하세요(journalctl -t olo-login).
 
-Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterward: log out and in again, or restart.
 Olo 로그인 화면은 세션을 데스크톱과 백그라운드 작업으로 나눌 수 있습니다. 백그라운드 프로그램은 CPU가 빌 때 실행되고 메모리가 부족하면 가장 먼저 내놓습니다({}의 ‘{}’). 수정하면 systemd가 분할을 유지하는 데 필요한 설정을 기록합니다. 새 세션부터 적용되므로 다시 로그인하거나 재시작하세요.
 
 Background programs can't be kept apart from the desktop
@@ -32821,13 +32818,13 @@ NVIDIA 드라이버 패키지({})가 설치되어 있습니다. 컴퓨터를 다
 Secure Boot is on. Check that the kernel trusts the key used to sign the module.
 보안 부팅이 켜져 있습니다. 커널이 모듈 서명에 사용된 키를 신뢰하는지 확인하세요.
 
-The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 수정하면 시스템 저장소에서 NVIDIA 드라이버({})와 커널 헤더를 설치하고 이 커널에 맞게 드라이버를 빌드합니다. 완료되면 다시 시작하세요. 서명 키 등록 요청이 표시되면 드라이버의 키를 등록하세요(보안 부팅).
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
 수정하면 시스템 저장소에서 NVIDIA 드라이버({})와 커널 헤더를 설치하고 이 커널에 맞게 드라이버를 빌드합니다. 완료되면 다시 시작하세요.
 
-The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 수정하면 시스템의 NVIDIA 저장소에서 이 커널에 맞게 빌드된 NVIDIA 드라이버({})를 설치합니다. 완료되면 다시 시작하세요. 서명 키 등록 요청이 표시되면 드라이버의 키를 등록하세요(보안 부팅).
 
 The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done.
@@ -32854,7 +32851,7 @@ Intel 비디오 드라이버가 설치되어 있습니다. Intel GPU에서 H.264
 Intel graphics can't decode videos
 Intel 그래픽이 동영상을 디코딩할 수 없습니다
 
-Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.
+Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterward decode on the Intel GPU, with a quarter of a core.
 Intel 비디오 드라이버({})가 설치되어 있지 않아 프로세서로 동영상을 디코딩하거나 NVIDIA 카드의 절전 모드를 해제합니다. 4K 동영상을 초당 60프레임으로 재생하면 프로세서 코어 하나를 모두 씁니다. 수정하면 시스템 저장소에서 드라이버를 설치합니다. 이후에 여는 동영상은 Intel GPU에서 디코딩하므로 코어의 4분의 1만 씁니다.
 
 Install the Video Driver
@@ -32869,10 +32866,10 @@ Fedora의 Intel 그래픽 드라이버는 특허 때문에 H.264와 HEVC를 지�
 Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says.
 rpmfusion.org의 안내에 따라 RPM Fusion의 free 및 nonfree 저장소를 추가하고 {} 패키지를 설치하세요.
 
-The fix installs it ({}, from RPM Fusion); videos opened afterwards use it.
+The fix installs it ({}, from RPM Fusion); videos opened afterward use it.
 수정하면 RPM Fusion의 드라이버({})를 설치합니다. 이후에 여는 동영상은 이 드라이버를 사용합니다.
 
-The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it.
+The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterward use it.
 수정하면 rpmfusion.org의 안내에 따라 릴리스 패키지로 RPM Fusion 저장소를 추가하고 드라이버({})를 설치합니다. 이후에 여는 동영상은 이 드라이버를 사용합니다.
 
 Install the Full Video Driver
@@ -33541,7 +33538,7 @@ Browser can be moved once its private windows are closed.
 Browser can be moved once the windows of its other profiles are closed.
 다른 프로필의 창을 닫으면 Browser를 이동할 수 있습니다.
 
-Browser cancelled the request because the window was not visible.
+Browser canceled the request because the window was not visible.
 창이 보이지 않아 Browser가 요청을 취소했습니다.
 
 Browser cannot grant this permission.
@@ -35842,7 +35839,7 @@ Auto-tiling
 Banners and Deskbar
 배너와 Deskbar
 
-Bell count colour:
+Bell count color:
 종 아이콘의 개수 색상:
 
 Between windows
@@ -37825,7 +37822,7 @@ app_server가 아직 화면 정보를 보내지 않았거나 이 세션에 자�
 Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
 프레임이 누락될 때마다 app_server가 전체 및 단계별 그리기 시간, 수직 귀선 이후 표시 지연과 다른 지연 원인을 기록합니다. Logs에서 “frames”로 필터링하세요. app_server를 다시 시작할 때까지 기록합니다.
 
-brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush’s gray hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
 이 컴퓨터에서 명령을 학습한 작은 모델이 brush에 회색 제안을 표시할 수 있습니다. 입력한 내용, 폴더, 현재 셸의 이전 명령, 시간과 요일을 반영합니다. 환경설정 ▸ Terminal에서 켜세요.
 
 On, but olo-complete isn’t running: brush starts it as you next type in it.
@@ -38002,7 +37999,7 @@ The Vault changed. Open the item again.
 This signing request expired.
 이 서명 요청이 만료되었습니다.
 
-This signing request was answered or cancelled.
+This signing request was answered or canceled.
 이미 응답했거나 취소된 서명 요청입니다.
 
 {n} signing requests
@@ -39289,28 +39286,28 @@ Cancel Shut Down
 {} isn’t answering.
 {}이(가) 응답하지 않습니다.
 
-Log out cancelled
+Log out canceled
 로그아웃이 취소됨
 
-Restart cancelled
+Restart canceled
 재시작이 취소됨
 
-Shut down cancelled
+Shut down canceled
 시스템 종료가 취소됨
 
 {} stopped before it answered.
 {}이(가) 응답하기 전에 종료되었습니다.
 
-Accent Colour
+Accent Color
 강조색
 
-Accent colour:
+Accent color:
 강조색:
 
-The project’s accent colour wasn’t changed: {}
+The project’s accent color wasn’t changed: {}
 프로젝트 강조색을 바꾸지 못했습니다: {}
 
-The accent colour of “{}” wasn’t changed: {}
+The accent color of “{}” wasn’t changed: {}
 “{}”의 강조색을 바꾸지 못했습니다: {}
 
 {} on {}, {}
@@ -39322,10 +39319,10 @@ The accent colour of “{}” wasn’t changed: {}
 Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
 ‘{}’ 기기는 신뢰하는 네트워크에서만 사용하세요. 같은 네트워크의 다른 기기가 대신 응답해 재생하거나 표시하는 내용을 받을 수 있습니다.
 
-{} changed the accent colour of the project “{}” to {}
+{} changed the accent color of the project “{}” to {}
 {} 님이 “{}” 프로젝트의 강조색을 {}(으)로 바꿨습니다
 
-{} removed the accent colour of the project “{}”
+{} removed the accent color of the project “{}”
 {} 님이 “{}” 프로젝트의 강조색을 제거했습니다
 
 Rich Text (RTF)
@@ -39337,7 +39334,7 @@ fonts
 text sizes
 텍스트 크기
 
-colours
+colors
 색상
 
 underline
@@ -40399,7 +40396,7 @@ Bright colors for bold text
 Cancel Update Review
 업데이트 검토 취소
 
-Cancelled before changing Rex.
+Canceled before changing Rex.
 Rex를 변경하기 전에 취소했습니다.
 
 Change Channel
@@ -41503,10 +41500,10 @@ Create an invitation, then compare the codes on both devices before you accept.
 Display P3 when available
 가능한 경우 Display P3 사용
 
-Forward selection cancelled.
+Forward selection canceled.
 포워딩 선택을 취소했습니다.
 
-Host selection cancelled.
+Host selection canceled.
 호스트 선택을 취소했습니다.
 
 Hosts ({}/{})
@@ -41593,7 +41590,7 @@ The managed service didn’t confirm the restart. Check its Server window.
 The proxy returned an incomplete HTTP response.
 프록시가 불완전한 HTTP 응답을 보냈습니다.
 
-The request was cancelled.
+The request was canceled.
 요청을 취소했습니다.
 
 The selected host is unavailable.
@@ -42259,7 +42256,7 @@ Place in Tab
 Place the prompt, then press Return in the terminal to send it.
 프롬프트를 넣은 후 터미널에서 Enter 키를 눌러 보내세요.
 
-Placing the prompt was cancelled.
+Placing the prompt was canceled.
 프롬프트 넣기를 취소했습니다.
 
 Prompt
@@ -42490,7 +42487,7 @@ Rex 여는 중…
 Opening app…
 앱 여는 중…
 
-Opening cancelled.
+Opening canceled.
 열기를 취소했습니다.
 
 Opening preview…
@@ -42523,7 +42520,7 @@ Resume Latest
 Review failed
 검토 실패
 
-Saving cancelled.
+Saving canceled.
 저장을 취소했습니다.
 
 Switch…
@@ -42664,7 +42661,7 @@ Open Split
 Open Split starts the agent on the right. You choose when to send the prompt.
 “패널 열기”를 선택하면 오른쪽에서 에이전트가 시작됩니다. 프롬프트는 원할 때 보내세요.
 
-Opening the agent was cancelled.
+Opening the agent was canceled.
 에이전트 열기를 취소했습니다.
 
 Opening {} on the right…
@@ -42748,7 +42745,7 @@ Copy Mode closed.
 Copy Pane Link
 패널 링크 복사
 
-Copy movement cancelled.
+Copy movement canceled.
 복사 모드에서 이동을 취소했습니다.
 
 Could not attach to the destination. {}
@@ -43063,7 +43060,7 @@ This window is already closing.
 Too many file transfers are in progress.
 동시에 전송 중인 파일이 너무 많습니다.
 
-Transfer cancelled.
+Transfer canceled.
 전송을 취소했습니다.
 
 Unknown program
@@ -43327,10 +43324,10 @@ No available viewer can open this selection.
 No file block was created.
 파일 블록이 생성되지 않았습니다.
 
-Opening the link was cancelled.
+Opening the link was canceled.
 링크 열기를 취소했습니다.
 
-Paste cancelled.
+Paste canceled.
 붙여넣기를 취소했습니다.
 
 Return to the shell prompt before changing folders.

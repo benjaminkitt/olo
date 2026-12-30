@@ -155,7 +155,7 @@ impl AgentObject {
                 if let (Ok(false), Some(power)) = (answer, power) {
                     power.dismissed();
                 }
-                Err(AgentError::Cancelled("Authentication was cancelled".into()))
+                Err(AgentError::Cancelled("Authentication was canceled".into()))
             }
         }
     }

@@ -132,7 +132,7 @@ pub const PROVIDERS: &[Provider] = &[
             Kind {
                 id: "day",
                 menu: "Calendar: The Day Ahead",
-                about: "What's still to come today, in order, each in its calendar's colour; then the days after.",
+                about: "What's still to come today, in order, each in its calendar's color; then the days after.",
                 options: &[Opt { id: "count", label: "Events:", values: &[("5", "5 events"), ("3", "3 events"), ("8", "8 events")] }],
             },
         ],
@@ -163,7 +163,7 @@ pub const PROVIDERS: &[Provider] = &[
             Kind {
                 id: "today",
                 menu: "To-Do: Today",
-                about: "How many are due today, and the first of them, the overdue first, each in its list's colour.",
+                about: "How many are due today, and the first of them, the overdue first, each in its list's color.",
                 options: &[Opt { id: "count", label: "To-dos:", values: &[("5", "5 to-dos"), ("3", "3 to-dos"), ("8", "8 to-dos")] }],
             },
             Kind {

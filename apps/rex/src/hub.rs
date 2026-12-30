@@ -13165,7 +13165,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 }
                 Err(e) => {
                     attempt += 1;
-                    let interrupted = screen.is_some() && screen != crate::ui::sign_in::screen() && matches!(&e, olo_rex_client::RexError::Ssh(why) if why == "SSH authentication cancelled");
+                    let interrupted = screen.is_some() && screen != crate::ui::sign_in::screen() && matches!(&e, olo_rex_client::RexError::Ssh(why) if why == "SSH authentication canceled");
                     let manual = crate::alternate::profile().is_some() && !interrupted && routes::needs_attention(&e);
                     let err_msg = if manual { routes::login_error(&endpoint, &e, agent_issue, provider).await } else { e.to_string() };
                     let reconnect_seq = {
@@ -13644,7 +13644,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             if shell {
                 let (fg, bg, cursor, palette, scheme) = themes::to_rex_theme_args(&theme);
                 if let Err(error) = ctrl.terminal_set_theme(&key.session_id, &key.block_id, &fg, &bg, cursor.as_deref(), &palette, scheme).await {
-                    tracing::debug!("Rex: could not set pane colours: {error}");
+                    tracing::debug!("Rex: could not set pane colors: {error}");
                 }
             }
             if colours.changed().await.is_err() {

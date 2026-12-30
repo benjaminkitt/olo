@@ -303,7 +303,7 @@ impl Outcome {
             Outcome::Completed => "Completed",
             Outcome::RateLimited => "Rate limited",
             Outcome::Failed => "Failed",
-            Outcome::Cancelled => "Cancelled",
+            Outcome::Cancelled => "Canceled",
         }
     }
 }

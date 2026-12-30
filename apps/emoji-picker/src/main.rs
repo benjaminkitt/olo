@@ -988,7 +988,7 @@ impl Picker {
         let right = if self.drawn.tones {
             tones[0].0.left()
         } else if self.drawn.known && !self.drawn.colour {
-            let note = olo_kit::words::tr("Colour emoji aren’t installed, so some can’t be shown.");
+            let note = olo_kit::words::tr("Color emoji aren’t installed, so some can’t be shown.");
             let lines = wrapped(note, style::DETAIL_SIZE, &font, NOTICE_W, 2);
             let wide = lines.iter().map(|l| f32::from(style::text_width(l.clone(), style::DETAIL_SIZE, font.clone()))).fold(0.0, f32::max);
             let step = style::DETAIL_SIZE * style::LINE_HEIGHT;

@@ -1286,7 +1286,7 @@ async fn wait_for_hup(stream: &UnixStream) {
     // SAFETY: `epoll_create1(EPOLL_CLOEXEC)` returns a fresh owned fd or -1.
     let raw_epfd = unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) };
     if raw_epfd < 0 {
-        tracing::warn!("Rex files_sock wait_for_hup epoll_create1 failed: {}; cancelling safely", io::Error::last_os_error());
+        tracing::warn!("Rex files_sock wait_for_hup epoll_create1 failed: {}; canceling safely", io::Error::last_os_error());
         return;
     }
     // SAFETY: `raw_epfd >= 0` is a newly created fd exclusively owned here.
@@ -1296,14 +1296,14 @@ async fn wait_for_hup(stream: &UnixStream) {
     // entire duration of this function, and `ev` points to a valid epoll_event.
     if unsafe { libc::epoll_ctl(epfd.as_raw_fd(), libc::EPOLL_CTL_ADD, sock_fd, &mut ev) } != 0 {
         if !fd_peer_hung_up(sock_fd) {
-            tracing::warn!("Rex files_sock wait_for_hup epoll_ctl failed: {}; cancelling safely", io::Error::last_os_error());
+            tracing::warn!("Rex files_sock wait_for_hup epoll_ctl failed: {}; canceling safely", io::Error::last_os_error());
         }
         return;
     }
     // SAFETY: `epfd` is an exclusively owned valid `OwnedFd` whose lifetime
     // matches the returned `AsyncFd`.
     let Ok(async_epfd) = (unsafe { tokio::io::unix::AsyncFd::register_with_interest(epfd, tokio::io::Interest::READABLE) }) else {
-        tracing::warn!("Rex files_sock wait_for_hup AsyncFd registration failed; cancelling safely");
+        tracing::warn!("Rex files_sock wait_for_hup AsyncFd registration failed; canceling safely");
         return;
     };
     loop {

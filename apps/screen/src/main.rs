@@ -108,7 +108,7 @@ usage: olo-screen                         open Agent Screens (watch, take contro
        olo-screen review NAME [--window ID] [--json]
                                              the layout review of Olo apps' windows as drawn
                                              now: errors (blurry, seams), then what almost
-                                             lines up or sits off-centre, to look at closely
+                                             lines up or sits off-center, to look at closely
        olo-screen focus|close|minimize|zoom NAME [--window ID]
        olo-screen resize NAME WxH [--window ID]    its content's size
        olo-screen place NAME X Y [WxH] [--window ID]
@@ -138,7 +138,7 @@ usage: olo-screen                         open Agent Screens (watch, take contro
        olo-screen type NAME TEXT          type text (what a US keyboard types)
        olo-screen type NAME --stdin       type plain text, dropping one final newline
                                            To press Return, add a second newline or run
-                                           olo-screen key NAME Return afterwards.
+                                           olo-screen key NAME Return afterward.
                                            For a Vault secret use oa screen fill --window ID with a FIND.
 
 While the person controls a screen (Agent Screens' Take Control), every

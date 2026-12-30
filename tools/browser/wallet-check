@@ -325,7 +325,7 @@ def approvals(desk, vault):
         if kind == "change":
             assert vault.cancelled, "The old field still had a live request"
         else:
-            assert not vault.cancelled, "Changing windows cancelled the selected approval"
+            assert not vault.cancelled, "Changing windows canceled the selected approval"
             activate()
             if kind == "unlock":
                 suggestion(desk, None)
@@ -334,7 +334,7 @@ def approvals(desk, vault):
             else:
                 title(desk, "Key received", 4)
         if kind == "change":
-            print("Moving to the search field cancelled the pending passkey request.")
+            print("Moving to the search field canceled the pending passkey request.")
         else:
             print("Browser accepted the", kind, "reply when the original field regained focus.")
 

@@ -11,7 +11,7 @@
       { "if": { "state": ["stopping"] }, "text": "Stopping…", "mark": "doing" },
       { "if": { "state": ["succeeded"] }, "text": "Succeeded", "mark": "done" },
       { "if": { "state": ["failed"] }, "text": "Failed", "mark": "failed" },
-      { "if": { "state": ["cancelled"] }, "text": "Cancelled", "mark": "todo" }
+      { "if": { "state": ["cancelled"] }, "text": "Canceled", "mark": "todo" }
     ] },
     { "if": "progress", "type": "progress", "value": { "copy": "progress.value" }, "max": { "copy": "progress.max" } },
     { "if": ["started", "ended"], "type": "row", "children": [

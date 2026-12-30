@@ -2159,7 +2159,7 @@ impl Doc {
         if let Some(v) = pdf
             && editable
         {
-            let mut ink = Menu::new("Ink Colour");
+            let mut ink = Menu::new("Ink Color");
             for (k, (name, rgb)) in pdfview::INKS.iter().enumerate() {
                 ink = ink.item(*name, format!("ink:{k}")).checked(v.ink == *rgb);
             }

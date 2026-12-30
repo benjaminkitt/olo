@@ -533,7 +533,9 @@ fn preferences_home_lists_every_panel_and_finds_settings_in_both_tabs() {
             assert_eq!(buttons.iter().filter(|s| **s == name).count(), 1, "{panel:?}: {buttons:?}");
         }
     }
-    for (query, panel) in [("hot corners", Panel::HotCorners), ("trackpad", Panel::Touchpad), ("mail model", Panel::Mail)] {
+    for (query, panel) in
+        [("hot corners", Panel::HotCorners), ("trackpad", Panel::Touchpad), ("mail model", Panel::Mail), ("desktop colour", Panel::Backgrounds), ("favour the front app", Panel::Power)]
+    {
         let nodes = lint.tree_after(&options, crate::Launcher::new, move |v, cx| v.search.update(cx, |s, cx| s.choose(query, cx)));
         assert!(nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|name| name.contains(olo_kit::words::tr(panel.title())))), "{query}: {nodes:?}");
     }
@@ -1148,7 +1150,7 @@ fn ui_lint_display_colour() {
         }
         view
     });
-    assert_clean("Display's Colour tab", &found);
+    assert_clean("Display's Color tab", &found);
 }
 
 /// The selected values in Display use the catalog even when a reason or
@@ -1168,7 +1170,7 @@ fn ui_lint_display_automatic_choices_are_localized() {
             ("Farbstreifen", "Automatisch: Unbekannt (von Olo geschätzt)"),
             ("Text", "Automatisch: Graustufen mit Hinting"),
         ],
-        "en" => &[("Use as", "Extended desktop"), ("Technology", "Automatic: Mini-LED LCD (Olo's guess)"), ("Stripes", "Automatic: Unknown (Olo's guess)"), ("Text", "Automatic: Grey-scale, hinted")],
+        "en" => &[("Use as", "Extended desktop"), ("Technology", "Automatic: Mini-LED LCD (Olo's guess)"), ("Stripes", "Automatic: Unknown (Olo's guess)"), ("Text", "Automatic: Grayscale, hinted")],
         "ja" => &[("使用方法：", "拡張デスクトップ"), ("回転：", "標準")],
         "ru" => &[("Использовать как", "Расширенный рабочий стол"), ("Поворот", "Стандарт")],
         _ => return,

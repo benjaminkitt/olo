@@ -651,9 +651,17 @@ impl View for ProviderLoginDialog {
 
         let step1_box = BBox::new(olo_kit::tr!("1. Authenticate with {}", name)).child(TextControl::new(cx, &self.url_field).label("Sign-In URL:").divider(div_x)).child(url_actions);
 
-        let step2_status = self.session.as_ref().and_then(|s| s.detail.as_deref()).map(olo_kit::words::of_said).unwrap_or_else(|| {
-            if self.is_local { olo_kit::tr!("Requesting {} sign-in URL from this host…", name) } else { olo_kit::tr!("Requesting {} sign-in URL from host {}…", name, self.host_label) }
-        });
+        let detail = self.session.as_ref().and_then(|s| s.detail.as_deref().map(|text| (s.state, text)));
+        let step2_status = match detail {
+            // Older hosts use the previous spelling. A replacement sign-in
+            // has the same state and a different explanation.
+            Some((AgyLoginState::Cancelled, text)) if text.strip_prefix("Sign-in cancelled. Existing ").and_then(|s| s.strip_suffix(" account unchanged.")) == Some(name) => {
+                olo_kit::tr!("Sign-in canceled. Existing {} account unchanged.", name)
+            }
+            Some((_, text)) => olo_kit::words::of_said(text),
+            None if self.is_local => olo_kit::tr!("Requesting {} sign-in URL from this host…", name),
+            None => olo_kit::tr!("Requesting {} sign-in URL from host {}…", name, self.host_label),
+        };
 
         let step2_box = if device {
             // (The code's row keeps its height while the code is still to come, so the box does
@@ -890,6 +898,12 @@ mod tests {
         assert!(shows(&window, "Google hat den Code abgelehnt. Er ist vielleicht abgelaufen oder wurde bereits verwendet. Melden Sie sich erneut an."));
         ask(&window, |d, cx| d.message(ProviderLoginMsg::Restart, cx));
         assert!(comes_to_show(&window, "Diese Anmeldung wurde durch eine neue ersetzt."));
+        ask(&window, |d, cx| {
+            let mut session = session_of("older-host", CliKind::Antigravity, AgyLoginState::Cancelled);
+            session.detail = Some("Sign-in cancelled. Existing Antigravity account unchanged.".into());
+            d.apply_session(session, cx);
+        });
+        assert!(comes_to_show(&window, "Anmeldung abgebrochen. Das bisherige Antigravity-Konto bleibt unverändert."));
         window.close();
     }
 

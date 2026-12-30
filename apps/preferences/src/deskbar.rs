@@ -527,7 +527,7 @@ fn editor(ui: &mut Ui, w: &Widget, after: bool, sources: &Sources, mail: &[(Stri
             );
             let mut hues: Vec<(Option<Hue>, &str)> = vec![(None, "The look's own")];
             hues.extend(Hue::ALL.iter().map(|h| (Some(*h), h.name())));
-            ui.choose("widget-hue", &hues, &w.hue, |f| f.label("Colour:").divider(DIVIDER).width(EDITOR_WIDTH), move |s, v| change(id, move |w| w.hue = v)(s));
+            ui.choose("widget-hue", &hues, &w.hue, |f| f.label("Color:").divider(DIVIDER).width(EDITOR_WIDTH), move |s, v| change(id, move |w| w.hue = v)(s));
             ui.note(if w.place == Place::Tray {
                 "A divider shows among the widgets, not in the tray: choose where."
             } else {
@@ -573,9 +573,9 @@ fn editor(ui: &mut Ui, w: &Widget, after: bool, sources: &Sources, mail: &[(Stri
         // quota is, green to red: no colour of its own.)
         let by_use = w.look == Look::Heatmap && matches!(w.measure, Measure::Pool { .. });
         if !by_use {
-            ui.choose("widget-hue", &hues, &w.hue, |f| f.label("Colour:").divider(DIVIDER).width(EDITOR_WIDTH), move |s, v| change(id, move |w| w.hue = v)(s));
+            ui.choose("widget-hue", &hues, &w.hue, |f| f.label("Color:").divider(DIVIDER).width(EDITOR_WIDTH), move |s, v| change(id, move |w| w.hue = v)(s));
         } else {
-            ui.note("Coloured by use: green unused, red used up.");
+            ui.note("Colored by use: green unused, red used up.");
         }
     });
 }

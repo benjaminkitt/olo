@@ -1129,10 +1129,10 @@ After
 After BeOS: glossy, bright and friendly.
 沿用 BeOS 明亮親切的光澤質感。
 
-After BeOS: glossy, bright and friendly. Sky grey by day and ocean blue by night.
+After BeOS: glossy, bright and friendly. Sky gray by day and ocean blue by night.
 沿用 BeOS 明亮親切的光澤質感，白天是晴空灰，夜晚是海藍色。
 
-After Mac OS 9: black outlines, lilac greys.
+After Mac OS 9: black outlines, lilac grays.
 沿用 Mac OS 9 的黑色輪廓和淡紫灰色。
 
 After Mac OS X's Aqua: shinier and bluer, with soft outlines.
@@ -1153,7 +1153,7 @@ other: {n} 分鐘後
 After {n} seconds
 other: {n} 秒後
 
-Afterwards, {} is stopped; its files stay where they are.
+Afterward, {} is stopped; its files stay where they are.
 之後 {} 會停止；其檔案保留在原處。
 
 Again
@@ -1768,10 +1768,10 @@ Another program is using {}.
 Another program set the fans’ curves
 另一個程式設定了風扇曲線
 
-Another program’s photo was cancelled because Camera’s window was out of sight.
+Another program’s photo was canceled because Camera’s window was out of sight.
 由於「相機」的視窗不可見，另一個程式要求的照片已取消。
 
-Another program’s video was cancelled because Camera’s window was out of sight.
+Another program’s video was canceled because Camera’s window was out of sight.
 由於「相機」的視窗不可見，另一個程式要求的影片已取消。
 
 Another skill of this name is there
@@ -2086,7 +2086,7 @@ Arranging
 Arrived out of order
 到達順序有誤
 
-As BeOS R5 drew its icons: flat faces in its 8-bit colours, black outlines.
+As BeOS R5 drew its icons: flat faces in its 8-bit colors, black outlines.
 沿用 BeOS R5 的圖示風格，以 8 位色填充色塊，配上黑色輪廓。
 
 As Board
@@ -2347,7 +2347,7 @@ At the start
 At the time it's due
 到期時
 
-At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 在此像素密度下，字型微調會將筆畫和基線對齊到整像素位置。文字清晰，沒有彩邊。
 
 At {}
@@ -2359,7 +2359,7 @@ At {} pixels per inch, each pixel's red, green and blue stripes are drawn separa
 At {} pixels per inch, pixels are too small to see: text is drawn exactly as designed, as macOS does on Retina displays.
 每英吋 {} 像素時，單個像素小到無法分辨。文字依設計輪廓繪製，和 macOS 的 Retina 螢幕一樣。
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 每英吋 {} 像素時，字型微調會將筆畫和基線對齊到整像素位置。文字清晰，沒有彩邊。
 
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as it's turned so its stripes run down.
@@ -2368,7 +2368,7 @@ At {} pixels per inch, text is hinted so its stems and baseline fall on whole pi
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as its pixels have no stripes to draw with.
 每英吋 {} 像素時，字型微調會將筆畫和基線對齊到整像素位置。像素沒有可單獨繪製的色條。
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its colour stripes isn't known.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its color stripes isn't known.
 每英吋 {} 像素時，字型微調會將筆畫和基線對齊到整像素位置。色條的順序未知，因此不單獨繪製。
 
 At {}. Give it the code from {}?
@@ -2842,10 +2842,10 @@ Bluetooth couldn't be turned on or off.
 Bluetooth couldn’t open the phone’s messages ({}).
 藍牙無法開啟手機上的資訊（{}）。
 
-Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enrol them again here.
+Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enroll them again here.
 藍牙裝置和 Touch ID 指紋按電腦儲存，請在這裡重新配對並登錄指紋。
 
-Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enrol them again here.
+Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enroll them again here.
 藍牙裝置、Wi-Fi 網路和 Touch ID 指紋按電腦儲存，請在這裡重新配對、連線網路並登錄指紋。
 
 Bluetooth is off.
@@ -3202,13 +3202,13 @@ other: 取消 {n} 個工作
 Cancel {n} jobs?
 other: 要取消 {n} 個工作嗎？
 
-Cancelled
+Canceled
 已取消
 
-Cancelled the job {}.
+Canceled the job {}.
 已取消工作 {}。
 
-Cancelled {n} jobs.
+Canceled {n} jobs.
 other: 已取消 {n} 個工作。
 
 Cannot download olo-armadad on this host
@@ -4045,16 +4045,13 @@ Colors
 Colors in:
 顏色用於：
 
-Colour
-顏色
-
-Colour:
+Color:
 顏色：
 
-Coloured by use: green unused, red used up.
+Colored by use: green unused, red used up.
 按用量著色：綠色表示未使用，紅色表示已用完。
 
-Colours:
+Colors:
 顏色：
 
 Column View
@@ -5428,7 +5425,7 @@ Desktop (Preferences)
 Desktop Background
 桌面背景
 
-Desktop Colour
+Desktop Color
 桌面顏色
 
 Destination
@@ -5521,7 +5518,7 @@ Existing {} account was left untouched.
 A new sign-in replaced this one.
 新的登入已取代這次登入。
 
-Sign-in cancelled. Existing {} account unchanged.
+Sign-in canceled. Existing {} account unchanged.
 已取消登入。原有的 {} 帳號未變更。
 
 {} sign-in timed out after 10 minutes.
@@ -6742,7 +6739,7 @@ Export Video
 Export Video…
 匯出影片…
 
-Export cancelled.
+Export canceled.
 已取消匯出。
 
 Exporting… {}%
@@ -6913,10 +6910,10 @@ Fastmail 不接受這個電子郵件地址和應用程式密碼：{}
 Favorites
 喜好項目
 
-Favour the front app as you type and click
+Favor the front app as you type and click
 每次按鍵和點按後優先處理前景 App
 
-Favoured
+Favored
 優先
 
 Feb
@@ -7030,7 +7027,7 @@ Fill It In
 Fill Password…
 填入密碼…
 
-Fill the chosen tab with its group’s colour
+Fill the chosen tab with its group’s color
 以所屬群組的顏色填滿選取的分頁
 
 Filter
@@ -8224,7 +8221,7 @@ How fast it runs now
 How loud this microphone is gets measured as you talk on a call, or with Try It.
 通話時說話或選擇「試一試」，即可測量此麥克風的輸入音量。
 
-How many are due today, and the first of them, the overdue first, each in its list's colour.
+How many are due today, and the first of them, the overdue first, each in its list's color.
 今天到期的事項數，以及其中最先的幾項，已逾期的在前，各用其清單的顏色。
 
 How the host knew them isn’t kept with this
@@ -8446,7 +8443,7 @@ Importing {} of {}…
 Import…
 匯入…
 
-In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.
+In a dimmed shade, so the chosen tab stands out in dark colors. A tab in no group keeps the terminal’s colors.
 使用調暗的色調，讓選取的分頁在深色配色中更醒目。不在任何群組中的分頁保留終端機的顏色。
 
 In Downloads ▸ Rex ▸ {}.
@@ -8641,7 +8638,7 @@ Index file (Btrfs)
 Info and Above
 Info 及以上
 
-Ink Colour
+Ink Color
 墨跡顏色
 
 Input
@@ -10078,7 +10075,7 @@ The selected jobs had already ended.
 The job had already ended.
 工作已結束。
 
-Job {} was cancelled
+Job {} was canceled
 工作 {} 已取消
 
 Jobs
@@ -10375,10 +10372,10 @@ Keys and Typing
 Key’s PIN:
 金鑰 PIN：
 
-Kilometres
+Kilometers
 公里
 
-Kilometres an Hour
+Kilometers an Hour
 公里/小時
 
 Kind
@@ -11647,10 +11644,10 @@ Message…
 Meter
 儀表
 
-Metres
+Meters
 米
 
-Metres a Second
+Meters a Second
 公尺/秒
 
 Mice
@@ -11671,7 +11668,7 @@ Miles
 Miles an Hour
 英里/小時
 
-Millimetres
+Millimeters
 公釐
 
 Mini Icon View
@@ -13204,7 +13201,7 @@ Not reached over SSH
 Not read
 尚未讀取
 
-Not recognised. Try again
+Not recognized. Try again
 未辨識，請再試一次
 
 Software updates and Reload Olo need an Olo session.
@@ -14194,7 +14191,7 @@ One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 同一應用程式發來標題和正文均相同的通知時，會替換仍在顯示或尚未讀過的舊通知。
 
-One of the colours things are told apart by: tags, graphs, a tab group's colour, Terminal's {}.
+One of the colors things are told apart by: tags, graphs, a tab group's color, Terminal's {}.
 用於區分標籤、圖表、分頁群組和 Terminal 的{}等項目的顏色之一。
 
 One of {}'s quotas
@@ -18286,7 +18283,7 @@ Slow
 Slower
 更慢
 
-Slower, cooler and quieter: the processors favour saving energy and the firmware lowers its power limits. The battery lasts longest.
+Slower, cooler and quieter: the processors favor saving energy and the firmware lowers its power limits. The battery lasts longest.
 速度較低，更涼爽安靜。處理器優先節能，韌體會降低耗電量上限，電池續航最長。
 
 Slowest
@@ -18370,7 +18367,7 @@ Sol 6.1
 Some accounts connected weren’t allowed Google Drive: sign in again there, and allow it.
 部分已連結帳號未授權使用 Google Drive。請重新登入這些帳號並授權。
 
-Some files couldn’t be labelled for SELinux: {}
+Some files couldn’t be labeled for SELinux: {}
 部分檔案無法加上 SELinux 標籤：{}
 
 Some items are left out…
@@ -23380,7 +23377,7 @@ What's due after today, the soonest first, each by its day.
 What's due today, and anything overdue, shows here.
 今天到期和已逾期的事項會顯示在這裡。
 
-What's made for sRGB (nearly everything) looks as it was made; wider colours are for what has them.
+What's made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
 sRGB 內容（絕大多數內容）按原本的色彩顯示，僅廣色域內容會使用更寬的色域。
 
 What's next (or on now): when, what and where, and what comes after it.
@@ -23389,7 +23386,7 @@ What's next (or on now): when, what and where, and what comes after it.
 What's on the Clipboard
 剪貼簿內容
 
-What's still to come today, in order, each in its calendar's colour; then the days after.
+What's still to come today, in order, each in its calendar's color; then the days after.
 按時間順序顯示今天余下的行程，再顯示之後幾天的安排；各項使用所屬行事曆的顏色。
 
 What's unread and what waits in apps, as cards to work through.
@@ -23956,7 +23953,7 @@ Your backups are encrypted before they leave this computer. Their key is kept in
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
 您的瀏覽器當時登入的是那個帳號。請先在那裡登出，或在頁面打開後選擇「帳號」▸「拷貝登入連結」，並將其貼到私密視窗中。
 
-Your face wasn’t recognised. Type your password.
+Your face wasn’t recognized. Type your password.
 未能辨識您的臉，請輸入密碼。
 
 Your face wasn’t seen well enough: sit facing the camera, at arm’s length, and try again.
@@ -24325,13 +24322,13 @@ bell rang
 brush {} is downloaded from its project on GitHub, checked against the build Olo knows, and tried before the account is given it. Your own account’s shell is not changed.
 brush {} 從它在 GitHub 上的專案下載，與 Olo 已知的版本核對，並在交給該帳號之前先試執行。您自己帳號的 shell 不會被變更。
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
 brush 會在輸入內容後顯示灰色提示，來自用您本機指令訓練的小模型。您目前使用的 shell 是 {}。可在 Olo Doctor 中按建議改用 brush。
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
 brush 會在輸入內容後顯示灰色提示。提示來自用本機指令訓練的小模型，它會根據輸入、目前資料夾、之前的指令、時刻和日期持續學習。
 
-brush’s grey hints, from a tiny model of your own commands
+brush’s gray hints, from a tiny model of your own commands
 brush 的灰色提示，來自用您自己的指令訓練的小模型
 
 built most, the last 24 hours
@@ -24349,16 +24346,16 @@ by {}, {}
 bypassing Token Manager
 繞過 Token Manager
 
-cancelled
+canceled
 已取消
 
-cancelled before it started
+canceled before it started
 開始前已取消
 
-cancelled by {}
+canceled by {}
 已由 {} 取消
 
-cancelled by {} before it started
+canceled by {} before it started
 開始前已由 {} 取消
 
 cannot connect to {}: {}
@@ -28189,7 +28186,7 @@ other: {} 將此主機的回溯緩衝區設為 {n} 行。
 {}’s conversation is chosen here once the host has this version of Olo Agent Armada.
 主機有此版本的 Olo Agent Armada 後，可在此選擇 {} 的對話。
 
-{}’s data centre
+{}’s data center
 {} 的資料中心
 
 {}’s identity couldn’t be checked ({}). Nothing was sent to it.
@@ -28912,10 +28909,10 @@ Vertical BGR stripes
 None (no stripes to use)
 無可用條紋
 
-Grey-scale, hinted
+Grayscale, hinted
 灰階，啟用字型微調
 
-Grey-scale, as designed
+Grayscale, as designed
 灰階，保留字形設計
 
 Dry
@@ -30067,7 +30064,7 @@ Versions
 Installed as
 安裝原因
 
-Licence
+License
 授權條款
 
 Home page
@@ -30823,10 +30820,10 @@ Swipe your finger or enter your password
 Touch ID or enter your password
 使用 Touch ID 或輸入密碼
 
-Fingerprint not recognised
+Fingerprint not recognized
 無法辨識指紋
 
-Your face wasn’t recognised.
+Your face wasn’t recognized.
 無法辨識你的臉部。
 
 This computer is locked.
@@ -31150,7 +31147,7 @@ Olo's boot splash couldn't be drawn
 Olo couldn't be made your session ({}): choose it from the login screen's gear.
 無法將 Olo 設為您的工作階段（{}）。請從登入畫面的齒輪選單選擇 Olo。
 
-Read Olo’s licence. To install Olo, you must agree to it.
+Read Olo’s license. To install Olo, you must agree to it.
 請閱讀 Olo 授權條款。您必須同意條款才能安裝 Olo。
 
 Olo installs in your home folder (~/.local). Choose Olo or your current desktop each time you log in.
@@ -31516,7 +31513,7 @@ GNOME 電源服務（{}）
 GNOME's XSettings daemon ({})
 GNOME XSettings 服務（{}）
 
-GNOME's colour daemon ({})
+GNOME's color daemon ({})
 GNOME 色彩服務（{}）
 
 GNOME's dconf service ({}), where olo-dconf answers
@@ -32248,7 +32245,7 @@ A program that follows files as they change is told of each, and up to {} may wa
 Only {} files may be open at once on this computer
 這部電腦只能同時開啟 {} 個檔案
 
-Every program's open files count towards this computer's {}. With none left, no program can open a file.
+Every program's open files count toward this computer's {}. With none left, no program can open a file.
 所有程式開啟的檔案都計入這部電腦的 {} 個檔案上限。達到上限後，任何程式都無法再開啟檔案。
 
 Olo's limits on following files are an older Olo's
@@ -32455,7 +32452,7 @@ The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 這個工作階段開始時還沒有這項設定，或登入畫面略過了分組。請從 Olo 登入畫面重新登入。若仍未分組，請查看日誌中的原因（journalctl -t olo-login）。
 
-Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterward: log out and in again, or restart.
 Olo 登入畫面可將工作階段分為桌面和背景工作兩組。背景程式只在處理器閒置時執行，記憶體不足時會先釋出記憶體（{}中的「{}」）。修正後會寫入登入工作階段的設定，讓 systemd 保留分組。新工作階段才會生效，請重新登入或重新開機。
 
 Background programs can't be kept apart from the desktop
@@ -32821,13 +32818,13 @@ The NVIDIA driver package ({}) is installed. Restart the computer. If the card s
 Secure Boot is on. Check that the kernel trusts the key used to sign the module.
 安全開機已啟用。請檢查核心是否信任用來簽署此模組的金鑰。
 
-The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 修正時會從系統套件庫安裝 NVIDIA 驅動程式（{}）及核心標頭檔，並為目前的核心編譯驅動程式。完成後請重新開機。請依提示註冊驅動程式的簽署金鑰（安全開機）。
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
 修正時會從系統套件庫安裝 NVIDIA 驅動程式（{}）及核心標頭檔，並為目前的核心編譯驅動程式。完成後請重新開機。
 
-The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 修正時會從系統的 NVIDIA 套件庫安裝為目前核心編譯的 NVIDIA 驅動程式（{}）。完成後請重新開機。請依提示註冊驅動程式的簽署金鑰（安全開機）。
 
 The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done.
@@ -32854,7 +32851,7 @@ Intel's video driver is installed: H.264, HEVC, VP9 and AV1 play on the Intel GP
 Intel graphics can't decode videos
 Intel 顯示晶片無法解碼影片
 
-Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.
+Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterward decode on the Intel GPU, with a quarter of a core.
 未安裝 Intel 影片驅動程式（{}），所以需以處理器解碼影片（每秒 60 格的 4K 影片會占用一整個核心），或喚醒 NVIDIA 顯示卡。修正時會從系統套件庫安裝驅動程式。之後開啟的影片會由 Intel GPU 解碼，只需四分之一個核心。
 
 Install the Video Driver
@@ -32869,10 +32866,10 @@ Fedora's driver for the Intel graphics leaves out H.264 and HEVC (for their pate
 Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says.
 請依照 rpmfusion.org 的說明加入 RPM Fusion 的 free 和 nonfree 套件庫並安裝 {}。
 
-The fix installs it ({}, from RPM Fusion); videos opened afterwards use it.
+The fix installs it ({}, from RPM Fusion); videos opened afterward use it.
 修正時會安裝 RPM Fusion 的驅動程式（{}）。之後開啟的影片會使用此驅動程式。
 
-The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it.
+The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterward use it.
 修正時會依照 rpmfusion.org 的說明，透過發行套件加入 RPM Fusion 的套件庫並安裝驅動程式（{}）。之後開啟的影片會使用此驅動程式。
 
 Install the Full Video Driver
@@ -33541,7 +33538,7 @@ Browser can be moved once its private windows are closed.
 Browser can be moved once the windows of its other profiles are closed.
 關閉其他設定檔的視窗後即可移動 Browser。
 
-Browser cancelled the request because the window was not visible.
+Browser canceled the request because the window was not visible.
 因為看不到視窗，Browser 已取消要求。
 
 Browser cannot grant this permission.
@@ -35842,7 +35839,7 @@ Auto-tiling
 Banners and Deskbar
 橫幅和 Deskbar
 
-Bell count colour:
+Bell count color:
 鈴鐺計數顏色：
 
 Between windows
@@ -37825,7 +37822,7 @@ app_server 尚未回報顯示器資訊，或此工作階段沒有自己的顯示
 Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
 每次掉格時，app_server 都會Logs繪製總時間、各步驟所需時間、垂直空白後的顯示延遲及其他延遲原因。開啟「Logs」，以「frames」篩選。Logs會持續到 app_server 重新啟動。
 
-brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush’s gray hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
 brush 的灰色提示可由這部電腦上的小型指令模型產生。模型會參考輸入內容、檔案夾、目前 shell 中先前的指令、時間和星期。可在「偏好設定」▸「Terminal」中開啟。
 
 On, but olo-complete isn’t running: brush starts it as you next type in it.
@@ -38002,7 +37999,7 @@ The Vault changed. Open the item again.
 This signing request expired.
 此簽署要求已過期。
 
-This signing request was answered or cancelled.
+This signing request was answered or canceled.
 此簽署要求已答覆或取消。
 
 {n} signing requests
@@ -39289,28 +39286,28 @@ Cancel Shut Down
 {} isn’t answering.
 {} 沒有回應。
 
-Log out cancelled
+Log out canceled
 已取消登出
 
-Restart cancelled
+Restart canceled
 已取消重新啟動
 
-Shut down cancelled
+Shut down canceled
 已取消關機
 
 {} stopped before it answered.
 {} 在回答前已停止。
 
-Accent Colour
+Accent Color
 強調色
 
-Accent colour:
+Accent color:
 強調色：
 
-The project’s accent colour wasn’t changed: {}
+The project’s accent color wasn’t changed: {}
 專案強調色未變更：{}
 
-The accent colour of “{}” wasn’t changed: {}
+The accent color of “{}” wasn’t changed: {}
 「{}」的強調色未變更：{}
 
 {} on {}, {}
@@ -39322,10 +39319,10 @@ The accent colour of “{}” wasn’t changed: {}
 Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
 請只在您信任的網路上使用「{}」。該網路上的其他裝置可能會代替它回應，並收到您播放或顯示的內容。
 
-{} changed the accent colour of the project “{}” to {}
+{} changed the accent color of the project “{}” to {}
 {} 將專案「{}」的強調色變更為 {}
 
-{} removed the accent colour of the project “{}”
+{} removed the accent color of the project “{}”
 {} 移除了專案「{}」的強調色
 
 Rich Text (RTF)
@@ -39337,7 +39334,7 @@ fonts
 text sizes
 文字大小
 
-colours
+colors
 顏色
 
 underline
@@ -40399,7 +40396,7 @@ Bright colors for bold text
 Cancel Update Review
 取消檢視更新
 
-Cancelled before changing Rex.
+Canceled before changing Rex.
 已取消，未變更 Rex。
 
 Change Channel
@@ -41503,10 +41500,10 @@ Create an invitation, then compare the codes on both devices before you accept.
 Display P3 when available
 可用時使用 Display P3
 
-Forward selection cancelled.
+Forward selection canceled.
 已取消選擇連接埠轉送。
 
-Host selection cancelled.
+Host selection canceled.
 已取消選擇主機。
 
 Hosts ({}/{})
@@ -41593,7 +41590,7 @@ The managed service didn’t confirm the restart. Check its Server window.
 The proxy returned an incomplete HTTP response.
 代理伺服器傳回的 HTTP 回應不完整。
 
-The request was cancelled.
+The request was canceled.
 已取消要求。
 
 The selected host is unavailable.
@@ -42259,7 +42256,7 @@ Place in Tab
 Place the prompt, then press Return in the terminal to send it.
 插入提示詞後，在終端機中按 Return 鍵傳送。
 
-Placing the prompt was cancelled.
+Placing the prompt was canceled.
 已取消插入提示詞。
 
 Prompt
@@ -42490,7 +42487,7 @@ Opening Rex…
 Opening app…
 正在開啟應用程式…
 
-Opening cancelled.
+Opening canceled.
 已取消開啟。
 
 Opening preview…
@@ -42523,7 +42520,7 @@ Resume Latest
 Review failed
 檢查失敗
 
-Saving cancelled.
+Saving canceled.
 已取消儲存。
 
 Switch…
@@ -42664,7 +42661,7 @@ Open Split
 Open Split starts the agent on the right. You choose when to send the prompt.
 按一下「開啟窗格」會在右側啟動代理程式。由你決定何時送出提示詞。
 
-Opening the agent was cancelled.
+Opening the agent was canceled.
 已取消開啟代理程式。
 
 Opening {} on the right…
@@ -42748,7 +42745,7 @@ Copy Mode closed.
 Copy Pane Link
 複製窗格連結
 
-Copy movement cancelled.
+Copy movement canceled.
 已取消複製模式下的移動。
 
 Could not attach to the destination. {}
@@ -43063,7 +43060,7 @@ This window is already closing.
 Too many file transfers are in progress.
 同時進行的檔案傳輸過多。
 
-Transfer cancelled.
+Transfer canceled.
 已取消傳輸。
 
 Unknown program
@@ -43327,10 +43324,10 @@ No available viewer can open this selection.
 No file block was created.
 未建立檔案區塊。
 
-Opening the link was cancelled.
+Opening the link was canceled.
 已取消開啟連結。
 
-Paste cancelled.
+Paste canceled.
 已取消貼上。
 
 Return to the shell prompt before changing folders.

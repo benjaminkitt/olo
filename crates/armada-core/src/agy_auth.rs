@@ -144,7 +144,7 @@ pub(crate) enum HelpStep {
 impl AgyAuthManager {
     fn admit(&self, cli: CliKind) -> Result<Option<std::fs::File>, String> {
         let Some(engine) = self.engine.get() else { return Ok(None) };
-        engine.upgrade().ok_or("Cancelled")?.admit_program(cli)
+        engine.upgrade().ok_or("Canceled")?.admit_program(cli)
     }
 
     pub(crate) fn cancel_program(&self, cli: CliKind) {
@@ -1521,7 +1521,7 @@ fn remove_stale(home: &Path, rel: &'static str) -> Result<(), Missed> {
 const SIGN_IN_REPLACED: &str = "A new sign-in replaced this one.";
 
 fn cancelled_detail(cli: CliKind) -> String {
-    format!("Sign-in cancelled. Existing {} account unchanged.", cli_display_name(cli))
+    format!("Sign-in canceled. Existing {} account unchanged.", cli_display_name(cli))
 }
 
 #[cfg(test)]
@@ -2092,6 +2092,6 @@ esac
         assert_eq!(replaced.state, AgyLoginState::Cancelled);
         assert_eq!(first.detail.as_deref(), Some("A new sign-in replaced this one."));
         assert_eq!(replaced.detail, first.detail);
-        assert_eq!(cancelled.detail.as_deref(), Some("Sign-in cancelled. Existing Antigravity account unchanged."));
+        assert_eq!(cancelled.detail.as_deref(), Some("Sign-in canceled. Existing Antigravity account unchanged."));
     }
 }

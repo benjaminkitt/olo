@@ -5310,7 +5310,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 tracing::debug!(output = output.name(), drawing = ?now, "SDR's white");
                 self.backend_data.sdr_white_changed(output)?;
             } else {
-                tracing::info!(output = output.name(), drawing = ?now, "colours");
+                tracing::info!(output = output.name(), drawing = ?now, "colors");
                 self.backend_data.color_changed(output)?;
             }
             // Programs told (wp_color_management_v1): HDR video, say,

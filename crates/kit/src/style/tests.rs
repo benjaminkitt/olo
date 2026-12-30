@@ -580,13 +580,13 @@ fn a_sentence_is_cut_where_a_word_ends_without_a_painter() {
     assert_eq!(fit_words_with(&ts, said.clone(), SMALL_SIZE, &font, width("Codex uses Token Manager no")).as_ref(), "Codex uses Token Manager…");
     assert_eq!(fit_words_with(&ts, said.clone(), SMALL_SIZE, &font, width("Codex uses Token Manager now (its serv")).as_ref(), "Codex uses Token Manager now…");
 
-    let note: SharedString = "The accent colour of “Cédar Market Customers” is blue.".into();
+    let note: SharedString = "The accent color of “Cédar Market Customers” is blue.".into();
     for last in ["Céd", "Cédar Market Custo"] {
-        let expected = format!("The accent colour of “{last}…”");
+        let expected = format!("The accent color of “{last}…”");
         let shown = fit_words_with(&ts, note.clone(), SMALL_SIZE, &font, width(&expected));
         assert_eq!(shown.as_ref(), expected);
     }
-    assert_eq!(fit_words_with(&ts, note, SMALL_SIZE, &font, width("The accent colour of “Cé…”")).as_ref(), "The accent colour of…");
+    assert_eq!(fit_words_with(&ts, note, SMALL_SIZE, &font, width("The accent color of “Cé…”")).as_ref(), "The accent color of…");
     let name: SharedString = "“Ce\u{301}dar Market Customers” is blue.".into();
     assert_eq!(fit_words_with(&ts, name.clone(), SMALL_SIZE, &font, width("“Cé…”")).as_ref(), "…");
     let kept = "“Ce\u{301}d…”";

@@ -465,7 +465,7 @@ fn job_wait_exits_with_how_the_job_ended() {
     assert_eq!(d.run(&["job", "cancel", &id]).0, 0);
     let (code, out, _) = d.run(&["job", "wait", &id, "--timeout", "20"]);
     assert_eq!(code, 125, "{out}");
-    assert!(out.contains("was cancelled by @olo-test"), "{out}");
+    assert!(out.contains("was canceled by @olo-test"), "{out}");
 
     let (code, out, err) = d.run(&["job", "run", "t", "nowhere", "--cwd", "/nonexistent", "--", "true"]);
     assert_eq!(code, 1, "{out}");

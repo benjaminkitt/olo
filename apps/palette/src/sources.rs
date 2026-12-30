@@ -226,7 +226,7 @@ pub fn go_to(text: &str, copied: bool) -> Option<Item> {
 /// box's, words). A test keeps each naming one that's there.
 const KNOWN_AS: &[(&str, &str, &str)] = &[
     ("appearance", "Theme", "dark mode light mode appearance"),
-    ("appearance", "Night Mode", "night shift night light blue light warm colour temperature"),
+    ("appearance", "Night Mode", "night shift night light blue light warm color colour temperature"),
     ("appearance", "Glow new windows", "highlight new window"),
     ("appearance", "Pointer", "cursor mouse pointer theme arrow adwaita gnome"),
     ("backgrounds", "Wallpaper", "desktop background picture image"),
@@ -329,13 +329,23 @@ fn preferences(items: &mut Vec<Item>, otalk: bool, platform: olo_protocol::Platf
         let title = if !of.is_empty() && (s.role == "RadioButton" || s.name.chars().count() < 12) { format!("{of}: {name}") } else { name.to_owned() };
         let tab = if s.tab.is_empty() { "" } else { tr(s.tab) };
         let place = [tr(panel), tab, group].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" ▸ ");
-        // Preferences accepts the stable English identifiers. Keep the
-        // same words searchable after changing languages too.
-        let action = Action::Spawn(vec!["olo-preferences".into(), s.panel.into(), "--tab".into(), s.tab.into(), "--group".into(), s.group.into(), "--show".into(), s.name.into()]);
+        // Older Preferences windows use these arguments. They also identify
+        // the setting in the history stored in palette.json.
+        let previous = |label: &str| match (s.panel, label) {
+            ("backgrounds" | "display", "Color") => Some("Colour"),
+            ("backgrounds", "Desktop Color") => Some("Desktop Colour"),
+            ("notifications", "Bell count color") => Some("Bell count colour"),
+            ("power", "Favor the front app as you type and click") => Some("Favour the front app as you type and click"),
+            ("terminal", "Fill the chosen tab with its group’s color") => Some("Fill the chosen tab with its group’s colour"),
+            _ => None,
+        };
+        let labels = [s.tab, s.group, s.name];
+        let [tab_arg, group_arg, name_arg] = labels.map(|label| previous(label).unwrap_or(label));
+        let action = Action::Spawn(vec!["olo-preferences".into(), s.panel.into(), "--tab".into(), tab_arg.into(), "--group".into(), group_arg.into(), "--show".into(), name_arg.into()]);
         if !action.available(otalk) {
             continue;
         }
-        let known_as = KNOWN_AS.iter().filter(|(p, n, _)| *p == s.panel && (*n == s.name || *n == s.group)).map(|k| k.2).collect::<Vec<_>>().join(" ");
+        let known_as = KNOWN_AS.iter().filter(|(p, n, _)| *p == s.panel && (*n == s.name || *n == s.group)).map(|k| k.2).chain(labels.into_iter().filter_map(previous)).collect::<Vec<_>>().join(" ");
         items.push(
             Item::new(Kind::Preference, title, action)
                 .icon(*icon)
@@ -1714,6 +1724,12 @@ mod tests {
             }
             assert!(items.iter().any(|i| i.title == "Tastatur" && i.subtitle == "Einstellungen"));
             assert!(items.iter().any(|i| i.title == "Tastaturprofil: Befehlstaste"));
+            let saved = "spawn:olo-preferences backgrounds --tab  --group Desktop Colour --show Colour";
+            for query in ["desktop color", "desktop colour"] {
+                let hits = ranked(&crate::rank::words(query), items.iter(), |_| 0);
+                let hit = hits.iter().find(|(_, i)| i.action.key().as_deref() == Some(saved)).unwrap_or_else(|| panic!("missing {query}"));
+                assert_eq!(hit.1.title, "Schreibtischfarbe: Farbe");
+            }
         });
     }
 

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const CHECKING: &str = "Checking the release and active work…";
-pub const CANCELLED: &str = "Cancelled before changing Rex.";
+pub const CANCELLED: &str = "Canceled before changing Rex.";
 const FEED: &str = "https://blob.superlogical.com/api/releases/rex";
 const ARCHIVES: &str = "https://blob.superlogical.com/download/rex";
 

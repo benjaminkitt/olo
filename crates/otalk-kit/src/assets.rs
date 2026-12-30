@@ -40,12 +40,12 @@ impl Source {
         let mut remaining = CACHE_BYTES;
         let mut images = HashMap::new();
         for (name, data) in files {
-            ensure!(!cancel.load(Ordering::Acquire), "Loading preview pictures was cancelled.");
+            ensure!(!cancel.load(Ordering::Acquire), "Loading preview pictures was canceled.");
             let image = decode(data, &mut remaining)
                 .ok_or_else(|| anyhow::anyhow!("Could not load {name}. Use valid PNGs up to 4096 pixels per side, 16 MiB decoded per picture and 32 MiB decoded in total."))?;
             images.insert(name.clone(), Some(image));
         }
-        ensure!(!cancel.load(Ordering::Acquire), "Loading preview pictures was cancelled.");
+        ensure!(!cancel.load(Ordering::Acquire), "Loading preview pictures was canceled.");
         Ok(Self::Checked(images))
     }
 }

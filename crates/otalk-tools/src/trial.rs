@@ -45,7 +45,7 @@ impl ResultSet {
 
 impl Trial<'_> {
     pub fn running(&self) -> Result<()> {
-        ensure!(!self.cancel.load(Ordering::Relaxed), "The request was cancelled.");
+        ensure!(!self.cancel.load(Ordering::Relaxed), "The request was canceled.");
         Ok(())
     }
 

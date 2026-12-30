@@ -1930,7 +1930,7 @@ impl Terminal {
             .child(check("Case-sensitive", case, |s, v| s.case = v))
             .child(check("Whole words only", words, |s, v| s.words = v))
             .child(check("Wrap-around search", wrap, |s, v| s.wrap = v))
-            .child(check("Search backwards", back, |s, v| s.backwards = v));
+            .child(check("Search backward", back, |s, v| s.backwards = v));
         let row = widgets::button_row()
             .child(Button::new("Cancel").on_click(on(move |t, _: &olo_kit::ClickEvent, _| t.find_done(&mut Cx, id, false))))
             .child(Button::new("Find").default(true).enabled(ready).on_click(on(move |t, _: &olo_kit::ClickEvent, _| t.find_done(&mut Cx, id, true))));

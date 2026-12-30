@@ -53,7 +53,7 @@ impl Programs {
 
 pub(super) fn compile(programs: Option<&Programs>, revision: Option<&str>, source: &Effective, imports: &[Interface], cancel: &AtomicBool) -> Result<Arc<Program>> {
     let fresh = || source.compile(imports).map(Arc::new);
-    ensure!(!cancel.load(Ordering::Acquire), "The action was cancelled.");
+    ensure!(!cancel.load(Ordering::Acquire), "The action was canceled.");
     let (Some(programs), Some(revision)) = (programs, revision) else {
         return fresh();
     };
@@ -67,7 +67,7 @@ pub(super) fn compile(programs: Option<&Programs>, revision: Option<&str>, sourc
     // Only a build task for the same revision can wait here. No lock
     // spans the worker launch, data binding or first render.
     let mut compiled = slot.lock().unwrap_or_else(|p| p.into_inner());
-    ensure!(!cancel.load(Ordering::Acquire), "The action was cancelled.");
+    ensure!(!cancel.load(Ordering::Acquire), "The action was canceled.");
     if let Some(program) = compiled.opening.take().or_else(|| compiled.live.upgrade()) {
         drop(compiled);
         // Effective::verify checks the app and test bytes and their

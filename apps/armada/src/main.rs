@@ -2768,7 +2768,7 @@ impl ArmadaApp {
         // no colour, dimmed alone, saying why.
         let colours = self.project_recolours();
         let now = self.shown_project().map(|p| p.accent.as_deref());
-        let mut accent = Menu::new("Accent Colour").item("None", "project.accent.none").checked(now == Some(None)).enabled(colours).separator();
+        let mut accent = Menu::new("Accent Color").item("None", "project.accent.none").checked(now == Some(None)).enabled(colours).separator();
         for hue in [olo_theme::Hue::Teal, olo_theme::Hue::Purple, olo_theme::Hue::Pink] {
             let name = hue.name().to_lowercase();
             accent = accent
@@ -2952,10 +2952,10 @@ impl ArmadaApp {
                 self.project_reply(trees, asked.asked, cx);
             }
             Ok(_) => {}
-            Err(e) if shows => self.say(olo_kit::tr!("The project’s accent colour wasn’t changed: {}", e), true, cx),
+            Err(e) if shows => self.say(olo_kit::tr!("The project’s accent color wasn’t changed: {}", e), true, cx),
             // (The project is named once the window shows another project, the Helm, no
             // project or another host, where a plain refusal would read as that one's.)
-            Err(e) => self.say(olo_kit::tr!("The accent colour of “{}” wasn’t changed: {}", asked.name, e), true, cx),
+            Err(e) => self.say(olo_kit::tr!("The accent color of “{}” wasn’t changed: {}", asked.name, e), true, cx),
         }
         if let Some((colour, name)) = next {
             // (Asked on the window's visit when that host is in front on the same connection,
@@ -4386,8 +4386,8 @@ impl ArmadaApp {
                 (ActionSaid::Ours(text), _) => text,
                 (ActionSaid::CancelJobs(Some(_)), _) if cancelled == 0 => olo_kit::tr!("The job had already ended.").to_owned(),
                 (ActionSaid::CancelJobs(None), _) if cancelled == 0 => olo_kit::tr!("The selected jobs had already ended.").to_owned(),
-                (ActionSaid::CancelJobs(Some(name)), _) => olo_kit::tr!("Cancelled the job {}.", name),
-                (ActionSaid::CancelJobs(None), _) => olo_kit::words::count(cancelled, "Cancelled 1 job.", "Cancelled {n} jobs."),
+                (ActionSaid::CancelJobs(Some(name)), _) => olo_kit::tr!("Canceled the job {}.", name),
+                (ActionSaid::CancelJobs(None), _) => olo_kit::words::count(cancelled, "Canceled 1 job.", "Canceled {n} jobs."),
                 (ActionSaid::CodexEffort, ResponseData::Verb(v)) if v.supported && v.applied => olo_kit::words::tr("Effort changed for this session and the next start.").into(),
                 (ActionSaid::CodexEffort, ResponseData::Verb(v)) if v.supported => olo_kit::words::tr("Effort saved for the next start.").into(),
                 (ActionSaid::CodexEffort, ResponseData::Verb(v)) => return Err(v.message),

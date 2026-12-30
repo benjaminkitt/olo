@@ -26,7 +26,7 @@ Installer
 Installing Olo's boot splash
 Installing Olo's login screen
 Installing {} first, which Olo installs software through.
-Licence
+License
 Log Out
 Log out. Before you log in again, choose “Olo Desktop” from the gear menu beside Sign In. You can still choose GNOME.
 Log out. Before you log in again, choose “Olo Desktop” from the session menu. Your other desktop is still there.
@@ -53,7 +53,7 @@ Part {} of {}: {}
 Quit
 RPM Fusion
 RPM Fusion's servers may be busy: try again in a while, or go on without it (Olo works without).
-Read Olo’s licence. To install Olo, you must agree to it.
+Read Olo’s license. To install Olo, you must agree to it.
 Restart
 Restart the computer. Olo starts when you sign in on Olo’s login screen.
 Save your work and close other programs. Click “Begin”. The Installer asks for the administrator’s password once. You can stop and resume at any time.

@@ -254,7 +254,7 @@ impl Registry {
     pub(super) fn saved_source(&self, app: &str, id: &str, attempt: Option<&str>) -> Result<Draft> {
         let pending = self.read_pending(app, id)?;
         if let Some(attempt) = attempt {
-            ensure!(pending.attempt == attempt && pending.events.last().is_some_and(|e| e.phase == Phase::Checking), "This check was cancelled or superseded.");
+            ensure!(pending.attempt == attempt && pending.events.last().is_some_and(|e| e.phase == Phase::Checking), "This check was canceled or superseded.");
         }
         let mut draft = self.unpack(app, pending.snapshot, false)?;
         draft.id = id.into();

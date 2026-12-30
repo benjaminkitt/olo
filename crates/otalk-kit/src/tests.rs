@@ -453,7 +453,7 @@ fn publication_queues_input_until_both_windows_are_ready_and_releases_it_on_disc
             version.store(if index == 3 { -1 } else { 5 }, Ordering::SeqCst);
             signal.send(Ok(())).unwrap();
         } else if index == 1 {
-            signal.send(Err("The author cancelled.".into())).unwrap();
+            signal.send(Err("The author canceled.".into())).unwrap();
         }
         drop(signal);
         if index >= 2 {
@@ -982,7 +982,7 @@ fn cancel_reaches_the_builder_before_initialization_and_retry_can_open() {
         if once.swap(false, Ordering::SeqCst) {
             send.send(stop.clone()).unwrap();
             proceed.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
-            anyhow::ensure!(!stop.load(Ordering::Relaxed), "Loading was cancelled.");
+            anyhow::ensure!(!stop.load(Ordering::Relaxed), "Loading was canceled.");
         }
         counter(1)
     });
@@ -1012,7 +1012,7 @@ fn cancelling_a_preparing_revision_leaves_the_open_worker_running() {
     let desktop = Desktop::new("olo.otalk-interrupt", "Counter", || counter(1)).cancellable_revisions(dir.path().join("revision"), move |stop| {
         started.send(stop.clone()).unwrap();
         proceed.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
-        anyhow::ensure!(!stop.load(Ordering::Relaxed), "Cancelled the candidate.");
+        anyhow::ensure!(!stop.load(Ordering::Relaxed), "Canceled the candidate.");
         counter(5)
     });
     let (send, receive) = mpsc::channel();

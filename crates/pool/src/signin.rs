@@ -328,7 +328,7 @@ fn launch(dir: &Path) -> String {
     // is, as the pool says it gave up before looking who began: one of the
     // two always sees the other; #29.)
     if !still_to_begin(dir) {
-        return "The sign-in was cancelled.".to_owned();
+        return "The sign-in was canceled.".to_owned();
     }
     let e = cmd.exec();
     format!("Couldn’t start {program}: {e}")
@@ -1267,7 +1267,7 @@ mod tests {
         let spec = Spec { provider: Provider::Claude, program: "/nonexistent/olo-pool-test-client".into(), args: vec![], pools: vec![], person: vec![] };
         crate::store::write_private(&dir.join(SPEC), &serde_json::to_vec(&spec).unwrap()).unwrap();
         mark(&dir, CANCELLED, b"").unwrap();
-        assert_eq!(launch(&dir), "The sign-in was cancelled.", "begun though it was given up");
+        assert_eq!(launch(&dir), "The sign-in was canceled.", "begun though it was given up");
         let gone = dir.with_file_name(format!("{}gone", import::SEPARATE_PREFIX));
         assert!(mark(&gone, LAUNCHED, b"1 1\n").is_err());
         assert!(!gone.exists(), "its directory made again");

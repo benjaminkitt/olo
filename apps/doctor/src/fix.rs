@@ -389,7 +389,7 @@ impl Step {
             Step::MakeDir { path, .. } => format!("Making {}", path.display()),
             Step::RemoveEmptyDir { path } => format!("Removing {} if it's empty", path.display()),
             Step::MakeSystemUsers { config } => format!("Making the users {} names", config.display()),
-            Step::SelinuxLabels { restore, .. } => format!("Labelling {} for SELinux", restore.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")),
+            Step::SelinuxLabels { restore, .. } => format!("Labeling {} for SELinux", restore.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")),
             Step::RebuildInitramfs => "Making the start-up images again".into(),
             Step::StartProgram { argv } => format!("Running {}", argv.join(" ")),
             Step::RemoveKeptBuild { home, name } => format!("Removing the kept build {} and its login screen entry", home.join(KEPT_BUILDS).join(name).display()),

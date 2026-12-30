@@ -312,7 +312,7 @@ impl Backend for HeadlessData {
         // Every pixel again, in the new colours.
         screen.damage_tracker = OutputDamageTracker::from_output(output);
         screen.hdr = None;
-        info!(output = output.name(), drawing = ?crate::color::drawing(output), "colours (simulated)");
+        info!(output = output.name(), drawing = ?crate::color::drawing(output), "colors (simulated)");
         Ok(())
     }
 
@@ -990,7 +990,7 @@ fn add_output(state: &mut AnvilState<HeadlessData>, output: &Output) {
     }
     state.apply_output_settings(output);
     if let Err(e) = state.apply_color(output) {
-        warn!(output = output.name(), "colours: {e}");
+        warn!(output = output.name(), "colors: {e}");
     }
     state.space.map_output(output, (0, 0));
     crate::shell::fixup_positions(&mut state.space, &state.settings.display, state.pointer.current_location());

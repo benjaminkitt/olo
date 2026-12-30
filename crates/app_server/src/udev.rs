@@ -1194,7 +1194,7 @@ fn set_ctm(backend: &BackendData, crtc: crtc::Handle, gains: [f64; 3], flags: At
         match fd.create_property_blob(&crate::night::ctm(gains)) {
             Ok(property::Value::Blob(b)) => b,
             Ok(_) => return,
-            Err(e) => return warn!(?e, "couldn't make a colour matrix for night light"),
+            Err(e) => return warn!(?e, "couldn't make a color matrix for night light"),
         }
     };
     let mut req = AtomicModeReq::new();
@@ -1215,7 +1215,7 @@ fn set_ctm(backend: &BackendData, crtc: crtc::Handle, gains: [f64; 3], flags: At
                 state.pending = Some(gains);
             } else {
                 state.pending = None;
-                warn!(?e, "this display can't take a colour matrix; night light is off");
+                warn!(?e, "this display can't take a color matrix; night light is off");
             }
         }
     }
@@ -3369,7 +3369,7 @@ impl AnvilState<UdevData> {
                 return None;
             };
             let hdr_capable = crate::color::hdr_capable(&display_color, internal, takes_hdr);
-            info!(output = output.name(), gamut = ?display_color.gamut(), peak = ?display_color.peak_nits, hdr_capable, "colours");
+            info!(output = output.name(), gamut = ?display_color.gamut(), peak = ?display_color.peak_nits, hdr_capable, "colors");
             let hdr_needs_boot = internal && takes_hdr && !hdr_capable && crate::color::panel_hdr(&display_color) && !display_color.pq;
             crate::color::init_waiting(&output, display_color, hdr_capable, hdr_needs_boot);
             // Right of the others until the saved arrangement is applied.
@@ -3533,10 +3533,10 @@ impl AnvilState<UdevData> {
             // Its colours as set, and its connector's HDR signal as they
             // say (one left on by an app_server before is cleared).
             if let Err(e) = self.apply_color(&shown) {
-                warn!(output = shown.name(), %e, "colours");
+                warn!(output = shown.name(), %e, "colors");
             }
             if let Err(e) = self.backend_data.color_changed(&shown) {
-                warn!(output = shown.name(), %e, "colours");
+                warn!(output = shown.name(), %e, "colors");
             }
 
             // kick-off rendering, then warm it if night light is on

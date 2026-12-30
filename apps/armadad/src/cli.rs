@@ -93,15 +93,15 @@ DAEMON & IDENTITY:
 
 PROJECTS (every agent and terminal is in one; `oa` calls a project a tree, and TREE is its id):
   oa project list                                The host's projects: name, id, agents running, lead,
-                                                 accent colour (where one has one), folder.
+                                                 accent color (where one has one), folder.
                                                  To an agent its own; to a lead every one, with the lead
                                                  it may write to (oa tell TREE/LEAD), never another's folder
-  oa project create NAME --folder DIR [--make-folder] [--accent COLOUR]
+  oa project create NAME --folder DIR [--make-folder] [--accent COLOR]
                                                  Make a project (a person's alone): its id is made from
                                                  its name; --make-folder makes a folder that isn't there
   oa project rename TREE NAME                    Rename a project
   oa project folder TREE DIR [--make-folder]     Give a project another folder (what runs stays where it is)
-  oa project accent TREE COLOUR|none             Set or clear a project's accent colour (teal, purple, pink or none)
+  oa project accent TREE COLOR|none             Set or clear a project's accent color (teal, purple, pink or none)
 
 PERSISTENT AGENT TREE (a project by its manifest):
   The project's named lead can rename it, change its folder and apply its
@@ -321,7 +321,7 @@ SLOTS, LOCKS AND JOBS (the skill says when to use which, with a worked line for 
                                                  where it failed and its log's last 4 KB say a model
                                                  provider had no room (503, overloaded)
   oa job wait JOB_ID... [--timeout S]            Exits with the job's code: 124 still running when the
-                                                 time is up, 125 cancelled, 1 couldn't start
+                                                 time is up, 125 canceled, 1 couldn't start
   oa job show JOB_ID | oa job cancel JOB_ID
   oa job rerun JOB_ID                            A person's: the job run again as it was asked (an
                                                  agent's in its sandbox, still its), once it has
@@ -1049,7 +1049,7 @@ fn project_lines(data: Option<ResponseData>) -> Vec<String> {
     };
     if let Some(t) = made.as_ref().and_then(|id| trees.iter().find(|t| &t.tree_id == id)) {
         return vec![match &t.accent {
-            Some(colour) => format!("project “{}”: its id, for oa, is {}; its folder {}; its accent colour {colour}", t.name, t.tree_id, t.root_cwd),
+            Some(colour) => format!("project “{}”: its id, for oa, is {}; its folder {}; its accent color {colour}", t.name, t.tree_id, t.root_cwd),
             None => format!("project “{}”: its id, for oa, is {}; its folder {}", t.name, t.tree_id, t.root_cwd),
         }];
     }
@@ -1321,7 +1321,7 @@ fn send_with_files(sock: &Path, env: &RpcEnvelope, put: Vec<String>, put_in: Opt
                 return Ok(olo_armada_proto::RpcReply::err(env.id, "host_too_old", olo_armada_proto::ports::UPDATE));
             }
         } else if asks_accent && !host.project_accents {
-            return Ok(olo_armada_proto::RpcReply::err(env.id, "host_too_old", "This host’s Armada is older than accent colours. Update Olo Agent Armada on the host and try again."));
+            return Ok(olo_armada_proto::RpcReply::err(env.id, "host_too_old", "This host’s Armada is older than accent colors. Update Olo Agent Armada on the host and try again."));
         }
         if needs_update && host.wire < olo_armada_proto::ASTRA_EFFORTS_WIRE {
             return Ok(olo_armada_proto::RpcReply::err(
@@ -2018,7 +2018,7 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
             _ => Err("usage: oa daemon start|status|hold|unhold|scrollback|setup-host".into()),
         },
         Some("project") => {
-            const USAGE: &str = "usage: oa project list | create NAME --folder DIR [--make-folder] [--accent COLOUR] | rename TREE NAME | folder TREE DIR [--make-folder] | accent TREE COLOUR|none";
+            const USAGE: &str = "usage: oa project list | create NAME --folder DIR [--make-folder] [--accent COLOR] | rename TREE NAME | folder TREE DIR [--make-folder] | accent TREE COLOR|none";
             let named = |i: usize| a(i).filter(|w| !w.starts_with("--")).map(str::to_owned).ok_or(USAGE);
             // (The words after a command's own, read in order: each option of `takes` once,
             // with its value where it takes one. Anything else is refused here, before
@@ -2040,9 +2040,9 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 }
                 let accent = match accents.as_slice() {
                     [] => None,
-                    _ if accents.contains(&None) => return Err("--accent takes a colour: teal, purple, pink or none".to_owned()),
+                    _ if accents.contains(&None) => return Err("--accent takes a color: teal, purple, pink or none".to_owned()),
                     [Some(one)] => Some((*one).to_owned()),
-                    many => return Err(format!("--accent was given more than once ({}). Give one colour.", many.iter().flatten().map(|g| format!("`{g}`")).collect::<Vec<_>>().join(" and "))),
+                    many => return Err(format!("--accent was given more than once ({}). Give one color.", many.iter().flatten().map(|g| format!("`{g}`")).collect::<Vec<_>>().join(" and "))),
                 };
                 Ok((folder, make_folder, accent))
             };
@@ -4295,7 +4295,7 @@ fn run_interactive_provider_login(cli: CliKind) -> i32 {
     match ask(Request::AgyLoginCancel { login_id: login_id.clone() }) {
         Ok(s) if s.login_id == login_id && matches!(s.state, AgyLoginState::Completed | AgyLoginState::Failed) => return signed_in(s),
         Ok(s) if s.login_id == login_id && s.state == AgyLoginState::Cancelled => {
-            println!("Cancelled. Existing account unchanged.");
+            println!("Canceled. Existing account unchanged.");
         }
         Ok(_) => eprintln!("error: the host didn’t confirm cancellation. Check the account in Providers."),
         Err(e) => eprintln!("error: {e}"),
@@ -4995,16 +4995,16 @@ mod tests {
             let (answer, asked) = ask(false, request);
             assert_eq!(
                 (answer.error_code.as_deref(), answer.error.as_deref()),
-                (Some("host_too_old"), Some("This host’s Armada is older than accent colours. Update Olo Agent Armada on the host and try again."))
+                (Some("host_too_old"), Some("This host’s Armada is older than accent colors. Update Olo Agent Armada on the host and try again."))
             );
             assert!(matches!(asked[..], [Request::DaemonStatus]), "sent to an older host: {asked:?}");
         }
         let (_, asked) = ask(false, manifest(Some("None")));
         assert!(matches!(&asked[..], [Request::TreeCreate { manifest }] if manifest.accent.as_deref() == Some("None")), "a manifest's none, held back: {asked:?}");
         let (_, asked) = ask(false, manifest(None));
-        assert!(matches!(&asked[..], [Request::TreeCreate { manifest }] if manifest.accent.is_none()), "a manifest with no colour, held back: {asked:?}");
+        assert!(matches!(&asked[..], [Request::TreeCreate { manifest }] if manifest.accent.is_none()), "a manifest with no color, held back: {asked:?}");
         let (_, asked) = ask(false, line("project create Shop --folder /srv/shop --make-folder"));
-        assert!(matches!(&asked[..], [Request::ProjectCreate { make_folder: true, accent: None, .. }]), "a project with no colour, held back: {asked:?}");
+        assert!(matches!(&asked[..], [Request::ProjectCreate { make_folder: true, accent: None, .. }]), "a project with no color, held back: {asked:?}");
         let (_, asked) = ask(true, line("project accent shop teal"));
         assert!(
             matches!(&asked[..], [Request::DaemonStatus, Request::ProjectEdit { tree_id, name: None, root_cwd: None, accent: Some(accent), .. }] if tree_id == "shop" && accent == "teal"),
@@ -5036,9 +5036,9 @@ mod tests {
             assert!(parse(line).is_err(), "{line} was taken");
         }
         for (line, said) in [
-            ("project create Shop --folder /srv/shop --make-folder --accent", "--accent takes a colour: teal, purple, pink or none"),
-            ("project create Shop --accent --folder /srv/shop", "--accent takes a colour: teal, purple, pink or none"),
-            ("project create Shop --folder /srv/shop --accent teal --accent mauve", "--accent was given more than once (`teal` and `mauve`). Give one colour."),
+            ("project create Shop --folder /srv/shop --make-folder --accent", "--accent takes a color: teal, purple, pink or none"),
+            ("project create Shop --accent --folder /srv/shop", "--accent takes a color: teal, purple, pink or none"),
+            ("project create Shop --folder /srv/shop --accent teal --accent mauve", "--accent was given more than once (`teal` and `mauve`). Give one color."),
         ] {
             assert_eq!(parse(line).err().as_deref(), Some(said), "{line}");
         }
@@ -5074,7 +5074,7 @@ mod tests {
             ]
         );
         let changed = |id: &str| project_lines(Some(ResponseData::Project { tree_id: id.into(), trees: coloured.clone() }));
-        assert_eq!(changed("shop"), ["project “Shop”: its id, for oa, is shop; its folder /srv/shop; its accent colour teal"]);
+        assert_eq!(changed("shop"), ["project “Shop”: its id, for oa, is shop; its folder /srv/shop; its accent color teal"]);
         assert_eq!(changed("docs-site"), ["project “Docs”: its id, for oa, is docs-site; its folder /srv/docs-site"]);
     }
 

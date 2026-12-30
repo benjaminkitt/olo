@@ -1087,7 +1087,7 @@ impl Browser {
                         0 => tr("Downloading…"),
                         1 => tr("Paused"),
                         2 => tr("Complete"),
-                        3 => tr("Cancelled"),
+                        3 => tr("Canceled"),
                         _ => tr("Failed"),
                     };
                     let total = download.total.filter(|t| *t > 0 && download.status <= 1);

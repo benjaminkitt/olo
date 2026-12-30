@@ -242,8 +242,8 @@ pub fn ui(ui: &mut Ui) {
         }));
         let mut text = match (&shell, on) {
             (Shell::Unknown, _) => String::new(),
-            (Shell::Other(path), _) => olo_kit::tr!("brush’s grey hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).", path),
-            (_, false) => olo_kit::words::tr("brush’s grey hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.").into(),
+            (Shell::Other(path), _) => olo_kit::tr!("brush’s gray hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).", path),
+            (_, false) => olo_kit::words::tr("brush’s gray hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.").into(),
             _ if learning => olo_kit::words::tr("Learning from your history…").into(),
             _ => match &stats {
                 Some(st) => match &st.last_tune {

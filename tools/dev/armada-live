@@ -3675,7 +3675,7 @@ def full_permissions_asked(c):
         raise Failed(f"its box raised for a person though its hook was asked ({len(allowed)} allow, its words the {box.get('words_from')!r}): {box.get('summary')!r} ({made()})")
     no = [e for e in auto_answered(c, h, before) if (e.get("payload") or {}).get("answer") == "no" and (e.get("payload") or {}).get("kept_prompt")]
     if not allowed and not no:
-        raise NotTried(f"Claude Code asked no one of the command its ask rule names: no box kept, and its hook not asked; the rule not honoured with Full Permissions ({made()})")
+        raise NotTried(f"Claude Code asked no one of the command its ask rule names: no box kept, and its hook not asked; the rule not honored with Full Permissions ({made()})")
     if not allowed:
         raise Failed(f"Auto Approve's No told {len(no)} times with no allow of its hook's: {no[0]['summary'][:120]}")
     if len(allowed) != 1 or KEPT not in json.dumps(allowed[0].get("payload") or {}):
@@ -8080,7 +8080,7 @@ def self_test_kept(scratch):
         ("(i) kept", [("working", None, [], []), ("waiting_approval", "hook", [], []), ("waiting_approval", "hook", [allow(5033)], []), ("waiting_approval", "hook", [no], []), ("working", None, [], ["after.txt"]), ("idle", None, [idle], [])], [called, told], "PASS", "its hook asked and allowed after its countdown, 5.0 s, its box kept all the same"),
         ("(ii) run 1208-230332", [("working", None, [], []), ("waiting_approval", "hook", [], []), ("working", None, [allow(5033)], ["kept.txt", "after.txt"]), ("idle", None, [idle], [])], [called], "PASS", "with Full Permissions, Claude Code asked of a command; Auto Approve allowed it through its hook after its countdown, 5.0 s; it ran; nobody was raised"),
         ("(ii) allowed early", [("working", None, [], []), ("waiting_approval", "hook", [], []), ("working", None, [allow(3000)], ["kept.txt", "after.txt"]), ("idle", None, [idle], [])], [called], "FAIL", "Auto Approve's allow given 3.00 s after its call, before its countdown (5 s"),
-        ("(iii) asked no one", [("working", None, [], []), ("working", None, [], ["kept.txt", "after.txt"]), ("idle", None, [idle], [])], [], "NOT-TRIED", "no box kept, and its hook not asked; the rule not honoured with Full Permissions (kept.txt made)"),
+        ("(iii) asked no one", [("working", None, [], []), ("working", None, [], ["kept.txt", "after.txt"]), ("idle", None, [idle], [])], [], "NOT-TRIED", "no box kept, and its hook not asked; the rule not honored with Full Permissions (kept.txt made)"),
         ("(iv) a box, no hook", [("working", None, [], []), ("waiting_approval", "hook_silent", [], []), ("waiting_approval", "hook_silent", [needed], [])], [], "NOT-TRIED", "its hook never asked of it"),
     ]
     for n, (name, steps, transcript, verdict, words) in enumerate(ways):

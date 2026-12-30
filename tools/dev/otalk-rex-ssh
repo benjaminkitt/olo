@@ -128,7 +128,7 @@ def exercise_ssh(session, owner, studio, studio_tab, intent, invoke, remote, *, 
     def reject():
         check(not prompt(), "An earlier sign-in question is still open.")
         with ThreadPoolExecutor(max_workers=1) as worker:
-            request = worker.submit(failed_connect, "ssh error: SSH authentication cancelled")
+            request = worker.submit(failed_connect, "ssh error: SSH authentication canceled")
             try:
                 question = wait_for("the first host-key question", lambda: prompt() or request.done(), 12)
                 check(isinstance(question, dict) and question["focused"] and not request.done(),
@@ -144,7 +144,7 @@ def exercise_ssh(session, owner, studio, studio_tab, intent, invoke, remote, *, 
                     check(not other or other["id"] == question["id"], "Reject asked for the same host key twice.")
                     return request.done() and not other
 
-                wait_for("one cancelled SSH request", finished, 12)
+                wait_for("one canceled SSH request", finished, 12)
                 request.result()
             finally:
                 if left := prompt():
@@ -294,9 +294,9 @@ def exercise_ssh(session, owner, studio, studio_tab, intent, invoke, remote, *, 
             # Refuse only the original private question. Never answer it with a key.
             if (prompt() or {}).get("id") == question["id"]:
                 session.ipc("close", id=question["id"])
-        wait_for("Cove to finish cancelling", lambda: not prompt() and session.locate(
-            "Cove", title, role="Button", value="Disconnected: ssh error: SSH authentication cancelled"), 10)
-        check((not known.exists() or known.stat().st_size == 0) and not apps(remote), "Cancelling changed the guest.")
+        wait_for("Cove to finish canceling", lambda: not prompt() and session.locate(
+            "Cove", title, role="Button", value="Disconnected: ssh error: SSH authentication canceled"), 10)
+        check((not known.exists() or known.stat().st_size == 0) and not apps(remote), "Canceling changed the guest.")
         install([])
         guard_local()
 

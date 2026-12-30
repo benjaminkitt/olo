@@ -591,7 +591,7 @@ fn a_capture_counts_down_only_in_sight() {
     held.until_asked("the request refused", |rig| {
         let now = rig.shown(held_pid);
         assert!(!has(&now, "Status", "2"), "no count while the window is off its display: {now:?}");
-        now.iter().any(|(_, n, _)| n.contains("cancelled because Camera’s window was out of sight"))
+        now.iter().any(|(_, n, _)| n.contains("canceled because Camera’s window was out of sight"))
     });
     assert!(std::fs::read_dir(&pictures).unwrap().next().is_none(), "no photo");
     assert_eq!(held.ask(held_pid, serde_json::json!({ "invoke": "quit" }))["ok"], true);
@@ -694,7 +694,7 @@ fn close_during_start(action: &str) {
     assert_eq!(rig.ask(pid, serde_json::json!({"invoke":action}))["ok"], true);
     sound.until("disconnect", |l| l == format!("fakesound: client {client} gone"));
     let answer = run.answer();
-    assert_eq!(answer["error"], "The video was cancelled before it started.", "{answer}");
+    assert_eq!(answer["error"], "The video was canceled before it started.", "{answer}");
     assert!(!to.exists());
 }
 

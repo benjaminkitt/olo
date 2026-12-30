@@ -1129,10 +1129,10 @@ After
 After BeOS: glossy, bright and friendly.
 BeOSを手本にした、光沢のある明るく親しみやすいデザイン。
 
-After BeOS: glossy, bright and friendly. Sky grey by day and ocean blue by night.
+After BeOS: glossy, bright and friendly. Sky gray by day and ocean blue by night.
 BeOSを手本にした、光沢のある明るいデザイン。昼は空を思わせるグレー、夜は海のような青。
 
-After Mac OS 9: black outlines, lilac greys.
+After Mac OS 9: black outlines, lilac grays.
 Mac OS 9を手本にした、黒い輪郭と淡い紫がかったグレー。
 
 After Mac OS X's Aqua: shinier and bluer, with soft outlines.
@@ -1153,7 +1153,7 @@ other: {n}分後
 After {n} seconds
 other: {n}秒後
 
-Afterwards, {} is stopped; its files stay where they are.
+Afterward, {} is stopped; its files stay where they are.
 その後、{}は停止します。ファイルはそのまま残ります。
 
 Again
@@ -1768,10 +1768,10 @@ Another program is using {}.
 Another program set the fans’ curves
 別のプログラムがファン曲線を設定しています
 
-Another program’s photo was cancelled because Camera’s window was out of sight.
+Another program’s photo was canceled because Camera’s window was out of sight.
 「カメラ」のウィンドウが見えていなかったため、ほかのプログラムの写真はキャンセルされました。
 
-Another program’s video was cancelled because Camera’s window was out of sight.
+Another program’s video was canceled because Camera’s window was out of sight.
 「カメラ」のウィンドウが見えていなかったため、ほかのプログラムのビデオはキャンセルされました。
 
 Another skill of this name is there
@@ -2086,7 +2086,7 @@ Arranging
 Arrived out of order
 順不同で受信
 
-As BeOS R5 drew its icons: flat faces in its 8-bit colours, black outlines.
+As BeOS R5 drew its icons: flat faces in its 8-bit colors, black outlines.
 BeOS R5風のアイコン。8ビットの色で平らな面を塗り、黒い線で縁取ります。
 
 As Board
@@ -2347,7 +2347,7 @@ At the start
 At the time it's due
 期限の時刻
 
-At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 この画素密度ではヒンティングで文字の線とベースラインをピクセルの境界にそろえます。文字が鮮明になり、色にじみが出ません。
 
 At {}
@@ -2359,7 +2359,7 @@ At {} pixels per inch, each pixel's red, green and blue stripes are drawn separa
 At {} pixels per inch, pixels are too small to see: text is drawn exactly as designed, as macOS does on Retina displays.
 1インチあたり{}ピクセルでは、個々のピクセルを見分けられません。macOSのRetinaディスプレイと同じく、文字を設計どおりに描画します。
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 1インチあたり{}ピクセルではヒンティングで文字の線とベースラインをピクセルの境界にそろえます。文字が鮮明になり、色にじみが出ません。
 
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as it's turned so its stripes run down.
@@ -2368,7 +2368,7 @@ At {} pixels per inch, text is hinted so its stems and baseline fall on whole pi
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as its pixels have no stripes to draw with.
 1インチあたり{}ピクセルではヒンティングで文字の線とベースラインをピクセルの境界にそろえます。ピクセルに色の縞がないため、縞ごとの描画は行いません。
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its colour stripes isn't known.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its color stripes isn't known.
 1インチあたり{}ピクセルではヒンティングで文字の線とベースラインをピクセルの境界にそろえます。色の縞の順番が不明なため、縞ごとの描画は行いません。
 
 At {}. Give it the code from {}?
@@ -2842,10 +2842,10 @@ Bluetoothのオン/オフを切り替えられませんでした。
 Bluetooth couldn’t open the phone’s messages ({}).
 Bluetoothで電話のメッセージを開けませんでした（{}）。
 
-Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enrol them again here.
+Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enroll them again here.
 Bluetooth機器とTouch IDの指紋はコンピューターごとに登録します。ここでもう一度ペアリングと指紋登録を行ってください。
 
-Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enrol them again here.
+Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enroll them again here.
 Bluetooth機器、Wi-Fiネットワーク、Touch IDの指紋はコンピューターごとに登録します。ここでもう一度ペアリング、接続、指紋登録を行ってください。
 
 Bluetooth is off.
@@ -3202,13 +3202,13 @@ other: {n}件のジョブをキャンセル
 Cancel {n} jobs?
 other: {n}件のジョブをキャンセルしますか？
 
-Cancelled
+Canceled
 キャンセル済み
 
-Cancelled the job {}.
+Canceled the job {}.
 ジョブ{}をキャンセルしました。
 
-Cancelled {n} jobs.
+Canceled {n} jobs.
 other: {n}件のジョブをキャンセルしました。
 
 Cannot download olo-armadad on this host
@@ -4045,16 +4045,13 @@ Colors
 Colors in:
 色の表示先:
 
-Colour
-色
-
-Colour:
+Color:
 色:
 
-Coloured by use: green unused, red used up.
+Colored by use: green unused, red used up.
 使用量を色で表示します。緑は未使用、赤は使い切った状態です。
 
-Colours:
+Colors:
 色:
 
 Column View
@@ -5428,7 +5425,7 @@ Desktop (Preferences)
 Desktop Background
 デスクトップ背景
 
-Desktop Colour
+Desktop Color
 デスクトップの色
 
 Destination
@@ -5521,7 +5518,7 @@ Existing {} account was left untouched.
 A new sign-in replaced this one.
 新しいサインインが始まったため、このサインインは終了しました。
 
-Sign-in cancelled. Existing {} account unchanged.
+Sign-in canceled. Existing {} account unchanged.
 サインインをキャンセルしました。現在の {} アカウントに変更はありません。
 
 {} sign-in timed out after 10 minutes.
@@ -6742,7 +6739,7 @@ Export Video
 Export Video…
 動画を書き出す…
 
-Export cancelled.
+Export canceled.
 書き出しをキャンセルしました。
 
 Exporting… {}%
@@ -6913,10 +6910,10 @@ Fastmailがアドレスとアプリ用パスワードを受け付けませんで
 Favorites
 お気に入り
 
-Favour the front app as you type and click
+Favor the front app as you type and click
 キー入力やクリックのたびに前面のアプリを優先する
 
-Favoured
+Favored
 優先
 
 Feb
@@ -7030,7 +7027,7 @@ Fill It In
 Fill Password…
 パスワードを入力…
 
-Fill the chosen tab with its group’s colour
+Fill the chosen tab with its group’s color
 選択中のタブをグループの色で塗る
 
 Filter
@@ -8224,7 +8221,7 @@ How fast it runs now
 How loud this microphone is gets measured as you talk on a call, or with Try It.
 通話中に話すか「試す」を選ぶと、マイクの音量を測定します。
 
-How many are due today, and the first of them, the overdue first, each in its list's colour.
+How many are due today, and the first of them, the overdue first, each in its list's color.
 今日が期限のタスクの数と、その最初のいくつか。期限超過を先に、それぞれリストの色で表示します。
 
 How the host knew them isn’t kept with this
@@ -8446,7 +8443,7 @@ Importing {} of {}…
 Import…
 インポート…
 
-In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.
+In a dimmed shade, so the chosen tab stands out in dark colors. A tab in no group keeps the terminal’s colors.
 暗い配色でも選択中のタブが目立つよう、色を落とした色合いで塗ります。グループに属さないタブはターミナルの色のままです。
 
 In Downloads ▸ Rex ▸ {}.
@@ -8641,7 +8638,7 @@ Index file (Btrfs)
 Info and Above
 Info 以上
 
-Ink Colour
+Ink Color
 インクの色
 
 Input
@@ -10078,7 +10075,7 @@ The selected jobs had already ended.
 The job had already ended.
 ジョブはすでに終了していました。
 
-Job {} was cancelled
+Job {} was canceled
 ジョブ {} はキャンセルされました
 
 Jobs
@@ -10375,10 +10372,10 @@ Keys and Typing
 Key’s PIN:
 キーのPIN:
 
-Kilometres
+Kilometers
 キロメートル
 
-Kilometres an Hour
+Kilometers an Hour
 時速キロメートル
 
 Kind
@@ -11647,10 +11644,10 @@ Message…
 Meter
 メーター
 
-Metres
+Meters
 メートル
 
-Metres a Second
+Meters a Second
 メートル毎秒
 
 Mice
@@ -11671,7 +11668,7 @@ Miles
 Miles an Hour
 マイル毎時
 
-Millimetres
+Millimeters
 ミリメートル
 
 Mini Icon View
@@ -13204,7 +13201,7 @@ SSH 接続なし
 Not read
 未取得
 
-Not recognised. Try again
+Not recognized. Try again
 認識できません。もう一度お試しください
 
 Software updates and Reload Olo need an Olo session.
@@ -14194,7 +14191,7 @@ One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 同じアプリでタイトルと本文が同じなら、表示中・未読の通知を置き換えます。
 
-One of the colours things are told apart by: tags, graphs, a tab group's colour, Terminal's {}.
+One of the colors things are told apart by: tags, graphs, a tab group's color, Terminal's {}.
 タグ、グラフ、タブグループ、Terminalの{}などを区別する色です。
 
 One of {}'s quotas
@@ -18286,7 +18283,7 @@ Slow
 Slower
 遅く
 
-Slower, cooler and quieter: the processors favour saving energy and the firmware lowers its power limits. The battery lasts longest.
+Slower, cooler and quieter: the processors favor saving energy and the firmware lowers its power limits. The battery lasts longest.
 速度を抑えて静かに冷却します。CPUは省電力を優先し、ファームウェアが電力上限を下げます。バッテリーが最も長持ちします。
 
 Slowest
@@ -18370,7 +18367,7 @@ Sol 6.1
 Some accounts connected weren’t allowed Google Drive: sign in again there, and allow it.
 接続済みの一部のアカウントでGoogle Driveが許可されていません。対象のアカウントで再サインインし、アクセスを許可してください。
 
-Some files couldn’t be labelled for SELinux: {}
+Some files couldn’t be labeled for SELinux: {}
 一部のファイルにSELinuxのラベルを付けられませんでした：{}
 
 Some items are left out…
@@ -23380,7 +23377,7 @@ What's due after today, the soonest first, each by its day.
 What's due today, and anything overdue, shows here.
 今日が期限のタスクと期限を過ぎたタスクが表示されます。
 
-What's made for sRGB (nearly everything) looks as it was made; wider colours are for what has them.
+What's made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
 ほとんどのコンテンツが使うsRGBは、本来の色で表示します。広色域はそれに対応したコンテンツで使います。
 
 What's next (or on now): when, what and where, and what comes after it.
@@ -23389,7 +23386,7 @@ What's next (or on now): when, what and where, and what comes after it.
 What's on the Clipboard
 クリップボードの内容
 
-What's still to come today, in order, each in its calendar's colour; then the days after.
+What's still to come today, in order, each in its calendar's color; then the days after.
 今日これからの予定を時刻順に、それぞれのカレンダーの色で表示します。その後に翌日以降の予定が続きます。
 
 What's unread and what waits in apps, as cards to work through.
@@ -23956,7 +23953,7 @@ Your backups are encrypted before they leave this computer. Their key is kept in
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
 ブラウザがそのアカウントでサインインしていました。先にそちらでサインアウトするか、ページが開いたら「アカウント」▸「サインインリンクをコピー」を選び、プライベートウインドウに貼り付けてください。
 
-Your face wasn’t recognised. Type your password.
+Your face wasn’t recognized. Type your password.
 顔を認識できませんでした。パスワードを入力してください。
 
 Your face wasn’t seen well enough: sit facing the camera, at arm’s length, and try again.
@@ -24325,13 +24322,13 @@ bell rang
 brush {} is downloaded from its project on GitHub, checked against the build Olo knows, and tried before the account is given it. Your own account’s shell is not changed.
 brush {} を GitHub のプロジェクトからダウンロードし、Olo が把握しているビルドと照合して、アカウントに割り当てる前に試します。あなた自身のアカウントのシェルは変更しません。
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
 brushは入力したコマンドの後に灰色で候補を表示します。このコンピューターで使ったコマンドから学ぶ小さなモデルを使います。現在のシェルは{}です。Olo Doctorでbrushに変更できます。
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
 brushは入力中のコマンドに続く候補を灰色で表示します。自分のコマンドを学ぶ小さなモデルが、入力内容、フォルダー、直前のコマンド、時刻、曜日を考慮し、使うほど学習します。
 
-brush’s grey hints, from a tiny model of your own commands
+brush’s gray hints, from a tiny model of your own commands
 自分のコマンドから学習したbrushの入力候補
 
 built most, the last 24 hours
@@ -24349,16 +24346,16 @@ by {}, {}
 bypassing Token Manager
 Token Manager を経由していません
 
-cancelled
+canceled
 キャンセル済み
 
-cancelled before it started
+canceled before it started
 開始前にキャンセル済み
 
-cancelled by {}
+canceled by {}
 {}がキャンセル
 
-cancelled by {} before it started
+canceled by {} before it started
 開始前に{}がキャンセル
 
 cannot connect to {}: {}
@@ -28189,7 +28186,7 @@ Tailscale経由で{}
 {}’s conversation is chosen here once the host has this version of Olo Agent Armada.
 ホストにこのバージョンの Olo Agent Armada が入ると、{}の会話をここで選べます。
 
-{}’s data centre
+{}’s data center
 {}のデータセンター
 
 {}’s identity couldn’t be checked ({}). Nothing was sent to it.
@@ -28912,10 +28909,10 @@ Vertical BGR stripes
 None (no stripes to use)
 使用できるストライプなし
 
-Grey-scale, hinted
+Grayscale, hinted
 グレースケール（ヒンティングあり）
 
-Grey-scale, as designed
+Grayscale, as designed
 グレースケール（字形どおり）
 
 Dry
@@ -30067,7 +30064,7 @@ Versions
 Installed as
 インストール理由
 
-Licence
+License
 ライセンス
 
 Home page
@@ -30823,10 +30820,10 @@ Swipe your finger or enter your password
 Touch ID or enter your password
 Touch IDを使うか、パスワードを入力してください
 
-Fingerprint not recognised
+Fingerprint not recognized
 指紋を認識できませんでした
 
-Your face wasn’t recognised.
+Your face wasn’t recognized.
 顔を認識できませんでした。
 
 This computer is locked.
@@ -31150,7 +31147,7 @@ Olo の起動画面を描画できませんでした。
 Olo couldn't be made your session ({}): choose it from the login screen's gear.
 Olo をセッションに設定できませんでした（{}）。ログイン画面の歯車から Olo を選んでください。
 
-Read Olo’s licence. To install Olo, you must agree to it.
+Read Olo’s license. To install Olo, you must agree to it.
 Olo のライセンスをお読みください。インストールには同意が必要です。
 
 Olo installs in your home folder (~/.local). Choose Olo or your current desktop each time you log in.
@@ -31516,7 +31513,7 @@ GNOMEの電源管理デーモン（{}）
 GNOME's XSettings daemon ({})
 GNOMEのXSettingsデーモン（{}）
 
-GNOME's colour daemon ({})
+GNOME's color daemon ({})
 GNOMEの色管理デーモン（{}）
 
 GNOME's dconf service ({}), where olo-dconf answers
@@ -32248,7 +32245,7 @@ A program that follows files as they change is told of each, and up to {} may wa
 Only {} files may be open at once on this computer
 このコンピューターで同時に開けるファイルは{}個だけです
 
-Every program's open files count towards this computer's {}. With none left, no program can open a file.
+Every program's open files count toward this computer's {}. With none left, no program can open a file.
 すべてのプログラムが開いているファイルの合計が上限の{}個に達すると、どのプログラムも新たにファイルを開けません。
 
 Olo's limits on following files are an older Olo's
@@ -32455,7 +32452,7 @@ The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 このセッションは設定前に始まったか、ログイン画面が分割を見送ったため、まだ分かれていません。Oloのログイン画面からログインし直してください。分かれない場合はログイン画面が理由をジャーナルに記録します（journalctl -t olo-login）。
 
-Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterward: log out and in again, or restart.
 Oloのログイン画面でセッションをデスクトップとバックグラウンド処理に分けると、バックグラウンドのプログラムはCPUが空いたときに動作し、メモリ不足時には最初にメモリを解放します（{}の「{}」）。systemdがこの分割を保つにはログインセッションの設定が必要です。修正すると設定を書き込み、次のセッションから有効になります。ログインし直すか再起動してください。
 
 Background programs can't be kept apart from the desktop
@@ -32821,13 +32818,13 @@ NVIDIA ドライバーパッケージ（{}）はインストール済みです�
 Secure Boot is on. Check that the kernel trusts the key used to sign the module.
 セキュアブートが有効です。モジュールの署名に使われた鍵をカーネルが信頼しているか確認してください。
 
-The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 修正すると、システムのリポジトリからNVIDIAドライバー（{}）とカーネルヘッダーをインストールし、このカーネル用にビルドします。完了後に再起動してください。署名鍵の登録を求められたら、ドライバーの鍵を登録してください（セキュアブート）。
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
 修正すると、システムのリポジトリからNVIDIAドライバー（{}）とカーネルヘッダーをインストールし、このカーネル用にビルドします。完了後に再起動してください。
 
-The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 修正すると、システムのNVIDIAリポジトリからこのカーネル用のNVIDIAドライバー（{}）をインストールします。完了後に再起動してください。署名鍵の登録を求められたら、ドライバーの鍵を登録してください（セキュアブート）。
 
 The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done.
@@ -32854,7 +32851,7 @@ Intelのビデオドライバーはインストール済みです。H.264、HEVC
 Intel graphics can't decode videos
 Intelグラフィックスで動画をデコードできません
 
-Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.
+Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterward decode on the Intel GPU, with a quarter of a core.
 Intelのビデオドライバー（{}）がないため、プロセッサーで動画をデコードするか、NVIDIAカードのスリープを解除して使います。4Kで毎秒60フレームの場合、プロセッサーでは1コアを使い切ります。修正すると、システムのリポジトリからドライバーをインストールします。その後に開く動画はIntelのGPUでデコードされ、使うのは1コアの4分の1です。
 
 Install the Video Driver
@@ -32869,10 +32866,10 @@ FedoraのIntelグラフィックス用ドライバーは特許の関係でH.264�
 Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says.
 rpmfusion.orgの手順に従ってRPM Fusionの「free」と「nonfree」リポジトリを追加し、{}をインストールしてください。
 
-The fix installs it ({}, from RPM Fusion); videos opened afterwards use it.
+The fix installs it ({}, from RPM Fusion); videos opened afterward use it.
 修正すると、RPM Fusionからドライバー（{}）をインストールします。その後に開く動画はこのドライバーを使います。
 
-The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it.
+The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterward use it.
 修正すると、rpmfusion.orgの手順に従ってリリースパッケージからRPM Fusionのリポジトリを追加し、ドライバー（{}）をインストールします。その後に開く動画はこのドライバーを使います。
 
 Install the Full Video Driver
@@ -33541,7 +33538,7 @@ Browser can be moved once its private windows are closed.
 Browser can be moved once the windows of its other profiles are closed.
 他のプロファイルのウィンドウを閉じると、Browser を移動できます。
 
-Browser cancelled the request because the window was not visible.
+Browser canceled the request because the window was not visible.
 ウィンドウが表示されていなかったため、Browser がリクエストをキャンセルしました。
 
 Browser cannot grant this permission.
@@ -35842,7 +35839,7 @@ Auto-tiling
 Banners and Deskbar
 バナーと Deskbar
 
-Bell count colour:
+Bell count color:
 ベルの件数の色:
 
 Between windows
@@ -37825,7 +37822,7 @@ app_server からの情報がまだないか、このセッションには専用
 Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
 フレームが落ちるたびに、app_server が描画時間とその内訳、垂直帰線期間からの表示の遅れ、ほかの遅延要因を記録します。「Logs」で「frames」を検索してください。記録は app_server の再起動まで続きます。
 
-brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush’s gray hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
 brush の灰色の候補は、このコンピューターでコマンドを学習した小さなモデルから表示できます。入力内容、フォルダー、このシェルのコマンド履歴、時刻、曜日を考慮します。「環境設定」▸「Terminal」で有効にできます。
 
 On, but olo-complete isn’t running: brush starts it as you next type in it.
@@ -38002,7 +37999,7 @@ The Vault changed. Open the item again.
 This signing request expired.
 この署名依頼の期限が切れました。
 
-This signing request was answered or cancelled.
+This signing request was answered or canceled.
 この署名依頼は回答済みか取り消されています。
 
 {n} signing requests
@@ -39289,28 +39286,28 @@ Cancel Shut Down
 {} isn’t answering.
 {}が応答しません。
 
-Log out cancelled
+Log out canceled
 ログアウトをキャンセルしました
 
-Restart cancelled
+Restart canceled
 再起動をキャンセルしました
 
-Shut down cancelled
+Shut down canceled
 システム終了をキャンセルしました
 
 {} stopped before it answered.
 {}は応答する前に終了しました。
 
-Accent Colour
+Accent Color
 アクセントカラー
 
-Accent colour:
+Accent color:
 アクセントカラー:
 
-The project’s accent colour wasn’t changed: {}
+The project’s accent color wasn’t changed: {}
 プロジェクトのアクセントカラーは変更されませんでした：{}
 
-The accent colour of “{}” wasn’t changed: {}
+The accent color of “{}” wasn’t changed: {}
 「{}」のアクセントカラーは変更されませんでした：{}
 
 {} on {}, {}
@@ -39322,10 +39319,10 @@ The accent colour of “{}” wasn’t changed: {}
 Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
 「{}」は信頼できるネットワークでのみ使用してください。同じネットワークの別の機器が代わりに応答し、再生または表示する内容を受け取る可能性があります。
 
-{} changed the accent colour of the project “{}” to {}
+{} changed the accent color of the project “{}” to {}
 {} がプロジェクト「{}」のアクセントカラーを {} に変更しました
 
-{} removed the accent colour of the project “{}”
+{} removed the accent color of the project “{}”
 {} がプロジェクト「{}」のアクセントカラーを解除しました
 
 Rich Text (RTF)
@@ -39337,7 +39334,7 @@ fonts
 text sizes
 文字サイズ
 
-colours
+colors
 色
 
 underline
@@ -40399,7 +40396,7 @@ Bright colors for bold text
 Cancel Update Review
 更新内容の確認をキャンセル
 
-Cancelled before changing Rex.
+Canceled before changing Rex.
 Rex を変更する前にキャンセルしました。
 
 Change Channel
@@ -41503,10 +41500,10 @@ Create an invitation, then compare the codes on both devices before you accept.
 Display P3 when available
 利用できる場合は Display P3 を使用
 
-Forward selection cancelled.
+Forward selection canceled.
 転送の選択をキャンセルしました。
 
-Host selection cancelled.
+Host selection canceled.
 ホストの選択をキャンセルしました。
 
 Hosts ({}/{})
@@ -41593,7 +41590,7 @@ The managed service didn’t confirm the restart. Check its Server window.
 The proxy returned an incomplete HTTP response.
 プロキシからの HTTP 応答が不完全です。
 
-The request was cancelled.
+The request was canceled.
 リクエストをキャンセルしました。
 
 The selected host is unavailable.
@@ -42259,7 +42256,7 @@ Place in Tab
 Place the prompt, then press Return in the terminal to send it.
 プロンプトを挿入し、ターミナルで Return キーを押して送信してください。
 
-Placing the prompt was cancelled.
+Placing the prompt was canceled.
 プロンプトの挿入をキャンセルしました。
 
 Prompt
@@ -42490,7 +42487,7 @@ Rex を開いています…
 Opening app…
 アプリを開いています…
 
-Opening cancelled.
+Opening canceled.
 開く操作をキャンセルしました。
 
 Opening preview…
@@ -42523,7 +42520,7 @@ Resume Latest
 Review failed
 確認に失敗しました
 
-Saving cancelled.
+Saving canceled.
 保存をキャンセルしました。
 
 Switch…
@@ -42664,7 +42661,7 @@ Open Split
 Open Split starts the agent on the right. You choose when to send the prompt.
 「ペインを開く」で右側にエージェントが起動します。プロンプトを送るタイミングは自分で決められます。
 
-Opening the agent was cancelled.
+Opening the agent was canceled.
 エージェントを開く操作をキャンセルしました。
 
 Opening {} on the right…
@@ -42748,7 +42745,7 @@ Copy Mode closed.
 Copy Pane Link
 ペインのリンクをコピー
 
-Copy movement cancelled.
+Copy movement canceled.
 コピーモードでの移動を取り消しました。
 
 Could not attach to the destination. {}
@@ -43063,7 +43060,7 @@ This window is already closing.
 Too many file transfers are in progress.
 同時に転送中のファイルが多すぎます。
 
-Transfer cancelled.
+Transfer canceled.
 転送を取り消しました。
 
 Unknown program
@@ -43327,10 +43324,10 @@ No available viewer can open this selection.
 No file block was created.
 ファイルブロックが作成されませんでした。
 
-Opening the link was cancelled.
+Opening the link was canceled.
 リンクを開く操作を取り消しました。
 
-Paste cancelled.
+Paste canceled.
 ペーストを取り消しました。
 
 Return to the shell prompt before changing folders.

@@ -176,7 +176,7 @@ fi
 ended() {
   # (Run by hand with neither build path set, its oa is the one beside the PATH's olo-armada, which
   # an installed desktop may not have: said, not left silent with the jobs running.)
-  [ -x "$host/oa" ] || echo "armada-lint: no oa in $host: its jobs aren't cancelled (ARMADA_BIN names a build's folder)" >&2
+  [ -x "$host/oa" ] || echo "armada-lint: no oa in $host: its jobs aren't canceled (ARMADA_BIN names a build's folder)" >&2
   "$host/oa" stop website lead --tree >/dev/null 2>&1
   # (A daemon's jobs outlive it, as they're meant to: the seed's are cancelled, every one
   # `--running` names (running or waiting), by its id, never by the word for its state.

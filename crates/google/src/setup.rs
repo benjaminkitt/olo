@@ -234,7 +234,7 @@ Then hand it to Olo, running this in the background (it waits for you on the nex
   {DONE} ~/Downloads/client_secret_….json --screen {screen}
 It opens Google's consent page on your screen: choose the account (sign in again if asked), allow everything it asks (tick every box if Google lists them apart), and Continue or Allow; an app that isn't Internal shows “Google hasn’t verified this app” first: Advanced, then Go to Olo. It prints \"Connected …\" with what each of Mail, Calendar and DiskBackup said once the account is connected, or what went wrong (an API not turned on: turn it on and run it again). Then tell the person it's done, that the account is in Preferences ▸ Integrations ▸ Google where they tick what it's used for, and that they can stop the agent screen in Agent Screens.
 
-A Google Workspace account (its domain isn't gmail.com or googlemail.com): Audience Internal at step 3, and skip step 5. If its organisation doesn't let it make projects, say so and stop: its administrator must allow that, or make the client. A Gmail account: External, published at step 5 (ask the person for a homepage and privacy-policy address if Google wants them; any page of theirs does).
+A Google Workspace account (its domain isn't gmail.com or googlemail.com): Audience Internal at step 3, and skip step 5. If its organization doesn't let it make projects, say so and stop: its administrator must allow that, or make the client. A Gmail account: External, published at step 5 (ask the person for a homepage and privacy-policy address if Google wants them; any page of theirs does).
 
 Keep to what's needed: one project, the three APIs, the sign-in's consent screen, the three scopes, one Desktop app client."
             )

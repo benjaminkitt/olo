@@ -710,7 +710,7 @@ mod tests {
             let view = job.expand(&json!({ "id": "7f3a2c", "name": "deploy-eu", "state": state })).unwrap().to_string();
             let stop = view.contains(r#""action":"stop:7f3a2c""#);
             assert_eq!(stop, ["queued", "running"].contains(&state), "{state}: Stop {stop} in {view}");
-            let said = ["Queued", "Running", "Stopping…", "Succeeded", "Failed", "Cancelled"].iter().filter(|w| view.contains(&format!(r#""text":"{w}""#))).count();
+            let said = ["Queued", "Running", "Stopping…", "Succeeded", "Failed", "Canceled"].iter().filter(|w| view.contains(&format!(r#""text":"{w}""#))).count();
             assert_eq!(said, 1, "{state}: its state said {said} times in {view}");
         }
         let plan = kind("plan").unwrap();

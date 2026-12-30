@@ -22,7 +22,7 @@ const RECORD: &str = "Couldn’t start the recorder.";
 const MAX_PIXELS: u64 = 40 * 1024 * 1024;
 
 fn running(closed: &AtomicBool) -> Result<()> {
-    if closed.load(Ordering::Acquire) { Err("Cancelled") } else { Ok(()) }
+    if closed.load(Ordering::Acquire) { Err("Canceled") } else { Ok(()) }
 }
 
 fn connect() -> Result<Client> {

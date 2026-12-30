@@ -747,7 +747,7 @@ impl ArmadaApp {
                     // (Each end its own sentence, in the person's language.)
                     let how = match ev.payload.get("status").and_then(|s| s.as_str()) {
                         Some("succeeded") => olo_kit::tr!("Job {} passed", name),
-                        Some("cancelled") => olo_kit::tr!("Job {} was cancelled", name),
+                        Some("cancelled") => olo_kit::tr!("Job {} was canceled", name),
                         _ => match ev.payload.get("exit_code").and_then(|c| c.as_i64()) {
                             Some(code) => olo_kit::tr!("Job {} failed (exit {})", name, code),
                             None => olo_kit::tr!("Job {} failed", name),

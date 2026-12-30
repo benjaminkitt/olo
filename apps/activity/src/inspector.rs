@@ -750,7 +750,7 @@ fn supervised(me: &Me, st: &olo_protocol::performance::SupervisorState, process:
         out = out.child(heading(tr("Core limit").into())).child(para(olo_kit::tr!("As background work, it runs only on {}.", sections::cpus_text(&limit.to)), text)).child(gap());
     }
     if favoured {
-        out = out.child(heading(tr("Favoured").into())).child(para(olo_kit::words::tr("It has the active window: never lowered while it does.").into(), text)).child(gap());
+        out = out.child(heading(tr("Favored").into())).child(para(olo_kit::words::tr("It has the active window: never lowered while it does.").into(), text)).child(gap());
     }
     let mut buttons = div().flex().flex_row().flex_wrap().gap(px(m::SPACING));
     if let Some(f) = findings.first() {

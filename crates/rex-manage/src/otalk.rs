@@ -90,7 +90,7 @@ struct Wait<'a> {
 impl Wait<'_> {
     fn remaining(&self) -> Result<Duration, String> {
         if self.cancel.load(Ordering::Acquire) {
-            return Err("The otalk request was cancelled.".into());
+            return Err("The otalk request was canceled.".into());
         }
         let left = self.until.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -266,7 +266,7 @@ mod tests {
         assert!(exchange(b"{\"done\":{\"id\":9}}\n", false).is_err());
         assert!(exchange(b"{\"done\":{\"id\":1}}", false).is_err());
         assert!(exchange(b"", false).is_err());
-        assert!(exchange(b"", true).unwrap_err().contains("cancelled"));
+        assert!(exchange(b"", true).unwrap_err().contains("canceled"));
     }
 
     #[test]

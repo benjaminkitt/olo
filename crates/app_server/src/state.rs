@@ -645,7 +645,7 @@ impl<BackendData: Backend> WaylandDndGrabHandler for AnvilState<BackendData> {
         // Olo keeps one icon and one Escape for it. One begun while
         // another goes on is cancelled, and the first goes on as it was.
         if self.dragging {
-            info!(?type_, "a second drag-and-drop, cancelled");
+            info!(?type_, "a second drag-and-drop, canceled");
             source.cancel();
             return;
         }

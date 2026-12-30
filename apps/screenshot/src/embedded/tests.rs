@@ -164,7 +164,7 @@ fn a_capture_replaces_the_drawing_before_the_preview_is_ready() {
             s.begin("Taking a screenshot…");
             s.pending = Some(Pending::First(Settings::default()));
             s.answer(s.serial, false, cx);
-            assert_eq!(s.caption(), olo_kit::words::tr("Cancelled"));
+            assert_eq!(s.caption(), olo_kit::words::tr("Canceled"));
             assert!(!s.failed && !s.approved);
             assert_eq!(s.preview_look(None), PreviewLook::Empty);
 
@@ -188,7 +188,7 @@ fn a_capture_replaces_the_drawing_before_the_preview_is_ready() {
             assert!(!s.failed);
             s.pending = Some(Pending::Countdown(Settings::default()));
             s.answer(s.serial, false, cx);
-            assert_eq!(s.caption(), olo_kit::words::tr("Cancelled"));
+            assert_eq!(s.caption(), olo_kit::words::tr("Canceled"));
             assert!(!s.failed);
             assert!(Arc::ptr_eq(&s.image(key.1, cx).unwrap().1, &image));
             assert!(Arc::ptr_eq(s.picture.as_ref().unwrap(), &source));

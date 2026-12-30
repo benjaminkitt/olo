@@ -184,7 +184,7 @@ def main():
         step(bool(asked), "its Cancel, clicked, asks the extension to stop that download", f"Cancel at {cancel and (cancel['x'], cancel['y'])} in a banner of {width}x{height}; the host said {heard}")
         tell({"downloaded": {**download(7, "Quarterly report.pdf", 4 * MB + MB // 2), "error": "USER_CANCELED"}})
         tell({"downloads": []})
-        step(bool(until(lambda: not said(env), 8)), "cancelled, its banner is gone", f"the banners say {said(env)}")
+        step(bool(until(lambda: not said(env), 8)), "canceled, its banner is gone", f"the banners say {said(env)}")
         # 4. One that finishes: "Downloaded from …" in its banner's place.
         tell({"downloads": [download(8, "Team photo.zip", 2 * MB, 4 * MB)]})
         step(bool(one("Team photo.zip", "Downloading: 2.0 of 4.0 MB")), "a second download has a banner of its own", f"the banners say {said(env)}")

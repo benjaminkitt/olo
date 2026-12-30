@@ -326,7 +326,7 @@ impl View for ProjectDialog {
         let new = matches!(self.ask, ProjectAsk::New);
         let asks_accent = self.asks_accent();
         // (The fields start after the longest label shown.)
-        let div_x = if asks_accent { divider_for(&["Name:", "Folder:", "Accent colour:"]) } else { divider_for(&["Name:", "Folder:"]) };
+        let div_x = if asks_accent { divider_for(&["Name:", "Folder:", "Accent color:"]) } else { divider_for(&["Name:", "Folder:"]) };
         let typed = self.name.read(cx).text().to_owned();
         let mut col = div()
             .on_window_key_down(cx.listener(|v: &mut Self, e: &olo_kit::KeyDownEvent, cx| {
@@ -370,7 +370,7 @@ impl View for ProjectDialog {
             let options = std::iter::once("None").chain(COLOURS.iter().map(|hue| hue.name())).map(Into::into).collect();
             let swatches = std::iter::once(None).chain(COLOURS.iter().map(|&hue| Some((palette.hue(hue), crate::accent::said(hue))))).collect();
             let field = MenuField::new("project-accent", options, self.accent)
-                .label("Accent colour:")
+                .label("Accent color:")
                 .divider(div_x)
                 .swatches(swatches)
                 .enabled(!self.busy)
@@ -587,7 +587,7 @@ mod tests {
         use crate::projects::test_host::{choose, open_field, read_menu};
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("new-project-accent");
-        let field = olo_kit::words::label_name(olo_kit::words::tr("Accent colour:")).to_owned();
+        let field = olo_kit::words::label_name(olo_kit::words::tr("Accent color:")).to_owned();
         for (i, (keeps, chosen, sent)) in [(true, Some("1"), Some("teal")), (true, None, None), (false, None, None)].into_iter().enumerate() {
             let sock = dir.join(format!("{i}.sock"));
             let asked = serve(&sock, |request| match request {

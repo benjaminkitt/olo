@@ -30,7 +30,7 @@ for a 4K picture) on every core, so the GPU never
 waits for either.
 
 Runs in the GPU's own Python (finishwallpaper.py's: torch, spandrel,
-numpy, pillow); FBCNN's colour model is data/wallpapers/src/models/
+numpy, pillow); FBCNN's color model is data/wallpapers/src/models/
 fbcnn_color.pth, from github.com/jiaxi-jiang/FBCNN's v1.0 release.
 """
 import glob, math, multiprocessing, os, sys, threading, time

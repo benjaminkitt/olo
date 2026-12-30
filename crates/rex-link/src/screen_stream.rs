@@ -139,7 +139,7 @@ impl ControlGuard {
                 || read_runtime_screen(&parent.join(format!("{}.json", shared.screen_name)))
                     .is_none_or(|now| now.pid != shared.session_pid || now.launch_token != shared.launch_token || now.name != shared.screen_name)
             {
-                return Err("Take Control was cancelled.".into());
+                return Err("Take Control was canceled.".into());
             }
             Some(turn)
         } else {

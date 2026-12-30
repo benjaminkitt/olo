@@ -1134,10 +1134,10 @@ After
 After BeOS: glossy, bright and friendly.
 BeOS की तरह चमकदार, उजला और सहज।
 
-After BeOS: glossy, bright and friendly. Sky grey by day and ocean blue by night.
+After BeOS: glossy, bright and friendly. Sky gray by day and ocean blue by night.
 BeOS की तरह चमकदार, उजला और सहज। दिन में आसमानी स्लेटी, रात में समुद्री नीला।
 
-After Mac OS 9: black outlines, lilac greys.
+After Mac OS 9: black outlines, lilac grays.
 Mac OS 9 की तरह काली बाहरी रेखाएँ और हल्का बैंगनी-स्लेटी रंग।
 
 After Mac OS X's Aqua: shinier and bluer, with soft outlines.
@@ -1160,7 +1160,7 @@ After {n} seconds
 one: {n} सेकंड बाद
 other: {n} सेकंड बाद
 
-Afterwards, {} is stopped; its files stay where they are.
+Afterward, {} is stopped; its files stay where they are.
 इसके बाद {} रोक दिया जाता है; उसकी फ़ाइलें जहाँ हैं वहीं रहती हैं।
 
 Again
@@ -1776,10 +1776,10 @@ Another program is using {}.
 Another program set the fans’ curves
 किसी दूसरे प्रोग्राम ने पंखों के वक्र तय किए हैं
 
-Another program’s photo was cancelled because Camera’s window was out of sight.
+Another program’s photo was canceled because Camera’s window was out of sight.
 किसी दूसरे प्रोग्राम का फ़ोटो रद्द कर दिया गया, क्योंकि कैमरा की विंडो दिख नहीं रही थी।
 
-Another program’s video was cancelled because Camera’s window was out of sight.
+Another program’s video was canceled because Camera’s window was out of sight.
 किसी दूसरे प्रोग्राम का वीडियो रद्द कर दिया गया, क्योंकि कैमरा की विंडो दिख नहीं रही थी।
 
 Another skill of this name is there
@@ -2095,7 +2095,7 @@ Arranging
 Arrived out of order
 क्रम से बाहर पहुँचे
 
-As BeOS R5 drew its icons: flat faces in its 8-bit colours, black outlines.
+As BeOS R5 drew its icons: flat faces in its 8-bit colors, black outlines.
 BeOS R5 के आइकन जैसे: सपाट सतहें, 8-बिट रंग और काली बाहरी रेखाएँ।
 
 As Board
@@ -2356,7 +2356,7 @@ At the start
 At the time it's due
 तय समय पर
 
-At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 इस घनत्व पर, हिंटिंग अक्षरों के स्ट्रोक और आधार रेखा को पूरे पिक्सेल पर रखती है। इससे पाठ साफ़ रहता है और उसके किनारों पर रंग नहीं आते।
 
 At {}
@@ -2368,7 +2368,7 @@ At {} pixels per inch, each pixel's red, green and blue stripes are drawn separa
 At {} pixels per inch, pixels are too small to see: text is drawn exactly as designed, as macOS does on Retina displays.
 {} पिक्सेल प्रति इंच पर अलग-अलग पिक्सेल दिखने के लिए बहुत छोटे हैं। पाठ ठीक वैसे ही बनाया जाता है जैसा उसे डिज़ाइन किया गया था, जैसे macOS में Retina डिस्प्ले पर।
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 {} पिक्सेल प्रति इंच पर, हिंटिंग अक्षरों के स्ट्रोक और आधार रेखा को पूरे पिक्सेल पर रखती है। इससे पाठ साफ़ रहता है और उसके किनारों पर रंग नहीं आते।
 
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as it's turned so its stripes run down.
@@ -2377,7 +2377,7 @@ At {} pixels per inch, text is hinted so its stems and baseline fall on whole pi
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as its pixels have no stripes to draw with.
 {} पिक्सेल प्रति इंच पर, हिंटिंग अक्षरों के स्ट्रोक और आधार रेखा को पूरे पिक्सेल पर रखती है। पिक्सेल में अलग से बनाने के लिए रंग पट्टियाँ नहीं हैं।
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its colour stripes isn't known.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its color stripes isn't known.
 {} पिक्सेल प्रति इंच पर, हिंटिंग अक्षरों के स्ट्रोक और आधार रेखा को पूरे पिक्सेल पर रखती है। रंग पट्टियों का क्रम मालूम नहीं है, इसलिए वे अलग-अलग नहीं बनाई जातीं।
 
 At {}. Give it the code from {}?
@@ -2858,10 +2858,10 @@ Bluetooth चालू या बंद नहीं हो सका।
 Bluetooth couldn’t open the phone’s messages ({}).
 Bluetooth फ़ोन के संदेश नहीं खोल सका ({})।
 
-Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enrol them again here.
+Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enroll them again here.
 Bluetooth डिवाइस और Touch ID फ़िंगरप्रिंट हर कंप्यूटर के अपने होते हैं। यहाँ फिर पेयर करें और उँगलियाँ दर्ज करें।
 
-Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enrol them again here.
+Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enroll them again here.
 Bluetooth डिवाइस, Wi-Fi नेटवर्क और Touch ID फ़िंगरप्रिंट हर कंप्यूटर के अपने होते हैं। यहाँ फिर पेयर करें, नेटवर्क से जुड़ें और उँगलियाँ दर्ज करें।
 
 Bluetooth is off.
@@ -3220,13 +3220,13 @@ Cancel {n} jobs?
 one: {n} जॉब रद्द करें?
 other: {n} जॉब रद्द करें?
 
-Cancelled
+Canceled
 रद्द
 
-Cancelled the job {}.
+Canceled the job {}.
 जॉब {} रद्द किया गया।
 
-Cancelled {n} jobs.
+Canceled {n} jobs.
 one: {n} जॉब रद्द किया गया।
 other: {n} जॉब रद्द किए गए।
 
@@ -4069,16 +4069,13 @@ Colors
 Colors in:
 रंगों का उपयोग:
 
-Colour
-रंग
-
-Colour:
+Color:
 रंग:
 
-Coloured by use: green unused, red used up.
+Colored by use: green unused, red used up.
 रंग उपयोग दिखाते हैं: हरा यानी इस्तेमाल नहीं हुआ, लाल यानी पूरा इस्तेमाल हुआ।
 
-Colours:
+Colors:
 रंग:
 
 Column View
@@ -5462,7 +5459,7 @@ Desktop (Preferences)
 Desktop Background
 डेस्कटॉप पृष्ठभूमि
 
-Desktop Colour
+Desktop Color
 डेस्कटॉप का रंग
 
 Destination
@@ -5556,7 +5553,7 @@ Existing {} account was left untouched.
 A new sign-in replaced this one.
 नया लॉगिन शुरू होने से यह लॉगिन रुक गया।
 
-Sign-in cancelled. Existing {} account unchanged.
+Sign-in canceled. Existing {} account unchanged.
 लॉगिन रद्द हो गया। {} का मौजूदा खाता नहीं बदला।
 
 {} sign-in timed out after 10 minutes.
@@ -6788,7 +6785,7 @@ Export Video
 Export Video…
 वीडियो निर्यात करें…
 
-Export cancelled.
+Export canceled.
 निर्यात रद्द हुआ।
 
 Exporting… {}%
@@ -6962,10 +6959,10 @@ Fastmail ने पता और ऐप पासवर्ड स्वीका
 Favorites
 पसंदीदा
 
-Favour the front app as you type and click
+Favor the front app as you type and click
 हर कुंजी और क्लिक के बाद सामने के ऐप को प्राथमिकता दें
 
-Favoured
+Favored
 प्राथमिकता मिली
 
 Feb
@@ -7079,7 +7076,7 @@ Fill It In
 Fill Password…
 पासवर्ड भरें…
 
-Fill the chosen tab with its group’s colour
+Fill the chosen tab with its group’s color
 चुने गए टैब को उसके समूह के रंग से भरें
 
 Filter
@@ -8273,7 +8270,7 @@ How fast it runs now
 How loud this microphone is gets measured as you talk on a call, or with Try It.
 कॉल पर बोलते समय या “आज़माएँ” चुनने पर इस माइक्रोफ़ोन की आवाज़ का स्तर मापा जाता है।
 
-How many are due today, and the first of them, the overdue first, each in its list's colour.
+How many are due today, and the first of them, the overdue first, each in its list's color.
 आज तक कितने कार्य हैं और उनमें से पहले कुछ, समय सीमा बीत चुके पहले, हर एक अपनी सूची के रंग में।
 
 How the host knew them isn’t kept with this
@@ -8497,7 +8494,7 @@ Importing {} of {}…
 Import…
 आयात करें…
 
-In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.
+In a dimmed shade, so the chosen tab stands out in dark colors. A tab in no group keeps the terminal’s colors.
 समूह का रंग थोड़ा फीका दिखता है, ताकि गहरे रंगों में चुना गया टैब अलग दिखे। बिना समूह वाले टैब के रंग टर्मिनल के ही रहते हैं।
 
 In Downloads ▸ Rex ▸ {}.
@@ -8696,7 +8693,7 @@ Index file (Btrfs)
 Info and Above
 Info और ऊपर
 
-Ink Colour
+Ink Color
 स्याही का रंग
 
 Input
@@ -10153,7 +10150,7 @@ The selected jobs had already ended.
 The job had already ended.
 जॉब पहले ही समाप्त हो चुका था।
 
-Job {} was cancelled
+Job {} was canceled
 जॉब {} रद्द हुआ
 
 Jobs
@@ -10450,10 +10447,10 @@ Keys and Typing
 Key’s PIN:
 कुंजी का PIN:
 
-Kilometres
+Kilometers
 किलोमीटर
 
-Kilometres an Hour
+Kilometers an Hour
 किलोमीटर प्रति घंटा
 
 Kind
@@ -11730,10 +11727,10 @@ Message…
 Meter
 मीटर
 
-Metres
+Meters
 मीटर
 
-Metres a Second
+Meters a Second
 मीटर प्रति सेकंड
 
 Mice
@@ -11754,7 +11751,7 @@ Miles
 Miles an Hour
 मील प्रति घंटा
 
-Millimetres
+Millimeters
 मिलीमीटर
 
 Mini Icon View
@@ -13288,7 +13285,7 @@ SSH से कनेक्ट नहीं है
 Not read
 अभी नहीं पढ़ा
 
-Not recognised. Try again
+Not recognized. Try again
 पहचान नहीं हुई। फिर कोशिश करें
 
 Software updates and Reload Olo need an Olo session.
@@ -14278,7 +14275,7 @@ One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 उसी ऐप की समान शीर्षक और टेक्स्ट वाली सूचना, पुरानी सूचना की जगह लेगी अगर वह अभी दिख रही है या अपठित है।
 
-One of the colours things are told apart by: tags, graphs, a tab group's colour, Terminal's {}.
+One of the colors things are told apart by: tags, graphs, a tab group's color, Terminal's {}.
 टैग, ग्राफ़, टैब समूह और Terminal के {} जैसे आइटम अलग पहचानने के रंगों में से एक।
 
 One of {}'s quotas
@@ -18379,7 +18376,7 @@ Slow
 Slower
 और धीमा
 
-Slower, cooler and quieter: the processors favour saving energy and the firmware lowers its power limits. The battery lasts longest.
+Slower, cooler and quieter: the processors favor saving energy and the firmware lowers its power limits. The battery lasts longest.
 धीमा, ठंडा और शांत: प्रोसेसर बिजली बचाते हैं और फ़र्मवेयर पावर सीमा घटाता है। बैटरी सबसे देर तक चलती है।
 
 Slowest
@@ -18463,7 +18460,7 @@ Sol 6.1
 Some accounts connected weren’t allowed Google Drive: sign in again there, and allow it.
 कुछ जुड़े खातों को Google Drive की अनुमति नहीं मिली। उनमें फिर लॉगिन करके अनुमति दें।
 
-Some files couldn’t be labelled for SELinux: {}
+Some files couldn’t be labeled for SELinux: {}
 कुछ फ़ाइलों पर SELinux के लिए लेबल नहीं लग सका: {}
 
 Some items are left out…
@@ -23495,7 +23492,7 @@ What's due after today, the soonest first, each by its day.
 What's due today, and anything overdue, shows here.
 आज के कार्य और वे कार्य जिनकी समय सीमा बीत चुकी है, यहाँ दिखते हैं।
 
-What's made for sRGB (nearly everything) looks as it was made; wider colours are for what has them.
+What's made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
 sRGB में बनी सामग्री (लगभग सभी सामग्री) अपने असली रंगों में दिखेगी। विस्तृत रंग उन्हीं चीज़ों पर लागू होंगे जिनमें वे मौजूद हैं।
 
 What's next (or on now): when, what and where, and what comes after it.
@@ -23504,7 +23501,7 @@ What's next (or on now): when, what and where, and what comes after it.
 What's on the Clipboard
 क्लिपबोर्ड की सामग्री
 
-What's still to come today, in order, each in its calendar's colour; then the days after.
+What's still to come today, in order, each in its calendar's color; then the days after.
 आज के बाकी कार्यक्रम समय के क्रम में, हर एक अपने कैलेंडर के रंग में। फिर अगले दिनों के कार्यक्रम।
 
 What's unread and what waits in apps, as cards to work through.
@@ -24072,7 +24069,7 @@ Your backups are encrypted before they leave this computer. Their key is kept in
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
 आपका ब्राउज़र उस खाते से लॉगिन था। पहले वहाँ से लॉग आउट करें, या पेज खुलने पर खाते ▸ लॉगिन लिंक कॉपी करें चुनें और उसे निजी विंडो में चिपकाएँ।
 
-Your face wasn’t recognised. Type your password.
+Your face wasn’t recognized. Type your password.
 चेहरा पहचाना नहीं गया। अपना पासवर्ड लिखें।
 
 Your face wasn’t seen well enough: sit facing the camera, at arm’s length, and try again.
@@ -24446,13 +24443,13 @@ bell rang
 brush {} is downloaded from its project on GitHub, checked against the build Olo knows, and tried before the account is given it. Your own account’s shell is not changed.
 brush {} GitHub पर उसके प्रोजेक्ट से डाउनलोड किया जाता है, Olo के जाने हुए बिल्ड से मिलाया जाता है, और खाते को देने से पहले आज़माया जाता है। आपके अपने खाते का शेल नहीं बदलता।
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
 brush आपके टाइप किए टेक्स्ट के आगे स्लेटी सुझाव दिखाता है। ये इसी कंप्यूटर पर आपकी कमांड से बने छोटे मॉडल से आते हैं। अभी आपका शेल {} है। Olo Doctor के सुझाव से इसे brush बना सकते हैं।
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
 brush में टाइप करने पर आगे स्लेटी सुझाव दिखते हैं। इसी कंप्यूटर पर आपकी कमांड से बना छोटा मॉडल टेक्स्ट, फ़ोल्डर, पिछली कमांड, समय और दिन ध्यान में रखता है और काम के साथ सीखता है।
 
-brush’s grey hints, from a tiny model of your own commands
+brush’s gray hints, from a tiny model of your own commands
 आपकी कमांड से बने छोटे मॉडल के स्लेटी सुझाव, brush में
 
 built most, the last 24 hours
@@ -24470,16 +24467,16 @@ by {}, {}
 bypassing Token Manager
 Token Manager को छोड़कर चल रहा है
 
-cancelled
+canceled
 रद्द
 
-cancelled before it started
+canceled before it started
 शुरू होने से पहले रद्द
 
-cancelled by {}
+canceled by {}
 {} द्वारा रद्द
 
-cancelled by {} before it started
+canceled by {} before it started
 शुरू होने से पहले {} द्वारा रद्द
 
 cannot connect to {}: {}
@@ -28477,7 +28474,7 @@ Tailscale पर, {}
 {}’s conversation is chosen here once the host has this version of Olo Agent Armada.
 होस्ट पर Olo Agent Armada का यह संस्करण आने के बाद {} की बातचीत यहाँ चुनी जाती है।
 
-{}’s data centre
+{}’s data center
 {} का डेटा सेंटर
 
 {}’s identity couldn’t be checked ({}). Nothing was sent to it.
@@ -29205,10 +29202,10 @@ Vertical BGR stripes
 None (no stripes to use)
 कोई उपयोगी धारी नहीं
 
-Grey-scale, hinted
+Grayscale, hinted
 ग्रे-स्केल, पिक्सेल से संरेखित
 
-Grey-scale, as designed
+Grayscale, as designed
 ग्रे-स्केल, मूल डिज़ाइन के अनुसार
 
 Dry
@@ -30378,7 +30375,7 @@ Versions
 Installed as
 इंस्टॉल करने का कारण
 
-Licence
+License
 लाइसेंस
 
 Home page
@@ -31141,10 +31138,10 @@ Swipe your finger or enter your password
 Touch ID or enter your password
 Touch ID का इस्तेमाल करें या पासवर्ड लिखें
 
-Fingerprint not recognised
+Fingerprint not recognized
 फ़िंगरप्रिंट पहचाना नहीं गया
 
-Your face wasn’t recognised.
+Your face wasn’t recognized.
 आपका चेहरा पहचाना नहीं गया।
 
 This computer is locked.
@@ -31468,7 +31465,7 @@ Olo की बूट स्क्रीन नहीं बन सकी।
 Olo couldn't be made your session ({}): choose it from the login screen's gear.
 Olo को आपका सत्र नहीं बनाया जा सका ({})। लॉगिन स्क्रीन के गियर मेन्यू से Olo चुनें।
 
-Read Olo’s licence. To install Olo, you must agree to it.
+Read Olo’s license. To install Olo, you must agree to it.
 Olo का लाइसेंस पढ़ें। Olo इंस्टॉल करने के लिए आपको इसे स्वीकार करना होगा।
 
 Olo installs in your home folder (~/.local). Choose Olo or your current desktop each time you log in.
@@ -31838,7 +31835,7 @@ GNOME की पावर सेवा ({})
 GNOME's XSettings daemon ({})
 GNOME की XSettings सेवा ({})
 
-GNOME's colour daemon ({})
+GNOME's color daemon ({})
 GNOME की रंग सेवा ({})
 
 GNOME's dconf service ({}), where olo-dconf answers
@@ -32581,7 +32578,7 @@ A program that follows files as they change is told of each, and up to {} may wa
 Only {} files may be open at once on this computer
 इस कंप्यूटर पर एक साथ केवल {} फ़ाइलें खुल सकती हैं
 
-Every program's open files count towards this computer's {}. With none left, no program can open a file.
+Every program's open files count toward this computer's {}. With none left, no program can open a file.
 इस कंप्यूटर की {} फ़ाइलों की सीमा में सभी प्रोग्राम की खुली फ़ाइलें गिनी जाती हैं। सीमा पूरी होने पर कोई प्रोग्राम दूसरी फ़ाइल नहीं खोल सकता।
 
 Olo's limits on following files are an older Olo's
@@ -32788,7 +32785,7 @@ The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 यह सत्र सेटिंग से पहले शुरू हुआ या लॉगिन स्क्रीन ने इसे बाँटा नहीं। Olo की लॉगिन स्क्रीन से फिर लॉगिन करें। सत्र फिर भी न बँटे तो कारण जर्नल में देखें (journalctl -t olo-login)।
 
-Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterward: log out and in again, or restart.
 Olo की लॉगिन स्क्रीन डेस्कटॉप को पृष्ठभूमि के काम से अलग कर सकती है। तब पृष्ठभूमि प्रोग्राम खाली CPU समय में चलते हैं और मेमोरी कम पड़ने पर सबसे पहले उसे छोड़ते हैं ({} में “{}”)। सुधार वह सेटिंग लिखता है जिससे systemd नए सत्रों में यह विभाजन बनाए रखता है। फिर से लॉगिन करें या कंप्यूटर फिर शुरू करें।
 
 Background programs can't be kept apart from the desktop
@@ -33154,13 +33151,13 @@ NVIDIA ड्राइवर पैकेज ({}) इंस्टॉल है�
 Secure Boot is on. Check that the kernel trusts the key used to sign the module.
 Secure Boot चालू है। जाँचें कि मॉड्यूल पर हस्ताक्षर करने के लिए इस्तेमाल की गई कुंजी पर कर्नेल भरोसा करता है या नहीं।
 
-The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 सुधार में सिस्टम की रिपॉज़िटरी से NVIDIA का ड्राइवर ({}) और कर्नेल हेडर इंस्टॉल होंगे। इनसे इस कर्नेल के लिए ड्राइवर बनेगा। इसके बाद कंप्यूटर रीस्टार्ट करें। कंप्यूटर के पूछने पर ड्राइवर की साइनिंग कुंजी दर्ज करें (सिक्योर बूट)।
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
 सुधार में सिस्टम की रिपॉज़िटरी से NVIDIA का ड्राइवर ({}) और कर्नेल हेडर इंस्टॉल होंगे। इनसे इस कर्नेल के लिए ड्राइवर बनेगा। इसके बाद कंप्यूटर रीस्टार्ट करें।
 
-The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 सुधार में सिस्टम की NVIDIA रिपॉज़िटरी से इस कर्नेल के लिए बना ड्राइवर ({}) इंस्टॉल होगा। इसके बाद कंप्यूटर रीस्टार्ट करें। कंप्यूटर के पूछने पर ड्राइवर की साइनिंग कुंजी दर्ज करें (सिक्योर बूट)।
 
 The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done.
@@ -33187,7 +33184,7 @@ Intel का वीडियो ड्राइवर इंस्टॉल ह�
 Intel graphics can't decode videos
 Intel ग्राफ़िक्स वीडियो डिकोड नहीं कर सकता
 
-Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.
+Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterward decode on the Intel GPU, with a quarter of a core.
 Intel का वीडियो ड्राइवर ({}) इंस्टॉल नहीं है। इसलिए वीडियो डिकोड करने के लिए प्रोसेसर का इस्तेमाल होता है (4K और 60 फ़्रेम प्रति सेकंड पर पूरा एक कोर) या NVIDIA कार्ड को स्लीप से जगाया जाता है। सुधार में सिस्टम की रिपॉज़िटरी से ड्राइवर इंस्टॉल होगा। इसके बाद खुलने वाले वीडियो Intel GPU पर डिकोड होंगे और एक चौथाई कोर ही लगेगा।
 
 Install the Video Driver
@@ -33202,10 +33199,10 @@ Fedora's driver for the Intel graphics leaves out H.264 and HEVC (for their pate
 Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says.
 rpmfusion.org के निर्देशों के अनुसार RPM Fusion की “free” और “nonfree” रिपॉज़िटरी जोड़ें और {} इंस्टॉल करें।
 
-The fix installs it ({}, from RPM Fusion); videos opened afterwards use it.
+The fix installs it ({}, from RPM Fusion); videos opened afterward use it.
 सुधार में RPM Fusion का ड्राइवर ({}) इंस्टॉल होगा। इसके बाद खुलने वाले वीडियो इसका इस्तेमाल करेंगे।
 
-The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it.
+The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterward use it.
 सुधार में rpmfusion.org के निर्देशों के अनुसार रिलीज़ पैकेज से RPM Fusion की रिपॉज़िटरी जोड़ी जाएँगी और ड्राइवर ({}) इंस्टॉल होगा। इसके बाद खुलने वाले वीडियो इसका इस्तेमाल करेंगे।
 
 Install the Full Video Driver
@@ -33876,7 +33873,7 @@ Browser को ले जाने के लिए उसकी निजी �
 Browser can be moved once the windows of its other profiles are closed.
 Browser को ले जाने के लिए दूसरी प्रोफ़ाइलों की विंडो बंद करें।
 
-Browser cancelled the request because the window was not visible.
+Browser canceled the request because the window was not visible.
 विंडो दिखाई न देने के कारण Browser ने अनुरोध रद्द कर दिया।
 
 Browser cannot grant this permission.
@@ -36189,7 +36186,7 @@ Auto-tiling
 Banners and Deskbar
 बैनर और Deskbar
 
-Bell count colour:
+Bell count color:
 घंटी पर संख्या का रंग:
 
 Between windows
@@ -38176,7 +38173,7 @@ app_server ने अभी कोई डिस्प्ले नहीं ब�
 Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
 हर छूटे फ़्रेम के लिए app_server चित्र बनाने का कुल समय, हर चरण का समय, vblank के बाद की देरी और अन्य रुकावटें दर्ज करता है। Logs में “frames” खोजें। app_server फिर से शुरू होने तक रिकॉर्डिंग जारी रहती है।
 
-brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush’s gray hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
 brush में धूसर सुझाव इसी कंप्यूटर पर आपकी कमांड के छोटे मॉडल से आ सकते हैं। यह आपकी लिखी कमांड, फ़ोल्डर, इस शेल की पिछली कमांड, समय और दिन देखता है। इसे वरीयताएँ ▸ Terminal में चालू करें।
 
 On, but olo-complete isn’t running: brush starts it as you next type in it.
@@ -38353,7 +38350,7 @@ The Vault changed. Open the item again.
 This signing request expired.
 इस हस्ताक्षर अनुरोध का समय समाप्त हो गया है।
 
-This signing request was answered or cancelled.
+This signing request was answered or canceled.
 इस हस्ताक्षर अनुरोध का जवाब दिया गया या इसे रद्द कर दिया गया।
 
 {n} signing requests
@@ -39671,28 +39668,28 @@ Cancel Shut Down
 {} isn’t answering.
 {} जवाब नहीं दे रहा है।
 
-Log out cancelled
+Log out canceled
 लॉगआउट रद्द हुआ
 
-Restart cancelled
+Restart canceled
 रीस्टार्ट रद्द हुआ
 
-Shut down cancelled
+Shut down canceled
 शट डाउन रद्द हुआ
 
 {} stopped before it answered.
 {} जवाब देने से पहले बंद हो गया।
 
-Accent Colour
+Accent Color
 प्रमुख रंग
 
-Accent colour:
+Accent color:
 प्रमुख रंग:
 
-The project’s accent colour wasn’t changed: {}
+The project’s accent color wasn’t changed: {}
 प्रोजेक्ट का प्रमुख रंग नहीं बदला: {}
 
-The accent colour of “{}” wasn’t changed: {}
+The accent color of “{}” wasn’t changed: {}
 “{}” का प्रमुख रंग नहीं बदला: {}
 
 {} on {}, {}
@@ -39704,10 +39701,10 @@ The accent colour of “{}” wasn’t changed: {}
 Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
 “{}” का इस्तेमाल केवल उसी नेटवर्क पर करें जिस पर आप भरोसा करते हैं। वहाँ कोई दूसरा डिवाइस उसकी जगह जवाब दे सकता है और आप जो चलाते या दिखाते हैं, वह उसे मिल सकता है।
 
-{} changed the accent colour of the project “{}” to {}
+{} changed the accent color of the project “{}” to {}
 {} ने “{}” प्रोजेक्ट का प्रमुख रंग बदलकर {} किया
 
-{} removed the accent colour of the project “{}”
+{} removed the accent color of the project “{}”
 {} ने “{}” प्रोजेक्ट का प्रमुख रंग हटा दिया
 
 Rich Text (RTF)
@@ -39719,7 +39716,7 @@ fonts
 text sizes
 टेक्स्ट के आकार
 
-colours
+colors
 रंग
 
 underline
@@ -40794,7 +40791,7 @@ Bright colors for bold text
 Cancel Update Review
 अपडेट की समीक्षा रद्द करें
 
-Cancelled before changing Rex.
+Canceled before changing Rex.
 Rex में बदलाव से पहले रद्द कर दिया गया।
 
 Change Channel
@@ -41898,10 +41895,10 @@ Create an invitation, then compare the codes on both devices before you accept.
 Display P3 when available
 उपलब्ध होने पर Display P3
 
-Forward selection cancelled.
+Forward selection canceled.
 पोर्ट फ़ॉरवर्ड का चयन रद्द किया गया।
 
-Host selection cancelled.
+Host selection canceled.
 होस्ट का चयन रद्द किया गया।
 
 Hosts ({}/{})
@@ -41988,7 +41985,7 @@ The managed service didn’t confirm the restart. Check its Server window.
 The proxy returned an incomplete HTTP response.
 प्रॉक्सी ने अधूरा HTTP जवाब दिया।
 
-The request was cancelled.
+The request was canceled.
 अनुरोध रद्द किया गया।
 
 The selected host is unavailable.
@@ -42654,7 +42651,7 @@ Place in Tab
 Place the prompt, then press Return in the terminal to send it.
 प्रॉम्प्ट डालें और भेजने के लिए टर्मिनल में Enter दबाएँ।
 
-Placing the prompt was cancelled.
+Placing the prompt was canceled.
 प्रॉम्प्ट डालना रद्द किया गया।
 
 Prompt
@@ -42885,7 +42882,7 @@ Rex खुल रहा है…
 Opening app…
 ऐप खुल रहा है…
 
-Opening cancelled.
+Opening canceled.
 खोलना रद्द किया गया।
 
 Opening preview…
@@ -42918,7 +42915,7 @@ Resume Latest
 Review failed
 समीक्षा विफल रही
 
-Saving cancelled.
+Saving canceled.
 सहेजना रद्द किया गया।
 
 Switch…
@@ -43059,7 +43056,7 @@ Open Split
 Open Split starts the agent on the right. You choose when to send the prompt.
 “पैनल खोलें” एजेंट को दाईं ओर शुरू करता है। प्रॉम्प्ट कब भेजना है, यह आप तय करते हैं।
 
-Opening the agent was cancelled.
+Opening the agent was canceled.
 एजेंट खोलना रद्द किया गया।
 
 Opening {} on the right…
@@ -43143,7 +43140,7 @@ Copy Mode closed.
 Copy Pane Link
 पैनल का लिंक कॉपी करें
 
-Copy movement cancelled.
+Copy movement canceled.
 कॉपी मोड में कर्सर की चाल रद्द हुई।
 
 Could not attach to the destination. {}
@@ -43458,7 +43455,7 @@ This window is already closing.
 Too many file transfers are in progress.
 एक साथ बहुत सारी फ़ाइलें भेजी जा रही हैं।
 
-Transfer cancelled.
+Transfer canceled.
 ट्रांसफ़र रद्द हुआ।
 
 Unknown program
@@ -43722,10 +43719,10 @@ No available viewer can open this selection.
 No file block was created.
 कोई फ़ाइल ब्लॉक नहीं बना।
 
-Opening the link was cancelled.
+Opening the link was canceled.
 लिंक खोलना रद्द किया गया।
 
-Paste cancelled.
+Paste canceled.
 पेस्ट रद्द हुआ।
 
 Return to the shell prompt before changing folders.

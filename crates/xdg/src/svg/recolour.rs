@@ -140,7 +140,7 @@ impl Recolour {
             let number = |w: &str| w.parse::<f32>().map_err(|_| bad("not a number"));
             match words[..] {
                 [] => {}
-                ["ink", colour] => rules.ink = Some(hex(colour).ok_or_else(|| bad("not a colour"))?),
+                ["ink", colour] => rules.ink = Some(hex(colour).ok_or_else(|| bad("not a color"))?),
                 ["grey", hue, saturation] => rules.grey = Some((number(hue)?, number(saturation)?)),
                 ["turn", from, how @ ("by" | "to"), hue, saturation, lightness, ref rest @ ..] => {
                     let (lo, hi) = from.split_once('-').ok_or_else(|| bad("hues are LO-HI"))?;
@@ -159,12 +159,12 @@ impl Recolour {
                     rules.levels = levels.iter().map(|l| l.parse::<u8>().map_err(|_| bad("a level is 0 to 255"))).collect::<Result<_, _>>()?;
                 }
                 ["palette", ref colours @ ..] if colours.len() >= 2 => {
-                    rules.palette = colours.iter().map(|c| hex(c).ok_or_else(|| bad("not a colour"))).collect::<Result<_, _>>()?;
+                    rules.palette = colours.iter().map(|c| hex(c).ok_or_else(|| bad("not a color"))).collect::<Result<_, _>>()?;
                 }
                 ["gloss", amount] => rules.gloss = Some(number(amount)?),
                 ["outline", "none"] => rules.outline = Some((None, 0.0)),
-                ["outline", colour] => rules.outline = Some((Some(hex(colour).ok_or_else(|| bad("not a colour"))?), 1.0)),
-                ["outline", colour, opacity] => rules.outline = Some((Some(hex(colour).ok_or_else(|| bad("not a colour"))?), number(opacity)?.clamp(0.0, 1.0))),
+                ["outline", colour] => rules.outline = Some((Some(hex(colour).ok_or_else(|| bad("not a color"))?), 1.0)),
+                ["outline", colour, opacity] => rules.outline = Some((Some(hex(colour).ok_or_else(|| bad("not a color"))?), number(opacity)?.clamp(0.0, 1.0))),
                 ["greys", step] => rules.greys = Some(step.parse::<u8>().ok().filter(|s| *s > 0).ok_or_else(|| bad("a step is 1 to 255"))?),
                 _ => return Err(bad("not a rule")),
             }

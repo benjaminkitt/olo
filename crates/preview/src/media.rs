@@ -436,7 +436,7 @@ fn hevc_poster<R: std::io::Read + std::io::Seek>(
     Ok(())
 }
 
-/// "Colour" among a video's facts, when it's more than SDR's sRGB-ish:
+/// "Color" among a video's facts, when it's more than SDR's sRGB-ish:
 /// "HDR (PQ), BT.2020, mastered to 1,000 cd/m²", "HDR (HLG), BT.2020",
 /// "Display P3". (From the container; a stream that says it only in
 /// itself, AV1's sequence header, is shown right all the same.)
@@ -460,7 +460,7 @@ pub(crate) fn colour_row(c: &olo_images::hevc::Colour) -> Option<(String, String
         let n = if n >= 1000 { format!("{},{:03}", n / 1000, n % 1000) } else { n.to_string() };
         parts.push(format!("mastered to {n} cd/m²"));
     }
-    (!parts.is_empty()).then(|| ("Colour".into(), parts.join(", ")))
+    (!parts.is_empty()).then(|| ("Color".into(), parts.join(", ")))
 }
 
 /// A Matroska video track's colour (H.273's codes: matrix, primaries,

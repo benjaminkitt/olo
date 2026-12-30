@@ -2184,7 +2184,7 @@ fn a_cancel_once_the_video_is_encoded_seals_nothing() {
     cancelled.recv_timeout(HANG_GUARD).expect("the window stopped answering");
     go.send(()).unwrap();
     noted_unsealed(&video, &sealed);
-    assert!(shows(&video, "Export cancelled."), "{:?}", shown(&video));
+    assert!(shows(&video, "Export canceled."), "{:?}", shown(&video));
     assert_eq!(names_in(&dir), ["Clip.mp4"], "a cancelled export made a copy");
     assert_eq!(shown_document(&video), ("Clip.mp4".into(), true), "the edits were counted as exported");
 }

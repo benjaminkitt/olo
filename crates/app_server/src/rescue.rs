@@ -402,7 +402,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             // The first OutputsChanged can come from Battery Saver
             // while the settings are applied. Include the restored white.
             if let Err(e) = self.apply_display_color(o, &saved) {
-                warn!(output = o.name(), "colours: {e}");
+                warn!(output = o.name(), "colors: {e}");
             }
             reselect_panel |= self.power.capped_panel() == Some(name.as_str());
         }
@@ -452,7 +452,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// colours of their own: `apply_color` reads them so).
     fn set_safe_color(&mut self, o: &Output) {
         if let Err(e) = self.apply_color(o) {
-            warn!(output = o.name(), "colours: {e}");
+            warn!(output = o.name(), "colors: {e}");
         }
         if self.backend_data.vrr(o) == Some(true)
             && let Err(e) = self.backend_data.set_vrr(o, false)

@@ -1573,7 +1573,7 @@ fn off_centre(p: &Parts, out: &mut Vec<Finding>) {
         let d = if all == r { middle } else { all.center().y } - band.center().y;
         if d.abs() > 1.0 {
             let way = if d > 0.0 { "low" } else { "high" };
-            let text = format!("{name} sits {:.0} px {way} in its {:.0}-px band: centre it", d.abs(), band.height());
+            let text = format!("{name} sits {:.0} px {way} in its {:.0}-px band: center it", d.abs(), band.height());
             push(out, finding(Level::Review, "off-centre", text, band));
         }
     }

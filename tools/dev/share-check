@@ -124,7 +124,7 @@ def picture(path, size=None):
     if size and im.size != size:
         return f"{im.size[0]}×{im.size[1]}, not {size[0]}×{size[1]}"
     if len(im.getcolors(maxcolors=1 << 24) or [0, 0]) < 2:
-        return "one colour all over"
+        return "one color all over"
     return None
 
 
@@ -274,7 +274,7 @@ def portal_case(env, bus, types, what, size, asks, once=False, restore=False, re
         text, _ = p.communicate()
         text += "\n(no answer in 45 s)"
     if refuse:
-        cancelled = p.returncode != 0 and "Start: cancelled" in text and not os.path.exists(out)
+        cancelled = p.returncode != 0 and ("Start: canceled" in text or "Start: cancelled" in text) and not os.path.exists(out)
         say(cancelled, f"through the portal, {what}: the picker cancels", "" if cancelled else text[-200:])
     else:
         why = None if p.returncode == 0 else (text.strip().splitlines() or ["no output"])[-1]

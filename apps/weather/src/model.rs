@@ -64,7 +64,7 @@ layers! {
     TemperatureApparent = "temperatureApparent", "Feels like", Temperature, "How warm or cold it feels, with the wind and humidity.";
     DewPoint = "dewPoint", "Dew point", Temperature, "The temperature the air must cool to for its water to condense.";
     DewPointDepression = "dewPointDepression", "Dew point spread", TemperatureSpread, "The temperature less the dew point: small, and fog, low cloud or icing are likely.";
-    Humidity = "humidity", "Humidity", Percent, "How much water vapour the air holds, of what it could.";
+    Humidity = "humidity", "Humidity", Percent, "How much water vapor the air holds, of what it could.";
     WindSpeed = "windSpeed", "Wind", Speed, "The wind's speed 10 m above the ground.";
     WindGust = "windGust", "Gusts", Speed, "The wind's brief peaks (under 20 s) 10 m above the ground.";
     WindDirection = "windDirection", "Wind from", Direction, "Where the wind comes from, clockwise from north.";

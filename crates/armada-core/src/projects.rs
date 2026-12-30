@@ -148,8 +148,8 @@ impl ArmadaEngine {
         }
         if accent_changed {
             let line = match &now.accent {
-                Some(colour) => format!("changed the accent colour of the project “{}” to {colour}", now.name),
-                None => format!("removed the accent colour of the project “{}”", now.name),
+                Some(colour) => format!("changed the accent color of the project “{}” to {colour}", now.name),
+                None => format!("removed the accent color of the project “{}”", now.name),
             };
             self.person_acted_on_project(tree_id, &by, &line, serde_json::json!({ "did": "accent", "name": now.name, "from": old_accent, "to": now.accent }));
         }

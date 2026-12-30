@@ -4169,7 +4169,7 @@ mod tests {
         let (said, keyed) = (Menu::new("Project").item("Project Folder…", "folder").detail(why), Menu::new("Project").item("Project Folder…", "folder").keys("Cmd+D G"));
         // (An opener's keys come from the shortcuts it is known by: given here.)
         let colours = |enabled: bool, keys: Option<&'static str>| {
-            let mut colours = Menu::new("Accent Colour").open_with("Accent Colour…", "accent").item("None", "none").enabled(enabled);
+            let mut colours = Menu::new("Accent Color").open_with("Accent Color…", "accent").item("None", "none").enabled(enabled);
             colours.opener.as_mut().expect("its opener").keys = keys.map(SharedString::from);
             colours
         };
@@ -4199,7 +4199,7 @@ mod tests {
         let window = fields();
         let teal = crate::style::c(crate::theme::palette().hue(olo_theme::Hue::Teal));
         asked(&window, move |cx| {
-            let mut colours = Menu::new("Accent Colour").open_with("Accent Colour…", "accent").item("None", "none").enabled(false).item("Teal", "teal").swatch(teal).enabled(false);
+            let mut colours = Menu::new("Accent Color").open_with("Accent Color…", "accent").item("None", "none").enabled(false).item("Teal", "teal").swatch(teal).enabled(false);
             colours.opener.as_mut().expect("its opener").keys = Some("Cmd+D A".into());
             let menu = folder(Menu::new("Project"))
                 .enabled(false)
@@ -4221,7 +4221,7 @@ mod tests {
         for (name, value, detail, enabled) in [
             ("Project Folder…", Some(why), Some(why), false),
             ("Rename Project…", None, None, true),
-            ("Accent Colour", Some(why), Some(why), false),
+            ("Accent Color", Some(why), Some(why), false),
             ("Cedar Market", Some("Teal"), Some("5 of 10 running · 6 need you"), true),
             ("Studio Headphones", Some("80%"), Some("80%"), true),
         ] {

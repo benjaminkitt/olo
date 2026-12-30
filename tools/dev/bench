@@ -611,7 +611,7 @@ def judge_scroll(st, results, hz):
         if kind == "flick" and "glide" in r:
             st.extra["glide"] = f"worst {r['glide']['worst']:+.2f}"
             if abs(r["glide"]["worst"]) > 0.15:
-                st.failures.append(f"glide: a frame {r['glide']['worst']:+.0%} off its neighbours")
+                st.failures.append(f"glide: a frame {r['glide']['worst']:+.0%} off its neighbors")
         if r.get("frame_ms") and r["frame_ms"] > period * 1.25:
             st.failures.append(f"{kind}: a frame every {r['frame_ms']:.1f} ms, not {period:.1f}")
 

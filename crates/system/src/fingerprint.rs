@@ -164,7 +164,7 @@ fn describe_enroll(result: &str) -> &'static str {
     match result {
         "enroll-retry-scan" => "Try again",
         "enroll-swipe-too-short" => "Swipe was too short; try again",
-        "enroll-finger-not-centered" => "Centre your finger on the sensor",
+        "enroll-finger-not-centered" => "Center your finger on the sensor",
         "enroll-remove-and-retry" => "Lift your finger and try again",
         "enroll-duplicate" => "That finger is already enrolled",
         "enroll-data-full" => "The sensor has no room for more fingerprints",
@@ -224,9 +224,9 @@ pub fn describe(result: &str) -> &'static str {
     match result {
         "verify-retry-scan" => "Try again",
         "verify-swipe-too-short" => "Swipe was too short; try again",
-        "verify-finger-not-centered" => "Centre your finger on the sensor",
+        "verify-finger-not-centered" => "Center your finger on the sensor",
         "verify-remove-and-retry" => "Lift your finger and try again",
-        "verify-no-match" => "Fingerprint not recognised",
+        "verify-no-match" => "Fingerprint not recognized",
         "verify-disconnected" => "The fingerprint sensor was disconnected",
         _ => "The fingerprint sensor isn't working",
     }
@@ -372,7 +372,7 @@ mod tests {
     #[test]
     fn words() {
         assert_eq!(describe("verify-retry-scan"), "Try again");
-        assert_eq!(describe("verify-no-match"), "Fingerprint not recognised");
+        assert_eq!(describe("verify-no-match"), "Fingerprint not recognized");
         assert_eq!(describe("something-new"), "The fingerprint sensor isn't working");
     }
 }

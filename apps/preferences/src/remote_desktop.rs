@@ -676,7 +676,7 @@ fn enrol(link: &'static Link) {
     });
     // (Olo Doctor was never asked: the box can be ticked again.)
     if let Err(e) = started {
-        tracing::warn!("remote desktop: the enrolment can't be started: {e}");
+        tracing::warn!("remote desktop: the enrollment can't be started: {e}");
         let mut s = link.shared.lock().unwrap();
         s.enrolling = false;
         s.said = failed();

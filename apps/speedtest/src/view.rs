@@ -504,7 +504,7 @@ impl Speed {
 
         // Connection.
         let (place_figure, place_caption) = match &self.place {
-            Some((_, place, _)) if !place.colo.is_empty() => (place.colo.clone(), olo_kit::tr!("{}’s data centre", self.config.server.host)),
+            Some((_, place, _)) if !place.colo.is_empty() => (place.colo.clone(), olo_kit::tr!("{}’s data center", self.config.server.host)),
             Some(_) => ("–".into(), self.config.server.host.clone()),
             None => ("–".into(), self.config.server.host.clone()),
         };

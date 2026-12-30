@@ -4578,7 +4578,7 @@ fn event_item(ev: &ArmadaEvent, now: &Now, words: bool) -> Option<ActivityItem> 
             let job: olo_armada_proto::JobRecord = serde_json::from_value(ev.payload.clone()).ok()?;
             let line = match job.status {
                 olo_armada_proto::JobStatus::Succeeded => format!("job {} passed", job.name),
-                olo_armada_proto::JobStatus::Cancelled => format!("job {} was cancelled", job.name),
+                olo_armada_proto::JobStatus::Cancelled => format!("job {} was canceled", job.name),
                 _ => format!("job {} failed ({})", job.name, job.exit_code.map_or_else(|| "no exit code".to_owned(), |c| format!("exit {c}"))),
             };
             let wording = words.then(|| {
@@ -5100,7 +5100,7 @@ mod tests {
         }
         let page = list(&eng, &person("sam"), &[ActivityKind::Job], false);
         let lines = page.items.iter().map(|i| i.line.as_str()).collect::<Vec<_>>();
-        assert_eq!(lines, ["job build-j-8 failed (exit 101)", "job build-j-6 passed", "job build-j-5 was cancelled", "job build-j-4 passed", "job build-j-1 failed (exit 101)"]);
+        assert_eq!(lines, ["job build-j-8 failed (exit 101)", "job build-j-6 passed", "job build-j-5 was canceled", "job build-j-4 passed", "job build-j-1 failed (exit 101)"]);
         super::super::tests::ended(eng);
     }
 
@@ -10682,8 +10682,8 @@ mod tests {
             people(&tree_id),
             vec![
                 did("sam", "made b-1 the project’s lead".into(), ActivityTarget::Agent { handle: "b-1".into() }),
-                did("ana", "removed the accent colour of the project “Storefront”".into(), ActivityTarget::Unknown),
-                did("sam", "changed the accent colour of the project “Storefront” to teal".into(), ActivityTarget::Unknown),
+                did("ana", "removed the accent color of the project “Storefront”".into(), ActivityTarget::Unknown),
+                did("sam", "changed the accent color of the project “Storefront” to teal".into(), ActivityTarget::Unknown),
                 did("ana", "changed the folder of the project “Storefront” to ~/web".into(), ActivityTarget::Unknown),
                 did("sam", "renamed the project “Shop” to “Storefront”".into(), ActivityTarget::Unknown),
                 did("sam", format!("made the project “Shop”, in {shop}"), ActivityTarget::Unknown),

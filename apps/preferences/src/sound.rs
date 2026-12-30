@@ -392,7 +392,7 @@ fn voice_note(state: &voice::State, settings: &voice::Settings, devices: &Device
     let echo = if !settings.echo_cancellation {
         ""
     } else if state.echo_cancelling {
-        ", echo cancelled"
+        ", echo canceled"
     } else if devices.default_device(Kind::Output).is_some_and(|o| o.private) {
         ", no echo with headphones"
     } else {

@@ -377,7 +377,7 @@ impl Registration {
     fn client(&self) -> Result<Client, String> {
         match &*self.state.lock().unwrap_or_else(|e| e.into_inner()) {
             Approval::Granted(c) => Ok(c.clone()),
-            _ => Err(olo_kit::words::tr("Cancelled").into()),
+            _ => Err(olo_kit::words::tr("Canceled").into()),
         }
     }
 
@@ -458,7 +458,7 @@ pub fn plan(snaps: &[Snapshot], access: &Access) -> Result<Plan, String> {
     let mut plan = Plan { id: 0, rows: Vec::new(), problems: Vec::new(), parts: Vec::new() };
     let mut failed = None;
     for snap in snaps {
-        let registration = access.get(&snap.account).ok_or_else(|| olo_kit::words::tr("Cancelled").to_string())?;
+        let registration = access.get(&snap.account).ok_or_else(|| olo_kit::words::tr("Canceled").to_string())?;
         match plan_account(snap, registration) {
             Ok(mut part) => {
                 plan.rows.append(&mut part.rows);
@@ -868,7 +868,7 @@ pub fn apply(plan: Plan, socket: &str) -> Result<Report, String> {
         let registration = part.registration;
         if registration.socket != socket || registration.client().is_err() {
             let name = if part.label.is_empty() { part.account.clone() } else { part.label.clone() };
-            r.problems.push(Problem::error(&format!("{name} (account)"), None, olo_kit::tr!("Couldn’t send this account’s changes. {}", olo_kit::words::tr("Cancelled"))));
+            r.problems.push(Problem::error(&format!("{name} (account)"), None, olo_kit::tr!("Couldn’t send this account’s changes. {}", olo_kit::words::tr("Canceled"))));
             continue;
         }
         let titles = part.titles;

@@ -903,7 +903,7 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
                         session.kit("move", round(pick["content"]["x"] + 8), round(pick["content"]["y"] + 8))
                         session.click("Cancel", caption)
                         session.gone(caption)
-                        refused(lambda: result.result(timeout=8), "Host selection cancelled.")
+                        refused(lambda: result.result(timeout=8), "Host selection canceled.")
                     finally:
                         if any(same(w, pick) for w in session.screen()):
                             session.ipc("close", id=pick["id"])
@@ -1027,7 +1027,7 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
                                 check(source.is_socket() if not stop else not os.path.lexists(source),
                                       "The listener had not completed the change it reported.")
                             else:
-                                refused(lambda: result.result(timeout=8), "Forward selection cancelled.")
+                                refused(lambda: result.result(timeout=8), "Forward selection canceled.")
                                 check(os.path.lexists(source) == stop, "Declining changed the listener.")
                         finally:
                             for w in session.screen():
@@ -1120,7 +1120,7 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
                         if mode == "picker":
                             session.click("Cancel", picker)
                             session.gone(picker)
-                            refused(lambda: result.result(timeout=8), "Host selection cancelled.")
+                            refused(lambda: result.result(timeout=8), "Host selection canceled.")
                             workspace()
                             clean(only)
                             return
@@ -1170,7 +1170,7 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
                             check(not any(h["remote"] for h in invoke("inventory")["hosts"]),
                                   "The removed host stayed in the workspace.")
                         else:
-                            refused(lambda: result.result(timeout=8), CHANGED if mode == "stale" else "The request was cancelled.")
+                            refused(lambda: result.result(timeout=8), CHANGED if mode == "stale" else "The request was canceled.")
                             clean(records)
                             followed_by_rex(records)
                     finally:

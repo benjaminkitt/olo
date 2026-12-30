@@ -24,7 +24,7 @@ regularly frames came (a frame later than 1.5× the usual is a hitch,
 unless the content moved no more than a device pixel a frame meanwhile:
 the end of a glide, where there was nothing to draw in between),
 how evenly the content moved (each frame's step against the speed the
-input had; for the glide, against its neighbours, as it slows evenly),
+input had; for the glide, against its neighbors, as it slows evenly),
 frames that drew without moving, and how long the first move took to
 show after the first event. Prints a line each; --json prints them all;
 --trace every frame too.

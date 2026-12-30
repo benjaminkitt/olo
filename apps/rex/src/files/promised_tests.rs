@@ -103,7 +103,7 @@ fn stop_after_the_first_item_discards_the_unfinished_drop() {
                 hub.stop_transfer(&source.key, source.job_id().unwrap());
             };
             let (outcome, _) = tokio::join!(source.keep_drag(receive, claim(), later()), stop);
-            assert_eq!(outcome.unwrap_err(), "Transfer cancelled.");
+            assert_eq!(outcome.unwrap_err(), "Transfer canceled.");
             cleaned(dir).await;
             assert!(dir.read_dir().unwrap().next().is_none());
             assert!(source.job_id().is_none() && source.block.lock().unwrap().upload_progress.is_none());

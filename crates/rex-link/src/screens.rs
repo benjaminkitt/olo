@@ -333,7 +333,7 @@ pub(crate) fn write_all_cancellable(fd: i32, bytes: &[u8], cancels: &[CancelFd])
                 CancelFd::StdinEof(f) => stdin_is_eof(f, rev),
             };
             if cancelled {
-                return Err(io::Error::new(io::ErrorKind::BrokenPipe, "cancelled while writing stdout"));
+                return Err(io::Error::new(io::ErrorKind::BrokenPipe, "canceled while writing stdout"));
             }
         }
     }

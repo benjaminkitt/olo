@@ -4922,7 +4922,7 @@ impl Service {
             // Unrecognised `Activity::Blocked` dialog ("needs input (unrecognised dialog)")
             // or incomplete approval fragment is NEVER answered with `send`: escalate to the parent!
             if before.cls.state == SubagentLiveState::WaitingQuestion && !before.cls.recognized_question {
-                return err(format!("`{}` has an unrecognised dialog active: escalate it to the parent, never answer with `send`", entry.name.as_deref().unwrap_or(&entry.id)), 69);
+                return err(format!("`{}` has an unrecognized dialog active: escalate it to the parent, never answer with `send`", entry.name.as_deref().unwrap_or(&entry.id)), 69);
             }
             // Also reconcile transcript-only questions (`transcript_state == "waiting"`
             // while raw screen looks `Idle`/`Working`) so they go through the same
@@ -4939,7 +4939,7 @@ impl Service {
             };
             if eff_state == SubagentLiveState::WaitingQuestion {
                 if !before.cls.recognized_question && !spec.raw_keys.is_empty() {
-                    return err("a minder may only send chooser keys while a recognised screen question is active".into(), 69);
+                    return err("a minder may only send chooser keys while a recognized screen question is active".into(), 69);
                 }
                 // Non-approval question (screen-recognized or transcript-only):
                 // bound to the exact question and current rules generation (Astra R3 #2, Neon R3 #5).
@@ -4981,7 +4981,7 @@ impl Service {
                 // Outside a recognised non-approval question (at rest or working):
                 // never allow navigation/chooser `--key` flags (even alongside text!).
                 if !spec.raw_keys.is_empty() {
-                    return err("a minder may only send chooser keys while a recognised non-approval question is active; send text with `--enter` to steer at rest".into(), 69);
+                    return err("a minder may only send chooser keys while a recognized non-approval question is active; send text with `--enter` to steer at rest".into(), 69);
                 }
                 let st = self.lock();
                 if !Self::minder_owns(&st, me, &entry.id) {

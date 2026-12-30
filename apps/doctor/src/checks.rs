@@ -106,7 +106,7 @@ fn foreign_program(program: &str) -> Option<&'static str> {
         "gsd-media-keys" => en!("GNOME's media keys daemon ({})"),
         "gsd-power" => en!("GNOME's power daemon ({})"),
         "gsd-xsettings" => en!("GNOME's XSettings daemon ({})"),
-        "gsd-color" => en!("GNOME's colour daemon ({})"),
+        "gsd-color" => en!("GNOME's color daemon ({})"),
         _ => return None,
     })
 }
@@ -3064,7 +3064,7 @@ fn inotify_said(now: &[(&'static str, u64, u64)], used: u64, steps: Vec<Step>, o
         Some((_, limit)) => (
             Severity::Advice,
             Phrase(en!("Only {} files may be open at once on this computer"), vec![Number(limit)]),
-            Phrase(en!("Every program's open files count towards this computer's {}. With none left, no program can open a file."), vec![Number(limit)]),
+            Phrase(en!("Every program's open files count toward this computer's {}. With none left, no program can open a file."), vec![Number(limit)]),
         ),
         None => (
             Severity::Advice,
@@ -3893,7 +3893,7 @@ fn session_groups(roots: &Roots, r: &mut Report) {
         });
         return;
     }
-    let detail = r.describe("session-groups", Phrase(en!("Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart."), vec![Menu(&["Preferences", "Performance"]), Phrase(en!("Background programs give up their memory first"), vec![])]));
+    let detail = r.describe("session-groups", Phrase(en!("Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterward: log out and in again, or restart."), vec![Menu(&["Preferences", "Performance"]), Phrase(en!("Background programs give up their memory first"), vec![])]));
     r.findings.push(Finding {
         id: "session-groups".into(),
         severity: Severity::Advice,
@@ -4532,9 +4532,15 @@ fn gpu_driver(roots: &Roots, pcis: &[Pci], boot: Option<&Pci>, r: &mut Report) {
             }
             Some((_, false)) => {
                 let install = match (arch, secure_boot) {
-                    (true, true) => en!("The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot)."),
-                    (true, false) => en!("The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done."),
-                    (false, true) => en!("The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot)."),
+                    (true, true) => en!(
+                        "The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot)."
+                    ),
+                    (true, false) => {
+                        en!("The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.")
+                    }
+                    (false, true) => en!(
+                        "The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot)."
+                    ),
                     (false, false) => en!("The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done."),
                 };
                 parts.push(Phrase(install, vec![Data(driver.clone())]));
@@ -5482,7 +5488,7 @@ fn intel_video(roots: &Roots, pcis: &[Pci], r: &mut Report) {
             severity: Severity::Advice,
             title: en!("Intel graphics can't decode videos").into(),
             detail: en!(
-                "Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.",
+                "Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterward decode on the Intel GPU, with a quarter of a core.",
                 INTEL_MEDIA,
             ),
             fix: Some(Fix { label: en!("Install the Video Driver").into(), root: true, steps: vec![Step::InstallPackages { names: vec![INTEL_MEDIA.into()] }] }),
@@ -5533,8 +5539,8 @@ pub(crate) fn fedora_video(r: &mut Report, install: Option<(bool, Vec<Step>)>) {
     );
     let how = match install {
         None => en!("Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says."),
-        Some((true, _)) => en!("The fix installs it ({}, from RPM Fusion); videos opened afterwards use it."),
-        Some((false, _)) => en!("The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it."),
+        Some((true, _)) => en!("The fix installs it ({}, from RPM Fusion); videos opened afterward use it."),
+        Some((false, _)) => en!("The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterward use it."),
     };
     let detail = r.describe("video:intel", List(Join::Sentences, vec![Phrase(what, vec![]), Phrase(how, vec![Data(INTEL_MEDIA.into())])]));
     let fix = install.map(|(_, steps)| Fix { label: en!("Install the Full Video Driver").into(), root: true, steps });
@@ -6104,7 +6110,7 @@ fn panel_hdr(roots: &Roots, r: &mut Report) {
     if started_with {
         r.fine.push(Fine {
             title: "The built-in display's HDR is the kernel's to switch".into(),
-            detail: format!("Started with {arg}: Preferences ▸ Display ▸ Colour offers HDR, up to {peak:.0} cd/m²."),
+            detail: format!("Started with {arg}: Preferences ▸ Display ▸ Color offers HDR, up to {peak:.0} cd/m²."),
         });
         return;
     }
@@ -7190,7 +7196,7 @@ mod tests {
             [
                 "Installing kernel-devel-matched, gcc, make",
                 "Installing /usr/local/libexec/olo/olo-ec-storm",
-                "Labelling /usr/local/libexec/olo/olo-ec-storm for SELinux",
+                "Labeling /usr/local/libexec/olo/olo-ec-storm for SELinux",
                 "Writing /etc/systemd/system/olo-ec-storm.service",
                 "Reloading systemd for olo-ec-storm.service",
                 "Enabling olo-ec-storm.service",
@@ -10142,7 +10148,7 @@ WantedBy=multi-user.target
         let said = |roots: &Roots| scan(roots).find("tcp-bbr3").map(|f| f.fix.as_ref().unwrap().steps.iter().map(Step::describe).collect::<Vec<_>>());
         let install = [
             "Installing /usr/local/libexec/olo/olo-bbr3",
-            "Labelling /usr/local/libexec/olo/olo-bbr3 for SELinux",
+            "Labeling /usr/local/libexec/olo/olo-bbr3 for SELinux",
             "Writing /etc/systemd/system/olo-bbr3.service",
             "Reloading systemd for olo-bbr3.service",
             "Enabling olo-bbr3.service",
@@ -10203,7 +10209,7 @@ WantedBy=multi-user.target
             f.fix.as_ref().unwrap().steps.iter().map(Step::describe).collect::<Vec<_>>(),
             [
                 "Installing /usr/local/libexec/olo/olo-bbr3",
-                "Labelling /usr/local/libexec/olo/olo-bbr3 for SELinux",
+                "Labeling /usr/local/libexec/olo/olo-bbr3 for SELinux",
                 "Reloading systemd for olo-bbr3.service",
                 "Enabling olo-bbr3.service",
                 "Restarting olo-bbr3.service"
@@ -10298,7 +10304,7 @@ WantedBy=multi-user.target
         let said = |roots: &Roots| look(roots, true).find("graphics-pages").map(|f| f.fix.as_ref().unwrap().steps.iter().map(Step::describe).collect::<Vec<_>>());
         let install = [
             "Installing /usr/local/libexec/olo/olo-gpu-pages",
-            "Labelling /usr/local/libexec/olo/olo-gpu-pages for SELinux",
+            "Labeling /usr/local/libexec/olo/olo-gpu-pages for SELinux",
             "Writing /etc/systemd/system/olo-gpu-pages.service",
             "Reloading systemd for olo-gpu-pages.service",
             "Enabling olo-gpu-pages.service",
@@ -10425,7 +10431,7 @@ WantedBy=multi-user.target
         let said = |roots: &Roots| scan(roots).find("graphics-swap").map(|f| f.fix.as_ref().unwrap().steps.iter().map(Step::describe).collect::<Vec<_>>());
         let install = [
             "Installing /usr/local/libexec/olo/olo-gpu-memory",
-            "Labelling /usr/local/libexec/olo/olo-gpu-memory for SELinux",
+            "Labeling /usr/local/libexec/olo/olo-gpu-memory for SELinux",
             "Writing /etc/systemd/system/olo-gpu-memory.service",
             "Reloading systemd for olo-gpu-memory.service",
             "Enabling olo-gpu-memory.service",
