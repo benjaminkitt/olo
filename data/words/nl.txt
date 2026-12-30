@@ -7277,6 +7277,18 @@ Video exporteren
 Export Video…
 Video exporteren…
 
+Olo can’t edit this video.\n\n{}
+Olo kan deze video niet bewerken.\n\n{}
+
+The video couldn’t be trimmed.\n\n{}
+De video kon niet worden bijgesneden.\n\n{}
+
+Exported “{}”.
+‘{}’ is geëxporteerd.
+
+Done Cropping
+Bijsnijden voltooien
+
 Export canceled.
 Export geannuleerd.
 
@@ -12568,6 +12580,9 @@ Magic Keyboard with Touch ID and Numeric Keypad
 
 Magic Trackpad
 Magic Trackpad
+
+The messages moved, but Mail couldn’t restore every Gmail label.\n\n{}
+De berichten zijn verplaatst, maar Mail kon niet alle Gmail-labels herstellen.\n\n{}
 
 Mail
 Mail
@@ -24041,6 +24056,24 @@ Boom
 
 Tried with this kernel
 Geprobeerd met deze kernel
+
+{} kept
+{} bewaard
+
+1× (Normal)
+1× (Normaal)
+
+Trim Start
+Begin van de uitsnede
+
+Trim End
+Einde van de uitsnede
+
+Timeline
+Tijdlijn
+
+Mark: {}
+Markering: {}
 
 Trim
 Bijsnijden
@@ -40658,6 +40691,12 @@ Versnelt het typen en verzorgt externe bestanden, synchronisatie en activiteit.
 
 Temporary files
 Tijdelijke bestanden
+
+SSH rejected the temporary folder setting. Commands without a login shell may still use /tmp.
+SSH heeft de instelling voor de tijdelijke map geweigerd. Opdrachten zonder aanmeldshell gebruiken mogelijk nog steeds /tmp.
+
+sudo rejected the temporary folder setting. Commands run with sudo may still use /tmp.
+sudo heeft de instelling voor de tijdelijke map geweigerd. Opdrachten die je met sudo uitvoert, gebruiken mogelijk nog steeds /tmp.
 
 Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
 Rex heeft je wijzigingen opgeslagen, maar kon SSH niet opnieuw laden. Als nieuwe verbindingen nog de oude tijdelijke map gebruiken, laad dan de SSH-server van de host opnieuw.

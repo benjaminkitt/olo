@@ -259,7 +259,7 @@ impl FolderWin {
             let space_path = fetch_local_space.then(|| path.clone());
             to.send(FolderMsg::Listed { path, generation, result, free_bytes, host_state, resolved });
             if let Some(dir) = space_path {
-                let free = fs::fs_space(&dir).map(|(f, _)| f);
+                let free = fs::folder_free_bytes(&dir);
                 to.send(FolderMsg::FreeSpace { path: dir, generation: Some(generation), seq: None, free_bytes: free });
             }
             olo_xdg::open::warm(kinds);

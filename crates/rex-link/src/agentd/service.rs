@@ -953,6 +953,14 @@ impl Live {
         Some((id.to_owned(), Activity::of(record["state"].as_str().unwrap_or_default()), record["msg"].as_str().or_else(|| record["title"].as_str()).map(str::to_owned)))
     }
 
+    /// Only a prompt at launch has no transcript length. A later send
+    /// records the length, even when the file is missing (zero).
+    fn blank_start_deadline(&self, expected: Option<u64>, out_seq: u64) -> Option<u64> {
+        let start = self.expects?;
+        (start.transcript_len.is_none() && Some(start.seq) == expected && !self.seen_working && self.out_seq == out_seq && matches!(self.activity().0, Activity::Idle | Activity::Blocked))
+            .then_some(start.until_ms)
+    }
+
     fn activity(&self) -> (Activity, Option<String>) {
         self.statuses.iter().max_by_key(|(_, a, _)| a.rank()).map(|(_, a, msg)| (*a, msg.clone())).unwrap_or_default()
     }
@@ -2303,7 +2311,7 @@ impl Service {
                     r.out_seq == live.out_seq
                         && r.activity == activity
                         && (activity != Activity::Error || r.status_msg == status_msg)
-                        && !(start_expired && r.cls.summary.as_deref() == Some(state::STARTING))
+                        && !(r.cls.summary.as_deref() == Some(state::STARTING) && (start_expired || live.blank_start_deadline(r.expected, r.out_seq).is_some_and(|until| now_unix_ms() >= until)))
                 })
             {
                 let survey_pending = match live.survey {
@@ -2337,7 +2345,7 @@ impl Service {
         let mut live_read = false;
         let mut rpc_failed = false;
         let mut my_seq = 0u64;
-        let (cls, screen) = match self.screen_under_survey(entry, usize::from(rows), deadline, &mut survey).await {
+        let (mut cls, screen) = match self.screen_under_survey(entry, usize::from(rows), deadline, &mut survey).await {
             Ok((screen, seq)) => {
                 live_read = true;
                 my_seq = seq;
@@ -2380,6 +2388,17 @@ impl Service {
             ordered = live_read && my_seq > live.accepted_seq;
             if ordered {
                 live.accepted_seq = my_seq;
+                // A failed read also looks like an empty tab. Only a fresh
+                // screen for the same startup prompt can ask for help.
+                if cls.state == SubagentLiveState::Working
+                    && cls.summary.as_deref() == Some(state::STARTING)
+                    && screen.trim().is_empty()
+                    && live.blank_start_deadline(expected, out_seq).is_some_and(|until| now_unix_ms() >= until)
+                    && live.activity().0 == activity
+                {
+                    cls.state = SubagentLiveState::WaitingQuestion;
+                    cls.summary = Some("Check the agent's tab. It is still blank after two minutes.".into());
+                }
                 if cls.state == SubagentLiveState::Working && cls.summary.as_deref() != Some(state::STARTING) {
                     live.recovered = None;
                 }
@@ -4430,6 +4449,8 @@ impl Service {
         let started_ms = to_unix_ms(entry.started_at).max(0) as u64;
         let at_prompt = cls.summary.as_deref() == Some(state::AT_PROMPT);
         let mut look_again = None;
+        let starting = cls.state == SubagentLiveState::Working && cls.summary.as_deref() == Some(state::STARTING);
+        let blank_start = starting && looked.screen.trim().is_empty();
         // (A question told, and now a working indicator on the screen with no
         // box on it, a call beside the question at work: read again, with
         // its conversation's file, before Working is told in its place, as
@@ -4469,7 +4490,8 @@ impl Service {
                 live.unconfirmed = false;
                 live.confirm_in_flight = None;
             }
-            if cls.state != SubagentLiveState::Idle && !(cls.state == SubagentLiveState::Working && cls.summary.as_deref() == Some(state::STARTING)) {
+            // The request to check a blank tab is no evidence of work.
+            if cls.state != SubagentLiveState::Idle && !starting && !(cls.state == SubagentLiveState::WaitingQuestion && looked.screen.trim().is_empty()) {
                 live.seen_working = true;
             }
             if state::takes_up(cls.in_turn, read_expecting, live.expects)
@@ -4478,9 +4500,18 @@ impl Service {
                 live.answers = Some(given.cursor);
             }
             let kept = match cls.state {
-                SubagentLiveState::Working if entry.cli == olo_rex_link::agents::AgentCli::Agy && cls.summary.as_deref() == Some(state::STARTING) => {
-                    live.expects.map(|x| x.until_ms).filter(|until| *until > now_unix_ms())
+                SubagentLiveState::Working if blank_start => {
+                    let until = live.blank_start_deadline(read_expecting, looked.pre_read_out_seq);
+                    if until.is_some_and(|due| due <= now_unix_ms()) {
+                        // The deadline passed between the read and arming
+                        // the timer. The next look skips the cached frame.
+                        live.poke.notify_one();
+                        None
+                    } else {
+                        until
+                    }
                 }
+                SubagentLiveState::Working if starting && entry.cli == olo_rex_link::agents::AgentCli::Agy => live.expects.map(|x| x.until_ms).filter(|until| *until > now_unix_ms()),
                 SubagentLiveState::Idle | SubagentLiveState::Done => match state::rest_now(now_unix_ms(), started_ms, live.seen_working, at_prompt, live.expects, None) {
                     state::Rest::Kept { until_ms } => Some(until_ms),
                     state::Rest::Told { .. } => None,
@@ -4532,8 +4563,12 @@ impl Service {
             let (service, id) = (self.clone(), id.to_owned());
             tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(until_ms.saturating_sub(now_unix_ms()) + 150)).await;
-                if !service.lock().frozen {
-                    service.poke(&id);
+                let st = service.lock();
+                if !st.frozen
+                    && let Some(live) = st.live.get(&id)
+                    && (!blank_start || live.held_until == Some(until_ms))
+                {
+                    live.poke.notify_one();
                 }
             });
         }
@@ -10649,6 +10684,73 @@ mod box_tests {
         service.expect_work(&entry, 7, Duration::ZERO, false);
         let reply = target.ask("watch", &["worker", "--on", "question", "--timeout", "2", "--json"]).await;
         assert!(reply.ok && reply.data["state"] == "waiting_question", "{reply:?}");
+    }
+
+    #[tokio::test]
+    async fn a_watch_reports_a_blank_prompted_tab_without_more_output() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let service = &target.mock.service;
+        let entry = service.lock().reg.entries[0].clone();
+        *target.screen.lock().unwrap() = json!({"content": "  \n\n "});
+        service.expect_work(&entry, 0, Duration::from_millis(500), false);
+        let initial = target.ask("status", &["worker", "--json"]).await;
+        assert!(initial.ok && initial.data["state"] == "working" && initial.data["summary"] == "starting", "{initial:?}");
+
+        // No more output or status requests. The watch needs an event.
+        service.watch_child(&entry);
+        service.poke(&entry.id);
+        let reply = target.ask("watch", &["worker", "--since", "0", "--no-standing", "--on", "question", "--timeout", "3", "--json"]).await;
+        assert!(reply.ok && reply.data["state"] == "waiting_question" && reply.data["summary"].as_str().is_some_and(|s| s.contains("blank")), "{reply:?}");
+        let status = target.ask("status", &["worker", "--json"]).await;
+        assert!(status.ok && status.data["running"] == true && status.data["state"] == "waiting_question" && status.data["answers"].is_null(), "{status:?}");
+
+        // A late turn can still answer the original prompt.
+        let file = service.paths.dir.join("late.jsonl");
+        let prompt = json!({"type":"user","message":{"role":"user","content":"Check the port"}});
+        let done = json!({"type":"assistant","message":{"id":"a","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Port checked."}]}});
+        std::fs::write(&file, format!("{prompt}\n{done}\n")).unwrap();
+        *target.screen.lock().unwrap() = json!({"content": "● Port checked.\n────────────────────────\n❯ \n────────────────────────\n"});
+        {
+            let mut st = service.lock();
+            st.reg.entries[0].transcript_path = Some(file.display().to_string());
+            st.live.get_mut(&entry.id).unwrap().out_seq += 1;
+        }
+        service.poke(&entry.id);
+        let answer = target.ask("watch", &["worker", "--since", &reply.data["cursor"].to_string(), "--on", "done", "--timeout", "3", "--json"]).await;
+        assert!(answer.ok && answer.data["answers"] == 0 && answer.data["last_message"] == "Port checked.", "{answer:?}");
+        assert!(target.writes.lock().unwrap().is_empty());
+        service.exit(&entry.id, None);
+    }
+
+    #[tokio::test]
+    async fn a_blank_tab_only_calls_for_help_while_starting_a_prompt() {
+        use olo_rex_link::agents::AgentCli;
+        const BUSY: &str = "✻ Thinking… (2s)\n────────────────────────\n❯ \n────────────────────────\n  esc to interrupt\n";
+        for (cli, expected, screen, state) in [
+            (AgentCli::Codex, Some(false), json!({"content": ""}), "waiting_question"),
+            (AgentCli::Agy, Some(false), json!({"content": "\n"}), "waiting_question"),
+            (AgentCli::Claude, None, json!({"content": ""}), "working"),
+            (AgentCli::Claude, Some(true), json!({"content": ""}), "working"),
+            (AgentCli::Claude, Some(false), json!({}), "working"),
+            (AgentCli::Claude, Some(false), json!({"content": BUSY}), "working"),
+        ] {
+            let target = MessageTarget::new(cli, None).await;
+            let service = &target.mock.service;
+            let entry = service.lock().reg.entries[0].clone();
+            *target.screen.lock().unwrap() = screen.clone();
+            if let Some(later_send) = expected {
+                service.expect_work(&entry, 0, Duration::ZERO, later_send);
+            }
+            let status = target.ask("status", &["worker", "--json"]).await;
+            assert!(status.ok && status.data["state"] == state, "{cli:?}, {expected:?}, {screen}: {status:?}");
+            if screen["content"] == BUSY {
+                assert_eq!(status.data["answers"], 0, "{status:?}");
+                *target.screen.lock().unwrap() = json!({"content": ""});
+                service.reset_edge(&entry, false);
+                let redraw = target.ask("status", &["worker", "--json"]).await;
+                assert!(redraw.ok && redraw.data["state"] == "working", "{redraw:?}");
+            }
+        }
     }
 
     #[tokio::test]

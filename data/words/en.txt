@@ -2402,6 +2402,10 @@ Export Flattened PDF
 Export Flattened PDF…
 Export Video
 Export Video…
+Olo can’t edit this video.\n\n{}
+The video couldn’t be trimmed.\n\n{}
+Exported “{}”.
+Done Cropping
 Export canceled.
 Exporting… {}%
 Export…
@@ -4151,6 +4155,7 @@ Made {}
 Magenta
 Magic Keyboard with Touch ID and Numeric Keypad
 Magic Trackpad
+The messages moved, but Mail couldn’t restore every Gmail label.\n\n{}
 Mail
 Mail and Calendar sign in to Fastmail with an app password of each account’s own, with access to mail and calendars. Tick what each account is used for: Mail looks in its new mail for one-time codes, Calendar shows its calendars.
 Mail for {}
@@ -7957,6 +7962,12 @@ Transport:
 Trash
 Tree
 Tried with this kernel
+{} kept
+1× (Normal)
+Trim Start
+Trim End
+Timeline
+Mark: {}
 Trim
 Trim to Selection
 Trim…
@@ -13411,6 +13422,8 @@ Sessions used in:
 Set Up Account…
 Speeds up typing and powers remote files, sync and activity.
 Temporary files
+SSH rejected the temporary folder setting. Commands without a login shell may still use /tmp.
+sudo rejected the temporary folder setting. Commands run with sudo may still use /tmp.
 Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
 Tweaks
 Updates automatically when you connect.

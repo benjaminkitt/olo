@@ -7277,6 +7277,18 @@ Exportar vídeo
 Export Video…
 Exportar vídeo…
 
+Olo can’t edit this video.\n\n{}
+Olo no puede editar este vídeo.\n\n{}
+
+The video couldn’t be trimmed.\n\n{}
+No se pudo recortar el vídeo.\n\n{}
+
+Exported “{}”.
+Se ha exportado «{}».
+
+Done Cropping
+Aplicar recorte
+
 Export canceled.
 Exportación cancelada.
 
@@ -12568,6 +12580,9 @@ Magic Keyboard con Touch ID y teclado numérico
 
 Magic Trackpad
 Magic Trackpad
+
+The messages moved, but Mail couldn’t restore every Gmail label.\n\n{}
+Los mensajes se han movido, pero Mail no ha podido restaurar todas las etiquetas de Gmail.\n\n{}
 
 Mail
 Mail
@@ -24041,6 +24056,24 @@ Tree
 
 Tried with this kernel
 Probado con este núcleo
+
+{} kept
+Se conserva {}
+
+1× (Normal)
+1× (Normal)
+
+Trim Start
+Inicio del recorte
+
+Trim End
+Fin del recorte
+
+Timeline
+Línea de tiempo
+
+Mark: {}
+Marca: {}
 
 Trim
 Recortar
@@ -40658,6 +40691,12 @@ Agiliza la escritura y permite acceder a archivos, sincronizar y ver la activida
 
 Temporary files
 Archivos temporales
+
+SSH rejected the temporary folder setting. Commands without a login shell may still use /tmp.
+SSH rechazó la configuración de la carpeta temporal. Los comandos que se ejecutan sin un intérprete de inicio de sesión podrían seguir usando /tmp.
+
+sudo rejected the temporary folder setting. Commands run with sudo may still use /tmp.
+sudo rechazó la configuración de la carpeta temporal. Los comandos que se ejecutan con sudo podrían seguir usando /tmp.
 
 Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
 Rex guardó los cambios, pero no pudo recargar SSH. Si las conexiones nuevas siguen usando la carpeta temporal anterior, vuelve a cargar el servidor SSH del equipo.

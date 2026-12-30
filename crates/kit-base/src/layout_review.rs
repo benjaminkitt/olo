@@ -952,13 +952,16 @@ fn crowded_lines(p: &Parts, ppp: f32, out: &mut Vec<Finding>) {
         for b in &lines[i + 1..] {
             let flat = a.width() > a.height() && b.width() > b.height();
             let upright = a.height() > a.width() && b.height() > b.width();
-            let (overlap, gap) = if flat {
-                (a.max.x.min(b.max.x) - a.min.x.max(b.min.x), (b.min.y - a.max.y).max(a.min.y - b.max.y))
+            let (overlap, end, start) = if flat {
+                (a.max.x.min(b.max.x) - a.min.x.max(b.min.x), a.max.y.min(b.max.y), a.min.y.max(b.min.y))
             } else if upright {
-                (a.max.y.min(b.max.y) - a.min.y.max(b.min.y), (b.min.x - a.max.x).max(a.min.x - b.max.x))
+                (a.max.y.min(b.max.y) - a.min.y.max(b.min.y), a.max.x.min(b.max.x), a.min.x.max(b.min.x))
             } else {
                 continue;
             };
+            // Count the pixels between snapped edges. At 1.25× a five-pixel
+            // gap can subtract to slightly less than four points.
+            let gap = if whole(end * ppp) && whole(start * ppp) { device_span(end, start, ppp) as f32 / ppp } else { start - end };
             let shorter = if flat { a.width().min(b.width()) } else { a.height().min(b.height()) };
             // (A scroll view's frame and its bars and rows inside it are
             // the kit's, drawn so.)

@@ -7213,6 +7213,18 @@ Export Video
 Export Video…
 동영상 내보내기…
 
+Olo can’t edit this video.\n\n{}
+Olo에서 이 동영상을 편집할 수 없습니다.\n\n{}
+
+The video couldn’t be trimmed.\n\n{}
+동영상을 다듬을 수 없습니다.\n\n{}
+
+Exported “{}”.
+“{}” 파일을 내보냈습니다.
+
+Done Cropping
+자르기 완료
+
 Export canceled.
 내보내기를 취소했습니다.
 
@@ -12459,6 +12471,9 @@ Magic Keyboard with Touch ID and Numeric Keypad
 
 Magic Trackpad
 Magic Trackpad
+
+The messages moved, but Mail couldn’t restore every Gmail label.\n\n{}
+메시지를 이동했지만 Mail에서 Gmail 라벨을 모두 복원하지는 못했습니다.\n\n{}
 
 Mail
 Mail
@@ -23877,6 +23892,24 @@ Tree
 
 Tried with this kernel
 이 커널에서 확인
+
+{} kept
+{} 유지
+
+1× (Normal)
+1× (보통)
+
+Trim Start
+다듬기 시작점
+
+Trim End
+다듬기 끝점
+
+Timeline
+타임라인
+
+Mark: {}
+표시: {}
 
 Trim
 다듬기
@@ -40239,6 +40272,12 @@ Speeds up typing and powers remote files, sync and activity.
 
 Temporary files
 임시 파일
+
+SSH rejected the temporary folder setting. Commands without a login shell may still use /tmp.
+SSH가 임시 폴더 설정을 거부했습니다. 로그인 셸 없이 실행하는 명령은 계속 /tmp를 사용할 수 있습니다.
+
+sudo rejected the temporary folder setting. Commands run with sudo may still use /tmp.
+sudo가 임시 폴더 설정을 거부했습니다. sudo로 실행하는 명령은 계속 /tmp를 사용할 수 있습니다.
 
 Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
 Rex가 변경 사항을 저장했지만 SSH를 다시 불러오지 못했습니다. 새 연결에서도 이전 임시 폴더를 사용한다면 호스트의 SSH 서버를 다시 불러오세요.

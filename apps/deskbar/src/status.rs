@@ -925,12 +925,30 @@ unsafe extern "C" {
     fn tzset();
 }
 
+/// Keep the clock and its menu on Calendar's sample date and local time.
+pub fn clock_now() -> i64 {
+    if crate::desktop() != crate::Desktop::Picture {
+        return crate::now_secs() as i64;
+    }
+    // SAFETY: mktime writes to our local tm. It determines daylight saving.
+    unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        tm.tm_year = 2026 - 1900;
+        tm.tm_mon = 11 - 1;
+        tm.tm_mday = 18;
+        tm.tm_hour = 10;
+        tm.tm_min = 30;
+        tm.tm_isdst = -1;
+        libc::mktime(&mut tm) as i64
+    }
+}
+
 fn local_now() -> libc::tm {
     // SAFETY: localtime_r writes into the zeroed struct we own.
     unsafe {
         // Pick up a time zone changed since the last tick.
         tzset();
-        let t = libc::time(std::ptr::null_mut());
+        let t = clock_now() as libc::time_t;
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&t, &mut tm);
         tm

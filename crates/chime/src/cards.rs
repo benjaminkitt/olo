@@ -48,7 +48,9 @@ pub fn cards(root: &Path) -> Vec<Card> {
                 })
                 .collect();
             playback.sort();
-            Some(Card { index, id, usb: dir.join("usbid").exists(), playback })
+            // The card list can identify USB audio even when the card has no usbid file.
+            let driver = rest.split_once("]:").and_then(|(_, tail)| tail.split_whitespace().next());
+            Some(Card { index, id, usb: driver == Some("USB-Audio") || dir.join("usbid").exists(), playback })
         })
         .collect()
 }
@@ -71,6 +73,16 @@ mod tests {
         let p = root.join(path);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, text).unwrap();
+    }
+
+    #[test]
+    fn a_usb_card_without_usbid_cannot_hide_the_laptops_speakers() {
+        let dir = test_dir::new("olo-chime-usb-");
+        let root = dir.path();
+        write(root, "proc/asound/cards", " 0 [Display]: USB-Audio - Studio Display\n 1 [PCH]: HDA-Intel - HDA Intel PCH\n");
+        write(root, "proc/asound/card0/pcm0p/info", "id: USB Audio\n");
+        write(root, "proc/asound/card1/pcm0p/info", "id: ALC3287 Analog\n");
+        assert_eq!(built_in(&cards(root)).unwrap().id, "PCH");
     }
 
     /// The ThinkPad P1's cards, as its /proc says: NVIDIA's HDMI only,

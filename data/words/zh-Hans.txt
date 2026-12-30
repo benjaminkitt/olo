@@ -7213,6 +7213,18 @@ Export Video
 Export Video…
 导出视频…
 
+Olo can’t edit this video.\n\n{}
+Olo 无法编辑此视频。\n\n{}
+
+The video couldn’t be trimmed.\n\n{}
+无法修剪此视频。\n\n{}
+
+Exported “{}”.
+已导出“{}”。
+
+Done Cropping
+完成裁剪
+
 Export canceled.
 已取消导出。
 
@@ -12459,6 +12471,9 @@ Magic Keyboard with Touch ID and Numeric Keypad
 
 Magic Trackpad
 Magic Trackpad
+
+The messages moved, but Mail couldn’t restore every Gmail label.\n\n{}
+邮件已移动，但 Mail 未能恢复所有 Gmail 标签。\n\n{}
 
 Mail
 Mail
@@ -23877,6 +23892,24 @@ Tree
 
 Tried with this kernel
 已在此内核上试过
+
+{} kept
+保留 {}
+
+1× (Normal)
+1×（正常）
+
+Trim Start
+修剪起点
+
+Trim End
+修剪终点
+
+Timeline
+时间轴
+
+Mark: {}
+标记：{}
 
 Trim
 修剪
@@ -40239,6 +40272,12 @@ Speeds up typing and powers remote files, sync and activity.
 
 Temporary files
 临时文件
+
+SSH rejected the temporary folder setting. Commands without a login shell may still use /tmp.
+SSH 拒绝了临时文件夹设置。不通过登录 Shell 执行的命令可能仍会使用 /tmp。
+
+sudo rejected the temporary folder setting. Commands run with sudo may still use /tmp.
+sudo 拒绝了临时文件夹设置。通过 sudo 执行的命令可能仍会使用 /tmp。
 
 Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
 Rex 已保存更改，但无法重新加载 SSH。如果新连接仍使用原来的临时文件夹，请重新加载主机的 SSH 服务器。

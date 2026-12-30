@@ -6,6 +6,78 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Terminal's Coding Agents page
+
+*10:40*
+
+The screenshot driver opens Coding Agents and checks that the tab group option is visible before saving the picture.
+
+![Terminal's Coding Agents page](2026-12-30/104006-terminal-s-coding-agents-page.png)
+
+### The old Terminal capture
+
+*10:40*
+
+The Terminal scene used to save General as a picture of the coding agent options.
+
+![The old Terminal capture](2026-12-30/104005-the-old-terminal-capture.png)
+
+### Space for Tracker and Quick Look
+
+*10:40*
+
+The sample folder leaves a gap before the poster. Its free space comes from the sample disk.
+
+![Space for Tracker and Quick Look](2026-12-30/104004-space-for-tracker-and-quick-look.png)
+
+### Quick Look covered Reload
+
+*10:40*
+
+The poster covered the right side of the Pictures window, including the last part of the free space label.
+
+![Quick Look covered Reload](2026-12-30/104004-quick-look-covered-reload.png)
+
+### Viewer keeps the crop while the movie is paused
+
+*10:07*
+
+Dragging the right edge widened the crop to 192 × 72 pixels. Play and the speed menu still work without clearing the selection.
+
+![Viewer keeps the crop while the movie is paused](2026-12-30/100704-viewer-keeps-the-crop-while-the-movie-is-paused.png)
+
+### Rex keeps the warning after a partial change
+
+*10:07*
+
+This host saved the temporary folder for logins. SSH rejected its own setting, so Rex explains which commands may still use /tmp.
+
+![Rex keeps the warning after a partial change](2026-12-30/100704-rex-keeps-the-warning-after-a-partial-change.png)
+
+### Mail reports a partial Undo
+
+*10:01*
+
+Gmail moved the messages back but refused a label. Mail explains the result in the window language and shows the server’s reply below it.
+
+![Mail reports a partial Undo](2026-12-30/100100-mail-reports-a-partial-undo.png)
+
+### Viewer gives the timeline room in a short tile
+
+*09:49*
+
+The picture and playback controls stay on the left. In this Italian window the timeline, editing controls and saved filename fit on the right.
+
+![Viewer gives the timeline room in a short tile](2026-12-30/094901-viewer-gives-the-timeline-room-in-a-short-tile.png)
+
+### Viewer fits video controls into a vertical third
+
+*09:49*
+
+The second row keeps Show in Tracker, Export and Done available after saving a video. The status shows as much of the translated message as fits.
+
+![Viewer fits video controls into a vertical third](2026-12-30/094900-viewer-fits-video-controls-into-a-vertical-third.png)
+
 ### A private OTalk window in the German Deskbar
 
 *09:36*

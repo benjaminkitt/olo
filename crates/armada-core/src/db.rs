@@ -5629,11 +5629,12 @@ impl FindIn {
     }
 }
 
-/// What [`Db::count_activity_older`] counts an event `e` as: its act, a person's message and
-/// a reply to a person each apart from the rest of what people did.
+/// Keep messages and replies separate from other actions by people.
+/// Pin requests have different readers from other requests for attention.
 fn counted_as() -> String {
     format!(
-        "CASE WHEN e.act = 'people' AND e.act_key = '{}' THEN '{COUNT_WROTE}' WHEN e.act = 'people' AND substr(e.act_key, 1, {}) = '{}' THEN '{COUNT_REPLIED}' ELSE e.act END",
+        "CASE WHEN e.act = 'people' AND e.act_key = '{}' THEN '{COUNT_WROTE}' WHEN e.act = 'people' AND substr(e.act_key, 1, {}) = '{}' THEN '{COUNT_REPLIED}'
+         WHEN e.act = 'wants' AND e.act_key GLOB 'pin-ask:*' THEN '{COUNT_PIN_ASK}' ELSE e.act END",
         act::PERSONS_MESSAGE,
         act::REPLY_TO.len(),
         act::REPLY_TO
@@ -5643,6 +5644,7 @@ fn counted_as() -> String {
 /// A person's message to an agent, and an agent's reply to a person, in [`ActCounts`].
 pub const COUNT_WROTE: &str = "wrote";
 pub const COUNT_REPLIED: &str = "replied";
+pub const COUNT_PIN_ASK: &str = "pin_ask";
 
 /// A pin's changes in a row ([`Db::pin_run`]).
 #[derive(Clone, Debug)]

@@ -10790,8 +10790,9 @@ mark), sandboxed (home read-only, no network). `olo-chime --boot`:
 
 * waits for the built-in sound card (not USB, not only HDMI) and for
   udev to have finished with it, so ALSA's mixer is as it was last
-  (`alsactl` from 90-alsa-restore.rules): inotify on /run/udev/data,
-  20 s at most;
+  (`alsactl` from 90-alsa-restore.rules). It waits up to 20 seconds
+  for the control and speaker devices. It watches `/run/udev/data` and
+  `/dev/snd` with inotify, starting at an existing parent if needed.
 * plays nothing if anyone on the computer turned the start-up sound
   off; else the chime of whoever changed their settings last;
 * plays nothing if the speakers are muted (after marking, below): as
@@ -13069,6 +13070,31 @@ panel's foot, started in no box and went unseen (Armada's Providers in
 the smallest tile, a sentence at y 210 to 225 where the page ends at
 206, 2026-12-09). Inside that box, it is in the innermost box it starts
 in, as before (a segmented control's slot, a well in the page).
+
+## README and website screenshots
+
+Run `/usr/bin/python3 tools/dev/readme-shots --list` to see the scenes.
+The driver starts an Agent Screen at 1920 × 1080 points at 2×. It
+needs Bubblewrap, user namespaces and Pillow for the system Python.
+Use a folder of complete programs for `OLO_SHOTS_BUILD`. The worker
+mounts it read-only as `/programs` and cannot follow links back to the
+checkout. For a CPU-only run, set `OLO_SHOTS_SOFTWARE=1`.
+
+The worker has a private home, network, process list and runtime
+directory. Keep `/usr/share` in its data search path so Vulkan can find
+the software renderer. The Terminal scene creates its repositories
+in that home with Git hooks and inherited settings disabled. The
+Deskbar widgets, disk space, date and transcript use sample data.
+Use `/usr/bin/python3 tools/dev/readme-shots-check` for the isolation
+and interrupted capture checks with stand-ins.
+
+Set `OLO_SHOTS_OUT` to an existing empty folder for review. Only one
+run can write to a folder at a time. The driver stages the whole set
+after the screens stop, then replaces each PNG atomically. If a
+rename fails, check which pictures reached the destination. A failed
+run prints the path to its private workspace. Inspect and remove
+that workspace after diagnosis. Check the pictures too. A valid PNG
+can still show the wrong panel or a window covering a control.
 
 ## Screenshot journal
 
@@ -23879,9 +23905,10 @@ Screens' Export Video uses too).
   Tracker on a worker, so a slow disk or a Tracker slow to answer never
   stops the window. Done with edits
   not exported asks first. Nothing changes the video itself. Agents read
-  the timeline (`Slider` Timeline, Trim Start, Trim End; each mark a
-  `Button`; the cuts, the stretch picked and the crop as labels) and
-  drive the same through `olo-screenshot --export`. Checked headless at
+  the timeline controls in the window language. In English, the sliders
+  are Timeline, Trim Start and Trim End. Each mark is a button with the
+  original chapter title. Labels show the cuts, selection and crop.
+  Agents can export with `olo-screenshot --export`. Checked headless at
   1×, 1.5× and 2×, light and dark (`tsession review`: nothing found); a
   12 s video with sound and two marks cut, marked, cropped, muted and
   exported at half size: 200 × 130 (half the 400 × 260 crop), no sound,
@@ -24979,7 +25006,8 @@ offer).
 - Playback speed (Ben, 2026-11-09: "in quick look and viewer add the
   ability to watch videos at custom speeds from 0.25x up to 2x"): a
   button at the transport's right end says the speed ("1×", "1.5×";
-  agents: Button "Playback Speed", its value the speed) and opens the
+  agents read a button called "Playback Speed" in English or its name in
+  the window language, with the speed as its value) and opens the
   speeds over itself as a menu field does (`menu::popup_over`): 0.25×,
   0.5×, 0.75×, 1× (Normal), 1.25×, 1.5×, 1.75×, 2×
   (`PreviewView::SPEEDS`, `speed_items`, commands `speed-1.5`). `>` is a
@@ -30276,10 +30304,15 @@ the person chose and makes it the default input, so anything that
 records gets the processed voice, and the processed device and the raw
 one are always told apart:
 
-- **Which microphone**: whatever becomes the default input that isn't
-  its own (Preferences, Deskbar, AirPods' choice, any program) is the
-  one it listens to, and it is the default again. It writes that again
-  after 2 seconds, then after pauses that double up to 32, while its
+- **Which microphone Voice uses.** Voice follows the default input
+  unless it is Voice itself or the sound server reports that the
+  active port is unavailable. If an empty jack becomes the default,
+  Voice keeps its working microphone or picks the first available
+  one. A microphone with no port information still qualifies. If
+  none qualify, Voice stops recording until a microphone returns.
+  On shutdown it never opens a replacement. While running, Voice
+  makes its processed source the default again. It retries after
+  2 seconds, then after pauses that double up to 32, while its
   device list still names another (`take_default`). It asks the sound
   server first then: a microphone chosen since that list stays, and the
   next list has the service listen to it. Once asked to quit, the
@@ -30736,8 +30769,8 @@ being recorded from, and the voice service's processed microphone,
 named for what it listens to, read "Core Ultra … Microphones (Voice
 Processing)" beside two unprocessed AirPods ones (Ben, 2026-11-18, of
 Teams in Chrome: "it still doesn't show the airpods device as 'Airpods
-(Voice Processing)'"). The voice service follows whichever real
-microphone is made the default input and puts its own source back in
+(Voice Processing)'"). The voice service follows a working
+microphone chosen as the default input and puts its own source back in
 front of it (`olo-voice`, "The person (or something) chose a
 microphone"), so the processed one is then the AirPods', named so.
 
@@ -33686,9 +33719,14 @@ Terminal shows the countdown at the top right of the screen
 in N s"). Agents can read the status. It updates once a second
 while an answer is pending. Stop, a change in the selected answer
 or input sent to the tab leaves the question for the person.
-This includes typing before all the choices appear. Terminal saves
-Stop with the window, even for a hidden tab. A redraw or a restart
-keeps it in effect until the agent returns to its input field.
+Rex and Terminal wait if the next answer number appears before its
+label. The complete question gets the full delay. Redrawing the same
+complete question keeps its original deadline. Typing or moving the
+selection while a label is missing leaves the answer to you. Connecting
+another client or reading the screen leaves Auto Approve on.
+Terminal saves Stop with the window, even for a hidden tab. A redraw
+or a restart keeps it in effect until the agent returns to its input
+field.
 The tab's icon carries a green disc with a check at its other bottom
 corner; its name says so ("auto approving: Yes to … in N s"); a
 "needs your answer" notification says when it'll answer; each answer is
@@ -42754,8 +42792,17 @@ every layout, light and dark.
   takes any of them back (`What`: by the messages' ids, wherever the
   server put them; Gmail's archive taken back is a copy into the inbox,
   as Gmail's own undo is); what's taken out of the place shown chooses
-  the next below. A change the server refuses is said, and what's kept
-  read again.
+  the next below. Mail reports a refusal and reads the account again.
+- **Gmail labels on Undo.** With `X-GM-EXT-1`, the account worker
+  reads each message’s Gmail ID and labels before moving the group
+  to Trash. It checks known All Mail copies separately. An incomplete
+  or ambiguous reply stops the move. Undo uses the confirmed IDs
+  even when Mail has no Message-ID header or only some destination
+  UIDs. It adds missing labels and keeps later additions. If the
+  messages moved but a label write failed, Mail reports both results.
+  Redo reads the labels again. The server can still change them
+  between FETCH and MOVE. A server without the Gmail extension uses
+  the copies Mail already knows about.
 - **Several conversations at once.** Archive, Star, Mark as Read,
   Snooze, Move To and Trash act on the highlighted rows. One Undo
   takes the change back. Move To requires a single account, even
@@ -49717,9 +49764,12 @@ each a few settings:
   taken out if refused), and sudo, which drops them otherwise
   (`sudoers.d`: `env_keep`, tried with `visudo -c` before it is put
   where sudo reads it, since a file sudo can't read stops sudo). The
-  last two only where the host reads such a folder, and neither keeps
-  the rest from being applied. A host whose `/tmp` is on disk, or that
-  says where already, is as the machine has it.
+  host script checks the last two only where the host reads those
+  folders. If SSH or sudo rejects its setting, the script rolls back
+  that file and keeps the settings that worked. After refreshing the
+  list, Rex shows each refusal and any SSH reload failure, even when
+  a different setting in the same batch failed. Hosts that already
+  keep scratch files on disk need no change.
 - *Rex server limits* (Ben, 2026-11-27, of the Rex server's own
   ceilings, when a session several agents' leads shared stood at 61
   of its 64 tabs: "at least 2x what they are now"): `rex server run`'s
@@ -56471,8 +56521,15 @@ and what each person did (People, ARMADA-HOST-7 part 2: below).
   an app that had heard of the earlier (`ActivityPage.news`): one
   turn's end, one note. Before, the later was the agent's newest turn's
   end, unmarked: what a person had seen was new again, and noted again.
-- **Who sees what:** a person and the lead, the whole tree; another
-  agent, what it and the agents below it did (`is_below`).
+- **Who sees Activity.** People and the project lead can read the
+  whole project. Other agents see their own activity and that of
+  agents below them (`is_below`). For files, jobs and pins, check
+  the original agent ID on the event or in the saved record. An
+  agent that takes the same handle gets none of that history.
+  If Armada has only a handle, the agent using it now can read
+  the details. Its parent gets no access from the handle alone.
+  Watch applies the same rule to job details. All agents in the
+  project can see a job's status.
 - **A pin's changes, at most one event a minute**
   (`PIN_CHANGES_EVERY`): the first is written at once, the rest are
   counted and written as one `PinChanged` carrying its `count` when the

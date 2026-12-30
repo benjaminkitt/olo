@@ -57,7 +57,7 @@ use olo_mail::{
     Account, Provider,
     book::{Book, Gathered, Place, Query, Thread},
     store::{Draft, Role, Snooze, Store},
-    sync::{Act, Done, Job, Live, Progress, Told, Worker},
+    sync::{Act, Done, Job, Live, Progress, Told, TrashLabels, Worker},
 };
 use serde::{Deserialize, Serialize};
 
@@ -248,6 +248,13 @@ pub enum Op {
         seen: Option<bool>,
         flagged: Option<bool>,
     },
+    /// A cached extra label to show only after the worker confirms it.
+    RestoreLabel {
+        letter: String,
+        mailbox: String,
+        label: String,
+        snapshot: TrashLabels,
+    },
     /// Out of the mailbox `from` (by name; None: none), into `to`.
     Move {
         letter: String,
@@ -289,6 +296,7 @@ pub enum What {
         /// (every label put on every letter of the conversation: Astra's
         /// review).
         labels: Vec<(String, Vec<String>)>,
+        snapshot: Option<TrashLabels>,
     },
     /// A draft kept only here let go of (`on`: false), or put back.
     Draft {
@@ -1355,6 +1363,11 @@ impl Mail {
                         letters: ls.iter().map(|l| l.key.clone()).collect(),
                         copy,
                         labels,
+                        snapshot: to_trash.then(|| {
+                            let all = self.folder_of(t.account, Role::All);
+                            let members = ls.iter().filter(|l| l.copies.iter().any(|c| role_of(c.folder) == Role::All)).filter_map(|l| l.s.gm_id).collect();
+                            TrashLabels::new(all, members)
+                        }),
                     }
                 })
                 .collect()
@@ -1404,6 +1417,7 @@ impl Mail {
                                 letters: vec![key.clone()],
                                 copy: false,
                                 labels: Vec::new(),
+                                snapshot: (self.book.accounts[ai].account.provider == Provider::Gmail).then(|| TrashLabels::new(None, Vec::new())),
                             });
                         }
                     }
@@ -1477,14 +1491,28 @@ impl Mail {
     fn inverse(&self, what: &What) -> What {
         match what.clone() {
             What::Flag { account, flag, on, targets, letters } => What::Flag { account, flag, on: !on, targets, letters },
-            What::Move { account, from, to, ids, letters, copy, labels, .. } => {
+            What::Move { account, from, to, ids, letters, copy, labels, snapshot, .. } => {
                 let gmail = self.accounts.iter().any(|a| a.is(&account) && a.provider == Provider::Gmail);
                 let at = self.book.account(&account);
                 let all = at.and_then(|i| self.folder_of(i, Role::All));
                 // (Gmail's archive taken back is a copy into the inbox;
                 // that taken back, a move out of it again.)
                 let back_copy = gmail && !copy && all.as_deref() == Some(to.as_str());
-                What::Move { account: account.clone(), from: to.clone(), validity: 0, to: from.clone(), uids: Vec::new(), ids: ids.clone(), letters: letters.clone(), copy: back_copy, labels }
+                let back_copy = back_copy && snapshot.is_none();
+                let redo = at.and_then(|i| self.folder_of(i, Role::Trash)).as_ref() == Some(&from);
+                let snapshot = snapshot.map(|s| if redo { s.fresh() } else { s });
+                What::Move {
+                    account: account.clone(),
+                    from: to.clone(),
+                    validity: 0,
+                    to: from.clone(),
+                    uids: Vec::new(),
+                    ids: ids.clone(),
+                    letters: letters.clone(),
+                    copy: back_copy,
+                    labels,
+                    snapshot,
+                }
             }
             What::Draft { draft, on } => What::Draft { draft, on: !on },
             What::Snooze { snooze, on } => What::Snooze { snooze, on: !on },
@@ -1539,7 +1567,7 @@ impl Mail {
                     jobs.extend(self.send_act(account, Act::Flag { folder, validity, uids, flag: flag.to_string(), on: *on }, cx));
                 }
             }
-            What::Move { account, from, validity, to, uids, ids, letters, copy, labels } => {
+            What::Move { account, from, validity, to, uids, ids, letters, copy, labels, snapshot } => {
                 let gmail = self.accounts.iter().any(|a| a.is(account) && a.provider == Provider::Gmail);
                 let trash = self.book.account(account).and_then(|i| self.folder_of(i, Role::Trash));
                 let to_trash = trash.as_deref() == Some(to.as_str());
@@ -1567,11 +1595,17 @@ impl Mail {
                     // taken, and two made it no move at all (Astra's
                     // review); read again since, an id-less one's key is
                     // another. By Message-ID only those it didn't say of.)
-                    let mapped: Vec<(String, u32, u32, String)> =
+                    let mut mapped: Vec<(String, u32, u32, String)> =
                         letters.iter().filter_map(|l| self.moved_to.get(l).filter(|(f, ..)| f == from).map(|(_, v, u, mid)| (l.clone(), *v, *u, mid.clone()))).collect();
+                    if snapshot.as_ref().is_some_and(TrashLabels::has_identities) && (mapped.len() != letters.len() || mapped.iter().any(|m| m.1 != mapped[0].1 || m.1 == 0)) {
+                        // Resolve the whole group by its confirmed Gmail
+                        // IDs if even one UID isn't known.
+                        mapped.clear();
+                    }
                     let rest: Vec<String> = ids.iter().filter(|id| !mapped.iter().any(|(_, _, _, mid)| mid == *id)).cloned().collect();
-                    if !rest.is_empty() {
-                        acts.push((Act::MoveIds { from: from.clone(), ids: rest, to: to.clone(), copy: *copy }, None));
+                    if !rest.is_empty() || (snapshot.is_some() && mapped.is_empty()) {
+                        let forget = letters.iter().filter(|key| !mapped.iter().any(|(k, ..)| k == *key)).map(|key| (key.clone(), 0, String::new())).collect();
+                        acts.push((Act::MoveIds { from: from.clone(), ids: rest, to: to.clone(), copy: *copy }, Some(forget)));
                     }
                     let mut numberings: Vec<u32> = mapped.iter().map(|(_, v, _, _)| *v).collect();
                     numberings.dedup();
@@ -1584,18 +1618,23 @@ impl Mail {
                         return Err(olo_kit::words::tr("where it went isn’t known yet: try again in a moment").into());
                     }
                 }
+                let restoring = !to_trash;
                 for (act, tracking) in acts {
-                    jobs.extend(self.send_act_tracked(account, act, tracking, cx));
+                    jobs.extend(self.send_act_tracked(account, act, tracking, snapshot.as_ref().map(|s| (s, restoring)), cx));
                 }
-                // Keep restored labels with their move so that Redo and
-                // another Undo use the same snapshot. The account worker
-                // processes the move before the copies.
+                // The worker uses the cached copies only when the server
+                // lacks Gmail's label extension.
                 if gmail && !copy && trash.as_deref() == Some(from.as_str()) {
                     for (label, members) in labels {
-                        let restore = Act::MoveIds { from: to.clone(), ids: members.clone(), to: label.clone(), copy: true };
-                        jobs.extend(self.send_act(account, restore, cx));
+                        if snapshot.as_ref().is_none_or(TrashLabels::needs_cached_copies) {
+                            let restore = Act::MoveIds { from: to.clone(), ids: members.clone(), to: label.clone(), copy: true };
+                            jobs.extend(self.send_act_tracked(account, restore, None, snapshot.as_ref().map(|s| (s, true)), cx));
+                        }
                         for key in letters.iter().filter(|k| self.book.letter(k).is_some_and(|i| members.contains(&self.book.letters[i].s.id))) {
-                            ops.push(Op::Move { letter: key.clone(), from: None, to: Some(label.clone()) });
+                            match snapshot {
+                                Some(saved) => ops.push(Op::RestoreLabel { letter: key.clone(), mailbox: to.clone(), label: label.clone(), snapshot: saved.clone() }),
+                                None => ops.push(Op::Move { letter: key.clone(), from: None, to: Some(label.clone()) }),
+                            }
                         }
                     }
                 }
@@ -1682,7 +1721,7 @@ impl Mail {
     /// answer told as a job of its own: that job. None: there's no worker
     /// for it.
     fn send_act(&mut self, account: &str, act: Act, cx: &mut Cx<Self>) -> Option<u64> {
-        self.send_act_tracked(account, act, None, cx)
+        self.send_act_tracked(account, act, None, None, cx)
     }
 
     /// [`Self::send_act`], a move's letters said (`tracking`: each one's
@@ -1690,7 +1729,7 @@ impl Mail {
     /// found in the book by their UIDs: a move taken back after the book
     /// was read again keeps the key the step has, so Redo finds it
     /// (Astra's and Neon's reviews).
-    fn send_act_tracked(&mut self, account: &str, act: Act, tracking: Option<Tracking>, cx: &mut Cx<Self>) -> Option<u64> {
+    fn send_act_tracked(&mut self, account: &str, act: Act, tracking: Option<Tracking>, trash: Option<(&TrashLabels, bool)>, cx: &mut Cx<Self>) -> Option<u64> {
         let worker = self.workers.get(account)?;
         self.jobs += 1;
         let job = self.jobs;
@@ -1716,10 +1755,15 @@ impl Mail {
                 });
                 (!letters.is_empty()).then(|| (to.clone(), letters))
             }
+            Act::MoveIds { to, copy: false, .. } => tracking.map(|letters| (to.clone(), letters)),
             _ => None,
         };
         let send = cx.messenger();
         let (id, reach) = (account.to_owned(), self.reaches.get(account).cloned().flatten());
+        let act = match trash {
+            Some((labels, restore)) => Act::GmailTrash { change: Box::new(act), labels: labels.clone(), restore },
+            None => act,
+        };
         worker.ask(Job::Act {
             act,
             reply: Box::new(move |r| {
@@ -1729,7 +1773,15 @@ impl Mail {
                     r.map(|mut d| {
                         if let Some((to, letters)) = &moving {
                             d.moved.retain(|(old, _)| letters.iter().any(|(_, u, _)| u == old));
-                            d.moved_keys = letters.iter().filter_map(|(k, u, mid)| d.moved.iter().find(|(old, _)| old == u).map(|(_, new)| (k.clone(), to.clone(), *new, mid.clone()))).collect();
+                            // A move by ID or without COPYUID invalidates
+                            // the old label's UID as soon as it succeeds.
+                            d.moved_keys = letters
+                                .iter()
+                                .map(|(k, u, mid)| {
+                                    let uid = d.moved.iter().find(|(old, _)| old == u).map_or(0, |(_, new)| *new);
+                                    (k.clone(), to.clone(), uid, mid.clone())
+                                })
+                                .collect();
                         }
                         d
                     }),
@@ -2722,7 +2774,7 @@ impl Mail {
 
     /// Job `job` back: each approved proposal waiting on it told; one
     /// whose jobs are all back done (or failed, saying why).
-    fn proposal_jobs(&mut self, job: u64, result: &Result<Done, String>) {
+    fn proposal_jobs(&mut self, job: u64, result: &Result<Done, String>, partial: Option<&str>) {
         for (_, jobs, wrong) in &mut self.awaiting {
             if jobs.contains(&job) {
                 jobs.retain(|j| *j != job);
@@ -2736,7 +2788,9 @@ impl Mail {
             if jobs.contains(&job) {
                 jobs.retain(|j| *j != job);
                 if let Err(e) = result {
-                    *wrong = Some(e.clone());
+                    *wrong = Some(olo_kit::tr!("It couldn’t be taken back: {}", e));
+                } else if let Some(message) = partial {
+                    *wrong = Some(message.to_owned());
                 }
             }
         }
@@ -2747,7 +2801,7 @@ impl Mail {
                 id,
                 match wrong {
                     None => assistant::State::Done(olo_kit::words::tr("Taken back").into()),
-                    Some(e) => assistant::State::Failed(olo_kit::tr!("It couldn’t be taken back: {}", e)),
+                    Some(message) => assistant::State::Failed(message),
                 },
             );
         }
@@ -2962,6 +3016,17 @@ fn apply(book: &mut Book, ops: &[Op]) {
                     book.set_flags(l, *seen, *flagged);
                 }
             }
+            Op::RestoreLabel { letter, mailbox, label, snapshot } => {
+                let Some(i) = book.letter(letter) else { continue };
+                let l = &book.letters[i];
+                let folders = &book.accounts[l.account].folders;
+                if l.copies.iter().any(|c| folders.get(c.folder).is_some_and(|f| f.name == *mailbox))
+                    && let Some(f) = folders.iter().position(|f| f.name == *label)
+                    && snapshot.includes(l.s.gm_id, &folders[f]) == Some(true)
+                {
+                    book.move_letter(i, None, Some(f));
+                }
+            }
             Op::Move { letter, from, to } => {
                 let Some(l) = book.letter(letter) else { continue };
                 let a = book.letters[l].account;
@@ -3168,6 +3233,8 @@ impl View for Mail {
                 }
             }
             Msg::Done(job, result) => {
+                let partial =
+                    result.as_ref().ok().and_then(|done| done.unrestored_labels.as_deref()).map(|why| olo_kit::tr!("The messages moved, but Mail couldn’t restore every Gmail label.\n\n{}", why));
                 let draft = self.draft_jobs.remove(&job);
                 if draft && result.is_err() {
                     self.stay_after_failure(cx);
@@ -3179,8 +3246,17 @@ impl View for Mail {
                 // put on what's read.)
                 if let Some(i) = self.pending.iter().position(|p| p.jobs.contains(&job)) {
                     self.pending[i].jobs.retain(|j| *j != job);
-                    if self.pending[i].jobs.is_empty() || result.is_err() {
-                        self.pending.remove(i);
+                    if self.pending[i].jobs.is_empty() || result.is_err() || partial.is_some() {
+                        let pending = self.pending.remove(i);
+                        // Undo may have been requested before the server
+                        // returned its label list. Show only confirmed copies.
+                        if result.is_ok() && partial.is_none() {
+                            let labels: Vec<_> = pending.ops.into_iter().filter(|op| matches!(op, Op::RestoreLabel { .. })).collect();
+                            if !labels.is_empty() {
+                                apply(Arc::make_mut(&mut self.book), &labels);
+                                self.refresh(cx);
+                            }
+                        }
                     }
                 }
                 // (A draft's record let go of or put back: the book read
@@ -3190,7 +3266,11 @@ impl View for Mail {
                 }
                 if let Ok(done) = &result {
                     for (letter, to, uid, mid) in &done.moved_keys {
-                        self.moved_to.insert(letter.clone(), (to.clone(), done.validity, *uid, mid.clone()));
+                        if *uid == 0 {
+                            self.moved_to.remove(letter);
+                        } else {
+                            self.moved_to.insert(letter.clone(), (to.clone(), done.validity, *uid, mid.clone()));
+                        }
                     }
                 }
                 // (A draft's copies moved to the trash: its record let go of
@@ -3215,14 +3295,20 @@ impl View for Mail {
                     }
                     self.refresh(cx);
                 }
-                self.proposal_jobs(job, &result);
-                if let Err(e) = result {
-                    tracing::warn!("mail: a change couldn't be made: {e}");
+                self.proposal_jobs(job, &result, partial.as_deref());
+                let problem = match result {
+                    Ok(_) => partial,
+                    Err(e) => {
+                        tracing::warn!("mail: a change couldn't be made: {e}");
+                        Some(olo_kit::tr!("The change couldn’t be made: {}.", e))
+                    }
+                };
+                if let Some(message) = problem {
                     // (What the steps would put back is no longer what's
                     // there: read again, and the history let go.)
                     self.history.clear();
                     self.load(cx);
-                    olo_kit::widgets::open_alert(cx, "Mail", "stop", &olo_kit::tr!("The change couldn’t be made: {}.", e), &["OK"], |_, _| {});
+                    olo_kit::widgets::open_alert(cx, "Mail", "stop", &message, &["OK"], |_, _| {});
                 }
             }
             Msg::Searched(words, found, wrong) => {

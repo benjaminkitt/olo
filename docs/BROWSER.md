@@ -1738,7 +1738,7 @@ tools/browser/navigation-check "$TMPDIR/tab-clicks" --wake click
 The check opens two articles on the same site. Before each switch it
 uses Sleep Tab on the background tab. It waits for the tab to report
 Sleeping and the menu to close. It then selects the tab, checks the
-title and page colour and verifies the server still has one request
+title and page color and verifies the server still has one request
 per article. The keyboard run alternates Ctrl+Tab and Ctrl+Shift+Tab.
 `switches.json` pairs the input with the first new page picture the
 compositor presented. Read `within_150_ms` for the 95th percentile
@@ -1855,7 +1855,7 @@ the first two frames after the pause.
 The window check plays five clips from the same directory and seeks
 back to the start of each one. It checks the reported dimensions and
 samples the pixels in Browser's window. Look for neutral bars in the
-8-bit and 12-bit AV1 clips, the landscape in 4K VP9 and the colour
+8-bit and 12-bit AV1 clips, the landscape in 4K VP9 and the color
 changes when a seek takes the VP9 clip from 640 × 480 to 320 × 240.
 Add `--h264` for H.264 in MP4, `--hevc` for 8-bit and 10-bit HEVC in MP4 and
 `--aac` for two seconds of silent AAC-LC. The Chromium check uses fixed-size AV1 and
@@ -2435,7 +2435,7 @@ path. A short pass does not resolve the misses under load above.
 
 On a 1280 × 800 software output, two plain articles shared one
 origin. Over 100 switches, the driver put the other tab to sleep,
-selected it and checked its colour. The server saw one request per
+selected it and checked its color. The server saw one request per
 article. The intervals below start before the driver sends the input
 and end at the first presentation of a new page picture. Mouse runs
 include moving the pointer. On the earlier build the keyboard run

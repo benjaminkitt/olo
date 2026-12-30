@@ -7937,29 +7937,20 @@ this one is, and what differs:
   under sudo the same. What is said of Ubuntu and ext4 below is the
   first one's; check which you are on (`/etc/os-release`, `stat -f -c
   %T /var/tmp`) before trusting either.
-- **The README's and the site's pictures are taken here too**
-  (`tools/dev/readme-shots`): an Agent Screen draws in software where
-  there is no render node (the tool sets what `tsession` sets), 3840 ×
-  2160, a whole desktop with Deskbar and Tracker's. From a release's
-  own build, no second workspace build: `OLO_SHOTS_BUILD=DIR` (a folder
-  of `/var/tmp/olo-release/target/release`'s programs, reflinked, with
-  dev builds of what you changed laid over), `OLO_SHOTS_OUT=DIR` to
-  look before anything in `docs/img` is replaced. The tool gives the
-  screen this tree's data (`OLO_DATA`: a build made elsewhere finds no
-  icons, wallpaper or fonts beside it, and its desktop is bare), a name
-  of its own for the desktop's disk (`OLO_TRACKER_DEMO_VOLUME`: the
-  disk's name is the computer's, which is nobody's to publish), and no
-  Rex server or agents service but its own. The desktop scene took
-  about a minute, all eighteen scenes (31 pictures) about twenty. Three
-  things a server lacks that a picture shows the want of: an emoji
-  font (every emoji a box: `OLO_SHOTS_EMOJI_FONT`, the file out of
-  `dnf download google-noto-color-emoji-fonts` unpacked with `rpm2cpio
-  | cpio -idm`, nothing installed); a person (Deskbar on an agent's
-  screen shows no live widgets, by design: `OLO_DESKBAR_DEMO_PERSON=1`,
-  which the tool sets); accounts (Integrations' Google accounts are a
-  made-up file taken for signed in, `OLO_PREFS_DEMO_GOOGLE=signed`).
-  `place(w, x, y)` with no size gives a window the size it had when it
-  opened, not the one it has: pass its frame's (`tuck`).
+- **The sample desktop.** See the
+  [screenshot instructions](HACKING.md#readme-and-website-screenshots).
+  The private Fedora guest needed `/usr/share` in `XDG_DATA_DIRS` for
+  the software Vulkan driver. A missing driver could leave the screen
+  without a Wayland surface. A slow compositor could restart and still
+  return a valid single-color picture. Check the subject windows after
+  the capture. Open the Terminal preferences on `--tab "Coding Agents"`
+  and check a control on that page. The title alone also matches General.
+  With the sample disk and Deskbar, Tracker shows 142 GB free. Its
+  download checks still use the real free space. A window's saved
+  frame can be stale after it resizes. Read its current dimensions
+  with `frame_of` before placing another window next to it. The
+  `OLO_SHOTS_EMOJI_FONT` option supplies an emoji font on servers
+  without one. Integrations uses `OLO_PREFS_DEMO_GOOGLE=signed`.
 - **Ubuntu 26.04 in a VM** (the first: 32 processors, 125 GB): `setup.sh` is
   Fedora's (dnf), so what Olo needs came from apt: Mesa's software
   Vulkan (`mesa-vulkan-drivers`, lavapipe), Python's imaging

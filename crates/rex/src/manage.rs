@@ -1009,6 +1009,14 @@ impl Action {
 /// then looks at the host again. What didn't go says why (and, for a
 /// service, what its log says).
 pub async fn act(runner: &mut impl Runner, server: &Server, action: &Action, said: &mut (dyn FnMut(&str) + Send)) -> Result<Server, Failed> {
+    act_with_report(runner, server, action, said, &mut crate::tune::TempReport::default()).await
+}
+
+/// Keep any warnings about the temporary folder even if another tweak
+/// fails or the host cannot be read again.
+pub async fn act_with_report(runner: &mut impl Runner, server: &Server, action: &Action, said: &mut (dyn FnMut(&str) + Send), report: &mut crate::tune::TempReport) -> Result<Server, Failed> {
+    use crate::tune::{TempReport, Tune};
+    *report = TempReport::default();
     match action {
         Action::Update | Action::ChangeChannel(_) => {
             let plan = action.update_plan(server)?;
@@ -1064,7 +1072,25 @@ pub async fn act(runner: &mut impl Runner, server: &Server, action: &Action, sai
             };
             // (A script of several lines goes to a shell as one word.)
             let command = if matches!(other, Action::Tune(_) | Action::Untune(_)) { format!("sh -c {}", shell_word(&command)) } else { command };
-            let ran = runner.run(true, &command, said).await?;
+            let temp = matches!(other, Action::Tune(kinds) if kinds.contains(&Tune::TempFiles)) || matches!(other, Action::Untune(Tune::TempFiles));
+            let mut ran = runner
+                .run(true, &command, &mut |line| {
+                    if !temp || TempReport::read(line).is_none() {
+                        said(line);
+                    }
+                })
+                .await?;
+            if temp {
+                // Progress also carries standard error. Only the script's
+                // single status on standard output can set the warning.
+                let mut reports = ran.stdout_only().lines().filter_map(TempReport::read);
+                if let (Some(result), None) = (reports.next(), reports.next()) {
+                    *report = result;
+                }
+                if !ran.ok() {
+                    ran.output = ran.output.lines().filter(|line| TempReport::read(line).is_none()).collect::<Vec<_>>().join("\n");
+                }
+            }
             if !ran.ok() {
                 // (What the host said last, a line a line: three of
                 // them run into one read as one message cut in odd

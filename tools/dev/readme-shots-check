@@ -1,0 +1,123 @@
+#!/usr/bin/python3
+"""Check the picture driver's private workspace with stand-ins and no desktop."""
+import contextlib
+import fcntl
+import io
+import os
+import runpy
+import tempfile
+from pathlib import Path
+
+
+SCENE = r'''
+from pathlib import Path
+
+def capture(wanted):
+    global WORK, HOME, RUN
+    WORK, HOME, RUN = "/var/tmp/sample", "/home/sam", "/run/sam"
+    # The Vulkan loader uses these directories to find its drivers.
+    # Dropping /usr/share left the desktop with no Wayland surface.
+    paths = fixture_env()["XDG_DATA_DIRS"].split(os.pathsep)
+    assert paths == ["/var/tmp/sample/xdg-data", "/usr/share"], paths
+    assert Path(paths[1]).is_dir()
+    assert set(name for _, name in socket.if_nameindex()) <= {"lo"}
+    assert os.environ["HOME"] == "/home/sam" and not list(Path("/home/sam").iterdir())
+    assert os.environ["OLO_SHOTS_BUILD"] == "/programs"
+    assert not any(name in os.environ for name in ("OLO_SOCKET", "REX_SERVER", "GIT_TEMPLATE_DIR", "WAYLAND_DISPLAY"))
+    for kind, parent in (row.split() for row in Path("/olo/data/ids").read_text().splitlines()):
+        assert os.stat("/proc/self/ns/" + kind).st_ino != int(parent)
+    assert not Path("/olo/private").exists()
+    out = Path(os.environ["OLO_SHOTS_OUT"])
+    assert not list(out.iterdir())
+    (out / "olo-example.png").write_bytes(b"finished")
+    if wanted == ["fail"]:
+        raise SystemExit(42)
+    if wanted == ["link"]:
+        (out / "second.png").symlink_to("olo-example.png")
+    if wanted == ["blocked"]:
+        (out / "blocked.png").write_bytes(b"second")
+'''
+
+
+def check_frames(driver, root):
+    from PIL import Image
+
+    work, pictures = root / "capture", root / "output"
+    work.mkdir()
+    pictures.mkdir()
+    window = {"id": 1, "pid": 2, "app_id": "olo.styled-edit"}
+
+    def look(action, png, *args, check):
+        assert action == "look" and check
+        image = Image.new("RGB", (80, 60), (51, 102, 152))
+        if Path(png).stem != "blank":
+            image.putpixel((12, 10), (230, 242, 250))
+        image.save(png)
+        return ""
+
+    # The agent screen can write a valid PNG after a compositor restart.
+    # The driver must keep that picture out of the finished set.
+    shot = driver["shot"]
+    shot.__globals__.update(WORK=str(work), OUT=str(pictures), screen=look, windows=lambda: [window])
+    for name, pid in (("blank", 2), ("replaced", 3), ("ready", 2)):
+        try:
+            shot(name, required=(dict(window, pid=pid),))
+        except SystemExit as stopped:
+            assert name != "ready" and name in str(stopped), stopped
+    assert sorted(p.name for p in pictures.iterdir()) == ["ready.png"]
+
+
+def check(root):
+    app, build, out = root / "fixture", root / "bin", root / "pictures"
+    tools = app / "tools/dev"
+    for path in (tools, build, out, app / "data"):
+        path.mkdir(parents=True)
+    (app / "private").touch()
+    (app / "data/ids").write_text("".join(f"{kind} {os.stat('/proc/self/ns/' + kind).st_ino}\n" for kind in ("pid", "ipc", "net", "mnt")))
+    for file in ("tsession-paths", "fixture-home"):
+        (tools / file).touch()
+    here = Path(__file__).resolve().parent
+    # Keep the driver's launch environment but substitute a tiny scene.
+    (tools / "readme-shots").write_text((here / "readme-shots").read_text() + SCENE)
+    os.environ.clear()
+    os.environ.update(TSESSION_DIR=str(root), OLO_SHOTS_BUILD=str(build), OLO_SHOTS_OUT=str(out), OLO_SHOTS_SOFTWARE="1",
+                      GIT_TEMPLATE_DIR="/outer", REX_SERVER="unix:///outer", WAYLAND_DISPLAY="outer", OLO_SOCKET="/outer", XDG_DATA_DIRS="/outer")
+    driver = runpy.run_path(str(here / "readme-shots"))
+    run = driver["isolated"]
+    run.__globals__["ROOT"] = str(app)
+    # The launcher runs a stand-in, even if there is a real Olo build here.
+    image = out / "olo-example.png"
+    image.write_bytes(b"original")
+    side = out / "olo-example.jpg"
+    side.write_bytes(b"keep")
+    blocked = out / "blocked.png"
+    blocked.mkdir()
+    for which, reason in (("busy", "Another capture"), ("fail", "42"), ("link", "Unexpected file"), ("blocked", "Expected a regular picture")):
+        lock = os.open(out, os.O_DIRECTORY)
+        try:
+            if which == "busy":
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            notice = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(notice):
+                    run([which])
+            except SystemExit as stopped:
+                assert reason in str(stopped), (stopped, notice.getvalue())
+                if which != "busy":
+                    assert f"kept {root}/" in notice.getvalue()
+            else:
+                raise AssertionError(f"accepted {which}")
+        finally:
+            os.close(lock)
+        assert image.read_bytes() == b"original" and side.read_bytes() == b"keep"
+    blocked.rmdir()
+    run(["ok"])
+    assert image.read_bytes() == b"finished" and side.read_bytes() == b"keep"
+    assert sorted(p.name for p in out.iterdir()) == ["olo-example.jpg", "olo-example.png"]
+    check_frames(driver, root)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="readme-check-") as folder:
+        check(Path(folder))
+    print("readme-shots checked private mounts, sockets, competing writes and incomplete captures")

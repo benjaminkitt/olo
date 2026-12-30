@@ -297,7 +297,7 @@ impl Tune {
                     .replace("@SSH@", &shell_word(&format!("SetEnv {}", each(&|n| format!("{n}={TEMP_DIR}"), " "))))
                     .replace("@KEEP@", &shell_word(&format!("Defaults env_keep += \"{}\"", TEMP_NAMES.join(" "))))
                     .replace("@DIR@", TEMP_DIR)
-                    .replace("@RELOAD@", &temp_ssh_reload())
+                    .replace("@RELOAD@", TEMP_SSH_RELOAD)
             }
             Tune::RexLimits => {
                 let limits = &tuning.rex_limits;
@@ -364,7 +364,15 @@ impl Tune {
     fn protect(self, script: String) -> String {
         match self {
             Self::Shell | Self::RexLimits => script,
-            _ => format!("{}\n{script}\nolo_commit\n", TWEAK_FILES.replace("@HEAD@", &shell_word(OLO_HEAD))),
+            _ => {
+                let files = TWEAK_FILES.replace("@HEAD@", &shell_word(OLO_HEAD));
+                if self == Tune::TempFiles {
+                    // Report once, after the retained files have passed the commit checks.
+                    format!("{files}\nolo_ssh=ok\nolo_sudo=ok\n{script}\nolo_commit\nprintf 'rex.tmp.v1=%s,%s\\n' \"$olo_ssh\" \"$olo_sudo\"\n")
+                } else {
+                    format!("{files}\n{script}\nolo_commit\n")
+                }
+            }
         }
     }
 
@@ -381,7 +389,7 @@ impl Tune {
                  if [ $ssh = 1 ]; then {}; fi\n\
                  if [ $sys = 1 ]; then systemctl daemon-reexec 2> /dev/null || true; fi\n",
                 self.files().join(" "),
-                temp_ssh_reload()
+                TEMP_SSH_RELOAD
             ),
             Tune::RexLimits => REX_UNDO.replace("@HEAD@", &shell_word(OLO_HEAD)).replace("@SYS_DROPIN@", REX_SYSTEM_DROPIN),
             Tune::Shell => SHELL_UNDO.replace("@WAS@", BRUSH_WAS).replace("@B@", BRUSH),
@@ -553,7 +561,7 @@ olo_change() {
         chmod 0440 "$olo_dir/new"
         if ! visudo -cf "$olo_dir/new" >/dev/null 2>&1; then
           olo_skip
-          echo 'Rex: sudo rejected the temporary folder setting. Commands run with sudo still use /tmp.'
+          olo_sudo=rejected
           return 0
         fi ;;
     esac
@@ -592,13 +600,26 @@ olo_commit() {
 }
 const TWEAK_FILES: &str = tweak_files!();
 
-/// A successful change can still need an SSH reload. The host sends
-/// this line so Rex can tell the person after it refreshes the list.
-pub const TEMP_SSH_RELOAD_FAILED: &str = "Rex: Could not reload the SSH server.";
-
-fn temp_ssh_reload() -> String {
-    format!("systemctl reload sshd 2> /dev/null || systemctl reload ssh 2> /dev/null || echo {}", shell_word(TEMP_SSH_RELOAD_FAILED))
+/// The parts of a saved temporary folder change that still need attention.
+/// The login profile can work even when SSH or sudo refuses its setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TempReport {
+    pub ssh_rejected: bool,
+    pub reload_failed: bool,
+    pub sudo_rejected: bool,
 }
+
+impl TempReport {
+    pub(crate) fn read(line: &str) -> Option<Self> {
+        let (ssh, sudo) = line.strip_prefix("rex.tmp.v1=")?.split_once(',')?;
+        if !matches!(ssh, "ok" | "rejected" | "reload") || !matches!(sudo, "ok" | "rejected") {
+            return None;
+        }
+        Some(Self { ssh_rejected: ssh == "rejected", reload_failed: ssh == "reload", sudo_rejected: sudo == "rejected" })
+    }
+}
+
+const TEMP_SSH_RELOAD: &str = "systemctl reload sshd 2> /dev/null || systemctl reload ssh 2> /dev/null || olo_ssh=reload";
 
 /// [`Tune::TempFiles`] applied: a file of Olo's own for each way a
 /// program comes by its environment. A sign-in's shell (`profile.d`,
@@ -626,7 +647,7 @@ if grep -qiE '^[[:space:]]*Include[[:space:]].*sshd_config\.d' /etc/ssh/sshd_con
     @RELOAD@
   else
     olo_skip
-    echo 'Rex: The SSH server rejected SetEnv. Commands run without a sign-in still use /tmp.'
+    olo_ssh=rejected
   fi
 fi
 if [ -d /etc/sudoers.d ] && grep -qE '^[#@]includedir[[:space:]]+/etc/sudoers\.d' /etc/sudoers 2> /dev/null && command -v visudo > /dev/null 2>&1; then
@@ -3020,8 +3041,8 @@ sysctl() {{ if [ "$1" = -n ]; then echo 1048576; else check "$@"; fi; }}
                 for file in tune.files() {
                     assert_eq!(host.file(file).exists(), keep, "{file}: {reply}");
                 }
-                let (notice, _) = parted(&reply);
-                assert_eq!(!notice.is_empty(), expected, "Apply or Put Back left SSH unconfirmed: {reply}");
+                let report = reply.lines().find_map(TempReport::read).expect("the committed temporary folder result");
+                assert_eq!(report.reload_failed, expected, "Apply or Put Back left SSH unconfirmed: {reply}");
             }
         }
     }

@@ -406,6 +406,45 @@ impl Shown {
     }
 }
 
+/// The README desktop shows a minute of activity on an eight-core computer.
+/// The processor graph ends at the mean of the eight tray bars.
+fn picture(w: &Widget) -> VecDeque<(f64, Reading)> {
+    // Every four seconds. CPU %, down and up in KB/s, memory % and °C.
+    const HISTORY: &[(u16, u16, u16, u16, u16)] = &[
+        (13, 130, 40, 38, 50),
+        (19, 240, 35, 38, 50),
+        (16, 310, 60, 39, 50),
+        (42, 1800, 410, 40, 51),
+        (48, 2240, 380, 42, 53),
+        (34, 1310, 440, 43, 54),
+        (19, 760, 80, 42, 54),
+        (12, 320, 50, 41, 53),
+        (24, 280, 110, 41, 52),
+        (15, 210, 75, 40, 52),
+        (17, 530, 90, 40, 52),
+        (32, 970, 150, 40, 53),
+        (38, 820, 175, 42, 54),
+        (21, 580, 60, 43, 55),
+        (23, 710, 120, 42, 54),
+        (27, 1200, 240, 42, 54),
+    ];
+    let mut readings = VecDeque::new();
+    for (i, &(cpu, down, up, memory, temp)) in HISTORY.iter().rev().enumerate() {
+        let (values, names, unit) = match w.measure {
+            Measure::Cpu { cores: true } if i == 0 => (vec![22., 17., 44., 35., 12., 28., 21., 37.], (1..=8).map(|i| format!("Core {i}")).collect(), Unit::Percent),
+            Measure::Cpu { .. } => (vec![f64::from(cpu)], vec!["CPU".into()], Unit::Percent),
+            Measure::Network { interface: None, down: true, up: true } => (vec![f64::from(down) * 1000., f64::from(up) * 1000.], vec!["Down".into(), "Up".into()], Unit::BytesPerSecond),
+            Measure::Memory { swap: false } => (vec![f64::from(memory)], vec!["Memory".into()], Unit::Percent),
+            Measure::Temperature { sensor: None } => (vec![f64::from(temp)], vec!["CPU".into()], Unit::Celsius),
+            _ => break,
+        };
+        let reading = Reading { values, names, unit, note: None, words: None, detail: Vec::new(), left: None, summary: Vec::new(), rows: Vec::new() };
+        // The last reading has already settled when the first frame draws.
+        readings.push_front((-w.every().as_secs_f64() - 4.0 * i as f64, reading));
+    }
+    readings
+}
+
 /// The widgets shown, what each has read, and the worker reading them.
 pub struct Live {
     pub widgets: Vec<Widget>,
@@ -468,7 +507,12 @@ impl Live {
         self.readings.retain(|id, (_, of)| widgets.iter().any(|w| w.id == *id && *of == (w.measure.clone(), w.every_ms)));
         self.shown.clear();
         for w in &widgets {
-            if let Some((r, _)) = self.readings.get_mut(&w.id) {
+            if crate::desktop() == crate::Desktop::Picture {
+                // The card shows the last minute even for a tray icon or meter.
+                let history = picture(w);
+                self.shown.insert(w.id, Arc::new(Shown::of(w, &history, Vec::new())));
+                self.readings.insert(w.id, (history, (w.measure.clone(), w.every_ms)));
+            } else if let Some((r, _)) = self.readings.get_mut(&w.id) {
                 while r.len() > kept(w) {
                     r.pop_front();
                 }
@@ -501,7 +545,7 @@ impl Live {
         if !wanted.iter().any(|w| matches!(w.measure, Measure::Pool { .. })) {
             self.pool_watch = None;
         }
-        if wanted.is_empty() {
+        if wanted.is_empty() || crate::desktop() == crate::Desktop::Picture {
             // (Its sender gone, the worker ends.)
             self.worker = None;
             return;
@@ -546,7 +590,7 @@ impl Live {
 
     /// Widget `w`'s tip as a card now (`Shown::card`).
     pub fn card(&self, w: &Widget, sources: &meters::Sources) -> Card {
-        let looked = self.hovered == Some(w.id);
+        let looked = self.worker.is_some() && self.hovered == Some(w.id);
         let top = self.top.as_deref().filter(|_| looked);
         // (Its span's lowest and highest: of the cores, their mean.)
         let range = self.readings.get(&w.id).and_then(|(readings, _)| {
@@ -1246,6 +1290,51 @@ impl View for Layer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_readme_screen_shows_sample_widgets_and_time_without_sampling_the_host() {
+        let test = "widgets::tests::the_readme_screen_shows_sample_widgets_and_time_without_sampling_the_host";
+        for (screen, demo, expected) in [("", "1", "session"), ("fixture", "0", "agent"), ("fixture", "1", "picture")] {
+            if olo_kit::lint::own_program_with(test, |child| {
+                child.env("OLO_SCREEN", screen).env("OLO_DESKBAR_DEMO_PERSON", demo).env("OLO_TEST_DESKBAR_MODE", expected).env("TZ", "UTC-9");
+            })
+            .is_some()
+            {
+                continue;
+            }
+            // Stand in for the sampler even on a regression. No case reads this computer.
+            let (send, requests) = mpsc::channel();
+            let mut live = Live::new();
+            live.worker = Some(send);
+            let widgets = crate::widgets_here(vec![
+                Widget::new(1, Measure::Cpu { cores: true }),
+                Widget::new(2, Measure::Temperature { sensor: None }),
+                Widget::new(3, Measure::Cpu { cores: false }),
+                Widget::new(4, Measure::Network { interface: None, down: true, up: true }),
+                Widget::new(5, Measure::Memory { swap: false }),
+            ]);
+            live.set(widgets.clone(), Some(BarSpot::TopRight), &olo_kit::Proxy::new(|_| {}));
+            match std::env::var("OLO_TEST_DESKBAR_MODE").unwrap().as_str() {
+                "session" => assert!(matches!(requests.try_recv(), Ok(Tell::Widgets(list)) if list.len() == 5)),
+                "agent" => assert!(widgets.is_empty()),
+                "picture" => {
+                    let sample = &widgets[0];
+                    let tip = live.card(sample, &meters::Sources::default()).text();
+                    live.hover(Some(sample.id));
+                    assert_eq!(live.card(sample, &meters::Sources::default()).text(), tip, "a sample card must not wait for a process list");
+                    assert!(requests.try_recv().is_err(), "asked the host for live readings");
+                    let values = widgets.iter().map(|w| live.shown(w).value.clone()).collect::<Vec<_>>();
+                    assert_eq!(values, ["27%", "54 °C", "27%", "↓ 1.2 MB/s ↑ 240 KB/s", "42%"]);
+                    let clock = olo_protocol::ClockSettings { twenty_four_hour: true, show_seconds: true, ..Default::default() };
+                    let (date, time) = crate::status::clock_text(&clock);
+                    assert_eq!(date, olo_kit::widgets::month::Day::new(2026, 11, 18));
+                    assert_eq!(time, "10:30:00");
+                }
+                _ => unreachable!(),
+            }
+            return;
+        }
+    }
 
     #[test]
     fn deskbar_samples_only_the_widgets_its_placement_shows() {

@@ -345,11 +345,14 @@ impl ResetCredit {
             // bucket or an ambiguous synthetic `model:*` / `quota` observation.
             return self.clears.contains(&w.name);
         }
-        // (Fable's week: `seven_day_overage_included` is a weekly limit,
-        // never a 5-hour one.)
-        let weekly = w.name.starts_with("seven_day") || w.name.ends_with("/seven_day");
-        let fable_week = weekly && (w.models.iter().any(|m| m == "fable") || w.name.contains("fable"));
-        (self.gives_back_weekly && w.name == "seven_day") || self.clears.iter().any(|c| *c == w.name || (fable_week && c == "seven_day_overage_included"))
+        self.clears_claude(&w.name, w.models.iter().any(|m| m == "fable"))
+    }
+
+    fn clears_claude(&self, meter: &str, fable: bool) -> bool {
+        // `seven_day_overage_included` is Fable's weekly limit.
+        let weekly = meter.starts_with("seven_day") || meter.ends_with("/seven_day");
+        let fable_week = weekly && (fable || meter.contains("fable"));
+        (self.gives_back_weekly && meter == "seven_day") || self.clears.iter().any(|c| c == meter || (fable_week && c == "seven_day_overage_included"))
     }
 
     /// Whether this credit can restore allowance for requests of `family`
@@ -555,6 +558,12 @@ impl ClearedScope {
 
     pub(crate) fn covers_model(&self, family: &str) -> bool {
         self.cleared_models.iter().any(|scope| family_matches(scope, family))
+    }
+
+    pub(crate) fn covers_model_paid(&self, provider: Provider, credit: &ResetCredit, family: &str, meter: &str) -> bool {
+        // The paid mark names the meter even if the latest usage report
+        // omits it. A different limit on the same model can reset separately.
+        if provider == Provider::Claude && !meter.is_empty() { credit.clears_claude(meter, family == "fable") } else { self.covers_model(family) }
     }
 
     pub(crate) fn covers_paid(&self, credit: &ResetCredit, meter: &str) -> bool {
@@ -900,7 +909,7 @@ impl Account {
         (self.cooldown_until.is_none_or(|t| t <= now) || scope.covers_account_hold(self, credit, self.cooldown_until))
             && self.model_cooldowns.iter().all(|(key, &t)| t <= now || covered(key))
             && self.paid.as_ref().is_none_or(|p| p.until <= now || scope.covers_paid(credit, &p.meter))
-            && self.model_paid.iter().all(|(key, p)| p.until <= now || covered(key))
+            && self.model_paid.iter().all(|(key, p)| p.until <= now || !family_matches(key, family) || scope.covers_model_paid(self.provider, credit, key, &p.meter))
             && self
                 .bucket_refusals
                 .iter()

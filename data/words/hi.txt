@@ -7277,6 +7277,18 @@ Export Video
 Export Video…
 वीडियो निर्यात करें…
 
+Olo can’t edit this video.\n\n{}
+Olo इस वीडियो को संपादित नहीं कर सकता।\n\n{}
+
+The video couldn’t be trimmed.\n\n{}
+वीडियो की काट-छाँट नहीं हो सकी।\n\n{}
+
+Exported “{}”.
+“{}” निर्यात हो गया।
+
+Done Cropping
+क्रॉप लागू करें
+
 Export canceled.
 निर्यात रद्द हुआ।
 
@@ -12568,6 +12580,9 @@ Magic Keyboard with Touch ID and Numeric Keypad
 
 Magic Trackpad
 Magic Trackpad
+
+The messages moved, but Mail couldn’t restore every Gmail label.\n\n{}
+संदेश ले जाए गए, लेकिन Mail सभी Gmail लेबल बहाल नहीं कर सका।\n\n{}
 
 Mail
 Mail
@@ -24041,6 +24056,24 @@ Tree
 
 Tried with this kernel
 इस कर्नेल के साथ आज़माया गया
+
+{} kept
+{} रखा गया
+
+1× (Normal)
+1× (सामान्य)
+
+Trim Start
+कट की शुरुआत
+
+Trim End
+कट का अंत
+
+Timeline
+टाइमलाइन
+
+Mark: {}
+निशान: {}
 
 Trim
 काट-छाँट
@@ -40658,6 +40691,12 @@ Speeds up typing and powers remote files, sync and activity.
 
 Temporary files
 अस्थायी फ़ाइलें
+
+SSH rejected the temporary folder setting. Commands without a login shell may still use /tmp.
+SSH ने अस्थायी फ़ोल्डर की सेटिंग अस्वीकार कर दी। लॉगिन शेल के बिना चलने वाले कमांड अब भी /tmp का इस्तेमाल कर सकते हैं।
+
+sudo rejected the temporary folder setting. Commands run with sudo may still use /tmp.
+sudo ने अस्थायी फ़ोल्डर की सेटिंग अस्वीकार कर दी। sudo से चलने वाले कमांड अब भी /tmp का इस्तेमाल कर सकते हैं।
 
 Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
 Rex ने आपके बदलाव सहेज लिए, लेकिन SSH को फिर से लोड नहीं कर सका। अगर नए कनेक्शन अब भी पुराने अस्थायी फ़ोल्डर का इस्तेमाल करते हैं, तो होस्ट के SSH सर्वर को फिर से लोड करें।

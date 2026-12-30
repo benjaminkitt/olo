@@ -19687,13 +19687,13 @@ spaces when another filter changes. Four tests, each failing on main
     same color.
 - **Armada Activity (P3).** Decide whether When should keep
   sorting by event order if the host clock moves back.
-- **Older Armada history (P3).** Decide which agents may read
-  file, job and pin details when neither the event nor a saved
-  record identifies the original agent. People and the project
-  lead can already read the whole project.
 - **Rex key labels (P3).** Decide whether sequence hints and the
   key recorder should use the Hyper mark ✦ for Rex’s keys.
-- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (c) The Jato 0.23 proposals cover `test-threads` measurements and environment hashes across workers. (d) Proposed coverage includes a single button under a Passwords field, outgoing Deskbar signals, all four edges of a Flat page icon, Telegram video length and Screenshot sibling file modes.
+- **Proposed tests and build measurements (P3).** Compare Jato
+  0.23 test thread counts and environment hashes across workers.
+  Consider tests for a single button under a Passwords field,
+  outgoing Deskbar signals, all four edges of a Flat page icon,
+  Telegram video length and Screenshot sibling file modes.
 
 #### Features and enhancements
 
@@ -20365,10 +20365,12 @@ spaces when another filter changes. Four tests, each failing on main
   key turns the cameras off, only a physical press of it can turn
   them back on. The other PX13 keys are in #64.
 - **The startup chime is silent on a CachyOS laptop (PR #24).**
-  The setting is on in Preferences. Check whether the boot service
-  found the built-in card, whether the output was muted and whether
-  the login session found the boot marker. The boot service marks a
-  playback attempt before opening ALSA to avoid a second chime.
+  The setting is on in Preferences. On the affected machine, check
+  whether the boot service ran, which card and speaker device it
+  found, whether the speakers were muted and whether the session
+  found the boot marker. The December 30 fixes cover USB detection
+  and late speaker devices in a simulated boot. The service keeps
+  its one-attempt marker before opening ALSA.
 - **Two asks from another project's lead using Agent Screens**: a fill's
   refusal should say when Agent Screens still runs an older version than
   the daemon; and a Vault item should be able to hold a one-time code's
@@ -22006,20 +22008,28 @@ spaces when another filter changes. Four tests, each failing on main
 - **Approval countdowns and Stop in Rex and Terminal.** The November
   29 reviews and Claude Code captures are in
   `/var/tmp/olo-hs/wave2-patches/box-identity/`.
-  - Check whether the countdown can start before the last choice
-    appears. Existing tests allow the timer to start if an edit
-    shows only a filename or a trust prompt has no folder path.
-    Decide what the timer should require in each case.
+  - If only Yes and No are visible, the screen looks the same
+    whether a third choice will appear later or the question is
+    complete. Decide whether to require a separate end marker.
+    Some agents show none. Should an edit that shows only a
+    filename or a trust prompt with no folder path count down?
+    Both do today.
   - Check how the agents service can learn of a key a different
     Rex client sends without a visible change to the prompt. The
     server reports the same connections for reads and writes.
     Connecting or reading alone must leave automatic answers on.
-- ~~**Redo the README in the style of the Olo User's Guide, with an install section at the top (Ben, 2026-11-29)**~~ — **Done (2026-11-29)** as far as the text and five figures: the prose by an Antigravity `agy` (Gemini 4 Neon, through the Token Pool), the building by a Claude Opus 5.5 builder (`readme-build`), as he asked; two rounds of all four reviews (`astra-39827ab8d9`, `agyrev-9886b64bd6`, `astra-740774e238`, `agyrev-424ee4a8ea`; looks under the minder's `readme-r1/`, `readme-r2/`), then the lead's cut. Left, with everything kept in `/var/tmp/olo-hs/readme-build/kept/` (the builder's report, `figures-out/`, `readme-shots.patch`):
-  - *Twenty-eight figures are out* (the hero, Deskbar, the Installer, Tracker, Speed Test, tabs, Integrations, both Token Pool figures among them): only a figure all four figure looks of Round 2 called ready, light and dark, stayed (the palette, a Terminal tab group, To-Do, Preferences ▸ Themes, Backgrounds). Chapter 2 has none. The report's table says what each one out needs (staging, framing, a demo's data agreeing with another's: "dev-box's Token Pool “Up to date” in one figure and “Not installed” in another; the person is ada, alex, you or sam by figure"; Tracker's status line shows the disk's own free space: it needs a demo switch). They wait on the driver.
-  - *The hero's desktop (`docs/img/olo-desktop*.png`) was taken again 2026-12-02* (c6e7646ec, `readme-shots desktop` from the release's build: it still said "Rex" and had a Settings menu), with this computer's live readings in Deskbar as before (CPU 54% and 60%, 3:34 AM, "611 GB free": the computer was busy with other work): the readings made the pictures' own (a demo mode for Deskbar's widgets and Tracker's free space) is still to do, with the rest of this entry. The README's own figures of Terminal and the palette (`olo-terminal-agents*`, `olo-palette-term*`) still show Terminal's Settings menu and the palette's old paths: main's tool doesn't make them (the unlanded rewrite did).
-  - *`tools/dev/readme-shots` is main's, and is not to be run until made safe* (`readme-shots.patch` has the builder's rewrite and both Round 2 reviews of it at its head; they agree on the gaps, in Astra's words): "A second screenshot run can kill the first run's processes and erase its files. An ordinary directory created during the ownership check can also be emptied without ever having a marker"; cleanup can be bypassed (handlers installed and the work folder claimed before the `try`); "the service overrides select private endpoints, but the host endpoints are still reachable"; "on a host supplying tray status the hero and the standalone Deskbar can publish live readings"; the mount check "covers only /media/ and /run/media/ at startup"; "the text guard cannot certify the pixels". The lead's rules for it: a work folder it made itself (`mkdtemp`), an emptied environment with HOME and every `XDG_*` its own, git with no global or system config and no hooks, no endpoint of the live Rex, agents or screens services reachable, a fixture home in Tracker, nothing of the host or the person in a figure.
-  - *The website and the guide say things the code doesn't* (the prose's thirteen questions, answered from the code in the builder's report, §3: its 1, 2, 3, 4, 7, 8's "120 Hz", 9, 11, 12), and `website/README.md:323-327` is stale: a change to the website of its own.
-  - *The dark pictures* can only be seen chosen on github.com: look at the pushed README in a dark browser.
+- **README and website figures still to review.** The November 29
+  review kept five figures and set 28 aside for staging, framing or
+  sample data changes. Check the sample people and computer names
+  across figures before publishing them. Existing desktop pictures
+  still show the old readings. The Terminal and palette pictures
+  also need a review against the current menus and paths. Check
+  GitHub’s dark version after replacing the pictures.
+  - The earlier notes refer to
+    `/var/tmp/olo-hs/readme-build/kept/`, including the list of 28
+    figures and the guide’s claims about the software. Recheck the
+    claims against the code. The website’s build guide now uses
+    copies of programs that the isolated screenshot worker can see.
 - ~~**Token Pool: an Antigravity account that still has quota isn't picked up, so `agy` stops working (Ben, 2026-11-29)**~~ — **Done (2026-11-29)**, two causes. (1) Outside the pool: the host's agents service was the build of 2026-11-28 04:43 UTC, four minutes older than the change that gives `olo agent start agy` children the pool's proxy (`d36219767`), and the standing hold kept later builds from taking over; every `agy` child of the host went by agy's own sign-in and spent that one account's week ("Resets in 136h54m": its weekly reset to the minute) while the pool saw nothing. The service was handed over to `v2026.11.29.4`'s at 07:00 UTC that day (notice given, 15 of 15 children kept), and an `agy` child then answered through the pool. (2) In the pool (builder `pool-agy-pick`): an account Google had turned away was put back in play by the next reading of its quota (a spent week reported with a sliver left read as usable, and earliest-expiry-first then tried it first), and a refusal given only in words was read as fifteen seconds of pressure. Now one rule: a refusal Google gave is true until the time it gave (`Account::bucket_refusals`, `refuse_model`, `refuse_all`; HACKING, the Token Pool). What its three rounds of review left is the next entry.
 - **Token Manager follow-ups to the 2026-11-29 reviews.** Each host
   now keeps its own pool. Keep the active client and handover cases
@@ -22185,10 +22195,6 @@ spaces when another filter changes. Four tests, each failing on main
   background behind a button on a white card. The button's icon
   already darkens when the pointer reaches it.
 
-- **A blank agent screen can stay at “starting” after the startup
-  deadline.** Decide how to report a tab that never draws anything
-  while leaving it available for inspection. A visible Antigravity
-  sign-in screen already has a deadline.
 - **Check Claude Code's feedback draft against a real capture.**
   The private examples cover wrapped keys, tall panes and quoted
   legends. Compare the actual box with those examples when a capture
@@ -23310,22 +23316,13 @@ spaces when another filter changes. Four tests, each failing on main
   and an unbound ⇧⌘R or ⌥⌘R. Rex currently reads the local
   server's configured keys. Decide which bindings should apply
   when another host is in front.
-- **GitHub's LFS budget is used up: journal pictures wait** (2026-11-22;
-  a push was refused: "This repository exceeded its LFS budget. The
-  account responsible for the budget should increase it"). **Blocked on
-  Ben**: the budget is raised in GitHub's billing settings (Git LFS),
-  or the month turns. **Done**: what used it up, stopped: the journal's
-  one page (journal.html, every picture embedded, 69 MB) was in LFS and
-  a new copy went up with every entry: 238 copies of 41 to 69 MB, 12.9
-  GB of the 25 GB the repository has there (measured from the pointers
-  in history); it is built when wanted now and not kept (HACKING,
-  "Screenshot journal"). **Left**:
-  the entries made meanwhile are commits on the local branch
-  `journal-pending` (AGENT-NOTES, "A push refused for GitHub's LFS
-  budget"): onto main and pushed when a picture goes through again.
-  What is already stored stays billed: the page's 238 old copies are
-  in the repository's history; removing them is a history rewrite and
-  a word with GitHub, Ben's to choose.
+- ~~**Ten journal entries waiting for Git LFS.**~~ The merge
+  `9b2d68bbb` put all ten entries on main on November 27. On
+  December 30 we fetched all ten pictures from GitHub and verified
+  their sizes and SHA-256 hashes against the committed pointers.
+  The journal now builds its HTML page on demand. Removing the 238
+  earlier copies of that page from storage would involve rewriting
+  history and contacting GitHub. That decision remains with Ben.
 - **Rex and Kit checks from the November 21 review.**
   - **Repositories.** Consider adding Stop while a clone runs.
     Repositories disables Clone during the operation. Stop in
@@ -23335,10 +23332,6 @@ spaces when another filter changes. Four tests, each failing on main
   - **Window placement.** With Cascade, opening Hosts and Ports
     from Rex puts the Preferences tab over the first four menu
     titles in Rex. Decide whether to change that placement.
-  - **Host setup.** Check the remaining host settings without
-    systemd. The Rex service limits already report when systemd
-    is unavailable. Check which other changes reach running
-    services and which only write files for the next start.
   - **Private end-to-end checks.** Use test keys to review the
     Passwords question and a forwarded signature. Clone over SSH
     and open a real Agent Screen from the private host. Exercise
@@ -23783,9 +23776,10 @@ spaces when another filter changes. Four tests, each failing on main
   dates. Chrome translates its download notices. Phone and Weather
   translate the text they prepare for Copy. See Done for Terminal,
   Tracker, Activity Monitor, Olo Doctor and the earlier Preferences
-  and shortcut fixes. The Localization item tracks remaining GUI
-  messages. Arabic, right-to-left layout and which app names to
-  translate remain separate decisions.
+  and shortcut fixes. The December 30 catalog review covered the
+  remaining messages in that list. See Done for the Viewer controls,
+  the Rex editor and the Calendar fields. Arabic, right-to-left
+  layout and which app names to translate remain separate decisions.
   **So far** (2026-11-18; HACKING.md, "Words in the person's
   language"): the kit's layer (`olo_kit::words`: catalogs by the
   English, literals handed to widgets translated with nothing said,
@@ -23913,9 +23907,6 @@ spaces when another filter changes. Four tests, each failing on main
     `app_server`; (2) Quit from child dialog routing through parent's
     unsaved-draft prompt (`crates/kit`); (3) `LinkButton` color role on
     lifted dark cards (`crates/kit`).
-  - *Mail engine and sync (Astra R3 #24).* Check how
-    to restore Gmail labels missing from the local copy on Trash
-    Undo. Mail restores the labels it knows for each message.
 
 
 - ~~**Mail in Deskbar: widgets of its own**~~ Done (Wave 1B: Mail
@@ -31998,6 +31989,86 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Older Armada Activity.**~~ People and the project lead
+  can still read the whole history. If an old file, job or pin
+  has only an agent handle, the agent that uses that handle
+  today can read its details. Its parent gets no access from
+  the name alone. A saved ID still identifies the original
+  agent. The history and each reader’s marks stay in place.
+- ~~**Rex could leave a new agent at “starting” forever.**~~ When
+  an agent starts with a prompt and the tab stays blank for two
+  minutes without signs of work, Rex asks the lead to check it.
+  The tab stays open and gets no input. An answer that comes later
+  still belongs to that prompt.
+- ~~**The README screenshot driver could use live data or
+  interfere with another capture.**~~ Each run gets its own home,
+  processes, network and screen folders. The driver keeps sample
+  Git settings separate and locks the destination. In offline
+  Fedora guests we checked Desktop, Tracker, StyledEdit, Agent
+  Screens and Terminal, including closing a dialog, interrupting
+  a capture and keeping the previous pictures. Deskbar and Tracker
+  show sample readings. Quick Look leaves the folder toolbar
+  visible and Terminal Preferences opens on Coding Agents.
+
+- ~~**Voice could open an empty headset jack after a wireless
+  microphone disconnected (#330).**~~ Even when the sound server
+  leaves that jack as the default through a reconnect, Voice keeps
+  its working microphone or picks another available one. A built-in
+  microphone without a port still works. With no available input,
+  Voice stops recording.
+- ~~**Token Manager could keep or drop the wrong paid status
+  after a Claude reset.**~~ Token Manager checks which limit
+  ran out even if the next usage report omits it. Resetting the
+  five-hour limit leaves the weekly limit alone. The same check
+  applies when a reply reaches the previous copy during an update.
+
+- ~~**Gmail labels after Undo in Mail.**~~ Mail asks Gmail for each
+  message’s labels before moving it to Trash. Undo restores missing
+  labels by Gmail ID and keeps labels added later. If the move back
+  succeeds but a label write fails, Mail reports what happened.
+- ~~**Rex host settings without systemd.**~~ If Rex can’t reload SSH
+  or refresh systemd’s limits, it restores the previous SSH session
+  or open-file settings. The kernel tweaks use `sysctl` directly.
+  Rex keeps the temporary folder settings that worked and shows
+  which settings SSH or sudo rejected, even after the list refreshes.
+- ~~**Auto Approve in Rex and Terminal.**~~ A new answer number
+  below Yes and No used to count as part of No. The countdown
+  now waits for the label. If the timer was already running, the
+  complete question gets the full delay again. Moving the selection
+  or typing still leaves the decision to you.
+- ~~**The startup sound could go to a USB display or miss a late
+  speaker device.**~~ Olo checks the driver when a USB ID file
+  is missing. It waits for the control and playback devices, even
+  when their folder first appears after the boot service starts.
+- ~~**Pointer counts in Activity Monitor.**~~ When the pointer stops,
+  app_server now drops reports older than a second and gaps older
+  than a minute as Activity Monitor asks for them. Reading the
+  counters keeps the samples used to draw the pointer. On five
+  private desktops, all 52,404 simulated moves and 11,661 frame
+  requests completed, including during slow sensor reads. The
+  reported freeze on a physical HP laptop (#132) remains open.
+- ~~**Cropping video in Viewer.**~~ A drag over the picture keeps
+  playback paused. The controls below the picture and over it in
+  fullscreen still work without clearing the crop.
+- ~~**Two layout review errors.**~~ The review checks an alert's
+  icon beside its text, leaving out the buttons below it. At
+  1.25× it measures snapped slider edges in device pixels. Five
+  pixels give the full four points of clearance. The review still
+  reports a smaller gap or a misplaced icon.
+
+- ~~**Viewer's video editor in narrow and short tiles.**~~ Export and
+  Done stay visible in a vertical third. In a horizontal third the
+  timeline moves beside the video, keeping the picture on screen
+  and the playback controls clear of the menu. The full status is
+  available when a quarter tile only fits part of it.
+- ~~**Generated GUI messages and playback controls.**~~ The December 30
+  check covered the on-screen messages in the localization review.
+  All twelve translations have matching placeholders. Viewer and
+  Quick Look name playback controls in the window language. Viewer
+  translates the trim length and export result. Switching languages
+  leaves Show in Tracker pointing at the same copy. Commands, their
+  diagnostics, filenames and saved chapter titles keep their text.
 
 - ~~**Wayland windows and staged video on Linux GLES.**~~ The
   display thread owns the EGL context. The looper can replace a

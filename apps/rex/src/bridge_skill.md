@@ -262,6 +262,12 @@ a question or asks leave
 and nobody is set to answer (its tab is kept: answer it with `approve`
 or `send`, or give it a minder next time); 124, your time passed.
 
+If an agent starts with a prompt and its tab stays blank for two
+minutes with no sign of work, `watch --on question` reports
+`waiting_question`. Check the tab. If there’s no minder, `run`
+returns 3. Rex leaves the tab open and sends no input. A shorter
+`--timeout` still returns 124.
+
 **A watch that goes on: `olo agent watch --all --follow`.** In a harness
 that hands you each line a running command prints (Claude Code's
 Monitor tool), start this once and every word from your children

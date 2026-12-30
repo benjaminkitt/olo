@@ -7405,6 +7405,18 @@ Export Video
 Export Video…
 Экспортировать видео…
 
+Olo can’t edit this video.\n\n{}
+Olo не может изменить это видео.\n\n{}
+
+The video couldn’t be trimmed.\n\n{}
+Не удалось обрезать видео.\n\n{}
+
+Exported “{}”.
+Файл «{}» экспортирован.
+
+Done Cropping
+Применить обрезку
+
 Export canceled.
 Экспорт отменён.
 
@@ -12786,6 +12798,9 @@ Magic Keyboard with Touch ID and Numeric Keypad
 
 Magic Trackpad
 Magic Trackpad
+
+The messages moved, but Mail couldn’t restore every Gmail label.\n\n{}
+Сообщения перемещены, но Mail не удалось восстановить все ярлыки Gmail.\n\n{}
 
 Mail
 Mail
@@ -24369,6 +24384,24 @@ Tree
 
 Tried with this kernel
 Проверено с этим ядром
+
+{} kept
+Останется {}
+
+1× (Normal)
+1× (Обычная)
+
+Trim Start
+Начало фрагмента
+
+Trim End
+Конец фрагмента
+
+Timeline
+Шкала времени
+
+Mark: {}
+Метка: {}
 
 Trim
 Обрезать
@@ -41496,6 +41529,12 @@ Speeds up typing and powers remote files, sync and activity.
 
 Temporary files
 Временные файлы
+
+SSH rejected the temporary folder setting. Commands without a login shell may still use /tmp.
+SSH отклонил настройку папки для временных файлов. Команды, запущенные без оболочки входа, могут по-прежнему использовать /tmp.
+
+sudo rejected the temporary folder setting. Commands run with sudo may still use /tmp.
+sudo отклонил настройку папки для временных файлов. Команды, запущенные через sudo, могут по-прежнему использовать /tmp.
 
 Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
 Rex сохранил изменения, но не смог перечитать настройки SSH. Если новые подключения по-прежнему используют прежнюю папку для временных файлов, перечитайте настройки SSH-сервера на хосте.

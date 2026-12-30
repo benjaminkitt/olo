@@ -1866,7 +1866,7 @@ fn a_failed_export_halts_the_act_and_closes_nothing() {
     // (The real export let go and gone through: Quit again, a new act,
     // ends Viewer.)
     go.send(()).unwrap();
-    olo_kit::lint::until_drawn(&video, "the export's end", |d, _| d.video_edit.as_ref().and_then(|e| e.note.as_deref()).is_some_and(|n| n.starts_with("Exported")));
+    olo_kit::lint::until_drawn(&video, "the export's end", |d, _| d.video_edit.as_ref().is_some_and(|e| matches!(e.note, Some(save_all::RowEnd::Saved(..)))));
     to_hub(ToHub::Quit);
     ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t quit when asked again");
 }
@@ -2108,6 +2108,14 @@ fn an_exported_copy_is_said_and_shown_as_it_can_be() {
     exported(&third);
     let copy = dir.join("Harbour (edited).mp4");
     assert!(shows(&third, "Exported “Harbour (edited).mp4”."), "{:?}", shown(&third));
+    // Switching the window language changes the receipt, not the file.
+    olo_kit::words::set("it");
+    third.update(|_, cx| cx.refresh());
+    assert!(shows(&third, "Esportazione di “Harbour (edited).mp4” completata."), "{:?}", shown(&third));
+    press(&third, "Mostra in Tracker");
+    assert_eq!(revealed.recv_timeout(HANG_GUARD).unwrap(), [copy.as_path()]);
+    olo_kit::words::set("en");
+    third.update(|_, cx| cx.refresh());
     std::fs::write(dir.join("theirs"), "another program's").unwrap();
     std::fs::rename(dir.join("theirs"), &copy).unwrap();
     press(&third, "Show in Tracker");
@@ -2138,17 +2146,20 @@ fn a_standalone_export_never_replaces_a_save_alls_copy() {
     video_fixture(&upper);
     picture_fixture(&png);
     let exporting = cut_video(&lower);
+    exporting.update(|d, cx| d.run("edit-add-mark", cx));
     let saving = cut_video(&upper);
     let _picture = edited(&png);
     let go = export_held(&exporting);
     to_hub(ToHub::Quit);
     let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
     press(&question, "Save All");
-    olo_kit::lint::until_drawn(&saving, "Save All's copy of Trip.MP4", |d, _| d.video_edit.as_ref().and_then(|e| e.note.as_deref()).is_some_and(|n| n.starts_with("Exported")));
+    olo_kit::lint::until_drawn(&saving, "Save All's copy of Trip.MP4", |d, _| d.video_edit.as_ref().is_some_and(|e| matches!(e.note, Some(save_all::RowEnd::Saved(..)))));
     go.send(()).unwrap();
     ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t quit once the export was done");
     assert_eq!(names_in(&dir), ["Harbour.png", "Trip (edited 2).mp4", "Trip (edited).mp4", "Trip.MP4", "Trip.mp4"], "the export replaced Save All's copy, or a copy is missing");
-    assert_eq!(video_edit::last_export(&lower), Some(dir.join("Trip (edited 2).mp4")), "the export said another name than the one it went under");
+    let marks = |name: &str| olo_video::export::marks_of(&dir.join(name));
+    assert!(marks("Trip (edited).mp4").is_empty());
+    assert!(matches!(marks("Trip (edited 2).mp4").as_slice(), [(_, title)] if title == "Mark 1"));
 }
 
 /// An export asked for makes a copy only of the video the editor edits:

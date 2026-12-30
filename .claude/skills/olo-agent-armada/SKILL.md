@@ -651,7 +651,13 @@ stands now (`answered`, "answered by sam", `removed`, `running again`). What is 
 is listed however long ago it was asked. `--kind message` lists every message: people's, agents'
 replies to them, and those between agents, which only this kind lists. A person's request is recorded as theirs; yours never is,
 whatever handle your envelope names.
-You read it too (an agent has no marks: nothing in your list is "new"):
+People and the project lead can read the whole project. You can read your own activity
+and that of agents below you. If you reuse an agent's handle, its file, job and pin
+details stay with the original agent ID. If Armada has only the old handle, you can
+read those details while you hold that handle. Your parent gets no access from the
+name alone. The same rule applies to job details in `oa watch`.
+Agents have no read marks, so nothing in your list is marked "new".
+
 ```bash
 oa activity <TREE_ID>                       # newest first: the lead sees the tree's, you yours and your agents'
 oa activity <TREE_ID> --kind wants --kind job --json   # file, pin, wants, agent, job, message, people
