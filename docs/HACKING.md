@@ -6467,6 +6467,12 @@ it.
   chip, a caption, a small button); `SMALL_SIZE` (10.5) for graphs'
   labels and headings in capitals. `style::soft_shadow` (an overlay
   panel's), `icons::paint_faded` (an icon of something unusable).
+- A graph of a past interval can use `Graph::readout_time(f)` to
+  format the timestamp under the pointer. The function receives
+  seconds. For a stopped Agent Screen, Stats shows the last hour of
+  use and gives the local time of each minute, with a date for an
+  earlier day. Live graphs keep their relative times. This option
+  leaves the axis and pointer events unchanged.
 - `widgets::Graph::new(id, series, now)` (live series of timed samples,
   time running right to left, `now` at the right edge: lines drawn as GPU segments over faint
   fills, a grid in quarters and time lines that move with the samples,
