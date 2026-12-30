@@ -59,19 +59,23 @@ impl Wait {
         }
         // SAFETY: the descriptor it made.
         let timer = Arc::new(unsafe { OwnedFd::from_raw_fd(fd) });
-        let wait = Wait { timer: Some(timer.clone()), ..Wait::without_timer(patience) };
+        let mut wait = Wait::without_timer(patience);
+        wait.timer = Some(timer.clone());
         let failed = wait.failed.clone();
         std::thread::Builder::new().name("unanswered".into()).spawn(move || {
             let mut times = [0u8; 8];
             loop {
                 // SAFETY: our own timer, and room for the count it reads.
                 match unsafe { libc::read(timer.as_raw_fd(), times.as_mut_ptr().cast(), times.len()) } {
+                    8 if failed.load(Ordering::Acquire) => return,
                     8 => over(),
                     _ if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => {}
                     // (The program looks again, and its looper waits.)
                     _ => {
-                        failed.store(true, Ordering::Relaxed);
-                        return over();
+                        if !failed.swap(true, Ordering::AcqRel) {
+                            over();
+                        }
+                        return;
                     }
                 }
             }
@@ -110,8 +114,10 @@ impl Wait {
     /// where no timer does: ask after each message. None while the looper
     /// has yet to say so of an earlier wait ([`Wait::woken`]).
     pub fn wakes_in(&self) -> Option<Duration> {
-        let timed = self.timer.is_some() && !self.failed.load(Ordering::Relaxed);
-        let left = self.left().filter(|_| !timed && !self.sleeps.get())?;
+        if self.sleeps.get() || self.timer.is_some() && !self.failed.load(Ordering::Acquire) {
+            return None;
+        }
+        let left = self.left()?;
         self.sleeps.set(true);
         Some(left)
     }
@@ -124,13 +130,30 @@ impl Wait {
 
     fn set(&self, after: Duration) {
         let Some(timer) = &self.timer else { return };
+        // Once the looper has taken over, later keystrokes only move
+        // the deadline it checks.
+        if !self.failed.load(Ordering::Acquire) && !Self::arm(timer, after) {
+            self.failed.store(true, Ordering::Release);
+        }
+    }
+
+    fn arm(timer: &OwnedFd, after: Duration) -> bool {
         let at = libc::itimerspec {
             it_interval: libc::timespec { tv_sec: 0, tv_nsec: 0 },
             it_value: libc::timespec { tv_sec: after.as_secs() as libc::time_t, tv_nsec: after.subsec_nanos() as libc::c_long },
         };
         // SAFETY: our own timer, and a valid itimerspec.
-        if unsafe { libc::timerfd_settime(timer.as_raw_fd(), 0, &at, std::ptr::null_mut()) } != 0 {
-            self.failed.store(true, Ordering::Relaxed);
+        unsafe { libc::timerfd_settime(timer.as_raw_fd(), 0, &at, std::ptr::null_mut()) == 0 }
+    }
+}
+
+impl Drop for Wait {
+    fn drop(&mut self) {
+        if let Some(timer) = &self.timer {
+            // The reader owns the descriptor too. Wake it once to
+            // release the callback without sending another message.
+            self.failed.store(true, Ordering::Release);
+            Self::arm(timer, Duration::from_nanos(1));
         }
     }
 }
@@ -161,12 +184,34 @@ fn it_goes_on_while_the_computer_sleeps() {
 #[cfg(test)]
 #[test]
 fn a_timer_that_fails_leaves_the_wait_to_the_looper() {
-    let wait = Wait::new(Duration::from_secs(75), || {}).unwrap();
+    let mut wait = Wait::new(Duration::from_secs(75), || {}).unwrap();
     wait.begin();
     assert_eq!(wait.wakes_in(), None, "woken twice");
-    let null = std::fs::File::open("/dev/null").unwrap();
-    // SAFETY: two open descriptors.
-    assert!(unsafe { libc::dup2(null.as_raw_fd(), wait.timer.as_ref().unwrap().as_raw_fd()) } >= 0);
+    wait.stop();
+    let null = std::fs::File::open("/dev/null").unwrap().into();
+    let timer = wait.timer.replace(Arc::new(null)).unwrap();
     wait.begin();
     assert!(wait.wakes_in().is_some(), "nothing would end the wait");
+    // The next keystroke follows a transient failure. The looper
+    // already has the only wakeup the question needs.
+    wait.timer = Some(timer.clone());
+    wait.begin();
+    assert_eq!(wait.wakes_in(), None);
+    let mut armed = std::mem::MaybeUninit::uninit();
+    // SAFETY: the timer is open and the kernel fills the result on success.
+    assert_eq!(unsafe { libc::timerfd_gettime(timer.as_raw_fd(), armed.as_mut_ptr()) }, 0);
+    // SAFETY: timerfd_gettime succeeded.
+    let left = unsafe { armed.assume_init() }.it_value;
+    assert_eq!((left.tv_sec, left.tv_nsec), (0, 0), "the timer and looper would both wake the login screen");
+}
+
+#[cfg(test)]
+#[test]
+fn dropping_a_question_releases_its_callback_without_waking_the_login_screen() {
+    use std::sync::mpsc;
+    let (send, receive) = mpsc::channel();
+    let wait = Wait::new(PATIENCE, move || _ = send.send(())).unwrap();
+    wait.begin();
+    drop(wait);
+    assert_eq!(receive.recv_timeout(Duration::from_secs(3)), Err(mpsc::RecvTimeoutError::Disconnected));
 }
