@@ -13756,6 +13756,9 @@ Olo Doctor에서 수정할 항목 {0}개를 찾았습니다. {1} 외에도 있�
 Olo Doctor: {}. Click to see it.
 Olo Doctor: {}. 클릭해 확인하세요.
 
+Olo Doctor’s administrator helper stopped.
+Olo Doctor의 관리자 도우미가 중지되었습니다.
+
 Olo Installer
 Olo 설치 프로그램
 
@@ -14334,6 +14337,9 @@ Open Notifications
 
 Open Olo Doctor
 Olo Doctor 열기
+
+Olo Doctor couldn’t start the administrator helper.
+Olo Doctor가 관리자 도우미를 시작하지 못했습니다.
 
 Olo Doctor found a critical problem
 Olo Doctor가 심각한 문제를 발견했습니다

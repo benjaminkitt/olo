@@ -13848,6 +13848,9 @@ O Olo Doctor encontrou {} problemas, entre eles {}. Clique para conferir.
 Olo Doctor: {}. Click to see it.
 Olo Doctor: {}. Clique para ver.
 
+Olo Doctor’s administrator helper stopped.
+O assistente de administração do Olo Doctor parou.
+
 Olo Installer
 Instalador do Olo
 
@@ -14426,6 +14429,9 @@ Abrir notificações
 
 Open Olo Doctor
 Abrir Olo Doctor
+
+Olo Doctor couldn’t start the administrator helper.
+Olo Doctor não conseguiu iniciar o assistente de administração.
 
 Olo Doctor found a critical problem
 Olo Doctor encontrou um problema crítico

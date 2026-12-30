@@ -4583,6 +4583,7 @@ Olo Doctor can set up the hardware power service.
 Olo Doctor couldn’t set it.
 Olo Doctor found {} things to fix: {}, and more. Click to see them.
 Olo Doctor: {}. Click to see it.
+Olo Doctor’s administrator helper stopped.
 Olo Installer
 Olo Integration
 Olo Programs
@@ -4776,6 +4777,7 @@ Open Location
 Open Log File…
 Open Notifications
 Open Olo Doctor
+Olo Doctor couldn’t start the administrator helper.
 Olo Doctor found a critical problem
 Olo Doctor found {n} problems
 Olo has {n} suggestions
