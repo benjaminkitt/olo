@@ -250,6 +250,14 @@ pub fn is_own_command(text: &str) -> bool {
     text.starts_with('/') && text.len() > 1 && !text.contains(ends_line)
 }
 
+/// An agent's handle can use up to 128 bytes. Two names may differ only in the last one.
+pub const AGENT_HANDLE_BYTES: usize = 128;
+
+/// Keep the entire handle when naming an agent on a message or a board notice.
+pub fn agent_handle_in_line(handle: &str) -> String {
+    said_in_line(handle, AGENT_HANDLE_BYTES).unwrap_or_else(|| "?".to_owned())
+}
+
 /// Who a message or a reminder is from, as the daemon's lines and the app say it: a
 /// person's handle; an agent's "TREE/HANDLE"; "PERSON via AGENT" for a person's words an
 /// agent passed on. Each value one line, without brackets ([`said_in_line`]).
@@ -257,8 +265,8 @@ pub fn said_by(envelope: &MessageEnvelope) -> String {
     let said = |value: &str| said_in_line(value, 80).unwrap_or_else(|| "?".to_owned());
     match envelope {
         MessageEnvelope::Human { user, .. } => said(&user.handle),
-        MessageEnvelope::Peer { sender_agent, sender_tree, .. } => format!("{}/{}", said(sender_tree), said(sender_agent)),
-        MessageEnvelope::Relayed { original_person, via_agent, .. } => format!("{} via {}", said(original_person), said(via_agent)),
+        MessageEnvelope::Peer { sender_agent, sender_tree, .. } => format!("{}/{}", said(sender_tree), agent_handle_in_line(sender_agent)),
+        MessageEnvelope::Relayed { original_person, via_agent, .. } => format!("{} via {}", said(original_person), agent_handle_in_line(via_agent)),
     }
 }
 

@@ -546,9 +546,8 @@ impl Db {
 
     /// `tree_id`'s threads (`pin`: that pin's alone), each with its pin's title, in the order
     /// their pins were made, and when they were read ([`PinThreads::said`], given under the
-    /// lock they are read under, so a later number is never an older thread). A receipt says
-    /// delivered where its entry was given, else waiting (the caller tells a waiting one from
-    /// one kept for an agent that isn't running).
+    /// lock they are read under, so a later number is never an older thread). Only a receipt
+    /// with its original message still in the inbox can be waiting for delivery.
     pub fn pin_threads(&self, tree_id: &str, pin: Option<&str>) -> Result<(u64, Vec<PinThreadFull>), DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let said = self.said_under(&c);
@@ -581,13 +580,31 @@ impl Db {
         }
         // (By its own word or its comment's: said whichever of them can't be read.)
         let theirs = format!("{its} OR comment IN (SELECT id FROM pin_comments WHERE {its})");
-        let mut stmt = c.prepare(&format!("SELECT comment, recipient, msg_id, why, delivered_at FROM pin_comment_receipts WHERE {theirs} ORDER BY comment, recipient"))?;
+        // Removing an agent clears its inbox. A replacement can have the same handle.
+        // Check only pending receipts and keep the message ID for a late confirmation.
+        let mut stmt = c.prepare(&format!(
+            "SELECT comment, recipient, msg_id, why, delivered_at,
+                    CASE WHEN delivered_at IS NULL AND msg_id IS NOT NULL THEN EXISTS (
+                        SELECT 1 FROM inbox WHERE id = receipt.msg_id
+                        AND tree_id = receipt.tree_id AND agent_handle = receipt.recipient
+                    ) ELSE 0 END
+             FROM pin_comment_receipts AS receipt WHERE {theirs} ORDER BY comment, recipient"
+        ))?;
         let mut receipts: BTreeMap<u64, Vec<PinReceipt>> = BTreeMap::new();
-        for row in stmt.query_map(asked, |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<i64>>(4)?)))? {
-            let (comment, to, msg_id, why, delivered) = row?;
+        let mut rows = stmt.query(asked)?;
+        while let Some(row) = rows.next()? {
+            let comment = row.get::<_, i64>(0)? as u64;
+            let to = row.get(1)?;
+            let msg_id = row.get::<_, Option<String>>(2)?;
+            let mut why = row.get(3)?;
+            let delivered = row.get(4)?;
             let state = match (msg_id, delivered) {
                 (_, Some(_)) => ReceiptState::Delivered,
-                (Some(_), None) => ReceiptState::Waiting,
+                (Some(_), None) if row.get::<_, bool>(5)? => ReceiptState::Waiting,
+                (Some(_), None) => {
+                    why = Some(olo_armada_proto::pin_board::LEFT.to_owned());
+                    ReceiptState::NotDelivered
+                }
                 (None, None) => ReceiptState::NotDelivered,
             };
             receipts.entry(comment).or_default().push(PinReceipt { to, state, at: delivered, why: why.filter(|_| state == ReceiptState::NotDelivered) });
@@ -734,7 +751,10 @@ mod tests {
     /// say which pin it was on.)
     #[test]
     fn a_receipt_outlives_its_message_and_is_of_the_words_there_now() {
-        use olo_armada_proto::pin_board::ReceiptState::{Delivered, Waiting};
+        use olo_armada_proto::pin_board::{
+            LEFT,
+            ReceiptState::{Delivered, NotDelivered, Waiting},
+        };
         use olo_armada_proto::{AgentManifest, CliKind, DeliveryRoad, InboxKind, MessageEnvelope};
         let dir = crate::engine::tests::short_test_dir("pin-receipts");
         let db = Db::open(dir.join("d.sqlite")).unwrap();
@@ -742,7 +762,7 @@ mod tests {
         let agents = ["a", "b", "c", "d"].map(|name| (name, db.upsert_agent(&AgentManifest::minimal("t", name, CliKind::Claude, "/srv")).unwrap().agent_id));
         let entry = |to: &str, comment: (u64, u64)| {
             let agent_id = agents.iter().find(|(name, _)| *name == to).unwrap().1.clone();
-            let of = crate::db::EntryOf { comment: Some(comment), for_agent: Some(agent_id), ..Default::default() };
+            let of = crate::db::EntryOf { from_bar: Some("pin_comment".into()), comment: Some(comment), for_agent: Some(agent_id), ..Default::default() };
             db.add_entry_of("t", to, "New comment", &from, false, InboxKind::Message, None, &of).map(|item| item.id)
         };
         let give = |to: &str| {
@@ -765,6 +785,17 @@ mod tests {
         db.confirm_given(&[late]).unwrap();
         db.purge_retention("t", i64::MAX).unwrap();
         assert_eq!(states(), [("a".to_owned(), Delivered), ("b".to_owned(), Waiting), ("c".to_owned(), Delivered)]);
+
+        // An unrelated message waiting for the next b cannot carry this comment.
+        for name in ["b", "c"] {
+            assert!(db.prune_agent("t", name).unwrap());
+            let next = db.upsert_agent(&AgentManifest::minimal("t", name, CliKind::Claude, "/srv")).unwrap();
+            let of = crate::db::EntryOf { for_agent: Some(next.agent_id), ..Default::default() };
+            db.add_entry_of("t", name, "New work", &from, false, InboxKind::Message, None, &of).unwrap();
+        }
+        assert_eq!(states(), [("a".to_owned(), Delivered), ("b".to_owned(), NotDelivered), ("c".to_owned(), Delivered)]);
+        let receipt = &db.pin_threads("t", Some("plan")).unwrap().1[0].comments[0].receipts[1];
+        assert_eq!(receipt.why.as_deref(), Some(LEFT));
 
         let rev = db.pin_comment_edit(id, None, "Monday?", 20).unwrap().unwrap();
         assert!(states().is_empty(), "the old words' receipts stand under the new ones");

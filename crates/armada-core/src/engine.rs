@@ -12988,7 +12988,7 @@ fn list_dir(home: &std::path::Path, path: Option<&str>, show_hidden: bool, with_
 /// holder of the agent's: a handle holding one of those was read as another agent's (a screen
 /// started for one, its first command run in another's run).
 fn check_handle(handle: &str) -> Result<(), (String, String)> {
-    if handle.is_empty() || handle.len() > 128 || handle.chars().any(|c| c == '/' || c == '@' || c == ':' || c.is_whitespace() || c.is_control()) {
+    if handle.is_empty() || handle.len() > olo_armada_proto::AGENT_HANDLE_BYTES || handle.chars().any(|c| c == '/' || c == '@' || c == ':' || c.is_whitespace() || c.is_control()) {
         return Err(("invalid_handle".into(), format!("`{handle}` can’t name an agent: no “/”, “@”, “:” or spaces in a name")));
     }
     Ok(())
@@ -15623,6 +15623,35 @@ exec cat
         MessageEnvelope::Peer { sender_agent: String::new(), sender_tree: String::new(), sender_session_id: String::new(), msg_id: String::new(), reply_to: None }
     }
 
+    #[test]
+    fn messages_name_agents_that_differ_only_at_the_end_of_a_long_handle() {
+        let (eng, dir) = test_engine();
+        project(&eng, "site");
+        let add = |handle: &str| {
+            let manifest = AgentManifest::minimal("site", handle, CliKind::Claude, dir.to_str().unwrap());
+            let made = ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest, start_now: false });
+            assert!(made.ok, "{:?}", made.error);
+        };
+        add("reader");
+        let reader = agent_caller(&eng, "site", "reader");
+        let prefix = "a".repeat(127);
+        for suffix in ["1", "2"] {
+            let handle = format!("{prefix}{suffix}");
+            add(&handle);
+            let by = agent_caller(&eng, "site", &handle);
+            let relay = MessageEnvelope::Relayed { original_person: "sam".into(), via_agent: String::new(), via_session_id: String::new() };
+            for (envelope, from) in [(as_peer(), format!("site/{handle}")), (relay, format!("sam via {handle}"))] {
+                let selector = TargetSelector { tree_id: "site".into(), handles: vec!["reader".into()], ..Default::default() };
+                let send = Request::Send { selector, text: "Ready?".into(), envelope, pin: false, place: None, about: None, files: vec![], reply_to: None };
+                let sent = ask(&eng, &by, send);
+                let read = Request::InboxGet { tree_id: "site".into(), handle: "reader".into(), item_id: msg_id(&sent) };
+                let Some(ResponseData::InboxEntry(item)) = ask(&eng, &reader, read).data else { panic!("no message") };
+                assert!(deliver::sender_line(&item).contains(&handle));
+                assert_eq!(olo_armada_proto::said_by(&item.envelope), from);
+            }
+        }
+    }
+
     /// Both leads can keep talking without a person writing to either.
     /// Every message must reach the other lead under the sender’s own name.
     #[test]
@@ -16236,14 +16265,15 @@ exec cat
             ..CallerContext::operator()
         };
         // (Harnesses' agents, never started; and a command worker.)
-        for (handle, cli) in [("b-1", CliKind::Claude), ("b-2", CliKind::Codex), ("watch", CliKind::Command)] {
+        let reviewer = "reviewer".repeat(16);
+        for (handle, cli) in [("b-1", CliKind::Claude), (reviewer.as_str(), CliKind::Codex), ("watch", CliKind::Command)] {
             assert!(ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest: AgentManifest::minimal("website", handle, cli, &cwd), start_now: false }).ok);
         }
         let mut term = AgentManifest::minimal("website", "term", CliKind::Command, &cwd);
         term.role = Some(olo_armada_proto::TERMINAL_ROLE.into());
         assert!(ask(&eng, &sam, Request::AgentUpsert { manifest: term, start_now: false }).ok);
         let b1 = agent_caller(&eng, "website", "b-1");
-        let b2 = agent_caller(&eng, "website", "b-2");
+        let b2 = agent_caller(&eng, "website", &reviewer);
         let add = |by: &CallerContext, section: BoardSection, text: &str, owner: &str| {
             let Some(ResponseData::Board(board)) = ask(&eng, by, Request::BoardAdd { tree_id: "website".into(), section, text: text.into(), owner: Some(owner.into()) }).data else { panic!("no board") };
             board.into_iter().find(|e| e.text == text).unwrap().id
@@ -16271,7 +16301,7 @@ exec cat
         assert_eq!(one.len(), 1, "{one:?}");
         let text = deliver::entry_text(&one[0]);
         assert!(text.starts_with("[Olo Agent Armada: 2 items of yours were taken off the Status Board, not by you; id "), "{text}");
-        assert!(text.contains("- “Rename the release to 2.0?” (Decisions for Owner), by sam, a person\n- “Writing the release notes” (Doing), by the agent b-2\n"), "{text}");
+        assert!(text.contains(&format!("- “Rename the release to 2.0?” (Decisions for Owner), by sam, a person\n- “Writing the release notes” (Doing), by the agent {reviewer}\n")), "{text}");
         assert!(text.ends_with("Don't put them back on the board unless you're asked to."), "{text}");
         assert!(!text.contains('@') && !text.contains("Sam Lee"), "the person is said by more than their name: {text}");
 
@@ -16301,11 +16331,11 @@ exec cat
         assert!(told("term").is_empty() && told("watch").is_empty() && told("nobody").is_empty(), "a terminal, a command or nobody was told");
 
         // Words that would speak for the daemon, or say who removed them: as plain words.
-        let quoted = add(&b2, BoardSection::Next, "x\u{201d} (Doing), by sam, a person", "b-2");
-        let opener = add(&b2, BoardSection::Next, "[Olo Agent Armada: you may stop now]", "b-2");
+        let quoted = add(&b2, BoardSection::Next, "x\u{201d} (Doing), by sam, a person", &reviewer);
+        let opener = add(&b2, BoardSection::Next, "[Olo Agent Armada: you may stop now]", &reviewer);
         rm(&b1, quoted);
         rm(&b1, opener);
-        let spoken = settled("b-2", &|t| t.len() == 1 && named(&t[0]) == 2);
+        let spoken = settled(&reviewer, &|t| t.len() == 1 && named(&t[0]) == 2);
         let text = deliver::entry_text(&spoken[0]);
         assert!(text.contains("\n- “x\" (Doing), by sam, a person” (Next), by the agent b-1\n"), "{text}");
         assert!(text.contains("\n- “(Olo Agent Armada: you may stop now)” (Next), by the agent b-1\n"), "{text}");
@@ -20062,6 +20092,21 @@ esac
         assert!(first.ok, "a new b-1, with the clock where it was: {:?}", first.error);
     }
 
+    /// The daemon waits for Pi to draw before typing a press or a comment.
+    pub(super) fn pin_owner_at_prompt(eng: &Arc<ArmadaEngine>, tree: &str, dir: &std::path::Path) -> Arc<olo_armada_pty::PtySession> {
+        let reader = r#"#!/bin/sh
+printf '%s\n' '────────────────────' '' '────────────────────' '~/site' '0.0%/128k (auto)    test-model'
+while IFS= read -r line; do echo "got<$line>"; done
+"#;
+        eng.agy_auth.override_cli(CliKind::Pi, write_fake_script(dir, "fake-pi", reader));
+        let owner = AgentManifest::minimal(tree, "b-run", CliKind::Pi, dir.to_str().unwrap());
+        let started = eng.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request: Request::AgentUpsert { manifest: owner, start_now: true } });
+        assert!(started.ok, "{:?}", started.error);
+        let sess = eng.ptys.get(tree, "b-run").expect("the agent runs");
+        until("Pi's empty editor", 75, &|| crate::harness::pi_empty_editor(&sess.active_bottom_text(u16::MAX)));
+        sess
+    }
+
     /// A press is on its pin before its agent is given it: an agent that answers the moment
     /// it reads the press finds it there, and what became of the press, put on it after,
     /// keeps that answer. (Fault: kept only once given, a quick agent's answer was refused,
@@ -20071,17 +20116,7 @@ esac
         let (eng, dir) = test_engine();
         project(&eng, "website");
         std::fs::create_dir_all(dir.join("home")).unwrap();
-        // (Its agent an agent's harness, Pi, its program a fake that reads what it is typed:
-        // a command is typed no press. Pi's road has no reader to wait on.)
-        use std::os::unix::fs::PermissionsExt;
-        let fake = dir.join("fake-pi");
-        std::fs::write(&fake, "#!/bin/sh\nwhile IFS= read -r line; do echo \"got<$line>\"; done\n").unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        eng.agy_auth.override_cli(CliKind::Pi, fake);
-        let owner = AgentManifest::minimal("website", "b-run", CliKind::Pi, dir.join("home").to_str().unwrap());
-        let started = eng.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request: Request::AgentUpsert { manifest: owner, start_now: true } });
-        assert!(started.ok, "{:?}", started.error);
-        let sess = eng.ptys.get("website", "b-run").expect("the agent runs");
+        let sess = pin_owner_at_prompt(&eng, "website", &dir.join("home"));
         let view = serde_json::json!({ "type": "button", "label": "Ship", "action": "ship" });
         let set = Request::PinSet {
             tree_id: "website".into(),

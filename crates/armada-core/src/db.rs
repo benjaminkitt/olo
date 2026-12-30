@@ -4596,7 +4596,7 @@ impl Db {
             // (Each run of changes with one that goes: the newest that does, and the newest
             // before that which stays. `+ts`: found by the pin, never through all the tree's.)
             let mut runs = tx.prepare_cached(
-                "SELECT g.act_key, g.newest, (SELECT MAX(e.seq) FROM events e WHERE e.tree_id = ?1 AND e.act_key = g.act_key AND e.act = 'pin_changed' AND e.seq BETWEEN g.first AND g.newest AND +e.ts >= ?2)
+                "SELECT g.act_key, g.first, g.newest, (SELECT MAX(e.seq) FROM events e WHERE e.tree_id = ?1 AND e.act_key = g.act_key AND e.act = 'pin_changed' AND e.seq BETWEEN g.first AND g.newest AND +e.ts >= ?2)
                  FROM (SELECT act_key, COALESCE(act_from, seq) AS first, MAX(seq) AS newest FROM events WHERE tree_id = ?1 AND ts < ?2 AND act = 'pin_changed' GROUP BY 1, 2) g",
             )?;
             // (Each mark in its turn, the newest last: seen up to it, archived or kept unread as
@@ -4608,10 +4608,11 @@ impl Db {
                  ON CONFLICT(seq, person) DO UPDATE SET seen_at = CASE WHEN excluded.unread = 0 THEN COALESCE(excluded.seen_at, seen_at) END,
                      archived = excluded.archived, unread = excluded.unread",
             )?;
-            let runs = runs.query_map(params![tree_id, cutoff], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<Vec<(String, i64, Option<i64>)>, _>>()?;
-            for (pin, goes, stays) in runs {
+            let runs = runs.query_map(params![tree_id, cutoff], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<Vec<(String, i64, i64, Option<i64>)>, _>>()?;
+            for (pin, first, goes, stays) in runs {
                 if let Some(stays) = stays {
                     marks.execute(params![tree_id, pin, stays, goes])?;
+                    recount_after_gap(&tx, tree_id, &pin, first, goes, cutoff)?;
                 }
             }
         }
@@ -4627,6 +4628,37 @@ impl Db {
         }
         Ok(events)
     }
+}
+
+/// Only a clock rollback can expire a change after an earlier one survives.
+/// Recount the surviving changes after the first such gap. The prefix still
+/// has its original counts, which pin_run uses to subtract earlier expirations.
+fn recount_after_gap(c: &Connection, tree: &str, pin: &str, first: i64, last_expired: i64, cutoff: i64) -> rusqlite::Result<()> {
+    let mut at: i64 = c
+        .prepare_cached(
+            "SELECT MIN(seq) FROM events WHERE tree_id = ?1 AND act_key = ?2 AND act = 'pin_changed' AND +ts < ?5 AND seq <= ?4
+         AND seq > (SELECT MIN(seq) FROM events WHERE tree_id = ?1 AND act_key = ?2 AND act = 'pin_changed' AND seq BETWEEN ?3 AND ?4 AND +ts >= ?5)",
+        )?
+        .query_row(params![tree, pin, first, last_expired, cutoff], |r| r.get(0))?;
+    let mut before = run_before(c, tree, pin, at)?;
+    let mut next = c.prepare_cached(
+        "SELECT seq, COALESCE(act_from, seq), handle, payload_json FROM events WHERE tree_id = ?1 AND act_key = ?2
+         AND act = 'pin_changed' AND seq > ?3 AND +ts >= ?4 ORDER BY seq LIMIT 1",
+    )?;
+    let mut update = c.prepare_cached("UPDATE events SET act_n = ?2, act_by_from = ?3 WHERE seq = ?1")?;
+    loop {
+        let row = next.query_row(params![tree, pin, at, cutoff], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, String>(3)?))).optional()?;
+        let Some((seq, run, handle, payload)) = row else { break };
+        if run != first {
+            break;
+        }
+        let payload = serde_json::from_str(&payload).unwrap_or(serde_json::Value::Null);
+        let after = run_after(before.as_ref(), handle.as_deref(), &payload);
+        update.execute(params![seq, after.n, after.by_from])?;
+        before = Some(RunStands { change: true, n: after.n, from: first, by: after.by, by_from: after.by_from.unwrap_or(seq) });
+        at = seq;
+    }
+    Ok(())
 }
 
 /// The meta key that says the update making every project's Vault its agents' was made.
