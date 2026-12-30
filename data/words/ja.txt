@@ -14920,6 +14920,12 @@ Open Notifications
 Open Olo Doctor
 Olo Doctorを開く
 
+The laptop’s controller is flooding the system
+ノートパソコンのコントローラが大量のイベントを送信しています
+
+The brightness keys and charging may stop working until the computer is shut down fully and started again. Olo Doctor says more.
+コンピュータの電源を完全に切ってから入れ直すまで、明るさ調整キーが効かなくなったり、充電できなくなったりする場合があります。詳しくは Olo Doctor をご覧ください。
+
 Olo Doctor couldn’t start the administrator helper.
 Olo Doctor は管理者用ヘルパーを起動できませんでした。
 

@@ -15016,6 +15016,12 @@ Mitteilungen öffnen
 Open Olo Doctor
 Olo Doctor öffnen
 
+The laptop’s controller is flooding the system
+Der Laptop-Controller meldet zu viele Ereignisse
+
+The brightness keys and charging may stop working until the computer is shut down fully and started again. Olo Doctor says more.
+Die Helligkeitstasten und das Laden des Akkus funktionieren möglicherweise erst wieder, wenn Sie den Computer ganz ausschalten und wieder einschalten. Mehr dazu in Olo Doctor.
+
 Olo Doctor couldn’t start the administrator helper.
 Olo Doctor konnte das Hilfsprogramm für Administratoraufgaben nicht starten.
 

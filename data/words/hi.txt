@@ -15016,6 +15016,12 @@ Open Notifications
 Open Olo Doctor
 Olo Doctor खोलें
 
+The laptop’s controller is flooding the system
+लैपटॉप का कंट्रोलर बहुत ज़्यादा इवेंट भेज रहा है
+
+The brightness keys and charging may stop working until the computer is shut down fully and started again. Olo Doctor says more.
+जब तक आप कंप्यूटर पूरी तरह बंद करके फिर से चालू नहीं करते, तब तक चमक बदलने वाली कुंजियाँ और बैटरी चार्ज करने की सुविधा काम करना बंद कर सकती हैं। ज़्यादा जानकारी के लिए Olo Doctor देखें।
+
 Olo Doctor couldn’t start the administrator helper.
 Olo Doctor व्यवस्थापक सहायक शुरू नहीं कर सका।
 

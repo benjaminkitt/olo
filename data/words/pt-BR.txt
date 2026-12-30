@@ -15016,6 +15016,12 @@ Abrir notificações
 Open Olo Doctor
 Abrir Olo Doctor
 
+The laptop’s controller is flooding the system
+O controlador do notebook está enviando eventos demais
+
+The brightness keys and charging may stop working until the computer is shut down fully and started again. Olo Doctor says more.
+As teclas de brilho e o carregamento da bateria podem parar de funcionar até você desligar completamente o computador e ligá-lo de novo. Consulte o Olo Doctor para saber mais.
+
 Olo Doctor couldn’t start the administrator helper.
 Olo Doctor não conseguiu iniciar o assistente de administração.
 

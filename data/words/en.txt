@@ -4971,6 +4971,8 @@ Open Location
 Open Log File…
 Open Notifications
 Open Olo Doctor
+The laptop’s controller is flooding the system
+The brightness keys and charging may stop working until the computer is shut down fully and started again. Olo Doctor says more.
 Olo Doctor couldn’t start the administrator helper.
 Olo Doctor found a critical problem
 Olo Doctor found {n} problems

@@ -15208,6 +15208,12 @@ Open Notifications
 Open Olo Doctor
 Открыть Olo Doctor
 
+The laptop’s controller is flooding the system
+Контроллер ноутбука отправляет слишком много событий
+
+The brightness keys and charging may stop working until the computer is shut down fully and started again. Olo Doctor says more.
+Клавиши яркости и зарядка аккумулятора могут перестать работать, пока вы полностью не выключите компьютер и не включите его снова. Подробности в Olo Doctor.
+
 Olo Doctor couldn’t start the administrator helper.
 Olo Doctor не удалось запустить помощник администратора.
 
