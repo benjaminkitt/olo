@@ -3373,6 +3373,18 @@ impl FolderWin {
             {
                 return;
             }
+            // A pane resolves the address on its host, with the same home
+            // restriction and error handling as an address typed in the Navigator.
+            if let Some(path) = cmd.strip_prefix("go-to:") {
+                if self.editing.is_none() && self.path_edit.is_none() {
+                    self.begin_path_edit(cx);
+                    if let Some(pe) = &self.path_edit {
+                        pe.field.update(cx, |f, cx| f.set_text(path, cx));
+                    }
+                    self.commit_path_edit(cx);
+                }
+                return;
+            }
             match cmd {
                 "go-home" => {
                     let home = pane.within.clone();

@@ -16716,10 +16716,12 @@ mod tree_rows {
         // (A link out of home: said as one, never as what its own mode makes it, a program.)
         assert!(comes(&window, "System Settings", |said| said.starts_with("System Settings  ") && said.ends_with("Link to /etc")), "a link out wasn't said as one");
 
-        let (src, notes) = (armada_path(host, "~/src"), armada_path(host, "~/src/notes.txt"));
+        let notes = armada_path(host, "~/src/notes.txt");
         ask(&window, move |app, cx| {
+            assert!(app.command("files:go-to:src/notes.txt", cx));
             let fm = app.shown_file_manager().expect("the new file manager shown");
-            fm.view.update(cx, move |v, cx| v.go_to(src, None, cx));
+            let v = fm.view.read(cx);
+            assert!(v.editing_location() || v.location() == armada_path(host, "~/src"), "the Files command ignored the address");
         });
         assert!(comes_listed(&window, "notes.txt"), "~/src was never shown");
         let picked = notes.clone();
@@ -16727,7 +16729,7 @@ mod tree_rows {
             assert!(app.command("files:view-mini", cx), "the Files menu's command wasn't taken");
             let fm = app.shown_file_manager().expect("the file manager shown");
             fm.view.update(cx, move |v, cx| {
-                v.select_paths(&[picked]);
+                assert_eq!(v.selected_paths(), [picked], "a relative file address should select the file");
                 cx.invalidate();
             });
         });
@@ -16760,6 +16762,13 @@ mod tree_rows {
         });
         assert_eq!(view, olo_folder_view::ViewMode::MiniIcons, "its view wasn't kept");
         assert_eq!(selected, [notes], "what was selected wasn't kept");
+        ask(&window, move |app, cx| {
+            assert!(app.command("files:go-to:armada://elsewhere/~/src", cx));
+            let v = app.shown_file_manager().unwrap().view.read(cx);
+            assert!(v.editing_location(), "a refused address should stay editable");
+            assert_eq!(v.location(), armada_path(host, "~/src"));
+        });
+        assert!(comes_named(&window, "Only your home on this host can be shown here."));
         window.close();
     }
 
