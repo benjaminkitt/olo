@@ -13848,6 +13848,9 @@ Olo Doctor heeft {} problemen gevonden, waaronder {}. Klik om ze te bekijken.
 Olo Doctor: {}. Click to see it.
 Olo Doctor: {}. Klik voor meer informatie.
 
+Olo Doctor’s administrator helper stopped.
+Het hulpprogramma voor beheertaken van Olo Doctor is gestopt.
+
 Olo Installer
 Olo-installatieprogramma
 
@@ -14426,6 +14429,9 @@ Meldingen openen
 
 Open Olo Doctor
 Olo Doctor openen
+
+Olo Doctor couldn’t start the administrator helper.
+Olo Doctor kon het hulpprogramma voor beheertaken niet starten.
 
 Olo Doctor found a critical problem
 Olo Doctor heeft een kritiek probleem gevonden

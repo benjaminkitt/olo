@@ -2905,9 +2905,73 @@ struct Popup {
     frame: Frame,
 }
 
-/// Qt can put an open menu in the window's AT-SPI tree, between ordinary
+/// GTK 4 can include the shadow in the menu size and give its panel
+/// and rows the same origin. A popover below its button has the arrow
+/// above the panel. Its border and the padding around the rows can
+/// both be measured from their widths.
+fn place_button_popover(nodes: &mut [commands::UiNode], popup: Frame) {
+    let mut menus = nodes.iter().enumerate().filter(|(_, n)| matches!(n.role.as_str(), "Menu" | "PopupMenu"));
+    let Some((at, root)) = menus.next() else { return };
+    if menus.next().is_some() || root.role != "Menu" || root.offscreen {
+        return;
+    }
+    let (x, y, w, h) = (popup.x as f32, popup.y as f32, popup.width as f32, popup.height as f32);
+    let Some(button) = nodes[..at].iter().find(|n| Some(n.id) == root.parent) else { return };
+    let center = button.x + button.width / 2.;
+    if button.role != "Button" || button.offscreen || button.y + button.height > y || !(x..x + w).contains(&center) {
+        return;
+    }
+    let shadow = root.width - w;
+    if shadow <= 0. || root.height - h != shadow || root.x > x || root.y > y || root.x + root.width < x + w || root.y + root.height < y + h {
+        return;
+    }
+    let [menu, group, panel, rest @ ..] = &mut nodes[at..] else { return };
+    if group.parent != Some(menu.id)
+        || group.role != "Group"
+        || panel.parent != Some(group.id)
+        || panel.role != "TabPanel"
+        || (group.x, group.y, group.width, group.height) != (panel.x, panel.y, panel.width, panel.height)
+        || panel.x - menu.x != shadow / 2.
+    {
+        return;
+    }
+    let count = rest.iter().take_while(|n| n.parent == Some(panel.id)).count();
+    let (rows, after) = rest.split_at_mut(count);
+    // A nested row would leave part of the menu at the old position.
+    if after.first().is_some_and(|n| rows.iter().any(|r| n.parent == Some(r.id)) || n.parent == Some(menu.id) || n.parent == Some(group.id)) {
+        return;
+    }
+    let [first, .., last] = &*rows else { return };
+    let border = (w - panel.width) / 2.;
+    let padding = (panel.width - first.width) / 2.;
+    if border < 0.
+        || h - panel.height <= 2. * border
+        || padding <= 0.
+        || first.y != panel.y
+        || panel.height - (last.y + last.height - first.y) != 2. * padding
+        || !first.role.starts_with("MenuItem")
+        || !last.role.starts_with("MenuItem")
+        || rows.iter().any(|r| r.x != panel.x || r.width > first.width || r.offscreen)
+    {
+        return;
+    }
+    (menu.x, menu.y, menu.width, menu.height) = (x, y, w, h);
+    (group.x, group.y) = (x + border, y + h - border - group.height);
+    let dx = group.x + padding - panel.x;
+    let dy = group.y + padding - panel.y;
+    (panel.x, panel.y) = (group.x, group.y);
+    for row in rows {
+        row.x += dx;
+        row.y += dy;
+    }
+}
+
+/// An app can put an open menu in the window's AT-SPI tree, between ordinary
 /// controls. Keep the menu's descendants together in their own viewport.
 fn embedded_menus(nodes: &mut Vec<commands::UiNode>, popups: &[Frame], menus: &[Option<commands::WindowTree>]) -> Vec<Vec<commands::UiNode>> {
+    if let ([popup], [None]) = (popups, menus) {
+        place_button_popover(nodes, *popup);
+    }
     let mut owners = std::collections::HashMap::new();
     let fits = |p: &Frame, n: &commands::UiNode| {
         !n.offscreen

@@ -203,6 +203,66 @@ fn explicit_scroll_can_discover_the_exact_button() {
 }
 
 #[test]
+fn a_shadowed_menu_places_the_checked_item_at_its_visible_center() {
+    let content = Frame { x: 48, y: 40, width: 360, height: 616 };
+    let node = |id, parent, role: &str, name: &str, [x, y, width, height]: [f32; 4]| UiNode {
+        id,
+        parent,
+        role: role.into(),
+        name: (!name.is_empty()).then(|| name.into()),
+        x,
+        y,
+        width,
+        height,
+        enabled: true,
+        ..Default::default()
+    };
+    // GTK 4.22 and 4.24 report the same inner panel but different borders.
+    // These are Calculator's window-relative bounds and the Fixed row's
+    // screen position in the two pictures.
+    for (popup, menu, x, y) in
+        [(Frame { x: 156, y: 80, width: 231, height: 412 }, [103., 38., 277., 458.], 126., 264.), (Frame { x: 157, y: 80, width: 229, height: 410 }, [104., 38., 275., 456.], 127., 263.)]
+    {
+        let tree = commands::WindowTree {
+            title: "Calculator".into(),
+            width: 360,
+            height: 616,
+            nodes: vec![
+                node(1, None, "Window", "Calculator", [0., 0., 360., 616.]),
+                node(2, Some(1), "Button", "Main Menu", [199., 0., 34., 34.]),
+                node(3, Some(2), "Menu", "Main Menu", menu),
+                node(4, Some(3), "Group", "", [x, 71., 229., 398.]),
+                node(5, Some(4), "TabPanel", "", [x, 71., 229., 398.]),
+                node(6, Some(5), "MenuItem", "New Window", [x, 71., 217., 32.]),
+                UiNode { checked: Some(true), ..node(7, Some(5), "MenuItemRadio", "Fixed", [x, 220., 217., 32.]) },
+                node(8, Some(5), "MenuItem", "About Calculator", [x, 425., 217., 32.]),
+                node(9, Some(1), "Button", "Copy", [198., 213., 34., 34.]),
+            ],
+            ..Default::default()
+        };
+        let place = |popups: &[Frame]| {
+            let window: WindowInfo = serde_json::from_value(json!({
+                "id": 7, "title": "Calculator", "app_id": "calculator", "pid": 91, "workspace": 0,
+                "minimized": false, "focused": true, "content": content, "popups": popups
+            }))
+            .unwrap();
+            place_trees(&[window], &mut [(91, vec![tree.clone()])], Some(7)).unwrap()
+        };
+        let placed = place(&[popup]);
+        let q = query(false, &["--role", "MenuItemRadio", "--name", "Fixed"]);
+        let matched = find::matches(&placed, &q).remove(0);
+        assert_eq!(matched.center, (272., y));
+        assert_eq!(matched.view, popup);
+        assert!(!matched.under_popup);
+        let copy = find::matches(&placed, &query(false, &["--name", "Copy"])).remove(0);
+        assert_eq!((copy.center, copy.view, copy.under_popup), ((263., 270.), content, true));
+        let ambiguous = place(&[popup, popup]);
+        let untouched = find::matches(&ambiguous, &q).remove(0);
+        assert_eq!((untouched.view, untouched.center.1), (content, 276.));
+    }
+}
+
+#[test]
 fn a_menu_can_extend_outside_the_window_and_cover_a_button_inside() {
     let mut t = page(vec![button(NAME, 724.), UiNode { role: "MenuItem".into(), ..button("Open", 880.) }]);
     t.popups.push(Popup { first: 1, frame: Frame { x: 850, y: 710, width: 200, height: 190 } });

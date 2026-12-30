@@ -13848,6 +13848,9 @@ Olo Doctor a trouvé {} choses à corriger : {}, et plus. Cliquez pour les voi
 Olo Doctor: {}. Click to see it.
 Olo Doctor : {}. Cliquez pour le voir.
 
+Olo Doctor’s administrator helper stopped.
+L’assistant d’administration d’Olo Doctor s’est arrêté.
+
 Olo Installer
 Programme d’installation d’Olo
 
@@ -14426,6 +14429,9 @@ Ouvrir Notifications
 
 Open Olo Doctor
 Ouvrir Olo Doctor
+
+Olo Doctor couldn’t start the administrator helper.
+Olo Doctor n’a pas pu démarrer l’assistant d’administration.
 
 Olo Doctor found a critical problem
 Olo Doctor a détecté un problème critique

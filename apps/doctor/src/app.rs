@@ -69,6 +69,7 @@ enum Msg {
     /// How a fix run as this user is going (a download's share).
     Progress(String, String),
     Helper(Option<FromHelper>),
+    HelperEnded(Vec<String>, &'static str),
     /// What a fix left to do as this user is done (`checks::after_fix`).
     Followed,
     /// A fix has been at it a while: how long is said again (`status`).
@@ -493,7 +494,7 @@ impl Doctor {
     fn as_root(&mut self, id: String, steps: Vec<Step>, cx: &mut Cx<Self>) {
         if self.helper.is_none() {
             let to = cx.messenger();
-            match Helper::start(helper::way(), move |m| {
+            match Helper::for_window(move |m| {
                 to.send(Msg::Helper(m));
             }) {
                 Ok(h) => {
@@ -502,7 +503,7 @@ impl Doctor {
                 }
                 Err(e) => {
                     self.history.end(&id, cx);
-                    self.outcomes.insert(id, Outcome::Failed(format!("The administrator couldn't be asked: {e}.")));
+                    self.outcomes.insert(id, Outcome::Failed(e.into()));
                     return cx.invalidate();
                 }
             }
@@ -664,17 +665,12 @@ impl Doctor {
                 }
             }
             None => {
-                // Refused (no password) or gone: what it had is undone.
-                let why = if self.helper_ready { "The administrator's helper quit." } else { "The administrator's password wasn't given." };
+                let helper = self.helper.take();
+                let ready = std::mem::take(&mut self.helper_ready);
                 let left: Vec<String> = self.queued.drain(..).map(|(_, id, _)| id).chain(std::mem::take(&mut self.running).into_values()).collect();
-                for id in left {
-                    self.history.end(&id, cx);
-                    self.progress.remove(&id);
-                    self.began.remove(&id);
-                    self.outcomes.insert(id, Outcome::Failed(why.into()));
+                if !left.is_empty() {
+                    cx.work(move || Helper::window_error(helper, ready), move |why| Msg::HelperEnded(left, why));
                 }
-                self.helper = None;
-                self.helper_ready = false;
             }
         }
         cx.invalidate();
@@ -998,6 +994,15 @@ impl View for Doctor {
                 }
             }
             Msg::Helper(m) => self.heard(m, cx),
+            Msg::HelperEnded(left, why) => {
+                for id in left {
+                    self.history.end(&id, cx);
+                    self.progress.remove(&id);
+                    self.began.remove(&id);
+                    self.outcomes.insert(id, Outcome::Failed(why.into()));
+                }
+                cx.invalidate();
+            }
         }
     }
 
@@ -1394,7 +1399,7 @@ fn fix_from_the_command_line(ids: &[String]) -> i32 {
                     Ok(h) => {
                         // Ready once the password is given.
                         if !matches!(rx.recv(), Ok(Some(FromHelper::Ready))) {
-                            eprintln!("{program}: root wasn't given");
+                            eprintln!("{program}: {}", h.why_gone());
                             return 1;
                         }
                         helper = Some((h, rx));
@@ -1645,6 +1650,38 @@ pub(crate) mod tests {
         }
         lint::until_drawn(&window, "failed request retired", |d, _| d.running.is_empty() && matches!(d.outcomes.get("test"), Some(Outcome::Failed(_))));
         crate::applied::tests::check_upgrade_resumes();
+        window.close();
+    }
+
+    #[test]
+    fn a_failed_helper_start_is_distinct_from_a_canceled_password_prompt() {
+        use olo_kit::lint;
+        let home = crate::test_dir::new("doctor-auth-");
+        if lint::own_program_with("app::tests::a_failed_helper_start_is_distinct_from_a_canceled_password_prompt", |child| {
+            child.env_clear().env("HOME", home.path()).env("TMPDIR", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("OLO_LANGUAGE", "en");
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new(TITLE, 600.0, 580.0), |_| Doctor { scanning: true, ..Doctor::default() });
+        for (code, explanation) in [(127, "Olo Doctor couldn’t start the administrator helper."), (126, "The request was canceled.")] {
+            window.update(move |d, cx| {
+                let to = cx.messenger();
+                d.helper = Some(Helper::pkexec_exit(code, move |m| _ = to.send(Msg::Helper(m))));
+                for id in ["first", "second"] {
+                    assert!(d.history.dispatch(id));
+                    d.outcomes.insert(id.into(), Outcome::Fixing);
+                    d.as_root(id.into(), vec![], cx);
+                }
+            });
+            lint::until_drawn(&window, "both fixes answered", |d, _| !d.busy());
+            let results = lint::drawn(&window, |cx| cx.update_main_view(|d: &mut Doctor, _| d.outcomes.clone()).unwrap());
+            for id in ["first", "second"] {
+                assert_eq!(results.get(id), Some(&Outcome::Failed(explanation.into())), "pkexec exit {code}, fix {id}");
+            }
+        }
         window.close();
     }
 

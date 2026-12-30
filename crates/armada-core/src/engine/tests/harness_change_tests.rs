@@ -626,6 +626,45 @@ fn harness_fix1_followed_record_does_not_resume_superseded_manifest_after_folder
 }
 
 #[test]
+fn a_personal_claude_record_must_be_a_regular_file_in_its_project() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let work = with_fake_claude(&eng, &dir, NAMED_CLAUDE, Default::default(), vec![]);
+    claude_record(&eng, &work, RECORDED);
+    let path = |id| crate::harness::claude_transcript(&eng.home_dir, &work.to_string_lossy(), id);
+    let parent = path(RECORDED);
+    let project = parent.parent().unwrap();
+    let folder = dir.join("sessions");
+    std::fs::rename(project, &folder).unwrap();
+    std::os::unix::fs::symlink(&folder, project).unwrap();
+    use_recorded(&eng);
+    cleared_unheard(&eng, &work, RECORDED);
+    let child = path(REPORTED);
+    let other = dir.join("another.jsonl");
+    std::fs::rename(&child, &other).unwrap();
+    std::os::unix::fs::symlink(&other, &child).unwrap();
+    let reply = operator(&eng, Request::SessionList { tree_id: "site".into(), handle: "b-1".into() });
+    let Some(ResponseData::Conversations(rows)) = reply.data else { panic!("{reply:?}") };
+    let chosen = choose(&eng, "b-1", Some(REPORTED));
+    std::fs::remove_file(child).unwrap();
+    use_recorded(&eng);
+
+    // The saved conversation is now a link too. A fresh start must
+    // remain available even while the agent has a pending handover.
+    let handover = queue_handover(&eng, "site", "b-1");
+    std::fs::rename(&parent, dir.join("old.jsonl")).unwrap();
+    std::os::unix::fs::symlink(&other, &parent).unwrap();
+    let started = start(&eng, "b-1");
+    let fresh = choose(&eng, "b-1", None);
+    assert_eq!(rows.into_iter().map(|row| row.id).collect::<Vec<_>>(), [RECORDED]);
+    assert_eq!(chosen.error_code.as_deref(), Some("not_its_conversation"));
+    assert_eq!(started.error_code.as_deref(), Some("not_its_conversation"), "{started:?}");
+    assert!(started.error.as_deref().is_some_and(|why| why.contains("Claude")), "{started:?}");
+    assert!(fresh.ok, "{fresh:?}");
+    assert_eq!(waiting_handover(&eng), Some(handover));
+}
+
+#[test]
 fn harness_fix1_clear_before_first_turn_does_not_resume_superseded_manifest() {
     let (eng, dir) = test_engine();
     let _stop = StopFixture(&eng);
@@ -5037,13 +5076,18 @@ fn queue_handover(eng: &ArmadaEngine, tree: &str, handle: &str) -> String {
 
 #[test]
 fn handover_unsure_a_choice_frees_the_agent_and_its_handover_is_given_at_the_next_start() {
-    for chosen in [Some(REPORTED), None] {
+    for choice in [HandoverChoice::Reported, HandoverChoice::Fresh, HandoverChoice::Recorded] {
         let (eng, dir) = test_engine();
         let _stop = StopFixture(&eng);
         let (work, first, handover) = changed_with_its_handover_waiting(&eng, &dir);
         cleared_unheard(&eng, &work, &first);
 
         assert_eq!(start(&eng, "b-1").error_code.as_deref(), Some("conversation_to_choose"));
+        let chosen = match choice {
+            HandoverChoice::Reported => Some(REPORTED),
+            HandoverChoice::Fresh => None,
+            HandoverChoice::Recorded => Some(first.as_str()),
+        };
         let used = choose(&eng, "b-1", chosen);
         assert!(used.ok, "{chosen:?}: {used:?}");
         let lineage = eng.db.get_agent("site", "b-1").unwrap().lineage;
@@ -5064,6 +5108,67 @@ fn handover_unsure_a_choice_frees_the_agent_and_its_handover_is_given_at_the_nex
         assert!(given.contains(&format!("id {handover}]")) && given.contains("You are taking over as b-1"), "{given}");
         assert_eq!(waiting_handover(&eng), None);
     }
+}
+
+#[test]
+fn a_person_can_go_back_to_the_parent_immediately_after_a_reported_clear() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let work = with_fake_claude(&eng, &dir, NAMED_CLAUDE, Default::default(), vec![]);
+    claude_record(&eng, &work, RECORDED);
+    use_recorded(&eng);
+    assert!(start(&eng, "b-1").ok);
+    hooked(&eng, &harness_caller(&eng), CliKind::Claude, serde_json::json!({"hook_event_name":"SessionStart","source":"clear","session_id":REPORTED}));
+    assert_eq!(eng.db.get_agent("site", "b-1").unwrap().lineage.conversation_id.as_deref(), Some(REPORTED));
+    stop(&eng, "b-1");
+    cleared_unheard(&eng, &work, RECORDED);
+    use_recorded(&eng);
+    let resumed = start(&eng, "b-1");
+    assert!(resumed.ok, "{resumed:?}");
+}
+
+#[test]
+fn a_parent_choice_survives_a_failed_save_but_never_hides_a_later_clear() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let work = with_fake_claude(&eng, &dir, "exec sleep 3600", Default::default(), vec![]);
+    current(&eng, RECORDED);
+    claude_record(&eng, &work, RECORDED);
+    cleared_unheard(&eng, &work, RECORDED);
+    let ask = |id: &str| {
+        assert_eq!(start(&eng, "b-1").error_code.as_deref(), Some("conversation_to_choose"));
+        let unsure = eng.db.get_agent("site", "b-1").unwrap().lineage.unsure.unwrap();
+        assert_eq!(unsure.reported.as_deref(), Some(id));
+    };
+    ask(REPORTED);
+    assert!(choose(&eng, "b-1", Some(RECORDED)).ok);
+    refuse_saves(&eng);
+    let refused = choose(&eng, "b-1", None);
+    allow_saves(eng.db.path());
+    assert!(!refused.ok, "{refused:?}");
+    let resumed = start(&eng, "b-1");
+    assert!(resumed.ok, "{resumed:?}");
+    stop(&eng, "b-1");
+
+    // A new file under the old ID, then a child with a new ID.
+    let path = crate::harness::claude_transcript(&eng.home_dir, &work.to_string_lossy(), REPORTED);
+    std::fs::rename(&path, path.with_extension("old")).unwrap();
+    cleared_unheard(&eng, &work, RECORDED);
+    ask(REPORTED);
+    assert!(choose(&eng, "b-1", Some(RECORDED)).ok);
+    let row = serde_json::json!({"type":"derived-from","sessions":[{"id":RECORDED,"via":"clear"}]});
+    std::fs::write(
+        path.with_file_name("second-clear.jsonl"),
+        format!(
+            "{row}
+"
+        ),
+    )
+    .unwrap();
+    ask("second-clear");
+    assert!(choose(&eng, "b-1", Some(RECORDED)).ok);
+    let resumed = start(&eng, "b-1");
+    assert!(resumed.ok, "{resumed:?}");
 }
 
 #[test]
@@ -5251,7 +5356,7 @@ fn handover_unsure_a_refused_choice_drops_no_report_whose_sender_is_looked_for()
 #[test]
 #[ignore = "live: private account host and a stand-in Claude terminal"]
 fn handover_unsure_a_managed_choice_its_start_would_refuse_changes_nothing() {
-    let Some(root) = isolated_pool("harness_change_tests::handover_unsure_a_managed_choice_its_start_would_refuse_changes_nothing", &["private"]) else { return };
+    let Some(root) = isolated_pool("harness_change_tests::handover_unsure_a_managed_choice_its_start_would_refuse_changes_nothing", &["private", "offline", "held"]) else { return };
     let (eng, managed, _saved) = managed_engine(&root, CliKind::Claude);
     eng.agy_auth.override_cli(CliKind::Claude, write_fake_script(&root, "claude", "#!/bin/sh\nexec cat\n"));
     let work = root.join("work").to_string_lossy().into_owned();
@@ -5260,7 +5365,10 @@ fn handover_unsure_a_managed_choice_its_start_would_refuse_changes_nothing() {
     assert!(ask_of(Request::AgentUpsert { manifest: AgentManifest::minimal("t", "kim", CliKind::Claude, &work), start_now: false }).ok);
     let start = || ask_of(Request::AgentStart { tree_id: "t".into(), handle: "kim".into() });
     let choose = |id: Option<&str>| ask_of(Request::SessionUse { tree_id: "t".into(), handle: "kim".into(), conversation_id: id.map(str::to_owned), conversation_cli: None });
-    let lineage = || eng.db.get_agent("t", "kim").unwrap().lineage;
+    let saved = || {
+        let agent = eng.db.get_agent("t", "kim").unwrap();
+        (agent.lineage, agent.manifest.conversation_id)
+    };
     eng.db
         .update_agent("t", "kim", |agent| {
             agent.lineage.conversation_id = Some(RECORDED.into());
@@ -5287,10 +5395,10 @@ fn handover_unsure_a_managed_choice_its_start_would_refuse_changes_nothing() {
     // Until the account worker verifies its generation, no folder
     // can supply additional sessions.
     assert_eq!(listed(), [RECORDED]);
-    let before = lineage();
+    let before = saved();
     let deferred = choose(Some(REPORTED));
     assert_eq!((deferred.error_code.as_deref(), deferred.error.as_deref()), (Some("not_its_conversation"), Some(crate::conversations::MANAGED_UNVERIFIED)));
-    assert_eq!(lineage(), before);
+    assert_eq!(saved(), before);
     let asked = start();
     assert_eq!(asked.error_code.as_deref(), Some("conversation_to_choose"), "{asked:?}");
     let sibling = records.join("another-managed.jsonl");
@@ -5298,18 +5406,33 @@ fn handover_unsure_a_managed_choice_its_start_would_refuse_changes_nothing() {
     assert_eq!(listed(), [RECORDED, REPORTED, "another-managed"]);
     std::fs::remove_file(sibling).unwrap();
 
-    let before = lineage();
+    // The verified folder still belongs to Account Pool when a start is on hold.
+    let host = std::env::var("OLO_TEST_POOL_HOST").unwrap();
+    match host.as_str() {
+        "offline" => {
+            std::fs::remove_file(root.join("pool.sock")).unwrap();
+            eng.account_holds();
+        }
+        "held" => eng.status_settings_changed(CliKind::Claude, true),
+        _ => {}
+    }
+    let before = saved();
     let refused = choose(Some(REPORTED));
     assert_eq!((refused.error_code.as_deref(), refused.error.as_deref()), (Some("not_its_conversation"), Some(crate::conversations::MANAGED_UNVERIFIED)));
-    assert_eq!(lineage(), before);
+    assert_eq!(saved(), before);
     // With its first turn written it can be chosen.
     std::fs::write(&cleared, begun + &turn(REPORTED)).unwrap();
     let taken = choose(Some(REPORTED));
     assert!(taken.ok, "{taken:?}");
+    assert_eq!(saved().1.as_deref(), Some(REPORTED));
     // So can beginning afresh, from where the refusal left it, and the agent starts.
-    eng.db.update_agent("t", "kim", |agent| agent.lineage = before).unwrap();
+    eng.db.update_agent("t", "kim", |agent| (agent.lineage, agent.manifest.conversation_id) = before).unwrap();
     let afresh = choose(None);
     assert!(afresh.ok, "{afresh:?}");
+    assert_eq!(saved().1, None);
+    if host != "private" {
+        return;
+    }
     let started = start();
     assert!(started.ok, "{started:?}");
     assert!(eng.db.handover_pending("t", "kim").unwrap());

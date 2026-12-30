@@ -1034,12 +1034,12 @@ fn a_move_to_another_disk_removes_only_what_it_copied() {
         // SAFETY: a path of the test's own.
         assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
     }
-    std::fs::set_permissions(home.join("locked"), std::fs::Permissions::from_mode(0o555)).unwrap();
     let mut s = Stream::person(&eng);
     let said = s.transfer(1, TransferOp::Copy, &["pipe", "a.txt"], "to");
     assert!(matches!(&said, FolderSaid::Done { placed, skipped, stopped: None, .. } if placed.len() == 1 && skipped == &["pipe"]), "{said:?}");
     assert_eq!(names(&home.join("to")), ["a.txt"]);
     let Some(disk) = another_disk(&home, "disk") else { return };
+    std::fs::set_permissions(home.join("locked"), std::fs::Permissions::from_mode(0o555)).unwrap();
     let said = s.transfer(2, TransferOp::Move, &["pipe", "Photos", "locked"], "disk");
     let FolderSaid::Done { placed, skipped, left, stopped: None, .. } = &said else { panic!("{said:?}") };
     assert_eq!(placed.iter().map(|p| p.to.as_str()).collect::<Vec<_>>(), ["disk/Photos", "disk/locked"]);
@@ -2098,8 +2098,8 @@ fn a_read_only_folder_a_move_leaves_has_its_own_mode() {
         for file in ["key", "same"] {
             std::fs::write(trip.join(file), "old").unwrap();
         }
-        std::fs::set_permissions(&trip, std::fs::Permissions::from_mode(0o500)).unwrap();
         let Some(disk) = another_disk(&home, "disk") else { return };
+        std::fs::set_permissions(&trip, std::fs::Permissions::from_mode(0o500)).unwrap();
         if crash {
             let test = concat!(module_path!(), "::a_read_only_folder_a_move_leaves_has_its_own_mode").split_once("::").unwrap().1;
             let ended = olo_armada_proto::fds::command(std::env::current_exe().unwrap()).args(["--exact", test]).env(CRASH_IN, &*dir).output().unwrap();
@@ -2140,6 +2140,7 @@ fn a_read_only_folder_a_move_leaves_has_its_own_mode() {
         let there = files_in(&home).into_iter().filter(|(path, _)| path.starts_with("Trip")).map(|(path, text)| format!("{path}: {text}"));
         ends.push((format!("{mode:o}"), there.collect::<Vec<_>>().join(", ")));
         assert!(names(&dir.join("state/home-uploads")).is_empty(), "{:?}", names(&dir.join("state")));
+        std::fs::set_permissions(disk.join("Trip"), std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     let (all, left) = ("Trip/key: old, Trip/same: old", "Trip/key: another, Trip/key 2: old");
     assert_eq!(ends, [("500", all), ("500", left), ("500", left), ("500", left), ("755", all)].map(|(mode, files)| (mode.to_owned(), files.to_owned())));
@@ -3738,6 +3739,9 @@ fn what_takes_the_name_of_an_item_just_moved_stays_there() {
         let mode = std::fs::metadata(home.join("aside")).unwrap().mode() & 0o777;
         let mine = std::fs::read_to_string(home.join(if folder { "aside/key" } else { "aside" })).unwrap();
         ends.push((std::fs::read_to_string(&at).unwrap_or_default(), mine, mode & 0o200 != 0, names(&trash.join("files")).len(), names(&trash.join("info")).len(), done(&said).1.is_some()));
+        if folder {
+            std::fs::set_permissions(home.join("aside"), std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
     }
     // (Its record stays too, and it isn't said to be restored.)
     let stays = |writable, restored| ("another".to_owned(), "mine".to_owned(), writable, 0, usize::from(restored), restored);
@@ -3929,6 +3933,7 @@ fn emptying_leaves_a_folder_that_cannot_have_its_mode_yet() {
     assert_eq!((*removed, stopped.as_ref().map(|why| why.words.as_str())), (1, Some("“locked” couldn’t be removed: Input/output error (os error 5).")));
     super::upload::recover(&eng);
     assert_eq!((names(&trash.join("files")), std::fs::metadata(&locked).unwrap().mode() & 0o777, names(&trash).len()), (vec!["locked".to_owned()], 0o500, 2));
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 #[test]
@@ -3953,6 +3958,7 @@ fn emptying_waits_for_an_unreadable_record_of_folders_opened_in_the_trash() {
     super::upload::recover(&eng);
     assert_eq!(std::fs::metadata(&locked).unwrap().mode() & 0o777, 0o500);
     assert!(trash.join("info/locked.trashinfo").is_file());
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 /// A folder that has its own mode again as the daemon starts, though the disk fails to say that it is

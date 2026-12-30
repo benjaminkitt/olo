@@ -14032,6 +14032,9 @@ Olo Doctor нашёл проблемы ({}), в том числе {}. Нажми
 Olo Doctor: {}. Click to see it.
 Olo Doctor: {}. Нажмите для просмотра.
 
+Olo Doctor’s administrator helper stopped.
+Помощник администратора Olo Doctor завершил работу.
+
 Olo Installer
 Установщик Olo
 
@@ -14610,6 +14613,9 @@ Open Notifications
 
 Open Olo Doctor
 Открыть Olo Doctor
+
+Olo Doctor couldn’t start the administrator helper.
+Olo Doctor не удалось запустить помощник администратора.
 
 Olo Doctor found a critical problem
 Olo Doctor обнаружил критическую проблему

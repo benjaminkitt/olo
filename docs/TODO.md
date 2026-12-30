@@ -19694,8 +19694,7 @@ spaces when another filter changes. Four tests, each failing on main
 - **Handover preview request.** Consider showing the first typed
   words of each conversation in Change Harness or Model.
 - **Desktop, Remote Desktop and session follow-ups (P3).**
-  - Decide whether DeskCalc should accept Cmd+Q. Add the missing
-    wording for Doctor’s polkit prompt.
+  - Decide whether DeskCalc should accept Cmd+Q.
   - Help people recover a damaged Remote Desktop certificate in
     Preferences. Check on hardware that the fingerprint reader starts
     listening again when a remote session ends.
@@ -19709,7 +19708,7 @@ spaces when another filter changes. Four tests, each failing on main
   14 MB failure and stale `.rmeta` timestamps when switching
   `JATO_DISABLE=1` on and off.
 - **P3 · Release QA polish across Armada, Agent Screens, Deskbar, Passwords, Preferences, Viewer, and catalogs (`apps/{armada,screen,deskbar,notifications,passwords,preferences,viewer,browser,supervisor,activity,styled-edit,tracker}`, `crates/{kit,kit-base,armada-core,armada-proto}`, `data/words`):** (a) Give Tracker a clear error for unpromised `armada://` paths instead of `"Rex isn't running"`; (c) consider `Shift+Command+N` for New Folder in Armada's host folder picker; (e) refresh the StyledEdit status bar when the language changes.
-- **P3 · Pre-release P1 review follow-ups across Backup, Passwords, Armada core, and Agent Pins (`apps/preferences/src/backup.rs`, `apps/passwords/src/{view.rs,edit.rs}`, `apps/armada/src/{vault_details.rs,activity_tab.rs,message_row.rs,navigation.rs,pin_attach.rs,pins.rs,pins/comments.rs,pins/blocks.rs,pins/folds.rs,pins/forms.rs,pins/press.rs}`, `crates/armada-core/src/{follow.rs,account_pool.rs,account_holds.rs,home_changes_tests.rs,managed_tests.rs,engine.rs}`, `crates/armada-proto/src/pin_view/controls.rs`, `crates/app_server/src/keyboard_layout_tests.rs`, `crates/kit/src/{file_panel.rs,widgets/text_field.rs}`):** (b) Passwords: reuse `style::label_secret_fit` in `vault_details.rs:409` (SSH key Show/Hide, scrollbar overlap, and public-key wrap landed in `2c82560d5`, `db9f2ccd0`); (c) Armada core & tests: validate derived-only Claude files against actual managed scope when Account Pool is offline/held (`follow.rs:1487`), fix 2 s `/clear` parent-rechoose slack (`follow.rs:93,375`), restore `manifest.conversation_id` in `harness_change_tests.rs:5143`, restore writable permissions in `home_changes_tests.rs` teardown so read-only test dirs clean up, add a test at `engine.rs:15688` invalidating all three `list_checked` attempts and asserting `None` after 3 calls with saved rows intact, and investigate `a_refused_update_returns_the_same_writer_to_the_running_daemon` under heavy load (shared inotify overflow).
+- **P3 · Pre-release P1 review follow-ups across Backup, Passwords, Armada core, and Agent Pins (`apps/preferences/src/backup.rs`, `apps/passwords/src/{view.rs,edit.rs}`, `apps/armada/src/{vault_details.rs,activity_tab.rs,message_row.rs,navigation.rs,pin_attach.rs,pins.rs,pins/comments.rs,pins/blocks.rs,pins/folds.rs,pins/forms.rs,pins/press.rs}`, `crates/armada-core/src/{follow.rs,account_pool.rs,account_holds.rs,home_changes_tests.rs,managed_tests.rs,engine.rs}`, `crates/armada-proto/src/pin_view/controls.rs`, `crates/app_server/src/keyboard_layout_tests.rs`, `crates/kit/src/{file_panel.rs,widgets/text_field.rs}`):** (b) Passwords: reuse `style::label_secret_fit` in `vault_details.rs:409` (SSH key Show/Hide, scrollbar overlap, and public-key wrap landed in `2c82560d5`, `db9f2ccd0`).
 - **Window server, Kit and sign-in follow-ups (P3).**
   - Support `xdg_toplevel.show_window_menu` for apps that draw their
     own frames.
@@ -19719,7 +19718,7 @@ spaces when another filter changes. Four tests, each failing on main
   - Consider a Kit helper for inline shortcut keycaps.
   - Decide how Lock should start when PAM asks for a code first,
     and how Greeter should count security-key touches with several
-    users. Check redundant wakeups in `system/src/unanswered.rs`.
+    users.
 - **P3 · Preferences, Passwords, `olo-op`, Tracker, Deskbar, Notifications, Telegram, AirPlay/Cast, Screenshot, Viewer, Doctor, Supervisor, Portal, and Agent Screens follow-ups:** (a) Preferences: check the five-second ticks for display-off time and whether an offline Backup import can overwrite newer live settings. (b) Passwords and `olo-op`: status line lingering `"Your edits are kept."` after `Use Saved`, `make_field` monospaced face by `concealed(f.kind)` (`edit.rs:1241`), website/field/reference Copy migrating to `write_then`, `migrate.rs:80-82` pre-assigned ID on dir-sync retry, `onepassword/src/fields.rs:140-151` zeroizing `for_core` address/details temporaries, `apps/op` explicit unsupported-option message for `--config`/`--encoding`/`--session`, `--dry-run` hint, and `cli_write.rs:530,631-653` legacy `Text` `private_key` empty-template replacement, plus `apps/rex` bridge `run_op` cancel cleanup (`bridge.rs:393`), `--help`/`--strict` FIFO skip and `--template` last-wins (`bridge_olo.lua:204-237`), `item get -` stdin restriction (`bridge_olo.sh:221`), and local install symlink order (`bridge.rs:91-125`); (c) Tracker and Deskbar. Decide how to place a group of desktop icons when the whole group cannot move by the same offset. Review the contrast of hovered Deskbar buttons in light mode. (d) AirPods, AirPlay and Cast. `olo-airpods` AVRCP Pause interaction and Bluetooth 2-player wear-sensor note; AirPlay/Cast shared colliding-suffix `Paired::label` (`protocol/src/airplay.rs:250`), `kept.rs` keyless old/new sentinel (`kept.rs:36-48`), `dns.rs`/`receiver.rs` RFC 6763 case-insensitive first-wins TXT keys and hex-only feature parsing (`dns.rs:144`, `receiver.rs:145,151`), `olo-airplay` non-UTF-8 args/JSON (`main.rs:98`), `show --at --notify` ordering (`main.rs:149-163`), `SIGINT` terminal-report recheck (`main.rs:806-821`), `timing.rs` `eventfd` wakeup on local IP loss, `older/live.rs` RFC 8216 playlist cadence and in-progress GET lock, `older/play.rs` `NaN` rate guard and pre-scrub `stopping` check, `receiver.rs` bit-4/bit-7 HLS `Show Display` and missing-AAC UX, `mirror/mod.rs` transport error vs clean stop, and `pairing/http.rs` `204` + `Content-Length` rejection; (e) Video: verify OpenH264 stderr during CPU export and the export documentation. Check leading empty edits, `av01` and `hvc1` fragment duration, `vp09` descriptions, zero durations, NAL validation, `next_time` and NVDEC picture timestamps. (f) Doctor, Supervisor, Crash, Portal, Agent Screens: Doctor `pqc.rs` native LUKS header inspection (`cryptsetup`); Supervisor alerts for processes that have exited (for design); `olo-portal` `inhibit.rs` startup `NameHasOwner` race, blocked D-Bus write past `COOKIES_OUT`, pending first-grant deadline across snapshot, retry disconnect during live share, and `stream.rs:187-199` prompt end and clearer message on ambiguous window match; Agent Screens cleanup. Use `style::warning_text(&p)` for the two compact warning labels in `crates/screen-pane/src/pane.rs`. Both already compute the same color.
   - **Older Linux kernels.** On Linux before 6.16, check a process
     that exits while `pidfd_open` runs and a live thread that returns
@@ -21003,9 +21002,8 @@ spaces when another filter changes. Four tests, each failing on main
     "Done today", and the sections by the words the app shows.
   - [ ] An unknown `oa` verb answers with the nearest ones (the lead
     guessed `oa events` and `oa inbox TREE`).
-  - [ ] The screen helper's own "Update Olo on this host to watch its
-    screens live." (`screen_stream.rs`) can show in Armada, where the
-    remedy is Set Up Agent Screens.
+  - [x] An older live-screen helper now directs Armada users to
+    Armada ▸ Set Up This Host Again… for the named host.
   - [ ] `crates/rex-vt` fails `jato dev clippy -p olo-rex-vt --all-targets -- -D warnings`
     at `HEAD` with the pinned toolchain (`field_reassign_with_default`
     twelve times, `chunks_exact_to_as_chunks` twice,
@@ -21021,20 +21019,14 @@ spaces when another filter changes. Four tests, each failing on main
     the person was away. Check what happens if the host marks
     that batch delivered and the connection fails before the
     app finishes opening the host.
-  - [ ] **The agent is told who typed** (Ben: "is there a way that we
-    could figure out that context even if the user typed in the agent
-    tui terminal pane directly? ... like maybe a hook or something
-    that runs to fetch the info from oa"). The daemon knows whose
-    connection sent each key to a terminal; at the harness's
-    prompt-submit hook (`oa hook claude`, ARMADA-HOST-1 C) it tells
-    the agent "typed in your terminal by ben, through Olo Agent
-    Armada". Codex and Antigravity where they have such a hook (C2).
-  - [ ] Three builders thrashed one machine with the tool for it
-    unused (load 125 on 64 cores, 2026-12-08): the host's `build` slot
-    works for an agent (`oa slot exec build -- …`), but the skill does
-    not lead a lead or a builder to it, a lead cannot ration its own
-    tree (`oa slot set` is a person's), and nothing shows who holds a
-    slot, who waits, or the host's load.
+  - [x] The Claude Code and Codex prompt hooks tell the agent
+    who typed in its terminal through Armada. A terminal’s own
+    focus report counts as no one’s typing. Antigravity does not
+    have a per-run prompt hook.
+  - [ ] Show the host’s load alongside build-slot usage.
+    The skill now explains `oa slot exec`, project limits with
+    `oa slot set NAME PLACES --tree TREE` and how to list the
+    holders and waiters.
   - [ ] `oa watch` prints a cursor and event count. It defaults to
     100 events per page and accepts `--limit`. Say whether another
     page is available. Check the window that stays on screen after
@@ -21044,10 +21036,11 @@ spaces when another filter changes. Four tests, each failing on main
     is Claude Code (and likely Codex): the pool's client switch wrote
     its proxy into the harness's own settings, which the harness reads
     back (the first builder, 2026-12-08; from the code, to be proved
-    by the live tool's guard). A transcript is opened wherever its
-    path leads: a link in the agent's own project folder would have
-    the daemon read another conversation as the agent's (the lead,
-    reading C): open it without following a link.
+    by the live tool's guard).
+  - [x] Claude Code’s transcript must be a regular file. Armada
+    can still read it from a linked project folder. It refuses
+    to select, import or back up a transcript that is itself
+    a symbolic link.
   - [ ] Four more, from builder-3's live run of ARMADA-HOST-2 A
     (2026-12-08). A running agent keeps the `oa` it started with
     across an upgrade (the sandbox binds the binary as a file): new
@@ -21059,11 +21052,11 @@ spaces when another filter changes. Four tests, each failing on main
     a bypass was asked for (the first builder's, in C2).
     Check whether `armada-lint` still leaves a daemon after
     `tsession stop`.
-  - [ ] **Decided by Ben (2026-12-08), to build:** `Db::purge_retention`
-    (`armada-core`) is never called, so a tree's `retention_days` ends
-    nothing: "for old events and messages yes turn on", and files sent
-    or pasted go by the same period ("same for files go w/ retention
-    period"; 0 keeps everything). And a lead cannot see how its
+  - [x] The daemon applies each project’s retention period to
+    old events, delivered messages, notifications, jobs and logs.
+    It also checks sent and pasted files at startup. Zero days
+    keeps the project’s history.
+  - [ ] **Decided by Ben (2026-12-08).** A lead cannot see how its
     programs stand (`oa provider list` is a person's): a lead reads,
     for the programs its own agents run, only "installed, signed in,
     share of quota left, when it renews", under his rule, which the
@@ -21082,17 +21075,12 @@ spaces when another filter changes. Four tests, each failing on main
     "automatically rejects requests to run commands outside the
     sandbox". Every command the skill gives an agent fails for it,
     and nothing says why. With ARMADA-HOST-1 C2.
-  - [ ] **Two live runs of one agent** (the same run): `oa assist …
-    --full-permissions on` restarts the agent by itself; a person's
-    `oa stop` and `oa start` a moment later left two `codex resume`
-    runs of one conversation, one unknown to the daemon after Stop
-    and running without permissions asked. A restart under way and a
-    person's Stop or Start are to be one after another; a test that
-    races them. The first builder's, with C or D.
-  - [ ] **Claude Code in manual mode asks before it reads a file the
-    person has just pasted into it** (the folder is outside its
-    workspace): it is given that one folder to read, by the narrowest
-    rule it has. In ARMADA-HOST-2 B, builder-3's.
+  - [x] Stop and Start wait for an automatic restart of the same
+    agent. The regression test checks both orders and counts the
+    runs that survive.
+  - [x] In manual mode, Claude Code can read the files a person
+    pasted into that agent’s folder. That rule excludes links, other
+    agents’ folders and writes.
   - [ ] **Reports from 2026-12-08** (items 29 to 41 in the HOST-6
     file). A Codex or Antigravity
     agent can be given another run's conversation (the search takes
@@ -21100,8 +21088,7 @@ spaces when another filter changes. Four tests, each failing on main
     tests cannot run in an agent's sandbox (root's folders read as
     nobody's there); the Providers tab's words are in no catalog; a
     kit list keeps its scroll offset when its view shrinks;
-    `armada-focus-check` gives up on its daemon after 10 s; every
-    sandboxed Claude Code is PID 3 and they write one
+    every sandboxed Claude Code is PID 3 and they write one
     `~/.claude/sessions/3.json` over each other's; the account's MCP
     connectors start for every agent, unsaid (**Ben, 2026-12-08, D5:
     none unless switched on for that agent**; the first builder's,
@@ -21378,18 +21365,12 @@ spaces when another filter changes. Four tests, each failing on main
     call is squeezed to nothing, so a person answers a box whose
     command they can't see. The refused strip beside it shows its
     call after its title: the same for an approval's.
-  - [ ] "Daemon update ready" and its "Update…" sit 1 px apart at 1×
-    and 1.5× on the main window (`main.rs`, the update row;
-    `tsession review`, builder-2's NOTE).
-  - [ ] **A box taller than its terminal is not read: no card, a
-    green mark, and the agent asks** (`main`'s; builder-2's NOTE at
-    B3's READY, 2026-12-08, seen at `645b5a6d7`). Where Claude Code's
-    box has more rows than the terminal (a third of a tiled window at
-    2×, a long command), its top rows scroll away and the screen reads
-    as a box of no request, then a question, then nothing; after 2 s
-    the agent is idle. Nothing is raised. Point 6 of ARMADA-HOST-4 B4
-    (a MUST, with a live case in an 8-row terminal): read from the
-    scrollback, or from the hook's own report of the request.
+  - [x] The daemon update notice and Update… share a baseline
+    beside the menu or below it, including at fractional scales.
+  - [x] A request taller than the terminal shows the command
+    from Claude Code’s hook. When the choices are unreadable,
+    Armada directs the person to the terminal. The eight-row
+    checks passed with and without Auto Approve.
   - [ ] **A box drawn again waits 2 s for a hook's word that is not
     coming** (B3's own; the one picture builder-2 couldn't explain,
     BOX-narrow dark at 1×, twice). The lead's reading: a new screen
@@ -21406,42 +21387,18 @@ spaces when another filter changes. Four tests, each failing on main
     read as no request stands with the held request's countdown line
     over it. Both need two dialogs at once: does Claude Code ever hold
     two `PermissionRequest` hooks at a time? Point 8 of B4.
-  - [ ] **Claude Code 2.1's dashed rules (`╌`, U+254C) are drawn as
-    crosses** in Armada's terminal and Rex Terminal (`rex-term`'s
-    `terminal_pane.rs` `draw_box` has no case for the dashed box
-    characters; builder-2's NOTE, 2026-12-08). Sent to the first
-    builder 16:14 and folded into ARMADA-HOST-1 B (read ahead by the
-    lead 16:19: the dashed ones as dashes where the solid line of
-    their weight is, every arm of U+2500 to U+257F from one table
-    checked against Unicode's names, what isn't drawn left to the
-    font, never a cross; a test at the three scales). Done when B
-    lands, with its picture before and after in both.
+  - [x] Rex and Armada draw Claude Code’s dashed box lines
+    at the same height as solid lines. The renderer checks the
+    box-drawing characters at all three scales.
   - [ ] **For H1 (builder-2's note):** once Codex's hooks are on,
     Auto Approve still answers Codex's box on its screen after the
     countdown, and through the hook only where the countdown is 0.
     To say to Ben with H1's answer, and to mend then.
-  - [ ] **`long-at-turn-end`'s prompt asked for two things at once**
-    (the live suite's own; failed once in the lead's suite of B3, run
-    `1208-160440`, and passed in the suite beside it): "Use no tool at
-    all … If one comes, do what it says", and a message over a hook's
-    10,000 can only be done by a Read of its file; the model answered
-    that it hadn't opened the file because it was told to use no
-    tools. The message itself came right (its line and its file, by
-    `turn_end`). Mended by builder-4 in ARMADA-HOST-15 C's copy of the
-    tool (the prompt says to read a file a message names, with the
-    Read tool and only for that; 3 of 3, run `1208-162302`): done when
-    C lands.
-  - [ ] **A message can be told `delivered` while it sits in the
-    field** (D's, on `main`; found by builder-4, 2026-12-08, in
-    ARMADA-HOST-15 C's READY): `look_typed` takes "its field drawn
-    empty" for taken on a screen from before the harness drew what was
-    typed (its first look is 100 ms after the typing), so a harness
-    that draws a paste later than that is told `delivered` at once and
-    the 3 s check that clears a text not taken never runs. Mostly it
-    is taken soon after; where it isn't, the receipt is wrong.
-    Record the session's output count at the keystroke and count
-    "empty again" only on a later screen. Test with a stand-in that
-    delays its first redraw.
+  - [x] The `long-at-turn-end` test allows the Read tool for
+    the file containing an incoming message.
+  - [x] An earlier empty field cannot confirm delivery. Armada
+    checks for terminal output after the keystroke before it
+    counts the field as empty again.
   - [ ] **Auto Approve with Full Permissions on, for a lead too**
     (Ben, 2026-12-08, 07:18 UTC, request 66: "also the auto approve
     should work for the lead agent too even with full permissions on
@@ -21546,27 +21503,10 @@ spaces when another filter changes. Four tests, each failing on main
     wrong function; `active_bottom_text`'s doc; the new engine test
     waits for what it asserts, not fixed times; a kit test for
     `sidebar::width`. Then `host-4` lands (the message bar and B).
-  - [ ] **The build slot fills with holds nobody has** (builder-2 and
-    the lead, 2026-12-08). `oa slot exec` reads the daemon's answer
-    with the socket's usual limit (30 s installed, 130 s in the tree)
-    while `acquire_external_slot` waits up to the acquire's timeout
-    (an hour): `oa` gives up with "Resource temporarily unavailable
-    (os error 11)", the daemon goes on waiting, and when a place frees
-    it is granted to a command that has gone; nothing releases it
-    (`jobs.rs`, `cli.rs` `slot exec`). Seen: `build` 4/4 with two of
-    builder-2's dead holds and waiters behind them; an agent can
-    release only its own (`access.rs` names a holder `HANDLE:PID`,
-    and a pid means nothing outside its agent's namespace). Done: the
-    read waits as long as the acquire; the daemon drops a waiter or a
-    hold whose asker's connection has gone (and a hold whose holder's
-    process has); `oa slot release NAME HOLDER` for a person. The
-    first is built, in ARMADA-HOST-15 B (builder-4: `run_slot_exec`
-    reads for as long as the acquire may wait, `cli.rs`); the other
-    two are ARMADA-HOST-8 A's (a slot freed when its holder dies),
-    builder-3's.
-    Until the host's `oa` is updated the builders build through
-    `/var/tmp/olo-armada-lead/slot-run`, which releases its agent's
-    own dead holds and asks only when a place is free.
+  - [ ] Keep the request for an explicit `oa slot release NAME
+    HOLDER` command for a person. `oa slot exec` now waits for its
+    requested timeout. The daemon releases disconnected waiters
+    and holders and gives a killed holder’s place to the next job.
   - [ ] **`PtySession::active_bottom_text(rows)` reads the whole
     screen** whatever `rows` asks (its `enough` never says yes; main
     since 2026-12-05; builder-2, 2026-12-08). Every classifier leans
@@ -32604,6 +32544,51 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Administrator requests in Olo Doctor.**~~ Doctor and its
+  upgrade wizard distinguish a canceled prompt from a helper that
+  could not start or stopped during a fix. Both windows show the
+  result in the desktop language.
+
+- ~~**Unanswered sign-in questions.**~~ If the kernel timer fails,
+  Lock and Greeter use their own timer. A later keystroke no longer
+  arms both. Closing the question releases its callback.
+- ~~**Remote Desktop certificate files.**~~ If one file is missing,
+  Remote Desktop checks the other before replacing the pair. Damaged
+  files and links to missing files stay in place. Preferences shows
+  the fingerprint from the running service or a readable certificate.
+- ~~**Choosing a Claude conversation in Armada.**~~ An incomplete
+  transcript cannot become the selected managed session while
+  Account Pool is offline or on hold. After a person chooses the
+  previous conversation, its old `/clear` no longer blocks the
+  next start. A new or replaced child still requires a choice.
+  A failed save leaves the earlier decision intact.
+- ~~**Armada file, screen and writer checks.**~~ File tests close
+  their private server and clean up the read-only fixtures. Three
+  stale screen lists preserve the last saved inventory. A refused
+  handoff keeps the old writer and saves a pending change before
+  releasing it.
+- ~~**Armada’s project, terminal and upgrade checks.**~~ The
+  daemon serializes restarts with Stop and Start. It waits for a
+  new screen before it counts an empty input field as delivery.
+  The approval card can show a command that scrolled off the
+  terminal. A project can limit concurrent builds and list the
+  builders who hold a place or are waiting for one.
+- ~~**Claude Code transcript files in Armada.**~~ A project
+  folder can still be a symbolic link. The transcript itself
+  must be a regular file. A link in its place cannot supply a
+  session, a reply, an import or a backup.
+- ~~**Calculator menus in Agent Screens (#320).**~~ On GTK
+  4.22.5, Olo reads a blank menu item’s text from its visible
+  label and places the click inside the row. In Calculator 50.0
+  all ten names matched. Clicking “Fixed” by name selected it at
+  five scales. GTK 4.24.2, GTK 3 and Qt also passed their private
+  desktop checks (`e2bb1b533`).
+- ~~**The Browser page limit tests.**~~ A child started by another
+  test could keep the previous Browser’s lock alive until it
+  started its own program. Each handoff now runs in its own
+  process and checks that Preferences keeps the previous value
+  until the last handle closes (`b7944c30b`).
 
 - ~~**Browser worker shutdown.**~~ Ladybird can wait for Hub even if the
   program that started Browser ignored child exits. If a thread cannot

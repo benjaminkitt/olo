@@ -13756,6 +13756,9 @@ Olo Doctor 发现 {} 个可修复的问题，包括{}等。点击查看。
 Olo Doctor: {}. Click to see it.
 Olo Doctor：{}。点击查看。
 
+Olo Doctor’s administrator helper stopped.
+Olo Doctor 的管理员辅助程序已停止。
+
 Olo Installer
 Olo 安装程序
 
@@ -14334,6 +14337,9 @@ Open Notifications
 
 Open Olo Doctor
 打开 Olo Doctor
+
+Olo Doctor couldn’t start the administrator helper.
+Olo Doctor 无法启动管理员辅助程序。
 
 Olo Doctor found a critical problem
 Olo Doctor 发现了一个严重问题

@@ -13756,6 +13756,9 @@ Olo Doctorで{}件の問題が見つかりました（{}など）。クリック
 Olo Doctor: {}. Click to see it.
 Olo Doctor：{}。クリックすると詳細を表示します。
 
+Olo Doctor’s administrator helper stopped.
+Olo Doctor の管理者用ヘルパーが停止しました。
+
 Olo Installer
 Oloインストーラー
 
@@ -14334,6 +14337,9 @@ Open Notifications
 
 Open Olo Doctor
 Olo Doctorを開く
+
+Olo Doctor couldn’t start the administrator helper.
+Olo Doctor は管理者用ヘルパーを起動できませんでした。
 
 Olo Doctor found a critical problem
 Olo Doctor が重大な問題を検出しました

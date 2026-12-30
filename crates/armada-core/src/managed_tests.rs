@@ -1215,6 +1215,8 @@ fn only_an_unambiguous_roster_can_select_a_writer() {
 #[test]
 fn a_refused_update_returns_the_same_writer_to_the_running_daemon() {
     let dir = tempfile::tempdir().unwrap();
+    let record = dir.path().join("auth.json");
+    let (saw_change, saved) = mpsc::channel();
     let (stream, mut peer) = UnixStream::pair().unwrap();
     peer.set_read_timeout(Some(HANG_GUARD)).unwrap();
     stream.set_read_timeout(Some(HANG_GUARD)).unwrap();
@@ -1225,7 +1227,11 @@ fn a_refused_update_returns_the_same_writer_to_the_running_daemon() {
         loop {
             peer.read_exact(&mut command).unwrap();
             commands.push(command[0]);
+            let changed = command[0] == b'S' && fs::read(&record).is_ok_and(|data| data == b"written while parked");
             writeln!(peer, r#"{{"managed":"ok"}}"#).unwrap();
+            if changed {
+                saw_change.send(()).unwrap();
+            }
             if command[0] == b'F' {
                 return commands;
             }
@@ -1243,9 +1249,18 @@ fn a_refused_update_returns_the_same_writer_to_the_running_daemon() {
     // must leave the descriptor in the parked writer.
     assert!(unsafe { wrong.take(&host) }.is_err());
     assert!(parked.stream.peer_addr().is_ok());
+    fs::write(dir.path().join("auth.json"), b"written while parked").unwrap();
     drop(parked);
+    saved.recv_timeout(HANG_GUARD).expect("the original writer never saw the change");
     session.finish().unwrap();
-    assert_eq!(writer.join().unwrap(), b"SSF");
+    // The first read, parking and the change each save. A shared watch
+    // overflow can request more saves before the one final release.
+    let commands = writer.join().unwrap();
+    let saves = commands.strip_suffix(b"F").expect("missing final save");
+    assert!(saves.len() >= 3 && saves.iter().all(|&c| c == b'S'), "{commands:?}");
+    let mut replies: Vec<_> = rx.try_iter().collect();
+    assert_eq!(replies.pop(), Some(State::Released));
+    assert_eq!(replies, vec![Saved; saves.len() - 2]);
 }
 
 #[test]

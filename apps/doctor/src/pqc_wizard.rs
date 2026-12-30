@@ -21,7 +21,7 @@ use zeroize::Zeroizing;
 use crate::{
     checks::{Roots, Severity},
     fix::Step,
-    helper::{self, FromHelper, Helper, ToHelper},
+    helper::{FromHelper, Helper, ToHelper},
     pqc::{self, GeneratedSshKey, OsUpgrade, PqcAudit},
 };
 
@@ -48,6 +48,7 @@ enum RunState {
 pub enum Msg {
     Audited(PqcAudit),
     Helper(Option<FromHelper>),
+    HelperEnded(Vec<String>, &'static str),
     DemoDone(String),
     Recorded(String),
     GoTo(WizardStep),
@@ -198,7 +199,7 @@ impl PqcWizard {
     fn as_root(&mut self, id: String, steps: Vec<Step>, cx: &mut Cx<Self>) {
         if self.helper.is_none() {
             let to = cx.messenger();
-            match Helper::start(helper::way(), move |m| {
+            match Helper::for_window(move |m| {
                 to.send(Msg::Helper(m));
             }) {
                 Ok(h) => {
@@ -207,7 +208,7 @@ impl PqcWizard {
                 }
                 Err(e) => {
                     self.history.end(&id, cx);
-                    self.outcomes.insert(id, RunState::Failed(format!("Administrator permission unavailable: {e}")));
+                    self.outcomes.insert(id, RunState::Failed(e.into()));
                     return cx.invalidate();
                 }
             }
@@ -276,15 +277,12 @@ impl PqcWizard {
                 }
             }
             None => {
-                let why = if self.helper_ready { "The administrator helper stopped." } else { "Administrator authentication was canceled." };
+                let helper = self.helper.take();
+                let ready = std::mem::take(&mut self.helper_ready);
                 let left: Vec<String> = self.queued.drain(..).map(|(_, id, _)| id).chain(std::mem::take(&mut self.running).into_values()).collect();
-                for id in left {
-                    self.history.end(&id, cx);
-                    self.progress.remove(&id);
-                    self.outcomes.insert(id, RunState::Failed(why.into()));
+                if !left.is_empty() {
+                    cx.work(move || Helper::window_error(helper, ready), move |why| Msg::HelperEnded(left, why));
                 }
-                self.helper = None;
-                self.helper_ready = false;
             }
         }
         cx.invalidate();
@@ -646,6 +644,14 @@ impl View for PqcWizard {
         match msg {
             Msg::Audited(a) => self.audited(a, cx),
             Msg::Helper(m) => self.heard(m, cx),
+            Msg::HelperEnded(left, why) => {
+                for id in left {
+                    self.history.end(&id, cx);
+                    self.progress.remove(&id);
+                    self.outcomes.insert(id, RunState::Failed(why.into()));
+                }
+                cx.invalidate();
+            }
             Msg::Recorded(id) => self.recorded(id, RunState::Done, cx),
             Msg::DemoDone(id) => {
                 self.history.end(&id, cx);
@@ -933,6 +939,23 @@ mod tests {
             for text in ["Geschützte Bereiche", "Protokolle anderer Anbieter", "FIDO2-/WebAuthn-Passkeys", "RSA 2048 Bit"] {
                 assert!(summary.contains(text), "{text} missing from {summary}");
             }
+        });
+    }
+
+    #[test]
+    fn a_canceled_administrator_prompt_is_shown_in_the_wizards_language() {
+        demo_window(|window| {
+            window.update(|w, cx| {
+                let to = cx.messenger();
+                w.helper = Some(Helper::pkexec_exit(126, move |m| _ = to.send(Msg::Helper(m))));
+                let id = w.audit.as_ref().unwrap().os_upgrades[0].id.clone();
+                assert!(w.history.dispatch(&id));
+                w.outcomes.insert(id.clone(), RunState::Running);
+                w.as_root(id, vec![], cx);
+            });
+            lint::until_drawn(window, "the canceled request", |w, _| !w.busy());
+            let shown = labels(window);
+            assert!(shown.contains(olo_kit::words::tr("The request was canceled.")), "{shown}");
         });
     }
 
