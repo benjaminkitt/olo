@@ -6735,7 +6735,11 @@ it.
   `.tree_open(Option<usize>)`) and emits `StripAction::TreeMenu(index, anchor)`
   (anchored flush to the top strip's bottom hairline or the side rail's right
   divider) so any tabbed app can open a hierarchical child-tab popover menu
-  without overflowing the tab bar. The chosen tab is in
+  without overflowing the tab bar. Set `.menu_owner(Some(index))` while
+  a tab's context menu is open. The Kit outlines that tab and keeps
+  the selected tab attached to the visible content. Rex finds the
+  owner by its connection, session and tab IDs on each redraw and
+  clears the outline when the same popup closes. The chosen tab is in
   the content's colors (`.content(fill, ink)`: Terminal's screen; else
   a document's), outlined as the window's frame is and open onto the
   content: the line along the strip's foot stops under it. The others

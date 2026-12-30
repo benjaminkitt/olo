@@ -3467,23 +3467,25 @@ impl RexWindow {
         Some((host, indicators))
     }
 
-    fn silent_host(&mut self) -> Option<String> {
+    fn silent_host(&mut self) -> Option<status_parts::HostWait> {
         let hub = the_hub().clone();
         let focused = self.focused_block_key()?;
         let st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
         let host = st.hosts.get(&focused.host_key)?;
-        Some(crate::hub::silent_said(&host.label, host.is_local, st.host_silent(&focused.host_key)?))
+        let elapsed = st.host_silent(&focused.host_key)?;
+        let label = |age| crate::hub::silent_said(&host.label, host.is_local, age);
+        Some(status_parts::HostWait { text: label(elapsed), reserve: (elapsed.as_secs() < 10).then(|| label(Duration::from_secs(10))) })
     }
 
-    fn where_it_is(&mut self, status: &status_parts::StatusParts, resolved_opt: Option<&Arc<crate::activity_screens::ResolvedActivityScreens>>, cx: &olo_kit::Cx<Self>) -> String {
-        use status_parts::Kind;
+    fn where_it_is(&mut self, status: &status_parts::StatusParts, resolved_opt: Option<&Arc<crate::activity_screens::ResolvedActivityScreens>>, cx: &olo_kit::Cx<Self>) -> Element {
+        use status_parts::{Kind, label as plain};
         if status.is_empty() {
-            return String::new();
+            return plain(String::new());
         }
         {
             let state = the_hub().state.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(line) = crate::audio::Direction::BOTH.into_iter().find_map(|d| crate::audio::description(&state, d)) {
-                return line;
+                return plain(line);
             }
         }
         if let Some(scr_id) = self.active_screen.as_ref().map(|s| s.id.clone()) {
@@ -3533,14 +3535,14 @@ impl RexWindow {
                 }
                 label.push_str(state);
             }
-            return label;
+            return plain(label);
         }
         if let Some(tr) = crate::activity_watch::active_transcript() {
             if !status.shows(Kind::Transcript) {
-                return String::new();
+                return plain(String::new());
             }
             let g = tr.lock().unwrap_or_else(|e| e.into_inner());
-            return g.target.status_bar_text(g.last_timestamp());
+            return plain(g.target.status_bar_text(g.last_timestamp()));
         }
         let hub = the_hub().clone();
         let focused = self.focused_block_key();
@@ -3560,26 +3562,26 @@ impl RexWindow {
             if g.creator_name == onboarding::CREATOR && crate::alternate::profile().is_some() {
                 // This pane has no terminal grid. Its saved dimensions
                 // belong to the placeholder that preceded the guide.
-                return status.text(&far, "", "");
+                return plain(status.text(&far, "", ""));
             }
             let (columns, rows) = g.terminal.size();
             let home = if local { crate::hub::local_home() } else { None };
             let home = g.process.as_ref().and_then(|p| p.home.clone()).or(home);
             let folder = crate::hub::folder_said(g.folder_label(), home.as_deref());
             let size = olo_kit::tr!("{} × {}", columns, rows).to_string();
-            return status.text(&far, &folder, &size);
+            return status.location(&far, &folder, &size);
         }
         if !status.shows(Kind::Host) {
-            return String::new();
+            return plain(String::new());
         }
         let st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(host) = st.hosts.get(&self.active_host) else { return String::new() };
+        let Some(host) = st.hosts.get(&self.active_host) else { return plain(String::new()) };
         let session =
             self.active_session.as_deref().and_then(|id| host.session_summaries.iter().find(|s| s.session_id == id)).map(|s| if s.label.is_empty() { s.session_id.as_str() } else { s.label.as_str() });
-        match session {
+        plain(match session {
             Some(session) if status.detailed(Kind::Host) => olo_kit::tr!("{} · {}", host.label, session).to_string(),
             _ => host.label.clone(),
-        }
+        })
     }
 
     fn resolve_active_session(&mut self) -> Option<(String, olo_rex_client::SessionView)> {
@@ -5887,9 +5889,7 @@ impl RexWindow {
                 StringView::new("Hide the Rex windows to review the update after transfers finish.").size(style::SMALL_SIZE).height(STATUS_ROW_H).cut(true).into_any_element()
             }
             Some(line) => line,
-            None if show_status => {
-                div().child(StringView::new(self.where_it_is(&status, resolved_screens_once.as_ref(), cx)).size(style::SMALL_SIZE).height(STATUS_ROW_H).dim(true).cut(true)).into_element()
-            }
+            None if show_status => div().child(self.where_it_is(&status, resolved_screens_once.as_ref(), cx)).into_element(),
             None => div().into_element(),
         };
         let silent = (show_status && status.shows(Kind::Connection)).then(|| self.silent_host()).flatten();
@@ -7787,7 +7787,7 @@ impl View for RexWindow {
                     return;
                 }
                 let hub_ref = the_hub().clone();
-                let (i, top_indices, running_kids, tab_host_pin) = {
+                let (i, top_indices, running_kids, tab_host_pin, connection) = {
                     let st = hub_ref.state.lock().unwrap_or_else(|e| e.into_inner());
                     let tree = st.tab_tree(&hk, &session);
                     let (live, top_indices) = top_level_window_indices(tree, &hk, &sess);
@@ -7813,7 +7813,8 @@ impl View for RexWindow {
                                 .collect()
                         })
                         .unwrap_or_default();
-                    (i, top_indices, running_kids, st.child_tab_close_pin(&hk))
+                    let connection = st.hosts.get(&hk).map(|h| (h.host_instance_id, h.screens_conn_id));
+                    (i, top_indices, running_kids, st.child_tab_close_pin(&hk), connection)
                 };
                 let Some(&w_idx) = top_indices.get(i) else { return };
                 let tab = sess.windows[w_idx].window_id.clone();
@@ -7864,7 +7865,8 @@ impl View for RexWindow {
                 menu::resolve(std::slice::from_mut(&mut menu), true);
                 let hub = the_hub().clone();
                 let window = self.id;
-                menu::context_menu(cx, menu, at, move |cmd, _| match cmd {
+                let target = TabMenuOwner { host, connection, session, top, shown };
+                TabPopup::open(cx, target, menu, at, move |cmd, _| match cmd {
                     "window.rename" => {
                         if let Some(slot) = wins().map.get(&window) {
                             slot.handle.messenger().send(WinMsg::RenameTab(hk.clone(), sess.session_id.clone(), tab.clone()));
@@ -8480,7 +8482,7 @@ impl View for PanesView {
                 // (Its head put away: the same icon and name, so it is the same pane brought back.)
                 let chip = fl.blocks.first().map(|b| {
                     let bk = BlockKey { host_key: host_key.clone(), session_id: sess.session_id.clone(), block_id: b.block_id.clone() };
-                    let (title, activity, _) = float_said(&bk, &b.label, is_local);
+                    let (title, _, activity, _) = float_said(&bk, &b.label, is_local);
                     (title, activity, crate::hub::help_of(&bk))
                 });
                 let (title, activity, help) = chip.unwrap_or_else(|| ("Floating Terminal".to_owned(), AgentActivity::Idle, crate::agent::Help::default()));
@@ -8559,7 +8561,7 @@ impl View for PanesView {
                 let zoomed = surface.zoomed;
                 let (hk, sid, lid) = (host_key.clone(), sess.session_id.clone(), fl.layer_id.clone());
                 // (Named as every pane is, with the icon of what runs in it.)
-                let (fl_title, fl_activity, fl_runs) = float_said(&bk, &b.label, is_local);
+                let (fl_title, fl_folder, fl_activity, fl_runs) = float_said(&bk, &b.label, is_local);
                 let fl_help = crate::hub::help_of(&bk);
                 let bars = crate::alternate::profile().map(|_| preferences::appearance::Bars::new(&crate::settings::otalk::current(), &active_theme)).unwrap_or_default();
                 let init_bounds = fl.bounds;
@@ -8663,7 +8665,7 @@ impl View for PanesView {
                                 })
                                 .child(head_ground(focused, style::key(("float-head", focused)), bars))
                                 .child(head_icon(fl_activity, fl_help, fl_runs || fl_activity != AgentActivity::Idle))
-                                .child(div().flex_1().min_w_0().child(mode_status::beside(head_title(fl_title, focused, bars), if focused { modes.take() } else { None })))
+                                .child(div().flex_1().min_w_0().child(mode_status::beside(head_title(fl_title, fl_folder, focused, bars), if focused { modes.take() } else { None })))
                                 .child(
                                     // (A press on a button is the button's, not the beginning of a move.)
                                     div()
@@ -8995,12 +8997,12 @@ fn render_single_pane(
     };
 
     let follow = crate::alternate::profile().is_some() && preferences::appearance::follows_program(&metrics.style);
-    let (creator_name, has_stream, title, pwd, activity, ports_list, password_prompt, scrolled, counting, runs_agent, program, retry) = {
+    let (creator_name, has_stream, (title, has_folder), pwd, activity, ports_list, password_prompt, scrolled, counting, runs_agent, program, retry) = {
         let g = br.lock().unwrap_or_else(|e| e.into_inner());
         (
             g.creator_name.clone(),
             g.is_terminal,
-            g.said(if is_local { crate::hub::local_home() } else { None }.as_deref()),
+            g.heading(if is_local { crate::hub::local_home() } else { None }.as_deref()),
             g.pwd.clone(),
             g.agent_activity,
             g.ports.ports.iter().map(|p| p.port).collect::<Vec<u16>>(),
@@ -9089,7 +9091,7 @@ fn render_single_pane(
         let bars = preferences.as_deref().map(|model| preferences::appearance::Bars::new(model, active_theme)).unwrap_or_default().with_program(program);
         let head_bg = head_ground(focused, key, bars);
         let icon_el = head_icon(activity, pane_help.clone(), runs_agent || activity != AgentActivity::Idle);
-        let title_el = mode_status::beside(head_title(title_paint.clone(), focused, bars), if focused { modes.take() } else { None });
+        let title_el = mode_status::beside(head_title(title_paint.clone(), has_folder, focused, bars), if focused { modes.take() } else { None });
 
         let mut bar = div()
             .relative()
@@ -10209,14 +10211,19 @@ fn head_icon(activity: AgentActivity, pane_help: crate::agent::Help, agent: bool
 
 /// The title in a pane's head: a weight heavier where the keyboard is,
 /// quieter elsewhere; cut with "…" where it has no room.
-fn head_title(title: String, focused: bool, bars: preferences::appearance::Bars) -> Element {
+fn head_title(title: String, has_folder: bool, focused: bool, bars: preferences::appearance::Bars) -> Element {
     let p = theme::palette();
     let title_ink = if focused { style::c(p.panel_text) } else { style::secondary_text(&p) };
     let title_w = if focused { FontWeight::MEDIUM } else { FontWeight::NORMAL };
-    let tkey = style::key(("pane-title", &title, focused, style::ink_key(Some(title_ink)), bars));
+    let tkey = style::key(("pane-title", &title, has_folder, focused, style::ink_key(Some(title_ink)), bars));
     canvas(move |g, b| {
         let title_ink = if !focused && bars.tinted_by_program() { style::secondary_on(&p, bars.ground(&p)) } else { title_ink };
-        let r = style::label_fit(g, b.left(), b.center().y, style::Align::Left, title.clone(), style::PLAIN_SIZE, style::ui_font(title_w), title_ink, b.size.width);
+        let font = style::ui_font(title_w);
+        let r = if has_folder {
+            style::label_fit_middle(g, b.left(), b.center().y, style::Align::Left, title.clone(), style::PLAIN_SIZE, font, title_ink, b.size.width)
+        } else {
+            style::label_fit(g, b.left(), b.center().y, style::Align::Left, title.clone(), style::PLAIN_SIZE, font, title_ink, b.size.width)
+        };
         g.agent(agent::Node::label(title.clone(), r));
     })
     .paint_key(tkey)
@@ -10229,13 +10236,14 @@ fn head_title(title: String, focused: bool, bars: preferences::appearance::Bars)
 /// What a floating pane is called (as every pane is: `hub::pane_title`)
 /// and how what runs in it stands; its label, where the pane isn't
 /// known yet.
-fn float_said(bk: &BlockKey, label: &str, is_local: bool) -> (String, AgentActivity, bool) {
+fn float_said(bk: &BlockKey, label: &str, is_local: bool) -> (String, bool, AgentActivity, bool) {
     let br = the_hub().state.lock().unwrap_or_else(|e| e.into_inner()).blocks.get(bk).cloned();
     br.map(|br| {
         let g = br.lock().unwrap_or_else(|e| e.into_inner());
-        (g.said(if is_local { crate::hub::local_home() } else { None }.as_deref()), g.agent_activity, g.runs_agent())
+        let (name, folder) = g.heading(if is_local { crate::hub::local_home() } else { None }.as_deref());
+        (name, folder, g.agent_activity, g.runs_agent())
     })
-    .unwrap_or_else(|| (if label.is_empty() { "Floating Terminal".to_owned() } else { label.to_owned() }, AgentActivity::Idle, false))
+    .unwrap_or_else(|| (if label.is_empty() { "Floating Terminal".to_owned() } else { label.to_owned() }, false, AgentActivity::Idle, false))
 }
 
 /// A floating pane put away: its head alone, small, at the panes' foot
@@ -10976,15 +10984,26 @@ impl ActivityTarget {
     }
 }
 
+struct TabMenuOwner {
+    host: String,
+    connection: Option<(u64, u64)>,
+    session: String,
+    top: String,
+    shown: String,
+}
+
+type ActivityPopup = RowPopup<ActivityTarget>;
+type TabPopup = RowPopup<TabMenuOwner>;
+
 /// Keep the popup on the workspace's own looper. Closing a popup is
 /// deferred, so an earlier callback can arrive after a new right-click.
-struct ActivityPopup {
-    target: ActivityTarget,
+struct RowPopup<T> {
+    target: T,
     handle: olo_kit::LocalWindow<menu::MenuPopup>,
 }
 
-impl ActivityPopup {
-    fn open(cx: &mut WindowCx, target: ActivityTarget, menu: Menu, at: Point<Pixels>, choose: impl Fn(&str, &mut WindowCx) + 'static) {
+impl<T: 'static> RowPopup<T> {
+    fn open(cx: &mut WindowCx, target: T, menu: Menu, at: Point<Pixels>, choose: impl Fn(&str, &mut WindowCx) + 'static) {
         let id = Rc::new(std::cell::Cell::new(None));
         let closed = id.clone();
         let popup = menu::context_menu_then(cx, menu, at, choose, move |cx| {
